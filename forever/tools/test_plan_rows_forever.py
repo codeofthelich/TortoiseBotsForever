@@ -19,6 +19,7 @@ The Turtle-route plans (TBF #546) are also regenerated from their data/sql sourc
 --from-steps and compared byte for byte with the shipped file, so the commits stay the tool's output.
 
 usage: python3 forever/tools/test_plan_rows_forever.py        (exit 0 = PASS)"""
+import collections
 import glob
 import math
 import os
@@ -2136,6 +2137,362 @@ def test_blackfathom_serrakis_swim_route():
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------- Stratholme undead side (#1017)
+# The first live run (dev bb2c6df52, level-60 party of 5) stopped at step 96 of 209: a wipe loop at the street's pack cluster (steps 13-15),
+# a 12-unit crowd at step 19, a wipe at the east hall's entry (the pack of old leg 3 row 18 stood in the walk of old leg 1 rows 41-45), and a move
+# row (old leg 1 row 61) whose way crossed a 0.4 yd deep liquid. 2026_12_09_00 pulls the street's packs and patrollers and the hall entry's from
+# stands, one pack at a time, drops the pool room's detour and snaps every move point. The rules below read the replayed rows against the pinned
+# spawn list, its formations and patrol lanes, and the offline navmesh probe (stratholme-undead-*.tsv).
+UD_BASE = '2026_12_03_94_tortoisebots_plan_stratholme_undead.sql'
+UD_MIG = '2026_12_09_00_tortoisebots_plan_stratholme_undead_live_fix.sql'
+UD_MESH = os.path.join(ROOT, 'data', 'stratholme-undead-mesh-points.tsv')
+UD_HOPS = os.path.join(ROOT, 'data', 'stratholme-undead-hops.tsv')
+UD_FORMATIONS = os.path.join(ROOT, 'data', 'plans', 'formations-map329.tsv')
+UD_SHOT = (22.0, 30.0)          # a pack's stand: this far from the pack's nearest unit (outside its aggro, inside the tank's shot)
+UD_OTHER_CLEAR = 25.0           # ... and this far from every other living unit
+UD_JOIN = 10.5                  # ... and no other living unit this close to the unit the stand shoots first (the call for help)
+UD_LANE_CLEAR = 15.0            # ... and this far from the lane of every other living patroller
+UD_LANE_WIN = (6.0, 26.0)       # a patroller's stand: its lane this far (inside the 29 yd in-shot range)
+UD_CITIZEN = 12.0               # the citizens (10384, 10385; faction 7, in no pull) are kept this far from a stand
+UD_WAKE = 20.0                  # a walk of a stand-pull block keeps this far from every living unit
+UD_NEUTRAL = {10384, 10385}
+UD_WANDERER = 20300837          # the Eye of lane 803008370 (about 1900 yd): no wait covers its loop (the cap is 600 s), it is left out of the rules
+UD_POOL_WET = (3834.93, -3504.80)   # the 0.4 yd deep liquid the live run refused at (level 140.6), on the way to old leg 1 row 61
+UD_MESH_MOVE_MAX = 0.5
+UD_POOL_GUID = 25000000         # pool alternates share a twin's position
+
+
+def _ud_replay(files):
+    """The stratholme_undead step and unit rows after the given migrations in order: ({(leg, seq): step}, [unit], (legs, steps, pulls, units))."""
+    scols = ['plan', 'leg', 'seq', 'kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment']
+    ucols = ['plan', 'leg', 'seq', 'idx', 'entry', 'x', 'y', 'z', 'role', 'comment']
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('CREATE TABLE ai_dungeon_plan (plan TEXT, map INTEGER, cc_priority TEXT, cc_always TEXT, kill_first TEXT,'
+                         ' source TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_leg (plan TEXT, leg INTEGER, name TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_step (' + ', '.join(scols) + ');'
+                         'CREATE TABLE ai_dungeon_step_unit (' + ', '.join(ucols) + ');')
+        for path in files:
+            sql = open(path, encoding='utf-8').read().replace('START TRANSACTION;', 'BEGIN;')
+            sql = re.sub(r"(DELETE FROM|INSERT INTO) `ai_dungeon_boss`.*?;\n", '', sql, flags=re.S)
+            db.executescript(sql)
+        steps = {}
+        for r in db.execute("SELECT %s FROM ai_dungeon_step WHERE plan = 'stratholme_undead'" % ','.join(scols)):
+            st = dict(zip(scols, r))
+            steps[(int(st['leg']), int(st['seq']))] = st
+        units = [dict(zip(ucols, r)) for r in db.execute("SELECT %s FROM ai_dungeon_step_unit WHERE plan = 'stratholme_undead'"
+                                                         % ','.join(ucols))]
+        legs = db.execute("SELECT COUNT(*) FROM ai_dungeon_leg WHERE plan = 'stratholme_undead'").fetchone()[0]
+    pulls = sum(1 for st in steps.values() if st['kind'] == 'pull')
+    return steps, units, (legs, len(steps), pulls, len(units))
+
+
+def _ud_tsv(path):
+    for line in open(path, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        yield line.rstrip('\n').split('\t')
+
+
+def _ud_seg_dist(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = dx * dx + dy * dy
+    t = 0.0 if n == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / n))
+    return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+
+
+def _ud_lane_dist(p, lane):
+    return min(_ud_seg_dist(p, lane[i], lane[(i + 1) % len(lane)]) for i in range(len(lane)))
+
+
+def _ud_errors(steps, units, mesh=None, hops=None):
+    """Every finding of the stand-pull rules on the replayed rows of stratholme_undead (legs 0 and 1 and the plan's unit rows)."""
+    errors = []
+    spawns, paths = P.read_spawns(329)
+    spawns = [s for s in spawns if s['guid'] < UD_POOL_GUID]
+    by_guid = {s['guid']: s for s in spawns}
+    form = {}
+    for leader, member, _ai in _ud_tsv(UD_FORMATIONS):
+        form[int(member)] = int(leader)
+    order = sorted(steps)                                       # plan order: leg, seq
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    # which spawn each unit row stands on (a pool alternate shares its twin's spot and is the twin's), and the pull rows that own it
+    owner, row_guids = collections.defaultdict(list), collections.defaultdict(list)
+    for u in sorted(units, key=lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))):
+        best = None
+        for s in spawns:
+            if s['entry'] != int(u['entry']):
+                continue
+            d = math.hypot(s['x'] - float(u['x']), s['y'] - float(u['y']))
+            if d <= 0.6 and (best is None or d < best[0]):
+                best = (d, s['guid'])
+        if best is None:
+            continue
+        key = (int(u['leg']), int(u['seq']))
+        if best[1] not in row_guids[key]:
+            row_guids[key].append(best[1])
+            owner[best[1]].append(key)
+    for g, keys in sorted(owner.items()):
+        if len(keys) > 1:
+            errors.append(f"the {by_guid[g]['entry']} spawn {g} is in {len(keys)} pull rows {keys} (a unit belongs to one pull)")
+
+    def living(key):
+        """The hostile units still alive when the row `key` starts: no earlier pull row owns them."""
+        return [s for s in spawns if s['entry'] not in UD_NEUTRAL and s['guid'] != UD_WANDERER and
+                not any(k < key for k in owner.get(s['guid'], ()))]
+
+    citizens = [s for s in spawns if s['entry'] in UD_NEUTRAL]
+    stands, chain = [], []
+    for key in order:
+        r = steps[key]
+        if r['kind'] != 'pull' or not int(r['flags']) & 8192:
+            continue
+        leg, q = key
+        st, rest = steps.get((leg, q - 1)), steps.get((leg, q - 2))
+        if not st or st['kind'] != 'move' or st['comment'] != 'pull stand':
+            errors.append(f"leg {leg} seq {q}: stand pull without a 'pull stand' move right before it")
+            continue
+        if not rest or rest['kind'] != 'rest' or int(rest['flags']) != 1048576 or math.dist(pos(rest), pos(st)) > 1.0:
+            errors.append(f"leg {leg} seq {q}: stand pull without a rest on its stand right before the stand")
+        at = pos(st)
+        stands.append((leg, q - 1))
+        guids = row_guids[key]
+        if not guids:
+            errors.append(f"leg {leg} seq {q}: the stand pull owns no unit row")
+            continue
+        label = f"leg {leg} seq {q} ({r['comment'][:36]})"
+        living_now = living(key)
+        # a formation is pulled whole: every member of a unit of the row is in the row
+        for g in guids:
+            for m in (k for k, v in form.items() if v == form.get(g)):
+                if m in by_guid and m not in guids:
+                    errors.append(f"{label}: formation member {m} ({by_guid[m]['entry']}) of {g} is in no unit row of it")
+        patrols = [g for g in guids if by_guid[g]['path']]
+        if patrols:
+            if len(guids) != 1:
+                errors.append(f"{label}: a patroller's stand pull owns {len(guids)} units (it is pulled alone)")
+            lane = paths[by_guid[patrols[0]]['path']]
+            node = min(lane, key=lambda n: math.hypot(at[0] - n[0], at[1] - n[1]))
+            dn = _ud_lane_dist(at, lane)
+            if not UD_LANE_WIN[0] <= dn <= UD_LANE_WIN[1] or abs(node[2] - at[2]) > 6.0:
+                errors.append(f"{label}: the stand is {dn:.1f} yd from its lane (want {UD_LANE_WIN[0]:.0f}-{UD_LANE_WIN[1]:.0f}, same floor)")
+            if math.hypot(float(r['x']) - node[0], float(r['y']) - node[1]) > 30.0 and _ud_lane_dist((float(r['x']), float(r['y'])), lane) > 1.5:
+                errors.append(f"{label}: the row's centre is not on the loop")
+            nxt = steps.get((leg, q + 1))
+            if not nxt or nxt['kind'] != 'wait_clear' or int(nxt['timeout_s']) < 120 or float(nxt['radius']) <= 0:
+                errors.append(f"{label}: the patroller's stand pull is not followed by a wait_clear of 120 s or more")
+            # nothing else within the clearance of the stand
+            for s in living_now:
+                if s['guid'] in guids or s['path'] or abs(s['z'] - at[2]) >= 8.0:
+                    continue
+                if math.hypot(at[0] - s['x'], at[1] - s['y']) < UD_OTHER_CLEAR:
+                    errors.append(f"{label}: the stand is {math.hypot(at[0] - s['x'], at[1] - s['y']):.1f} yd from the living {s['entry']} {s['guid']} (want {UD_OTHER_CLEAR:.0f} or more)")
+        else:
+            units_here = [by_guid[g] for g in guids]
+            ds = [(math.hypot(at[0] - u['x'], at[1] - u['y']), u) for u in units_here if abs(u['z'] - at[2]) < 8.0]
+            if not ds:
+                errors.append(f"{label}: no unit of the row is on the stand's floor")
+                continue
+            dn, tgt = min(ds, key=lambda t: t[0])
+            if not UD_SHOT[0] <= dn <= UD_SHOT[1]:
+                errors.append(f"{label}: its stand is {dn:.1f} yd from the nearest unit (want {UD_SHOT[0]:.0f}-{UD_SHOT[1]:.0f})")
+            for s in living_now:
+                if s['guid'] in guids or s['path'] or abs(s['z'] - at[2]) >= 8.0:     # a patroller is not at its spawn: the lane rules read it
+                    continue
+                d = math.hypot(at[0] - s['x'], at[1] - s['y'])
+                if d < UD_OTHER_CLEAR:
+                    errors.append(f"{label}: the stand is {d:.1f} yd from the living {s['entry']} {s['guid']} (want {UD_OTHER_CLEAR:.0f} or more)")
+                if abs(tgt['z'] - s['z']) < 8.0 and math.hypot(tgt['x'] - s['x'], tgt['y'] - s['y']) < UD_JOIN:
+                    errors.append(f"{label}: the living {s['entry']} {s['guid']} stands under {UD_JOIN:.1f} yd from the unit the stand shoots first ({tgt['guid']}): it would join")
+            cx = float(r['x']); cy = float(r['y'])
+            for s in living_now:
+                if s['guid'] not in guids and str(s['entry']) in r['entries'].split(',') and abs(s['z'] - float(r['z'])) < 8.0 \
+                        and math.hypot(cx - s['x'], cy - s['y']) <= float(r['radius']):
+                    errors.append(f"{label}: the row's circle holds the living {s['entry']} {s['guid']} of no unit row of it")
+            for g in guids:
+                u = by_guid[g]
+                if math.hypot(cx - u['x'], cy - u['y']) > float(r['radius']) + 0.5:
+                    errors.append(f"{label}: its unit {g} is {math.hypot(cx - u['x'], cy - u['y']):.1f} yd from the row's centre (radius {float(r['radius']):.1f})")
+        for s in citizens:
+            if abs(s['z'] - at[2]) <= 8.0 and math.hypot(at[0] - s['x'], at[1] - s['y']) < UD_CITIZEN:
+                errors.append(f"{label}: the stand is under {UD_CITIZEN:.0f} yd from the citizen {s['guid']}")
+        for s in living_now:
+            if s['path'] and s['guid'] not in guids and abs(s['z'] - at[2]) <= 10.0 and not patrols:
+                d = _ud_lane_dist(at, paths[s['path']])
+                if d < UD_LANE_CLEAR and abs(paths[s['path']][0][2] - at[2]) < 10.0:
+                    errors.append(f"{label}: the stand is {d:.1f} yd from the lane {s['path']} of the living {s['entry']} {s['guid']} (want {UD_LANE_CLEAR:.0f} or more)")
+    # (2) the walks of a stand-pull block: complete on the navmesh, and 20 yd or more from every living unit (the first walk of a block starts at the spot
+    # of the fight before it and is excepted); the moves right after a leg's last stand pull are walks of the block (the rest of leg 0, two moves of leg 1)
+    if hops is not None:
+        legs_with = sorted({k[0] for k in stands})
+        for leg in legs_with:
+            last_stand_pull = max(k[1] for k in order if k[0] == leg and steps[k]['kind'] == 'pull' and int(steps[k]['flags']) & 8192)
+            tail, n = [], 0
+            for (lg, q) in order:
+                if lg != leg or q <= last_stand_pull:
+                    continue
+                if steps[(lg, q)]['kind'] != 'move':
+                    break
+                if leg == 1 and n >= 2:
+                    break
+                n += 1
+                tail.append((lg, q))
+            walks = [k for k in order if k[0] == leg and steps[k]['comment'] == 'path to the pull stand'] + tail
+            for key in walks:
+                h = hops.get(key)
+                if not h and steps[key]['comment'] == 'path to the pull stand':
+                    back = [steps[k] for k in order if k[0] == key[0] and k[1] < key[1] and steps[k]['comment'] == 'pull stand']
+                    if back and math.dist(pos(back[-1]), pos(steps[key])) < 0.01:
+                        continue                                # the stand of the pull before: no walk
+                if not h or h[0] != 'complete' or h[2] > 1.0:
+                    errors.append(f"leg {key[0]} seq {key[1]}: its walk is not a complete navmesh walk ({h[:3] if h else 'not probed'})")
+                    continue
+                prev = steps.get((key[0], key[1] - 1))
+                if steps[key]['comment'] == 'path to the pull stand' and (prev is None or not (
+                        prev['kind'] in ('wait_clear', 'rest') or prev['comment'] == 'pull stand' or prev['kind'] == 'pull' and int(prev['flags']) & 8192)):
+                    continue                                    # the first walk of a block: it starts at the fight before it
+                for s in living(key):
+                    if s['path']:
+                        continue
+                    for i in range(len(h[3]) - 1):
+                        a, b = h[3][i], h[3][i + 1]
+                        if abs(s['z'] - min(a[2], b[2])) > 8.0 and abs(s['z'] - max(a[2], b[2])) > 8.0:
+                            continue
+                        d = _ud_seg_dist((s['x'], s['y']), a, b)
+                        if d < UD_WAKE:
+                            errors.append(f"leg {key[0]} seq {key[1]}: its walk passes {d:.1f} yd from the living {s['entry']} {s['guid']} (want {UD_WAKE:.0f} or more)")
+                            break
+    # (3) every stand is a listed mesh point
+    if mesh is not None:
+        for key in stands:
+            m = mesh.get(key)
+            at = pos(steps[key])
+            if not m or max(abs(m[1] - at[0]), abs(m[2] - at[1]), abs(m[3] - at[2])) > 0.002 or m[4] > UD_MESH_MOVE_MAX:
+                errors.append(f"leg {key[0]} seq {key[1]}: the stand {at} is not on the navmesh list as a point within {UD_MESH_MOVE_MAX} yd")
+    return errors
+
+
+def test_stratholme_undead_live_fix():
+    """TBF #1017: the first live run of stratholme_undead stopped at step 96. 2026_12_09_00 rewrites leg 0 (the street, old rows 11-20, 30, 31),
+    leg 1 (the hall's entry and the pool room) and leg 3 (the pair of old row 18 goes to leg 1) and snaps the move points of the other legs. The
+    rules: _ud_errors (every pack and patroller of the street and of the hall's entry is a stand pull from a mesh point that keeps the pack's
+    distances, a rest before it, a wait after a patroller, complete walks 20 yd off every living unit, a unit in one pull row), the pool room's
+    walk not through the liquid the run refused, every move point of the plan within 0.5 yd of the mesh, the old leg 3 pair not walked into,
+    the header counts, and the migration idempotent and leg-scoped. Without the migration the rules run on the plan's own rows and fail."""
+    problems = []
+    base = os.path.join(ROOT, 'sql', 'world', UD_BASE)
+    mig = os.path.join(ROOT, 'sql', 'world', UD_MIG)
+    files = [base] + ([mig] if os.path.exists(mig) else [])
+    steps, units, counts = _ud_replay(files)
+    mesh = {(int(a[0]), int(a[1])): (a[2], float(a[3]), float(a[4]), float(a[5]), float(a[6]), float(a[7])) for a in _ud_tsv(UD_MESH)}
+    hops = {(int(a[0]), int(a[1])): (a[2], float(a[3]), float(a[4]), [tuple(map(float, p.split(','))) for p in a[5].split()])
+            for a in _ud_tsv(UD_HOPS)}
+    problems += _ud_errors(steps, units, mesh, hops)
+    # the plan has stand pulls at all (the base has none): the street's pulls after leg 0 row 10 and the hall entry's
+    leg0 = [steps[k] for k in sorted(steps) if k[0] == 0 and k[1] > 10 and steps[k]['kind'] == 'pull']
+    plain = [r['comment'] for r in leg0 if not int(r['flags']) & 8192]
+    if plain:
+        problems.append(f'leg 0 pulls after row 10 that are not stand pulls: {plain[:4]}')
+    if not os.path.exists(mig):
+        return [f'{UD_MIG} is missing'] + problems
+    text = open(mig, encoding='utf-8').read()
+    # scope: legs 0, 1 and 3 are deleted and rewritten once per table, nothing else is deleted
+    for t in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+        found = sorted(int(m.group(1)) for m in re.finditer(r"DELETE FROM `%s` WHERE `plan` = 'stratholme_undead' AND `leg` = (\d+);" % t, text))
+        if found != [0, 1, 3]:
+            problems.append(f'{UD_MIG} deletes legs {found} of {t} (it rewrites legs 0, 1 and 3 once each)')
+    if re.search(r"DELETE FROM `ai_dungeon_(?:plan|leg|boss)`", text):
+        problems.append(f'{UD_MIG} deletes plan, leg or boss rows (it is leg-scoped)')
+    again, units2, _c2 = _ud_replay(files + [mig])
+    key = lambda us: sorted((int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry'])) for u in us)
+    if (again, key(units2)) != (steps, key(units)):
+        problems.append(f'{UD_MIG} is not idempotent (running it twice changes the rows)')
+    # the other legs are the base's own, bar the snapped moves (0.25-1.0 yd)
+    base_steps, base_units, _bc = _ud_replay([base])
+    for k, r in steps.items():
+        if k[0] in (2, 4, 5):
+            b = base_steps.get(k)
+            same = b is not None and all(r[c] == b[c] for c in r if c not in ('x', 'y', 'z'))
+            if not same or (r['kind'] != 'move' and (r['x'], r['y'], r['z']) != (b['x'], b['y'], b['z'])) or \
+                    math.dist((float(r['x']), float(r['y']), float(r['z'])), (float(b['x']), float(b['y']), float(b['z']))) > 1.1:
+                problems.append(f'leg {k[0]} seq {k[1]} differs from the base plan beyond a snapped move point')
+    if sorted(k for k in steps if k[0] in (2, 4, 5)) != sorted(k for k in base_steps if k[0] in (2, 4, 5)):
+        problems.append('legs 2, 4 and 5 lost or gained rows')
+    for leg in (2, 4, 5):
+        if key([u for u in units if int(u['leg']) == leg]) != key([u for u in base_units if int(u['leg']) == leg]):
+            problems.append(f'leg {leg} unit rows differ from the base plan')
+    # the pack of old leg 3 row 18 (the pair 10413/10464, 'the pack of step 159') is pulled in leg 1 before the entry's walk, and leg 3 has no row for it
+    pair = {20053934, 20054413}
+    spawns, _paths = P.read_spawns(329)
+    pair_keys = set()
+    for u in units:
+        for s in spawns:
+            if s['guid'] in pair and s['entry'] == int(u['entry']) and math.hypot(s['x'] - float(u['x']), s['y'] - float(u['y'])) <= 0.6:
+                pair_keys.add((int(u['leg']), int(u['seq'])))
+    if len(pair_keys) != 1 or next(iter(pair_keys))[0] != 1:
+        problems.append(f"the pair 10413/10464 of old leg 3 row 18 is in pull rows {sorted(pair_keys)} (one row, in leg 1)")
+    else:
+        pk = next(iter(pair_keys))
+        entry_moves = [k for k in steps if k[0] == 1 and steps[k]['kind'] == 'move' and 3780.0 <= float(steps[k]['x']) <= 3835.0 and float(steps[k]['y']) < -3598.0 and
+                       steps[k]['comment'] == 'approach path']
+        for k in entry_moves:
+            if k < pk:
+                problems.append(f"leg 1 seq {k[1]} ({steps[k]['x']} {steps[k]['y']}) walks into the hall's entry before the pair is pulled")
+    # the pool room (old leg 1 rows 61-66): no walk after the door row passes the liquid the run refused at 3834.9 -3504.8
+    door = max(k for k in steps if k[0] == 1 and steps[k]['kind'] == 'wait_object')
+    for k in sorted(steps):
+        if k[0] != 1 or k <= door or steps[k]['kind'] != 'move':
+            continue
+        h = hops.get(k)
+        if not h:
+            problems.append(f'leg 1 seq {k[1]} after the door row has no probed walk')
+            continue
+        d = min(_ud_seg_dist(UD_POOL_WET, h[3][i], h[3][i + 1]) for i in range(len(h[3]) - 1)) if len(h[3]) > 1 else \
+            math.hypot(UD_POOL_WET[0] - h[3][0][0], UD_POOL_WET[1] - h[3][0][1])
+        if d < 3.0 or h[0] != 'complete':
+            problems.append(f'leg 1 seq {k[1]}: its walk from the south rim passes {d:.1f} yd from the liquid at {UD_POOL_WET} (the run refused it)')
+    # every move point of the plan is listed and within 0.5 yd of the mesh
+    for key_, r in sorted(steps.items()):
+        if r['kind'] != 'move':
+            continue
+        m = mesh.get(key_)
+        if not m or max(abs(m[1] - float(r['x'])), abs(m[2] - float(r['y'])), abs(m[3] - float(r['z']))) > 0.002:
+            problems.append(f'leg {key_[0]} seq {key_[1]}: the move point is not on the mesh list')
+        elif m[4] > UD_MESH_MOVE_MAX:
+            problems.append(f'leg {key_[0]} seq {key_[1]}: the move point is {m[4]:.2f} yd off the mesh (want {UD_MESH_MOVE_MAX} or less)')
+    for key_ in mesh:
+        if key_ not in steps or steps[key_]['kind'] != 'move':
+            problems.append(f'the mesh list has a point for leg {key_[0]} seq {key_[1]}, which is not a move row')
+    # the loader's own checks (tools/test_dungeon_plan_rows.cpp) on every row after the migration: none refused
+    if shutil.which('g++') is not None:
+        with tempfile.TemporaryDirectory() as work:
+            tsv = os.path.join(work, 'rows.tsv')
+            with open(tsv, 'w') as out:
+                out.write('\t'.join(['P', 'stratholme_undead', '329']) + '\n')
+                for key_, st in sorted(steps.items()):
+                    out.write('\t'.join(['S', 'stratholme_undead', str(st['leg']), str(st['seq']), st['kind'], str(st['entry']),
+                                         f"{float(st['x']):.3f}", f"{float(st['y']):.3f}", f"{float(st['z']):.3f}",
+                                         f"{float(st['radius']):.3f}", str(st['item']), str(st['param']), str(st['flags']),
+                                         str(st['timeout_s']), str(st['entries'])]) + '\n')
+            binary = os.path.join(work, 'test_dungeon_plan_rows')
+            subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', os.path.join(REPO, 'tools', 'test_dungeon_plan_rows.cpp'),
+                            '-o', binary], check=True)
+            with open(tsv) as stdin:
+                run = subprocess.run([binary], stdin=stdin, capture_output=True, text=True)
+            lines = run.stdout.strip().splitlines()
+            if run.returncode or not lines or not lines[-1].startswith('rows ') or not lines[-1].endswith(' refused 0'):
+                problems.append(f"the loader refused rows of the plan after the migration: {run.stdout.strip()[:400]}")
+    # the header counts
+    head = None
+    for line in text.splitlines():
+        if line.startswith('-- stratholme_undead: map '):
+            head = line
+    mm = re.match(r'-- stratholme_undead: map 329, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
+    if not mm or tuple(int(x) for x in mm.groups()) != counts:
+        problems.append(f'the header {head!r} does not say the replayed counts {counts}')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2230,6 +2587,11 @@ def main():
     problems = test_dire_maul_east_camp_fix()
     print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_stratholme_undead_live_fix()
+    print('stratholme_undead live fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems[:20]:
         print('   ', problem)
     bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
