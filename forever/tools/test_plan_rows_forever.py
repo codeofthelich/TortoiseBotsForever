@@ -2227,8 +2227,11 @@ def _sl_seg_dist(p, a, b):
     return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
 
 
+SL_JOIN_YD = 16.5   # a pulled unit's neighbours within this (3D) come with it: the live run's group 2 drew a unit 16.0 yd away
+
+
 def _sl_formations_touch(guids, by_guid, form):
-    """True when the formations of a pull row stand within 12 yd of one another (a chain): they wake together, so one stand pull takes all."""
+    """True when the formations of a pull row stand within SL_JOIN_YD of one another (a chain): they wake together, so one stand pull takes all."""
     groups = collections.defaultdict(list)
     for g in guids:
         if g in form:
@@ -2238,21 +2241,19 @@ def _sl_formations_touch(guids, by_guid, form):
     while todo:
         a = todo.pop()
         for b in names:
-            if b not in seen and any(math.hypot(u['x'] - v['x'], u['y'] - v['y']) <= 12.0 for u in groups[a] for v in groups[b]):
+            if b not in seen and any(math.hypot(u['x'] - v['x'], u['y'] - v['y']) <= SL_JOIN_YD for u in groups[a] for v in groups[b]):
                 seen.add(b)
                 todo.append(b)
     return len(seen) == len(names)
 
 
-# In-shot distance (yd) held for four patrollers instead of SL_OTHER_CLEAR (25): the nearest living pack to the lane stretch in shot of
+# In-shot distance (yd) held for three patrollers instead of SL_OTHER_CLEAR (25): the nearest living pack to the lane stretch in shot of
 # the stand. {patroller guid: (yd, reason)}; the planner's numbers, each pulled from the first stand its search found.
 SL_IN_SHOT_WAIVE = {
     20053676: (18.0, 'the south ghoul 20053676 is the patroller closest to the arrival: after group 1 no stand passes at 25 yd (0 of its candidates), '
                      '4 do at 18 yd; pulling it from the second stand (seq 8) keeps its lane off the later stands of groups 2 and 3'),
     20053650: (18.0, 'the loop ghoul 20053650 at 25 yd leaves only stands 5.3 yd from the Eye\'s lane (803008360, seq 17-20); at 18 yd the stand is 11.1 yd '
                      'from it, a closer shot at a pack 18-25 yd from its lane against a stand 6 yd nearer a live patrol'),
-    20053290: (18.0, 'the ghoul 20053290 at 25 yd is feasible only after the south pair 20053587 is dead, which puts the road stands of seq 98-102 '
-                     '12-17 yd from its live lane; at 18 yd it is pulled before them'),
     20054227: (20.0, 'the roamer 20054227 of group 27 runs a loop past groups 29 and 30; at 25 yd no stand exists (0) until they are dead, and they '
                      'are only pullable after group 27 (82 stands at 20 yd): a deadlock the 20 yd shot breaks (48 stands at 20 yd)'),
 }
@@ -2418,8 +2419,8 @@ SL_LANE_FLOOR.update({
     (15, 803008360): 9.0, (17, 803008360): 11.0, (20, 803008360): 11.0, (22, 803008360): 15.5,
     (35, 800539430): 24.0, (39, 800539430): 22.0, (52, 800536740): 23.5, (69, 803008370): 21.0,
     (71, 803008370): 14.5, (73, 800532990): 18.5, (73, 800539530): 17.5, (73, 803008370): 15.0,
-    (174, 800540810): 23.5, (183, 800540660): 23.0, (183, 800540830): 19.0, (187, 800540660): 21.5,
-    (187, 800540830): 22.5, (192, 800540830): 21.0,
+    (170, 800540810): 23.5, (179, 800540660): 23.0, (179, 800540830): 19.0, (183, 800540660): 21.5,
+    (183, 800540830): 22.5, (188, 800540830): 21.0,
 })
 # SL_LANE_FLOOR end
 # One written reason per exemption (row, lane), from the planner's own numbers; every SL_LANE_FLOOR entry needs one.
@@ -2503,28 +2504,99 @@ SL_LANE_WHY = {
     (73, 803008370): ('the stand of the pull at seq 74 (pull group 35 (road)) is 15.1 yd from lane 803008370 (patroller 20300837, pulled at '
         "seq 78): e2 has 15 valid stands by then but every walk to one passes within the planner's hard floors of a living pack "
         '(16 yd) or lane (5 yd) from the stand before, so the first clean one is its pull at seq 78'),
-    (174, 800540810): ('the stand of the pull at seq 175 (post-boss hall north trio (20054077)) is 23.8 yd from lane 800540810 (patroller '
-        '20054081, pulled at seq 179): g24 cannot be pulled before: with the 3 pulls before this row dead, none of its 511 '
+    (170, 800540810): ('the stand of the pull at seq 171 (post-boss hall north trio (20054077)) is 23.8 yd from lane 800540810 (patroller '
+        '20054081, pulled at seq 175): g24 cannot be pulled before: with the 3 pulls before this row dead, none of its 511 '
         'candidate stands passes the stand rules (blocked by post-boss hall north trio (20054077) (201 of 511), lane 800540830 '
         '(185 of 511), lane 800540660 (165 of 511))'),
-    (183, 800540660): ('the stand of the pull at seq 184 (post-boss hall west pair (20054067)) is 23.2 yd from lane 800540660 (patroller '
-        '20054066, pulled at seq 193): pa cannot be pulled before: with the 5 pulls before this row dead, none of its 331 '
+    (179, 800540660): ('the stand of the pull at seq 180 (post-boss hall west pair (20054067)) is 23.2 yd from lane 800540660 (patroller '
+        '20054066, pulled at seq 189): pa cannot be pulled before: with the 5 pulls before this row dead, none of its 331 '
         'candidate stands passes the stand rules (blocked by lane 800540830 (277 of 331), group 26 (129 of 331), post-boss hall '
         'west pair (20054067) (100 of 331))'),
-    (183, 800540830): ('the stand of the pull at seq 184 (post-boss hall west pair (20054067)) is 19.5 yd from lane 800540830 (patroller '
-        '20054083, pulled at seq 198): pb cannot be pulled before: with the 5 pulls before this row dead, none of its 350 '
+    (179, 800540830): ('the stand of the pull at seq 180 (post-boss hall west pair (20054067)) is 19.5 yd from lane 800540830 (patroller '
+        '20054083, pulled at seq 194): pb cannot be pulled before: with the 5 pulls before this row dead, none of its 350 '
         'candidate stands passes the stand rules (blocked by lane 800540660 (324 of 350), group 26 (172 of 350), post-boss hall '
         'west pair (20054067) (133 of 350))'),
-    (187, 800540660): ('the stand of the pull at seq 188 (pull group 26) is 21.9 yd from lane 800540660 (patroller 20054066, pulled at seq '
-        '193): pa cannot be pulled before: with the 6 pulls before this row dead, none of its 331 candidate stands passes the '
+    (183, 800540660): ('the stand of the pull at seq 184 (pull group 26) is 21.9 yd from lane 800540660 (patroller 20054066, pulled at seq '
+        '189): pa cannot be pulled before: with the 6 pulls before this row dead, none of its 331 candidate stands passes the '
         'stand rules (blocked by lane 800540830 (277 of 331), group 26 (129 of 331), group 27 (79 of 331))'),
-    (187, 800540830): ('the stand of the pull at seq 188 (pull group 26) is 22.9 yd from lane 800540830 (patroller 20054083, pulled at seq '
-        '198): pb cannot be pulled before: with the 6 pulls before this row dead, none of its 350 candidate stands passes the '
+    (183, 800540830): ('the stand of the pull at seq 184 (pull group 26) is 22.9 yd from lane 800540830 (patroller 20054083, pulled at seq '
+        '194): pb cannot be pulled before: with the 6 pulls before this row dead, none of its 350 candidate stands passes the '
         'stand rules (blocked by lane 800540660 (324 of 350), group 26 (172 of 350), group 27 (50 of 350))'),
-    (192, 800540830): ('the stand of the pull at seq 193 (patrol hall guardsman (20054066)) is 21.5 yd from lane 800540830 (patroller '
-        "20054083, pulled at seq 198): pb has 271 valid stands by then but every walk to one passes within the planner's hard "
-        'floors of a living pack (16 yd) or lane (5 yd) from the stand before, so the first clean one is its pull at seq 198'),
+    (188, 800540830): ('the stand of the pull at seq 189 (patrol hall guardsman (20054066)) is 21.5 yd from lane 800540830 (patroller '
+        "20054083, pulled at seq 194): pb has 271 valid stands by then but every walk to one passes within the planner's hard "
+        'floors of a living pack (16 yd) or lane (5 yd) from the stand before, so the first clean one is its pull at seq 194'),
 }
+
+
+# TBF #1004 round 4: the joiner rule. A pulled unit's neighbours within SL_JOIN_YD (3D) come with it (the live run's group 2 drew a unit 16.0 yd
+# away): at every stand pull of leg 0 (a patroller's pull is covered by the in-shot rule) no living hostile unit outside the row may stand
+# within that distance of one of the row's units, unless it is pinned here with a reason. Formations are atomic, and the distance is
+# the same both ways, so a pair of groups 12-16 yd apart cannot be pulled apart by order: the row owns the neighbour (the south pair of
+# group 36), or the pair is pinned. {lowest unit guid of the row: {joiner guid: reason}}.
+SL_JOINERS = {
+    20052191: {
+        20053143: ('group 3\'s formation member 20053143 stands 12.3 yd from group 2; a formation is atomic, so pulling group 3 first draws '
+                   'the same units: group 2 (7) goes first and brings 1 of group 3'),
+        20053594: ('the loose 10405 20053594 stands 16.0 yd from group 2 (3.7 yd from group 3\'s members): the live run saw it join group 2\'s '
+                   'fight; it belongs to group 3\'s spot, where it is pulled'),
+    },
+    20054075: {
+        20054073: 'the camp middle trio\'s 20054073 stands 14.7 yd from the south trio; the trios 12-16 yd apart wake together, the order draws the fewest',
+        20054087: 'the middle trio\'s 20054087 stands 15.9 yd from the south trio: same chain of formations 12-16 yd apart',
+        20054180: 'the east pair\'s 20054180 (a 10424 of the hall side) stands 11.5 yd from the south trio, pulled after it',
+    },
+    20054079: {
+        20054073: 'the middle trio\'s 20054073 stands 16.2 yd from the east pair (the pair 11.5 yd from the south trio, 12.0 from the middle)',
+        20054074: 'the middle trio\'s 20054074 stands 12.0 yd from the east pair: the pair is the middle of a chain of three formations',
+        20054087: 'the middle trio\'s 20054087 stands 13.4 yd from the east pair',
+    },
+    20054073: {
+        20054069: 'the north trio\'s 20054069 stands 14.6 yd from the middle trio, which is the last of the chain before it',
+    },
+    20054067: {
+        20054066: 'the hall patroller 20054066 spawns 6.6 yd from the west pair and runs a lane that needs the pair dead (in-shot rule) before its own pull',
+        20054083: 'the hall patroller 20054083 spawns 4.2 yd from the west pair and its pull needs the pair and group 26 dead (in-shot rule)',
+    },
+    20054221: {
+        20054224: 'the 10424 20054224 of the next block (old groups 39-41, an unchecked old row) stands 14.1 yd from group 30',
+    },
+}
+
+
+def _sl_joiners(steps, units):
+    """The joiner rule above: every unpinned joiner, every stale pin and every pin without a reason of its own."""
+    import plan_clearance as PC
+    spawns, _paths = PC.P.read_spawns(329)
+    spawns = [s for s in spawns if s['guid'] < PC.POOL_GUID and s['entry'] not in SL_NEUTRAL]
+    owner, per_row = PC.owners_of(units, spawns)
+    by = {s['guid']: s for s in spawns}
+    approach = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'approach path' and k[1] > 159), default=None)
+    problems, seen = [], set()
+    for q, guids in sorted(per_row.items()):
+        r = steps[q]
+        if q[0] != 0 or not int(r['flags']) & 8192 or (approach and q >= approach) or any(by[g]['path'] for g in guids):
+            continue
+        mem = [by[g] for g in guids]
+        key = min(guids)
+        seen.add(key)
+        found = set()
+        for sp_ in spawns:
+            o = owner.get(sp_['guid'])
+            if sp_['guid'] in guids or (o is not None and o < q):
+                continue
+            if min(math.dist((sp_['x'], sp_['y'], sp_['z']), (m['x'], m['y'], m['z'])) for m in mem) <= SL_JOIN_YD:
+                found.add(sp_['guid'])
+        pinned = SL_JOINERS.get(key, {})
+        for g in sorted(found - set(pinned)):
+            problems.append(f"seq {q[1]} ({r['comment'][:36]}): the living {by[g]['entry']} {g} stands within {SL_JOIN_YD} yd of its units and no row owns it")
+        for g in sorted(set(pinned) - found):
+            problems.append(f"seq {q[1]}: SL_JOINERS pins {g} for the row of unit {key}, which is no joiner now")
+    for key in sorted(set(SL_JOINERS) - seen):
+        problems.append(f"SL_JOINERS has a row of unit {key} that is no stand pull of leg 0")
+    reasons = [w for d_ in SL_JOINERS.values() for w in d_.values()]
+    if any(len(w) < 60 for w in reasons) or len(set(reasons)) != len(reasons):
+        problems.append('a SL_JOINERS pin has no reason of its own')
+    return problems
 
 
 def _sl_clearance(steps, units, hop_rows):
@@ -2558,6 +2630,7 @@ def test_stratholme_live_pulls_fix():
     mesh, hops = _sl_mesh(), _sl_hops()
     problems += _sl_errors(steps, units, mesh, hops)
     problems += _sl_clearance(steps, units, hops)
+    problems += _sl_joiners(steps, units)
     if set(SL_LANE_FLOOR) != set(SL_LANE_WHY) or any(len(w) < 100 for w in SL_LANE_WHY.values()) or len(set(SL_LANE_WHY.values())) != len(SL_LANE_WHY):
         problems.append('SL_LANE_FLOOR and SL_LANE_WHY differ in their keys, or an exemption has no written reason of its own')
     if not os.path.exists(mig):
