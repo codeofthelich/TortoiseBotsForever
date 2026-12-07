@@ -2353,12 +2353,10 @@ def _ud_errors(steps, units, mesh=None, hops=None):
 
 
 # plan_clearance.py (the shared check of TBF #1004): every walk 15 yd and every stand 25 yd off every living pack and patrol lane, in plan order,
-# legs 0 and 1 (the street and the hall; the plan's later legs are the old plan's and are not held to it). One exception, recorded with its floor:
-# the arrival courtyard's only way out (leg 0 seq 5-8, the moves of the old plan) passes Magistrate Barthilas (boss 10435, 3663.2 -3619.1): on the
-# navmesh no route out of the courtyard keeps 8 yd from him, and the first live run walked it (steps 2-12) without a fight.
-UD_BARTHILAS = 'the arrival courtyard\'s only way out passes boss 10435 (3663.2 -3619.1): no route on the navmesh keeps 8 yd off him; the first live run walked these moves unharmed'
-UD_WAIVE = {(0, 5, 'pack', 20054237): (7.5, UD_BARTHILAS), (0, 6, 'pack', 20054237): (7.0, UD_BARTHILAS),
-            (0, 7, 'pack', 20054237): (3.5, UD_BARTHILAS), (0, 8, 'pack', 20054237): (3.5, UD_BARTHILAS)}
+# legs 0 and 1 (the street and the hall; the plan's later legs are the old plan's and are not held to it). No waiver: the old plan's moves out of the
+# arrival courtyard passed Magistrate Barthilas (boss 10435, 3663.2 -3619.1) at 3.7 yd, and he wakes for a player within 10 yd (the instance script
+# makes him non-attackable, classic_boss_magistrate_barthilas clears it at 10 yd), so the walk goes north of him, 16 yd off.
+UD_WAIVE = {}
 
 
 def _ud_clearance(steps, units, hops):
