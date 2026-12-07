@@ -164,6 +164,26 @@ right after the point that reaches it (the camps at -22..-33 and -79..-95 from s
 rows at the end of the leg are gone. Leg 0's pull group 44 (11452/11453 at -80..-93 -464) is pulled from a stand 22.4 yd off
 at -115.0 -458.5 (it was pulled at 0 yd; its rogues are the likely source of the stray 11452 at step 162).
 
+Dire Maul West's `2026_12_09_00` migration (issue #1005, the first live run, a level-60 party of five on forever-test4) rewrites leg 0
+and moves 15 points of the other legs. The plan's first point (-91.25 208.19) is the spawn and corner node of Ironbark Protector 20300036;
+the world DB (and the pinned `spawns-map429.tsv` / `paths-map429.tsv`) has eight Protectors 11459 (elite, level 57-59, health
+4 234 x 6 at level 59, melee 361-467 every 2 s, Trample, Knock Away and a third spell), all on waypoint paths, none in a formation, no
+script that wakes the treants (the treant and guardian groups, 11458/14303, link only to each other). The outer ring (20300036 SW,
+20084243 NW, 20300038 NE, 20300037 SE; counter-clockwise, x -92..120, y 208..344, 689 yd, about 248 s a lap at walk speed 2.78 yd/s) and
+the inner ring (20300040 SE, 20300039 NE, 20084244 NW, 20300041 SW; clockwise, x -83..113, y 221..331, 610 yd, 220 s) lie 13 yd apart,
+so a party in the courtyard is inside the aggro ring of several at once; the run met two at arrival (11 895 and 13 820 health left)
+and wiped. Leg 0 now opens on an arrival stand in the south corridor (-74 184 -3.43; on the navmesh, 25.8 yd by path from the entrance
+trigger point; 24.2 yd from the outer south lane, 37 yd from the inner one, 50 yd from the treants), pulls the four outer Protectors
+one at a time from it (stand pull 8192, clearance 30 yd, one patrol unit row on each spawn, a full rest before each stand), then the
+four inner Protectors from a stand at -60 196 (25 yd from the inner south lane; it is 12 yd from the outer lane, so the outer ring
+dies first), and only then the treants (old pull group 2). The old pulls at the corners (pull groups 0, 1, 10, 11, 31-34) are gone, with
+three path rows where they stood. A level-60 party of five is expected to beat one Protector at a time (about 25 000 health against the
+damage dealers' 20-25 s; the tank's 8.4 k health against 200-450 damage a second before the healer), not two or more together; if
+the tank dies in a lone fight the party's gear, not the plan, is what to raise. Every plan point (439) was read against the v16 tiles
+of map 429 (nearest walkable point) and every hop between consecutive points is a complete path; the 15 points 0.4-1.5 yd off the floor or
+the mesh are snapped. `test_plan_rows_forever.py` (`dire_maul_west protectors`) checks the stands' distances to every live lane, the
+order, the rests, the unit rows, the snapped points and the idempotent replay.
+
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
 Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),
 so their bytes, including headers, remain unchanged. The additive migration
