@@ -2145,6 +2145,7 @@ DMW_PROTECTORS = {20300036: 'outer', 20084243: 'outer', 20300038: 'outer', 20300
                   20300040: 'inner', 20300039: 'inner', 20084244: 'inner', 20300041: 'inner'}
 DMW_AGGRO_YD = 22.0      # level 57-59 elites against a level-60 party: 17-19 yd; nothing live may be closer than this to a stand
 DMW_SHOT_MAX_YD = 29.0   # the own lane must pass within this of the stand (a ranged pull's shot of about 34 yd less the margins)
+DMW_LAP_S = {'outer': 248, 'inner': 220}  # patrol lap of each ring in s (2.78 yd/s); a Protector pull row times out above it
 DMW_SEEN_YD = 55.0       # a stand-pull row's centre is at most this far from its stand (the run reads a point within 60)
 # Points the navmesh nearest-point read (v16 tiles of the test box, 2026-12-07) put 0.4-1.5 yd off the floor or the mesh, and
 # where they are now: (leg, seq of the base plan) -> (x, y, z) before, after.
@@ -2251,6 +2252,8 @@ def dmw_protector_errors(steps, units):
             errors.append(f'Protector {guid}: unit role {u["role"]!r}, not patrol (it walks a waypoint path)')
         if sum(1 for v in units if (int(v['leg']), int(v['seq'])) == key) != 1:
             errors.append(f'Protector {guid}: its row {key} holds more than its own unit row')
+        if not 260 <= int(row['timeout_s']) <= 600:
+            errors.append(f'Protector {guid} (seq {key[1]}) has timeout_s {row["timeout_s"]}: it must be 260-600 s, above the {DMW_LAP_S["outer"]} s outer lap, so a stuck or missing Protector ends the step')
         if not int(row['flags']) & 8192:
             errors.append(f'Protector {guid} (seq {key[1]}) is not a stand pull (flag 8192): a plain pull walks the party into its lane')
             continue
