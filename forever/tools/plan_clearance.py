@@ -10,8 +10,8 @@ pulls the last of the patrollers on it. Pool alternates (guid >= 25000000) share
 
 For every position row inside `scope` (default: every row):
   * a `move` row (a walk): the hop from the party's last spot (the previous move or boss row; a stand pull does not move the
-    party) to the row is sampled every `step_yd` and must stay `walk_yd` (default 15) or more from every living pack unit on the
-    same storey (z within `dz`) and from every living lane (lane points every `step_yd`, same storey). The hop is the navmesh walk
+    party) to the row (and the walk into a plain pull, which is a walk into its own pack: the pull's own units and lanes are left out) is sampled every `step_yd` and must stay `walk_yd` (default 15) or more from every living pack unit on the
+    same storey (z within `dz`) and from every living lane (lane points every `step_yd`, same storey); distances are 3D. The hop is the navmesh walk
     when `hops` has it ({(leg, seq): [(x, y, z)]}), else the straight line;
   * a stand (the `move` right before a stand pull, flag 8192, with at most a rest between): the point must stay `stand_yd`
     (default 25) or more from every living pack unit and lane except the pull's own units and their lanes (the stand rules own
@@ -113,7 +113,7 @@ def clearance_errors(steps, units, map_id, walk_yd=15.0, stand_yd=25.0, hops=Non
                 continue
             if not (lo[0] <= s['x'] <= hi[0] and lo[1] <= s['y'] <= hi[1]):
                 continue
-            best = min((math.hypot(s['x'] - p[0], s['y'] - p[1]) for p in points if abs(p[2] - s['z']) <= dz), default=1e9)
+            best = min((math.dist((s['x'], s['y'], s['z']), p) for p in points if abs(p[2] - s['z']) <= dz), default=1e9)
             floor = waive.get((q[0], q[1], 'pack', s['guid']), (None,))[0]
             if best < limit and (floor is None or best < floor):
                 errors.append(f"leg {q[0]} seq {q[1]} {what}: {best:.1f} yd from the living {s['entry']} {s['guid']} (want {limit:.0f} or more)")
@@ -126,7 +126,7 @@ def clearance_errors(steps, units, map_id, walk_yd=15.0, stand_yd=25.0, hops=Non
                     continue
                 for p in points:
                     if abs(p[2] - lp[2]) <= dz:
-                        d = math.hypot(lp[0] - p[0], lp[1] - p[1])
+                        d = math.dist(lp, p)
                         if d < best:
                             best = d
             floor = waive.get((q[0], q[1], 'lane', pid), (None,))[0]
@@ -158,5 +158,10 @@ def clearance_errors(steps, units, map_id, walk_yd=15.0, stand_yd=25.0, hops=Non
         elif kind == 'boss':
             pos = here
         elif kind == 'pull' and not int(r['flags']) & STAND_PULL_FLAG:
+            # a plain pull: the party walks into the pack, so the walk is sampled too, minus the pull's own units and lanes
+            if (scope is None or scope(q)) and pos is not None and math.dist(pos, here) > 0.5:
+                own = tuple(per_row.get(q, ()))
+                own_lanes = tuple(by_guid[g]['path'] for g in own if g in by_guid and by_guid[g]['path'])
+                check(q, sample(hops.get(q) or [pos, here], step_yd), walk_yd, walk_lane_yd, own, own_lanes, 'walk into the pull')
             pos = here
     return errors

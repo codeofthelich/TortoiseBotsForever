@@ -2157,6 +2157,7 @@ SL_POOL_GUID = 25000000         # pool alternates share a twin's position
 SL_STREET_BOX = (3440.0, 3600.0, -3430.0, -3290.0)
 SL_CAMP_BOX = (3600.0, 3720.0, -3235.0, -3135.0)
 SL_ROAD_BOX = (3600.0, 3760.0, -3420.0, -3235.0)   # the road packs and patrollers east of the street, south of the camp
+SL_HALL_BOX = (3495.0, 3670.0, -3150.0, -3040.0)   # the hall behind Timmy (groups 23-30 and the six packs and two patrollers no row had)
 SL_MESH_MOVE_MAX = 0.5
 
 
@@ -2226,6 +2227,37 @@ def _sl_seg_dist(p, a, b):
     return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
 
 
+def _sl_formations_touch(guids, by_guid, form):
+    """True when the formations of a pull row stand within 12 yd of one another (a chain): they wake together, so one stand pull takes all."""
+    groups = collections.defaultdict(list)
+    for g in guids:
+        if g in form:
+            groups[form[g]].append(by_guid[g])
+    names = list(groups)
+    seen, todo = {names[0]}, [names[0]]
+    while todo:
+        a = todo.pop()
+        for b in names:
+            if b not in seen and any(math.hypot(u['x'] - v['x'], u['y'] - v['y']) <= 12.0 for u in groups[a] for v in groups[b]):
+                seen.add(b)
+                todo.append(b)
+    return len(seen) == len(names)
+
+
+# In-shot distance (yd) held for four patrollers instead of SL_OTHER_CLEAR (25): the nearest living pack to the lane stretch in shot of
+# the stand. {patroller guid: (yd, reason)}; the planner's numbers, each pulled from the first stand its search found.
+SL_IN_SHOT_WAIVE = {
+    20053676: (18.0, 'the south ghoul 20053676 is the patroller closest to the arrival: after group 1 no stand passes at 25 yd (0 of its candidates), '
+                     '4 do at 18 yd; pulling it from the second stand (seq 8) keeps its lane off the later stands of groups 2 and 3'),
+    20053650: (18.0, 'the loop ghoul 20053650 at 25 yd leaves only stands 5.3 yd from the Eye\'s lane (803008360, seq 17-20); at 18 yd the stand is 11.1 yd '
+                     'from it, a closer shot at a pack 18-25 yd from its lane against a stand 6 yd nearer a live patrol'),
+    20053290: (18.0, 'the ghoul 20053290 at 25 yd is feasible only after the south pair 20053587 is dead, which puts the road stands of seq 98-102 '
+                     '12-17 yd from its live lane; at 18 yd it is pulled before them'),
+    20054227: (20.0, 'the roamer 20054227 of group 27 runs a loop past groups 29 and 30; at 25 yd no stand exists (0) until they are dead, and they '
+                     'are only pullable after group 27 (82 stands at 20 yd): a deadlock the 20 yd shot breaks (48 stands at 20 yd)'),
+}
+
+
 def _sl_errors(steps, units, mesh=None, hops=None):
     """Every finding of the street and camp rules on the replayed rows (leg 0 of stratholme_live)."""
     errors = []
@@ -2256,7 +2288,7 @@ def _sl_errors(steps, units, mesh=None, hops=None):
     neutral = [s for s in spawns if s['entry'] in SL_NEUTRAL]
     # (1) every hostile spawn of the street and the camp is in a unit row of leg 0 (a formation left out of the rows woke with its
     # neighbours: the live run's wipes 2-4)
-    for box, name in ((SL_STREET_BOX, 'street'), (SL_ROAD_BOX, 'road'), (SL_CAMP_BOX, 'camp')):
+    for box, name in ((SL_STREET_BOX, 'street'), (SL_ROAD_BOX, 'road'), (SL_CAMP_BOX, 'camp'), (SL_HALL_BOX, 'hall')):
         for s in spawns:
             if s['entry'] in SL_NEUTRAL or not (box[0] <= s['x'] <= box[1] and box[2] <= s['y'] <= box[3]) or s['z'] < 100:
                 continue
@@ -2267,7 +2299,7 @@ def _sl_errors(steps, units, mesh=None, hops=None):
         if r['kind'] != 'pull' or not int(r['flags']) & 8192:
             continue
         leaders = {form[g] for g in row_guids[q] if g in form}
-        if len(leaders) > 1:
+        if len(leaders) > 1 and not _sl_formations_touch(row_guids[q], by_guid, form):
             errors.append(f"seq {q} ({r['comment'][:40]}): its units are {len(leaders)} formations (one stand pull takes one)")
         for g in row_guids[q]:
             for m in (k for k, v in form.items() if v == form.get(g)):
@@ -2316,8 +2348,9 @@ def _sl_errors(steps, units, mesh=None, hops=None):
             for s in living(q):
                 if s['guid'] in guids:
                     continue
-                if any(abs(s['z'] - pt[2]) <= 8.0 and math.hypot(s['x'] - pt[0], s['y'] - pt[1]) < SL_OTHER_CLEAR for pt in shot):
-                    errors.append(f"seq {q}: the living {s['entry']} {s['guid']} stands under {SL_OTHER_CLEAR:.0f} yd from where lane {pid} is in shot of the stand")
+                clear = next((SL_IN_SHOT_WAIVE[g][0] for g in guids if g in SL_IN_SHOT_WAIVE and by_guid[g]['path'] == pid), SL_OTHER_CLEAR)
+                if any(abs(s['z'] - pt[2]) <= 8.0 and math.hypot(s['x'] - pt[0], s['y'] - pt[1]) < clear for pt in shot):
+                    errors.append(f"seq {q}: the living {s['entry']} {s['guid']} stands under {clear:.0f} yd from where lane {pid} is in shot of the stand")
                     break
             nxt = leg0.get(q + 1)
             if not nxt or nxt['kind'] != 'wait_clear' or int(nxt['timeout_s']) < 120 or float(nxt['radius']) <= 0:
@@ -2379,38 +2412,139 @@ def _sl_errors(steps, units, mesh=None, hops=None):
 SL_LANE_FLOOR = {}   # (seq, lane path id): the floor in yd; filled by the generator below
 # SL_LANE_FLOOR begin
 SL_LANE_FLOOR.update({
-    (2, 800536760): 0.5, (2, 803008360): 0.5, (4, 800536760): 8.0, (4, 803008360): 8.0,
-    (6, 800536500): 10.0, (6, 800536760): 6.0, (6, 803008360): 7.0, (8, 800536500): 10.0,
-    (8, 800536760): 10.0, (8, 803008360): 11.0, (10, 800536500): 10.0, (10, 800536760): 10.0,
-    (10, 803008360): 11.0, (12, 800536500): 15.5, (12, 803008360): 13.0, (15, 803008360): 5.0,
-    (17, 803008360): 5.0, (20, 803008360): 5.0, (22, 803008360): 15.5, (33, 800539430): 5.5,
-    (52, 800536740): 23.5, (69, 803008370): 21.0, (71, 803008370): 14.5, (73, 800532990): 18.5,
-    (73, 800539530): 17.5, (73, 803008370): 14.5, (98, 800532900): 12.0, (100, 800532900): 16.5,
-    (102, 800532900): 14.5,
+    (1, 800536760): 0.5, (1, 803008360): 0.5, (2, 800536760): 0.5, (2, 803008360): 0.5,
+    (4, 800536760): 8.0, (4, 803008360): 8.0, (8, 803008360): 8.0, (11, 800536500): 9.5,
+    (11, 803008360): 7.0, (13, 800536500): 9.5, (13, 803008360): 9.0, (15, 800536500): 9.5,
+    (15, 803008360): 9.0, (17, 803008360): 11.0, (20, 803008360): 11.0, (22, 803008360): 15.5,
+    (35, 800539430): 24.0, (39, 800539430): 22.0, (52, 800536740): 23.5, (69, 803008370): 21.0,
+    (71, 803008370): 14.5, (73, 800532990): 18.5, (73, 800539530): 17.5, (73, 803008370): 15.0,
+    (174, 800540810): 23.5, (183, 800540660): 23.0, (183, 800540830): 19.0, (187, 800540660): 21.5,
+    (187, 800540830): 22.5, (192, 800540830): 21.0,
 })
 # SL_LANE_FLOOR end
-SL_LANE_WHY = ((24, 'the arrival and the street\'s west end lie on the lanes of the ghouls 20053676 and 20053650 and the Eye 20300836: '
-                    'no stand there is 25 yd off all of them while the packs beside live; the patrollers are pulled as soon as a stand exists'),
-               (60, 'the street\'s lanes beside the packs of groups 5-9 and 12: the patroller is pulled as soon as a stand exists'),
-               (10 ** 6, 'the road\'s four patrol lanes (20053299, 20053953, 20300837, 20053290) cross each other and the road packs: '
-                         'the patrollers are pulled first from the stands the packs and the other lanes leave'))
+# One written reason per exemption (row, lane), from the planner's own numbers; every SL_LANE_FLOOR entry needs one.
+SL_LANE_WHY = {
+    (1, 800536760): ("the walk from the party's start (3426.92 -3382.65) into the plain pull at the arrival point (3431.06 -3379.66) ends on "
+        "lane 800536760 of the patroller 20053676 (0.9 yd): the arrival point is the plan's fixed first row and no stand can "
+        'precede the first pull'),
+    (1, 803008360): ("the walk from the party's start (3426.92 -3382.65) into the plain pull at the arrival point (3431.06 -3379.66) ends on "
+        "lane 803008360 of the patroller 20300836 (0.9 yd): the arrival point is the plan's fixed first row and no stand can "
+        'precede the first pull'),
+    (2, 800536760): ('the walk from the arrival point (3431.06 -3379.66) to the first stand (seq 4) starts on lane 800536760 of the '
+        'patroller 20053676 (0.9 yd at row 2): the party stands on the lane until it moves, and the patroller cannot be pulled '
+        'first because no stand for it exists before group 1 is dead'),
+    (2, 803008360): ('the walk from the arrival point (3431.06 -3379.66) to the first stand (seq 4) starts on lane 803008360 of the '
+        'patroller 20300836 (1.0 yd at row 2): the party stands on the lane until it moves, and the patroller cannot be pulled '
+        'first because no stand for it exists before group 1 is dead'),
+    (4, 800536760): ('the stand of the pull at seq 5 (pull group 1) is 8.5 yd from lane 800536760 (patroller 20053676, pulled at seq 9): gS '
+        'cannot be pulled before: with the 0 pulls before this row dead, none of its 1189 candidate stands passes the stand '
+        'rules (blocked by lane 803008360 (1179 of 1189), lane 800536500 (1099 of 1189), lane 800539430 (616 of 1189))'),
+    (4, 803008360): ('the stand of the pull at seq 5 (pull group 1) is 8.1 yd from lane 803008360 (patroller 20300836, pulled at seq 27): ey '
+        'cannot be pulled before: with the 0 pulls before this row dead, none of its 2791 candidate stands passes the stand '
+        'rules (blocked by lane 800539430 (1887 of 2791), lane 800536500 (1646 of 2791), lane 800536760 (1149 of 2791))'),
+    (8, 803008360): ('the stand of the pull at seq 9 (patrol ghoul south (20053676)) is 8.1 yd from lane 803008360 (patroller 20300836, '
+        'pulled at seq 27): ey cannot be pulled before: with the 1 pulls before this row dead, none of its 2791 candidate '
+        'stands passes the stand rules (blocked by lane 800539430 (1887 of 2791), lane 800536500 (1646 of 2791), lane 800536760 '
+        '(1149 of 2791))'),
+    (11, 800536500): ('the walk to the stand of the pull at seq 14 (pull group 2) is 9.6 yd from lane 800536500 (patroller 20053650, pulled '
+        'at seq 18): gL cannot be pulled before: with the 2 pulls before this row dead, none of its 1519 candidate stands '
+        'passes the stand rules (blocked by lane 803008360 (1519 of 1519), lane 800539430 (1058 of 1519), group 5 (488 of '
+        '1519))'),
+    (11, 803008360): ('the walk to the stand of the pull at seq 14 (pull group 2) is 7.1 yd from lane 803008360 (patroller 20300836, pulled '
+        'at seq 27): ey cannot be pulled before: with the 2 pulls before this row dead, none of its 2791 candidate stands '
+        'passes the stand rules (blocked by lane 800539430 (1887 of 2791), lane 800536500 (1646 of 2791), lane 800536740 (881 '
+        'of 2791))'),
+    (13, 800536500): ('the stand of the pull at seq 14 (pull group 2) is 9.6 yd from lane 800536500 (patroller 20053650, pulled at seq 18): '
+        'gL cannot be pulled before: with the 2 pulls before this row dead, none of its 1519 candidate stands passes the stand '
+        'rules (blocked by lane 803008360 (1519 of 1519), lane 800539430 (1058 of 1519), group 5 (488 of 1519))'),
+    (13, 803008360): ('the stand of the pull at seq 14 (pull group 2) is 9.4 yd from lane 803008360 (patroller 20300836, pulled at seq 27): '
+        'ey cannot be pulled before: with the 2 pulls before this row dead, none of its 2791 candidate stands passes the stand '
+        'rules (blocked by lane 800539430 (1887 of 2791), lane 800536500 (1646 of 2791), lane 800536740 (881 of 2791))'),
+    (15, 800536500): ("the walk to the stand of the patroller 20053650's own pull (seq 18) is 9.6 yd from its own lane 800536500: a "
+        "patroller's stand lies 6-26 yd from its lane by rule and the walk to it runs along that side; the closest the hop "
+        'comes is 9.6 yd'),
+    (15, 803008360): ('the walk to the stand of the pull at seq 18 (patrol ghoul loop (20053650)) is 9.4 yd from lane 803008360 (patroller '
+        '20300836, pulled at seq 27): ey cannot be pulled before: with the 3 pulls before this row dead, none of its 2791 '
+        'candidate stands passes the stand rules (blocked by lane 800539430 (1887 of 2791), lane 800536500 (1646 of 2791), lane '
+        '800536740 (881 of 2791))'),
+    (17, 803008360): ('the stand of the pull at seq 18 (patrol ghoul loop (20053650)) is 11.1 yd from lane 803008360 (patroller 20300836, '
+        'pulled at seq 27): ey cannot be pulled before: with the 3 pulls before this row dead, none of its 2791 candidate '
+        'stands passes the stand rules (blocked by lane 800539430 (1887 of 2791), lane 800536500 (1646 of 2791), lane 800536740 '
+        '(881 of 2791))'),
+    (20, 803008360): ('the walk to the stand of the pull at seq 23 (pull group 3) is 11.1 yd from lane 803008360 (patroller 20300836, pulled '
+        'at seq 27): ey cannot be pulled before: with the 4 pulls before this row dead, none of its 2791 candidate stands '
+        'passes the stand rules (blocked by lane 800539430 (1887 of 2791), lane 800536740 (881 of 2791), group 3 (640 of 2791))'),
+    (22, 803008360): ('the stand of the pull at seq 23 (pull group 3) is 15.7 yd from lane 803008360 (patroller 20300836, pulled at seq 27): '
+        'ey cannot be pulled before: with the 4 pulls before this row dead, none of its 2791 candidate stands passes the stand '
+        'rules (blocked by lane 800539430 (1887 of 2791), lane 800536740 (881 of 2791), group 3 (640 of 2791))'),
+    (35, 800539430): ('the stand of the pull at seq 36 (pull group 5) is 24.1 yd from lane 800539430 (patroller 20053943, pulled at seq 44): '
+        "hz has 39 valid stands by then but every walk to one passes within the planner's hard floors of a living pack (16 yd) "
+        'or lane (5 yd) from the stand before, so the first clean one is its pull at seq 44'),
+    (39, 800539430): ('the stand of the pull at seq 40 (pull group 4) is 22.1 yd from lane 800539430 (patroller 20053943, pulled at seq 44): '
+        "hz has 39 valid stands by then but every walk to one passes within the planner's hard floors of a living pack (16 yd) "
+        'or lane (5 yd) from the stand before, so the first clean one is its pull at seq 44'),
+    (52, 800536740): ('the stand of the pull at seq 53 (pull group 7) is 23.7 yd from lane 800536740 (patroller 20053674, pulled at seq 57): '
+        'gN cannot be pulled before: with the 11 pulls before this row dead, none of its 956 candidate stands passes the stand '
+        'rules (blocked by group 9 (502 of 956), group 7 (370 of 956), group 12 (257 of 956))'),
+    (69, 803008370): ('the stand of the pull at seq 70 (pull group 34 (road)) is 21.4 yd from lane 803008370 (patroller 20300837, pulled at '
+        'seq 78): e2 cannot be pulled before: with the 15 pulls before this row dead, none of its 2250 candidate stands passes '
+        'the stand rules (blocked by lane 800539530 (1189 of 2250), a unit no row pulls (1147 of 2250), lane 800532900 (1033 of '
+        '2250))'),
+    (71, 803008370): ('the walk to the stand of the pull at seq 74 (pull group 35 (road)) is 14.8 yd from lane 803008370 (patroller 20300837, '
+        "pulled at seq 78): e2 has 15 valid stands by then but every walk to one passes within the planner's hard floors of a "
+        'living pack (16 yd) or lane (5 yd) from the stand before, so the first clean one is its pull at seq 78'),
+    (73, 800532990): ('the stand of the pull at seq 74 (pull group 35 (road)) is 18.7 yd from lane 800532990 (patroller 20053299, pulled at '
+        "seq 88): eg has 30 valid stands by then but every walk to one passes within the planner's hard floors of a living pack "
+        '(16 yd) or lane (5 yd) from the stand before, so the first clean one is its pull at seq 88'),
+    (73, 800539530): ('the stand of the pull at seq 74 (pull group 35 (road)) is 17.9 yd from lane 800539530 (patroller 20053953, pulled at '
+        'seq 83): eh cannot be pulled before: with the 16 pulls before this row dead, none of its 1885 candidate stands passes '
+        'the stand rules (blocked by lane 803008370 (1861 of 1885), lane 800532990 (1681 of 1885), lane 800532900 (579 of '
+        '1885))'),
+    (73, 803008370): ('the stand of the pull at seq 74 (pull group 35 (road)) is 15.1 yd from lane 803008370 (patroller 20300837, pulled at '
+        "seq 78): e2 has 15 valid stands by then but every walk to one passes within the planner's hard floors of a living pack "
+        '(16 yd) or lane (5 yd) from the stand before, so the first clean one is its pull at seq 78'),
+    (174, 800540810): ('the stand of the pull at seq 175 (post-boss hall north trio (20054077)) is 23.8 yd from lane 800540810 (patroller '
+        '20054081, pulled at seq 179): g24 cannot be pulled before: with the 3 pulls before this row dead, none of its 511 '
+        'candidate stands passes the stand rules (blocked by post-boss hall north trio (20054077) (201 of 511), lane 800540830 '
+        '(185 of 511), lane 800540660 (165 of 511))'),
+    (183, 800540660): ('the stand of the pull at seq 184 (post-boss hall west pair (20054067)) is 23.2 yd from lane 800540660 (patroller '
+        '20054066, pulled at seq 193): pa cannot be pulled before: with the 5 pulls before this row dead, none of its 331 '
+        'candidate stands passes the stand rules (blocked by lane 800540830 (277 of 331), group 26 (129 of 331), post-boss hall '
+        'west pair (20054067) (100 of 331))'),
+    (183, 800540830): ('the stand of the pull at seq 184 (post-boss hall west pair (20054067)) is 19.5 yd from lane 800540830 (patroller '
+        '20054083, pulled at seq 198): pb cannot be pulled before: with the 5 pulls before this row dead, none of its 350 '
+        'candidate stands passes the stand rules (blocked by lane 800540660 (324 of 350), group 26 (172 of 350), post-boss hall '
+        'west pair (20054067) (133 of 350))'),
+    (187, 800540660): ('the stand of the pull at seq 188 (pull group 26) is 21.9 yd from lane 800540660 (patroller 20054066, pulled at seq '
+        '193): pa cannot be pulled before: with the 6 pulls before this row dead, none of its 331 candidate stands passes the '
+        'stand rules (blocked by lane 800540830 (277 of 331), group 26 (129 of 331), group 27 (79 of 331))'),
+    (187, 800540830): ('the stand of the pull at seq 188 (pull group 26) is 22.9 yd from lane 800540830 (patroller 20054083, pulled at seq '
+        '198): pb cannot be pulled before: with the 6 pulls before this row dead, none of its 350 candidate stands passes the '
+        'stand rules (blocked by lane 800540660 (324 of 350), group 26 (172 of 350), group 27 (50 of 350))'),
+    (192, 800540830): ('the stand of the pull at seq 193 (patrol hall guardsman (20054066)) is 21.5 yd from lane 800540830 (patroller '
+        "20054083, pulled at seq 198): pb has 271 valid stands by then but every walk to one passes within the planner's hard "
+        'floors of a living pack (16 yd) or lane (5 yd) from the stand before, so the first clean one is its pull at seq 198'),
+}
 
 
 def _sl_clearance(steps, units, hop_rows):
     """plan_clearance's findings on leg 0 before Timmy's boss row, the lane floors above applied."""
     import plan_clearance as PC
-    boss = min(k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'boss')
+    # the checked part ends at the first 'approach path' move after Timmy: the old plan's walk to the next block is not rebuilt yet
+    timmy = min(k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'boss')
+    boss = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'approach path' and k > timmy), default=timmy)
     waive = {}
     for (seq, pid), floor in SL_LANE_FLOOR.items():
-        waive[(0, seq, 'lane', pid)] = (floor, next(why for upto, why in SL_LANE_WHY if seq <= upto))
+        waive[(0, seq, 'lane', pid)] = (floor, SL_LANE_WHY[(seq, pid)])
     return PC.clearance_errors(steps, units, 329, hops={k: v[3] for k, v in hop_rows.items()}, waive=waive, neutral=SL_NEUTRAL,
                                scope=lambda q: q[0] == 0 and q < boss)
 
 
 def test_stratholme_live_pulls_fix():
     """TBF #1004: the first live run of stratholme_live wiped 8 times and stopped at step 30. 2026_12_08_01 rewrites leg 0 from the
-    arrival to Timmy as stand pulls, one formation or patroller at a time (the street, the road packs and lanes between the street
-    and the camp, the camp); leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped. The rules: _sl_errors (every spawn of the street,
+    arrival to Timmy and the post-boss hall to the start of the old approach walk as stand pulls, one formation or patroller at a time
+    (the street, the road packs and lanes between the street and the camp, the camp, the hall's packs and its two patrollers; the old
+    high-floor 10424 of group 25 stays a plain pull after group 26); leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped. The rules: _sl_errors (every spawn of the street,
     road and camp in a unit row, one formation per stand pull, a rest and a stand before each pull, 22-30 yd from the pack and 25 yd
     from every other living unit, a patroller's stand on its lane with a wait after it, complete walks 16 yd off every living unit,
     no plain move into the camp); _sl_clearance (plan_clearance: walks 15 yd and stands 25 yd off every living pack and patrol lane in
@@ -2424,6 +2558,8 @@ def test_stratholme_live_pulls_fix():
     mesh, hops = _sl_mesh(), _sl_hops()
     problems += _sl_errors(steps, units, mesh, hops)
     problems += _sl_clearance(steps, units, hops)
+    if set(SL_LANE_FLOOR) != set(SL_LANE_WHY) or any(len(w) < 100 for w in SL_LANE_WHY.values()) or len(set(SL_LANE_WHY.values())) != len(SL_LANE_WHY):
+        problems.append('SL_LANE_FLOOR and SL_LANE_WHY differ in their keys, or an exemption has no written reason of its own')
     if not os.path.exists(mig):
         return [f'{SL_MIG} is missing'] + problems
     text = open(mig, encoding='utf-8').read()
@@ -2527,6 +2663,19 @@ def test_plan_clearance_helper():
     errs = run(steps, units, waive={(0, 2, 'lane', 7): (11.0, 'test')})
     if not any('seq 2 stand' in e and 'lane 7' in e for e in errs):
         problems.append('a waiver whose floor is over the distance still hid the finding')
+    # the walk INTO a plain pull is a walk past everything on the way, bar the pull's own pack (pack 4 at the end of the line)
+    sp2 = spawns + [dict(guid=4, entry=104, x=0.0, y=-60.0, z=0.0, move=0, path=0)]
+    steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('pull', 0.0, -60.0)}
+    errs = PC.clearance_errors(steps, [unit(1, 0, 104, 0.0, -60.0)], 0, spawn_data=(sp2, paths))
+    if not any('seq 1 walk into the pull' in e and 'living 101 1 ' in e for e in errs) or any('104 4' in e for e in errs):
+        problems.append(f'the walk into a plain pull was not sampled (or held to its own pack): {errs}')
+    # distances are 3D: a pack 14 yd off on the map and 7 yd above is 15.7 yd away, a pack 14 yd off and 3 yd above 14.3 yd
+    for dz, want in ((7.0, False), (3.0, True)):
+        sp3 = [dict(guid=5, entry=105, x=14.0, y=0.0, z=dz, move=0, path=0)]
+        steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('move', 0.0, 0.0)}
+        errs = PC.clearance_errors(steps, [], 0, spawn_data=(sp3, {}))
+        if any('105 5' in e for e in errs) != want:
+            problems.append(f'a pack {dz} yd above and 14 yd off a walk: finding is {not want}, wanted {want}')
     return problems
 
 

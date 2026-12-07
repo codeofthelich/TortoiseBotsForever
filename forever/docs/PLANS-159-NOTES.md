@@ -119,7 +119,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | plan | replacement | legs | steps | units |
 |---|---|---|---|---|
 | scholomance | `2026_12_03_90` | 11 | 639 | 353 |
-| stratholme_live | `2026_12_03_91` + `2026_12_08_01` pulls fix | 3 | 294 | 222 |
+| stratholme_live | `2026_12_03_91` + `2026_12_08_01` pulls fix | 3 | 340 | 237 |
 | dire_maul_east | `2026_12_03_92` + `2026_12_06_00` live fix + `2026_12_06_01` camp fix | 4 | 366 | 282 |
 | dire_maul_west | `2026_12_03_93` | 6 | 439 | 249 |
 | stratholme_undead | `2026_12_03_94` | 6 | 209 | 299 |
