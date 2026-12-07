@@ -2445,9 +2445,36 @@ def dmw_clearance_errors(steps, units):
     near_pylon = {s['guid'] for s in spawns if s['guid'] in guards and abs(s['x'] - 121.2) < 20 and abs(s['y'] - 429.1) < 20}
     if len(owned & near_pylon) < 8:
         errors.append(f'only {len(owned & near_pylon)} of the 8 pylon guardians are pulled by a leg 0 stand pull row')
-    leg2_stands = [q for (l, q), r in steps.items() if l == 2 and r['kind'] == 'pull' and int(r['flags']) & 8192]
-    if len(leg2_stands) < 3:
-        errors.append(f'leg 2 has {len(leg2_stands)} stand pulls: the three corridor packs (61 529, -20 528, -64 527) each need one')
+    # leg 2, the north corridor: each of the three packs the walk west used to pass through is owned by a stand pull (flag 8192) whose
+    # row centre lies at the named pack, whose unit rows stand on exactly that pack's spawns, and whose stand (the move row right before
+    # it, a rest between at most) lies 24-32 yd east of the pack centre (the packs were walked through before)
+    by_guid = {s['guid']: s for s in spawns}
+    packs = {(61.0, 529.0): {20300136, 20300137, 20084316}, (-20.0, 528.0): {20300141, 20300142, 20300143, 20300144, 20300145},
+             (-64.0, 527.0): {20300153, 20300154, 20300155}}
+    for (px, py), want in sorted(packs.items()):
+        found = False
+        for (l, q), r in sorted(steps.items()):
+            if l != 2 or r['kind'] != 'pull' or not int(r['flags']) & 8192:
+                continue
+            if abs(float(r['x']) - px) > 8 or abs(float(r['y']) - py) > 8:
+                continue
+            rows = [u for u in units if int(u['leg']) == 2 and int(u['seq']) == q]
+            got = {g for u in rows for g in by_guid if abs(by_guid[g]['x'] - float(u['x'])) < 0.6 and abs(by_guid[g]['y'] - float(u['y'])) < 0.6
+                   and by_guid[g]['entry'] == int(u['entry'])}
+            if not want <= got or len(rows) != len(want):
+                errors.append(f'leg 2 seq {q}: the stand pull at the pack {px} {py} owns {len(rows)} unit rows, not the pack {sorted(want)}')
+                found = True
+                continue
+            b = q - 1
+            while b >= 0 and steps[(2, b)]['kind'] == 'rest':
+                b -= 1
+            st = steps[(2, b)]
+            d = ((float(st['x']) - float(r['x'])) ** 2 + (float(st['y']) - float(r['y'])) ** 2) ** 0.5
+            if st['kind'] != 'move' or not 24 <= d <= 32 or float(st['x']) <= px:
+                errors.append(f'leg 2 seq {q}: the stand of the pack {px} {py} is {st["kind"]} {d:.1f} yd off (want a move 24-32 yd east)')
+            found = True
+        if not found:
+            errors.append(f'leg 2 has no stand pull at the pack {px} {py} (the walk west passed through it)')
     return errors
 
 
