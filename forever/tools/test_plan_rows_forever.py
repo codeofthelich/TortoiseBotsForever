@@ -2154,6 +2154,17 @@ UD_JOIN = 10.5                  # ... and no other living unit this close to the
 UD_LANE_CLEAR = 15.0            # ... and this far from the lane of every other living patroller
 UD_LANE_WIN = (6.0, 26.0)       # a patroller's stand: its lane this far (inside the 29 yd in-shot range)
 UD_JOINER = 16.5                # no hostile unit that no row of the plan pulls (it lives the whole run) within this of a pull's units
+_UD_HALL_WHY = ("with the hall's units alive no stand 6-26 yd off the lane keeps its shootable part 16.5 yd off them (the solver finds no mesh cell at any lane "
+                "clearance), and pulling them first needs stands 12-20 yd off the patrol lanes, where plan_clearance wants 25 (the lone stationary 10463 20054243 has no "
+                "stand 22-29 yd off it and 25 yd off the rest at all while the lanes live): pinned at the nearest pass, open for a live look")
+UD_SHOOT_PIN = {                # patroller spawn -> (floor yd, reason): the hall's patrollers whose lane crosses a unit no stand can keep out of the shot
+    20053803: (10.9, 'the Rockwing Gargoyle 20053803: its lane passes the stationary 10463 20054243 at 11.0 yd; ' + _UD_HALL_WHY),
+    20053799: (6.2, 'the Rockwing Gargoyle 20053799: its lane passes 10463 20054243 at 6.3 yd and the pair 10463 20054253 / 10413 20053931; ' + _UD_HALL_WHY),
+    20053801: (0.8, 'the Rockwing Gargoyle 20053801: its lane runs over 10463 20054243 (0.9 yd) and beside the packs of old leg 3 rows 16-18; ' + _UD_HALL_WHY),
+    20053805: (1.0, 'the trio 20053805/6/7: its lanes run over 10463 20054243 (1.1 yd); ' + _UD_HALL_WHY),
+    20053806: (1.0, 'the trio (see 20053805)'),
+    20053807: (1.0, 'the trio (see 20053805)'),
+}
 UD_CITIZEN = 12.0               # the citizens (10384, 10385; faction 7, in no pull) are kept this far from a stand
 UD_CLEAR = {'walk': 15.0, 'stand': 25.0}   # plan_clearance.py: a walk / a stand this far from every living pack and patrol lane in plan order
 UD_NEUTRAL = {10384, 10385}
@@ -2242,7 +2253,7 @@ def _ud_errors(steps, units, mesh=None, hops=None):
                 not any(k < key for k in owner.get(s['guid'], ()))]
 
     citizens = [s for s in spawns if s['entry'] in UD_NEUTRAL]
-    stands, chain = [], []
+    stands, chain, stands_pull = [], [], []
     for key in order:
         r = steps[key]
         if r['kind'] != 'pull' or not int(r['flags']) & 8192:
@@ -2256,6 +2267,7 @@ def _ud_errors(steps, units, mesh=None, hops=None):
             errors.append(f"leg {leg} seq {q}: stand pull without a rest on its stand right before the stand")
         at = pos(st)
         stands.append((leg, q - 1))
+        stands_pull.append(key)
         guids = row_guids[key]
         if not guids:
             errors.append(f"leg {leg} seq {q}: the stand pull owns no unit row")
@@ -2362,6 +2374,39 @@ def _ud_errors(steps, units, mesh=None, hops=None):
                 if d < UD_JOINER and abs(at[2] - s['z']) < 10.0:
                     errors.append(f"leg {key[0]} seq {key[1]}: its unit {g} ({u['entry']}) is {d:.1f} yd from the living {s['entry']} {s['guid']} that no pull row owns "
                                   f"(want {UD_JOINER:.1f} or more): it would join")
+    # (2d) the shootable part of every patroller's lane: the stand pull goes out when the patroller comes into shot (UD_SHOT[1] + a tick's walk), at any point
+    # of the part of its lane inside that, so no hostile unit that is still alive may stand within UD_JOINER of a lane point inside the shot of the stand
+    # (it would join the patroller's fight). The hall's patrollers cross lone stationary units and packs that no stand can keep out of the shot (see
+    # UD_SHOOT_PIN); every other patroller stand pull holds the rule.
+    used_pins = set()
+    for key in stands_pull:
+        r, at = steps[key], pos(steps[(key[0], key[1] - 1)])
+        for g in row_guids[key]:
+            u = by_guid[g]
+            if not u['path']:
+                continue
+            lane = paths[u['path']]
+            pts = []
+            for i in range(len(lane)):
+                a, b = lane[i], lane[(i + 1) % len(lane)]
+                n = max(1, int(math.dist(a, b) / 1.5))
+                pts += [tuple(a[k] + (b[k] - a[k]) * t / n for k in range(3)) for t in range(n)]
+            shoot = [p for p in pts if abs(p[2] - at[2]) < 10.0 and math.hypot(p[0] - at[0], p[1] - at[1]) <= UD_SHOT[1] - 0.5]
+            for s in living(key):
+                if s['guid'] in row_guids[key] or s['path']:
+                    continue
+                d = min((math.dist((s['x'], s['y'], s['z']), p) for p in shoot if abs(p[2] - s['z']) < 10.0), default=1e9)
+                if d >= UD_JOINER:
+                    continue
+                pin = UD_SHOOT_PIN.get(g)
+                if pin and d >= pin[0]:
+                    used_pins.add(g)
+                    continue
+                errors.append(f"leg {key[0]} seq {key[1]}: the patroller {g} passes {d:.1f} yd from the living {s['entry']} {s['guid']} inside the shot of its stand "
+                              f"(want {UD_JOINER:.1f} or more: the pack would join the patroller's fight)" + (f"; pinned floor {pin[0]}" if pin else ''))
+    for g in UD_SHOOT_PIN:
+        if g not in used_pins:
+            errors.append(f"UD_SHOOT_PIN holds {g} but its stand pull no longer needs it (remove the pin)")
     # (3) every stand is a listed mesh point
     if mesh is not None:
         for key in stands:
