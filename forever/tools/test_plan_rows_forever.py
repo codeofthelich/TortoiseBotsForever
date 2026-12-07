@@ -2153,6 +2153,7 @@ UD_OTHER_CLEAR = 25.0           # ... and this far from every other living unit
 UD_JOIN = 10.5                  # ... and no other living unit this close to the unit the stand shoots first (the call for help)
 UD_LANE_CLEAR = 15.0            # ... and this far from the lane of every other living patroller
 UD_LANE_WIN = (6.0, 26.0)       # a patroller's stand: its lane this far (inside the 29 yd in-shot range)
+UD_JOINER = 16.5                # no hostile unit that no row of the plan pulls (it lives the whole run) within this of a pull's units
 UD_CITIZEN = 12.0               # the citizens (10384, 10385; faction 7, in no pull) are kept this far from a stand
 UD_CLEAR = {'walk': 15.0, 'stand': 25.0}   # plan_clearance.py: a walk / a stand this far from every living pack and patrol lane in plan order
 UD_NEUTRAL = {10384, 10385}
@@ -2328,6 +2329,10 @@ def _ud_errors(steps, units, mesh=None, hops=None):
                         errors.append(f"leg {key[0]} seq {key[1]}: its walk is not a complete navmesh walk ({h[:3] if h else 'not probed'})")
                 spot = pos(r)
             elif r['kind'] == 'boss' or (r['kind'] == 'pull' and not int(r['flags']) & 8192):
+                if r['kind'] == 'pull' and key[0] in (0, 1) and spot is not None and math.dist(spot, pos(r)) > 0.5:
+                    h = hops.get(key)      # the walk into a plain pull: complete, and its end within 5 yd of the row's centre (the run's off-mesh limit)
+                    if not h or h[0] != 'complete' or h[2] > 5.0:
+                        errors.append(f"leg {key[0]} seq {key[1]}: its walk into the pull is not a complete navmesh walk ({h[:3] if h else 'not probed'})")
                 spot = pos(r)
     # (2b) every pull row of legs 0 and 1, stand or plain: its units stand in its circle (the row finds them by their spawn)
     for key in order:
@@ -2342,6 +2347,21 @@ def _ud_errors(steps, units, mesh=None, hops=None):
                 d, what = math.hypot(float(r['x']) - u['x'], float(r['y']) - u['y']), "from the row's centre"
             if d > float(r['radius']) + 0.5:
                 errors.append(f"leg {key[0]} seq {key[1]}: its unit {g} is {d:.1f} yd {what} (radius {float(r['radius']):.1f})")
+    # (2c) the joiner rule: no hostile living unit that no pull row of the plan owns (it stays alive the whole run) within UD_JOINER of a pull row's
+    # units (a patroller's row counts at its centre, on its loop: the unit is on its loop when the stand shoots it, not at its spawn)
+    unowned = [s for s in spawns if s['entry'] not in UD_NEUTRAL and not owner.get(s['guid'])]
+    for key in order:
+        r = steps[key]
+        if key[0] not in (0, 1) or r['kind'] != 'pull':
+            continue
+        for g in row_guids[key]:
+            u = by_guid[g]
+            at = (float(r['x']), float(r['y']), float(r['z'])) if u['path'] else (u['x'], u['y'], u['z'])
+            for s in unowned:
+                d = math.hypot(at[0] - s['x'], at[1] - s['y'])
+                if d < UD_JOINER and abs(at[2] - s['z']) < 10.0:
+                    errors.append(f"leg {key[0]} seq {key[1]}: its unit {g} ({u['entry']}) is {d:.1f} yd from the living {s['entry']} {s['guid']} that no pull row owns "
+                                  f"(want {UD_JOINER:.1f} or more): it would join")
     # (3) every stand is a listed mesh point
     if mesh is not None:
         for key in stands:

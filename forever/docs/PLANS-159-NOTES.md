@@ -122,7 +122,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | stratholme_live | `2026_12_03_91` | 3 | 185 | 208 |
 | dire_maul_east | `2026_12_03_92` + `2026_12_06_00` live fix + `2026_12_06_01` camp fix | 4 | 366 | 282 |
 | dire_maul_west | `2026_12_03_93` | 6 | 439 | 249 |
-| stratholme_undead | `2026_12_03_94` + `2026_12_09_00` live fix (TBF #1017) | 6 | 321 | 313 |
+| stratholme_undead | `2026_12_03_94` + `2026_12_09_00` live fix (TBF #1017) | 6 | 368 | 313 |
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
