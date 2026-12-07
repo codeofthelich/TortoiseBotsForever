@@ -2337,6 +2337,14 @@ def dmw_protector_errors(steps, units):
             errors.append(f'off-mesh point {before} is still a move of leg {leg} (base seq {seq})')
         if not at_point(after):
             errors.append(f'the snapped point {after} of leg {leg} (base seq {seq}) is not in the plan')
+    # plan_clearance (the shared helper of TBF #1004) on the rewritten part, leg 0 up to the first treant pull: every walk 15 yd and
+    # every stand 25 yd off every living pack and lane in plan order, but the stands' lanes 24 yd (the stand pulls' own units and
+    # lanes are the stand rules' above; the arrival stand and the second stand lie 24.4-25.7 yd off the other lanes, past the
+    # 22 yd aggro of a level 57-59 elite). The second stand is 12 yd off the outer ring's lane, which is all dead by then: the
+    # check holds only while the order above does.
+    import plan_clearance as PC
+    first_treant = min(q for (l, q), r in steps.items() if l == 0 and r['kind'] == 'pull' and (l, q) not in prot_rows)
+    errors += PC.clearance_errors(steps, units, 429, stand_lane_yd=24.0, scope=lambda q: q[0] == 0 and q[1] < first_treant)
     return errors
 
 

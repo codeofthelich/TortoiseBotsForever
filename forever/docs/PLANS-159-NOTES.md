@@ -184,6 +184,21 @@ of map 429 (nearest walkable point) and every hop between consecutive points is 
 the mesh are snapped. `test_plan_rows_forever.py` (`dire_maul_west protectors`) checks the stands' distances to every live lane, the
 order, the rests, the unit rows, the snapped points and the idempotent replay.
 
+The second live run (dmw-2, level 60, 100 minutes, step 288 of 457, no counted wipe, two pauses) showed what the plan alone cannot
+carry. (1) A Protector's Knock Away throws a bot into the air and the host's flight watcher (`TbThrown.cpp`, `thrown: ... landed at z`)
+lets it land where the spline ended: the tank hung at z 5.03 over a floor of -3.4 for 8 minutes (59 samples on one point; the mage
+hung 4.4 over the open stand for about 17 s, the hunter at 5.03 too), no navmesh polygon under it, so the walk to the stand was
+`stall:partial` twice (my probe: both directions `partial`, 8.7 yd off the mesh), the Protector never lost health (100 % at the fight end,
+row 7; it could not reach a bot in the air) and the run skipped the row. The skipped Protector then walked its lane 12 yd from the second stand and joined the inner pulls
+(row 16: Protector and treants, party min 31 %, skipped again): `test_plan_rows_forever.py` now runs `plan_clearance` on the rewritten
+part, and with row 7's Protector left alive it reports exactly that (lane 803000380 12.6 yd from the second stand). (2) The stand-pull
+gate never reads a patrol's lap for a non-boss unit (`FillStandPullUnits` leaves `cycleMs` at 0), so a row waits the 90 s default (two
+loops, 180 s, behind another patrol) while the outer lap is 248 s and the inner 220 s: rows 1 and 4 fell back to a plain pull (the tank
+walked up to the Protector at its lane, 73.5 yd from the stand in row 4). Both are run and host matters, not plan data. The later stops
+are plan order: step 99 pulls four of the eight pylon guardians (11483) with the other four (11480, one 15 yd off its approach
+point) in reach, so the priest died to an Arcane Aberration; the path rows of leg 2 (seq 39-44, global 187) walk through two living
+5-unit packs (owned by seq 49 and seq 121) and 5 lanes, and three bots died there to Eldreth Seether and Illyanna Ravenoak.
+
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
 Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),
 so their bytes, including headers, remain unchanged. The additive migration
