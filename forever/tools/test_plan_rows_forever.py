@@ -19,6 +19,7 @@ The Turtle-route plans (TBF #546) are also regenerated from their data/sql sourc
 --from-steps and compared byte for byte with the shipped file, so the commits stay the tool's output.
 
 usage: python3 forever/tools/test_plan_rows_forever.py        (exit 0 = PASS)"""
+import collections
 import glob
 import math
 import os
@@ -2136,6 +2137,307 @@ def test_blackfathom_serrakis_swim_route():
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------- Stratholme live side (#1004)
+# The first live run (dev 35aedbe, level-60 party of 5) stopped at step 30 with 8 wipes: the street's packs (step 5) were plain
+# pulls that drew their neighbours and four waypoint patrollers, and the camp (step 30) was walked into by the approach rows
+# 30-32 and pulled as two big rows. 2026_12_08_01 takes both from stands, one formation at a time. The rules below read the
+# replayed rows against the pinned spawn list, its formations and the offline navmesh probe (stratholme-live-*.tsv).
+SL_BASE = '2026_12_03_91_tortoisebots_plan_stratholme_live.sql'
+SL_MIG = '2026_12_08_01_tortoisebots_plan_stratholme_live_pulls_fix.sql'
+SL_MESH = os.path.join(ROOT, 'data', 'stratholme-live-mesh-points.tsv')
+SL_HOPS = os.path.join(ROOT, 'data', 'stratholme-live-hops.tsv')
+SL_FORMATIONS = os.path.join(ROOT, 'data', 'plans', 'formations-map329.tsv')
+SL_SHOT = (22.0, 30.0)          # a stand pull's stand: outside the pack's aggro (20 yd and the levels) and inside the tank's shot
+SL_OTHER_CLEAR = 25.0           # ... and this far from every other living unit (the party stands within 6 yd of it)
+SL_WAKE = 22.0                  # a walk keeps this far from every living unit
+SL_LANE_WIN = (6.0, 26.0)       # a patroller's stand: its lane's nearest node this far (inside the 29 yd in-shot range)
+SL_IN_SHOT = 29.0
+SL_NEUTRAL = {10384, 10385, 10558}   # the citizens (faction 7): in no pull, kept 12 yd clear of
+SL_POOL_GUID = 25000000         # pool alternates share a twin's position
+SL_STREET_BOX = (3440.0, 3600.0, -3430.0, -3290.0)
+SL_CAMP_BOX = (3600.0, 3720.0, -3235.0, -3135.0)
+SL_MESH_MOVE_MAX = 0.5
+
+
+def _sl_replay(files):
+    """The stratholme_live step and unit rows after the given migrations in order:
+    ({(leg, seq): step}, [unit], (legs, steps, pulls, units))."""
+    scols = ['plan', 'leg', 'seq', 'kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment']
+    ucols = ['plan', 'leg', 'seq', 'idx', 'entry', 'x', 'y', 'z', 'role', 'comment']
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('CREATE TABLE ai_dungeon_plan (plan TEXT, map INTEGER, cc_priority TEXT, cc_always TEXT, kill_first TEXT,'
+                         ' source TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_leg (plan TEXT, leg INTEGER, name TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_step (' + ', '.join(scols) + ');'
+                         'CREATE TABLE ai_dungeon_step_unit (' + ', '.join(ucols) + ');')
+        for path in files:
+            sql = open(path, encoding='utf-8').read().replace('START TRANSACTION;', 'BEGIN;')
+            sql = re.sub(r"(DELETE FROM|INSERT INTO) `ai_dungeon_boss`.*?;\n", '', sql, flags=re.S)
+            db.executescript(sql)
+        steps = {}
+        for r in db.execute("SELECT %s FROM ai_dungeon_step WHERE plan = 'stratholme_live'" % ','.join(scols)):
+            st = dict(zip(scols, r))
+            steps[(int(st['leg']), int(st['seq']))] = st
+        units = [dict(zip(ucols, r)) for r in db.execute("SELECT %s FROM ai_dungeon_step_unit WHERE plan = 'stratholme_live'"
+                                                         % ','.join(ucols))]
+        legs = db.execute("SELECT COUNT(*) FROM ai_dungeon_leg WHERE plan = 'stratholme_live'").fetchone()[0]
+    pulls = sum(1 for st in steps.values() if st['kind'] == 'pull')
+    return steps, units, (legs, len(steps), pulls, len(units))
+
+
+def _sl_formations():
+    """{member guid: leader guid} of map 329 (formations-map329.tsv)."""
+    out = {}
+    for line in open(SL_FORMATIONS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leader, member, _ai = line.split()
+        out[int(member)] = int(leader)
+    return out
+
+
+def _sl_mesh():
+    """{(leg, seq): (kind, x, y, z, off_yd, mesh_z)} of stratholme-live-mesh-points.tsv."""
+    out = {}
+    for line in open(SL_MESH, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off, mz = line.rstrip('\n').split('\t')
+        out[(int(leg), int(seq))] = (kind, float(x), float(y), float(z), float(off), float(mz))
+    return out
+
+
+def _sl_hops():
+    """{(leg, seq): (status, length, end_off, [(x, y, z)])} of stratholme-live-hops.tsv."""
+    out = {}
+    for line in open(SL_HOPS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, status, length, end_off, pts = line.rstrip('\n').split('\t')
+        out[(int(leg), int(seq))] = (status, float(length), float(end_off), [tuple(map(float, p.split(','))) for p in pts.split()])
+    return out
+
+
+def _sl_seg_dist(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = dx * dx + dy * dy
+    t = 0.0 if n == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / n))
+    return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+
+
+def _sl_errors(steps, units, mesh=None, hops=None):
+    """Every finding of the street and camp rules on the replayed rows (leg 0 of stratholme_live)."""
+    errors = []
+    spawns, paths = P.read_spawns(329)
+    spawns = [s for s in spawns if s['guid'] < SL_POOL_GUID]
+    form = _sl_formations()
+    by_guid = {s['guid']: s for s in spawns}
+    leg0 = {k[1]: r for k, r in steps.items() if k[0] == 0}
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    # which spawn each unit row stands on, and the first pull row that owns it
+    owner, row_guids = {}, collections.defaultdict(list)
+    for u in sorted((u for u in units if int(u['leg']) == 0), key=lambda u: (int(u['seq']), int(u['idx']))):
+        best = None
+        for s in spawns:
+            if s['entry'] != int(u['entry']):
+                continue
+            d = math.hypot(s['x'] - float(u['x']), s['y'] - float(u['y']))
+            if d <= 0.6 and (best is None or d < best[0]):
+                best = (d, s['guid'])
+        if best is None:
+            continue
+        row_guids[int(u['seq'])].append(best[1])
+        owner.setdefault(best[1], int(u['seq']))
+
+    def living(q):
+        return [s for s in spawns if not s['path'] and s['entry'] not in SL_NEUTRAL and owner.get(s['guid'], 1 << 30) > q]
+
+    neutral = [s for s in spawns if s['entry'] in SL_NEUTRAL]
+    # (1) every hostile spawn of the street and the camp is in a unit row of leg 0 (a formation left out of the rows woke with its
+    # neighbours: the live run's wipes 2-4)
+    for box, name in ((SL_STREET_BOX, 'street'), (SL_CAMP_BOX, 'camp')):
+        for s in spawns:
+            if s['entry'] in SL_NEUTRAL or not (box[0] <= s['x'] <= box[1] and box[2] <= s['y'] <= box[3]) or s['z'] < 100:
+                continue
+            if s['guid'] not in owner:
+                errors.append(f"{name}: the {s['entry']} spawn {s['guid']} at {s['x']:.1f} {s['y']:.1f} is in no unit row of leg 0")
+    # (2) a pull row owns a whole formation or none of it (one formation, plus loose units, per stand pull)
+    for q, r in sorted(leg0.items()):
+        if r['kind'] != 'pull' or not int(r['flags']) & 8192:
+            continue
+        leaders = {form[g] for g in row_guids[q] if g in form}
+        if len(leaders) > 1:
+            errors.append(f"seq {q} ({r['comment'][:40]}): its units are {len(leaders)} formations (one stand pull takes one)")
+        for g in row_guids[q]:
+            for m in (k for k, v in form.items() if v == form.get(g)):
+                if m in by_guid and m not in row_guids[q]:
+                    errors.append(f"seq {q} ({r['comment'][:40]}): formation member {m} ({by_guid[m]['entry']}) of {g} is in no unit row of it")
+    # (3) the stand pulls of leg 0: a rest and a stand right before, the stand 22-30 yd from the pack and 25 yd from every other
+    # living unit; a patroller's stand 6-26 yd from its lane with nothing within 25 yd of the lane where it is in shot
+    stands = []
+    for q, r in sorted(leg0.items()):
+        if r['kind'] != 'pull' or not int(r['flags']) & 8192:
+            continue
+        st, rest = leg0.get(q - 1), leg0.get(q - 2)
+        if not st or st['kind'] != 'move' or st['comment'] != 'pull stand':
+            errors.append(f"seq {q}: stand pull without a 'pull stand' move right before it")
+            continue
+        if not rest or rest['kind'] != 'rest' or int(rest['flags']) != 1048576 or math.dist(pos(rest), pos(st)) > 1.0:
+            errors.append(f"seq {q}: stand pull without a rest on its stand right before the stand")
+        at = pos(st)
+        stands.append((q - 1, at))
+        guids = row_guids[q]
+        lanes = {by_guid[g]['path'] for g in guids if by_guid[g]['path']}
+        near_own = min((math.hypot(at[0] - by_guid[g]['x'], at[1] - by_guid[g]['y']) for g in guids), default=0.0)
+        if not lanes and not SL_SHOT[0] <= near_own <= SL_SHOT[1]:
+            errors.append(f"seq {q} ({r['comment'][:40]}): its stand is {near_own:.1f} yd from the nearest unit (want {SL_SHOT[0]:.0f}-{SL_SHOT[1]:.0f})")
+        for s in living(q):
+            if s['guid'] in guids or abs(s['z'] - at[2]) > 8.0:
+                continue
+            d = math.hypot(at[0] - s['x'], at[1] - s['y'])
+            if d < SL_OTHER_CLEAR:
+                errors.append(f"seq {q} ({r['comment'][:40]}): the stand is {d:.1f} yd from the living {s['entry']} {s['guid']} (want {SL_OTHER_CLEAR:.0f} or more)")
+        for s in neutral:
+            if abs(s['z'] - at[2]) <= 8.0 and math.hypot(at[0] - s['x'], at[1] - s['y']) < 12.0:
+                errors.append(f"seq {q}: the stand is under 12 yd from the citizen {s['guid']}")
+        for pid in lanes:
+            lane = paths[pid]
+            node = min(lane, key=lambda n: math.hypot(at[0] - n[0], at[1] - n[1]))
+            dn = math.hypot(at[0] - node[0], at[1] - node[1])
+            if not SL_LANE_WIN[0] <= dn <= SL_LANE_WIN[1] or abs(node[2] - at[2]) > 6.0:
+                errors.append(f"seq {q}: the stand is {dn:.1f} yd from its lane {pid} (want {SL_LANE_WIN[0]:.0f}-{SL_LANE_WIN[1]:.0f}, same floor)")
+            shot = []
+            for i in range(len(lane)):
+                a, b = lane[i], lane[(i + 1) % len(lane)]
+                n = max(1, int(math.dist(a, b)))
+                shot += [tuple(a[j] + (b[j] - a[j]) * t / n for j in range(3)) for t in range(n + 1)]
+            shot = [pt for pt in shot if math.hypot(at[0] - pt[0], at[1] - pt[1]) <= SL_IN_SHOT]
+            for s in living(q):
+                if s['guid'] in guids:
+                    continue
+                if any(abs(s['z'] - pt[2]) <= 8.0 and math.hypot(s['x'] - pt[0], s['y'] - pt[1]) < SL_OTHER_CLEAR for pt in shot):
+                    errors.append(f"seq {q}: the living {s['entry']} {s['guid']} stands under {SL_OTHER_CLEAR:.0f} yd from where lane {pid} is in shot of the stand")
+                    break
+            nxt = leg0.get(q + 1)
+            if not nxt or nxt['kind'] != 'wait_clear' or int(nxt['timeout_s']) < 120 or float(nxt['radius']) <= 0:
+                errors.append(f"seq {q}: the patroller's stand pull is not followed by a wait_clear of 120 s or more")
+    # (4) the walks to the stands: complete on the navmesh, every stand a listed mesh point, and the walk 22 yd or more from every
+    # living unit (the first walk of a block starts at the spot of the fight before it and is excepted)
+    if mesh is not None:
+        for q, at in stands:
+            m = mesh.get((0, q))
+            if not m or max(abs(m[1] - at[0]), abs(m[2] - at[1]), abs(m[3] - at[2])) > 0.002 or m[4] > SL_MESH_MOVE_MAX:
+                errors.append(f"seq {q}: the stand {at} is not on the navmesh list as a point within {SL_MESH_MOVE_MAX} yd")
+    if hops is not None:
+        for q, r in sorted(leg0.items()):
+            if r['comment'] != 'path to the pull stand':
+                continue
+            h = hops.get((0, q))
+            if not h or h[0] != 'complete' or h[2] > 1.0:
+                errors.append(f"seq {q}: its walk is not a complete navmesh walk ({h[:3] if h else 'not probed'})")
+                continue
+            prev = leg0.get(q - 1)
+            if prev is None or not (prev['kind'] == 'wait_clear' or prev['kind'] == 'pull' and int(prev['flags']) & 8192):
+                continue  # the first walk of a block starts at the spot of the fight before it (a plain pull or a move)
+            for s in living(q + 2):
+                for i in range(len(h[3]) - 1):
+                    a, b = h[3][i], h[3][i + 1]
+                    if abs(s['z'] - min(a[2], b[2])) > 8.0 and abs(s['z'] - max(a[2], b[2])) > 8.0:
+                        continue
+                    d = _sl_seg_dist((s['x'], s['y']), a, b)
+                    if d < SL_WAKE:
+                        errors.append(f"seq {q}: its walk passes {d:.1f} yd from the living {s['entry']} {s['guid']} (want {SL_WAKE:.0f} or more)")
+                        break
+    # (5) no plain move of leg 0 inside the camp's reach: the camp is entered by stands only (old steps 30-32 walked through it)
+    camp = [s for s in spawns if not s['path'] and s['entry'] not in SL_NEUTRAL and s['z'] > 100 and
+            SL_CAMP_BOX[0] <= s['x'] <= SL_CAMP_BOX[1] and SL_CAMP_BOX[2] <= s['y'] <= SL_CAMP_BOX[3]]
+    for q, r in sorted(leg0.items()):
+        if r['kind'] != 'move' or r['comment'] == 'pull stand':
+            continue
+        for s in camp:
+            if owner.get(s['guid'], 1 << 30) <= q or abs(s['z'] - float(r['z'])) > 8.0:
+                continue
+            d = math.hypot(float(r['x']) - s['x'], float(r['y']) - s['y'])
+            if d < SL_WAKE:
+                errors.append(f"seq {q} ({r['comment']}): a plain move point {d:.1f} yd from the camp's living {s['entry']} {s['guid']} (want {SL_WAKE:.0f} or more)")
+    return errors
+
+
+def test_stratholme_live_pulls_fix():
+    """TBF #1004: the first live run of stratholme_live wiped 8 times and stopped at step 30. Leg 0's street (old steps 4-9) and
+    camp (old steps 30-41) are rewritten by 2026_12_08_01 as stand pulls, one formation at a time, the street's patrollers first
+    from the west end; leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped. The rules: _sl_errors (every spawn of the street
+    and camp in a unit row, one formation per stand pull, a rest and a stand before each pull, 22-30 yd from the pack and 25 yd
+    from every other living unit, a patroller's stand on its lane with a wait after it, complete walks 22 yd off every living
+    unit, no plain move into the camp); every move point of the plan within 0.5 yd of the mesh; the header counts; and the
+    migration idempotent and leg-scoped. Without the migration the rules run on the plan's own rows and fail."""
+    problems = []
+    base = os.path.join(ROOT, 'sql', 'world', SL_BASE)
+    mig = os.path.join(ROOT, 'sql', 'world', SL_MIG)
+    files = [base] + ([mig] if os.path.exists(mig) else [])
+    steps, units, counts = _sl_replay(files)
+    mesh, hops = _sl_mesh(), _sl_hops()
+    problems += _sl_errors(steps, units, mesh, hops)
+    if not os.path.exists(mig):
+        return [f'{SL_MIG} is missing'] + problems
+    text = open(mig, encoding='utf-8').read()
+    for m in re.finditer(r"DELETE FROM `(\w+)` WHERE `plan` = 'stratholme_live' AND `leg` = (\d+);", text):
+        if int(m.group(2)) != 0:
+            problems.append(f'{SL_MIG} deletes leg {m.group(2)} (it is scoped to leg 0)')
+    if len(re.findall(r"DELETE FROM `ai_dungeon_(?:step|step_unit)` WHERE `plan` = 'stratholme_live' AND `leg` = 0;", text)) != 2:
+        problems.append(f'{SL_MIG} does not delete leg 0\'s step and unit rows exactly once each')
+    if re.search(r"DELETE FROM `ai_dungeon_(?:plan|leg)`", text):
+        problems.append(f'{SL_MIG} deletes the plan or leg rows (it is leg-scoped)')
+    again, units2, counts2 = _sl_replay(files + [mig])
+    if (again, sorted((int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry'])) for u in units2)) != \
+            (steps, sorted((int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry'])) for u in units)):
+        problems.append(f'{SL_MIG} is not idempotent (running it twice changes the rows)')
+    # the other legs are the base's own, bar the one snapped move
+    base_steps, _bu, _bc = _sl_replay([base])
+    for key, r in steps.items():
+        if key[0] != 0 and key != (2, 33) and r != base_steps.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} differs from the base plan')
+    if (2, 33) not in steps or abs(float(steps[(2, 33)]['z']) - mesh[(2, 33)][5]) > SL_MESH_MOVE_MAX:
+        problems.append('leg 2 seq 33 is not snapped to the mesh')
+    # every move point of the plan is listed and within 0.5 yd of the mesh
+    for key, r in sorted(steps.items()):
+        if r['kind'] not in ('move',):
+            continue
+        m = mesh.get(key)
+        if not m or max(abs(m[1] - float(r['x'])), abs(m[2] - float(r['y'])), abs(m[3] - float(r['z']))) > 0.002:
+            problems.append(f'leg {key[0]} seq {key[1]}: the move point is not on the mesh list')
+        elif m[4] > SL_MESH_MOVE_MAX:
+            problems.append(f'leg {key[0]} seq {key[1]}: the move point is {m[4]:.2f} yd off the mesh (want {SL_MESH_MOVE_MAX} or less)')
+    # the loader's own checks (tools/test_dungeon_plan_rows.cpp) on every row after the migration: none refused
+    if shutil.which('g++') is not None:
+        with tempfile.TemporaryDirectory() as work:
+            tsv = os.path.join(work, 'rows.tsv')
+            with open(tsv, 'w') as out:
+                out.write('\t'.join(['P', 'stratholme_live', '329']) + '\n')
+                for key, st in sorted(steps.items()):
+                    out.write('\t'.join(['S', 'stratholme_live', str(st['leg']), str(st['seq']), st['kind'], str(st['entry']),
+                                         f"{float(st['x']):.3f}", f"{float(st['y']):.3f}", f"{float(st['z']):.3f}",
+                                         f"{float(st['radius']):.3f}", str(st['item']), str(st['param']), str(st['flags']),
+                                         str(st['timeout_s']), str(st['entries'])]) + '\n')
+            binary = os.path.join(work, 'test_dungeon_plan_rows')
+            subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', os.path.join(REPO, 'tools', 'test_dungeon_plan_rows.cpp'),
+                            '-o', binary], check=True)
+            with open(tsv) as stdin:
+                run = subprocess.run([binary], stdin=stdin, capture_output=True, text=True)
+            lines = run.stdout.strip().splitlines()
+            if run.returncode or not lines or not lines[-1].startswith('rows ') or not lines[-1].endswith(' refused 0'):
+                problems.append(f"the loader refused rows of the plan after the migration: {run.stdout.strip()[:400]}")
+    # the header counts
+    head = None
+    for line in text.splitlines():
+        if line.startswith('-- stratholme_live: map '):
+            head = line
+    mm = re.match(r'-- stratholme_live: map 329, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
+    if not mm or tuple(int(x) for x in mm.groups()) != counts:
+        problems.append(f'the header {head!r} does not say the replayed counts {counts}')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2230,6 +2532,11 @@ def main():
     problems = test_dire_maul_east_camp_fix()
     print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_stratholme_live_pulls_fix()
+    print('stratholme_live pulls fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems[:20]:
         print('   ', problem)
     bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
