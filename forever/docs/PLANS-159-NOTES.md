@@ -197,7 +197,19 @@ loops, 180 s, behind another patrol) while the outer lap is 248 s and the inner 
 walked up to the Protector at its lane, 73.5 yd from the stand in row 4). Both are run and host matters, not plan data. The later stops
 are plan order: step 99 pulls four of the eight pylon guardians (11483) with the other four (11480, one 15 yd off its approach
 point) in reach, so the priest died to an Arcane Aberration; the path rows of leg 2 (seq 39-44, global 187) walk through two living
-5-unit packs (owned by seq 49 and seq 121) and 5 lanes, and three bots died there to Eldreth Seether and Illyanna Ravenoak.
+5-unit packs (owned by seq 49 and seq 121) and 5 lanes, and three bots died there to Eldreth Seether and Illyanna Ravenoak. Round 4 takes those two plan parts. Step 99 is now six stand pulls from
+the open plateau north of the pylon room (121-131, 444-465, z 28.8, all on the mesh): a pair on the north side from 131 465, then one
+guardian each from 131 462, 126 455 and 126 450, the west pair from 121 445 and the last one from 121 444, every stand 24-28 yd from its own
+units and 24 yd or more from every other living guardian, with a full rest row before each; the 'clear the remaining guardians' row and the
+pylon hold stay as fallbacks. The two lower packs (old steps 112 and 113) are pulled before the walk up to the plateau, which ran 0.4-12 yd past
+them. Leg 2 (global step 187) pulls the pack at 61 529 from a stand at 90 531, the five-unit pack at -20 528 from 10 528 and the pack at
+-64 527 from -36 527 before the walk west; the old rows that owned them stay as catch-alls. `plan_clearance` now runs over all six legs
+(`dmw_clearance_errors`): 468 findings before, 510 after (the pack findings fell from 128 to 90; the 420 lane findings are higher because the new
+stand and walk rows lie in the same Eldreth Spectre lanes that cross the whole pylon room and corridors). Nothing is left unpinned: 476 distinct pins
+in `data/plans/dire-maul-west-clearance-pins.tsv` (386 lanes, 90 packs that a later row owns or that nothing owns, the arcane 14400), each with a
+floor and a reason, a stale pin fails the test. The lane pins in the pylon room and the corridors are unavoidable (the lanes cover the floor and
+the Spectres are pulled by their owner rows); the rest are deferred ratchets on the Turtle-export route, not clearances. Not verified without a
+live run: line of sight and the guardians' assist radius from the new stands, and the host's behaviour with the repeated stands.
 
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
 Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),

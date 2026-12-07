@@ -2343,17 +2343,19 @@ def dmw_protector_errors(steps, units):
     # 22 yd aggro of a level 57-59 elite). The second stand is 12 yd off the outer ring's lane, which is all dead by then: the
     # check holds only while the order above does.
     import plan_clearance as PC
-    first_treant = min(q for (l, q), r in steps.items() if l == 0 and r['kind'] == 'pull' and (l, q) not in prot_rows)
+    first_treant = min(q for (l, q), r in steps.items() if l == 0 and r['kind'] == 'pull' and (l, q) not in prot_rows
+                       and ({'11458', '14303'} & set(str(r['entries']).split(','))))
     errors += PC.clearance_errors(steps, units, 429, stand_lane_yd=24.0, scope=lambda q: q[0] == 0 and q[1] < first_treant)
     return errors
 
 
 def test_dire_maul_west_protectors(with_fix=True):
     """Issue #1005: the Ironbark Protector patrols of the Warpwood courtyard (see dmw_protector_errors), the migration's
-    shape (leg 0 and point updates only, idempotent) and its docs rows."""
+    shape (legs 0 and 2 and point updates only, idempotent) and its docs rows."""
     path = os.path.join(ROOT, 'sql', 'world', DMW_PROTECTORS_FIX)
     steps, units = dmw_final_rows(with_fix)
     errors = dmw_protector_errors(steps, units)
+    errors += dmw_clearance_errors(steps, units)
     if not with_fix:
         return errors
     if not os.path.exists(path):
@@ -2364,8 +2366,8 @@ def test_dire_maul_west_protectors(with_fix=True):
     if re.search(r"DELETE FROM `ai_dungeon_\w+` WHERE `plan` = 'dire_maul_west';", text):
         errors.append('the migration deletes the whole plan: it is leg-scoped')
     for m in re.finditer(r"DELETE FROM `ai_dungeon_\w+` WHERE `plan` = 'dire_maul_west' AND `leg` = (\d+);", text):
-        if m.group(1) != '0':
-            errors.append(f'the migration deletes leg {m.group(1)}')
+        if m.group(1) not in ('0', '2'):
+            errors.append(f'the migration deletes leg {m.group(1)}: it rewrites legs 0 and 2 only')
     # Idempotent: the base rows, then the migration twice: the same rows each time, equal to the python replay.
     base = read_plan(os.path.join(ROOT, 'sql', 'world', DMW_BASE))
     with sqlite3.connect(':memory:') as db:
@@ -2390,6 +2392,62 @@ def test_dire_maul_west_protectors(with_fix=True):
             errors.append('the migration is not idempotent (the second run changes the rows)')
         if snap[0][0] != len(steps) or snap[0][1] != len(units):
             errors.append(f'the migration leaves {snap[0][:2]} step/unit rows, the replay {(len(steps), len(units))}')
+    return errors
+
+
+DMW_PINS = os.path.join(ROOT, 'data', 'plans', 'dire-maul-west-clearance-pins.tsv')
+DMW_NEUTRAL = {14361, 14369, 11466}   # the friendly Shen'dralar of the Dire Maul West halls
+
+
+def dmw_clearance_errors(steps, units):
+    """Issue #1005 round 4: plan_clearance (the shared helper of TBF #1004) over ALL legs of dire_maul_west: every walk 15 yd and every
+    stand 25 yd (24 yd from a lane) off every living pack and patrol lane, in plan order. What no row fixes is pinned in
+    data/plans/dire-maul-west-clearance-pins.tsv, each pin with a floor and a reason; a pin no finding needs is an error, so a fixed
+    finding cannot stay pinned. Also the pylon room: the eight guardians 11480/11483 are each pulled by a stand pull (flag 8192) that
+    owns at most two of them (the run met four to six at once; the catch-all pull row after them is a fallback), and the north corridor packs of leg 2 are pulled by stand pulls."""
+    import plan_clearance as PC
+    errors = []
+    if not os.path.exists(DMW_PINS):
+        return [f'{os.path.basename(DMW_PINS)} is missing']
+    waive = {}
+    for line in open(DMW_PINS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip() or line.startswith('leg\t'):
+            continue
+        f = line.rstrip('\n').split('\t')
+        if len(f) != 7 or not f[6].strip() or f[5] not in ('lane', 'deferred'):
+            errors.append(f'bad pin line: {line.strip()[:80]}')
+            continue
+        waive[(int(f[0]), int(f[1]), f[2], int(f[3]))] = (float(f[4]), f[6])
+    kw = dict(neutral=DMW_NEUTRAL, stand_lane_yd=24.0)
+    unwaived = PC.clearance_errors(steps, units, 429, **kw)
+    errors += PC.clearance_errors(steps, units, 429, waive=waive, **kw)
+    seen = set()
+    for e in unwaived:
+        m = re.match(r'leg (\d+) seq (\d+) (?:walk|stand): [\d.]+ yd from the living (lane )?(?:\d+ )?(\d+)', e)
+        seen.add((int(m.group(1)), int(m.group(2)), 'lane' if m.group(3) else 'pack', int(m.group(4))))
+    for k in sorted(set(waive) - seen):
+        errors.append(f'stale pin {k}: no finding needs it (delete the line)')
+    spawns, _ = P.read_spawns(429)
+    guards = {s['guid'] for s in spawns if s['entry'] in (11480, 11483)}
+    pulls = {}
+    for u in units:
+        if int(u['leg']) == 0 and int(u['entry']) in (11480, 11483) and abs(float(u['x']) - 121.2) < 20 and abs(float(u['y']) - 429.1) < 20:
+            pulls.setdefault(int(u['seq']), []).append(u)
+    owned = set()
+    for q, us in pulls.items():
+        row = steps[(0, q)]
+        if row['kind'] != 'pull' or not int(row['flags']) & 8192:
+            continue   # the catch-all row 'Clear the remaining registered pylon guardians' follows the stand pulls
+        if len(us) > 2:
+            errors.append(f'leg 0 seq {q}: a guardian pull row owns {len(us)} guardians (two at most)')
+        for u in us:
+            owned.update(s['guid'] for s in spawns if s['guid'] in guards and abs(s['x'] - float(u['x'])) < 0.6 and abs(s['y'] - float(u['y'])) < 0.6)
+    near_pylon = {s['guid'] for s in spawns if s['guid'] in guards and abs(s['x'] - 121.2) < 20 and abs(s['y'] - 429.1) < 20}
+    if len(owned & near_pylon) < 8:
+        errors.append(f'only {len(owned & near_pylon)} of the 8 pylon guardians are pulled by a leg 0 stand pull row')
+    leg2_stands = [q for (l, q), r in steps.items() if l == 2 and r['kind'] == 'pull' and int(r['flags']) & 8192]
+    if len(leg2_stands) < 3:
+        errors.append(f'leg 2 has {len(leg2_stands)} stand pulls: the three corridor packs (61 529, -20 528, -64 527) each need one')
     return errors
 
 
