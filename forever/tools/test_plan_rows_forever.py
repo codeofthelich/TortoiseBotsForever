@@ -2418,10 +2418,15 @@ def _ud_errors(steps, units, mesh=None, hops=None):
 
 
 # plan_clearance.py (the shared check of TBF #1004): every walk 15 yd and every stand 25 yd off every living pack and patrol lane, in plan order,
-# legs 0 and 1 (the street and the hall; the plan's later legs are the old plan's and are not held to it). No waiver: the old plan's moves out of the
+# legs 0 and 1 (the street and the hall; the plan's later legs are the old plan's and are not held to it). One waiver (Barthilas's wake move below): the old plan's moves out of the
 # arrival courtyard passed Magistrate Barthilas (boss 10435, 3663.2 -3619.1) at 3.7 yd, and he wakes for a player within 10 yd (the instance script
-# makes him non-attackable, classic_boss_magistrate_barthilas clears it at 10 yd), so the walk goes north of him, 16 yd off.
-UD_WAIVE = {}
+# makes him non-attackable, classic_boss_magistrate_barthilas clears it at 10 yd), so the walk goes north of him, 16 yd off, and only the move before
+# his own boss row goes in (the waiver below, 8.6 yd).
+UD_WAIVE = {
+    # the one walk that must go within the 10 yd that wakes him: the move before the boss row ends 8.6 yd from Magistrate Barthilas (boss 10435, spawn
+    # 20054237), who is NON_ATTACKABLE until a player is within 10 yd of him (his own script); the boss row waits for a pullable unit and would pause
+    (0, 108, 'pack', 20054237): (8.0, 'the move before the boss row ends 8.6 yd from Magistrate Barthilas: his script clears NON_ATTACKABLE only within 10 yd'),
+}
 
 
 def _ud_clearance(steps, units, hops):
@@ -2538,6 +2543,19 @@ def test_stratholme_undead_live_fix():
             math.hypot(UD_POOL_WET[0] - h[3][0][0], UD_POOL_WET[1] - h[3][0][1])
         if d < 3.0 or h[0] != 'complete':
             problems.append(f'leg 1 seq {k[1]}: its walk from the south rim passes {d:.1f} yd from the liquid at {UD_POOL_WET} (the run refused it)')
+    # Magistrate Barthilas (10435, 3663.2 -3619.1): his script clears NON_ATTACKABLE only for a player within 10 yd, so the boss row, which waits for a
+    # pullable unit, needs the move before it to end inside that (and it is the one walk the waiver above lets near him)
+    boss_keys = [k for k in steps if k[0] == 0 and steps[k]['kind'] == 'boss' and int(steps[k]['entry']) == 10435]
+    if len(boss_keys) != 1:
+        problems.append(f'leg 0 has {len(boss_keys)} boss rows of Magistrate Barthilas (10435), want 1')
+    else:
+        bk = boss_keys[0]
+        before = steps.get((0, bk[1] - 1))
+        bx, by = float(steps[bk]['x']), float(steps[bk]['y'])
+        if not before or before['kind'] != 'move' or math.hypot(float(before['x']) - bx, float(before['y']) - by) > 9.5 or \
+                abs(float(before['z']) - float(steps[bk]['z'])) > 6.0:
+            problems.append("the move before Magistrate Barthilas's boss row does not end within 9.5 yd of him (he is non-attackable until a player is within 10 yd, so the boss "
+                            "row would wait out its ceiling and pause)")
     # every move point of the plan is listed and within 0.5 yd of the mesh
     for key_, r in sorted(steps.items()):
         if r['kind'] != 'move':

@@ -52,7 +52,9 @@
 --   of groups 2 and 1; he is pulled at his own boss row at the end of the leg as before.
 -- The patrol waits: a stand pull row waits at its stand for the patroller to come into shot (one loop of its lane, at most 600 s; Forever's default
 --   without straggler pull then pulls it as a plain pull) and the wait_clear after it holds only while its fight is within 8 yd of the stand.
--- stratholme_undead: map 329, 6 legs, 360 steps, 97 pull groups, 313 unit rows
+-- Round 5 (Codex): Magistrate Barthilas stays NON_ATTACKABLE until a player is within 10 yd of him, and the route keeps 16 yd off him on the way, so
+--   the boss row (his own, last row of leg 0) has a move before it that ends 8.6 yd from him (3668.0 -3612.0), a straight mesh walk from the last point.
+-- stratholme_undead: map 329, 6 legs, 361 steps, 97 pull groups, 313 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'stratholme_undead' AND `leg` = 0;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'stratholme_undead' AND `leg` = 1;
@@ -171,7 +173,8 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('stratholme_undead', 0, 105, 'move', 0, 3602.561, -3478.481, 135.385, 0.000, 0, 0, 0, 0, '', 'approach path'),
 ('stratholme_undead', 0, 106, 'move', 0, 3673.800, -3500.000, 136.154, 0.000, 0, 0, 0, 0, '', 'approach path'),
 ('stratholme_undead', 0, 107, 'move', 0, 3654.600, -3526.933, 137.654, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_undead', 0, 108, 'boss', 10435, 3663.230, -3619.140, 137.984, 0.000, 0, 0, 0, 0, '', 'boss'),
+('stratholme_undead', 0, 108, 'move', 0, 3668.000, -3612.000, 138.000, 0.000, 0, 0, 0, 0, '', 'approach path: inside the 10 yd that wakes Magistrate Barthilas'),
+('stratholme_undead', 0, 109, 'boss', 10435, 3663.230, -3619.140, 137.984, 0.000, 0, 0, 0, 0, '', 'boss'),
 ('stratholme_undead', 1, 0, 'move', 0, 3654.600, -3526.933, 137.654, 0.000, 0, 0, 0, 0, '', 'path'),
 ('stratholme_undead', 1, 1, 'move', 0, 3667.666, -3506.400, 136.801, 0.000, 0, 0, 0, 0, '', 'path'),
 ('stratholme_undead', 1, 2, 'move', 0, 3673.800, -3500.000, 136.154, 0.000, 0, 0, 0, 0, '', 'path'),
@@ -506,7 +509,7 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('stratholme_undead', 0, 94, 5, 10390, 3551.750, -3318.700, 129.777, 'pack', ''),
 ('stratholme_undead', 0, 94, 6, 10381, 3571.870, -3319.620, 130.192, 'pack', ''),
 ('stratholme_undead', 0, 98, 0, 10405, 3503.710, -3314.550, 130.348, 'patrol', ''),
-('stratholme_undead', 0, 108, 0, 10435, 3663.230, -3619.140, 137.984, 'boss', ''),
+('stratholme_undead', 0, 109, 0, 10435, 3663.230, -3619.140, 137.984, 'boss', ''),
 ('stratholme_undead', 1, 21, 0, 10391, 3664.580, -3325.370, 123.532, 'pack', ''),
 ('stratholme_undead', 1, 21, 1, 10390, 3666.900, -3322.760, 123.613, 'pack', ''),
 ('stratholme_undead', 1, 21, 2, 10390, 3661.630, -3329.610, 123.558, 'pack', ''),
