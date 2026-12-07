@@ -209,7 +209,13 @@ stand and walk rows lie in the same Eldreth Spectre lanes that cross the whole p
 in `data/plans/dire-maul-west-clearance-pins.tsv` (386 lanes, 90 packs that a later row owns or that nothing owns, the arcane 14400), each with a
 floor and a reason, a stale pin fails the test. The lane pins in the pylon room and the corridors are unavoidable (the lanes cover the floor and
 the Spectres are pulled by their owner rows); the rest are deferred ratchets on the Turtle-export route, not clearances. Not verified without a
-live run: line of sight and the guardians' assist radius from the new stands, and the host's behaviour with the repeated stands.
+live run: line of sight and the guardians' assist radius from the new stands, and the host's behaviour with the repeated stands. The Protector rows' timeout_s is set from the lap: 310 s on the four outer rows (lap 248 s, 1.2 laps + 10 s), 280 s on the inner four (lap 220 s), and the
+test holds every row to 1.2 laps + 10 s until the run reads the lap itself (#1028). The inner stand (-60 196) lies 12 yd from the outer ring's south lane,
+and no stand does better: the inner south lane is 25 yd from it, so a stand 22 yd from the outer lane (y 186 or less) is 31 yd or more from the inner
+lane, past the 28.5 yd shot, and the courtyard inside the inner ring drops into a pit (floor -6.8 to -8.3 against -4.8) that leaves only x -65 or less
+at 18 yd from the inner west lane. So the order (outer ring dead first, enforced by the test) is the only plan-side guard; a stalled outer row ends
+'skipped, not cleared' and the inner stand then lies in that Protector's reach (it passes the stand about 10 s of its 248 s lap). A plan row cannot make
+the inner stand wait for it: a pause on a live patroller needs a run change (a stalled stand-pull row that pauses instead of skipping, like a boss row).
 
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
 Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),

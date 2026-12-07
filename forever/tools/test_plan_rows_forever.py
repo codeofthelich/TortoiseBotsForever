@@ -2252,8 +2252,10 @@ def dmw_protector_errors(steps, units):
             errors.append(f'Protector {guid}: unit role {u["role"]!r}, not patrol (it walks a waypoint path)')
         if sum(1 for v in units if (int(v['leg']), int(v['seq'])) == key) != 1:
             errors.append(f'Protector {guid}: its row {key} holds more than its own unit row')
-        if not 260 <= int(row['timeout_s']) <= 600:
-            errors.append(f'Protector {guid} (seq {key[1]}) has timeout_s {row["timeout_s"]}: it must be 260-600 s, above the {DMW_LAP_S["outer"]} s outer lap, so a stuck or missing Protector ends the step')
+        lap = DMW_LAP_S[DMW_PROTECTORS[guid]]
+        if not 1.2 * lap + 10 <= int(row['timeout_s']) <= 600:
+            errors.append(f'Protector {guid} (seq {key[1]}) has timeout_s {row["timeout_s"]}: the wait must hold the party at the stand for a full {lap} s lap of its ring plus the approach '
+                          f'(1.2 laps + 10 s = {1.2 * lap + 10:.0f} s at least, 600 s at most) until the run reads the lap itself (#1028)')
         if not int(row['flags']) & 8192:
             errors.append(f'Protector {guid} (seq {key[1]}) is not a stand pull (flag 8192): a plain pull walks the party into its lane')
             continue
