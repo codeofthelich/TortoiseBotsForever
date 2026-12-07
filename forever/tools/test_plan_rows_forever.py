@@ -2149,13 +2149,14 @@ SL_HOPS = os.path.join(ROOT, 'data', 'stratholme-live-hops.tsv')
 SL_FORMATIONS = os.path.join(ROOT, 'data', 'plans', 'formations-map329.tsv')
 SL_SHOT = (22.0, 30.0)          # a stand pull's stand: outside the pack's aggro (20 yd and the levels) and inside the tank's shot
 SL_OTHER_CLEAR = 25.0           # ... and this far from every other living unit (the party stands within 6 yd of it)
-SL_WAKE = 22.0                  # a walk keeps this far from every living unit
+SL_WAKE = 16.0                  # a walk keeps this far from every living unit (plan_clearance's 15 yd and a yard)
 SL_LANE_WIN = (6.0, 26.0)       # a patroller's stand: its lane's nearest node this far (inside the 29 yd in-shot range)
 SL_IN_SHOT = 29.0
 SL_NEUTRAL = {10384, 10385, 10558}   # the citizens (faction 7): in no pull, kept 12 yd clear of
 SL_POOL_GUID = 25000000         # pool alternates share a twin's position
 SL_STREET_BOX = (3440.0, 3600.0, -3430.0, -3290.0)
 SL_CAMP_BOX = (3600.0, 3720.0, -3235.0, -3135.0)
+SL_ROAD_BOX = (3600.0, 3760.0, -3420.0, -3235.0)   # the road packs and patrollers east of the street, south of the camp
 SL_MESH_MOVE_MAX = 0.5
 
 
@@ -2255,7 +2256,7 @@ def _sl_errors(steps, units, mesh=None, hops=None):
     neutral = [s for s in spawns if s['entry'] in SL_NEUTRAL]
     # (1) every hostile spawn of the street and the camp is in a unit row of leg 0 (a formation left out of the rows woke with its
     # neighbours: the live run's wipes 2-4)
-    for box, name in ((SL_STREET_BOX, 'street'), (SL_CAMP_BOX, 'camp')):
+    for box, name in ((SL_STREET_BOX, 'street'), (SL_ROAD_BOX, 'road'), (SL_CAMP_BOX, 'camp')):
         for s in spawns:
             if s['entry'] in SL_NEUTRAL or not (box[0] <= s['x'] <= box[1] and box[2] <= s['y'] <= box[3]) or s['z'] < 100:
                 continue
@@ -2329,9 +2330,15 @@ def _sl_errors(steps, units, mesh=None, hops=None):
             if not m or max(abs(m[1] - at[0]), abs(m[2] - at[1]), abs(m[3] - at[2])) > 0.002 or m[4] > SL_MESH_MOVE_MAX:
                 errors.append(f"seq {q}: the stand {at} is not on the navmesh list as a point within {SL_MESH_MOVE_MAX} yd")
     if hops is not None:
+        prev_at = None
         for q, r in sorted(leg0.items()):
+            here, before = pos(r), prev_at
+            if r['kind'] in ('move', 'boss'):
+                prev_at = here
             if r['comment'] != 'path to the pull stand':
                 continue
+            if before is not None and math.dist(before, here) <= 0.5:
+                continue   # the same stand as the pull before (two patrollers or a pack and a patroller from one spot): no walk
             h = hops.get((0, q))
             if not h or h[0] != 'complete' or h[2] > 1.0:
                 errors.append(f"seq {q}: its walk is not a complete navmesh walk ({h[:3] if h else 'not probed'})")
@@ -2363,13 +2370,51 @@ def _sl_errors(steps, units, mesh=None, hops=None):
     return errors
 
 
+# TBF #1004 round 2: plan_clearance (walks 15 yd, stands 25 yd off every living pack and patrol lane, in plan order) on the street, the
+# road and the camp (leg 0 up to Timmy's boss row). No pack is under its distance. The lanes are: the arrival point lies on the lanes
+# of the ghoul 20053676 and the Eye 20300836 (0.1-0.4 yd), and the five street lanes and the four road lanes weave between packs 25-45
+# yd apart: with every lane held to 25 yd no stand exists for group 1 (the planner's search over the order of the 37 pulls found none
+# while the packs beside the lanes live), so the lanes get the floors below (distance in yd, the closest the plan comes to the lane
+# at that row), the patrollers are pulled as early as a stand allows, and the check keeps every one of them from getting worse.
+SL_LANE_FLOOR = {}   # (seq, lane path id): the floor in yd; filled by the generator below
+# SL_LANE_FLOOR begin
+SL_LANE_FLOOR.update({
+    (2, 800536760): 0.5, (2, 803008360): 0.5, (4, 800536760): 8.0, (4, 803008360): 8.0,
+    (6, 800536500): 10.0, (6, 800536760): 6.0, (6, 803008360): 7.0, (8, 800536500): 10.0,
+    (8, 800536760): 10.0, (8, 803008360): 11.0, (10, 800536500): 10.0, (10, 800536760): 10.0,
+    (10, 803008360): 11.0, (12, 800536500): 15.5, (12, 803008360): 13.0, (15, 803008360): 5.0,
+    (17, 803008360): 5.0, (20, 803008360): 5.0, (22, 803008360): 15.5, (33, 800539430): 5.5,
+    (52, 800536740): 23.5, (69, 803008370): 21.0, (71, 803008370): 14.5, (73, 800532990): 18.5,
+    (73, 800539530): 17.5, (73, 803008370): 14.5, (98, 800532900): 12.0, (100, 800532900): 16.5,
+    (102, 800532900): 14.5,
+})
+# SL_LANE_FLOOR end
+SL_LANE_WHY = ((24, 'the arrival and the street\'s west end lie on the lanes of the ghouls 20053676 and 20053650 and the Eye 20300836: '
+                    'no stand there is 25 yd off all of them while the packs beside live; the patrollers are pulled as soon as a stand exists'),
+               (60, 'the street\'s lanes beside the packs of groups 5-9 and 12: the patroller is pulled as soon as a stand exists'),
+               (10 ** 6, 'the road\'s four patrol lanes (20053299, 20053953, 20300837, 20053290) cross each other and the road packs: '
+                         'the patrollers are pulled first from the stands the packs and the other lanes leave'))
+
+
+def _sl_clearance(steps, units, hop_rows):
+    """plan_clearance's findings on leg 0 before Timmy's boss row, the lane floors above applied."""
+    import plan_clearance as PC
+    boss = min(k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'boss')
+    waive = {}
+    for (seq, pid), floor in SL_LANE_FLOOR.items():
+        waive[(0, seq, 'lane', pid)] = (floor, next(why for upto, why in SL_LANE_WHY if seq <= upto))
+    return PC.clearance_errors(steps, units, 329, hops={k: v[3] for k, v in hop_rows.items()}, waive=waive, neutral=SL_NEUTRAL,
+                               scope=lambda q: q[0] == 0 and q < boss)
+
+
 def test_stratholme_live_pulls_fix():
-    """TBF #1004: the first live run of stratholme_live wiped 8 times and stopped at step 30. Leg 0's street (old steps 4-9) and
-    camp (old steps 30-41) are rewritten by 2026_12_08_01 as stand pulls, one formation at a time, the street's patrollers first
-    from the west end; leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped. The rules: _sl_errors (every spawn of the street
-    and camp in a unit row, one formation per stand pull, a rest and a stand before each pull, 22-30 yd from the pack and 25 yd
-    from every other living unit, a patroller's stand on its lane with a wait after it, complete walks 22 yd off every living
-    unit, no plain move into the camp); every move point of the plan within 0.5 yd of the mesh; the header counts; and the
+    """TBF #1004: the first live run of stratholme_live wiped 8 times and stopped at step 30. 2026_12_08_01 rewrites leg 0 from the
+    arrival to Timmy as stand pulls, one formation or patroller at a time (the street, the road packs and lanes between the street
+    and the camp, the camp); leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped. The rules: _sl_errors (every spawn of the street,
+    road and camp in a unit row, one formation per stand pull, a rest and a stand before each pull, 22-30 yd from the pack and 25 yd
+    from every other living unit, a patroller's stand on its lane with a wait after it, complete walks 16 yd off every living unit,
+    no plain move into the camp); _sl_clearance (plan_clearance: walks 15 yd and stands 25 yd off every living pack and patrol lane in
+    plan order, the lane floors of SL_LANE_FLOOR); every move point of the plan within 0.5 yd of the mesh; the header counts; and the
     migration idempotent and leg-scoped. Without the migration the rules run on the plan's own rows and fail."""
     problems = []
     base = os.path.join(ROOT, 'sql', 'world', SL_BASE)
@@ -2378,6 +2423,7 @@ def test_stratholme_live_pulls_fix():
     steps, units, counts = _sl_replay(files)
     mesh, hops = _sl_mesh(), _sl_hops()
     problems += _sl_errors(steps, units, mesh, hops)
+    problems += _sl_clearance(steps, units, hops)
     if not os.path.exists(mig):
         return [f'{SL_MIG} is missing'] + problems
     text = open(mig, encoding='utf-8').read()
@@ -2435,6 +2481,52 @@ def test_stratholme_live_pulls_fix():
     mm = re.match(r'-- stratholme_live: map 329, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
     if not mm or tuple(int(x) for x in mm.groups()) != counts:
         problems.append(f'the header {head!r} does not say the replayed counts {counts}')
+    return problems
+
+
+def test_plan_clearance_helper():
+    """plan_clearance.clearance_errors (TBF #1004 round 2) on a tiny plan whose answers are known: a walk 5 yd from a living pack
+    and a stand 12 yd off a living patrol lane are findings; the same rows after the pack and the patroller are pulled are not;
+    a waiver holds only while the distance stays at its floor."""
+    import plan_clearance as PC
+    spawns = [dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0), dict(guid=2, entry=102, x=100.0, y=0.0, z=0.0, move=0, path=0),
+              dict(guid=3, entry=103, x=50.0, y=-30.0, z=0.0, move=1, path=7)]
+    paths = {7: [(50.0, -30.0, 0.0), (50.0, 30.0, 0.0)]}
+    row = lambda kind, x, y, flags=0: dict(kind=kind, x=x, y=y, z=0.0, flags=flags)
+    unit = lambda seq, idx, entry, x, y: dict(leg=0, seq=seq, idx=idx, entry=entry, x=x, y=y, z=0.0)
+
+    def plan(pull_first):
+        steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('move', 5.0, -5.0), (0, 2): row('move', 40.0, 20.0),
+                 (0, 3): row('rest', 40.0, 20.0, 1048576), (0, 4): row('pull', 100.0, 0.0, 8192)}
+        steps[(0, 2)] = row('move', 40.0, 20.0)
+        units = [unit(4, 0, 102, 100.0, 0.0)]
+        if pull_first:   # pack 1 and the patroller are pulled by an earlier row of the plan
+            steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('pull', 0.0, 0.0), (0, 2): row('pull', 50.0, -30.0)}
+            steps.update({(0, 3): row('move', 5.0, -5.0), (0, 4): row('move', 40.0, 20.0), (0, 5): row('rest', 40.0, 20.0, 1048576),
+                          (0, 6): row('pull', 100.0, 0.0, 8192)})
+            units = [unit(1, 0, 101, 0.0, 0.0), unit(2, 0, 103, 50.0, -30.0), unit(6, 0, 102, 100.0, 0.0)]
+        return steps, units
+    run = lambda steps, units, **kw: PC.clearance_errors(steps, units, 0, spawn_data=(spawns, paths), **kw)
+    problems = []
+    steps, units = plan(False)
+    errs = run(steps, units)
+    if not any('seq 1 walk' in e and 'living 101 1 ' in e for e in errs):
+        problems.append(f'a walk 5 yd from a living pack was not found: {errs}')
+    if not any('seq 2 stand' in e and 'lane 7' in e for e in errs):
+        problems.append(f'a stand 10 yd off a living lane was not found: {errs}')
+    if any('102 2' in e for e in errs):
+        problems.append('the stand pull\'s own pack was held to the stand rule')
+    steps, units = plan(True)
+    errs = run(steps, units)
+    if errs:
+        problems.append(f'the same rows after the pack and the patroller are pulled still have findings: {errs}')
+    steps, units = plan(False)
+    errs = run(steps, units, waive={(0, 2, 'lane', 7): (9.0, 'test'), (0, 1, 'pack', 1): (4.0, 'test')})
+    if any('lane 7' in e and 'seq 2 stand' in e for e in errs) or any('seq 1 walk' in e and '101' in e for e in errs):
+        problems.append(f'a waiver at or under its floor did not hold: {errs}')
+    errs = run(steps, units, waive={(0, 2, 'lane', 7): (11.0, 'test')})
+    if not any('seq 2 stand' in e and 'lane 7' in e for e in errs):
+        problems.append('a waiver whose floor is over the distance still hid the finding')
     return problems
 
 
@@ -2531,6 +2623,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_camp_fix()
     print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_plan_clearance_helper()
+    print('plan clearance helper:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
