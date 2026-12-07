@@ -31,11 +31,12 @@
 --   north trio 20054077, the patrolling formation of group 24 (20054053/81), the west pair 20054067, group 26, the two hall patrollers
 --   20054066 and 20054083, group 27 with its roamer 20054227, groups 29 and 30 are stand pulls in the planner's order; the high-floor 10424
 --   of group 25 (z 151.8, no stand 22-30 yd off it on its floor) stays a plain pull after group 26 with every pack near it dead. plan_clearance
---   holds the rows up to the old plan's approach walk after the hall (its first 'approach path' move); that walk, groups 39-41 and the
---   boss are the old plan's and not checked (the live run never reached them).
+--   holds the rows up to the old plan's plain pull of group 39 (the hall exit walked within 9.8 yd of that formation alive, TBF #1012 Codex
+--   review: the old 'approach path' loop out to the road and back, a capture detour through cleared ground, is dropped); groups 39-41
+--   and the boss behind it are the old plan's and not checked (the live run never reached them).
 -- Every stand and every hop between them is read on the map 329 navmesh tiles (forever/data/stratholme-live-mesh-points.tsv): complete
 --   paths, 16 yd or more from every living pack on the walk. Leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped to the mesh.
--- stratholme_live: map 329, 3 legs, 336 steps, 62 pull groups, 237 unit rows
+-- stratholme_live: map 329, 3 legs, 277 steps, 62 pull groups, 237 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'stratholme_live' AND `leg` = 0;
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'stratholme_live' AND `leg` = 0;
@@ -249,69 +250,10 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('stratholme_live', 0, 206, 'rest', 0, 3518.574, -3069.514, 135.740, 0.000, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)'),
 ('stratholme_live', 0, 207, 'move', 0, 3518.574, -3069.514, 135.740, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('stratholme_live', 0, 208, 'pull', 0, 3503.820, -3094.523, 135.751, 5.000, 0, 0, 8192, 0, '10424,10426', 'pull group 30; stand pull'),
-('stratholme_live', 0, 209, 'move', 0, 3500.000, -3083.733, 135.740, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 210, 'move', 0, 3500.000, -3082.400, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 211, 'move', 0, 3503.200, -3079.200, 135.207, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 212, 'move', 0, 3515.200, -3069.600, 135.207, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 213, 'move', 0, 3528.267, -3061.066, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 214, 'move', 0, 3533.333, -3059.467, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 215, 'move', 0, 3544.267, -3068.266, 135.740, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 216, 'move', 0, 3545.867, -3068.533, 135.740, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 217, 'move', 0, 3571.733, -3062.667, 135.207, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 218, 'move', 0, 3574.933, -3062.933, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 219, 'move', 0, 3599.733, -3095.467, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 220, 'move', 0, 3605.333, -3096.266, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 221, 'move', 0, 3626.667, -3093.333, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 222, 'move', 0, 3637.866, -3088.000, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 223, 'move', 0, 3639.200, -3087.733, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 224, 'move', 0, 3646.400, -3089.600, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 225, 'move', 0, 3648.000, -3091.733, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 226, 'move', 0, 3649.066, -3093.333, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 227, 'move', 0, 3649.333, -3094.933, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 228, 'move', 0, 3648.267, -3109.866, 134.674, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 229, 'move', 0, 3648.267, -3111.467, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 230, 'move', 0, 3649.333, -3119.733, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 231, 'move', 0, 3642.933, -3128.800, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 232, 'move', 0, 3642.933, -3130.133, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 233, 'move', 0, 3656.800, -3163.467, 128.274, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 234, 'move', 0, 3656.800, -3164.266, 128.274, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 235, 'move', 0, 3659.200, -3210.400, 128.274, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 236, 'move', 0, 3665.600, -3213.067, 128.007, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 237, 'move', 0, 3669.333, -3220.533, 128.540, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 238, 'move', 0, 3690.133, -3353.067, 128.274, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 239, 'move', 0, 3685.333, -3342.933, 126.407, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 240, 'move', 0, 3683.467, -3328.000, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 241, 'move', 0, 3683.200, -3321.333, 126.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 242, 'move', 0, 3690.667, -3306.667, 128.007, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 243, 'move', 0, 3699.467, -3285.333, 129.874, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 244, 'move', 0, 3699.733, -3284.800, 129.874, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 245, 'move', 0, 3705.333, -3245.867, 127.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 246, 'move', 0, 3668.800, -3217.600, 129.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 247, 'move', 0, 3660.267, -3197.333, 127.740, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 248, 'move', 0, 3656.800, -3163.467, 128.274, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 249, 'move', 0, 3642.933, -3130.133, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 250, 'move', 0, 3642.933, -3128.800, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 251, 'move', 0, 3649.333, -3119.733, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 252, 'move', 0, 3648.267, -3111.467, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 253, 'move', 0, 3648.267, -3109.866, 134.674, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 254, 'move', 0, 3649.333, -3094.933, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 255, 'move', 0, 3649.066, -3093.333, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 256, 'move', 0, 3648.000, -3091.733, 134.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 257, 'move', 0, 3646.400, -3089.600, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 258, 'move', 0, 3639.200, -3087.733, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 259, 'move', 0, 3637.866, -3088.000, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 260, 'move', 0, 3605.333, -3096.266, 134.140, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 261, 'move', 0, 3599.733, -3095.467, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 262, 'move', 0, 3574.933, -3062.933, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 263, 'move', 0, 3571.733, -3062.667, 135.207, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 264, 'move', 0, 3545.867, -3068.533, 135.740, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 265, 'move', 0, 3544.267, -3068.266, 135.740, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 266, 'move', 0, 3533.333, -3059.467, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 267, 'move', 0, 3528.267, -3061.066, 135.474, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('stratholme_live', 0, 268, 'pull', 0, 3482.700, -3080.550, 135.440, 16.900, 0, 0, 0, 0, '10424,10425,11043', 'pull group 39'),
-('stratholme_live', 0, 269, 'pull', 0, 3467.430, -3070.420, 135.060, 5.500, 0, 0, 0, 0, '10424,10425', 'pull group 40'),
-('stratholme_live', 0, 270, 'pull', 0, 3439.000, -3089.580, 135.090, 5.000, 0, 0, 0, 0, '10424,10425', 'pull group 41'),
-('stratholme_live', 0, 271, 'boss', 10811, 3455.960, -3103.410, 136.545, 0.000, 0, 0, 0, 0, '', 'boss');
+('stratholme_live', 0, 209, 'pull', 0, 3482.700, -3080.550, 135.440, 16.900, 0, 0, 0, 0, '10424,10425,11043', 'pull group 39'),
+('stratholme_live', 0, 210, 'pull', 0, 3467.430, -3070.420, 135.060, 5.500, 0, 0, 0, 0, '10424,10425', 'pull group 40'),
+('stratholme_live', 0, 211, 'pull', 0, 3439.000, -3089.580, 135.090, 5.000, 0, 0, 0, 0, '10424,10425', 'pull group 41'),
+('stratholme_live', 0, 212, 'boss', 10811, 3455.960, -3103.410, 136.545, 0.000, 0, 0, 0, 0, '', 'boss');
 INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
 ('stratholme_live', 0, 1, 0, 10391, 3426.920, -3382.650, 141.453, 'pack', ''),
 ('stratholme_live', 0, 1, 1, 10390, 3425.200, -3375.600, 141.644, 'pack', ''),
@@ -500,19 +442,19 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('stratholme_live', 0, 208, 0, 10424, 3500.780, -3094.380, 135.751, 'pack', ''),
 ('stratholme_live', 0, 208, 1, 10424, 3506.840, -3093.610, 135.751, 'pack', ''),
 ('stratholme_live', 0, 208, 2, 10426, 3503.840, -3095.580, 135.751, 'pack', ''),
-('stratholme_live', 0, 268, 0, 10424, 3490.270, -3084.980, 135.080, 'pack', ''),
-('stratholme_live', 0, 268, 1, 10425, 3487.070, -3083.600, 134.997, 'pack', ''),
-('stratholme_live', 0, 268, 2, 10424, 3487.130, -3080.120, 135.080, 'pack', ''),
-('stratholme_live', 0, 268, 3, 11043, 3478.510, -3089.730, 136.629, 'pack', ''),
-('stratholme_live', 0, 268, 4, 11043, 3473.060, -3093.760, 136.629, 'pack', ''),
-('stratholme_live', 0, 268, 5, 10425, 3487.970, -3068.890, 135.002, 'pack', ''),
-('stratholme_live', 0, 268, 6, 10424, 3486.690, -3069.450, 135.003, 'pack', ''),
-('stratholme_live', 0, 268, 7, 10424, 3470.860, -3073.860, 135.088, 'pack', ''),
-('stratholme_live', 0, 269, 0, 10425, 3465.810, -3071.690, 135.002, 'pack', ''),
-('stratholme_live', 0, 269, 1, 10424, 3465.610, -3065.720, 135.084, 'pack', ''),
-('stratholme_live', 0, 270, 0, 10424, 3438.290, -3086.370, 135.085, 'pack', ''),
-('stratholme_live', 0, 270, 1, 10424, 3441.980, -3092.170, 135.086, 'pack', ''),
-('stratholme_live', 0, 270, 2, 10425, 3436.740, -3090.190, 135.085, 'pack', ''),
-('stratholme_live', 0, 271, 0, 10811, 3455.960, -3103.410, 136.545, 'boss', '');
+('stratholme_live', 0, 209, 0, 10424, 3490.270, -3084.980, 135.080, 'pack', ''),
+('stratholme_live', 0, 209, 1, 10425, 3487.070, -3083.600, 134.997, 'pack', ''),
+('stratholme_live', 0, 209, 2, 10424, 3487.130, -3080.120, 135.080, 'pack', ''),
+('stratholme_live', 0, 209, 3, 11043, 3478.510, -3089.730, 136.629, 'pack', ''),
+('stratholme_live', 0, 209, 4, 11043, 3473.060, -3093.760, 136.629, 'pack', ''),
+('stratholme_live', 0, 209, 5, 10425, 3487.970, -3068.890, 135.002, 'pack', ''),
+('stratholme_live', 0, 209, 6, 10424, 3486.690, -3069.450, 135.003, 'pack', ''),
+('stratholme_live', 0, 209, 7, 10424, 3470.860, -3073.860, 135.088, 'pack', ''),
+('stratholme_live', 0, 210, 0, 10425, 3465.810, -3071.690, 135.002, 'pack', ''),
+('stratholme_live', 0, 210, 1, 10424, 3465.610, -3065.720, 135.084, 'pack', ''),
+('stratholme_live', 0, 211, 0, 10424, 3438.290, -3086.370, 135.085, 'pack', ''),
+('stratholme_live', 0, 211, 1, 10424, 3441.980, -3092.170, 135.086, 'pack', ''),
+('stratholme_live', 0, 211, 2, 10425, 3436.740, -3090.190, 135.085, 'pack', ''),
+('stratholme_live', 0, 212, 0, 10811, 3455.960, -3103.410, 136.545, 'boss', '');
 UPDATE `ai_dungeon_step` SET `z` = 135.560 WHERE `plan` = 'stratholme_live' AND `leg` = 2 AND `seq` = 33;
 COMMIT;

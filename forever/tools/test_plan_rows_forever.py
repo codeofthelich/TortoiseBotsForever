@@ -2570,7 +2570,7 @@ def _sl_joiners(steps, units):
     spawns = [s for s in spawns if s['guid'] < PC.POOL_GUID and s['entry'] not in SL_NEUTRAL]
     owner, per_row = PC.owners_of(units, spawns)
     by = {s['guid']: s for s in spawns}
-    approach = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'approach path' and k[1] > 159), default=None)
+    approach = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'pull group 39'), default=None)
     problems, seen = [], set()
     for q, guids in sorted(per_row.items()):
         r = steps[q]
@@ -2602,9 +2602,9 @@ def _sl_joiners(steps, units):
 def _sl_clearance(steps, units, hop_rows):
     """plan_clearance's findings on leg 0 before Timmy's boss row, the lane floors above applied."""
     import plan_clearance as PC
-    # the checked part ends at the first 'approach path' move after Timmy: the old plan's walk to the next block is not rebuilt yet
+    # the checked part ends at the old plan's plain pull of group 39: groups 39-41 and the boss behind it are the old plan's
     timmy = min(k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'boss')
-    boss = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'approach path' and k > timmy), default=timmy)
+    boss = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'pull group 39'), default=timmy)
     waive = {}
     for (seq, pid), floor in SL_LANE_FLOOR.items():
         waive[(0, seq, 'lane', pid)] = (floor, SL_LANE_WHY[(seq, pid)])
@@ -2631,6 +2631,11 @@ def test_stratholme_live_pulls_fix():
     problems += _sl_errors(steps, units, mesh, hops)
     problems += _sl_clearance(steps, units, hops)
     problems += _sl_joiners(steps, units)
+    # the old approach loop (a capture detour out to the road and back) is gone: its first moves walked within 9.8 yd of the formation
+    # of group 39, which the plan pulls only behind it (TBF #1012 Codex review); the walk after the hall is the pull's own walk
+    if any(r['comment'] == 'approach path' and k[0] == 0 and k[1] < min(q[1] for q, w in steps.items() if q[0] == 0 and w['comment'] == 'pull group 39')
+           for k, r in steps.items()):
+        problems.append('leg 0 still walks the old approach path before group 39 (it passed the formation of group 39 alive)')
     if set(SL_LANE_FLOOR) != set(SL_LANE_WHY) or any(len(w) < 100 for w in SL_LANE_WHY.values()) or len(set(SL_LANE_WHY.values())) != len(SL_LANE_WHY):
         problems.append('SL_LANE_FLOOR and SL_LANE_WHY differ in their keys, or an exemption has no written reason of its own')
     if not os.path.exists(mig):
@@ -2742,6 +2747,15 @@ def test_plan_clearance_helper():
     errs = PC.clearance_errors(steps, [unit(1, 0, 104, 0.0, -60.0)], 0, spawn_data=(sp2, paths))
     if not any('seq 1 walk into the pull' in e and 'living 101 1 ' in e for e in errs) or any('104 4' in e for e in errs):
         problems.append(f'the walk into a plain pull was not sampled (or held to its own pack): {errs}')
+    # no look-ahead: a walk may not pass a pack because the plan pulls it 59 rows later (TBF #1012 review: the hall exit walked within 10 yd of
+    # a formation pulled 59 steps on); only the pull a walk directly approaches is left out of it
+    steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('move', 9.0, 0.0)}
+    for i in range(2, 60):
+        steps[(0, i)] = row('move', 0.0, 60.0 + i % 2)
+    steps[(0, 60)] = row('pull', 0.0, 0.0)
+    errs = run(steps, [unit(60, 0, 101, 0.0, 0.0)])
+    if not any('seq 1 walk' in e and 'living 101 1 ' in e for e in errs):
+        problems.append(f'a walk past a pack pulled 59 rows later was not found: {errs}')
     # distances are 3D: a pack 14 yd off on the map and 7 yd above is 15.7 yd away, a pack 14 yd off and 3 yd above 14.3 yd
     for dz, want in ((7.0, False), (3.0, True)):
         sp3 = [dict(guid=5, entry=105, x=14.0, y=0.0, z=dz, move=0, path=0)]
