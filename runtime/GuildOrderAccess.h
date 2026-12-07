@@ -5,7 +5,7 @@
 // master can open bank tabs to. Backed by `tortoise_bots_guild_bot_rank`
 // (one row per guild holding a real rank 1..lowest, written when the master
 // picks a rank); guilds without a row use the lowest rank. The whole
-// feature is an on/off switch (`AiPlayerbot.GuildOrderBotRank`).
+// feature is an on/off switch (`TortoiseBots.World.GuildOrderBotRank`).
 #include <cstdint>
 #include <optional>
 

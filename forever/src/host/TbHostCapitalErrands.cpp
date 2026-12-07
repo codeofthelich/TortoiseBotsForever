@@ -1,5 +1,6 @@
 #include "host/TbCoreGlue.h"
 #include "host/TbBackpackSlots.h"
+#include "host/TbHostBank.h"
 #include "host/TbHostCapitalErrands.h"
 
 #include "TbBotMgr.h"
@@ -280,6 +281,8 @@ bool DepositBankItems(Player* bot, Creature* banker)
     if (!bot || !banker)
         return false;
     if (!tbhost::town::NpcIfCanInteract(bot, banker->GetGUID(), UNIT_NPC_FLAG_BANKER))
+        return false;
+    if (!tbhost::bank::EnsureCharacterBankTab(bot, banker))
         return false;
 
     std::vector<Item*> toDeposit;

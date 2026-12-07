@@ -53,7 +53,10 @@ class GuildOrderCampWiring(unittest.TestCase):
         # The row's erase takes the memory with it: a new order starts clean.
         delete = between(ORDERS, "bool DeleteOrderRowLocked(StoreState& s, uint32_t botGuidLow)",
                          "bool DeleteOrderRow(uint32_t botGuidLow)")
-        self.assertIn("s.farmLegDeathSpots.erase(botGuidLow);", delete)
+        self.assertIn("ForgetOrderMemoryLocked(s, botGuidLow);", delete)
+        forget = between(ORDERS, "void ForgetOrderMemoryLocked(StoreState& s, uint32_t botGuidLow)",
+                         "std::string FinishedPruneSql(uint64_t nowSec)")
+        self.assertIn("s.farmLegDeathSpots.erase(botGuidLow);", forget)
         # The query answers only for the Working farm row of the item.
         query = between(ORDERS, "bool FarmStoreLegDeathSpotNear(",
                         "bool FarmStoreLastDeathPlace(")

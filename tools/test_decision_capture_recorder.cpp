@@ -3,6 +3,7 @@
 //
 // A memory sink records every line; the recorder's segment, keyframe, stub and
 // gap rules are read back from the JSON.
+#include <cstdio>
 #include "../runtime/DecisionCaptureRecorder.h"
 
 #include <algorithm>
@@ -198,12 +199,33 @@ static void TestSegmentRotation()
 
 static void TestStubThenKeyframe()
 {
+    // A delta record that does not fit becomes a stub; the next tick is a
+    // keyframe again and fits once the run is smaller. The budget is measured,
+    // not fixed: the empty keyframe's size (it grows with the generated fields)
+    // plus a margin that the 100-unit delta below always exceeds.
+    std::size_t keyframeBytes = 0;
+    {
+        MemSink probeSink;
+        Limits probeLimits;
+        Recorder probe(Header(), probeLimits, probeSink);
+        Run probeRun;
+        ai::DungeonPlan probePlan;
+        probePlan.name = "p";
+        probeRun.plan = &probePlan;
+        Facts probeFacts;
+        Tick(probe, probeRun, probeFacts, 2000);
+        CHECK(probeSink.lines.size() == 2);
+        keyframeBytes = probeSink.lines[1].size();
+        // A hard ceiling: the budget below follows the keyframe's growth, so only this catches a blow-up before the
+        // production cap (512 KiB). Raise it on purpose if the growth is intended.
+        if (keyframeBytes > 64 * 1024)
+            std::fprintf(stderr, "the empty keyframe is %zu bytes, over the 64 KiB ceiling: raise the ceiling in this test if the growth is intended\n", keyframeBytes);
+        CHECK(keyframeBytes <= 64 * 1024);
+    }
+    std::size_t const margin = 2000;
     MemSink sink;
     Limits limits;
-    // A delta record that does not fit becomes a stub; the next tick is a
-    // keyframe again and fits once the run is smaller. The budget sits above
-    // the empty keyframe (~18 kB) and below the 30-unit delta (~26 kB).
-    limits.recordBytes = 20000;
+    limits.recordBytes = keyframeBytes + margin;
     Recorder recorder(Header(), limits, sink);
     Run run;
     ai::DungeonPlan plan;
@@ -211,7 +233,7 @@ static void TestStubThenKeyframe()
     run.plan = &plan;
     Facts facts;
     Tick(recorder, run, facts, 2000);
-    for (int i = 0; i < 30; ++i)
+    for (int i = 0; i < 100; ++i)
     {
         UnitFact unit;
         unit.guid = 100 + static_cast<std::uint64_t>(i);
@@ -230,7 +252,7 @@ static void TestStubThenKeyframe()
     MiniJson::Value const stub = ParseLine(sink.lines[2]);
     CHECK(Str(stub, "k") == "stub");
     CHECK(Num(stub, "seq") == 2);
-    CHECK(Num(stub, "bytes") > 18000);
+    CHECK(Num(stub, "bytes") > static_cast<double>(limits.recordBytes));
     MiniJson::Value const third = ParseLine(sink.lines[3]);
     CHECK(Str(third, "k") == "tick");
     CHECK(Num(third, "seq") == 3);

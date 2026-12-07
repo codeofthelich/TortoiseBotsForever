@@ -159,6 +159,7 @@ struct BuyScan
 struct State
 {
     bool coreAhBotWarned = false;
+    std::map<std::string, std::uint32_t> scanRefusals;  // listings the buy scan passed over, by the first rule they fail
 
     std::uint32_t sellElapsedMs = 0;
     std::uint32_t sellIntervalMs = 60000;
@@ -860,8 +861,8 @@ void DisposeJournalItems(TbCharStore::BuyoutRecord const& record, bool dropJourn
 bool StartBid(State& state, AuctionHouseObject* house, std::uint32_t houseId, std::uint32_t auctionId,
     AuctionPosting* posting, ObjectGuid const& buyer, std::uint32_t amount)
 {
-    if (posting->BidAmount != 0 && posting->Bidder.IsEmpty())
-        return true;  // an inconsistent listing is not overbid
+    if (!tbhost::ahbot::BidStateBiddable(posting->BidAmount, posting->MinBid, !posting->Bidder.IsEmpty()))
+        return true;
     // A bidder without a character cache entry can never be paid: the listing waits instead of losing a refund.
     if (!posting->Bidder.IsEmpty() && !sCharacterCache->HasCharacterCacheEntry(posting->Bidder))
         return true;
@@ -1684,6 +1685,11 @@ void EnqueueBuyCycle(State& state, std::chrono::steady_clock::time_point const& 
             continue;
         }
 
+        // A listing whose owner this tick could no longer classify would read as Unknown and be passed over for the
+        // whole cycle: the scan waits on it for the next tick instead.
+        if (state.ownerLookups >= kOwnerLookupsPerTick)
+            return;
+
         std::uint32_t const auctionId = scan.ids[scan.cursor.Index()];
         scan.cursor.Step();
         if (scan.cursor.Complete())
@@ -1698,6 +1704,8 @@ void EnqueueBuyCycle(State& state, std::chrono::steady_clock::time_point const& 
         BuyCandidateFacts const facts = CandidateFactsFor(state, *posting, now, bidAgainstPlayers);
         if (IsBuyerCandidate(facts, includeBotListings, minAge, bidAgainstPlayers))
             scan.candidates.push_back(auctionId);
+        else if (char const* refusal = MarketListingRefusal(facts, includeBotListings, minAge, bidAgainstPlayers))
+            ++state.scanRefusals[refusal];
         else if (IsBidOnlyListing(facts, includeBotListings, minAge))
             ++state.skippedBid;  // the configuration excludes this bid-only listing, not the price
     }
@@ -2026,7 +2034,16 @@ std::string Status()
         << " SkippedPrice=" << state.skippedPrice
         << " Spent=" << state.copperSpent
         << " last-slice-us=" << state.lastSliceUs
-        << " max-slice-us=" << state.maxSliceUs;
+        << " max-slice-us=" << state.maxSliceUs
+        << " buy-cycle=[recovered=" << state.buyoutsRecovered << " journal=" << state.journalReady
+        << " pending=" << state.buyCyclePending << " active=" << state.buyCycleActive;
+    for (auto const& [houseId, scan] : state.buyScan)
+        out << " house" << houseId << ":ids=" << scan.ids.size() << ",examined=" << scan.cursor.examined
+            << ",candidates=" << scan.candidates.size();
+    out << " passed-over:";
+    for (auto const& [reason, count] : state.scanRefusals)
+        out << " " << reason << "=" << count;
+    out << "]";
     return out.str();
 }
 

@@ -61,6 +61,8 @@ namespace ai
     constexpr float kPlaceUnstickRegionEdgeYd = 14.0f;
     // ...and at most this many polygons (a fuller answer is truncated: not enclosed).
     constexpr int kPlaceUnstickRegionCap = 128;
+    // The core's near point (GetNearPoint2D) lies the asked distance PLUS both combat reaches from the master, flat; this much slack on top.
+    constexpr float kPlaceUnstickLandSlackYd = 0.5f;
 
     struct PlaceUnstickState
     {
@@ -192,6 +194,8 @@ namespace ai
         bool botCharmed = false;
         bool botCharming = false;       // the bot possesses another unit (PlaceUnstickBotPossessing)
         bool botCasting = false;
+        bool inDungeonRun = false;      // the bot's party is in a dungeon run (running or paused bot-led, or a running player-led one)
+        bool masterInCombat = false;    // the master fights: no landing into his fight, no spot toward the next pack
         bool masterFightNearBot = false; // master in combat and the bot's own live target within kPlaceUnstickFightYd of the bot
         uint32_t streakMs = 0;
         bool teleportedBefore = false;
@@ -214,6 +218,8 @@ namespace ai
         Charming,
         Casting,
         Fight,
+        NoRun,
+        MasterFighting,
         StreakShort,
         Cooldown,
         NotIsolated,
@@ -227,6 +233,8 @@ namespace ai
             return PlaceUnstickVerdict::Battleground;
         if (!in.inInstance)
             return PlaceUnstickVerdict::NotInstance;
+        if (!in.inDungeonRun)
+            return PlaceUnstickVerdict::NoRun;
         if (in.streakMs < kPlaceUnstickStreakMs)
             return PlaceUnstickVerdict::StreakShort;
         if (!in.hasMaster)
@@ -248,6 +256,8 @@ namespace ai
             return PlaceUnstickVerdict::Casting;
         if (in.masterFightNearBot)
             return PlaceUnstickVerdict::Fight;
+        if (in.masterInCombat)
+            return PlaceUnstickVerdict::MasterFighting;
         if (in.teleportedBefore && in.sinceTeleportMs < kPlaceUnstickCooldownMs)
             return PlaceUnstickVerdict::Cooldown;
         if (!in.startIsolated)
@@ -292,6 +302,41 @@ namespace ai
     inline bool PlaceUnstickMovesPet(bool petLive, float petFromStartYd, bool petIsolated)
     {
         return petLive && (petFromStartYd <= kPlaceUnstickPetNearYd || petIsolated);
+    }
+
+    // The farthest flat (2D) distance from the master the landing may lie: the near-point distance asked of the core plus both combat reaches
+    // (what GetNearPoint2D adds), plus the slack. Flat, so a slope or a step does not fail a spot the core placed correctly: the height is
+    // bounded by the spot-beside rule (6 yd).
+    inline float PlaceUnstickLandMaxFlatYd(float nearPointYd, float masterReachYd, float botReachYd)
+    {
+        return nearPointYd + masterReachYd + botReachYd + kPlaceUnstickLandSlackYd;
+    }
+
+    inline float PlaceUnstickFlatDist(float ax, float ay, float bx, float by)
+    {
+        float const dx = ax - bx, dy = ay - by;
+        return std::sqrt(dx * dx + dy * dy);
+    }
+
+    // Where the bot lands (issue #982). `sane` is the spot-beside-him rule (OwnerBesideSpotSane: floor within 2 yd, line of sight, level within
+    // 6 yd of him); on top of it the spot must be out of liquid and within `maxFlatYd` (flat) of the master.
+    inline bool PlaceUnstickLandingOk(bool sane, bool inLiquid, float flatFromMasterYd, float maxFlatYd)
+    {
+        return sane && !inLiquid && flatFromMasterYd <= maxFlatYd;
+    }
+
+    enum class PlaceUnstickLanding
+    {
+        Beside,      // the core's near point beside the master
+        MasterSpot,  // the near point failed a check: the master's own spot, when that one passes
+        None,        // neither passes: no teleport, the attempt is stamped (the cooldown still applies)
+    };
+
+    inline PlaceUnstickLanding PlaceUnstickChooseLanding(bool besideOk, bool masterSpotOk)
+    {
+        if (besideOk)
+            return PlaceUnstickLanding::Beside;
+        return masterSpotOk ? PlaceUnstickLanding::MasterSpot : PlaceUnstickLanding::None;
     }
 
     // Whether the bot controls another unit (Mind Control, Eyes of the Beast, Eye of Kilrogg):

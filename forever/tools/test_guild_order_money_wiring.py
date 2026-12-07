@@ -145,7 +145,7 @@ class TestGuildOrderMoneyWiring(unittest.TestCase):
         # The move is a single store call: the source's stub (when it holds
         # gold) and the destination land together, so a lost write cannot
         # leave the order on both bots or on neither.
-        self.assertIn("MoveOrderRow(moved, sourceStub, fromBotGuidLow, children)", reassign)
+        self.assertIn("MoveOrderRow(moved, sourceStub, fromBotGuidLow, original.createdAt, children)", reassign)
         self.assertNotIn("RestoreOrderRow", reassign)
         self.assertNotIn("GiveOrder(moved)", reassign)
         # The availability check runs before the move.
@@ -160,7 +160,7 @@ class TestGuildOrderMoneyWiring(unittest.TestCase):
         self.assertIn("OrderUpsertSql(destination)", move)
         self.assertIn("OrderUpsertSql(child)", move)
         self.assertIn("OrderUpsertSql(*sourceStub)", move)
-        self.assertIn("OrderDeleteSql(sourceBotGuidLow)", move)
+        self.assertIn("OrderDeleteKeySql(sourceBotGuidLow, sourceCreatedAt)", move)
         self.assertIn("ReconcileMoveRowsLocked(", move)
         self.assertIn("MoveRowResult::Unresolved", move)
         self.assertNotIn("LoadOrders();", move)

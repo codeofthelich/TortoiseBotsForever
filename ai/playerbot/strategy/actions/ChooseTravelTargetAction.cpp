@@ -2547,7 +2547,9 @@ namespace
         facts.inInstance = map && (map->IsDungeon() || map->IsRaid());
         facts.battleground = bot->InBattleground();
         facts.mapIsolated = sTravelNodeMap.IsMapIsolated(bot->GetMapId());
-        facts.leavingZone = AI_VALUE(bool, "should leave outgrown zone");
+        facts.leavingZone = ai::isolated_portal::PortalExitLeaving(
+            AI_VALUE(bool, "should leave outgrown zone"),
+            AI_VALUE2(bool, "manual bool", ai::isolated_portal::kOrderMailBlockedValue));
 
         std::vector<ai::isolated_portal::PortalCandidate> candidates;
         CollectExitPortals(bot, candidates, portals);

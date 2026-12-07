@@ -155,8 +155,10 @@ bool GiveOrder(OrderRecord record)
 }
 
 MoveRowResult MoveOrderRow(OrderRecord destination, std::optional<OrderRecord> const& sourceStub,
-    uint32_t sourceBotGuidLow, std::vector<OrderRecord> const& children)
+    uint32_t sourceBotGuidLow, uint64_t sourceCreatedAt,
+    std::vector<OrderRecord> const& children)
 {
+    (void)sourceCreatedAt;
     ++Store().moves;
     if (Store().failNextMove == destination.botGuidLow)
     {

@@ -1,6 +1,10 @@
 name: Build
 
 on:
+  # A push to dev or main only seeds the Linux ccache: caches saved on a PR ref are visible to that PR alone,
+  # so without these pushes every new PR started with an empty ccache and rebuilt all ~2,500 objects.
+  push:
+    branches: [main, dev]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, dev]
@@ -15,7 +19,7 @@ on:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -26,7 +30,7 @@ env:
 
 jobs:
   dashboard:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -51,7 +55,8 @@ jobs:
   linux:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # A cold build (a push or manual run seeding the cache, or a PR with no cache yet) takes 65-90 min; a warm one ~15.
+    timeout-minutes: ${{ github.event_name != 'pull_request' && 150 || 90 }}
     steps:
       - name: Checkout ForeverCore
         uses: actions/checkout@v4
@@ -75,12 +80,24 @@ jobs:
             libboost-program-options-dev libboost-regex-dev libboost-thread-dev \
             default-libmysqlclient-dev libssl-dev libreadline-dev zlib1g-dev libbz2-dev
 
-      # PCH is off so ccache can reuse object files across runs.
-      - name: ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+      # PCH is off so ccache can reuse object files across runs. The cache is restored and saved by hand (not by
+      # a cache action that saves in its post step): a cancelled or failed run used to save a nearly empty ccache
+      # as the newest entry, and the next run restored that instead of the full one. Now only a build that
+      # finished saves. Lookup order is this ref, then the base branch (dev), which the dev push run keeps full.
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
         with:
-          key: forever-linux-${{ env.CORE_REF }}
-          max-size: 2G
+          path: .ccache
+          key: ccache-linux-v2-${{ env.CORE_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-linux-v2-${{ env.CORE_REF }}-
+
+      - name: Configure ccache
+        run: |
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          # CCACHE_DIR must be set in this shell too: GITHUB_ENV only reaches the later steps.
+          CCACHE_DIR="$GITHUB_WORKSPACE/.ccache" ccache --zero-stats
 
       - name: Configure
         working-directory: core
@@ -99,8 +116,24 @@ jobs:
         working-directory: core
         run: cmake --build build -j"$(nproc)"
 
+      # A green run that compiled nothing (every object was a hit) would only save a duplicate of the restored
+      # cache, so it skips the save. If the miss count cannot be read, save anyway.
+      - name: ccache statistics
+        id: ccache-stats
+        run: |
+          ccache --show-stats
+          misses="$(ccache --print-stats | awk -F'\t' '$1=="cache_miss"{print $2}')"
+          echo "misses=${misses:-unknown}" >> "$GITHUB_OUTPUT"
+
+      - name: Save ccache
+        if: success() && steps.ccache-stats.outputs.misses != '0'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-v2-${{ env.CORE_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+
   windows:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: windows-latest
     timeout-minutes: 180
     env:

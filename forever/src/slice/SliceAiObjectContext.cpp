@@ -456,7 +456,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (199 of its keys)
+    // the registry of ActionContext (200 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -575,6 +575,7 @@ namespace slice
             creators["request quest travel target"] = [](PlayerbotAI* ai) { return new RequestQuestTravelTargetAction(ai); };
             creators["reset travel target"] = [](PlayerbotAI* ai) { return new ResetTargetAction(ai); };
             creators["move to travel target"] = [](PlayerbotAI* ai) { return new MoveToTravelTargetAction(ai); };
+            creators["use exit portal"] = [](PlayerbotAI* ai) { return new UseExitPortalAction(ai); };
             creators["unstuck"] = [](PlayerbotAI* ai) { return new UnstuckAction(ai); };
             creators["reset"] = [](PlayerbotAI* ai) { return new ResetAction(ai); };
             creators["hearthstone"] = [](PlayerbotAI* ai) { return new UseHearthStoneAction(ai); };
@@ -1485,7 +1486,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 111, kActions = 325, kTriggers = 351, kValues = 289;
+    constexpr unsigned kStrategies = 111, kActions = 326, kTriggers = 351, kValues = 289;
 }
 }
 

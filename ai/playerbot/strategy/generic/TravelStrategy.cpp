@@ -3,6 +3,7 @@
 #include "TravelStrategy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelRepickPolicy.h"
+#include "playerbot/policy/travel/IsolatedMapPortalPolicy.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
 
@@ -145,9 +146,15 @@ void TravelStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
 
     // An isolated map (nothing but vehicle links off it) is left through one of its portals. The leave-outgrown Grind
     // request below searches destinations within a radius this map's world sits beyond, so on such a map it can only
-    // come back empty; the portal trip stands above it whenever it applies.
+    // come back empty; the portal trip stands above it whenever it applies. A guild order's mail leg that cannot reach
+    // a mailbox sets the second trigger: its own travel has nowhere to go on this map, and the order holds the leave
+    // rule, so without it no route would ever start. Two nodes rather than one "or": the slice registers "and" and
+    // "not", not "or".
     triggers.push_back(new TriggerNode(
         "val::should leave outgrown zone",
+        NextAction::array(0, new NextAction("use exit portal", 6.97f), NULL)));
+    triggers.push_back(new TriggerNode(
+        std::string("val::manual bool::") + ai::isolated_portal::kOrderMailBlockedValue,
         NextAction::array(0, new NextAction("use exit portal", 6.97f), NULL)));
 
     //Specific named exceptions

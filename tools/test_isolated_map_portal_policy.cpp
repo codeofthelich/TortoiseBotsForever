@@ -144,6 +144,29 @@ void TestWalkAndEntryTies()
     candidates.push_back({ 11, 1, 80.0f, true, 0, false });
     CHECK(ChooseExitPortal(2991, candidates) == 1);
 }
+
+void TestOrderMailBlockedExit()
+{
+    // A guild order holds the ordinary leave rule, but its own mail leg cannot leave an isolated map either.
+    CHECK(!PortalExitLeaving(false, false));
+    CHECK(PortalExitLeaving(true, false));
+    CHECK(PortalExitLeaving(false, true));
+    CHECK(PortalExitLeaving(true, true));
+
+    PortalExitFacts facts = Baseline();
+    facts.leavingZone = PortalExitLeaving(false, true);
+    CHECK(PortalExitApplies(facts));   // the order mail leg's own route out
+
+    // Only the stuck signature sets the signal: the map must be isolated, own no mailbox at all, the order must be
+    // allowed to drive the bot, and no route started (the caller reaches this after its mailbox search came back
+    // empty). A failure on a normal map, a map with a mailbox, or a bot held by a player's stay/guard is not the
+    // portal case.
+    CHECK(MailLegStuckOnIsolatedMap(true, false, true, false));
+    CHECK(!MailLegStuckOnIsolatedMap(false, false, true, false));
+    CHECK(!MailLegStuckOnIsolatedMap(true, true, true, false));
+    CHECK(!MailLegStuckOnIsolatedMap(true, false, false, false));
+    CHECK(!MailLegStuckOnIsolatedMap(true, false, true, true));
+}
 }
 
 int main()
@@ -154,6 +177,7 @@ int main()
     TestHostileOutranksCapital();
     TestCapitalBeatsWalk();
     TestWalkAndEntryTies();
+    TestOrderMailBlockedExit();
 
     std::printf("test_isolated_map_portal_policy: %d checks passed\n", checks);
     return 0;

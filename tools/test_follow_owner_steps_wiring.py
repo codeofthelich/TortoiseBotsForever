@@ -160,9 +160,12 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("Fleet/OwnerTrail.h", read("docs/developers/licensing-audit.md"))
         self.assertIn("OwnerCatchUp.h", read("docs/developers/licensing-audit.md"))
         self.assertIn("OwnerTrail.h", read("NOTICE.md"))
-        changelog = read("CHANGELOG.md")[:6000]
-        self.assertIn("FollowOwnerSteps", changelog)
-        self.assertIn("Karrz", changelog)
+        changelog = read("CHANGELOG.md")
+        # Both strings must sit on the #956 entry, not anywhere in the file.
+        entry = [line for line in changelog.splitlines() if "/issues/956)" in line]
+        self.assertEqual(len(entry), 1, "the #956 changelog entry")
+        self.assertIn("FollowOwnerSteps", entry[0])
+        self.assertIn("Karrz", entry[0])
 
 
 if __name__ == "__main__":

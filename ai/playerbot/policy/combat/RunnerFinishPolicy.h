@@ -78,6 +78,9 @@ namespace ai
         std::uint64_t guid = 0;
         float x = 0.0f, y = 0.0f, z = 0.0f;
         float reachYd = 0.0f;
+        // Not a pack for the pack-safe kill pick (PackSafeKillPolicy.h): the creature is already in combat or has a
+        // victim, is passive, or cannot be attacked. The flee chase ignores it.
+        bool inert = false;
     };
 
     // The slack over a pack's aggro reach that still counts as "its way": a runner this close to an unpulled pack is

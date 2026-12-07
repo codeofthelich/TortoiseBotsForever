@@ -55,6 +55,11 @@ bool HasWithdrawableBankTab(Player* bot, uint64_t guildId);
 // deposit tab reports no banker.
 HandOffDistances NearestHandOffDistances(Player* bot, uint64_t guildId);
 
+// True when the bot's current map owns at least one mailbox spawn, whether or
+// not it is loaded, in reach or in a usable phase. The isolated-map portal
+// exit is only a fallback when this is false.
+bool HasMailboxOnCurrentMap(Player* bot);
+
 // One tick of the leg: start or keep the walk to a delivery point. True while
 // the bot is on its way (or stands at its point and the next tick hands in).
 // False with a reason when no bank or mailbox exists on the bot's continent.

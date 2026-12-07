@@ -242,6 +242,12 @@ bool HandlePersonal(Player* bot, Player* sender, bc::Word const& word)
         return true;
     }
 
+    if (!EnsureCharacterBankTab(bot, banker.usable))
+    {
+        Tell(bot, sender, "bank: no tab");
+        return true;
+    }
+
     if (word.action == bc::Word::Action::List)
     {
         ListBank(bot, sender);
@@ -317,6 +323,18 @@ bool HandleGuild(Player* bot, Player* sender)
 }
 
 } // namespace
+
+bool EnsureCharacterBankTab(Player* bot, Creature* banker)
+{
+    if (!bot)
+        return false;
+    if (bot->GetCharacterBankTabCount() > 0)
+        return true;
+    if (!banker || !tbhost::town::NpcIfCanInteract(bot, banker->GetGUID(), UNIT_NPC_FLAG_BANKER))
+        return false;
+    bot->GrantClassicFreeBankTab();
+    return bot->GetCharacterBankTabCount() > 0;
+}
 
 bool HandleChat(Player* bot, Player* sender, bool party, std::string const& text)
 {

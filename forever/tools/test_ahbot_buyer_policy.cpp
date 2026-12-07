@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace
@@ -238,6 +239,34 @@ int main()
         CHECK(minimumTooHigh.action == ai::AhBotBuyDecision::Skip);
         CHECK(BuyerActFor(minimumTooHigh, true) == BuyerAct::None);
         CHECK(!BidRefusedByConfig(minimumTooHigh, true));
+    }
+
+    // The refusal names the status counts: the first rule a listing fails, none for a market listing.
+    {
+        BuyCandidateFacts facts = APlayerListing();
+        CHECK(MarketListingRefusal(facts, false, 300) == nullptr);
+        facts.ownerKind = OwnerKind::Unknown;
+        CHECK(std::string(MarketListingRefusal(facts, false, 300)) == "owner-unknown");
+        facts.ageSeconds = 10;
+        CHECK(std::string(MarketListingRefusal(facts, false, 300)) == "too-young");
+        facts = APlayerListing();
+        facts.ownerConnected = true;
+        CHECK(std::string(MarketListingRefusal(facts, false, 300)) == "owner-online");
+        CHECK(MarketListingRefusal(facts, false, 300, /*ownerOnlineOk*/ true) == nullptr);
+    }
+
+    // A fresh player listing carries its minimum as the amount with no bidder: the first bid goes on top of it. The
+    // amount is the outbid base, so the rule bids minimum + increment, as the core's own bid handler asks.
+    {
+        CHECK(BidStateBiddable(/*bidAmount*/ 100, /*minBid*/ 100, /*hasBidder*/ false));
+        CHECK(BidStateBiddable(0, 100, false));
+        CHECK(BidStateBiddable(150, 100, true));
+        CHECK(!BidStateBiddable(150, 100, false));
+
+        ai::AhBotBuyEval const firstBid = ai::EvaluateAhBotBuyerCandidate(
+            0, /*currentBid*/ 100, /*startbid*/ 100, /*outbidIncrement*/ 5, 1000, 1, 0, false, true);
+        CHECK(firstBid.action == ai::AhBotBuyDecision::Bid);
+        CHECK(firstBid.amount == 105);
     }
 
     // The vendor guard: an item the pool's vendor set holds is not bought or bid above its vendor sell price.

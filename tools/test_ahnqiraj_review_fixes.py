@@ -31,7 +31,7 @@ class AhnQirajReviewFixes(unittest.TestCase):
         self.assertIn("PassiveKillFirstAdd(row.map,row.bossEntry,row.targetEntry)", tactics)
         self.assertIn("ViscidusEncounterActive(bot)", tactics)
         self.assertIn('"attackers","possible targets no los"', tactics)
-        self.assertIn("!BossSpreadJoins(ai->IsRanged(member),PlayerbotAI::IsHeal(member),healersJoin,PlayerbotAI::IsTank(member))", tactics)
+        self.assertIn("(!healersJoin && !BossSpreadJoins(ai->IsRanged(member),PlayerbotAI::IsHeal(member),false,PlayerbotAI::IsTank(member)))", tactics)
 
     def test_viscidus_spread_is_ranged_only_and_uses_one_distance(self):
         tactics = TACTICS.read_text()

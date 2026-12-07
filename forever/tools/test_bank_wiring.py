@@ -91,6 +91,16 @@ class BankWiring(unittest.TestCase):
         self.assertNotIn("`gbank`", not_answered)
         self.assertIn("gbank", text(GUILD_ORDERS))
 
+    def test_personal_bank_buys_only_the_free_first_tab(self):
+        host = text(HOST)
+        self.assertIn("EnsureCharacterBankTab", text(HOST_HEADER))
+        self.assertIn("bot->GrantClassicFreeBankTab()", host)
+        self.assertIn("EnsureCharacterBankTab(bot, banker.usable)", host)
+        self.assertNotIn("HandleBuyBankTab", host)      # never a paid tab through the purchase handler
+        errands = text(SRC / "host/TbHostCapitalErrands.cpp")
+        self.assertIn("tbhost::bank::EnsureCharacterBankTab(bot, banker)", errands)
+        self.assertIn("free first tab", text(WHISPERS))
+
     def test_standalone_test_includes_the_rules(self):
         self.assertTrue(TEST.exists())
         self.assertIn('#include "forever/src/host/TbBankPure.h"', text(TEST))

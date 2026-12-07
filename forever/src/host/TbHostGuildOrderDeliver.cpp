@@ -149,6 +149,78 @@ uint32_t ZoneOf(ai::WorldPosition const& point)
     return area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
 }
 
+// Mailboxes and guild vaults on the bot's own non-continent map. The boot
+// destination index only carries maps 0/1, so on an open-world custom map such
+// as Zephras Isle the order found no point at all and stopped with "cannot:
+// travel" while standing next to one. The points are still walked to through
+// the travel target, so the route and flight gates below stay in charge.
+void CollectCurrentMapObjects(Player* bot, uint32_t goType, bool banker, size_t limit, std::vector<Candidate>& out)
+{
+    if (!bot || bot->GetMapId() <= 1)
+        return;
+    Map* map = bot->FindMap();
+    if (!map || map->IsDungeon() || map->IsBattlegroundOrArena())
+        return;
+
+    uint32_t const mapId = bot->GetMapId();
+    ai::WorldPosition const botPos(bot);
+    std::vector<Candidate> found;
+    for (auto const& [spawnId, data] : sObjectMgr->GetAllGameObjectData())
+    {
+        if (data.mapId != mapId)
+            continue;
+        GameObjectTemplate const* info = sObjectMgr->GetGameObjectTemplate(data.id);
+        if (!info || info->type != goType)
+            continue;
+
+        ai::AsyncGuidPosition point(ai::GuidPosition(
+            ObjectGuid::Create<HighGuid::GameObject>(data.mapId, data.id, spawnId),
+            ai::WorldPosition(data.mapId, data.spawnPoint.GetPositionX(), data.spawnPoint.GetPositionY(),
+                data.spawnPoint.GetPositionZ(), data.spawnPoint.GetOrientation())));
+        if (!point.isValid() || point.IsEventUnspawned())
+            continue;
+
+        point.FetchArea();
+        if (point.IsEnemyHomeZoneFor(bot->GetTeam()))
+            continue;
+        if (point.IsGuardedHostileTownFor(bot, kGuardedTownScanYd, false))
+            continue;
+
+        Candidate candidate;
+        candidate.mapId = mapId;
+        candidate.zoneId = ZoneOf(point);
+        candidate.x = point.getX();
+        candidate.y = point.getY();
+        candidate.z = point.getZ();
+        candidate.sqDistance = point.sqDistance2d(botPos);
+        candidate.banker = banker;
+        found.push_back(candidate);
+    }
+
+    std::sort(found.begin(), found.end(),
+        [](Candidate const& a, Candidate const& b) { return a.sqDistance < b.sqDistance; });
+    if (found.size() > limit)
+        found.resize(limit);
+    out.insert(out.end(), found.begin(), found.end());
+}
+
+// Whether the map has a mailbox spawn at all, regardless of phase, reach or
+// guards. The isolated-map portal exit is only the fallback when this is
+// false; a map that owns a mailbox must let the order's travel try it first.
+bool MapHasMailboxSpawn(uint32_t mapId)
+{
+    for (auto const& record : sObjectMgr->GetAllGameObjectData())
+    {
+        GameObjectData const& data = record.second;
+        if (data.mapId != mapId)
+            continue;
+        GameObjectTemplate const* info = sObjectMgr->GetGameObjectTemplate(data.id);
+        if (info && info->type == GAMEOBJECT_TYPE_MAILBOX)
+            return true;
+    }
+    return false;
+}
+
 // One spawn point per destination entry, nearest first, on the bot's own
 // continent. A point in the opposing faction's home territory or beside its
 // town guards is skipped: a mailbox in an enemy camp is not worth the walk.
@@ -187,6 +259,11 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
         if (bestDistance < FLT_MAX)
             found.push_back(best);
     }
+
+    if (purpose == uint32(ai::TravelDestinationPurpose::Mail))
+        CollectCurrentMapObjects(bot, GAMEOBJECT_TYPE_MAILBOX, false, limit, found);
+    else if (purpose == uint32(ai::TravelDestinationPurpose::GuildVault))
+        CollectCurrentMapObjects(bot, GAMEOBJECT_TYPE_GUILD_BANK, true, limit, found);
 
     std::sort(found.begin(), found.end(),
         [](Candidate const& a, Candidate const& b) { return a.sqDistance < b.sqDistance; });
@@ -443,7 +520,8 @@ HandOffDistances NearestHandOffDistances(Player* bot, uint64_t guildId)
     if (!bot || !guildId)
         return out;
     // Reuse the walk's own candidate collection: the vault purpose resolves
-    // the ForeverCore vault gameobjects and mail resolves the mailboxes.
+    // the ForeverCore vault gameobjects and mail resolves the mailboxes, both
+    // also on a non-continent map that the boot index does not carry.
     std::vector<Candidate> bankers;
     if (HasUsableBankTab(bot, guildId))
         CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GuildVault), {}, true, 16, bankers);
@@ -454,6 +532,25 @@ HandOffDistances NearestHandOffDistances(Player* bot, uint64_t guildId)
     for (Candidate const& point : mail)
         out.mailYd = std::min(out.mailYd, std::sqrt(point.sqDistance));
     return out;
+}
+
+bool HasMailboxOnCurrentMap(Player* bot)
+{
+    if (!bot)
+        return false;
+    uint32_t const mapId = bot->GetMapId();
+    static std::mutex cacheMutex;
+    static std::unordered_map<uint32_t, bool> cache;
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        auto const it = cache.find(mapId);
+        if (it != cache.end())
+            return it->second;
+    }
+    bool const found = MapHasMailboxSpawn(mapId);
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    cache[mapId] = found;
+    return found;
 }
 
 bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t itemId, std::string& outReason,

@@ -52,7 +52,7 @@ class FleePackGlue(unittest.TestCase):
         bridge = block(facts, "bool ReadRunnerPacks(Player* lead, ObjectGuid skip", "// One definition for every run read")
         self.assertIn("fact.guid = GuidKeyCompat(p.guid);", bridge)
         plan = text("host/run/TbRunPlan.h")
-        self.assertIn("bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out);", plan)
+        self.assertIn("bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out, bool runOnly = true);", plan)
         run = text("host/run/TbRun.cpp")
         cache = block(run, "bool RunnerPacksOfMember(Player* member", "void NoteInterrupt(")
         self.assertIn("ReadRunnerPacks(member, runner->GetGUID(), rx, ry, rz, packs);", cache)

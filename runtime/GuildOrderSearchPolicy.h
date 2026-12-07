@@ -67,7 +67,11 @@ inline bool SearchNameMatches(std::string const& lowerName, std::vector<std::str
 // query, then a word of the name starts with it, then it only appears
 // inside a word. "Heavy Leather" for "heavy leather" is exact;
 // "Heavy" for "heavy l" wins on name start over "Rough Heavy Leather" only
-// on word start; "Leather" for "eather" contains.
+// on word start; "Leather" for "eather" contains. A hit that answers only
+// through a gather source (SearchItemMatches) has no name position and
+// ranks after every name match.
+inline constexpr uint32_t kSearchSourceRank = 4;
+
 inline uint32_t SearchNameRank(std::string const& lowerName, std::string const& query)
 {
     if (lowerName == query)
@@ -97,6 +101,49 @@ struct OrderItemFacts
     bool craftable = false;
     uint8_t sources = 0;
 };
+
+// A query word may name the gathering skill instead of an item part:
+// "herb"/"herbs" asks for Herbalism nodes and "ore"/"ores"/"mining" for
+// Mining nodes. It matches through the item's gather sources, the same data
+// the farm verdict uses, so the search keeps no item list of its own.
+inline uint8_t SearchWordSource(std::string const& lowerWord)
+{
+    if (lowerWord == "herb" || lowerWord == "herbs")
+        return SourceHerb;
+    if (lowerWord == "ore" || lowerWord == "ores" || lowerWord == "mining")
+        return SourceOre;
+    return 0;
+}
+
+// Every word must match the name or the item's gather source, in any order.
+// A name match still counts for words that also name a source, and a word
+// with no source meaning ("peacebloom") behaves exactly as before.
+inline bool SearchItemMatches(OrderItemFacts const& item, std::string const& lowerName,
+    std::vector<std::string> const& words)
+{
+    for (std::string const& word : words)
+    {
+        if (lowerName.find(word) != std::string::npos)
+            continue;
+        uint8_t const source = SearchWordSource(word);
+        if (source && (item.sources & source))
+            continue;
+        return false;
+    }
+    return true;
+}
+
+// Ranks a row the matcher accepted: name rank when the name answers every
+// word, source rank when a gather-source word carried it.
+inline uint32_t SearchItemRank(std::string const& lowerName, std::string const& query,
+    std::vector<std::string> const& words)
+{
+    if (words.empty())
+        return 1;
+    if (SearchNameMatches(lowerName, words))
+        return SearchNameRank(lowerName, query);
+    return kSearchSourceRank;
+}
 
 // Farm shows what a bot can gather, or a material a mob drops; never a
 // crafted item or random-drop gear. Craft shows only recipe items. Buy

@@ -1,4 +1,6 @@
 #include <cmath>
+#include <map>
+#include <mutex>
 #include <vector>
 
 #include "playerbot/playerbot.h"
@@ -14,6 +16,9 @@
 #include "playerbot/FourHorsemenRotationPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "playerbot/policy/combat/PackSafeKillPolicy.h"
+#include "Map.h"
+#include "PhasingHandler.h"
 #include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
@@ -83,6 +88,121 @@ namespace
         return false;
     }
 
+
+    // Whether a guid key names a unit of this bot's own fight (its attackers list): that unit is this fight's, not an
+    // unpulled pack's.
+    bool InThisFight(PlayerbotAI* ai, std::uint64_t guidKey)
+    {
+        for (ObjectGuid const& g : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get())
+            if (TortoiseBots::guid::Key(g) == guidKey)
+                return true;
+        return false;
+    }
+
+    // The sight reads left to this bot's pick (ai::kPackSafeSightBudget, set at the start of DpsTargetValue::Calculate;
+    // a bot's value runs on one map thread at a time).
+    thread_local int g_packSafeBudget = 0;
+
+    // Each bot's memory of the mobs it was asked about (ai::PackSafeBook): the 2 s verdict and the 8 s refusal clock.
+    std::mutex g_packSafeMutex;
+    std::map<std::uint64_t, ai::PackSafeBook> g_packSafeBooks;
+
+    // Whether a party member is hurt enough that the guard stands down: no living tank in the group, or a living member
+    // below half health.
+    void PartyNeedsHelp(Group* group, Player* bot, bool& tankLive, bool& anyLow)
+    {
+        tankLive = false;
+        anyLow = false;
+        for (Player* member : LiveGroupMembers(group))
+        {
+            if (!member->IsAlive() || member->GetMapId() != bot->GetMapId())
+                continue;
+            tankLive = tankLive || PlayerbotAI::IsTank(member);
+            anyLow = anyLow || member->GetHealthPct() < 50.0f;
+        }
+    }
+
+    // #954: whether a melee DPS bot leaves `target` alone because the walk to it would wake an unpulled pack
+    // (PackSafeKillPolicy.h): it takes another mob, or waits by the tank. Only a melee DPS bot of a group in a
+    // (non-raid) dungeon; a tank, a healer and a ranged bot do not run to the mob, and nothing else is bounded by it.
+    // A mob within a few yards and in sight is fought where the bot stands. The packs are the run's own pack read
+    // (60 yd round the mob, cached) minus the units that already fight, have a victim, are passive or cannot be
+    // attacked, and the units of this bot's fight, so a read that fails or finds nothing changes nothing. Never
+    // refused: a raid-marked target (the skull included; the owner's marks are orders, as explicit orders are), a mob
+    // that hits a party member who is no tank while no tank lives or a member is below half health, and a mob already
+    // refused for 8 s. The verdict is kept 2 s per bot and mob and the sight reads are capped per pass, so the guard
+    // costs a few reads a second. The walk is the straight line, so stairs and ramps can read as blocked (it fails
+    // open). A player's order is not filtered here.
+    bool KillWakesPack(PlayerbotAI* ai, Player* bot, Unit* target)
+    {
+        if (!ai || !bot || !target || !bot->GetGroup() || PlayerbotAI::IsTank(bot) || PlayerbotAI::IsHeal(bot) ||
+            ai->IsRanged(bot))
+            return false;
+        Map* const map = bot->FindMap();
+        if (!map || !map->IsDungeon() || map->IsRaid())
+            return false;
+        Group* const group = bot->GetGroup();
+        for (int icon = 0; icon < 8; ++icon)
+            if (group->GetTargetIcon(icon) == target->GetGUID())
+                return false;
+        if (Unit* victim = target->GetVictim())
+        {
+            // A member's pet or charm being hit counts as the member being hit.
+            Player* const hit = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
+            if (hit && hit->GetGroup() == group && !PlayerbotAI::IsTank(hit))
+            {
+                bool tankLive = false, anyLow = false;
+                PartyNeedsHelp(group, bot, tankLive, anyLow);
+                if (!ai::PackSafeMayRefuse(true, tankLive, anyLow))
+                    return false;
+            }
+        }
+        // A mob within a few yards and in sight needs no walk and no read (across a wall it does need the way round).
+        if (!ai::KillWalkNeedsPackRead(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) &&
+            bot->IsWithinLOSInMap(target))
+            return false;
+
+        std::uint32_t const now = WorldTimer::getMSTime();
+        std::uint64_t const botKey = TortoiseBots::guid::Key(bot->GetGUID());
+        std::uint64_t const targetKey = TortoiseBots::guid::Key(target->GetGUID());
+        ai::PackSafeEntry entry;
+        {
+            std::lock_guard<std::mutex> lock(g_packSafeMutex);
+            entry = g_packSafeBooks[botKey].Touch(targetKey, now);
+        }
+        bool wakes = entry.wakes;
+        if (!ai::PackSafeVerdictFresh(entry, now))
+        {
+            wakes = false;
+            std::vector<ai::RunnerPackReach> packs;
+            if (TortoiseBots::run::RunnerPacksOfMember(bot, target, packs, false) && !packs.empty())
+            {
+                auto const pulled = [ai](std::uint64_t guid) { return InThisFight(ai, guid); };
+                // A pack with no sight of the walk (a wall between) does not aggro.
+                auto const sees = [map](ai::RunnerPackReach const& pack, float x, float y, float z)
+                {
+                    return map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(), pack.x, pack.y, pack.z + 2.0f, x,
+                        y, z + 2.0f, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing);
+                };
+                wakes = ai::KillWalkWakesPack(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                    target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), targetKey, packs, pulled,
+                    sees, g_packSafeBudget);
+            }
+            // A pass that ran past its budget read nothing worth keeping: it asks again next time.
+            if (g_packSafeBudget >= 0)
+                ai::PackSafeStoreVerdict(entry, now, wakes);
+        }
+        bool const refuse = ai::PackSafeRefuse(entry, now, wakes);
+        entry.touchMs = now;
+        {
+            std::lock_guard<std::mutex> lock(g_packSafeMutex);
+            ai::PackSafePruneBooks(g_packSafeBooks, now);
+            ai::PackSafeBook& book = g_packSafeBooks[botKey];
+            book.Touch(targetKey, now) = entry;
+        }
+        return refuse;
+    }
 
     // Whether an explicit attack order on `unit` is a one_at_a_time non-pick: the unit's entry has a one_at_a_time row
     // and the unit is not the sole pick of the fight. The ordered bot must then fall through to the normal pick, which
@@ -265,7 +385,8 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
-                RunnerNotPicked(ai, ai->GetBot(), attacker))
+                RunnerNotPicked(ai, ai->GetBot(), attacker) ||
+                KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -305,7 +426,8 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
-                RunnerNotPicked(ai, ai->GetBot(), attacker))
+                RunnerNotPicked(ai, ai->GetBot(), attacker) ||
+                KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -337,7 +459,8 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
-                RunnerNotPicked(ai, ai->GetBot(), attacker))
+                RunnerNotPicked(ai, ai->GetBot(), attacker) ||
+                KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -467,15 +590,7 @@ namespace
         std::vector<ai::RunnerPackReach> packs;
         if (!TortoiseBots::run::RunnerPacksOfMember(bot, unit, packs))
             return false;
-        std::list<ObjectGuid> const& attackers =
-            ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get();
-        auto const pulled = [&attackers](std::uint64_t guid)
-        {
-            for (ObjectGuid const& g : attackers)
-                if (TortoiseBots::guid::Key(g) == guid)
-                    return true;
-            return false;
-        };
+        auto const pulled = [ai](std::uint64_t guid) { return InThisFight(ai, guid); };
         return ai::RunnerBesidePack(TortoiseBots::guid::Key(unit->GetGUID()), unit->GetPositionX(),
             unit->GetPositionY(), unit->GetPositionZ(), packs, pulled);
     }
@@ -578,6 +693,7 @@ namespace
 
 Unit* DpsTargetValue::Calculate()
 {
+    g_packSafeBudget = ai::kPackSafeSightBudget;
     // An opted-in Fankriss DPS: a raid healer's bug, then the raid's one
     // shared Spawn inside the formation, win even over an old boss order.
     // Tanks, healers and DPS without a Fankriss role never get these picks.
@@ -684,6 +800,7 @@ Unit* DpsTargetValue::Calculate()
         if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
             !RunnerNotPicked(ai, bot, tankTarget) &&
+            !KillWakesPack(ai, bot, tankTarget) &&
             !(linked && LinkedDeathHoldsMember(linkedScan.param, linkedScan.members,
                                                TortoiseBots::guid::Key(tankTarget->GetGUID()))))
             return tankTarget;
@@ -713,7 +830,12 @@ Unit* DpsTargetValue::Calculate()
         target = TargetValue::FindTarget(&strategy);
     }
     if (!target)
+    {
         target = FindLastCcTarget();
+        // The last-CC fallback is a pick like the others: a melee bot does not walk to it through an idle pack.
+        if (target && KillWakesPack(ai, bot, target))
+            target = nullptr;
+    }
     // Nobody attacks a held entry: with nothing unheld left the value returns null and the bot waits for the blocker.
     // The same for a held linked_death member (a latch with no order, or a member above param % out of reach): the
     // bot stops instead of nuking it, which would start the raise the hold exists to prevent.

@@ -16,6 +16,11 @@ namespace ai
 {
     namespace isolated_portal
     {
+        // The manual value a guild order's mail leg sets when it stands on an isolated map, holds deliverable mail, and
+        // has no mailbox within reach: the order's own travel has nowhere to go, so the portal exit is the only route
+        // off the map. It is cleared as soon as a mailbox is reachable, the mail is taken, or the order step ends.
+        constexpr char const* kOrderMailBlockedValue = "guild order mail blocked";
+
         // Whether the bot may start the exit trip at all. `leavingZone` is the travel leave rule the bot already runs
         // (outgrown zone, capital idle, two empty searches, targetless latch); the map has no usable travel link off it
         // and holds at least one portal that leaves.
@@ -38,6 +43,22 @@ namespace ai
             return facts.enabled && facts.freeBot && facts.alive && facts.inWorld &&
                 !facts.beingTeleported && !facts.inInstance && !facts.battleground &&
                 facts.mapIsolated && facts.leavingZone && facts.portalCount > 0;
+        }
+
+        // A guild order owns the bot's travel, so the ordinary leave rule stands down for it. The order's mail leg is
+        // the exception: on an isolated map it has no mailbox and no travel route, and only the portal exit can move
+        // the bot to one.
+        inline bool PortalExitLeaving(bool leaveRule, bool orderMailBlocked)
+        {
+            return leaveRule || orderMailBlocked;
+        }
+
+        // The mail leg's travel attempt, called only after its mailbox search came back empty: an isolated map with
+        // no mailbox on it, a bot the order may drive (not held by a player's stay/guard), and no route started.
+        inline bool MailLegStuckOnIsolatedMap(bool mapIsolated, bool mapHasMailbox, bool drivable,
+            bool travelStarted)
+        {
+            return mapIsolated && !mapHasMailbox && drivable && !travelStarted;
         }
 
         // One exit portal on the bot's map, as the ranker sees it. The destination is the portal spell's own target

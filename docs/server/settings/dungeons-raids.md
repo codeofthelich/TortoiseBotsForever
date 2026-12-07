@@ -401,7 +401,7 @@ Puts a bot whose path is cut off beside its master instead of leaving it stuck.
 <details>
 <summary>How it works in detail</summary>
 
-In a dungeon or raid, a bot whose moves have failed to start for 10 seconds because it stands on a disconnected piece of the map's walkable ground is put beside its master, keeping its combat state and its pet; a stranded pet comes along. A bot that can still walk out is never moved. Off: the bot keeps failing those moves.
+In a dungeon run (a run started with `.tb run start`), a bot whose moves have failed to start for 10 seconds because it stands on a disconnected piece of the map's walkable ground is put beside its master, keeping its combat state and its pet; a stranded pet comes along. A bot that can still walk out is never moved. The bot lands at the nearest safe spot beside its master (or on the master's own spot): never in water or lava, never behind a wall or over a ledge, and never farther from the master than the game's own spot-beside distance (about 8 yards on the flat); when no such spot exists it stays where it is. It does nothing while the master is in combat (the bot is not put into his fight or toward the next pack), for a party that is not in a dungeon run, and it tries at most once every 30 seconds. Off: the bot keeps failing those moves.
 
 </details>
 

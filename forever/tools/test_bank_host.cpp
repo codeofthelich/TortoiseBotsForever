@@ -293,6 +293,34 @@ void TestListDepositWithdraw()
     CHECK(wool->GetBagSlot() == INVENTORY_SLOT_BAG_0);
 }
 
+void TestFreeFirstTabAtBanker()
+{
+    Reset();
+    StageBesideNewtonBurnside();
+
+    // Live bug: the core starts a character without character tab 0, so the personal words answered `bank: no room`.
+    g_bot.bankTabCount = 0;
+
+    Answer list = Ask(g_owner, "bank");
+    CHECK(list.claimed);
+    CHECK_LINE(list.Joined(), "=== Bank ===");
+    CHECK(g_bot.freeBankTabGrants == 1);
+    CHECK(g_bot.bankTabCount == 1);
+
+    Item* wool = PutInBackpack(2592, 3, 35);
+    Answer deposit = Ask(g_owner, "bank 2592");
+    CHECK_LINE(deposit.Joined(), "put [Wool Cloth]x3 to bank");
+    CHECK(g_bot.bankTabs[0].contents[0] == wool);
+    CHECK(g_bot.freeBankTabGrants == 1);   // the free tab is bought once, never again
+
+    // Away from the banker nothing is bought.
+    Reset();
+    StageLiveStormwind();
+    g_bot.bankTabCount = 0;
+    CHECK_LINE(Ask(g_owner, "bank").Joined(), "no banker nearby (nearest 47 yd away)");
+    CHECK(g_bot.freeBankTabGrants == 0);
+}
+
 void TestUnknownItemAndFullBank()
 {
     Reset();
@@ -449,6 +477,7 @@ int main()
     TestLiveRunRefusal();
     TestNoBankerInSight();
     TestListDepositWithdraw();
+    TestFreeFirstTabAtBanker();
     TestUnknownItemAndFullBank();
     TestOwnerTierAndClaimBoundary();
     TestGuildWord();

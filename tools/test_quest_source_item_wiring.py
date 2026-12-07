@@ -34,7 +34,7 @@ class QuestSourceItemWiringTest(unittest.TestCase):
     def test_the_quest_check_asks_the_source_policy(self):
         fn = body(ITEM_USAGE, "bool ItemUsageValue::IsNeededForQuest(", "\n}\n")
         # Slice 9 (L9): the inlined source-item read now calls the native helper directly.
-        self.assertIn("QuestSourceItem(quest, j, sourceId, sourceCount)", fn)
+        self.assertIn("QuestSourceItem(quest, sourceId, sourceCount)", fn)
         self.assertIn("ai::QuestSourceItemStillNeeded(", fn)
         self.assertIn("GetItemCount(itemId, true)", fn)
 

@@ -495,7 +495,8 @@ MOUNT_KEYS = {
 TRAVEL_KEYS = {
     "strategy": "travel, travel once, explore",
     "action": "travel, choose travel target, choose group travel target, refresh travel target, request travel target, "
-              "request named travel target, request quest travel target, reset travel target, move to travel target",
+              "request named travel target, request quest travel target, reset travel target, move to travel target, "
+              "use exit portal",
     "trigger": "",
     "value": "travel target active, travel target ready, no active travel destinations, need travel purpose, "
              "should travel named, should leave outgrown zone, vendor trip needed, not",

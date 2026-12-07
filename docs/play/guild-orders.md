@@ -72,7 +72,7 @@ A Buy order buys the item on the auction house instead of farming or crafting it
 The order row shows a state and a reason. On a working farm order the reason records why its farm zone last changed: `search` (the zone's spots came up empty), `no-nodes` (every node of the item in the zone is spent or pooled away while another planned zone has one up), `deaths` (three deaths at one place on the way), `dry-zone` (an hour there without the item) or `plan` (the plan no longer lists the zone). So a zone change you did not plan is explained in the row and the addon tooltip.
 
 - The count is what reached the guild bank (or the giver by mail), not what the bot still carries. While an order runs, the carried figure shows items in the bot's bags and mailbox not delivered yet; once handed off (`done` or `mailed`) it drops to `0`, while a `cant` row keeps the last scanned figure.
-- A finished order stays visible until you cancel it or give a new one. A give the bot refuses before starting (no source, an item it cannot use) drops the bot's previous finished row, so the refusal is not shown beside last round's result.
+- A finished order stays visible for a day after it ends, even after the bot takes its next order: the finished row is kept as history until the day-old retention pass removes it, and the dashboard shows it beside the bot's live row. The order window keys its rows by bot, so a bot that took a new order shows only the new row there. A cancelled refund stub is not history. A give the bot refuses before starting (no source, an item it cannot use) drops the bot's previous finished row, so the refusal is not shown beside last round's result.
 
 | State | Meaning |
 | :--- | :--- |

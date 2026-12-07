@@ -63,12 +63,12 @@ class SummonFlowWiring(unittest.TestCase):
     def test_the_bot_summon_command_uses_the_service_and_keeps_its_ownership_rule(self):
         summon = self.cmd[self.cmd.index("bool HandleSummon("):]
         summon = summon[:summon.index("\n}\n")]
-        self.assertIn("DecideOwnerOrHirer(caller, facts)", summon,
+        self.assertIn("DecideSummon(caller, facts, inCallersParty)", summon,
             "`.bot summon` keeps its own ownership rule")
-        self.assertIn("RequestGroupSummon(player, bot, conditions, /*requireMaster*/ false)", summon,
+        self.assertIn("RequestGroupSummon(player, bot, conditions, /*requireMaster*/ false,", summon,
             "`.bot summon` applies the condition dials through the one service")
-        self.assertIn("conditions.allowInCombat = sPlayerbotAIConfig.ownedBotSummonAllowInCombat;", summon)
-        self.assertIn("SummonStamps()[bot->GetGUID().GetCounter()] = nowMs;", summon,
+        self.assertIn("dials.allowInCombat = sPlayerbotAIConfig.ownedBotSummonAllowInCombat;", summon)
+        self.assertIn("StampSummon(caller, bot->GetGUID().GetCounter(), nowMs);", summon,
             "the documented wait stays the command's own stamp")
 
     def test_the_service_requires_the_master_binding_for_the_engine_paths(self):

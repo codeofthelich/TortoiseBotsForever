@@ -287,6 +287,7 @@ struct RunnerPackObs
     uint32 entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float reachYd = 0.0f;
+    bool inert = false;
 };
 
 bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
@@ -311,6 +312,11 @@ bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float 
         pack.y = creature->GetPositionY();
         pack.z = creature->GetPositionZ();
         pack.reachYd = creature->GetAttackDistance(lead);
+        // The pack-safe kill pick (#954) leaves these out: a unit that already fights or has a victim is a pulled unit,
+        // a passive or unattackable one never aggros.
+        pack.inert = creature->IsInCombat() || creature->GetVictim() || creature->GetReactState() == REACT_PASSIVE ||
+            creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC) ||
+            creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
         out.push_back(pack);
     }
     return true;
@@ -2358,6 +2364,7 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
         fact.y = p.y;
         fact.z = p.z;
         fact.reachYd = p.reachYd;
+        fact.inert = p.inert;
         out.push_back(fact);
     }
     return true;

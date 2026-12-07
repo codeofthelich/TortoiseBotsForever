@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Uldaman migration generation and explicit three-boss requirements, no compiler."""
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plan_rows_forever as p
 
 ROOT = Path(__file__).resolve().parents[1]

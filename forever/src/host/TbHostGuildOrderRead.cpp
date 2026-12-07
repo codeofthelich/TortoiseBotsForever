@@ -743,11 +743,11 @@ bool HandleSearch(ChatHandler* handler, Words const& words, Player* sender)
         if (type == OrderType::Farm && !PlayerFarmItemAllowed(
                 PlayerFarmModeFrom(sPlayerbotAIConfig.guildOrderPlayerFarm), row.sources))
             continue;
-        if (!queryWords.empty() && !SearchNameMatches(row.lower, queryWords))
+        if (!queryWords.empty() && !SearchItemMatches(facts, row.lower, queryWords))
             continue;
         Hit hit;
         hit.row = &row;
-        hit.rank = queryWords.empty() ? 1u : SearchNameRank(row.lower, needle);
+        hit.rank = SearchItemRank(row.lower, needle, queryWords);
         hit.verdict = VerdictFor(bot, type, row);
         hits.push_back(hit);
     }
@@ -925,12 +925,13 @@ bool HandleWho(ChatHandler* handler, Words const& words, Player* sender)
         }
         else if (!row.craftable)
             continue;
-        if (!SearchNameMatches(row.lower, queryWords))
+        OrderItemFacts const facts{ row.material, row.craftable, row.sources };
+        if (!SearchItemMatches(facts, row.lower, queryWords))
             continue;
 
         Hit hit;
         hit.row = &row;
-        hit.rank = SearchNameRank(row.lower, needle);
+        hit.rank = SearchItemRank(row.lower, needle, queryWords);
         for (GuildBotView const& view : bots)
         {
             if (type == OrderType::Farm)

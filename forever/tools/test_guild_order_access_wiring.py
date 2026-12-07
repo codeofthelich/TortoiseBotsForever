@@ -67,8 +67,18 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
         access = read("forever/src/host/TbHostGuildOrderAccess.cpp")
         conf = read("forever/conf/tortoisebots.conf.dist")
         self.assertIn('kConfigKey = "TortoiseBots.World.GuildOrderBotRank"', access)
-        self.assertIn("GetBoolDefault(kConfigKey, true)", access)
+        self.assertIn("GetBoolDefault(kConfigKey, true, true)", access)
         self.assertIn("TortoiseBots.World.GuildOrderBotRank = 1", conf)
+
+    def test_missing_rank_key_defaults_on_without_the_core_warning(self):
+        # The third GetBoolDefault argument is the core's quiet flag. Without it
+        # an older tortoisebots.conf logs "Missing name ..." on every read.
+        access = read("forever/src/host/TbHostGuildOrderAccess.cpp")
+        self.assertIn("GetBoolDefault(kConfigKey, true, true)", access)
+        self.assertNotIn("GetBoolDefault(kConfigKey, true);", access)
+        # The switch has one home; the engine's unused copy is gone.
+        for rel in ("ai/playerbot/PlayerbotAIConfig.cpp", "ai/playerbot/PlayerbotAIConfig.h"):
+            self.assertNotIn("GuildOrderBotRank", read(rel), rel)
 
     def test_startup_and_join_hooks_call_the_rank_rule(self):
         scripts = read("forever/src/TbScripts.cpp")
@@ -185,7 +195,7 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
         if MUTATE:
             reassign = reassign.replace("if (!MoveOrderRow(", "if (false)")
         self.assertIn("guild_order_access::CheckReassign", reassign)
-        self.assertIn("MoveOrderRow(moved, sourceStub, fromBotGuidLow, children)", reassign)
+        self.assertIn("MoveOrderRow(moved, sourceStub, fromBotGuidLow, original.createdAt, children)", reassign)
         self.assertIn("child.parentBotGuidLow = toBotGuidLow", reassign)
         # The child links land in the move's own write, not a later one.
         self.assertLess(reassign.index("child.parentBotGuidLow = toBotGuidLow"),

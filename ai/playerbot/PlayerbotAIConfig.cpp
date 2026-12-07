@@ -1460,7 +1460,6 @@ bool PlayerbotAIConfig::Initialize()
     guildOrderSubOrders = config.GetBoolDefault("AiPlayerbot.GuildOrderSubOrders", true);
     uint32_t depth = static_cast<uint32_t>(config.GetIntDefault("AiPlayerbot.GuildOrderSubOrderDepth", 3));
     guildOrderSubOrderDepth = (depth < 1 || depth > 16) ? 3 : depth;
-    guildOrderBotRank = config.GetBoolDefault("AiPlayerbot.GuildOrderBotRank", true);
     botActiveAlone = config.GetIntDefault("AiPlayerbot.botActiveAlone", 10);
     RandombotsWalkingRPG = config.GetBoolDefault("AiPlayerbot.RandombotsWalkingRPG", false);
     minEnchantingBotLevel = config.GetIntDefault("AiPlayerbot.minEnchantingBotLevel", 10);

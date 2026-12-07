@@ -347,24 +347,33 @@ struct BuyCandidateFacts
 // could claim gold from a bid the database rolled back. A buyout writes the poster's sold mail the same way and so
 // also waits for the poster offline (`ownerOnlineOk` false); a bid writes the poster nothing and may notify an
 // online poster at once, so a bid candidate passes `ownerOnlineOk` true.
+// The first market rule a listing fails, or nullptr when it passes; the names are what `.tb ahbot status` counts.
+inline char const* MarketListingRefusal(BuyCandidateFacts const& facts, bool includeBotListings,
+    std::uint32_t minListingAgeSeconds, bool ownerOnlineOk = false)
+{
+    if (facts.ownerEmpty)
+        return "no-owner";
+    if (facts.ownerIsSeller || facts.ownerIsSellerAccount || facts.bidderIsSeller)
+        return "seller";
+    if (facts.ownerConnected && !ownerOnlineOk)
+        return "owner-online";
+    if (facts.bidderConnected)
+        return "bidder-online";
+    if (facts.expired)
+        return "expired";
+    if (facts.ageSeconds < static_cast<std::int64_t>(minListingAgeSeconds))
+        return "too-young";
+    if (facts.ownerKind == OwnerKind::Unknown)
+        return "owner-unknown";
+    if (facts.ownerKind == OwnerKind::Pool && !includeBotListings)
+        return "pool-owner";
+    return nullptr;
+}
+
 inline bool IsMarketListing(BuyCandidateFacts const& facts, bool includeBotListings,
     std::uint32_t minListingAgeSeconds, bool ownerOnlineOk = false)
 {
-    if (facts.ownerEmpty || facts.ownerIsSeller || facts.ownerIsSellerAccount || facts.bidderIsSeller)
-        return false;
-    if (facts.ownerConnected && !ownerOnlineOk)
-        return false;
-    if (facts.bidderConnected)
-        return false;
-    if (facts.expired)
-        return false;
-    if (facts.ageSeconds < static_cast<std::int64_t>(minListingAgeSeconds))
-        return false;
-    if (facts.ownerKind == OwnerKind::Unknown)
-        return false;
-    if (facts.ownerKind == OwnerKind::Pool && !includeBotListings)
-        return false;
-    return true;
+    return MarketListingRefusal(facts, includeBotListings, minListingAgeSeconds, ownerOnlineOk) == nullptr;
 }
 
 // A buyout candidate needs a price; a listing without one can only be bid on.
@@ -461,6 +470,14 @@ inline BuyerAct BuyerActFor(ai::AhBotBuyEval const& eval, bool bidAgainstPlayers
 inline bool BidRefusedByConfig(ai::AhBotBuyEval const& eval, bool bidAgainstPlayers)
 {
     return eval.action == ai::AhBotBuyDecision::Bid && !bidAgainstPlayers;
+}
+
+// Whether a bid may target the listing's current bid state. The core posts a player listing with its amount already
+// set to the minimum bid and no bidder; that is a fresh listing, and the first bid goes on top of it. An amount
+// without a bidder that differs from the minimum has nobody to refund, so it is left alone.
+inline bool BidStateBiddable(std::uint64_t bidAmount, std::uint64_t minBid, bool hasBidder)
+{
+    return hasBidder || bidAmount == 0 || bidAmount == minBid;
 }
 
 // The `BuyCandidatesPerBuyCycle` "a-b" range as one count, from one roll in [0, max-min].

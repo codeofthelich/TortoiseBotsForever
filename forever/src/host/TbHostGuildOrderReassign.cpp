@@ -237,12 +237,16 @@ bool ReassignOrder(uint32_t fromBotGuidLow, uint32_t toBotGuidLow,
     {
         if (row.botGuidLow == toBotGuidLow || row.parentBotGuidLow != fromBotGuidLow)
             continue;
+        // The list also carries retained finished rows; a finished child
+        // keeps its own history row and never follows the parent.
+        if (row.cancelled || IsTerminal(row.state))
+            continue;
         OrderRecord child = row;
         child.parentBotGuidLow = toBotGuidLow;
         children.push_back(std::move(child));
     }
 
-    MoveRowResult const movedResult = MoveOrderRow(moved, sourceStub, fromBotGuidLow, children);
+    MoveRowResult const movedResult = MoveOrderRow(moved, sourceStub, fromBotGuidLow, original.createdAt, children);
     if (movedResult == MoveRowResult::Unresolved)
     {
         // The write may have landed, but memory cannot confirm which rows are

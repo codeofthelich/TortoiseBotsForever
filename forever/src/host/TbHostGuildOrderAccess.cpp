@@ -444,7 +444,9 @@ bool RankMayWithdrawItems(uint32_t guildId, uint32_t rankId)
 
 bool BotRankEnabled()
 {
-    return sConfigMgr->GetBoolDefault(kConfigKey, true);
+    // Quiet: an older tortoisebots.conf lacks the key, and the bank flush reads
+    // it every tick, so the core's default-on value must not spam the log.
+    return sConfigMgr->GetBoolDefault(kConfigKey, true, true);
 }
 
 bool IsOrderBot(uint32_t guidLow)

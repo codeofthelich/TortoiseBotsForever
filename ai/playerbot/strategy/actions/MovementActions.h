@@ -123,6 +123,9 @@ namespace ai
         // failed MoveTo2 dispatch into the NOPATH clock and teleports the bot to its master once the
         // policy says so. True when the bot was teleported.
         bool TryPlaceUnstick(LastMovement& lastMove);
+        // The landing spot of that teleport (issue #982): the core's near point beside the master, else his own spot; false when neither
+        // has ground, sight and no liquid within PlaceUnstickLandingOk's bounds.
+        bool PlaceUnstickLandingSpot(Player* master, float& x, float& y, float& z);
         // MoveTo2's swim hand-off (SwimPathPolicy.h ChooseSwimHandoff). Moving (MoveTo2 returns true),
         // Refused (a guard refused its line: MoveTo2 returns false), NotTaken (MoveTo2 goes on).
         // Round 1: takes MoveTo2's packHold (a follow that holds never hands off) and ignoreEnemyTargets

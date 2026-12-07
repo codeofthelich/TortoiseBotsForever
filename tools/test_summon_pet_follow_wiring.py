@@ -46,7 +46,7 @@ class SummonPetFollowWiring(unittest.TestCase):
         self.assertLess(teleport.rindex("if (petFollows)", 0, unsummon), unsummon)
         # The hand-over is the summon's, not every teleport's: `.tb tele` keeps the core's own pet rule.
         self.assertIn("if (movePet)", teleport)
-        self.assertIn("bool movePet)", TELEPORT)
+        self.assertIn("bool movePet, bool joinDestParty)", TELEPORT)
         # TeleportTo refusing gives the pet back before the refusal is reported.
         self.assertIn("source->ResummonPetTemporaryUnSummonedIfAny();", teleport,
             "a refused summon teleport must give the bot its pet back")
@@ -73,7 +73,7 @@ class SummonPetFollowWiring(unittest.TestCase):
 
     def test_the_summon_service_asks_for_the_pet_hand_over(self):
         service = (ROOT / "forever/src/host/TbHostSummon.cpp").read_text()
-        self.assertIn("h4::TeleportBotNextTo(bot, origin, false, rec, &landing, allowCombat, allowDeadDestination, true)",
+        self.assertIn("h4::TeleportBotNextTo(bot, origin, false, rec, &landing, allowCombat, allowDeadDestination, true,",
             service,
             "`.bot summon` and the invite-accept summon must move the pet too")
 

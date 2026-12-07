@@ -1,0 +1,26 @@
+name: Wiring tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: wiring-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  wiring:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout module
+        uses: actions/checkout@v4
+
+      - name: Run every wiring test
+        run: bash tools/run_wiring_tests.sh

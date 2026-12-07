@@ -126,12 +126,16 @@ def check_buyer_wiring(service, guild, pure, store, pricing_h, pricing_cpp, pool
     if "removedNode.mapped()" in step[:remove_at]:
         raise AssertionError("the mails must be built from the live posting, before it is removed")
 
+    scan = function_body(service, "void EnqueueBuyCycle(")
+    lookup_gate = scan.find("if (state.ownerLookups >= kOwnerLookupsPerTick)")
+    if not (0 <= lookup_gate < scan.find("scan.cursor.Step();")):
+        raise AssertionError("the buy scan must stop for the tick once no owner lookup is left, before it steps past a listing")
     require(facts, "CandidateFactsFor", "ObjectAccessor::FindConnectedPlayer(", "OwnerKindFor(",
             "bidAgainstPlayers || !facts.ownerConnected")
-    if "facts.ownerConnected && !ownerOnlineOk" not in function_body(pure, "inline bool IsMarketListing("):
+    if "facts.ownerConnected && !ownerOnlineOk" not in function_body(pure, "inline char const* MarketListingRefusal("):
         raise AssertionError("only a bid candidate may keep an online poster; a buyout's sold mail must wait")
     require(pure, "TbHostAhBotBuyerPure.h", "ownerConnected", "bidderConnected")
-    market_rule = function_body(pure, "inline bool IsMarketListing(")
+    market_rule = function_body(pure, "inline char const* MarketListingRefusal(")
     require(market_rule, "IsMarketListing", "facts.ownerConnected && !ownerOnlineOk", "facts.bidderConnected")
 
     # --- Review round 2 finding 1: the auction delete is not a completed payout. ---

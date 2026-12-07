@@ -70,6 +70,51 @@ int main()
     CHECK(OrderSearchShows(OrderType::Buy, fish));
     CHECK(!OrderSearchShows(OrderType::Buy, randomDropGear));
     CHECK(!OrderSearchShows(OrderType::Buy, OrderItemFacts{}));
+
+    // Gather-skill words: "herb"/"herbs" select Herbalism nodes and
+    // "ore"/"ores"/"mining" Mining nodes through the item's sources, the
+    // same data the farm verdict uses. Names keep matching as before.
+    OrderItemFacts const herbNode{ true, false, SourceHerb };
+    OrderItemFacts const oreNode{ true, false, SourceOre };
+    OrderItemFacts const oreDropNode{ true, false, SourceOre | SourceDrop };
+    OrderItemFacts const skinOnly{ true, false, SourceSkin };
+    CHECK(SearchWordSource("herb") == SourceHerb);
+    CHECK(SearchWordSource("herbs") == SourceHerb);
+    CHECK(SearchWordSource("ore") == SourceOre);
+    CHECK(SearchWordSource("ores") == SourceOre);
+    CHECK(SearchWordSource("mining") == SourceOre);
+    CHECK(SearchWordSource("herbalism") == 0);
+    CHECK(SearchWordSource("peacebloom") == 0);
+    CHECK(SearchItemMatches(herbNode, "peacebloom", SplitQueryWords("herb")));
+    CHECK(SearchItemMatches(herbNode, "peacebloom", SplitQueryWords("herbs")));
+    CHECK(SearchItemMatches(oreNode, "copper ore", SplitQueryWords("ore")));
+    CHECK(SearchItemMatches(oreNode, "copper ore", SplitQueryWords("ores")));
+    CHECK(SearchItemMatches(oreNode, "copper ore", SplitQueryWords("mining")));
+    CHECK(SearchItemMatches(oreDropNode, "tin ore", SplitQueryWords("mining")));
+    CHECK(!SearchItemMatches(oreNode, "copper ore", SplitQueryWords("herb")));
+    CHECK(!SearchItemMatches(herbNode, "peacebloom", SplitQueryWords("ore")));
+    CHECK(!SearchItemMatches(skinOnly, "light leather", SplitQueryWords("ore")));
+    // A source word and a name word combine; a plain word still has to match.
+    CHECK(SearchItemMatches(herbNode, "peacebloom", SplitQueryWords("herb peacebloom")));
+    CHECK(SearchItemMatches(herbNode, "peacebloom", SplitQueryWords("peacebloom herb")));
+    CHECK(!SearchItemMatches(herbNode, "peacebloom", SplitQueryWords("herb silverleaf")));
+    CHECK(SearchItemMatches(oreNode, "copper ore", SplitQueryWords("copper ore")));
+    // Callers lower the query first, so word matching is lowercase-only.
+    CHECK(!SearchItemMatches(herbNode, "peacebloom", SplitQueryWords("Herb")));
+
+    // Name hits rank by name position; a hit carried only by its source
+    // ranks after every name match, and skill-usable rows stay ahead of it.
+    CHECK(SearchItemRank("peacebloom", "herb", SplitQueryWords("herb")) == kSearchSourceRank);
+    CHECK(SearchItemRank("herb seeds", "herb", SplitQueryWords("herb")) == 1);
+    CHECK(SearchItemRank("herb seeds", "herbs", SplitQueryWords("herbs")) == kSearchSourceRank);
+    std::vector<SearchOrderRow> herbOrder = {
+        {kSearchSourceRank, "Peacebloom", true},
+        {1, "Herb Seeds", false},
+    };
+    std::sort(herbOrder.begin(), herbOrder.end(), SearchOrderLess);
+    CHECK(herbOrder[0].name == "Peacebloom");
+    CHECK(herbOrder[1].name == "Herb Seeds");
+
     // Usable-first ordering for the per-bot cut: known recipes outrank
     // better-ranking unknown ones, keeping rank then A-Z inside each group.
     std::vector<SearchOrderRow> order = {

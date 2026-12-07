@@ -101,6 +101,3 @@ The top-level order counts as 1, so the default allows the top order plus two le
 
 ### `AiPlayerbot.GuildOrderAuctionVisits`
 **Not on ForeverCore yet.** The Forever auction leg makes one listing search at the nearest faction auctioneer within 300 yards, then hands off; a reagent's leg is entered at most twice per order round, fixed in the host policy. This key still drives the legacy travel path only, so setting it does not change a Forever order.
-
-### `AiPlayerbot.GuildOrderBotRank`
-**Not on ForeverCore yet.** This key has no effect; the switch is `TortoiseBots.World.GuildOrderBotRank` above.

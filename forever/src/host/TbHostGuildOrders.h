@@ -60,7 +60,8 @@ enum class MoveRowResult : uint8_t
 };
 MoveRowResult MoveOrderRow(TortoiseBots::GuildOrders::OrderRecord destination,
     std::optional<TortoiseBots::GuildOrders::OrderRecord> const& sourceStub,
-    uint32_t sourceBotGuidLow, std::vector<TortoiseBots::GuildOrders::OrderRecord> const& children);
+    uint32_t sourceBotGuidLow, uint64_t sourceCreatedAt,
+    std::vector<TortoiseBots::GuildOrders::OrderRecord> const& children);
 // An unresolved move may have left the source stub and the destination row in
 // the table while memory still holds either bot's older row; a stale row pays
 // its held guild gold again after a restart pays the stub. Drop every row the

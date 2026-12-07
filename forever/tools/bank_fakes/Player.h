@@ -34,6 +34,7 @@ public:
     bool hasMap = true;
     bool hostileToCreatures = false;
     uint8_t bankTabCount = 1;
+    int freeBankTabGrants = 0;
     uint16_t backpackSize = 16;
     Bag bankTabs[9];
     std::map<uint8_t, Item*> backpack;
@@ -43,6 +44,17 @@ public:
     bool IsInWorld() const { return inWorld; }
     void* FindMap() const { return hasMap ? reinterpret_cast<void*>(1) : nullptr; }
     bool IsHostileTo(Creature const*) const { return hostileToCreatures; }
+    uint8_t GetCharacterBankTabCount() const { return bankTabCount; }
+
+    // The core's Player::GrantClassicFreeBankTab: the free character tab 0, never a paid tab.
+    void GrantClassicFreeBankTab()
+    {
+        if (bankTabCount > 0)
+            return;
+        bankTabs[0].contents.assign(36, nullptr);
+        bankTabCount = 1;
+        ++freeBankTabGrants;
+    }
 
     void Whisper(std::string const& text, Language, Player* to)
     {

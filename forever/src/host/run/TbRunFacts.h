@@ -86,6 +86,7 @@ struct RunnerPackFact
     uint32 entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float reachYd = 0.0f;
+    bool inert = false; // already in combat or with a victim, passive, or not attackable: no idle pack (#954)
 };
 
 // The living, hostile creatures within DungeonRun::kFleeScanYd of a point, the runner (`skip`, itself) left out (the

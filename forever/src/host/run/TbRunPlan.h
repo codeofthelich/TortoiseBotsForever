@@ -61,8 +61,9 @@ ai::OwnerRunRole RunRoleOf(Player* member);
 // (ai::RunnerPackReach). The run's own pulled pack (Run::joinerPack) is already left out. False when the member is in
 // no running run or the read could not answer (the lead gone, an unloaded grid, a cut list): the bot then treats the
 // runner as it did before, with no pack proven by it. Cached briefly per runner, so the bots of one party share one
-// scan instead of one each per tick.
-bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out);
+// scan instead of one each per tick. `runOnly` false (the pack-safe kill pick, PackSafeKillPolicy.h) reads the same packs
+// for a member in no running run too (a player-led dungeon group): there is no run pack to leave out then.
+bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out, bool runOnly = true);
 
 // One interrupt of a listed cast by a party bot, queued for the next run tick
 // and appended to its run's event ring as kind "interrupt" (`.tb run events`).

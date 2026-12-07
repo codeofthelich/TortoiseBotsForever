@@ -360,7 +360,7 @@ class BreathWatchWiringTest(unittest.TestCase):
         # entrance, in navmesh tiles nothing had loaded yet: the judge's raw PathGenerator found no end polygon and refused the
         # move as unreachable, while the mover's own path step (WorldPosition::getPathStepFrom) loads the tiles between its spot
         # and the goal before it queries. The judge loads the same tiles, before its query.
-        check = body(RUNORDERS, "MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gather, bool wade, bool swim)", "\n}\n")
+        check = body(RUNORDERS, "MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gather, bool wade, bool swim,", "\n}\n")
         self.assertIn("WorldPosition const startPos(mover->GetMapId(), ox, oy, oz);", check)
         self.assertIn("WorldPosition const goalPos(mover->GetMapId(), point.x, point.y, point.z);", check)
         self.assertIn("startPos.loadMapAndVMaps(goalPos, mover->GetInstanceId());", check)
