@@ -1,4 +1,4 @@
--- Stratholme (live side) plan, leg 0 after the first live run (issue #1004, 2026-12-07, dev 35aedbe): stops at step 30 with 8 wipes (step 5: groups 4 and 5 and what joined them; step 30: the Crimson camp). Rounds 2-4 (reviews of PR 1012) below; round 3 adds the hall behind Timmy, where the live run wiped 3 times at old step 127.
+-- Stratholme (live side) plan, leg 0 after the first live run (issue #1004, 2026-12-07, dev 35aedbe): stops at step 30 with 8 wipes (step 5: groups 4 and 5 and what joined them; step 30: the Crimson camp). Rounds 2-5 (reviews of PR 1012) below; round 3 adds the hall behind Timmy, where the live run wiped 3 times at old step 127.
 -- Leg 0 was a street (old steps 2-13), an approach road (old steps 14-29), the Crimson camp (old steps 30-41), Timmy (old step 42) and the
 --   packs behind him. Round 1 made the street and the camp stand pulls but left the road between them as it was (old steps 14-29, moves
 --   past the road packs of groups 32-34 and the lanes of the eastern patrollers, which the plan pulled only after Timmy) and kept the
@@ -35,11 +35,15 @@
 --   review: the old 'approach path' loop out to the road and back, a capture detour through cleared ground, is dropped); groups 39-41
 --   and the boss behind it are the old plan's and not checked (the live run never reached them).
 -- Every stand and every hop between them is read on the map 329 navmesh tiles (forever/data/stratholme-live-mesh-points.tsv): complete
---   paths, 16 yd or more from every living pack on the walk. Leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped to the mesh.
--- stratholme_live: map 329, 3 legs, 277 steps, 62 pull groups, 237 unit rows
+--   paths, 16 yd or more from every living pack on the walk. Leg 2 (round 5, review of PR 1012): the base's plain pulls of groups 5-8 (seq 34-37) stood on spawns that leg 0 now pulls from stands (15 hall units, each in two
+--   pull rows), and the approach moves round them (seq 29-33 out to the hall, 38-49 back) only served those pulls, so leg 2 seq 29-49 are deleted and seq 50-61 (the
+--   walk to the boss and the boss) move down to seq 29-40; the migration deletes and re-inserts leg 2 from seq 29 on, so it stays idempotent. The base's seq 33 snap goes with the deleted rows.
+-- stratholme_live: map 329, 3 legs, 256 steps, 58 pull groups, 222 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'stratholme_live' AND `leg` = 0;
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'stratholme_live' AND `leg` = 0;
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'stratholme_live' AND `leg` = 2 AND `seq` >= 29;
+DELETE FROM `ai_dungeon_step` WHERE `plan` = 'stratholme_live' AND `leg` = 2 AND `seq` >= 29;
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
 ('stratholme_live', 0, 0, 'move', 0, 3426.920, -3382.650, 141.453, 0.000, 0, 0, 0, 0, '', 'to'),
 ('stratholme_live', 0, 1, 'pull', 0, 3431.060, -3379.660, 141.290, 11.800, 0, 0, 0, 0, '10391,10390', 'pull group 0'),
@@ -253,7 +257,19 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('stratholme_live', 0, 209, 'pull', 0, 3482.700, -3080.550, 135.440, 16.900, 0, 0, 0, 0, '10424,10425,11043', 'pull group 39'),
 ('stratholme_live', 0, 210, 'pull', 0, 3467.430, -3070.420, 135.060, 5.500, 0, 0, 0, 0, '10424,10425', 'pull group 40'),
 ('stratholme_live', 0, 211, 'pull', 0, 3439.000, -3089.580, 135.090, 5.000, 0, 0, 0, 0, '10424,10425', 'pull group 41'),
-('stratholme_live', 0, 212, 'boss', 10811, 3455.960, -3103.410, 136.545, 0.000, 0, 0, 0, 0, '', 'boss');
+('stratholme_live', 0, 212, 'boss', 10811, 3455.960, -3103.410, 136.545, 0.000, 0, 0, 0, 0, '', 'boss'),
+('stratholme_live', 2, 29, 'move', 0, 3556.000, -3017.866, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 30, 'move', 0, 3562.667, -3008.000, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 31, 'move', 0, 3572.533, -2994.400, 128.807, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 32, 'move', 0, 3573.600, -2992.267, 126.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 33, 'move', 0, 3572.267, -2988.533, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 34, 'move', 0, 3570.933, -2986.667, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 35, 'move', 0, 3569.333, -2984.533, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 36, 'move', 0, 3546.933, -2975.467, 126.940, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 37, 'move', 0, 3545.333, -2974.400, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 38, 'move', 0, 3544.000, -2971.200, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 39, 'move', 0, 3545.067, -2965.333, 125.074, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('stratholme_live', 2, 40, 'boss', 10997, 3573.570, -2937.310, 125.085, 0.000, 0, 0, 0, 0, '', 'boss');
 INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
 ('stratholme_live', 0, 1, 0, 10391, 3426.920, -3382.650, 141.453, 'pack', ''),
 ('stratholme_live', 0, 1, 1, 10390, 3425.200, -3375.600, 141.644, 'pack', ''),
@@ -455,6 +471,6 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('stratholme_live', 0, 211, 0, 10424, 3438.290, -3086.370, 135.085, 'pack', ''),
 ('stratholme_live', 0, 211, 1, 10424, 3441.980, -3092.170, 135.086, 'pack', ''),
 ('stratholme_live', 0, 211, 2, 10425, 3436.740, -3090.190, 135.085, 'pack', ''),
-('stratholme_live', 0, 212, 0, 10811, 3455.960, -3103.410, 136.545, 'boss', '');
-UPDATE `ai_dungeon_step` SET `z` = 135.560 WHERE `plan` = 'stratholme_live' AND `leg` = 2 AND `seq` = 33;
+('stratholme_live', 0, 212, 0, 10811, 3455.960, -3103.410, 136.545, 'boss', ''),
+('stratholme_live', 2, 40, 0, 10997, 3573.570, -2937.310, 125.085, 'boss', '');
 COMMIT;

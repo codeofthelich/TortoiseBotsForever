@@ -2563,6 +2563,33 @@ SL_JOINERS = {
 }
 
 
+def _sl_unique_spawns(steps, units):
+    """TBF #1012 round 5: no spawn stands in the unit rows of two pull rows, in any leg (a second pull of a spawn the first one killed is a
+    pull of nothing, and the approach to it walks cleared ground for no reason). The same spawn test as plan_clearance (0.6 yd, same entry)."""
+    import plan_clearance as PC
+    spawns, _paths = PC.P.read_spawns(329)
+    spawns = [s for s in spawns if s['guid'] < PC.POOL_GUID]
+    _owner, per_row = PC.owners_of(units, spawns)
+    first, problems = {}, []
+    for q, guids in sorted(per_row.items()):
+        if steps[q]['kind'] != 'pull':
+            continue
+        for g in guids:
+            if g in first and first[g] != q:
+                problems.append(f'spawn {g} is in two pull rows: leg {first[g][0]} seq {first[g][1]} and leg {q[0]} seq {q[1]}')
+            first.setdefault(g, q)
+    return problems
+
+
+def _sl_tail_start(steps):
+    """Key of the first plain pull (no stand flag) of leg 0 after its last stand pull: the old plan's pull of group 39, where the
+    part the live runs never reached begins. By row content (kind, flags, order), not by the row's comment."""
+    stands = [k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'pull' and int(r['flags']) & 8192]
+    if not stands:
+        return None
+    return min((k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'pull' and not int(r['flags']) & 8192 and k > max(stands)), default=None)
+
+
 def _sl_joiners(steps, units):
     """The joiner rule above: every unpinned joiner, every stale pin and every pin without a reason of its own."""
     import plan_clearance as PC
@@ -2570,7 +2597,7 @@ def _sl_joiners(steps, units):
     spawns = [s for s in spawns if s['guid'] < PC.POOL_GUID and s['entry'] not in SL_NEUTRAL]
     owner, per_row = PC.owners_of(units, spawns)
     by = {s['guid']: s for s in spawns}
-    approach = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'pull group 39'), default=None)
+    approach = _sl_tail_start(steps)
     problems, seen = [], set()
     for q, guids in sorted(per_row.items()):
         r = steps[q]
@@ -2604,7 +2631,7 @@ def _sl_clearance(steps, units, hop_rows):
     import plan_clearance as PC
     # the checked part ends at the old plan's plain pull of group 39: groups 39-41 and the boss behind it are the old plan's
     timmy = min(k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'boss')
-    boss = min((k for k, r in steps.items() if k[0] == 0 and r['comment'] == 'pull group 39'), default=timmy)
+    boss = _sl_tail_start(steps) or timmy
     waive = {}
     for (seq, pid), floor in SL_LANE_FLOOR.items():
         waive[(0, seq, 'lane', pid)] = (floor, SL_LANE_WHY[(seq, pid)])
@@ -2616,12 +2643,12 @@ def test_stratholme_live_pulls_fix():
     """TBF #1004: the first live run of stratholme_live wiped 8 times and stopped at step 30. 2026_12_08_01 rewrites leg 0 from the
     arrival to Timmy and the post-boss hall to the start of the old approach walk as stand pulls, one formation or patroller at a time
     (the street, the road packs and lanes between the street and the camp, the camp, the hall's packs and its two patrollers; the old
-    high-floor 10424 of group 25 stays a plain pull after group 26); leg 2 seq 33 (a move 2.7 yd under the mesh) is snapped. The rules: _sl_errors (every spawn of the street,
+    high-floor 10424 of group 25 stays a plain pull after group 26); leg 2's hall round trip and the plain pulls of groups 5-8 (seq 29-49, spawns leg 0 now pulls) are dropped and no spawn is in two pull rows of any leg. The rules: _sl_errors (every spawn of the street,
     road and camp in a unit row, one formation per stand pull, a rest and a stand before each pull, 22-30 yd from the pack and 25 yd
     from every other living unit, a patroller's stand on its lane with a wait after it, complete walks 16 yd off every living unit,
     no plain move into the camp); _sl_clearance (plan_clearance: walks 15 yd and stands 25 yd off every living pack and patrol lane in
     plan order, the lane floors of SL_LANE_FLOOR); every move point of the plan within 0.5 yd of the mesh; the header counts; and the
-    migration idempotent and leg-scoped. Without the migration the rules run on the plan's own rows and fail."""
+    migration idempotent and scoped (leg 0, leg 2 from seq 29). Without the migration the rules run on the plan's own rows and fail."""
     problems = []
     base = os.path.join(ROOT, 'sql', 'world', SL_BASE)
     mig = os.path.join(ROOT, 'sql', 'world', SL_MIG)
@@ -2632,33 +2659,54 @@ def test_stratholme_live_pulls_fix():
     problems += _sl_clearance(steps, units, hops)
     problems += _sl_joiners(steps, units)
     # the old approach loop (a capture detour out to the road and back) is gone: its first moves walked within 9.8 yd of the formation
-    # of group 39, which the plan pulls only behind it (TBF #1012 Codex review); the walk after the hall is the pull's own walk
-    if any(r['comment'] == 'approach path' and k[0] == 0 and k[1] < min(q[1] for q, w in steps.items() if q[0] == 0 and w['comment'] == 'pull group 39')
-           for k, r in steps.items()):
-        problems.append('leg 0 still walks the old approach path before group 39 (it passed the formation of group 39 alive)')
+    # of group 39, which the plan pulls only behind it (TBF #1012 Codex review); the walk after the hall is the pull's own walk.
+    # Checked on the rows' content: no move row between the hall's last stand pull and the plain pull behind it, and no move row of
+    # leg 0 on a point of the base plan's dropped loop (its leg 0 move rows 43-116)
+    tail = _sl_tail_start(steps)
+    last_stand = max((k for k, r in steps.items() if k[0] == 0 and r['kind'] == 'pull' and int(r['flags']) & 8192), default=None)
+    if tail is None or last_stand is None:
+        problems.append('leg 0 has no stand pulls followed by a plain pull (the tail of the old plan)')
+    else:
+        walked = [k for k, r in steps.items() if k[0] == 0 and last_stand < k < tail and r['kind'] == 'move']
+        if walked:
+            problems.append(f'leg 0 moves between its last stand pull and the plain pull behind it: {sorted(walked)[:3]}')
+        base_rows, _bu, _bc = _sl_replay([os.path.join(ROOT, 'sql', 'world', SL_BASE)])
+        loop = [(float(r['x']), float(r['y']), float(r['z'])) for k, r in base_rows.items()
+                if k[0] == 0 and 43 <= k[1] <= 116 and r['kind'] == 'move']
+        back = [k for k, r in steps.items() if k[0] == 0 and k < tail and r['kind'] == 'move'
+                and any(math.dist((float(r['x']), float(r['y']), float(r['z'])), pt) < 1.0 for pt in loop)]
+        if back or not loop:
+            problems.append(f'leg 0 still walks a point of the old approach loop before the plain pull of the tail: {sorted(back)[:3]}')
     if set(SL_LANE_FLOOR) != set(SL_LANE_WHY) or any(len(w) < 100 for w in SL_LANE_WHY.values()) or len(set(SL_LANE_WHY.values())) != len(SL_LANE_WHY):
         problems.append('SL_LANE_FLOOR and SL_LANE_WHY differ in their keys, or an exemption has no written reason of its own')
     if not os.path.exists(mig):
         return [f'{SL_MIG} is missing'] + problems
     text = open(mig, encoding='utf-8').read()
-    for m in re.finditer(r"DELETE FROM `(\w+)` WHERE `plan` = 'stratholme_live' AND `leg` = (\d+);", text):
-        if int(m.group(2)) != 0:
-            problems.append(f'{SL_MIG} deletes leg {m.group(2)} (it is scoped to leg 0)')
-    if len(re.findall(r"DELETE FROM `ai_dungeon_(?:step|step_unit)` WHERE `plan` = 'stratholme_live' AND `leg` = 0;", text)) != 2:
-        problems.append(f'{SL_MIG} does not delete leg 0\'s step and unit rows exactly once each')
-    if re.search(r"DELETE FROM `ai_dungeon_(?:plan|leg)`", text):
-        problems.append(f'{SL_MIG} deletes the plan or leg rows (it is leg-scoped)')
+    # the migration is scoped to leg 0 (all of it) and leg 2 from seq 29 on (the hall round trip and its plain pulls, round 5)
+    deletes = re.findall(r"DELETE FROM `(\w+)` WHERE `plan` = 'stratholme_live'( AND `leg` = \d+(?: AND `seq` >= \d+)?)?;", text)
+    want = collections.Counter([('ai_dungeon_step_unit', ' AND `leg` = 0'), ('ai_dungeon_step', ' AND `leg` = 0'),
+                                ('ai_dungeon_step_unit', ' AND `leg` = 2 AND `seq` >= 29'), ('ai_dungeon_step', ' AND `leg` = 2 AND `seq` >= 29')])
+    if collections.Counter(deletes) != want:
+        problems.append(f'{SL_MIG} must delete exactly leg 0 and leg 2 from seq 29 on, step and unit rows once each (and no plan or leg row): {deletes}')
     again, units2, counts2 = _sl_replay(files + [mig])
     if (again, sorted((int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry'])) for u in units2)) != \
             (steps, sorted((int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry'])) for u in units)):
         problems.append(f'{SL_MIG} is not idempotent (running it twice changes the rows)')
-    # the other legs are the base's own, bar the one snapped move
-    base_steps, _bu, _bc = _sl_replay([base])
-    for key, r in steps.items():
-        if key[0] != 0 and key != (2, 33) and r != base_steps.get(key):
-            problems.append(f'leg {key[0]} seq {key[1]} differs from the base plan')
-    if (2, 33) not in steps or abs(float(steps[(2, 33)]['z']) - mesh[(2, 33)][5]) > SL_MESH_MOVE_MAX:
-        problems.append('leg 2 seq 33 is not snapped to the mesh')
+    # the other legs are the base's own: leg 1 whole, leg 2 up to seq 28, and the base's seq 50-61 as seq 29-40 (round 5: seq 29-49 gone)
+    base_steps, base_units, _bc = _sl_replay([base])
+    want_steps = {k: r for k, r in base_steps.items() if k[0] == 1 or (k[0] == 2 and k[1] < 29)}
+    want_steps.update({(2, k[1] - 21): dict(r, seq=r['seq'] - 21) for k, r in base_steps.items() if k[0] == 2 and k[1] >= 50})
+    have_steps = {k: r for k, r in steps.items() if k[0] != 0}
+    if have_steps != want_steps:
+        diff = sorted(set(have_steps) ^ set(want_steps) | {k for k in have_steps if k in want_steps and have_steps[k] != want_steps[k]})
+        problems.append(f'legs 1 and 2 differ from the base plan (bar the dropped leg 2 hall round trip): {diff[:4]}')
+    shape = lambda us: sorted((int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3))
+                              for u in us)
+    want_units = [u for u in base_units if int(u['leg']) == 1 or (int(u['leg']) == 2 and int(u['seq']) < 29)]
+    want_units += [dict(u, seq=int(u['seq']) - 21) for u in base_units if int(u['leg']) == 2 and int(u['seq']) >= 50]
+    if shape(u for u in units if int(u['leg']) != 0) != shape(want_units):
+        problems.append('the unit rows of legs 1 and 2 differ from the base plan (bar the dropped leg 2 hall pulls)')
+    problems += _sl_unique_spawns(steps, units)
     # every move point of the plan is listed and within 0.5 yd of the mesh
     for key, r in sorted(steps.items()):
         if r['kind'] not in ('move',):
