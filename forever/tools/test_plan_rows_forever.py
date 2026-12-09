@@ -5587,6 +5587,131 @@ def test_dire_maul_west_protectors(with_fix=True):
     return errors
 
 
+DMW_ELDRETH_FIX = '2026_12_10_11_tortoisebots_plan_dire_maul_west_eldreth_stands.sql'
+
+
+def dmw_spawn_owner(steps, units, spawn):
+    """(leg, seq) of the pull row whose unit row stands on `spawn` (same entry, within 0.6 yd: the plan clearance's own-unit
+    tolerance), or None. The same spawn-to-unit matching the Protector rows use, for a whole plan and for any entry."""
+    best = None
+    for u in units:
+        key = (int(u['leg']), int(u['seq']))
+        if int(u['entry']) != spawn['entry'] or steps.get(key, {}).get('kind') != 'pull':
+            continue
+        d = math.dist((float(u['x']), float(u['y']), float(u['z'])), (spawn['x'], spawn['y'], spawn['z']))
+        if d <= 0.6 and (best is None or d < best[0]):
+            best = (d, key)
+    return None if best is None else best[1]
+
+
+def test_dire_maul_west_eldreth_stands():
+    """The dmw-full-1813 live run (2026-12-09): leg 0 step 87 (pull group 29, the four Eldreth mobs at 95-116 462-475) walked into the
+    room and met two of group 28 (21-26 yd away), three tries and 8 deaths; step 27 (pull group 3) pulled from a point 22.8 yd from
+    the pylon guardians 11480 and the fight drifted into them. Both pulls are stand pulls now, group 28 gets its own stand and the
+    walk that used to pass both packs is gone. Checks the five rows, that nothing else moves, the stands' clearances, the plan
+    header and that the migration is idempotent."""
+    path = os.path.join(ROOT, 'sql', 'world', DMW_ELDRETH_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_ELDRETH_FIX} is missing']
+    steps, units = final_plan('dire_maul_west')
+    before_steps, before_units = final_plan('dire_maul_west', skip='eldreth_stands')
+    errors = []
+
+    def chk(seq, **want):
+        row = steps.get((0, seq))
+        if row is None:
+            errors.append(f'leg 0 seq {seq} is missing')
+            return
+        for col, val in want.items():
+            if col in ('x', 'y', 'z', 'radius'):
+                ok = abs(float(row[col]) - float(val)) < 1e-6
+            elif col in ('entry', 'item', 'param', 'flags', 'timeout_s'):
+                ok = int(row[col]) == int(val)
+            else:
+                ok = str(row[col]) == str(val)
+            if not ok:
+                errors.append(f'leg 0 seq {seq} {col} = {row[col]!r}, want {val!r}')
+
+    chk(26, kind='move', x=56.0, y=247.0, z=-6.8, comment='pull group 3 stand')
+    chk(27, kind='pull', x=75.78, y=267.27, z=-8.17, radius=11.2, entries='14303,11458', param=30, flags=8192,
+        comment='pull group 3; stand pull from seq 26')
+    chk(87, kind='pull', x=104.77, y=469.17, z=-4.4, radius=17.0, entries='11475,11472,11471', param=30, flags=8192,
+        comment='pull group 29; stand pull from seq 86')
+    chk(88, kind='move', entry=0, x=97.6, y=446.0, z=-4.4, radius=0, entries='', param=0, flags=0,
+        comment='pull group 28 stand')
+    chk(89, kind='pull', x=124.48, y=438.03, z=-4.39, radius=13.5, entries='11471,11475,11472', param=30, flags=8192,
+        comment='pull group 28; stand pull from seq 88')
+
+    want_units = {0: (11475, 118.562, 435.095, -4.394), 1: (11471, 123.912, 445.730, -4.393), 2: (11472, 130.976, 433.277, -4.384)}
+    got_units = {int(u['idx']): (int(u['entry']), float(u['x']), float(u['y']), float(u['z']))
+                 for u in units if int(u['leg']) == 0 and int(u['seq']) == 89}
+    if set(got_units) != set(want_units):
+        errors.append(f'leg 0 seq 89 has unit rows {sorted(got_units)}, want {sorted(want_units)}')
+    else:
+        for idx, want in want_units.items():
+            if got_units[idx] != want:
+                errors.append(f'leg 0 seq 89 unit {idx} = {got_units[idx]}, want {want}')
+    if any(int(u['leg']) == 0 and int(u['seq']) == 88 for u in units):
+        errors.append('leg 0 seq 88 still has unit rows (it is the stand now)')
+
+    # Only the five rows above and the units of seqs 88/89 move: every other row is the plan without the file.
+    touched_steps = {(0, 26), (0, 27), (0, 87), (0, 88), (0, 89)}
+    for key in sorted(set(steps) | set(before_steps)):
+        if key in touched_steps:
+            continue
+        if steps.get(key) != before_steps.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed, but the migration touches seqs 26, 27, 87-89 of leg 0 only')
+    touched_units = {88, 89}
+    after = {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in units}
+    prior = {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in before_units}
+    for key in sorted(set(after) | set(prior)):
+        if key[0] == 0 and key[1] in touched_units:
+            continue
+        if after.get(key) != prior.get(key):
+            errors.append(f'unit {key} changed, but the migration touches the units of leg 0 seqs 88/89 only')
+
+    # Each stand is 22-36 yd from every unit of its pull and 22 yd or more from every creature on its floor that is still alive.
+    spawns, _paths = P.read_spawns(429)
+    for stand_seq, pull_seq in ((26, 27), (86, 87), (88, 89)):
+        stand = steps[(0, stand_seq)]
+        at = (float(stand['x']), float(stand['y']), float(stand['z']))
+        if stand['kind'] != 'move':
+            errors.append(f'leg 0 seq {stand_seq} is a {stand["kind"]}, not the stand move of pull {pull_seq}')
+        for u in units:
+            if (int(u['leg']), int(u['seq'])) != (0, pull_seq):
+                continue
+            d = math.hypot(float(u['x']) - at[0], float(u['y']) - at[1])
+            if not 22.0 <= d <= 36.0:
+                errors.append(f'stand {stand_seq}: its pull unit {u["entry"]} is {d:.1f} yd off (want 22-36)')
+        for s in spawns:
+            if s['entry'] in DMW_NEUTRAL or abs(s['z'] - at[2]) > 8.0:
+                continue
+            owner = dmw_spawn_owner(steps, units, s)
+            if owner is not None and owner < (0, pull_seq):
+                continue   # pulled by an earlier row: dead by the time the party stands here
+            d = math.dist(at, (s['x'], s['y'], s['z']))
+            if d < DMW_AGGRO_YD:
+                errors.append(f'stand {stand_seq}: {s["entry"]} (guid {s["guid"]}) spawns {d:.1f} yd from it (min {DMW_AGGRO_YD:.0f})')
+
+    text = open(path, encoding='utf-8').read()
+    m = re.search(r'^-- dire_maul_west: map 429, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows$', text, re.M)
+    if m is None:
+        errors.append('the migration has no plan header line (`-- dire_maul_west: map 429, N legs, N steps, N pull groups, N unit rows`)')
+    else:
+        want = (len({l for l, _q in steps}), len(steps), sum(1 for r in steps.values() if r['kind'] == 'pull'), len(units))
+        got = tuple(int(x) for x in m.groups())
+        if got != want:
+            errors.append(f'the header says {got} legs/steps/pull groups/unit rows, the plan is {want}')
+
+    once_rows, once_units = apply_migration(before_steps, before_units, text, 'dire_maul_west')
+    twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
+    if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
+        errors.append('the migration is not idempotent (a second run writes other rows)')
+    if once_rows != steps or sorted(map(str, once_units)) != sorted(map(str, units)):
+        errors.append('the migration does not leave the rows the plan loads')
+    return errors
+
+
 DMW_PINS = os.path.join(ROOT, 'data', 'plans', 'dire-maul-west-clearance-pins.tsv')
 DMW_NEUTRAL = {14361, 14369, 11466}   # the friendly Shen'dralar of the Dire Maul West halls
 # plan_clearance on dev grew after this plan's live run (#1004 round 5+): the stand-fallback walk to a pull's own point, the
@@ -5849,6 +5974,11 @@ def main():
     bad += bool(deleted_problems)
     problems = test_dire_maul_west_protectors()
     print('dire_maul_west protectors:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_eldreth_stands()
+    print('dire_maul_west eldreth stands:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
