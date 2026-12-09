@@ -5323,6 +5323,348 @@ def test_applied_input_is_limited_to_its_plan():
         if run.returncode == 0 or 'only for' not in run.stderr:
             return ['--applied-input did not refuse stratholme_undead']
     return []
+DMW_BASE = '2026_12_03_93_tortoisebots_plan_dire_maul_west.sql'
+DMW_PROTECTORS_FIX = '2026_12_09_00_tortoisebots_plan_dire_maul_west_protectors.sql'
+# The eight Ironbark Protectors 11459 (world.creature of the test box, 2026-12-07: all MovementType 2, no formation, no
+# smart script that wakes the treants): guid -> ring. The outer ring walks counter-clockwise along the rectangle
+# x -92..120, y 208..344, the inner ring clockwise along x -83..113, y 221..331; each guard starts on a corner.
+DMW_PROTECTORS = {20300036: 'outer', 20084243: 'outer', 20300038: 'outer', 20300037: 'outer',
+                  20300040: 'inner', 20300039: 'inner', 20084244: 'inner', 20300041: 'inner'}
+DMW_AGGRO_YD = 22.0      # level 57-59 elites against a level-60 party: 17-19 yd; nothing live may be closer than this to a stand
+DMW_SHOT_MAX_YD = 29.0   # the own lane must pass within this of the stand (a ranged pull's shot of about 34 yd less the margins)
+DMW_LAP_S = {'outer': 248, 'inner': 220}  # patrol lap of each ring in s (2.78 yd/s); a Protector pull row times out above it
+DMW_SEEN_YD = 55.0       # a stand-pull row's centre is at most this far from its stand (the run reads a point within 60)
+# Points the navmesh nearest-point read (v16 tiles of the test box, 2026-12-07) put 0.4-1.5 yd off the floor or the mesh, and
+# where they are now: (leg, seq of the base plan) -> (x, y, z) before, after.
+DMW_OFF_MESH = {
+    (0, 22): ((-82.2, 370.933, -2.484), (-82.2, 370.933, -3.369)),
+    (0, 24): ((-77.438, 369.252, -1.867), (-77.438, 369.252, -3.326)),
+    (0, 38): ((-114.0, 520.0, -3.8), (-114.667, 520.0, -4.229)),
+    (0, 71): ((118.067, 539.2, 28.682), (118.067, 539.2, 29.51)),
+    (0, 74): ((124.8, 539.2, 28.68), (124.8, 539.2, 29.83)),
+    (0, 75): ((118.067, 539.2, 28.682), (118.067, 539.2, 29.51)),
+    (0, 88): ((118.067, 539.2, 28.682), (118.067, 539.2, 29.51)),
+    (1, 13): ((67.0, 522.0, -4.3), (67.0, 522.933, -3.429)),
+    (2, 31): ((13.5, 525.0, -4.1), (13.519, 525.007, -3.228)),
+    (2, 37): ((124.8, 539.2, 28.68), (124.8, 539.2, 29.83)),
+    (2, 38): ((118.067, 539.2, 28.682), (118.067, 539.2, 29.51)),
+    (2, 56): ((124.8, 539.2, 28.68), (124.8, 539.2, 29.83)),
+    (2, 119): ((118.067, 539.2, 28.682), (118.067, 539.2, 29.51)),
+    (3, 25): ((118.067, 539.2, 28.682), (118.067, 539.2, 29.51)),
+    (5, 22): ((91.4, 466.667, -4.0), (91.4, 466.667, -2.964)),
+}
+
+
+def dmw_final_rows(with_fix=True):
+    """The dire_maul_west step and unit rows as the world database holds them: the base plan file, then (when it exists and
+    with_fix) the leg 0 rewrite and the point UPDATEs of 2026_12_09_00. -> (steps {(leg, seq): row}, units [row])."""
+    base = read_plan(os.path.join(ROOT, 'sql', 'world', DMW_BASE))
+    steps = {(int(s['leg']), int(s['seq'])): dict(s) for s in base['ai_dungeon_step'][1]}
+    units = [dict(u) for u in base['ai_dungeon_step_unit'][1]]
+    path = os.path.join(ROOT, 'sql', 'world', DMW_PROTECTORS_FIX)
+    if not with_fix or not os.path.exists(path):
+        return steps, units
+    text = open(path, encoding='utf-8').read()
+    fix = P.parse_sql(text)
+    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step(?:_unit)?)` WHERE `plan` = 'dire_maul_west' AND `leg` = (\d+);", text):
+        if m.group(1) == 'ai_dungeon_step':
+            steps = {k: v for k, v in steps.items() if k[0] != int(m.group(2))}
+        else:
+            units = [u for u in units if int(u['leg']) != int(m.group(2))]
+    for s in fix.get('ai_dungeon_step', (None, []))[1]:
+        steps[(int(s['leg']), int(s['seq']))] = dict(s)
+    units += [dict(u) for u in fix.get('ai_dungeon_step_unit', (None, []))[1]]
+    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `x` = (\S+), `y` = (\S+), `z` = (\S+) WHERE `plan` = 'dire_maul_west' "
+                         r"AND `leg` = (\d+) AND `seq` = (\d+) AND `kind` = '(\w+)';", text):
+        row = steps.get((int(m.group(4)), int(m.group(5))))
+        if row is not None and row['kind'] == m.group(6):
+            row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
+    return steps, units
+
+
+def dmw_protector_errors(steps, units):
+    """Issue #1005 (dmw-first-1557: the party arrived at the first plan point in the fight of two Ironbark Protectors and
+    wiped twice, 16 deaths, never past step 0). The eight Protectors are patrols (waypoint paths of two rectangles, no
+    formation, nothing wakes the treants); the plan point was a Protector's own spawn and the pulls were plain pulls on
+    the corners. Rules of the fixed plan: the arrival is a stand out of every lane's aggro, each Protector is pulled alone
+    from a stand (outer ring from the arrival stand, inner ring from a stand inside the courtyard once the outer ring is
+    dead), and all eight are dead before the first treant pull."""
+    errors = []
+    spawns, paths = P.read_spawns(429)
+    by_guid = {s['guid']: s for s in spawns}
+    leg0 = sorted(q for (l, q) in steps if l == 0)
+    if leg0 != list(range(len(leg0))):
+        errors.append('leg 0 seqs are not 0..n-1')
+    if not leg0:
+        return errors + ['leg 0 is empty']
+
+    def pt(row):
+        return (float(row['x']), float(row['y']), float(row['z']))
+
+    def lane(guid):
+        nodes = paths[by_guid[guid]['path']]
+        return [(n[0], n[1]) for n in nodes]
+
+    def lane_dist(p, guid):
+        nodes = lane(guid)
+        return min(seg_dist(p[:2], nodes[i], nodes[(i + 1) % len(nodes)]) for i in range(len(nodes)))
+
+    # The Protector rows: every pull naming 11459 anywhere, and every unit row of 11459.
+    prot_rows = sorted(k for k, s in steps.items() if s['kind'] == 'pull' and '11459' in str(s['entries']).split(','))
+    if [k for k in prot_rows if k[0] != 0]:
+        errors.append(f'a Protector pull is outside leg 0: {[k for k in prot_rows if k[0] != 0]}')
+    prot_units = {}
+    for u in units:
+        if int(u['entry']) == 11459:
+            key = (int(u['leg']), int(u['seq']))
+            sp = next((s for s in spawns if s['entry'] == 11459 and
+                       math.dist((s['x'], s['y'], s['z']), pt(u)) <= 0.01), None)
+            if sp is None:
+                errors.append(f'a 11459 unit row at {pt(u)} is on no Protector spawn')
+            elif sp['guid'] in prot_units:
+                errors.append(f"Protector {sp['guid']} has two unit rows")
+            else:
+                prot_units[sp['guid']] = (key, u)
+    missing = sorted(set(DMW_PROTECTORS) - set(prot_units))
+    if missing:
+        errors.append(f'Protectors without a unit row: {missing}')
+    if len(prot_rows) != len(DMW_PROTECTORS):
+        errors.append(f'{len(prot_rows)} Protector pull rows, not {len(DMW_PROTECTORS)}: one row per Protector')
+    for guid, (key, u) in sorted(prot_units.items(), key=lambda kv: kv[1][0]):
+        row = steps.get(key)
+        if row is None or row['kind'] != 'pull' or str(row['entries']) != '11459':
+            errors.append(f'Protector {guid}: its unit row is not on a pull of 11459 alone (seq {key})')
+            continue
+        if u['role'] != 'patrol':
+            errors.append(f'Protector {guid}: unit role {u["role"]!r}, not patrol (it walks a waypoint path)')
+        if sum(1 for v in units if (int(v['leg']), int(v['seq'])) == key) != 1:
+            errors.append(f'Protector {guid}: its row {key} holds more than its own unit row')
+        lap = DMW_LAP_S[DMW_PROTECTORS[guid]]
+        if not 1.2 * lap + 10 <= int(row['timeout_s']) <= 600:
+            errors.append(f'Protector {guid} (seq {key[1]}) has timeout_s {row["timeout_s"]}: the wait must hold the party at the stand for a full {lap} s lap of its ring plus the approach '
+                          f'(1.2 laps + 10 s = {1.2 * lap + 10:.0f} s at least, 600 s at most) until the run reads the lap itself (#1028)')
+        if not int(row['flags']) & 8192:
+            errors.append(f'Protector {guid} (seq {key[1]}) is not a stand pull (flag 8192): a plain pull walks the party into its lane')
+            continue
+        stand = steps.get((0, key[1] - 1))
+        if stand is None or stand['kind'] != 'move':
+            errors.append(f'Protector {guid} (seq {key[1]}): no stand move right before its pull')
+            continue
+        if not 0 < int(row['param']) <= 36:
+            errors.append(f'Protector {guid} (seq {key[1]}): clearance param {row["param"]} (want 1-36: the other ring lies 37 yd off)')
+        at = pt(stand)
+        if math.dist(at[:2], pt(row)[:2]) > DMW_SEEN_YD:
+            errors.append(f'Protector {guid} (seq {key[1]}): the row centre is {math.dist(at[:2], pt(row)[:2]):.1f} yd from its stand (max {DMW_SEEN_YD:.0f})')
+        own = lane_dist(at, guid)
+        if not DMW_AGGRO_YD <= own <= DMW_SHOT_MAX_YD:
+            errors.append(f'Protector {guid} (seq {key[1]}): its lane passes {own:.1f} yd from the stand (want {DMW_AGGRO_YD:.0f}-{DMW_SHOT_MAX_YD:.0f})')
+        # Every Protector still alive at this row (its own row is this one or later) other than the own: out of aggro.
+        for other, (okey, _u) in prot_units.items():
+            if other == guid or okey < key:
+                continue
+            near = lane_dist(at, other)
+            if near < DMW_AGGRO_YD:
+                errors.append(f'Protector {guid} (seq {key[1]}): the stand is {near:.1f} yd from the lane of live Protector {other}')
+        # Every other unit of a later row (or of no row before it) that is alive: out of aggro.
+        for u2 in units:
+            k2 = (int(u2['leg']), int(u2['seq']))
+            if k2 > key and int(u2['entry']) != 11459 and math.dist(at[:2], pt(u2)[:2]) < DMW_AGGRO_YD:
+                errors.append(f"Protector {guid} (seq {key[1]}): the stand is {math.dist(at[:2], pt(u2)[:2]):.1f} yd from a live {u2['entry']} of row {k2}")
+        # The ring order: the inner ring's stand lies 12 yd off the outer lane, so every outer Protector is dead first.
+        if DMW_PROTECTORS[guid] == 'inner':
+            late = [g for g, (okey, _u) in prot_units.items() if DMW_PROTECTORS[g] == 'outer' and okey > key]
+            if late:
+                errors.append(f'Protector {guid} (inner ring, seq {key[1]}) comes before the outer Protectors {late}')
+    # The arrival: step 0 is a move whose point no Protector lane (live at the start: all eight) and no other unit comes near.
+    first = steps.get((0, 0))
+    if first is None or first['kind'] != 'move':
+        errors.append('leg 0 does not open with a move')
+    else:
+        at = pt(first)
+        for guid in DMW_PROTECTORS:
+            near = lane_dist(at, guid)
+            if near < DMW_AGGRO_YD:
+                errors.append(f'the arrival point is {near:.1f} yd from the lane of Protector {guid} (min {DMW_AGGRO_YD:.0f})')
+        for pid, nodes in sorted(paths.items()):
+            near = min(seg_dist(at[:2], nodes[i][:2], nodes[(i + 1) % len(nodes)][:2]) for i in range(len(nodes)))
+            if near < DMW_AGGRO_YD and pid not in {by_guid[g]['path'] for g in DMW_PROTECTORS}:
+                errors.append(f'the arrival point is {near:.1f} yd from patrol lane {pid}')
+        for u2 in units:
+            if int(u2['entry']) != 11459 and math.dist(at[:2], pt(u2)[:2]) < DMW_AGGRO_YD:
+                errors.append(f"the arrival point is {math.dist(at[:2], pt(u2)[:2]):.1f} yd from a {u2['entry']} of row {(int(u2['leg']), int(u2['seq']))}")
+    # Order: all eight Protectors die before any other pull of the plan.
+    if prot_rows:
+        last = max(k[1] for k in prot_rows if k[0] == 0)
+        early = [(l, q) for (l, q), s in steps.items() if s['kind'] in ('pull', 'boss') and (l, q) not in prot_rows and
+                 l == 0 and q < last]
+        if early:
+            errors.append(f'a pull or boss row comes before the last Protector pull (seq {last}): {sorted(early)[:4]}')
+        # A full rest between two Protector fights, kept before the stand so a stand pull's stand stays the row right before it.
+        ordered = sorted(k[1] for k in prot_rows if k[0] == 0)
+        for a, b in zip(ordered, ordered[1:]):
+            rests = [q for q in range(a + 1, b) if (0, q) in steps and steps[(0, q)]['kind'] == 'rest' and int(steps[(0, q)]['flags']) & 1048576]
+            if not rests:
+                errors.append(f'no full rest row between the Protector pulls at seq {a} and {b}')
+    # The Protector pulls that stood between two route points are gone (all eight die at the entrance): the rows that bridge
+    # them ('path (the Protector pulls ...') keep every hop at most 60 yd (the loader's warning; the run reads a point within
+    # 60 yd), and each bridge sits where a Protector pull was: between the west-edge move and the north treants, and between the
+    # east-edge move and the south-east treants.
+    bridges = [q for q in leg0 if str(steps[(0, q)]['comment']).startswith('path (the Protector pulls')]
+    if len(bridges) != 3:
+        errors.append(f'{len(bridges)} bridge rows where the old Protector pulls stood, not 3')
+    for q in bridges:
+        for a_, b_ in ((q - 1, q), (q, q + 1)):
+            if (0, a_) in steps and (0, b_) in steps and math.dist(pt(steps[(0, a_)]), pt(steps[(0, b_)])) > 60.0:
+                errors.append(f'leg 0 seq {a_} to {b_} is {math.dist(pt(steps[(0, a_)]), pt(steps[(0, b_)])):.1f} yd (bridge rows keep hops at most 60)')
+    # The navmesh snap: no off-mesh point of the list remains, each is where the nearest-point read put it.
+    for (leg, seq), (before, after) in sorted(DMW_OFF_MESH.items()):
+        # (leg 0 is renumbered: a point is found by its position)
+        def at_point(p):
+            return [s for (l, q), s in steps.items() if l == leg and s['kind'] == 'move' and
+                    max(abs(float(s['x']) - p[0]), abs(float(s['y']) - p[1]), abs(float(s['z']) - p[2])) < 0.0015]
+        if at_point(before):
+            errors.append(f'off-mesh point {before} is still a move of leg {leg} (base seq {seq})')
+        if not at_point(after):
+            errors.append(f'the snapped point {after} of leg {leg} (base seq {seq}) is not in the plan')
+    # plan_clearance (the shared helper of TBF #1004) on the rewritten part, leg 0 up to the first treant pull: every walk 15 yd and
+    # every stand 25 yd off every living pack and lane in plan order, but the stands' lanes 24 yd (the stand pulls' own units and
+    # lanes are the stand rules' above; the arrival stand and the second stand lie 24.4-25.7 yd off the other lanes, past the
+    # 22 yd aggro of a level 57-59 elite). The second stand is 12 yd off the outer ring's lane, which is all dead by then: the
+    # check holds only while the order above does.
+    import plan_clearance as PC
+    first_treant = min(q for (l, q), r in steps.items() if l == 0 and r['kind'] == 'pull' and (l, q) not in prot_rows
+                       and ({'11458', '14303'} & set(str(r['entries']).split(','))))
+    errors += PC.clearance_errors(steps, units, 429, stand_lane_yd=24.0, scope=lambda q: q[0] == 0 and q[1] < first_treant)
+    return errors
+
+
+def test_dire_maul_west_protectors(with_fix=True):
+    """Issue #1005: the Ironbark Protector patrols of the Warpwood courtyard (see dmw_protector_errors), the migration's
+    shape (legs 0 and 2 and point updates only, idempotent) and its docs rows."""
+    path = os.path.join(ROOT, 'sql', 'world', DMW_PROTECTORS_FIX)
+    steps, units = dmw_final_rows(with_fix)
+    errors = dmw_protector_errors(steps, units)
+    errors += dmw_clearance_errors(steps, units)
+    if not with_fix:
+        return errors
+    if not os.path.exists(path):
+        return errors + [f'{DMW_PROTECTORS_FIX} is missing']
+    text = open(path, encoding='utf-8').read()
+    if 'ai_dungeon_plan' in P.parse_sql(text):
+        errors.append('the leg 0 migration inserts a plan row (the plan test would treat it as the plan)')
+    if re.search(r"DELETE FROM `ai_dungeon_\w+` WHERE `plan` = 'dire_maul_west';", text):
+        errors.append('the migration deletes the whole plan: it is leg-scoped')
+    for m in re.finditer(r"DELETE FROM `ai_dungeon_\w+` WHERE `plan` = 'dire_maul_west' AND `leg` = (\d+);", text):
+        if m.group(1) not in ('0', '2'):
+            errors.append(f'the migration deletes leg {m.group(1)}: it rewrites legs 0 and 2 only')
+    # Idempotent: the base rows, then the migration twice: the same rows each time, equal to the python replay.
+    base = read_plan(os.path.join(ROOT, 'sql', 'world', DMW_BASE))
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('CREATE TABLE ai_dungeon_step (plan TEXT, leg INTEGER, seq INTEGER, kind TEXT, entry INTEGER,'
+                         ' x REAL, y REAL, z REAL, radius REAL, item INTEGER, param INTEGER, flags INTEGER,'
+                         ' timeout_s INTEGER, entries TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_step_unit (plan TEXT, leg INTEGER, seq INTEGER, idx INTEGER,'
+                         ' entry INTEGER, x REAL, y REAL, z REAL, role TEXT, comment TEXT);')
+        for s in base['ai_dungeon_step'][1]:
+            db.execute('INSERT INTO ai_dungeon_step VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [s[c] for c in base['ai_dungeon_step'][0]])
+        for u in base['ai_dungeon_step_unit'][1]:
+            db.execute('INSERT INTO ai_dungeon_step_unit VALUES (?,?,?,?,?,?,?,?,?,?)', [u[c] for c in base['ai_dungeon_step_unit'][0]])
+        sql = text.replace('START TRANSACTION;', 'BEGIN;')
+        snap = []
+        for _ in range(2):
+            db.executescript(sql)
+            snap.append((db.execute('SELECT COUNT(*) FROM ai_dungeon_step').fetchone()[0],
+                         db.execute('SELECT COUNT(*) FROM ai_dungeon_step_unit').fetchone()[0],
+                         db.execute('SELECT group_concat(leg || ":" || seq || ":" || kind || ":" || printf("%.3f,%.3f,%.3f", x, y, z), "|") '
+                                    'FROM (SELECT * FROM ai_dungeon_step ORDER BY leg, seq)').fetchone()[0]))
+        if snap[0] != snap[1]:
+            errors.append('the migration is not idempotent (the second run changes the rows)')
+        if snap[0][0] != len(steps) or snap[0][1] != len(units):
+            errors.append(f'the migration leaves {snap[0][:2]} step/unit rows, the replay {(len(steps), len(units))}')
+    return errors
+
+
+DMW_PINS = os.path.join(ROOT, 'data', 'plans', 'dire-maul-west-clearance-pins.tsv')
+DMW_NEUTRAL = {14361, 14369, 11466}   # the friendly Shen'dralar of the Dire Maul West halls
+
+
+def dmw_clearance_errors(steps, units):
+    """Issue #1005 round 4: plan_clearance (the shared helper of TBF #1004) over ALL legs of dire_maul_west: every walk 15 yd and every
+    stand 25 yd (24 yd from a lane) off every living pack and patrol lane, in plan order. What no row fixes is pinned in
+    data/plans/dire-maul-west-clearance-pins.tsv, each pin with a floor and a reason; a pin no finding needs is an error, so a fixed
+    finding cannot stay pinned. Also the pylon room: the eight guardians 11480/11483 are each pulled by a stand pull (flag 8192) that
+    owns at most two of them (the run met four to six at once; the catch-all pull row after them is a fallback), and the north corridor packs of leg 2 are pulled by stand pulls."""
+    import plan_clearance as PC
+    errors = []
+    if not os.path.exists(DMW_PINS):
+        return [f'{os.path.basename(DMW_PINS)} is missing']
+    waive = {}
+    for line in open(DMW_PINS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip() or line.startswith('leg\t'):
+            continue
+        f = line.rstrip('\n').split('\t')
+        if len(f) != 7 or not f[6].strip() or f[5] not in ('lane', 'deferred'):
+            errors.append(f'bad pin line: {line.strip()[:80]}')
+            continue
+        waive[(int(f[0]), int(f[1]), f[2], int(f[3]))] = (float(f[4]), f[6])
+    kw = dict(neutral=DMW_NEUTRAL, stand_lane_yd=24.0)
+    unwaived = PC.clearance_errors(steps, units, 429, **kw)
+    errors += PC.clearance_errors(steps, units, 429, waive=waive, **kw)
+    seen = set()
+    for e in unwaived:
+        m = re.match(r'leg (\d+) seq (\d+) (?:walk|stand): [\d.]+ yd from the living (lane )?(?:\d+ )?(\d+)', e)
+        seen.add((int(m.group(1)), int(m.group(2)), 'lane' if m.group(3) else 'pack', int(m.group(4))))
+    for k in sorted(set(waive) - seen):
+        errors.append(f'stale pin {k}: no finding needs it (delete the line)')
+    spawns, _ = P.read_spawns(429)
+    guards = {s['guid'] for s in spawns if s['entry'] in (11480, 11483)}
+    pulls = {}
+    for u in units:
+        if int(u['leg']) == 0 and int(u['entry']) in (11480, 11483) and abs(float(u['x']) - 121.2) < 20 and abs(float(u['y']) - 429.1) < 20:
+            pulls.setdefault(int(u['seq']), []).append(u)
+    owned = set()
+    for q, us in pulls.items():
+        row = steps[(0, q)]
+        if row['kind'] != 'pull' or not int(row['flags']) & 8192:
+            continue   # the catch-all row 'Clear the remaining registered pylon guardians' follows the stand pulls
+        if len(us) > 2:
+            errors.append(f'leg 0 seq {q}: a guardian pull row owns {len(us)} guardians (two at most)')
+        for u in us:
+            owned.update(s['guid'] for s in spawns if s['guid'] in guards and abs(s['x'] - float(u['x'])) < 0.6 and abs(s['y'] - float(u['y'])) < 0.6)
+    near_pylon = {s['guid'] for s in spawns if s['guid'] in guards and abs(s['x'] - 121.2) < 20 and abs(s['y'] - 429.1) < 20}
+    if len(owned & near_pylon) < 8:
+        errors.append(f'only {len(owned & near_pylon)} of the 8 pylon guardians are pulled by a leg 0 stand pull row')
+    # leg 2, the north corridor: each of the three packs the walk west used to pass through is owned by a stand pull (flag 8192) whose
+    # row centre lies at the named pack, whose unit rows stand on exactly that pack's spawns, and whose stand (the move row right before
+    # it, a rest between at most) lies 24-32 yd east of the pack centre (the packs were walked through before)
+    by_guid = {s['guid']: s for s in spawns}
+    packs = {(61.0, 529.0): {20300136, 20300137, 20084316}, (-20.0, 528.0): {20300141, 20300142, 20300143, 20300144, 20300145},
+             (-64.0, 527.0): {20300153, 20300154, 20300155}}
+    for (px, py), want in sorted(packs.items()):
+        found = False
+        for (l, q), r in sorted(steps.items()):
+            if l != 2 or r['kind'] != 'pull' or not int(r['flags']) & 8192:
+                continue
+            if abs(float(r['x']) - px) > 8 or abs(float(r['y']) - py) > 8:
+                continue
+            rows = [u for u in units if int(u['leg']) == 2 and int(u['seq']) == q]
+            got = {g for u in rows for g in by_guid if abs(by_guid[g]['x'] - float(u['x'])) < 0.6 and abs(by_guid[g]['y'] - float(u['y'])) < 0.6
+                   and by_guid[g]['entry'] == int(u['entry'])}
+            if not want <= got or len(rows) != len(want):
+                errors.append(f'leg 2 seq {q}: the stand pull at the pack {px} {py} owns {len(rows)} unit rows, not the pack {sorted(want)}')
+                found = True
+                continue
+            b = q - 1
+            while b >= 0 and steps[(2, b)]['kind'] == 'rest':
+                b -= 1
+            st = steps[(2, b)]
+            d = ((float(st['x']) - float(r['x'])) ** 2 + (float(st['y']) - float(r['y'])) ** 2) ** 0.5
+            if st['kind'] != 'move' or not 24 <= d <= 32 or float(st['x']) <= px:
+                errors.append(f'leg 2 seq {q}: the stand of the pack {px} {py} is {st["kind"]} {d:.1f} yd off (want a move 24-32 yd east)')
+            found = True
+        if not found:
+            errors.append(f'leg 2 has no stand pull at the pack {px} {py} (the walk west passed through it)')
+    return errors
 
 
 def main():
@@ -5496,6 +5838,11 @@ def main():
     for problem in deleted_problems:
         print('   ', problem)
     bad += bool(deleted_problems)
+    problems = test_dire_maul_west_protectors()
+    print('dire_maul_west protectors:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
