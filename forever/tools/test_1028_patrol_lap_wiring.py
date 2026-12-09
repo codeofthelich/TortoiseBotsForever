@@ -52,7 +52,8 @@ class PatrolLapGlue(unittest.TestCase):
 
     def test_a_follower_reads_its_leaders_lap(self):
         lap = block(self.glue, "std::uint32_t PatrolLapMs(", "class CoreStepWorld")
-        self.assertIn("GetDefaultMovementType() != WAYPOINT_MOTION_TYPE", lap)
+        self.assertIn("!WalksWaypointPath(creature)", lap)
+        self.assertIn("!WalksWaypointPath(leader)", lap)
         self.assertIn("group->GetLeader()", lap)
         self.assertIn("leader->IsAlive()", lap)
         self.assertIn("PathCycleMs(walker->GetSpawnId(), walker->GetEntry(), walker, cycleMs)", lap)

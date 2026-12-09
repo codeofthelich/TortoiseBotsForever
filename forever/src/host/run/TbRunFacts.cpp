@@ -631,6 +631,9 @@ std::uint64_t FormationOf(Ctx& c, Creature* creature)
     return group->GetLeaderSpawnId() ? kFormationSpawnTag | std::uint64_t(group->GetLeaderSpawnId()) : 0;
 }
 
+// Whether a creature's waypoint path walks at all (defined next to PathCycleMs): a path read has to follow it.
+bool WalksWaypointPath(Creature* creature);
+
 fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
 {
     fx::CreatureObs o;
@@ -648,11 +651,11 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
         o.spawnY = data->spawnPoint.GetPositionY();
         o.spawnZ = data->spawnPoint.GetPositionZ();
     }
-    o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+    o.ownWaypoint = WalksWaypointPath(creature);
     if (CreatureGroup* group = creature->GetFormation())             // Creature.h:416, CreatureGroups.h GetLeader
         if (Creature* leader = group->GetLeader())
             if (leader != creature)
-                o.followsWaypointLeader = leader->IsAlive() && leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                o.followsWaypointLeader = leader->IsAlive() && WalksWaypointPath(leader);
     // Its formation, read on a stand-pull pull row only (fx::ReadStepCreatures keeps it there alone; no leader handle
     // is taken for any other row's reads).
     if (c.rec && DungeonRun::StandPullPullRow(c.rec->run))
@@ -1753,6 +1756,25 @@ bool PathCycleMs(std::uint32_t spawnId, std::uint32_t entry, Creature* creature,
     return cycleMs != 0;
 }
 
+// Whether a creature's waypoint path actually walks: a spawn path whose nodes all stand on one point (VMaNGOS paths with
+// one point twice, Maraudon 800546360) never moves the creature anywhere, so it is a standing creature, not a patrol. A
+// path the world cannot read (no path id, no path, fewer than two nodes) keeps today's answer: a WAYPOINT creature is a
+// patrol. The world thread, no database query (the waypoint manager is in memory).
+bool WalksWaypointPath(Creature* creature)
+{
+    if (!creature || creature->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+        return false;
+    std::uint32_t const pathId = WalkedPathId(creature->GetSpawnId(), creature->GetEntry(), creature);
+    WaypointPath const* path = pathId ? sWaypointMgr->GetPath(pathId) : nullptr;
+    if (!path || path->Nodes.size() < 2)
+        return true;
+    std::vector<DungeonRun::WaypointCycleNode> nodes;
+    nodes.reserve(path->Nodes.size());
+    for (WaypointNode const& node : path->Nodes)
+        nodes.push_back(DungeonRun::WaypointCycleNode{node.X, node.Y, node.Z, 0});
+    return DungeonRun::WaypointPathWalks(nodes);
+}
+
 // A listed patroller's lap (#1028): its own waypoint path, or its formation leader's when it only follows one (a
 // follower walks the leader's round). 0: not read.
 std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
@@ -1760,11 +1782,11 @@ std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
     if (!creature)
         return 0;
     Creature* walker = creature;
-    if (creature->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+    if (!WalksWaypointPath(creature))
     {
         CreatureGroup* const group = creature->GetFormation();
         Creature* const leader = group ? group->GetLeader() : nullptr;
-        if (!leader || leader == creature || !leader->IsAlive() || leader->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+        if (!leader || leader == creature || !leader->IsAlive() || !WalksWaypointPath(leader))
             return 0;
         walker = leader;
     }
@@ -2329,10 +2351,10 @@ public:
             // clears while it is away. A standing guard's spawn holds the row wherever a leash or a chase took it, and
             // so does a creature that only wanders at random (its walk stays around its spawn). Same read as
             // ObserveCreature's patrol role.
-            o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+            o.ownWaypoint = WalksWaypointPath(creature);
             if (CreatureGroup* group = creature->GetFormation())
                 if (Creature* leader = group->GetLeader())
-                    if (leader != creature && leader->IsAlive() && leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE)
+                    if (leader != creature && leader->IsAlive() && WalksWaypointPath(leader))
                         o.followsWaypointLeader = true;
             if (unit->IsInCombat())
             {
@@ -2727,11 +2749,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             if (!creature || !creature->IsInWorld() || !creature->IsAlive())
                 return;
             o.read = true;
-            o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+            o.ownWaypoint = WalksWaypointPath(creature);
             if (CreatureGroup* group = creature->GetFormation())
                 if (Creature* leader = group->GetLeader())
-                    o.followsWaypointLeader = leader != creature && leader->IsAlive() &&
-                        leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                    o.followsWaypointLeader = leader != creature && leader->IsAlive() && WalksWaypointPath(leader);
             // The lap of the patrol it walks, from its waypoint path (the stand pull waits a full lap: #1028).
             if (o.ownWaypoint || o.followsWaypointLeader)
                 o.cycleMs = PatrolLapMs(c.state, creature);
@@ -2776,11 +2797,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                 fx::StandPatrolObs o;
                 o.alive = true;
                 o.hostile = true;
-                o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                o.ownWaypoint = WalksWaypointPath(creature);
                 if (CreatureGroup* group = creature->GetFormation())
                     if (Creature* leader = group->GetLeader())
-                        o.followsWaypointLeader = leader != creature && leader->IsAlive() &&
-                            leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                        o.followsWaypointLeader = leader != creature && leader->IsAlive() && WalksWaypointPath(leader);
                 if (!o.ownWaypoint && !o.followsWaypointLeader)
                     continue;
                 o.handle = c.H(creature->GetGUID());

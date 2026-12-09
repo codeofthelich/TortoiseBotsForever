@@ -5,7 +5,8 @@
 #    branch gitlab/<source branch>; later pushes to the MR update it.
 # 3. A merged or closed pull request closes its merge request, and a closed merge request
 #    closes its pull request.
-# Needs GH_TOKEN, GITLAB_TOKEN, GITLAB_PROJECT and GITHUB_REPOSITORY. DRY_RUN=1 only prints
+# 4. Issues are copied and kept open/closed in step both ways (see the last section).
+# Needs GH_TOKEN, GH_ISSUES_TOKEN, GITLAB_TOKEN, GITLAB_PROJECT and GITHUB_REPOSITORY. DRY_RUN=1 only prints
 # what it would change.
 set -euo pipefail
 
@@ -76,3 +77,68 @@ gh pr list -R "${GITHUB_REPOSITORY}" --state open --json number,headRefName,body
         --comment "The GitLab merge request !${iid} was ${mr_state}."
     fi
   done
+
+# 4. Issues: every open GitHub issue gets a GitLab copy titled "[GH #N] <title>" (label
+#    from-github). Closing or reopening an issue on either side does the same on the other.
+#    The GitLab label gh-closed records the last synced state, so a run can tell which side
+#    changed; if both changed, GitHub wins. Issues this token cannot see are left alone.
+gi() { GH_TOKEN="${GH_ISSUES_TOKEN}" gh "$@"; }
+
+gh_states=$(gi issue list -R "${GITHUB_REPOSITORY}" --state all --limit 5000 --json number,state |
+  jq -c 'map({key: (.number | tostring), value: .state}) | from_entries')
+
+page=1
+while :; do
+  gl "${api}/issues?scope=all&state=all&per_page=100&page=${page}" >"gl-issues-${page}.json"
+  [[ $(jq length "gl-issues-${page}.json") -gt 0 ]] || break
+  page=$((page + 1))
+done
+jq -s '[add[] | select(.title | test("^\\[GH #[0-9]+\\]"))
+  | {n: (.title | capture("^\\[GH #(?<n>[0-9]+)\\]").n), iid, state, web_url,
+     last_closed: (.labels | index("gh-closed") != null)}]' gl-issues-*.json >copies.json
+
+gi issue list -R "${GITHUB_REPOSITORY}" --state open --limit 1000 --json number,title,body,labels,url,author |
+  jq -c --slurpfile c copies.json '($c[0] | map(.n)) as $have | .[] | select((.number | tostring) as $n | $have | index($n) | not)' |
+  while read -r issue; do
+    n=$(jq -r .number <<<"${issue}")
+    title="[GH #${n}] $(jq -r .title <<<"${issue}")"
+    body="$(jq -r '.body // ""' <<<"${issue}" | sed 's/@/@\xe2\x80\x8b/g')
+
+---
+From GitHub issue #${n} by $(jq -r .author.login <<<"${issue}"): $(jq -r .url <<<"${issue}")"
+    labels=$(jq -r '(["from-github"] + [.labels[].name]) | join(",")' <<<"${issue}")
+    run gl -X POST "${api}/issues" --data-urlencode "title=${title}" --data-urlencode "description=${body}" \
+      --data-urlencode "labels=${labels}" -o /dev/null
+  done
+
+jq -c '.[]' copies.json | while read -r copy; do
+  n=$(jq -r .n <<<"${copy}")
+  gh_state=$(jq -r --arg n "${n}" '.[$n] // empty' <<<"${gh_states}")
+  [[ -n "${gh_state}" ]] || continue
+  iid=$(jq -r .iid <<<"${copy}")
+  gh_closed=false; [[ "${gh_state}" == CLOSED ]] && gh_closed=true
+  gl_closed=false; [[ $(jq -r .state <<<"${copy}") == closed ]] && gl_closed=true
+  last_closed=$(jq -r .last_closed <<<"${copy}")
+
+  if [[ "${gh_closed}" != "${last_closed}" ]]; then
+    want=${gh_closed}
+    if [[ "${gl_closed}" != "${want}" ]]; then
+      if [[ "${want}" == true ]]; then ev=close; verb=closed; else ev=reopen; verb=reopened; fi
+      run gl -X POST "${api}/issues/${iid}/notes" --data-urlencode \
+        "body=GitHub issue #${n} was ${verb}: https://github.com/${GITHUB_REPOSITORY}/issues/${n}" -o /dev/null
+      run gl -X PUT "${api}/issues/${iid}" -d "state_event=${ev}" -o /dev/null
+    fi
+  elif [[ "${gl_closed}" != "${last_closed}" ]]; then
+    want=${gl_closed}
+    url=$(jq -r .web_url <<<"${copy}")
+    if [[ "${want}" == true ]]; then
+      run gi issue close -R "${GITHUB_REPOSITORY}" "${n}" --comment "Closed on GitLab: ${url}"
+    else
+      run gi issue reopen -R "${GITHUB_REPOSITORY}" "${n}" --comment "Reopened on GitLab: ${url}"
+    fi
+  else
+    continue
+  fi
+  if [[ "${want}" == true ]]; then lbl=add_labels; else lbl=remove_labels; fi
+  run gl -X PUT "${api}/issues/${iid}" -d "${lbl}=gh-closed" -o /dev/null
+done

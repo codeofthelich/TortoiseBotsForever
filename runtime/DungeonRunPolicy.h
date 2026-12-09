@@ -698,6 +698,20 @@ inline std::uint32_t WaypointCycleMs(const std::vector<WaypointCycleNode>& nodes
         return 4294967295u;
     return static_cast<std::uint32_t>(ms);
 }
+// A path whose nodes do not move is no patrol: VMaNGOS spawn paths with one point twice (Maraudon 800546360) leave the
+// creature standing where it spawned, so nothing on that path ever brings it into a shot or past a stand. Such a path
+// spans 0.000-0.006 yd; half a yard tells it from a short real patrol, which spans yards.
+constexpr float kPatrolMinSpanYd = 0.5f;
+inline bool WaypointPathWalks(const std::vector<WaypointCycleNode>& nodes)
+{
+    if (nodes.size() < 2)
+        return false;
+    for (std::size_t i = 1; i < nodes.size(); ++i)
+        if (ai::PlanDistance(nodes[0].x, nodes[0].y, nodes[0].z, nodes[i].x, nodes[i].y, nodes[i].z) >=
+            kPatrolMinSpanYd)
+            return true;
+    return false;
+}
 // A pause a script adds at a waypoint (SMART_ACTION_WP_PAUSE at SMART_EVENT_WAYPOINT_REACHED): pointId 0xFFFFFFFF is
 // every node of the path, pathId 0 every path. The core's own waypoint delays are in WaypointCycleNode::delayMs; these
 // are the ones an AI script adds on top while the boss walks his round, so one round counts them too.

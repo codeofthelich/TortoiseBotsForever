@@ -20809,6 +20809,21 @@ static void TestPatrolRoundSizesAndCapsTheAwayWait()
         "60 s)");
 }
 
+// A path whose nodes never move is no patrol: the stand pull would wait for it forever (Maraudon's spawn 20054636 on
+// 800546360, one point twice). A real lane (800546520's first three nodes) walks.
+static void TestWaypointPathWalks()
+{
+    CHECK(kPatrolMinSpanYd == 0.5f);
+    CHECK(!WaypointPathWalks({}));
+    CHECK(!WaypointPathWalks({{742.923f, -127.961f, -56.251f, 0}}));
+    CHECK(!WaypointPathWalks({{742.923f, -127.961f, -56.251f, 0}, {742.923f, -127.961f, -56.251f, 0}}));
+    CHECK(!WaypointPathWalks({{0.0f, 0.0f, 0.0f, 0}, {0.3f, 0.0f, 0.0f, 0}}));
+    CHECK(WaypointPathWalks({{0.0f, 0.0f, 0.0f, 0}, {1.5f, 0.0f, 0.0f, 0}}));
+    CHECK(WaypointPathWalks({{0.0f, 0.0f, 0.0f, 0}, {2.5f, 0.0f, 0.0f, 0}}));
+    CHECK(WaypointPathWalks({{756.757f, -82.444f, -57.381f, 0}, {767.826f, -89.537f, -57.559f, 0},
+        {762.118f, -97.707f, -56.376f, 0}}));
+}
+
 // A pooled boss found dead at whichever spot he died is boss down, never waived, with or without the default waiver.
 static void TestPooledBossDeadAtAnySpotIsNeverWaived()
 {
@@ -43087,6 +43102,26 @@ static void TestPatrolStandPullSkipsAStaticUnitOutOfShot()
     CHECK(r.standPullMs == 0);
 }
 
+// Maraudon marp-139 step 166: the pack unit walks a one-point waypoint path, so the glue reads it as a static unit
+// (UnitFact::patrols false, WalksWaypointPath). Out of the 24 yd shot the gate names it and the row pulls it plainly;
+// it never waits for a "patroller" that cannot walk into the shot, and never pauses.
+static void TestPatrolStandPullStandingWaypointSpawnPullsPlain()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(28.5f);
+    f.units.front().patrols = false;
+    f.standPatrols.clear();
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note == "patrol pull: not waiting for units that walk no patrol and stand out of the 24.0 yd shot "
+        "(14750 0x0000000000000009 28.5 yd): the step pulls them as a plain pull");
+    CHECK(r.standPullMs == 0 && r.standPullStatic.count(9) == 1);
+    Tick(r, f); // the plain pull, never the patrol wait
+    CHECK(r.state == State::Running && r.shotStandFor == 9);
+    CHECK(r.note.find("never came into shot") == std::string::npos);
+    CHECK(r.note.find("patrol pull") == std::string::npos);
+}
+
 // A static kill_first unit out of shot and a patrolling bat: the gate names the static one once, then waits for the
 // patrol (not for the static one, which the kill_first rank picked before).
 static void TestPatrolStandPullStaticUnitDoesNotHideAPatrol()
@@ -65014,6 +65049,7 @@ int main()
     TestAwayBossIsWaivedAfterOnePatrolRound();
     TestAwayBossNoSkipRowStillPauses();
     TestPatrolRoundSizesAndCapsTheAwayWait();
+    TestWaypointPathWalks();
     TestPooledBossDeadAtAnySpotIsNeverWaived();
     TestSkipDropsTheRefusedPullTarget();
     TestBossKilledAwayFromHisSpot();
@@ -65598,6 +65634,7 @@ int main()
     TestPatrolStandPullLanePatrollerHoldsInShotOnForever();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
+    TestPatrolStandPullStandingWaypointSpawnPullsPlain();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();
     TestPatrolStandPullStaticUnitInShotPullsFromTheStand();
     TestPatrolStandPullStaticUnitStaysAPlainPull();
