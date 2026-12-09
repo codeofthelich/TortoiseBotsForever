@@ -4743,6 +4743,265 @@ def test_uldaman_archaedas_hold_spot():
     if pulls != 61:
         problems.append(f'the plan has {pulls} pull steps, not 61')
     return problems
+# ---- Maraudon (purple), TBF #1043: the first pass's approach packs pulled west to east from stands
+
+MP_BASE = '2026_11_23_18_tortoisebots_plan_maraudon_purple.sql'
+MP_STANDS = '2026_12_09_05_tortoisebots_plan_maraudon_purple_approach_stands.sql'
+MP_PINS = os.path.join(ROOT, 'data', 'plans', 'maraudon_purple-clearance-pins.tsv')
+MP_MESH = os.path.join(ROOT, 'data', 'maraudon-purple-mesh-points.tsv')
+MP_STAND_FLAG = 8192
+MP_REST_FLAG = 1048576
+MP_WAKE_YD = 22.0          # a level-48 creature's wake range (20 yd + the levels above it)
+MP_SHOT_YD = 36.0          # a stand within this of a unit of its pack is in the tank's shot (orange's stands are 24-35)
+MP_JOIN_YD = 16.5
+MP_ROUND2_MIN_ROWS = 40     # the stands, rests, moves, pulls and merged pull rows added past the first block
+MP_LEG0_ERR_BASELINE = 315  # plan_clearance errors left in leg 0 (no pins): the unmapped draft route after seq 206
+# The pulls of the block, west to east: (name, unit spawns (entry, x, y), a stand pull?, the stand point).
+MP_PACKS = [
+    ('group 55 sludges', [(12222, 619.280, -131.684), (12222, 624.471, -126.815)], False, None),
+    ('patrol 12223 + 12237', [(12223, 756.757, -82.444), (12237, 756.757, -82.444)], True, (636.000, -113.600)),
+    ('group 56 lurker', [(12223, 617.374, -99.958)], True, (636.000, -113.600)),
+    ('west sludges', [(12222, 676.169, -110.746), (12222, 669.841, -110.025), (12222, 664.059, -109.324)], True, (640.000, -110.667)),
+    ('group 40 lurker', [(12223, 699.160, -89.086)], True, (680.000, -107.830)),
+    ('tricksters', [(12216, 736.766, -114.996), (11791, 739.910, -122.194), (11791, 742.923, -127.961), (12216, 747.838, -121.340),
+                    (12217, 750.224, -129.533)], True, (704.000, -106.133)),
+    ('north lurker 20054645', [(12223, 740.259, -82.077)], True, (718.667, -105.333)),
+    ('lurker 20054641', [(12223, 765.097, -112.538)], True, (737.000, -106.500)),
+    ('four sludges', [(12222, 778.732, -145.498), (12222, 783.546, -140.058), (12222, 777.343, -136.791), (12222, 771.625, -140.803)],
+     True, (746.667, -128.000)),
+]
+# The old return-pass rows (seq 337, 339-342, 380, 381 of the 2026_11_23_18 file) whose packs the block pulls first.
+MP_DROPPED_OLD = (337, 339, 340, 341, 342, 380, 381)
+
+
+def _replay_plan(files, plan):
+    """The step and unit rows of `plan` after the given migrations in order: ({(leg, seq): step}, [unit], legs)."""
+    scols = ['plan', 'leg', 'seq', 'kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment']
+    ucols = ['plan', 'leg', 'seq', 'idx', 'entry', 'x', 'y', 'z', 'role', 'comment']
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('CREATE TABLE ai_dungeon_plan (plan TEXT, map INTEGER, cc_priority TEXT, cc_always TEXT, kill_first TEXT,'
+                         ' source TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_leg (plan TEXT, leg INTEGER, name TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_step (' + ', '.join(scols) + ');'
+                         'CREATE TABLE ai_dungeon_step_unit (' + ', '.join(ucols) + ');')
+        for path in files:
+            sql = open(path, encoding='utf-8').read().replace('START TRANSACTION;', 'BEGIN;')
+            sql = re.sub(r"(DELETE FROM|INSERT INTO) `ai_dungeon_boss`.*?;\n", '', sql, flags=re.S)
+            db.executescript(sql)
+        steps = {}
+        for r in db.execute("SELECT %s FROM ai_dungeon_step WHERE plan = ?" % ','.join(scols), (plan,)):
+            s = dict(zip(scols, r))
+            steps[(int(s['leg']), int(s['seq']))] = s
+        units = [dict(zip(ucols, r)) for r in db.execute("SELECT %s FROM ai_dungeon_step_unit WHERE plan = ? ORDER BY leg, seq, idx"
+                                                         % ','.join(ucols), (plan,))]
+        legs = db.execute("SELECT COUNT(*) FROM ai_dungeon_leg WHERE plan = ?", (plan,)).fetchone()[0]
+    return steps, units, legs
+
+
+def _mp_xyz(r):
+    return float(r['x']), float(r['y']), float(r['z'])
+
+
+def _mp_clearance_inputs(steps, units):
+    st = {k: dict(kind=s['kind'], x=float(s['x']), y=float(s['y']), z=float(s['z']), flags=int(s['flags'])) for k, s in steps.items()}
+    un = [dict(leg=int(u['leg']), seq=int(u['seq']), idx=int(u['idx']), entry=int(u['entry']), x=float(u['x']), y=float(u['y']),
+               z=float(u['z'])) for u in units]
+    return st, un
+
+
+def test_maraudon_purple_approach_stands(mig=None, pins_path=None, mesh_path=None, base_only=False):
+    """TBF #1043 (first live run, level 48: three wipes at the step 147/148 approach, the sludges 12222 and lurkers 12223 of the
+    first pass's walk 640.0 -110.7 -> 689.9 -107.1). Leg 0's first pass walked through packs the plan only pulled on its way back.
+    The migration pulls them first, west to east, each from a stand of the plan's own walk, and nothing else changes."""
+    errors = []
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_STANDS)
+    base = os.path.join(ROOT, 'sql', 'world', MP_BASE)
+    if not os.path.exists(mig):
+        return [f'{os.path.basename(mig)} is missing']
+    text = open(mig, encoding='utf-8').read()
+    code = '\n'.join(l for l in text.splitlines() if not l.startswith('--'))
+    if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
+            set(re.findall(r"^\('(\w+)', (\d+), \d+,", code, re.M)) != {('maraudon_purple', '0')}:
+        errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
+    if re.findall(r"`leg` = (\d+)", code) != ['0', '0']:
+        errors.append('the migration deletes other rows than maraudon_purple leg 0 (steps and units)')
+    before, before_units, legs0 = _replay_plan([base], 'maraudon_purple')
+    steps, units, legs = _replay_plan([base, mig], 'maraudon_purple')
+    again, again_units, _ = _replay_plan([base, mig, mig], 'maraudon_purple')
+    if steps != again or units != again_units:
+        errors.append('the migration is not idempotent')
+    if legs != legs0 or legs != 6:
+        errors.append(f'the plan has {legs} legs after the migration, {legs0} before')
+    head = header_counts(mig, 'maraudon_purple')
+    pulls = sum(1 for s in steps.values() if s['kind'] == 'pull')
+    if head != (legs, len(steps), pulls, len(units)):
+        errors.append(f'the header counts {head} are not the rows {(legs, len(steps), pulls, len(units))}')
+    for key, s in before.items():
+        if key[0] != 0 and steps.get(key) != s:
+            errors.append(f'leg {key[0]} seq {key[1]} changed')
+    if [u for u in before_units if int(u['leg']) != 0] != [u for u in units if int(u['leg']) != 0]:
+        errors.append('the unit rows of legs 1-5 changed')
+    leg0 = sorted(k[1] for k in steps if k[0] == 0)
+    if leg0 != list(range(len(leg0))):
+        errors.append('leg 0 seq is not 0..n-1')
+        return errors
+    for u in units:
+        if (int(u['leg']), int(u['seq'])) not in steps:
+            errors.append(f"unit row leg {u['leg']} seq {u['seq']} has no step")
+    # rows 0-144 are the old rows
+    for seq in range(145):
+        a, b = dict(steps[(0, seq)]), dict(before[(0, seq)])
+        if a != b:
+            errors.append(f'leg 0 seq {seq} changed (the block starts after it)')
+            break
+    old_pulls = [before[(0, s)] for s in MP_DROPPED_OLD]
+    if any(r['kind'] != 'pull' for r in old_pulls):
+        errors.append('the old pull rows named by MP_DROPPED_OLD are not pulls any more: the test is stale')
+    # the nine pulls: where they are, in order, and how they are pulled
+    owner = {}
+    for u in units:
+        if int(u['leg']) == 0:
+            owner.setdefault(int(u['seq']), []).append((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)))
+    seq_of = {}
+    for name, spawns, is_stand, stand_pt in MP_PACKS:
+        want = sorted((e, round(x, 3), round(y, 3)) for e, x, y in spawns)
+        hits = [s for s, us in owner.items() if sorted(us) == want and steps[(0, s)]['kind'] == 'pull']
+        if len(hits) != 1:
+            errors.append(f'{name}: {len(hits)} pull rows carry its unit rows (want one)')
+            continue
+        seq_of[name] = hits[0]
+    # every old dropped pack is owned exactly once, and no unit row of leg 0 is listed twice
+    flat = [(int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in units if int(u['leg']) == 0]
+    dup = sorted(set(x for x in flat if flat.count(x) > 1 and x[0] not in (12237,)))
+    if dup:
+        errors.append(f'a unit is owned by two rows: {dup[:4]}')
+    old_owned = collections_counter([(int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in before_units
+                                     if int(u['leg']) == 0 and int(u['seq']) in MP_DROPPED_OLD])
+    new_owned = collections_counter([x for name, sp, _, _ in MP_PACKS for x in ((e, round(a, 3), round(b, 3)) for e, a, b in sp)])
+    if old_owned != new_owned:
+        errors.append(f'the block owns {sum(new_owned.values())} unit rows, the dropped rows owned {sum(old_owned.values())}: {sorted((old_owned - new_owned).items())[:3]} / {sorted((new_owned - old_owned).items())[:3]}')
+    if len(seq_of) != len(MP_PACKS):
+        return errors
+    order = [seq_of[p[0]] for p in MP_PACKS]
+    if order != sorted(order):
+        errors.append(f'the packs are not pulled west to east in the plan order: {order}')
+    for name, spawns, is_stand, stand_pt in MP_PACKS:
+        seq = seq_of[name]
+        row = steps[(0, seq)]
+        flagged = int(row['flags']) & MP_STAND_FLAG != 0
+        if flagged != is_stand:
+            errors.append(f'{name}: stand flag {flagged}, want {is_stand}')
+        if not is_stand:
+            continue
+        # the stand: the move row right before the pull ('pull stand') at the stand point, a full rest at the same point before it
+        mv = steps.get((0, seq - 1), {'kind': ''})
+        rest = steps.get((0, seq - 2), {'kind': ''})
+        if mv['kind'] != 'move' or abs(float(mv['x']) - stand_pt[0]) > 0.01 or abs(float(mv['y']) - stand_pt[1]) > 0.01:
+            errors.append(f'{name}: the row before its pull is not the move to its stand {stand_pt}')
+        if rest['kind'] != 'rest' or int(rest['flags']) != MP_REST_FLAG or _mp_xyz(rest) != _mp_xyz(mv):
+            errors.append(f'{name}: no full rest at its stand before the move to it')
+        d = [math.hypot(x - stand_pt[0], y - stand_pt[1]) for _, x, y in spawns]
+        lane_unit = name.startswith('patrol')
+        if not lane_unit and not (MP_WAKE_YD + 1.0 <= min(d) <= MP_SHOT_YD):
+            errors.append(f'{name}: the stand is {min(d):.1f} yd from its nearest unit (want {MP_WAKE_YD + 1:g}-{MP_SHOT_YD:g}: out of its wake range, in shot)')
+    # the patrol is pulled first from its stand and waited for two laps; group 56 after it
+    pat = seq_of['patrol 12223 + 12237']
+    wait = steps.get((0, pat + 1))
+    if not wait or wait['kind'] != 'wait_clear' or int(wait['timeout_s']) != 300 or float(wait['radius']) != 10.0:
+        errors.append('the patrol pull is not followed by a 300 s wait_clear of radius 10 (two laps of lane 800546520)')
+    if not (seq_of['group 55 sludges'] < pat < seq_of['group 56 lurker'] < seq_of['west sludges']):
+        errors.append('the order group 55, patrol, group 56, west sludges is broken')
+    # no walk before a pack's pull row comes within the wake range of its units (the first pass's mistake), but its own stand's
+    first = min(seq_of.values())
+    last = max(seq_of.values())
+    pos = []
+    for s in range(first - 2, last + 1):
+        r = steps[(0, s)]
+        if r['kind'] == 'move' or (r['kind'] == 'pull' and not int(r['flags']) & MP_STAND_FLAG):
+            pos.append((s, _mp_xyz(r)))
+    for name, spawns, is_stand, stand_pt in MP_PACKS:
+        if name.startswith('patrol'):
+            continue
+        seq = seq_of[name]
+        for (s0, a), (s1, b) in zip(pos, pos[1:]):
+            if s1 > seq:
+                break
+            if s1 == seq or (not is_stand and s1 == seq - 1):
+                continue          # the plain pull's own walk into it (its last move and the pull)
+            dist = min(_mp_seg(x, y, a, b) for _, x, y in spawns)
+            if dist < MP_WAKE_YD:
+                errors.append(f'{name}: the walk to row {s1} passes {dist:.1f} yd from its units before its pull (row {seq})')
+    # plan_clearance on the rows the migration changed
+    import plan_clearance as PC
+    st, un = _mp_clearance_inputs(steps, units)
+    back = [s for (l, s), r in steps.items() if l == 0 and 'back west over the cleared corridor' in r['comment']]
+    # round 2: every row past the block that the migration added or changed (the 12221 stretch's stands, patrol and merged joiners)
+    sig = lambda r: (r['kind'], round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3), float(r['radius']), int(r['flags']),
+                     int(r['timeout_s']), r['entries'], r['comment'])
+    def units_by_row(us):
+        d = {}
+        for u in us:
+            d.setdefault((int(u['leg']), int(u['seq'])), []).append((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)))
+        return {k: tuple(sorted(v)) for k, v in d.items()}
+    old_sigs = collections_counter([(sig(r), units_by_row(before_units).get(k, ())) for k, r in before.items() if k[0] == 0])
+    new_ub = units_by_row(units)
+    changed = [k[1] for k, r in sorted(steps.items()) if k[0] == 0 and k[1] > last
+               and (sig(r), new_ub.get(k, ())) not in old_sigs]
+    if len(changed) < MP_ROUND2_MIN_ROWS:
+        errors.append(f'only {len(changed)} rows past the first block are new or changed (want at least {MP_ROUND2_MIN_ROWS}): the round-2 rows are gone')
+    scope = PC.scope_rows((0, first, last), (0, min(back) - 2, max(back) + 1), *[(0, c, c) for c in changed])
+    pins = PC.load_pins(pins_path or MP_PINS)
+    errs, _ = PC.clearance(st, un, 349, scope=scope, waive=pins)
+    errors.extend('plan_clearance: ' + e for e in errs)
+    if PC.unused_pins(pins, st, un, 349, scope=scope):
+        errors.append('plan_clearance pins that no finding needs: ' + str(PC.unused_pins(pins, st, un, 349, scope=scope)))
+    errs0, _ = PC.clearance(st, un, 349, scope=scope)
+    # ratchet: the draft route past seq 206 still has findings (vines 12218-12220, critters 2914, lanes no row pulls); none may be added
+    all_errs, _ = PC.clearance(st, un, 349, scope=PC.scope_rows(0))
+    if len(all_errs) > MP_LEG0_ERR_BASELINE:
+        errors.append(f'plan_clearance finds {len(all_errs)} errors in leg 0, more than the {MP_LEG0_ERR_BASELINE} the migration leaves')
+    if not errs0:
+        errors.append('the pins file holds pins but plan_clearance finds nothing without them')
+    # mesh points: every move row of the block and of the walk back is on the probed list
+    probe = []
+    for line in open(mesh_path or MP_MESH, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
+        probe.append((kind, float(x), float(y), float(z), float(off)))
+    needed = [(s, steps[(0, s)]) for s in list(range(first - 2, last + 1)) + back + changed]
+    for s, r in needed:
+        if r['kind'] == 'move' or (r['kind'] == 'pull' and not int(r['flags']) & MP_STAND_FLAG):
+            x, y, z = _mp_xyz(r)
+            hit = [p for p in probe if p[0] == r['kind'] and abs(p[1] - x) < 0.01 and abs(p[2] - y) < 0.01 and abs(p[3] - z) < 0.01]
+            if not hit:
+                errors.append(f'leg 0 seq {s} ({x:g} {y:g} {z:g}) is not on the mesh probe list')
+            elif hit[0][4] > 1.0:
+                errors.append(f'leg 0 seq {s} is {hit[0][4]:.2f} yd off the mesh')
+    # the recommended level, in the migration, the SQL README and the plan notes
+    if 'Recommended level 50 for this plan' not in text:
+        errors.append('the migration header does not carry the recommended level 50')
+    readme = open(os.path.join(ROOT, 'sql', 'README.md'), encoding='utf-8').read()
+    row = [l for l in readme.splitlines() if MP_STANDS in l]
+    if len(row) != 1 or 'recommended level 50' not in row[0]:
+        errors.append('forever/sql/README.md has no row for the migration that says "recommended level 50"')
+    notes = open(os.path.join(ROOT, 'docs', 'PLANS-159-NOTES.md'), encoding='utf-8').read()
+    if MP_STANDS[:13] not in notes or 'Recommended level 50' not in notes:
+        errors.append('forever/docs/PLANS-159-NOTES.md has no paragraph for the migration with the recommended level')
+    return errors
+
+
+def collections_counter(items):
+    import collections
+    return collections.Counter(items)
+
+
+def _mp_seg(px, py, a, b):
+    """2D distance from the point (px, py) to the segment a-b ((x, y, z) tuples)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    ln = dx * dx + dy * dy
+    t = 0.0 if ln == 0 else max(0.0, min(1.0, ((px - a[0]) * dx + (py - a[1]) * dy) / ln))
+    return math.hypot(px - a[0] - t * dx, py - a[1] - t * dy)
 
 
 # TBF #1034: the zf-15 live run (begun at step 240) paused four times at leg 14's wait_clear: "5650 spawn 20081543 still alive at the
@@ -5496,6 +5755,11 @@ def main():
     for problem in deleted_problems:
         print('   ', problem)
     bad += bool(deleted_problems)
+    problems = test_maraudon_purple_approach_stands()
+    print('maraudon_purple approach stands:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
