@@ -5608,13 +5608,9 @@ def dmw_clearance_errors(steps, units):
             continue
         waive[(int(f[0]), int(f[1]), f[2], int(f[3]))] = (float(f[4]), f[6])
     kw = dict(neutral=DMW_NEUTRAL, stand_lane_yd=24.0)
-    unwaived = PC.clearance_errors(steps, units, 429, **kw)
-    errors += PC.clearance_errors(steps, units, 429, waive=waive, **kw)
-    seen = set()
-    for e in unwaived:
-        m = re.match(r'leg (\d+) seq (\d+) (?:walk|stand): [\d.]+ yd from the living (lane )?(?:\d+ )?(\d+)', e)
-        seen.add((int(m.group(1)), int(m.group(2)), 'lane' if m.group(3) else 'pack', int(m.group(4))))
-    for k in sorted(set(waive) - seen):
+    used = set()
+    errors += PC.clearance_errors(steps, units, 429, waive=waive, used_pins=used, **kw)
+    for k in sorted(set(waive) - used):
         errors.append(f'stale pin {k}: no finding needs it (delete the line)')
     spawns, _ = P.read_spawns(429)
     guards = {s['guid'] for s in spawns if s['entry'] in (11480, 11483)}
