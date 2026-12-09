@@ -6421,6 +6421,63 @@ def test_stratholme_undead_live_fix():
         problems.append(f'the header {head!r} does not say the replayed counts {counts}')
     return problems
 
+# TBF #1209: stratholme_live leg 0 seq 159 pulled Malor the Zealous (11032) from a stand in his house, and the stand had no line of
+# sight to him; the tank walked round to the post-boss hall, pulled him there, and the hall packs (old seq 163, 167, 171) killed four.
+# Malor holds in his house and never joined, so the plan drops the pull and keeps the walk, rest and stand before it as the rest
+# between Timmy and the hall.
+SL_MALOR = '2026_12_10_13_tortoisebots_plan_stratholme_live_malor.sql'
+
+
+def test_stratholme_live_malor():
+    """TBF #1209: 2026_12_10_13 deletes leg 0 seq 159 (the stand pull of Malor the Zealous 11032, no line of sight from its stand)
+    and its one unit row, and nothing else: every other row equals the plan without the file, no row of the plan lists 11032, the
+    header counts are the final plan's, and a second run writes the same rows."""
+    problems = []
+    mig = os.path.join(ROOT, 'sql', 'world', SL_MALOR)
+    if not os.path.exists(mig):
+        return [f'{SL_MALOR} is missing']
+    rows, units = final_plan('stratholme_live')
+    old_rows, old_units = final_plan('stratholme_live', skip='live_malor')
+    malor = (0, 159)
+    if malor not in old_rows or old_rows[malor]['kind'] != 'pull' or str(old_rows[malor]['entries']) != '11032':
+        problems.append(f'the plan without the file has no leg 0 seq 159 pull of 11032: {old_rows.get(malor)}')
+    if malor in rows:
+        problems.append('leg 0 seq 159 is still in the plan')
+    gone = [u for u in old_units if int(u['leg']) == 0 and int(u['seq']) == 159]
+    if len(gone) != 1 or str(gone[0]['entry']) != '11032':
+        problems.append(f'leg 0 seq 159 holds {[(u["idx"], u["entry"]) for u in gone]} unit rows, want exactly one of 11032')
+    if any(int(u['leg']) == 0 and int(u['seq']) == 159 for u in units):
+        problems.append('the unit row of leg 0 seq 159 is still in the plan')
+    rest = {k: v for k, v in old_rows.items() if k != malor}
+    if rest != rows:
+        diff = sorted(set(rest) ^ set(rows) | {k for k in rest if k in rows and rest[k] != rows[k]})[:6]
+        problems.append(f'the migration changes rows other than leg 0 seq 159: {diff}')
+    if [u for u in old_units if not (int(u['leg']) == 0 and int(u['seq']) == 159)] != units:
+        problems.append('the migration changes unit rows other than leg 0 seq 159')
+    listed = [k for k, r in sorted(rows.items()) if '11032' in [e.strip() for e in str(r['entries']).split(',')]]
+    if listed:
+        problems.append(f'rows of the plan still list 11032: {listed[:4]}')
+    if any(str(u['entry']) == '11032' for u in units):
+        problems.append('a unit row still stands on 11032')
+    text = open(mig, encoding='utf-8').read()
+    if re.search(r"DELETE FROM `ai_dungeon_(?:plan|leg|boss)`", text):
+        problems.append(f'{SL_MALOR} deletes plan, leg or boss rows (only leg 0 seq 159 goes)')
+    found = sorted(m.group(1) for m in re.finditer(r"DELETE FROM `(\w+)` WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 159;", text))
+    if found != ['ai_dungeon_step', 'ai_dungeon_step_unit']:
+        problems.append(f'{SL_MALOR} must delete the leg 0 seq 159 unit row and step row once each: {found}')
+    head = None
+    for line in text.splitlines():
+        if line.startswith('-- stratholme_live: map '):
+            head = line
+    counts = (329, len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    mm = re.match(r'-- stratholme_live: map (\d+), (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
+    if not mm or tuple(int(x) for x in mm.groups()) != counts:
+        problems.append(f'the header {head!r} does not say the final plan counts {counts}')
+    again_rows, again_units = apply_migration(rows, units, text, 'stratholme_live', source=SL_MALOR)
+    if again_rows != rows or again_units != units:
+        problems.append(f'{SL_MALOR} is not idempotent (running it twice changes the rows)')
+    return problems
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -6599,6 +6656,11 @@ def main():
     bad += bool(problems)
     problems = test_stratholme_live_pulls_fix()
     print('stratholme_live pulls fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems[:20]:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_stratholme_live_malor()
+    print('stratholme_live malor:', 'PASS' if not problems else 'FAIL')
     for problem in problems[:20]:
         print('   ', problem)
     bad += bool(problems)
