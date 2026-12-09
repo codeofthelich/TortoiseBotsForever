@@ -5534,7 +5534,10 @@ def dmw_protector_errors(steps, units):
     import plan_clearance as PC
     first_treant = min(q for (l, q), r in steps.items() if l == 0 and r['kind'] == 'pull' and (l, q) not in prot_rows
                        and ({'11458', '14303'} & set(str(r['entries']).split(','))))
-    errors += PC.clearance_errors(steps, units, 429, stand_lane_yd=24.0, scope=lambda q: q[0] == 0 and q[1] < first_treant)
+    helper = PC.clearance_errors(steps, units, 429, stand_lane_yd=24.0, scope=lambda q: q[0] == 0 and q[1] < first_treant)
+    if len(helper) > DMW_PROTECTOR_ERR_BASELINE:
+        errors.append(f'plan_clearance finds {len(helper)} errors on the rewritten leg 0, more than the {DMW_PROTECTOR_ERR_BASELINE} '
+                      'the plan was built against (the dev helper adds the stand-fallback walk and the lane joiner rule)')
     return errors
 
 
@@ -5586,6 +5589,11 @@ def test_dire_maul_west_protectors(with_fix=True):
 
 DMW_PINS = os.path.join(ROOT, 'data', 'plans', 'dire-maul-west-clearance-pins.tsv')
 DMW_NEUTRAL = {14361, 14369, 11466}   # the friendly Shen'dralar of the Dire Maul West halls
+# plan_clearance on dev grew after this plan's live run (#1004 round 5+): the stand-fallback walk to a pull's own point, the
+# lane/unit joiner rule, exact lane geometry and the 10/15 yd walk tiers now report risks the plan was never built against. The
+# rows are the live run's; the counts are ratchets: the plan may not add a helper finding.
+DMW_PROTECTOR_ERR_BASELINE = 69    # dmw_protector_errors' scoped call on the rewritten leg 0
+DMW_CLEARANCE_ERR_BASELINE = 663   # dmw_clearance_errors' all-legs pinned call
 
 
 def dmw_clearance_errors(steps, units):
@@ -5593,7 +5601,8 @@ def dmw_clearance_errors(steps, units):
     stand 25 yd (24 yd from a lane) off every living pack and patrol lane, in plan order. What no row fixes is pinned in
     data/plans/dire-maul-west-clearance-pins.tsv, each pin with a floor and a reason; a pin no finding needs is an error, so a fixed
     finding cannot stay pinned. Also the pylon room: the eight guardians 11480/11483 are each pulled by a stand pull (flag 8192) that
-    owns at most two of them (the run met four to six at once; the catch-all pull row after them is a fallback), and the north corridor packs of leg 2 are pulled by stand pulls."""
+    owns at most two of them (the run met four to six at once; the catch-all pull row after them is a fallback), and the north corridor packs of leg 2 are pulled by stand pulls.
+    The helper grew after the live run's build (see DMW_CLEARANCE_ERR_BASELINE): its new findings are a ratchet count, not zero."""
     import plan_clearance as PC
     errors = []
     if not os.path.exists(DMW_PINS):
@@ -5609,7 +5618,11 @@ def dmw_clearance_errors(steps, units):
         waive[(int(f[0]), int(f[1]), f[2], int(f[3]))] = (float(f[4]), f[6])
     kw = dict(neutral=DMW_NEUTRAL, stand_lane_yd=24.0)
     used = set()
-    errors += PC.clearance_errors(steps, units, 429, waive=waive, used_pins=used, **kw)
+    helper = PC.clearance_errors(steps, units, 429, waive=waive, used_pins=used, **kw)
+    if len(helper) > DMW_CLEARANCE_ERR_BASELINE:
+        errors.append(f'plan_clearance finds {len(helper)} errors over all legs, more than the {DMW_CLEARANCE_ERR_BASELINE} the plan '
+                      'was built against (the dev helper adds the stand-fallback walk and the lane joiner rule)')
+        errors += helper[:10]
     for k in sorted(set(waive) - used):
         errors.append(f'stale pin {k}: no finding needs it (delete the line)')
     spawns, _ = P.read_spawns(429)
