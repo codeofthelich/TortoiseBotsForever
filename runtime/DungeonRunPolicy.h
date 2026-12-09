@@ -3683,6 +3683,8 @@ struct Run
     std::uint32_t goneMissMs = 0;
     std::size_t goneMissStep = static_cast<std::size_t>(-1);
     std::unordered_map<std::uint32_t, CorpseMark> corpses; // boss entry -> the corpse seen when that boss step ended "boss down"
+    std::unordered_set<std::size_t> bossStepsDown; // plan steps whose boss row ended "boss down" in this run (a wipe or
+                                                   // route return that replays the row finds him already killed)
     std::uint32_t pendingMissing = 0;                 // the item a paused step failed to get (missing on skip)
     std::size_t skippedOpenStep = static_cast<std::size_t>(-1); // an `open` left out: the wait after it goes too
     // Regroup after a resume (revive the dead, gather), before the step.
@@ -24530,6 +24532,7 @@ inline SpawnEventGate SpawnEventsOff(const std::vector<std::vector<int>>& events
 inline void BossSearchDown(Run& r, const Facts& f, const PlanStep& s, std::uint32_t awayMs)
 {
     ClearDeathRoundArea(r);
+    r.bossStepsDown.insert(r.step); // a return that replays this row must find him down, not search once more
     std::string const after = " (an instance search after " + std::to_string(awayMs / 1000) + " s)";
     if (!f.bossSearchCorpseGuid)
     {
@@ -25047,6 +25050,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
         bool const fought = r.pulls > 0;
         ClearDeathRoundAreaWon(r);
+        r.bossStepsDown.insert(r.step); // a wipe or route return that replays this row finds him already killed
         NextStep(r, "boss down" + diedAs);
         r.fightForwardDue = fought; // FightForwardTick
     }
@@ -25073,6 +25077,13 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 Pause(r, noFight + ": bring the party where it can reach him, then .bot run resume, or .bot run skip");
                 return;
             }
+        // This run already killed him on this step (a wipe or route return replayed the row): his corpse is gone, but
+        // the kill was seen, so he is not away and there is nothing to wait for or search.
+        if (s.kind == PlanStepKind::Boss && r.bossStepsDown.count(r.step))
+        {
+            NextStep(r, "boss " + std::to_string(s.entry) + " already down in this run: the return replayed his step (his corpse is gone)");
+            return;
+        }
         // Not seen alive and not seen dead: he is away (a patrol, Theka in
         // Zul'Farrak), not killed. The party waits at his spot for him to come
         // by: one full round of his own patrol when the glue read it, never
