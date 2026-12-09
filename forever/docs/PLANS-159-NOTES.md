@@ -341,6 +341,15 @@ passing; the next live run meets them. **Recommended level 50 for this plan**
 (Maraudon's range is 45-55; at 48 the sludge formations can wipe the party; crowd control, AiPlayerbot.DungeonRunAutoCc, is the alternative
 at a lower level), as for Maraudon (orange).
 
+The live check marp-139's `2026_12_10_02` migration (2026-12-09, level 50, AutoCc off, stall guards on: one member death at step 143, two
+pauses) pulls the first pass's approach packs before the walk: groups 43, 42, 53, 55, the single Snake 2914 and group 54 (the walk met them
+at 688.9 -164.7, 669.3 -153.0 and 633.7 -167.7 within 5 yd and group 55's sludges at 9.5 yd, with group 54's two tricksters joining), and the
+rows that owned them on the way back (old 401, 406, 407, 440, 441) are moves. The tricksters' stand (old 166) is a plain pull: their spawn
+11791 20054636 walks a one-point path, so the stand gate waited 130 s for a patrol that never moves. The old 207-254 detour and group 18 are
+gone: it pulled nothing, walked past ~70 unowned vines and into the Spewed Larva 13533, which the Maraudon instance script respawns 4 s after
+every kill (nothing on ForeverCore destroys the spewer); group 18's ledge is reached only through that corner. Leg 0 without pins: 315 -> 220
+clearance errors.
+
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
 and 40 route points plus 5 pull stands leave no move-to-move hop over 60 yd (issue #920's live run).

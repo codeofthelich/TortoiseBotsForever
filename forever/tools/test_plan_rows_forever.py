@@ -4747,6 +4747,7 @@ def test_uldaman_archaedas_hold_spot():
 
 MP_BASE = '2026_11_23_18_tortoisebots_plan_maraudon_purple.sql'
 MP_STANDS = '2026_12_09_05_tortoisebots_plan_maraudon_purple_approach_stands.sql'
+MP_LIVE139 = '2026_12_10_02_tortoisebots_plan_maraudon_purple_live139.sql'
 MP_PINS = os.path.join(ROOT, 'data', 'plans', 'maraudon_purple-clearance-pins.tsv')
 MP_MESH = os.path.join(ROOT, 'data', 'maraudon-purple-mesh-points.tsv')
 MP_STAND_FLAG = 8192
@@ -4755,23 +4756,31 @@ MP_WAKE_YD = 22.0          # a level-48 creature's wake range (20 yd + the level
 MP_SHOT_YD = 36.0          # a stand within this of a unit of its pack is in the tank's shot (orange's stands are 24-35)
 MP_JOIN_YD = 16.5
 MP_ROUND2_MIN_ROWS = 40     # the stands, rests, moves, pulls and merged pull rows added past the first block
-MP_LEG0_ERR_BASELINE = 315  # plan_clearance errors left in leg 0 (no pins): the unmapped draft route after seq 206
+MP_LEG0_ERR_BASELINE = 220  # plan_clearance errors left in leg 0 (no pins): the unmapped draft route after seq 206
+MP_LARVA_PATH = '800541270'  # the Spewed Larva 13533's waypoint path at the old detour's corner
+MP_LARVA_ENTRY = 13533
+MP_LARVA_CLEAR_YD = 30.0
+MP_LARVA_LOOP = 'the plan walks into the Spewed Larva loop (13533 respawns 4 s after each kill)'
 # The pulls of the block, west to east: (name, unit spawns (entry, x, y), a stand pull?, the stand point).
 MP_PACKS = [
+    ('group 43 Deeprot', [(13142, 688.886, -164.706)], False, None),
+    ('group 42 Deeprot', [(13141, 669.350, -152.991)], False, None),
+    ('pack 53 Deeprots', [(13141, 633.690, -167.711), (13142, 642.862, -160.182)], False, None),
     ('group 55 sludges', [(12222, 619.280, -131.684), (12222, 624.471, -126.815)], False, None),
+    ('group 54 tricksters', [(11791, 597.286, -159.130), (11791, 597.202, -145.592)], False, None),
     ('patrol 12223 + 12237', [(12223, 756.757, -82.444), (12237, 756.757, -82.444)], True, (636.000, -113.600)),
     ('group 56 lurker', [(12223, 617.374, -99.958)], True, (636.000, -113.600)),
     ('west sludges', [(12222, 676.169, -110.746), (12222, 669.841, -110.025), (12222, 664.059, -109.324)], True, (640.000, -110.667)),
     ('group 40 lurker', [(12223, 699.160, -89.086)], True, (680.000, -107.830)),
     ('tricksters', [(12216, 736.766, -114.996), (11791, 739.910, -122.194), (11791, 742.923, -127.961), (12216, 747.838, -121.340),
-                    (12217, 750.224, -129.533)], True, (704.000, -106.133)),
+                    (12217, 750.224, -129.533)], False, None),
     ('north lurker 20054645', [(12223, 740.259, -82.077)], True, (718.667, -105.333)),
     ('lurker 20054641', [(12223, 765.097, -112.538)], True, (737.000, -106.500)),
     ('four sludges', [(12222, 778.732, -145.498), (12222, 783.546, -140.058), (12222, 777.343, -136.791), (12222, 771.625, -140.803)],
      True, (746.667, -128.000)),
 ]
-# The old return-pass rows (seq 337, 339-342, 380, 381 of the 2026_11_23_18 file) whose packs the block pulls first.
-MP_DROPPED_OLD = (337, 339, 340, 341, 342, 380, 381)
+# The old return-pass rows (seq 337, 339-342, 343, 344, 378, 379, 380, 381 of the 2026_11_23_18 file) whose packs the block pulls first.
+MP_DROPPED_OLD = (337, 339, 340, 341, 342, 343, 344, 378, 379, 380, 381)
 
 
 def _replay_plan(files, plan):
@@ -4812,9 +4821,13 @@ def _mp_clearance_inputs(steps, units):
 def test_maraudon_purple_approach_stands(mig=None, pins_path=None, mesh_path=None, base_only=False):
     """TBF #1043 (first live run, level 48: three wipes at the step 147/148 approach, the sludges 12222 and lurkers 12223 of the
     first pass's walk 640.0 -110.7 -> 689.9 -107.1). Leg 0's first pass walked through packs the plan only pulled on its way back.
-    The migration pulls them first, west to east, each from a stand of the plan's own walk, and nothing else changes."""
+    The migration pulls them first, west to east, each from a stand of the plan's own walk, and nothing else changes.
+    Round 2 (live check marp-139, level 50): the walk 138-144 met the Deeprot packs and group 54 before their pulls, the tricksters
+    waited on a stand for a patroller that never walks, and the 207-254 detour walked into the endlessly respawning Spewed Larva;
+    the first pass now pulls those packs plain first, the tricksters are plain, and the detour and group 18 are gone."""
     errors = []
-    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_STANDS)
+    stands = os.path.join(ROOT, 'sql', 'world', MP_STANDS)
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_LIVE139)
     base = os.path.join(ROOT, 'sql', 'world', MP_BASE)
     if not os.path.exists(mig):
         return [f'{os.path.basename(mig)} is missing']
@@ -4826,8 +4839,8 @@ def test_maraudon_purple_approach_stands(mig=None, pins_path=None, mesh_path=Non
     if re.findall(r"`leg` = (\d+)", code) != ['0', '0']:
         errors.append('the migration deletes other rows than maraudon_purple leg 0 (steps and units)')
     before, before_units, legs0 = _replay_plan([base], 'maraudon_purple')
-    steps, units, legs = _replay_plan([base, mig], 'maraudon_purple')
-    again, again_units, _ = _replay_plan([base, mig, mig], 'maraudon_purple')
+    steps, units, legs = _replay_plan([base, stands, mig], 'maraudon_purple')
+    again, again_units, _ = _replay_plan([base, stands, mig, mig], 'maraudon_purple')
     if steps != again or units != again_units:
         errors.append('the migration is not idempotent')
     if legs != legs0 or legs != 6:
@@ -4848,8 +4861,8 @@ def test_maraudon_purple_approach_stands(mig=None, pins_path=None, mesh_path=Non
     for u in units:
         if (int(u['leg']), int(u['seq'])) not in steps:
             errors.append(f"unit row leg {u['leg']} seq {u['seq']} has no step")
-    # rows 0-144 are the old rows
-    for seq in range(145):
+    # rows 0-138 are the old rows
+    for seq in range(139):
         a, b = dict(steps[(0, seq)]), dict(before[(0, seq)])
         if a != b:
             errors.append(f'leg 0 seq {seq} changed (the block starts after it)')
@@ -4978,6 +4991,26 @@ def test_maraudon_purple_approach_stands(mig=None, pins_path=None, mesh_path=Non
                 errors.append(f'leg 0 seq {s} ({x:g} {y:g} {z:g}) is not on the mesh probe list')
             elif hit[0][4] > 1.0:
                 errors.append(f'leg 0 seq {s} is {hit[0][4]:.2f} yd off the mesh')
+    # round 2: no leg-0 row walks near the Spewed Larva's path, and no unit row of it or of group 18's vines
+    nodes = []
+    for line in open(os.path.join(ROOT, 'data', 'plans', 'paths-map349.tsv'), encoding='utf-8'):
+        c = line.rstrip('\n').split('\t')
+        if len(c) >= 5 and c[0] == MP_LARVA_PATH:
+            nodes.append((float(c[2]), float(c[3])))
+    if len(nodes) < 2:
+        errors.append(f'path {MP_LARVA_PATH} is gone')
+    else:
+        segs = list(zip(nodes, nodes[1:] + nodes[:1]))
+        close = sorted((min(_mp_seg(float(s['x']), float(s['y']), a, b) for a, b in segs), k[1])
+                       for k, s in steps.items() if k[0] == 0)
+        if close and close[0][0] < MP_LARVA_CLEAR_YD:
+            d, seq = close[0]
+            errors.append(f'leg 0 seq {seq} is {d:.1f} yd from it: ' + MP_LARVA_LOOP)
+    for u in units:
+        if int(u['leg']) == 0 and (int(u['entry']) == MP_LARVA_ENTRY or
+                                   (int(u['entry']) == 12220 and abs(float(u['x']) - 887.305) < 0.01
+                                    and abs(float(u['y']) + 278.695) < 0.01)):
+            errors.append(MP_LARVA_LOOP)
     # the recommended level, in the migration, the SQL README and the plan notes
     if 'Recommended level 50 for this plan' not in text:
         errors.append('the migration header does not carry the recommended level 50')
