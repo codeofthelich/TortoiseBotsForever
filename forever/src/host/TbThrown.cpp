@@ -12,6 +12,7 @@
 #include "Chat.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MovementGenerator.h"
 #include "MoveSpline.h"
 #include "MoveSplineInit.h"
 #include "Player.h"
@@ -51,6 +52,7 @@ struct Record
     bool groundTeleportSeen = false;
     float carryApexZ = 0.0f;
     bool carryApex = false;
+    uint32 lastSampleMs = 0;    // the previous visit: the world tick, for the hand-over of a running jump
     // The snap is a near teleport (it reaches the clients and drops the queued fall); the damage is charged when it lands.
     bool snapPending = false;
     uint32 snapUntilMs = 0;
@@ -178,6 +180,23 @@ kb::GroundStep DecideNow(Player* bot, bool ownLanding, bool fromGroundFall)
         [bot, x, y](float floorZ) { return DamagingLiquidAt(bot, x, y, floorZ); });
 }
 
+// After a moving jump the core resumes the bot's own move one motion update after the jump spline ends: the bot stood
+// still on its landing for a tick, which a player never does. Pop the finished jump and restart that move now.
+void ResumeMoveNow(Player* bot)
+{
+    MotionMaster* mm = bot->GetMotionMaster();
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        MovementGenerator const* top = mm->GetCurrentMovementGenerator();
+        if (!top)
+            return;
+        bool const jumpDone = top->GetMovementGeneratorType() == EFFECT_MOTION_TYPE && bot->movespline->Finalized();
+        if (!jumpDone && !top->HasFlag(MOVEMENTGENERATOR_FLAG_DEACTIVATED))
+            return;
+        mm->Update(0);
+    }
+}
+
 // Queue the fall from where the knockback ended to `floorZ`: the core's falling spline (the one MoveFall launches for a creature), so a
 // bystander sees the bot fall and the landing charges the fall damage from the apex. LaunchMoveSpline only queues the generator; it
 // initializes at the next motion update, so the caller waits for the watcher to see it fly (SnapToFloor is the fallback).
@@ -261,7 +280,31 @@ void Update(Player* bot, engine::Brain* brain)
     // The queued grounding fall is the only falling spline a bot flies here (a knockback is parabolic): it tells the fall from a
     // second knockback that replaced it.
     bool const fallSpline = !sample.splineDone && bot->movespline->isFalling();
-    bool const flyingNow = sample.effectMotion && !sample.splineDone;
+    bool flyingNow = sample.effectMotion && !sample.splineDone;
+
+    // A bot's own running jump hands over to its run when the jump ends before the next visit: seen only after it ended, the
+    // landing waited up to a world tick and the run's new spline another, and the bot stood on its landing meanwhile. The run
+    // starts from where the jump is now, its last few inches above the floor.
+    uint32 const tickMs = record.lastSampleMs ? sample.nowMs - record.lastSampleMs : 0;
+    record.lastSampleMs = sample.nowMs;
+    // A slow tick would cut too much of the arc (over 150 ms, about a yard): those land as before.
+    if (flyingNow && brain && tickMs && sample.remainingMs <= std::min<uint32>(tickMs, 150) && !fallSpline && !record.groundFall &&
+        !record.groundPending && engine::HasRunOnAfterJump(brain))
+    {
+        uint32 const jumpSplineId = bot->movespline->GetId();
+        motion->Remove(EFFECT_MOTION_TYPE);
+        ResumeMoveNow(bot);   // the core's own move under the jump, when there is one
+        if (bot->movespline->GetId() == jumpSplineId)
+            engine::RunOnAfterJump(brain, bot, true);
+        else
+            engine::RunOnAfterJump(brain, bot, false);   // only drops the target: the move already runs
+        // A player landing while running plays the jump-land-run animation without stopping; a spline cut before its end shows
+        // none. On foot only: a mount has its own landing.
+        if (!bot->IsMounted())
+            bot->HandleEmoteCommand(EMOTE_ONESHOT_JUMPLANDRUN);
+        sample.effectMotion = false;
+        flyingNow = false;
+    }
 
     // A grounding fall is vertical at the x/y it was grounded at. A bot anywhere else was moved by something else (a teleport above or
     // below it on the same instance, a summon, a new throw): the grounding is dropped, and the watcher starts clean from here, so the
@@ -403,6 +446,12 @@ void Update(Player* bot, engine::Brain* brain)
             record.falldmg = step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");
+            if (bot->IsAlive())
+            {
+                ResumeMoveNow(bot);
+                if (brain)
+                    engine::RunOnAfterJump(brain, bot);
+            }
             break;
         }
         case Kind::None:

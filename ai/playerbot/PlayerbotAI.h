@@ -860,6 +860,10 @@ public:
     void SetFallAfterJump() { fallAfterJump = true; }
     void SetJumpTime(uint32 time) { jumpTime = time; }
     uint32 GetJumpTime() const { return jumpTime; }
+    // Where a bot running when it jumped was heading: it runs on there from its landing (taken once).
+    void SetRunOnAfterJump(WorldPosition const& pos) { runOnAfterJump = pos; }
+    bool HasRunOnAfterJump() const { return bool(runOnAfterJump); }
+    WorldPosition TakeRunOnAfterJump() { WorldPosition const pos = runOnAfterJump; runOnAfterJump = WorldPosition(); return pos; }
     // ignoreReturnHold: the body's own state only (facing an attacker is no move).
     bool CanMove(bool ignoreReturnHold = false);
     // The UpdateAI call this is (a scan cache's key): one bot updates at a time on a thread.
@@ -1261,6 +1265,7 @@ protected:
     BotCheatMask cheatMask = BotCheatMask::none;
     WorldPosition jumpDestination;
     uint32 jumpTime;
+    WorldPosition runOnAfterJump;
     bool fallAfterJump;
     // Last SpeedChange diagnostic row, in milliseconds (RaidBossDiagnostics).
     uint32 speedChangeAckLogMs = 0;

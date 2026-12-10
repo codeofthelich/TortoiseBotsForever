@@ -669,7 +669,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             fallAfterJump = false;
             ResetJumpDestination();
 
-            bot->StopMoving();
+            // A move the core resumed after a moving jump is running already: the bot runs on instead of stopping.
+            if (bot->movespline->Finalized())
+                bot->StopMoving();
         }
         // falling after hitting something
         else

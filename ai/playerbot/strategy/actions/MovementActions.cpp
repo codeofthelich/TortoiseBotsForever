@@ -6237,6 +6237,22 @@ bool JumpAction::isUseful()
     return bot->IsInWorld() && ai->HasPlayerNearby() && !ai->IsJumping();
 }
 
+// The point `distance` yards ahead of the bot along its running spline (the core's own position at that time on it). False
+// when the spline ends sooner.
+static bool PointAheadOnSpline(Player* bot, float distance, float& x, float& y)
+{
+    Movement::MoveSpline const* spline = bot->movespline.get();
+    if (spline->Finalized() || bot->GetTransport() || spline->Velocity() <= 0.0f)
+        return false;
+    int32 const ahead = int32(distance / spline->Velocity() * IN_MILLISECONDS);
+    if (ahead > spline->timeRemaining())
+        return false;
+    Movement::Location const at = spline->ComputePosition(ahead);
+    x = at.x;
+    y = at.y;
+    return true;
+}
+
 bool JumpAction::Execute(ai::Event &event)
 {
     // Audit fix 125: no automatic jumps inside dungeons/raids (strategies);
@@ -6273,16 +6289,13 @@ bool JumpAction::Execute(ai::Event &event)
     {
         jumpInPlace = true;
     }
+    // Like a player: a bot standing still jumps in place, a running bot jumps forward at its running speed and runs on.
     if (options == "r" || options == "random")
     {
-        jumpInPlace = frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpInPlaceChance;
-        jumpBackward = frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpBackwardChance;
-        if (sServerFacade.isMoving(bot) || bot->IsMounted())
-        {
-            jumpInPlace = false;
-        }
-        if (jumpInPlace)
-            jumpBackward = false;
+        // A bot walks on a core spline, often without the roaming state IsStopped reads: a running spline is the move.
+        // A mounted bot never jumps in place.
+        jumpInPlace = !sServerFacade.isMoving(bot) && bot->movespline->Finalized() && !bot->IsMounted();
+        jumpBackward = false;
     }
     if (options == "b" || options == "back")
     {
@@ -6464,13 +6477,17 @@ bool JumpAction::Execute(ai::Event &event)
     else
     {
         jumpSpeed = jumpBackward ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeedRate(MOVE_RUN) * sPlayerbotAIConfig.jumpHSpeed;
+    }
 
-        if (options == "r" || options == "random")
-        {
-            // slow jump
-            if (urand(0, 1))
-                jumpSpeed = bot->GetSpeed(MOVE_WALK);
-        }
+    // A running bot jumps along its own path and lands back on it. It does not jump when that path ends within the jump
+    // and a few yards more: it would stop on landing.
+    if ((options == "r" || options == "random") && !jumpInPlace && !bot->movespline->Finalized())
+    {
+        float const reach = jumpSpeed * 2.0f * sPlayerbotAIConfig.jumpVSpeed / 19.2911f;
+        float ax, ay;
+        if (!PointAheadOnSpline(bot, reach + 4.0f, ax, ay) || !PointAheadOnSpline(bot, reach, ax, ay))
+            return false;
+        angle = bot->GetAbsoluteAngle(ax, ay);
     }
 
     float timeToLand, distToLand, maxHeight;
@@ -6938,28 +6955,40 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     }
 
     // ForeverCore: one core jump spline to the landing. The host's flight watcher keeps IsJumping up for the flight
-    // and lands it with the core's own fall damage, so no landing deadline or jump packet is needed here. A jump in
-    // place is a client animation and moves nobody; it only keeps the engine's airtime window.
+    // and lands it with the core's own fall damage, so no landing deadline or jump packet is needed here.
     ai->InterruptSpell(false, "jump");
-    ai->StopMoving();
+    // A moving jump keeps the bot's own move: the core's jump spline goes over it, and the core resumes it from the
+    // landing, so a running bot runs on. Clearing it made the bot stop where it landed until its next AI turn.
+    bool const inPlace = jumpInPlace || hSpeed <= 0.0f;
+    // A running bot runs on to where it was heading as soon as it lands (the host's flight watcher sends it there).
+    ai->SetRunOnAfterJump(WorldPosition());
+    if (!inPlace && !bot->movespline->Finalized())
+    {
+        G3D::Vector3 const& end = bot->movespline->FinalDestination();
+        ai->SetRunOnAfterJump(WorldPosition(bot->GetMapId(), end.x, end.y, end.z));
+    }
+    if (inPlace)
+    {
+        ai->StopMoving();
+        // The client only shows a jump it gets a spline for, and the core refuses a jump without horizontal speed: a
+        // jump in place lands a hair in front of the bot, on its own floor.
+        float const o = bot->GetOrientation();
+        landing = WorldPosition(bot->GetMapId(), bot->GetPositionX() + 0.05f * cos(o), bot->GetPositionY() + 0.05f * sin(o),
+            bot->GetPositionZ());
+    }
 
     // A jump that hit something ends above the floor: the landing block then simulates the drop from there.
     if (!goodLanding)
         ai->SetFallAfterJump();
 
-    if (jumpInPlace || hSpeed <= 0.0f)
-        ai->SetJumpTime(WorldTimer::getMSTime() + uint32(timeToLand * static_cast<float>(IN_MILLISECONDS)) + 1000);
-    else
-    {
-        // The core draws the arc from the flight time (gravity * time^2 / 8, up to 1000 yd). With a speed, that time was
-        // far too long whenever the landing was not hSpeed * timeToLand away (a slow jump, a drop): the bot flew up, the
-        // engine took over before it landed and left it hovering, and the next jump started from up there. So give the
-        // airtime the landing was computed for, and never an arc above the jump's own apex. Unlimited speed: a long drop
-        // is faster than the core's 50 yd/s cap.
-        float const apex = std::max(1.0f, vSpeed * vSpeed / (2.0f * 19.2911f));
-        Milliseconds const airTime(uint32(std::max(timeToLand, 0.1f) * IN_MILLISECONDS));
-        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), airTime, {}, apex, {}, false, true);
-    }
+    // The core draws the arc from the flight time (gravity * time^2 / 8, up to 1000 yd). With a speed, that time was
+    // far too long whenever the landing was not hSpeed * timeToLand away (a slow jump, a drop): the bot flew up, the
+    // engine took over before it landed and left it hovering, and the next jump started from up there. So give the
+    // airtime the landing was computed for, and never an arc above the jump's own apex. Unlimited speed: a long drop
+    // is faster than the core's 50 yd/s cap.
+    float const apex = std::max(1.0f, vSpeed * vSpeed / (2.0f * 19.2911f));
+    Milliseconds const airTime(uint32(std::max(timeToLand, 0.1f) * IN_MILLISECONDS));
+    bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), airTime, {}, apex, {}, false, true);
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))
     {
