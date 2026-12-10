@@ -4826,6 +4826,7 @@ def test_uldaman_archaedas_hold_spot():
 MP_BASE = '2026_11_23_18_tortoisebots_plan_maraudon_purple.sql'
 MP_STANDS = '2026_12_09_05_tortoisebots_plan_maraudon_purple_approach_stands.sql'
 MP_LIVE139 = '2026_12_10_02_tortoisebots_plan_maraudon_purple_live139.sql'
+MP_LANE_PATROLS = '2026_12_10_60_tortoisebots_plan_maraudon_purple_lane_patrols.sql'
 MP_PINS = os.path.join(ROOT, 'data', 'plans', 'maraudon_purple-clearance-pins.tsv')
 MP_MESH = os.path.join(ROOT, 'data', 'maraudon-purple-mesh-points.tsv')
 MP_STAND_FLAG = 8192
@@ -5099,6 +5100,108 @@ def test_maraudon_purple_approach_stands(mig=None, pins_path=None, mesh_path=Non
     notes = open(os.path.join(ROOT, 'docs', 'PLANS-159-NOTES.md'), encoding='utf-8').read()
     if MP_STANDS[:13] not in notes or 'Recommended level 50' not in notes:
         errors.append('forever/docs/PLANS-159-NOTES.md has no paragraph for the migration with the recommended level')
+    return errors
+
+
+# The two patrol lanes of leg 0 whose loops cross the walks and pulls of steps 384-541 (clearance findings on its head).
+MP_LANE_SPAWNS = ((13142, 20054693, 'lane 800546930'), (11792, 20054733, 'lane 800547330'))
+MP_LANE_STEPS = {
+    (0, 384): ('pull', 639.610, -261.650, -52.780, 7.000, 0, '13142', 'pull group 48'),
+    (0, 415): ('pull', 637.870, -313.860, -51.570, 5.000, 0, '12217,12216,11791,11792', 'pull group 57'),
+    (0, 549): ('move', 607.020, -380.380, -52.020, 0.000, 0, '', 'approach path (its pull moved to step 415)'),
+    (0, 550): ('pull', 619.170, -352.110, -51.980, 5.000, 0, '13141', 'pull group 68'),
+}
+MP_LANE_UNITS = {
+    (0, 384): ((0, 13142, 639.614, -261.649, -52.779, 'pack', ''),
+               (1, 13142, 704.780, -354.567, -52.019, 'patrol', ''),
+               (2, 13142, 617.453, -354.993, -52.019, 'patrol', 'lane 800546930')),
+    (0, 415): ((0, 12217, 638.003, -308.511, -51.936, 'pack', ''),
+               (1, 12216, 638.632, -312.248, -51.987, 'pack', ''),
+               (2, 11791, 634.602, -314.308, -50.962, 'pack', ''),
+               (3, 12217, 640.746, -315.845, -51.982, 'pack', ''),
+               (4, 11791, 637.383, -318.413, -50.984, 'pack', ''),
+               (5, 11792, 607.021, -380.379, -52.019, 'patrol', 'lane 800547330')),
+    (0, 549): (),
+    (0, 550): ((0, 13141, 620.877, -349.230, -51.936, 'pack', ''),),
+}
+
+
+def _mp_lane_step(row):
+    """A step row as a comparable tuple: kind, point, radius, flag bits, entries, comment."""
+    return (row['kind'], round(float(row['x']), 3), round(float(row['y']), 3), round(float(row['z']), 3),
+            round(float(row['radius']), 3), int(row['flags']), row['entries'], row['comment'])
+
+
+def _mp_lane_unit(row):
+    """A unit row as a comparable tuple: idx, entry, point, role, comment."""
+    return (int(row['idx']), int(row['entry']), round(float(row['x']), 3), round(float(row['y']), 3),
+            round(float(row['z']), 3), row['role'], row['comment'])
+
+
+def test_maraudon_purple_lane_patrols(mig=None):
+    """TBF #1043, live head abd5c0189: two patrol lanes of leg 0 cross pull ground for ~150 steps because their patrollers are
+    pulled only at the end of the leg. Lane 800546930 (Deeprot Tangler 13142, spawn 20054693 at 617.453 -354.993) passes 5.4 yd
+    from step 384's units and 0.0-9.9 yd from the walks and pulls at 385-386, 414-416, 425-429, 507-511 and 539-541; lane
+    800547330 (11792, spawn 20054733 at 607.021 -380.379) passes 2.4-6.7 yd from step 415's units and the same walks. Each
+    patroller now belongs to the first pull whose ground its lane crosses (groups 48 and 57), step 549 loses its own pull and
+    becomes a move, and group 68 keeps only its 13141. Nothing else changes; the migration is idempotent."""
+    errors = []
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_LANE_PATROLS)
+    if not os.path.exists(mig):
+        return [f'{os.path.basename(mig)} is missing']
+    text = open(mig, encoding='utf-8').read()
+    code = '\n'.join(l for l in text.splitlines() if not l.startswith('--'))
+    if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
+            set(re.findall(r"^\('(\w+)', (\d+), ", code, re.M)) != {('maraudon_purple', '0')}:
+        errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
+    if re.findall(r"`leg` = (\d+)", code) != ['0'] * 7:
+        errors.append('the migration deletes other rows than maraudon_purple leg 0 (four unit keys and three step rows)')
+    steps, units = final_plan('maraudon_purple')
+    old_steps, old_units = final_plan('maraudon_purple', skip='lane_patrols')
+    for key, want in MP_LANE_STEPS.items():
+        row = steps.get(key)
+        got = None if row is None else _mp_lane_step(row)
+        if got != want:
+            errors.append(f'leg {key[0]} seq {key[1]} is {got}, want {want}')
+    for key, want in MP_LANE_UNITS.items():
+        got = tuple(_mp_lane_unit(u) for u in sorted((u for u in units if (int(u['leg']), int(u['seq'])) == key),
+                                                     key=lambda u: int(u['idx'])))
+        if got != want:
+            errors.append(f'the unit rows of leg {key[0]} seq {key[1]} are {got}, want {want}')
+        if [r[0] for r in got] != list(range(len(got))):
+            errors.append(f'the unit idx of leg {key[0]} seq {key[1]} is not 0..{len(got) - 1}')
+    # no later unit row stands on either patroller's spawn: the lane dies where its pull stands, not at a late row
+    spawns, _paths = P.read_spawns(349)
+    by_guid = {s['guid']: s for s in spawns}
+    for entry, guid, lane in MP_LANE_SPAWNS:
+        if guid not in by_guid:
+            errors.append(f'the spawn {guid} of {lane} is gone')
+            continue
+        s = by_guid[guid]
+        for u in units:
+            if int(u['leg']) != 0 or int(u['seq']) <= 415:
+                continue
+            if math.hypot(float(u['x']) - s['x'], float(u['y']) - s['y']) < 0.6 and int(u['entry']) == entry:
+                errors.append(f"leg 0 seq {u['seq']} still stands on the spawn {guid} of {lane}")
+    # every other row of every leg, and the header counts, are the plan without this file
+    for key in sorted(set(steps) | set(old_steps)):
+        if key in MP_LANE_STEPS:
+            continue
+        if steps.get(key) != old_steps.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed')
+    inside = lambda u: int(u['leg']) == 0 and int(u['seq']) in {384, 415, 549, 550}
+    if [u for u in old_units if not inside(u)] != [u for u in units if not inside(u)]:
+        errors.append('a unit row outside the four rows changed')
+    legs = len({k[0] for k in steps})
+    pulls = sum(1 for s in steps.values() if s['kind'] == 'pull')
+    head = header_counts(mig, 'maraudon_purple')
+    if head != (legs, len(steps), pulls, len(units)):
+        errors.append(f'the header counts {head} are not the rows {(legs, len(steps), pulls, len(units))}')
+    # idempotent: applying the file twice leaves the same rows
+    rows1, units1 = apply_migration(old_steps, old_units, text, 'maraudon_purple', source=os.path.basename(mig))
+    rows2, units2 = apply_migration(rows1, units1, text, 'maraudon_purple', source=os.path.basename(mig))
+    if rows2 != rows1 or units2 != units1:
+        errors.append('the migration is not idempotent')
     return errors
 
 
@@ -6217,6 +6320,11 @@ def main():
     bad += bool(deleted_problems)
     problems = test_maraudon_purple_approach_stands()
     print('maraudon_purple approach stands:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_purple_lane_patrols()
+    print('maraudon_purple lane patrols:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
