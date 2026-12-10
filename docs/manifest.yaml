@@ -132,6 +132,14 @@ nodes:
     path: play/dungeon-reference.md
     category: play
     summary: The dungeon plans the run leader uses on ForeverCore, with each plan's map and boss order, and the dungeons that have no plan yet.
+  - id: play-dungeons-razorfen-downs
+    path: play/dungeons/razorfen-downs.md
+    category: play
+    summary: The proven Razorfen Downs route for the run leader, with its three legs, pulls and bosses, the level-40 full-run proof, its keys and its limits.
+  - id: play-dungeons-zulfarrak
+    path: play/dungeons/zulfarrak.md
+    category: play
+    summary: The proven Zul'Farrak route for the run leader, with its ten route areas, seven bosses, the pyramid event and its crew defence, the level-48 full-run proof, its keys and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play

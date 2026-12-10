@@ -676,6 +676,7 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
     // comes first). The same three reads the Turtle glue makes for its hold units.
     Unit* const victim = creature->GetVictim();
     o.engaged = o.hostile && creature->IsInCombat() && victim;
+    o.inCombat = creature->IsInCombat();
     o.victimLead = victim == c.lead;
     o.victim = victim ? c.H(victim->GetGUID()) : 0;
     o.victimHealer = victim && victim->IsPlayer() && PlayerbotAI::IsHeal(static_cast<Player*>(victim));

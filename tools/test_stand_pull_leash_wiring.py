@@ -60,7 +60,10 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # #949 dme-9: the tank is no longer exempt from the leash's reach hook: its own rule (StandPullTankReach) decides.
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
         # The direction: held (true) is the hook's 1, free is 0. Flipping either end would hold nothing / everything.
-        self.assertIn("return StandPullTankHeld(bot, target, leash, facts) ? 1 : 0;", fn)
+        # fu-holdleash: the stand hold answers first, then a sweeping hold's own leash (HoldTankHeld) in the same direction.
+        self.assertIn("if (StandPullTankHeld(bot, target, leash, facts))", fn)
+        self.assertIn("return HoldTankHeld(bot, target) ? 1 : 0;", fn)
+        self.assertLess(fn.index("StandPullTankHeld("), fn.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankHeld("))
         helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
         self.assertRegex(helper, r"if \(ai::StandPullTankReach\(leash, facts\) == ai::StandPullReach::Free\)\s*return false;")
