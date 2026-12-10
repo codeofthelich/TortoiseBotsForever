@@ -33907,6 +33907,7 @@ inline bool GuardChaseSuppressed(const Run& r, const Facts& f, std::uint64_t gui
 // #946: a chase of a wait_clear guard goes out: the first of a series keeps where the lead bot stood (the walk back's end).
 inline void GuardChaseStarts(Run& r, const Facts& f, std::uint64_t guid)
 {
+    r.waitUnreadMs = 0; // a chase of the wait's guard: the steady-unread run starts over
     r.guardChaseGuid = guid;
     if (r.guardChaseFromKnown)
         return;
@@ -38391,6 +38392,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             break;
         case PlanStepKind::WaitClear:
         {
+            if (r.guardChaseGuid || r.guardChaseBack)
+                r.waitUnreadMs = 0; // a chase out or its walk back owed: no steady unread
             if (!f.seen)
             {
                 r.waitUnreadMs = 0; // a walk to the spot is no steady unread

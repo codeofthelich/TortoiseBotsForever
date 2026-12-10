@@ -34876,6 +34876,74 @@ static void TestWaitClearUnreadOnlyGoesOnAtItsTimeout()
     }
 }
 
+// fu/waitunread f4 (Codex r2): a chase of the wait's guard, and the walk back from it, start the steady-unread run over. The
+// walk back clears guardChaseBack and falls through to the counting block in the same tick, so a run of 29 s unread before
+// the chase stepped on at once at its timeout. BEFORE: 29000 + 1000 = 30000 on the return tick, NextStep there.
+static void TestWaitClearChaseRestartsTheUnreadRun()
+{
+    DungeonPlan plan;
+    PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+    pull.entries = {12223};
+    PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+    clear.radius = 8.0f;
+    clear.timeoutS = 300;
+    plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+    auto ReadWalker = []() {
+        PackSpawnFact w = Spawn(0x77, 12223);
+        w.spawnId = 20054652;
+        w.walksPath = true;
+        return w;
+    };
+    auto Unread = []() {
+        PackSpawnFact u;
+        u.spawnId = 20054652;
+        u.entry = 12223;
+        u.role = "pack";
+        u.walksPath = true;
+        u.unread = true;
+        return u;
+    };
+    Run r = Start(&plan);
+    r.step = 1;
+    Facts f = Party(0);
+    f.waitClearSpawns = {ReadWalker()};
+    Tick(r, f);                                  // the wait's clock starts
+    Tick(r, f, 270 * 1000);                      // read alive to 270 s: the steady run is not going
+    CHECK(r.step == 1 && r.state == State::Running && r.waitUnreadMs == 0);
+    f.waitClearSpawns = {Unread()};
+    Tick(r, f);
+    for (int i = 1; i < 29; ++i)
+        Tick(r, f);                              // 271..299 s: 29 ticks of unread
+    CHECK(r.step == 1 && r.phase == Phase::Wait && r.waitUnreadMs == 29000);
+    // The chase is over and its walk back owed from a spot the lead already stands on: it arrives in this tick, whose count
+    // must start the run over rather than add to the 29 s.
+    r.guardChaseBack = true;
+    r.guardChaseFromKnown = false;
+    Tick(r, f);                                  // 300 s
+    CHECK(r.step == 1 && r.state == State::Running && r.phase == Phase::Wait);
+    CHECK(r.waitUnreadMs == 1000);
+    CHECK(Has(r.note, "the step goes on after 30 s of steady unread"));
+    Tick(r, f, 28 * 1000);                       // 328 s: 29 s of unread after the return
+    CHECK(r.step == 1 && r.state == State::Running);
+    Tick(r, f);                                  // 329 s: 30 s after the return, the step goes on
+    CHECK(r.step == 2 && r.state == State::Running);
+}
+
+// fu/waitunread f4: the chase going out itself starts the steady-unread run over.
+static void TestGuardChaseStartResetsTheUnreadRun()
+{
+    DungeonPlan plan;
+    PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+    clear.radius = 8.0f;
+    clear.timeoutS = 300;
+    plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    r.waitUnreadMs = 25000;
+    GuardChaseStarts(r, f, 0x77);
+    CHECK(r.waitUnreadMs == 0);
+}
+
 // #946 (Maraudon run 11): a wait_clear's own guard that runs at low health is finished past kFleeFinishLeashYd, within
 // kGuardChaseMaxYd of the wait's spot. The Spewed Larva 13533 walks its own waypoint path, so as the pull row's own pack
 // unit it holds the wait (walksPath: TestWaitClearHoldsItsPullRowWalker); it fled at 0-13 % sixteen times in one 465 s wait
@@ -64901,6 +64969,8 @@ int main()
     TestWaitClearHoldsOnItsGuardSpawnsById();
     TestWaitClearHoldsItsPullRowWalker();
     TestWaitClearUnreadOnlyGoesOnAtItsTimeout();
+    TestWaitClearChaseRestartsTheUnreadRun();
+    TestGuardChaseStartResetsTheUnreadRun();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();
