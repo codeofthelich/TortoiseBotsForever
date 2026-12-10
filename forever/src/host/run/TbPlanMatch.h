@@ -338,6 +338,194 @@ inline std::vector<StepPackSpawn> MatchedSpawnsOfStep(PlanCheck const& check, st
     return out;
 }
 
+// `.tb run prekill <leader> <plan> before <N>` (test setup): the unit rows of every pull and boss step before a
+// placed start at plan index N (the index `.tb run start ... from step N` takes; a stand pull is a Pull row).
+// Rows of steps at or after N are never collected: a prekill must not touch a pack the run will still meet.
+inline std::vector<StepUnit> PrekillUnitRows(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    std::size_t beforeStep)
+{
+    std::set<std::pair<std::uint8_t, std::uint16_t>> keys;
+    for (std::size_t i = 0; i < plan.steps.size() && i < beforeStep; ++i)
+        if (plan.steps[i].kind == ai::PlanStepKind::Pull || plan.steps[i].kind == ai::PlanStepKind::Boss)
+            keys.insert({ plan.steps[i].leg, plan.steps[i].seq });
+    std::vector<StepUnit> out;
+    for (StepUnit const& unit : units)
+        if (keys.count({ unit.leg, unit.seq }))
+            out.push_back(unit);
+    return out;
+}
+
+// The spawns a row of a step at or after a placed start at plan index N lists: the run still meets them, so a prekill
+// never kills one, also when a row before N binds the same spawn. Read straight from the row's entry and position (the
+// same kMatchYd the check counts as an exact match), never from the one-to-one check: that check binds a spawn both
+// rows list to one row only, so the other row reads as missing there and its spawn would be killed. A wider net here
+// only leaves more alive.
+inline std::set<std::uint32_t> PrekillProtectedSpawns(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    SpawnLookup const& spawnsOf, std::size_t beforeStep)
+{
+    std::set<std::pair<std::uint8_t, std::uint16_t>> keys;
+    for (std::size_t i = beforeStep; i < plan.steps.size(); ++i)
+        keys.insert({ plan.steps[i].leg, plan.steps[i].seq });
+    std::set<std::uint32_t> out;
+    for (StepUnit const& row : units)
+    {
+        if (!keys.count({ row.leg, row.seq }))
+            continue;
+        std::vector<SpawnRef> const* list = spawnsOf ? spawnsOf(row.entry) : nullptr;
+        if (!list)
+            continue;
+        for (SpawnRef const& spawn : *list)
+            if (Dist3(row.x, row.y, row.z, spawn.x, spawn.y, spawn.z) <= kMatchYd)
+                out.insert(spawn.spawnId);
+    }
+    return out;
+}
+
+// One spawn a prekill kills, with the entry its own row names and the encounter it belongs to (0 = none).
+struct PrekillTarget
+{
+    std::uint32_t spawnId = 0;
+    std::uint32_t entry = 0;
+    std::uint64_t encounter = 0;
+};
+
+// The encounter of a creature (0 = none). A plan boss step is keyed by its step index + 1: its own boss and the entries
+// it names are one encounter (the Twin Emperors). A boss the plan names nowhere is keyed by the caller from the instance
+// (InstanceScript), in a range of its own, so the two never meet.
+using EncounterLookup = std::function<std::uint64_t(std::uint32_t spawnId, std::uint32_t entry)>;
+
+// The plan's key of the boss encounter a row's entry belongs to: the boss step's own entry, or one of its `entries`
+// (the Twin Emperors: a row of either twin names the same step). A candidate's entry reaches this only when the plan's
+// boss list names it (an entry of a boss step's `entries` that is no boss stays trash), so the later rows get the wider
+// net, where it can only keep more alive.
+inline std::uint64_t PrekillPlanRowEncounterKey(ai::DungeonPlan const& plan, std::uint32_t entry)
+{
+    if (!entry)
+        return 0;
+    for (std::size_t i = 0; i < plan.steps.size(); ++i)
+    {
+        ai::PlanStep const& step = plan.steps[i];
+        if (step.kind != ai::PlanStepKind::Boss)
+            continue;
+        if (step.entry == entry)
+            return i + 1;
+        if (std::find(step.entries.begin(), step.entries.end(), entry) != step.entries.end())
+            return i + 1;
+    }
+    return 0;
+}
+
+// The encounters a row of a step at or after a placed start at plan index N lists: no creature of such an encounter may be
+// killed, or a linked death takes the creature the run still meets. Read from the rows' entries and positions, never from
+// the one-to-one check (it binds a shared spawn to one row only), and from the row's entry alone when the creature is not
+// loaded (a plan boss step names both twins even when one has no unit row).
+inline std::set<std::uint64_t> PrekillLaterEncounterKeys(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    SpawnLookup const& spawnsOf, EncounterLookup const& encounterOf, std::size_t beforeStep)
+{
+    std::set<std::pair<std::uint8_t, std::uint16_t>> keys;
+    for (std::size_t i = beforeStep; i < plan.steps.size(); ++i)
+        keys.insert({ plan.steps[i].leg, plan.steps[i].seq });
+    std::set<std::uint64_t> out;
+    for (StepUnit const& row : units)
+    {
+        if (!keys.count({ row.leg, row.seq }))
+            continue;
+        if (std::uint64_t const key = PrekillPlanRowEncounterKey(plan, row.entry))
+            out.insert(key);
+        std::vector<SpawnRef> const* list = spawnsOf ? spawnsOf(row.entry) : nullptr;
+        if (!list)
+            continue;
+        if (!encounterOf)
+            continue;
+        for (SpawnRef const& spawn : *list)
+            if (Dist3(row.x, row.y, row.z, spawn.x, spawn.y, spawn.z) <= kMatchYd)
+                if (std::uint64_t const key = encounterOf(spawn.spawnId, row.entry))
+                    out.insert(key);
+    }
+    return out;
+}
+
+// Whether a creature is a boss the prekill leaves alive on a raid map (rank boss, the dungeon-boss flag, or an entry a boss
+// row names). Empty on a 5-man map: there the per-encounter rule keeps a boss whole, and a raid's linked bosses sit in
+// different rows, so only a rule over the creature itself protects them all.
+using BossLookup = std::function<bool(std::uint32_t spawnId, std::uint32_t entry)>;
+
+// What a prekill kills and what it leaves: exactly the spawns the unit rows of the pull and boss steps before the start
+// step bind, minus a spawn that a row at or after the start step also lists and minus every creature of an encounter such
+// a row lists. Nothing is inferred from the pack data (a formation member without a row of its own stays alive), and a row
+// the check could not bind exactly is counted, never guessed at.
+struct PrekillSelection
+{
+    std::vector<PrekillTarget> targets;
+    std::set<std::uint32_t> kept;     // a spawn of a row before N that a row at or after N also lists: the run still meets it
+    std::uint32_t notLoaded = 0;      // rows before N whose spawn the check could not bind exactly
+    std::uint32_t encounterLater = 0; // rows before N of an encounter a row at or after N lists: linked deaths would reach it
+    std::uint32_t raidBoss = 0;       // rows before N of a raid boss: left alive for the run (or the operator's own kill)
+};
+
+inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    PlanCheck const& check, SpawnLookup const& spawnsOf, EncounterLookup const& encounterOf, std::size_t beforeStep,
+    BossLookup const& bossOf = {})
+{
+    PrekillSelection out;
+    std::set<std::uint32_t> const later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
+    std::set<std::uint64_t> const laterEncounters = PrekillLaterEncounterKeys(plan, units, spawnsOf, encounterOf, beforeStep);
+    std::set<std::uint32_t> seen;
+    for (StepUnit const& row : PrekillUnitRows(plan, units, beforeStep))
+    {
+        UnitCheck const* unit = nullptr;
+        for (UnitCheck const& candidate : check.units)
+            if (candidate.leg == row.leg && candidate.seq == row.seq && candidate.idx == row.idx)
+            {
+                unit = &candidate;
+                break;
+            }
+        if (!unit || unit->result != UnitResult::Matched || !unit->spawnId)
+        {
+            ++out.notLoaded;
+            continue;
+        }
+        if (!seen.insert(unit->spawnId).second)
+            continue;
+        // A raid boss is never killed before the start: a raid's rows do not reliably name a linked pair (the Twin
+        // Emperors), so the creature itself decides, and the kill loop kills the row's own trash alone.
+        if (bossOf && bossOf(unit->spawnId, unit->entry))
+        {
+            ++out.raidBoss;
+            continue;
+        }
+        std::uint64_t const encounter = encounterOf ? encounterOf(unit->spawnId, unit->entry) : 0;
+        if (encounter && laterEncounters.count(encounter))
+        {
+            ++out.encounterLater;
+            continue;
+        }
+        if (later.count(unit->spawnId))
+        {
+            out.kept.insert(unit->spawnId);
+            continue;
+        }
+        out.targets.push_back(PrekillTarget{ unit->spawnId, unit->entry, encounter });
+    }
+    return out;
+}
+
+// Whether an active run blocks a prekill in `map`/`instance`. A run owns the instance of its plan's map that it was bound
+// to at its start (a paused run whose leader stepped out still owns it) and the instance its leader stands in now; a run in
+// another instance is no conflict (two parties on one box). A run whose leader is out of the world cannot say where it
+// stands, so it blocks.
+inline bool PrekillBlockedByRun(bool ended, bool leaderInWorld, std::uint32_t boundInstance, std::uint32_t leaderMap,
+    std::uint32_t leaderInstance, std::uint32_t map, std::uint32_t instance)
+{
+    if (ended)
+        return false;
+    if (!leaderInWorld)
+        return true;
+    if (boundInstance && boundInstance == instance)
+        return true;
+    return leaderMap == map && leaderInstance == instance;
+}
+
 // ---- the cache ----
 struct PlanCheckKey
 {
