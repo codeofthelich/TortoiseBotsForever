@@ -3917,6 +3917,26 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
     return false;
 }
 
+bool HoldLeashOfTank(Player* tank, ai::HoldTankLeash& out)
+{
+    if (!tank)
+        return false;
+    ObjectGuid const guid = tank->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid)
+            continue;
+        if (IsPlayerLed(*rec))
+            return false;
+        out = DungeonRun::HoldTankLeashFor(rec->run);
+        return out.on;
+    }
+    return false;
+}
+
 bool FightTetherOfMember(Player* member, ai::FightTether& out)
 {
     float const limit = sPlayerbotAIConfig.dungeonRunFightTetherYd;

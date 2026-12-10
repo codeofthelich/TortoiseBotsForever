@@ -54,6 +54,32 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
     }
     return true;
 }
+
+// fu-holdleash: the tank's reach toward `target` under a sweeping hold's fight leash (DungeonRun::HoldTankLeashFor, ai::HoldTankReach).
+// zf-stairs-2010: the tank's chase followed a Sandfury down the ramp to the stairs' base, 50 yd off the hold spot, in between the run's
+// 4 s move orders (HoldLeashTick); zf-full2-1733: 29.7 yd off on wave 2, then the wipe. The tank stands and fights what comes to the
+// spot; inside a crew-guard hold's crew bound (radius + 10 yd) every unit is free, so one the sweep picks at 14-18 yd is not
+// held and the sweep does not stall; past the bound the tank stands and fights what comes to it. True when held, and then a
+// chase of THIS target under way ends (taunt, ranged shot and target switch still run; nothing else is stopped).
+bool HoldTankHeld(Player* bot, Unit* target)
+{
+    if (!PlayerbotAI::IsTank(bot, true))
+        return false;
+    ai::HoldTankLeash leash;
+    if (!TortoiseBots::run::HoldLeashOfTank(bot, leash))
+        return false;
+    if (ai::HoldTankReach(leash, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ())
+            == ai::StandPullReach::Free)
+        return false;
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
+    }
+    return true;
+}
 }
 
 // #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
@@ -97,10 +123,14 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     StandPullReachFacts facts;
     uint64_t tankTarget = 0;
     if (!TortoiseBots::run::StandLeashOfMember(bot, leash, facts.tankFighting, tankTarget))
-        return 0;
+        return (tank && HoldTankHeld(bot, target)) ? 1 : 0; // fu-holdleash: a sweeping hold's leash, no stand pull to read
     leash.on = true;
     if (tank)
-        return StandPullTankHeld(bot, target, leash, facts) ? 1 : 0;
+    {
+        if (StandPullTankHeld(bot, target, leash, facts))
+            return 1;
+        return HoldTankHeld(bot, target) ? 1 : 0;
+    }
     facts.melee = !ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot, true);
     facts.bx = bot->GetPositionX();
     facts.by = bot->GetPositionY();
@@ -189,6 +219,7 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
                 tankLeash.on = true;
                 StandPullTankHeld(bot, chased, tankLeash, tankFacts);
             }
+            HoldTankHeld(bot, chased); // fu-holdleash: a chase that started inside the hold's edge ends once the unit is past it
         }
         return false;
     }
