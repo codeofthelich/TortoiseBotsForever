@@ -5698,6 +5698,135 @@ def test_dire_maul_west_eldreth_stands():
     if m is None:
         errors.append('the migration has no plan header line (`-- dire_maul_west: map 429, N legs, N steps, N pull groups, N unit rows`)')
     else:
+        # the plan as this file left it: a later migration (the leg 1 walk file) changes the counts
+        h_steps, h_units = final_plan('dire_maul_west', skip='leg1_walk')
+        want = (len({l for l, _q in h_steps}), len(h_steps), sum(1 for r in h_steps.values() if r['kind'] == 'pull'), len(h_units))
+        got = tuple(int(x) for x in m.groups())
+        if got != want:
+            errors.append(f'the header says {got} legs/steps/pull groups/unit rows, the plan is {want}')
+
+    once_rows, once_units = apply_migration(before_steps, before_units, text, 'dire_maul_west')
+    twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
+    if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
+        errors.append('the migration is not idempotent (a second run writes other rows)')
+    if once_rows != steps or sorted(map(str, once_units)) != sorted(map(str, units)):
+        errors.append('the migration does not leave the rows the plan loads')
+    return errors
+
+
+DMW_LEG1_WALK_FIX = '2026_12_10_15_tortoisebots_plan_dire_maul_west_leg1_walk.sql'
+
+
+def test_dire_maul_west_leg1_walk():
+    """The dmw-full2-2201 live run (2026-12-09): leg 0 step 94 (pull group 20) was walked to from 54 yd away past group 21, which
+    joined (a wipe); leg 1 seq 8-10 walked out and back through the Eldreth room (seq 9 'to' 29.77 547.14) past groups 0, 1, 3/18 and
+    the leg 3 Phantasm before any was pulled (three wipes, then the wipe return failed). Group 20 (after the 11473 patroller on its walk, which has a stand pull of its own) and leg 1's group 0 are stand pulls
+    now, the out-and-back is gone and a move back to the corridor is added after group 1's pull. Checks the rows, that nothing else
+    moves, the stands' clearances, that no remaining leg 1 walk passes a later pack, the plan header and idempotence."""
+    path = os.path.join(ROOT, 'sql', 'world', DMW_LEG1_WALK_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_LEG1_WALK_FIX} is missing']
+    steps, units = final_plan('dire_maul_west')
+    before_steps, before_units = final_plan('dire_maul_west', skip='leg1_walk')
+    errors = []
+
+    def chk(key, **want):
+        row = steps.get(key)
+        if row is None:
+            errors.append(f'leg {key[0]} seq {key[1]} is missing')
+            return
+        for col, val in want.items():
+            if col in ('x', 'y', 'z', 'radius'):
+                ok = abs(float(row[col]) - float(val)) < 1e-6
+            elif col in ('entry', 'item', 'param', 'flags', 'timeout_s'):
+                ok = int(row[col]) == int(val)
+            else:
+                ok = str(row[col]) == str(val)
+            if not ok:
+                errors.append(f'leg {key[0]} seq {key[1]} {col} = {row[col]!r}, want {val!r}')
+
+    chk((0, 91), kind='move', x=127.572, y=540.348, z=28.761, comment='pull patroller 20084314 stand')
+    chk((0, 92), kind='pull', x=105.613, y=531.056, z=28.602, radius=5.5, entries='11473', param=30, flags=8192,
+        comment='pull patroller 20084314; stand pull from seq 91')
+    got92 = [(int(u['entry']), float(u['x']), float(u['y']), float(u['z']), u['role'])
+             for u in units if int(u['leg']) == 0 and int(u['seq']) == 92]
+    if got92 != [(11473, 105.613, 531.056, 28.602, 'patrol')]:
+        errors.append(f'leg 0 seq 92 unit rows are {got92}, want the one patrol-role 11473 on its spawn 20084314')
+    chk((0, 93), kind='move', x=106.4, y=513.195, z=29.055, comment='pull group 20 stand')
+    chk((0, 94), kind='pull', x=94.73, y=487.19, z=28.6, radius=5.4, entries='11477,11469,11470,11476,14398', param=30,
+        flags=8192, comment='pull group 20; stand pull from seq 93')
+    for seq in (8, 9, 10):
+        if (1, seq) in steps:
+            errors.append(f'leg 1 seq {seq} is still in the plan (the out-and-back walk is gone)')
+        if any(int(u['leg']) == 1 and int(u['seq']) == seq for u in units):
+            errors.append(f'leg 1 seq {seq} still has unit rows')
+    chk((1, 11), kind='move', x=101.58, y=476.6, z=-4.396, comment='pull group 0 stand')
+    chk((1, 12), kind='pull', x=101.58, y=507.6, z=-4.4, radius=14.7, entries='11471,11472', param=30, flags=8192,
+        comment='pull group 0; stand pull from seq 11')
+    chk((1, 15), kind='move', entry=0, x=67.0, y=522.933, z=-3.429, radius=0, item=0, param=0, flags=0, timeout_s=0, entries='',
+        comment='back to the corridor (clear of the leg-3 Phantasm)')
+    old13 = before_steps.get((1, 13))
+    new15 = steps.get((1, 15))
+    if old13 and new15:
+        for col in ('kind', 'entry', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries'):
+            if str(old13[col]) != str(new15[col]):
+                errors.append(f'leg 1 seq 15 {col} = {new15[col]!r}, not the seq 13 value {old13[col]!r}')
+    if steps.get((1, 13)) != before_steps.get((1, 13)) or steps.get((1, 14)) != before_steps.get((1, 14)):
+        errors.append('leg 1 seq 13/14 changed')
+
+    touched_steps = {(0, 91), (0, 92), (0, 93), (0, 94), (1, 8), (1, 9), (1, 10), (1, 11), (1, 12), (1, 15)}
+    for key in sorted(set(steps) | set(before_steps)):
+        if key in touched_steps:
+            continue
+        if steps.get(key) != before_steps.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed, but the migration touches leg 0 seq 91-94 and leg 1 seq 8-12/15 only')
+    key_of = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    after = {key_of(u): u for u in units}
+    prior = {key_of(u): u for u in before_units}
+    if {k: v for k, v in after.items() if k[:2] != (0, 92)} != prior or [k for k in after if k[:2] == (0, 92)] != [(0, 92, 0)]:
+        errors.append('a unit row changed, but the migration writes only the one unit row of leg 0 seq 92')
+
+    spawns, _paths = P.read_spawns(429)
+    for stand_key, pull_key in (((0, 91), (0, 92)), ((0, 93), (0, 94)), ((1, 11), (1, 12))):
+        stand = steps[stand_key]
+        at = (float(stand['x']), float(stand['y']), float(stand['z']))
+        own = [u for u in units if (int(u['leg']), int(u['seq'])) == pull_key]
+        if not own:
+            errors.append(f'{pull_key} has no unit rows')
+        for u in own:
+            d = math.hypot(float(u['x']) - at[0], float(u['y']) - at[1])
+            if not 22.0 <= d <= 40.0:
+                errors.append(f'stand {stand_key}: its pull unit {u["entry"]} is {d:.1f} yd off (want 22-40)')
+        for s in spawns:
+            if s['entry'] in DMW_NEUTRAL or abs(s['z'] - at[2]) > 8.0:
+                continue
+            # owned by an earlier pull row (any owner: leg 3 seq 21 owns the 20084314 patroller too, a row that finds it dead)
+            if any((int(u['leg']), int(u['seq'])) < pull_key and steps[(int(u['leg']), int(u['seq']))]['kind'] == 'pull'
+                   and int(u['entry']) == s['entry']
+                   and math.dist((float(u['x']), float(u['y']), float(u['z'])), (s['x'], s['y'], s['z'])) <= 0.6 for u in units):
+                continue
+            d = math.dist(at, (s['x'], s['y'], s['z']))
+            if d < DMW_AGGRO_YD:
+                errors.append(f'stand {stand_key}: {s["entry"]} (guid {s["guid"]}) spawns {d:.1f} yd from it (min {DMW_AGGRO_YD:.0f})')
+
+    # no remaining walk of leg 1 passes within 10 yd of the plan's later packs (leg 1 seq 14, leg 3 seq 18 and 61)
+    later = [(float(u['x']), float(u['y'])) for u in units
+             if (int(u['leg']), int(u['seq'])) in ((1, 14), (3, 18), (3, 61))]
+    path_pts = [(1, 7), (1, 11), (1, 13), (1, 15), (2, 0)]
+    for a, b in zip(path_pts, path_pts[1:]):
+        (ax, ay), (bx, by) = [(float(steps[k]['x']), float(steps[k]['y'])) for k in (a, b)]
+        seg2 = (bx - ax) ** 2 + (by - ay) ** 2
+        for ux, uy in later:
+            t = 0.0 if seg2 == 0 else max(0.0, min(1.0, ((ux - ax) * (bx - ax) + (uy - ay) * (by - ay)) / seg2))
+            d = math.hypot(ux - (ax + t * (bx - ax)), uy - (ay + t * (by - ay)))
+            if d < 10.0:
+                errors.append(f'the walk {a} -> {b} passes {d:.1f} yd from a later pack unit at {ux:g} {uy:g}')
+
+    text = open(path, encoding='utf-8').read()
+    m = re.search(r'^-- dire_maul_west: map 429, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows$', text, re.M)
+    if m is None:
+        errors.append('the migration has no plan header line (`-- dire_maul_west: map 429, N legs, N steps, N pull groups, N unit rows`)')
+    else:
         want = (len({l for l, _q in steps}), len(steps), sum(1 for r in steps.values() if r['kind'] == 'pull'), len(units))
         got = tuple(int(x) for x in m.groups())
         if got != want:
@@ -5979,6 +6108,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_west_eldreth_stands()
     print('dire_maul_west eldreth stands:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_leg1_walk()
+    print('dire_maul_west leg1 walk:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
