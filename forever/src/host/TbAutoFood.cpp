@@ -75,26 +75,21 @@ uint32_t StockItem(Player* bot, uint32_t itemId, std::vector<uint32_t> const& st
     return needed;
 }
 
-uint32_t ApplyStock(Player* bot, bool onlyWhenLow, char const* why, bool food, bool drink, bool replaceStale)
+uint32_t ApplyStock(Player* bot, bool onlyWhenLow, char const* why)
 {
     uint8_t const level = bot->GetLevel();
-    std::vector<uint32_t> const noStale;
-    uint32_t foodId = 0;
+    uint32_t const foodId = PickFoodItem(level, bot->GetGUID().GetCounter());
     uint32_t addedFood = 0;
-    if (food)
-    {
-        foodId = PickFoodItem(level, bot->GetGUID().GetCounter());
-        if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(foodId, false)))
-            addedFood = StockItem(bot, foodId, replaceStale ? StaleLadderFoodItems(level) : noStale);
-    }
+    if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(foodId, false)))
+        addedFood = StockItem(bot, foodId, StaleLadderFoodItems(level));
 
     uint32_t drinkId = 0;
     uint32_t addedDrink = 0;
-    if (drink && bot->GetMaxPower(POWER_MANA) > 0)
+    if (bot->GetMaxPower(POWER_MANA) > 0)
     {
         drinkId = PickDrinkItem(level);
         if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(drinkId, false)))
-            addedDrink = StockItem(bot, drinkId, replaceStale ? StaleLadderDrinkItems(level) : noStale);
+            addedDrink = StockItem(bot, drinkId, StaleLadderDrinkItems(level));
     }
 
     if (addedFood > 0 || addedDrink > 0)
@@ -107,11 +102,11 @@ uint32_t ApplyStock(Player* bot, bool onlyWhenLow, char const* why, bool food, b
 
 } // namespace
 
-uint32_t StockRations(Player* bot, bool onlyWhenLow, char const* why, bool food, bool drink, bool replaceStale)
+uint32_t StockRations(Player* bot, bool onlyWhenLow, char const* why)
 {
     if (!bot)
         return 0;
-    return ApplyStock(bot, onlyWhenLow, why, food, drink, replaceStale);
+    return ApplyStock(bot, onlyWhenLow, why);
 }
 
 void LoadConfig()
@@ -132,7 +127,7 @@ void Sync(Player* bot, char const* why)
     if (!IsRationBot(bot->GetGUID()))
         return;
 
-    ApplyStock(bot, false, why, true, true, true);
+    ApplyStock(bot, false, why);
 }
 
 void TickTopUp(Player* bot)
@@ -150,7 +145,7 @@ void TickTopUp(Player* bot)
         return;
     lastMs = nowMs;
 
-    ApplyStock(bot, true, "topup", true, true, true);
+    ApplyStock(bot, true, "topup");
 }
 
 } // namespace autofood
