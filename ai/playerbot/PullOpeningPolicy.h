@@ -29,7 +29,7 @@ namespace ai
     enum class PullRangedBlocker
     {
         None,
-        NoWeapon,       // no ranged weapon equipped
+        NoWeapon,       // no usable ranged weapon equipped (none, or broken)
         Untrained,      // the weapon skill is missing
         NoSpell,        // the skill is there but the shoot spell is not in the book
         NoAmmo,         // a bow, gun or crossbow with nothing to fire

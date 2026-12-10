@@ -350,7 +350,11 @@ def check_boundaries():
                "ai/playerbot/strategy/values/GrindTargetValue.cpp",
                # The combat kit's spec tab is the factory's own resolution: the role/spec feature reads it there (a forced
                # non-tank role disarms a protection tab), so that factory header changes with it.
-               "ai/playerbot/AiFactory.h"}
+               "ai/playerbot/AiFactory.h",
+               # #1119: the reflect guard's enemy test and the mage wand row's immune probe (the pure
+               # WandForUnusableNuke rule and its tools test) hold no run path.
+               "ai/playerbot/PlayerbotAISpells.cpp", "ai/playerbot/WandPolicy.h",
+               "ai/playerbot/strategy/mage/MageTriggers.cpp"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.

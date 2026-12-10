@@ -187,6 +187,17 @@ inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
     return order;
 }
 
+// Whether a `.tb spec` / `.bot role <spec>` write must be refused for now (issue #1029, follow-up #5): a spec tab 0..2 or a clear (-1)
+// writes the kit the bot plays. A bot whose role a dungeon run, the dungeon finder or a group fill holds for a while keeps that role's
+// kit, so a spec order on it is refused until the holder ends it. The same goes for a bot whose forced role is a temporary one (the
+// active role differs from its lasting role): the old rule. A write that sets a role is not this guard's (it is that holder's own
+// install or release), and a tab -2 (untouched) is never refused. `heldByFeature` answers whether a run, a fill or a crew holds the bot
+// now, including the case where the holder and the lasting role agree (a run's tank whose own lasting role is already tank).
+inline bool SpecWriteRefused(bool roleSet, int specTab, std::uint8_t activeRole, std::uint8_t lastingRole, bool heldByFeature)
+{
+    return !roleSet && specTab >= -1 && (heldByFeature || (activeRole != 0 && activeRole != lastingRole));
+}
+
 inline int ResolveKitSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab, std::uint8_t effectiveRole, int tab0, int tab1, int tab2,
                              bool roleIsOrdered = true)
 {

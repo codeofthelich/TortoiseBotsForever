@@ -5,6 +5,7 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+REACH = ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp"
 CONFIG = (ROOT / "ai/playerbot/PlayerbotAIConfig.cpp").read_text()
 CONF_DIST = (ROOT / "forever/conf/aiplayerbot.conf.dist").read_text()
 FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
@@ -12,6 +13,7 @@ FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+STAND_PULL = (ROOT / "ai/playerbot/policy/combat/StandPullLeashPolicy.h").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -74,9 +76,9 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);", walk)
         # ... and the host drops it at execution when the hold is no longer the run's live one, before it resets anything
         run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", run)
+        self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
         self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
-        self.assertLess(run.index("DungeonRun::StandHoldWalkLive("), run.index("ai->Reset();"))
+        self.assertLess(run.index("StandHoldWalkLiveFor(bot, o)"), run.index("ai->Reset();"))
         # the reset keeps the tank's pull handoff (current target, attack target, selection) for that walk only
         self.assertIn("keepHandoff = come.reset && o.standHoldToken && bot->IsInCombat()", run)
         self.assertLess(run.index("handoffTarget = "), run.index("ai->Reset();"))
@@ -92,6 +94,61 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         # #1028 put the patrol read and the lap it feeds in one guarded block: both stay as the step read left them.
         self.assertIn("if (!left)\n        {\n            u.patrols = o.ownWaypoint || o.followsWaypointLeader;\n"
                       "            u.cycleMs = o.cycleMs;", fn)
+
+    def test_a_stale_stand_walk_neither_cancels_the_interrupt_nor_an_errand(self):
+        # #1108: a queued stand walk whose hold is gone is dropped before Run, like a stale sight move: no interrupt, no errand, fail:cancelled.
+        loop = body(ORDERS, "Order order = std::move(rec->second.queue.front());", "rec->second.ring.Push(")
+        self.assertIn("staleHoldWalk", loop)
+        self.assertIn('order.verb == "come" && order.standHoldToken != 0', loop)
+        self.assertIn("!StandHoldWalkLiveFor(bot, order)", loop)
+        # its dropped-interrupt expression answers 0 before any other order's pending interrupt is cancelled
+        drop = loop[loop.index("droppedInterrupt"):]
+        self.assertLess(drop.index("staleHoldWalk"), drop.index("tactics::CancelPendingInterrupt(bot)"))
+        self.assertIn("staleSightMove || staleHoldWalk ? 0", drop)
+        # neither errand is cancelled for it
+        for errand in ("tbhost::prof::CancelOrderErrand(bot)", "tbhost::ride::CancelOrderErrand(bot)"):
+            self.assertIn("!staleHoldWalk", loop[loop.index(errand) - 120:loop.index(errand)])
+        # it runs nothing and keeps the word the run's answer relies on
+        self.assertIn('staleHoldWalk ? "fail:cancelled"', loop)
+        # Run() itself still answers a stale walk through the same check
+        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
+        self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
+
+    def test_the_stale_walk_check_is_the_holds_liveness_on_bot_s_run(self):
+        fn = body(ORDERS, "bool StandHoldWalkLiveFor(Player* bot, Order const& o)")
+        self.assertIn("run::RunRec* const holdRec = RunOf(bot);", fn)
+        self.assertIn("holdRec->leader == bot->GetGUID()", fn)
+        self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", fn)
+
+    def test_the_hold_leash_is_asked_in_both_tank_paths(self):
+        # fu-holdleash: a sweeping hold's own leash on the tank, after the stand-pull hold in the tank's reach, and in the per-tick
+        # supervision for a chase under way (a chase that started inside the edge ends once the unit is past it).
+        reach = REACH.read_text()
+        verdict = body(reach, "int ai::StandPullLeashVerdict(")
+        self.assertIn("tank && HoldTankHeld(bot, target)", verdict)  # no stand pull to read
+        self.assertLess(verdict.index("if (StandPullTankHeld(bot, target, leash, facts))"),
+                        verdict.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
+        supervise = body(reach, "bool ai::StandPullLeashSupervise(")
+        self.assertIn("HoldTankHeld(bot, chased);", supervise)
+        self.assertLess(supervise.index("StandPullTankHeld(bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
+
+    def test_the_hold_leash_reads_the_run_and_ends_only_its_own_chase(self):
+        reach = REACH.read_text()
+        held = body(reach, "bool HoldTankHeld(Player* bot, Unit* target)")
+        self.assertIn("PlayerbotAI::IsTank(bot, true)", held)
+        self.assertIn("run::HoldLeashOfTank(bot, leash)", held)
+        self.assertIn("ai::HoldTankReach(leash,", held)
+        self.assertIn("target->GetPositionZ())", held)  # no victim flag: the reach reads only the target's position
+        self.assertNotIn("victimOwner", held)
+        # the crew bound frees ANY target inside it (an idle unit the sweep picks, a taunted one), not only one on the crew.
+        self.assertIn("if (l.crewYd > 0.0f && d <= l.crewYd)", STAND_PULL)
+        self.assertNotIn("victimIsPartyOrFriendlyNpc", STAND_PULL)
+        self.assertNotIn("victimIsPartyOrFriendlyNpc", held)
+        # only a chase of THIS target under way ends: a dodge, a follow or a run walk is left alone.
+        self.assertIn("mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE", held)
+        self.assertIn("sServerFacade.GetChaseTarget(bot) == target", held)
+        self.assertIn("mm.Clear();", held)
 
 
 if __name__ == "__main__":

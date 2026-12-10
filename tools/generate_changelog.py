@@ -3,9 +3,9 @@
 tools/generate_changelog.py
 
 Automated changelog generator for TortoiseBotsForever.
-Pulls merged PRs from GitHub since the last tag or CHANGELOG entry,
+Pulls merged MRs from GitLab since the last tag or CHANGELOG entry,
 lists them by title, and optionally updates CHANGELOG.md
-and outputs release notes for GitHub Releases.
+and outputs release notes for GitLab Releases.
 
 Usage:
   python3 tools/generate_changelog.py [--dry-run] [--write] [--out-notes notes.md]
@@ -18,7 +18,11 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
+GITLAB_PROJECT = "tortoisebots/TortoiseBotsForever"
 CHANGELOG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "CHANGELOG.md")
 
 
@@ -53,21 +57,44 @@ def get_last_release_info():
     return None, None
 
 
+def gitlab_get(path):
+    """GET from this project's GitLab API (the CI job token when there is one)."""
+    api = os.environ.get("CI_API_V4_URL", "https://gitlab.com/api/v4")
+    project = os.environ.get("CI_PROJECT_ID") or urllib.parse.quote(GITLAB_PROJECT, safe="")
+    headers = {"JOB-TOKEN": os.environ["CI_JOB_TOKEN"]} if os.environ.get("CI_JOB_TOKEN") else {}
+    req = urllib.request.Request(f"{api}/projects/{project}/{path}", headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read())
+
+
+def as_pr(mr):
+    """A merge request in the field names the rest of this script reads."""
+    return {
+        "number": mr["iid"],
+        "title": mr["title"],
+        "body": mr.get("description") or "",
+        "mergedAt": mr.get("merged_at"),
+        "author": {"login": (mr.get("author") or {}).get("username", "")},
+        "url": mr["web_url"],
+        "headRefName": mr.get("source_branch"),
+        "mergeCommit": {"oid": mr.get("merge_commit_sha") or mr.get("squash_commit_sha") or mr.get("sha")},
+    }
+
+
 def list_merged_prs(base, limit):
-    """Merged pull requests into `base`, newest first, via the gh CLI."""
-    cmd = [
-        "gh", "pr", "list",
-        "--state", "merged",
-        "--base", base,
-        "--limit", str(limit),
-        "--json", "number,title,body,mergedAt,author,url,headRefName,mergeCommit"
-    ]
+    """Merged merge requests into `base`, newest first, from the GitLab API."""
+    prs, page = [], 1
     try:
-        output = subprocess.check_output(cmd, text=True)
-        return json.loads(output)
-    except Exception as e:
-        print(f"Error fetching PRs into {base} via gh CLI: {e}", file=sys.stderr)
-        return []
+        while len(prs) < limit:
+            batch = gitlab_get(f"merge_requests?state=merged&target_branch={base}"
+                               f"&order_by=merged_at&sort=desc&per_page=100&page={page}")
+            if not batch:
+                break
+            prs += [as_pr(mr) for mr in batch]
+            page += 1
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        print(f"Error fetching MRs into {base} from GitLab: {e}", file=sys.stderr)
+    return prs[:limit]
 
 
 def is_ancestor(commit, ref):
@@ -115,7 +142,7 @@ def get_merged_prs_since(since_iso_date=None, since_tag=None):
 
 def plain_summary(prs):
     """One line per merged pull request: its title and a link to it."""
-    return "\n".join(f"- {pr['title']} [#{pr['number']}]({pr['url']})" for pr in prs)
+    return "\n".join(f"- {pr['title']} [!{pr['number']}]({pr['url']})" for pr in prs)
 
 
 def update_or_prepend_changelog(date_str, summary_text):
@@ -229,19 +256,12 @@ def with_build_range(notes, date_str, build_number):
 
 
 def release_exists_on_github(tag_name):
-    """Check whether a release for tag_name already exists using gh CLI."""
+    """Whether a GitLab release for tag_name exists, and its notes."""
     try:
-        res = subprocess.run(
-            ["gh", "release", "view", tag_name, "--json", "body"],
-            capture_output=True,
-            text=True
-        )
-        if res.returncode == 0:
-            data = json.loads(res.stdout)
-            return True, data.get("body", "")
-    except Exception:
-        pass
-    return False, ""
+        data = gitlab_get(f"releases/{urllib.parse.quote(tag_name, safe='')}")
+        return True, data.get("description", "")
+    except (urllib.error.URLError, OSError, ValueError):
+        return False, ""
 
 
 def main():
@@ -284,9 +304,7 @@ def main():
     if args.prs:
         prs = []
         for number in [n.strip() for n in args.prs.split(",") if n.strip()]:
-            output = subprocess.check_output(
-                ["gh", "pr", "view", number, "--json", "number,title,body,mergedAt,author,url"], text=True)
-            prs.append(json.loads(output))
+            prs.append(as_pr(gitlab_get(f"merge_requests/{number.lstrip('!#')}")))
         print(f"Summarizing requested PRs: {args.prs}")
     else:
         print(f"Checking for merged PRs since: {since_date or 'beginning'} (reference: {since_tag or 'none'})")
@@ -298,7 +316,7 @@ def main():
             changelog_content = f.read()
         filtered_prs = []
         for pr in prs:
-            pr_pattern = rf"#\s*{pr['number']}\b"
+            pr_pattern = rf"[#!]\s*{pr['number']}\b"
             if not re.search(pr_pattern, changelog_content):
                 filtered_prs.append(pr)
             else:

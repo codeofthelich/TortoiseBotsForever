@@ -49,6 +49,7 @@ PRIVACY_ALLOW = {
     "keyNpcNoted": "planNpc",
     "keyNpcSeen": "planNpc",
     "keyNpcCorpse": "planNpc",
+    "keyNpcInCombat": "planNpc",
     "keyNpcGoneMs": "planNpc",
     "victimKey": "npcVictim",
 }

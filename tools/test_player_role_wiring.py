@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ORDERS = ROOT / "forever/src/host/TbOrders.cpp"
+GROUPFINDER = ROOT / "forever/src/host/TbHostGroupFinder.cpp"
 ORDER_API = ROOT / "forever/src/host/TbOrdersApi.h"
 PLAYER = ROOT / "forever/src/host/player/TbPlayerCmd.cpp"
 TALENTS = ROOT / "forever/src/host/TbTalents.cpp"
@@ -84,8 +85,19 @@ class RoleWiring(unittest.TestCase):
         self.assertIn('code = "temporary-role";', body)
         self.assertLess(body.index('code = "temporary-role";'), body.index("SettleRoleSpecOrder("),
                         "a spec order is refused before it settles on a bot whose role a run or a fill holds")
-        # No engine: the stored values wait for the first tick, and the strategy snapshots are invalidated.
+        # #1029 follow-up #5: the guard asks the holders directly, so a run leader whose lasting role is already tank is refused too.
+        self.assertIn("SpecWriteRefused(", body)
+        self.assertIn("RoleHeldByFeature(bot)", body)
+        holds = function_body(self.orders, r"bool RoleHeldByFeature\(Player\* bot\)\s*\{")
+        self.assertIn("FillHoldsBot", holds)
+        self.assertIn("ListingHoldsBot", holds)
+        self.assertIn("IsCrewMember", holds)
+        self.assertIn("LiveRunMember(", holds)
+        self.assertNotIn("rec->stopped", holds)
+        # No engine: the stored values wait for the first tick, and the strategy snapshots are invalidated. A role-only write
+        # carries no spec change, so it must invalidate them too (#5).
         self.assertIn("ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());", body)
+        self.assertIn("else if (hostBot && (specChanged || eff.roleSet))", body)
         # The gear mode is refitted only when the tab really changed, so a bare role does not re-gear a hire.
         self.assertIn("bool const specChanged = eff.specTab >= -1 && eff.specTab != oldSpecTab;", body)
         self.assertIn("if (specChanged)\n            autogear::RefitRecordedGearMode(bot);", body)
@@ -140,6 +152,13 @@ class RoleWiring(unittest.TestCase):
         self.assertIn("report.respecced = reset;", self.talents)
         self.assertIn("TalentsReport Apply(Player* bot, bool reset)", self.talents)
         self.assertIn("autogear::RefitRecordedGearMode(bot);", self.talents)
+
+    def test_group_finder_listing_holds_a_group_a_player_took_over(self):
+        # A player join sets live=false but keeps the members until he leaves: the listing is no longer live, yet the group it
+        # became still holds the bot's role.
+        body = function_body(read(GROUPFINDER), r"bool ListingHoldsBot\(ObjectGuid const& guid\)\s*\{")
+        self.assertIn("listing.members", body)
+        self.assertNotIn("listing.live", body)
 
     def test_whisper_word_is_registered(self):
         context = read(ROOT / "forever/src/slice/SliceAiObjectContext.cpp")

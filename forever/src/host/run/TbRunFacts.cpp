@@ -679,6 +679,7 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
     // comes first). The same three reads the Turtle glue makes for its hold units.
     Unit* const victim = creature->GetVictim();
     o.engaged = o.hostile && creature->IsInCombat() && victim;
+    o.inCombat = creature->IsInCombat();
     o.victimLead = victim == c.lead;
     o.victim = victim ? c.H(victim->GetGUID()) : 0;
     o.victimHealer = victim && victim->IsPlayer() && PlayerbotAI::IsHeal(static_cast<Player*>(victim));
@@ -2230,6 +2231,16 @@ public:
         if (step.entries.empty())
             return p;
         std::uint32_t const entry = step.entries.front();
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        // A reloaded Sunken Temple instance restores the Secret Circle's DONE state but spawns no small light: the done circle proves the statue row.
+        long long circle = 0;
+        bool const known = InstanceData(fx::kSecretCircleData, circle);
+        if (fx::ProofDoneByInstance(plan ? plan->map : 0, entry, known, circle))
+        {
+            p.read = true;
+            p.up = true;
+            return p;
+        }
         if (!(step.flags & ai::kPlanFlagProofCreature))
         {
             fx::ObjectObs const o = ReadObject(entry, step.x, step.y, step.z, step.radius);
@@ -2238,16 +2249,13 @@ public:
             return p;
         }
         Player* const lead = _c.lead;
-        ai::DungeonPlan const* plan = _c.rec->run.plan;
-        float const toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), step.x, step.y, step.z);
-        bool const reachable = RemoteCommander::EntryPointInReach(toPoint, sPlayerbotAIConfig.reactDistance);
-        p.read = lead->IsAlive() && !lead->IsBeingTeleported() && plan && lead->GetMapId() == plan->map && reachable && _c.map &&
-            _c.map->IsGridLoaded(step.x, step.y);
-        if (!reachable || !plan || lead->GetMapId() != plan->map)
+        PointReach const reach = ReachOf(step.x, step.y, step.z);
+        p.read = reach.readable;
+        if (!reach.searchable)
             return p;
         std::list<Creature*> found;
         ++_c.R().gridScans;
-        lead->GetCreatureListWithEntryInGrid(found, entry, toPoint + step.radius + 1.0f);
+        lead->GetCreatureListWithEntryInGrid(found, entry, reach.toPoint + step.radius + 1.0f);
         for (Creature* creature : found)
             if (creature && creature->IsAlive() && DistanceTo(creature, step.x, step.y, step.z) <= step.radius)
             {
@@ -2264,22 +2272,41 @@ public:
         return ReadObject(entry, x, y, z, radius);
     }
 
+    // Whether a point can be read by entry at all: the lead on the plan's map and the point within ReactDistance of it (the by-entry search covers
+    // only that), which is `searchable`; and whether "not found" is authoritative (the lead alive and not teleporting, the point's grid loaded),
+    // `readable`. One expression for every by-entry read (an object's, a proof creature's).
+    struct PointReach
+    {
+        float toPoint = 0.0f;
+        bool searchable = false;        // the by-entry search can find something there at all
+        bool readable = false;          // "not found" is authoritative (Facts::objectReadable)
+    };
+
+    PointReach ReachOf(float x, float y, float z)
+    {
+        Player* const lead = _c.lead;
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        PointReach r;
+        r.toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), x, y, z);
+        bool const reachable = RemoteCommander::EntryPointInReach(r.toPoint, sPlayerbotAIConfig.reactDistance);
+        r.searchable = reachable && plan && lead->GetMapId() == plan->map;
+        r.readable = lead->IsAlive() && !lead->IsBeingTeleported() && r.searchable && _c.map && _c.map->IsGridLoaded(x, y);
+        return r;
+    }
+
     fx::ObjectObs ReadObject(std::uint32_t entry, float x, float y, float z, float radius)
     {
         fx::ObjectObs o;
         Player* const lead = _c.lead;
-        ai::DungeonPlan const* plan = _c.rec->run.plan;
-        float const toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), x, y, z);
-        bool const reachable = RemoteCommander::EntryPointInReach(toPoint, sPlayerbotAIConfig.reactDistance);
-        o.readable = lead->IsAlive() && !lead->IsBeingTeleported() && plan && lead->GetMapId() == plan->map && reachable && _c.map &&
-            _c.map->IsGridLoaded(x, y);
+        PointReach const reach = ReachOf(x, y, z);
+        o.readable = reach.readable;
         // A lead dead at a graveyard is on another map: the grid search would look for the plan's object around the graveyard's coordinates, not the
         // instance (and could find a spawn of the same entry there). "Not found" stays unreadable, as a dead lead's read is.
-        if (!reachable || !plan || lead->GetMapId() != plan->map)
+        if (!reach.searchable)
             return o;
         std::list<GameObject*> found;
         ++_c.R().gridScans;
-        lead->GetGameObjectListWithEntryInGrid(found, entry, toPoint + radius + 1.0f);
+        lead->GetGameObjectListWithEntryInGrid(found, entry, reach.toPoint + radius + 1.0f);
         GameObject* best = nullptr;
         float bestYd = 0.0f;
         for (GameObject* go : found)

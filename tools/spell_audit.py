@@ -24,8 +24,9 @@ shared actions (strategy/actions and strategy/generic: racials, wands, ...) reso
            still appears elsewhere in the class's strategy code are marked `*`.
   STALE    an allow.csv row that is no longer needed (the name resolves, or no action uses it). Fails the run so
            the list cannot rot.
-  Not seen: spell names built at run time (the Polymorph variants in CastPolymorphAction::Execute) and names outside
-           action and cast-site code; DYNAMIC lists the constructor arguments that are not literals.
+  Not seen: spell names built from non-literals and names outside action and cast-site code. A literal pushed onto a
+           `...Spells` runtime list (`polySpells.push_back("polymorph: turtle")`) is seen; DYNAMIC lists the
+           constructor arguments that are not literals.
   UNCLASSIFIED / DYNAMIC  a constructor base this tool has no rule for, or a spell argument that is not a literal.
            UNCLASSIFIED fails the run (add the base to SPELL_BASES or NOT_SPELL_BASES); DYNAMIC is reported only.
 """
@@ -143,6 +144,8 @@ HELPER_DEF = re.compile(r'(?:inline|static|constexpr)\s+(?:const\s+)?(?:std::str
                         r'\{\s*return\s+"((?:[^"\\]|\\.)*)"\s*;\s*\}')
 # A spell named at the cast site itself (`ai->CastSpell("vanish", bot)`), apart from the action's constructor name.
 DIRECT_CAST = re.compile(r'\b(?:CastSpell|CanCastSpell)\s*\(\s*("(?:[^"\\]|\\.)*")')
+# A literal pushed onto a runtime spell list (`polySpells.push_back("polymorph: turtle")`).
+RUNTIME_LIST = re.compile(r'\b\w*Spells\s*\.\s*push_back\s*\(\s*("(?:[^"\\]|\\.)*")')
 CTOR = re.compile(r':\s*(\w+)\s*\(\s*ai\s*,')
 MACRO = re.compile(r'\b(' + '|'.join(sorted(MACRO_SPELL_ARGS, key=len, reverse=True)) + r')\s*\(')
 
@@ -183,6 +186,9 @@ def action_names(path, rel):
 
     for match in DIRECT_CAST.finditer(text):
         take(match.group(1), match.start(), 'CastSpell')
+
+    for match in RUNTIME_LIST.finditer(text):
+        take(match.group(1), match.start(), 'runtime list')
 
     for match in CTOR.finditer(text):
         base = match.group(1)

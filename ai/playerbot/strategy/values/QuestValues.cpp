@@ -5,6 +5,7 @@
 #include "SharedValueContext.h"
 #include "ItemUsageValue.h"
 #include "MaintenanceValues.h"
+#include "playerbot/GrindSpotPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include <unordered_set>
 
@@ -506,7 +507,13 @@ bool NeedForQuestValue::Calculate()
 			if (!AI_VALUE2(bool, "need quest objective", Qualified::MultiQualify(qualifier, ",")))
 				continue;
 
-			DestinationList destinations = sTravelMgr.GetDestinations(info, uint32(TravelDestinationPurpose::QuestAllObjective), {int32(questId)}, false, 0);
+			// The creature's own objective only: QuestAllObjective would count a finished objective's creature as fair
+			// prey while any other objective of the quest is open (#1074 follow-up).
+			uint32 const purpose = ai::QuestObjectivePurposeBit(objective);
+			if (!purpose)
+				continue;
+
+			DestinationList destinations = sTravelMgr.GetDestinations(info, purpose, {int32(questId)}, false, 0);
 
 			for (auto destination : destinations)
 			{

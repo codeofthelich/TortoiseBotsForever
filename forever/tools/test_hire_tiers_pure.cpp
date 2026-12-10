@@ -41,6 +41,17 @@ void TierNames()
     Check(hire::TierKitName(7).empty(), "no kit label above the max tier");
 }
 
+void TierLabels()
+{
+    // The hire and hire-raid replies name the tier and what it means in one phrase (issue #1121).
+    Check(hire::TierLabel(0) == "tier 0 (Standard)", "tier 0 label is the Standard name");
+    Check(hire::TierLabel(3) == "tier 3 (Molten Core)", "tier 3 label is the Molten Core name");
+    Check(hire::TierLabel(6) == "tier 6 (Naxxramas)", "tier 6 label is the Naxxramas name");
+    std::string const seven = hire::TierLabel(7);
+    Check(seven.find("not on Forever") != std::string::npos, "tier 7 says it is not on Forever");
+    Check(seven.find("Naxxramas") != std::string::npos, "tier 7 names the highest tier Forever has");
+}
+
 void Eligibility()
 {
     Check(hire::TierSetEligible(60, true, 1), "level 60 tier 1 with tiers on");
@@ -314,6 +325,7 @@ void Visibility()
 int main()
 {
     TierNames();
+    TierLabels();
     Eligibility();
     SpecKeys();
     RowLookup();

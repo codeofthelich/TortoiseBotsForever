@@ -57,6 +57,23 @@ bool ManaShortForNuke(PlayerbotAI* ai, Player* bot, std::string const& nuke)
     return NukeUnaffordable(true, bot->GetPower(POWER_MANA), cost);
 }
 
+// True when casting this nuke at the target is refused as IMMUNE, which is
+// what the reflect guard answers for a spell the unit reflects
+// (PlayerbotAISpells.cpp, SpellReflectPolicy.h). False without a target or a
+// spell the bot knows. The probe ignores range, combat and mount like the
+// wand stop's own spell probe, so only the target's immunity answers.
+bool NukeImmuneOn(PlayerbotAI* ai, std::string const& nuke, Unit* target)
+{
+    if (!target)
+        return false;
+    uint32 const spellId = ai->GetAiObjectContext()->GetValue<uint32>("spell id", nuke)->Get();
+    if (!spellId)
+        return false;
+    SpellCastResult r = SPELL_CAST_OK;
+    ai->CanCastSpell(nuke, target, 0, nullptr, false, false, false, &r);
+    return r == SPELL_FAILED_IMMUNE;
+}
+
 // The filler (default action) of the mage's spec placeholder strategy.
 std::string SpecFillerNuke(PlayerbotAI* ai)
 {
@@ -104,20 +121,22 @@ bool WandBlocksNukeTrigger::IsActive()
         noManaRowActive,
         WandSpellProbe::Blocked,
         nukeThreatVetoed};
-    // Too little mana for the spec's filler: the "<filler> unaffordable"
-    // row wands on purpose. Arcane/fire fall back to Frostbolt before the
-    // wand, so the wand is only owned while both the filler and Frostbolt
-    // are unaffordable; frost's filler is Frostbolt already, so the extra
-    // probe changes nothing there.
+    // The "<filler> unaffordable" row owns this wand: too little mana for
+    // the filler, or an immune filler (the reflect guard's answer). Arcane/
+    // fire fall back to Frostbolt before the wand, so the immune side owns
+    // the wand only while Frostbolt is refused the same way; frost's filler
+    // is Frostbolt already.
     std::string const filler = SpecFillerNuke(ai);
     state.manaShortRowActive = ManaShortForNuke(ai, bot, filler) &&
         (filler == "frostbolt" || ManaShortForNuke(ai, bot, "frostbolt"));
+    state.manaShortRowActive = state.manaShortRowActive || ai::ImmuneRowOwnsWand(NukeImmuneOn(ai, filler, target), NukeImmuneOn(ai, "frostbolt", target), filler == "frostbolt");
     return ShouldStopWandToCast(state);
 }
 
 bool NukeUnaffordableTrigger::IsActive()
 {
-    return ManaShortForNuke(ai, bot, nuke);
+    Unit* target = AI_VALUE(Unit*, "current target");
+    return ai::WandForUnusableNuke(ManaShortForNuke(ai, bot, nuke), NukeImmuneOn(ai, nuke, target));
 }
 
 bool AnyMageArmorTrigger::IsActive()

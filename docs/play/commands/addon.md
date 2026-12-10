@@ -16,7 +16,7 @@ relates_to:
 
 ## Installation
 
-1. Download the addon from <https://github.com/TortoiseBots/TortoiseBotsForeverManager>.
+1. Download the addon from <https://gitlab.com/tortoisebots/TortoiseBotsForeverManager>.
 2. Extract it so the file lands at:
    ```text
    World of Warcraft/Interface/AddOns/TortoiseBotsForeverManager/TortoiseBotsForeverManager.toc

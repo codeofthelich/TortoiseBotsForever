@@ -135,13 +135,10 @@ std::string ProtocolSafe(std::string value)
 void ReportRaid(Player* master, RaidJob const& job, std::string const& stopped)
 {
     uint32_t const fee = job.fee > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(job.fee);
-    char const* tierName = hire::TierDisplayName(job.tier);
     std::string line = "TortoiseBots: hire raid: hired " + std::to_string(job.hired) + " of " +
         std::to_string(job.planned) + ": " + std::to_string(job.tanks) + " tank / " +
-        std::to_string(job.healers) + " healer / " + std::to_string(job.dps) + " dps, tier " +
-        std::to_string(job.tier);
-    if (tierName)
-        line += std::string(" (") + tierName + ")";
+        std::to_string(job.healers) + " healer / " + std::to_string(job.dps) + " dps, " +
+        hire::TierLabel(job.tier);
     line += ", fee " + std::to_string(fee) + " copper.";
     if (job.capped)
         line += " Capped by AiPlayerbot.HireMaxBotsPerPlayer or the free raid seats.";

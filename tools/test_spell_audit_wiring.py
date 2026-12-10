@@ -80,6 +80,16 @@ class ParserTest(unittest.TestCase):
         ''')
         self.assertEqual(names, ['vanish', 'shield slam'])
 
+    def test_runtime_spell_lists_are_audited(self):
+        names, _ = names_of('''
+            class P { bool Execute(Event& e) override {
+                std::vector<std::string> polySpells;
+                polySpells.push_back("polymorph: turtle");
+                altBlessings.push_back("x");
+            } };
+        ''')
+        self.assertEqual(names, ['polymorph: turtle'])
+
     def test_pet_spells_are_tagged(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'PetActions.h')
@@ -90,6 +100,15 @@ class ParserTest(unittest.TestCase):
 
 
 class ExtractTest(unittest.TestCase):
+    def test_build_initialises_the_name_index_once(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'forever', 'tools', 'spell_audit_extract.py')
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        build = text[text.index('\ndef build('):]
+        build = build[:build.index('\ndef ', 1)]
+        lines = [line.strip() for line in build.splitlines()]
+        self.assertEqual(lines.count('names = {}'), 1)
+
     def test_talent_ids_come_from_the_talent_row_not_from_another_class(self):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'forever', 'tools'))
         import spell_audit_extract as ex

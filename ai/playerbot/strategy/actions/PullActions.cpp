@@ -289,14 +289,25 @@ bool PullRequestAction::Execute(Event& event)
         return false;
     }
 
+    // #1122: a pull order names its target like `attack` does, so a training dummy can be pulled on order.
+    bool const orderedDummy = AttackersValue::IsTrainingDummyUnit(target);
+    ObjectGuid const previousExplicitAttackTarget =
+        orderedDummy ? ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get() : ObjectGuid();
+    if (orderedDummy)
+        ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Set(target->GetGUID());
+
     if (!AttackersValue::IsValid(target, bot, nullptr, false))
     {
+        if (orderedDummy)
+            ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Set(previousExplicitAttackTarget);
         ai->TellPlayerNoFacing(requester, "The target can't be pulled");
         return false;
     }
 
     if (!strategy->CanDoPullAction(target))
     {
+        if (orderedDummy)
+            ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Set(previousExplicitAttackTarget);
         std::ostringstream out; out << "Can't perform pull action '" << strategy->GetPullActionName() << "'";
         ai->TellPlayerNoFacing(requester, out.str());
         return false;
@@ -777,6 +788,13 @@ bool PullEndAction::Execute(Event& event)
             // tick (mod-playerbots' pull end clears just the current target).
             // The held party releases either way: the fight is now, not after
             // a join window.
+            //
+            // The explicit order survives the wipe above and TankTargetValue
+            // reads it first, which would put the tank straight back on the
+            // dummy. Drop it only while it still names this pull: a newer
+            // order already replaced it.
+            if (pullTarget && AI_VALUE(ObjectGuid, "explicit attack target") == pullTarget->GetGUID())
+                context->GetValue<ObjectGuid>("explicit attack target")->Reset();
             const bool fighting = !bot->getAttackers().empty();
             if (fighting)
             {

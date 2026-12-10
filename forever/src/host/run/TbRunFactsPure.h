@@ -500,6 +500,8 @@ struct CreatureObs
     std::uint32_t level = 0;
     // A units hold's wave unit: awake and fighting (a victim), and whom it is on: the lead bot, a healer (HoldEngageTarget sends the tank at it).
     bool engaged = false;
+    // In combat right now (Unit::IsInCombat): the key NPC of a crew-guard event fighting holds the party's rest (KeyNpcRestHolds).
+    bool inCombat = false;
     bool victimLead = false;
     bool victimHealer = false;
     // Its victim's handle (Ctx::H), 0 for none: a hold unit whose victim is the escort NPC (Facts::eventNpcGuid) is the
@@ -1727,6 +1729,21 @@ struct ProofObs
     bool up = false;
 };
 
+// Sunken Temple's Secret Circle (map 109): the puzzle's instance data (CLASSIC_ST_TYPE_SECRET_CIRCLE = 4) goes DONE (EncounterState 3) once all
+// six statues are lit. A right statue respawns the small light 148883 (GO_ST_ATALAI_LIGHT) next to itself; a reloaded instance restores the DONE
+// state without spawning any small light (_restoreCircleState's HandleStatueEventDone spawns only the big lights and makes the statues
+// unselectable), so the circle's own DONE state is the alternate proof of a statue row. The local light read stays the proof while the puzzle is
+// in progress; only the circle's DONE state stands in for a light that a reload removed.
+constexpr std::uint32_t kSunkenTempleMap = 109;
+constexpr std::uint32_t kAtalaiLightEntry = 148883;
+constexpr std::uint32_t kSecretCircleData = 4;
+constexpr long long kEncounterDone = 3;
+
+inline bool ProofDoneByInstance(std::uint32_t planMap, std::uint32_t proofEntry, bool dataKnown, long long data)
+{
+    return planMap == kSunkenTempleMap && proofEntry == kAtalaiLightEntry && dataKnown && data == kEncounterDone;
+}
+
 // The facts of an open_proof row: Facts::proofRead / proofUp, which the run's OpenProofStep and the already-up shortcut of TaskStep decide on.
 inline void ReadOpenProof(Facts& f, ProofObs const& p)
 {
@@ -2139,12 +2156,14 @@ inline void ReadKeyNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, LeadV
         return;
     bool alive = false;
     bool corpse = false;
+    f.keyNpcInCombat = false;
     for (CreatureObs const& c : w.CreaturesOfEntry(entry, DungeonRun::kKeyNpcRangeYd))
     {
         if (c.alive && !alive)
         {
             alive = true;
             f.keyNpcGuid = c.handle;
+            f.keyNpcInCombat = c.inCombat;
         }
         // Only the corpse of the creature the run saw alive is his death: an old corpse of the entry is none.
         corpse = corpse || (!c.alive && run.keyNpcGuid != 0 && c.handle == run.keyNpcGuid);

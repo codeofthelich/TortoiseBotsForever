@@ -31,6 +31,14 @@ namespace ai
         return isPositive;
     }
 
+    // An automatic trinket use is instant (combat trinkets are); a cast-time
+    // use effect (Longsight, 1000 ms) blocks the global cooldown and the cast
+    // bar for nothing.
+    inline bool TrinketCastTimeAllowed(std::uint32_t castMs)
+    {
+        return castMs == 0;
+    }
+
     // Donor aura-or-mana-restore-only gate: a use effect must apply an aura
     // or restore mana, otherwise it is a damage/proc effect that does not
     // belong on the automatic path. Defensive tank effects and mana

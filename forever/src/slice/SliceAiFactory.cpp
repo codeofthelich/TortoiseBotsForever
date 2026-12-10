@@ -271,6 +271,12 @@ TortoiseBots::slice::hybrid::GroupMemberRoleInfo BuildMemberRoleInfo(Player cons
     info.tankSignal = HasTankSignal(player);
     info.canHeal = ClassCanHeal(player->GetClass());
     info.defaultRole = TortoiseBots::slice::spec::DefaultSpecRole(unsigned(player->GetClass()), player->GetLevel(), AiFactory::GetPlayerSpecTab(player));
+    // #1029 follow-up #5: the substitute tank's "talented tank" is the SPENT TALENTS alone. GetPlayerSpecTab reads a stored forced tab first,
+    // so a protection pin on a retribution paladin passed the key-off check; the forced tab -1 asks PickSpecTab for the talents only.
+    std::map<uint32, int32> const tabs = AiFactory::GetPlayerSpecTabs(player);
+    info.talentTank = TortoiseBots::slice::spec::DefaultSpecRole(unsigned(player->GetClass()), player->GetLevel(),
+        TortoiseBots::slice::spec::PickSpecTab(unsigned(player->GetClass()), player->GetLevel(), -1, tabs.at(0), tabs.at(1), tabs.at(2))) ==
+        TortoiseBots::slice::hybrid::RoleTank;
     return info;
 }
 

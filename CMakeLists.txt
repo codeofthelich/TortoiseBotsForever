@@ -124,7 +124,7 @@ set_target_properties(tortoisebots
 # TbDashboardAutostartPure.h). A configure without network warns once and goes on; the manual `go build` in
 # docs/server/dashboard.md is the fallback.
 option(TORTOISEBOTS_DASHBOARD_DOWNLOAD "Download the observability dashboard program from this module's latest release" ON)
-set(TORTOISEBOTS_DASHBOARD_RELEASE_URL "https://github.com/TortoiseBots/TortoiseBotsForever/releases/latest/download"
+set(TORTOISEBOTS_DASHBOARD_RELEASE_URL "https://gitlab.com/tortoisebots/TortoiseBotsForever/-/releases/permalink/latest/downloads"
   CACHE STRING "Base URL of the release holding the dashboard program and tortoise-observability-sha256.txt")
 
 if(WIN32)

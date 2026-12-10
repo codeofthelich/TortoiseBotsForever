@@ -193,6 +193,11 @@ bool RaidConsumableAction::Execute(Event& event)
             bagItem, nullptr, nullptr, selectedTarget, foodOrDrink);
         if (use.cast)
         {
+            // The open-world levelling path starts its missing-boost wait here: the host holds the food when the boost
+            // has not come 30 s after the meal (#1074 follow-up).
+            if (selectedCategory == static_cast<int>(ai::raidcons::Category::Food) &&
+                TortoiseBots::raidcons::OpenWorldLevellingFood(bot, ai::raidcons::Category::Food))
+                TortoiseBots::raidcons::NoteLevellingMeal(bot);
             // The pause the ordinary item use applies: a moving bot must not walk off with the meal still in its mouth.
             SetDuration(use.castDuration);
             return true;

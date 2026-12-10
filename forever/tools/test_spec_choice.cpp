@@ -12,8 +12,22 @@ namespace hy = TortoiseBots::slice::hybrid;
 static int g_checks = 0, g_fail = 0;
 #define CHECK(cond) do { ++g_checks; if (!(cond)) { ++g_fail; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
+// #1029 follow-up #5: a spec-only write (or a spec clear) on a bot a run, a fill, the dungeon finder or a crew holds is refused, even when
+// the holder's role and the bot's lasting role agree (a run leader whose lasting role is already tank).
+static void TestSpecWriteRefused()
+{
+    CHECK(sp::SpecWriteRefused(false, 2, hy::RoleTank, hy::RoleTank, true));      // the reported case: a run's tank gets a dps tree
+    CHECK(sp::SpecWriteRefused(false, -1, hy::RoleTank, hy::RoleTank, true));     // a spec clear is a write too
+    CHECK(sp::SpecWriteRefused(false, 2, hy::RoleDps, hy::RoleTank, false));      // the old temporary-role rule
+    CHECK(!sp::SpecWriteRefused(false, 2, hy::RoleTank, hy::RoleTank, false));    // no holder, no temporary role: allowed
+    CHECK(!sp::SpecWriteRefused(true, 2, hy::RoleTank, hy::RoleTank, true));      // a write that sets a role is the holder's own
+    CHECK(!sp::SpecWriteRefused(false, -2, hy::RoleTank, hy::RoleTank, true));    // tab untouched: no kit write
+}
+
 int main()
 {
+    TestSpecWriteRefused();
+
     // 1. Node-to-tab layout clustering (matches TbDashboard.cpp:1157-1189)
     {
         std::vector<sp::TraitNodeLayout> nodes;
