@@ -6426,6 +6426,9 @@ def test_stratholme_undead_live_fix():
 # Malor holds in his house and never joined, so the plan drops the pull and keeps the walk, rest and stand before it as the rest
 # between Timmy and the hall.
 SL_MALOR = '2026_12_10_13_tortoisebots_plan_stratholme_live_malor.sql'
+# The hall's last pull was a patrol pull whose centre sat on the north node of the patroller's lane, so the party waited on its
+# stand for the pack to come into sight; the 10420 pair of it never moves and never came (the run lost 10 min there).
+SL_PAIR24 = '2026_12_10_42_tortoisebots_plan_stratholme_live_pair_24.sql'
 
 
 def test_stratholme_live_malor():
@@ -6477,6 +6480,151 @@ def test_stratholme_live_malor():
     if again_rows != rows or again_units != units:
         problems.append(f'{SL_MALOR} is not idempotent (running it twice changes the rows)')
     return problems
+
+
+def test_stratholme_live_pair_24():
+    """2026_12_10_42 moves leg 0 seq 172-174's stand to the 3646 -3114 spot the plan walked and pulled from at seq
+    164-166, and makes seq 175 the stand pull of the static 10420 pair (20054089, 20054116) at its spawn, with the two patrollers
+    of the old row riding along as patrol rows: the strat-full2-0941 run waited 600 s on the 3659 -3096 stand for the pair that
+    never moves. The new stand keeps 22 yd from every spawn and patrol lane that is still alive at seq 174, inside 50 yd of the
+    pair; the pull's centre sits on the pair and its radius covers the four rows; every other row is the plan without the file;
+    the header counts are the final plan's; the file is idempotent."""
+    problems = []
+    mig = os.path.join(ROOT, 'sql', 'world', SL_PAIR24)
+    rows, units = final_plan('stratholme_live')
+    old_rows, old_units = final_plan('stratholme_live', skip='live_pair_24')
+    moved = ((0, 172), (0, 173), (0, 174))
+    pull = (0, 175)
+    stand = (3646.000, -3114.000, 134.940)
+    centre = (3600.590, -3109.125, 134.163)
+    pair = (20054089, 20054116)           # the static 10420 pair of the row
+    four = (20054053, 20054081) + pair    # ... and its two patrollers
+    note = ('pull group 24: the static 10420 pair (formation 20054089) at its spawn, stand pull from 3646 -3114; the two '
+            'patrollers ride along as patrol rows (strat-full2-0941 steps 174-175)')
+    # the plan without the file: the old stand of the walk and the patrol pull whose centre sat on the lane's north node
+    for seq in (172, 173, 174):
+        old = old_rows.get((0, seq))
+        want_kind = 'rest' if seq == 173 else 'move'
+        if not old or old['kind'] != want_kind:
+            problems.append(f'the plan without the file has no leg 0 seq {seq} {want_kind} row')
+        elif (round(float(old['x']), 3), round(float(old['y']), 3), round(float(old['z']), 3)) != (3659.0, -3096.0, 134.407):
+            problems.append(f'the old leg 0 seq {seq} stand is at {old["x"]} {old["y"]} {old["z"]}, not 3659 -3096 134.407')
+    old_pull = old_rows.get(pull)
+    if (not old_pull or old_pull['kind'] != 'pull' or int(old_pull['flags']) != 8192 or int(old_pull['param']) != 12
+            or abs(float(old_pull['radius']) - 8.0) > 0.001
+            or (round(float(old_pull['x']), 2), round(float(old_pull['y']), 2)) != (3642.43, -3076.25)):
+        problems.append(f'the plan without the file has no leg 0 seq 175 patrol-centre stand pull: {old_pull}')
+    # A. the walk's three rows move to the seq 164-166 stand and change nothing else
+    for seq in (172, 173, 174):
+        r, old = rows.get((0, seq)), old_rows.get((0, seq))
+        if not r:
+            problems.append(f'leg 0 seq {seq} is gone')
+            continue
+        if (round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3)) != stand:
+            problems.append(f'leg 0 seq {seq} stands at {r["x"]} {r["y"]} {r["z"]}, not {stand}')
+        if seq == 173 and int(r['flags']) != 1048576:
+            problems.append(f'leg 0 seq 173 is no full rest row (flags {r["flags"]})')
+        if old is not None and {k: v for k, v in r.items() if k not in 'xyz'} != {k: v for k, v in old.items() if k not in 'xyz'}:
+            problems.append(f'the file changes more than the point of leg 0 seq {seq}')
+    # B. the pull is the pair's, at its spawn, with the patrollers as patrol rows
+    if pull not in rows:
+        problems.append('leg 0 seq 175 is gone')
+    else:
+        r = rows[pull]
+        if r['kind'] != 'pull' or int(r['flags']) != 8192:
+            problems.append(f'leg 0 seq 175 is no stand pull: kind {r["kind"]}, flags {r["flags"]}')
+        if (round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3)) != centre:
+            problems.append(f'leg 0 seq 175 has its centre at {r["x"]} {r["y"]} {r["z"]}, not {centre}')
+        if abs(float(r['radius']) - 6.0) > 0.001:
+            problems.append(f'leg 0 seq 175 has radius {r["radius"]}, not 6.0')
+        if int(r['param']) != 0:
+            problems.append(f'leg 0 seq 175 still names a patrol path (param {r["param"]})')
+        if old_pull is not None and str(r['entries']) != str(old_pull['entries']):
+            problems.append(f'leg 0 seq 175 pulls {r["entries"]}, not the old {old_pull["entries"]}')
+        if r['comment'] != note:
+            problems.append(f'leg 0 seq 175 comment is {r["comment"]!r}, not {note!r}')
+        if len(note) > 255:
+            problems.append(f'the comment is {len(note)} characters, the column holds 255')
+    want_units = [(0, 10418, 'patrol'), (1, 10419, 'patrol'), (2, 10420, 'pack'), (3, 10420, 'pack')]
+    newu = sorted((u for u in units if (int(u['leg']), int(u['seq'])) == pull), key=lambda u: int(u['idx']))
+    oldu = sorted((u for u in old_units if (int(u['leg']), int(u['seq'])) == pull), key=lambda u: int(u['idx']))
+    if [(int(u['idx']), int(u['entry']), u['role']) for u in newu] != want_units:
+        problems.append(f'leg 0 seq 175 unit rows are {[(u["idx"], u["entry"], u["role"]) for u in newu]}, not {want_units}')
+    elif [(u['x'], u['y'], u['z']) for u in newu] != [(u['x'], u['y'], u['z']) for u in oldu]:
+        problems.append('the file moves the unit rows of leg 0 seq 175')
+    # (1) the stand: 22 yd or more from every spawn and patrol lane still alive at seq 174, at most 50 yd from the pair
+    at174 = rows.get((0, 174))
+    at = (float(at174['x']), float(at174['y']), float(at174['z'])) if at174 else stand
+    spawns, paths = P.read_spawns(329)
+    spawns = [s for s in spawns if s['guid'] < PC.POOL_GUID]
+    by_guid = {s['guid']: s for s in spawns}
+    owner, _per_row = PC.owners_of(units, spawns)
+    owned = {g for g, q in owner.items() if q[0] == 0 and q[1] <= 175}
+    for s in spawns:
+        if s['guid'] in four or s['guid'] in owned:
+            continue
+        d = math.dist(at, (s['x'], s['y'], s['z']))
+        if d < 22.0:
+            problems.append(f'the leg 0 seq 174 stand is {d:.1f} yd from the living {s["entry"]} {s["guid"]} (want 22 or more)')
+    for pid, nodes in sorted(paths.items()):
+        pats = [s['guid'] for s in spawns if s['path'] == pid]
+        if pats and all(g in owned for g in pats):
+            continue
+        for i in range(len(nodes)):
+            d = seg_dist(at, nodes[i], nodes[(i + 1) % len(nodes)])
+            if d < 22.0:
+                problems.append(f'the leg 0 seq 174 stand is {d:.1f} yd from the living lane {pid} (want 22 or more)')
+                break
+    for g in pair:
+        s = by_guid[g]
+        d = math.hypot(at[0] - s['x'], at[1] - s['y'])
+        if not 22.0 <= d <= 50.0:
+            problems.append(f'the leg 0 seq 174 stand is {d:.1f} yd (in the plane) from the 10420 {g} (want 22 to 50)')
+    # (2) the pull's centre is the pair's middle and its radius holds the four rows
+    at175 = rows.get(pull)
+    c = (float(at175['x']), float(at175['y']), float(at175['z'])) if at175 else centre
+    if all(g in by_guid for g in pair):
+        mid = tuple(sum(by_guid[g][c_] for g in pair) / 2.0 for c_ in 'xyz')
+        if math.dist(c, mid) > 3.0:
+            problems.append(f'leg 0 seq 175 centre {c} is {math.dist(c, mid):.2f} yd from the pair\'s middle {mid} '
+                            '(want 3 or less)')
+        radius = float(at175['radius']) if at175 else 0.0
+        for u in newu:
+            d = math.hypot(c[0] - float(u['x']), c[1] - float(u['y']))
+            if d > radius:
+                problems.append(f'leg 0 seq 175 radius {radius} does not hold its unit {u["idx"]} ({d:.2f} yd)')
+    else:
+        problems.append(f'spawns-map329.tsv has no 10420 spawn {[g for g in pair if g not in by_guid]}')
+    # (3) every other row is the plan without the file
+    touched = set(moved) | {pull}
+    here = {k: v for k, v in rows.items() if k not in touched}
+    before = {k: v for k, v in old_rows.items() if k not in touched}
+    if here != before:
+        diff = sorted(set(here) ^ set(before) | {k for k in here if k in before and here[k] != before[k]})[:6]
+        problems.append(f'the file changes rows other than leg 0 seq 172-175: {diff}')
+    shape = lambda us: [(int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), u['x'], u['y'], u['z'], u['role'])
+                        for u in us]
+    if shape(u for u in units if (int(u['leg']), int(u['seq'])) not in touched) != \
+            shape(u for u in old_units if (int(u['leg']), int(u['seq'])) not in touched):
+        problems.append('the file changes unit rows other than leg 0 seq 175')
+    if not os.path.exists(mig):
+        return [f'{SL_PAIR24} is missing'] + problems
+    text = open(mig, encoding='utf-8').read()
+    head = None
+    for line in text.splitlines():
+        if line.startswith('-- stratholme_live: map '):
+            head = line
+    counts = (329, len({k[0] for k in rows}), len(rows), sum(1 for v in rows.values() if v['kind'] == 'pull'), len(units))
+    mm = re.match(r'-- stratholme_live: map (\d+), (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
+    if not mm or tuple(int(x) for x in mm.groups()) != counts:
+        problems.append(f'the header {head!r} does not say the final plan counts {counts}')
+    if 'never edit this file once applied; add a newer migration' not in text:
+        problems.append(f'{SL_PAIR24} does not say how it is edited once applied')
+    again_rows, again_units = apply_migration(rows, units, text, 'stratholme_live', source=SL_PAIR24)
+    if again_rows != rows or again_units != units:
+        problems.append(f'{SL_PAIR24} is not idempotent (running it twice changes the rows)')
+    return problems
+
 
 def main():
     test_reanchor_rules()
@@ -6661,6 +6809,11 @@ def main():
     bad += bool(problems)
     problems = test_stratholme_live_malor()
     print('stratholme_live malor:', 'PASS' if not problems else 'FAIL')
+    for problem in problems[:20]:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_stratholme_live_pair_24()
+    print('stratholme_live pair 24:', 'PASS' if not problems else 'FAIL')
     for problem in problems[:20]:
         print('   ', problem)
     bad += bool(problems)
