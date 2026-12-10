@@ -3144,6 +3144,95 @@ def test_maraudon_orange_vines_fix():
     return errors
 
 
+MARAUDON_LAKE_HYDRAS_FIX = '2026_12_10_44_tortoisebots_plan_maraudon_orange_lake_hydras.sql'
+
+
+def test_maraudon_orange_lake_hydras():
+    """Issue #946, live run maro-full5-0659: the two Thessala Hydras 12207 on the lake floor are left alone.
+
+    Leg 4 seq 112 walked 163 yd across the lake to the floor under pull group 7 and the run paused there ("cmd move ... refused:
+    unreachable ... crosses or ends in liquid"; the lake surface is z -196.5 and both hydras sit 10-12 yd below it, out of reach
+    from the surface). They are optional trash, no gate needs them, and seq 115 returns to the same shore point. The migration
+    makes seq 112 a move to seq 111's shore point and seq 113/114 plain moves on it (their 12207 unit rows deleted); no step is
+    added or dropped. Its count header is the replayed plan, it changes no other row or leg, and it is idempotent."""
+    path = os.path.join(ROOT, 'sql', 'world', MARAUDON_LAKE_HYDRAS_FIX)
+    if not os.path.exists(path):
+        return [f'{MARAUDON_LAKE_HYDRAS_FIX} is missing']
+    problems = []
+    rows, units = final_plan('maraudon_orange')
+    old_rows, old_units = final_plan('maraudon_orange', skip='lake_hydras')
+    shore = (-23.2, -430.933, -194.795)
+    lake_comment = ('lake hydras left alone: the party stays on the shore (maro-full5-0659)',
+                    'Thessala Hydra left alone (lake floor, out of reach from the surface; maro-full5-0659)',
+                    'Thessala Hydra left alone (lake floor, out of reach from the surface; maro-full5-0659)')
+    for seq, comment in zip((112, 113, 114), lake_comment):
+        s = rows.get((4, seq))
+        if s is None:
+            problems.append(f'leg 4 seq {seq} is missing')
+            continue
+        if (s['kind'] != 'move' or int(s['entry']) != 0 or str(s['entries']) != '' or float(s['radius']) != 0.0 or
+                int(s['param']) != 0 or int(s['flags']) != 0):
+            problems.append(f'leg 4 seq {seq} is {s["kind"]} entry {s["entry"]} entries {s["entries"]!r} radius {s["radius"]} '
+                            f'param {s["param"]} flags {s["flags"]}, not a plain move')
+        if (round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3)) != shore:
+            problems.append(f'leg 4 seq {seq} stands at {(s["x"], s["y"], s["z"])}, not on the shore point {shore}')
+        if str(s['comment']) != comment:
+            problems.append(f'leg 4 seq {seq} comment {s["comment"]!r}, want {comment!r}')
+    if any(int(u['leg']) == 4 and int(u['seq']) in (113, 114) for u in units):
+        problems.append('a unit row is still on leg 4 seq 113 or 114')
+    if any(leg == 4 and 112 <= seq <= 114 and (str(s['entries']) == '12207' or int(s['entry']) == 12207)
+           for (leg, seq), s in rows.items()):
+        problems.append('leg 4 seq 112-114 still names 12207')
+    leg4_seqs = sorted(seq for leg, seq in rows if leg == 4)
+    if leg4_seqs != list(range(len(leg4_seqs))):
+        problems.append(f'leg 4 seqs are not 0..{len(leg4_seqs) - 1}')
+    wet = [(seq, s['z']) for (leg, seq), s in rows.items() if leg == 4 and 111 <= seq <= 115 and float(s['z']) < -196.0]
+    if wet:
+        problems.append(f'leg 4 seq 111-115 stands below the lake surface z -196.5: {wet}')
+
+    def row_key(s):
+        return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
+                round(float(s['y']), 3), round(float(s['z']), 3), round(float(s['radius']), 3), int(s['item']),
+                int(s['param']), int(s['flags']), int(s['timeout_s']), str(s['entries']), str(s['comment']), int(s['door']))
+
+    def unit_key(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                round(float(u['y']), 3), round(float(u['z']), 3), str(u['role']), str(u['comment']))
+
+    want_rows = {k: row_key(s) for k, s in old_rows.items()}
+    for seq in (112, 113, 114):
+        want_rows[(4, seq)] = row_key(rows[(4, seq)])
+    if {k: row_key(s) for k, s in rows.items()} != want_rows:
+        changed = sorted(k for k, s in rows.items()
+                         if old_rows.get(k) is not None and row_key(s) != row_key(old_rows[k]))
+        gone = sorted(k for k in old_rows if k not in rows)
+        new = sorted(k for k in rows if k not in old_rows)
+        problems.append(f'the migration changed more than leg 4 seq 112-114: changed {changed[:4]}, gone {gone[:4]}, new {new[:4]}')
+    if sorted(map(str, (unit_key(u) for u in units))) != \
+            sorted(str(unit_key(u)) for u in old_units if not (int(u['leg']) == 4 and int(u['seq']) in (113, 114))):
+        problems.append('the unit rows other than leg 4 seq 113/114 differ from the plan without the migration')
+    for key in ((4, 120), (5, 141), (5, 142)):
+        if key not in rows or key not in old_rows or row_key(rows[key]) != row_key(old_rows[key]):
+            problems.append(f'leg {key[0]} seq {key[1]} is not the row of the plan without the migration')
+    g120 = rows.get((4, 120))
+    if g120 is None or g120['kind'] != 'pull' or str(g120['entries']) != '12207' or round(float(g120['z']), 3) != -189.89:
+        problems.append(f'leg 4 seq 120 is not the dry 12207 pull group 9 row ({g120})')
+    pulls = sum(1 for s in rows.values() if s['kind'] == 'pull')
+    legs = len({leg for leg, _ in rows})
+    counts = (legs, len(rows), pulls, len(units))
+    head = header_counts(path, 'maraudon_orange')
+    if counts != (7, 944, 141, 400):
+        problems.append(f'the replayed plan is {counts}, want (7, 944, 141, 400)')
+    if head != counts:
+        problems.append(f'the count header says {head}, the replayed plan is {counts}')
+    text = open(path, encoding='utf-8').read()
+    again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
+    if {k: row_key(s) for k, s in again_rows.items()} != {k: row_key(s) for k, s in rows.items()} or \
+            sorted(map(str, (unit_key(u) for u in again_units))) != sorted(map(str, (unit_key(u) for u in units))):
+        problems.append('the migration is not idempotent')
+    return problems
+
+
 # TBF #977: the fourth and fifth live Zul'Farrak runs wiped the party in wave 1 of the pyramid event (step 257).
 # ForeverCore's classic_instance_zulfarrak sends the wave up the ramp to these points (SendAddsUpStairs: x 1880-1890, y 1274, z 42),
 # in groups of 2, 3, 4 ... every 10 s, and the freed crew of Sergeant Bly walks to the points below (classic_go_troll_cage).
@@ -5435,6 +5524,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_orange_vines_fix()
     print('maraudon_orange vines fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_orange_lake_hydras()
+    print('maraudon orange lake hydras:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
