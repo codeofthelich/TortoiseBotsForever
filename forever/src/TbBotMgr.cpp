@@ -97,6 +97,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <vector>
 
 namespace TortoiseBots
@@ -2659,6 +2660,25 @@ void BotMgr::Update(uint32 diff)
         return TurnSituationFrom(facts);
     };
     uint32 const turnNowMs = getMSTime();
+    // AiPlayerbot.PoolNearPlayerYd: a due bot this close to a real player runs ahead of the others (OrderDueTurns), so the
+    // bots someone can see do not wait when the budget cuts the pass. The real players are listed once per pass.
+    float const nearYd = engine::PoolNearPlayerYd();
+    std::vector<Player*> humans;
+    if (nearYd > 0.0f)
+    {
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& entry : ObjectAccessor::GetPlayers())
+            if (Player* player = entry.second; player && player->IsInWorld() && !player->GetSession()->IsBot())
+                humans.push_back(player);
+    }
+    auto const nearHuman = [&humans, nearYd](Bot const& bot)
+    {
+        Player* me = bot.session ? bot.session->GetPlayer() : nullptr;
+        return me && me->IsInWorld() && std::any_of(humans.begin(), humans.end(), [me, nearYd](Player* human)
+        {
+            return human->GetMap() == me->GetMap() && me->GetExactDist2dSq(human) <= nearYd * nearYd;
+        });
+    };
     _dueTurns.clear();
     for (ObjectGuid const& guid : _turnOrder)
     {
@@ -2670,7 +2690,7 @@ void BotMgr::Update(uint32 diff)
             bot.turnDueMs = turnNowMs;
         }
         if (TurnIsDue(turnNowMs, bot.turnDueMs))
-            _dueTurns.push_back({ static_cast<uint32>(guid.GetCounter()), bot.turnDueMs, situation });
+            _dueTurns.push_back({ static_cast<uint32>(guid.GetCounter()), bot.turnDueMs, situation, !humans.empty() && nearHuman(bot) });
     }
     OrderDueTurns(_dueTurns, turnNowMs);
 

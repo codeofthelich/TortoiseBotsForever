@@ -751,6 +751,11 @@ float JumpHeightLimit()
     return sPlayerbotAIConfig.jumpHeightLimit;
 }
 
+float PoolNearPlayerYd()
+{
+    return sPlayerbotAIConfig.poolNearPlayerYd;
+}
+
 bool InFlight(Brain* brain)
 {
     return Usable(brain) && brain->ai->IsJumping();
@@ -1098,6 +1103,7 @@ void NoteThrown(Brain*, uint32, bool) {}
 bool NavFloorUnder(Player*, float&) { return false; }
 bool NavPolyAround(Player*, float, float, float, float&, float&) { return false; }
 float JumpHeightLimit() { return 60.0f; }
+float PoolNearPlayerYd() { return 0.0f; }
 bool InFlight(Brain*) { return false; }
 uint32 NextThinkMs(Brain const*) { return 0; }
 bool InCombatEngine(Brain const*) { return false; }

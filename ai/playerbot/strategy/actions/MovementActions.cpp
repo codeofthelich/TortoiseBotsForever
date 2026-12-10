@@ -6950,9 +6950,16 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     if (jumpInPlace || hSpeed <= 0.0f)
         ai->SetJumpTime(WorldTimer::getMSTime() + uint32(timeToLand * static_cast<float>(IN_MILLISECONDS)) + 1000);
     else
-        // The core caps a flight at 50 yd/s. The jump's own speed is what makes the spline's flight time, and so its
-        // arc, match the timeToLand the landing was computed for, so the cap must not apply.
-        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), hSpeed, {}, {}, {}, false, true);
+    {
+        // The core draws the arc from the flight time (gravity * time^2 / 8, up to 1000 yd). With a speed, that time was
+        // far too long whenever the landing was not hSpeed * timeToLand away (a slow jump, a drop): the bot flew up, the
+        // engine took over before it landed and left it hovering, and the next jump started from up there. So give the
+        // airtime the landing was computed for, and never an arc above the jump's own apex. Unlimited speed: a long drop
+        // is faster than the core's 50 yd/s cap.
+        float const apex = std::max(1.0f, vSpeed * vSpeed / (2.0f * 19.2911f));
+        Milliseconds const airTime(uint32(std::max(timeToLand, 0.1f) * IN_MILLISECONDS));
+        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), airTime, {}, apex, {}, false, true);
+    }
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))
     {

@@ -100,6 +100,9 @@ bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& p
 // #1027: AiPlayerbot.JumpHeightLimit, the deepest drop a map-only floor may be taken for (a deck over deeper terrain is no landing).
 float JumpHeightLimit();
 
+// AiPlayerbot.PoolNearPlayerYd: pool bots this close to a real player get their turn first (0 = off).
+float PoolNearPlayerYd();
+
 // S3: a core-started flight is still in the air, so the engine holds its own moves and casts off it. The host's stops
 // are held the same way (Unit::StopMoving and MotionMaster::Clear cut the spline and leave the bot hovering). False
 // without a brain.
