@@ -11,6 +11,9 @@
 -- Seq 176's wait_clear stays: it guards the pair's spawns the same way.
 --
 -- Idempotent: keyed by (plan, leg, seq) and (plan, leg, seq, idx); never edit this file once applied; add a newer migration.
+--
+-- `idx` is tinyint unsigned: `idx - 1` is a bigint unsigned subtraction, so on the row with idx 0 it aborts the update with
+-- error 1690 (BIGINT UNSIGNED value is out of range). The guards cast the column to signed before subtracting.
 
 -- stratholme_live: map 329, 3 legs, 255 steps, 57 pull groups, 221 unit rows
 START TRANSACTION;
@@ -28,8 +31,8 @@ UPDATE `ai_dungeon_step` SET `x` = 3600.590, `y` = -3109.125, `z` = 134.163, `ra
 WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 175;
 
 UPDATE `ai_dungeon_step_unit` SET `role` = 'patrol'
-WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 175 AND ABS(`idx` - 0) < 0.5;
+WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 175 AND ABS(CAST(`idx` AS SIGNED) - 0) < 0.5;
 
 UPDATE `ai_dungeon_step_unit` SET `role` = 'patrol'
-WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 175 AND ABS(`idx` - 1) < 0.5;
+WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 175 AND ABS(CAST(`idx` AS SIGNED) - 1) < 0.5;
 COMMIT;

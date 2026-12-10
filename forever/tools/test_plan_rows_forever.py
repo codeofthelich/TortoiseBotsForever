@@ -1568,6 +1568,12 @@ STEP_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'kind': None, 'entry': 0
                 'param': 0, 'door': 0, 'flags': 0, 'timeout_s': 0, 'entries': '', 'comment': ''}
 UNIT_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'idx': None, 'entry': None, 'x': None, 'y': None, 'z': None,
                 'role': 'pack', 'comment': ''}
+# The same schema's unsigned columns: MySQL evaluates `col - n` as a bigint unsigned, so a subtrahend above the row's value aborts
+# the statement with error 1690 (BIGINT UNSIGNED value is out of range) instead of matching no row.
+UNSIGNED_COLUMNS = {
+    'ai_dungeon_step': {'leg', 'seq', 'entry', 'item', 'param', 'flags', 'timeout_s'},
+    'ai_dungeon_step_unit': {'leg', 'seq', 'idx', 'entry'},
+}
 
 
 def _canonical_col(col, columns, source, stmt):
@@ -1823,8 +1829,12 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     seq = int(mc.group(1))
                 elif (mc := re.fullmatch(r"`?kind`?\s*=\s*'([^']*)'", clause, re.I)):
                     kind = mc.group(1)
-                elif (mc := re.fullmatch(r"ABS\(\s*`?(\w+)`?\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)\s*<\s*([-\d.]+)", clause, re.I)):
-                    abs_guards.append((mc.group(1), float(mc.group(2)), float(mc.group(3))))
+                elif (mc := re.fullmatch(
+                        r"ABS\(\s*(?:CAST\(\s*`?(\w+)`?\s+AS\s+SIGNED\s*\)|`?(\w+)`?)\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)"
+                        r"\s*<\s*([-\d.]+)", clause, re.I)):
+                    # the last field is True when the guard casts the column to signed: MySQL then subtracts signed, so a
+                    # value below the subtrahend is -n (no error) instead of aborting the unsigned subtraction
+                    abs_guards.append((mc.group(1) or mc.group(2), float(mc.group(3)), float(mc.group(4)), bool(mc.group(1))))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if plan_val is None or seq is None or (leg is None and leg_in is None):
@@ -1850,8 +1860,13 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                 continue
 
             def _apply_to(row):
-                if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
-                    return False
+                for ac, av, atol, cast in abs_guards:
+                    diff = float(row[ac]) - av
+                    if diff < 0 and not cast and ac in UNSIGNED_COLUMNS[tbl]:
+                        raise ValueError(f"{source}: `{ac}` - {av:g} underflows on the row with `{ac}` = {row[ac]}: the "
+                                         f"server aborts the statement (error 1690), so the guard must cast the column")
+                    if abs(diff) >= atol:
+                        return False
                 for col, op, val in assigns:
                     if op == 'bitor':
                         row[col] = int(row[col]) | val
@@ -6733,6 +6748,16 @@ def test_stratholme_live_pair_24():
     again_rows, again_units = apply_migration(rows, units, text, 'stratholme_live', source=SL_PAIR24)
     if again_rows != rows or again_units != units:
         problems.append(f'{SL_PAIR24} is not idempotent (running it twice changes the rows)')
+    # The box state: the plan the file was written against (every earlier migration, none of this one). Applying it there must
+    # land on the same rows, and a second run must not move them again. The unit rows hold idx 0, so an unsigned `idx - 1`
+    # guard aborts on the server; the overlay models that (apply_migration raises error 1690 on unsigned underflow).
+    box_rows, box_units = apply_migration(old_rows, old_units, text, 'stratholme_live', source=SL_PAIR24)
+    if box_rows != rows or box_units != units:
+        diff = sorted(set(box_rows) ^ set(rows) | {k for k in box_rows if k in rows and box_rows[k] != rows[k]})[:6]
+        problems.append(f'{SL_PAIR24} on the plan without it (the box state) writes other rows: {diff}')
+    again_rows, again_units = apply_migration(box_rows, box_units, text, 'stratholme_live', source=SL_PAIR24)
+    if again_rows != box_rows or again_units != box_units:
+        problems.append(f'{SL_PAIR24} is not idempotent on the plan without it (the box state)')
     return problems
 
 
