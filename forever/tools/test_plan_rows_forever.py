@@ -3164,13 +3164,15 @@ def test_maraudon_orange_lake_hydras():
     unreachable ... crosses or ends in liquid"; the lake surface is z -196.5 and both hydras sit 10-12 yd below it, out of reach
     from the surface). They are optional trash, no gate needs them, and seq 115 returns to the same shore point. The migration
     makes seq 112 a move to seq 111's shore point and seq 113/114 plain moves on it (their 12207 unit rows deleted); no step is
-    added or dropped. Its count header is the replayed plan, it changes no other row or leg, and it is idempotent."""
+    added or dropped. This test replays the plan without the later leg 5 migration (`2026_12_10_47`, which deletes the leg 5
+    seq 141/142 rows and lowers the plan's count header): its count header is that replayed plan, it changes no other row or
+    leg, and it is idempotent."""
     path = os.path.join(ROOT, 'sql', 'world', MARAUDON_LAKE_HYDRAS_FIX)
     if not os.path.exists(path):
         return [f'{MARAUDON_LAKE_HYDRAS_FIX} is missing']
     problems = []
-    rows, units = final_plan('maraudon_orange')
-    old_rows, old_units = final_plan('maraudon_orange', skip='lake_hydras')
+    rows, units = final_plan('maraudon_orange', skip='rotgrip_dry')
+    old_rows, old_units = final_plan('maraudon_orange', skip=('lake_hydras', 'rotgrip_dry'))
     shore = (-23.2, -430.933, -194.795)
     lake_comment = ('lake hydras left alone: the party stays on the shore (maro-full5-0659)',
                     'Thessala Hydra left alone (lake floor, out of reach from the surface; maro-full5-0659)',
@@ -3239,6 +3241,82 @@ def test_maraudon_orange_lake_hydras():
     again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
     if {k: row_key(s) for k, s in again_rows.items()} != {k: row_key(s) for k, s in rows.items()} or \
             sorted(map(str, (unit_key(u) for u in again_units))) != sorted(map(str, (unit_key(u) for u in units))):
+        problems.append('the migration is not idempotent')
+    return problems
+
+
+MARAUDON_ROTGRIP_DRY_FIX = '2026_12_10_47_tortoisebots_plan_maraudon_orange_rotgrip_dry.sql'
+
+
+def test_maraudon_orange_rotgrip_dry():
+    """Issue #946, live run maro-full6-1541: leg 5 ends on the dry upper floor and the party goes on to Princess Theradras.
+
+    Leg 5 seq 140 (move -25.930 -117.220 -205.430) stands on the lake floor, 313 yd from the south shore, and the move there is
+    refused ("unreachable ... crosses or ends in liquid"; the lake surface is z -196.5); seq 141/142 pull the two Thessala
+    Hydras 12207 on the floor and seq 143 is Rotgrip 13596, whose spawn and waypoint path lie 3-10 yd under the surface (he is
+    never on land). No gate needs them, and leg 5 seq 63-68 already climb to the upper floor (seq 68 is 60 yd from leg 6 seq 0
+    on the same level), so the migration deletes leg 5 seq 69 and later: 75 step rows and 3 unit rows, no seq renumbered,
+    leg 6 untouched. Its count header is the replayed plan and a second run writes the same rows."""
+    path = os.path.join(ROOT, 'sql', 'world', MARAUDON_ROTGRIP_DRY_FIX)
+    if not os.path.exists(path):
+        return [f'{MARAUDON_ROTGRIP_DRY_FIX} is missing']
+    problems = []
+    rows, units = final_plan('maraudon_orange')
+    old_rows, old_units = final_plan('maraudon_orange', skip='rotgrip_dry')
+
+    def row_key(s):
+        return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
+                round(float(s['y']), 3), round(float(s['z']), 3), round(float(s['radius']), 3), int(s['item']),
+                int(s['param']), int(s['flags']), int(s['timeout_s']), str(s['entries']), str(s['comment']), int(s['door']))
+
+    def unit_key(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                round(float(u['y']), 3), round(float(u['z']), 3), str(u['role']), str(u['comment']))
+
+    leg5 = sorted(seq for leg, seq in rows if leg == 5)
+    if leg5 != list(range(69)):
+        problems.append(f'leg 5 seqs are not 0..68 ({len(leg5)} rows)')
+    top = rows.get((5, 68))
+    if top is None or (str(top['kind']), round(float(top['x']), 3), round(float(top['y']), 3),
+                       round(float(top['z']), 3)) != ('move', 20.748, -19.953, -127.356):
+        problems.append(f'leg 5 seq 68 is {top}, not the dry-floor move 20.748 -19.953 -127.356')
+    if any(int(s['entry']) in (12207, 13596) or {x for x in str(s['entries']).split(',') if x} & {'12207', '13596'}
+           for (leg, seq), s in rows.items() if leg == 5):
+        problems.append('leg 5 still names 12207 or 13596')
+    if any(int(u['leg']) == 5 and int(u['entry']) in (12207, 13596) for u in units):
+        problems.append('a leg 5 unit row still names 12207 or 13596')
+    wet = [(seq, s['z']) for (leg, seq), s in rows.items() if leg == 5 and float(s['z']) < -196.0]
+    if wet:
+        problems.append(f'leg 5 rows stand below the lake surface z -196.5: {wet}')
+
+    got_rows = {k: row_key(s) for k, s in rows.items()}
+    want_rows = {k: row_key(s) for k, s in old_rows.items() if k[0] != 5 or k[1] < 69}
+    if got_rows != want_rows:
+        changed = sorted(k for k in set(got_rows) & set(want_rows) if got_rows[k] != want_rows[k])
+        gone = sorted(k for k in want_rows if k not in got_rows)
+        new = sorted(k for k in got_rows if k not in want_rows)
+        problems.append(f'the migration changed more than leg 5 seq 69 and later: changed {changed[:4]}, gone {gone[:4]}, '
+                        f'new {new[:4]}')
+    got_units = sorted(str(unit_key(u)) for u in units)
+    want_units = sorted(str(unit_key(u)) for u in old_units if not (int(u['leg']) == 5 and int(u['seq']) >= 69))
+    if got_units != want_units:
+        problems.append('a unit row other than leg 5 seq 69 and later differs from the plan without the migration')
+    dropped = (len(old_rows) - len(rows), len(old_units) - len(units))
+    if dropped != (75, 3):
+        problems.append(f'the migration drops {dropped[0]} step rows and {dropped[1]} unit rows, want 75 and 3')
+
+    pulls = sum(1 for s in rows.values() if s['kind'] == 'pull')
+    counts = (len({leg for leg, _ in rows}), len(rows), pulls, len(units))
+    if counts != (7, 869, 139, 397):
+        problems.append(f'the replayed plan is {counts}, want (7, 869, 139, 397)')
+    head = header_counts(path, 'maraudon_orange')
+    if head != counts:
+        problems.append(f'the count header says {head}, the replayed plan is {counts}')
+
+    text = open(path, encoding='utf-8').read()
+    again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
+    if {k: row_key(s) for k, s in again_rows.items()} != got_rows or \
+            sorted(str(unit_key(u)) for u in again_units) != got_units:
         problems.append('the migration is not idempotent')
     return problems
 
@@ -5936,6 +6014,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_orange_lake_hydras()
     print('maraudon orange lake hydras:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_orange_rotgrip_dry()
+    print('maraudon orange rotgrip dry:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
