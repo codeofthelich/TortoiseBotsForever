@@ -207,6 +207,23 @@ int main()
         std::cout << "  [PASS] the rare hunt is not denied and the list still is\n";
     }
 
+    // -------------------------------------------------------------
+    // Test 11: a quest objective's travel purpose is its own slot (#1074 follow-up)
+    // -------------------------------------------------------------
+    {
+        // TravelDestinationPurpose::QuestObjective1..4 are 1<<1..1<<4 (TravelValues.h), and a quest has at most four
+        // objective slots (ObjectiveSlotCount). The quest exception must ask for the creature's own objective, never
+        // QuestAllObjective: a finished objective's creature would otherwise count as fair prey while another objective
+        // of the same quest is open. 0 is reserved: GetDestinations reads it as "every purpose".
+        CHECK(ai::QuestObjectivePurposeBit(0) == 2u);
+        CHECK(ai::QuestObjectivePurposeBit(1) == 4u);
+        CHECK(ai::QuestObjectivePurposeBit(2) == 8u);
+        CHECK(ai::QuestObjectivePurposeBit(3) == 16u);
+        CHECK(ai::QuestObjectivePurposeBit(4) == 0u);
+        CHECK(ai::QuestObjectivePurposeBit(9) == 0u);
+        std::cout << "  [PASS] a quest objective's travel purpose bit is its own slot\n";
+    }
+
     std::cout << "All grind-hostility tests passed.\n";
     return 0;
 }

@@ -602,6 +602,16 @@ public:
 };
 } // namespace
 
+// #1029 follow-up #5: the live listings' own members, read by the orders' spec guard (h3::RoleHeldByFeature in TbOrders.cpp).
+bool ListingHoldsBot(ObjectGuid const& guid)
+{
+    for (auto const& [key, listing] : S().listings)
+        for (ObjectGuid const& member : listing.members)
+            if (member == guid)
+                return true;
+    return false;
+}
+
 void RegisterScripts()
 {
     new GroupFinderWorldScript();

@@ -212,15 +212,25 @@ class Facts(unittest.TestCase):
         self.assertIn("tasks::Cancel(_c.rec->leader)", body)
 
     def test_a_not_found_object_is_gone_only_when_the_search_could_have_found_it(self):
-        # A row's own object (ObjectAt, 5 yd) and a gossip's door (ObjectNear) share ReadObject, where the readable
-        # rules live.
+        # A row's own object (ObjectAt, 5 yd) and a gossip's door (ObjectNear) share ReadObject; the readable rules live in
+        # ReachOf, and ReadObject searches only where the reach says it can.
         body = func(FACTS, "fx::ObjectObs ReadObject(")
+        reach = func(FACTS, "PointReach ReachOf(")
         for token in ("IsAlive()", "IsBeingTeleported()", "plan->map", "EntryPointInReach", "IsGridLoaded"):
-            self.assertIn(token, body)
+            self.assertIn(token, reach)
         # a dead lead is a ghost on the graveyard's map: the grid search never runs on a map other than the plan's
-        self.assertLess(body.index("lead->GetMapId() != plan->map"), body.index("GetGameObjectListWithEntryInGrid("))
+        self.assertIn("lead->GetMapId() == plan->map", reach)
+        self.assertLess(body.index("!reach.searchable"), body.index("GetGameObjectListWithEntryInGrid("))
         self.assertIn("ReadObject(step.entry", func(FACTS, "fx::ObjectObs ObjectAt("))
         self.assertIn("ReadObject(entry", func(FACTS, "fx::ObjectObs ObjectNear("))
+
+    def test_the_by_entry_reads_share_one_reach_helper(self):
+        # #1107: ProofAt's creature branch repeated ReadObject's readability code; one helper owns both.
+        for signature in ("fx::ProofObs ProofAt(", "fx::ObjectObs ReadObject("):
+            self.assertIn("ReachOf(", func(FACTS, signature))
+        reach = func(FACTS, "PointReach ReachOf(")
+        self.assertIn("EntryPointInReach(", reach)
+        self.assertIn("IsGridLoaded(", reach)
 
     def test_an_open_proof_row_reads_its_proof_every_tick(self):
         # #1035: no glue filled Facts::proofRead / proofUp, so every open_proof row (the Sunken Temple statues) paused after its use and a resume paused again
@@ -236,6 +246,10 @@ class Facts(unittest.TestCase):
         self.assertIn("ReadObject(entry, step.x, step.y, step.z, step.radius)", body)   # the readable rules of a row's object
         self.assertIn("GetCreatureListWithEntryInGrid(", body)
         self.assertIn("IsAlive()", body)
+        # #1107: a reloaded instance has no small light; its Secret Circle's DONE state proves the statue row, checked before any local read
+        self.assertIn("InstanceData(fx::kSecretCircleData", body)
+        self.assertIn("ProofDoneByInstance(", body)
+        self.assertLess(body.index("ProofDoneByInstance("), body.index("ReadObject(entry, step.x, step.y, step.z, step.radius)"))
 
 
 if __name__ == "__main__":

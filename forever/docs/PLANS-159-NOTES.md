@@ -408,7 +408,7 @@ at 18 yd from the inner west lane. So the order (outer ring dead first, enforced
 the inner stand wait for it: a pause on a live patroller needs a run change (a stalled stand-pull row that pauses instead of skipping, like a boss row).
 
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
-Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),
+Migrations 90–98 were already applied in the [PR test run](https://gitlab.com/tortoisebots/TortoiseBotsForever/-/merge_requests/864),
 so their bytes, including headers, remain unchanged. The additive migration
 `2026_12_05_90_tortoisebots_high_plan_needs.sql` clears inherited item requirements
 for the five high-dungeon replacements, which define none; 95–98 already clear

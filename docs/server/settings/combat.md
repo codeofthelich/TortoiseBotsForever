@@ -119,7 +119,7 @@ Mana percentage where bots start pacing their expensive abilities.
 <details>
 <summary>How it works in detail</summary>
 
-Below this line the "medium mana" trigger fires. A mana potion (or a warlock's *Dark Rune*) may be used here rather than at low mana, and a healer whose own mana is under this line stops using its inefficient heals and saves the mana for the ones that matter. A mana-restore trinket arms below this line too.
+Below this line the "medium mana" trigger fires. A mana potion (or a warlock's *Dark Rune*) may be used here rather than at low mana, and a healer whose own mana is under this line stops using its inefficient heals and saves the mana for the ones that matter. A mana-restore trinket arms below this line too. A trinket's on-use effect must be instant to be used automatically; a use effect with a cast time is never fired, since it would block the global cooldown and the cast bar.
 
 </details>
 
@@ -278,7 +278,7 @@ Two casts fail because of where the target looks: a from-behind-only spell such 
 
 ### Spell reflection
 
-Not a setting: a bot does not cast a harmful magic spell into a unit that reflects it (a Mana Wraith's Reflection Field, or any aura that reflects spells back at the caster). The cast is refused at once, so the rotation uses a wand, melee or another target instead. Abilities and spells the core does not reflect are still cast into a reflecting unit.
+Not a setting: a bot does not cast a harmful magic spell into a unit that reflects it (a Mana Wraith's Reflection Field, or any aura that reflects spells back at the caster). The cast is refused at once, so the rotation uses a wand, melee or another target instead (a mage starts its wand when its filler and Frostbolt are both refused). Abilities and spells the core does not reflect are still cast into a reflecting unit.
 
 ## Pulls
 
@@ -290,6 +290,8 @@ Lets a tank open a commanded pull with a ranged weapon or spell.
 <summary>How it works in detail</summary>
 
 During a commanded pull (`.tb order ... pull`), the tank decides once, when the order arrives: with this on and the target in line of sight and inside the weapon's or pull spell's range, the tank shoots if the target is farther than `RangedPullMeleeApproach` or has no walking path. An order for a body pull always walks in, and a pullback always opens from range.
+
+A thrown weapon counts when the bot has the Thrown skill and the Throw spell; a bow, gun or crossbow also needs ammo.
 
 The bot needs the `pull` combat strategy, which a tank role gives it. With this off, only a pullback or an order that explicitly asks for a ranged opening shoots.
 

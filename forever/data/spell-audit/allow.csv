@@ -15,6 +15,8 @@ hunter,steady shot,first found by the #1066 audit: no spell of this name is lear
 hunter,wyvern sting,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 mage,arcane rupture,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
 mage,icicles,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
+mage,polymorph: pig,the snapshot lists spell 28272 under the plain name polymorph (line+trainer), so this exact name matches no row; the variant cast is skipped
+mage,polymorph: turtle,the snapshot lists spell 28271 under the plain name polymorph (line+trainer), so this exact name matches no row; the variant cast is skipped
 mage,remove curse,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 paladin,blessing of light,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 paladin,blessing of salvation,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up

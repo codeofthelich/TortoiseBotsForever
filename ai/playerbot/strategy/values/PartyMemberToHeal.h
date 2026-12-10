@@ -88,8 +88,10 @@ namespace ai
         virtual Unit* Calculate() override;
     };
 
-    // Blessing of Protection target (#1082): the one target the action casts on AND the reach step and the trigger read.
-    // The caster is a candidate (when not the tank); the tank role, the raid main tank and main assist are never picked.
+    // Blessing of Protection target (#1082, #1118): the one target the action casts on AND the reach step and the trigger read.
+    // Walks the group's members and reads each member's own attackers (health first), so an ally beaten by a creature the
+    // attack-target list leaves out is still seen. The caster is a candidate (when not the tank); the tank role, the raid
+    // main tank and main assist are never picked.
     class BlessingOfProtectionTarget : public PartyMemberValue
     {
     public:

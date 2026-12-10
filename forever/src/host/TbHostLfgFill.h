@@ -21,6 +21,7 @@
 #include <vector>
 
 class ChatHandler;
+class ObjectGuid;
 class Player;
 
 namespace TortoiseBots
@@ -99,5 +100,9 @@ JoinResult Join(Player* player, std::uint32_t dungeonId, std::uint8_t role);
 LeaveResult Leave(Player* player);
 std::vector<StatusRow> Rows();
 bool IsQueued(Player* player);
+
+// True while the fill holds this bot in a party it formed (a claim of a live queue entry): its role is the fill's, so a spec order
+// on the bot is refused until the fill releases it (#1029 follow-up #5).
+bool FillHoldsBot(ObjectGuid const& guid);
 } // namespace lfg
 } // namespace TortoiseBots

@@ -30,7 +30,7 @@
 // OwnedFreeNeedsOptIn, FlaskCoversBothElixirs, MinLevelRespected, WeaponDueWithoutEnchant, InvalidModeStaysOff,
 // FreeCastUsesTheIndex, FreeCastStaysOffInCombat, FreeCastNeverWipesHeldFlaskOrElixir, WeaponFamilyFits, HeldWeaponEnchant,
 // WeaponRowTargetsTheMainHand, BagRowPicksTheHeldRowAndRefusesAnUnfitWeapon, RefusedUseDoesNotLoop, OpenWorldFoodRole,
-// NotCoveredPerRole).
+// NotCoveredPerRole, LevellingFoodHoldsWithoutTheBoost).
 #pragma once
 
 #include <algorithm>
@@ -420,14 +420,68 @@ inline bool FreeCastStateOk(Mode mode, bool mapAllowed, bool alive, bool inComba
 inline constexpr std::uint32_t kRefusedUseRetryMs = 30000;
 inline constexpr char const* kRefusedUseRetryKey = "raid consumable retry cd ";
 
-// Forever's Well Fed food auras (2026_11_05_05, made mutually exclusive by 2026_11_13_81): the stat buffs food leaves, three
-// of them the table's own rows. The +5% kill XP is a separate aura (kWellFedXpBoostAura) the core's script adds with them
-// while its own player condition holds; the open-world levelling food is due on that boost, never on a stat aura (#1074).
-inline constexpr std::uint32_t kWellFedXpAuras[] = {
-    1248406, 1248420, 1248421, 1248422, 1248688, 1249519, 1249520,
-    1249521, 1249523, 1249907, 1249926, 1249927, 1319310,
-};
+// The +5% kill XP aura (kWellFedXpBoostAura) the core's Well Fed script adds with every Well Fed food while its own player
+// condition holds. The open-world levelling food is due on that boost, never on a stat aura (#1074).
 inline constexpr std::uint32_t kWellFedXpBoostAura = 1243969;
+
+// The open-world levelling food is due while the core would grant its Well Fed XP boost and that boost is not on. On a core
+// that has the food's item and spell but not the boost's script the boost never comes, so the food would be eaten again on
+// every three-second trigger; worse, the "skip a food whose own buff is up" rule makes two foods alternate and drain both
+// stacks. So one meal buys a 30 s wait, and when the boost has still not come the whole food category is held for 10
+// minutes, logged once per bot (#1074 follow-up).
+inline constexpr std::uint32_t kWellFedBoostWaitMs = 30000;
+inline constexpr std::uint32_t kLevellingFoodHoldMs = 600000;
+
+// One bot's levelling food watch: when the last meal was taken (0: none since the last boost), when the hold started (0: not
+// holding) and whether the missing boost was already logged for this bot. `logged` is never cleared, so a core without the
+// boost's script says so once per bot, not once per hold.
+struct LevellingFoodWatch
+{
+    std::uint32_t mealMs = 0;
+    std::uint32_t holdStartMs = 0;
+    bool logged = false;
+};
+
+// Whether the open-world levelling food may be eaten now, updating the watch; `logNow` asks the caller to log the missing
+// boost once. A boost that is on clears the watch and allows the food at once (the eaten food's own buff may still be up,
+// the due rules then pick another). While a hold runs the food is refused for kLevellingFoodHoldMs; while a meal is under
+// way it is refused until kWellFedBoostWaitMs has passed. Unsigned differences, so a getMSTime wrap reads correctly; a 0
+// stamp means "none" and is never stored (the host passes at least 1).
+inline bool LevellingFoodAllowed(LevellingFoodWatch& w, std::uint32_t nowMs, bool boostActive, bool& logNow)
+{
+    logNow = false;
+    if (boostActive)
+    {
+        w.mealMs = 0;
+        w.holdStartMs = 0;
+        return true;
+    }
+    if (w.holdStartMs)
+    {
+        if (nowMs - w.holdStartMs < kLevellingFoodHoldMs)
+            return false;
+        w.holdStartMs = 0;
+        w.mealMs = 0;
+        return true;
+    }
+    if (w.mealMs)
+    {
+        if (nowMs - w.mealMs < kWellFedBoostWaitMs)
+            return false;   // the meal is under way
+        w.holdStartMs = nowMs ? nowMs : 1;
+        w.mealMs = 0;
+        logNow = !w.logged;
+        w.logged = true;
+        return false;
+    }
+    return true;
+}
+
+// Records that the bot ate a levelling meal now: the missing-boost wait starts here. 0 is never a valid stamp.
+inline void NoteLevellingMeal(LevellingFoodWatch& w, std::uint32_t nowMs)
+{
+    w.mealMs = nowMs ? nowMs : 1;
+}
 
 // The named retry cooldown of one refused use: ready on the first attempt, then held until the wait has passed. Pure, so
 // the action's gate is tested without a core.

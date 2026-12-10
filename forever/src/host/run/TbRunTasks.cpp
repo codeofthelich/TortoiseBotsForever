@@ -18,8 +18,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <list>
 #include <map>
+#include <utility>
+#include <vector>
 #include "StringConvert.h"
 
 #include "Creature.h"
@@ -317,6 +320,16 @@ void Finish(ObjectGuid owner, RunTasks& rt, Task const& task, bool ok, std::stri
     Totals& totals = TotalsRw();
     // The ledger watch is given back whatever the result (a window that never closes must not hold the bot's next corpse).
     RC::LootOrders().Forget(GuidKeyCompat(task.bot));
+    // A failed loot-like task can leave its window open: under group loot the open window keeps the corpse's round-robin
+    // claim, so no other bot could take the item until it was released (uld-full-1200 step 21: a drinking bot's window
+    // opened, took nothing and timed out empty; only the resume let the lead bot loot). Released here, the policy's
+    // next answer asks the next bot (DungeonRunPolicy.h LootWindowEmptyText). A task that ends because the bot left
+    // this commander's party is not a failed loot attempt of this run: a window that bot holds belongs to its new
+    // commander, so that Finish never releases it.
+    if (!ok && task.rec.lootLike && code != RC::kCodeUnavailable)
+        if (Player* bot = ObjectAccessor::FindPlayer(task.bot))
+            if (bot->IsInWorld() && bot->GetLootByWorldObjectGUID(task.target))
+                LootReleaseCompat(bot, task.target);
     std::string const text = ok ? message : code + ": " + message;
     if (rt.state.carrier == task.bot)
         SetReply(rt, ok, text);
@@ -830,6 +843,9 @@ void LookRitual(ObjectGuid owner, RunTasks& rt, uint32 dt, uint32 nowMs)
         return;
     }
     o.uniqueUsers = go ? go->GetUniqueUseCount() : 0;
+    // The members not at the altar, with their distance to it: the gather timeout's reason names them so the run can
+    // retry once without them (GatherTimeoutText, DungeonRunPolicy.h RitualStep).
+    std::vector<std::pair<std::string, float>> away;
     for (auto& m : task.members)
     {
         Player* bot = ObjectAccessor::FindPlayer(m.guid);
@@ -850,6 +866,8 @@ void LookRitual(ObjectGuid owner, RunTasks& rt, uint32 dt, uint32 nowMs)
         // (Uldaman keepers and Archaedas altars, Dec 4 2026: gathering timed out with the party 1.3-3.5 yd away).
         bool const inRange = bot->GetGameObjectIfCanInteractWith(task.target) == go;
         bool const held = RC::RitualHolds().Holds(GuidKeyCompat(m.guid));
+        if (!inRange && go)
+            away.push_back({m.name, bot->GetDistance(go)});
         if (!inRange)
         {
             o.allReady = false;
@@ -889,9 +907,19 @@ void LookRitual(ObjectGuid owner, RunTasks& rt, uint32 dt, uint32 nowMs)
         }
     }
     ritual::Decision const decision = ritual::Advance(task.state, o, task.members.size(), dt);
-    if (decision.action == ritual::Action::Done || decision.action == ritual::Action::Fail)
+    if (decision.action == ritual::Action::Done)
     {
-        EndRitual(owner, rt, decision.action == ritual::Action::Done, decision.reason, nowMs);
+        EndRitual(owner, rt, true, decision.reason, nowMs);
+        return;
+    }
+    if (decision.action == ritual::Action::Fail)
+    {
+        // The gather timeout names the members that stayed away (uld-full-1200 step 121: Ulrog 23 yd off, and the reason
+        // said only "ritual gathering timed out"); the run policy retries once without them.
+        if (std::strcmp(decision.reason, "ritual gathering timed out") == 0)
+            EndRitual(owner, rt, false, ritual::GatherTimeoutText(away), nowMs);
+        else
+            EndRitual(owner, rt, false, decision.reason, nowMs);
         return;
     }
     if (decision.action != ritual::Action::Use) return;

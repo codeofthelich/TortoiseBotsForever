@@ -445,17 +445,67 @@ bool ai::FightTetherAllowsPoint(PlayerbotAI* ai, Player* bot, float x, float y, 
 
 namespace
 {
-// An active hazard (fire, a ground effect) at the member's feet or at the walk's end: hazard avoidance comes first, the tether waits.
-bool FightTetherHazardNear(PlayerbotAI* ai, Player* bot, float x, float y, float z)
+// An active hazard (fire, a ground effect) covering the member's own feet or the walk's end: hazard avoidance comes first, so a hazard
+// at the feet is no walk at all, while a hazard that covers only the end is shortened out by ShortenOutOfHazards. `atMember` tells the
+// two apart.
+bool FightTetherHazardNear(PlayerbotAI* ai, Player* bot, float x, float y, float z, bool& atMember)
 {
+    atMember = false;
     AiObjectContext* const context = ai->GetAiObjectContext();
     if (!context)
         return false;
     WorldPosition const here(bot);
     WorldPosition const end(bot->GetMapId(), x, y, z);
+    bool found = false;
     for (HazardPosition const& hazard : context->GetValue<std::list<HazardPosition>>("hazards")->Get())
-        if (here.distance(hazard.first) <= hazard.second || end.distance(hazard.first) <= hazard.second)
+    {
+        if (here.distance(hazard.first) <= hazard.second)
+        {
+            atMember = true;
             return true;
+        }
+        if (end.distance(hazard.first) <= hazard.second)
+            found = true;
+    }
+    return found;
+}
+
+// The walk (wx, wy, wz) moved out of the hazards that cover its end: each of them, in the list's order, proposes its edge on the
+// member's side (FightTetherHazardShortPoint), and the first point that no hazard covers and no walk to which crosses one is taken, so
+// the order of the list does not decide whether a usable point is found. False when none is: no walk.
+bool ShortenOutOfHazards(PlayerbotAI* ai, Player* bot, ai::FightTether const& tether, ai::FightTetherMember const& m,
+    float& wx, float& wy, float& wz)
+{
+    AiObjectContext* const context = ai->GetAiObjectContext();
+    if (!context)
+        return false;
+    std::list<HazardPosition> const& hazards = context->GetValue<std::list<HazardPosition>>("hazards")->Get();
+    WorldPosition const end(bot->GetMapId(), wx, wy, wz);
+    for (HazardPosition const& hazard : hazards)
+    {
+        if (end.distance(hazard.first) > hazard.second)
+            continue;
+        float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+        if (!ai::FightTetherHazardShortPoint(tether, m, wx, wy, wz, hazard.first.getX(), hazard.first.getY(), hazard.first.getZ(),
+                hazard.second, ox, oy, oz))
+            continue;
+        WorldPosition const point(bot->GetMapId(), ox, oy, oz);
+        bool blocked = false;
+        for (HazardPosition const& other : hazards)
+            if (point.distance(other.first) <= other.second ||
+                ai::FightTetherSegmentDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), ox, oy, oz,
+                    other.first.getX(), other.first.getY(), other.first.getZ()) <= other.second)
+            {
+                blocked = true;
+                break;
+            }
+        if (blocked)
+            continue;
+        wx = ox;
+        wy = oy;
+        wz = oz;
+        return true;
+    }
     return false;
 }
 }
@@ -502,9 +552,11 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
     float rx = 0.0f, ry = 0.0f, rz = 0.0f;
     FightTetherReference(tether, m, rx, ry, rz);
-    // A hazard at the walk point is no walk; the rejection is still counted below, like a ring's: a point a hazard covers for good
-    // (the bot's own spot in a damaging liquid, the escape action's to leave) must not freeze the walk-back on the same point forever.
-    bool const hazardNear = FightTetherHazardNear(ai, bot, wx, wy, wz);
+    // The hazard covering the walk point, if any: hazard avoidance comes first at the member's own feet, and one that covers only the
+    // point the walk heads for shortens the walk below. The rejection is still counted, like a ring's: a point a hazard covers for
+    // good (the bot's own spot in a damaging liquid, the escape action's to leave) must not freeze the walk-back on the same point.
+    bool hazardAtMember = false;
+    bool const hazardNear = FightTetherHazardNear(ai, bot, wx, wy, wz, hazardAtMember);
     float const dist = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
     if (walked.lastDist > 0.0f && dist > walked.lastDist - kFightTetherHeadwayYd)
         ++walked.noHeadway;
@@ -523,7 +575,12 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
         lastWalk.clear();
     lastWalk[key] = now;
     if (hazardNear)
-        return false;
+    {
+        // Only the walk's end is covered: move it out to the edge of the hazard(s), on the member's side, as long as a point the
+        // tether allows is left clear of every hazard. A hazard at the member's own feet is the escape action's; no point is no walk.
+        if (hazardAtMember || !ShortenOutOfHazards(ai, bot, tether, m, wx, wy, wz))
+            return false;
+    }
     // #1088 r3: a walk into a creature keep-out ring is never made (the host's PartyWalkAllowed refuses it too, the single check
     // point of both leash walks). The veto comes after the headway and the throttle on purpose: a blocked point is a walk that makes
     // no headway, so the existing direct walk (the reference's own spot, tried after kFightTetherDirectAfterWalks) and the backoff

@@ -2,6 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace TortoiseBots { namespace run { namespace tasks { namespace ritual {
 constexpr std::uint32_t kGatherMs = 60000;
@@ -118,5 +122,23 @@ inline void Used(State& s, std::size_t required)
 {
     ++s.used;
     if (s.used == required) s.phase = Phase::Confirm;
+}
+
+// The gather's timeout reason, naming the members that stayed away from the altar and how far from it they stood:
+// "ritual gathering timed out (not at the altar: Ulrog 22.7 yd, Ulhun 30.1 yd)". The run policy parses the names
+// between the parentheses for its one retry without them (DungeonRunPolicy.h RitualGatherNames/RitualStep).
+inline std::string GatherTimeoutText(std::vector<std::pair<std::string, float>> const& away)
+{
+    if (away.empty())
+        return "ritual gathering timed out";
+    std::string text = "ritual gathering timed out (not at the altar: ";
+    for (std::size_t i = 0; i < away.size(); ++i)
+    {
+        char yd[32];
+        std::snprintf(yd, sizeof yd, "%.1f", away[i].second);
+        text += (i ? ", " : "") + away[i].first + " " + yd + " yd";
+    }
+    text += ")";
+    return text;
 }
 }}}}

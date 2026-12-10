@@ -92,6 +92,21 @@ class FreeGrindTargetWiringTest(unittest.TestCase):
 
 TRAVEL = (ROOT / "ai/playerbot/TravelMgr.cpp").read_text()
 DENY = "GrindPreyDenied(GetEntry())"
+QUEST_VALUES = (ROOT / "ai/playerbot/strategy/values/QuestValues.cpp").read_text()
+
+
+class NeedForQuestObjectiveWiringTest(unittest.TestCase):
+    """The quest exception (#1074) matches only the creature's own objective.
+
+    NeedForQuestValue asks the travel manager per unfinished objective; a search over
+    QuestAllObjective returns every objective's creatures, so a creature of a finished
+    objective counted as fair prey while any other objective of that quest was open.
+    """
+
+    def test_the_destination_search_uses_the_objective_s_own_purpose(self):
+        calculate = body(QUEST_VALUES, "bool NeedForQuestValue::Calculate()", "\n}\n")
+        self.assertIn("QuestObjectivePurposeBit(objective)", calculate)
+        self.assertNotIn("TravelDestinationPurpose::QuestAllObjective", calculate)
 
 
 class GrindDenyWiringTest(unittest.TestCase):

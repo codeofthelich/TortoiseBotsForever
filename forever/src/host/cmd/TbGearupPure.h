@@ -180,6 +180,17 @@ inline Role OrderedRoleFor(uint8_t wantedOrder, bool bearKit)
     }
 }
 
+// The role order gearup reads: the stored forced role first (a hired companion's role, and what the combat AI reads for IsTank/IsHeal), a
+// single BOT_ROLE_* code (1, 2 or 4), else the `.tb` role order. `storedRole` is 0 for none and may hold more than one bit; only a single
+// tank, healer or dps code is an order. A stored dps code does not outrank the bear kit: a level 10-19 feral played as a bear has no Cat
+// Form, so the kit's tank role wins unless the player gave its own `.tb role dps` (an explicit order stays an order).
+inline uint8_t GearupRoleCode(uint8_t storedRole, uint8_t orderedRole, bool bearKit)
+{
+    if (storedRole == 4 && bearKit)
+        return orderedRole;
+    return storedRole == 1 || storedRole == 2 || storedRole == 4 ? storedRole : orderedRole;
+}
+
 // The role a character is geared for. `asked` is what the command named (None for nothing): a tank or healer word stands as typed, `melee`
 // and `caster` are explicit, `ranged` is a hunter's kit (and the old caster reading for every other class), and `dps` is the class's own
 // damage role: the spec tab's when that is a damage role, else the class default. With no word the forced role (`forced`, tank or healer
@@ -282,10 +293,11 @@ inline bool MeleePrefersAgility(uint8_t playerClass)
     return playerClass == 4 || playerClass == 11;
 }
 
-// Whether the spells a class (and spec tab, -1 = unknown) casts are of the school a +damage stat names (the ItemModType 85-89 ids). Frost
-// damage adds nothing to a shadow priest or a fire mage, so a school the spec does not cast is worth 0. Mage: arcane, fire, frost by tab;
-// warlock: shadow and fire (every tree keeps Immolate up); priest: shadow; shaman: fire and nature; druid: nature and arcane. With no tab the
-// class's schools all count; an unknown class (0) has none.
+// Whether the spells a class (and spec tab, -1 = unknown) casts are of the school a +damage stat names (the ItemModType 85-89 ids). The
+// spec's own school counts full; a school the class casts but the spec only as a side spell counts half (a mage's rotations keep a side
+// school: ArcaneMageStrategy frostbolt and blizzard, FireMageStrategy frostbolt, FrostMageStrategy flamestrike); a school the class never
+// casts is worth 0. Mage: arcane, fire, frost by tab; warlock: shadow and fire (every tree keeps Immolate up); priest: shadow; shaman:
+// fire and nature; druid: nature and arcane. With no tab the class's schools all count; an unknown class (0) has none.
 inline bool ClassCastsSchool(uint8_t playerClass, uint8_t type, int specTab = -1)
 {
     switch (playerClass)
@@ -375,7 +387,9 @@ inline int32_t StatWeight(Role role, uint8_t type, uint8_t playerClass = 0, int 
         case StatNatureDamage:
         case StatFrostDamage:
         case StatShadowDamage:
-        case StatArcaneDamage: return ClassCastsSchool(playerClass, type, specTab) ? 4 : 0;   // one school of the caster's spells
+        case StatArcaneDamage:
+            // The spec's own school is full weight, a school the class casts as a side spell half, a school it never casts 0.
+            return ClassCastsSchool(playerClass, type, specTab) ? 4 : (ClassCastsSchool(playerClass, type, -1) ? 2 : 0);
         case StatHit: return 6;            // the generic hit and crit ratings are the spell ones on a caster
         case StatCrit: return 6;
         case StatSpirit: return 3;

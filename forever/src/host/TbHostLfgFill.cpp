@@ -91,6 +91,16 @@ State& S()
 }
 } // namespace
 
+// #1029 follow-up #5: the fill's own claims, read by the orders' spec guard (h3::RoleHeldByFeature in TbOrders.cpp).
+bool FillHoldsBot(ObjectGuid const& guid)
+{
+    for (auto const& [key, entry] : S().entries)
+        for (Claim const& claim : entry.claims)
+            if (claim.bot == guid)
+                return true;
+    return false;
+}
+
 // The core's own switch (#1079), read at config load (LoadConfig) rather than on every ask: the fill asks it for every
 // slot and TryForm asks it per search, and a config without the key would warn on every ask (Config.cpp:345). The pinned
 // core defaults it on; an older core without the key keeps the default.

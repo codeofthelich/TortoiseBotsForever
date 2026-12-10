@@ -254,7 +254,7 @@ def check_conf_defaults():
     pins = {
         "TortoiseBots.Player.AddonHint": "0",
         "TortoiseBots.Player.AddonHintDelay": "45",
-        "TortoiseBots.Player.AddonHintUrl": '"https://github.com/TortoiseBots/TortoiseBotsForeverManager/releases"',
+        "TortoiseBots.Player.AddonHintUrl": '"https://gitlab.com/tortoisebots/TortoiseBotsForeverManager/-/releases"',
     }
     for key, value in pins.items():
         if not re.search(rf"^{re.escape(key)}\s*=\s*{re.escape(value)}$", conf, re.M):
@@ -270,7 +270,7 @@ def check_conf_defaults():
                 "GetIntDefault(kKeyDelay, kDefaultDelaySeconds)",
                 "GetStringDefault(kKeyUrl, kDefaultUrl)",
                 "kDefaultDelaySeconds = 45",
-                'kDefaultUrl = "https://github.com/TortoiseBots/TortoiseBotsForeverManager/releases"'):
+                'kDefaultUrl = "https://gitlab.com/tortoisebots/TortoiseBotsForeverManager/-/releases"'):
         if pin not in host:
             raise AssertionError(f"TbHostAddonHint.cpp lost its conf read `{pin}`")
 

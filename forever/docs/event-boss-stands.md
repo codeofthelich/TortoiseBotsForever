@@ -1,6 +1,6 @@
 # Summoned Stratholme boss stands and the Gandling gap
 
-The [review decision](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7440778163)
+The [review decision](https://gitlab.com/tortoisebots/TortoiseBotsForever/-/merge_requests/864)
 authorizes plain tank/melee/ranged coverage for Timmy and Ramstein, without special
 tactics, and retains Gandling as a visible gap. The additive migration is
 `2026_12_05_91_tortoisebots_stratholme_event_stands.sql`; no applied migration changes.

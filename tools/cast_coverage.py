@@ -14,10 +14,13 @@ forever/data/spell-audit/class-spells.csv: lines starting with # are comments; t
 a class id, or `common` for spells any class may have), `name` (or `spell_name`) and `spell_ids` (ids separated by `;`,
 or a single `spell_id`). A listed spell counts as cast when any of its ids was cast (a name alone matches by name).
 Each class then also lists the listed spells that were never cast, and a listed class with no Cast row at all is named
-with all its spells. Without the option only the cast spells are listed.
+with all its spells. Without the option only the cast spells are listed. A `--class` or `--min-level` filter that leaves
+no row prints one notice line (the files do hold Cast rows) and still draws the report, with the class's never-cast list
+when `--known-spells` is given; the no-Cast-rows error is kept for files that hold no Cast row at all.
 
 Reads the files as written by the engine (time, bot, event, position, race, class, level, info1..info5).
-Exit codes: 0 done, 2 a file could not be read, holds no Cast row, or the --known-spells file has no usable row.
+Exit codes: 0 done, 2 a file could not be read, the files hold no Cast row at all, or the --known-spells file has no
+usable row.
 """
 import argparse
 import csv
@@ -91,11 +94,14 @@ def parse_rows(lines):
 
 
 def collect(paths, class_filter=None, min_level=0):
+    """(stats, total_rows, seen_rows): total_rows passed the filters, seen_rows is every parsed Cast row."""
     stats = defaultdict(lambda: defaultdict(SpellStats))  # (class_id, spec) -> (spell_id, name) -> SpellStats
     total_rows = 0
+    seen_rows = 0
     for path in paths:
         with open(path, newline="", encoding="utf-8", errors="replace") as handle:
             for (bot, class_id, level, spec, _role, spell_id, name, rank, target, in_combat, count) in parse_rows(handle):
+                seen_rows += 1
                 if class_filter and class_id != class_filter:
                     continue
                 if level < min_level:
@@ -109,7 +115,7 @@ def collect(paths, class_filter=None, min_level=0):
                 entry.targets[target] += count
                 if in_combat:
                     entry.combat_casts += count
-    return stats, total_rows
+    return stats, total_rows, seen_rows
 
 
 def parse_ids(text):
@@ -209,7 +215,7 @@ def main(argv=None):
             print(f"unknown class: {args.cls}", file=sys.stderr)
             return 2
     try:
-        stats, total_rows = collect(args.files, class_filter, args.min_level)
+        stats, total_rows, seen_rows = collect(args.files, class_filter, args.min_level)
         known = load_known(args.known_spells) if args.known_spells else None
         if class_filter and known is not None:
             known = {k: v for k, v in known.items() if k == class_filter or k == "common"}
@@ -220,9 +226,18 @@ def main(argv=None):
         print(f"{args.known_spells}: no usable rows (needs a `class` column, a `name` or `spell_name` column and a "
               "`spell_ids` or `spell_id` column; lines starting with # are comments)", file=sys.stderr)
         return 2
-    if not total_rows:
+    if not seen_rows:
         print("no Cast rows found (is AiPlayerbot.CastEvents = 1 and bot_events.csv allowed?)", file=sys.stderr)
         return 2
+    if not total_rows:
+        # The files do hold Cast rows; only the filters left nothing. Say so and draw the empty report.
+        if class_filter:
+            class_text = CLASS_NAMES.get(class_filter, f"class{class_filter}")
+            print(f"no Cast rows for {class_text.capitalize()} (class={class_text} min-level={args.min_level}; "
+                  f"{seen_rows} Cast rows for other bots)")
+        else:
+            print(f"no Cast rows for the filters (class=any min-level={args.min_level}; "
+                  f"{seen_rows} Cast rows for other bots)")
     sys.stdout.write(render(stats, known))
     return 0
 

@@ -49,8 +49,11 @@ class PureRule(unittest.TestCase):
 class GateWiring(unittest.TestCase):
     def test_both_alignment_gates_ask_the_override(self):
         gates = read(GATES)
-        self.assertEqual(gates.count("TortoiseBots::spelltarget::TargetsEnemy(spellInfo->Id, spellInfo->IsPositive())"), 2,
-                         "both target-alignment gates must route the core's answer through the override")
+        # The two target-alignment gates must route the core's answer through
+        # the override; other guards (the #1119 reflect guard) ask it too.
+        self.assertGreaterEqual(
+            gates.count("TortoiseBots::spelltarget::TargetsEnemy(spellInfo->Id, spellInfo->IsPositive())"), 2,
+            "both target-alignment gates must route the core's answer through the override")
         # The raw core answer may not decide a gate any more: that is the bug.
         self.assertNotRegex(gates, r"const bool positiveSpell = IsPositiveSpell\(")
 

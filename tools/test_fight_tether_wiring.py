@@ -8,6 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 REACH_CPP = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
 REACH_H = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
+POLICY = (ROOT / "ai/playerbot/policy/combat/FightTetherPolicy.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 DPS = (ROOT / "ai/playerbot/strategy/values/DpsTargetValue.cpp").read_text()
 HUNTER = (ROOT / "ai/playerbot/strategy/hunter/HunterActions.cpp").read_text()
@@ -176,16 +177,88 @@ class FightTetherWiringTest(unittest.TestCase):
 
     def test_walk_back_waits_for_hazard_avoidance(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
-        self.assertLess(sup.index("FightTetherWalkBack("), sup.index("FightTetherHazardNear(ai, bot, wx, wy, wz)"))
+        self.assertLess(sup.index("FightTetherWalkBack("), sup.index("FightTetherHazardNear(ai, bot, wx, wy, wz"))
         self.assertLess(sup.index("FightTetherHazardNear("), sup.index("lastWalk[key] = now;"))
         helper = body(REACH_CPP, "bool FightTetherHazardNear(")
         self.assertIn('"hazards"', helper)
-        self.assertIn("here.distance(hazard.first) <= hazard.second || end.distance(hazard.first) <= hazard.second", helper)
+        self.assertIn("here.distance(hazard.first) <= hazard.second", helper)      # the member's own feet ...
+        self.assertIn("end.distance(hazard.first) <= hazard.second", helper)      # ... and the walk's end
+        self.assertIn("atMember = true;", helper)                                 # the two are told apart
+        self.assertNotIn("sPlayerbotAIConfig", helper)                            # no key of its own: the tether's read gates it
         # A hazard-blocked point still counts in the headway (the direct walk and the backoff engage): the veto comes after them,
         # like the ring's, and before the target hold.
         self.assertLess(sup.index("bool const hazardNear = FightTetherHazardNear("), sup.index("++walked.noHeadway"))
         self.assertLess(sup.index("++walked.noHeadway"), sup.index("if (hazardNear)"))
         self.assertLess(sup.index("if (hazardNear)"), sup.index("walked.holdOn = true;"))
+
+    def test_a_hazard_at_the_walks_end_shortens_it_and_one_at_the_feet_does_not_walk(self):
+        # #1141: a fire on the tank's spot held a far healer from healing. When only the walk's end is covered, the walk stops at the
+        # hazard's edge on the member's side (the policy's FightTetherHazardShortPoint, tested in the policy test); at the member's
+        # own feet hazard avoidance comes first: no walk, as before.
+        self.assertIn("inline bool FightTetherHazardShortPoint(", POLICY)
+        self.assertEqual(REACH_CPP.count("FightTetherHazardShortPoint("), 1)     # one caller: the hazard sweep
+        sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        self.assertLess(sup.index("if (!ReadFightTether(ai, bot, tether, m))"), sup.index("ShortenOutOfHazards("))
+        self.assertIn("if (hazardAtMember || !ShortenOutOfHazards(ai, bot, tether, m, wx, wy, wz)", sup)
+        shorten = sup.index("ShortenOutOfHazards(ai, bot, tether, m, wx, wy, wz")
+        # The ring and live-mine veto runs on the shortened point, and the target hold only after a walk is really made.
+        for later in ("EndPointRinged(ai, wx, wy, wz, nullptr, false)", "StandPullWalkEntersMineRing(bot, wx, wy, wz)",
+                      "walked.holdOn = true;"):
+            self.assertLess(shorten, sup.index(later))
+        # Every hazard covering the end proposes its own edge, and a point still covered by any hazard is passed over: two fires
+        # on the way do not make the outcome depend on the order they are read in.
+        helper = body(REACH_CPP, "bool ShortenOutOfHazards(", "\n}\n")
+        self.assertIn("end.distance(hazard.first) > hazard.second", helper)      # only hazards covering the end propose a point
+        self.assertIn("ai::FightTetherHazardShortPoint(tether, m, wx, wy, wz", helper)
+        self.assertIn("point.distance(other.first) <= other.second", helper)     # checked against every hazard ...
+        self.assertIn("FightTetherSegmentDistance(bot->GetPositionX()", helper)  # ... and so is the way to the point
+        self.assertIn("if (blocked)", helper)
+        self.assertIn("wx = ox;", helper)
+        self.assertNotIn("sPlayerbotAIConfig", helper)
+
+    def test_the_pick_stops_where_the_walk_stops_and_melee_keeps_the_bound(self):
+        # #1141: a pick at bound + reach was picked, the walk refused it and the unit was held 8 s. The pick uses the walk back's own
+        # edge for ranged and healer members; a melee member's walk is the chase's, to the bound itself.
+        fn = body(POLICY, "inline bool FightTetherMayReach(", "\n    }\n")
+        self.assertIn("std::max(1.0f, bound - kFightTetherEdgeMarginYd)", fn)
+        self.assertIn("m.role == FightTetherRole::Melee ? bound :", fn)
+        self.assertIn("std::max(0.0f, reachYd)", fn)
+        walk = body(POLICY, "inline bool FightTetherWalkBack(", "\n    }\n")
+        self.assertIn("std::max(1.0f, bound - kFightTetherEdgeMarginYd)", walk)  # the edge the pick follows
+
+    def test_the_chase_fallback_asks_the_tether_before_it_chases(self):
+        # #1141: the core chase at the end of MoveIntoRange was the one walk no tether check covered.
+        fn = body(REACH_H, "virtual bool MoveIntoRange(Unit* target, float distance)", "\n        }\n")
+        self.assertEqual(fn.count("ChaseTo("), 1)
+        self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, range)"), fn.index("ChaseTo(target, distance"))
+        # The hold is asked with the full reach (the pick's measure), not the chase's stop distance.
+        self.assertNotIn("FightTetherReachHeld(ai, bot, target, distance)", fn)
+        # Only a hostile chase: a healer's walk to its patient is not held by the hostile pick's envelope.
+        self.assertIn("if (!sServerFacade.IsFriendlyTo(bot, target))", fn)
+        # And the chase's own end for a far or out-of-sight unit is that unit's spot (ChaseTo hands it to a walk there). The bound is
+        # asked first and the sight ray only for a spot outside it: with the tether off the chase pays no second ray.
+        self.assertLess(fn.index("FightTetherAllowsPoint(ai, bot, target->GetPositionX()"),
+                        fn.index("IsWithinLOSInMap(target"))
+        self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, range)"),
+                        fn.index("FightTetherAllowsPoint(ai, bot, target->GetPositionX()"))
+        self.assertIn("botPosition.distance(targetPosition) > sPlayerbotAIConfig.sightDistance", fn)  # ChaseTo's own measure
+        self.assertIn("!bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS)", fn)
+        hold = body(REACH_CPP, "bool ai::FightTetherHoldsTarget(")
+        self.assertLess(hold.index("if (!ReadFightTether("), hold.index("FightTetherMayReach("))
+
+    def test_both_keys_off_leave_every_new_path_unreached(self):
+        # Both keys off (AiPlayerbot.DungeonRunFightTetherYd = 0, AiPlayerbot.AvoidCreatureAuras = 0) must stay a no-op: the read
+        # returns before any tether rule runs, and none of the three changes reads AutoCc or StandPullPreCc.
+        read = body(REACH_CPP, "bool ReadFightTether(PlayerbotAI* ai, Player* bot, ai::FightTether& tether, ai::FightTetherMember& m)")
+        self.assertIn("sPlayerbotAIConfig.dungeonRunFightTetherYd <= 0.0f", read)
+        self.assertNotIn("avoidCreatureAuras", read)
+        sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        fn = body(REACH_H, "virtual bool MoveIntoRange(Unit* target, float distance)", "\n        }\n")
+        self.assertNotIn("avoidCreatureAuras", fn)
+        for text in (sup, fn, body(POLICY, "inline bool FightTetherMayReach(", "\n    }\n"),
+                     body(POLICY, "inline bool FightTetherHazardShortPoint(", "\n    }\n")):
+            for key in ("dungeonRunAutoCc", "dungeonRunStandPullPreCc"):
+                self.assertNotIn(key, text)
 
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())

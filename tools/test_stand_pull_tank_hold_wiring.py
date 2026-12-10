@@ -76,9 +76,9 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);", walk)
         # ... and the host drops it at execution when the hold is no longer the run's live one, before it resets anything
         run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", run)
+        self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
         self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
-        self.assertLess(run.index("DungeonRun::StandHoldWalkLive("), run.index("ai->Reset();"))
+        self.assertLess(run.index("StandHoldWalkLiveFor(bot, o)"), run.index("ai->Reset();"))
         # the reset keeps the tank's pull handoff (current target, attack target, selection) for that walk only
         self.assertIn("keepHandoff = come.reset && o.standHoldToken && bot->IsInCombat()", run)
         self.assertLess(run.index("handoffTarget = "), run.index("ai->Reset();"))
@@ -94,6 +94,32 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         # #1028 put the patrol read and the lap it feeds in one guarded block: both stay as the step read left them.
         self.assertIn("if (!left)\n        {\n            u.patrols = o.ownWaypoint || o.followsWaypointLeader;\n"
                       "            u.cycleMs = o.cycleMs;", fn)
+
+    def test_a_stale_stand_walk_neither_cancels_the_interrupt_nor_an_errand(self):
+        # #1108: a queued stand walk whose hold is gone is dropped before Run, like a stale sight move: no interrupt, no errand, fail:cancelled.
+        loop = body(ORDERS, "Order order = std::move(rec->second.queue.front());", "rec->second.ring.Push(")
+        self.assertIn("staleHoldWalk", loop)
+        self.assertIn('order.verb == "come" && order.standHoldToken != 0', loop)
+        self.assertIn("!StandHoldWalkLiveFor(bot, order)", loop)
+        # its dropped-interrupt expression answers 0 before any other order's pending interrupt is cancelled
+        drop = loop[loop.index("droppedInterrupt"):]
+        self.assertLess(drop.index("staleHoldWalk"), drop.index("tactics::CancelPendingInterrupt(bot)"))
+        self.assertIn("staleSightMove || staleHoldWalk ? 0", drop)
+        # neither errand is cancelled for it
+        for errand in ("tbhost::prof::CancelOrderErrand(bot)", "tbhost::ride::CancelOrderErrand(bot)"):
+            self.assertIn("!staleHoldWalk", loop[loop.index(errand) - 120:loop.index(errand)])
+        # it runs nothing and keeps the word the run's answer relies on
+        self.assertIn('staleHoldWalk ? "fail:cancelled"', loop)
+        # Run() itself still answers a stale walk through the same check
+        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
+        self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
+
+    def test_the_stale_walk_check_is_the_holds_liveness_on_bot_s_run(self):
+        fn = body(ORDERS, "bool StandHoldWalkLiveFor(Player* bot, Order const& o)")
+        self.assertIn("run::RunRec* const holdRec = RunOf(bot);", fn)
+        self.assertIn("holdRec->leader == bot->GetGUID()", fn)
+        self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", fn)
 
     def test_the_hold_leash_is_asked_in_both_tank_paths(self):
         # fu-holdleash: a sweeping hold's own leash on the tank, after the stand-pull hold in the tank's reach, and in the per-tick

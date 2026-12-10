@@ -98,6 +98,16 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category);
 // hand carries one of the table's own weapon enchantments (`auraId` 0; a rogue poison or a shaman imbue does not count).
 bool Held(Player* bot, ai::raidcons::Category category, std::uint32_t& auraId);
 
+// Whether the open-world levelling food is held back right now (#1074 follow-up): a core with the food's item and spell but
+// no Well Fed XP-boost script never grants the boost, so one meal buys a 30 s wait and then a 10 min hold of the whole food
+// category, logged once per bot. Keeps the bot's watch up to date; false off the open-world levelling path's own gates (a
+// caller asks it only after them).
+bool LevellingFoodHeld(Player* bot);
+
+// Records that the bot ate a levelling meal now (ApplyFree after its cast, the action's bag path after its use): the missing
+// boost's 30 s wait starts here.
+void NoteLevellingMeal(Player* bot);
+
 // The categories due on this bot, as the table's words (flask, battle, guardian, food, weapon, scroll), in that order:
 // what `.tb state` prints as `consmiss=`. Empty while the feature is off, every category's map gate refuses, the bot is
 // dead or in combat, or it has no role. The food category may be due in the open world for a levelling bot, every role

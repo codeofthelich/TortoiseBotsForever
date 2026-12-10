@@ -1,7 +1,7 @@
 #pragma once
 
-// Per-merge build version (<UTC date>-v<N>) stamped by
-// .github/workflows/generate-changelog.yml into the root VERSION file.
+// Release version stamped by the GitLab release job
+// (.gitlab-ci.yml) into the root VERSION file.
 // The CMake build defines TORTOISEBOTS_BUILD_VERSION from that file and
 // falls back to "dev" for checkouts without it; keep the same default here
 // so static analysis and any TU compiled without the define still build.
@@ -58,9 +58,9 @@ inline std::string CoreRevisionDate()
 // `.bot about`. This is the program's Appropriate Legal Notice under
 // AGPL-3.0 section 5(d); modified versions must keep displaying it.
 constexpr char const* kModuleAuthor = "Sagiroth";
-constexpr char const* kModuleSourceUrl = "https://github.com/Sagiroth/TortoiseBots";
+constexpr char const* kModuleSourceUrl = "https://gitlab.com/tortoisebots/TortoiseBots";
 constexpr char const* kModuleLicence = "AGPL-3.0";
-constexpr char const* kAddonSourceUrl = "https://github.com/Sagiroth/TortoiseBotsManager";
+constexpr char const* kAddonSourceUrl = "https://gitlab.com/tortoisebots/TortoiseBotsManager";
 
 // Addon protocol levels sent as TBM:PROTO, separate from release numbers:
 // the level this module speaks and the lowest TortoiseBotsManager level it

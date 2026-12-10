@@ -38,7 +38,7 @@ char const* const kFlag = "addon-hint";
 char const* const kKeyEnabled = "TortoiseBots.Player.AddonHint";
 char const* const kKeyDelay = "TortoiseBots.Player.AddonHintDelay";
 char const* const kKeyUrl = "TortoiseBots.Player.AddonHintUrl";
-char const* const kDefaultUrl = "https://github.com/TortoiseBots/TortoiseBotsForeverManager/releases";
+char const* const kDefaultUrl = "https://gitlab.com/tortoisebots/TortoiseBotsForeverManager/-/releases";
 int32 const kDefaultDelaySeconds = 45;
 
 // Same DDL as forever/sql/characters/2026_11_24_10_tb_player_flag.sql: run
