@@ -100,6 +100,13 @@ See [Dungeon run leader](dungeon-run-leader.md) for the full command set and rou
 - **The rule engine runs on five-man and raid maps; the rows decide what a fight does.** The shared kinds (interrupt, kill-first, hold and gate holds, linked death, damage holds, freeze, flee, dispel ranking, tank swap, taunt-after, tank post, stand seats, use object, seek, spread, burn mana, ranged-only, anchor, heal reserve, protection potion and threat caps) are in the build. Deadmines, Uldaman, Zul'Farrak, Scholomance, Stratholme, Ragefire Chasm and Wailing Caverns ship interrupt, kill-first, stay-behind, avoid-cast and stand-seat rows. Raid boss rows arrive with the per-raid work; until then a raid has no rows, so no rule fires and there is no Patchwerk role yet. See [Boss tactics](boss-tactics.md).
 - Two player orders do exist: `.bot raid tankface` steps the tank the boss is holding one pull away from the raid so the boss's front turns off it, and `.bot raid douse` uses the Eternal or Aqual Quintessence on a rune within 5 yards of the bot. `.bot raid status` reads back the raid work a bot runs. The automatic boss rules, the automatic rune walk and douse triggers remain absent; see [Party Actions](commands/party-actions.md#raid-tactics).
 
+## Dungeon guides
+
+The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has a full-run proof also has a guide:
+
+- [Razorfen Downs](dungeons/razorfen-downs.md): the three legs, the 59 pulls and the three bosses, proven at level 40.
+- [Zul'Farrak](dungeons/zulfarrak.md): the ten areas, seven bosses and the pyramid event, proven at level 48.
+
 ## Turtle content
 
 The [dungeon reference](dungeon-reference.md) is written for ForeverCore and lists the Forever plans and creature entries. Turtle raid guides and Turtle custom raids do not apply to ForeverCore.

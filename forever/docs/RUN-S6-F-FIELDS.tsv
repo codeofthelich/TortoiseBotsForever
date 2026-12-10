@@ -189,6 +189,7 @@ keyNpcRead	2498	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's
 keyNpcAlive	2499	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 keyNpcGuid	2500	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 keyNpcCorpse	2500	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
+keyNpcInCombat	2552	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 keyNpcName	2501	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 escortAttackers	2137	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
 escortAttackersRead	2138	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
