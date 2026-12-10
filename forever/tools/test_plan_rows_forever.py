@@ -6361,6 +6361,159 @@ def test_dire_maul_west_group21_first():
     return errors
 
 
+DMW_FULL_RESTS_FIX = '2026_12_10_52_tortoisebots_plan_dire_maul_west_full_rests.sql'
+
+
+def test_dire_maul_west_full_rests():
+    """The dmw-fall-1942 live run (2026-12-10): both losses came neither from the route nor from reaching a row but from a pull right
+    after a hard fight. Step 79 (pull group 18) ended at party min 43 %; step 80 (pull group 19: 14398, 11470, 11469, 2 x 11476)
+    rested 8 s and wiped at once (Sorcerer 11470 x2, Seether 11469), and after the wipe's revive and a full rest the same pull
+    passed at 20 %. Its second try ended at 20 %, and 21 s later step 87 (pull group 29, the stand pull from seq 86) lost four of
+    the party to Eldreth Spirit 11472 within 45 s. The fix gives both pulls a `rest` row to the full lines (flag 1048576,
+    kPlanFlagRestFull): seq 80 at the seq 78 point on the lower floor, 56.6 yd flat from the nearest group 19 unit, and seq 85 (the
+    row before the seq 86 stand) at its own point. Group 19's row and its five unit rows move to seq 81 and the seq 81 approach move
+    is dropped, so no step is added or removed. Checks the rows, that nothing else moves, the rest points' clearances, the hops,
+    the plan header and idempotence."""
+    path = os.path.join(ROOT, 'sql', 'world', DMW_FULL_RESTS_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_FULL_RESTS_FIX} is missing']
+    steps, units = final_plan('dire_maul_west')
+    before_steps, before_units = final_plan('dire_maul_west', skip='full_rests')
+    errors = []
+
+    def chk(seq, **want):
+        row = steps.get((0, seq))
+        if row is None:
+            errors.append(f'leg 0 seq {seq} is missing')
+            return
+        for col, val in want.items():
+            if col in ('x', 'y', 'z', 'radius'):
+                ok = abs(float(row[col]) - float(val)) < 1e-6
+            elif col in ('entry', 'item', 'param', 'flags', 'timeout_s'):
+                ok = int(row[col]) == int(val)
+            else:
+                ok = str(row[col]) == str(val)
+            if not ok:
+                errors.append(f'leg 0 seq {seq} {col} = {row[col]!r}, want {val!r}')
+
+    chk(80, kind='rest', entry=0, x=22.067, y=453.333, z=-23.057, radius=0, item=0, param=0, flags=1048576, timeout_s=0,
+        entries='', comment='rest to the full lines before pull group 19 (dmw-fall-1942)')
+    chk(81, kind='pull', entry=0, x=46.56, y=507.82, z=-3.57, radius=5.0, item=0, param=0, flags=0, timeout_s=0,
+        entries='11476,11470,14398,11469', comment='pull group 19; after a full rest (dmw-fall-1942)')
+    chk(85, kind='rest', entry=0, x=79.628, y=451.385, z=-3.518, radius=0, item=0, param=0, flags=1048576, timeout_s=0,
+        entries='', comment='rest to the full lines before pull group 29 (dmw-fall-1942)')
+    chk(86, kind='move', entry=0, x=84.985, y=449.762, z=-3.518, radius=0, item=0, param=0, flags=0, timeout_s=0,
+        entries='', comment='approach path')
+    chk(87, kind='pull', x=104.77, y=469.17, z=-4.4, radius=17.0, param=30, flags=8192,
+        comment='pull group 29; stand pull from seq 86')
+
+    def rows_at(snapshot, seq):
+        return sorted((int(u['idx']), int(u['entry']), float(u['x']), float(u['y']), float(u['z']), u['role'], u['comment'])
+                      for u in snapshot if int(u['leg']) == 0 and int(u['seq']) == seq)
+
+    if rows_at(units, 80):
+        errors.append(f'leg 0 seq 80 still has unit rows {rows_at(units, 80)} (it is the rest now)')
+    if rows_at(units, 81) != rows_at(before_units, 80):
+        errors.append(f'leg 0 seq 81 unit rows are {rows_at(units, 81)}, want the old seq 80 rows {rows_at(before_units, 80)}')
+
+    # Only leg 0 seq 80, 81 and 85 and the pull's own unit rows move: every other row is the plan without the file.
+    touched = {(0, q) for q in (80, 81, 85)}
+    for key in sorted(set(steps) | set(before_steps)):
+        if key in touched:
+            continue
+        if steps.get(key) != before_steps.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed, but the migration touches leg 0 seq 80, 81 and 85 only')
+    key_of = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    after = {key_of(u): u for u in units}
+    prior = {key_of(u): u for u in before_units}
+    for key in sorted(set(after) | set(prior)):
+        if key[0] == 0 and key[1] in (80, 81):
+            continue
+        if after.get(key) != prior.get(key):
+            errors.append(f'unit {key} changed, but the migration writes the unit rows of leg 0 seqs 80 and 81 only')
+
+    leg0 = sorted(q for (l, q) in steps if l == 0)
+    if leg0 != list(range(len(leg0))):
+        errors.append(f'leg 0 seqs are not 0..{len(leg0) - 1}')
+    if len(steps) != 480 or sum(1 for r in steps.values() if r['kind'] == 'pull') != 84 or len(units) != 264:
+        errors.append(f'the plan is {len(steps)} steps, {sum(1 for r in steps.values() if r["kind"] == "pull")} pull groups, '
+                      f'{len(units)} unit rows (want 480, 84, 264: no step added or dropped)')
+
+    # Each pull is entered from a rest row to the full lines: seq 80 right before group 19's pull at seq 81, seq 85 before the stand
+    # at seq 86 of group 29's stand pull. No rest row carries any flag but kPlanFlagRestFull (DungeonPlanPolicy.h).
+    for seq, what in ((80, 'pull group 19'), (85, 'pull group 29')):
+        row = steps[(0, seq)]
+        if row['kind'] != 'rest':
+            errors.append(f'leg 0 seq {seq} is {row["kind"]!r}, not the rest row before {what}')
+        elif int(row['flags']) != 1048576:
+            errors.append(f'leg 0 seq {seq} flags = {row["flags"]}, want 1048576 (kPlanFlagRestFull) alone')
+    for seq in leg0:
+        if steps[(0, seq)]['kind'] == 'rest' and int(steps[(0, seq)]['flags']) != 1048576:
+            errors.append(f'leg 0 seq {seq} is a rest row with flags {steps[(0, seq)]["flags"]} (only 1048576 is allowed)')
+    if steps[(0, 81)]['kind'] != 'pull':
+        errors.append('leg 0 seq 81 is not the group 19 pull (the rest sits right before it)')
+
+    # The lower-floor rest stands out of group 19 (>= 40 yd 3D) and the seq 85 rest out of group 29 (>= 22 yd 3D); each rest is
+    # also within the loader's 60 yd of the point the party walks to next, so the row does not turn either pull into a long walk.
+    for rest_seq, pull_seq, want, nxt in ((80, 81, 40.0, (46.56, 507.82)), (85, 87, 22.0, (84.985, 449.762))):
+        rest = tuple(float(steps[(0, rest_seq)][c]) for c in 'xyz')
+        own = [tuple(float(u[c]) for c in 'xyz') for u in units if int(u['leg']) == 0 and int(u['seq']) == pull_seq]
+        if not own:
+            errors.append(f'leg 0 seq {pull_seq} has no unit rows')
+        for at in own:
+            d = math.dist(rest, at)
+            if d < want:
+                errors.append(f'the seq {rest_seq} rest is {d:.1f} yd from a seq {pull_seq} unit (want {want:.0f} or more)')
+        d = math.hypot(rest[0] - nxt[0], rest[1] - nxt[1])
+        if d > 60.0:
+            errors.append(f'the seq {rest_seq} rest is {d:.1f} yd flat from {nxt} (want 60 or less)')
+
+    # Hops: no pair of consecutive leg 0 rows from seq 78 to 88 that is not a pull row's hop is over the loader's 60 yd, and the
+    # move-to-move hops over the stretch stay as many as before. Seq 81's via point is already one (78 -> 81, 69.2 yd) and the
+    # deletion merges it into 78 -> 82 (71.4 yd): still one, so the file adds no new long hop.
+    def long_moves(snapshot):
+        last = None
+        out = []
+        for q in range(78, 89):
+            row = snapshot.get((0, q))
+            if row is None or row['kind'] not in ('move', 'move_direct', 'move_hop_exact'):
+                continue
+            at = tuple(float(row[c]) for c in 'xyz')
+            if last is not None and math.dist(last, at) > 60.0:
+                out.append(q)
+            last = at
+        return out
+    if len(long_moves(steps)) > len(long_moves(before_steps)):
+        errors.append(f'leg 0 seqs 78-88 hold {len(long_moves(steps))} move hop(s) over 60 yd, the plan without the file '
+                      f'{len(long_moves(before_steps))}')
+    for q in range(78, 88):
+        a, b = steps.get((0, q)), steps.get((0, q + 1))
+        if a is None or b is None or 'pull' in (a['kind'], b['kind']):
+            continue
+        if math.hypot(float(a['x']) - float(b['x']), float(a['y']) - float(b['y'])) > 60.0:
+            errors.append(f'leg 0 seq {q} -> {q + 1} is over 60 yd flat ({a["comment"]} -> {b["comment"]})')
+
+    text = open(path, encoding='utf-8').read()
+    if 'ai_dungeon_plan' in P.parse_sql(text):
+        errors.append('the migration inserts a plan row (the plan test would treat it as the plan)')
+    m = re.search(r'^-- dire_maul_west: map 429, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows$', text, re.M)
+    if m is None:
+        errors.append('the migration has no plan header line (`-- dire_maul_west: map 429, N legs, N steps, N pull groups, N unit rows`)')
+    else:
+        want = (len({l for l, _q in steps}), len(steps), sum(1 for r in steps.values() if r['kind'] == 'pull'), len(units))
+        got = tuple(int(x) for x in m.groups())
+        if got != want:
+            errors.append(f'the header says {got} legs/steps/pull groups/unit rows, the plan is {want}')
+
+    once_rows, once_units = apply_migration(before_steps, before_units, text, 'dire_maul_west')
+    twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
+    if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
+        errors.append('the migration is not idempotent (a second run writes other rows)')
+    if once_rows != steps or sorted(map(str, once_units)) != sorted(map(str, units)):
+        errors.append('the migration does not leave the rows the plan loads')
+    return errors
+
+
 DMW_PINS = os.path.join(ROOT, 'data', 'plans', 'dire-maul-west-clearance-pins.tsv')
 DMW_NEUTRAL = {14361, 14369, 11466}   # the friendly Shen'dralar of the Dire Maul West halls
 # plan_clearance on dev grew after this plan's live run (#1004 round 5+): the stand-fallback walk to a pull's own point, the
@@ -6658,6 +6811,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_west_group21_first()
     print('dire_maul_west group21 first:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_full_rests()
+    print('dire maul west full rests:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
