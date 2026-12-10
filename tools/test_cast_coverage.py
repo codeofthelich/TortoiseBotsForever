@@ -111,6 +111,30 @@ class CastCoverageTest(unittest.TestCase):
             self.assertEqual(result.returncode, 2, body)
             self.assertIn("no usable rows", result.stderr)
 
+    def test_filtered_class_with_no_rows_gets_a_report(self):
+        rows = ('2026-12-08 21:00:00+00,Mia,Cast,"POINT(1 2)",1,8,60.00,"Frostbolt","116","rank=3 target=enemy combat=1",'
+                '"role=dps spec=frost","count=14"\n')
+        mage_only = os.path.join(self.dir.name, "mage_only.csv")
+        pathlib.Path(mage_only).write_text(rows)
+        result = run(mage_only, "--class", "warrior")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no Cast rows for", result.stdout)
+        self.assertIn("Warrior", result.stdout)
+        self.assertNotIn("no Cast rows found", result.stderr)
+
+    def test_filtered_class_with_no_rows_lists_its_known_spells(self):
+        rows = ('2026-12-08 21:00:00+00,Mia,Cast,"POINT(1 2)",1,8,60.00,"Frostbolt","116","rank=3 target=enemy combat=1",'
+                '"role=dps spec=frost","count=14"\n')
+        mage_only = os.path.join(self.dir.name, "mage_only.csv")
+        pathlib.Path(mage_only).write_text(rows)
+        known = os.path.join(self.dir.name, "warrior_known.csv")
+        pathlib.Path(known).write_text("class,spell_ids\nwarrior,6673\nwarrior,100\n")
+        result = run(mage_only, "--class", "warrior", "--known-spells", known)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("warrior: 2 listed spells never cast", result.stdout)
+        self.assertIn("  6673", result.stdout)
+        self.assertIn("  100", result.stdout)
+
     def test_no_cast_rows_is_an_error(self):
         empty = os.path.join(self.dir.name, "empty.csv")
         pathlib.Path(empty).write_text('2026-12-08 21:00:00+00,Ann,SelfBuff,"POINT(1 2)",2,5,60.00,"Renew","60"\n')

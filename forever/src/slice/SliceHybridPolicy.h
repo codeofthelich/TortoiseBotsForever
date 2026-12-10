@@ -86,6 +86,7 @@ struct GroupMemberRoleInfo
     bool tankSignal = false;
     bool canHeal = false;
     std::uint8_t defaultRole = RoleNone;
+    bool talentTank = false;   // the spent talents alone pick a tank tree (never a stored forced tab)
 };
 
 // Righteous Fury (25780) belongs to the paladin's protection kit alone (tab 1): it is the tank's threat buff, a holy (0) or retribution (2)
@@ -140,9 +141,10 @@ inline bool HasOtherHealer(std::vector<GroupMemberRoleInfo> const& members, std:
 // (preferring one who already shows Righteous Fury / Bear Form).
 //
 // A signal alone is a substitute tank only where a real tank stands behind it (issue #1029): with AiPlayerbot.SubstituteTank off, a
-// paladin's Righteous Fury counts only when the paladin is a talented tank (a protection paladin's defaultRole is RoleTank). A
+// paladin's Righteous Fury counts only when the paladin is a talented tank, read from the SPENT TALENTS alone (`talentTank`): a
+// protection pin stored by a role or spec order does not make a retribution or holy paladin the party tank (#5 follow-up). A
 // retribution or holy paladin that happens to wear the aura (a stale buff, a kit from an older build) is not the party tank; with the
-// key on, the substitute pick is unchanged. A druid's defaultRole is damage even with feral points (the feral tab also holds the cat),
+// key on, the substitute pick is unchanged. A druid's talents are damage even with feral points (the feral tab also holds the cat),
 // so Bear Form itself is its tank talent and its signal keeps counting with the key off.
 inline std::uint64_t PickSubstituteTankGuid(std::vector<GroupMemberRoleInfo> const& members, bool allowSubstitute)
 {
@@ -163,7 +165,7 @@ inline std::uint64_t PickSubstituteTankGuid(std::vector<GroupMemberRoleInfo> con
     std::uint64_t signalCandidate = 0;
     for (GroupMemberRoleInfo const& m : members)
     {
-        bool const talentedTank = m.defaultRole == RoleTank || m.classId == ClassDruid;
+        bool const talentedTank = m.talentTank || m.classId == ClassDruid;
         if ((m.classId == ClassPaladin || m.classId == ClassDruid) &&
             m.forcedRole == RoleNone && !m.lfgHealer && !m.lfgDps && m.tankSignal &&
             HasOtherHealer(members, m.guid) &&

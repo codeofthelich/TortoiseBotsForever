@@ -347,13 +347,10 @@ bool HandleHireRaid(Player* player, std::string_view args)
         hire::SendRaidRefusedAddonLine(player, out);
         return true;
     }
-    // Forever names (issue #1071): tier 7 has no Forever name, so it is labelled with no name at all.
-    char const* tierName = TortoiseBots::hire::TierDisplayName(out.tier);
+    // Forever names (issue #1071): tier 7 has no Forever name, so TierLabel says which tier it clamps to.
     std::string line = "TortoiseBots: hire raid: hiring " + std::to_string(out.planned) + " companions: " +
         std::to_string(out.planTanks) + " tank / " + std::to_string(out.planHealers) + " healer / " +
-        std::to_string(out.planDps) + " dps, tier " + std::to_string(out.tier);
-    if (tierName)
-        line += std::string(" (") + tierName + ")";
+        std::to_string(out.planDps) + " dps, " + TortoiseBots::hire::TierLabel(out.tier);
     line += ", total fee " + std::to_string(out.quote) + " copper.";
     if (out.capped)
         line += " Capped by AiPlayerbot.HireMaxBotsPerPlayer or the free raid seats.";
@@ -1637,7 +1634,7 @@ bool HandleVersion(Player* player)
 {
     Say(player, "TortoiseBots: version: forever-port (core " + std::string(GitRevision::GetFullVersion()) + ")");
     Say(player, "TBM:VERSION|forever-port");
-    Say(player, "TortoiseBots: version: by Sagiroth - https://github.com/Sagiroth/TortoiseBots (AGPL-3.0 or GPL-2.0+, source available)");
+    Say(player, "TortoiseBots: version: by Sagiroth - https://gitlab.com/tortoisebots/TortoiseBots (AGPL-3.0 or GPL-2.0+, source available)");
     return true;
 }
 

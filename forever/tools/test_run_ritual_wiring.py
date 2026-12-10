@@ -69,6 +69,13 @@ class RitualWiring(unittest.TestCase):
         self.assertNotIn('!= NOT_STARTED', begin)
         self.assertIn('ritual::kEventFail == FAIL', tasks)
 
+    def test_gather_timeout_names_the_members_not_at_the_altar(self):
+        # uld-full-1200 step 121: the pause said only "ritual gathering timed out", so the run could not tell which
+        # bot stayed away. LookRitual builds the reason with the tested helper (test_run_tasks.cpp
+        # TestRitualGatherTimeoutText) and the policy's RitualStep parses the names for its one retry.
+        body = re.sub(r'//[^\n]*', '', function(read('TbRunTasks.cpp'), 'void LookRitual('))
+        self.assertIn('ritual::GatherTimeoutText(', body)
+
     def test_end_releases_the_gather_walk_outside_ownership(self):
         # PR #893 review: a ritual that ends badly (a fight first, a participant stunned, dead or moved) must still
         # release the gather walk's combat 'stay'. The decision is the tested rule ritual::EndRelease

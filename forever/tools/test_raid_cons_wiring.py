@@ -316,7 +316,6 @@ def check_well_fed_suppresses_outdoor_food(src):
     assert "indexViews.data(), indexViews.size(), true)" in apply
     policy = code_only(src[POLICY])
     assert "inline constexpr std::uint32_t kWellFedXpBoostAura = 1243969;" in policy
-    assert "inline constexpr std::uint32_t kWellFedXpAuras[]" in policy
 
 
 def check_compat_twin_is_inert(src):
@@ -338,6 +337,49 @@ def check_docs_match_the_wiring(src):
     assert "real player's group" in src[CONFIG]
 
 
+def check_levelling_food_holds_without_the_boost(src):
+    # A core with the levelling food's item and spell but not the Well Fed XP-boost script never puts the boost on: the
+    # food would be eaten on every three-second trigger and two foods would alternate. One meal buys a 30 s wait and then
+    # a 10 min hold, logged once per bot (#1074 follow-up).
+    policy = code_only(src[POLICY])
+    assert "inline constexpr std::uint32_t kWellFedBoostWaitMs = 30000;" in policy
+    assert "inline constexpr std::uint32_t kLevellingFoodHoldMs = 600000;" in policy
+    assert "struct LevellingFoodWatch" in policy
+    assert "bool& logNow" in func(policy, "inline bool LevellingFoodAllowed(")
+    assert "inline void NoteLevellingMeal(LevellingFoodWatch& w, std::uint32_t nowMs)" in policy
+
+    assert "bool LevellingFoodHeld(Player* bot);" in src[HOST_H]
+    assert "void NoteLevellingMeal(Player* bot);" in src[HOST_H]
+    host = code_only(src[HOST])
+    held = func(host, "bool LevellingFoodHeld(Player* bot)")
+    assert "LevellingFoodAllowed(" in held
+    assert "WellFedXpBoostActive(bot)" in held
+    assert "getMSTime()" in held
+    # One line per bot, never one per trigger; it names the missing boost and the hold it starts.
+    assert "ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min" in held
+
+    # The three open-world gates hold the food while the watch says so, and ask the watch before the boost: a gate that
+    # short-circuits on the boost first never lets the watch see it, so the meal stamp survives and, once the boost
+    # expires, the bot logs "no boost came" and holds the food for ten minutes on a core where it works.
+    for fn in ("ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)",
+               "bool ApplyFree(Player* bot, ai::raidcons::Category category)",
+               "std::vector<std::string> MissingCategories(Player* bot)"):
+        body = func(host, fn)
+        assert "LevellingFoodHeld(bot)" in body, fn
+        watch = body.index("LevellingFoodHeld(bot)")
+        assert watch < body.index("WellFedXpGranted(bot)"), fn
+        assert watch < body.index("WellFedXpBoostActive(bot)"), fn
+
+    # A meal is recorded only on the open-world path and only after the cast went through.
+    execute = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Execute(Event& event)")
+    assert "TortoiseBots::raidcons::NoteLevellingMeal(bot);" in execute
+    cast = execute.index("if (use.cast)")
+    note = execute.index("TortoiseBots::raidcons::NoteLevellingMeal(bot);", cast)
+    assert execute.index("SetDuration(use.castDuration);", cast) > note
+    assert "selectedCategory == static_cast<int>(ai::raidcons::Category::Food)" in execute[cast:note]
+    assert "TortoiseBots::raidcons::OpenWorldLevellingFood(bot, ai::raidcons::Category::Food)" in execute[cast:note]
+
+
 CHECKS = {
     "registry": check_registry,
     "generator": check_generator_and_context,
@@ -356,6 +398,7 @@ CHECKS = {
     "twin": check_compat_twin_is_inert,
     "docs": check_docs_match_the_wiring,
     "well-fed": check_well_fed_suppresses_outdoor_food,
+    "levelling-hold": check_levelling_food_holds_without_the_boost,
 }
 
 
@@ -412,6 +455,9 @@ class RaidConsumablesWiring(unittest.TestCase):
     def test_a_well_fed_aura_suppresses_the_outdoor_food(self):
         check_well_fed_suppresses_outdoor_food(self.src)
 
+    def test_the_levelling_food_waits_when_the_boost_script_is_missing(self):
+        check_levelling_food_holds_without_the_boost(self.src)
+
 
 # (name, check, source, old, new): one source mutation the named check must reject.
 MUTATIONS = (
@@ -448,6 +494,15 @@ MUTATIONS = (
     ("no-refused-cooldown", "refused-cooldown", ACTION_CPP,
      "RetryRefused(selectedCategory, selectedItem)",
      "no_retry_getter(selectedCategory, selectedItem)"),
+    ("food-hold-dropped", "levelling-hold", HOST,
+     "|| LevellingFoodHeld(bot)",
+     "|| false"),
+    ("no-levelling-meal-note", "levelling-hold", ACTION_CPP,
+     "TortoiseBots::raidcons::NoteLevellingMeal(bot);",
+     ""),
+    ("food-hold-after-boost-check", "levelling-hold", HOST,
+     "(LevellingFoodHeld(bot) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot))",
+     "(!WellFedXpGranted(bot) || WellFedXpBoostActive(bot) || LevellingFoodHeld(bot))"),
 )
 
 

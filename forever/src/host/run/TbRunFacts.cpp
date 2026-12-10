@@ -631,6 +631,9 @@ std::uint64_t FormationOf(Ctx& c, Creature* creature)
     return group->GetLeaderSpawnId() ? kFormationSpawnTag | std::uint64_t(group->GetLeaderSpawnId()) : 0;
 }
 
+// Whether a creature's waypoint path walks at all (defined next to PathCycleMs): a path read has to follow it.
+bool WalksWaypointPath(Creature* creature);
+
 fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
 {
     fx::CreatureObs o;
@@ -648,11 +651,11 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
         o.spawnY = data->spawnPoint.GetPositionY();
         o.spawnZ = data->spawnPoint.GetPositionZ();
     }
-    o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+    o.ownWaypoint = WalksWaypointPath(creature);
     if (CreatureGroup* group = creature->GetFormation())             // Creature.h:416, CreatureGroups.h GetLeader
         if (Creature* leader = group->GetLeader())
             if (leader != creature)
-                o.followsWaypointLeader = leader->IsAlive() && leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                o.followsWaypointLeader = leader->IsAlive() && WalksWaypointPath(leader);
     // Its formation, read on a stand-pull pull row only (fx::ReadStepCreatures keeps it there alone; no leader handle
     // is taken for any other row's reads).
     if (c.rec && DungeonRun::StandPullPullRow(c.rec->run))
@@ -1754,6 +1757,25 @@ bool PathCycleMs(std::uint32_t spawnId, std::uint32_t entry, Creature* creature,
     return cycleMs != 0;
 }
 
+// Whether a creature's waypoint path actually walks: a spawn path whose nodes all stand on one point (VMaNGOS paths with
+// one point twice, Maraudon 800546360) never moves the creature anywhere, so it is a standing creature, not a patrol. A
+// path the world cannot read (no path id, no path, fewer than two nodes) keeps today's answer: a WAYPOINT creature is a
+// patrol. The world thread, no database query (the waypoint manager is in memory).
+bool WalksWaypointPath(Creature* creature)
+{
+    if (!creature || creature->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+        return false;
+    std::uint32_t const pathId = WalkedPathId(creature->GetSpawnId(), creature->GetEntry(), creature);
+    WaypointPath const* path = pathId ? sWaypointMgr->GetPath(pathId) : nullptr;
+    if (!path || path->Nodes.size() < 2)
+        return true;
+    std::vector<DungeonRun::WaypointCycleNode> nodes;
+    nodes.reserve(path->Nodes.size());
+    for (WaypointNode const& node : path->Nodes)
+        nodes.push_back(DungeonRun::WaypointCycleNode{node.X, node.Y, node.Z, 0});
+    return DungeonRun::WaypointPathWalks(nodes);
+}
+
 // A listed patroller's lap (#1028): its own waypoint path, or its formation leader's when it only follows one (a
 // follower walks the leader's round). 0: not read.
 std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
@@ -1761,11 +1783,11 @@ std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
     if (!creature)
         return 0;
     Creature* walker = creature;
-    if (creature->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+    if (!WalksWaypointPath(creature))
     {
         CreatureGroup* const group = creature->GetFormation();
         Creature* const leader = group ? group->GetLeader() : nullptr;
-        if (!leader || leader == creature || !leader->IsAlive() || leader->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+        if (!leader || leader == creature || !leader->IsAlive() || !WalksWaypointPath(leader))
             return 0;
         walker = leader;
     }
@@ -2209,6 +2231,16 @@ public:
         if (step.entries.empty())
             return p;
         std::uint32_t const entry = step.entries.front();
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        // A reloaded Sunken Temple instance restores the Secret Circle's DONE state but spawns no small light: the done circle proves the statue row.
+        long long circle = 0;
+        bool const known = InstanceData(fx::kSecretCircleData, circle);
+        if (fx::ProofDoneByInstance(plan ? plan->map : 0, entry, known, circle))
+        {
+            p.read = true;
+            p.up = true;
+            return p;
+        }
         if (!(step.flags & ai::kPlanFlagProofCreature))
         {
             fx::ObjectObs const o = ReadObject(entry, step.x, step.y, step.z, step.radius);
@@ -2217,16 +2249,13 @@ public:
             return p;
         }
         Player* const lead = _c.lead;
-        ai::DungeonPlan const* plan = _c.rec->run.plan;
-        float const toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), step.x, step.y, step.z);
-        bool const reachable = RemoteCommander::EntryPointInReach(toPoint, sPlayerbotAIConfig.reactDistance);
-        p.read = lead->IsAlive() && !lead->IsBeingTeleported() && plan && lead->GetMapId() == plan->map && reachable && _c.map &&
-            _c.map->IsGridLoaded(step.x, step.y);
-        if (!reachable || !plan || lead->GetMapId() != plan->map)
+        PointReach const reach = ReachOf(step.x, step.y, step.z);
+        p.read = reach.readable;
+        if (!reach.searchable)
             return p;
         std::list<Creature*> found;
         ++_c.R().gridScans;
-        lead->GetCreatureListWithEntryInGrid(found, entry, toPoint + step.radius + 1.0f);
+        lead->GetCreatureListWithEntryInGrid(found, entry, reach.toPoint + step.radius + 1.0f);
         for (Creature* creature : found)
             if (creature && creature->IsAlive() && DistanceTo(creature, step.x, step.y, step.z) <= step.radius)
             {
@@ -2243,22 +2272,41 @@ public:
         return ReadObject(entry, x, y, z, radius);
     }
 
+    // Whether a point can be read by entry at all: the lead on the plan's map and the point within ReactDistance of it (the by-entry search covers
+    // only that), which is `searchable`; and whether "not found" is authoritative (the lead alive and not teleporting, the point's grid loaded),
+    // `readable`. One expression for every by-entry read (an object's, a proof creature's).
+    struct PointReach
+    {
+        float toPoint = 0.0f;
+        bool searchable = false;        // the by-entry search can find something there at all
+        bool readable = false;          // "not found" is authoritative (Facts::objectReadable)
+    };
+
+    PointReach ReachOf(float x, float y, float z)
+    {
+        Player* const lead = _c.lead;
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        PointReach r;
+        r.toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), x, y, z);
+        bool const reachable = RemoteCommander::EntryPointInReach(r.toPoint, sPlayerbotAIConfig.reactDistance);
+        r.searchable = reachable && plan && lead->GetMapId() == plan->map;
+        r.readable = lead->IsAlive() && !lead->IsBeingTeleported() && r.searchable && _c.map && _c.map->IsGridLoaded(x, y);
+        return r;
+    }
+
     fx::ObjectObs ReadObject(std::uint32_t entry, float x, float y, float z, float radius)
     {
         fx::ObjectObs o;
         Player* const lead = _c.lead;
-        ai::DungeonPlan const* plan = _c.rec->run.plan;
-        float const toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), x, y, z);
-        bool const reachable = RemoteCommander::EntryPointInReach(toPoint, sPlayerbotAIConfig.reactDistance);
-        o.readable = lead->IsAlive() && !lead->IsBeingTeleported() && plan && lead->GetMapId() == plan->map && reachable && _c.map &&
-            _c.map->IsGridLoaded(x, y);
+        PointReach const reach = ReachOf(x, y, z);
+        o.readable = reach.readable;
         // A lead dead at a graveyard is on another map: the grid search would look for the plan's object around the graveyard's coordinates, not the
         // instance (and could find a spawn of the same entry there). "Not found" stays unreadable, as a dead lead's read is.
-        if (!reachable || !plan || lead->GetMapId() != plan->map)
+        if (!reach.searchable)
             return o;
         std::list<GameObject*> found;
         ++_c.R().gridScans;
-        lead->GetGameObjectListWithEntryInGrid(found, entry, toPoint + radius + 1.0f);
+        lead->GetGameObjectListWithEntryInGrid(found, entry, reach.toPoint + radius + 1.0f);
         GameObject* best = nullptr;
         float bestYd = 0.0f;
         for (GameObject* go : found)
@@ -2330,10 +2378,10 @@ public:
             // clears while it is away. A standing guard's spawn holds the row wherever a leash or a chase took it, and
             // so does a creature that only wanders at random (its walk stays around its spawn). Same read as
             // ObserveCreature's patrol role.
-            o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+            o.ownWaypoint = WalksWaypointPath(creature);
             if (CreatureGroup* group = creature->GetFormation())
                 if (Creature* leader = group->GetLeader())
-                    if (leader != creature && leader->IsAlive() && leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE)
+                    if (leader != creature && leader->IsAlive() && WalksWaypointPath(leader))
                         o.followsWaypointLeader = true;
             if (unit->IsInCombat())
             {
@@ -2728,11 +2776,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             if (!creature || !creature->IsInWorld() || !creature->IsAlive())
                 return;
             o.read = true;
-            o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+            o.ownWaypoint = WalksWaypointPath(creature);
             if (CreatureGroup* group = creature->GetFormation())
                 if (Creature* leader = group->GetLeader())
-                    o.followsWaypointLeader = leader != creature && leader->IsAlive() &&
-                        leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                    o.followsWaypointLeader = leader != creature && leader->IsAlive() && WalksWaypointPath(leader);
             // The lap of the patrol it walks, from its waypoint path (the stand pull waits a full lap: #1028).
             if (o.ownWaypoint || o.followsWaypointLeader)
                 o.cycleMs = PatrolLapMs(c.state, creature);
@@ -2777,11 +2824,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                 fx::StandPatrolObs o;
                 o.alive = true;
                 o.hostile = true;
-                o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                o.ownWaypoint = WalksWaypointPath(creature);
                 if (CreatureGroup* group = creature->GetFormation())
                     if (Creature* leader = group->GetLeader())
-                        o.followsWaypointLeader = leader != creature && leader->IsAlive() &&
-                            leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                        o.followsWaypointLeader = leader != creature && leader->IsAlive() && WalksWaypointPath(leader);
                 if (!o.ownWaypoint && !o.followsWaypointLeader)
                     continue;
                 o.handle = c.H(creature->GetGUID());

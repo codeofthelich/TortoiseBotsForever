@@ -181,12 +181,20 @@ class ThePullNeverClearsAMark(unittest.TestCase):
     # #847 review: a manual pull must not clear a player's own skull or attack order. The pull code writes no raid
     # icon and no bot's explicit attack order; the skull only steps aside in the DPS pick while the tank fights another
     # mob (SkullYieldsToTank, tools/test_dps_target_policy.cpp).
+    # #1122: a pull onto a training dummy is itself an explicit order, so PullActions.cpp writes the explicit attack
+    # target only right behind `if (orderedDummy)` (and restores it on refusal); an ordinary pull still writes none.
     def test_the_pull_code_writes_no_mark_and_no_order(self):
         strategy = ROOT / "ai" / "playerbot" / "strategy"
         for rel in ("triggers/PullTriggers.cpp", "actions/PullActions.cpp", "values/DpsTargetValue.cpp"):
             source = (strategy / rel).read_text()
             self.assertNotIn("SetTargetIcon(", source, rel)
-            self.assertNotIn('"explicit attack target")->Set(', source, rel)
+        for rel in ("triggers/PullTriggers.cpp", "values/DpsTargetValue.cpp"):
+            self.assertNotIn('"explicit attack target")->Set(', (strategy / rel).read_text(), rel)
+        lines = (strategy / "actions" / "PullActions.cpp").read_text().splitlines()
+        writes = [i for i, line in enumerate(lines) if '"explicit attack target")->Set(' in line]
+        self.assertTrue(writes)
+        for i in writes:
+            self.assertEqual(lines[i - 1].strip(), "if (orderedDummy)")
 
 
 class TheAnchorLetsGoWhenTheTankTurnsToAnAdd(unittest.TestCase):

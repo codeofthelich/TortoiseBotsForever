@@ -6,6 +6,8 @@
 // through GroupFinderListings::PostBotListing; the core never shows it in its log or Discord feed.
 #pragma once
 
+class ObjectGuid;
+
 namespace TortoiseBots
 {
 namespace groupfinder
@@ -13,5 +15,9 @@ namespace groupfinder
 // The WorldScript that keeps the bot-led listings current and the PlayerScript that answers the three hooks. Called from
 // lfg::RegisterScripts (host/TbHostLfgFill.cpp); the engine-less build registers nothing (host/TbH3Off.cpp).
 void RegisterScripts();
+
+// True while a bot-led listing, or the group a player took over from it, holds this bot as one of its members: the listing owns
+// its role, so a spec order on the bot is refused until the listing ends (#1029 follow-up #5).
+bool ListingHoldsBot(ObjectGuid const& guid);
 } // namespace groupfinder
 } // namespace TortoiseBots

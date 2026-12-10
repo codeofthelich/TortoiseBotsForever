@@ -794,6 +794,16 @@ static void TestRunRitual()
     CHECK(holds.Empty() && !holds.Claimed(11));
 }
 
+// uld-full-1200 step 121: the gather timeout names the members that stayed away, so the policy can retry once without
+// them (DungeonRunPolicy.h RitualStep parses "Name <n> yd" between the parentheses).
+static void TestRitualGatherTimeoutText()
+{
+    namespace R = tk::ritual;
+    CHECK(R::GatherTimeoutText({}) == "ritual gathering timed out");
+    CHECK(R::GatherTimeoutText({{"Ulrog", 22.7f}, {"Ulhun", 30.1f}}) ==
+        "ritual gathering timed out (not at the altar: Ulrog 22.7 yd, Ulhun 30.1 yd)");
+}
+
 // PR #893 live check (Dec 5 2026): the Stone Keepers' event failed, the script put every keeper back
 // frozen and left instance data 1 at FAIL (2) for good, and BeginRitualTask refused each retry `busy`
 // because it accepted only NOT_STARTED: the run looped between the altar (step 121) and the hold (122).
@@ -870,6 +880,7 @@ static void TestRitualEndReleasesTheWalk()
 int main()
 {
     TestRunRitual();
+    TestRitualGatherTimeoutText();
     TestRitualEndReleasesTheWalk();
     TestRitualRetryFromFail();
     TestGrammar();

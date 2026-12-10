@@ -474,6 +474,20 @@ void TestRoleFromTalents()
     CHECK(g::OrderedRoleFor(4, false) == g::Role::Dps);
     CHECK(g::OrderedRoleFor(0, true) == g::Role::Tank);       // a level 10-19 feral without Cat Form, in caster form
     CHECK(g::OrderedRoleFor(2, true) == g::Role::Healer);     // an order outranks the kit
+    // A hired companion's role lives in the stored forced role, which the combat AI reads before the `.tb` role order: gearup reads the
+    // same stored code first, and only a single tank/healer/dps code (ChatHelper.h BOT_ROLE_*) is an order.
+    CHECK(g::GearupRoleCode(2, 0, false) == 2);          // a hired healer priest
+    CHECK(g::GearupRoleCode(0, 1, false) == 1);          // nothing stored: the `.tb` order
+    CHECK(g::GearupRoleCode(1, 4, false) == 1);          // the stored role outranks the order
+    CHECK(g::GearupRoleCode(3, 4, false) == 4);          // more than one bit is not a single role
+    // A stored dps role does not outrank the bear kit (a level 10-19 feral hires with a dps role but has no Cat Form and is played as a
+    // bear); the player's own `.tb role dps` order does.
+    CHECK(g::OrderedRoleFor(g::GearupRoleCode(4, 0, true), true) == g::Role::Tank);
+    CHECK(g::OrderedRoleFor(g::GearupRoleCode(4, 4, true), true) == g::Role::Dps);
+    CHECK(g::OrderedRoleFor(g::GearupRoleCode(4, 0, false), false) == g::Role::Dps);
+    CHECK(g::OrderedRoleFor(g::GearupRoleCode(1, 0, true), true) == g::Role::Tank);
+    CHECK(g::OrderedRoleFor(g::GearupRoleCode(0, 0, true), true) == g::Role::Tank);
+    CHECK(g::OrderedRoleFor(g::GearupRoleCode(2, 0, false), false) == g::Role::Healer);
     CHECK(g::ResolveRole(1, g::Role::None, g::OrderedRoleFor(0, false), Tabs(0, 0, 0)) == g::Role::Melee);   // unordered warrior, no talents
     CHECK(g::ResolveRole(1, g::Role::None, g::OrderedRoleFor(0, false), Tabs(31, 0, 0)) == g::Role::Melee);  // arms with a starter shield
     CHECK(g::ResolveRole(1, g::Role::None, g::OrderedRoleFor(1, false), Tabs(31, 0, 0)) == g::Role::Tank);   // ordered tank
@@ -616,8 +630,8 @@ void TestSchoolBlockAndTank()
         CHECK(g::ScoreItem(spellPower, g::Role::Caster, 8, 1) > g::ScoreItem(frost, g::Role::Caster, 8, 1));   // fire mage
         CHECK(g::ScoreItem(fire, g::Role::Caster, 8, 1) > g::ScoreItem(spellPower, g::Role::Caster, 8, 1));
         CHECK(g::ScoreItem(frost, g::Role::Caster, 8, 2) > g::ScoreItem(spellPower, g::Role::Caster, 8, 2));   // frost mage
-        CHECK(g::ScoreItem(fire, g::Role::Caster, 8, 2) == 0);
-        CHECK(g::ScoreItem(frost, g::Role::Caster, 8, 0) == 0);   // arcane mage
+        CHECK(g::ScoreItem(fire, g::Role::Caster, 8, 2) > 0 && g::ScoreItem(fire, g::Role::Caster, 8, 2) < g::ScoreItem(spellPower, g::Role::Caster, 8, 2));   // a fire mage's side school, half weight
+        CHECK(g::ScoreItem(frost, g::Role::Caster, 8, 0) > 0 && g::ScoreItem(frost, g::Role::Caster, 8, 0) < g::ScoreItem(frost, g::Role::Caster, 8, 2));   // arcane: frostbolt is a side spell
         CHECK(g::ScoreItem(frost, g::Role::Caster, 8, -1) > 0 && g::ScoreItem(fire, g::Role::Caster, 8, -1) > 0);
         g::ItemFacts shadow;
         shadow.Add(g::StatShadowDamage, 20);

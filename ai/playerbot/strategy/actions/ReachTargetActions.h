@@ -500,6 +500,29 @@ namespace ai
             if (MoveIntoRangeAlongPath(target, distance))
                 return true;
 
+            // The core chase is a walk like the others: a hostile unit the member would have to leave the fight tether's bound for is
+            // no chase either, and the chase of this target ends where one runs. A friendly reach (a healer's walk to its patient) is
+            // not asked: the envelope is the hostile pick's, and reaching the patient outranks it, as in the path walk's own check.
+            if (!sServerFacade.IsFriendlyTo(bot, target))
+            {
+                if (FightTetherReachHeld(ai, bot, target, range))
+                    return false;
+                // A far or out-of-sight unit is handed to a walk to its own spot inside ChaseTo, so that spot is the walk's end: one
+                // the bound does not hold back is no chase, or the member walks out of the bound and is walked back from there. The
+                // measure is the one ChaseTo takes (centre to centre), not Unit::GetDistance's edge-to-edge. The bound is asked first
+                // and the sight ray only for a spot outside it, both after the tether is read: with no tether neither runs.
+                if (!FightTetherAllowsPoint(ai, bot, target->GetPositionX(), target->GetPositionY(),
+                        target->GetPositionZ()))
+                {
+                    WorldPosition const botPosition(bot);
+                    WorldPosition const targetPosition(target);
+                    bool const handOff = botPosition.distance(targetPosition) > sPlayerbotAIConfig.sightDistance ||
+                        !bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
+                    if (handOff)
+                        return false;
+                }
+            }
+
             return ChaseTo(target, distance, target ? bot->GetAbsoluteAngle(target) : 0.0f);
         }
 

@@ -711,8 +711,21 @@ void TestDataHoldReadsCombatUnits()
     }
 }
 
+// #1107 (GitLab #50): a reloaded Sunken Temple instance restores the Secret Circle's DONE state but spawns no small light, so the done circle
+// stands in for the light. While the circle is in progress (or unknown, or on another map) the local light read stays the proof.
+void TestProofDoneByInstance()
+{
+    CHECK(fx::ProofDoneByInstance(109, 148883, true, 3));
+    CHECK(!fx::ProofDoneByInstance(109, 148883, true, 1));    // the circle in progress: the small light is the proof
+    CHECK(!fx::ProofDoneByInstance(109, 148883, true, 0));
+    CHECK(!fx::ProofDoneByInstance(109, 148883, false, 3));   // no instance script: not a proof
+    CHECK(!fx::ProofDoneByInstance(109, 148937, true, 3));    // the big light's entry is never a statue row's proof
+    CHECK(!fx::ProofDoneByInstance(90, 148883, true, 3));     // another map
+}
+
 int main()
 {
+    TestProofDoneByInstance();
     TestDataHoldReadsCombatUnits();
     TestRitualFacts();
     auto table = MakePlan();

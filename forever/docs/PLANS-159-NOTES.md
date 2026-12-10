@@ -355,7 +355,7 @@ rows at the end of the leg are gone. Leg 0's pull group 44 (11452/11453 at -80..
 at -115.0 -458.5 (it was pulled at 0 yd; its rogues are the likely source of the stray 11452 at step 162).
 
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
-Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),
+Migrations 90–98 were already applied in the [PR test run](https://gitlab.com/tortoisebots/TortoiseBotsForever/-/merge_requests/864),
 so their bytes, including headers, remain unchanged. The additive migration
 `2026_12_05_90_tortoisebots_high_plan_needs.sql` clears inherited item requirements
 for the five high-dungeon replacements, which define none; 95–98 already clear

@@ -214,6 +214,111 @@ static void TestRitualFailuresPause()
     CHECK(r.state == State::Paused && Has(r.note, "no answer") && ticks <= 6);
 }
 
+// uld-full-1200 step 121 (keepers altar 130511): the gather timed out with Ulrog 23 yd off, the resume re-picked the
+// party and the event started. The run now retries the gather once on the same step without the bots the timeout named,
+// and pauses on a second timeout. A resume does not give the retry back.
+static void TestRitualGatherTimeoutRetriesOnce()
+{
+    DungeonPlan plan;
+    plan.steps = {KeepersRitual()};
+    char const* timeout = "ritual: ritual gathering timed out (not at the altar: Heals 22.7 yd)";
+    Run r = Start(&plan);
+    Facts f = Party();
+    CHECK(Tick(r, f) == "ritual entry:130511@104.8,272.5,-26.5 Tanky Mage Heals");
+    CHECK(r.phase == Phase::AwaitTask);
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(Has(r.note, "retrying once without Heals"));
+    CHECK(Has(r.note, "not at the altar: Heals 22.7 yd"));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string order;
+    for (int i = 0; i < 200 && order.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            order = o;
+    }
+    CHECK(order.compare(0, 7, "ritual ") == 0);
+    CHECK(order.find(" Heals") == std::string::npos);
+    CHECK(order.find(" Rogue") != std::string::npos); // the next-nearest bot fills in
+    CHECK(r.phase == Phase::AwaitTask);
+    // A second timeout on the step is the pause with today's text.
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Paused && Has(r.note, "ritual 130511 failed") && Has(r.note, "gathering timed out"));
+    // A resume does not give the retry back: the resumed order's timeout pauses again.
+    CHECK(Resume(r));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string resumed;
+    for (int i = 0; i < 2000 && resumed.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            resumed = o;
+    }
+    CHECK(!resumed.empty());
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Paused && Has(r.note, "failed"));
+    // The timeout can name the carrier as well (it stood off the altar): RitualBots keeps the carrier in the retry
+    // always, so the note says only what really stays out.
+    r = Start(&plan);
+    f = Party();
+    CHECK(!Tick(r, f).empty());
+    f.taskReply = 2;
+    f.taskText = "ritual: ritual gathering timed out (not at the altar: Tanky 1.2 yd, Heals 22.7 yd)";
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(Has(r.note, "retrying once without Heals"));
+    CHECK(!Has(r.note, "without Tanky"));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string carrierOrder;
+    for (int i = 0; i < 200 && carrierOrder.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            carrierOrder = o;
+    }
+    CHECK(carrierOrder.find(" Tanky") != std::string::npos);
+    CHECK(carrierOrder.find(" Heals") == std::string::npos);
+    // A party of exactly the ritual's three bots: the retry fills its party back up from the excluded bot, so nothing
+    // stays out and the note says the bots are the same (the exaggerated "without" claimed the gather would change).
+    r = Start(&plan);
+    f = Party();
+    {
+        std::vector<MemberFact> const all = f.members;
+        f.members.clear();
+        for (MemberFact const& m : all)
+            if (m.name == "Tanky" || m.name == "Mage" || m.name == "Heals")
+                f.members.push_back(m);
+    }
+    CHECK(Tick(r, f) == "ritual entry:130511@104.8,272.5,-26.5 Tanky Mage Heals");
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(Has(r.note, "retrying once with the same bots"));
+    CHECK(!Has(r.note, "without Heals"));
+    CHECK(Has(r.note, "not at the altar: Heals 22.7 yd"));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string sameOrder;
+    for (int i = 0; i < 200 && sameOrder.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            sameOrder = o;
+    }
+    CHECK(sameOrder == "ritual entry:130511@104.8,272.5,-26.5 Tanky Mage Heals");
+}
+
 static void TestKeepersHoldFightsTheWavesToTheEnd()
 {
     DungeonPlan plan;
@@ -1258,6 +1363,7 @@ int main()
     TestHoldOwnsItsEventUnits();
     TestRitualStartsTheEvent();
     TestRitualFailuresPause();
+    TestRitualGatherTimeoutRetriesOnce();
     TestKeepersHoldFightsTheWavesToTheEnd();
     TestEncounterFailGoesBackToTheStart();
     TestHoldByUnitsAndItsCeiling();

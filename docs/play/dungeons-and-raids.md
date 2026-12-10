@@ -104,6 +104,7 @@ See [Dungeon run leader](dungeon-run-leader.md) for the full command set and rou
 
 The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has a full-run proof also has a guide:
 
+- [Uldaman](dungeons/uldaman.md): the fourteen legs, the 63 pulls and the bosses' tactic rows, proven at level 44.
 - [Razorfen Downs](dungeons/razorfen-downs.md): the three legs, the 59 pulls and the three bosses, proven at level 40.
 - [Zul'Farrak](dungeons/zulfarrak.md): the ten areas, seven bosses and the pyramid event, proven at level 48.
 

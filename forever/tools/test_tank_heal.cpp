@@ -117,8 +117,15 @@ int main()
         CHECK(hy::PickSubstituteTankGuid(party, false) == 0);
         CHECK(hy::PickSubstituteTankGuid(party, true) == 50);
 
-        // The same aura on a protection paladin (its spent talents are the tank tree) still counts with the key off.
+        // #5 follow-up: a stored protection pin (defaultRole) is not talent. With retribution talents a pinned paladin must not pass the
+        // key-off check, and only the key on still picks it.
         party[0].defaultRole = hy::RoleTank;
+        party[0].talentTank = false;
+        CHECK(hy::PickSubstituteTankGuid(party, false) == 0);   // fails before: returns 50
+        CHECK(hy::PickSubstituteTankGuid(party, true) == 50);
+
+        // The same aura on a protection paladin whose SPENT TALENTS are the tank tree still counts with the key off.
+        party[0].talentTank = true;
         CHECK(hy::PickSubstituteTankGuid(party, false) == 50);
     }
 

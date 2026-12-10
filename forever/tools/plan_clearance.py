@@ -65,9 +65,9 @@ errors (Deadmines 309), so it is NOT a whole-plan gate. A plan PR runs it on the
 (`scope=scope_rows(2, (3, 10, 40))`; a walk is checked when either of its end rows or the pull/boss row it leads into is in scope,
 and a stand is checked when its move or stand pull is in scope, so editing a pull row's units re-checks the approach/stand before
 it; the command line overlays later migrations via `test_plan_rows_forever.final_plan` and exits 1 on an unwaived error, 0 on
-warnings only); every error there is fixed or pinned in the plan's pins file (`load_pins`, a floor and a reason each; `unused_pins`
-lists pins no finding needs); warnings are printed (`print_warnings`) and read, not enforced; untouched legs and untouched plans
-are not required to pass.
+warnings only, 0 after printing its usage on `--help`); every error there is fixed or pinned in the plan's pins file
+(`load_pins`, a floor and a reason each; `unused_pins` lists pins no finding needs); warnings are printed (`print_warnings`)
+and read, not enforced; untouched legs and untouched plans are not required to pass.
 
 Tests: test_plan_clearance.py holds synthetic rules and two real catches on the committed rows (stratholme_live round 1: road packs
 3.7-7.1 yd and lanes 6.4-8.5 yd off the approach; the dire_maul_north patrol loop 801972290).
@@ -561,10 +561,20 @@ def print_warnings(warnings, out=None):
         print('WARNING plan_clearance:', w, file=out or sys.stderr)
 
 
+USAGE = ('usage: plan_clearance.py <plan>... [--pins FILE] [--scope 0,2:40-73]\n\n'
+         'Check the rows of each plan after its migrations: errors and warnings.\n'
+         '  --pins FILE    per-plan pins file (load_pins format: waived findings with a floor and a reason)\n'
+         '  --scope RANGES comma-separated legs (`2`) or `leg:first-last` seq spans (`2:40-73`)\n'
+         'Exit status: 0 on warnings only, 1 on an unwaived error.')
+
+
 def main(argv=None):
     # python3 plan_clearance.py <plan> [--pins FILE] [--scope 0,2:40-73]: the rows of one plan after its migrations, errors and warnings
     import test_plan_rows_forever as T
     argv = list(sys.argv[1:] if argv is None else argv)
+    if any(a in ('-h', '--help') for a in argv):
+        print(USAGE)
+        return 0
     opt = {k: argv.pop(argv.index(k) + 1) for k in ('--pins', '--scope') if k in argv}
     argv = [a for a in argv if a not in ('--pins', '--scope')]
     ranges = []

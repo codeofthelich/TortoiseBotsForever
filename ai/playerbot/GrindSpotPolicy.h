@@ -334,4 +334,15 @@ namespace ai
     {
         return std::max<std::uint32_t>(2, spawnPoints / 3);
     }
+
+    // The travel purpose bit of one quest objective slot: TravelDestinationPurpose::QuestObjective1..4
+    // (TravelValues.h: 1<<1, 1<<2, 1<<3, 1<<4). A quest has at most four objective slots, so a fifth is 0. The quest
+    // exception passes this to TravelMgr::GetDestinations per unfinished objective (#1074 follow-up): a search over
+    // QuestAllObjective returns every objective's creatures, so a creature of a FINISHED objective would count as fair
+    // prey while another objective of that quest is still open. 0 must never reach GetDestinations: it means "every
+    // purpose" there.
+    inline std::uint32_t QuestObjectivePurposeBit(std::uint32_t objective)
+    {
+        return objective < 4 ? (1u << (objective + 1)) : 0u;
+    }
 }

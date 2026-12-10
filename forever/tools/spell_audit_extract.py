@@ -115,9 +115,6 @@ def build(client, trainers, unbound, hotfix_names):
     names = {}
     for spell_id, name in id_name.items():
         names.setdefault(name, []).append(spell_id)
-    names = {}
-    for spell_id, name in id_name.items():
-        names.setdefault(name, []).append(spell_id)
 
     table = {}  # (class, spell id or name) -> [name, sources set, level]
 
