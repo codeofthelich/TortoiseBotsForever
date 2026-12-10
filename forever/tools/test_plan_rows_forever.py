@@ -5732,6 +5732,129 @@ def test_applied_input_is_limited_to_its_plan():
     return []
 
 
+ST_MIG = os.path.join(ROOT, 'sql', 'world', '2026_12_10_61_tortoisebots_plan_sunken_temple_leg1_stands.sql')
+# The stand row -> the stand pull that follows it (leg 1).
+ST_STAND_AT = {194: 195, 197: 198, 199: 200}
+ST_STAND_PULLS = tuple(sorted(ST_STAND_AT.values()))
+ST_ROWS = {
+    194: dict(kind='move', x=-362.000, y=99.500, z=-91.000, radius=0.0, flags=0, entries='',
+              comment='stand for pull group 29'),
+    195: dict(kind='pull', x=-397.910, y=93.470, z=-90.990, radius=22.5, flags=8192, entries='8319,5277,5283',
+              comment='pull group 29 (from its stand, before the walk passes it)'),
+    198: dict(kind='pull', x=-426.430, y=125.000, z=-91.410, radius=14.7, flags=8192, entries='8319,5277',
+              comment='pull group 17 (from its stand)'),
+    199: dict(kind='move', x=-428.000, y=132.000, z=-91.300, radius=0.0, flags=0, entries='',
+              comment='stand for pull group 16'),
+    200: dict(kind='pull', x=-429.440, y=161.150, z=-90.870, radius=18.8, flags=8192, entries='5277,5283,5280',
+              comment='pull group 16 (from its stand)'),
+    426: dict(kind='move', x=-397.910, y=93.470, z=-90.990, radius=0.0, flags=0, entries='',
+              comment='path (its pull moved to seq 195)'),
+}
+# (entry, x, y, z, role, comment) of the unit rows the six steps own after the migration.
+ST_UNITS = {
+    195: [(8319, -397.851, 90.350, -90.826, 'pack', ''), (8319, -392.342, 98.328, -90.797, 'pack', ''),
+          (8319, -404.799, 98.998, -91.012, 'pack', ''), (8319, -385.835, 91.106, -90.875, 'pack', ''),
+          (8319, -409.042, 87.943, -91.196, 'pack', '')],
+    198: [(5277, -426.450, 124.736, -91.417, 'pack', ''), (8319, -423.830, 121.451, -91.401, 'pack', ''),
+          (8319, -429.020, 128.809, -91.416, 'pack', '')],
+    200: [(5280, -427.249, 159.851, -90.869, 'pack', ''), (5283, -431.411, 163.683, -90.869, 'pack', ''),
+          (5277, -436.859, 164.875, -90.866, 'pack', ''), (5277, -422.242, 156.176, -90.871, 'pack', '')],
+    199: [],
+    426: [],
+}
+
+
+def test_sunken_temple_leg1_stands():
+    """Sunken Temple leg 1 after the st-2-0053 live run (2026-12-08): the walk to the "pull group 16" step woke the pack at
+    -409..-386 88..99 (8319 x3 + a 5277) that the plan pulled only 230 steps later, and then group 16's plain pull was fought
+    in the ground between two packs, where 4 of 5 died. The pack beside the walk is now pulled from a stand at seq 194 before
+    the walk passes it (seq 195); groups 17 and 16 are pulled from stands (seq 197-198 and 199-200). No seq is inserted or
+    renumbered; the migration is idempotent and the header's counts are the final plan's."""
+    problems = []
+    if not os.path.exists(ST_MIG):
+        return [f'{os.path.basename(ST_MIG)} is missing']
+    text = open(ST_MIG, encoding='utf-8').read()
+    rows, units = final_plan('sunken_temple')
+    base, base_units = final_plan('sunken_temple', skip='leg1_stands')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    got_u = as_map(units)
+    # 5. idempotent: a second run of the same file writes the same rows
+    again, again_units = apply_migration(rows, units, text, 'sunken_temple', source=os.path.basename(ST_MIG))
+    if again != rows or as_map(again_units) != got_u:
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    # 1. the six rows the migration writes
+    for seq, want in sorted(ST_ROWS.items()):
+        row = rows.get((1, seq))
+        if row is None:
+            problems.append(f'leg 1 seq {seq} is missing')
+            continue
+        if row['kind'] != want['kind']:
+            problems.append(f'leg 1 seq {seq} is {row["kind"]!r}, not {want["kind"]!r}')
+        for col in ('x', 'y', 'z', 'radius'):
+            if abs(float(row[col]) - want[col]) > 0.001:
+                problems.append(f'leg 1 seq {seq} sets {col} = {row[col]!r}, not {want[col]!r}')
+        if int(row['flags']) != want['flags']:
+            problems.append(f'leg 1 seq {seq} sets flags = {row["flags"]!r}, not {want["flags"]}')
+        for col in ('entries', 'comment'):
+            if row[col] != want[col]:
+                problems.append(f'leg 1 seq {seq} sets {col} = {row[col]!r}, not {want[col]!r}')
+    for seq, want_units in sorted(ST_UNITS.items()):
+        got_idx = sorted(k[2] for k in got_u if k[0] == 1 and k[1] == seq)
+        if got_idx != list(range(len(want_units))):
+            problems.append(f'leg 1 seq {seq} unit idx {got_idx} are not 0..{len(want_units) - 1}')
+        for idx, want in enumerate(want_units):
+            u = got_u.get((1, seq, idx))
+            if u is None:
+                problems.append(f'leg 1 seq {seq} idx {idx} unit row is missing')
+                continue
+            got = (int(u['entry']), float(u['x']), float(u['y']), float(u['z']), u['role'], u['comment'])
+            if got[0] != want[0] or any(abs(a - b) > 0.001 for a, b in zip(got[1:4], want[1:4])) \
+                    or got[4:] != want[4:]:
+                problems.append(f'leg 1 seq {seq} idx {idx} unit row reads {got}, not {want}')
+    # 2. each stand pull's previous row is a plain move, and its stand is 22-34 yd (3D) from its nearest own unit row
+    for stand_seq, pull_seq in sorted(ST_STAND_AT.items()):
+        prev = rows.get((1, pull_seq - 1))
+        if prev is None or prev['kind'] != 'move' or pull_seq - 1 != stand_seq:
+            problems.append(f'leg 1 seq {pull_seq} is a stand pull but leg 1 seq {pull_seq - 1} is '
+                            f'{prev["kind"] if prev else None!r}, not its stand move')
+        stand, pull = rows.get((1, stand_seq)), rows.get((1, pull_seq))
+        if stand is None or pull is None:
+            continue
+        if not (int(pull['flags']) & 8192):
+            problems.append(f'leg 1 seq {pull_seq} is not flagged as a stand pull (8192)')
+        own = [u for (leg, seq, _idx), u in got_u.items() if leg == 1 and seq == pull_seq]
+        if not own:
+            problems.append(f'leg 1 seq {pull_seq} owns no unit row to stand away from')
+            continue
+        point = (float(stand['x']), float(stand['y']), float(stand['z']))
+        near = min(math.dist(point, (float(u['x']), float(u['y']), float(u['z']))) for u in own)
+        if not 22.0 <= near <= 34.0:
+            problems.append(f'the leg 1 seq {stand_seq} stand is {near:.1f} yd from the nearest unit of its pull (want 22-34)')
+    # 3. every other step and unit row of every leg is the plan without the file
+    for key in sorted(set(rows) | set(base)):
+        if key[0] == 1 and key[1] in ST_ROWS:
+            continue
+        if rows.get(key) != base.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration writes only the leg 1 stand rows')
+    base_u = as_map(base_units)
+    for key in sorted(set(got_u) | set(base_u)):
+        if key[0] == 1 and key[1] in ST_UNITS:
+            continue
+        if got_u.get(key) != base_u.get(key):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} changed although the migration writes '
+                            f'only the leg 1 stand rows')
+    # 4. the header's counts are the final plan's
+    counts = re.search(r'^-- sunken_temple: map 109, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', text, re.M)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    if not counts:
+        problems.append('the header line "-- sunken_temple: map 109, N legs, N steps, N pull groups, N unit rows" is missing')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want[1] != 4328:
+        problems.append(f'the plan has {want[1]} steps, not 4328')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -5923,6 +6046,11 @@ def main():
     for problem in deleted_problems:
         print('   ', problem)
     bad += bool(deleted_problems)
+    problems = test_sunken_temple_leg1_stands()
+    print('sunken_temple leg 1 stands:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
