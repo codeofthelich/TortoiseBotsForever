@@ -254,7 +254,7 @@ Counts: 161 rows: same 70, less 19, fixed 16, noop 56.
 | 302 | `PetDismissCommandCompat` | dismisses the pet | false | GenericActions.cpp:443 | not dismissed | same |
 | 304 | `ForAllGuardiansCompat` | pet learn / autocast / controlled-guardian walk | nothing | PlayerbotAI.cpp:5363, PlayerbotAI.cpp:5399, GenericActions.cpp:651 | no pet action happens (less) | noop |
 | 307 | `UseGameObjectCompat` | use / interact / portal spell of an object | false / nothing | GenericActions.h:102 | "could not use / cannot interact": the bot touches no object (less) | less |
-| 311 | `HasThrownSkillCompat` | HasSkill(thrown) | false | PullStrategy.cpp:134 | no thrown-weapon pull (less) | less |
+| 311 | `HasThrownSkillCompat` | HasSkill(thrown) | false -> restored in PullStrategy.cpp (skill 176): `ai->HasSkill(static_cast<SkillType>(176))` | PullStrategy.cpp:140 | thrown-weapon pull when the bot has the Thrown skill (same) | same |
 | 319 | `CreatureSchoolImmuneMaskCompat` | template immunity masks | 0 -> the masks rebuilt from CreatureImmunities (R9, proper) | GenericSpellActions.cpp:430 | was: "vulnerable to everything", so the school gate and the stun pick PERMITTED what the original blocks; now they block it | fixed |
 | 329 | `CreatureMechanicImmuneMaskCompat` | template immunity masks | 0 -> the masks rebuilt from CreatureImmunities (R9, proper) | PlayerbotAISpells.cpp:1867 | was: "vulnerable to everything", so the school gate and the stun pick PERMITTED what the original blocks; now they block it | fixed |
 | 342 | `PlayerHiddenGmCompat` | GetVisibility()==VISIBILITY_OFF | false -> !isGMVisible() (R9, proper) | GenericSpellActions.cpp:767 | was: a hidden GM counted as missing a buff (more casts); now skipped like the original | fixed |
@@ -329,7 +329,7 @@ Counts: 161 rows: same 70, less 19, fixed 16, noop 56.
 | 693 | `SpellIconIdIsCompat` | SpellIconID == icon | false | PlayerbotAISpells.cpp:2057, PlayerbotAISpells.cpp:2058 | IsHealSpell loses the two paladin icon ids; the heal-effect loop below still classifies the spell | same |
 | 695 | `ItemSpellChargesCompat` | Item::GetSpellCharges | 0 | PlayerbotAISpells.cpp:2177 | reagent counting treats the cast item as used up (counts it, never more reagents than there are) | same |
 
-Counts: 109 rows: same 57, less 18, fixed 6, noop 28.
+Counts: 109 rows: same 58, less 17, fixed 6, noop 28.
 
 ## 2. The other items
 

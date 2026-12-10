@@ -203,10 +203,11 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertLess(i, run.index("bool const holdOrder ="))            # before any state change
         # The queue asks the same before its own side effects: a discarded move cancels no pending interrupt.
         self.assertIn("bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);", ORDERS)
-        self.assertIn("uint32 const droppedInterrupt = staleSightMove ? 0", ORDERS)
+        self.assertIn("uint32 const droppedInterrupt = staleSightMove || staleHoldWalk ? 0", ORDERS)
         # ... before its expiry and errand clears too: a discard is never a failure the run would pause over.
-        self.assertIn("bool const expired = !staleSightMove && now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
-        self.assertIn('std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);', ORDERS)
+        self.assertIn("bool const expired = !staleSightMove && !staleHoldWalk && now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
+        self.assertIn('std::string result = staleSightMove ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" '
+                      ': Run(bot, ai, order);', ORDERS)
         # Every order of the sight move carries it: the tank's come and each follower's follow.
         self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
     def test_a_late_settlement_of_the_sight_move_is_no_pause(self):

@@ -1729,6 +1729,21 @@ struct ProofObs
     bool up = false;
 };
 
+// Sunken Temple's Secret Circle (map 109): the puzzle's instance data (CLASSIC_ST_TYPE_SECRET_CIRCLE = 4) goes DONE (EncounterState 3) once all
+// six statues are lit. A right statue respawns the small light 148883 (GO_ST_ATALAI_LIGHT) next to itself; a reloaded instance restores the DONE
+// state without spawning any small light (_restoreCircleState's HandleStatueEventDone spawns only the big lights and makes the statues
+// unselectable), so the circle's own DONE state is the alternate proof of a statue row. The local light read stays the proof while the puzzle is
+// in progress; only the circle's DONE state stands in for a light that a reload removed.
+constexpr std::uint32_t kSunkenTempleMap = 109;
+constexpr std::uint32_t kAtalaiLightEntry = 148883;
+constexpr std::uint32_t kSecretCircleData = 4;
+constexpr long long kEncounterDone = 3;
+
+inline bool ProofDoneByInstance(std::uint32_t planMap, std::uint32_t proofEntry, bool dataKnown, long long data)
+{
+    return planMap == kSunkenTempleMap && proofEntry == kAtalaiLightEntry && dataKnown && data == kEncounterDone;
+}
+
 // The facts of an open_proof row: Facts::proofRead / proofUp, which the run's OpenProofStep and the already-up shortcut of TaskStep decide on.
 inline void ReadOpenProof(Facts& f, ProofObs const& p)
 {

@@ -56,6 +56,25 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         self.assertIn("PickBopTarget(candidates)", body)
         self.assertNotIn("pVictim == bot", body)              # the caster is a candidate
 
+    def test_target_reads_member_attackers_health_first(self):
+        # #1118: the target walks the group's members and reads each member's own attackers, so an ally beaten by a
+        # creature the "possible attack targets" list leaves out is still seen; the health gate comes before any
+        # LOS/veto read, so no per-member cost is paid for a member that is not in danger.
+        value = (ROOT / "ai/playerbot/strategy/values/PartyMemberToHeal.cpp").read_text(encoding="utf-8")
+        start = value.index("Unit* BlessingOfProtectionTarget::Calculate")
+        body = value[start:value.index("Unit* PartyMemberToProtect::Calculate")]
+        self.assertNotIn("possible attack targets", body)
+        self.assertIn("GetMemberSlots()", body)
+        self.assertIn("getAttackers()", body)
+        self.assertLess(body.index("kBopProtectHealthPct"), body.index("IsWithinLOSInMap"))
+        self.assertLess(body.index("kBopProtectHealthPct"), body.index("ProtectionVetoedByEncounter"))
+        # A member in another instance of the same map has the same map id but another map object, and that object's
+        # attacker set belongs to that map's thread: the guard must compare the map pointer before any such read.
+        self.assertNotIn("GetMapId() != bot->GetMapId()", body)
+        self.assertIn("GetMap() != bot->GetMap()", body)
+        self.assertLess(body.index("GetMap() != bot->GetMap()"), body.index("getAttackers()"))
+        self.assertLess(body.index("GetMap() != bot->GetMap()"), body.index("ProtectionVetoedByEncounter"))
+
     def test_both_paths_share_the_tank_predicate_and_vetoes(self):
         escape = (ROOT / "forever/src/slice/SliceVictimEscape.cpp").read_text(encoding="utf-8")
         policy = VICTIM_ESCAPE

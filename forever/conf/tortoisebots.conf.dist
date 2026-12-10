@@ -1387,10 +1387,10 @@ TortoiseBots.Player.AddonHintDelay = 45
 #    TortoiseBots.Player.AddonHintUrl
 #        Description: The download page the hint names. An empty value drops the "Get it at ..." clause and
 #                     keeps the rest of the line.
-#        Default:     "https://github.com/TortoiseBots/TortoiseBotsForeverManager/releases"
+#        Default:     "https://gitlab.com/tortoisebots/TortoiseBotsForeverManager/-/releases"
 #
 
-TortoiseBots.Player.AddonHintUrl = "https://github.com/TortoiseBots/TortoiseBotsForeverManager/releases"
+TortoiseBots.Player.AddonHintUrl = "https://gitlab.com/tortoisebots/TortoiseBotsForeverManager/-/releases"
 
 #    --- Auto-learn ---
 #
@@ -1495,6 +1495,8 @@ TortoiseBots.AutoFood = 1
 #                     server's own condition for Forever's Well Fed XP boost holds and that boost is not already on
 #                     the bot; a plain Well Fed stamina buff does not block it, since eating another food replaces
 #                     it, and a food whose own buff is already on the bot is skipped (a refresh carries no boost).
+#                     When the XP boost has not come 30 seconds after a meal (a core without the boost's script), the
+#                     levelling food waits 10 minutes and the server log says so once per bot.
 #        Default:     1
 #
 #    TortoiseBots.RaidConsumables.FreeForOwned

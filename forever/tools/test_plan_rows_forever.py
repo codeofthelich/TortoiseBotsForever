@@ -1662,7 +1662,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
     An INSERT of a key the table already holds takes its ON DUPLICATE KEY UPDATE assignments (or, with INSERT IGNORE, leaves the row);
     a plain INSERT there raises, since the server would not load it. A ROLLBACK puts the rows back to the BEGIN: the server keeps
     only the committed ones, so the overlay never validates rows a rolled-back migration left behind (TBF #1098). Savepoints are
-    not modelled: `ROLLBACK TO` raises."""
+    not modelled: `ROLLBACK TO` raises. A file that ends inside an open transaction raises too: the client discards that
+    transaction, so none of its writes load."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
     snapshot = None   # the rows at BEGIN: a ROLLBACK restores them (MySQL keeps a rolled-back transaction's writes nowhere)
@@ -1887,6 +1888,10 @@ def apply_migration(rows, units, text, name, source='<migration>'):
 
         if re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    if snapshot is not None:
+        # EOF inside an open transaction: the client discards it (nothing from the file loads), so keeping the writes
+        # would validate rows the server never holds; fail closed like `ROLLBACK TO` instead of guessing the intent
+        raise ValueError(f"{source}: cannot apply: unterminated transaction (no COMMIT or ROLLBACK)")
     return rows, units
 
 
@@ -4767,6 +4772,46 @@ ULD_ARCHAEDAS = os.path.join(ROOT, 'sql', 'world', '2026_12_10_00_tortoisebots_u
 ULD_ARCHAEDAS_HOLD = (13, 4)
 ULD_ARCHAEDAS_SPOT = (102.0, 271.0, -51.7)
 ULD_ARCHAEDAS_ENTRIES = '2748,7309,7077,7076,10120'
+# uldaman leg 9, the Keeper's-door pack as two stand pulls, with the three Stonevault elites the plan never listed.
+ULD_KEEPERS = os.path.join(ROOT, 'sql', 'world', '2026_12_10_17_tortoisebots_plan_uldaman_keepers_door_split.sql')
+ULD_KEEPERS_HAND = {(9, s) for s in range(9, 15)}      # the rows the migration writes (the old seq 10-12 and two more)
+ULD_KEEPERS_OLD_PULL = (13.0, 243.27)                  # the shipped step 113 pull point the wiped run used
+ULD_OWN_TOL_YD = 0.6                                   # a unit row owns the spawn it stands on this close
+ULD_KEEPERS_ROWS = {
+    (9, 9): {'kind': 'move', 'x': 13.125, 'y': 268.000, 'z': -35.784, 'comment': 'pull group 4a stand'},
+    (9, 10): {'kind': 'pull', 'x': 13.016, 'y': 243.259, 'z': -33.595, 'radius': 7.000, 'entries': '7320,7321', 'param': 30,
+              'flags': ULD_STAND_PULL, 'comment': 'pull group 4a (north three); stand pull from seq 9'},
+    (9, 11): {'kind': 'move', 'x': 13.000, 'y': 247.500, 'z': -34.400, 'comment': 'pull group 4b stand'},
+    (9, 12): {'kind': 'pull', 'x': 21.305, 'y': 221.531, 'z': -31.372, 'radius': 13.000, 'entries': '7320,7321', 'param': 30,
+              'flags': ULD_STAND_PULL, 'comment': 'pull group 4b (south five, three of them unlisted before); stand pull from seq 11'},
+}
+ULD_KEEPERS_UNITS = {
+    (9, 10, 0): (7321, 16.013, 241.900, -32.902),
+    (9, 10, 1): (7320, 16.340, 245.154, -33.768),
+    (9, 10, 2): (7321, 6.695, 242.724, -34.116),
+    (9, 12, 0): (7320, 9.201, 224.056, -31.864),
+    (9, 12, 1): (7321, 27.678, 226.454, -31.787),
+    (9, 12, 2): (7320, 28.386, 220.067, -31.442),
+    (9, 12, 3): (7321, 19.955, 215.548, -30.396),
+    (9, 12, 4): (7320, 25.083, 214.221, -30.539),
+}
+
+
+def uld_same_row(a, b):
+    """True when two step rows hold the same values; `seq` (the row's place) and numbers written as int or float are compared
+    by value."""
+    if not a or not b:
+        return False
+    for col in set(a) | set(b):
+        if col == 'seq':
+            continue
+        av, bv = a.get(col), b.get(col)
+        if isinstance(av, (int, float)) and isinstance(bv, (int, float)):
+            if abs(float(av) - float(bv)) > 0.001:
+                return False
+        elif av != bv:
+            return False
+    return True
 
 
 def uldaman_galgann_apply(rows, text):
@@ -4906,6 +4951,258 @@ def test_uldaman_archaedas_hold_spot():
     pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
     if pulls != 61:
         problems.append(f'the plan has {pulls} pull steps, not 61')
+    return problems
+
+
+# uldaman leg 7's Sharpshooters' stand around the wall corner, and leg 12's lane 800283650 Stone Steward pulled alone.
+ULD_CORNER = os.path.join(ROOT, 'sql', 'world', '2026_12_10_31_tortoisebots_plan_uldaman_corner_stand_lane_steward.sql')
+ULD_CORNER_STAND = (7, 7)
+ULD_CORNER_STAND_POINT = (-9.0, 356.0, -41.1)
+ULD_CORNER_STAND_COMMENT = "pull group 4 stand (out of the Sharpshooters' sight)"
+ULD_CORNER_PULL = (7, 8)
+ULD_CORNER_HAND = {(7, 7), (12, 4), (12, 5), (12, 6), (12, 7)}
+ULD_LANE = (12, 4)
+ULD_LANE_POINT = (172.9, 246.0, -29.4)
+ULD_LANE_PATH = 800283650
+ULD_LANE_SPAWN = (154.882, 284.294, -26.582)
+ULD_LANE_COMMENT = 'pull the lane 800283650 Stone Steward alone at its lane node, before group 2'
+ULD_LANE_UNITS = {(12, 4, 0): (4860, 154.882, 284.294, -26.582, 'patrol', '')}
+
+
+def test_uldaman_corner_stand_lane_steward():
+    """Uldaman, live run uld-full3-0135 (2026-12-10): two wipes, and neither the pack nor the pull it blamed.
+
+    Step 82 (leg 7 seq 7-8) stood the party at -4.4 365.0 with both 7290 Sharpshooters in open sight (20.4 / 24.7 yd), so they
+    shot from their spawns, Ulrog 7291 ran at the stand and the fight drifted into group 5 (4848/4849) and Galgann's Geologist
+    7030. The new stand -9.0 356.0 is 30-34 yd flat from both, behind the wall the old stand stood past. Step 130 (leg 12) held
+    the lane 800283650 Stone Steward with the descent pack because its loop ends inside the pack; that Steward is now pulled
+    alone at its lane node 172.9 246.0 before group 2, and group 2 loses its unit row. The migration is idempotent, moves leg 12
+    seq 4-6 to 5-7 unchanged, and the header's counts are the final plan's."""
+    problems = []
+    if not os.path.exists(ULD_CORNER):
+        return [f'{os.path.basename(ULD_CORNER)} is missing']
+    text = open(ULD_CORNER, encoding='utf-8').read()
+    rows, units = final_plan('uldaman')
+    base, base_units = final_plan('uldaman', skip='corner_stand_lane_steward')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    # 5. idempotent: a second run of the same file writes the same rows
+    again, again_units = apply_migration(rows, units, text, 'uldaman', source=os.path.basename(ULD_CORNER))
+    if again != rows or as_map(again_units) != as_map(units):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    # 1. the two rows the migration writes
+    stand = rows.get(ULD_CORNER_STAND, {})
+    if stand.get('kind') != 'move':
+        problems.append(f'leg 7 seq 7 is {stand.get("kind")!r}, not the stand move')
+    for col, want in (('x', ULD_CORNER_STAND_POINT[0]), ('y', ULD_CORNER_STAND_POINT[1]), ('z', ULD_CORNER_STAND_POINT[2])):
+        if abs(float(stand.get(col, 1e9)) - want) > 0.001:
+            problems.append(f'the leg 7 seq 7 stand sets {col} = {stand.get(col)!r}, not {want}')
+    if stand.get('comment') != ULD_CORNER_STAND_COMMENT:
+        problems.append(f'the leg 7 seq 7 comment reads {stand.get("comment")!r}')
+    lane = rows.get(ULD_LANE, {})
+    for col, want in (('kind', 'pull'), ('x', ULD_LANE_POINT[0]), ('y', ULD_LANE_POINT[1]), ('z', ULD_LANE_POINT[2]),
+                      ('radius', 10.0), ('entries', str(4860)), ('param', 0), ('flags', 0), ('comment', ULD_LANE_COMMENT)):
+        got = lane.get(col)
+        if isinstance(want, float):
+            if abs(float(got) - want) > 0.001:
+                problems.append(f'leg 12 seq 4 reads {col} = {got!r}, not {want!r}')
+        elif got != want:
+            problems.append(f'leg 12 seq 4 reads {col} = {got!r}, not {want!r}')
+    for key in sorted(set(rows) | set(base)):
+        if key in ULD_CORNER_HAND:
+            continue
+        if rows.get(key) != base.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration only writes leg 7 seq 7 and leg 12 seq 4-7')
+    for new_key, old_key in (((12, 5), (12, 4)), ((12, 6), (12, 5)), ((12, 7), (12, 6))):
+        if not uld_same_row(rows.get(new_key), base.get(old_key)):
+            problems.append(f'leg 12 seq {new_key[1]} is not the old leg 12 seq {old_key[1]} row, unchanged')
+    # 1. the unit rows: the lane pull's one, and every other row as it was (group 2 minus its lane Steward, moved to seq 5)
+    new_u, base_u = as_map(units), as_map(base_units)
+    want_u = {}
+    for (leg, seq, idx), u in base_u.items():
+        if leg == 12 and seq in (4, 5, 6):
+            if seq == 4 and idx == 4:
+                continue                                   # the lane Steward's row belongs to the new seq 4 pull
+            nseq, nidx = seq + 1, idx - (1 if seq == 4 and idx > 4 else 0)
+        else:
+            nseq, nidx = seq, idx
+        want_u[(leg, nseq, nidx)] = (int(u['entry']), float(u['x']), float(u['y']), float(u['z']), u['role'], u['comment'])
+    want_u.update(ULD_LANE_UNITS)
+    got_u = {k: (int(u['entry']), float(u['x']), float(u['y']), float(u['z']), u['role'], u['comment']) for k, u in new_u.items()}
+    for key in sorted(set(got_u) | set(want_u)):
+        if got_u.get(key) != want_u.get(key):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} reads {got_u.get(key)}, not {want_u.get(key)}')
+    # 2. the new stand: 28-36 yd flat from both Sharpshooters, and 25+ yd (3D) from every other living creature on its floor
+    spawns, paths = P.read_spawns(70)
+    sx, sy, sz = float(stand.get('x', 1e9)), float(stand.get('y', 1e9)), float(stand.get('z', 1e9))
+    own = [u for u in units if (int(u['leg']), int(u['seq'])) == ULD_CORNER_PULL]
+    if sorted(int(u['entry']) for u in own) != [7290, 7290]:
+        problems.append('leg 7 seq 8 is not the pull of the two 7290 Sharpshooters')
+    flat = [math.hypot(float(u['x']) - sx, float(u['y']) - sy) for u in own]
+    if any(d < 28.0 or d > 36.0 for d in flat):
+        problems.append(f'the leg 7 seq 7 stand is {min(flat):.1f}-{max(flat):.1f} yd from the Sharpshooters (want 28-36)')
+    owner, _per_row = PC.owners_of(units, spawns, paths)
+    own_guid = {s['guid'] for s in spawns if s['entry'] == 7290
+                and any(math.hypot(s['x'] - float(u['x']), s['y'] - float(u['y'])) <= ULD_OWN_TOL_YD for u in own)}
+    for s in spawns:
+        if s['guid'] in own_guid or abs(s['z'] - sz) > 8.0:
+            continue
+        o = owner.get(s['guid'])
+        if o is not None and o < ULD_CORNER_STAND:
+            continue
+        d = math.dist((s['x'], s['y'], s['z']), (sx, sy, sz))
+        if d < 25.0:
+            problems.append(f'spawn {s["guid"]} (entry {s["entry"]}, {s["x"]:g} {s["y"]:g}) is {d:.1f} yd from the leg 7 seq 7 stand (want 25 or more)')
+    # 3. the lane pull: on path 800283650's node, the patroller's spawn, and no earlier row on it
+    nodes = paths.get(ULD_LANE_PATH)
+    lane_pt = (float(lane.get('x', 1e9)), float(lane.get('y', 1e9)), float(lane.get('z', 1e9)))
+    if not nodes:
+        problems.append(f'map 70 has no path {ULD_LANE_PATH}')
+    elif min(math.dist(n, lane_pt) for n in nodes) > 1.0:
+        problems.append(f'the leg 12 seq 4 point {lane_pt} is not within 1 yd of a node of path {ULD_LANE_PATH}')
+    unit_rows = [u for k, u in new_u.items() if k[0] == 12 and k[1] == ULD_LANE[1]]
+    if len(unit_rows) != 1 or int(unit_rows[0]['entry']) != 4860:
+        problems.append('leg 12 seq 4 does not own exactly one 4860 unit row')
+    else:
+        u = unit_rows[0]
+        if min((math.dist((s['x'], s['y'], s['z']), (float(u['x']), float(u['y']), float(u['z'])))
+                for s in spawns if s['entry'] == 4860), default=1e9) > ULD_OWN_TOL_YD:
+            problems.append('map 70 has no 4860 spawn at the lane pull\'s unit row')
+        for (leg, seq, idx), b in base_u.items():
+            if (leg, seq) < ULD_LANE and int(b['entry']) == 4860 \
+                    and math.hypot(float(b['x']) - float(u['x']), float(b['y']) - float(u['y'])) <= ULD_OWN_TOL_YD:
+                problems.append(f'unit row leg {leg} seq {seq} idx {idx} already stands on the lane Steward')
+    # 4. the changed rows add no clearance error: leg 7 seq 6-9 is clean, and leg 12's are the ones the moved rows bring
+    span = PC.scope_rows((7, 6, 9), (12, 0, 7))
+    final_errs = PC.clearance_errors(rows, units, 70, scope=span)
+    head_errs = PC.clearance_errors(base, base_units, 70, scope=span)
+    for e in final_errs:
+        if e.startswith('leg 7 '):
+            problems.append(f'the leg 7 seq 6-9 rows carry a clearance error: {e}')
+    bare = lambda e: re.sub(r'\Aleg \d+ seq \d+ ', '', e)
+    if sorted(map(bare, final_errs)) != sorted(map(bare, head_errs)):
+        extra = sorted(set(map(bare, final_errs)) ^ set(map(bare, head_errs)))
+        problems.append(f'the changed rows bring a clearance finding the plan did not have: {extra}')
+    # 5. the header's counts are the final plan's
+    counts = re.search(r'^-- uldaman: map 70, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', text, re.M)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    if not counts:
+        problems.append('the header line "-- uldaman: map 70, N legs, N steps, N pull groups, N unit rows" is missing')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    return problems
+
+
+def test_uldaman_keepers_door_split():
+    """Uldaman leg 9, live run uld-full2-2203: step 113's one pull of group 4, radius 22.9, drew all five units, three of them the
+    Stonevault elites 7320/7321 spawns 20027515, 20027516 and 20027518 that no row owned; nine deaths across 10-21 222-257, a wipe and the
+    back-off pause at the old pull point.
+
+    The pack is now two stand pulls off the plan's own walk: seq 9's stand pulls the three north units (seq 10), seq 11's stand
+    pulls the five south units (seq 12, the three unlisted elites included); the old stand and door rows follow as seq 13 and 14.
+    Every stand is 22-36 yd flat from its own units, and no unowned creature on its floor is inside 22 yd (3D); every 7320/7321
+    spawn within 30 yd of the old pull point is owned by a leg 9 pull row. The migration is idempotent, and the header's counts
+    are the final plan's."""
+    problems = []
+    if not os.path.exists(ULD_KEEPERS):
+        return [f'{os.path.basename(ULD_KEEPERS)} is missing']
+    text = open(ULD_KEEPERS, encoding='utf-8').read()
+    rows, units = final_plan('uldaman')
+    base, base_units = final_plan('uldaman', skip='keepers_door_split')
+    # 5. idempotent: a second run of the same file writes the same rows
+    again, again_units = apply_migration(rows, units, text, 'uldaman', source=os.path.basename(ULD_KEEPERS))
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    if again != rows or as_map(again_units) != as_map(units):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    # 1. the six rows the migration writes, and nothing else changes
+    for key, want in ULD_KEEPERS_ROWS.items():
+        row = rows.get(key)
+        if row is None:
+            problems.append(f'the plan has no leg {key[0]} seq {key[1]} row')
+            continue
+        for col, value in want.items():
+            got = row.get(col)
+            if isinstance(value, float):
+                if abs(float(got) - value) > 0.001:
+                    problems.append(f'leg {key[0]} seq {key[1]} reads {col} = {got!r}, not {value!r}')
+            elif got != value:
+                problems.append(f'leg {key[0]} seq {key[1]} reads {col} = {got!r}, not {value!r}')
+    for key in sorted(set(rows) | set(base)):
+        if key in ULD_KEEPERS_HAND:
+            continue
+        if rows.get(key) != base.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration only writes leg 9 seq 9-14')
+    for new_key, old_key in (((9, 13), (9, 11)), ((9, 14), (9, 12))):
+        if not uld_same_row(rows.get(new_key), base.get(old_key)):
+            problems.append(f'leg 9 seq {new_key[1]} is not the old leg 9 seq {old_key[1]} row, unchanged')
+    # 1. the unit rows: the two pulls' own, and every other unit row as it was
+    new_u, base_u = as_map(units), as_map(base_units)
+    for key, want in ULD_KEEPERS_UNITS.items():
+        u = new_u.get(key)
+        if u is None:
+            problems.append(f'the plan has no unit row leg {key[0]} seq {key[1]} idx {key[2]}')
+            continue
+        got = (int(u['entry']), float(u['x']), float(u['y']), float(u['z']))
+        if got[0] != want[0] or any(abs(a - b) > 0.001 for a, b in zip(got[1:], want[1:])):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} reads {got}, not {want}')
+        if u.get('role') != 'pack' or u.get('comment') != '':
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} is not a plain pack row: {u.get("role")!r} {u.get("comment")!r}')
+    if sum(1 for k in new_u if k[0] == 9 and k[1] == 10) != len([k for k in ULD_KEEPERS_UNITS if k[1] == 10]):
+        problems.append('leg 9 seq 10 does not own exactly its three north units')
+    if sum(1 for k in new_u if k[0] == 9 and k[1] == 12) != len([k for k in ULD_KEEPERS_UNITS if k[1] == 12]):
+        problems.append('leg 9 seq 12 does not own exactly its five south units')
+    for key, u in new_u.items():
+        if key[0] == 9 and key[1] in (10, 12):
+            continue
+        if base_u.get(key) != u:
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} changed although the migration only writes the two pulls')
+    for key in base_u:
+        if key[0] == 9 and key[1] in (10, 12):
+            continue
+        if key not in new_u:
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} is gone')
+    # 2. each stand: 22-36 yd flat from its own units, no unowned creature within 22 yd (3D) on its floor
+    spawns, _paths = P.read_spawns(70)
+    pulls = [u for u in units if rows[(int(u['leg']), int(u['seq']))]['kind'] == 'pull']
+    for stand_key, pull_key in (((9, 9), (9, 10)), ((9, 11), (9, 12))):
+        stand = rows[stand_key]
+        sx, sy, sz = float(stand['x']), float(stand['y']), float(stand['z'])
+        own = [u for u in units if (int(u['leg']), int(u['seq'])) == pull_key]
+        flat = [math.hypot(float(u['x']) - sx, float(u['y']) - sy) for u in own]
+        if not flat:
+            problems.append(f'leg 9 seq {pull_key[1]} has no unit rows')
+        elif min(flat) < 22.0 or max(flat) > 36.0:
+            problems.append(f'the leg 9 seq {stand_key[1]} stand is {min(flat):.1f}-{max(flat):.1f} yd from its units (want 22-36)')
+        for s in spawns:
+            if abs(s['z'] - sz) > 8.0:
+                continue
+            d = math.dist((s['x'], s['y'], s['z']), (sx, sy, sz))
+            if d >= 22.0:
+                continue
+            owned = any(int(u['leg']) == 9 and (int(u['leg']), int(u['seq'])) < stand_key
+                        and rows[(int(u['leg']), int(u['seq']))]['kind'] == 'pull'
+                        and int(u['entry']) == s['entry']
+                        and math.hypot(float(u['x']) - s['x'], float(u['y']) - s['y']) <= ULD_OWN_TOL_YD
+                        for u in pulls)
+            if not owned:
+                problems.append(f'spawn {s["guid"]} (entry {s["entry"]}, {s["x"]:g} {s["y"]:g}) is {d:.1f} yd from the leg 9 seq '
+                                f'{stand_key[1]} stand and no earlier pull row owns it')
+    # 3. every 7320/7321 spawn near the old pull point is owned by a leg 9 pull row
+    for s in spawns:
+        if s['entry'] not in (7320, 7321):
+            continue
+        if math.hypot(s['x'] - ULD_KEEPERS_OLD_PULL[0], s['y'] - ULD_KEEPERS_OLD_PULL[1]) > 30.0:
+            continue
+        if not any(int(u['leg']) == 9 and int(u['entry']) == s['entry']
+                   and math.hypot(float(u['x']) - s['x'], float(u['y']) - s['y']) <= ULD_OWN_TOL_YD for u in pulls):
+            problems.append(f'spawn {s["guid"]} (entry {s["entry"]}, {s["x"]:g} {s["y"]:g}) is unowned by any leg 9 pull row')
+    # 4. the header's counts are the plan this file writes (a later uldaman migration adds a step of its own)
+    counts = re.search(r'^-- uldaman: map 70, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', text, re.M)
+    at_file, at_file_units = final_plan('uldaman', skip='corner_stand_lane_steward')
+    want = (len({k[0] for k in at_file}), len(at_file), sum(1 for r in at_file.values() if r['kind'] == 'pull'), len(at_file_units))
+    if not counts:
+        problems.append('the header line "-- uldaman: map 70, N legs, N steps, N pull groups, N unit rows" is missing')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
     return problems
 
 
@@ -5659,6 +5956,16 @@ def main():
     bad += bool(problems)
     problems = test_uldaman_archaedas_hold_spot()
     print('uldaman archaedas hold spot:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_uldaman_keepers_door_split()
+    print('uldaman keepers door split:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_uldaman_corner_stand_lane_steward()
+    print('uldaman corner stand lane steward:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

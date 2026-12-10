@@ -36,6 +36,8 @@
 #endif
 
 #include <algorithm>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 
 namespace TortoiseBots
@@ -167,6 +169,11 @@ bool PlayerBound(Player* bot)
         return true;
     return !mgr.IsFreeBot(guid);
 }
+
+// One bot's levelling food watch (ai::raidcons::LevellingFoodWatch), keyed by the character guid's counter. A mutex guards
+// it because the brain's bots may tick on map threads while the command read-outs run on the world thread.
+std::mutex levellingFoodWatchesMutex;
+std::unordered_map<std::uint64_t, ai::raidcons::LevellingFoodWatch> levellingFoodWatches;
 } // namespace
 
 bool Enabled()
@@ -347,8 +354,8 @@ bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category)
         bot->GetLevel() < MaxLevelCompat();
 }
 
-// Any of Forever's Well Fed XP-boost auras on the bot, whichever food gave it (#1074): the open-world levelling food is not
-// due then, because the auras exclude each other and another one would only spend a ration to replace the same boost.
+// The Well Fed XP-boost aura (1243969), which the core adds with every Well Fed food, on the bot (#1074): the open-world
+// levelling food is not due then, because another Well Fed food would only spend a ration to replace the same boost.
 bool WellFedXpBoostActive(Player* bot)
 {
     return bot && bot->HasAura(ai::raidcons::kWellFedXpBoostAura);
@@ -360,6 +367,37 @@ bool WellFedXpBoostActive(Player* bot)
 bool WellFedXpGranted(Player* bot)
 {
     return bot && ConditionMgr::IsPlayerMeetingCondition(bot, 142418);
+}
+
+// Whether the open-world levelling food is held back now (#1074 follow-up): LevellingFoodAllowed keeps one watch per bot, so
+// a core whose boost script is missing waits 30 s after a meal, then holds the whole food category for 10 minutes instead
+// of eating again on every three-second trigger. The missing boost is logged once per bot, from the watch.
+bool LevellingFoodHeld(Player* bot)
+{
+    if (!bot)
+        return false;
+    bool const boostActive = WellFedXpBoostActive(bot);
+    bool logNow = false;
+    bool allowed = false;
+    {
+        std::lock_guard<std::mutex> lock(levellingFoodWatchesMutex);
+        allowed = ai::raidcons::LevellingFoodAllowed(levellingFoodWatches[bot->GetGUID().GetCounter()], getMSTime(),
+            boostActive, logNow);
+    }
+    if (logNow)
+        LogAt("tortoisebots", LOG_LEVEL_WARN,
+            "TortoiseBots: {} ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min",
+            bot->GetName());
+    return !allowed;
+}
+
+// Records that the bot ate a levelling meal now: the 30 s missing-boost wait starts here, whichever path fed it.
+void NoteLevellingMeal(Player* bot)
+{
+    if (!bot)
+        return;
+    std::lock_guard<std::mutex> lock(levellingFoodWatchesMutex);
+    ai::raidcons::NoteLevellingMeal(levellingFoodWatches[bot->GetGUID().GetCounter()], getMSTime());
 }
 
 bool GroupHasRealPlayer(Player* bot)
@@ -446,9 +484,11 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
         return use;
     if (!CategoryMapAllows(bot, category))
         return use;
-    // The XP boost is already on, or the core would not give it now: spend no ration on another (#1074), open world only.
+    // The levelling food is held after a meal that brought no boost, the core would not give the boost now, or the XP boost
+    // is already on: spend no ration on another (#1074, and its follow-up), open world only. The watch runs first, so a boost
+    // that arrives after a meal clears the watch instead of being short-circuited past it.
     if (category == Category::Food && OpenWorldLevellingFood(bot, category) &&
-        (!WellFedXpGranted(bot) || WellFedXpBoostActive(bot)))
+        (LevellingFoodHeld(bot) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot)))
         return use;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
@@ -531,9 +571,11 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
         return false;
     if (!ai::raidcons::FreeCastStateOk(ModeFor(bot), CategoryMapAllows(bot, category), bot->IsAlive(), bot->IsInCombat()))
         return false;
-    // The outdoor levelling food answers on the core's XP boost, never on a stat Well Fed the bot already carries (#1074).
+    // The outdoor levelling food answers on the core's XP boost, never on a stat Well Fed the bot already carries (#1074);
+    // while a meal that brought no boost holds it back, the free cast waits too (#1074 follow-up). The watch runs first so
+    // the boost that arrives after a meal clears it.
     bool const openWorldFood = category == Category::Food && OpenWorldLevellingFood(bot, category);
-    if (openWorldFood && (!WellFedXpGranted(bot) || WellFedXpBoostActive(bot)))
+    if (openWorldFood && (LevellingFoodHeld(bot) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot)))
         return false;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
@@ -581,6 +623,8 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
     SpellCastResult const result = bot->CastSpell(CastSpellTargetArg(static_cast<WorldObject*>(bot)), row->spell, CastSpellExtraArgs(true));
     if (result != SPELL_CAST_OK)
         LogAt("tortoisebots", LOG_LEVEL_WARN, "TortoiseBots raid consumables: {}: the core refused the free {} cast of item {} ({})", bot->GetName(), ai::raidcons::CategoryWord(category), uint32(row->item), uint32(result));
+    else if (openWorldFood)
+        NoteLevellingMeal(bot);
     return result == SPELL_CAST_OK;
 }
 
@@ -628,7 +672,8 @@ std::vector<std::string> MissingCategories(Player* bot)
     Map* const map = bot->GetMap();
     if (map && map->IsWorldMap())
     {
-        if (!OpenWorldLevellingFood(bot, Category::Food) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot))
+        if (!OpenWorldLevellingFood(bot, Category::Food) || LevellingFoodHeld(bot) || !WellFedXpGranted(bot) ||
+            WellFedXpBoostActive(bot))
             return missing;
         bool foodAvailable = false;
         for (Row const& row : rows)

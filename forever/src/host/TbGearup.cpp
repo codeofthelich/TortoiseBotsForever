@@ -124,14 +124,16 @@ int32 ScoreItem(uint32 itemId, gearup::Role role, Player* target, int specTab)
     return gearup::ScoreItem(FactsOf(sObjectMgr->GetItemTemplate(itemId)), role, uint8(target->GetClass()), specTab);
 }
 
-// The role the character is geared for: the word the command named (`dps` and `ranged` read per class), else the forced tank/healer role,
-// else the combat kit's spec tab (the talent tree with the most points or an ordered spec), else the class default (TbGearupPure.h ResolveRole).
+// The role the character is geared for: the word the command named (`dps` and `ranged` read per class), else the forced role (the stored
+// forced role first, as the combat AI reads it, else the `.tb` role order; a hired companion's role is stored), else the combat kit's spec
+// tab (the talent tree with the most points or an ordered spec), else the class default (TbGearupPure.h ResolveRole).
 gearup::Role RoleFor(Player* target, gearup::Role asked)
 {
-    // An ordered role, or the druid bear kit (AiFactory::BuildsBearKit: a feral druid the combat factory plays as a bear, in any form). Never
-    // PlayerbotAI::IsTank: it also reads a shield or the group's substitute tank as a tank, and gearing on that feeds itself.
+    // An ordered role, a stored forced role, or the druid bear kit (AiFactory::BuildsBearKit: a feral druid the combat factory plays as a bear,
+    // in any form). Never PlayerbotAI::IsTank: it also reads a shield or the group's substitute tank as a tank, and gearing on that feeds itself.
     bool const bearKit = AiFactory::BuildsBearKit(target, PlayerbotAIStorage::Instance().GetAI(target));
-    gearup::Role const forced = gearup::OrderedRoleFor(WantedRole(target->GetGUID()), bearKit);
+    uint8 const storedRole = PlayerbotAIStorage::Instance().GetPlayerForcedRole(target->GetGUID());
+    gearup::Role const forced = gearup::OrderedRoleFor(gearup::GearupRoleCode(storedRole, WantedRole(target->GetGUID()), bearKit), bearKit);
     return gearup::ResolveRole(uint8(target->GetClass()), asked, forced, KitSpecTab(target));
 }
 

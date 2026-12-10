@@ -32,7 +32,7 @@ From the root of the ForeverCore checkout:
 ### 1. Put the module in the tree
 
 ```bash
-git clone https://github.com/Sagiroth/TortoiseBots.git src/modules/TortoiseBots
+git clone https://gitlab.com/tortoisebots/TortoiseBots.git src/modules/TortoiseBots
 ```
 
 The core discovers it through `trinity_add_module`; no core file is edited.

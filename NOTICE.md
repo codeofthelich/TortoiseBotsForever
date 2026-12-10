@@ -59,7 +59,7 @@ alone to resolve an incompatible or unclear donor grant.
 ## Attribution (author notice)
 
 TortoiseBots is created and maintained by **Sagiroth**
-(<https://github.com/Sagiroth/TortoiseBots>).
+(<https://gitlab.com/tortoisebots/TortoiseBots>).
 
 The module shows this attribution as its Appropriate Legal Notice (AGPL-3.0
 section 5(d)): in the worldserver startup log, in a login message to every

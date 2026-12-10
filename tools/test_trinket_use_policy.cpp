@@ -61,6 +61,16 @@ static void TestHealthGate()
     std::printf("  [PASS] health gate\n");
 }
 
+static void TestCastTimeGate()
+{
+    // Automatic use is instant only: a cast-time use effect (Longsight is
+    // 1000 ms) would block the GCD and the cast bar.
+    CHECK(TrinketCastTimeAllowed(0));
+    CHECK(!TrinketCastTimeAllowed(1000));
+    CHECK(!TrinketCastTimeAllowed(1));
+    std::printf("  [PASS] cast-time gate\n");
+}
+
 static void TestCooldowns()
 {
     CHECK(TrinketCooldownAllowed(false, false));
@@ -76,6 +86,7 @@ int main()
     TestSpellAndEffectGates();
     TestManaGates();
     TestHealthGate();
+    TestCastTimeGate();
     TestCooldowns();
     std::printf("All trinket-use policy tests passed (%d checks).\n", checks);
     return 0;

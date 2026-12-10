@@ -347,7 +347,7 @@ class DashboardAutostartWiring(unittest.TestCase):
         # forever/tools/test_dashboard_install.py.
         cmake = text(CMAKE)
         self.assertIn("option(TORTOISEBOTS_DASHBOARD_DOWNLOAD", cmake)
-        self.assertIn("TortoiseBots/TortoiseBotsForever/releases/latest/download", cmake)
+        self.assertIn("gitlab.com/tortoisebots/TortoiseBotsForever/-/releases/permalink/latest/downloads", cmake)
         self.assertIn("tortoise-observability-sha256.txt", cmake)
         self.assertIn('install(PROGRAMS "${TB_DASH_PATH}" DESTINATION "${TB_DASH_INSTALL_DIR}")', cmake)
         self.assertIn("TORTOISEBOTS_DASHBOARD_ART_DIR", cmake)

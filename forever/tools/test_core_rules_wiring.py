@@ -109,16 +109,33 @@ class Wiring(unittest.TestCase):
                       "a solo re-post drops a stale claim without ungrouping a bot from the party it stayed with")
         self.assertIn("bool const defer = PartyInInstance(playerGroup)", release,
                       "a re-post must not take a member out of a party already inside an instance")
+        self.assertLess(release.index("bool const defer = PartyInInstance(playerGroup)"),
+                        release.index("for (auto itr = entry.claims.begin();"),
+                        "the party is judged before any claim is released: a member inside defers the whole pass")
         party = fill[fill.index("bool PartyInInstance(Group* group)"):]
         party = party[:party.index("\n}\n")]
         self.assertIn("ObjectAccessor::FindConnectedPlayer(slot.guid)", party,
                       "a member in a far teleport is off its old map and FindPlayer misses it: the guard must see it")
         self.assertIn("member->IsBeingTeleported()", party,
                       "a member on its way into an instance must defer the release like one already inside")
-        self.assertIn("member->IsAlive()", party,
+        self.assertIn("        if (!member->IsAlive())\n            return true;", party,
                       "a wipe leaves every member a ghost on the continent: a dead member must still defer the release")
-        self.assertIn("GetCorpseLocation()", party,
+        self.assertIn("        if (member->HasCorpse())\n"
+                      "            if (MapEntry const* corpseMap = sMapStore.LookupEntry(member->GetCorpseLocation()"
+                      ".GetMapId()))\n"
+                      "                if (corpseMap->Instanceable())\n"
+                      "                    return true;", party,
                       "a corpse left in the instance shows the run is not over even when its owner is outside")
+        teleport_at = party.index("member->IsBeingTeleported()")
+        dead_at = party.index("!member->IsAlive()")
+        corpse_at = party.index("member->HasCorpse()")
+        map_at = party.index("Map* const map = member->FindMap();")
+        loop_at = party.index("for (Group::MemberSlot const& slot : group->GetMemberSlots())")
+        self.assertLess(loop_at, teleport_at,
+                        "the four checks sit inside the member loop: only a member that is found is judged")
+        self.assertLess(teleport_at, dead_at, "a far teleport is checked before a death: it needs no member map")
+        self.assertLess(dead_at, corpse_at, "a dead member defers before its corpse location is read")
+        self.assertLess(corpse_at, map_at, "both deferrals precede the member map read")
         self.assertIn("if (defer || bot->IsBeingTeleported())\n            break;", release,
                       "the instance check must stop the release, not just be computed")
         self.assertIn("member->FindMap()", party,

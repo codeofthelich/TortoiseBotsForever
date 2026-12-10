@@ -32,8 +32,10 @@ namespace
 {
 // curl ships with Linux distributions and Windows 10+, so the module needs no HTTP library; without curl or network
 // the reply is empty.
-constexpr char kModuleRepo[] = "TortoiseBotsForever";
-constexpr char kManagerRepo[] = "TortoiseBotsForeverManager";
+// GitLab project IDs (tortoisebots/TortoiseBotsForever and tortoisebots/TortoiseBotsForeverManager): an ID survives a
+// rename of the group or the project.
+constexpr char kModuleRepo[] = "90139399";
+constexpr char kManagerRepo[] = "90139639";
 
 struct Cache
 {
@@ -52,8 +54,8 @@ Cache& Store()
 
 std::string FetchLatestTag(char const* repo)
 {
-    std::string const command = std::string("curl -s -m 5 -H \"User-Agent: TortoiseBotsForever\" "
-        "https://api.github.com/repos/TortoiseBots/") + repo + "/releases/latest 2>" TB_UPDATE_NULL_DEVICE;
+    std::string const command = std::string("curl -s -m 5 -L -H \"User-Agent: TortoiseBotsForever\" "
+        "https://gitlab.com/api/v4/projects/") + repo + "/releases/permalink/latest 2>" TB_UPDATE_NULL_DEVICE;
     FILE* pipe = TB_UPDATE_POPEN(command.c_str(), "r");
     if (!pipe)
         return std::string();

@@ -1,5 +1,3 @@
-<img width="2752" height="1536" alt="TortoiseBots" src="https://github.com/user-attachments/assets/08e9a429-5679-4579-ac64-57e7e3c7d2c4" />
-
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/sagiroth)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/A2QeKRtHcb)
 
@@ -7,7 +5,7 @@
 
 The native PlayerBots module for **ForeverCore**
 ([`Karrz1/TrinityCore`](https://github.com/Karrz1/TrinityCore), branch `forever`), the server for the WoW Forever
-(Classic 1.60.1) client. It is a standalone module: [TortoiseBots](https://github.com/Sagiroth/TortoiseBots), the module
+(Classic 1.60.1) client. It is a standalone module: [TortoiseBots](https://gitlab.com/tortoisebots/TortoiseBots), the module
 for Tortoise WoW 1.18.1, is a separate repository and the source of the ported behaviour, not a second build of this one.
 This is an unofficial, community-driven project made for educational purposes, not affiliated with Blizzard
 Entertainment, Turtle WoW or the WoW Forever project.
@@ -18,7 +16,7 @@ game client. The core builds and runs the same without the module.
 
 > [!TIP]
 > **New here? Start with [Getting Started](docs/play/getting-started.md).**
-> It covers client setup, the [TortoiseBotsForeverManager](https://github.com/TortoiseBots/TortoiseBotsForeverManager)
+> It covers client setup, the [TortoiseBotsForeverManager](https://gitlab.com/tortoisebots/TortoiseBotsForeverManager)
 > (`/tbfm`) addon, and bringing your own characters into your party. No GameMaster account is needed: players use
 > `.bot` or the addon.
 > Then go through the [feature table](docs/play/features.md) and turn on what you want. Each row says whether it's on by
@@ -82,7 +80,7 @@ build stops with an error if both bot modules are switched on (`BUILD_PLAYERBOT_
 
 ```bash
 # inside your Karrz1/TrinityCore checkout (branch forever, at the pinned commit)
-git clone git@github.com:TortoiseBots/TortoiseBotsForever.git src/modules/TortoiseBots
+git clone https://gitlab.com/tortoisebots/TortoiseBotsForever.git src/modules/TortoiseBots
 
 cmake -S . -B build -DBUILD_TORTOISEBOTS=1 -DTORTOISEBOTS_SLICE1=ON
 cmake --build build -j"$(nproc)"

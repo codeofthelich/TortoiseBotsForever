@@ -28,6 +28,12 @@ them with `python3 forever/tools/test_run_knobs.py --fix` and then validates the
 
 - `CHANGELOG.md merge=union` — the built-in union driver keeps the added lines of both sides. This works
   with no setup.
+
+  Union never reports a conflict, so it can also duplicate: when both sides added the same line (a
+  cherry-picked fix, a branch that already carried a dev entry), the merged file holds it twice, and
+  lines both sides edited are kept in both versions. After a merge that touched `CHANGELOG.md`, check
+  it with `git diff HEAD~1 -- CHANGELOG.md` (or `sort CHANGELOG.md | uniq -d` for exact duplicates)
+  and remove the extra line before you push.
 - the three generated files carry `merge=tbf-regen` — a custom driver that keeps our version and asks
   you to regenerate.
 

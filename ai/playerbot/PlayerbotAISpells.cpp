@@ -756,7 +756,8 @@ bool PlayerbotAI::CheckCanCastSpell(uint32 spellid, Unit* target, uint8 effectMa
 
         // Spell reflect (#1077): a harmful spell into a unit that reflects it hits the caster (the Mana Wraith's
         // Reflection Field 1303458 reflects every school). Refused here, so the rotation falls through to the next spell.
-        if (target != bot && !spellInfo->IsPositive() && sServerFacade.IsHostileTo(bot, target))
+        bool const harmful = TortoiseBots::spelltarget::TargetsEnemy(spellInfo->Id, spellInfo->IsPositive());
+        if (target != bot && harmful && sServerFacade.IsHostileTo(bot, target))
         {
             uint32 const reflectMask = ReflectSchoolMaskOf(target);
             bool const canReflect = ai::SpellCanBeReflected(spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MAGIC,

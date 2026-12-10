@@ -59,18 +59,29 @@ namespace
 TrinketEffectClass UseTrinketAction::ClassifyTrinketSpell(SpellInfo const* spellInfo)
 {
     bool aura = false, restore = false, efficiency = false, defensive = false;
+    bool sight = false;
     auto const& effects = spellInfo->GetEffects();
     size_t const effectCount = std::min<size_t>(MAX_EFFECT_INDEX, effects.size());
     for (uint32 effect = 0; effect < effectCount; ++effect)
     {
         if (!effects[effect].Effect)
             continue;
+        if (effects[effect].Effect == SPELL_EFFECT_ADD_FARSIGHT)
+            sight = true;
         if (effects[effect].Effect == SPELL_EFFECT_APPLY_AURA)
+        {
             aura = true;
+            if (effects[effect].ApplyAuraName == SPELL_AURA_BIND_SIGHT)
+                sight = true;
+        }
         restore = restore || IsManaRestoreEffect1_12(spellInfo, effect);
         efficiency = efficiency || IsManaEfficiencyEffect1_12(spellInfo, effect);
         defensive = defensive || IsDefensiveTankEffect1_12(spellInfo, effect);
     }
+    // Sight utilities (farsight, bind sight) are never a combat trinket use.
+    if (sight)
+        return TrinketEffectClass::None;
+
     // Priority mirrors the donor gates: restore first (mana gate below),
     // then defensive (health gate), then efficiency (high-mana gate), then
     // plain aura. Donor treats efficiency as an orthogonal flag alongside
@@ -130,6 +141,8 @@ bool UseTrinketAction::UseTrinket(Player* requester, Item* item)
 
     SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
     if (!spellInfo || !TrinketSpellAllowed(spellInfo->IsPositive()))
+        return false;
+    if (!TrinketCastTimeAllowed(spellInfo->CalcCastTime()))
         return false;
 
     TrinketEffectClass effect = ClassifyTrinketSpell(spellInfo);

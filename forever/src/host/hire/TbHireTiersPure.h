@@ -51,6 +51,16 @@ inline std::string TierKitName(uint8_t tier)
     return name ? std::string(name) + " kit" : std::string();
 }
 
+// The tier as a reply names it, with what the name means: a request above kTierMax has no Forever name, and the
+// provisioning clamps it to kTierMax. Used by the hire and hire-raid replies (issue #1121).
+inline std::string TierLabel(uint8_t tier)
+{
+    if (tier <= kTierMax)
+        return "tier " + std::to_string(tier) + " (" + TierDisplayName(tier) + ")";
+    return "tier " + std::to_string(tier) + " (not on Forever: tier " + std::to_string(kTierMax) + ", " +
+        TierDisplayName(kTierMax) + ", at most)";
+}
+
 // A static pass runs only at level 60 with tiers on; below 60 a hire keeps its levelled kit whatever the choice.
 inline bool TierSetEligible(uint8_t level, bool tiersEnabled, uint8_t tier)
 {

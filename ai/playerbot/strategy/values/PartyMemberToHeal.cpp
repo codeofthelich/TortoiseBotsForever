@@ -473,6 +473,9 @@ std::vector<Player*> PartyMemberToHeal::GetPartyMembers()
     return partyMembers;
 }
 
+// #1118: walk the group's members and read each member's own attackers instead of the "possible attack targets" list, so
+// an ally beaten by a creature that list leaves out (an aura-gated or otherwise unattackable mob) is still seen. The
+// health gate runs first: a member above the protect threshold costs no attacker, LOS or veto read.
 Unit* BlessingOfProtectionTarget::Calculate()
 {
     Group* group = bot->GetGroup();
@@ -481,20 +484,28 @@ Unit* BlessingOfProtectionTarget::Calculate()
 
     std::vector<Unit*> victims;
     std::vector<BopCandidate> candidates;
-    std::list<ObjectGuid> attackers = ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible attack targets")->Get();
-    for (std::list<ObjectGuid>::iterator i = attackers.begin(); i != attackers.end(); ++i)
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
-        Unit* unit = ai->GetUnit(*i);
-        if (!unit)
+        Player* const victim = ObjectAccessor::FindPlayer(slot.guid);
+        if (!victim || !victim->IsInWorld() || victim->GetMap() != bot->GetMap() || !sServerFacade.IsAlive(victim))
+            continue;
+        if (victim->GetHealthPct() > kBopProtectHealthPct)
             continue;
 
-        Unit* victim = unit->GetVictim();
-        if (!victim || !victim->IsPlayer() || !group->IsMember(victim->GetGUID()))
-            continue;
-        if (std::find(victims.begin(), victims.end(), victim) != victims.end())
+        // Under attack: one live attacker whose current victim is this member (the same test as ImmuneBossOnVictim).
+        bool underAttack = false;
+        for (Unit* attacker : victim->getAttackers())
+        {
+            if (attacker && attacker->IsInWorld() && sServerFacade.IsAlive(attacker) && attacker->GetVictim() == victim)
+            {
+                underAttack = true;
+                break;
+            }
+        }
+        if (!underAttack)
             continue;
 
-        Player* const victimPlayer = (Player*)victim;
+        Player* const victimPlayer = victim;
         BopCandidate candidate;
         // The same tank predicate and encounter vetoes as the boss-escape protection (VictimEscapeActions.h): a marked
         // Main Tank / Main Assist or the run's lead tank is never picked, nor a boss's duty-holding or only-target victim.

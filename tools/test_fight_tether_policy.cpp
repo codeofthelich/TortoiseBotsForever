@@ -126,20 +126,28 @@ int main()
         CHECK(!FightTetherOutside(t, melee));
     }
 
-    // A unit the member would have to leave the bound for is no pick (new targets beyond the bound).
+    // A unit the member would have to leave the bound for is no pick (new targets beyond the bound). The approach stops reach - 3.5 yd
+    // short of the unit, so its walk's envelope is the bound + reach - 3.5; the pick's edge, bound - 3 + reach, sits 0.5 yd looser
+    // than the walk and so never refuses a unit the walk can reach. A unit 1.5 yd inside the old edge (bound + reach) is no pick any
+    // more (it was one: the walk refused it and the unit was held 8 s for nothing), one 4 yd inside still is.
     {
         FightTether t = TankTether();
         FightTetherMember mage = At(FightTetherRole::Ranged, 10.0f);
-        CHECK(FightTetherMayReach(t, mage, 56.0f, 0, 0, 30.0f));   // the bound 30 + the full 30 yd reach: no edge margin on the pick
-        CHECK(FightTetherMayReach(t, mage, 60.0f, 0, 0, 30.0f));   // the envelope's edge: the walk's own stop distance is enforced when it picks
-        CHECK(FightTetherMayReach(t, mage, 52.0f, 0, 0, 26.0f));   // a 26 yd spell: 30 + 26 reaches an enemy 52 yd out
-        CHECK(!FightTetherMayReach(t, mage, 60.5f, 0, 0, 30.0f));  // past it: no pick, no reach
+        CHECK(FightTetherMayReach(t, mage, 56.0f, 0, 0, 30.0f));   // the bound 30 - 3 + the 30 yd reach: still picked
+        CHECK(!FightTetherMayReach(t, mage, 58.5f, 0, 0, 30.0f));  // the old edge (60) less 1.5: picked before, no pick now
+        CHECK(FightTetherMayReach(t, mage, 52.0f, 0, 0, 26.0f));   // a 26 yd spell: 27 + 26 reaches an enemy 52 yd out
+        CHECK(!FightTetherMayReach(t, mage, 53.5f, 0, 0, 26.0f));  // past it: no pick, no reach
         CHECK(!FightTetherMayReach(t, mage, 70.0f, 0, 0, 30.0f));
-        // A healer's reach is the same full envelope (its bound is the tether, its heal range only bounds its recovery walk).
+        // A healer's pick is the same envelope (its bound is the tether, its heal range only bounds its recovery walk).
         FightTetherMember healer = At(FightTetherRole::Healer, 10.0f);
         healer.healRangeYd = 20.0f;
-        CHECK(FightTetherMayReach(t, healer, 50.0f, 0, 0, 20.0f));
-        CHECK(!FightTetherMayReach(t, healer, 50.5f, 0, 0, 20.0f));
+        CHECK(FightTetherMayReach(t, healer, 46.0f, 0, 0, 20.0f));
+        CHECK(!FightTetherMayReach(t, healer, 47.5f, 0, 0, 20.0f));
+        // A melee member keeps the bound itself (its walk is the chase's): the runner at 34.5 yd is still chased.
+        FightTetherMember melee = At(FightTetherRole::Melee, 10.0f);
+        melee.targetFleeing = true;
+        CHECK(FightTetherMayReach(t, melee, 34.5f, 0, 0, 5.0f));
+        CHECK(!FightTetherMayReach(t, melee, 35.5f, 0, 0, 5.0f));
     }
 
     // A stand pull with the tank fetching the pack far out: the healer next to the tank is inside, though far from the stand (live healing first).
@@ -231,6 +239,45 @@ int main()
         FightTetherAnchor(t, true, 772.8f, -170.7f, -56.7f, true, 784.3f, -195.4f, -70.0f);
         CHECK(!FightTetherOutside(t, At(FightTetherRole::Ranged, 775.0f, -171.0f, -56.7f)));
         CHECK(FightTetherOutside(t, mage));
+    }
+
+    // A hazard that covers only the walk's end shortens the walk to its edge on the member's side instead of skipping it (a fire on
+    // the tank's spot held a far healer from healing). A hazard at the member's own feet stays no walk.
+    {
+        FightTether t = TankTether();
+        FightTetherMember healer = At(FightTetherRole::Healer, 38.0f);
+        healer.healRangeYd = 40.0f;
+        float wx = 0, wy = 0, wz = 0;
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz, true));      // a walk that made no headway heads for the tank's own spot
+        CHECK(wx > kFightTetherStopShortYd - 0.01f && wx < kFightTetherStopShortYd + 0.01f);
+        float ox = 0, oy = 0, oz = 0;
+        CHECK(FightTetherHazardShortPoint(t, healer, wx, wy, wz, 0, 0, 0, 8.0f, ox, oy, oz));   // fire r=8 on the tank: shortened
+        CHECK(Dist(ox, oy, oz, 0, 0, 0) > 8.99f && Dist(ox, oy, oz, 0, 0, 0) < 9.01f);          // hr + 1 yd off its centre
+        CHECK(ox > wx);                                            // on the member's side of the walk, not inside the fire
+        CHECK(FightTetherPointAllowed(t, healer, ox, oy, oz));     // still inside the healer's heal range of the tank
+        // A healer whose heal range does not reach the shortened point: no walk.
+        healer.healRangeYd = 10.0f;
+        CHECK(!FightTetherHazardShortPoint(t, healer, wx, wy, wz, 0, 0, 0, 8.0f, ox, oy, oz));
+        healer.healRangeYd = 40.0f;
+        // A hazard the member stands in: no point on its side of it (the walk is not made).
+        CHECK(!FightTetherHazardShortPoint(t, healer, wx, wy, wz, 38.0f, 0, 0, 8.0f, ox, oy, oz));
+        // A hazard so large that no point lies on the way: no walk.
+        CHECK(!FightTetherHazardShortPoint(t, healer, wx, wy, wz, 0, 0, 0, 40.0f, ox, oy, oz));
+        // A ranged member: the shortened point must stay inside the bound, so a hazard leaving only points beyond it is no walk.
+        FightTetherMember mage = At(FightTetherRole::Ranged, 40.0f);
+        CHECK(FightTetherWalkBack(t, mage, wx, wy, wz, true));
+        CHECK(FightTetherHazardShortPoint(t, mage, wx, wy, wz, 0, 0, 0, 8.0f, ox, oy, oz));
+        CHECK(FightTetherPointAllowed(t, mage, ox, oy, oz));
+        float w2x = 0, w2y = 0, w2z = 0;
+        CHECK(FightTetherWalkBack(t, mage, w2x, w2y, w2z));
+        CHECK(Dist(w2x, w2y, w2z, 0, 0, 0) > 26.0f && Dist(w2x, w2y, w2z, 0, 0, 0) < 27.01f);
+        CHECK(!FightTetherHazardShortPoint(t, mage, w2x, w2y, w2z, 27.0f, 0, 0, 4.0f, ox, oy, oz));  // 31 yd out: outside the bound
+        // A hazard can sit on the way to a shortened point without covering it: the segment test is what refuses that walk.
+        CHECK(FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 34, 0, 0) < 0.01f);      // on the way
+        CHECK(FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 34, 5, 0) > 4.99f &&   // 5 yd off it
+            FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 34, 5, 0) < 5.01f);
+        CHECK(FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 40, 0, 0) > 1.99f);     // behind the member: its own spot
+        CHECK(FightTetherSegmentDistance(30, 0, 0, 30, 0, 0, 35, 0, 0) > 4.99f);     // a walk that goes nowhere
     }
 
     // Off and unarmed: nothing is tethered (the key 0, the run not in a fight).

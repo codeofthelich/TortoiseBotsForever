@@ -15,6 +15,9 @@
 #include "host/TbIgnore.h"   // I13: explicit orders take a listed mob off the commander's ignore list
 #include "host/TbHostDowntime.h"     // an accepted order ends a downtime errand window
 #include "host/TbHostRitualFill.h"   // #14: an explicit movement order ends a named-use hold
+#include "host/TbHostLfgFill.h"      // #1029: the fill's claims hold a bot's role (FillHoldsBot)
+#include "host/TbHostGroupFinder.h"  // #1029: a live bot-led listing holds its members' role (ListingHoldsBot)
+#include "host/TbHostBotLfg.h"       // #1029: the server-formed crews hold their members' role (IsCrewMember)
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "host/TbOnyxiaGround.h"
 #include "MiscPackets.h"
@@ -564,14 +567,34 @@ bool MobsOnPartyMember(Player* bot, PlayerbotAI* ai)
 
 // #846: the run record that holds this bot: the run's leader itself or one of its bound members. A dance over the table (a
 // handful of records), read when a run hold is placed and when a fight lifts one.
+// #1130: a live run's record wins over an ended one the bot is still listed in
 run::RunRec* RunOf(Player* bot)
 {
     if (!bot)
         return nullptr;
+    run::RunRec* fallback = nullptr;
     for (run::RunRec* rec : run::All())
-        if (rec && (rec->leader == bot->GetGUID() || rec->bound.count(bot->GetGUID()) != 0))
+    {
+        if (!rec || (rec->leader != bot->GetGUID() && rec->bound.count(bot->GetGUID()) == 0))
+            continue;
+        if (!run::Ended(*rec))
             return rec;
-    return nullptr;
+        if (!fallback)
+            fallback = rec;
+    }
+    return fallback;
+}
+
+// #1029 follow-up #5: whether a dungeon run, a group fill, the dungeon finder or a server-formed crew holds this bot's role right now.
+// The temporary-role check of ApplyRoleSpec read the stored roles only, so a run leader whose lasting role is already tank (active ==
+// lasting) passed it, and a `.tb spec <tank> <dps tree>` dropped Righteous Fury mid-run. The holders are asked directly instead.
+bool RoleHeldByFeature(Player* bot)
+{
+    if (!bot)
+        return false;
+    ObjectGuid const guid = bot->GetGUID();
+    return run::LiveRunMember(guid) || TortoiseBots::lfg::FillHoldsBot(guid) || TortoiseBots::groupfinder::ListingHoldsBot(guid) ||
+        TortoiseBots::botlfg::IsCrewMember(guid);
 }
 
 // #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine
@@ -860,6 +883,16 @@ bool LosPullMoveLive(Player* bot, Order const& o)
         DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial);
 }
 
+// Whether the run's stand-pull walk back may still run: the bot leads the run and its hold is the live one the order's token names
+// (StandHoldWalkLive). The walk the host runs later may find the hold released, cleared, on another step or superseded by a newer walk:
+// it runs nothing then, and the queue treats it as a benign drop (#1108: it must not cancel the tank's pending interrupt or an errand).
+bool StandHoldWalkLiveFor(Player* bot, Order const& o)
+{
+    run::RunRec* const holdRec = RunOf(bot);
+    return holdRec && holdRec->leader == bot->GetGUID() &&
+        DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken);
+}
+
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
@@ -902,8 +935,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     {
         // #1016: the run's stand-pull tank walk back runs only while its hold is still the run's live one (released, cleared, a new step or a
         // newer walk of the hold since it was queued: dropped, so a delayed `come` never resets the tank after the run let go of the stand).
-        run::RunRec* const holdRec = RunOf(bot);
-        if (!holdRec || holdRec->leader != bot->GetGUID() || !DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken))
+        if (!StandHoldWalkLiveFor(bot, o))
             return "fail:cancelled";
     }
     if (o.verb == "come")
@@ -1790,18 +1822,22 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         // A sight-pull move that outlived its pull (the tank's come or a follower's follow) is a benign discard: it runs nothing, places no
         // hold, cancels no pending interrupt and no errand, and never expires into a failure the run would pause over.
         bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);
-        bool const expired = !staleSightMove && now - order.queuedAt > OrderMaxAgeMs;
+        // #1108: the same for a stand-pull walk back whose hold was released, cleared, moved on or superseded since it was queued: Run answers
+        // fail:cancelled without doing anything, so the drop must not cancel the tank's pending interrupt or an errand either.
+        bool const staleHoldWalk = !staleSightMove && order.verb == "come" && order.standHoldToken != 0 &&
+            !StandHoldWalkLiveFor(bot, order);
+        bool const expired = !staleSightMove && !staleHoldWalk && now - order.queuedAt > OrderMaxAgeMs;
         // The pending interrupt this order drops (0 = none), by its own sequence: a newer interrupt that runs supersedes it, any other order
         // cancels it. Its ticket must end with that word; a sequence left `pending:interrupt` is called `lost` by the engine after 30 s, even
         // when it landed. An expired order runs nothing, so an expired interrupt replaces nothing and the pending attempt keeps its own poll.
-        uint32 const droppedInterrupt = staleSightMove ? 0
+        uint32 const droppedInterrupt = staleSightMove || staleHoldWalk ? 0
             : order.verb == "interrupt" ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
                                         : tactics::CancelPendingInterrupt(bot);
-        if (!staleSightMove && order.verb != "gather" && order.verb != "craft")
+        if (!staleSightMove && !staleHoldWalk && order.verb != "gather" && order.verb != "craft")
             tbhost::prof::CancelOrderErrand(bot);
-        if (!staleSightMove && order.verb != "ride")
+        if (!staleSightMove && !staleHoldWalk && order.verb != "ride")
             tbhost::ride::CancelOrderErrand(bot);
-        std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);
+        std::string result = staleSightMove ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" : Run(bot, ai, order);
         if (result == "ok" || result.compare(0, 7, "pending") == 0)
             NoteRanOrderPassive(rec->second, order);
         // TBF-B1 review finding 2: this order's own outcome is kept for the provider whatever the record's newest word is (a newer
@@ -2293,17 +2329,16 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     bool const engine = ai && ai->GetAiObjectContext();
 
     // A spec order rebuilds the kit, so on a bot whose role a run, the dungeon finder or a group fill holds for a while it would leave the
-    // party's slot and the kit disagreeing (the order queue does not refuse `.tb spec` in a run). The order is refused until that role ends.
-    if (write.specTab >= 0 && !write.roleSet)
+    // party's slot and the kit disagreeing (the order queue does not refuse `.tb spec` in a run). The order is refused until that role
+    // ends. The holders are asked directly: a run leader whose lasting role is already tank has active == lasting, which the stored-role
+    // check alone let through (#1029 follow-up #5).
+    if (TortoiseBots::slice::spec::SpecWriteRefused(write.roleSet, int(write.specTab),
+            PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid),
+            PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid), RoleHeldByFeature(bot)))
     {
-        uint8 const active = PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid);
-        uint8 const lasting = PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid);
-        if (active != 0 && active != lasting)
-        {
-            code = "temporary-role";
-            detail = bot->GetName() + " is on a temporary role a run, a group fill or the dungeon finder holds: try the spec again after that role ends";
-            return false;
-        }
+        code = "temporary-role";
+        detail = bot->GetName() + " is in a dungeon run, or a group fill or the dungeon finder holds its role: try the spec again after that ends";
+        return false;
     }
 
     // #1029: a role order and a spec order settle each other, so the last one wins. A `.tb spec` of the protection tree is a tank order
@@ -2371,7 +2406,7 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
         if (specChanged)
             autogear::RefitRecordedGearMode(bot);
     }
-    else if (hostBot && specChanged)
+    else if (hostBot && (specChanged || eff.roleSet))
         ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());
 
     // #927: a spec word re-spends the talents into its tree, after the forced tab above is saved (a spec change, or points

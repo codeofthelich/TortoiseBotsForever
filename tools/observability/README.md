@@ -256,8 +256,8 @@ No host Go toolchain is assumed: `docker run --rm -v "$PWD/tools/observability:/
 Operators without Go use the prebuilt binaries instead of building: every
 release carries
 `tortoise-observability-linux-amd64` and
-`tortoise-observability-windows-amd64.exe`, built by the Release workflow
-(`.github/workflows/generate-changelog.yml`: `go vet` + `go test` +
+`tortoise-observability-windows-amd64.exe`, built by the GitLab release job
+(`.gitlab-ci.yml`: `go vet` + `go test` +
 `CGO_ENABLED=0` static builds). The
 daemon is ForeverCore-only: it reads `auth`, `characters` and `world`, and
 starts with `run-dashboard-forever.sh` / `run-dashboard-forever.ps1` — see the

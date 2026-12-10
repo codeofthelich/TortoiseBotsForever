@@ -114,6 +114,10 @@ std::string ShootSpellOf(ItemTemplate const* proto)
     }
     return "shoot";
 }
+
+// The classic Thrown skill line (ForeverCore's SkillType enum has no
+// SKILL_THROWN).
+constexpr uint32 kSkillThrown = 176;
 } // namespace
 
 PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const
@@ -125,6 +129,12 @@ PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const
     ItemTemplate const* proto = rangedWeapon->GetTemplate();
     if (proto)
     {
+        // A broken weapon still equips and passes the skill and ammo checks,
+        // but every shot fails, so the pull would stand still until its
+        // timeout. Treat it like no weapon and walk in.
+        if (rangedWeapon->IsBroken())
+            return PullRangedBlocker::NoWeapon;
+
         // Untrained weapon skill: the shoot cast would fail CanCastSpell
         // forever, so body-pull instead of aborting the request.
         bool trained = true;
@@ -133,7 +143,7 @@ PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const
             case ITEM_SUBCLASS_WEAPON_BOW: trained = ai->HasSkill(SKILL_BOWS); break;
             case ITEM_SUBCLASS_WEAPON_GUN: trained = ai->HasSkill(SKILL_GUNS); break;
             case ITEM_SUBCLASS_WEAPON_CROSSBOW: trained = ai->HasSkill(SKILL_CROSSBOWS); break;
-            case ITEM_SUBCLASS_WEAPON_THROWN: trained = false; break;
+            case ITEM_SUBCLASS_WEAPON_THROWN: trained = ai->HasSkill(static_cast<SkillType>(kSkillThrown)); break;
             case ITEM_SUBCLASS_WEAPON_WAND: trained = ai->HasSkill(SKILL_WANDS); break;
             default: break;
         }
