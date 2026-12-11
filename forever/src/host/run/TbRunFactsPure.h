@@ -1697,7 +1697,7 @@ inline void ReadFightFacts(Facts& f, ai::DungeonPlan const* plan, std::vector<En
 
 // ---- objects, waits, tasks (slice 9, package F9) ----
 // A wait_object step's object (Commander.cpp:12674-12700): the plan's words for its state are 0 ready (closed), 1 active (open), 2 active_alt; -1 is "not found".
-// The core's GOState numbers are the same three (GO_STATE_ACTIVE 0, GO_STATE_READY 1, GO_STATE_DESTROYED 2, SharedDefines.h:3278), but the plan's 0 is the
+// The core's GOState numbers are the same three (GO_STATE_ACTIVE 0, GO_STATE_READY 1, GO_STATE_DESTROYED 2, SharedDefines.h:3279), but the plan's 0 is the
 // core's READY: the map is by NAME, as the Turtle glue does it.
 inline int PlanObjectState(std::uint32_t coreState)
 {

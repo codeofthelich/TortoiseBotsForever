@@ -230,8 +230,9 @@ class SummonPartyWiring(unittest.TestCase):
         entry = function_body(mgr, r"BotMgr::CopyEntryFacts BotMgr::ReadCopyEntry\(Player\* who, Map\* copy\)\s*\{")
         for gone in ("PlayerCannotEnter", "CannotEnter(", "AddMember", "RemoveFromGroup", "GroupWith", "BindMaster", "SetFree"):
             self.assertNotIn(gone, entry)                                   # no abort path, no state change
-        for read_ in ("Satisfy(", "CanJoinInstanceLock(", "GetPlayersCountExceptGMs()", "FreeMapCapFor(", "CONFIG_INSTANCE_IGNORE_RAID"):
+        for read_ in ("Satisfy(", "CanJoinInstanceLock(", "GetPlayersCountExceptGMs()", "GetPlayerCapacity()", "FreeMapCapFor(", "CONFIG_INSTANCE_IGNORE_RAID"):
             self.assertIn(read_, entry)
+        self.assertNotIn("GetMaxPlayers()", entry)                        # the configured cap is the core's admission rule
         for gone in ("JoinPartyStaged", "UndoStagedJoin", "CommitStagedJoin", "StagedJoin"):
             self.assertNotIn(gone, mgr)
             self.assertNotIn(gone, read(SRC / "TbBotMgr.h"))

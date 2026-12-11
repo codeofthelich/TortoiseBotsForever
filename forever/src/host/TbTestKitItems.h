@@ -31,7 +31,7 @@ inline std::vector<uint64> HeldInstances(Player const* player, uint32 entry)
     return counters;
 }
 
-// `Player::StoreNewItemInBestSlots` (Player.cpp:585: equip one by one, then the rest into the bags), answering the instances it created:
+// `Player::StoreNewItemInBestSlots` (Player.cpp:589: equip one by one, then the rest into the bags), answering the instances it created:
 // a low part held after the call that the character did not hold before. A stack the store merged into was not created (the core keeps
 // the old instance and its GUID), so it is not named. `stored` is false when bags refused the rest; any piece equipped first is still named.
 inline std::vector<uint64> Grant(Player* player, uint32 entry, uint32 amount, ItemContext context, bool& stored)
