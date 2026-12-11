@@ -1299,9 +1299,14 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
 	bot->SetSelection(target->GetGUID());
 
     WorldObject* faceTo = target;
+    // A bot standing still turns to its target whenever it is more than 15 degrees off (30 in all): the turn is instant
+    // then, and a player faces what he casts at; the 120-degree arc let casters cast askew. A moving bot keeps that wider
+    // arc: turning stops its run and delays the cast.
+    constexpr float kStillCastFacingArc = M_PI_F / 6.0f;
+    float const castFacingArc = bot->IsStopped() ? kStillCastFacingArc : CAST_ANGLE_IN_FRONT;
     // A self-cast (Evocation, Combustion, Ice Block, ...) needs no facing; a bot is never "in
     // front" of itself, so the check below deferred every self-cast while the bot moved.
-    if (target != bot && !sServerFacade.isInFront(bot, faceTo, sPlayerbotAIConfig.sightDistance, CAST_ANGLE_IN_FRONT))
+    if (target != bot && !sServerFacade.isInFront(bot, faceTo, sPlayerbotAIConfig.sightDistance, castFacingArc))
     {
         sServerFacade.SetFacingTo(bot, faceTo);
         // ServerFacade::SetFacingTo only turns instantly (Unit::SetOrientation) while the bot
