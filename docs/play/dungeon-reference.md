@@ -39,7 +39,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Maraudon (orange side) | 349 | `maraudon_orange` | Noxxion (13282), Razorlash (12258), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
 | Maraudon (purple side) | 349 | `maraudon_purple` | Lord Vyletongue (12236), Celebras the Cursed (12225), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
 | Razorfen Downs | 129 | `razorfen_downs` | Mordresh Fire Eye (7357), Glutton (8567), Amnennar the Coldbringer (7358) | Proven: full run, level 40, 2026-12-09 |
-| Razorfen Kraul | 47 | `razorfen_kraul` | Roogug (6168), Aggem Thorncurse (4424), Death Speaker Jargba (4428), Overlord Ramtusk (4420), Agathelos the Raging (4422), Charlga Razorflank (4421) | Draft (not mapped, not live-checked) |
+| Razorfen Kraul | 47 | `razorfen_kraul` | Roogug (6168), Aggem Thorncurse (4424), Death Speaker Jargba (4428), Overlord Ramtusk (4420), Agathelos the Raging (4422), Charlga Razorflank (4421) | Proven: full run, level 30, 2026-12-10 |
 | Scarlet Monastery (Armory) | 189 | `scarlet_armory` | Herod (3975) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Graveyard) | 189 | `scarlet_graveyard` | Interrogator Vishas (3983), Bloodmage Thalnos (4543) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Library) | 189 | `scarlet_library` | Houndmaster Loksey (3974), Arcanist Doan (6487) | Draft (not mapped, not live-checked) |

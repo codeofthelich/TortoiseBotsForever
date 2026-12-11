@@ -526,6 +526,30 @@ inline bool PrekillBlockedByRun(bool ended, bool leaderInWorld, std::uint32_t bo
     return leaderMap == map && leaderInstance == instance;
 }
 
+// The kill loop's dungeon rule: an encounter is killed whole or skipped whole, decided by the first row of it that can
+// decide it. A row whose creature the map could not read (not loaded, already dead) decides nothing, so it claims
+// nothing and a later row of the same encounter still acts: a dead twin must not hide the living one. A raid decides
+// each row on its own, because its linked bosses sit in different rows.
+class PrekillEncounterClaims
+{
+public:
+    explicit PrekillEncounterClaims(bool raid) : raid_(raid) {}
+
+    // Whether this row still acts for its encounter: trash (0) and every raid row always do.
+    bool Acts(std::uint64_t encounter) const { return raid_ || !encounter || !claimed_.count(encounter); }
+
+    // An encounter is claimed only once a row decided it (killed or skipped it whole), never by a row that read nothing.
+    void Claim(std::uint64_t encounter)
+    {
+        if (!raid_ && encounter)
+            claimed_.insert(encounter);
+    }
+
+private:
+    bool raid_ = false;
+    std::set<std::uint64_t> claimed_;
+};
+
 // ---- the cache ----
 struct PlanCheckKey
 {

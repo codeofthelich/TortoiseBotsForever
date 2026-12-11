@@ -11,7 +11,9 @@ start's own preflight resolves to, so a scripted event's move-back is followed),
 it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
 and nothing is expanded from the pack data, (6) a boss encounter goes whole or not at all: a plan boss step's own
 entry and its entries are one encounter, keyed by the step (else by the instance through InstanceScript), and a
-later row of it skips every creature of it (`encounter later`), (7) a creature in combat is skipped and counted as
+later row of it skips every creature of it (`encounter later`); an encounter is claimed only after a row decided it
+whole, so a row whose creature is dead or not loaded decides nothing and a later row of the encounter (the living
+twin) still acts, (7) a creature in combat is skipped and counted as
 `skipped: in combat`, (8) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot,
 XP, reputation or honor), (9) on a raid map no boss is killed (`raid boss`), because its linked bosses sit in
 different rows, while a 5-man keeps the per-encounter rule, and (10) both manuals carry the entry, marked test setup
@@ -163,7 +165,8 @@ class RunPrekillWiring(unittest.TestCase):
         # Every living creature of a killed encounter dies through the normal death path, one encounter at a time.
         self.assertIn("EncounterCreatures(map, creature)", body)
         self.assertIn("Unit::Kill(member, member, false)", body)
-        self.assertIn("handled.insert(target.encounter)", body)
+        self.assertIn("PrekillEncounterClaims claims(raid);", body)
+        self.assertIn("claims.Claim(target.encounter)", body)
         # The later side reads a row's entry through the plan's boss step, its own creature or one of its entries.
         match = text("forever/src/host/run/TbPlanMatch.h")
         start = match.index("inline std::set<std::uint64_t> PrekillLaterEncounterKeys(")
@@ -173,6 +176,22 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("encounter later %u", body)
         self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u", body)
         self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
+
+    def test_a_row_that_read_nothing_does_not_claim_its_encounter(self):
+        # A row whose creature is not loaded or already dead decides nothing: it must not claim the encounter, or the
+        # next row of it (the living twin after the dead one) is skipped and left alive.
+        body = prekill_body()
+        read = body.index("Creature* const creature = map->GetCreatureBySpawnId(spawnId);")
+        claim = body.index("claims.Claim(target.encounter)")
+        self.assertLess(read, claim)
+        for missing in ("if (!creature)", "if (!creature->IsAlive())"):
+            start = body.index(missing)
+            self.assertNotIn("Claim(", body[start:body.index("continue;", start)])
+        # The claim follows the whole decision (the single kill, the in-combat skip, the encounter skip or kill).
+        self.assertLess(body.index("if (creature->IsInCombat())"), claim)
+        self.assertLess(body.index("EncounterCreatures(map, creature)"), claim)
+        # The behaviour runs in the pure test: first row dead, second alive -> the second acts and claims.
+        self.assertIn("PrekillClaimsAnEncounterOnlyAfterARowDecidedIt", text("tools/test_forever_plan_match.cpp"))
 
     def test_raid_maps_leave_their_bosses_alive(self):
         body = prekill_body()

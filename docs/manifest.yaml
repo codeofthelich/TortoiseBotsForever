@@ -140,6 +140,10 @@ nodes:
     path: play/dungeons/razorfen-downs.md
     category: play
     summary: The proven Razorfen Downs route for the run leader, with its three legs, pulls and bosses, the level-40 full-run proof, its keys and its limits.
+  - id: play-dungeons-razorfen-kraul
+    path: play/dungeons/razorfen-kraul.md
+    category: play
+    summary: The proven Razorfen Kraul route for the run leader, with its nine legs, 107 pulls and six bosses, the level-30 full-run proof, its keys and its limits.
   - id: play-dungeons-zulfarrak
     path: play/dungeons/zulfarrak.md
     category: play

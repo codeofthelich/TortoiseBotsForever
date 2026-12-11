@@ -30,7 +30,7 @@ namespace RC = ::TortoiseBots::RemoteCommander;
 
 // ---- the numbers ----
 constexpr float kEntrySearchYd = 5.0f;          // spec 7: a plan row names an object by entry and point; a spawn farther than this from the point is not "it" (never another one of the entry)
-constexpr float kCorpseRangeYd = 5.0f;          // a corpse is looted from this close (the core accepts 30: AELootCreatureCheck::LootDistance, LootHandler.cpp:42)
+constexpr float kCorpseRangeYd = 5.0f;          // a corpse is looted from this close (the core accepts 30: AELootCreatureCheck::LootDistance, LootHandler.cpp:45)
 constexpr uint32_t kWalkReorderMs = 3000;       // a bot standing still short of its stand is sent to it again this often
 constexpr uint32_t kScriptSettleMs = 1500;      // a goober's script may answer the use without changing the goober's own state (the Defias Cannon sets the Iron Clad Door instead)
 constexpr uint32_t kTaskCapMs = 60000;          // the whole task, walk and act: the policy's own cap is 90 s (kTaskCapMs there)

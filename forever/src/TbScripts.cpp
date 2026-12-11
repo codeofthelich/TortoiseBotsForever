@@ -348,7 +348,7 @@ public:
     }
 
     // `reload all` is the operator's "read the database again". The plan tables are the module's own (ai_dungeon_plan and
-    // ai_dungeon_step_unit in the world DB): no core reload reads them, so this hook (WorldScript::OnAfterReload, ScriptMgr.h:295)
+    // ai_dungeon_step_unit in the world DB): no core reload reads them, so this hook (WorldScript::OnAfterReload, ScriptMgr.h:327)
     // refreshes them through the same all-or-nothing path as `.tb plan reload`. The other core reloads do not touch anything the
     // module caches: item, spell and talent data come from the DB2 stores (never reloaded), the commander bindings from the
     // character DB (no core reload reads them) and the engine config through OnConfigLoad above.
@@ -448,7 +448,7 @@ public:
         TortoiseBots::Dashboard::WriteItemsFile();
         // After the tables: the dashboard reads them when it comes up.
         TortoiseBots::dashboard_launch::Start();
-        // The spell store is loaded too (World.cpp:1487). The chain table reads it, so it is built here, once: a rank
+        // The spell store is loaded too (World.cpp:1514). The chain table reads it, so it is built here, once: a rank
         // question asked from an earlier hook would otherwise build the table from a half-loaded store.
         TortoiseBots::spells::MarkStoreReady();
         TortoiseBots::spells::Init();
@@ -1999,9 +1999,9 @@ public:
         return true;
     }
 
-    // .tb use <bot> <item id> [self]: the bot uses an item from its bags through the core's own item cast (Player::CastItemUseSpell, Player.h:2684:
-    // the call a client's use-item packet ends in, Player.cpp:33996), spike U1. Item id 0 only reports. Prints the item's facts first (legacy
-    // flag, effects, on-use spell: a legacy item's effect is ignored by the core, Player.cpp:9814-9840), then mana, current cast and auras.
+    // .tb use <bot> <item id> [self]: the bot uses an item from its bags through the core's own item cast (Player::CastItemUseSpell, Player.h:2712:
+    // the call a client's use-item packet ends in, Player.cpp:9937), spike U1. Item id 0 only reports. Prints the item's facts first (legacy
+    // flag, effects, on-use spell: a legacy item's effect is ignored by the core, Player.cpp:9948-9953), then mana, current cast and auras.
     // With the word `self` the cast carries the bot as its unit target; without, an empty target list (what a client sends for a self spell).
     static bool HandleUse(ChatHandler* handler, std::string name, uint32 entry, Optional<std::string> mode)
     {

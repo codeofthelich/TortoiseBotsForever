@@ -1,0 +1,105 @@
+-- Razorfen Kraul leg 0 (roogug) order fix, after the roogug joiners migration (TBF #1045).
+-- Run razorfen-kraul-full-1747 (2026-12-09) fought 13 times at step 17, pull groups 12 and 13 on the mound at 2106-2112 1550 (z 81.6),
+--   and the lead ended both tries 100+ yd away at 2115.4 1439.7 and 2167.4 1517.6 (the lower floor of legs 1-2), where the step
+--   could not be skipped ("the stand is held by live hostiles") and step 18's teleport was refused. The row before it (seq 16)
+--   stands on the lower floor, and the mound's own way up is from the east (2145.3 1537.3): the only walk the plan then had to
+--   the mound ran 300 yd round through legs 1 and 2, past their packs and 3.5 yd from Aggem Thorncurse's spawn 20087357.
+--   rfk-dev-1-2003 (12-07) walked the same loop (its pos.log: 2068 1615 -> 2040.35 1539.50 77.8 -> 2028 1518 79 -> 2045 1476 68 ->
+--   2062 1456 -> 2094 1439 -> 2116 1440 -> 2130 1458 -> 2157 1492 -> 2165 1516 -> 2150 1529 -> 2145.34 1537.31 -> the mound) and
+--   only got on by skipping the pack.
+-- The terrace is reached from the lower floor by the ramp rows 11 and 10 already walk down; groups 14 and 15 stand 7.8 yd apart
+--   on the west terrace (2092 1556 and 2091.9 1548.3, z 81) and are now one pull from the ramp's top. The mound (groups 12 and 13,
+--   12.9 yd apart) is walked from the east and pulled as one fight. Old rows 17-20 go; the roogug rows shift by one and the boss
+--   row moves to seq 40. Leg 0 is 41 rows; the plan is 449.
+-- razorfen_kraul: map 47, 9 legs, 449 steps, 107 pull groups, 177 unit rows
+START TRANSACTION;
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0;
+DELETE FROM `ai_dungeon_step` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0;
+INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
+('razorfen_kraul', 0, 0, 'move', 0, 1954.500, 1582.300, 82.610, 0.000, 0, 0, 0, 0, '', 'via'),
+('razorfen_kraul', 0, 1, 'move', 0, 1994.000, 1615.000, 83.200, 0.000, 0, 0, 0, 0, '', 'to'),
+('razorfen_kraul', 0, 2, 'pull', 0, 1987.530, 1600.030, 79.800, 10.000, 0, 0, 0, 0, '4530', 'pull group 0'),
+('razorfen_kraul', 0, 3, 'pull', 0, 2001.010, 1602.140, 81.560, 10.000, 0, 0, 0, 0, '4436', 'pull group 1'),
+('razorfen_kraul', 0, 4, 'pull', 0, 1996.250, 1630.640, 80.920, 10.000, 0, 0, 0, 0, '4520', 'pull group 2'),
+('razorfen_kraul', 0, 5, 'pull', 0, 2006.660, 1646.530, 80.460, 10.000, 0, 0, 0, 0, '4436', 'pull group 3'),
+('razorfen_kraul', 0, 6, 'move', 0, 2000.000, 1635.000, 81.000, 0.000, 0, 0, 0, 0, '', 'pull group 4 approach'),
+('razorfen_kraul', 0, 7, 'pull', 0, 2019.320, 1660.390, 82.700, 10.000, 0, 0, 0, 0, '4520', 'pull group 4'),
+('razorfen_kraul', 0, 8, 'pull', 0, 2041.500, 1651.830, 81.690, 10.000, 0, 0, 0, 0, '4530,4436', 'pull group 5'),
+('razorfen_kraul', 0, 9, 'move', 0, 2016.000, 1554.000, 81.240, 0.000, 0, 0, 0, 0, '', 'pull group 6 approach'),
+('razorfen_kraul', 0, 10, 'move', 0, 2049.600, 1549.070, 73.210, 0.000, 0, 0, 0, 0, '', 'pull group 6 approach'),
+('razorfen_kraul', 0, 11, 'move', 0, 2058.850, 1576.510, 64.280, 0.000, 0, 0, 0, 0, '', 'pull group 6 approach'),
+('razorfen_kraul', 0, 12, 'move', 0, 2059.000, 1582.000, 64.160, 0.000, 0, 0, 0, 0, '', 'pull group 6 approach'),
+('razorfen_kraul', 0, 13, 'pull', 0, 2067.240, 1599.550, 62.850, 10.000, 0, 0, 0, 0, '4514', 'pull group 6'),
+('razorfen_kraul', 0, 14, 'pull', 0, 2063.090, 1615.880, 63.070, 13.800, 0, 0, 0, 0, '4511,4514', 'pull group 7'),
+('razorfen_kraul', 0, 15, 'pull', 0, 2065.890, 1633.150, 64.300, 10.000, 0, 0, 0, 0, '4511', 'pull group 8'),
+('razorfen_kraul', 0, 16, 'pull', 0, 2061.450, 1646.190, 61.930, 10.000, 0, 0, 0, 0, '4541', 'pull group 9'),
+('razorfen_kraul', 0, 17, 'move', 0, 2058.850, 1576.510, 64.280, 0.000, 0, 0, 0, 0, '', 'terrace ramp (rows 11/10 walked down)'),
+('razorfen_kraul', 0, 18, 'move', 0, 2049.600, 1549.070, 73.210, 0.000, 0, 0, 0, 0, '', 'terrace ramp (rows 11/10 walked down)'),
+('razorfen_kraul', 0, 19, 'move', 0, 2040.350, 1539.500, 77.800, 0.000, 0, 0, 0, 0, '', 'terrace ramp (walked, rfk-dev-1 pos.log)'),
+('razorfen_kraul', 0, 20, 'move', 0, 2070.440, 1565.580, 80.020, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+('razorfen_kraul', 0, 21, 'pull', 0, 2092.000, 1552.170, 81.120, 6.000, 0, 0, 0, 0, '4519,4442', 'pull groups 14 and 15 as one fight (7.8 yd apart)'),
+('razorfen_kraul', 0, 22, 'pull', 0, 2045.970, 1564.230, 64.790, 10.000, 0, 0, 0, 0, '4514', 'pull group 16'),
+('razorfen_kraul', 0, 23, 'move', 0, 2048.000, 1578.667, 64.517, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('razorfen_kraul', 0, 24, 'move', 0, 2051.467, 1582.667, 65.051, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('razorfen_kraul', 0, 25, 'move', 0, 2061.333, 1623.200, 64.287, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('razorfen_kraul', 0, 26, 'pull', 0, 2068.100, 1660.410, 61.250, 10.000, 0, 0, 0, 0, '4512', 'pull group 17'),
+('razorfen_kraul', 0, 27, 'pull', 0, 2080.520, 1674.640, 61.270, 10.000, 0, 0, 0, 0, '4514', 'pull group 18'),
+('razorfen_kraul', 0, 28, 'pull', 0, 2115.270, 1665.870, 59.480, 10.000, 0, 0, 0, 0, '4511', 'pull group 19'),
+('razorfen_kraul', 0, 29, 'move', 0, 2110.000, 1600.000, 82.100, 0.000, 0, 0, 0, 0, '', 'pull group 20 approach'),
+('razorfen_kraul', 0, 30, 'pull', 0, 2104.140, 1601.530, 80.710, 24.000, 0, 0, 0, 0, '4442,4519,4516', 'pull group 10, row unchanged (the 4516 12.7 yd from its east unit and the 4442 patroller of lane 800873450 join its fight: pinned)'),
+('razorfen_kraul', 0, 31, 'pull', 0, 2136.310, 1619.693, 81.730, 12.400, 0, 0, 0, 0, '4532,4518', 'pull groups 20, 21 and 22 as one fight: the 4532 and the 4518 pair stand 13-18 yd from each other, so each pulled alone brought the rest'),
+('razorfen_kraul', 0, 32, 'move', 0, 2110.000, 1600.000, 82.100, 0.000, 0, 0, 0, 0, '', 'pull group 23 approach'),
+('razorfen_kraul', 0, 33, 'pull', 0, 2183.110, 1596.420, 79.920, 10.000, 0, 0, 0, 0, '4440', 'pull group 23'),
+('razorfen_kraul', 0, 34, 'pull', 0, 2178.010, 1570.430, 74.940, 13.800, 0, 0, 0, 0, '4623', 'pull group 24'),
+('razorfen_kraul', 0, 35, 'pull', 0, 2154.443, 1538.073, 72.639, 14.000, 0, 0, 0, 0, '4523,4442', 'pull groups 25, 26 and 27 as one fight: the two 4523 stand 12 yd apart and the 4442 14 yd from the second'),
+('razorfen_kraul', 0, 36, 'pull', 0, 2175.940, 1524.485, 71.400, 10.000, 0, 0, 0, 0, '4442', 'pull groups 28 and 29 as one fight: the two 4442 stand 12.7 yd apart'),
+('razorfen_kraul', 0, 37, 'pull', 0, 2193.310, 1500.150, 73.380, 12.200, 0, 0, 0, 0, '4442,4515', 'pull group 30'),
+('razorfen_kraul', 0, 38, 'move', 0, 2145.340, 1537.310, 76.340, 0.000, 0, 0, 0, 0, '', 'mound approach from the east (walked, rfk-dev-1 pos.log)'),
+('razorfen_kraul', 0, 39, 'pull', 0, 2106.500, 1546.500, 83.000, 15.000, 0, 0, 0, 0, '4516,4519', 'pull groups 12 and 13 as one fight (12.9 yd apart), from the east'),
+('razorfen_kraul', 0, 40, 'boss', 6168, 2142.990, 1581.570, 80.384, 0.000, 0, 0, 0, 0, '4516,4442', 'boss');
+INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
+('razorfen_kraul', 0, 2, 0, 4530, 1996.600, 1600.210, 80.105, 'pack', ''),
+('razorfen_kraul', 0, 3, 0, 4436, 1996.960, 1606.410, 81.815, 'pack', ''),
+('razorfen_kraul', 0, 3, 1, 4436, 2005.060, 1597.860, 81.310, 'pack', ''),
+('razorfen_kraul', 0, 4, 0, 4520, 1996.250, 1630.640, 80.922, 'pack', ''),
+('razorfen_kraul', 0, 5, 0, 4436, 2000.940, 1646.680, 80.506, 'pack', ''),
+('razorfen_kraul', 0, 5, 1, 4436, 2008.320, 1642.820, 80.359, 'pack', ''),
+('razorfen_kraul', 0, 7, 0, 4520, 2019.320, 1660.390, 82.704, 'pack', ''),
+('razorfen_kraul', 0, 8, 0, 4530, 2032.300, 1650.530, 81.471, 'pack', ''),
+('razorfen_kraul', 0, 8, 1, 4436, 2044.060, 1648.990, 81.998, 'pack', ''),
+('razorfen_kraul', 0, 8, 2, 4436, 2048.130, 1655.960, 81.614, 'pack', ''),
+('razorfen_kraul', 0, 13, 0, 4514, 2067.240, 1599.550, 62.849, 'pack', ''),
+('razorfen_kraul', 0, 14, 0, 4511, 2059.580, 1617.290, 62.991, 'pack', ''),
+('razorfen_kraul', 0, 14, 1, 4514, 2066.600, 1614.460, 63.154, 'pack', ''),
+('razorfen_kraul', 0, 15, 0, 4511, 2065.890, 1633.150, 64.296, 'pack', ''),
+('razorfen_kraul', 0, 16, 0, 4541, 2061.450, 1646.190, 61.930, 'pack', ''),
+('razorfen_kraul', 0, 21, 0, 4519, 2092.090, 1556.070, 81.277, 'pack', ''),
+('razorfen_kraul', 0, 21, 1, 4442, 2091.910, 1548.270, 80.968, 'pack', ''),
+('razorfen_kraul', 0, 22, 0, 4514, 2045.970, 1564.230, 64.789, 'pack', ''),
+('razorfen_kraul', 0, 26, 0, 4512, 2068.100, 1660.410, 61.255, 'pack', ''),
+('razorfen_kraul', 0, 27, 0, 4514, 2080.520, 1674.640, 61.267, 'pack', ''),
+('razorfen_kraul', 0, 28, 0, 4511, 2115.270, 1665.870, 59.484, 'pack', ''),
+('razorfen_kraul', 0, 30, 0, 4442, 2101.380, 1594.220, 80.493, 'pack', ''),
+('razorfen_kraul', 0, 30, 1, 4516, 2115.270, 1580.910, 81.446, 'pack', ''),
+('razorfen_kraul', 0, 30, 2, 4519, 2103.360, 1601.370, 80.879, 'pack', ''),
+('razorfen_kraul', 0, 30, 3, 4516, 2107.680, 1609.010, 80.772, 'pack', ''),
+('razorfen_kraul', 0, 31, 0, 4532, 2138.380, 1630.940, 81.738, 'pack', ''),
+('razorfen_kraul', 0, 31, 1, 4518, 2128.070, 1619.580, 81.669, 'pack', ''),
+('razorfen_kraul', 0, 31, 2, 4518, 2132.760, 1613.510, 81.836, 'pack', ''),
+('razorfen_kraul', 0, 31, 3, 4532, 2146.030, 1614.740, 81.678, 'pack', ''),
+('razorfen_kraul', 0, 33, 0, 4440, 2183.110, 1596.420, 79.925, 'pack', ''),
+('razorfen_kraul', 0, 34, 0, 4623, 2174.520, 1571.720, 75.023, 'pack', ''),
+('razorfen_kraul', 0, 34, 1, 4623, 2181.490, 1569.140, 74.853, 'pack', ''),
+('razorfen_kraul', 0, 35, 0, 4523, 2158.890, 1549.530, 72.016, 'pack', ''),
+('razorfen_kraul', 0, 35, 1, 4523, 2152.300, 1539.390, 72.973, 'pack', ''),
+('razorfen_kraul', 0, 35, 2, 4442, 2152.140, 1525.300, 72.929, 'pack', ''),
+('razorfen_kraul', 0, 36, 0, 4442, 2169.800, 1522.930, 71.291, 'pack', ''),
+('razorfen_kraul', 0, 36, 1, 4442, 2182.080, 1526.040, 71.510, 'pack', ''),
+('razorfen_kraul', 0, 37, 0, 4442, 2194.780, 1501.700, 73.330, 'pack', ''),
+('razorfen_kraul', 0, 39, 0, 4516, 2111.930, 1550.170, 81.624, 'pack', ''),
+('razorfen_kraul', 0, 39, 1, 4519, 2106.030, 1551.150, 81.624, 'pack', ''),
+('razorfen_kraul', 0, 39, 2, 4519, 2100.010, 1539.690, 86.388, 'pack', ''),
+('razorfen_kraul', 0, 40, 0, 6168, 2142.990, 1581.570, 80.384, 'boss', ''),
+('razorfen_kraul', 0, 40, 1, 4516, 2139.500, 1588.470, 80.774, 'first', ''),
+('razorfen_kraul', 0, 40, 2, 4442, 2132.310, 1584.010, 81.500, 'first', '');
+COMMIT;

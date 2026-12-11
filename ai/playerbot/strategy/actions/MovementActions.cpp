@@ -1426,23 +1426,23 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // Refuse or trim any waypoint hanging in the air across every multi-point
     // branch (stored fallback, replayed prefix with stored tail, hazard
     // rewrite, water transition, or fresh 2-point path). Keep the grounded
-    // prefix before the first airborne point; fail the move when none remains.
-    std::size_t airAt = path.size();
-    for (std::size_t i = 1; i < path.size(); ++i)
+    // prefix before the first airborne point in path order; fail the move
+    // when none remains.
+    float airSurface = INVALID_HEIGHT;
+    std::size_t const airAt = ai::FirstAirborneIndex(path.size(), [&](std::size_t i)
     {
         float surface = INVALID_HEIGHT;
-        if (DispatchPointAirborne(bot, path[i], surface))
-        {
-            TB_LOG_DETAIL("TortoiseBots: %s: move dispatch bypasses a point in the air (%.1f %.1f "
-                "%.1f, surface %.1f; walking %u of %u)", bot->GetName().c_str(), path[i].getX(),
-                path[i].getY(), path[i].getZ(), surface, static_cast<uint32>(i),
-                static_cast<uint32>(path.size()));
-            airAt = i;
-            break;
-        }
-    }
+        bool const airborne = DispatchPointAirborne(bot, path[i], surface);
+        if (airborne)
+            airSurface = surface;
+        return airborne;
+    });
     if (airAt < path.size())
     {
+        TB_LOG_DETAIL("TortoiseBots: %s: move dispatch bypasses a point in the air (%.1f %.1f "
+            "%.1f, surface %.1f; walking %u of %u)", bot->GetName().c_str(), path[airAt].getX(),
+            path[airAt].getY(), path[airAt].getZ(), airSurface, static_cast<uint32>(airAt),
+            static_cast<uint32>(path.size()));
         path.resize(airAt);
         if (path.size() < 2)
         {
@@ -6950,9 +6950,12 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     if (jumpInPlace || hSpeed <= 0.0f)
         ai->SetJumpTime(WorldTimer::getMSTime() + uint32(timeToLand * static_cast<float>(IN_MILLISECONDS)) + 1000);
     else
-        // The core caps a flight at 50 yd/s. The jump's own speed is what makes the spline's flight time, and so its
-        // arc, match the timeToLand the landing was computed for, so the cap must not apply.
-        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), hSpeed, {}, {}, {}, false, true);
+        // The flight time, not the horizontal speed: MoveJump derives the spline's duration from the 3D distance,
+        // so a speed makes a landing below the take-off fly longer and arc higher than the jump it stands for.
+        // With the duration the spline follows the same parabola the landing was computed on, at any drop. The
+        // core caps a speed at 50 yd/s, which would also break the duration, so it must not apply.
+        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(),
+            Milliseconds(ai::JumpArc::SplineDurationMs(timeToLand)), {}, {}, {}, false, true);
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))
     {

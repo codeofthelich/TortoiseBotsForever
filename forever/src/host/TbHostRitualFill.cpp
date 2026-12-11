@@ -171,7 +171,7 @@ GameObject* FindObject(Player* by, std::uint32_t mapId, ObjectGuid guid)
     return by->GetMap()->GetGameObject(guid);
 }
 
-// The caster's channel runs and the object it created is this one (`Unit::GetGameObject`, Unit.h:1677).
+// The caster's channel runs and the object it created is this one (`Unit::GetGameObject`, Unit.h:1680).
 bool OwnerChannels(Player* owner, GameObject* go)
 {
     if (!owner || !go || !owner->IsInWorld())

@@ -84,4 +84,11 @@ namespace ai
     {
         return !itemCoolingDown && !categoryCoolingDown;
     }
+
+    // An automatic trinket use casts only the on-use spell its rules checked;
+    // 0 = every on-use spell (a player's `use`).
+    inline bool ItemEffectSpellWanted(std::uint32_t onlySpellId, std::uint32_t spellId)
+    {
+        return onlySpellId == 0 || spellId == onlySpellId;
+    }
 }

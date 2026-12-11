@@ -794,6 +794,12 @@ bool HandleRoleVerb(Player* player, Caller const& caller, OwnerScope const& scop
         return true;
     }
 
+    if (RoleSpecWordRefused(self, parsed.isSpec, h3::RoleHeldByFeature(bot)))
+    {
+        Refuse(player, "role", "temporary-role", bot->GetName() + " is in a dungeon run, or a group fill or the dungeon finder holds its role: try the spec again after that ends");
+        return true;
+    }
+
     h3::RoleSpecWrite write;
     write.roleSet = true;
     write.role = static_cast<uint8>(parsed.role);

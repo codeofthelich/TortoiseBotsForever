@@ -373,6 +373,29 @@ static void PrekillBlocksOnlyARunInTheSameInstance()
     CHECK(!PrekillBlockedByRun(true, true, 1, 33, 1, 33, 1));
 }
 
+// The kill loop's dungeon rule (PrekillEncounterClaims): an encounter is killed or skipped whole, decided by the first
+// row of it that can decide it. A row whose creature the map could not read (not loaded, already dead) decides nothing
+// and must not claim it, or the living twin of a dead one is skipped and left alive.
+static void PrekillClaimsAnEncounterOnlyAfterARowDecidedIt()
+{
+    std::uint64_t const encounter = 0x1000000000000007ull;
+    PrekillEncounterClaims claims(false);
+    // row 1: the first twin is dead, so it claims nothing (the loop returns before Claim) ...
+    CHECK(claims.Acts(encounter));
+    // ... and row 2, the living twin, still acts: it kills the encounter whole and claims it
+    CHECK(claims.Acts(encounter));
+    claims.Claim(encounter);
+    // a third row of the encounter is now left alone
+    CHECK(!claims.Acts(encounter));
+    CHECK(claims.Acts(encounter + 1));   // another encounter is untouched
+    CHECK(claims.Acts(0));              // trash is every row's own
+    // a raid never shares an encounter: every row acts, and a claim hides nothing
+    PrekillEncounterClaims raid(true);
+    CHECK(raid.Acts(encounter));
+    raid.Claim(encounter);
+    CHECK(raid.Acts(encounter));
+}
+
 static void MakePlans(ai::DungeonPlanTable& plans)
 {
     CHECK(plans.AddPlan("rfc", 389));
@@ -449,6 +472,7 @@ int main()
     PrekillLeavesRaidBossesAlive();
     PrekillStopsAtTheStartStep();
     PrekillBlocksOnlyARunInTheSameInstance();
+    PrekillClaimsAnEncounterOnlyAfterARowDecidedIt();
     StageRefusesBadRows();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";
