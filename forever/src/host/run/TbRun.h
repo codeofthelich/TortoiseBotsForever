@@ -62,6 +62,9 @@ constexpr size_t kMaxSummarySpots = 200;
 
 struct RunRec
 {
+    // #1045: the dead members the policy's far-body rescue owns after this tick (DungeonRun::FarRescueOwned on the tick's own facts):
+    // the glue's `revive party` leaves exactly these bodies down (DoReviveParty), so one rule decides both. Set every tick.
+    std::vector<std::string> farRescueOwned;
     ObjectGuid leader;
     std::string leaderName;
     std::string planName;

@@ -17,7 +17,7 @@ same player and session events and both answer `.bot`.
 
 ## Decision
 
-- The module is tested against one ForeverCore release at a time; the pin moves per release (0.1.40 today), not per commit. It sits on the core's `forever` branch (2026-12-04; from 0.1.39 until then it sat on the core author's `forever-bots` branch at his request).
+- The module is tested against one ForeverCore release at a time; the pin moves per release (0.1.41.2 today), not per commit. It sits on the core's `forever` branch (2026-12-04; from 0.1.39 until then it sat on the core author's `forever-bots` branch at his request).
 - PlayerbotV2 stays off: the build stops with an error when both are switched on (`CMakeLists.txt`, guarded by `forever/tools/test_playerbot_v2_guard.py`).
 
 ## Considered Options

@@ -140,6 +140,7 @@ static void TestRescueFactsWiring()
     CHECK(d.respawnNest == false);
     CHECK(d.pullStand == false && d.standClearance == false && d.standDiscipline == false);
     CHECK(d.walkBackRescue == true);
+    CHECK(d.resumeLiveGate == true); // #1013: a safety fix, on by default
     CHECK(d.joinerCeiling == 0 && !d.aggroWalkRing);
     // Each switch reaches the fact the policy reads; the aggro estimate gates its ceiling and ring.
     fx::Config c;
@@ -149,6 +150,7 @@ static void TestRescueFactsWiring()
     c.standClearance = true;
     c.standDiscipline = true;
     c.walkBackRescue = false;
+    c.resumeLiveGate = false;
     c.aggroEstimate = true;
     c.aggroCeiling = 9;
     c.aggroWalkRing = true;
@@ -160,6 +162,7 @@ static void TestRescueFactsWiring()
     CHECK(f.standClearance == true);
     CHECK(f.standDiscipline == true);
     CHECK(f.walkBackRescue == false);
+    CHECK(f.resumeLiveGate == false);
     CHECK(f.joinerCeiling == 9);
     CHECK(f.aggroWalkRing == true);
     // The estimate off: its ceiling and ring stay off even when set.

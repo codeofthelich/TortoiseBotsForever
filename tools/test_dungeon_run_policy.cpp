@@ -7,6 +7,7 @@
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
 #include "../forever/src/host/run/TbRunHoldPure.h"
+#include "../forever/src/host/run/TbPlanMatch.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -13556,6 +13557,258 @@ static void TestWipeReturnWaitsForGhosts()
     CHECK(r2.ghostRescues.empty());
 }
 
+// Issue #1045 (live Razorfen Kraul run, steps 27-166): a member dies 186 yd from the lead bot beside a live pack,
+// releases and runs back to its corpse as a ghost, comes alive ON the corpse in that pack and dies again (a priest 8
+// times, a rogue 9) until the death-loop pause; the revive bring only takes a member that is alive and leaves one in a
+// fight of its own standing. Before: nothing named the ghost, its corpse run went on. Now: a released member whose
+// corpse lies more than kReviveBringOutYd from the lead bot is raised where its ghost stands and teleported to the
+// lead bot (Run::ghostRescues), a bot-only party with the revive return on only; a near body keeps its short corpse run.
+static Facts GhostFarFromLead(float corpseYd)
+{
+    Facts f = Party(0.0f);
+    f.reviveRouteReturn = true;
+    f.dead = 1;
+    f.alive = 4;
+    f.deadNames = {"Cy"};
+    f.ghosts = 1;
+    f.ghostNames = {"Cy"};
+    f.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Di", 5.0f)};
+    f.maxMemberYd = 5.0f;
+    TortoiseBots::RezHold::Member body;
+    body.dead = true;
+    body.name = "Cy";
+    body.placed = true;
+    body.corpseYd = corpseYd;
+    f.rezMembers = {body};
+    return f;
+}
+
+static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {4442}), Step(PlanStepKind::Move, 170.0f)};
+    // The live case: the corpse 186 yd from the lead bot.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+        // The regroup the death opens keeps the try queued on its own tick (StartRegroup), so every attempt counts: one try a
+        // kReviveSummonWaitMs, kStrandTries in all, then the old way goes on.
+        std::uint32_t tried = 1;
+        std::uint64_t lastAt = r.runMs;
+        for (std::uint32_t ms = 0; ms <= 8 * kReviveSummonWaitMs && r.state == State::Running; ms += kTickMs)
+        {
+            Tick(r, f, kTickMs);
+            if (!r.ghostRescues.empty())
+            {
+                CHECK(r.runMs >= lastAt + kReviveSummonWaitMs);
+                lastAt = r.runMs;
+                ++tried;
+            }
+        }
+        CHECK(tried == kStrandTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy")); // the last try's spacing is long past
+        // Seen alive again (raised and teleported): its next death is a new case with its own tries.
+        Facts up = Party(0.0f);
+        up.reviveRouteReturn = true;
+        up.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Cy", 6.0f), Mem("Di", 5.0f)};
+        up.maxMemberYd = 6.0f;
+        Tick(r, up, kTickMs);
+        CHECK(r.ghostRescueTries.count("Cy") == 0);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    // The live path (rfk-dev-1-2003): the member died far from the lead bot and its body LIES there, not released (no ghost: on this
+    // core a release inside a dungeon revives at once, and the run's own `revive party` raises the bodies where they lie, in the pack
+    // that killed them). It is named for the raise-by-teleport no later than the first tick the run would send `revive party`.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int named = -1, revive = -1;
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            std::string const order = Tick(r, f, kTickMs);
+            if (named < 0 && !r.ghostRescues.empty())
+                named = i;
+            if (revive < 0 && order == "revive party")
+                revive = i;
+        }
+        CHECK(named >= 0);
+        CHECK(revive < 0 || named <= revive);
+        CHECK(r.ghostRescueTries.count("Cy") == 1 && r.ghostRescueTries["Cy"] <= kStrandTries);
+    }
+    // The tries of a body the host keeps refusing: the glue's `revive party` (DoReviveParty) leaves it down while FarRescueTriesLeft,
+    // so a refused teleport never falls through to a release that revives it on the spot; after the last try's spacing the old
+    // revive goes on (an explicit fallback). One try on a tick, kStrandTries in all.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int queued = 0;
+        bool leftWhileTries = false;
+        for (int i = 0; i < 400 && r.state == State::Running; ++i)
+        {
+            Tick(r, f, kTickMs);
+            if (!r.ghostRescues.empty())
+                ++queued;
+            if (queued > 0 && queued < static_cast<int>(kStrandTries))
+                leftWhileTries = leftWhileTries || FarRescueTriesLeft(r, "Cy");
+        }
+        CHECK(queued == static_cast<int>(kStrandTries));
+        CHECK(leftWhileTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy"));
+        // the last try keeps its body down until it has had its spacing to land
+        Run q = Start(&plan, 3);
+        q.ghostRescueTries["Cy"] = kStrandTries;
+        q.ghostRescuedAt["Cy"] = q.runMs;
+        CHECK(FarRescueTriesLeft(q, "Cy"));
+        q.runMs += kReviveSummonWaitMs;
+        CHECK(!FarRescueTriesLeft(q, "Cy"));
+    }
+    // A paused run still owns a far body (the glue's self-recovery revives on the tick that pauses): no rescue is queued while it
+    // is paused, and the body stays owned.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        r.state = State::Paused;
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        CHECK(!FarGhostRaise(r, f));
+        r.state = State::Done;
+        CHECK(FarRescueOwned(r, f).empty());
+    }
+    // A member slot the run could not read may be a real player: no teleport is taken on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.unreadMemberSlots = 1;
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // The same body beside the lead bot (30 yd): the run's own revive stays (nothing is raised by teleport).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A member that is not in the world on a map (loading, teleporting) is no body to raise.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.absentNames = {"Cy"};
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body beside the lead bot keeps the short corpse run: nothing is raised.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A real player in the party would see a teleport: the old corpse run stays.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.players.resize(1);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // AiPlayerbot.DungeonRunReviveRouteReturn = 0: the old corpse run (the key off is a no-op).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.reviveRouteReturn = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body not placed (no read): never raised on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.rezMembers[0].placed = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // The revive bring's gates hold it (a raised member lands beside the lead bot at once): the lead bot in combat or off
+    // its floor, a plan boss engaged with the lead's own flag clear. The next quiet tick names it.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadInCombat = true;
+        for (int i = 0; i < 4; ++i)
+            Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        f.leadInCombat = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadOffFloor = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    {
+        DungeonPlan bossPlan = plan;
+        PlanStep boss = Step(PlanStepKind::Boss, 130.0f);
+        boss.entry = 4421;
+        bossPlan.steps[3] = boss;
+        Run r = Start(&bossPlan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.engagedRead = true;
+        UnitFact u = Unit(7, 4421, 10.0f);
+        u.attackable = true;
+        f.engagedUnits = {u};
+        CHECK(EngagedPlanBoss(r, f));
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty()); // never raised beside a lead bot whose flag is clear in a plan boss's fight
+    }
+    // A full wipe's return owns its ghosts: nothing is raised here while it is owed or armed.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        r.wipeReturnOwed = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        r.wipeReturnOwed = false;
+        r.wipeReturnDue = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body in another copy of the dungeon (the roster's 1000 yd sentinel) is no distance: it keeps its corpse.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(1000.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+}
+
 // Issue #828 live replay (Shadowfang Keep step 274): the stranded lead bot's teleport waited ten times on "Wkpri is in
 // combat." and paused. The flag is the pack that killed the party's left-over one (the bot's and its pet's attacker
 // sets and victim are empty: the glue read them), not a fight: the run names the bot for the glue's drop (#856's
@@ -14801,6 +15054,68 @@ static void TestStandPullRescueLatchesTheHeldStand_1104()
     CHECK(!r.walkBack);        // no walk back to the held stand went out
     CHECK(r.standWalkBlocked); // the stand was refused and no earlier point was left
     CHECK(r.note.find("wipe return refused:") == 0);
+}
+
+// T25 (the #1104 follow-up, path C): the stand's own read never answers. The rescue waits kRescueScanWaitMs and then
+// treats the stand as held (never sending the lead bot onto a point nobody read), but the refusal must latch like a
+// held read's: the walk back the rescue falls back to reads the stand before passing it, and a read that never answers
+// bounds the walk back (kRescueScanWaitMs, then the run pauses with the refusal) instead of holding the run for ever.
+// Fails before the fix: standRefused stayed false and the walk back walked to the unread stand.
+static void TestStandPullRescueLatchesAnUnreadStand_1104()
+{
+    // The entrance row, a route row, the stand, and the stand-pull pull row.
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f); // the glue never answers a read: rescueRead stays false
+    CHECK(!up.rescueRead);
+    CHECK(Tick(r, up).empty()); // the return arms for the stand and asks for its read
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    // No read answers: the rescue waits kRescueScanWaitMs, then the stand counts as held. Its refusal latches there,
+    // before the earlier points' own reads take the stand's place in the facts (fails before the fix: nothing latched
+    // an unread stand).
+    for (std::uint32_t ms = 0; ms <= kRescueScanWaitMs; ms += kTickMs)
+        CHECK(Tick(r, up).empty());
+    CHECK(r.standRefused);
+    CHECK(r.state == State::Running);
+    // The earlier points the rescue reads next never answer either: it gives up and walks back, never to the unread
+    // stand.
+    for (std::uint32_t ms = 0; ms <= 30 * kTickMs && r.strandDue && r.state == State::Running; ms += kTickMs)
+        CHECK(Tick(r, up).find("50.0") == std::string::npos); // no order to the unread stand
+    CHECK(!r.strandDue);                    // the rescue gave up on the stand
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the route row before the stand
+    // The lead bot reaches the earlier point: the walk back comes to the stand next.
+    Facts arrived = up;
+    arrived.leadX = 30.0f;
+    Tick(r, arrived);
+    CHECK(r.walkBack && r.walkBackIdx == 2);
+    // The party is back together beside the lead bot.
+    for (MemberFact& m : arrived.members)
+    {
+        m.x = 30.0f;
+        m.yd = 2.0f;
+    }
+    arrived.maxMemberYd = 2;
+    // No fresh read of the stand: no walk this tick, the stand is read first and passed only on a clear answer.
+    CHECK(Tick(r, arrived).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    CHECK(r.note.compare(0, std::string("walk back: reading the stand of step").size(),
+        "walk back: reading the stand of step") == 0);
+    CHECK(r.state == State::Running); // never walked into the unread stand
+    // The glue never answers: the walk back does not wait on it forever. After kRescueScanWaitMs the run pauses with
+    // the return's refusal, the refusal stays latched, and no order walks the party toward the stand.
+    for (std::uint32_t ms = 0; ms <= kRescueScanWaitMs && r.state == State::Running; ms += kTickMs)
+        CHECK(Tick(r, arrived).find("50.0") == std::string::npos);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note == "wipe return refused: the stand of step 3 did not answer its live read "
+                    "(the party does not walk back into it)");
+    CHECK(!r.rescueScanWanted);
+    CHECK(r.standRefused);
 }
 
 // T24 (the #1104 round 2 MED): a refused stand's refusal survives `.bot run resume`. The resume's step reset and its
@@ -45716,6 +46031,88 @@ static void TestStandPullTankWalkDroppedIsGivenBack()
     CHECK(cap.standHoldReleased && CountEvents(cap, "stand-pull-tank-hold-lifted") == 1);
 }
 
+// #1108 follow-up (review), LOW: a queued stand walk still out when the hold ends (the fight over: ClearStandTankHold) is dropped by the host
+// with `(fail:cancelled)`, and that answer arrives after the hold is gone. It is a walk of the stand's own, never another order's refusal
+// (the straggler note, and for a tank on straggler rung 1 an early summon): nothing changes.
+// Fail-before: the note was StragglerWalkRefused's walk-to-the-lead refusal.
+static void TestStandPullStaleWalkCancelAfterTheHoldEnds()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The fight is over: the hold goes, its sent walk is no longer the hold's.
+    Facts over = fight;
+    over.anyInCombat = false;
+    Tick(r, over);
+    CHECK(r.standHoldStep == static_cast<std::size_t>(-1) && r.standHoldSentWalk.empty());
+    // The dropped walk's answer arrives late.
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "a walk of the tank back to its stand was dropped after its hold ended: nothing to do");
+}
+
+// #1108 follow-up (review), MEDIUM: the hold sends a replacement walk once the stall passes (count 2) while the older one is still queued;
+// the host's LastOrder then answers the older one as Superseded and its own `fail:cancelled` never reaches the refund. The replaced walk is
+// settled by its own outcome instead: its late drop gives one walk back, the hold keeps, and a real refusal of the newest still releases it.
+// Fail-before: the cancel cleared standHoldSentWalk, so the no-path answer was not the hold's and nothing was released.
+static void TestStandPullReplacedWalkIsGivenBack()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The tank is not getting closer: the stall passes and the hold sends its replacement (the same walk, count 2).
+    std::string second;
+    for (int i = 0; i < 8 && second.empty(); ++i)
+        second = Tick(r, fight);
+    CHECK(second == walk && r.standHoldWalkCount == 2);
+    // The older walk's own drop arrives: the hold takes its walk back, nothing is released and the new walk still stands.
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.standHoldWalkCount == 1 && !r.standHoldReleased && StandTankHoldKeeps(r));
+    CHECK(r.standHoldSentWalk == walk && CountEvents(r, "stand-pull-tank-hold-lifted") == 0);
+    CHECK(r.note == "the walk of the tank back to its stand was dropped before it ran (the hold changed): it is sent again");
+    // A real refusal of the newest walk still lets the tank go.
+    OrderRefused(r, walk, "no-path: no path to the point");
+    CHECK(r.standHoldReleased && !StandTankHoldKeeps(r));
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 1);
+}
+
+// #1108: a step change ends the hold (ResetStep) with the walk it sent still queued, and the host's `fail:cancelled` arrives afterwards. The
+// walk is still the stand's own: it settles as such (nothing to do), never as another order's refusal (the straggler note, and for a tank on
+// straggler rung 1 an early summon). Fail-before: ResetStep cleared standHoldLastWalk, so the late drop fell to StragglerWalkRefused.
+static void TestStandPullWalkCancelAfterStepAdvance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The pack is done and the step moves on with the walk still queued: the hold goes, its answer is yet to come.
+    NextStep(r, "pack cleared");
+    CHECK(r.standHoldStep == static_cast<std::size_t>(-1) && r.state == State::Running);
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "a walk of the tank back to its stand was dropped after its hold ended: nothing to do");
+}
+
 // #1108: a tank that opens and stays within kHoldReturnYd (8 yd) of the stand is never walked: the hold "keeps" only a run hold a walk placed,
 // and within the return reach there is none to place, by design (the stand leash's own reach rules hold the party). Pin only: passes before and
 // after the comment on that line.
@@ -65691,6 +66088,91 @@ static void TestOtherPartWaitSummonsTheLivingToTheLead()
     CHECK(std::count(orders.begin(), orders.end(), "summon Stabby") == 1);
 }
 
+// `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
+// before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
+// command kills through the one-to-one plan check.
+static void TestPrekillSelection()
+{
+    DungeonPlan plan;
+    plan.name = "prekill_plan";
+    plan.map = 389;
+    auto addStep = [&plan](PlanStepKind kind, std::uint8_t leg, std::uint16_t seq)
+    {
+        PlanStep s;
+        s.kind = kind;
+        s.leg = leg;
+        s.seq = seq;
+        ai::NormalizePlanStep(s);
+        plan.steps.push_back(s);
+    };
+    addStep(PlanStepKind::Pull, 0, 0);   // step 0
+    addStep(PlanStepKind::Move, 0, 1);   // step 1: never collected
+    addStep(PlanStepKind::Boss, 0, 2);   // step 2
+    addStep(PlanStepKind::Pull, 1, 0);   // step 3 (a stand pull is a Pull row)
+    addStep(PlanStepKind::Boss, 1, 1);   // step 4: at or after a start at 4, never touched
+
+    auto makeUnit = [](std::uint8_t leg, std::uint16_t seq, std::uint8_t idx, std::uint32_t entry, float x)
+    {
+        TortoiseBots::run::StepUnit u;
+        u.leg = leg;
+        u.seq = seq;
+        u.idx = idx;
+        u.entry = entry;
+        u.x = x;
+        u.y = 0.0f;
+        u.z = 0.0f;
+        u.role = "pack";
+        return u;
+    };
+    std::vector<TortoiseBots::run::StepUnit> const units = {
+        makeUnit(0, 0, 0, 100, 0.0f), makeUnit(0, 0, 1, 100, 2.0f),
+        makeUnit(0, 1, 0, 900, 4.0f),   // the move row's own row
+        makeUnit(0, 2, 0, 200, 6.0f), makeUnit(0, 2, 1, 200, 8.0f),
+        makeUnit(1, 0, 0, 300, 10.0f),
+        makeUnit(1, 1, 0, 400, 12.0f),
+    };
+
+    // One spawn per row, in row order, each at the row's position (the check binds one-to-one).
+    std::map<std::uint32_t, std::vector<TortoiseBots::run::SpawnRef>> spawns;
+    std::uint32_t nextSpawn = 1;
+    for (TortoiseBots::run::StepUnit const& u : units)
+    {
+        TortoiseBots::run::SpawnRef ref;
+        ref.spawnId = nextSpawn++;
+        ref.x = u.x;
+        ref.y = u.y;
+        ref.z = u.z;
+        spawns[u.entry].push_back(ref);
+    }
+    auto spawnsOf = [&spawns](std::uint32_t entry) -> std::vector<TortoiseBots::run::SpawnRef> const*
+    {
+        auto const it = spawns.find(entry);
+        return it == spawns.end() ? nullptr : &it->second;
+    };
+    auto selectedSpawns = [&](std::size_t beforeStep)
+    {
+        std::vector<TortoiseBots::run::StepUnit> const rows = TortoiseBots::run::PrekillUnitRows(plan, units, beforeStep);
+        TortoiseBots::run::PlanCheck const check = TortoiseBots::run::MatchPlanUnits(rows, spawnsOf);
+        std::set<std::uint32_t> ids;
+        for (TortoiseBots::run::UnitCheck const& u : check.units)
+            if (u.result == TortoiseBots::run::UnitResult::Matched)
+                ids.insert(u.spawnId);
+        return ids;
+    };
+
+    // Before the first step nothing is collected; a start at 1 takes only step 0's pull.
+    CHECK(TortoiseBots::run::PrekillUnitRows(plan, units, 0).empty());
+    CHECK((selectedSpawns(1) == std::set<std::uint32_t>{1, 2}));
+    // A start at 2 has the pull of step 0 and the move of step 1 before it: the move's row is no unit of a pull or boss.
+    CHECK(TortoiseBots::run::PrekillUnitRows(plan, units, 2).size() == 2);
+    // At 3 the boss rows are included, in run order.
+    CHECK((selectedSpawns(3) == std::set<std::uint32_t>{1, 2, 4, 5}));
+    // At 4 the next leg's pull comes in; the boss at step 4 (the start's own step) stays untouched.
+    CHECK((selectedSpawns(4) == std::set<std::uint32_t>{1, 2, 4, 5, 6}));
+    // A start past the last step collects every pull and boss row of the plan, and nothing of the move row.
+    CHECK((selectedSpawns(5) == std::set<std::uint32_t>{1, 2, 4, 5, 6, 7}));
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -66164,6 +66646,7 @@ int main()
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
+    TestFarGhostIsRaisedAndBroughtNotLeftToRunBack();
     TestWipeReturnDoesNotWaitOnLeftOverCombat();
     TestCombatDropThatDoesNotClearPauses();
     TestWipeReturnReplaysTheLiveGraveyardFight();
@@ -66204,6 +66687,7 @@ int main()
     TestStandPullHeldStandStaysRefusedAfterEarlierReads_1104();
     TestStandPullFallbackRereadsTheStandBeforePassing_1104();
     TestStandPullRescueLatchesTheHeldStand_1104();
+    TestStandPullRescueLatchesAnUnreadStand_1104();
     TestStandPullRefusedStandSurvivesResume_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
@@ -66882,6 +67366,9 @@ int main()
     TestStandPullTankWalkWaitsForTheJoinWindow();
     TestStandPullTankWalkRefusedReleasesTheHold();
     TestStandPullTankWalkDroppedIsGivenBack();
+    TestStandPullStaleWalkCancelAfterTheHoldEnds();
+    TestStandPullReplacedWalkIsGivenBack();
+    TestStandPullWalkCancelAfterStepAdvance();
     TestStandPullTankWithinReturnYdIsNotWalked();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();
@@ -67247,6 +67734,7 @@ int main()
     TestRouteReturnArrivalRadiusFollowsTheRouteKind();
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
+    TestPrekillSelection();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }

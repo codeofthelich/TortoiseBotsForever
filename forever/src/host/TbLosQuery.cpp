@@ -201,7 +201,7 @@ void FillAccess(Resolved& resolved, ChatHandler* handler, Player* sender)
 // dimensions, and for a creature visible to that unit. CanSeeOrDetect is the core's own seer check (ForeverCore
 // src/server/game/Entities/Object/Object.cpp: 857): phase (CanNeverSee), stealth and invisibility (CanDetect), private
 // objects and spawn tracking. A pet, totem, guardian or charm of any player (a host bot included) is a player's position
-// by proxy and is refused outright (IsControlledByPlayer, Unit.h:1253).
+// by proxy and is refused outright (IsControlledByPlayer, Unit.h:1256).
 void FillLimitedAccess(Resolved& other, Resolved const& own)
 {
     if (!own.unit || !other.state.found)

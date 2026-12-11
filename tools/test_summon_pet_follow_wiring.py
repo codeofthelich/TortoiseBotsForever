@@ -46,7 +46,7 @@ class SummonPetFollowWiring(unittest.TestCase):
         self.assertLess(teleport.rindex("if (petFollows)", 0, unsummon), unsummon)
         # The hand-over is the summon's, not every teleport's: `.tb tele` keeps the core's own pet rule.
         self.assertIn("if (movePet)", teleport)
-        self.assertIn("bool movePet, bool joinDestParty)", TELEPORT)
+        self.assertIn("bool movePet, bool joinDestParty, bool markPractice)", TELEPORT)
         # TeleportTo refusing gives the pet back before the refusal is reported.
         self.assertIn("source->ResummonPetTemporaryUnSummonedIfAny();", teleport,
             "a refused summon teleport must give the bot its pet back")

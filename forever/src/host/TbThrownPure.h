@@ -339,6 +339,61 @@ inline bool RethrowCarriesApex(bool sameInstance, bool teleporting, bool flyingN
     return sameInstance && !teleporting && flyingNow && !fallSpline;
 }
 
+// A finished spline that still reads Falling (the core's DisableSpline only sets Done) keeps Unit::IsFalling() true, and the
+// engine's CanMove refuses every walk: retire it once nothing of the watcher's own grounding is still to fly.
+inline bool SpentFallBlocksMove(bool splineDone, bool splineFalling, bool groundPending, bool snapPending)
+{
+    return splineDone && splineFalling && !groundPending && !snapPending;
+}
+
+// A spent fall cut short is let go only where the ground is directly under the bot's own x/y: the collision floor within this depth
+// below its feet (the grounding's own map height read), or liquid. A navmesh polygon that only lies beside it (a ledge's lip, the
+// mesh's edge) is footing for a landing decision, not proof that the bot's own x/y is over ground: a teleport just past a ledge would
+// otherwise lose the falling guard and walk off.
+constexpr float kReleaseGroundYd = 2.0f;
+
+// A height up to this above the feet is still the ground it stands on: the core's terrain height carries its own search offset and
+// interpolates, so a surface above the feet is a ceiling, never ground below.
+constexpr float kGroundAboveFeetYd = 0.5f;
+
+inline bool GroundUnderFeet(bool collisionFound, float collisionZ, float feetZ)
+{
+    return collisionFound && collisionZ <= feetZ + kGroundAboveFeetYd && collisionZ >= feetZ - kReleaseGroundYd;
+}
+
+// How far (yd, in 3D) the bot may be from the spot its spline was last seen running before the move is a relocation (a teleport, a
+// summon), not the spline's own landing. A teleport finalises the spline with its elapsed time untouched, so a spline that reads
+// expired at the destination proves nothing about the ground there.
+constexpr float kRelocationYd = 30.0f;
+
+// Did the bot leave the spot its own spline was last seen at? Another map, or more than kRelocationYd away, is a relocation; a spline
+// that was never seen running has no known landing spot, so it is never trusted.
+inline bool Relocated(bool seen, uint32_t fromMapId, float fromX, float fromY, float fromZ, uint32_t mapId, float x, float y, float z)
+{
+    if (!seen || mapId != fromMapId)
+        return true;
+    float const dx = x - fromX;
+    float const dy = y - fromY;
+    float const dz = z - fromZ;
+    return dx * dx + dy * dy + dz * dz > kRelocationYd * kRelocationYd;
+}
+
+// The bot may let go of a spent fall: the ground is right under it, it is swimming, or its spline ran out at the spot it was running
+// (not after a relocation). Anything else keeps the block and is re-checked later.
+inline bool SpentFallReleased(int32_t remainingMs, bool groundUnder, bool inWater, bool relocated)
+{
+    return groundUnder || inWater || (remainingMs <= 0 && !relocated);
+}
+
+// A stranded bot (a spent fall with no ground of its own) is probed again at most this often (ms), never on every visit: the watcher
+// runs per bot per tick, and a bot left in the air would otherwise cost terrain reads forever. 0 is "never probed".
+constexpr uint32_t kReleaseProbeMs = 1000;
+
+inline bool ReleaseProbeDue(uint32_t nowMs, uint32_t lastMs)
+{
+    return lastMs == 0 || int32_t(nowMs - lastMs) >= int32_t(kReleaseProbeMs);
+}
+
 // Is the bot where its own grounding fall can be? The fall is vertical, from `fromZ` to `floorZ`, at the x/y it was grounded at: a
 // bot anywhere else was moved by something else (a teleport above or below it, a summon, a new throw), and the grounding state is
 // dropped instead of being taken for the fall's landing.

@@ -1,0 +1,40 @@
+# plan_clearance pins for razorfen_kraul (forever/tools/plan_clearance.py load_pins): a recorded exception with a floor, never a blank cheque.
+# TBF #1045: leg 0 run steps 24-37 (rows 24-28 unchanged: the corridor of the three Agam'ar packs; 29-37 the roogug stretch and its boss after the migration 2026_12_08_01). Every pin is a walker or joiner no required unit row of this
+# stretch owns: the 4516 20087363 walks lane 800873630 (x 2172-2174, y 1500-1560, z 67-72) through rows 33-36 and is pulled by leg 1
+# pull group 39 much later. Owning it here would put a unit row on a spot it only passes at times; the pull would then wait for a unit
+# that is elsewhere on its lane. It is one body: if it walks into a fight it is killed with the pack.
+leg	seq	kind	id	floor_yd	class	reason
+0	34	join	800873630	12.0	patroller	4516 20087363 walks lane 800873630 12 yd from the 4623 pair; one extra body, pulled by leg 1 pull group 39
+0	35	lane	800873630	2.9	patroller	the walk to the 4523/4442 pull crosses lane 800873630 (the lane runs along the way in); no other way along this ledge
+0	35	join	800873630	14.6	patroller	4516 20087363 walks lane 800873630 14.7 yd from the 4523/4442 pull; one extra body, pulled by leg 1 pull group 39
+0	36	lane	800873630	0.0	patroller	the walk to the 4442 pair crosses lane 800873630 (the lane runs along the way in); no other way along this ledge
+0	36	join	800873630	2.9	patroller	4516 20087363 walks lane 800873630 through the 4442 pair; one extra body, pulled by leg 1 pull group 39
+0	37	lane	800873630	3.0	patroller	the walk to the last 4442 pull crosses lane 800873630 (the lane runs along the way in); no other way along this ledge
+0	25	lane	800873920	5.5	patroller	the last approach move (the walk into pull group 17) passes lane 800873920, the 4514 20087392 of the Agam'ar camp at x 2150 that walks the whole corridor of rows 25-27; no stand is possible, the lane covers the corridor
+0	26	lane	800873920	0.0	patroller	the walk into pull group 17 follows lane 800873920 (the corridor is the lane); one 4514 body
+0	26	join	800873920	0.0	patroller	4514 20087392 walks lane 800873920 through pull group 17; its spawn is the camp 87 yd east (a unit row is valid only within 15 yd of a spawn), so no row of this stretch can own it; one extra body
+0	27	lane	800873920	0.0	patroller	the walk into pull group 18 follows lane 800873920; one 4514 body
+0	27	join	800873920	4.7	patroller	4514 20087392 walks lane 800873920 4.8 yd from pull group 18; one extra body, left to the camp's own pull
+0	28	lane	800873920	0.0	patroller	the walk into pull group 19 follows lane 800873920; one 4514 body
+0	28	join	800873920	4.5	patroller	4514 20087392 walks lane 800873920 4.6 yd from pull group 19; one extra body, left to the camp's own pull
+0	29	lane	800873920	4.5	patroller	the climb from pull group 19 to the group 20 approach starts on lane 800873920; one 4514 body
+0	29	lane	800873450	0.0	patroller	the walk to the camp follows lane 800873450 (4442 20087345; pull group 10 owns it as a patrol-role row, which a pull never waits for): if it is still out when the party passes, one body
+0	30	lane	800873450	0.0	patroller	the walk into pull group 10 passes lane 800873450 (patrol-role row of the pull; one body if it is still out)
+0	30	join	800873450	1.9	patroller	4442 20087345 walks lane 800873450 through the camp; one extra body, killed with the pack when it is there
+0	31	lane	800873450	0.0	patroller	the walk into pull groups 20-22 passes lane 800873450 (the same patroller, if it is still out)
+0	32	lane	800873450	0.3	patroller	the approach move passes lane 800873450 (the same patroller, if it is still out)
+0	33	lane	800873450	0.3	patroller	the walk into pull group 23 passes lane 800873450 (the same patroller, if it is still out)
+0	33	pack	20087384	6.8	patroller	the 4525 20087384 stands 13.7 yd from pull group 23 and is taken inside its radius; its unit row is leg 3 pull group 8 (a spawn has one unit row)
+0	33	join	20087384	13.6	patroller	4525 20087384 joins pull group 23's fight (inside its radius); one extra body, dead before leg 3 pull group 8
+0	34	pack	20087384	6.8	patroller	the approach point stands 6.9 yd from the 4525 20087384 (a joiner of pull group 23, dead by then)
+0	36	join	800873790	9.7	patroller	4515 20087379 walks lane 800873790 9.8 yd from pull groups 28-29 (a patrol-role row of the pull; one body if it is still out)
+0	37	lane	800873790	0.0	patroller	the walk into the last 4442 pull passes lane 800873790 (the same 4515 patroller, if it is still out)
+0	37	join	800873790	3.5	patroller	4515 20087379 walks lane 800873790 3.6 yd from the last 4442 pull; one extra body if it is still out
+1	0	lane	800873450	8.8	patroller	the hop from the Roogug boss row to leg 1 passes lane 800873450 (the 4442, if it is still out)
+0	30	join	20087336	12.6	pack	4516 20087336 stands 12.7 yd from pull group 10's east unit and past its radius at home; the pull owns it as a patrol-role row (never waited for), and it joins the fight when the pack is pulled
+0	17	lane	800873920	0.4	patroller	the climb from pull group 9 back to the ramp top follows lane 800873920 (the Agam'ar camp's corridor is the only way); one 4514 body
+0	21	lane	800873430	6.0	patroller	the stand-to-terrace walk passes lane 800873430 (the group 13 patrol loop on the mound's west edge); its bodies are pulled from the east at row 39
+0	21	join	800873430	2.0	patroller	the group 13 patrol lane passes 2.4 yd from the terrace pull; one body if it is out when the terrace pack is pulled (no line of sight in the check)
+0	22	lane	800873430	6.0	patroller	the descent from the terrace to the lower floor passes lane 800873430 in the straight line the check walks (the ramp walk itself stays west of it)
+0	38	lane	800873630	0.0	patroller	the mound approach from the east crosses lane 800873630 (the same 4516 patroller rows 34-37 pin; no other way up the mound)
+0	38	lane	800873790	0.0	patroller	the mound approach from the east crosses lane 800873790 (the 4515 patroller of rows 28-29, if it is still out); no other way up the mound

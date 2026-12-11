@@ -136,6 +136,9 @@ struct RoleSpecWrite
 };
 bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std::string& code, std::string& detail);
 
+// #1029: whether a dungeon run, a group fill, the dungeon finder or a server-formed crew holds this bot's role right now. World thread only.
+bool RoleHeldByFeature(Player* bot);
+
 // Issue #331: puts a role a run start set back, also when the bot is offline or has no engine. A bot in the world with an engine takes
 // the role now (SetBotRole: the stored role, the role map, the kit, `follow`), `how` = "engine"; without one the stored role and the role
 // map are written by guid and the kit follows at the bot's next engine tick (the BeforeEngineTick rule), `how` = "stored". No DB access.

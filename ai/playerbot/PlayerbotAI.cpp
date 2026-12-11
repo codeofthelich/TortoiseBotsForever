@@ -1736,6 +1736,12 @@ void PlayerbotAI::OnCombatEnded()
         {
             if (auto* explicitAttackTarget = aiObjectContext->GetValue<ObjectGuid>("explicit attack target"))
                 explicitAttackTarget->Reset();
+
+            // The combat engine's orders were just dropped: a cached list
+            // would still name them and re-enter combat on a stale guid
+            // (CombatStartTrigger reads it) for the next few ticks.
+            aiObjectContext->GetValue<std::list<ObjectGuid>>("attackers", 1)->Reset();
+            aiObjectContext->GetValue<bool>("has attackers")->Reset();
         }
 
         // Failure evidence belongs to this engagement only.
@@ -1752,6 +1758,14 @@ void PlayerbotAI::OnCombatEnded()
         {
             StopMoving();
         }
+
+        // A chase generator outlives the fight that started it: the core keeps
+        // it current while its target is alive, so a bot that gave up a mob
+        // still fighting a third party stood with a CHASE motion and nothing
+        // to chase (issue #1190). Movement the non-combat engine really wants
+        // is re-issued on its next tick.
+        if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+            StopMoving();
 
         // The combat engine drops the "pull anchor done" trigger with it: a
         // pullback parks the tank on stay at the anchor for the fight it brings
@@ -3083,6 +3097,15 @@ void PlayerbotAI::Reset(bool full)
     // HandleTeleportAck -> Reset(), and a ghost dropped into non-combat travelled and
     // grinded as a ghost instead of going for its corpse, for hours.
     BotState const resetState = sServerFacade.IsAlive(bot) ? BotState::BOT_STATE_NON_COMBAT : BotState::BOT_STATE_DEAD;
+
+    // The reset drops the combat order below, and its chase generator goes
+    // with it: the core keeps a chase on a live target current even when the
+    // engine has given the fight up, and no non-combat action owns that
+    // motion (issue #1190). Only the combat engine starts a chase.
+    if (currentEngine == engines[(uint8)BotState::BOT_STATE_COMBAT] &&
+        bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+        StopMoving();
+
     currentEngine = engines[(uint8)resetState];
     currentState = resetState;
     ResetAIInternalUpdateDelay();

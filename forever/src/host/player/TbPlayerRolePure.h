@@ -145,5 +145,13 @@ inline RoleWord ParseRoleWord(unsigned classId, std::string_view word)
     return out;
 }
 
+// #1029 follow-up: a class spec word rebuilds the kit, so it waits while a dungeon run, a group fill, the dungeon finder or a
+// server-formed crew holds the bot's role; the holder's own release puts the role back. A bare role word (tank, healer, dps,
+// clear) is unchanged, and a caller's own character has no feature holding it.
+inline bool RoleSpecWordRefused(bool self, bool isSpec, bool heldByFeature)
+{
+    return !self && isSpec && heldByFeature;
+}
+
 } // namespace player
 } // namespace TortoiseBots

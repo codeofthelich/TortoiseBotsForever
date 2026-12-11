@@ -159,7 +159,7 @@ bool UseTrinketAction::UseTrinket(Player* requester, Item* item)
     if (!TrinketHealthAllowed(effect, healthPct, sPlayerbotAIConfig.lowHealth))
         return false;
 
-    if (!UseItem(requester, item->GetEntry()))
+    if (!UseItemSpell(requester, item->GetEntry(), spellId))
         return false;
 
     if (itemCooldown > 0)

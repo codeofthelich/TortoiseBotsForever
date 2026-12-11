@@ -226,6 +226,12 @@ void Prune()
             if (player && player->IsInWorld() && group && group->GetGUID() == listing.group &&
                 group->IsMember(listing.player))
             {
+                for (ObjectGuid const& gone : DepartedMembers(listing.members, [group](ObjectGuid const& g) { return group->IsMember(g); }))
+                {
+                    ReleaseMember(listing, gone); // not in the listing's group: its forced role is put back, nothing else
+                    listing.members.erase(std::remove(listing.members.begin(), listing.members.end(), gone), listing.members.end());
+                    LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
+                }
                 ++itr;
                 continue;
             }
@@ -602,7 +608,8 @@ public:
 };
 } // namespace
 
-// #1029 follow-up #5: the live listings' own members, read by the orders' spec guard (h3::RoleHeldByFeature in TbOrders.cpp).
+// #1029 follow-up #5: the live listings' own members, read by the orders' spec guard (h3::RoleHeldByFeature in TbOrders.cpp);
+// after a takeover, Prune drops a member that left the group, so its hold ends with its departure.
 bool ListingHoldsBot(ObjectGuid const& guid)
 {
     for (auto const& [key, listing] : S().listings)

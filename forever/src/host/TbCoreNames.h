@@ -42,7 +42,7 @@ public:
 };
 
 // First Aid, the skill line 129 on both cores (T SharedDefines.h; F has no name for it in its SkillType enum, but its own
-// Player.cpp:6507 says "First Aid 129" for the same line).
+// Player.cpp:9090 says "First Aid 129" for the same line).
 inline constexpr uint32 SKILL_FIRST_AID = 129;
 
 // Resurrection Sickness: T SharedDefines.h:1342 constexpr 15007; F has no name for it (the number is the Classic spell, checked live with `.tb spell 15007`

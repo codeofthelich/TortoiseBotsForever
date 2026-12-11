@@ -108,6 +108,16 @@ class TestCombatItemsWiring(unittest.TestCase):
         self.assertIn("UseItemIdAction::Execute(event)", consumable)
         self.assertIn('"use consumable"', read("forever/src/slice/SliceAiObjectContext.cpp"))
 
+    def test_trinket_use_casts_only_the_checked_spell(self):
+        # The automatic trinket use validates one on-use spell, then must cast
+        # exactly that spell: a second effect of the same trinket is never
+        # fired unchecked.
+        trinket = read("ai/playerbot/strategy/actions/UseTrinketAction.cpp")
+        self.assertIn("UseItemSpell(requester, item->GetEntry(), spellId)", trinket)
+        self.assertNotIn("UseItem(requester, item->GetEntry())", trinket)
+        action = read("ai/playerbot/strategy/actions/UseItemAction.cpp")
+        self.assertIn("ItemEffectSpellWanted(onlySpellId, spellId)", action)
+
     def test_random_potion_stub_present(self):
         stubs = read("forever/src/slice/SliceLinkStubs.cpp")
         self.assertIn("RandomItemMgr::GetRandomPotion", stubs)

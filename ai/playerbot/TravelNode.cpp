@@ -10,6 +10,7 @@
 #include "playerbot/policy/travel/TravelZonePolicy.h"
 #include "playerbot/policy/travel/TravelWalkLegCachePolicy.h"
 #include "playerbot/policy/travel/CreatureLevelPolicy.h"
+#include "playerbot/policy/world/PoolCompositionPolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
 
 #include <chrono>
@@ -1761,6 +1762,8 @@ void TravelNodeMap::removeNode(TravelNode* node)
 
     ClearSharedWalkLegCache();
 
+    m_startNodes.erase(std::remove(m_startNodes.begin(), m_startNodes.end(), node), m_startNodes.end());
+
     node->removeLinkTo(NULL, true);
 
     uint32 mapId = node->GetMapId();
@@ -2703,34 +2706,61 @@ void TravelNodeMap::generateNpcNodes()
 
 void TravelNodeMap::generateStartNodes()
 {
-    std::map<uint8, std::string> startNames;
-    startNames[RACE_HUMAN] = "Human";
-    startNames[RACE_ORC] = "Orc and Troll";
-    startNames[RACE_DWARF] = "Dwarf and Gnome";
-    startNames[RACE_NIGHTELF] = "Night Elf";
-    startNames[RACE_UNDEAD_PLAYER] = "Undead";
-    startNames[RACE_TAUREN] = "Tauren";
-    startNames[RACE_GNOME] = "Dwarf and Gnome";
-    startNames[RACE_TROLL] = "Orc and Troll";
+    m_startNodes.clear();
 
-    for (uint32 i = 0; i < MAX_RACES; i++)
+    // Every race with a character-creation row: the core's own range (custom Tortoise races included) plus every race the
+    // pool can roll. The Skyborne pair is playable at 95/96 but past MAX_RACES, so a count to MAX_RACES missed it.
+    for (uint32 race = 1; race < MAX_RACES || race <= TortoiseBots::world::RaceSkyborneHorde; race++)
     {
-        for (uint32 j = 0; j < MAX_CLASSES; j++)
+        if (race >= MAX_RACES && !TortoiseBots::world::CompositionRaceBit(uint8(race)))
+            continue;
+
+        char const* raceName = ai::TravelGenRaceStartName(race);
+        std::string const nodeName = raceName ? std::string(raceName) + " start"
+            : "Race " + std::to_string(race) + " start";
+
+        for (uint32 klass = 0; klass < MAX_CLASSES; klass++)
         {
-            PlayerInfo const* info = sObjectMgr->GetPlayerInfo(i, j);
+            PlayerInfo const* info = sObjectMgr->GetPlayerInfo(race, klass);
 
             if (!info)
                 continue;
 
-             WorldPosition pos(info->createPosition.Loc.GetMapId(), info->createPosition.Loc.GetPositionX(), info->createPosition.Loc.GetPositionY(), info->createPosition.Loc.GetPositionZ(), info->createPosition.Loc.GetOrientation());
+            WorldPosition pos(info->createPosition.Loc.GetMapId(), info->createPosition.Loc.GetPositionX(),
+                info->createPosition.Loc.GetPositionY(), info->createPosition.Loc.GetPositionZ(),
+                info->createPosition.Loc.GetOrientation());
 
-            std::string nodeName = startNames[i] + " start";
+            if (!pos.isValid())
+                break;
 
-            sTravelNodeMap.addNode(pos, nodeName, true, true);
+            // Two races can share one spawn (Dwarf/Gnome, Orc/Troll, the Skyborne); addNode hands back the node the
+            // earlier race made.
+            TravelNode* node = addNode(pos, nodeName, true, true);
+
+            if (node && !isStartNode(node))
+                m_startNodes.push_back(node);
 
             break;
         }
     }
+}
+
+bool TravelNodeMap::isStartNode(TravelNode* node)
+{
+    return std::find(m_startNodes.begin(), m_startNodes.end(), node) != m_startNodes.end();
+}
+
+bool TravelNodeMap::isExcludedZoneNode(TravelNode* node)
+{
+    if (sPlayerbotAIConfig.excludedZoneIds.empty())
+        return false;
+
+    AreaTableEntry const* area = node->getPosition()->GetArea();
+    if (!area)
+        return false;
+
+    uint32 const zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
+    return sPlayerbotAIConfig.IsExcludedZone(zoneId) || sPlayerbotAIConfig.IsExcludedZone(area->ID);
 }
 
 void TravelNodeMap::generateAreaTriggerNodes()
@@ -3420,8 +3450,7 @@ void TravelNodeMap::classifyTravelZoneNodes()
                 continue;
 
             uint32 const zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
-            bool const excluded = sPlayerbotAIConfig.IsExcludedZone(zoneId) ||
-                sPlayerbotAIConfig.IsExcludedZone(area->ID);
+            bool const excluded = isExcludedZoneNode(node);
             node->setExcludedZone(excluded);
 
             bool const bridge = ai::travel_zone::Contains(bridgeZones, zoneId) ||
@@ -3624,6 +3653,72 @@ void TravelNodeMap::bridgeWalkZoneNodes()
         for (TravelNode* node : m_nodes)
             node->clearRoutes();
     }
+}
+
+void TravelNodeMap::ensureStartNodes()
+{
+    // A graph generated before a race had its start node (or before the start area existed) is repaired here instead of
+    // needing a regeneration. Seeding first makes every start visible to the join below; addNode reuses a node already
+    // within 5 yd of the spawn.
+    std::size_t const nodesBefore = m_nodes.size();
+    generateStartNodes();
+    bool changed = m_nodes.size() != nodesBefore;
+
+    if (changed)
+        for (TravelNode* node : m_startNodes)
+            node->setExcludedZone(isExcludedZoneNode(node));
+
+    for (TravelNode* node : m_startNodes)
+    {
+        // The start node itself is never pending walk generation: its reachability comes from the join, not a rebuild.
+        node->setLinked(true);
+
+        if (node->GetNodeMap(true).size() >= ai::kTravelGenPruneComponentSize)
+            continue;
+
+        TravelNode* linkedTarget = nullptr;
+        uint32 tried = 0;
+        for (TravelNode* candidate : getNodes(*node->getPosition()))
+        {
+            if (tried >= ai::kTravelGenStartJoinCandidates)
+                break;
+
+            if (candidate == node || candidate->GetMapId() != node->GetMapId() || candidate->IsTransport())
+                continue;
+
+            if (!ai::travel_zone::MayEnter(node->isExcludedZone(), candidate->isExcludedZone()))
+                continue;
+
+            // Linking into another below-bound cluster would leave the spawn as unreachable as before.
+            if (!ai::TravelGenStartJoinCandidateUsable(candidate->GetNodeMap(true).size()))
+                continue;
+
+            ++tried;
+
+            if (LinkTravelNodesDetour(node, candidate))
+            {
+                linkedTarget = candidate;
+                break;
+            }
+        }
+
+        if (!linkedTarget)
+        {
+            sLog.outError("TortoiseBots: could not walk-link the %s node at map %u to the walk graph; it keeps the node for the next start",
+                node->GetName().c_str(), node->GetMapId());
+            continue;
+        }
+
+        changed = true;
+        sLog.outString("TortoiseBots: travel graph joined the %s node at map %u (%.1f, %.1f) to the walk graph",
+            node->GetName().c_str(), node->GetMapId(), node->getX(), node->getY());
+    }
+
+    if (changed)
+        hasToSave = true;
+
+    for (TravelNode* node : m_nodes)
+        node->clearRoutes();
 }
 
 void TravelNodeMap::generateWalkPathMapSync(uint32 mapId, uint32& doneNodes, uint32 totalNodes, uint32& donePairs, uint32& linkedPairs, uint32& loggedNodes, uint32 startMs)
@@ -4009,8 +4104,12 @@ void TravelNodeMap::removeLowNodes()
 
         std::vector<TravelNode*> nodes = node->GetNodeMap(true);
 
-        if (nodes.size() < 5)
-            ai::TravelGenAppendUniqueRemovals(remNodes, nodes);
+        if (nodes.size() < ai::kTravelGenPruneComponentSize)
+        {
+            std::vector<TravelNode*> removable = ai::TravelGenPrunableComponentMembers(nodes,
+                [this](TravelNode* member) { return isStartNode(member); });
+            ai::TravelGenAppendUniqueRemovals(remNodes, removable);
+        }
         else
             goodNodes.insert(goodNodes.end(), nodes.begin(), nodes.end());
     }
@@ -4225,6 +4324,7 @@ void TravelNodeMap::generateAll()
         refreshAllowedCustomTransportNodes();
         classifyTravelZoneNodes();
         bridgeWalkZoneNodes();
+        ensureStartNodes();
     }
     else
     {
@@ -4501,6 +4601,7 @@ void TravelNodeMap::loadNodeStore()
             delete node;
 
         m_nodes.clear();
+        m_startNodes.clear();
         m_map_nodes.clear();
         hasToGen = false;
         hasToFullGen = false;

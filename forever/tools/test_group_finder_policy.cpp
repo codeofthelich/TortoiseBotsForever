@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace gf = TortoiseBots::groupfinder;
 
@@ -112,6 +113,14 @@ int main()
     CHECK(gf::ListingRoom(2, 2) == 0);
     CHECK(gf::ListingRoom(3, 2) == 0);
     CHECK(gf::ListingRoom(0, 0) == 0);
+
+    // ---- a taken-over listing drops the members that left its group (#1029) ----
+    {
+        std::vector<int> const members = { 1, 2, 3, 4 };
+        CHECK(gf::DepartedMembers(members, [](int m) { return m != 2; }) == std::vector<int>{ 2 });
+        CHECK(gf::DepartedMembers(members, [](int) { return true; }).empty());
+        CHECK(gf::DepartedMembers(members, [](int) { return false; }) == members);
+    }
 
     // ---- a player may join only a live, in-band, same-faction module group with a seat ----
     {

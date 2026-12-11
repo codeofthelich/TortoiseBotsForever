@@ -6,7 +6,7 @@
     python3 forever/tools/w2_names.py --gen        rewrite the name block of TbAltBotHelpers.h between its markers
     python3 forever/tools/w2_names.py --include    add the wrapper include to every file that uses a name
 
-TEXTEMOTE_* is generated from the two core enums (Turtle SharedDefines.h:394 against ForeverCore SharedDefines.h:3299): a name
+TEXTEMOTE_* is generated from the two core enums (Turtle SharedDefines.h:394 against ForeverCore SharedDefines.h:3300): a name
 is mapped only when ForeverCore has the same name with TEXT_EMOTE_ and the same value; every other name is listed as unported.
 """
 import json, os, re, subprocess, sys
@@ -167,7 +167,7 @@ def gen(mapped):
     text = open(path).read()
     a, b = text.index(BEGIN), text.index(END)
     out = [BEGIN,
-           "// TEXTEMOTE_*: Turtle TextEmotes (SharedDefines.h:394+) -> ForeverCore TextEmotes (SharedDefines.h:3299+), same name with",
+           "// TEXTEMOTE_*: Turtle TextEmotes (SharedDefines.h:394+) -> ForeverCore TextEmotes (SharedDefines.h:3300+), same name with",
            "// TEXT_EMOTE_ and the same number, checked row by row by the script. %d names." % len(mapped)]
     for n in sorted(mapped, key=lambda k: mapped[k][1]):
         f, val, tl, fl = mapped[n]

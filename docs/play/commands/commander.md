@@ -96,6 +96,7 @@ A unit order's target is the unit's 32-hex client GUID or the opaque `0x` id the
 
 ```text
 .tb run start <leader> <plan> [from step <N> | from leg <number|name>] [lead=player]
+.tb run prekill <leader> <plan> before <N>   (test setup, administrator only, dungeons and raids)
 .tb run stop <leader> [reason]
 .tb run pause <leader>
 .tb run resume <leader>
@@ -104,6 +105,8 @@ A unit order's target is the unit's 32-hex client GUID or the opaque `0x` id the
 ```
 
 The leader is a tank bot that leads its party: a warrior tank, a bear druid or a protection paladin with the `pull` strategy. `start` binds the other members to the tank and the run clears the plan by itself. `lead=player` is the opt-in player-led mode: you lead and walk, and the tank bot pulls for you. A player-led start with `Classic.DungeonCarryXpBlock` on also warns, once per member, when a member is more than 12 levels above the plan map's lowest five-player mobs: those mobs give the party no kill XP, and the start still runs; with the rule off there is nothing to warn about. Plans, steps and safety rules: [Dungeon Run Leader](../dungeon-run-leader.md).
+
+`.tb run prekill <leader> <plan> before <N>` is test setup for a live check that starts mid-dungeon or mid-raid: in the leader's instance it kills the packs and bosses of every pull (a stand pull included) and boss row before the step the start resolves to (a start inside a scripted event resolves to the step that starts it, and that step's own units are never killed), so `.tb run start <leader> <plan> from step <N>` does not walk into them. It is the one run verb above GameMaster level: only the console or an administrator account may use it, everyone else is refused with `prekill: admin only`. It kills only the units those rows list (a pack member without a row of its own stays alive), never a unit a row at or after `N` lists, and leaves a creature that is in combat alone; a boss encounter is killed whole or not at all: the plan boss step's own creature and its entries are one encounter (the Twin Emperors), an encounter a row at or after `N` lists is skipped with every creature of it (`encounter later`), and a killed one dies whole, linked deaths included, so the instance's boss state and its doors follow as in a real kill. In a raid the creature decides instead: no boss is killed before `N` (a plan boss row, a rank boss or the dungeon-boss flag, counted as `raid boss`), because a raid's linked bosses sit in different rows, so in raids earlier bosses are left alive; kill them by hand if a check needs it, and only the trash before `N` is killed. It kills as `.die` (no loot, XP, reputation or honor). It answers `prekill: plan <plan> before step <N>: killed K of M (skipped: in combat A, encounter later B, raid boss C, not loaded L, already dead D, kept for the run R)` and refuses while any dungeon run is active: `prekill: refused, a run is active`.
 
 ## Single-Bot Orders
 

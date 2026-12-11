@@ -81,7 +81,7 @@ inline void VisitFriendlyUnitsCompat(Unit const* center, std::list<Unit*>& out, 
     VisitUnitsCompat(center, out, check, range);
 }
 
-// Is the unit silenced (any school). T: the unit flag, F: the silenced school mask (Unit.h:1540).
+// Is the unit silenced (any school). T: the unit flag, F: the silenced school mask (Unit.h:1543).
 inline bool IsSilencedCompat(Unit const* unit) { return unit->IsSilenced(SPELL_SCHOOL_MASK_ALL); }
 // The guid the unit has selected / is aiming at. T `GetGuidValue(UNIT_FIELD_TARGET)`, F Unit.h GetTarget (same field).
 inline ObjectGuid UnitTargetGuidCompat(Unit const* unit) { return unit->GetTarget(); }
@@ -145,7 +145,7 @@ inline bool CanSeeOrDetectCompat(Player* viewer, Unit const* target)
 }
 // Does the viewer see the object (T WorldObject::isVisibleFor(viewer, viewPoint), the viewpoint being the viewer itself in the bot).
 inline bool IsVisibleForCompat(WorldObject const* target, Player const* viewer) { return viewer->CanSeeOrDetect(target); }
-// A GM hidden from players (T VISIBILITY_OFF; F Unit::IsVisible is the GM visibility, Unit.cpp:9278).
+// A GM hidden from players (T VISIBILITY_OFF; F Unit::IsVisible is the GM visibility, Unit.cpp:9428).
 inline bool IsHiddenGmCompat(Unit* unit) { return !unit->IsVisible(); }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -168,7 +168,7 @@ inline bool SpellDestinationCompat(Spell const* spell, float& x, float& y, float
 }
 // Is the cast still being prepared (the cast time runs). Both cores name the state the same (T Spell.h, F Spell.h:257).
 inline bool SpellIsPreparingCompat(Spell* spell) { return spell->getState() == SPELL_STATE_PREPARING; }
-// The spells of a pet that are not removed. T Pet::m_petSpells (state PETSPELL_REMOVED marks a gone one), F Pet.h:182 m_spells.
+// The spells of a pet that are not removed. T Pet::m_petSpells (state PETSPELL_REMOVED marks a gone one), F Pet.h:195 m_spells.
 inline std::vector<uint32> PetSpellIdsCompat(Pet const* pet)
 {
     std::vector<uint32> ids;
@@ -187,14 +187,14 @@ inline bool PetIsHappyCompat(Pet const* pet) { return pet->GetHappinessState() =
 // Controlled units, combo points, items, home bind
 // ---------------------------------------------------------------------------------------------------------------------
 // Calls fn(Unit*) for every unit the unit controls: pet, mini pet, guardians, totems and charm. T CallForAllControlledUnits with
-// the five CONTROLLED_* kinds (Unit.h:1579), F Unit.h:1271 m_Controlled (one set holding pets, guardians, totems and charms).
+// the five CONTROLLED_* kinds (Unit.h:1579), F Unit.h:1274 m_Controlled (one set holding pets, guardians, totems and charms).
 template <class Fn>
 inline void ForEachControlledUnitCompat(Unit* unit, Fn&& fn)
 {
     for (Unit* controlled : unit->m_Controlled)
         fn(controlled);
 }
-// The guid of the unit the player's combo points are on, and how many there are. T Player.h:1832,1834, F Unit.h:1240
+// The guid of the unit the player's combo points are on, and how many there are. T Player.h:1832,1834, F Unit.h:1243
 // (GetClassicComboTarget) and the combo power.
 inline ObjectGuid ComboTargetGuidCompat(Player const* player) { return player->GetClassicComboTarget(); }
 inline uint8 ComboPointsCompat(Player const* player) { return uint8(player->GetPower(POWER_COMBO_POINTS)); }

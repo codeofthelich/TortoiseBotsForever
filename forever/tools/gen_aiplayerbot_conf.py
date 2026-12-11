@@ -87,6 +87,9 @@ FOREVER_DEFAULTS = {
 
 # Keys whose name alone does not say what the switch does: one short line above the key in aiplayerbot.conf.dist.
 TEMPLATE_NOTES = {
+    "AiPlayerbot.DungeonRunResumeLiveGate":
+        "1 (a safety fix): the first move after a `.tb run resume` or a wipe return reads the live hostiles at its point and pauses, naming the "
+        "pack and the point, when a live pack not yet pulled holds it. 0: the old walk, no gate",
     "AiPlayerbot.DungeonRunStallGuards":
         "0: the walk to the next point keeps its own retry rule. 1: a walk re-sent without motion is named at its pause "
         "(the retries, the stand-in search and the rescues run first), and a partial route driven nine times without "
