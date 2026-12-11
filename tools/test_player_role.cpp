@@ -129,12 +129,23 @@ static void TestCoarseClassIds()
     CHECK(Parse(6, "holy").error == RoleWordError::NoSuchSpec);
 }
 
+static void TestRoleSpecWordRefused()
+{
+    // A spec word rebuilds the kit, so it waits while a feature holds the bot's role. A bare role word and the caller's own
+    // character are never refused here.
+    CHECK(RoleSpecWordRefused(false, true, true));
+    CHECK(!RoleSpecWordRefused(true, true, true));
+    CHECK(!RoleSpecWordRefused(false, false, true));
+    CHECK(!RoleSpecWordRefused(false, true, false));
+}
+
 int main()
 {
     TestRoleWords();
     TestSpecWords();
     TestRefusals();
     TestCoarseClassIds();
+    TestRoleSpecWordRefused();
     std::printf("test_player_role: %d checks passed\n", checks);
     return 0;
 }

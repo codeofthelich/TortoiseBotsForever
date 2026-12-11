@@ -1656,6 +1656,17 @@ def _split_values_tuples(text, source, stmt):
     return out
 
 
+def _where_clauses(where):
+    """The AND-separated clauses of a WHERE, keeping a `BETWEEN a AND b` range's own AND with it."""
+    out = []
+    for clause in _split_outside(where, r"\s+AND\s+"):
+        if out and re.fullmatch(r"\d+", clause) and re.search(r"\bBETWEEN\s+\d+$", out[-1], re.I):
+            out[-1] += " AND " + clause
+        else:
+            out.append(clause)
+    return out
+
+
 def apply_migration(rows, units, text, name, source='<migration>'):
     """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`.
 
@@ -1689,8 +1700,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             tbl, where = m_del.group(1), m_del.group(2)
             if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
                 continue
-            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = idx_eq = None
-            for clause in _split_outside(where, r"\s+AND\s+"):
+            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = seq_between = idx_eq = None
+            for clause in _where_clauses(where):
                 if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
                     plan_val = mc.group(1)
                 elif (mc := re.fullmatch(r"`?leg`?\s*=\s*(\d+)", clause, re.I)):
@@ -1707,6 +1718,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     seq_le = int(mc.group(1))
                 elif (mc := re.fullmatch(r"`?seq`?\s*>\s*(\d+)", clause, re.I)):
                     seq_gt = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s+BETWEEN\s+(\d+)\s+AND\s+(\d+)", clause, re.I)):
+                    seq_between = (int(mc.group(1)), int(mc.group(2)))
                 elif (mc := re.fullmatch(r"`?idx`?\s*=\s*(\d+)", clause, re.I)):
                     idx_eq = int(mc.group(1))
                 else:
@@ -1730,6 +1743,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                 if seq_le is not None and rq > seq_le:
                     return False
                 if seq_gt is not None and rq <= seq_gt:
+                    return False
+                if seq_between is not None and not seq_between[0] <= rq <= seq_between[1]:
                     return False
                 return True
 
@@ -5676,6 +5691,80 @@ def test_razorfen_downs_leg2_start():
     return problems
 
 
+RFK_MOUND_UNITS = ((4516, 2111.930, 1550.170, 81.624), (4519, 2106.030, 1551.150, 81.624),
+                   (4519, 2100.010, 1539.690, 86.388))
+RFK_TERRACE_RAMP = ((2058.850, 1576.510), (2049.600, 1549.070), (2040.350, 1539.500), (2070.440, 1565.580))
+RFK_TERRACE_PULL = (4519, 2092.090, 1556.070, 81.277)
+
+
+def _rfk_terrace_order_errors(steps, units):
+    """Razorfen Kraul leg 0 after the terrace migration: the mound (groups 12/13) is one pull walked in from the east, after the
+    roogug stretch, and the west terrace (groups 14/15) is the pull right after the four ramp moves. A step 17 that cannot reach
+    the mound is what sent both live runs on a 300 yd loop through legs 1-2, 3.5 yd from Aggem Thorncurse's spawn 20087357."""
+    errs = []
+    leg0 = {k: v for k, v in steps.items() if k[0] == 0}
+
+    def owner_of(entry, x, y, z, tol=0.05):
+        return sorted({int(u['seq']) for u in units if int(u['leg']) == 0 and int(u['entry']) == entry
+                       and abs(float(u['x']) - x) <= tol and abs(float(u['y']) - y) <= tol
+                       and abs(float(u['z']) - z) <= tol})
+
+    mound = set()
+    for entry, x, y, z in RFK_MOUND_UNITS:
+        got = owner_of(entry, x, y, z)
+        if len(got) != 1:
+            errs.append(f'the mound unit {entry} at {x:.2f} {y:.2f} is a unit row of {len(got)} rows ({got}), not one')
+        mound.update(got)
+    mound_seq = next(iter(mound)) if len(mound) == 1 else None
+    if len(mound) != 1:
+        errs.append(f'the three mound units are owned by {len(mound)} rows ({sorted(mound)}), not one pull row')
+    if len(mound) == 1:
+        row = leg0.get((0, mound_seq))
+        if row is None or row['kind'] != 'pull':
+            errs.append(f'the mound units are owned by row {mound_seq}, which is no pull row')
+        else:
+            east = [q for (l, q), r in leg0.items() if q < mound_seq and r['kind'] == 'move'
+                    and math.hypot(float(r['x']) - 2145.340, float(r['y']) - 1537.310) <= 2.0]
+            if not east:
+                errs.append('the mound pull does not come after a move within 2 yd of 2145.34 1537.31 (the east approach)')
+            pair = set(owner_of(4442, 2169.800, 1522.930, 71.291)) | set(owner_of(4442, 2182.080, 1526.040, 71.510))
+            if len(pair) != 1:
+                errs.append(f'the two 4442 of old row 35 are owned by {sorted(pair)}, not one row')
+            elif next(iter(pair)) >= mound_seq:
+                errs.append(f'the mound pull (seq {mound_seq}) comes before the 4442 pair row ({next(iter(pair))})')
+    terrace = owner_of(*RFK_TERRACE_PULL)
+    if len(terrace) != 1:
+        errs.append(f'the groups 14/15 row is {terrace}, not one pull row')
+    else:
+        tseq = terrace[0]
+        want = [k for k in range(tseq - 4, tseq)]
+        got = []
+        for q in want:
+            r = leg0.get((0, q))
+            got.append((r['kind'], round(float(r['x']), 3), round(float(r['y']), 3)) if r else None)
+        expect = [('move', x, y) for x, y in RFK_TERRACE_RAMP]
+        if got != expect:
+            errs.append(f'the groups 14/15 pull at seq {tseq} does not come right after the four ramp moves: {got}')
+    spawns, _paths = P.read_spawns(47)
+    aggem = next((s for s in spawns if int(s['guid']) == 20087357), None)
+    if aggem is None:
+        errs.append('the spawn list has no 20087357 (Aggem Thorncurse)')
+    else:
+        for (l, q), r in sorted(leg0.items()):
+            if r['kind'] not in ('move', 'pull'):
+                continue
+            if abs(float(r['z']) - float(aggem['z'])) <= 8.0 and \
+                    math.hypot(float(r['x']) - float(aggem['x']), float(r['y']) - float(aggem['y'])) < 22.0:
+                errs.append(f'leg 0 seq {q} ({r["kind"]}) is within 22 yd of Aggem Thorncurse 20087357')
+    return errs
+
+
+def test_razorfen_kraul_terrace_order():
+    """TBF #1045 (round 2): the shipped leg 0 order, after 2026_12_10_04, keeps the mound and terrace pulls apart and off legs 1-2."""
+    steps, units = final_plan('razorfen_kraul')
+    return _rfk_terrace_order_errors(steps, units)
+
+
 SFK_DELETED_POOL_GUIDS = {'20018183', '25072732'}   # entry 3872 and 3873 at -185.458 2139.980, deleted by 2026_11_19_61 and _95
 
 
@@ -5875,6 +5964,11 @@ def main():
     bad += bool(problems)
     problems = test_razorfen_downs_leg2_start()
     print('razorfen_downs leg 2 start:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_razorfen_kraul_terrace_order()
+    print('razorfen_kraul terrace order:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

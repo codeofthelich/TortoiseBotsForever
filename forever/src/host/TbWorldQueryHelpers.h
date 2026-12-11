@@ -27,7 +27,7 @@ void WorldGuardLogCompat(std::string const& message);
 // is a failed or empty query on both.
 //
 // ONE more rule on F, and why. ForeverCore's connection ABORTS THE SERVER (after a 10 s sleep) on a query that names a missing table
-// or column (MySQLConnection.cpp:596-601: ER_BAD_FIELD_ERROR / ER_NO_SUCH_TABLE "database structure is not up to date"). Turtle
+// or column (MySQLConnection.cpp:703-705: ER_BAD_FIELD_ERROR / ER_NO_SUCH_TABLE "database structure is not up to date"). Turtle
 // logs the error and hands back a null result, and the loader relies on it: a database without `ai_dungeon_leg_need` loads the plans
 // with no needs (DungeonPlanMgr.cpp, "an old database without the table"). So on F the helper first asks information_schema
 // whether the table has every column the query names between SELECT and FROM (the backticked names) and, when it does not, logs

@@ -37,6 +37,34 @@ namespace ai
         return idleSeconds >= COMBAT_IDLE_EXIT_SECONDS;
     }
 
+    // A target already fighting someone else is not a fight the bot walked
+    // into unless the bot is still closing on it. A standing bot beside a mob
+    // that is fighting another player or bot is scenery: holding combat on it
+    // leaves the engine in combat with no victim once the bot arrives
+    // (issue #1190: a Deathknell zombie killed by another bot within sight).
+    inline bool WalkedIntoFight(bool botClosing, bool targetInCombat,
+        bool targetHasVictim, bool targetInSight)
+    {
+        return botClosing && targetInCombat && targetHasVictim && targetInSight;
+    }
+
+    // The whole combat-end veto, after the world reads: any attacker that is
+    // not one of the bot's own orders, or an engaged order, holds combat. A
+    // stale order exits at once when no order is held, and after the idle
+    // window when one is - unless the core still calls the bot in combat.
+    // The attack/pull/explicit guids are excluded from the attacker check by
+    // the glue: "attackers" lists them back while they resolve, so a raw
+    // veto would hold combat on the very order the idle exit must clear.
+    inline bool CombatEndDue(bool hasForeignAttackers, bool orderHolds,
+        bool staleOrder, bool coreInCombat, std::uint32_t idleSeconds)
+    {
+        if (hasForeignAttackers || orderHolds)
+            return false;
+        if (!staleOrder)
+            return true;
+        return CombatIdleExitDue(coreInCombat, false, false, idleSeconds);
+    }
+
     // How long the core combat flag may stand with the engine already out of
     // combat and nothing fighting the bot before DoNextAction ends it: long
     // enough for an opener's flight or a fresh aggro to show as a victim,

@@ -85,7 +85,7 @@ Jammal'an; the last two revisit the cleared circuits after he releases the drago
 Atal'alarion's hold becomes a boss step one-for-one. All original combat and all
 342 companion rows remain once; the retraces add neither combat nor companions.
 
-The pinned Classic instance script at core `fed11fd51575fec66f5a15aa431d5c22491b6823`,
+The pinned Classic instance script at core `23275285f8e65fe69f33774242d3228e76f9ae0c`,
 `classic_instance_sunken_temple.cpp:492–547`, requires all six protector deaths
 before opening barrier 149431 and releasing Jammal'an/Ogom; Jammal'an's death
 releases Weaver, Dreamscythe and Eranikus. That file is byte-identical to the

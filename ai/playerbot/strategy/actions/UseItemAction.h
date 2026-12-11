@@ -32,6 +32,8 @@ namespace ai
         bool UseItem(Player* requester, uint32 itemId, Unit* target = nullptr);
         bool UseItem(Player* requester, uint32 itemId, GameObject* target);
         bool UseItem(Player* requester, uint32 itemId, Item* target);
+        // An automatic use casts only the one on-use spell its caller's rules checked.
+        bool UseItemSpell(Player* requester, uint32 itemId, uint32 spellId);
         bool UseGameObject(Player* requester, Event& event, GameObject* gameObject);
 
         //void TellConsumableUse(Player* requester, Item* item, std::string action, float percent);
@@ -39,7 +41,7 @@ namespace ai
         bool HasItemCooldown(uint32 itemId) const;
 
     private:
-        bool UseItemInternal(Player* requester, uint32 itemId, Unit* target, GameObject* gameObjectTarget, Item* itemTarget);
+        bool UseItemInternal(Player* requester, uint32 itemId, Unit* target, GameObject* gameObjectTarget, Item* itemTarget, uint32 onlySpellId = 0);
         bool UseQuestGiverItem(Player* requester, Item* item);
         bool OpenItem(Player* requester, Item* item);
         GameObject* NearestLockFor(uint32 keyItemId);

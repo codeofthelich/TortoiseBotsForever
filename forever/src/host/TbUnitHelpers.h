@@ -15,7 +15,7 @@
 
 // Line of sight between two objects of one map. T Object.cpp:1514: `IsWithinLOSInMap(obj, bool checkDynLos)`, the bool adds
 // the dynamic (game object) models to the static ones. F Object.h:364 takes LineOfSightChecks: static data is VMAP, game
-// object models are GOBJECT (SharedDefines.h:7475-7481), so true is both and false the static data alone.
+// object models are GOBJECT (SharedDefines.h:7477-7483), so true is both and false the static data alone.
 inline bool IsWithinLOSInMapCompat(WorldObject const* from, WorldObject const* to, bool checkDynLos = true)
 {
     return from->IsWithinLOSInMap(to, checkDynLos ? LINEOFSIGHT_ALL_CHECKS : LINEOFSIGHT_CHECK_VMAP);
@@ -154,7 +154,7 @@ inline Item* GetWeaponForAttackCompat(Player const* player, WeaponAttackType att
 }
 
 // Whether the creature carries a weapon. T Creature.cpp:3981 reads the item class of its main-hand virtual item; F keeps the
-// virtual item as an item id (Unit.h:1913), whose template has the class.
+// virtual item as an item id (Unit.h:1916), whose template has the class.
 inline bool CreatureHasWeaponCompat(Creature const* creature)
 {
     uint32 const itemId = creature->GetVirtualItemId(0);
@@ -225,7 +225,7 @@ inline uint32 FirstInstanceIdCompat(uint32 mapId)
 
 // How far a client sees on this map: T `Map::GetVisibilityDistance()` (with `World::GetMaxVisibleDistance*` when the map is
 // not loaded: the continent or the instance range), F `Map::GetVisibilityRange()` (Map.h:260) and the same two configured ranges
-// (World.h:250-251).
+// (World.h:252-253).
 inline float VisibilityDistanceCompat(Map const* map, bool overworld)
 {
     if (map)
@@ -353,7 +353,7 @@ inline char const* CStrCompat(std::string const& text) { return text.c_str(); }
 inline uint32 PlayerXPCompat(Player const* player) { return player->GetXP(); }
 inline uint32 PlayerLifetimeHonorableKillsCompat(Player const* player) { return player->m_activePlayerData->LifetimeHonorableKills; }
 
-// A unit's main-hand damage range. T reads UNIT_FIELD_MINDAMAGE / UNIT_FIELD_MAXDAMAGE; F GetWeaponDamageRange (Unit.h:1622),
+// A unit's main-hand damage range. T reads UNIT_FIELD_MINDAMAGE / UNIT_FIELD_MAXDAMAGE; F GetWeaponDamageRange (Unit.h:1625),
 // the unit's base damage range for the attack type.
 inline float UnitMinDamageCompat(Unit const* unit) { return unit->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE); }
 inline float UnitMaxDamageCompat(Unit const* unit) { return unit->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE); }
@@ -366,7 +366,7 @@ inline uint32 WorldIntConfigCompat(WorldIntConfigs index) { return sWorld->getIn
 inline uint32 GameObjectTrapSpellIdCompat(GameObjectTemplate const* info) { return info->trap.spell; }
 
 // The quest in a quest-log slot (0 = empty), with the Turtle helper's own bounds check (ai/cmangos-compat-shim.h:36-41). T reads
-// the slot's update field; F asks the player (Player.h:1832). The log has more slots on F (40 against 20).
+// the slot's update field; F asks the player (Player.h:1856). The log has more slots on F (40 against 20).
 inline uint32 GetQuestSlotIdCompat(Player const* player, uint16 slot)
 {
     return player && slot < MAX_QUEST_LOG_SIZE ? player->GetQuestSlotQuestId(slot) : 0;
@@ -411,7 +411,7 @@ inline ObjectGuid DuelOpponentGuidCompat(Player const* player)
 }
 
 // The raid's Main Tank / Main Assist. T Group.h:284-285 keeps one guid each; F keeps them as member flags (Group.h:76-78,
-// MemberSlot::flags), set through SetGroupMemberFlag which removes the flag from the previous holder (Group.cpp:1806), so
+// MemberSlot::flags), set through SetGroupMemberFlag which removes the flag from the previous holder (Group.cpp:1793), so
 // the first slot that carries the flag is the one holder. Empty when nobody holds it.
 inline ObjectGuid GroupFlagHolderCompat(Group const* group, uint8 flag)
 {
@@ -470,7 +470,7 @@ enum CreatureEliteType
 };
 
 // The rank of a creature. T creature_template.rank (CreatureEliteType); F: the classification mapped to the same numbers, the world
-// boss being the boss type flag of the creature's difficulty (Creature.cpp:2658 isWorldBoss) which F keeps apart.
+// boss being the boss type flag of the creature's difficulty (Creature.cpp:2679 isWorldBoss) which F keeps apart.
 inline uint32 CreatureRankCompat(Creature const* creature)
 {
     if (creature->isWorldBoss())
@@ -497,7 +497,7 @@ inline int32 SpellCalculateDamageCompat(Spell* spell, uint32 effect, Unit* targe
     return static_cast<int32>(spell->CalculateDamage(info->GetEffect(static_cast<SpellEffIndex>(effect)), target));
 }
 
-// A spell's range after the player's own modifiers. T `ApplySpellMod(spellId, SPELLMOD_RANGE, range)`; F Player.h:2143
+// A spell's range after the player's own modifiers. T `ApplySpellMod(spellId, SPELLMOD_RANGE, range)`; F Player.h:2167
 // ApplySpellMod(SpellInfo const*, SpellModOp::Range, range).
 inline void ApplySpellModRangeCompat(Player* player, uint32 spellId, float& range)
 {
@@ -511,7 +511,7 @@ inline void ApplySpellModRangeCompat(Player* player, uint32 spellId, float& rang
 // ---------------------------------------------------------------------------------------------------------------
 // Line of sight from an object to a point. T Object.h:931 `IsWithinLOS(x, y, z, checkDynLos, targetHeight)` (the bool adds the
 // dynamic game-object models); F Object.h:363 takes LineOfSightChecks (VMAP = static data, GOBJECT = game objects,
-// SharedDefines.h:7475-7481), so true is both and false the static data alone, as IsWithinLOSInMapCompat does.
+// SharedDefines.h:7477-7483), so true is both and false the static data alone, as IsWithinLOSInMapCompat does.
 inline bool IsWithinLOSCompat(WorldObject const* from, float x, float y, float z, bool checkDynLos = true)
 {
     return from->IsWithinLOS(x, y, z, checkDynLos ? LINEOFSIGHT_ALL_CHECKS : LINEOFSIGHT_CHECK_VMAP);
@@ -556,14 +556,14 @@ inline uint32 PathTypeCompat(PathGenerator const& path) { return static_cast<uin
 // The closest reachable point to the asked end (T getActualEndPosition by value, F GetActualEndPosition).
 inline G3D::Vector3 PathActualEndCompat(PathGenerator const& path) { return path.GetActualEndPosition(); }
 
-// The length of the point path. T Length() (PathFinder.cpp:1011) asserts a non-empty path; F GetPathLength (PathGenerator.cpp:1702)
+// The length of the point path. T Length() (PathFinder.cpp:1011) asserts a non-empty path; F GetPathLength (PathGenerator.cpp:1868)
 // would loop over an unsigned underflow on an empty one, so an empty path is 0 here.
 inline float PathLengthCompat(PathGenerator const& path)
 {
     return path.GetPath().empty() ? 0.0f : path.GetPathLength();
 }
 
-// At 25fc7ca CalculatePath wraps CalculateLiquidAwarePath (PathGenerator.cpp:167): with no LiquidRouteCheck and no ClosedDoorCheck set
+// At 25fc7ca CalculatePath wraps CalculateLiquidAwarePath (PathGenerator.cpp:169): with no LiquidRouteCheck and no ClosedDoorCheck set
 // (the module sets neither) it is the old CalculatePathImpl. One answer changed: a swimmer whose destination is under the water gets a
 // dive leg or a straight swim appended (BuildPointPath), so such a path can now be PATHFIND_NORMAL where it was INCOMPLETE.
 inline bool PathIsCompleteCompat(PathGenerator const& path) { return path.GetPathType() == PATHFIND_NORMAL; }
@@ -711,7 +711,7 @@ inline time_t CombatTimeCompat(Creature const* creature)
 
 // Does an applied aura (T: the spell's aura holder) carry one of the mechanics in a legacy mask (bit `mechanic - 1`). T
 // SpellAuraHolder::HasMechanicMask (SpellAuras.cpp:7443: the spell's mechanic, or the mechanic of an effect the holder applied); F
-// SpellInfo::GetAllEffectsMechanicMask (SpellInfo.cpp:2836), whose bit is `mechanic` (not `mechanic - 1`), hence the shift. The mechanic ids
+// SpellInfo::GetAllEffectsMechanicMask (SpellInfo.cpp:2840), whose bit is `mechanic` (not `mechanic - 1`), hence the shift. The mechanic ids
 // are the same numbers on both (SLEEP 10). DIFFERENT ANSWER: F reads the spell's effects, not the effects this application applied.
 inline bool AuraHasMechanicMaskCompat(Aura const* aura, uint32 legacyMask)
 {

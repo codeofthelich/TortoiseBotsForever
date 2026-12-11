@@ -3,7 +3,7 @@
 //
 // Pickpocket: Stealth 1784 then Pick Pocket 921 on a nearby humanoid whose
 // pickpocketing loot is still there (Creature::CanGeneratePickPocketLoot,
-// Creature.cpp:3930), then the loot window the core opened
+// Creature.cpp:3951), then the loot window the core opened
 // (Spell::EffectPickPocket, SpellEffects.cpp:2352). Lockbox: Pick Lock 1804
 // on a bag item (Spell::EffectOpenLock, SpellEffects.cpp:1730, clears
 // ITEM_FIELD_FLAG_UNLOCKED at :1793), then CMSG_OPEN_ITEM
@@ -11,11 +11,11 @@
 // window behind it. Lockbox mail: a guild bot mails a box it cannot open to
 // the guild's best rogue bot (online or offline), the rogue opens it at a
 // mailbox and mails the contents back; the core charges the 30-copper
-// postage per mail (MailHandler.cpp:171) and the box's own coins cover it.
+// postage per mail (MailHandler.cpp:172) and the box's own coins cover it.
 // Trade box: a real player parks a locked box in their Do Not Trade slot and
 // the rogue records Pick Lock on its side of the trade data; the core casts
 // that record at the partner's Do Not Trade item when the window completes
-// (TradeHandler.cpp:386-460) and EffectOpenLock clears its unlocked flag
+// (TradeHandler.cpp:387-461) and EffectOpenLock clears its unlocked flag
 // (SpellEffects.cpp:1793). The Do Not Trade item is never traded, so the box
 // comes back to the player unlocked.
 //
@@ -259,7 +259,7 @@ struct LockFacts
 };
 
 // The lock's Lockpicking case, read the way Spell::CanOpenLock does
-// (Spell.cpp:9146-9188): the first LOCK_KEY_SKILL row whose
+// (Spell.cpp:9236-9253): the first LOCK_KEY_SKILL row whose
 // SkillByLockType is Lockpicking.
 LockFacts ReadLock(ItemTemplate const* proto)
 {
@@ -365,7 +365,7 @@ void CastSpellAt(Player* bot, uint32_t spellId, uint32_t targetFlags, ObjectGuid
 // Every unlooted piece of an open loot window through the core's autostore
 // handler, then its money; the window is released only once nothing is left
 // (an item container is destroyed by that release, DoLootRelease
-// LootHandler.cpp:345-373).
+// LootHandler.cpp:344-378).
 struct LootTake
 {
     bool fullyLooted = false;
@@ -1241,7 +1241,7 @@ void ExecuteMailTask(Player* bot, BotState& st, GameObject* mailbox)
 
 // A bot holding a box it cannot open: pick the guild's best rogue and mail
 // it. The sender pays this mail's postage out of its own purse (30 copper,
-// MailHandler.cpp:171).
+// MailHandler.cpp:172).
 bool StartLockboxMail(Player* bot, BotState& st, Item* box)
 {
     if (!box)
@@ -1545,7 +1545,7 @@ void TickTradedLockbox(Player* bot)
     }
 
     // The core casts a trade-window spell only after both accepts, at the
-    // partner's Do Not Trade item (TradeHandler.cpp:386-460). Recording it is
+    // partner's Do Not Trade item (TradeHandler.cpp:387-461). Recording it is
     // what TB does with a trade open (PlayerbotAISpells CastSpell) and what
     // the enchant trade does (TbHostGuildOrderEnchant.cpp). A real cast is
     // not used: a client Pick Lock is a five-second bar, and the core's

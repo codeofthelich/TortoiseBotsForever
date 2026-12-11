@@ -4,6 +4,7 @@
 // The directed low-node pruning half also mirrors TravelNodeMap::removeLowNodes/removeNode closely enough that the old
 // duplicate schedule double-frees under _GLIBCXX_DEBUG (and AddressSanitizer).
 #include "../ai/playerbot/policy/travel/TravelGraphGenPolicy.h"
+#include "../ai/playerbot/policy/world/PoolCompositionPolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <set>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -37,6 +39,7 @@ namespace
         int id = 0;
         bool overworld = true;
         bool important = true;
+        bool start = false;
         std::unordered_map<SimNode*, SimPath> paths;
         std::unordered_map<SimNode*, SimPath*> links;
         std::unordered_map<SimNode*, bool> routes;
@@ -142,8 +145,12 @@ namespace
                 if (std::find(remNodes.begin(), remNodes.end(), node) != remNodes.end())
                     continue;
                 std::vector<SimNode*> comp = node->getNodeMap(true);
-                if (comp.size() < 5)
-                    ai::TravelGenAppendUniqueRemovals(remNodes, comp);
+                if (comp.size() < ai::kTravelGenPruneComponentSize)
+                {
+                    std::vector<SimNode*> removable = ai::TravelGenPrunableComponentMembers(comp,
+                        [](SimNode* member) { return member->start; });
+                    ai::TravelGenAppendUniqueRemovals(remNodes, removable);
+                }
                 else
                     goodNodes.insert(goodNodes.end(), comp.begin(), comp.end());
             }
@@ -377,6 +384,60 @@ int main()
         CHECK(map.deleteCount == 3);
         CHECK(map.nodes.size() == 5);
         CHECK(g1->routes.find(c) == g1->routes.end());
+    }
+
+    // A race start keeps its node when its cluster is below the pruning bound; the cluster's other nodes still go, and a
+    // start inside a component that survives is untouched. The join target must itself survive pruning.
+    {
+        CHECK(ai::kTravelGenPruneComponentSize == 5);
+        CHECK(!ai::TravelGenStartJoinCandidateUsable(0));
+        CHECK(!ai::TravelGenStartJoinCandidateUsable(4));
+        CHECK(ai::TravelGenStartJoinCandidateUsable(5));
+        CHECK(ai::TravelGenStartJoinCandidateUsable(1000));
+
+        std::vector<int> const cluster{ 1, 2, 3, 4 };
+        auto prunable = ai::TravelGenPrunableComponentMembers(cluster, [](int node) { return node == 1; });
+        CHECK((prunable == std::vector<int>{ 2, 3, 4 }));
+        CHECK(ai::TravelGenPrunableComponentMembers(cluster, [](int) { return false; }) == cluster);
+        CHECK(ai::TravelGenPrunableComponentMembers(std::vector<int>{ 1, 2, 3, 4, 5 },
+            [](int) { return false; }).empty());
+
+        SimMap map;
+        SimNode* start = map.add(1);
+        start->start = true;
+        SimNode* neighbour = map.add(2);
+        start->setPathTo(neighbour);
+        neighbour->setPathTo(start);
+        map.add(3); // an isolated below-bound node, not a start: pruned as before
+
+        map.removeLowNodes();
+        CHECK(map.deleteCount == 2);
+        CHECK(map.nodes.size() == 1);
+        CHECK(map.nodes[0] == start);
+    }
+
+    // Every race the pool can roll names a start node (the Skyborne pair is playable past MAX_RACES); two races sharing a
+    // spawn share the name, so their node is reused.
+    {
+        static constexpr std::uint32_t const races[] = { 1, 2, 3, 4, 5, 6, 7, 8, 95, 96 };
+        std::set<std::string> names;
+        for (std::uint32_t race : races)
+        {
+            CHECK(TortoiseBots::world::CompositionRaceBit(std::uint8_t(race)) != 0);
+            char const* name = ai::TravelGenRaceStartName(race);
+            CHECK(name != nullptr);
+            names.insert(name);
+        }
+        CHECK(names.size() == 7);
+        CHECK(std::string(ai::TravelGenRaceStartName(3)) == "Dwarf and Gnome");
+        CHECK(std::string(ai::TravelGenRaceStartName(7)) == "Dwarf and Gnome");
+        CHECK(std::string(ai::TravelGenRaceStartName(2)) == "Orc and Troll");
+        CHECK(std::string(ai::TravelGenRaceStartName(8)) == "Orc and Troll");
+        CHECK(std::string(ai::TravelGenRaceStartName(95)) == "Skyborne");
+        CHECK(std::string(ai::TravelGenRaceStartName(96)) == "Skyborne");
+        CHECK(TortoiseBots::world::CompositionRaceBit(9) == 0);
+        CHECK(ai::TravelGenRaceStartName(9) == nullptr);
+        CHECK(ai::TravelGenRaceStartName(94) == nullptr);
     }
 
     // First-boot notice policy: reuse is promised only when an empty-store build persisted >= 1 node.

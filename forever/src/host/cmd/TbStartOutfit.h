@@ -2,7 +2,7 @@
 //
 // The data: `PlayerInfo::item` (ObjectMgr.h:716), filled at load from the DB2 character loadouts for new characters (`CharacterLoadoutItem` by
 // `CharacterLoadoutID`, `CharacterLoadout::IsForNewCharacter`, ObjectMgr.cpp:4400-4439) and then from the world-table overrides
-// `playercreateinfo_item` (ObjectMgr.cpp:4441-4499); Player::Create stores each of them with `StoreNewItemInBestSlots` (Player.cpp:545-547). This
+// `playercreateinfo_item` (ObjectMgr.cpp:4440-4499); Player::Create stores each of them with `StoreNewItemInBestSlots` (Player.cpp:550-551). This
 // core keys the record by race and class only (ObjectMgr::GetPlayerInfo, ObjectMgr.cpp:11044-11046, the `_playerInfo` map is {race, class}); the
 // gender of a character does not change its starting items, so it is not part of the data or of this signature.
 //

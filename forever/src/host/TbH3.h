@@ -5,9 +5,9 @@
 // and TbTestKit.cpp, which hold the engine-facing parts behind TORTOISEBOTS_SLICE1 exactly as TbEngineBrain.cpp does. Without the
 // option every handler answers "the engine is not built in".
 //
-// Threading: every function here runs on the world thread (a console command: World::ProcessCliCommands, World.cpp:3191, called at
-// World.cpp:2617; a GM chat command: World::UpdateSessions, World.cpp:3144, called at World.cpp:2446, the chat opcodes are
-// PROCESS_THREADUNSAFE, Opcodes.cpp:334-338; the engine tick: WorldScript::OnBeforeMapsUpdate, World.cpp:2490). The order queue is
+// Threading: every function here runs on the world thread (a console command: World::ProcessCliCommands, World.cpp:3250, called at
+// World.cpp:2654; a GM chat command: World::UpdateSessions, World.cpp:3203, called at World.cpp:2483, the chat opcodes are
+// PROCESS_THREADUNSAFE, Opcodes.cpp:334-338; the engine tick: WorldScript::OnBeforeMapsUpdate, World.cpp:2527). The order queue is
 // therefore plain data with no lock.
 #pragma once
 

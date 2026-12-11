@@ -209,7 +209,7 @@ Item* BagCopy(Player* bot, uint32 entry)
 }
 
 // ---- `.tb learn <bot> <spell id>... [#token]` ----
-// The core's own learn path (the one `.learn` takes, cs_learn.cpp:78-103): SpellMgr::IsSpellValid, then Player::LearnSpell (Player.h:2029). An id the
+// The core's own learn path (the one `.learn` takes, cs_learn.cpp:81-109): SpellMgr::IsSpellValid, then Player::LearnSpell (Player.h:2053). An id the
 // core does not know is refused. No rank chain is added: every id is asked for by name.
 
 bool HandleLearn(ChatHandler* handler, Trinity::ChatCommands::Tail tail)

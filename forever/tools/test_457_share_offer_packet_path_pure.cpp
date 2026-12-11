@@ -73,7 +73,7 @@ std::vector<std::uint8_t> Confirm(std::uint32_t questId, Guid const& sharer)
 
 // SMSG_QUEST_GIVER_QUEST_DETAILS (QuestGiverQuestDetails::Write): ObjectGuid QuestGiverGUID, ObjectGuid InformUnit,
 // int32 QuestID, ... For a hand share the core passes the receiver as the giver and the sharer as InformUnit
-// (QuestHandler.cpp:724-725, GossipDef.cpp InformUnit = GetPlayerSharingQuest()).
+// (QuestHandler.cpp:729-730, GossipDef.cpp InformUnit = GetPlayerSharingQuest()).
 std::vector<std::uint8_t> Details(Guid const& giver, Guid const& inform, std::uint32_t questId)
 {
     std::vector<std::uint8_t> b;

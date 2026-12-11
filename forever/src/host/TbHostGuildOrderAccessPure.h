@@ -47,7 +47,7 @@ struct BankTabState
 
 // A deposit move needs VIEW|PUT (Guild.cpp:933-940). A withdrawal move is not
 // an extra right bit: the core asks for VIEW and a positive daily slot budget
-// (Guild.cpp:3419-3433), so a positive stored budget is the stand-in for one.
+// (Guild.cpp:3421-3435), so a positive stored budget is the stand-in for one.
 inline bool TabServesGuildBankOp(BankTabState const& tab, GuildBankOp op)
 {
     if (op == GuildBankOp::Deposit)
@@ -55,7 +55,7 @@ inline bool TabServesGuildBankOp(BankTabState const& tab, GuildBankOp op)
     return (tab.rights & kBankRightViewTab) != 0 && tab.slots > 0;
 }
 
-// The guild master bypasses the rank rights (Guild.cpp:3456-3466) and has
+// The guild master bypasses the rank rights (Guild.cpp:3458-3468) and has
 // unlimited withdrawals, so a bought tab is enough for it.
 inline bool AnyTabServesGuildBankOp(std::vector<BankTabState> const& tabs, GuildBankOp op, bool guildMaster)
 {

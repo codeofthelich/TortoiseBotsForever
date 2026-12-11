@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace TortoiseBots
 {
@@ -229,6 +230,18 @@ inline bool TimerDue(FillTimer const& timer)
 inline std::uint32_t ListingRoom(std::uint32_t current, std::uint32_t bound)
 {
     return current < bound ? bound - current : 0;
+}
+
+// #1029 f3: the roster members that left a taken-over group (not a member of the tracked group any more). Group membership survives a
+// teleport or a map change, so a bot still in the group keeps its hold while it moves; one kicked or gone to another party is out.
+template <class G, class InGroup>
+inline std::vector<G> DepartedMembers(std::vector<G> const& members, InGroup inGroup)
+{
+    std::vector<G> out;
+    for (G const& m : members)
+        if (!inGroup(m))
+            out.push_back(m);
+    return out;
 }
 
 enum class JoinRefusal : std::uint8_t

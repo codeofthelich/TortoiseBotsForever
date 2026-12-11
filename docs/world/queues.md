@@ -37,7 +37,8 @@ apply, and joining is a normal group invite. There is no queue, role check or te
   default). A listing holds four free bots of your faction in the activity's level band, one tank, one healer and two
   damage bots, with the fifth seat for you.
 - Search a dungeon activity of your level and the matching bot group appears. Apply to it, or invite one of its members,
-  and you join it: you become the leader and the bots follow and fight for you into the instance.
+  and you join it: you become the leader and the bots follow and fight for you into the instance. A bot you remove from that
+  group is released at once: its listing role ends, so its spec can be changed again.
 - A bot-led listing disappears when the group fills, the group enters the instance, a member is lost, the group breaks
   up, or the fill is switched off. The number listed per faction never exceeds the bound above.
 

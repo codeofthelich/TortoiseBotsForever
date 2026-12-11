@@ -6,7 +6,7 @@
 //
 // Light on purpose (no policy header, no core header beyond Define/ObjectGuid): C6's tick includes it. Compiled with TORTOISEBOTS_SLICE1 only.
 //
-// Threading: world thread only (the run tick in OnBeforeMapsUpdate, World.cpp:2490, while every map is idle). No Player, Unit or Map pointer is kept
+// Threading: world thread only (the run tick in OnBeforeMapsUpdate, World.cpp:2527, while every map is idle). No Player, Unit or Map pointer is kept
 // between calls: a run's state here is guid handles, a path-probe cache and counters.
 #pragma once
 
@@ -17,6 +17,11 @@
 #include <vector>
 
 class Player;
+
+namespace ai
+{
+struct DungeonPlan;
+}
 
 namespace TortoiseBots
 {
@@ -97,7 +102,8 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
 // The nearest living, not evading, hostile creature within DungeonRun::kRescueScanYd of a point and able to hold it
 // (the hold's storey rule: another floor's unit only while it is inside its 2D reach), with the aggro reach it holds
 // the point within: one line of the wipe-return refusal note (TbRun.cpp). False when there is none, or when the point
-// was not read (`read` says which).
+// was not read (`read` says which). `loneTrashGate` drops a lone unlisted non-elite unit, as the resume gate's own read
+// does (ReadRescueFacts); the note leaves it off, because a wipe-return landing counts every aggressive unit.
 struct PointHostileFact
 {
     uint32 entry = 0;
@@ -107,6 +113,7 @@ struct PointHostileFact
     float distanceYd = 0.0f;
     float reachYd = 0.0f;
 };
-bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read = nullptr);
+bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read = nullptr,
+    ai::DungeonPlan const* plan = nullptr, bool loneTrashGate = false);
 }
 }

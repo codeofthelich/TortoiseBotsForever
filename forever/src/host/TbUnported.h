@@ -316,7 +316,7 @@ inline bool HasThrownSkillCompat(AI* /*ai*/) { tbcompat::Unported(tbcompat::Feat
 // PROPER (R9): the creature template's immunity masks. T keeps them as two masks on the template (`CreatureInfo::school_immune_mask`, bit
 // `1 << school`; `mechanic_immune_mask`, bit `1 << (mechanic - 1)`, Creature.cpp:2193). F keeps them in a CreatureImmunities row that the template names
 // (`CreatureTemplate::CreatureImmunitiesId`, CreatureData.h:533; the row is `SpellMgr::GetCreatureImmunities(id)`, SpellMgr.h:570 / :750) and
-// `Creature::LoadTemplateImmunities` (Creature.cpp:2561) applies as the creature's school (`1 << school`) and mechanic (index = the Mechanics value)
+// `Creature::LoadTemplateImmunities` (Creature.cpp:2583) applies as the creature's school (`1 << school`) and mechanic (index = the Mechanics value)
 // immunities. The helpers rebuild T's two masks from that row, so the school gate (`SpellSchoolImmune`) and the stun selection
 // (`StunMechanicImmune`, bit MECHANIC_STUN - 1) read what they read on T. A template with no row is immune to nothing, as on T.
 inline uint32 CreatureSchoolImmuneMaskCompat(CreatureTemplate const* info)
@@ -395,7 +395,7 @@ inline bool TaxiInstantFinishCompat(Player* /*bot*/, uint32 /*destNode*/) { tbco
 // ===============================================================================================================
 // The spline of a bot standing on a transport. T: points are transport-local offsets and the spline is told which transport
 // (`SetTransport(guidLow)`), so the dispatch turns its world points into offsets just before launching. F: the spline turns
-// WORLD points into transport-local ones itself when the unit is on a transport (MoveSplineInit.cpp:310, TransformForTransport), so
+// WORLD points into transport-local ones itself when the unit is on a transport (MoveSplineInit.cpp:323, TransformForTransport), so
 // both calls do nothing: the points stay world points. PROPER both-core helpers (the answer is the same: the bot walks the path).
 template <class Init>
 inline void SplineSetTransportCompat(Init& /*init*/, Transport* /*transport*/) {}
@@ -445,7 +445,7 @@ inline void EndCinematicIfWatchingCompat(Player* bot)
     }
 }
 
-// The loot window of a player (T: `GetLootGuid()` and the loot manager). F keeps it in the player data (Player.h:2349 GetLootGUID, the
+// The loot window of a player (T: `GetLootGuid()` and the loot manager). F keeps it in the player data (Player.h:2372 GetLootGUID, the
 // target of the open loot window), so the question is answered for real: empty for a bot with no loot window, which is every bot while
 // no loot is ported. It is asked on every moving tick (PlayerbotAI.cpp:485), so counting the question buried the report (204k calls in
 // 4 minutes, R6B); only ReleaseLootIfFarCompat, reached with a non-empty guid, counts.
@@ -465,7 +465,7 @@ inline void BroadcastFacingCompat(Player* /*bot*/) {}
 
 // Whether a bot may enter an area trigger's map: the instance is full, an encounter is in progress, or the bot is locked to a
 // different instance. T asks its dungeon persistent state and player bind; F asks the instance locks, in the same order its own
-// InstanceMap::CannotEnter applies (Map.cpp:3145-3175), so a bot and a player disagree on nothing.
+// InstanceMap::CannotEnter applies (Map.cpp:3160-3189), so a bot and a player disagree on nothing.
 // Only random bots ask (PlayerbotAI::CanEnterArea), and a host bot is never one.
 template <class Area>
 inline bool CanEnterAreaCompat(Player* bot, Area const* area)
@@ -525,7 +525,7 @@ inline uint32 FishingZoneOfAreaCompat(uint32 areaId)
     return area ? area->ParentAreaID : 0;
 }
 // The movespeed cheat: T `UpdateSpeed(type, true, 10)` forces a 10x rate for walk, run and swim; F sets that rate directly
-// (Unit::SetSpeedRate is where the forced update writes it, Unit.cpp:9480), and the core recomputes its aura part on top.
+// (Unit::SetSpeedRate is where the forced update writes it, Unit.cpp:9630), and the core recomputes its aura part on top.
 inline void SpeedCheatCompat(Player* bot)
 {
     bot->SetSpeedRate(MOVE_WALK, 10.0f);

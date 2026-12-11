@@ -71,6 +71,16 @@ static void TestCastTimeGate()
     std::printf("  [PASS] cast-time gate\n");
 }
 
+static void TestItemEffectSpellWanted()
+{
+    // An automatic trinket use casts only the on-use spell its rules
+    // checked; 0 means every on-use spell (a player's `use`).
+    CHECK(ItemEffectSpellWanted(0, 123));
+    CHECK(ItemEffectSpellWanted(123, 123));
+    CHECK(!ItemEffectSpellWanted(123, 456));
+    std::printf("  [PASS] item effect spell selector\n");
+}
+
 static void TestCooldowns()
 {
     CHECK(TrinketCooldownAllowed(false, false));
@@ -87,6 +97,7 @@ int main()
     TestManaGates();
     TestHealthGate();
     TestCastTimeGate();
+    TestItemEffectSpellWanted();
     TestCooldowns();
     std::printf("All trinket-use policy tests passed (%d checks).\n", checks);
     return 0;

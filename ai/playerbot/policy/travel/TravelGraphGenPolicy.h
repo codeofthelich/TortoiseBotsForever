@@ -155,6 +155,59 @@ namespace ai
                 remNodes.push_back(reached);
     }
 
+    // The pruning bound in removeLowNodes: a node whose important, usable-link component holds fewer than this many
+    // nodes is outside the walk network.
+    constexpr std::size_t kTravelGenPruneComponentSize = 5;
+
+    // The members a below-bound component may lose. A race start keeps its node even in a cluster this small: without a
+    // node at the spawn the bot has nowhere to start a route search, and TravelNodeMap::ensureStartNodes joins that node
+    // to a component that survives.
+    template <typename NodePtr, typename IsStartNode>
+    inline std::vector<NodePtr> TravelGenPrunableComponentMembers(std::vector<NodePtr> const& component,
+        IsStartNode isStartNode)
+    {
+        std::vector<NodePtr> out;
+        if (component.size() >= kTravelGenPruneComponentSize)
+            return out;
+
+        for (NodePtr const& node : component)
+            if (!isStartNode(node))
+                out.push_back(node);
+        return out;
+    }
+
+    // A start node joins through a candidate only when the candidate's own component survives pruning; linking into
+    // another below-bound cluster would leave the spawn as unreachable as before.
+    inline bool TravelGenStartJoinCandidateUsable(std::size_t candidateComponentSize)
+    {
+        return candidateComponentSize >= kTravelGenPruneComponentSize;
+    }
+
+    // Join attempts per start node: the nearest survivor can sit behind a wall or across water, so a handful are tried in
+    // distance order; a start with none of them walkable keeps its node and is retried on the next boot.
+    constexpr std::uint32_t kTravelGenStartJoinCandidates = 16;
+
+    // The start node name of a race; nullptr when the race has no entry here (the generator then falls back to its id).
+    // The two Skyborne races share a name, as Dwarf and Gnome and Orc and Troll do. Kept here so the test notices a
+    // playable race losing its entry.
+    inline char const* TravelGenRaceStartName(std::uint32_t race)
+    {
+        switch (race)
+        {
+            case 1: return "Human";
+            case 2: return "Orc and Troll";
+            case 3: return "Dwarf and Gnome";
+            case 4: return "Night Elf";
+            case 5: return "Undead";
+            case 6: return "Tauren";
+            case 7: return "Dwarf and Gnome";
+            case 8: return "Orc and Troll";
+            case 95: return "Skyborne";
+            case 96: return "Skyborne";
+            default: return nullptr;
+        }
+    }
+
     // --- The first-boot build's memory and pace ----------------------------------------------------------------
     // The build loads a navmesh tile for every leg it probes, and the core keeps a loaded tile until the grid that owns
     // it unloads; no grid is ever opened for a tile the generator asks for, so nothing unloads it. A pass over every map

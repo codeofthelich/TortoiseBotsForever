@@ -33,7 +33,7 @@
 // THE NODE STORE (TravelNodeMap::loadNodeStore, saveNodeStore)
 // ===============================================================================================================
 // A read of ai_playerbot_travelnode, _link or _path. The guard first asks information_schema whether the table and every column
-// the query names exist: ForeverCore's connection ABORTS THE SERVER on a missing table or column (MySQLConnection.cpp:596-601),
+// the query names exist: ForeverCore's connection ABORTS THE SERVER on a missing table or column (MySQLConnection.cpp:703-705),
 // Turtle logs and answers null. A missing table therefore reads as "no rows" here (schemaMissing), which is what the loader
 // already handles: the travel graph stays empty and travel does nothing.
 inline QueryResult TravelNodeQueryCompat(char const* sql, bool* schemaMissing = nullptr)
@@ -119,7 +119,7 @@ inline bool TravelGenParallelCompat()
 }
 
 // Load the map data under one grid of a map, the way the core loads it when an object is added to that grid
-// (Map::EnsureGridCreated, Map.cpp:300-301: TerrainInfo::LoadMapAndVMap + LoadMMap). ForeverCore loads it per instance id.
+// (Map::EnsureGridCreated, Map.cpp:302-303: TerrainInfo::LoadMapAndVMap + LoadMMap). ForeverCore loads it per instance id.
 // Used by the generation boot (round B) for the far ends of the paths it builds: PathGenerator needs the navmesh tile and the
 // terrain grid of both ends. False when the map has no terrain (the caller does less: no path from that tile).
 inline bool MmapTileLoadCompat(uint32 mapId, uint32 instanceId, int x, int y)

@@ -543,6 +543,7 @@ namespace ai
 
         void generateNpcNodes();                  //Creates node at innkeepers, flightmasters, spirithealers and bosses.
         void generateStartNodes();                //Create node at lvl1 players spawn.
+        void ensureStartNodes();                  //Create a node every race start lacks and join an isolated start node to the walk graph.
         void generateAreaTriggerNodes();          //Create node at area trigger (dungeon portals/teleports) and also link the entry and exit.
         //Create helper node to enter/exit transport. transportEntry is the vehicle's
         //gameobject entry and becomes the link's pathObject; passing 0 leaves the hop
@@ -565,7 +566,7 @@ namespace ai
         void generateHelperNodes(uint32 mapId, BarGoLink* bar);   //For all nodes, objects and creatures, that can't be directly reached from one of the 5 nearby nodes, place a node on one of the paths of the nearby nodes so they can be reached or else place a node at the object. Also generate walkPaths for each node and the entire map again afterwards.
         void generateHelperNodes();               //Call above method for all maps async.
 
-        void removeLowNodes();                    //Remove any node in the overworld that can reach less than 4 nodes directly or indirectly.
+        void removeLowNodes();                    //Remove any overworld node in a cluster below the walk-network bound, except a race start.
         void removeUselessPathMap(uint32 mapId);  //Remove any path which can be replaced by multiple paths of combined equivalent or shorter length. (Single paths get a 10% length increase to make it prefer multiple paths with a slight detour)
         void removeUselessPaths();                //Call above method for all maps async.
         void calculatePathCosts();                //Calculate distance, swim distance and expected max alliance, horde and mob level along the path.
@@ -600,8 +601,12 @@ namespace ai
         std::shared_timed_mutex m_nMapMtx;
     private:
         void buildPortalExits();
+        bool isStartNode(TravelNode* node);
+        bool isExcludedZoneNode(TravelNode* node);
 
         std::vector<TravelNode*> m_nodes;
+        // The node at every race start. Kept out of the small-cluster pruning and re-created when a saved graph predates it.
+        std::vector<TravelNode*> m_startNodes;
         std::unordered_map<uint32, std::vector<TravelNode*>> m_map_nodes;
         std::vector<TravelNode*> m_walkBridgeNodes;
         std::vector<TravelNode*> m_walkAnchorNodes;

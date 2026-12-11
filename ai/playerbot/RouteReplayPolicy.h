@@ -60,6 +60,21 @@ namespace ai
         return StoredLegHangsInTheAir(pointZ, surfaceZ);
     }
 
+    // Where a multi-point dispatch cuts its path: the first point past the
+    // head that hangs in the air, or `pointCount` when every point is
+    // walkable. Points are asked in path order, so a lower floating point
+    // ahead of a higher one is cut too: the walked prefix never keeps an
+    // airborne point a highest-point check would miss. The head is where the
+    // bot stands, so it is never asked.
+    template <typename Airborne>
+    std::size_t FirstAirborneIndex(std::size_t pointCount, Airborne&& airborne)
+    {
+        for (std::size_t i = 1; i < pointCount; ++i)
+            if (airborne(i))
+                return i;
+        return pointCount;
+    }
+
     // What the leg replay decided (RouteReplayDecide).
     enum class RouteReplayVerdict : std::uint8_t
     {
