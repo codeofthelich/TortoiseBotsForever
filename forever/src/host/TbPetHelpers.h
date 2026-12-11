@@ -1,7 +1,7 @@
 // Pet answers the engine's pet commands need on ForeverCore: the typed action/abandon packets, autocast toggling, a
 // dismiss through the abandon command, the stable's stored pets, and the guardians of a bot.
 //
-// Threading: world thread only (the engine tick and the command handlers).
+// Threading: world thread for engine and command helpers. CancelPetLoadBeforeDeath runs on the dying bot's update thread.
 #pragma once
 
 #include <cstdint>
@@ -129,6 +129,31 @@ inline void SetNameTimestamp(Pet* pet, uint32 timestamp)
 inline bool PetLoadPending(Player const* bot)
 {
     return bot && !bot->GetPetGUID().IsEmpty() && !bot->GetPet();
+}
+
+// OnUnitDeath runs before Player::setDeathState clears the stable's current index.
+// The pending pet is linked to the bot but is invisible to GetPet until its query completes.
+inline void CancelPetLoadBeforeDeath(Player* bot)
+{
+    if (!PetLoadPending(bot))
+        return;
+
+    ObjectGuid const petGuid = bot->GetPetGUID();
+    for (Unit* unit : bot->m_Controlled)
+    {
+        Pet* pet = unit->ToPet();
+        if (!pet || pet->GetGUID() != petGuid || !pet->IsLoading())
+            continue;
+
+        PetStable const* stable = bot->GetPetStable();
+        PetStable::PetInfo const* current = stable ? stable->GetCurrentPet() : nullptr;
+        if (CharmInfo const* charm = pet->GetCharmInfo(); current && charm && current->PetNumber == charm->GetPetNumber())
+            bot->RemovePet(pet, PET_SAVE_NOT_IN_SLOT);
+        else
+            // The load callback sees the cleared GUID and disposes of the pet.
+            bot->SetMinion(pet, false);
+        return;
+    }
 }
 
 // The core brings the pet remembered at login back 4 s after the player enters the world (Player::Update reads
