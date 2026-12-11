@@ -96,6 +96,17 @@ class Wiring(unittest.TestCase):
         self.assertIn("itr->second.player = applicant->GetGUID();", self.hooks)
         self.assertIn('EndListing(listing, "the player left the group", true);', self.hooks)
 
+    def test_takeover_releases_a_departed_member(self):
+        # #1029 f3: the takeover branch releases a member that left the group before it keeps the listing.
+        start = self.hooks.index("if (!listing.player.IsEmpty())")
+        end = self.hooks.index('EndListing(listing, "the player left the group"', start)
+        branch = self.hooks[start:end]
+        departed = branch.index("DepartedMembers(listing.members")
+        released = branch.index("ReleaseMember(listing, gone)")
+        erased = branch.index("listing.members.erase(")
+        self.assertLess(departed, released)
+        self.assertLess(released, erased)
+
     def test_join_only_answers_module_groups(self):
         # The tracked leader is looked up before anything is judged, and an unknown group is left alone silently.
         owned = self.hooks.index("auto itr = S().listings.find(leaderGuid.GetCounter());")

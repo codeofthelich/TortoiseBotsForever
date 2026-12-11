@@ -25,7 +25,7 @@ namespace ai
 
         virtual void Reset() override
         {
-            triggered = false;
+            Trigger::Reset();
         }
     };
 }

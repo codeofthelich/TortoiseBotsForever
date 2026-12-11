@@ -3,11 +3,11 @@
 //
 // The shapes, and where they come from:
 //   * incoming: the core broadcasts SMSG_READY_CHECK_STARTED to every member's session (Group::StartReadyCheck,
-//     ForeverCore src/server/game/Groups/Group.cpp:1472-1494); a bot's session has no socket, so TbBotSession.cpp keeps
+//     ForeverCore src/server/game/Groups/Group.cpp:1507-1529); a bot's session has no socket, so TbBotSession.cpp keeps
 //     the unanswered ones and the engine's "ready check" trigger takes them through Poll below.
 //   * answer: CMSG_READY_CHECK_RESPONSE as the core's reader expects it (ReadyCheckResponseClient::Read,
 //     src/server/game/Server/Packets/PartyPackets.cpp:433-439) into WorldSession::HandleReadyCheckResponseOpcode
-//     (GroupHandler.cpp:607-615), the call a client's packet ends in.
+//     (GroupHandler.cpp:614-622), the call a client's packet ends in.
 //   * the readiness rule: TB's ReadyCheckAction checkers with TB's thresholds (host/TbReadyCheckPure.h).
 //
 // Core only: no legacy type is named here, so both builds include it. The engine-facing half of Run is behind
@@ -27,7 +27,7 @@ namespace TortoiseBots
 namespace readycheck
 {
 // The group a check runs in: the session's party index names the group category (Player::GetGroup(Optional<uint8>),
-// ForeverCore src/server/game/Entities/Player/Player.cpp:26387-26405); -1 is the bot's own party, which a manual
+// ForeverCore src/server/game/Entities/Player/Player.cpp:26950-26966); -1 is the bot's own party, which a manual
 // `.bot action ready` uses.
 inline Group* GroupOf(Player* bot, int8 partyIndex)
 {

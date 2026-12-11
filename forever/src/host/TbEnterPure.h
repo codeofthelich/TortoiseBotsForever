@@ -441,7 +441,7 @@ enum class Follow
 };
 
 // The core sends a group member to the instance it selects for the player: a human group member's live instance first, then
-// an active instance lock, then the party's recent instance (MapManager.cpp:264-303). The party's recent instance alone is
+// an active instance lock, then the party's recent instance (MapManager.cpp:267-302). The party's recent instance alone is
 // not enough - a human member can already stand in another copy - so the follower is released only when that selection is
 // the leader's own instance: the same map is not the same copy.
 inline Follow FollowState(bool sameGroup, AtLeader const& leader)

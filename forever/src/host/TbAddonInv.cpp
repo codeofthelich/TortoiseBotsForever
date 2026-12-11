@@ -395,7 +395,7 @@ void HandleItemVerb(Player* requester, std::string_view args)
     }
     // An item leaving one inventory for another must exit with
     // MoveItemFromInventory and enter with MoveItemToInventory (the core's
-    // own trade: TradeHandler.cpp:504,509 then :153,173). RemoveItem alone
+    // own trade: TradeHandler.cpp:505,509 then :154,174). RemoveItem alone
     // leaves the item queued on the bot and in the world, so the bot's next
     // save reports it at the owner's slot and the delete lands in-world.
     // `in_characterInventoryDB` is true: SetState keeps a never-saved (NEW)

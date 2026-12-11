@@ -113,7 +113,7 @@ class ReadyCheckWiring(unittest.TestCase):
             self.assertIn(token, self.impl, f"TbReadyCheck.cpp missing {token}")
         self.assertIn('#include "PartyPackets.h"', self.impl)
         # The byte layout is pinned to the core's reader and writer in the comments the reviewer follows.
-        for cite in ("PartyPackets.cpp:433-439", "GroupHandler.cpp:607-615", "Group.cpp:1472-1494"):
+        for cite in ("PartyPackets.cpp:433-439", "GroupHandler.cpp:614-622", "Group.cpp:1507-1529"):
             self.assertIn(cite, self.hdr + self.impl)
 
     # 3. The bot session keeps the packet the core sent it; the fields are read in the core writer's order.

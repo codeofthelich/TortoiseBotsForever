@@ -220,6 +220,10 @@ knob_after_fix=$(git hash-object -- forever/data/run-knobs-139.tsv)
 run python3 forever/tools/test_run_knobs.py
 run python3 forever/tools/gen_aiplayerbot_conf.py --check
 run python3 tools/gen_decision_capture.py --check
+# The generated config must advertise no key nothing consumes. The loader also reads legacy keys the
+# generator leaves out (docs/server/config-keys.md lists them); those have no config line to mislead
+# anyone, so --conf makes only a shipped key fatal.
+run python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist
 
 # A source saved after the first gate would be read by the generators but not recorded by the commit.
 # Re-check the inputs now (the four outputs may legitimately differ because the run wrote them).
