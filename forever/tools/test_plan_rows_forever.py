@@ -6022,8 +6022,9 @@ def test_dire_maul_west_eldreth_stands():
         return [f'{DMW_ELDRETH_FIX} is missing']
     # the plan as this file left it: later migrations rewrite leg 0 seq 91-95 and move the group 3 stand (seq 26), so this
     # file's own seq 26/27 check reads the plan without the east-stand file
-    steps, units = final_plan('dire_maul_west', skip=('group21_first', 'group3_east_stand'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('eldreth_stands', 'group21_first', 'group3_east_stand'))
+    steps, units = final_plan('dire_maul_west', skip=('group21_first', 'group3_east_stand', 'pylon1_stands'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('eldreth_stands', 'group21_first', 'group3_east_stand',
+                                                                  'pylon1_stands'))
     errors = []
 
     def chk(seq, **want):
@@ -6109,7 +6110,7 @@ def test_dire_maul_west_eldreth_stands():
     else:
         # the plan as this file left it: later migrations (the leg 1 walk file, the group 21/20 swap, the group 3 east stand)
         # change the counts
-        h_steps, h_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first', 'group3_east_stand'))
+        h_steps, h_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first', 'group3_east_stand', 'pylon1_stands'))
         want = (len({l for l, _q in h_steps}), len(h_steps), sum(1 for r in h_steps.values() if r['kind'] == 'pull'), len(h_units))
         got = tuple(int(x) for x in m.groups())
         if got != want:
@@ -6137,8 +6138,8 @@ def test_dire_maul_west_leg1_walk():
     if not os.path.exists(path):
         return [f'{DMW_LEG1_WALK_FIX} is missing']
     # the plan as this file left it: the later group 21/20 swap rewrites leg 0 seq 91-95
-    steps, units = final_plan('dire_maul_west', skip='group21_first')
-    before_steps, before_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first'))
+    steps, units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first', 'pylon1_stands'))
     errors = []
 
     def chk(key, **want):
@@ -6266,8 +6267,8 @@ def test_dire_maul_west_group21_first():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP21_FIRST_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP21_FIRST_FIX} is missing']
-    steps, units = final_plan('dire_maul_west')
-    before_steps, before_units = final_plan('dire_maul_west', skip='group21_first')
+    steps, units = final_plan('dire_maul_west', skip='pylon1_stands')
+    before_steps, before_units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands'))
     errors = []
 
     def chk(seq, **want):
@@ -6379,8 +6380,8 @@ def test_dire_maul_west_full_rests():
     path = os.path.join(ROOT, 'sql', 'world', DMW_FULL_RESTS_FIX)
     if not os.path.exists(path):
         return [f'{DMW_FULL_RESTS_FIX} is missing']
-    steps, units = final_plan('dire_maul_west')
-    before_steps, before_units = final_plan('dire_maul_west', skip='full_rests')
+    steps, units = final_plan('dire_maul_west', skip='pylon1_stands')
+    before_steps, before_units = final_plan('dire_maul_west', skip=('full_rests', 'pylon1_stands'))
     errors = []
 
     def chk(seq, **want):
@@ -6529,8 +6530,8 @@ def test_dire_maul_west_group3_east_stand():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP3_EAST_STAND_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP3_EAST_STAND_FIX} is missing']
-    steps, units = final_plan('dire_maul_west')
-    before_steps, before_units = final_plan('dire_maul_west', skip='group3_east_stand')
+    steps, units = final_plan('dire_maul_west', skip='pylon1_stands')
+    before_steps, before_units = final_plan('dire_maul_west', skip=('group3_east_stand', 'pylon1_stands'))
     errors = []
 
     def chk(seq, **want):
@@ -6605,6 +6606,217 @@ def test_dire_maul_west_group3_east_stand():
         if got != want:
             errors.append(f'the header says {got} legs/steps/pull groups/unit rows, the plan is {want}')
 
+    once_rows, once_units = apply_migration(before_steps, before_units, text, 'dire_maul_west')
+    twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
+    if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
+        errors.append('the migration is not idempotent (a second run writes other rows)')
+    if once_rows != steps or sorted(map(str, once_units)) != sorted(map(str, units)):
+        errors.append('the migration does not leave the rows the plan loads')
+    return errors
+
+
+DMW_PYLON1_STANDS_FIX = '2026_12_11_28_tortoisebots_plan_dire_maul_west_pylon1_stands.sql'
+
+
+def test_dire_maul_west_pylon1_stands():
+    """The dmw-r5a-0258 live run (2026-12-11): step 31 (pull group 6) walked the party into the middle of pylon 1's eight static
+    guardians (11.5-13 yd from the pylon at 12.941 277.931, 8.3-9.8 yd apart) with the healer within reach of all of them, and the
+    priest died first. The north pylon's ring was already rebuilt as six 1-2 unit stand pulls (2026_12_09_00), which the
+    dmw-r4-2241 run passed with no deaths; leg 0 seqs 30-33 are rewritten the same way, six guardian stand pulls with a full rest
+    and a far stand after each, and the old seq 34-147 move down by 17. Checks the 21 new rows, that the rest of the plan is the
+    old plan shifted, the stands' clearances, the catch-all pull and the pylon hold, the clearance findings the ring still leaves
+    and idempotence."""
+    path = os.path.join(ROOT, 'sql', 'world', DMW_PYLON1_STANDS_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_PYLON1_STANDS_FIX} is missing']
+    steps, units = final_plan('dire_maul_west')
+    before_steps, before_units = final_plan('dire_maul_west', skip='pylon1_stands')
+    errors = []
+
+    # 1. The 21 rows the migration writes: kind, entry, x/y/z, radius, param, flags, timeout_s, entries.
+    want = {
+        30: ('move', 0, 47.0, 268.0, -8.0, 0.0, 0, 0, 0, ''),
+        31: ('pull', 0, 23.350, 273.459, -8.082, 8.0, 25, 8192, 0, '11480,11483'),
+        32: ('rest', 0, 47.0, 268.0, -8.0, 0.0, 0, 1048576, 0, ''),
+        33: ('move', 0, 42.0, 278.0, -8.0, 0.0, 0, 0, 0, ''),
+        34: ('move', 0, 33.0, 307.5, -7.5, 0.0, 0, 0, 0, ''),
+        35: ('pull', 0, 18.001, 288.028, -8.746, 8.0, 25, 8192, 0, '11483'),
+        36: ('rest', 0, 33.0, 307.5, -7.5, 0.0, 0, 1048576, 0, ''),
+        37: ('move', 0, 39.5, 263.0, -7.5, 0.0, 0, 0, 0, ''),
+        38: ('pull', 0, 13.335, 265.504, -7.479, 5.0, 25, 8192, 0, '11483'),
+        39: ('rest', 0, 39.5, 263.0, -7.5, 0.0, 0, 1048576, 0, ''),
+        40: ('move', 0, 28.0, 298.0, -7.8, 0.0, 0, 0, 0, ''),
+        41: ('pull', 0, 4.868, 286.170, -8.496, 5.0, 25, 8192, 0, '11480'),
+        42: ('rest', 0, 28.0, 298.0, -7.8, 0.0, 0, 1048576, 0, ''),
+        43: ('move', 0, 27.0, 255.0, -6.8, 0.0, 0, 0, 0, ''),
+        44: ('pull', 0, 4.513, 268.919, -8.034, 5.0, 25, 8192, 0, '11480'),
+        45: ('rest', 0, 27.0, 255.0, -6.8, 0.0, 0, 1048576, 0, ''),
+        46: ('move', 0, 22.0, 292.0, -7.8, 0.0, 0, 0, 0, ''),
+        47: ('pull', 0, 0.184, 277.584, -8.356, 5.0, 25, 8192, 0, '11483'),
+        48: ('rest', 0, 22.0, 292.0, -7.8, 0.0, 0, 1048576, 0, ''),
+        49: ('pull', 0, 22.263, 286.032, -8.677, 45.0, 0, 0, 0, '11480,11483'),
+        50: ('hold', 177259, 12.941, 277.931, -8.933, 45.0, 1, 16, 120, ''),
+    }
+    for seq, w in sorted(want.items()):
+        row = steps.get((0, seq))
+        if row is None:
+            errors.append(f'leg 0 seq {seq} is missing')
+            continue
+        got = (str(row['kind']), int(row['entry']), float(row['x']), float(row['y']), float(row['z']), float(row['radius']),
+               int(row['param']), int(row['flags']), int(row['timeout_s']), str(row['entries']))
+        if (got[:2] != w[:2] or any(abs(a - b) > 1e-6 for a, b in zip(got[2:6], w[2:6])) or got[6:] != w[6:]):
+            errors.append(f'leg 0 seq {seq} = {got}, want {w}')
+
+    # 2. The guardian unit rows of the six stand pulls and the catch-all: entry, point, role and comment.
+    want_units = {
+        31: [(11480, 22.290, 268.930, -7.756), (11483, 24.409, 277.987, -8.408)],
+        35: [(11483, 22.263, 286.032, -8.677), (11483, 13.739, 290.024, -8.814)],
+        38: [(11483, 13.335, 265.504, -7.479)],
+        41: [(11480, 4.868, 286.170, -8.496)],
+        44: [(11480, 4.513, 268.919, -8.034)],
+        47: [(11483, 0.184, 277.584, -8.356)],
+        49: [(11480, 4.513, 268.919, -8.034), (11480, 22.290, 268.930, -7.756), (11480, 4.868, 286.170, -8.496),
+             (11483, 13.335, 265.504, -7.479), (11483, 0.184, 277.584, -8.356), (11483, 24.409, 277.987, -8.408),
+             (11483, 22.263, 286.032, -8.677), (11483, 13.739, 290.024, -8.814)],
+    }
+    for seq in range(30, 51):
+        rows = sorted((u for u in units if int(u['leg']) == 0 and int(u['seq']) == seq), key=lambda u: int(u['idx']))
+        got = [(int(u['entry']), float(u['x']), float(u['y']), float(u['z'])) for u in rows]
+        w = want_units.get(seq, [])
+        if len(got) != len(w) or any(g[0] != x[0] or any(abs(a - b) > 1e-6 for a, b in zip(g[1:], x[1:]))
+                                     for g, x in zip(got, w)):
+            errors.append(f'leg 0 seq {seq} unit rows = {got}, want {w}')
+        for u in rows:
+            if str(u['role']) != 'pack' or str(u['comment']) != '':
+                errors.append(f'leg 0 seq {seq} unit {u["idx"]} role/comment = {u["role"]!r}/{u["comment"]!r}, want pack and empty')
+
+    # 3. Nothing else moves: leg 0 seqs 0-29 stay, old seq 34-147 become 51-164 unchanged (rows and unit rows), legs 1-5 stay.
+
+    def same_row(a, b):
+        # a shifted row keeps every column but its own seq
+        return a is not None and b is not None and {k: v for k, v in a.items() if k != 'seq'} == \
+            {k: v for k, v in b.items() if k != 'seq'}
+
+    for key, row in before_steps.items():
+        if key[0] != 0:
+            if steps.get(key) != row:
+                errors.append(f'leg {key[0]} seq {key[1]} changed, but the migration touches leg 0 only')
+        elif key[1] < 30:
+            if steps.get(key) != row:
+                errors.append(f'leg 0 seq {key[1]} changed, but the migration starts at seq 30')
+        elif key[1] < 34:
+            continue
+        elif not same_row(steps.get((0, key[1] + 17)), row):
+            errors.append(f'leg 0 seq {key[1]} did not move to seq {key[1] + 17} unchanged')
+    key_of = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    after = {key_of(u): u for u in units}
+    prior = {key_of(u): u for u in before_units}
+    for k, u in prior.items():
+        if k[0] != 0 or k[1] < 30:
+            if after.get(k) != u:
+                errors.append(f'leg {k[0]} seq {k[1]} unit {k[2]} changed, but the migration leaves that row alone')
+        elif k[1] >= 34 and not same_row(after.get((0, k[1] + 17, k[2])), u):
+            errors.append(f'leg 0 seq {k[1]} unit {k[2]} did not move to seq {k[1] + 17} unchanged')
+    n_pull = sum(1 for r in steps.values() if r['kind'] == 'pull')
+    if (len(steps), n_pull, len(units)) != (497, 89, 272):
+        errors.append(f'the plan is {len(steps)} steps, {n_pull} pull groups, {len(units)} unit rows (want 497, 89, 272)')
+    leg0 = sorted(s for l, s in steps if l == 0)
+    if leg0 != list(range(0, 165)):
+        errors.append('leg 0 seqs are not contiguous from 0 to 164')
+
+    # 4. The six stands: each stand pull is reached from a move, owns one or two guardians and stands 24-27 yd (2D) from them;
+    # every guardian it leaves alive is 25 yd or more off, group 8/9 (seqs 51/52) 30 yd or more; each guardian is owned once.
+    spawns, _ = P.read_spawns(429)
+    pylon = (12.941, 277.931)
+    guards = [s for s in spawns if s['entry'] in (11480, 11483)
+              and math.hypot(s['x'] - pylon[0], s['y'] - pylon[1]) <= 20.0]
+    if len(guards) != 8:
+        errors.append(f'{len(guards)} pylon 1 guardian spawns stand within 20 yd of the pylon, want 8')
+    owner = {}
+    done = set()
+    for q in (31, 35, 38, 41, 44, 47):
+        row = steps.get((0, q))
+        if row is None or row['kind'] != 'pull':
+            errors.append(f'leg 0 seq {q} is missing or not a pull')
+            continue
+        if not int(row['flags']) & 8192:
+            errors.append(f'leg 0 seq {q} is not a stand pull (flag 8192)')
+        stand = steps.get((0, q - 1))
+        if stand is None or stand['kind'] != 'move':
+            errors.append(f'leg 0 seq {q} is not reached from a move (its stand)')
+            continue
+        own = [u for u in units if int(u['leg']) == 0 and int(u['seq']) == q]
+        if not 1 <= len(own) <= 2:
+            errors.append(f'leg 0 seq {q} owns {len(own)} guardians, want one or two')
+        here = {}
+        for u in own:
+            d = math.hypot(float(u['x']) - float(stand['x']), float(u['y']) - float(stand['y']))
+            if not 24.0 <= d <= 27.0:
+                errors.append(f'the leg 0 seq {q} stand is {d:.1f} yd (2D) from its own unit at seq {q} idx {u["idx"]} (want 24-27)')
+            for s in guards:
+                if s['entry'] == int(u['entry']) and abs(s['x'] - float(u['x'])) < 0.6 and abs(s['y'] - float(u['y'])) < 0.6:
+                    here.setdefault(s['guid'], u)
+        for u in own:
+            if not any(s['entry'] == int(u['entry']) and abs(s['x'] - float(u['x'])) < 0.6 and abs(s['y'] - float(u['y'])) < 0.6
+                       for s in guards):
+                errors.append(f'leg 0 seq {q} unit {u["idx"]} stands on no pylon guardian spawn')
+        for s in guards:
+            if s['guid'] in here or s['guid'] in done:
+                continue
+            d = math.hypot(s['x'] - float(stand['x']), s['y'] - float(stand['y']))
+            if d < 25.0:
+                errors.append(f'the leg 0 seq {q} stand is {d:.1f} yd from living pylon guardian {s["guid"]} (want 25 or more)')
+        for u in units:
+            if int(u['leg']) == 0 and int(u['seq']) in (51, 52):
+                d = math.hypot(float(u['x']) - float(stand['x']), float(u['y']) - float(stand['y']))
+                if d < 30.0:
+                    errors.append(f'the leg 0 seq {q} stand is {d:.1f} yd from a group 8/9 unit at seq {u["seq"]} (want 30 or more)')
+        for guid in here:
+            owner.setdefault(guid, []).append(q)
+        done.update(here)
+    if sorted(owner) != sorted(s['guid'] for s in guards):
+        errors.append(f'the six stand pulls own {len(owner)} pylon guardian spawns, want all 8')
+    for guid, qs in sorted(owner.items()):
+        if len(qs) != 1:
+            errors.append(f'pylon guardian {guid} is owned by {len(qs)} stand pulls ({qs}), want 1')
+
+    # 5. The catch-all pull and the pylon hold.
+    catch_row = steps.get((0, 49), {})
+    if str(catch_row.get('entries')) != '11480,11483':
+        errors.append('leg 0 seq 49 entries are not 11480,11483')
+    catch = [u for u in units if int(u['leg']) == 0 and int(u['seq']) == 49]
+    got = sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in catch)
+    want_catch = sorted((s['entry'], round(s['x'], 3), round(s['y'], 3)) for s in guards)
+    if got != want_catch:
+        errors.append(f'the seq 49 catch-all pull has {len(catch)} unit rows {got}, want the 8 guardians {want_catch}')
+    hold = steps.get((0, 50), {})
+    if str(hold.get('kind')) != 'hold' or int(hold.get('entry', 0)) != 177259:
+        errors.append(f'leg 0 seq 50 = {hold.get("kind")!r} {hold.get("entry")!r}, want the pylon hold 177259')
+
+    # 6. plan_clearance on the rows this file changes: what is left is the ring's own neighbours (8.3-9.8 yd, the class the
+    # north pylon carries), never a closer or other finding.
+    errs, _warns = PC.clearance(steps, units, 429, scope=PC.scope_rows((0, 29, 52)), neutral=DMW_NEUTRAL, stand_lane_yd=24.0)
+    if not errs:
+        errors.append('plan_clearance finds no error on leg 0 seqs 29-52, but the guardians stand 8.3-9.8 yd apart')
+    for e in errs:
+        m = re.search(r'(\d+\.\d+) yd', e)
+        if m is None:
+            errors.append(f'plan_clearance error without a distance: {e}')
+        elif float(m.group(1)) < 8.0:
+            errors.append(f'plan_clearance error closer than 8 yd: {e}')
+        if not re.search(r'\b(11480|11483)\b', e):
+            errors.append(f'plan_clearance error names another entry: {e}')
+
+    # 7. The plan header and idempotence: a second run writes the same rows.
+    text = open(path, encoding='utf-8').read()
+    m = re.search(r'^-- dire_maul_west: map 429, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows$', text, re.M)
+    if m is None:
+        errors.append('the migration has no plan header line (`-- dire_maul_west: map 429, N legs, N steps, N pull groups, N unit rows`)')
+    else:
+        want_h = (len({l for l, _q in steps}), len(steps), n_pull, len(units))
+        got_h = tuple(int(x) for x in m.groups())
+        if got_h != want_h:
+            errors.append(f'the header says {got_h} legs/steps/pull groups/unit rows, the plan is {want_h}')
     once_rows, once_units = apply_migration(before_steps, before_units, text, 'dire_maul_west')
     twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
     if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
@@ -6921,6 +7133,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_west_group3_east_stand()
     print('dire maul west group3 east stand:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_pylon1_stands()
+    print('dire maul west pylon1 stands:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
