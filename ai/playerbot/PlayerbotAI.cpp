@@ -1075,10 +1075,13 @@ bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned)
             }
 
             if (ReactionCastBreakDue(interruptCast, reaction->YieldsToHealCast(),
-                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast))
+                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast) &&
+                reactionEngine->CastBreakAllowed(reaction->GetAction()))
             {
-                // The reaction engine's own cancel: the label splits it from the target picks and the walks.
-                InterruptSpell(true, "reaction_cast");
+                // The reaction engine's own cancel: the label splits it from the target picks and the walks, and
+                // names the reaction that broke the cast.
+                std::string const site = "reaction_cast:" + reaction->GetAction()->getName();
+                InterruptSpell(true, site.c_str());
             }
 
             if (reaction->ShouldInterruptMovement())
@@ -3006,6 +3009,10 @@ void PlayerbotAI::HandleTeleportAck()
         return;
 
     StopMoving();
+    // The stored leg was planned from the old position, and StopMoving clears the spline but not the leg: the next
+    // travel or loot turn would replay it from the landing (ResolveMovePath checks only the leg's end), walking the bot
+    // away. Invalidate it before the reset/fight decision below.
+    ForgetStoredRoute();
 
     // A near teleport in a live fight is the bot's own Blink (TrinityCore moves the caster with a near
     // teleport) or an encounter moving it: keep the fight. The full reset dropped the target and froze the
@@ -3077,6 +3084,14 @@ void PlayerbotAI::HandleTeleportAck()
 
     if (!keepFight)
         Reset();
+}
+
+void PlayerbotAI::ForgetStoredRoute()
+{
+    // ResolveMovePath reuses a stored leg whenever its end still matches the destination, with no check of where the
+    // leg starts, so a teleport leaves a route leading away from the landing point. The route only: no reset, because a
+    // near teleport in a fight (Blink, an encounter moving the bot) must keep its targets.
+    aiObjectContext->GetValue<LastMovement&>("last movement")->Get().ClearRoute();
 }
 
 void PlayerbotAI::Reset(bool full)

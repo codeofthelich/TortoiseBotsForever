@@ -1646,6 +1646,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
     if (spellSuccess != SPELL_CAST_OK)
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
+    if (sPlayerbotAIConfig.castEvents)
+        NoteCastEvent(pSpellInfo, nullptr);
 
     PlayAttackEmote(6);
 
