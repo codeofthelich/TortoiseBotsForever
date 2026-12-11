@@ -13513,8 +13513,6 @@ inline bool MoveMayWade(bool runIssued, bool liveStep)
 // and a live plan step may cross and end in deep water: the goal is lowered to the surface (BotSwimPolicy.h SwimGoalZ) and the route
 // is judged by the swim rule (TbRunLiquid.h SwimPointOf: water and ocean pass, lava, dark water and a damaging liquid still refuse). A player's
 // `.tb cmd move` and a run with no live step keep the dry rule, and the knob off keeps it everywhere.
-//
-// TBF #1032: `swimOn` is ai::SwimModeOn (DungeonPlanPolicy.h), not the bare knob.
 inline bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn)
 {
     return swimOn && runIssued && liveStep;

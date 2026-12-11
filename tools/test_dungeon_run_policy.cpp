@@ -3354,69 +3354,6 @@ static void TestFarSwimBossTakesStraightSwimLegs()
     CHECK(GlueFarMove(q, g, order, &qx, &qy) && qx > 29.0f && qx < 45.0f);
 }
 
-// TBF #1032: Blackfathom Deeps' live run left AiPlayerbot.DungeonRunSwim at its default 0, so a swim-flagged row met the dry
-// liquid rule ("crosses or ends in liquid: no walkable path avoids it") and the breath watch of the swim mode was off. A map
-// whose plan flags a row as deep water now has the swim mode on whatever the knob says; a map with no flagged row follows
-// the knob, so a liquid move there still refuses.
-static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
-{
-    ai::DungeonPlanTable flagged;
-    CHECK(flagged.AddPlan("blackfathom_deeps", 48));
-    PlanStep tableRow = Step(PlanStepKind::Move, -296.94f, 66.4f, -57.91f);   // step 17's row
-    tableRow.flags = ai::kPlanFlagSwimOk;
-    CHECK(flagged.AddStep("blackfathom_deeps", tableRow) == ai::PlanStepRefusal::None);
-    CHECK(flagged.AddPlan("ruins_like", 2999));   // a map id past any fixed-size table
-    PlanStep highRow = Step(PlanStepKind::Move, 5, 6, 7);
-    highRow.flags = ai::kPlanFlagSwimOk;
-    CHECK(flagged.AddStep("ruins_like", highRow) == ai::PlanStepRefusal::None);
-    CHECK(flagged.AddPlan("dry_plan", 36));
-    CHECK(flagged.AddStep("dry_plan", Step(PlanStepKind::Move, 1, 2, 3)) == ai::PlanStepRefusal::None);
-    CHECK(!flagged.MapHasSwimRows(48));   // not readable before the seal
-    flagged.Seal();
-    CHECK(flagged.MapHasSwimRows(48) && !flagged.MapHasSwimRows(36) && !flagged.MapHasSwimRows(0));
-
-    // The mode: the knob, or the map's flagged row. The permission of a run's own move takes the mode, not the bare knob.
-    CHECK(ai::SwimModeOn(true, 36, flagged) && ai::SwimModeOn(false, 48, flagged));
-    CHECK(!ai::SwimModeOn(false, 36, flagged));                                // no flagged row, knob off: a liquid move refuses
-    CHECK(MoveMaySwim(true, true, ai::SwimModeOn(false, 48, flagged)));        // flagged map, knob off: swims
-    CHECK(!MoveMaySwim(true, true, ai::SwimModeOn(false, 36, flagged)));
-    CHECK(!MoveMaySwim(false, true, ai::SwimModeOn(false, 48, flagged)));      // a player's `.tb cmd move` never swims
-
-    // A reload that drops the last flag leaves the mode on for a run still on its retained route, but only once the flagged table
-    // was accepted (PublishSwimMaps): a table the world never accepted marks nothing.
-    ai::DungeonPlanTable reloaded;
-    CHECK(reloaded.AddPlan("blackfathom_deeps", 48));
-    CHECK(reloaded.AddStep("blackfathom_deeps", Step(PlanStepKind::Move, -296.94f, 66.4f, -57.91f)) == ai::PlanStepRefusal::None);
-    reloaded.Seal();
-    CHECK(!ai::SwimPlanMapNoted(48) && !ai::SwimModeOn(false, 48, reloaded));  // sealed but never accepted: nothing marked
-    flagged.PublishSwimMaps();
-    CHECK(ai::SwimPlanMapNoted(48) && !ai::SwimPlanMapNoted(36));
-    CHECK(!reloaded.MapHasSwimRows(48) && ai::SwimModeOn(false, 48, reloaded));
-    CHECK(!reloaded.MapHasSwimRows(2999) && ai::SwimModeOn(false, 2999, reloaded) && !ai::SwimModeOn(false, 36, reloaded));
-
-    // A far flagged point goes out in swim legs with the knob off, as the knob-on run does; without the flagged row it does not.
-    DungeonPlan plan;
-    PlanStep row = Step(PlanStepKind::Boss, 158, 0, -10);
-    row.flags = ai::kPlanFlagSwimOk;
-    plan.steps = {row};
-    Run r = Start(&plan);
-    r.restDue = false;
-    Facts f = FarWetFacts();
-    f.swim = ai::SwimModeOn(false, 48, flagged);
-    std::string const order = FarWetHopsToTheCap(r, f);
-    CHECK(order == "move 158.0 0.0 -10.0");
-    float lx = 0, ly = 0;
-    CHECK(GlueFarMove(r, f, order, &lx, &ly));
-    CHECK(r.state == State::Running && r.legOn && r.walkLegs == 1 && lx > 100.0f);
-
-    Run d = Start(&plan);
-    d.restDue = false;
-    Facts g = FarWetFacts();
-    g.swim = ai::SwimModeOn(false, 36, flagged);
-    CHECK(FarWetHopsToTheCap(d, g).empty());
-    CHECK(!d.legOn && d.walkLegs == 0);
-}
-
 // H2: a refused far swim (no leg can be cut, or the executor refuses the leg) falls back to the old path, never the pause:
 // the stand search, then the pause only when it finds none; the step swims once, so a resume hops, then goes to the stand
 // search at once instead of swimming again.
@@ -67324,7 +67261,6 @@ int main()
     TestDryFarPullKeepsTheHop();
     TestFarSwimFlaggedBossSwimsPastTheHopCap();
     TestFarSwimBossTakesStraightSwimLegs();
-    TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff();
     TestFarSwimRefusedFallsBackToTheStandSearch();
     TestFarSwimPullRowFallsBackToStandSearchAndSkip();
     TestFarSwimLegComesBeforeTheShoreWalkLeg();

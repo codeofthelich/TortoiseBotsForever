@@ -17,7 +17,6 @@
 #include "playerbot/FightTetherGlue.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
-#include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/Stances.h"
@@ -1479,7 +1478,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
 
     // Only a point the route lowering moved (WorldPosition::swimLowered, AiPlayerbot.DungeonRunSwim) is kept against the core's
     // clamp: a shallow waypoint the clamp raised from under the floor is no lowered point and takes the floor.
-    bool const swimKnob = ai::DungeonRunSwimOn(bot->GetMapId());
+    bool const swimKnob = sPlayerbotAIConfig.dungeonRunSwim;
     for (std::size_t i = 0; i < pointPath.size(); ++i)
     {
         G3D::Vector3& p = pointPath[i];
@@ -1688,7 +1687,7 @@ bool ai::BotLiquidRead(Player* bot, float& level, float& floorZ, bool& hazard)
 
 bool ai::DeepWaterUnder(Player* bot, float& level, float& groundZ)
 {
-    if (!bot || !ai::DungeonRunSwimOn(bot->GetMapId()) || !bot->IsAlive() || bot->GetTransport())
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport())
         return false;
     // Only a bot whose cached liquid read says it stands in, under or on water is probed: walking on top of a deep pool is the
     // case the settle exists for, and IsInWater() alone does not report it (WATER_WALK is no IN_WATER bit).
@@ -1772,7 +1771,7 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
     if (!ai || !ai->GetAiObjectContext())
         return false;
     LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
-    if (!bot || !ai::DungeonRunSwimOn(bot->GetMapId()) || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() ||
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() ||
         bot->IsFlying())
     {
         lastMove.breathSurfaceSinceMs = 0;
@@ -2024,7 +2023,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
                     lead ? lead->GetPositionY() : 0.0f, lead ? lead->GetPositionZ() : 0.0f);
                 float const leadYd = lead ? startPos.distance(leadPos) : 0.0f;
                 char const* refusal = "clipped";
-                if (ai::DungeonRunSwimOn(bot->GetMapId()) && lead && lead->IsAlive() && !lead->IsBeingTeleported() &&
+                if (sPlayerbotAIConfig.dungeonRunSwim && lead && lead->IsAlive() && !lead->IsBeingTeleported() &&
                     !lead->GetTransport() && !lead->IsFlying() && !lead->IsInFlight() && lead->GetMap() == map &&
                     lead->GetInstanceId() == bot->GetInstanceId() &&
                     ai::SwimHandoffLeadRouteAllowed(true, leadYd, RunSwimWaterAt(terrain, startPos.getX(), startPos.getY(), startPos.getZ()),

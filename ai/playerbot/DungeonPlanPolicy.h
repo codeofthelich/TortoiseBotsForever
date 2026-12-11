@@ -398,43 +398,6 @@ namespace ai
         std::string name;
     };
 
-    // TBF #1032: the maps whose plan has carried a swim-flagged row since the process started. A `.tb plan reload` that drops the
-    // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
-    // cleared before a restart. Written by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a committed
-    // reload), read by the map threads.
-    // An append-only list (a handful of maps carry swim rows, the writer is the world thread): a map id of any size, a read with no lock.
-    constexpr std::uint32_t kSwimPlanMapSlots = 64;
-    struct SwimPlanMapList
-    {
-        std::atomic<std::uint32_t> count{0};
-        std::atomic<std::uint32_t> ids[kSwimPlanMapSlots];
-    };
-    inline SwimPlanMapList& SwimPlanMaps()
-    {
-        static SwimPlanMapList list;
-        return list;
-    }
-    inline bool SwimPlanMapNoted(std::uint32_t map)
-    {
-        SwimPlanMapList& list = SwimPlanMaps();
-        std::uint32_t const n = list.count.load(std::memory_order_acquire);
-        for (std::uint32_t i = 0; i < n; ++i)
-            if (list.ids[i].load(std::memory_order_relaxed) == map)
-                return true;
-        return false;
-    }
-    inline void NoteSwimPlanMap(std::uint32_t map)
-    {
-        if (SwimPlanMapNoted(map))
-            return;
-        SwimPlanMapList& list = SwimPlanMaps();
-        std::uint32_t const n = list.count.load(std::memory_order_relaxed);
-        if (n >= kSwimPlanMapSlots)
-            return;   // 64 maps with swim rows: the current table's own answer still serves them
-        list.ids[n].store(map, std::memory_order_relaxed);
-        list.count.store(n + 1, std::memory_order_release);
-    }
-
     struct DungeonPlan
     {
         std::string name;
@@ -1097,13 +1060,6 @@ namespace ai
                 for (const PlanStep& step : steps)
                     if (step.kind == PlanStepKind::Boss && step.entry)
                         bossEntries_.insert(BossKey(entry.second.map, step.entry));
-                // TBF #1032: a map whose plan flags a row as deep water (kPlanFlagSwimOk) is a map the swim mode serves.
-                for (const PlanStep& step : steps)
-                    if ((step.flags & kPlanFlagSwimOk) != 0)
-                    {
-                        swimMaps_.insert(entry.second.map);
-                        break;
-                    }
             }
             // Steps were sorted in place: a plan hash cached before the seal (unsorted) must not be served after it.
             DungeonPlanTableGeneration().fetch_add(1, std::memory_order_acq_rel);
@@ -1176,25 +1132,6 @@ namespace ai
             return false;
         }
 
-        // TBF #1032: whether a plan on `map` carries a row with the deep-water flag (kPlanFlagSwimOk). False before the seal.
-        // The swim mode (DungeonRun::SwimModeOn) is on for such a map whatever AiPlayerbot.DungeonRunSwim says: a flagged
-        // row must never meet the dry liquid rule, and the breath watch that keeps the party alive in that water is part
-        // of the same mode.
-        bool MapHasSwimRows(std::uint32_t map) const
-        {
-            return Sealed() && swimMaps_.count(map) != 0;
-        }
-
-        // Called only for a table the world accepted (the startup load, a reload that committed): marks its swim maps for good
-        // (SwimPlanMapNoted). A candidate table a reload then refuses never marks a map.
-        void PublishSwimMaps() const
-        {
-            if (!Sealed())
-                return;
-            for (std::uint32_t map : swimMaps_)
-                NoteSwimPlanMap(map);
-        }
-
         // The names of the plans on one map, sorted. Empty before the seal.
         std::vector<std::string> PlansOnMap(std::uint32_t map) const
         {
@@ -1240,22 +1177,11 @@ namespace ai
         }
 
         std::unordered_set<std::uint64_t> bossEntries_;
-        std::unordered_set<std::uint32_t> swimMaps_;   // maps with a swim-flagged row, set by the seal
         std::unordered_map<std::string, DungeonPlan> plans_;
         std::unordered_map<std::string, std::unordered_set<std::uint32_t>> stepKeys_;
         std::size_t steps_ = 0;
         std::atomic<bool> sealed_{false};
     };
-
-    // The swim mode of a map (TBF #1032): AiPlayerbot.DungeonRunSwim, or a map whose plan flags a row as deep water (the current
-    // table's, or one an earlier accepted table had: SwimPlanMapNoted). Blackfathom Deeps' live run of 12-07 ran with the key at its
-    // default 0: its flagged move at step 17 met the dry liquid rule ("crosses or ends in liquid") and the breath watch of the mode
-    // was off, so a rogue drowned on each resume. A flagged row therefore turns the whole mode on for its map (move, legs, route
-    // lowering, breath watch, revive rescue); a map with no flagged row follows the key alone, so the key off stays a no-op there.
-    inline bool SwimModeOn(bool knob, std::uint32_t map, const DungeonPlanTable& table)
-    {
-        return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);
-    }
 
     // Distance in 3D.
     inline float PlanDistance(float ax, float ay, float az, float bx, float by, float bz)

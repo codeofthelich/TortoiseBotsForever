@@ -241,9 +241,7 @@ def check_boundaries():
     # policy field changes it too. The runner finish is the bot AI's own policy: a
     # runner's chase is bounded where its movement is decided, so it changes with
     # its policy, its value glue and the fight anchor.
-    # The swim mode of a map (TBF #1032): the plan loader's one query, ai::DungeonRunSwimOn, beside the plan table it reads.
-    settled = {"ai/playerbot/DungeonPlanMgr.cpp", "ai/playerbot/DungeonPlanMgr.h",
-               "ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
+    settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "ai/playerbot/DungeonPlanPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",

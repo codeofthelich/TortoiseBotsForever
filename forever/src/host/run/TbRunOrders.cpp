@@ -17,7 +17,6 @@
 #include "host/TbTactics.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRun.h"
-#include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/run/TbRunBindingPure.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFacts.h"
@@ -269,10 +268,7 @@ bool WadeOrder(Party const& ctx)
 bool SwimOrder(Party const& ctx)
 {
     bool const liveStep = ctx.runRec && ctx.runRec->run.plan && ctx.runRec->run.step < ctx.runRec->run.plan->steps.size();
-    // TBF #1032: the swim mode of the run's map (the knob, or a plan row flagged as deep water), so a flagged row never meets the dry rule.
-    // The same resolver as the facts and the breath watch (ai::DungeonRunSwimOn), so a plan reload cannot split them.
-    bool const swimOn = liveStep && ai::DungeonRunSwimOn(ctx.runRec->run.plan->map);
-    return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, swimOn);
+    return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, sPlayerbotAIConfig.dungeonRunSwim);
 }
 
 // The floor snap and the path of one mover. Differences from Turtle (said in the notes): the snap reads no liquid (a water point is not kept in the

@@ -25,11 +25,6 @@ DungeonPlanTable& ai::GetDungeonPlans()
     return DungeonPlanHolder().Current();
 }
 
-bool ai::DungeonRunSwimOn(std::uint32_t mapId)
-{
-    return SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId, GetDungeonPlans());
-}
-
 namespace
 {
     // A move this much longer than the one before it is logged (the exporter
@@ -324,7 +319,6 @@ void ai::LoadDungeonPlans()
     PlanLoadCounts counts;
     LoadBossTactics(); // the tactics first (nothing when the startup already read them): the boss steps join them
     ReadDungeonPlanRows(table, counts, GetBossTactics());
-    table.PublishSwimMaps();   // TBF #1032: the startup table is the accepted one
     sLog.outString(">> %s", PlanLoadSummary(table, counts).c_str());
     sLog.outString();
 }
@@ -427,10 +421,7 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
         skippedTactics, reads, inUse, reconcile ? std::function<void(const BossTacticTable&)>(reconcile) : std::function<void(const BossTacticTable&)>(),
         haveHost ? &extra : nullptr);
     if (report.outcome.swapped)
-    {
-        GetDungeonPlans().PublishSwimMaps();   // TBF #1032: the committed table (a refused candidate marks nothing)
         sLog.outString(">> %s, %u boss tactic rows (reloaded by .bot run reloadplans)", report.summary.c_str(), report.tacticRows);
-    }
     else
         sLog.outError(".bot run reloadplans refused, the old dungeon plans stay: %s", report.outcome.reason.c_str());
     return report;

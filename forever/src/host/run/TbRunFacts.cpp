@@ -10,7 +10,6 @@
 
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
-#include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunHurtLog.h"
@@ -2768,9 +2767,6 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     c.state = &StateOf(rec.leader);
     fx::Config const cfg = ReadConfig();
     fx::ApplyConfig(f, cfg);
-    // TBF #1032: a plan that flags a row as deep water turns the swim mode on for its map, whatever the knob says.
-    if (rec.run.plan)
-        f.swim = ai::DungeonRunSwimOn(rec.run.plan->map);
     c.lead = ObjectAccessor::FindPlayer(rec.leader);
     if (!InWorldPlayer(c.lead) || !rec.run.plan)
     {
