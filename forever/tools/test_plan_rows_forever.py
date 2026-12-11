@@ -3326,6 +3326,8 @@ MARAUDON_REST_ROWS_FIX = '2026_12_11_51_tortoisebots_plan_maraudon_orange_rest_r
 MARAUDON_REST_LEG0 = (896.9, -313.1, -48.1)      # leg 0's bypass path point: off the Spewed Larva's lap
 MARAUDON_REST_LEG1 = (957.3, -98.9, -63.1)       # leg 1's path point: 26.1 yd from group 8
 MARAUDON_GROUP12_UNIT = (12219, 926.689, -312.426, -49.711)
+MARAUDON_GROUP12_STAND_FIX = '2026_12_11_78_tortoisebots_plan_maraudon_orange_group12_stand.sql'
+MARAUDON_GROUP12_STAND = (907.48, -325.02, -48.77)   # leg 0's dry pull stand south of the pool
 
 
 def test_maraudon_orange_rest_rows():
@@ -3344,8 +3346,8 @@ def test_maraudon_orange_rest_rows():
     if not os.path.exists(path):
         return [f'{MARAUDON_REST_ROWS_FIX} is missing']
     problems = []
-    rows, units = final_plan('maraudon_orange')
-    old_rows, old_units = final_plan('maraudon_orange', skip='rest_rows')
+    rows, units = final_plan('maraudon_orange', skip='group12_stand')
+    old_rows, old_units = final_plan('maraudon_orange', skip=('rest_rows', 'group12_stand'))
 
     def row_key(s):
         return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
@@ -3526,6 +3528,183 @@ def test_maraudon_orange_rest_rows():
         s = old_rows.get(key)
         if s is None or point(s) != want_pt:
             problems.append(f'leg {key[0]} seq {key[1]} of the plan without the migration is not the point {want_pt} ({s})')
+
+    text = open(path, encoding='utf-8').read()
+    again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
+    if {k: row_key(s) for k, s in again_rows.items()} != {k: row_key(s) for k, s in rows.items()} or \
+            sorted(map(str, (unit_key(u) for u in again_units))) != sorted(map(str, (unit_key(u) for u in units))):
+        problems.append('the migration is not idempotent')
+    return problems
+
+
+def _maraudon_group12_stand_errors(rows, units):
+    """The dry stand of group 12's pull (live run maro-full9-1628 step 37): leg 0 seq 36 lies on the dry line between the seq 27
+    and seq 28 points, 22-25 yd from the group 12 lasher and 22 yd or more from every segment of the Spewed Larva's closed lap
+    800541270; the stand keeps 5 yd off every wet pool rim cell and POOL_RADIUS off POOL_POINT; and the stand's line to the
+    lasher and both hops (seq 35 -> seq 36, seq 36 -> seq 38) keep 4 yd or more off every wet rim cell plus 8 yd off POOL_POINT.
+    On the plan without the fix the seq 36 rest spot's line to the lasher crosses the pool, so this check fails there."""
+    errors = []
+    need = ((0, 27), (0, 28), (0, 35), (0, 36), (0, 37), (0, 38))
+    if any(k not in rows for k in need):
+        return [f'leg 0 is missing one of {need} for the group 12 stand check']
+
+    def pos2(r):
+        return (float(r['x']), float(r['y']))
+
+    def seg_dist(p, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        span = dx * dx + dy * dy
+        t = 0.0 if span == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / span))
+        return math.dist(p, (a[0] + t * dx, a[1] + t * dy))
+
+    def line_min(a, b, cells):
+        n = max(1, math.ceil(math.dist(a, b)))
+        return min(math.dist((a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n), c)
+                   for i in range(n + 1) for c in cells)
+
+    p27, p28, p35, p36, p38 = (pos2(rows[(0, n)]) for n in (27, 28, 35, 36, 38))
+    g12 = [pos2(u) for u in units if int(u['leg']) == 0 and int(u['seq']) == 37]
+    if len(g12) != 1:
+        return [f'{len(g12)} unit rows on leg 0 seq 37, not one']
+    off = seg_dist(p36, p27, p28)
+    if off > 0.1:
+        errors.append(f'leg 0 seq 36 stands {off:.1f} yd off the dry line between seq 27 and seq 28 (want 0.1 or less)')
+    near12 = math.dist(p36, g12[0])
+    if not 22.0 <= near12 <= 25.0:
+        errors.append(f'leg 0 seq 36 is {near12:.1f} yd from the group 12 unit (want 22.0-25.0)')
+    _, paths = P.read_spawns(349)
+    lap = [(float(n[0]), float(n[1])) for n in (paths.get(800541270) or [])]
+    if len(lap) < 2:
+        errors.append('path 800541270 is gone from the map 349 path list')
+    else:
+        near_lap = min(seg_dist(p36, lap[i], lap[(i + 1) % len(lap)]) for i in range(len(lap)))
+        if near_lap < 22.0:
+            errors.append(f'leg 0 seq 36 is {near_lap:.1f} yd from the larva lap 800541270 (want 22.0 or more)')
+    rim = [(wx, wy) for wx, wy, _ in POOL_RIM_WET]
+    near_rim = min(math.dist(p36, c) for c in rim)
+    if near_rim < 5.0:
+        errors.append(f'leg 0 seq 36 is {near_rim:.1f} yd from a wet pool cell (want 5.0 or more)')
+    near_point = math.dist(p36, POOL_POINT)
+    if near_point < POOL_RADIUS:
+        errors.append(f'leg 0 seq 36 is {near_point:.1f} yd from the pool point {POOL_POINT} (want {POOL_RADIUS} or more)')
+    rim_min = line_min(p36, g12[0], rim)
+    if rim_min < 4.0:
+        errors.append(f'the line from leg 0 seq 36 to the group 12 unit passes {rim_min:.1f} yd from a wet pool cell '
+                      '(want 4.0 or more)')
+    point_min = line_min(p36, g12[0], [POOL_POINT])
+    if point_min < 8.0:
+        errors.append(f'the line from leg 0 seq 36 to the group 12 unit passes {point_min:.1f} yd from the pool point '
+                      f'{POOL_POINT} (want 8.0 or more)')
+    for label, a, b in (('seq 35 -> seq 36', p35, p36), ('seq 36 -> seq 38', p36, p38)):
+        d = line_min(a, b, rim)
+        if d < 4.0:
+            errors.append(f'the hop {label} passes {d:.1f} yd from a wet pool cell (want 4.0 or more)')
+    return errors
+
+
+def test_maraudon_orange_group12_stand():
+    """Live run maro-full9-1628 step 37: group 12 was pulled from the rest spot 896.9 -313.1 (29.8 yd off) and the lasher ran in
+    across the pool; the tank's melee and "tank face away" pushed it into the water (water=1 under=1 swim=1), the fight ended with
+    the tank 3.4 yd under at 910.5 -313.8 -53.6, step 38's move was refused ("crosses or ends in liquid") and six bots drowned.
+
+    The migration makes leg 0 seq 35 the full rest and seq 36 a move to the dry stand 907.48 -325.02 on the line between the seq
+    27 and 28 points; the pull keeps its row, radius, entries and unit row. The stand and its line to the lasher stay clear of the
+    pool (the geometry check below fails on the plan without the file); no step is added or dropped, its count header is the
+    replayed plan, and a second run writes the same rows."""
+    path = os.path.join(ROOT, 'sql', 'world', MARAUDON_GROUP12_STAND_FIX)
+    if not os.path.exists(path):
+        return [f'{MARAUDON_GROUP12_STAND_FIX} is missing']
+    problems = []
+    rows, units = final_plan('maraudon_orange')
+    old_rows, old_units = final_plan('maraudon_orange', skip='group12_stand')
+
+    def row_key(s):
+        return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
+                round(float(s['y']), 3), round(float(s['z']), 3), round(float(s['radius']), 3), int(s['item']),
+                int(s['param']), int(s['flags']), int(s['timeout_s']), str(s['entries']), str(s['comment']), int(s['door']))
+
+    def unit_key(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                round(float(u['y']), 3), round(float(u['z']), 3), str(u['role']), str(u['comment']))
+
+    def point(s):
+        return (round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3))
+
+    # The migration's own rows, as written.
+    want = {
+        (0, 35): ('rest', 0, 896.900, -313.100, -48.100, 0.0, 0, 0, 1048576, 0, '',
+                  'rest to the full lines before the pull, off the larva lap (maro-full9-1628: the ordinary rest row became '
+                  'the move to the group 12 stand)'),
+        (0, 36): ('move', 0, 907.480, -325.020, -48.770, 0.0, 0, 0, 0, 0, '',
+                  'pull stand south of the pool: 23.0 yd from group 12, 22.7 yd from the larva lap 800541270, on the dry line '
+                  'between seq 27 and 28; the line to the lasher keeps 4.7 yd off the deep pool (maro-full9-1628 step 37: '
+                  'the pull across the pool ended under water)'),
+        (0, 37): ('pull', 0, 926.690, -312.430, -49.710, 5.000, 0, 0, 0, 0, '12219',
+                  'pull group 12 (from the stand south of the pool, 23.0 yd off)'),
+    }
+    for key, vals in want.items():
+        s = rows.get(key)
+        old = old_rows.get(key)
+        if s is None or old is None:
+            problems.append(f'leg {key[0]} seq {key[1]} is missing (with or without the migration)')
+            continue
+        got = (s['kind'], int(s['entry']), round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3),
+               round(float(s['radius']), 3), int(s['item']), int(s['param']), int(s['flags']), int(s['timeout_s']),
+               str(s['entries']), str(s['comment']))
+        if got != vals:
+            problems.append(f'leg {key[0]} seq {key[1]} is {got}, want {vals}')
+        if int(s['door']) != int(old['door']):
+            problems.append(f'leg {key[0]} seq {key[1]} door {s["door"]} differs from the plan without the migration ({old["door"]})')
+
+    # Every other step row and every unit row is the plan without the migration.
+    changed = set(want)
+    if set(rows) != set(old_rows):
+        problems.append(f'the migration adds or drops rows: gone {sorted(set(old_rows) - set(rows))[:4]}, '
+                        f'new {sorted(set(rows) - set(old_rows))[:4]}')
+    got_other = {k: row_key(s) for k, s in rows.items() if k not in changed}
+    want_other = {k: row_key(s) for k, s in old_rows.items() if k not in changed}
+    if got_other != want_other:
+        bad = sorted(k for k in set(got_other) & set(want_other) if got_other[k] != want_other[k])
+        problems.append(f'the migration changed a row other than its three: {bad[:4]}')
+    if sorted(map(str, (unit_key(u) for u in units))) != sorted(map(str, (unit_key(u) for u in old_units))):
+        problems.append('the unit rows differ from the plan without the migration')
+
+    # Legs stay contiguous; the count header is the replayed plan; the counts are the plan's.
+    for leg in {k[0] for k in rows}:
+        seqs = sorted(k[1] for k in rows if k[0] == leg)
+        if seqs != list(range(len(seqs))):
+            problems.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
+    pulls = sum(1 for s in rows.values() if s['kind'] == 'pull')
+    counts = (len({leg for leg, _ in rows}), len(rows), pulls, len(units))
+    if counts != (7, 869, 139, 397):
+        problems.append(f'the replayed plan is {counts}, want (7, 869, 139, 397)')
+    head = header_counts(path, 'maraudon_orange')
+    if head != counts:
+        problems.append(f'the count header says {head}, the replayed plan is {counts}')
+
+    # The three rows: a full rest at the bypass point, the move to the stand, then the pull on its one unchanged unit row.
+    rest = rows.get((0, 35))
+    if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != 1048576 or point(rest) != MARAUDON_REST_LEG0:
+        problems.append(f'leg 0 seq 35 is not the full rest on {MARAUDON_REST_LEG0} ({rest})')
+    stand = rows.get((0, 36))
+    if stand is None or stand['kind'] != 'move' or point(stand) != MARAUDON_GROUP12_STAND:
+        problems.append(f'leg 0 seq 36 is not a move on the stand {MARAUDON_GROUP12_STAND} ({stand})')
+    pull = rows.get((0, 37))
+    if pull is None or pull['kind'] != 'pull' or str(pull['comment']) != 'pull group 12 (from the stand south of the pool, 23.0 yd off)':
+        problems.append(f'leg 0 seq 37 is not the group 12 pull ({pull})')
+    seq37_units = [unit_key(u) for u in units if int(u['leg']) == 0 and int(u['seq']) == 37]
+    old_seq37_units = [unit_key(u) for u in old_units if int(u['leg']) == 0 and int(u['seq']) == 37]
+    if len(seq37_units) != 1 or seq37_units != old_seq37_units:
+        problems.append(f'leg 0 seq 37 units are {seq37_units}, not its one unchanged unit row {old_seq37_units}')
+    before = rows.get((0, 36))
+    if before is None or before['kind'] != 'move':
+        problems.append('the row right before pull group 12 (leg 0 seq 36) is not a move')
+
+    # The stand's geometry, and the proof that the old rest spot's line to the lasher crosses the pool.
+    problems.extend(_maraudon_group12_stand_errors(rows, units))
+    old_errors = _maraudon_group12_stand_errors(old_rows, old_units)
+    if not any('line from leg 0 seq 36' in e for e in old_errors):
+        problems.append(f'the geometry check does not fail on the plan without the migration: {old_errors[:3]}')
 
     text = open(path, encoding='utf-8').read()
     again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
@@ -6238,6 +6417,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_orange_rest_rows()
     print('maraudon orange rest rows:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_orange_group12_stand()
+    print('maraudon orange group 12 stand:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
