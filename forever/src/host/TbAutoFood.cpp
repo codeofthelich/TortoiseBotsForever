@@ -60,17 +60,15 @@ uint32_t StockItem(Player* bot, uint32_t itemId, std::vector<uint32_t> const& st
     if (have >= targetCount)
         return 0;
 
-    uint32_t const needed = targetCount - have;
-    if (!bot->StoreNewItemInBestSlots(itemId, needed, ItemContext::NONE))
-        return 0;
-
-    // After the store, never before: a full pack refuses the new stack, and destroying the old tiers first would then leave
-    // the bot with neither.
     for (uint32_t oldId : staleIds)
     {
         if (uint32_t const oldCount = bot->GetItemCount(oldId, false))
             bot->DestroyItemCount(oldId, oldCount, true, false);
     }
+
+    uint32_t const needed = targetCount - have;
+    if (!bot->StoreNewItemInBestSlots(itemId, needed, ItemContext::NONE))
+        return 0;
 
     return needed;
 }
