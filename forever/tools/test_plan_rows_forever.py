@@ -6368,9 +6368,9 @@ def test_dire_maul_west_eldreth_stands():
     # the plan as this file left it: later migrations rewrite leg 0 seq 91-95 and move the group 3 stand (seq 26), so this
     # file's own seq 26/27 check reads the plan without the east-stand file
     steps, units = final_plan('dire_maul_west', skip=('group21_first', 'group3_east_stand', 'pylon1_stands', 'upper_room_stands',
-                                                      'stand_lanes', 'spectre_camp'))
+                                                      'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('eldreth_stands', 'group21_first', 'group3_east_stand',
-                                                                  'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp'))
+                                                                  'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     def chk(seq, **want):
@@ -6457,7 +6457,7 @@ def test_dire_maul_west_eldreth_stands():
         # the plan as this file left it: later migrations (the leg 1 walk file, the group 21/20 swap, the group 3 east stand)
         # change the counts
         h_steps, h_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first', 'group3_east_stand', 'pylon1_stands',
-                                                              'upper_room_stands', 'stand_lanes', 'spectre_camp'))
+                                                              'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
         want = (len({l for l, _q in h_steps}), len(h_steps), sum(1 for r in h_steps.values() if r['kind'] == 'pull'), len(h_units))
         got = tuple(int(x) for x in m.groups())
         if got != want:
@@ -6485,9 +6485,9 @@ def test_dire_maul_west_leg1_walk():
     if not os.path.exists(path):
         return [f'{DMW_LEG1_WALK_FIX} is missing']
     # the plan as this file left it: the later group 21/20 swap rewrites leg 0 seq 91-95
-    steps, units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first', 'pylon1_stands', 'upper_room_stands',
-                                                                  'stand_lanes', 'spectre_camp'))
+                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     def chk(key, **want):
@@ -6615,9 +6615,9 @@ def test_dire_maul_west_group21_first():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP21_FIRST_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP21_FIRST_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands', 'upper_room_stands',
-                                                                  'stand_lanes', 'spectre_camp'))
+                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     def chk(seq, **want):
@@ -6729,8 +6729,8 @@ def test_dire_maul_west_full_rests():
     path = os.path.join(ROOT, 'sql', 'world', DMW_FULL_RESTS_FIX)
     if not os.path.exists(path):
         return [f'{DMW_FULL_RESTS_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('full_rests', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('full_rests', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     def chk(seq, **want):
@@ -6879,9 +6879,9 @@ def test_dire_maul_west_group3_east_stand():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP3_EAST_STAND_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP3_EAST_STAND_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('group3_east_stand', 'pylon1_stands', 'upper_room_stands',
-                                                                  'stand_lanes', 'spectre_camp'))
+                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     def chk(seq, **want):
@@ -6979,8 +6979,8 @@ def test_dire_maul_west_pylon1_stands():
     path = os.path.join(ROOT, 'sql', 'world', DMW_PYLON1_STANDS_FIX)
     if not os.path.exists(path):
         return [f'{DMW_PYLON1_STANDS_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     # 1. The 21 rows the migration writes: kind, entry, x/y/z, radius, param, flags, timeout_s, entries.
@@ -7192,8 +7192,8 @@ def test_dire_maul_west_protector_two_laps():
     if not os.path.exists(path):
         return [f'{DMW_PROTECTOR_TWO_LAPS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('protector_two_laps', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('protector_two_laps', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     # 1. The eight rows: timeout_s only, keyed by the plan, leg 0, seq, kind pull and entries 11459.
@@ -7284,8 +7284,8 @@ def test_dire_maul_west_upper_room_stands():
     if not os.path.exists(path):
         return [f'{DMW_UPPER_ROOM_STANDS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     # 1. The four rows: the two stands' points and comments, the two pull rows' comments only.
@@ -7418,8 +7418,8 @@ def test_dire_maul_west_stand_lanes():
     if not os.path.exists(path):
         return [f'{DMW_STAND_LANES_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip='spectre_camp')
-    before_steps, before_units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip=('spectre_camp', 'group29_rest_stand'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     # 1. The two stands: point and comment only.
@@ -7563,9 +7563,9 @@ def test_dire_maul_west_spectre_camp():
     if not os.path.exists(path):
         return [f'{DMW_SPECTRE_CAMP_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west')
-    before_steps, before_units = final_plan('dire_maul_west', skip='spectre_camp')
-    r7_steps, _r7_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp'))
+    steps, units = final_plan('dire_maul_west', skip='group29_rest_stand')
+    before_steps, before_units = final_plan('dire_maul_west', skip=('spectre_camp', 'group29_rest_stand'))
+    r7_steps, _r7_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand'))
     errors = []
 
     def pt(seq):
@@ -7773,6 +7773,186 @@ def test_dire_maul_west_spectre_camp():
     n_pull = sum(1 for r in steps.values() if r['kind'] == 'pull')
     if (len(steps), n_pull, len(units)) != (519, 97, 280):
         errors.append(f'the plan is {len(steps)} steps, {n_pull} pull groups, {len(units)} unit rows (want 519, 97, 280)')
+    head = header_counts(path, 'dire_maul_west')
+    want_head = (len({l for l, _q in steps}), len(steps), n_pull, len(units))
+    if head != want_head:
+        errors.append(f'the count header says {head}, the plan is {want_head}')
+    once_rows, once_units = apply_migration(before_steps, before_units, text, 'dire_maul_west')
+    twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
+    if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
+        errors.append('the migration is not idempotent (a second run writes other rows)')
+    if once_rows != steps or sorted(map(str, once_units)) != sorted(map(str, units)):
+        errors.append('the migration does not leave the rows the plan loads')
+    return errors
+
+
+DMW_GROUP29_REST_STAND_FIX = '2026_12_11_75_tortoisebots_plan_dire_maul_west_group29_rest_stand.sql'
+DMW_GROUP29_REST = (72.0, 450.0, -3.518)
+DMW_GROUP29_STAND = (87.0, 441.0, -3.518)
+DMW_GROUP29_PULL = 104
+DMW_GROUP29_ROWS = {
+    102: ('rest', 72.0, 450.0, -3.518, 0.0, 0, 1048576, 0, '',
+          'rest to the full lines before pull group 29: 32.7 yd from the nearest Eldreth ghost (at 79.6 451.4 a wandering Spirit '
+          '11472 killed the resting priest, dmw-r9a-1942)'),
+    103: ('move', 87.0, 441.0, -3.518, 0.0, 0, 0, 0, '',
+          'pull group 29 stand: only Spirit 20300088 in shot (27.9 yd); the other ghosts 32.7 yd or more, group 28 32.1 yd or '
+          'more (from 84.985 449.762 the stand pull drew all four, dmw-r9a-1942)'),
+}
+DMW_GROUP29_OWN_GHOST = 20300088    # the one group 29 spawn inside the stand's 30 yd shot (27.9 yd); its pack mates stand 11.9-12.8 yd from it
+DMW_GROUP29_SHOT_YD = 30.0          # one living hostile inside this at the stand: the pull opens on one ghost
+DMW_GROUP29_HOSTILE_YD = 32.0       # every other living hostile unit stands this far off the rest and the stand (wander included)
+DMW_GROUP29_LANE_YD = 25.0          # and every living patrol lane
+
+
+def test_dire_maul_west_group29_rest_stand():
+    """The dmw-r9a-1942 run (2026-12-11, level 58, leg 0): group 29 is four Eldreth ghosts, all random wanderers (movetype 1:
+    Phantasm 11475 20300086 at 95.7 472.5, Spirits 11472 20300087 at 103.3 475.4 and 20300088 at 104.2 462.9, Apparition 11471
+    20300089 at 115.8 465.8; the spawn lists carry no wander radius). In round 1 a Spirit 11472 killed the resting priest at
+    80.8 451.6 before the party reached the stand: the outer ghosts stand 26.6-27.2 yd from the old rest 79.628 451.385, so a
+    wanderer reached it. Rounds 2-3 pulled from the old stand 84.985 449.762 (23.3 yd from 20300088, its pack mates 8-13 yd
+    apart) and drew all four, healer first, 0 kills. The rest moves to 72.0 450.0 (32.7 yd from the nearest ghost, every living
+    lane 81.9 yd or more) and the stand to 87.0 441.0, where 20300088 is the only living hostile inside 30 yd (27.9) and every
+    other living hostile unit and lane stands 32.0 / 25.0 yd or more off, so the stand pull opens on one ghost. Checks the two
+    rows, that the pull row and every other step and unit row stay, the liveness distances with the helper's own owners, the
+    walks, plan_clearance's errors, the count header and idempotence."""
+    import plan_clearance as PC
+    path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP29_REST_STAND_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_GROUP29_REST_STAND_FIX} is missing']
+    text = open(path, encoding='utf-8').read()
+    steps, units = final_plan('dire_maul_west')
+    before_steps, before_units = final_plan('dire_maul_west', skip='group29_rest_stand')
+    errors = []
+
+    def pt(seq):
+        r = steps[(0, seq)]
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    # 1. The rest and the stand exactly as the migration writes them, the pull row untouched, and every other step and unit row
+    #    equal to the plan before it.
+    for seq, (kind, x, y, z, radius, param, flags, timeout, entries, comment) in sorted(DMW_GROUP29_ROWS.items()):
+        row = steps.get((0, seq))
+        if row is None:
+            errors.append(f'leg 0 seq {seq} is missing')
+            continue
+        got = (row['kind'], float(row['x']), float(row['y']), float(row['z']), float(row['radius']), int(row['param']),
+               int(row['flags']), int(row['timeout_s']), row['entries'])
+        want = (kind, float(x), float(y), float(z), float(radius), param, flags, timeout, entries)
+        if got != want:
+            errors.append(f'leg 0 seq {seq} is {got}, want {want}')
+        if row['comment'] != comment:
+            errors.append(f'leg 0 seq {seq} comment is {row["comment"]!r}, want {comment!r}')
+        was = before_steps.get((0, seq))
+        if was is not None and {k: v for k, v in row.items() if k not in ('x', 'y', 'z', 'comment')} != \
+                {k: v for k, v in was.items() if k not in ('x', 'y', 'z', 'comment')}:
+            errors.append(f'leg 0 seq {seq} changes more than its point and comment')
+    touched = set(DMW_GROUP29_ROWS)
+    for key in sorted(set(steps) | set(before_steps)):
+        if key[0] == 0 and key[1] in touched:
+            continue
+        if steps.get(key) != before_steps.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed, but the migration moves leg 0 seq 102 and 103 only')
+    if sorted(map(str, before_units)) != sorted(map(str, units)):
+        errors.append('a unit row changed, but the migration writes step rows only')
+    n_pull = sum(1 for r in steps.values() if r['kind'] == 'pull')
+    if (len(steps), n_pull, len(units)) != (519, 97, 280):
+        errors.append(f'the plan is {len(steps)} steps, {n_pull} pull groups, {len(units)} unit rows (want 519, 97, 280)')
+
+    # 2. Liveness with the helper's own owners and lane ends (DMW_NEUTRAL left out, the same dz 8). A spawn pulled at (0, 104) is
+    #    alive at every row before it, so the rest is judged at (0, 102) and the stand and its walks at (0, 103).
+    spawns, paths = P.read_spawns(429)
+    sn = [s for s in spawns if s['guid'] < PC.POOL_GUID and s['entry'] not in DMW_NEUTRAL]
+    owner, per_row = PC.owners_of(units, sn, paths, 15.0)
+    lane_segs = {pid: PC._segments(nodes, closed=True) for pid, nodes in paths.items() if nodes}
+    lane_end = {}
+    for s in sn:
+        pid = s['path']
+        if not pid or pid not in paths:
+            continue
+        o = owner.get(s['guid'])
+        if pid not in lane_end:
+            lane_end[pid] = o
+        elif lane_end[pid] is not None:
+            lane_end[pid] = None if o is None else max(lane_end[pid], o)
+
+    def alive(o, q):
+        return o is None or o > q
+
+    def unit_spot(s):
+        return (s['x'], s['y'], s['z'])
+
+    # a. The rest: every living hostile unit 32 yd or more, every living lane 25 yd or more.
+    q_rest = (0, 102)
+    for s in sn:
+        if not alive(owner.get(s['guid']), q_rest):
+            continue
+        d = PC._seg_point_z(unit_spot(s), DMW_GROUP29_REST, DMW_GROUP29_REST, 8.0)
+        if d < DMW_GROUP29_HOSTILE_YD:
+            errors.append(f'the leg 0 seq 102 rest is {d:.1f} yd from the living {s["entry"]} {s["guid"]} (want '
+                          f'{DMW_GROUP29_HOSTILE_YD:.0f} or more)')
+    for pid, lsegs in lane_segs.items():
+        if not alive(lane_end.get(pid), q_rest):
+            continue
+        d = min(PC._seg_point_z(DMW_GROUP29_REST, a, b, 8.0) for a, b in lsegs)
+        if d < DMW_GROUP29_LANE_YD:
+            errors.append(f'the leg 0 seq 102 rest is {d:.1f} yd from the living lane {pid} (want {DMW_GROUP29_LANE_YD:.0f} '
+                          'or more)')
+
+    # b. The stand: exactly one living hostile inside 30 yd, a unit of the row's own pack (20300088, 27.9 yd); every other
+    #    living hostile unit 32 yd or more (group 28's included), every living lane 25 yd or more.
+    q_stand = (0, 103)
+    own = set(per_row.get((0, DMW_GROUP29_PULL), ()))
+    inside = []
+    for s in sn:
+        if not alive(owner.get(s['guid']), q_stand):
+            continue
+        d = PC._seg_point_z(unit_spot(s), DMW_GROUP29_STAND, DMW_GROUP29_STAND, 8.0)
+        if d < DMW_GROUP29_SHOT_YD:
+            inside.append((d, s))
+        elif d < DMW_GROUP29_HOSTILE_YD:
+            errors.append(f'the leg 0 seq 103 stand is {d:.1f} yd from the living {s["entry"]} {s["guid"]}, inside the '
+                          f'{DMW_GROUP29_HOSTILE_YD:.0f} yd standoff and outside the shot')
+    if len(inside) != 1:
+        errors.append(f'the leg 0 seq 103 stand has {len(inside)} living hostile units inside {DMW_GROUP29_SHOT_YD:.0f} yd, '
+                      f'want one: {[(round(d, 1), s["guid"]) for d, s in inside]}')
+    elif inside[0][1]['guid'] not in own or inside[0][1]['guid'] != DMW_GROUP29_OWN_GHOST:
+        errors.append(f'the leg 0 seq 103 stand\'s one ghost inside {DMW_GROUP29_SHOT_YD:.0f} yd is {inside[0][1]["guid"]}, '
+                      f'want the pull row\'s own {DMW_GROUP29_OWN_GHOST}')
+    elif abs(inside[0][0] - 27.9) > 0.15:
+        errors.append(f'the leg 0 seq 103 stand is {inside[0][0]:.1f} yd from {DMW_GROUP29_OWN_GHOST}, want 27.9')
+    for pid, lsegs in lane_segs.items():
+        if not alive(lane_end.get(pid), q_stand):
+            continue
+        d = min(PC._seg_point_z(DMW_GROUP29_STAND, a, b, 8.0) for a, b in lsegs)
+        if d < DMW_GROUP29_LANE_YD:
+            errors.append(f'the leg 0 seq 103 stand is {d:.1f} yd from the living lane {pid} (want '
+                          f'{DMW_GROUP29_LANE_YD:.0f} or more)')
+
+    # c. The walks (0, 101) -> (0, 102) -> (0, 103): no living hostile unit within 25 yd of either segment.
+    for start, end in ((101, 102), (102, 103)):
+        a, b, q = pt(start), pt(end), (0, end)
+        for s in sn:
+            if not alive(owner.get(s['guid']), q):
+                continue
+            d = PC._seg_point_z(unit_spot(s), a, b, 8.0)
+            if d < DMW_GROUP29_LANE_YD:
+                errors.append(f'the leg 0 walk seq {start} -> {end} passes {d:.1f} yd from the living {s["entry"]} '
+                              f'{s["guid"]} (want {DMW_GROUP29_LANE_YD:.0f} or more)')
+
+    # 3. plan_clearance on leg 0 seq 99-106: no error on the rest or the stand, and the other rows' error set is the one the plan
+    #    had before the change.
+    span = PC.scope_rows((0, 99, 106))
+    errs, _warns = PC.clearance(steps, units, 429, neutral=DMW_NEUTRAL, scope=span)
+    before_errs, _before_warns = PC.clearance(before_steps, before_units, 429, neutral=DMW_NEUTRAL, scope=span)
+    moved = lambda texts: {t for t in texts if not re.match(r'leg 0 seq (?:102|103) ', t)}
+    for e in errs:
+        if re.match(r'leg 0 seq (?:102|103) ', e):
+            errors.append(f'plan_clearance still reports the moved rows: {e}')
+    if moved(errs) != moved(before_errs):
+        errors.append(f'the changed rows carry other plan_clearance errors: {sorted(moved(errs) ^ moved(before_errs))}')
+    print(f'    plan_clearance leg 0 seq 99-106: {len(errs)} errors after the change, {len(before_errs)} before')
+
+    # 4. The count header and idempotence.
     head = header_counts(path, 'dire_maul_west')
     want_head = (len({l for l, _q in steps}), len(steps), n_pull, len(units))
     if head != want_head:
@@ -8133,6 +8313,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_west_spectre_camp()
     print('dire maul west spectre camp:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_group29_rest_stand()
+    print('dire maul west group29 rest stand:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
