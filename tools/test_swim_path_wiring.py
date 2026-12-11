@@ -166,11 +166,13 @@ class SwimHandoffWiringTest(unittest.TestCase):
         self.hand = body(MOVES, "MovementAction::SwimHandoffResult MovementAction::SwimHandoff(", "\n}\n")
 
     def test_moveto2_asks_after_the_route_and_in_the_collapse(self):
-        resolve = self.move2.index("TravelPath movePath = ResolveMovePath(startPos, endPos, mover, lastMove);")
+        resolve = self.move2.index("movePath = ResolveMovePath(startPos, endPos, mover, lastMove);")
         first = self.move2.index("switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))")
         empty = self.move2.index("lastMove.moveFailReason = MOVE_FAIL_EMPTY_ROUTE;")
         self.assertLess(resolve, first)
         self.assertLess(first, empty)
+        # an exact route (the mine step-out's scored path) is never handed off: the hand-off replaces it
+        self.assertIn("if (!exactPath)\n    {\n        switch (SwimHandoff(", self.move2)
         second = self.move2.index("switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))", first + 1)
         self.assertLess(self.move2.index("movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot);"), second)
         # Collapsed route with no swim counts as a failure (MoveFailReason

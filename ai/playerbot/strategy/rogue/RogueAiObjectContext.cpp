@@ -217,8 +217,6 @@ namespace ai
                 creators["mutilate"] = [](PlayerbotAI* ai) { return new MutilateTrigger(ai); };
                 creators["death mark"] = [](PlayerbotAI* ai) { return new DeathMarkTrigger(ai); };
                 creators["backstab"] = [](PlayerbotAI* ai) { return new BackstabTrigger(ai); };
-                creators["surprise attack"] = [](PlayerbotAI* ai) { return new SurpriseAttackTrigger(ai); };
-                creators["noxious assault"] = [](PlayerbotAI* ai) { return new NoxiousAssaultTrigger(ai); };
                 creators["envenom"] = [](PlayerbotAI* ai) { return new EnvenomTrigger(ai); };
                 creators["shadow of death"] = [](PlayerbotAI* ai) { return new ShadowOfDeathTrigger(ai); };
                 creators["mark for death"] = [](PlayerbotAI* ai) { return new MarkForDeathTrigger(ai); };
@@ -249,8 +247,6 @@ namespace ai
             AiObjectContextInternal()
             {
                 creators["riposte"] = [](PlayerbotAI* ai) { return new CastRiposteAction(ai); };
-                creators["surprise attack"] = [](PlayerbotAI* ai) { return new CastSurpriseAttackAction(ai); };
-                creators["noxious assault"] = [](PlayerbotAI* ai) { return new CastNoxiousAssaultAction(ai); };
                 creators["envenom"] = [](PlayerbotAI* ai) { return new CastEnvenomAction(ai); };
                 creators["shadow of death"] = [](PlayerbotAI* ai) { return new CastShadowOfDeathAction(ai); };
                 creators["mark for death"] = [](PlayerbotAI* ai) { return new CastMarkForDeathAction(ai); };

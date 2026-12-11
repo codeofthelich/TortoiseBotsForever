@@ -54,13 +54,20 @@ must resolve them by regenerating the file yourself (the union rule for `CHANGEL
 
 When a merge changes a generated file on both sides, the driver keeps our copy, prints a reminder,
 records the path in `.git/tbf-regen-pending` (per worktree) and leaves the file unresolved, so git
-cannot commit the stale bytes. Before committing the merge, run:
+cannot commit the stale bytes. It runs with `set -eu`: a call without a path, a source file git cannot
+read or a git command it cannot complete exits non-zero and stops the merge instead of recording a
+half-written entry. Before committing the merge, run:
 
 ```sh
 tools/regen-after-merge.sh
 ```
 
-The script runs every generator once, then each generator's `--check` (and the run-knob table test).
+The script runs every generator once, then each generator's `--check` (and the run-knob table test),
+then `python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist`. Any failing
+step exits non-zero, including the config-usage check, so a config key nothing consumes stops the
+merge like a stale generated file; the `--conf` scope makes only a key the generated config actually
+advertises fatal, because the loader still reads legacy keys that no compiled file uses and the
+generator deliberately leaves out (`docs/server/config-keys.md` lists them).
 Only when all of them pass does it stage every output (the three generated files and the refreshed
 run-knob table, which the generators read) and clear the pending list. A failure keeps the list and the
 conflict and restores the outputs the run had written, so you can fix the source and run it again from

@@ -113,7 +113,7 @@ Per bot, use [`.bot behavior <bot|party|raid> offheal|offdps <on|off>`](../play/
 - `/w <BotName> co +offheal` or `/w <BotName> co -offdps` (`co ?` lists active combat strategies).
 - `.tb strategy <bot> co +offdps`, or use `role:<tank|healer|dps>` in place of the bot, for one bot or every bot of a role.
 - Changes are saved per bot.
-- A spec change (`.bot role <bot> <spec>`, `.tb spec`, `.tb role <bot> <tank|healer|dps|none>`, the addon's role and spec pickers, or a talent respec) sets the new spec's default again: a healer spec gets `offdps` and loses `offheal`, a damage spec the other way round, a tank spec neither.
+- A spec change (`.bot role <bot> <spec>`, `.tb spec`, `.tb role <bot> <tank|healer|dps|none>`, the addon's role and spec pickers, or a talent respec) sets the new spec's default again: a healer spec gets `offdps` and loses `offheal`, a damage spec the other way round, a tank spec neither. A spec word is refused while a dungeon run, a group fill or the dungeon finder holds the bot's role.
 - Server admins set the default with `AiPlayerbot.EnableOffSpecStrategies` (`1` on by default; `0` leaves every bot on its spec kit only). A per-bot switch still wins for that bot.
 
 ### Spell Downranking

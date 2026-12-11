@@ -2,10 +2,10 @@
 
 When the navmesh cannot reach a stored leg's end, the route replay keeps the stored points (a straight line). A bad
 travel point thousands of yards above the ground (z 17478 over Northshire) then lifted pool bots into the sky until the
-stuck teleport. The fallback checks the end and the highest stored point against the ground or water under it and walks
-the stored prefix before a floating point instead of flying it. A map with no static surface under a point answers
-INVALID_HEIGHT: that is a missing sample, not ground far below, so a taxi-landed bot standing on Rut'theran's dock (z
-26, surface -200000) is not refused every tick.
+stuck teleport. The fallback checks every stored point past the head, in path order, against the ground or water under
+it and walks only the grounded prefix before the first floating point instead of flying it. A map with no static
+surface under a point answers INVALID_HEIGHT: that is a missing sample, not ground far below, so a taxi-landed bot
+standing on Rut'theran's dock (z 26, surface -200000) is not refused every tick.
 
 The refusal also had no way out when the stored point floated right ahead: the travel action's mesh-hop rescue reset the
 move-retry budget on every hop, so the 6-fail drop never fired (Rageie, 1781 refusals in 17 min). A repeated hop to the
@@ -45,7 +45,7 @@ class StoredLegAirGuard(unittest.TestCase):
     def test_multi_point_guard_runs_after_replay_for_all_branches(self):
         start = MOVE.index("if (ReplayStoredLeg(bot, botPos, path, replayedGoal, replayPath))")
         section = MOVE[start:MOVE.index("route replay kept the stored leg", start)]
-        self.assertIn("for (std::size_t i = 1; i < path.size(); ++i)", section)
+        self.assertIn("ai::FirstAirborneIndex(path.size(),", section)
         self.assertIn("DispatchPointAirborne(bot, path[i], surface)", section)
         self.assertIn("path.resize(airAt);", section)
         self.assertIn("if (path.size() < 2)", section)
@@ -68,6 +68,8 @@ class StoredLegAirGuard(unittest.TestCase):
         self.assertIn("constexpr float kStoredLegMaxAirYd = 15.0f;", POLICY)
         self.assertIn("inline bool StoredLegHangsInTheAir(float pointZ, float surfaceZ)", POLICY)
         self.assertIn("inline bool DispatchPointHangsInTheAir(", POLICY)
+        self.assertIn("std::size_t FirstAirborneIndex(std::size_t pointCount, Airborne&& airborne)", POLICY)
+        self.assertIn("for (std::size_t i = 1; i < pointCount; ++i)", POLICY)
         self.assertIn("if (surfaceZ <= -100000.0f)\n            return false;", POLICY)
         self.assertNotIn("static constexpr float kStoredLegMaxAirYd", MOVE)
 

@@ -43,7 +43,7 @@ inline WorldSafeLocsEntry const* ClosestGraveyardSafe(WorldObject* who, uint32 m
 }
 
 // Does Player::RepopAtGraveyard reach the zone lookup for this player? A battlefield or a real instance
-// entrance row is answered before it (Player.cpp:5248-5254).
+// entrance row is answered before it (Player.cpp:5360-5367).
 inline bool RepopNeedsZoneLookup(Player* bot)
 {
     if (!bot)
@@ -67,7 +67,7 @@ inline bool RepopZoneSafe(Player* bot)
 }
 
 // A release the core's handler cannot serve: wake the body as a ghost and go home (the core's own fallback for
-// a ghost under the map teleports to the homebind, Player.cpp:5284-5285). True when the bot is a ghost or alive.
+// a ghost under the map teleports to the homebind, Player.cpp:5397-5398). True when the bot is a ghost or alive.
 inline bool RepopAtHomebind(Player* bot)
 {
     if (!bot || !bot->FindMap())

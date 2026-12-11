@@ -13557,6 +13557,258 @@ static void TestWipeReturnWaitsForGhosts()
     CHECK(r2.ghostRescues.empty());
 }
 
+// Issue #1045 (live Razorfen Kraul run, steps 27-166): a member dies 186 yd from the lead bot beside a live pack,
+// releases and runs back to its corpse as a ghost, comes alive ON the corpse in that pack and dies again (a priest 8
+// times, a rogue 9) until the death-loop pause; the revive bring only takes a member that is alive and leaves one in a
+// fight of its own standing. Before: nothing named the ghost, its corpse run went on. Now: a released member whose
+// corpse lies more than kReviveBringOutYd from the lead bot is raised where its ghost stands and teleported to the
+// lead bot (Run::ghostRescues), a bot-only party with the revive return on only; a near body keeps its short corpse run.
+static Facts GhostFarFromLead(float corpseYd)
+{
+    Facts f = Party(0.0f);
+    f.reviveRouteReturn = true;
+    f.dead = 1;
+    f.alive = 4;
+    f.deadNames = {"Cy"};
+    f.ghosts = 1;
+    f.ghostNames = {"Cy"};
+    f.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Di", 5.0f)};
+    f.maxMemberYd = 5.0f;
+    TortoiseBots::RezHold::Member body;
+    body.dead = true;
+    body.name = "Cy";
+    body.placed = true;
+    body.corpseYd = corpseYd;
+    f.rezMembers = {body};
+    return f;
+}
+
+static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {4442}), Step(PlanStepKind::Move, 170.0f)};
+    // The live case: the corpse 186 yd from the lead bot.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+        // The regroup the death opens keeps the try queued on its own tick (StartRegroup), so every attempt counts: one try a
+        // kReviveSummonWaitMs, kStrandTries in all, then the old way goes on.
+        std::uint32_t tried = 1;
+        std::uint64_t lastAt = r.runMs;
+        for (std::uint32_t ms = 0; ms <= 8 * kReviveSummonWaitMs && r.state == State::Running; ms += kTickMs)
+        {
+            Tick(r, f, kTickMs);
+            if (!r.ghostRescues.empty())
+            {
+                CHECK(r.runMs >= lastAt + kReviveSummonWaitMs);
+                lastAt = r.runMs;
+                ++tried;
+            }
+        }
+        CHECK(tried == kStrandTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy")); // the last try's spacing is long past
+        // Seen alive again (raised and teleported): its next death is a new case with its own tries.
+        Facts up = Party(0.0f);
+        up.reviveRouteReturn = true;
+        up.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Cy", 6.0f), Mem("Di", 5.0f)};
+        up.maxMemberYd = 6.0f;
+        Tick(r, up, kTickMs);
+        CHECK(r.ghostRescueTries.count("Cy") == 0);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    // The live path (rfk-dev-1-2003): the member died far from the lead bot and its body LIES there, not released (no ghost: on this
+    // core a release inside a dungeon revives at once, and the run's own `revive party` raises the bodies where they lie, in the pack
+    // that killed them). It is named for the raise-by-teleport no later than the first tick the run would send `revive party`.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int named = -1, revive = -1;
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            std::string const order = Tick(r, f, kTickMs);
+            if (named < 0 && !r.ghostRescues.empty())
+                named = i;
+            if (revive < 0 && order == "revive party")
+                revive = i;
+        }
+        CHECK(named >= 0);
+        CHECK(revive < 0 || named <= revive);
+        CHECK(r.ghostRescueTries.count("Cy") == 1 && r.ghostRescueTries["Cy"] <= kStrandTries);
+    }
+    // The tries of a body the host keeps refusing: the glue's `revive party` (DoReviveParty) leaves it down while FarRescueTriesLeft,
+    // so a refused teleport never falls through to a release that revives it on the spot; after the last try's spacing the old
+    // revive goes on (an explicit fallback). One try on a tick, kStrandTries in all.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int queued = 0;
+        bool leftWhileTries = false;
+        for (int i = 0; i < 400 && r.state == State::Running; ++i)
+        {
+            Tick(r, f, kTickMs);
+            if (!r.ghostRescues.empty())
+                ++queued;
+            if (queued > 0 && queued < static_cast<int>(kStrandTries))
+                leftWhileTries = leftWhileTries || FarRescueTriesLeft(r, "Cy");
+        }
+        CHECK(queued == static_cast<int>(kStrandTries));
+        CHECK(leftWhileTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy"));
+        // the last try keeps its body down until it has had its spacing to land
+        Run q = Start(&plan, 3);
+        q.ghostRescueTries["Cy"] = kStrandTries;
+        q.ghostRescuedAt["Cy"] = q.runMs;
+        CHECK(FarRescueTriesLeft(q, "Cy"));
+        q.runMs += kReviveSummonWaitMs;
+        CHECK(!FarRescueTriesLeft(q, "Cy"));
+    }
+    // A paused run still owns a far body (the glue's self-recovery revives on the tick that pauses): no rescue is queued while it
+    // is paused, and the body stays owned.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        r.state = State::Paused;
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        CHECK(!FarGhostRaise(r, f));
+        r.state = State::Done;
+        CHECK(FarRescueOwned(r, f).empty());
+    }
+    // A member slot the run could not read may be a real player: no teleport is taken on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.unreadMemberSlots = 1;
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // The same body beside the lead bot (30 yd): the run's own revive stays (nothing is raised by teleport).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A member that is not in the world on a map (loading, teleporting) is no body to raise.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.absentNames = {"Cy"};
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body beside the lead bot keeps the short corpse run: nothing is raised.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A real player in the party would see a teleport: the old corpse run stays.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.players.resize(1);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // AiPlayerbot.DungeonRunReviveRouteReturn = 0: the old corpse run (the key off is a no-op).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.reviveRouteReturn = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body not placed (no read): never raised on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.rezMembers[0].placed = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // The revive bring's gates hold it (a raised member lands beside the lead bot at once): the lead bot in combat or off
+    // its floor, a plan boss engaged with the lead's own flag clear. The next quiet tick names it.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadInCombat = true;
+        for (int i = 0; i < 4; ++i)
+            Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        f.leadInCombat = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadOffFloor = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    {
+        DungeonPlan bossPlan = plan;
+        PlanStep boss = Step(PlanStepKind::Boss, 130.0f);
+        boss.entry = 4421;
+        bossPlan.steps[3] = boss;
+        Run r = Start(&bossPlan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.engagedRead = true;
+        UnitFact u = Unit(7, 4421, 10.0f);
+        u.attackable = true;
+        f.engagedUnits = {u};
+        CHECK(EngagedPlanBoss(r, f));
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty()); // never raised beside a lead bot whose flag is clear in a plan boss's fight
+    }
+    // A full wipe's return owns its ghosts: nothing is raised here while it is owed or armed.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        r.wipeReturnOwed = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        r.wipeReturnOwed = false;
+        r.wipeReturnDue = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body in another copy of the dungeon (the roster's 1000 yd sentinel) is no distance: it keeps its corpse.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(1000.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+}
+
 // Issue #828 live replay (Shadowfang Keep step 274): the stranded lead bot's teleport waited ten times on "Wkpri is in
 // combat." and paused. The flag is the pack that killed the party's left-over one (the bot's and its pet's attacker
 // sets and victim are empty: the glue read them), not a fight: the run names the bot for the glue's drop (#856's
@@ -14802,6 +15054,68 @@ static void TestStandPullRescueLatchesTheHeldStand_1104()
     CHECK(!r.walkBack);        // no walk back to the held stand went out
     CHECK(r.standWalkBlocked); // the stand was refused and no earlier point was left
     CHECK(r.note.find("wipe return refused:") == 0);
+}
+
+// T25 (the #1104 follow-up, path C): the stand's own read never answers. The rescue waits kRescueScanWaitMs and then
+// treats the stand as held (never sending the lead bot onto a point nobody read), but the refusal must latch like a
+// held read's: the walk back the rescue falls back to reads the stand before passing it, and a read that never answers
+// bounds the walk back (kRescueScanWaitMs, then the run pauses with the refusal) instead of holding the run for ever.
+// Fails before the fix: standRefused stayed false and the walk back walked to the unread stand.
+static void TestStandPullRescueLatchesAnUnreadStand_1104()
+{
+    // The entrance row, a route row, the stand, and the stand-pull pull row.
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f); // the glue never answers a read: rescueRead stays false
+    CHECK(!up.rescueRead);
+    CHECK(Tick(r, up).empty()); // the return arms for the stand and asks for its read
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    // No read answers: the rescue waits kRescueScanWaitMs, then the stand counts as held. Its refusal latches there,
+    // before the earlier points' own reads take the stand's place in the facts (fails before the fix: nothing latched
+    // an unread stand).
+    for (std::uint32_t ms = 0; ms <= kRescueScanWaitMs; ms += kTickMs)
+        CHECK(Tick(r, up).empty());
+    CHECK(r.standRefused);
+    CHECK(r.state == State::Running);
+    // The earlier points the rescue reads next never answer either: it gives up and walks back, never to the unread
+    // stand.
+    for (std::uint32_t ms = 0; ms <= 30 * kTickMs && r.strandDue && r.state == State::Running; ms += kTickMs)
+        CHECK(Tick(r, up).find("50.0") == std::string::npos); // no order to the unread stand
+    CHECK(!r.strandDue);                    // the rescue gave up on the stand
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the route row before the stand
+    // The lead bot reaches the earlier point: the walk back comes to the stand next.
+    Facts arrived = up;
+    arrived.leadX = 30.0f;
+    Tick(r, arrived);
+    CHECK(r.walkBack && r.walkBackIdx == 2);
+    // The party is back together beside the lead bot.
+    for (MemberFact& m : arrived.members)
+    {
+        m.x = 30.0f;
+        m.yd = 2.0f;
+    }
+    arrived.maxMemberYd = 2;
+    // No fresh read of the stand: no walk this tick, the stand is read first and passed only on a clear answer.
+    CHECK(Tick(r, arrived).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    CHECK(r.note.compare(0, std::string("walk back: reading the stand of step").size(),
+        "walk back: reading the stand of step") == 0);
+    CHECK(r.state == State::Running); // never walked into the unread stand
+    // The glue never answers: the walk back does not wait on it forever. After kRescueScanWaitMs the run pauses with
+    // the return's refusal, the refusal stays latched, and no order walks the party toward the stand.
+    for (std::uint32_t ms = 0; ms <= kRescueScanWaitMs && r.state == State::Running; ms += kTickMs)
+        CHECK(Tick(r, arrived).find("50.0") == std::string::npos);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note == "wipe return refused: the stand of step 3 did not answer its live read "
+                    "(the party does not walk back into it)");
+    CHECK(!r.rescueScanWanted);
+    CHECK(r.standRefused);
 }
 
 // T24 (the #1104 round 2 MED): a refused stand's refusal survives `.bot run resume`. The resume's step reset and its
@@ -45105,6 +45419,340 @@ static void TestStandPullTankReachHoldsTheStand()
     CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd == 40.0f);
 }
 
+// #1203 (gnome-full-1517, 12-09, level 34): Gnomeregan step 170, a stand-pull row of leg 3 (the group-12 stand at -761 631 -299.949).
+// The hold was lifted 10 s into the fight and the tank chased the next packs for 110 s: it died 104.9 yd from the stand, 12.8 yd from
+// group 14's point and 30 yd from group 13's, and the whole party followed (wipe). The leash cannot bound that chase (it is gone: its
+// fight ended, or the lead has been past its roam edge for 15 s), so the stand chase veto bounds the tank's reach for the whole step:
+// more than 40 yd from the stand and within 50 yd of one of the next four pull/boss rows of the leg, no reach at all, whatever the
+// target is (fleeing, on a member, after the give-up release, after the hold lift and after the leash dropped).
+static DungeonPlan GnomeRampPlan()
+{
+    DungeonPlan plan;
+    // The real rows of the leg (the 180-step run's plan): groups 11-14 and the leg-4 approach.
+    PlanStep s0 = Step(PlanStepKind::Move, -769.0f, 617.0f, -296.085f);
+    s0.leg = 0;
+    PlanStep s1 = PullStep(-758.870f, {6234}, ai::kPlanFlagStandPull);
+    s1.leg = 0;
+    s1.x = -758.870f;
+    s1.y = 640.620f;
+    s1.z = -304.040f;
+    s1.radius = 10.0f;
+    PlanStep s2 = Step(PlanStepKind::Move, -761.0f, 631.0f, -299.949f);
+    s2.leg = 0;
+    PlanStep s3 = PullStep(-753.840f, {6234, 6212}, ai::kPlanFlagStandPull);
+    s3.leg = 0;
+    s3.x = -753.840f;
+    s3.y = 656.440f;
+    s3.z = -308.980f;
+    s3.radius = 11.6f;
+    PlanStep s4 = Step(PlanStepKind::Move, -746.673f, 687.336f, -317.482f);
+    s4.leg = 0;
+    PlanStep s5 = PullStep(-733.416f, {6212}, ai::kPlanFlagStandPull);
+    s5.leg = 0;
+    s5.x = -733.416f;
+    s5.y = 710.876f;
+    s5.z = -317.977f;
+    s5.radius = 10.0f;
+    PlanStep s6 = PullStep(-691.750f, {6234});
+    s6.leg = 0;
+    s6.x = -691.750f;
+    s6.y = 720.440f;
+    s6.z = -317.980f;
+    s6.radius = 10.0f;
+    PlanStep s7 = Step(PlanStepKind::Move, -664.300f, 697.700f, -331.700f);
+    s7.leg = 1;
+    PlanStep s8 = PullStep(-650.0f, {6200});
+    s8.leg = 1;
+    s8.x = -650.0f;
+    s8.y = 690.0f;
+    s8.z = -331.7f;
+    s8.radius = 10.0f;
+    plan.steps = {s0, s1, s2, s3, s4, s5, s6, s7, s8};
+    return plan;
+}
+
+// The skipped same-pack row and the four-point cap: row [2] is 5 yd from row [1]'s point (its own pack) and is not read; the six
+// farther pull rows give four points at most.
+static DungeonPlan GnomeVetoSkipPlan()
+{
+    DungeonPlan plan;
+    PlanStep s0 = Step(PlanStepKind::Move, 10.0f, 0.0f, 0.0f);
+    s0.leg = 0;
+    PlanStep s1 = PullStep(0.0f, {1234}, ai::kPlanFlagStandPull);
+    s1.leg = 0;
+    s1.y = 0.0f;
+    s1.z = 0.0f;
+    s1.radius = 10.0f;
+    PlanStep s2 = PullStep(-5.0f, {1234});
+    s2.leg = 0;
+    s2.y = 0.0f;
+    s2.z = 0.0f;
+    s2.radius = 10.0f;
+    plan.steps = {s0, s1, s2};
+    for (int i = 0; i < 6; ++i)
+    {
+        PlanStep p = PullStep(20.0f + 20.0f * static_cast<float>(i), {1234});
+        p.leg = 0;
+        p.y = 0.0f;
+        p.z = 0.0f;
+        p.radius = 10.0f;
+        plan.steps.push_back(p);
+    }
+    return plan;
+}
+
+static void TestStandChaseVetoGnomeregan170()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    CHECK(r.state == State::Running);
+    r.standLeashStep = r.step; // the row's pullback went out from the stand this step (ArmStandLeash)
+    CHECK(!StandChaseVetoFor(r).on); // ... and nothing is held until the row's fight has begun
+    r.standChaseFightStep = r.step;   // the party is in the fight (KeepChaseFightStarted)
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on);
+    CHECK(v.x == -761.0f && v.y == 631.0f && v.z == -299.949f);
+    CHECK(v.n == 2); // rows [5] and [6]: not [4] (a move), not the leg-4 rows
+    CHECK(v.px[0] == -733.416f && v.py[0] == 710.876f && v.pz[0] == -317.977f);
+    CHECK(v.px[1] == -691.750f && v.py[1] == 720.440f && v.pz[1] == -317.980f);
+    // Group 13's three Agents (86.6, 84.6, 88.1 yd from the stand, 1.9-3.0 yd from its point): no reach toward them.
+    CHECK(ai::StandChaseVetoed(v, -731.227f, 710.280f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -733.927f, 709.049f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -735.093f, 713.300f, -317.977f));
+    // The spot the tank died at (104.9 yd out), both group-14 units, the 1099b spot and the ramp point 42 yd out.
+    CHECK(ai::StandChaseVetoed(v, -704.2f, 717.6f, -316.8f));
+    CHECK(ai::StandChaseVetoed(v, -687.447f, 719.957f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -696.054f, 720.927f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -740.2f, 694.0f, -316.8f));
+    CHECK(ai::StandChaseVetoed(v, -747.592f, 669.826f, -308.712f));
+    // Free: the row's own pack (26.8 / 29.1 yd), the stand, group 11 (10.7 yd), the ramp point 38 yd out, a spot 45 yd the other way.
+    CHECK(!ai::StandChaseVetoed(v, -753.224f, 655.041f, -308.977f));
+    CHECK(!ai::StandChaseVetoed(v, -754.458f, 657.834f, -308.977f));
+    CHECK(!ai::StandChaseVetoed(v, -761.0f, 631.0f, -299.949f));
+    CHECK(!ai::StandChaseVetoed(v, -758.873f, 640.617f, -304.039f));
+    CHECK(!ai::StandChaseVetoed(v, -748.869f, 666.128f, -307.877f));
+    CHECK(!ai::StandChaseVetoed(v, -761.0f, 586.0f, -299.949f));
+}
+
+static void TestStandChaseVetoOutlivesTheLeash()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadX = -761.0f;
+    f.leadY = 631.0f;
+    f.leadZ = -299.949f;
+    f.anyInCombat = true;
+    KeepChaseFightStarted(r, f);
+    ArmStandLeash(r, f, true);
+    CHECK(StandLeashFor(r).on);
+    CHECK(StandChaseVetoFor(r).on);
+    // 25 yd off the stand for the roam grace: the leash drops (it is the lead bot's roam, its fight is no longer the stand's).
+    Facts roam = f;
+    roam.leadX = -736.0f;
+    roam.anyInCombat = true;
+    StandLeashTick(r, roam, ai::kStandPullRoamGraceMs);
+    CHECK(!StandLeashFor(r).on);
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on && v.n == 2); // the veto outlives it
+    CHECK(v.x == -761.0f && v.y == 631.0f && v.z == -299.949f);
+    CHECK(ai::StandChaseVetoed(v, -731.227f, 710.280f, -317.977f));
+}
+
+static void TestStandChaseVetoOffCases()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    r.standChaseFightStep = r.step; // the row's fight runs: the arming below is what is judged
+    r.standLeashStep = static_cast<std::size_t>(-1);
+    CHECK(!StandChaseVetoFor(r).on);
+    r.standLeashStep = r.step;
+    r.state = State::Paused;
+    CHECK(!StandChaseVetoFor(r).on);
+    r.state = State::Running;
+    ResetStep(r); // clears the row's arming
+    CHECK(r.standLeashStep == static_cast<std::size_t>(-1));
+    CHECK(!StandChaseVetoFor(r).on);
+    r.standLeashStep = r.step;
+    r.standChaseFightStep = r.step;
+    r.step = 4; // the step advanced
+    CHECK(!StandChaseVetoFor(r).on);
+    // The row must be a stand-pull PULL row: a move row, and a pull whose stand row is a pull, are off.
+    Run move = Start(&plan, 4);
+    move.standLeashStep = move.step;
+    move.standChaseFightStep = move.step;
+    CHECK(!StandChaseVetoFor(move).on);
+    Run plain = Start(&plan, 6);
+    plain.standLeashStep = plain.step;
+    plain.standChaseFightStep = plain.step;
+    CHECK(!StandChaseVetoFor(plain).on);
+    // Group 13's row [5]: its stand is row [4]'s point; group 13 is its own pack, group 14 (row [6]) is not.
+    Run next = Start(&plan, 5);
+    next.standLeashStep = next.step;
+    next.standChaseFightStep = next.step;
+    ai::StandChaseVeto const v = StandChaseVetoFor(next);
+    CHECK(v.on);
+    CHECK(v.x == -746.673f && v.y == 687.336f && v.z == -317.482f);
+    CHECK(v.n == 1); // row [6] only: the leg-4 rows are not read
+    CHECK(!ai::StandChaseVetoed(v, -731.227f, 710.280f, -317.977f)); // its own pack
+    CHECK(!ai::StandChaseVetoed(v, -735.093f, 713.300f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -687.447f, 719.957f, -317.977f)); // 67.6 yd: group 14
+    // A later row 5 yd from the current row's point is the same pack (not read); six farther pulls give four points at most.
+    DungeonPlan skip = GnomeVetoSkipPlan();
+    Run skipped = Start(&skip, 1);
+    skipped.standLeashStep = skipped.step;
+    skipped.standChaseFightStep = skipped.step;
+    ai::StandChaseVeto const s = StandChaseVetoFor(skipped);
+    CHECK(s.on && s.n == ai::kStandChaseVetoPoints && ai::kStandChaseVetoPoints == 4u);
+    CHECK(s.px[0] == 20.0f && s.px[3] == 80.0f);
+}
+
+static void TestStandChaseVetoThresholds()
+{
+    ai::StandChaseVeto v;
+    v.on = true;
+    v.n = 1;
+    v.px[0] = 90.0f;
+    // 39.9 yd from the stand is inside the 40 yd edge: free however near the point.
+    CHECK(!ai::StandChaseVetoed(v, 39.9f, 0.0f, 0.0f));
+    // 40.1 yd from the stand and 49.9 from the point: vetoed.
+    CHECK(ai::StandChaseVetoed(v, 40.1f, 0.0f, 0.0f));
+    // 40.1 yd from the stand but 50.1 from the point: free.
+    ai::StandChaseVeto far;
+    far.on = true;
+    far.n = 1;
+    far.px[0] = 90.2f;
+    CHECK(!ai::StandChaseVetoed(far, 40.1f, 0.0f, 0.0f));
+    // Off, and no point at all.
+    ai::StandChaseVeto off;
+    off.n = 1;
+    off.px[0] = 0.0f;
+    CHECK(!ai::StandChaseVetoed(off, 100.0f, 0.0f, 0.0f));
+    v.n = 0;
+    CHECK(!ai::StandChaseVetoed(v, 100.0f, 0.0f, 0.0f));
+}
+
+// gnome-full-1517 r6: the veto never applies before the row's fight has begun. The bound is a fight's, and pre-fight the run's
+// own records are empty (no unit engaged, the pull order not out yet): the tank's ordered pull can select a unit 42 yd off the
+// stand inside a later row's ring, and holding it there would stop the approach that starts the fight. The ramp point here is
+// Gnomeregan's (group 13's ring), the row's own pack's spot.
+static void TestStandChaseVetoStartsOnlyWithTheFight()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    r.standChaseOwnStep = r.step;
+    r.standChaseOwnSpawns = {8801u, 8802u};
+    r.standChaseOwnFormations = {8801u};
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadX = -761.0f;
+    f.leadY = 631.0f;
+    f.leadZ = -299.949f;
+    ArmStandLeash(r, f, true);
+    CHECK(StandLeashFor(r).on);
+    // The pullback is out, the fight has not begun: no veto, so the tank walks the row's ordered pull out to its target 42 yd
+    // off the stand inside group 13's 50 yd ring (the spot it is held on below).
+    CHECK(!StandChaseVetoFor(r).on);
+    // The row's pull target 45 yd out near group 13's point (-746.4, 673.5, -309.5: 45.0 yd from the stand, 39.6 from the
+    // point) and the row's own pack's ramp spot: both walked to, nothing held.
+    CHECK(!StandChaseVetoed(StandChaseVetoFor(r), -746.4f, 673.5f, -309.5f));
+    CHECK(!StandChaseVetoed(StandChaseVetoFor(r), -740.2f, 694.0f, -316.8f));
+    // The party is in the fight: the bound applies, and group 13's Agent, 86 yd out near its point, is held.
+    f.anyInCombat = true;
+    KeepChaseFightStarted(r, f);
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on);
+    CHECK(StandChaseVetoedUnit(v, r, 9001, 9001, false, -731.227f, 710.280f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -746.4f, 673.5f, -309.5f)); // the same 45 yd spot: held once the fight runs
+    // The row's own listed unit at the 42 yd spot is reached to, whatever the fight has recorded so far...
+    CHECK(!StandChaseVetoedUnit(v, r, 8802, 8801, false, -740.2f, 694.0f, -316.8f));
+    // ... and so is the unit the row's own pull took (rowSurvivor: the fight record or joinerPack, published by the host),
+    // which has no spawn or formation of the row's.
+    CHECK(!StandChaseVetoedUnit(v, r, 9002, 9002, true, -731.227f, 710.280f, -317.977f));
+    // A step change starts the next row over: nothing is held until its own fight begins, whatever the last row's fight was.
+    ResetStep(r);
+    CHECK(!StandChaseVetoFor(r).on);
+    r.standLeashStep = r.step;
+    CHECK(!StandChaseVetoFor(r).on);
+}
+
+// gnome-full-1517 r2: the veto never applies to the active row's own units. The facts read resolves the row's own creatures
+// (Run::standChaseOwnSpawns, fx::StandPullOwnSpawnIds) and the policy exempts them by spawn id: the tank must reach its own
+// pack, whatever the distance. Maraudon Orange row 21 owns the dryad pair; their spawns are 59 yd from its stand and 21 yd
+// from the later larva row's point, i.e. inside the veto's ring (the shipped row data).
+static void TestStandChaseVetoOwnUnits()
+{
+    DungeonPlan plan;
+    PlanStep s0 = Step(PlanStepKind::Move, 895.500f, -277.300f, -45.730f);
+    s0.leg = 0;
+    PlanStep s1 = PullStep(905.405f, {11793}, ai::kPlanFlagStandPull);
+    s1.leg = 0;
+    s1.y = -335.444f;
+    s1.z = -49.669f;
+    s1.radius = 5.0f;
+    PlanStep s2 = PullStep(918.644f, {13533});
+    s2.leg = 0;
+    s2.y = -355.717f;
+    s2.z = -50.476f;
+    s2.radius = 5.0f;
+    plan.steps = {s0, s1, s2};
+    Run r = Start(&plan, 1);
+    r.standLeashStep = r.step;
+    r.standChaseFightStep = r.step;
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on && v.n == 1); // the larva row's point
+    // Both dryads at their authored spawns, past the stand's 40 yd edge and within 50 yd of the larva row's point.
+    CHECK(ai::StandChaseVetoed(v, 906.332f, -335.134f, -49.578f));
+    CHECK(ai::StandChaseVetoed(v, 904.478f, -335.754f, -49.760f));
+    // (a) The row's own units (the read resolved their spawns): never vetoed, a 45 yd reach off a later point included.
+    r.standChaseOwnStep = r.step;
+    r.standChaseOwnSpawns = {7001u, 7002u};
+    r.standChaseOwnFormations = {7001u}; // both dryads walk in the formation led by spawn 7001
+    CHECK(!StandChaseVetoedUnit(v, r, 7001, 7001, false, 906.332f, -335.134f, -49.578f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7002, 7001, false, 904.478f, -335.754f, -49.760f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7001, 7001, false, 908.0f, -340.0f, -49.6f));
+    // A member that joins with them in the same formation, with no unit row and no own spawn id of its own (7010): the row's.
+    CHECK(!StandChaseVetoedUnit(v, r, 7010, 7001, false, 908.0f, -340.0f, -49.6f));
+    CHECK(!StandChaseVetoedUnit(v, r, 0, 7001, false, 918.644f, -355.717f, -50.476f));
+    // The larva of the later row at its own point is not the row's, in its own formation or none: still vetoed. A unit with
+    // no spawn id read (a pet) too.
+    CHECK(StandChaseVetoedUnit(v, r, 7003, 7003, false, 918.644f, -355.717f, -50.476f));
+    CHECK(StandChaseVetoedUnit(v, r, 0, 0, false, 918.644f, -355.717f, -50.476f));
+    // A unit the row's fight recorded as its survivor, with no unit row, own spawn or formation of the row's own (a joiner):
+    // reached to at 45 yd off a later point, as long as the record holds it.
+    CHECK(!StandChaseVetoedUnit(v, r, 0, 0, true, 918.644f, -355.717f, -50.476f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7011, 7011, true, 918.644f, -355.717f, -50.476f));
+    // The own sets belong to their step: what was read for another step exempts nothing.
+    Run advanced = r;
+    advanced.step = 2;
+    CHECK(StandChaseVetoedUnit(v, advanced, 7001, 7001, false, 918.644f, -355.717f, -50.476f));
+    // (b) Gnomeregan row [3]: its own pack's spawn ids and formation never cover group 13's Agents at their real coordinates.
+    DungeonPlan gnome = GnomeRampPlan();
+    Run g = Start(&gnome, 3);
+    g.standLeashStep = g.step;
+    g.standChaseFightStep = g.step;
+    g.standChaseOwnStep = g.step;
+    g.standChaseOwnSpawns = {8801u, 8802u};
+    g.standChaseOwnFormations = {8801u};
+    ai::StandChaseVeto const gv = StandChaseVetoFor(g);
+    CHECK(StandChaseVetoOwnUnit(g, 8801, 0, false));
+    CHECK(!StandChaseVetoOwnUnit(g, 9001, 9001, false));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, false, -731.227f, 710.280f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 0, 0, false, -733.927f, 709.049f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, false, -735.093f, 713.300f, -317.977f));
+    // ... and the row's own unit 42 yd out near group 13's point is reached to, as is a formation member of the pack with no
+    // unit row of its own (8803, in the formation led by 8801).
+    CHECK(ai::StandChaseVetoed(gv, -740.2f, 694.0f, -316.8f));
+    CHECK(!StandChaseVetoedUnit(gv, g, 8802, 8801, false, -740.2f, 694.0f, -316.8f));
+    CHECK(!StandChaseVetoedUnit(gv, g, 8803, 8801, false, -740.2f, 694.0f, -316.8f));
+    // A joiner the row's fight recorded (9002, neither a unit row nor 8801's formation) is the row's survivor at that spot and
+    // 45 yd out; the Agent that never joined (9001) stays vetoed.
+    CHECK(!StandChaseVetoedUnit(gv, g, 9002, 9002, true, -740.2f, 694.0f, -316.8f));
+    CHECK(!StandChaseVetoedUnit(gv, g, 9002, 9002, true, -731.227f, 710.280f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, false, -731.227f, 710.280f, -317.977f));
+}
+
 // fu-holdleash: a sweeping hold's own leash on the tank's reach (HoldTankReach): the spot at the origin, the fight edge 14 yd
 // (radius 8 + kHoldLeashOverYd 6), the crew bound 18 yd (radius 8 + kCrewSweepOverYd 10). zf-stairs-2010: the tank's chase
 // followed a Sandfury down the ramp, 50 yd off the spot, while HoldLeashTick's 4 s move order could not keep up.
@@ -45715,6 +46363,88 @@ static void TestStandPullTankWalkDroppedIsGivenBack()
     }
     CHECK(ran == kStandHoldWalkMax);
     CHECK(cap.standHoldReleased && CountEvents(cap, "stand-pull-tank-hold-lifted") == 1);
+}
+
+// #1108 follow-up (review), LOW: a queued stand walk still out when the hold ends (the fight over: ClearStandTankHold) is dropped by the host
+// with `(fail:cancelled)`, and that answer arrives after the hold is gone. It is a walk of the stand's own, never another order's refusal
+// (the straggler note, and for a tank on straggler rung 1 an early summon): nothing changes.
+// Fail-before: the note was StragglerWalkRefused's walk-to-the-lead refusal.
+static void TestStandPullStaleWalkCancelAfterTheHoldEnds()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The fight is over: the hold goes, its sent walk is no longer the hold's.
+    Facts over = fight;
+    over.anyInCombat = false;
+    Tick(r, over);
+    CHECK(r.standHoldStep == static_cast<std::size_t>(-1) && r.standHoldSentWalk.empty());
+    // The dropped walk's answer arrives late.
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "a walk of the tank back to its stand was dropped after its hold ended: nothing to do");
+}
+
+// #1108 follow-up (review), MEDIUM: the hold sends a replacement walk once the stall passes (count 2) while the older one is still queued;
+// the host's LastOrder then answers the older one as Superseded and its own `fail:cancelled` never reaches the refund. The replaced walk is
+// settled by its own outcome instead: its late drop gives one walk back, the hold keeps, and a real refusal of the newest still releases it.
+// Fail-before: the cancel cleared standHoldSentWalk, so the no-path answer was not the hold's and nothing was released.
+static void TestStandPullReplacedWalkIsGivenBack()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The tank is not getting closer: the stall passes and the hold sends its replacement (the same walk, count 2).
+    std::string second;
+    for (int i = 0; i < 8 && second.empty(); ++i)
+        second = Tick(r, fight);
+    CHECK(second == walk && r.standHoldWalkCount == 2);
+    // The older walk's own drop arrives: the hold takes its walk back, nothing is released and the new walk still stands.
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.standHoldWalkCount == 1 && !r.standHoldReleased && StandTankHoldKeeps(r));
+    CHECK(r.standHoldSentWalk == walk && CountEvents(r, "stand-pull-tank-hold-lifted") == 0);
+    CHECK(r.note == "the walk of the tank back to its stand was dropped before it ran (the hold changed): it is sent again");
+    // A real refusal of the newest walk still lets the tank go.
+    OrderRefused(r, walk, "no-path: no path to the point");
+    CHECK(r.standHoldReleased && !StandTankHoldKeeps(r));
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 1);
+}
+
+// #1108: a step change ends the hold (ResetStep) with the walk it sent still queued, and the host's `fail:cancelled` arrives afterwards. The
+// walk is still the stand's own: it settles as such (nothing to do), never as another order's refusal (the straggler note, and for a tank on
+// straggler rung 1 an early summon). Fail-before: ResetStep cleared standHoldLastWalk, so the late drop fell to StragglerWalkRefused.
+static void TestStandPullWalkCancelAfterStepAdvance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The pack is done and the step moves on with the walk still queued: the hold goes, its answer is yet to come.
+    NextStep(r, "pack cleared");
+    CHECK(r.standHoldStep == static_cast<std::size_t>(-1) && r.state == State::Running);
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "a walk of the tank back to its stand was dropped after its hold ended: nothing to do");
 }
 
 // #1108: a tank that opens and stays within kHoldReturnYd (8 yd) of the stand is never walked: the hold "keeps" only a run hold a walk placed,
@@ -66250,6 +66980,7 @@ int main()
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
+    TestFarGhostIsRaisedAndBroughtNotLeftToRunBack();
     TestWipeReturnDoesNotWaitOnLeftOverCombat();
     TestCombatDropThatDoesNotClearPauses();
     TestWipeReturnReplaysTheLiveGraveyardFight();
@@ -66290,6 +67021,7 @@ int main()
     TestStandPullHeldStandStaysRefusedAfterEarlierReads_1104();
     TestStandPullFallbackRereadsTheStandBeforePassing_1104();
     TestStandPullRescueLatchesTheHeldStand_1104();
+    TestStandPullRescueLatchesAnUnreadStand_1104();
     TestStandPullRefusedStandSurvivesResume_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
@@ -66952,6 +67684,12 @@ int main()
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
+    TestStandChaseVetoGnomeregan170();
+    TestStandChaseVetoOutlivesTheLeash();
+    TestStandChaseVetoOffCases();
+    TestStandChaseVetoThresholds();
+    TestStandChaseVetoStartsOnlyWithTheFight();
+    TestStandChaseVetoOwnUnits();
     TestHoldTankReachHoldsPastTheEdge();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
     TestStandLeashGiveUpCountsEachUnitsHpOnce();
@@ -66968,6 +67706,9 @@ int main()
     TestStandPullTankWalkWaitsForTheJoinWindow();
     TestStandPullTankWalkRefusedReleasesTheHold();
     TestStandPullTankWalkDroppedIsGivenBack();
+    TestStandPullStaleWalkCancelAfterTheHoldEnds();
+    TestStandPullReplacedWalkIsGivenBack();
+    TestStandPullWalkCancelAfterStepAdvance();
     TestStandPullTankWithinReturnYdIsNotWalked();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();

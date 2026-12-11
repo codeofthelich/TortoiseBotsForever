@@ -175,7 +175,7 @@ namespace ai
     private:
         std::string Ordered()
         {
-            return OrderedTotemForSlot(AI_VALUE2(std::string, "manual saved string", TotemOrderKey(slot)));
+            return OrderedTotemForSlot(slot, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(slot)));
         }
         int slot;
     };
@@ -287,7 +287,6 @@ namespace ai
         static bool IsAirTotem(std::string const& totemName)
         {
             return totemName == "windfury totem" ||
-                   totemName == "tranquil air totem" ||
                    totemName == "grace of air totem" ||
                    totemName == "grounding totem" ||
                    totemName == "nature resistance totem" ||
@@ -298,7 +297,6 @@ namespace ai
         bool HasAnyAirTotem()
         {
             return AI_VALUE2(bool, "has totem", "windfury totem") ||
-                   AI_VALUE2(bool, "has totem", "tranquil air totem") ||
                    AI_VALUE2(bool, "has totem", "grace of air totem") ||
                    AI_VALUE2(bool, "has totem", "grounding totem") ||
                    AI_VALUE2(bool, "has totem", "nature resistance totem") ||
@@ -464,15 +462,6 @@ namespace ai
         CastGraceOfAirTotemAction(PlayerbotAI* ai) : CastTotemAction(ai, "grace of air totem") {}
     };
 
-    // Turtle custom (25908): threat-reduction air totem, preferred for
-    // caster subgroups when trained. No strategy gate: the air trigger's
-    // subgroup census picks it, the slot check quiets it once down.
-    class CastTranquilAirTotemAction : public CastTotemAction
-    {
-    public:
-        CastTranquilAirTotemAction(PlayerbotAI* ai) : CastTotemAction(ai, "tranquil air totem") {}
-    };
-
     class CastSearingTotemAction : public CastTotemAction
     {
     public:
@@ -614,13 +603,6 @@ namespace ai
         CastEarthquakeAction(PlayerbotAI* ai) : CastSpellAction(ai, "earthquake") {}
     };
 
-    class CastSpiritLinkOnPartyTankAction : public BuffOnTankAction
-    {
-    public:
-        // Tortoise 51363: 10min damage-redistribution link on the tank.
-        CastSpiritLinkOnPartyTankAction(PlayerbotAI* ai) : BuffOnTankAction(ai, "spirit link") {}
-    };
-
     class CastAncestralSwiftnessAction : public CastBuffSpellAction
     {
     public:
@@ -628,12 +610,6 @@ namespace ai
         // reduced); healing unaffected. Pair with Healing Wave via the
         // active-aura consumer trigger.
         CastAncestralSwiftnessAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "ancestral swiftness") {}
-    };
-
-    class CastBloodlustAction : public CastBuffSpellAction
-    {
-    public:
-        CastBloodlustAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "bloodlust") {}
     };
 
     class CastWaterBreathingAction : public CastBuffSpellAction

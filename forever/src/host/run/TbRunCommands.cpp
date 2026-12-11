@@ -485,13 +485,13 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 raidBoss = selection.raidBoss;
         uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
-        std::set<std::uint64_t> handled;
+        PrekillEncounterClaims claims(raid);
         for (PrekillTarget const& target : selection.targets)
         {
-            // A raid kills each row's own creature: one encounter key covers no expansion there, so no row is dropped as
-            // "already handled".
-            if (!raid && target.encounter && !handled.insert(target.encounter).second)
-                continue;   // the encounter's creatures went with the first row of it
+            // A 5-man decides an encounter whole once: a row of one already killed or skipped is left alone. A row the map
+            // could not read decides nothing (it returns below without a claim), so a later row of the encounter still acts.
+            if (!claims.Acts(target.encounter))
+                continue;   // the encounter's creatures went with the row of it that decided them
             uint32 const spawnId = target.spawnId;
             Creature* const creature = map->GetCreatureBySpawnId(spawnId);
             if (!creature)
@@ -500,12 +500,12 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     ++alreadyDead;   // dead, its body gone: the respawn is pending
                 else
                     ++notLoaded;     // not spawned now (unloaded or never loaded): unread, never dead
-                continue;
+                continue;            // no decision for its encounter
             }
             if (!creature->IsAlive())
             {
                 ++alreadyDead;
-                continue;
+                continue;            // no decision for its encounter
             }
             // A boss the row's entry did not name as one (no boss row, no dungeon-boss flag) is still a boss once it is
             // loaded: a raid leaves it alive.
@@ -514,15 +514,13 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 ++raidBoss;
                 continue;
             }
-            // A fight in progress is not the test setup's to take, whoever the creature fights: it is left as it stands.
+            // A fight in progress is not the test setup's to take, whoever the creature fights: it is left as it stands,
+            // and for an encounter the claim below leaves all of it.
             if (creature->IsInCombat())
-            {
                 ++skippedCombat;
-                continue;
-            }
             // A raid kills the row's own creature alone: expanding a row to its encounter could take a boss (the linked
             // twins), and the trash those rows name is what the start would walk into.
-            if (!target.encounter || raid)
+            else if (!target.encounter || raid)
             {
                 // As `.die`: the victim is its own killer, so no tapper is paid (no loot, XP, reputation or honor) and
                 // the death scripts still run. Durability is the core's player-only concern.
@@ -531,35 +529,39 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp): it is not loaded for the run either
                 else
                     ++killed;
-                continue;
             }
-            // An encounter goes whole: a kill of one creature runs its death scripts, and a linked death (the Twin
-            // Emperors) would take a creature no row here lists. Every living creature of it dies through the same path,
-            // so the instance's boss state and its doors follow as in a real kill.
-            std::vector<Creature*> const members = EncounterCreatures(map, creature);
-            bool fight = false;
-            for (Creature* member : members)
-                if (member->IsAlive() && member->IsInCombat())
-                    fight = true;
-            if (fight)
+            else
             {
-                ++skippedCombat;
-                continue;
-            }
-            std::vector<Creature*> alive;
-            for (Creature* member : members)
-                if (member->IsAlive())
-                    alive.push_back(member);
-            for (Creature* member : alive)
-                if (member->IsAlive())
-                    Unit::Kill(member, member, false);
-            for (Creature* member : alive)
-            {
-                if (!member->IsAlive())
-                    ++killed;   // a linked death (the other emperor) counts with the kill that ran it
+                // An encounter goes whole: a kill of one creature runs its death scripts, and a linked death (the Twin
+                // Emperors) would take a creature no row here lists. Every living creature of it dies through the same path,
+                // so the instance's boss state and its doors follow as in a real kill.
+                std::vector<Creature*> const members = EncounterCreatures(map, creature);
+                bool fight = false;
+                for (Creature* member : members)
+                    if (member->IsAlive() && member->IsInCombat())
+                        fight = true;
+                if (fight)
+                    ++skippedCombat;
                 else
-                    ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp): not loaded for the run either
+                {
+                    std::vector<Creature*> alive;
+                    for (Creature* member : members)
+                        if (member->IsAlive())
+                            alive.push_back(member);
+                    for (Creature* member : alive)
+                        if (member->IsAlive())
+                            Unit::Kill(member, member, false);
+                    for (Creature* member : alive)
+                    {
+                        if (!member->IsAlive())
+                            ++killed;   // a linked death (the other emperor) counts with the kill that ran it
+                        else
+                            ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp): not loaded for the run either
+                    }
+                }
             }
+            // Every path that reaches here decided the encounter: killed or skipped whole.
+            claims.Claim(target.encounter);
         }
         handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u)",
             plan->name.c_str(), beforeStep, killed,

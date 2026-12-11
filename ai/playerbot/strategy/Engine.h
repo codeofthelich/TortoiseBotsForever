@@ -183,11 +183,13 @@ namespace ai
 	    virtual ~Engine(void);
 
     protected:
-        bool MultiplyAndPush(NextAction** actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType);
-        bool MultiplyAndPush(const std::vector<NextAction>& actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType);
+        bool MultiplyAndPush(NextAction** actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType, Trigger* source = nullptr);
+        bool MultiplyAndPush(const std::vector<NextAction>& actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType, Trigger* source = nullptr);
         bool Reset();
         void ProcessTriggers(bool minimal);
         void PushDefaultActions();
+        // Drops carried baskets whose source observation is gone (see QueueProvenance.h).
+        void RevalidateQueue();
         void PushAgain(ActionNode* actionNode, float relevance, const Event& event);
         ActionNode* CreateActionNode(const std::string& name);
         virtual Action* InitializeAction(ActionNode* actionNode);
@@ -234,6 +236,7 @@ namespace ai
         void NoteOutcome(Action* action, char result);
         ActionExecutionListeners actionExecutionListeners;
         BotState state;
+        uint32_t tick = 0; // one per DoNextAction/FindReaction pass; basket provenance
         Action* lastExecutedAction;
         std::string lastExecutedTrigger; // event source of lastExecutedAction
         bool inDoNextAction = false;

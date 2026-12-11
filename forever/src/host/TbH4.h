@@ -45,7 +45,8 @@ struct TeleportResult
 // party, a copy another party owns, a full party and every entry refusal are refused before anything changes.
 TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, h3::Rec& rec,
     WorldLocation const* landing = nullptr, bool allowCombat = false, bool allowDeadDestination = false, bool movePet = false,
-    bool joinDestParty = false);
+    bool joinDestParty = false, bool markPractice = true);
+// `markPractice` false (the run's far-ghost rescue, #1045): a revive at the teleport is no test-practice revive, so the bot is not marked as one.
 // #842: the live facts of PlanSummonParty for `bot` summoned next to `caller` (reads only). HandleSummon asks the rule with them before
 // the summon service; TeleportBotNextTo asks it again at the commit point.
 SummonPartyFacts SummonPartyFactsOf(Player* bot, Player* caller);

@@ -1350,6 +1350,18 @@ OrderAnswer DoPartyWide(Party const& ctx, ResolvedParty const& party, std::strin
     return Accept(answer, only.empty() ? "party" : "bot:" + only, answer.bots);
 }
 
+// #1045: a dead bot the run's far-body rescue still owns: the policy's own decision on this tick's facts (RunRec::farRescueOwned,
+// DungeonRun::FarRescueOwned: a body past kReviveBringOutYd by the corpse's own place, a bot-only non-raid party with every slot
+// read, no wipe return, a try left). The rescue raises it BY the teleport to the lead bot; a release here would revive it on the
+// spot, in the pack that killed it (a refused teleport falls through to nothing else). A player's `.tb cmd revive` has none.
+bool FarRescueOwnsBody(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec)
+        return false;
+    std::vector<std::string> const& owned = ctx.runRec->farRescueOwned;
+    return std::find(owned.begin(), owned.end(), bot->GetName()) != owned.end();
+}
+
 // `revive party`: every dead bot releases its spirit (slice 4: inside the instance the core revives it at the entrance, D2), every living member follows the
 // lead. A bot that already released (a ghost) is on its own way back and is left alone. Nothing dead: refused not-dead.
 OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::string const& order, uint32 nowMs)
@@ -1371,6 +1383,13 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
         }
         ++dead;
         if (bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+        {
+            ++ghosts;
+            continue;
+        }
+        // #1045: a body the run's far-body rescue is raising by the teleport to the lead bot (this tick, or a try it still has): a
+        // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
+        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot))
         {
             ++ghosts;
             continue;
@@ -1530,12 +1549,33 @@ void TakeLateFailures(RunRec& rec, uint32 nowMs, std::vector<LateFailure>& out)
         PlayerbotAI* memberAi = member ? AiOf(member) : nullptr;
         return memberAi && ai::SurfacingForBreath(memberAi);
     };
-    auto const lookup = [](ObjectGuid bot, uint32 seq)
+    bool standWalk = false;      // the pending entry is the stand hold's walk back (#1108 follow-up): set before each Settle
+    auto const lookup = [&standWalk](ObjectGuid bot, uint32 seq)
     {
         od::SlotResult r;
         h3::OrderStatus const status = h3::LastOrder(bot);
         if (status.seq > seq)
+        {
+            // #1108 follow-up: a stand walk a newer walk of the hold replaced is superseded the moment the newer one is queued, so LastOrder says
+            // nothing about the older one. A stand walk a newer walk replaced is settled by its own outcome, so its `fail:cancelled` still reaches the
+            // hold and refunds the walk it spent.
+            if (standWalk)
+            {
+                std::string word;
+                if (h3::OrderOutcome(seq, word))
+                {
+                    if (word == "ok")
+                        r.state = od::SlotState::Ok;
+                    else if (word.compare(0, 5, "fail:") == 0)
+                    {
+                        r.state = od::SlotState::Failed;
+                        r.result = word;
+                    }
+                    return r;   // queued, or pending:...: still waiting
+                }
+            }
             r.state = od::SlotState::Superseded;
+        }
         else if (status.seq == seq && status.result == "ok")
             r.state = od::SlotState::Ok;
         else if (status.seq == seq && status.result.compare(0, 5, "fail:") == 0)
@@ -1554,6 +1594,7 @@ void TakeLateFailures(RunRec& rec, uint32 nowMs, std::vector<LateFailure>& out)
                 break;
             }
         std::string failure;
+        standWalk = !rec.run.standHoldLastWalk.empty() && it->order == rec.run.standHoldLastWalk;
         if (od::Settle(*it, nowMs, lookup, failure))
         {
             if (!failure.empty())
