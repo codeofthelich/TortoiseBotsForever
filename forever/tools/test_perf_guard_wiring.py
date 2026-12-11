@@ -130,7 +130,7 @@ class PerfGuardWiring(unittest.TestCase):
         cpp = read(GUARD_CPP)
         work = body(cpp, "void Work(char const* phase")
         self.assertIn("if (!t_inPass || !Recording())", work)   # off/other thread: loads and a return
-        self.assertIn("CloseSpan(NowMs());", work)               # the span that ends is named before the new one
+        self.assertIn("CloseSpan(now);", work)                   # the span that ends is named before the new one
         self.assertIn("thread_local bool t_inPass", cpp)         # a background path query never writes the world thread's mark
         self.assertIn("t_inPass = true;", body(cpp, "PassScope::PassScope()"))
         self.assertIn("t_inPass = false;", body(cpp, "PassScope::~PassScope()"))
@@ -233,7 +233,15 @@ class PerfGuardWiring(unittest.TestCase):
         self.assertIn("TortoiseBots::perfguard::PassScope perfPass;", update)
         self.assertIn("BotMgr::Instance().Update(diff);", update)
         self.assertLess(update.index("PassScope perfPass;"), update.index("BotMgr::Instance().Update(diff);"))
-        self.assertIn('TortoiseBots::perfguard::Work("pass", "services", "");', update)
+        # Every service has its own mark, so `worst=` can name the one that took the pass's time instead of
+        # blaming the last mark the pass set.
+        for service in ("hire", "altbots", "abandoned", "pool-reset", "passing-buffs", "pool-scheduler",
+                        "pool-create", "lineage", "bg", "ahbot", "dashboard", "resistgear", "run",
+                        "hire-companions", "dash-runs", "cmd-maintain", "place", "cmdr-budget", "cmd-feeds",
+                        "cmd-view", "cmd-combat", "raids", "arena", "run-trace", "why-trace",
+                        "decision-capture"):
+            self.assertIn('TortoiseBots::perfguard::Work("pass", "%s", "");' % service, update)
+        self.assertNotIn('Work("pass", "services", "")', update)
 
         botmgr = read(BOTMGR)
         one = body(botmgr, "auto updateOne = ")
@@ -306,7 +314,13 @@ class PerfGuardWiring(unittest.TestCase):
         self.assertIn('created ? "1" : "0"', pure)
         cpp = read(GUARD_CPP)
         self.assertIn("g_counters.BeginPass();", body(cpp, "PassScope::PassScope()"))
-        self.assertIn("g_counters.EndPass(elapsed, g_mark);", body(cpp, "PassScope::~PassScope()"))
+        # The slowest pass keeps its own longest stretch of work, not the mark left at its end.
+        work = body(cpp, "void Work(char const* phase")
+        self.assertIn("NoteMark(now);", work)
+        self.assertIn("g_markStartMs = now;", body(cpp, "PassScope::PassScope()"))
+        self.assertIn("NoteMark(now);", body(cpp, "PassScope::~PassScope()"))
+        self.assertIn("g_counters.EndPass(elapsed);", body(cpp, "PassScope::~PassScope()"))
+        self.assertIn("g_counters.NoteStep(", body(cpp, "void NoteMark(std::int64_t nowMs)"))
         self.assertIn("g_counters.CountStep(step);", body(cpp, "ScopedStep::ScopedStep(char const* step)"))
         self.assertIn("g_ackLimiter.BeginPass();", body(cpp, "PassScope::PassScope()"))
         self.assertIn("TeleportLine(g_mark.bot", body(cpp, "void TeleportStep("))
