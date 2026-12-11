@@ -65,7 +65,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec) | `120` | A walking-back member in a fight of its own gets the tank instead of a pause; the run waits this long with the enemy losing no health. |
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `30` | A revived member starts the walk to the lead bot only this far from it (or at the entrance). |
 | [`AiPlayerbot.DungeonRunResumeLiveGate`](#aiplayerbotdungeonrunresumelivegate) | `1` | The first move after a resume or a wipe return does not walk the party into a live pack: it pauses and names the pack. A safety fix, on by default. |
-| [`AiPlayerbot.DungeonRunStandPullLeash`](#aiplayerbotdungeonrunstandpullleash) | `1` | Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party. |
+| [`AiPlayerbot.DungeonRunStandPullLeash`](#aiplayerbotdungeonrunstandpullleash) | `1` | Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party, and never chases toward the next packs. |
 | [`AiPlayerbot.DungeonRunStandPullLosPause`](#aiplayerbotdungeonrunstandpulllospause) | `0` | A stand-pull row whose stand cannot see the pull's unit is logged, and with `1` pauses instead of the tank walking off the stand to shoot it. |
 | [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
@@ -86,12 +86,13 @@ Keeps bots out of the permanent damage aura of a few creatures.
 <details>
 <summary>How it works in detail</summary>
 
-Two creatures carry a keep-out ring (a third, below, is a mine):
+Three creatures carry a keep-out ring (a fourth, below, is a mine):
 
 | Creature | Where | Keep-out | Tanks |
 | :--- | :--- | :---: | :--- |
 | Creeping Sludge | Maraudon | 8 yards | may stand inside while fighting |
 | Living Poison | Naxxramas | 10 yards | no exception (one hit is lethal) |
+| Sand Vortex | Ruins of Ahn'Qiraj | 8 yards | no exception (a slowed tank cannot anchor the boss) |
 
 - Bots step out of the ring, and a path or a landing point keeps 1 yard more, so a bot does not walk back to the rim.
 - Gap-closer abilities (Charge, Intercept, Feral Charge and the like) refuse a landing point inside the ring.
@@ -100,7 +101,7 @@ Two creatures carry a keep-out ring (a third, below, is a mine):
   and a member held or walked to a point inside it is released, so it casts from where its own step-out put it (`AiPlayerbot.DungeonRunFightTetherYd`).
 - An explicit attack order on that creature is never refused and never set aside.
 
-- Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is kept out of by 12 yards: every bot but a tank in combat steps out of its ring, no landing point of a step-out is inside another mine's ring, and neither the stand-pull leash nor the fight tether walks a member to a point inside a live mine's ring. Unlike the two creatures above, the mine is still an ordinary target.
+- Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is given a keep-out ring of the core's 10-yard trigger plus both units' combat reaches plus 1.5 yards (roughly 13 to 14 yards for a player beside a mine), because the core's range check adds the two reaches. Every bot but a tank in combat steps out of its ring; the tank holds its pack until the walk out of the ring fits in the arming time left (about 2.5 seconds at normal run speed), then steps out before the mine can fire, dragging its target along. No landing point of a step-out is inside another mine's ring, and neither the stand-pull leash nor the fight tether walks a member to a point inside a live mine's ring. follow and chase hold outside a live mine's ring when the bot or its goal stands on that mine's level, and the stand-pull walk is judged by the route it really takes (the navmesh path, or the straight line when none is found), so a walk out of a ring is never refused. Unlike the creatures above, the mine is still an ordinary target. A leash or tether walk already under way is checked again twice a second: a mine that appears on its way, or a re-path after a root, stops the walk.
 
 Off: bots treat the creatures like any other mob.
 
@@ -620,7 +621,7 @@ at least this far away, or within 40 yd of the plan's first point (the entrance 
 
 ### `AiPlayerbot.DungeonRunStandPullLeash`
 Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party.
-**Default:** `1` (it is the fix for the party being pulled off its stand) · **Values:** `0` off (no walk back, no hold), `1` on · **Restart:** not needed (read every tick)
+**Default:** `1` (it is the fix for the party being pulled off its stand) · **Values:** `0` off (no walk back, no hold, no chase bound), `1` on · **Restart:** not needed (read every tick)
 
 <details>
 <summary>How it works in detail</summary>
@@ -635,6 +636,21 @@ tank is under 50% health, when a healer is hit while more than 30 yd from the ta
 (the held tank would leave the adds on them), when the six walks are spent with the tank still off the stand, when the host refuses the walk (the line says so, the run never pauses for it), when the engaged fight has run 90 s, or when the tank stands more than 50 yd from the stand (that fight is not the stand's). A walk the host drops before it runs because the hold changed in between is sent again: it neither counts toward the six walks nor releases the hold. A walk a newer walk replaced before it ran is given back the same way, and a dropped walk that arrives after the hold ended changes nothing. A tank that stays within 8 yd of the stand is not walked.
 While another rule moves the tank in the fight the hold stands aside. The walk back is sent only when nothing else of that tick sent an order. It keeps the tank's pull handoff (its current target, attack target and selection survive the reset the walk makes), and the host drops a queued walk at execution when the hold was released, the step moved on or a newer walk of the hold went out. A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
 (ranged members and healers within 6 yd of the stand) is unchanged.
+
+The tank's reach also has a step-long outer bound. From the row's pullback from the stand, once the row's fight has begun, until the step ends, the tank
+never walks or chases toward a unit more than 40 yd from the stand that is within 50 yd of one of the next four pull or boss rows of the leg: it stands
+where it is, its other actions (its taunt, its target switch, its ranged shot, a dodge) go on, and no movement is added. Before the fight the bound is off:
+the tank walks out to the unit the row's pull selected, wherever it stands. The bound holds whatever the target is: after the hold is lifted, after the
+fight's leash has ended and for a unit running from the fight, which the leash lets the tank go after. A creature of the row's own pack is never held, wherever
+it stands: the bound is about the next packs, and the tank must reach the pack it pulled. The row's own creatures are the ones its authored unit rows name,
+plus the spawns of its entries in its radius that no later row owns, and every member of the formations those creatures walk in (a follower that joins the
+pack without a unit row of its own), i.e. the same set the pack read uses; a unit the row's fight recorded as its own survivor is the row's too, even with no
+spawn or formation of the row's own (a joiner that fought with the pack), and so is every unit the row's own pull selected, from the moment the pull goes
+out. A later row's unit at its own spot (and a pet, which has no spawn or formation) is
+still held. One `[BOT] stand-chase-veto` line per tank per 5 s names the unit and the tank's distance from the stand. Gnomeregan step
+170 (12-09): the tank's hold was lifted 10 s into the fight, it chased the next packs and died 105 yd from the stand with the whole party (a wipe); with the
+bound it stays on the stand's ramp. Maraudon Orange step 171's dryad pair spawns 59 yd from its stand and 21 yd from the later larva row's point: without
+the own-pack rule the bound refused the tank its own dryads.
 
 The opening is logged whatever the key says: `stand-pull-order` when the pullback goes out (where the tank stands and its distance from the stand) and
 `stand-pull-open` on the fight's first tick (the same two numbers), and `stand-pull-tank-hold` for each walk back.

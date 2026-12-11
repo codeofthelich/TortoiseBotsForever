@@ -3007,6 +3007,11 @@ void PlayerbotAI::HandleTeleportAck()
 
     StopMoving();
 
+    // A near teleport in a live fight is the bot's own Blink (TrinityCore moves the caster with a near
+    // teleport) or an encounter moving it: keep the fight. The full reset dropped the target and froze the
+    // bot 1-2 s, so a mage blinked away, stood still, re-picked its target and was caught again.
+    bool const keepFight = bot->IsBeingTeleportedNear() && sServerFacade.IsAlive(bot) && sServerFacade.IsInCombat(bot);
+
 	if (bot->IsBeingTeleportedNear())
 	{
         bot->GetMotionMaster()->InterruptOnTeleport();
@@ -3059,7 +3064,8 @@ void PlayerbotAI::HandleTeleportAck()
         }
 
         // add delay to simulate teleport delay
-        SetAIInternalUpdateDelay(urand(1000, 2000));
+        if (!keepFight)
+            SetAIInternalUpdateDelay(urand(1000, 2000));
 	}
 	else if (bot->IsBeingTeleportedFar())
 	{
@@ -3069,7 +3075,8 @@ void PlayerbotAI::HandleTeleportAck()
         SetAIInternalUpdateDelay(urand(2000, 5000));
 	}
 
-    Reset();
+    if (!keepFight)
+        Reset();
 }
 
 void PlayerbotAI::Reset(bool full)

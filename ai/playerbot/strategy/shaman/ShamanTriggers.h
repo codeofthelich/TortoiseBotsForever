@@ -6,7 +6,6 @@
 #include "playerbot/policy/class/ShamanRecallPolicy.h"
 #include "ShamanTotemGroupPolicy.h"
 #include "playerbot/policy/class/ShamanTankPolicy.h"
-#include "playerbot/policy/class/ShamanSpiritLinkPolicy.h"
 #include "ShamanTotemCommandPolicy.h"
 #include "playerbot/ReadyRebuffPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
@@ -188,8 +187,8 @@ namespace ai
             {
                 // `.bot totem` order wins for the fire slot too; auto/unset
                 // keeps today's spec-row behaviour (searing/magma/etc.).
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(1));
-                std::string ordered = OrderedTotemForSlot(stored);
+                std::string const stored = NormalizeSavedTotemOrder(1, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(1)));
+                std::string const ordered = OrderedTotemForSlot(1, stored);
                 if (!ordered.empty())
                     return !AI_VALUE2(bool, "has totem", ordered.c_str());
                 if (!stored.empty() && stored != "auto")
@@ -319,8 +318,8 @@ namespace ai
                 // Same slot-replacement rule as air/water: a live sibling
                 // quiets the ordered row.
                 // "auto"/unset falls through to the census pick below.
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0));
-                std::string ordered = OrderedTotemForSlot(stored);
+                std::string const stored = NormalizeSavedTotemOrder(0, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0)));
+                std::string const ordered = OrderedTotemForSlot(0, stored);
                 if (!ordered.empty())
                 {
                     if (AI_VALUE2(bool, "has totem", "earthbind totem") ||
@@ -393,15 +392,14 @@ namespace ai
                 // `.bot totem` order wins: explicit totem (or none) for the
                 // air slot decides; auto/unset falls to the census pick.
                 // An ordered totem still replaces the whole slot: a live
-                // Tranquil/Grace quiets an ordered Windfury the same way
-                // (live raid 2026-10-14: ordered windfury re-fired 12x in
-                // 8 min while thrown-off tranquil/grace came and went).
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(3));
-                std::string ordered = OrderedTotemForSlot(stored);
+                // Grace quiets an ordered Windfury the same way (live raid
+                // 2026-10-14: ordered windfury re-fired 12x in 8 min while
+                // thrown-off grace came and went).
+                std::string const stored = NormalizeSavedTotemOrder(3, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(3)));
+                std::string const ordered = OrderedTotemForSlot(3, stored);
                 if (!ordered.empty())
                 {
-                    if (AI_VALUE2(bool, "has totem", "tranquil air totem") ||
-                        AI_VALUE2(bool, "has totem", "grace of air totem") ||
+                    if (AI_VALUE2(bool, "has totem", "grace of air totem") ||
                         AI_VALUE2(bool, "has totem", "windwall totem") ||
                         AI_VALUE2(bool, "has totem", "sentry totem") ||
                         AI_VALUE2(bool, "has totem", "nature resistance totem") ||
@@ -413,23 +411,20 @@ namespace ai
                     return false;
                 // No manual air order: pick by subgroup (totems only reach
                 // our own party). Melee -> windfury; casters/healers ->
-                // tranquil air (Turtle 25908) or grace of air. The trigger
-                // stays shared "air totem" across the three strategy rows;
-                // each action checks its own aura, so the wrong row goes
-                // USELESS and the engine falls through to the right one.
-                // Slot-quiet on EVERY air totem, not just the wanted one:
-                // one air totem replaces another, so a live Tranquil/Grace
+                // grace of air. The trigger stays shared "air totem" across
+                // the air strategy rows; each action checks its own aura, so
+                // the wrong row goes USELESS and the engine falls through to
+                // the right one. Slot-quiet on EVERY air totem, not just the
+                // wanted one: one air totem replaces another, so a live Grace
                 // must stop the Windfury row too (live raid 2026-10-14: the
                 // own-spell check re-fired Windfury 19x in 30 s while the
                 // other air totems came and went). Reactive grounding keeps
                 // its carve-out below so the swap still lands mid fight.
                 std::string want = BestAirTotemForSubgroup(ReadTotemSubgroup(ai, bot),
-                    ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"),
-                    ai->HasSpell("tranquil air totem"));
+                    ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"));
                 if (want.empty())
                     return false;
                 if (AI_VALUE2(bool, "has totem", "windfury totem") ||
-                    AI_VALUE2(bool, "has totem", "tranquil air totem") ||
                     AI_VALUE2(bool, "has totem", "grace of air totem") ||
                     AI_VALUE2(bool, "has totem", "windwall totem") ||
                     AI_VALUE2(bool, "has totem", "sentry totem") ||
@@ -483,8 +478,8 @@ namespace ai
                 // water slot decides; auto/unset falls to the census pick.
                 // Same slot-replacement rule as air: a live sibling quiets
                 // the ordered row (tide keeps its carve-out below).
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(2));
-                std::string ordered = OrderedTotemForSlot(stored);
+                std::string const stored = NormalizeSavedTotemOrder(2, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(2)));
+                std::string const ordered = OrderedTotemForSlot(2, stored);
                 if (!ordered.empty())
                 {
                     if (AI_VALUE2(bool, "has totem", "mana spring totem") ||
@@ -591,30 +586,6 @@ namespace ai
                 return false;
             return ai->HasAura("lightning shield", bot) || ai->HasAura("water shield", bot) ||
                 ai->HasAura("earth shield", bot);
-        }
-    };
-
-    class SpiritLinkOnPartyTankTrigger : public BuffOnTankTrigger
-    {
-    public:
-        SpiritLinkOnPartyTankTrigger(PlayerbotAI* ai) : BuffOnTankTrigger(ai, "spirit link") {}
-        bool IsActive() override
-        {
-            // 10min redistribution link: keep one copy group-wide
-            // and hold it until the tank is low.
-            bool linkUp = false;
-            Group* group = bot->GetGroup();
-            if (group)
-            {
-                for (Player* member : LiveGroupMembers(group))
-                    if (ai->HasAura("spirit link", member, false, true))
-                        linkUp = true;
-            }
-            Unit* target = GetTarget();
-            float health = target ? target->GetHealthPct() : 100.0f;
-            return ShouldSpiritLink(linkUp, BuffOnTankTrigger::IsActive(),
-                ai->IsStateActive(BotState::BOT_STATE_COMBAT),
-                health > 100.0f ? 100 : (unsigned)health, sPlayerbotAIConfig.lowHealth);
         }
     };
 
@@ -818,7 +789,7 @@ namespace ai
             // An ordered earth totem stands for the whole fight, so waiting
             // for an empty slot would mean no Tremor at all: it takes the
             // slot over, and the order gets it back once Tremor is gone.
-            bool orderedEarth = !OrderedTotemForSlot(AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0))).empty();
+            bool orderedEarth = !OrderedTotemForSlot(0, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0))).empty();
             if (!orderedEarth &&
                 (AI_VALUE2(bool, "has totem", "stoneclaw totem") ||
                 AI_VALUE2(bool, "has totem", "stoneskin totem") ||
@@ -1004,12 +975,6 @@ namespace ai
         }
     };
 
-
-    class BloodlustTrigger : public BoostTrigger
-    {
-    public:
-        BloodlustTrigger(PlayerbotAI* ai) : BoostTrigger(ai, "bloodlust") {}
-    };
 
     CAN_CAST_TRIGGER(ChainLightningTrigger, "chain lightning");
 

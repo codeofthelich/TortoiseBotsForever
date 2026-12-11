@@ -194,7 +194,6 @@ namespace ai
                 creators["prayer of mending"] = [](PlayerbotAI* ai) { return new PrayerOfMendingTrigger(ai); };
                 creators["low health loose pack"] = [](PlayerbotAI* ai) { return new LowHealthLoosePackTrigger(ai); };
                 creators["prayer of healing party"] = [](PlayerbotAI* ai) { return new PrayerOfHealingPartyTrigger(ai); };
-                creators["ascendance"] = [](PlayerbotAI* ai) { return new AscendanceTrigger(ai); };
                 // Fade rows arm only while the spell is trained and off
                 // cooldown, instead of queueing an impossible cast every
                 // tick through the 30 s window.
@@ -240,7 +239,6 @@ namespace ai
             {
                 creators["power infusion"] = [](PlayerbotAI* ai) { return new CastPowerInfusionAction(ai); };
                 creators["inner focus"] = [](PlayerbotAI* ai) { return new CastInnerFocusAction(ai); };
-                creators["ascendance"] = [](PlayerbotAI* ai) { return new CastAscendanceAction(ai); };
                 creators["shadow word: pain"] = [](PlayerbotAI* ai) { return new CastPowerWordPainAction(ai); };
                 creators["shadow word: pain on attacker"] = [](PlayerbotAI* ai) { return new CastPowerWordPainOnAttackerAction(ai); };
                 creators["devouring plague on attacker"] = [](PlayerbotAI* ai) { return new CastDevouringPlagueOnAttackerAction(ai); };
@@ -308,8 +306,6 @@ namespace ai
                 creators["starshards"] = [](PlayerbotAI* ai) { return new CastStarshardsAction(ai); };
                 creators["elune's grace"] = [](PlayerbotAI* ai) { return new CastElunesGraceAction(ai); };
                 creators["feedback"] = [](PlayerbotAI* ai) { return new CastFeedbackAction(ai); };
-                creators["symbol of hope"] = [](PlayerbotAI* ai) { return new CastSymbolOfHopeAction(ai); };
-                creators["consume magic"] = [](PlayerbotAI* ai) { return new CastConsumeMagicAction(ai); };
                 creators["chastise"] = [](PlayerbotAI* ai) { return new CastChastiseAction(ai); };
                 creators["shadow word: death"] = [](PlayerbotAI* ai) { return new CastShadowWordDeathAction(ai); };
                 creators["holy fire"] = [](PlayerbotAI* ai) { return new CastHolyFireAction(ai); };

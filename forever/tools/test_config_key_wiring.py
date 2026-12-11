@@ -3,13 +3,15 @@
 
 The generator is run by tools/verify_all.sh (section 8c) and refuses to write a template that advertises a key no
 compiled file consumes. These tests pin the two halves that a plausible mistake would break: the compiled file list
-(read from CMakeLists.txt, never hand kept) and the wired/unread classification that decides what ships.
+(read from CMakeLists.txt, never hand kept) and the wired/unread classification that decides what ships. The merge
+regen step runs tools/verify_config_usage.py --conf on the generated template, so that scope is pinned here too.
 
 Run: python3 -m unittest forever/tools/test_config_key_wiring.py
 """
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -17,6 +19,12 @@ SPEC = importlib.util.spec_from_file_location(
     "gen_aiplayerbot_conf", ROOT / "forever" / "tools" / "gen_aiplayerbot_conf.py")
 GEN = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GEN)
+
+USAGE_SPEC = importlib.util.spec_from_file_location(
+    "verify_config_usage", ROOT / "tools" / "verify_config_usage.py")
+USAGE = importlib.util.module_from_spec(USAGE_SPEC)
+USAGE_SPEC.loader.exec_module(USAGE)
+CONF = ROOT / "forever" / "conf" / "aiplayerbot.conf.dist"
 
 
 class CompiledFileList(unittest.TestCase):
@@ -109,6 +117,27 @@ class Render(unittest.TestCase):
         self.assertIn("| `AiPlayerbot.On` | `1` | bool | yes |", docs)
         self.assertIn("| `AiPlayerbot.Off` | `0` | bool | no |", docs)
         self.assertIn("**not wired**", docs)
+
+
+class ShippedConfigScope(unittest.TestCase):
+    def test_only_active_lines_count_as_shipped(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as fh:
+            fh.write("# AiPlayerbot.Commented = 1\n"
+                     "AiPlayerbot.Shipped = 1\n"
+                     "[section]\n"
+                     "AiPlayerbot.AlsoShipped = 0\n"
+                     "Something = else\n")
+            conf = fh.name
+        self.addCleanup(pathlib.Path(conf).unlink)
+        self.assertEqual(USAGE.shipped_keys(conf),
+                         {"AiPlayerbot.Shipped", "AiPlayerbot.AlsoShipped"})
+
+    def test_the_shipped_config_advertises_no_dead_key(self):
+        # The merge regen step is fatal only for keys the template ships: the loader's legacy reads
+        # that the generator leaves out must not fail it, and a shipped key nothing consumes must.
+        shipped = USAGE.shipped_keys(CONF)
+        self.assertGreater(len(shipped), 0)
+        self.assertEqual(USAGE.check(shipped=shipped), [])
 
 
 class LiveRepository(unittest.TestCase):

@@ -158,6 +158,148 @@ static void TestCompletionMakesDueAtOnce()
     CHECK(!TravelCompletionMakesDueAtOnce(false, false));
 }
 
+static void TestReadyIsTheOwnAiDelayAgainstRealElapsed()
+{
+    // The AI asked for 1600 ms (an instant ability): due at the 400 ms combat
+    // cap, it is a poll until the real elapsed since its last turn reaches it.
+    CHECK(!TurnIsReady(1600, 0));
+    CHECK(!TurnIsReady(1600, 399));
+    CHECK(!TurnIsReady(1600, 1599));
+    CHECK(TurnIsReady(1600, 1600));
+    CHECK(TurnIsReady(1600, 5000));
+    // A short action delay in combat is ready at the 100 ms it asked for.
+    CHECK(TurnIsReady(100, 100));
+    // No brain, or no delay left, is always ready.
+    CHECK(TurnIsReady(0, 0));
+    CHECK(TurnIsReady(0, 5));
+}
+
+static void TestReadyRunsFirstThenNearThenLateness()
+{
+    uint32_t const now = 20000;
+    std::vector<DueTurn> due = {
+        {1, now - 2000, TurnSituation::Normal, true, false},   // very late and near, but a poll
+        {2, now - 100, TurnSituation::Combat, false, true},    // ready, just due
+        {3, now - 300, TurnSituation::Combat, false, true},    // ready, later than 2
+        {4, now - 500, TurnSituation::Combat, true, false},    // near poll
+    };
+    OrderDueTurns(due, now);
+    std::vector<uint32_t> order;
+    for (DueTurn const& t : due)
+        order.push_back(t.guidLow);
+    // Ready first (most overdue relative to tolerance: 3 then 2), then the
+    // near poll, then the far one.
+    CHECK((order == std::vector<uint32_t>{3, 2, 4, 1}));
+}
+
+// The pool pass as BotMgr::Update runs it now, on three bots: always-order
+// bots run whole every pass, then only ready due bots spend a turn (most
+// overdue first), and the due-but-not-ready rest is cheap-polled at its
+// situation cadence without touching its turn clock.
+struct PassBot
+{
+    uint32_t guidLow;
+    uint32_t aiDelayMs;
+    bool alwaysOrder = false;
+    uint32_t lastTurnMs;
+    uint32_t lastPollMs;
+    uint32_t dueMs;
+    uint32_t turns = 0;
+    uint32_t polls = 0;
+};
+
+static PassBot* ByGuid(std::vector<PassBot>& bots, uint32_t guidLow)
+{
+    for (PassBot& b : bots)
+        if (b.guidLow == guidLow)
+            return &b;
+    std::abort();
+}
+
+static void PoolPass(std::vector<PassBot>& bots, uint32_t nowMs, uint32_t diffMs, uint32_t slots)
+{
+    for (PassBot& b : bots)
+        if (b.alwaysOrder)
+        {
+            b.lastTurnMs = b.lastPollMs = nowMs;
+            ++b.turns;
+        }
+
+    std::vector<DueTurn> due;
+    for (PassBot const& b : bots)
+    {
+        if (b.alwaysOrder || !TurnIsDue(nowMs, b.dueMs))
+            continue;
+        DueTurn turn{b.guidLow, b.dueMs, TurnSituation::Combat};
+        uint32_t const sinceLast = b.lastTurnMs ? nowMs - b.lastTurnMs : diffMs;
+        turn.ready = TurnIsReady(b.aiDelayMs, sinceLast);
+        due.push_back(turn);
+    }
+    OrderDueTurns(due, nowMs);
+
+    uint32_t served = 0;
+    size_t i = 0;
+    for (; i < due.size() && due[i].ready; ++i)
+    {
+        if (served == slots)
+            break;
+        PassBot& b = *ByGuid(bots, due[i].guidLow);
+        b.lastTurnMs = b.lastPollMs = nowMs;
+        b.dueMs = nowMs + std::min(b.aiDelayMs, TurnMaxWaitMs(TurnSituation::Combat));
+        ++b.turns;
+        ++served;
+    }
+    for (; i < due.size(); ++i)
+    {
+        PassBot& b = *ByGuid(bots, due[i].guidLow);
+        uint32_t const sincePoll = b.lastPollMs ? nowMs - b.lastPollMs : diffMs;
+        if (sincePoll < TurnMaxWaitMs(TurnSituation::Combat))
+            continue;
+        b.lastPollMs = nowMs;
+        ++b.polls;
+    }
+}
+
+static void TestPollsSpendNoSlotAndKeepTheirClock()
+{
+    uint32_t const origin = 30000;
+    std::vector<PassBot> bots = {
+        {1, 100, false, origin, origin, origin},           // ready now (elapsed 0 < 100? see below)
+        {2, 1600, false, origin - 500, origin - 500, origin - 500}, // 1100 ms still to run
+        {3, 1600, true, origin - 500, origin, origin},     // always-order, same delay
+    };
+    bots[0].lastTurnMs = bots[0].lastPollMs = origin - 200; // elapsed 200 >= its 100 ms delay
+    bots[0].dueMs = origin;
+    bots[1].dueMs = origin;
+    bots[1].lastTurnMs = bots[1].lastPollMs = origin - 500;
+
+    // One slot: the ready bot takes it, the not-ready one keeps its clock and
+    // the always-order bot runs whole despite its delay. The poll that was
+    // already due at its 400 ms cadence runs cheaply, without a turn.
+    PoolPass(bots, origin, 50, 1);
+    CHECK(bots[0].turns == 1);
+    CHECK(bots[1].turns == 0);
+    CHECK(bots[1].polls == 1);
+    CHECK(bots[1].lastTurnMs == origin - 500);
+    CHECK(bots[1].dueMs == origin);
+    CHECK(bots[2].turns == 1);
+
+    // The next pass is another poll for it and still no turn.
+    uint32_t const pollAt = origin + 400;
+    PoolPass(bots, pollAt, 50, 1);
+    CHECK(bots[1].turns == 0);
+    CHECK(bots[1].polls == 2);
+    CHECK(bots[1].lastTurnMs == origin - 500);
+    CHECK(bots[2].turns == 2); // always-order: every pass
+
+    // Round the clock: at its own delay the bot is ready and the very next
+    // pass serves it, so the gap is the delay, not delay + one turn wait.
+    uint32_t const readyAt = origin - 500 + 1600;
+    PoolPass(bots, readyAt, 50, 1);
+    CHECK(bots[1].turns == 1);
+    CHECK(bots[1].lastTurnMs == readyAt);
+}
+
 
 // A pool the way BotManager drives it: each tick collect the due bots, order
 // them, serve as many as the budget allows, and set each served bot's next due
@@ -188,13 +330,18 @@ static void Simulate(std::vector<SimBot>& bots, uint32_t turnsPerTick, uint32_t 
     {
         std::vector<DueTurn> due;
         for (SimBot const& b : bots)
-            if (TurnIsDue(now, b.dueMs))
-                due.push_back({b.guidLow, b.dueMs, b.situation});
+        {
+            if (!TurnIsDue(now, b.dueMs))
+                continue;
+            DueTurn turn{b.guidLow, b.dueMs, b.situation, b.nearPlayer};
+            turn.ready = TurnIsReady(b.aiDelayMs, now - b.lastTurnMs);
+            due.push_back(turn);
+        }
         OrderDueTurns(due, now);
         uint32_t served = 0;
         for (DueTurn const& d : due)
         {
-            if (served++ == turnsPerTick)
+            if (!d.ready || served++ == turnsPerTick)
                 break;
             SimBot& b = *byGuid[d.guidLow];
             uint32_t const gap = now - b.lastTurnMs;
@@ -279,8 +426,10 @@ static void TestUnderloadedPoolRunsOnTime()
     Simulate(bots, 20, 50, 400);
     for (SimBot const& b : bots)
     {
-        // Served at the AI's own delay, rounded up to the next tick.
-        CHECK(b.maxGapMs <= b.aiDelayMs + 50);
+        // Served at the AI's own delay plus at most one pass's contention:
+        // a just-ready bot can queue behind a batch of overdue walkers by
+        // lateness (the turn after it is served at once).
+        CHECK(b.maxGapMs <= b.aiDelayMs + 2 * 50);
         CHECK(b.turns > 0);
     }
 }
@@ -339,6 +488,9 @@ int main()
     TestNearPlayerRunsFirstWithoutStarving();
     TestArrivalMakesDueAtOnce();
     TestCompletionMakesDueAtOnce();
+    TestReadyIsTheOwnAiDelayAgainstRealElapsed();
+    TestReadyRunsFirstThenNearThenLateness();
+    TestPollsSpendNoSlotAndKeepTheirClock();
     TestUnderloadedPoolRunsOnTime();
     TestOverloadedPoolStarvesNobody();
     TestOverloadedNearPoolStarvesNobody();

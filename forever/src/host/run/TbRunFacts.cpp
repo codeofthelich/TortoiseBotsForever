@@ -1976,8 +1976,12 @@ public:
     // matched spawns; of an entry its unit rows name, those alone; of another entry it names, the indexed spawns whose
     // spawn point lies within its radius + kSpawnOwnTolYd that no later step owns), each resolved by spawn id on the map:
     // the formation its creature walks in and whether a member of it is alive (CreatureGroup::HasAliveMembers; a
-    // creature in no group: itself). Map lookups only, no database query.
-    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out) override
+    // creature in no group: itself). Map lookups only, no database query. `spawnIds` gets the picked ids whole, whether or
+    // not the map holds a body of one (the chase veto's exemption is about the spawn, not the body). `formationSpawnIds` gets
+    // the leader's spawn id of each formation a picked spawn walks in (FormationMgr's row for a spawn whose body is gone, the
+    // live group's leader otherwise): the chase veto exempts a pack member that has no unit row of its own.
+    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out,
+        std::vector<std::uint32_t>& spawnIds, std::vector<std::uint32_t>& formationSpawnIds) override
     {
         if (!_c.map)
             return false;
@@ -1998,17 +2002,28 @@ public:
             near.push_back(s);
         }
         DungeonRun::Run const& run = _c.rec->run;
-        std::vector<std::uint32_t> const spawnIds =
-            fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
+        spawnIds = fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
+        auto noteFormation = [&formationSpawnIds](std::uint32_t leaderSpawnId)
+        {
+            if (leaderSpawnId &&
+                std::find(formationSpawnIds.begin(), formationSpawnIds.end(), leaderSpawnId) == formationSpawnIds.end())
+                formationSpawnIds.push_back(leaderSpawnId);
+        };
         for (std::uint32_t spawnId : spawnIds)
+        {
+            if (FormationInfo const* formation = sFormationMgr->GetFormationInfo(spawnId))
+                noteFormation(std::uint32_t(formation->LeaderSpawnId));
             if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
             {
                 fx::StandPullOwnObs o;
                 o.formation = FormationOf(_c, creature);
                 CreatureGroup* const group = creature->GetFormation();
                 o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
+                if (group)
+                    noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
                 out.push_back(o);
             }
+        }
         return !out.empty();
     }
 
@@ -2566,7 +2581,9 @@ void ReadStep(Ctx& c, Facts& f)
     lead.name = c.lead->GetName();
     // The step's OWN fight record (Run::stepOwnFought), one object lookup per recorded guid on the run's map: ReadStep
     // runs every tick, in and out of combat, so a pull row sees a survivor that left the pull scan. A handle past the
-    // lookup cap stays Unknown, which never reads as gone.
+    // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the run's own records
+    // (PublishChaseRowOwn), never from these state reads: an unread or dead unit is as much the row's as a live one.
+    PublishChaseRowOwn(*c.rec);
     if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
     {
         f.stepFightRead = true;
@@ -2809,6 +2826,12 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     if (f.leadAlive)
         f.doors = InstanceDoors(rec.run.plan->map);
     ReadStep(c, f);
+    // The current row's own creatures by spawn id (the chase veto's exemption, Run::standChaseOwnSpawns): the read resolved
+    // them for the run's current pull or boss row.
+    DungeonRun::KeepChaseOwnSpawns(rec.run, f);
+    // ... and whether the row's fight has begun at all: the chase veto bounds a fight's chase, so it stays off until the party
+    // is in it (Run::standChaseFightStep), where the tank may walk its ordered pull out.
+    DungeonRun::KeepChaseFightStarted(rec.run, f);
     // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts, the Turtle glue's call right
     // after the read; #942): units, residue and patrollers of another formation are dropped, the pack's formations are
     // kept for the step. Every other row is left as read.
@@ -2947,6 +2970,13 @@ bool ResolveHandle(ObjectGuid leader, uint64 handle, ObjectGuid& out)
 {
     auto const it = States().find(leader);
     return it != States().end() && it->second.handles.Resolve(handle, out);
+}
+
+void PublishChaseRowOwn(RunRec& rec)
+{
+    ObjectGuid const leader = rec.leader;
+    facts::FillChaseRowOwn(rec.run,
+        [leader](uint64 handle, ObjectGuid& out) { return ResolveHandle(leader, handle, out); }, rec.chaseRowOwn);
 }
 
 void ForgetRun(ObjectGuid leader)

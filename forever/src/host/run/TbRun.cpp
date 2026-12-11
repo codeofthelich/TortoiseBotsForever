@@ -39,6 +39,8 @@
 #include "slice/SliceHybridPolicy.h"
 
 #include "Bag.h"
+#include "Creature.h"
+#include "CreatureGroups.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -2313,6 +2315,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    // The policy records the units this tick's fight took and the pack its pull took as it decides (Run::stepOwnFought,
+    // Run::joinerPack); the map threads' chase veto reads those records as full guids, so they are published here again,
+    // after the only writer that adds to them.
+    PublishChaseRowOwn(rec);
     // The far-body rescue's owned dead (the glue's party revive reads them, TbRunOrders.cpp): the policy's own rule on this tick's facts.
     rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);
     // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
@@ -3940,6 +3946,40 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
     return false;
 }
 
+// gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank: the veto is the tank's own reach bound, a bound member
+// gets false). The key AiPlayerbot.DungeonRunStandPullLeash turns it off with the leash (key 0: no walk back, no hold, no chase
+// bound). A unit of the row's own is never vetoed (its spawn id is one the read resolved for the row, it walks in a
+// formation one of those does, or one of the row's own records names it, DungeonRun::StandChaseVetoOwnUnit): the bound is
+// about the next packs, and the tank must reach its own. Same lock-free read as StandLeashOfMember: the table is written only by
+// the world thread while every map is idle.
+bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out)
+{
+    out = ai::StandChaseVeto();
+    if (!member || !target || !sPlayerbotAIConfig.dungeonRunStandPullLeash)
+        return false;
+    Creature* const creature = target->IsCreature() ? target->ToCreature() : nullptr;
+    std::uint32_t const spawnId = creature ? creature->GetSpawnId() : 0;
+    CreatureGroup* const group = creature ? creature->GetFormation() : nullptr;
+    std::uint32_t const formationSpawnId = group ? std::uint32_t(group->GetLeaderSpawnId()) : 0;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid)
+            continue;
+        ai::StandChaseVeto const veto = DungeonRun::StandChaseVetoFor(rec->run);
+        bool const rowSurvivor = rec->chaseRowOwn.count(target->GetGUID()) != 0;
+        if (!DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, rowSurvivor,
+                target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()))
+            return false;
+        out = veto;
+        return true;
+    }
+    return false;
+}
+
 bool HoldLeashOfTank(Player* tank, ai::HoldTankLeash& out)
 {
     if (!tank)
@@ -3973,27 +4013,48 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
             continue;
         if (rec->leader != guid && !rec->bound.count(guid))
             continue;
-        // The tank (the lead bot) is the anchor, never tethered; a player-led run, or a party with a real player in it, is not the
+        // The facts of the read; ai::FightTetherRunApplies decides on them, this glue only reads each where its lookup lives. The
+        // tank (the lead bot) is the anchor, never tethered; a player-led run, or a party with a real player in it, is not the
         // bot-only run the tether is for; a member the run itself is bringing back after a revive is on the run's own walk.
-        if (rec->leader == guid || IsPlayerLed(*rec) || rec->run.reviveBring.count(member->GetName()) ||
-            BotMgr::Instance().RunningBack(guid) || DungeonRun::LosPullKeepsHold(rec->run))
+        ai::FightTetherRunFacts facts;
+        facts.isLead = rec->leader == guid;
+        facts.playerLed = IsPlayerLed(*rec);
+        facts.reviveBring = rec->run.reviveBring.count(member->GetName()) > 0;
+        facts.runningBack = BotMgr::Instance().RunningBack(guid);
+        facts.losKeepsHold = DungeonRun::LosPullKeepsHold(rec->run);
+        // These need no lookup below: a member the run already holds off is never scanned for a boss tactic.
+        if (facts.isLead || facts.playerLed || facts.reviveBring || facts.runningBack || facts.losKeepsHold)
             return false;
-        // A boss tactic's movement and a breath surfacing own their member's moves.
+        // A boss tactic's movement and a breath surfacing own their member's moves; the breath check clears stale movement state, so
+        // it is asked only when no tactic owns the move (as before).
         PlayerbotAI* const memberAi = PlayerbotAIStorage::Instance().GetAI(member);
-        if (memberAi && (ai::BossMovementOwnedByTactics(memberAi, member) || ai::SurfacingForBreath(memberAi)))
+        facts.tacticsOwnMove = memberAi && ai::BossMovementOwnedByTactics(memberAi, member);
+        if (facts.tacticsOwnMove)
             return false;
+        facts.surfacing = memberAi && ai::SurfacingForBreath(memberAi);
+        if (facts.surfacing)
+            return false;
+        // The party and the lead are the lookups below's: without them the read has no facts to decide on.
         Group* const group = member->GetGroup();
         if (!group)
             return false;
+        facts.hasGroup = true;
+        facts.allBots = true;
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
             if (!BotMgr::Instance().IsBot(slot.guid))
-                return false;
+            {
+                facts.allBots = false;
+                break;
+            }
         Player* const lead = ObjectAccessor::GetPlayer(*member, rec->leader);
         if (!lead || !lead->IsInWorld() || lead->GetMapId() != member->GetMapId())
             return false;
-        bool const leadAlive = lead->IsAlive();
+        facts.leadOnMap = true;
+        facts.memberInCombat = member->IsInCombat();
+        facts.leadAlive = lead->IsAlive();
         // The fight: the lead bot or the member is in combat now (the run's own tick is a second old).
-        if (!member->IsInCombat() && !(leadAlive && lead->IsInCombat()))
+        facts.leadInCombat = facts.leadAlive && lead->IsInCombat();
+        if (!ai::FightTetherRunApplies(facts))
             return false;
         ai::StandPullLeash const leash = DungeonRun::StandLeashFor(rec->run);
         out = ai::FightTether();
@@ -4001,8 +4062,8 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
         out.limitYd = limit;
         // The stand is the anchor while the leash holds the stand's fight: not once the tank's hold on it was released (no unit came to the
         // stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run (the roam grace, 15 s) keeps it.
-        ai::FightTetherAnchor(out, leash.on && !leash.tankReleased, leash.x, leash.y, leash.z, leadAlive, lead->GetPositionX(),
-            lead->GetPositionY(), lead->GetPositionZ());
+        ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased), leash.x, leash.y, leash.z,
+            facts.leadAlive, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
         return true;
     }
     return false;

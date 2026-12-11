@@ -23,6 +23,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace TortoiseBots
@@ -78,6 +79,12 @@ struct RunRec
     // turned back into a party mid-run reads the party rules again (the facts test the group, not this flag alone).
     bool raid = false;
     DungeonRun::Run run;        // the Turtle run: state Running|Paused|Done, phase Begin..Hold, the step index, the note
+    // The current row's own units as full guids: the units its fight took (DungeonRun::Run::stepOwnFought) and the pack its
+    // pull took (Run::joinerPack), published on the world thread by every facts read and again after each policy tick
+    // (TortoiseBots::run::PublishChaseRowOwn). The map threads' chase veto compares a live target's guid against it, since both
+    // records keep the read's handles, which a map thread cannot resolve. The records alone, no unit state read and no lookup
+    // budget: empty between steps and out of the row's records.
+    std::unordered_set<ObjectGuid> chaseRowOwn;
     uint32 startedMs = 0;       // GameTime::GetGameTimeMS() at the start
     uint32 runId = 0;           // TBF-B1 review finding 3: a monotonic id per record (Create assigns it). The provider's run cursor
                                 // keys on it: the start clock is cached per world tick, so a stop + restart in one tick kept the

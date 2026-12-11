@@ -49,11 +49,16 @@ bool ReactionEngine::FindReaction(bool isStunned)
     // Don't find a new reaction if the previous reaction is still running
     if(!IsReacting())
     {
+        ++tick;
         aiObjectContext->Update();
         ai->HandleCommands();
 
         // This will populate the queue to be processed with the reactions that can be triggered
         ProcessTriggers(false);
+        // Same freshness rule as the main engine: a reaction basket whose
+        // trigger no longer holds must not run behind whatever is going on.
+        // Command baskets carry the Command origin and are never dropped here.
+        RevalidateQueue();
 
         ActionBasket* reactionItem = NULL;
 

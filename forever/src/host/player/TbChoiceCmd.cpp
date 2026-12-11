@@ -148,7 +148,7 @@ std::string TotemWords(PlayerbotAI* botAi)
     std::string out;
     for (int slot = 0; slot < 4; ++slot)
     {
-        std::string const stored = ValueOf(botAi, ai::TotemOrderKey(slot));
+        std::string const stored = ai::NormalizeSavedTotemOrder(slot, ValueOf(botAi, ai::TotemOrderKey(slot)));
         out += std::string(slot ? "," : "") + ai::TotemSlotName(slot) + "=" + (stored.empty() ? "none" : stored);
     }
     return out;
