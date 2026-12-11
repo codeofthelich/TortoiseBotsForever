@@ -17,6 +17,12 @@
 // Under load every bot is equally late relative to its tolerance: a fight
 // never waits behind a questing walk, and no bot is skipped for good.
 //
+// A bot is due at its situation cap even while its own AI delay is longer
+// (400 ms combat against a 1.6 s cast or GCD): that due turn is a poll, and a
+// turn spent on it cannot decide anything. Only a bot whose delay has run out
+// since its last turn is ready (TurnIsReady); ready bots run first, and a
+// poll never spends a turn slot or advances the bot's own elapsed time.
+//
 // Pure decision logic, no AI or core types: tested on its own in
 // tools/test_bot_turn_scheduler.cpp. World-thread only, like BotManager.
 
@@ -116,6 +122,17 @@ inline bool TravelCompletionMakesDueAtOnce(bool wasWorking, bool nowExpired)
     return wasWorking && nowExpired;
 }
 
+// Whether a due bot is worth a turn slot: its own AI delay (what it asked to
+// wait before thinking again) has run out since its last turn. The situation
+// cap makes a bot due earlier than that; serving it then only polls. The
+// elapsed passed is the bot's real time since its last turn, the same time
+// its AI is given, so the bot is ready exactly when its delay expires and is
+// served on that pass.
+inline bool TurnIsReady(uint32_t nextThinkMs, uint32_t sinceLastTurnMs)
+{
+    return nextThinkMs <= sinceLastTurnMs;
+}
+
 struct DueTurn
 {
     uint32_t guidLow;
@@ -124,16 +141,26 @@ struct DueTurn
     // Within sight of a real player this pass (BotManager's per-pass cache):
     // served ahead of the rest when the budget cuts the pass.
     bool nearPlayer = false;
+    // The AI's own delay has run out since the bot's last turn (TurnIsReady):
+    // only a ready turn may spend budget. Polls are ordered after them, so a
+    // budgeted pass stops at the first one.
+    bool ready = false;
+    // Became due this pass (a situation change, or its first due): a poll
+    // runs now, at once, as the turn queue would have served it.
+    bool dueAtOnce = false;
 };
 
-// Order due turns with player-visible bots first, then most overdue relative
-// to tolerance: (now - due) / maxWait, compared by cross-multiplication so no
-// floats. Ties go to the more urgent situation, then the lower guid
-// (deterministic). Distant bots keep today's order inside their group.
+// Order due turns with the ready ones first, then player-visible bots, then
+// most overdue relative to tolerance: (now - due) / maxWait, compared by
+// cross-multiplication so no floats. Ties go to the more urgent situation,
+// then the lower guid (deterministic). Distant bots keep today's order inside
+// their group.
 inline void OrderDueTurns(std::vector<DueTurn>& due, uint32_t nowMs)
 {
     std::sort(due.begin(), due.end(), [nowMs](DueTurn const& a, DueTurn const& b)
     {
+        if (a.ready != b.ready)
+            return a.ready > b.ready;
         if (a.nearPlayer != b.nearPlayer)
             return a.nearPlayer > b.nearPlayer;
         uint64_t const lateA = static_cast<uint32_t>(nowMs - a.dueMs);

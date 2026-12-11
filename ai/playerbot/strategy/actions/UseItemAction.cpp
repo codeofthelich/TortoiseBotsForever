@@ -353,26 +353,25 @@ bool UseAction::UseItemInternal(Player* requester, uint32 itemId, Unit* unit, Ga
         }
     }
 
-    // If bot has no item cheat (or other conditions) it needs to own the item to cast
+    // The core's item cast takes an owned Item* even when the item cheat waives ownership
+    // (TbItemCast.h: a cast with no cast item is not ported), and without one it cannot start.
+    // Look the copy up either way; only fail here when the item is required and missing.
     Item* itemUsed = nullptr;
-    if (RequiresItemToUse(proto, ai, bot))
+    std::list<Item*> items = AI_VALUE2(std::list<Item*>, "inventory items", ChatHelper::formatQItem(itemId));
+    if (!items.empty())
     {
-        std::list<Item*> items = AI_VALUE2(std::list<Item*>, "inventory items", ChatHelper::formatQItem(itemId));
-        if (!items.empty())
+        itemUsed = items.front();
+    }
+    else if (RequiresItemToUse(proto, ai, bot))
+    {
+        if (verbose)
         {
-            itemUsed = items.front();
+            std::map<std::string, std::string> replyArgs;
+            replyArgs["%item"] = ChatHelper::formatItem(proto);
+            ai->TellPlayerNoFacing(requester, BOT_TEXT2("use_command_item_not_owned", replyArgs), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false);
         }
-        else
-        {
-            if (verbose)
-            {
-                std::map<std::string, std::string> replyArgs;
-                replyArgs["%item"] = ChatHelper::formatItem(proto);
-                ai->TellPlayerNoFacing(requester, BOT_TEXT2("use_command_item_not_owned", replyArgs), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false);
-            }
 
-            return false;
-        }
+        return false;
     }
 
     // Check for items that give quests on use (must have item in inventory)
@@ -796,7 +795,9 @@ bool UseItemIdAction::isPossible()
         return false;
     }
 
-        if (!ai->HasCheat(BotCheatMask::item) && !bot->HasItemCount(itemId, 1))
+    // Execute casts through the core's item cast, which needs an owned Item* (the item
+    // cheat cannot supply one), so ownership is what makes the use possible, cheat or not.
+    if (!bot->HasItemCount(itemId, 1))
     {
         if (getName() == "healing potion")
             sLog.outDebug("healing potion isPossible=false (no item count) bot=%s itemId=%u", std::string(bot->GetName()).c_str(), itemId);

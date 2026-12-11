@@ -1,5 +1,4 @@
 #include "playerbot/playerbot.h"
-#include "playerbot/BoostReadinessPolicy.h"
 #include "PriestTriggers.h"
 #include "PriestActions.h"
 #include "PriestMultipliers.h"
@@ -57,23 +56,6 @@ bool PrayerOfMendingTrigger::IsActive()
             return false;
 
     return true;
-}
-
-// BuffTrigger proves the spell is trained and the aura missing; it cannot
-// see the capstone's cooldown, and the 5-min cooldown must not fire on the
-// first quiet combat tick. Someone must actually need healing.
-bool AscendanceTrigger::IsActive()
-{
-    if (!BuffTrigger::IsActive())
-        return false;
-
-    uint32 spellId = AI_VALUE2(uint32, "spell id", spell);
-    return ai::HealBoostReady(spellId != 0, spellId && sServerFacade.IsSpellReady(bot, spellId),
-        AI_VALUE2(bool, "trigger active", "party member critical health") ||
-        AI_VALUE2(bool, "trigger active", "party member low health") ||
-        AI_VALUE2(bool, "trigger active", "critical health") ||
-        AI_VALUE2(bool, "trigger active", "low health"),
-        AI_VALUE2(bool, "trigger active", "medium group heal setting"));
 }
 
 bool PrayerOfHealingPartyTrigger::IsActive()

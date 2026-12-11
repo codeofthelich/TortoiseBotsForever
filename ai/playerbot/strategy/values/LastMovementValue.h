@@ -140,6 +140,16 @@ namespace ai
         }
 
         void setPath(TravelPath path) { lastPath = path; }
+
+        // The bot was moved somewhere its route was not planned from (a teleport): the stored leg and the cache that
+        // seeds a rebuild are geometry from the old position, and ResolveMovePath keeps a leg whose END still matches
+        // the same destination, so the next travel turn would replay it and walk the bot back along it. The rest of the
+        // movement memory (flee failures, timers, follow, the transport leg) is not stale and stays.
+        void ClearRoute()
+        {
+            lastPath.clear();
+            routeCache = TravelRouteCacheEntry();
+        }
     public:
         std::vector<uint32> taxiNodes;
         ObjectGuid taxiMaster;

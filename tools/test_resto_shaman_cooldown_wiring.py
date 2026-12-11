@@ -1,8 +1,8 @@
 """Resto shaman cooldown rows (combat-t5, spec section 5 T5).
 
-S1: Spirit Link fires only when the tank is low (low-health save, not a pull
-buff); S2: Ancestral Swiftness has no row on ForeverCore (no shaman ability
-carries the name), so the Restoration kit never offers it.
+Ancestral Swiftness has no row on ForeverCore (no shaman ability carries the
+name), so the Restoration kit never offers it; Earth Shield never goes on
+another party member and Water Shield stays on the resto bars.
 
 Run: python3 -m unittest tools/test_resto_shaman_cooldown_wiring.py
 """
@@ -22,14 +22,6 @@ def rows(path):
 
 
 class RestoShamanCooldownWiringTest(unittest.TestCase):
-    def test_spirit_link_gated_row(self):
-        combat = rows("RestorationShamanStrategy.cpp")
-        self.assertIn(
-            ("spirit link on party tank", "spirit link on party tank", "ACTION_CRITICAL_HEAL + 2"),
-            combat)
-        triggers = (SHAMAN / "ShamanTriggers.h").read_text()
-        self.assertIn("ShouldSpiritLink", triggers)
-
     def test_ancestral_swiftness_has_no_forever_row(self):
         combat = rows("RestorationShamanStrategy.cpp")
         self.assertEqual(

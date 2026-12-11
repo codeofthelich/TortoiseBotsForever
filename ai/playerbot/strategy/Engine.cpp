@@ -308,6 +308,7 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     Player* const tickBot = ai->GetBot();
     if (!tickBot)
         return false;
+    ++tick;
     uint32_t const tickMapId = tickBot->GetMapId();
     TransitionTracker::Event const transition = transitions.Update(tickBot->IsInWorld(),
         tickBot->IsBeingTeleported(), tickMapId,
@@ -340,6 +341,12 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     TortoiseBots::perfguard::Work("engine", "triggers", "");
     ProcessTriggers(minimal);
     PushDefaultActions();
+
+    // A basket carried from an earlier tick may describe a world that is gone: keep a trigger
+    // basket only while its source trigger is still active now, and a default only if this tick's
+    // PushDefaultActions re-pushed it. Chains and orders stay until expiry. Runs before the why
+    // snapshot so the trace does not list a candidate this tick already dropped.
+    RevalidateQueue();
 
     // `.bot why`: the tick's candidate set, taken before the loop so the work
     // the loop pushes itself (continuers, prerequisite requeues) is not
@@ -645,7 +652,8 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                         if (dropStamp && ai::TotemDropFresh(dropStamp->Get(), time(0)))
                         {
                             queue.Push(new ActionBasket(actionNode,
-                                relevance > 1.0f ? relevance - 1.0f : relevance, false, event));
+                                relevance > 1.0f ? relevance - 1.0f : relevance, false, event,
+                                Origin::TotemRerun, WorldTimer::getMSTime(), tick));
                             actionNode = nullptr;
                         }
                     }
@@ -752,9 +760,11 @@ ActionNode* Engine::CreateActionNode(const std::string& name)
     return new ActionNode(name);
 }
 
-bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType)
+bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType, Trigger* source)
 {
     bool pushed = false;
+    Origin const origin = OriginFromPushType(pushType);
+    uint32_t const nowMs = WorldTimer::getMSTime();
     if (actions)
     {
         for (int j=0; actions[j]; j++)
@@ -790,7 +800,7 @@ bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool sk
                 if (shouldPush)
                 {
                     LogAction("PUSH:%s - %f (%s) src=%s", actionNode->getName().c_str(), k, pushType, event.getSource().c_str());
-                    queue.Push(new ActionBasket(actionNode, k, skipPrerequisites, event));
+                    queue.Push(new ActionBasket(actionNode, k, skipPrerequisites, event, origin, nowMs, tick, source));
                     pushed = true;
                 }
                 else
@@ -809,7 +819,7 @@ bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool sk
 }
 
 bool Engine::MultiplyAndPush(const std::vector<NextAction>& actions, float forceRelevance,
-                             bool skipPrerequisites, const Event& event, const char* pushType)
+                             bool skipPrerequisites, const Event& event, const char* pushType, Trigger* source)
 {
     NextAction** compatibleActions = new NextAction*[actions.size() + 1];
     size_t index = 0;
@@ -817,7 +827,7 @@ bool Engine::MultiplyAndPush(const std::vector<NextAction>& actions, float force
         compatibleActions[index++] = new NextAction(action);
 
     compatibleActions[index] = NULL;
-    return MultiplyAndPush(compatibleActions, forceRelevance, skipPrerequisites, event, pushType);
+    return MultiplyAndPush(compatibleActions, forceRelevance, skipPrerequisites, event, pushType, source);
 }
 
 ActionResult Engine::ExecuteAction(const std::string& name, Event& event)
@@ -854,7 +864,7 @@ ActionResult Engine::ExecuteAction(const std::string& name, Event& event)
                     bool executionResult = ListenAndExecute(action, event);
 // E2E green: pmo stub
 
-                    MultiplyAndPush(action->getContinuers(), 0.0f, false, event, "default");
+                    MultiplyAndPush(action->getContinuers(), 0.0f, false, event, "cont");
                     actionResult = executionResult ? ACTION_RESULT_OK : ACTION_RESULT_FAILED;
                     botdiag::CountAction(ai->GetBot() ? ai->GetBot()->GetClass() : 0, action->getName().c_str(), executionResult);
                 }
@@ -887,7 +897,8 @@ bool Engine::QueueAction(const std::string& name, float relevance, const Event& 
         return false;
     }
 
-    queue.Push(new ActionBasket(actionNode, relevance, false, event));
+    queue.Push(new ActionBasket(actionNode, relevance, false, event, Origin::Explicit,
+        WorldTimer::getMSTime(), tick));
     return true;
 }
 
@@ -1064,7 +1075,8 @@ void Engine::ProcessTriggers(bool minimal)
                 if (beginMs && ai::ForceRebuffPending(beginMs, WorldTimer::getMSTime()))
                     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff proposed")->Set(true);
             }
-            MultiplyAndPush(node->getHandlers(), 0.0f, false, event, "trigger");
+            MultiplyAndPush(node->getHandlers(), 0.0f, false, event,
+                trigger->IsExternalEvent() ? "command" : "trigger", trigger);
             LogAction("T:%s src=%s", trigger->getName().c_str(), event.getSource().c_str());
         }
     }
@@ -1084,6 +1096,27 @@ void Engine::PushDefaultActions()
         MultiplyAndPush(strategy->getDefaultActions(state), 0.0f, false, Event(), "default");
         MultiplyAndPush(strategy->getDefaultActions(), 0.0f, false, Event(), "default");
     }
+}
+
+void Engine::RevalidateQueue()
+{
+    // One IsActive() per trigger per sweep: several rows can push the same
+    // trigger's actions, and an active check is not necessarily cheap.
+    std::unordered_map<Trigger*, bool> active;
+    queue.RemoveIf([&](ActionBasket* basket)
+    {
+        bool const seenThisTick = basket->getLastSeenTick() >= tick;
+        bool sourceActive = false;
+        if (!seenThisTick && basket->getOrigin() == Origin::Trigger)
+        {
+            Trigger* const source = basket->getSource();
+            std::unordered_map<Trigger*, bool>::iterator found = active.find(source);
+            if (found == active.end())
+                found = active.emplace(source, source && source->IsActive()).first;
+            sourceActive = found->second;
+        }
+        return !BasketSurvivesRevalidation(basket->getOrigin(), seenThisTick, sourceActive);
+    });
 }
 
 std::string Engine::ListStrategies()

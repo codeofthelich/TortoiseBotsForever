@@ -30,6 +30,7 @@ Priests select healing spells based on health bands (bands follow [Combat settin
 - **Low (20–50%):** *Power Word: Shield* + *Penance* (Discipline) + *Greater Heal* (+ *Heal* / *Lesser Heal* fallbacks at low level). The same heavy-damage and low-mana pace rule as the medium band applies here, so the pick never downgrades from fast *Flash Heal* to a slow cast as the bar crosses the band line; loose mobs on non-tanks keep *Flash Heal* ahead.
 - **Medium (50–70%):** *Power Word: Shield* + *Greater Heal* / *Heal* / *Lesser Heal* by deficit (Holy also uses *Renew* for light wounds). Heavy incoming damage (the bar would leave the band before a slow cast lands) switches the pick to fast *Flash Heal* while the healer's mana is comfortable; a low-mana healer keeps the efficient heals unless the member is about to fall into the critical band.
 - **Almost-Full (70–90%):** *Renew* (Discipline shields first). The tank also keeps its own *Renew* whenever it is below the almost-full line, even while another member is more wounded and owns the party-wide HoT row.
+- The same ladder covers the priest's own health, not only party members: at or below the low line the healer shields itself before starting the cast-time heal, and *Desperate Prayer* still sits above the shield at critical health. *Weakened Soul* (15 seconds) spaces the self-shield out; while it is up the band falls through to the direct heals as usual.
 - **Tank Prayer:** *Prayer of Mending* is placed on the main tank whenever the party has no copy of it out; the prayer heals the next damage the tank takes and then jumps to another member.
 - **Multiple Injured:** *Prayer of Healing* when 3 or more members of the priest's own party within 30 yards are hurt at or below 70%. The spell only reaches the priest's party, so hurt raid members in other parties do not trigger it.
 
@@ -64,7 +65,7 @@ The bot verifies that the target does not have the *Weakened Soul* debuff before
 ## Custom abilities
 
 - **Chastise:** a ranged disorient at interrupt priority, used to stop enemy casters.
-- **Ascendance:** Not on ForeverCore yet.
+- **Ascendance:** Not on ForeverCore yet; no priest ability carries the name, so the kit has no row.
 
 ---
 

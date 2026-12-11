@@ -487,21 +487,6 @@ namespace ai
         CastRiposteAction(PlayerbotAI* ai) : CastComboAction(ai, "riposte") {}
     };
 
-    class CastSurpriseAttackAction : public CastComboAction
-    {
-    public:
-        CastSurpriseAttackAction(PlayerbotAI* ai) : CastComboAction(ai, "surprise attack") {}
-    };
-
-    class CastNoxiousAssaultAction : public CastComboAction
-    {
-    public:
-        // Tortoise 52714: +30% AP strike that also fires main- and off-hand
-        // poisons (core OnAfterHit). Combo-gated like other strikes; poison
-        // presence only scales value, absence must not block the strike.
-        CastNoxiousAssaultAction(PlayerbotAI* ai) : CastComboAction(ai, "noxious assault") {}
-    };
-
     class CastGougeAction : public CastComboAction
     {
     public:

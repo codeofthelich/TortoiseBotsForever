@@ -38,25 +38,17 @@ paladin,raid greater blessing,pseudo-action: its Execute picks the ordered or be
 paladin,raid greater blessing on party,pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)
 paladin,righteous defense,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
 paladin,sanctity aura,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
-priest,ascendance,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
-priest,consume magic,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
-priest,symbol of hope,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 rogue,envenom,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
 rogue,mark for death,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
-rogue,noxious assault,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 rogue,shadow of death,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
 rogue,smoke bomb,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
-rogue,surprise attack,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 shaman,ancestral swiftness,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
-shaman,bloodlust,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 shaman,cleansing totem,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 shaman,earthquake,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
 shaman,earthshaker slam,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
 shaman,elemental mastery,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 shaman,lightning strike,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
-shaman,spirit link,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 shaman,totemic slam,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
-shaman,tranquil air totem,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 warlock,choice pet,pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)
 warlock,create soul shard,the spell exists on Forever but no trainer teaches it; isPossible() stays false and Drain Soul is the harvest path (WarlockActions.h)
 warlock,curse of agony,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up

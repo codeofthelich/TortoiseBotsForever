@@ -75,7 +75,6 @@ Shamans maintain 4-element totem sets tailored to group composition:
 - **Lightning Strike:** Not on ForeverCore yet; no class can learn it there, so the Enhancement and tank kits have no row.
 - **Elemental Mastery:** Not on ForeverCore yet; no shaman ability carries the name, so the kit has no row.
 - **Totemic Slam:** Not on ForeverCore yet; the name is absent, so there is no row or action node.
-- **Spirit Link:** Not on ForeverCore yet.
 - **Ancestral Swiftness:** Not on ForeverCore yet; the name is absent, so the Restoration kit has no row.
 - **Bloodlust:** Not on ForeverCore yet.
 - **Earthshaker Slam:** Not on ForeverCore yet; the shaman tank kit has no taunt, so its lost-aggro answer is *Earth Shock*.

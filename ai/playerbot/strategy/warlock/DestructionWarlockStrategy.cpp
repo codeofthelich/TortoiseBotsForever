@@ -338,6 +338,9 @@ void DestructionWarlockPetPveStrategy::InitCombatTriggers(std::list<TriggerNode*
 {
     DestructionWarlockPetStrategy::InitCombatTriggers(triggers);
     WarlockPetPveStrategy::InitCombatTriggers(triggers);
+    // Same combat recovery as affliction: summon the spec Imp when petless,
+    // never swap the demon that is already out.
+    WarlockPetPveStrategy::InitSummonTriggers(triggers);
 }
 
 void DestructionWarlockPetPveStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)

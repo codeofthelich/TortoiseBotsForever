@@ -12,6 +12,7 @@
     } \
 } while (0)
 
+using ai::NormalizeSavedTotemOrder;
 using ai::NormalizeTotemOrder;
 using ai::OrderedTotemForSlot;
 using ai::ParseTotemDropMode;
@@ -67,14 +68,19 @@ int main()
     CHECK(NormalizeTotemOrder(3, "auto", valid) == "auto" && valid);
     CHECK(NormalizeTotemOrder(3, "none", valid) == "" && valid);
     CHECK(NormalizeTotemOrder(3, "windfury totem", valid) == "windfury totem" && valid);
-    CHECK(NormalizeTotemOrder(3, "tranquil air totem", valid) == "tranquil air totem" && valid);
+    CHECK(NormalizeTotemOrder(3, "grace of air totem", valid) == "grace of air totem" && valid);
     CHECK(NormalizeTotemOrder(2, "mana spring totem", valid) == "mana spring totem" && valid);
     CHECK(NormalizeTotemOrder(0, "strength of earth totem", valid) == "strength of earth totem" && valid);
     CHECK(NormalizeTotemOrder(1, "searing totem", valid) == "searing totem" && valid);
     CHECK(NormalizeTotemOrder(2, "mana spring", valid) == "mana spring totem" && valid);
     CHECK(NormalizeTotemOrder(3, "windfury", valid) == "windfury totem" && valid);
-    CHECK(NormalizeTotemOrder(3, "tranquil air", valid) == "tranquil air totem" && valid);
+    CHECK(NormalizeTotemOrder(3, "grace of air", valid) == "grace of air totem" && valid);
     CHECK(NormalizeTotemOrder(0, "strength of earth", valid) == "strength of earth totem" && valid);
+    // A totem no Forever shaman can train is refused like any unknown name.
+    NormalizeTotemOrder(3, "tranquil air", valid);
+    CHECK(!valid);
+    NormalizeTotemOrder(3, "tranquil air totem", valid);
+    CHECK(!valid);
     // Cross-slot totem rejected: windfury is not a water totem.
     NormalizeTotemOrder(2, "windfury totem", valid);
     CHECK(!valid);
@@ -88,10 +94,32 @@ int main()
     std::puts("  [PASS] orders validate per slot, cross-slot and unknown rejected");
 
     // Explicit orders win; auto/none fall back to the subgroup pick.
-    CHECK(OrderedTotemForSlot("windfury totem") == "windfury totem");
-    CHECK(OrderedTotemForSlot("auto") == "");
-    CHECK(OrderedTotemForSlot("") == "");
+    CHECK(OrderedTotemForSlot(3, "windfury totem") == "windfury totem");
+    CHECK(OrderedTotemForSlot(3, "auto") == "");
+    CHECK(OrderedTotemForSlot(3, "") == "");
     std::puts("  [PASS] explicit orders win, auto falls back");
+
+    // A saved order for a totem this data no longer offers (Tranquil Air was
+    // trainable on the Turtle data) is no order: the slot keeps its normal
+    // choice instead of pinning every air totem to one the bot cannot cast.
+    CHECK(NormalizeSavedTotemOrder(3, "tranquil air totem") == "auto");
+    CHECK(OrderedTotemForSlot(3, "tranquil air totem") == "");
+    CHECK(NormalizeSavedTotemOrder(1, "cleansing totem") == "auto");
+    // Nothing else changes: a current name, none and auto read back as stored.
+    CHECK(NormalizeSavedTotemOrder(3, "grace of air totem") == "grace of air totem");
+    CHECK(NormalizeSavedTotemOrder(3, "auto") == "auto");
+    CHECK(NormalizeSavedTotemOrder(3, "") == "");
+    CHECK(OrderedTotemForSlot(3, "grace of air totem") == "grace of air totem");
+    // The slot rules read the same normalized value: the retired name blocks
+    // nothing, a current order still owns its slot.
+    std::string const retired[4] = {"", "auto", "", "tranquil air totem"};
+    CHECK(!ai::TotemBlockedBySlotOrder("windfury totem", retired));
+    CHECK(!ai::TotemBlockedBySlotOrder("grace of air totem", retired));
+    CHECK(!ai::TotemBlockedBySlotOrder("grounding totem", retired));
+    std::string const ordered[4] = {"", "auto", "", "grace of air totem"};
+    CHECK(ai::TotemBlockedBySlotOrder("windfury totem", ordered));
+    CHECK(!ai::TotemBlockedBySlotOrder("grace of air totem", ordered));
+    std::puts("  [PASS] a saved retired totem reads as auto, a live order still binds");
 
     // Auto rows: combat or the pre-pull window; never OOC otherwise.
     // auto and prepull share the rule (owner decision 2026-10-21: no totems
@@ -168,7 +196,7 @@ int main()
         CHECK(!ai::TotemBlockedBySlotOrder("strength of earth totem", orders));
         CHECK(ai::TotemBlockedBySlotOrder("earthbind totem", orders));
         CHECK(!ai::TotemBlockedBySlotOrder("tremor totem", orders));
-        CHECK(ai::TotemBlockedBySlotOrder("tranquil air totem", orders));
+        CHECK(ai::TotemBlockedBySlotOrder("grace of air totem", orders));
         CHECK(!ai::TotemBlockedBySlotOrder("magma totem", orders));
         CHECK(!ai::TotemBlockedBySlotOrder("mana spring totem", orders));
     }

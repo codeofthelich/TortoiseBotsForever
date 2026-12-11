@@ -12,10 +12,14 @@
 # clears the list; git's merge conflict for the path is resolved at that point, not before.
 #
 # If the pending path cannot be written the driver also exits non-zero, so the merge stops instead of
-# silently keeping our version.
+# silently keeping our version. It runs with set -eu, so a missing argument or a git command it cannot
+# complete stops the merge too, never a partial record.
 
-ours=$2
-path=$4
+set -eu
+
+ours=${2:-}
+theirs=${3:-}
+path=${4:-}
 
 if [ -z "$path" ]; then
     echo "tbf-regen: merge driver called without a path" >&2
@@ -34,7 +38,7 @@ ours_hash=$(git hash-object -- "$ours") || {
     echo "tbf-regen: $path: cannot hash our version" >&2
     exit 1
 }
-theirs_hash=$(git hash-object -- "$3") || {
+theirs_hash=$(git hash-object -- "$theirs") || {
     echo "tbf-regen: $path: cannot hash their version" >&2
     exit 1
 }

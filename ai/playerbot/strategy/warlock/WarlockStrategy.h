@@ -202,6 +202,11 @@ namespace ai
     public:
         static void InitCombatTriggers(std::list<TriggerNode*>& triggers);
         static void InitNonCombatTriggers(std::list<TriggerNode*>& triggers);
+        // The summon ladder the PvE upkeep uses (spec pick, then the
+        // shardless Voidwalker and Imp fallbacks); the affliction and
+        // destruction kits also run it in combat. Demonology keeps its own
+        // Fel Domination recovery.
+        static void InitSummonTriggers(std::list<TriggerNode*>& triggers);
     };
 
     class WarlockPetRaidStrategy

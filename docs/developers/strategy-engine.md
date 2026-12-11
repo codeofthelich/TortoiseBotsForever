@@ -42,12 +42,27 @@ flowchart TD
 
 A *minimal* tick processes triggers normally but defers queue entries whose relevance is below 100 instead of executing them; the basket stays intact for the next full turn.
 
+## Carried baskets and freshness
+
+Only one action consumes a turn, so the rest of a tick's baskets wait in the queue for the next tick. A trigger checks on its own interval (`checkInterval`, 2–30 s for most combat rows), so the queued basket, not the trigger, is often the only carrier of that work.
+
+Each basket records why it was queued: a trigger observation (with its source trigger), a strategy default, an owner command, or a link in an execution chain (prerequisite, alternative, continuer, totem stagger). After triggers and defaults are evaluated and before the action loop, a basket from an earlier tick is revalidated:
+
+- **Trigger** baskets stay only while the source trigger still reports `IsActive()`; otherwise they are dropped unexecuted. The active result is cached per trigger for that sweep.
+- **Default** baskets stay only if this tick's default pass re-pushed them.
+- **Command** and **Explicit** baskets, and the execution-chain baskets, stay until the millisecond expiry (`AiPlayerbot.ExpireActionTime`, default 5000 ms). They are orders or work already chosen, not observations of the world.
+
+A fresh request that merges into an existing basket refreshes when it was last seen but not its creation time, so expiry remains the entry's hard cap. The `.bot why` trace snapshots the queue after this revalidation, so a dropped stale basket is never reported as a candidate.
+
+
 ## Module pass and world-tick scheduling
 
 The module drives every bot from one pass on the world thread: `BotMgr::Update`, called from `WorldScript::OnBeforeMapsUpdate` at the start of a world tick. The pass has two ordered phases:
 
 1. **Bots with a master first.** A bot with a master (a real player or a bot leader), or an owned alt of a player, is visited whole on every pass and is never cut by the budget: a player waits on its reactions.
 2. **The pool second, by due time** (`runtime/BotTurnScheduler.h`, TB's turn queue). A pool bot is due again when its AI asked to think, but never later than its situation allows: in combat 400 ms, dead or in a battleground 1 s, otherwise 3 s. A change of situation (pulled into combat, died, started a teleport) makes it due at once. The due bots run most overdue first relative to that tolerance, so under load a fight never waits behind a questing walk; a bot the budget did not reach only gets later and climbs the order.
+
+   A bot whose own AI delay has not run out is due only because that situation cap is shorter than the delay (400 ms against a 1.6 s ability): that turn is a poll and cannot decide anything. Ready bots run first; a poll spends no budgeted turn and does not move the bot's next due time, so it is served on the first pass after its delay expires. A poll still runs the engine update at its situation's cadence (or at once on a situation change) — combat and meal wake-ups, facing, reactions, queued cast results and chat lines — but not the host's per-visit work; it decides only if a wake-up cleared the delay. Bots with a master or an owner are outside the queue and keep running whole every pass.
 
 The budget engages only while the previous world tick ran longer than `AiPlayerbot.PoolBudgetWhenTickOverMs` (default 0 = every tick). `AiPlayerbot.PoolTickBudgetUs` and `AiPlayerbot.CombatTickBudgetUs` are its ceilings, and the `AiPlayerbot.TargetWorldTickMs` controller reclaims the full ceilings on healthy ticks. The engine config is read through `engine::ReadTickBudgetConfig`, so the operator keeps TB's key names.
 

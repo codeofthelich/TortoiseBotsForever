@@ -141,6 +141,7 @@ struct WarlockSpecPetInputs
     bool hasPet = false;            // any live pet
     uint32_t currentPetEntry = 0;   // 0 when petless
     bool canSwapLivePet = false;    // pool bot, no player answers for it
+    bool inCombat = false;          // a live demon is never swapped mid-fight
 };
 
 // The demon the spec wants given what the warlock has learned (donor chain
@@ -177,9 +178,10 @@ enum class WarlockSpecPetDecision
 };
 
 // The demon the warlock should have out now, or None when the pet stands: no
-// spec to fit, a live pet a player owns or one that is not a default demon, or
-// a live default demon already equal to the choice. Reads no shard, so a caller
-// can return before the bag read; only a summon or a swap needs the shard.
+// spec to fit, a live pet a player owns or one that is not a default demon, a
+// live demon in combat, or a live default demon already equal to the choice.
+// Reads no shard, so a caller can return before the bag read; only a summon or
+// a swap needs the shard.
 inline WarlockPetKind WarlockSpecPetWanted(WarlockSpecPetInputs const& in)
 {
     WarlockPetKind want = WarlockSpecPetPreference(in.spec, in.knowsVoidwalker, in.knowsSuccubus, in.knowsFelhunter);
@@ -191,6 +193,9 @@ inline WarlockPetKind WarlockSpecPetWanted(WarlockSpecPetInputs const& in)
 
     if (in.hasPet)
     {
+        // Summoning costs the fight: a live demon, even the wrong one, stays.
+        if (in.inCombat)
+            return WarlockPetKind::None;
         // A live pet is swapped only for pool bots and only when it is one of
         // the four default demons; a player's choice (any bot with a player
         // master) and anything else stays.
@@ -210,10 +215,15 @@ inline WarlockSpecPetDecision DecideWarlockSpecPet(WarlockSpecPetInputs const& i
     if (want == WarlockPetKind::None)
         return WarlockSpecPetDecision::LeaveAlone;
 
-    // Every demon but the Imp consumes a shard; without one stay quiet and
-    // let the "no pet" summon-imp fallback cover a petless warlock.
+    // Every demon but the Imp consumes a shard. A petless warlock still
+    // summons: the chain passes down to the Imp it knows from level 1, so a
+    // shardless bot does not stand petless until the throttled "no pet" row.
     if (want != WarlockPetKind::Imp && !in.hasSoulShard)
-        return WarlockSpecPetDecision::LeaveAlone;
+    {
+        if (in.hasPet)
+            return WarlockSpecPetDecision::LeaveAlone;
+        want = WarlockPetKind::Imp;
+    }
 
     switch (want)
     {

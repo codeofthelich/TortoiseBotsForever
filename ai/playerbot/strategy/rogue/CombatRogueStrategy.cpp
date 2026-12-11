@@ -14,10 +14,6 @@ void CombatRogueStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         NextAction::array(0, new NextAction("riposte", ACTION_HIGH + 3), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "surprise attack",
-        NextAction::array(0, new NextAction("surprise attack", ACTION_HIGH + 3), NULL)));
-
-    triggers.push_back(new TriggerNode(
         "expose armor",
         NextAction::array(0, new NextAction("expose armor", ACTION_HIGH), NULL)));
 

@@ -160,7 +160,7 @@ class QueuePrerequisiteMergeTest(unittest.TestCase):
         again = function_body(engine, "void Engine::PushAgain(")
         self.assertIn('MultiplyAndPush(nextAction, relevance, true, event, "again");', again)
         triggers = function_body(engine, "void Engine::ProcessTriggers(")
-        self.assertIn('MultiplyAndPush(node->getHandlers(), 0.0f, false, event, "trigger");', triggers)
+        self.assertIn('trigger->IsExternalEvent() ? "command" : "trigger", trigger', triggers)
 
     def test_merge_clears_the_mark_only_on_a_fresh_push(self):
         self.assertTrue(merge_clears_skip_mark(), "Queue::Push must clear the skip mark on a fresh push")

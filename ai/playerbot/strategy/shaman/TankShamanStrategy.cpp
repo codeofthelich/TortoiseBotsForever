@@ -299,15 +299,11 @@ void TankShamanTotemsStrategy::InitCombatTriggers(std::list<TriggerNode*>& trigg
         NextAction::array(0, new NextAction("grounding totem", ACTION_HIGH + 2), NULL)));
 
     // Air/water from the existing group census (enhancement pattern):
-    // windfury for a melee subgroup, tranquil/grace otherwise; mana spring
+    // windfury for a melee subgroup, grace of air otherwise; mana spring
     // for the water slot. Reactives unchanged.
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",
@@ -372,10 +368,6 @@ void TankShamanTotemsStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& tr
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",
@@ -496,11 +488,6 @@ void TankShamanBuffRaidStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& 
 void TankShamanBoostStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     BoostStrategy::InitCombatTriggers(triggers);
-
-    // Bloodlust on the pull for the opening threat lead (community shaman tank guide).
-    triggers.push_back(new TriggerNode(
-        "bloodlust",
-        NextAction::array(0, new NextAction("bloodlust", ACTION_HIGH + 2), NULL)));
 }
 
 void TankShamanBoostStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)

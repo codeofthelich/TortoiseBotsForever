@@ -4013,27 +4013,48 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
             continue;
         if (rec->leader != guid && !rec->bound.count(guid))
             continue;
-        // The tank (the lead bot) is the anchor, never tethered; a player-led run, or a party with a real player in it, is not the
+        // The facts of the read; ai::FightTetherRunApplies decides on them, this glue only reads each where its lookup lives. The
+        // tank (the lead bot) is the anchor, never tethered; a player-led run, or a party with a real player in it, is not the
         // bot-only run the tether is for; a member the run itself is bringing back after a revive is on the run's own walk.
-        if (rec->leader == guid || IsPlayerLed(*rec) || rec->run.reviveBring.count(member->GetName()) ||
-            BotMgr::Instance().RunningBack(guid) || DungeonRun::LosPullKeepsHold(rec->run))
+        ai::FightTetherRunFacts facts;
+        facts.isLead = rec->leader == guid;
+        facts.playerLed = IsPlayerLed(*rec);
+        facts.reviveBring = rec->run.reviveBring.count(member->GetName()) > 0;
+        facts.runningBack = BotMgr::Instance().RunningBack(guid);
+        facts.losKeepsHold = DungeonRun::LosPullKeepsHold(rec->run);
+        // These need no lookup below: a member the run already holds off is never scanned for a boss tactic.
+        if (facts.isLead || facts.playerLed || facts.reviveBring || facts.runningBack || facts.losKeepsHold)
             return false;
-        // A boss tactic's movement and a breath surfacing own their member's moves.
+        // A boss tactic's movement and a breath surfacing own their member's moves; the breath check clears stale movement state, so
+        // it is asked only when no tactic owns the move (as before).
         PlayerbotAI* const memberAi = PlayerbotAIStorage::Instance().GetAI(member);
-        if (memberAi && (ai::BossMovementOwnedByTactics(memberAi, member) || ai::SurfacingForBreath(memberAi)))
+        facts.tacticsOwnMove = memberAi && ai::BossMovementOwnedByTactics(memberAi, member);
+        if (facts.tacticsOwnMove)
             return false;
+        facts.surfacing = memberAi && ai::SurfacingForBreath(memberAi);
+        if (facts.surfacing)
+            return false;
+        // The party and the lead are the lookups below's: without them the read has no facts to decide on.
         Group* const group = member->GetGroup();
         if (!group)
             return false;
+        facts.hasGroup = true;
+        facts.allBots = true;
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
             if (!BotMgr::Instance().IsBot(slot.guid))
-                return false;
+            {
+                facts.allBots = false;
+                break;
+            }
         Player* const lead = ObjectAccessor::GetPlayer(*member, rec->leader);
         if (!lead || !lead->IsInWorld() || lead->GetMapId() != member->GetMapId())
             return false;
-        bool const leadAlive = lead->IsAlive();
+        facts.leadOnMap = true;
+        facts.memberInCombat = member->IsInCombat();
+        facts.leadAlive = lead->IsAlive();
         // The fight: the lead bot or the member is in combat now (the run's own tick is a second old).
-        if (!member->IsInCombat() && !(leadAlive && lead->IsInCombat()))
+        facts.leadInCombat = facts.leadAlive && lead->IsInCombat();
+        if (!ai::FightTetherRunApplies(facts))
             return false;
         ai::StandPullLeash const leash = DungeonRun::StandLeashFor(rec->run);
         out = ai::FightTether();
@@ -4041,8 +4062,8 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
         out.limitYd = limit;
         // The stand is the anchor while the leash holds the stand's fight: not once the tank's hold on it was released (no unit came to the
         // stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run (the roam grace, 15 s) keeps it.
-        ai::FightTetherAnchor(out, leash.on && !leash.tankReleased, leash.x, leash.y, leash.z, leadAlive, lead->GetPositionX(),
-            lead->GetPositionY(), lead->GetPositionZ());
+        ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased), leash.x, leash.y, leash.z,
+            facts.leadAlive, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
         return true;
     }
     return false;

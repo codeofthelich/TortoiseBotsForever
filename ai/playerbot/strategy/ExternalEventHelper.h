@@ -73,6 +73,7 @@ namespace ai
                 return false;
 
             WorldPacket p(packet);
+            trigger->SetExternalEvent(true);
             trigger->ExternalEvent(p, owner);
 
             return true;
@@ -88,6 +89,7 @@ namespace ai
                 trigger->ExternalEvent(param, owner);
             else
                 trigger->ExternalEventForce(param, owner);
+            trigger->SetExternalEvent(true);
             return true;
         }
 

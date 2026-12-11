@@ -477,6 +477,42 @@ void WarlockCcRaidStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& trigg
     CcRaidStrategy::InitNonCombatTriggers(triggers);
 }
 
+// The demon summon ladder shared by the PvE upkeep and the affliction and
+// destruction combat recovery: the spec pick when the toggle is on, then the
+// shardless Voidwalker and Imp fallbacks. A fitting demon stands the spec rows
+// down, and combat never swaps a live pet (WarlockPetPolicy.h).
+void WarlockPetPveStrategy::InitSummonTriggers(std::list<TriggerNode*>& triggers)
+{
+    // Spec-fitting pet (opt-in, AiPlayerbot.WarlockPetBySpec): one row per
+    // demon above the Voidwalker default, so a petless or mismatched warlock
+    // gets the demon runtime/WarlockPetPolicy.h picks for its spec. Each
+    // trigger stands down on its own when the toggle is off, the spec is
+    // unknown, a "pet <demon>" order is set, or a shard is missing.
+    if (sPlayerbotAIConfig.warlockPetBySpec)
+    {
+        triggers.push_back(new TriggerNode(
+            "spec pet felhunter",
+            NextAction::array(0, new NextAction("summon felhunter", ACTION_NORMAL + 2), NULL)));
+        triggers.push_back(new TriggerNode(
+            "spec pet succubus",
+            NextAction::array(0, new NextAction("summon succubus", ACTION_NORMAL + 2), NULL)));
+        triggers.push_back(new TriggerNode(
+            "spec pet voidwalker",
+            NextAction::array(0, new NextAction("summon voidwalker", ACTION_NORMAL + 2), NULL)));
+        triggers.push_back(new TriggerNode(
+            "spec pet imp",
+            NextAction::array(0, new NextAction("summon imp", ACTION_NORMAL + 2), NULL)));
+    }
+
+    triggers.push_back(new TriggerNode(
+        "no pet",
+        NextAction::array(0, new NextAction("summon voidwalker", ACTION_NORMAL + 1), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "no pet",
+        NextAction::array(0, new NextAction("summon imp", ACTION_NORMAL), NULL)));
+}
+
 void WarlockPetStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     triggers.push_back(new TriggerNode(
@@ -571,43 +607,13 @@ void WarlockPetPveStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers
 
 void WarlockPetPveStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
 {
-    // Spec-fitting pet (opt-in, AiPlayerbot.WarlockPetBySpec): one row per
-    // demon above the Voidwalker default, so a petless or mismatched warlock
-    // gets the demon runtime/WarlockPetPolicy.h picks for its spec. Each
-    // trigger stands down on its own when the toggle is off, the spec is
-    // unknown, a "pet <demon>" order is set, or a shard is missing, and the
-    // rows below then behave exactly as before.
-    if (sPlayerbotAIConfig.warlockPetBySpec)
-    {
-        triggers.push_back(new TriggerNode(
-            "spec pet felhunter",
-            NextAction::array(0, new NextAction("summon felhunter", ACTION_NORMAL + 2), NULL)));
-        triggers.push_back(new TriggerNode(
-            "spec pet succubus",
-            NextAction::array(0, new NextAction("summon succubus", ACTION_NORMAL + 2), NULL)));
-        triggers.push_back(new TriggerNode(
-            "spec pet voidwalker",
-            NextAction::array(0, new NextAction("summon voidwalker", ACTION_NORMAL + 2), NULL)));
-        triggers.push_back(new TriggerNode(
-            "spec pet imp",
-            NextAction::array(0, new NextAction("summon imp", ACTION_NORMAL + 2), NULL)));
-    }
-
-    triggers.push_back(new TriggerNode(
-        "no pet",
-        NextAction::array(0, new NextAction("summon voidwalker", ACTION_NORMAL + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "no pet",
-        NextAction::array(0, new NextAction("summon imp", ACTION_NORMAL), NULL)));
+    InitSummonTriggers(triggers);
 
     // Solo default-pet upgrade (pool bots only): once the bot knows Summon
     // Voidwalker the Imp retires to backup duty. The donor resolves the same
     // choice per spec strategy; here it is one shared rule (see
     // runtime/WarlockPetPolicy.h) because the Imp->Voidwalker tier is the
-    // only transition this realm has ranks for. The summon-voidwalker node
-    // already falls back to "summon imp" when the shard is missing, so a
-    // shardless bot keeps its Imp instead of standing petless.
+    // only transition this realm has ranks for.
     triggers.push_back(new TriggerNode(
         "wrong pet",
         NextAction::array(0, new NextAction("summon voidwalker", ACTION_NORMAL), NULL)));

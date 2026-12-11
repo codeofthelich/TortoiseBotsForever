@@ -451,13 +451,14 @@ std::string OrderedAspectFor(PlayerbotAI* ai)
         ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", "choice aspect")->Get();
     if (stored.empty() || stored == "auto")
         return std::string();
+    // Aspect of the wolf has no Forever spell, so no order can map to a name for it: ".bot choice aspect wolf"
+    // stays accepted by the choice table and falls back to auto like any order the bot cannot cast.
     std::string const want = stored == "hawk" ? "aspect of the hawk" :
         stored == "monkey" ? "aspect of the monkey" :
         stored == "cheetah" ? "aspect of the cheetah" :
         stored == "pack" ? "aspect of the pack" :
         stored == "wild" ? "aspect of the wild" :
         stored == "beast" ? "aspect of the beast" :
-        stored == "wolf" ? "aspect of the wolf" :
         stored == "viper" ? "aspect of the viper" : "";
     if (want.empty() || !ai->HasSpell(want))
         return std::string();

@@ -728,6 +728,7 @@ TortoiseBots::WarlockSpecPetDecision DecideSpecPet(PlayerbotAI* ai, Player* bot)
     inputs.currentPetEntry = pet ? pet->GetEntry() : 0;
     // Pool bots only may swap a live pet; a player-owned bot keeps what it has.
     inputs.canSwapLivePet = !ai->HasRealPlayerMaster();
+    inputs.inCombat = bot->IsInCombat();
     if (inputs.hasPet && !inputs.canSwapLivePet)
         return WarlockSpecPetDecision::LeaveAlone;
 

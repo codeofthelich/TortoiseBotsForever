@@ -129,6 +129,13 @@ void SetStoredOrder(PlayerbotAI* ai, int slot, std::string const& stored)
         value->Set(stored);
 }
 
+// The panel reads an order for a totem the server no longer offers as "auto",
+// the same value the slot rules act on.
+std::string DisplayStoredOrder(PlayerbotAI* ai, int slot)
+{
+    return DisplaySlot(ai::NormalizeSavedTotemOrder(slot, StoredOrder(ai, slot)));
+}
+
 std::string StoredMode(PlayerbotAI* ai)
 {
     if (!ai || !ai->GetAiObjectContext())
@@ -151,8 +158,8 @@ void SendTotemLine(Player* requester, Player* bot, PlayerbotAI* ai)
             if (ai && ai->HasSpell(choices[i]))
                 trained.push_back(choices[i]);
     }
-    addon::Send(requester, FormatTotemLine(addon::Safe(bot->GetName()), DisplaySlot(StoredOrder(ai, 0)),
-        DisplaySlot(StoredOrder(ai, 1)), DisplaySlot(StoredOrder(ai, 2)), DisplaySlot(StoredOrder(ai, 3)),
+    addon::Send(requester, FormatTotemLine(addon::Safe(bot->GetName()), DisplayStoredOrder(ai, 0),
+        DisplayStoredOrder(ai, 1), DisplayStoredOrder(ai, 2), DisplayStoredOrder(ai, 3),
         DisplayMode(StoredMode(ai)), JoinKnown(trained)));
 }
 
@@ -193,8 +200,8 @@ std::string TotemWantForBot(PlayerbotAI* ai, Player* bot, int slot)
 {
     if (!ai)
         return std::string();
-    std::string const stored = StoredOrder(ai, slot);
-    std::string const ordered = ai::OrderedTotemForSlot(stored);
+    std::string const stored = ai::NormalizeSavedTotemOrder(slot, StoredOrder(ai, slot));
+    std::string const ordered = ai::OrderedTotemForSlot(slot, stored);
     if (!ordered.empty())
         return ordered;
     // Explicit "none" ("") holds the slot empty; auto/unset resolves the
@@ -212,8 +219,7 @@ std::string TotemWantForBot(PlayerbotAI* ai, Player* bot, int slot)
             ai->HasSpell("mana spring totem"), ai->HasSpell("healing stream totem"));
     case 3:
         return ai::BestAirTotemForSubgroup(census,
-            ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"),
-            ai->HasSpell("tranquil air totem"));
+            ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"));
     default:
         return std::string();
     }

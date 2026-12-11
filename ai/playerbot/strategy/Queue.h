@@ -27,6 +27,24 @@ public:
     ActionBasket* Peek();
 	int Size();
 	void RemoveExpired();
+    // Removes and deletes every basket the predicate returns true for. The
+    // predicate must not touch the queue.
+    template <class Predicate>
+    void RemoveIf(Predicate const& predicate)
+    {
+        for (std::list<ActionBasket*>::iterator iter = actions.begin(); iter != actions.end();)
+        {
+            ActionBasket* basket = *iter;
+            if (!predicate(basket))
+            {
+                ++iter;
+                continue;
+            }
+            iter = actions.erase(iter);
+            delete basket->getAction();
+            delete basket;
+        }
+    }
     // The highest-relevance baskets left in the queue, at most `limit`, for the
     // why trace: these were triggered but a more relevant action ran first.
     void Snapshot(std::vector<PendingAction>& out, size_t limit);

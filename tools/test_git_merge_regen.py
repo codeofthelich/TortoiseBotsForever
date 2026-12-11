@@ -67,6 +67,12 @@ if "--check" in sys.argv:
     sys.exit(0)
 pathlib.Path("runtime/DecisionCaptureFields.gen.h").write_text("merged header\\n")
 """,
+    "tools/verify_config_usage.py": """\
+import pathlib, sys
+if pathlib.Path(".fail-verify").exists():
+    sys.exit(1)
+sys.exit(0)
+""",
 }
 
 
@@ -86,7 +92,6 @@ class MergeDriverTest(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
-        KNOB_STUBS.setdefault("tools/verify_config_usage.py", "# stub for the generator's shared rule\n")
         for name, text in KNOB_STUBS.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +112,12 @@ class MergeDriverTest(unittest.TestCase):
         return subprocess.run(
             [str((cwd or self.root) / "tools" / name)], cwd=cwd or self.root, check=check,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+
+    def run_driver(self, *args, cwd=None):
+        return subprocess.run(
+            [str(self.root / "tools/git-merge-regen.sh"), *args], cwd=cwd or self.root,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
         )
 
     def merge(self, branch, cwd=None):
@@ -179,9 +190,32 @@ class MergeDriverTest(unittest.TestCase):
         self.assertIn("ours entry", changelog)
         self.assertIn("theirs entry", changelog)
 
+    def test_driver_exits_non_zero_when_a_step_fails(self):
+        # set -eu: a caller that passes no path must stop the merge, not run with an unset argument.
+        no_path = self.run_driver()
+        self.assertNotEqual(no_path.returncode, 0, no_path.stdout)
+        self.assertIn("called without a path", no_path.stdout)
+
+        # A source git cannot read must not be recorded as an empty conflict identity.
+        ours = self.root / GENERATED
+        unreadable = self.run_driver(str(ours), str(ours), str(self.root / "no-such-theirs"),
+                                     GENERATED)
+        self.assertNotEqual(unreadable.returncode, 0, unreadable.stdout)
+        self.assertIn("cannot hash their version", unreadable.stdout)
+        self.assertFalse(self.pending_path(self.git_dir()).exists())
+
+        # Outside a work tree the driver cannot find the git directory: that is a failure too.
+        outside = Path(tempfile.mkdtemp(prefix="tbf-merge-regen-outside-"))
+        self.addCleanup(shutil.rmtree, str(outside), ignore_errors=True)
+        no_git = self.run_driver(str(ours), str(ours), str(ours), GENERATED, cwd=outside)
+        self.assertNotEqual(no_git.returncode, 0, no_git.stdout)
+        self.assertIn("cannot find the git directory", no_git.stdout)
+
     def test_explicit_regen_validates_with_empty_list(self):
         regen = self.run_script("regen-after-merge.sh")
         self.assertIn("nothing pending; validating the generated files", regen.stdout)
+        self.assertIn("+ python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist",
+                      regen.stdout)
         self.assertFalse(self.pending_path(self.git_dir()).exists())
         # The stub generators rewrote the files: they must be modified but not staged.
         self.assertIn(" M " + GENERATED, self.git("status", "--short"))
@@ -367,6 +401,29 @@ class MergeDriverTest(unittest.TestCase):
         (self.root / ".fail-check").unlink()
         self.run_script("regen-after-merge.sh")
         self.assertIn("fixed", (self.root / KNOBS).read_text(encoding="utf-8"))
+
+    def test_verify_config_usage_failure_fails_regen(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        self.commit_change("ours")
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+
+        (self.root / ".fail-verify").write_text("fail\n", encoding="utf-8")
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("+ python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist",
+                      regen.stdout)
+        self.assertIn("FAILED", regen.stdout)
+        self.assertTrue(self.pending_path(self.git_dir()).is_file())
+        self.assertIn("UU " + GENERATED, self.git("status", "--short"))
+
+        (self.root / ".fail-verify").unlink()
+        regen = self.run_script("regen-after-merge.sh")
+        self.assertIn("+ python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist",
+                      regen.stdout)
+        self.assertFalse(self.pending_path(self.git_dir()).exists())
 
     def test_interrupted_run_rolls_back(self):
         self.git("checkout", "-q", "-b", "theirs")

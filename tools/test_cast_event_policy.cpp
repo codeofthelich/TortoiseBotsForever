@@ -201,6 +201,26 @@ int main()
         CHECK(std::strcmp(RoleName(Role::Dps), "dps") == 0);
     }
 
+    // A stance or form (no rank chain) folds like any other cast: one row per window, the target kind decides the row,
+    // and a cast aimed at a game object has no unit to classify, so it folds with the ground casts.
+    {
+        CastTally tally;
+        std::vector<CastRow> closed;
+        tally.Note(Key(2458, 0, TargetKind::Self, false), kWho, 2000, 60, closed, kDps);
+        tally.Note(Key(2458, 0, TargetKind::Self, false), kWho, 2030, 60, closed, kDps);
+        tally.Note(Key(2458, 0, TargetKind::Ground, false), kWho, 2040, 60, closed, kDps);
+        CHECK(tally.Keys() == 2);
+        tally.Tick(2060, 60, closed);
+        CHECK(closed.size() == 2);
+        CHECK(CountOf(closed, Key(2458, 0, TargetKind::Self, false)) == 2);
+        CHECK(CountOf(closed, Key(2458, 0, TargetKind::Ground, false)) == 1);
+        closed.clear();
+        tally.Note(Key(2458, 0, TargetKind::Self, false), kWho, 2100, 60, closed, kDps);
+        tally.Tick(2160, 60, closed);
+        CHECK(closed.size() == 1);
+        CHECK(CountOf(closed, Key(2458, 0, TargetKind::Self, false)) == 1);
+    }
+
     // A destination wins over the unit the caller held; a source point is the caster; without either the unit decides.
     CHECK(ClassifyTarget(true, false, true, false, false) == TargetKind::Ground);
     CHECK(ClassifyTarget(true, false, false, false, false) == TargetKind::Ground);

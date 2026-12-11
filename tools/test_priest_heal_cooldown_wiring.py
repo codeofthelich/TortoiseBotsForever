@@ -1,6 +1,5 @@
 """Priest heal cooldown fixes (combat-t3): shield gate on rage tanks (P1),
-Prayer of Healing on the priest's own subgroup only (P2), Ascendance held
-for real damage (P3).
+Prayer of Healing on the priest's own subgroup only (P2).
 
 Run: python3 -m unittest tools/test_priest_heal_cooldown_wiring.py
 """
@@ -71,20 +70,6 @@ class PrayerOfHealingWiringTest(unittest.TestCase):
         self.assertIn("PrayerOfHealingWorth", fn)
         ctx = (PRIEST / "PriestAiObjectContext.cpp").read_text()
         self.assertIn('creators["prayer of healing party"]', ctx)
-
-
-class AscendanceWiringTest(unittest.TestCase):
-    def test_ascendance_gated_on_damage(self):
-        # P3: the capstone arms only when someone actually needs healing.
-        trig = (PRIEST / "PriestTriggers.cpp").read_text()
-        fn = trig[trig.index("bool AscendanceTrigger::IsActive()"):]
-        fn = fn[:fn.index("\n}\n")]
-        self.assertIn("HealBoostReady", fn)
-        self.assertIn('"party member critical health"', fn)
-        self.assertIn('"party member low health"', fn)
-        self.assertIn('"critical health"', fn)
-        self.assertIn('"low health"', fn)
-        self.assertIn('"medium group heal setting"', fn)
 
 
 if __name__ == "__main__":

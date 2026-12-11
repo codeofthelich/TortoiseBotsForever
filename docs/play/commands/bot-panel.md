@@ -184,7 +184,7 @@ Area-of-effect fears are a strategy, not a behaviour key: the priest's *Psychic 
 .bot totem <bot|party|raid> status
 ```
 
-A shaman's per-slot orders; `auto` keeps the automatic pick, `none` leaves the slot to the automatic pick. `set` validates all four slots before changing any. A totem the bot has not trained is refused `not-known`. Values live until logout.
+A shaman's per-slot orders; `auto` keeps the automatic pick, `none` leaves the slot to the automatic pick. `set` validates all four slots before changing any. A totem the bot has not trained is refused `not-known`. An order saved for a totem this server no longer offers reads as `auto`, so the slot falls back to the automatic pick instead of waiting for a totem the bot cannot train. Values live until logout.
 
 The addon's totem verb adds `drop`, which queues the configured totems now, and reads `TBM:TOTEM|<bot>|earth=...,fire=...,water=...,air=...,mode=...,known=...`.
 

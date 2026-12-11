@@ -413,23 +413,11 @@ bool MemberTargetFleeing(PlayerbotAI* ai, Unit* target)
 
 namespace
 {
-// A walk back's own bookkeeping per bot (one table per map thread): the unit the member was walked back from (no pick, no reach for
-// kFightTetherTargetHoldMs: a unit it could only shoot from outside the bound would send it out again, and back), and the headway of
-// the walks (a walk that does not bring it closer goes straight to the reference's spot, then gives the member to its own movement).
-struct FightTetherWalked
+// The walk back's bookkeeping per bot (one table per map thread): the policy's FightTetherWalkState, read and written by its
+// functions here.
+std::unordered_map<uint64, ai::FightTetherWalkState>& FightTetherWalkStateTable()
 {
-    uint64 targetKey = 0;
-    bool holdOn = false;           // explicit flags with a start time, so an unset deadline never reads as active on a high clock
-    uint32 holdStartMs = 0;
-    bool backoffOn = false;
-    uint32 backoffStartMs = 0;
-    float lastDist = 0.0f;
-    unsigned noHeadway = 0;
-};
-
-std::unordered_map<uint64, FightTetherWalked>& FightTetherWalkedTable()
-{
-    thread_local std::unordered_map<uint64, FightTetherWalked> table;
+    thread_local std::unordered_map<uint64, ai::FightTetherWalkState> table;
     return table;
 }
 
@@ -451,17 +439,16 @@ bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, floa
     if (!ReadFightTether(ai, bot, tether, m))
         return false;
     {
-        auto& table = FightTetherWalkedTable();
+        auto& table = FightTetherWalkStateTable();
         auto const walked = table.find(TortoiseBots::guid::Key(bot->GetGUID()));
         // A unit the member was just walked back from stays out of its reach, unless it can shoot it where it stands (in range and in
-        // sight): then it is no reason to move, and the unit it shares with the tank is its pick again.
-        if (walked != table.end() && walked->second.holdOn && walked->second.targetKey == TortoiseBots::guid::Key(target->GetGUID()))
-        {
-            if (WorldTimer::getMSTime() - walked->second.holdStartMs >= kFightTetherTargetHoldMs)
-                walked->second.holdOn = false;
-            else if (!ShootableFromHere(ai, bot, target, m, reachYd))
-                return true;
-        }
+        // sight): then it is no reason to move, and the unit it shares with the tank is its pick again. The sight ray is asked only for
+        // the held unit: with no hold on it, nothing casts it.
+        uint64 const targetKey = TortoiseBots::guid::Key(target->GetGUID());
+        if (walked != table.end() && walked->second.holdOn && walked->second.targetKey == targetKey &&
+            FightTetherTargetHeld(walked->second, targetKey, WorldTimer::getMSTime(),
+                                  [&] { return ShootableFromHere(ai, bot, target, m, reachYd); }))
+            return true;
     }
     if (m.role == FightTetherRole::Melee)
         m.targetFleeing = TortoiseBots::run::UnitIsFleeing(target);
@@ -477,13 +464,11 @@ void ai::FightTetherNoteRefusedReach(PlayerbotAI*, Player* bot, Unit* target)
 {
     if (!bot || !target)
         return;
-    auto& table = FightTetherWalkedTable();
+    auto& table = FightTetherWalkStateTable();
     if (table.size() > 4096)
         table.clear();
-    FightTetherWalked& walked = table[TortoiseBots::guid::Key(bot->GetGUID())];
-    walked.targetKey = TortoiseBots::guid::Key(target->GetGUID());
-    walked.holdOn = true;
-    walked.holdStartMs = WorldTimer::getMSTime();
+    FightTetherWalkState& walked = table[TortoiseBots::guid::Key(bot->GetGUID())];
+    FightTetherHoldTarget(walked, TortoiseBots::guid::Key(target->GetGUID()), WorldTimer::getMSTime());
 }
 
 bool ai::FightTetherReachHeld(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd)
@@ -589,60 +574,26 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
         return false;
     if (m.role == FightTetherRole::Melee)
         m.targetFleeing = MemberTargetFleeing(ai, nullptr);
-    auto& table = FightTetherWalkedTable();
+    auto& table = FightTetherWalkStateTable();
     uint32 const now = WorldTimer::getMSTime();
     uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
     if (table.size() > 4096)
         table.clear();
-    FightTetherWalked& walked = table[key];
-    if (!FightTetherOutside(tether, m))
-    {
-        // Back inside: the headway count starts over.
-        walked.noHeadway = 0;
-        walked.lastDist = 0.0f;
+    FightTetherWalkState& walked = table[key];
+    // Back inside the bound, backing off, or walked too recently: no walk this tick.
+    if (FightTetherSuperviseGate(walked, FightTetherOutside(tether, m), now) != FightTetherGate::Go)
         return false;
-    }
-    if (walked.backoffOn)
-    {
-        if (now - walked.backoffStartMs < kFightTetherBackoffMs)
-            return false;
-        walked.backoffOn = false;
-    }
-    // One walk back per member per kFightTetherWalkBackMs, no count: it fires every time the member is past the bound.
-    thread_local std::unordered_map<uint64, uint32> lastWalk;
-    auto const last = lastWalk.find(key);
-    if (last != lastWalk.end() && now - last->second < kFightTetherWalkBackMs)
-        return false;
-    // Walks that make no headway (a wall or another floor between) go straight to the reference's own spot, a point the navmesh knows;
-    // with still none the member is left to its own movement a while.
-    if (!FightTetherWalkBack(tether, m, wx, wy, wz, walked.noHeadway >= kFightTetherDirectAfterWalks))
+    if (!FightTetherWalkBack(tether, m, wx, wy, wz, FightTetherWalkDirect(walked)))
         return false; // a cast under way
-    // Headway is measured to the spot the walk heads for (a healer walks to the living tank, whatever the anchor: with the tank out
-    // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
-    float rx = 0.0f, ry = 0.0f, rz = 0.0f;
-    FightTetherReference(tether, m, rx, ry, rz);
     // The hazard covering the walk point, if any: hazard avoidance comes first at the member's own feet, and one that covers only the
     // point the walk heads for shortens the walk below. The rejection is still counted, like a ring's: a point a hazard covers for
     // good (the bot's own spot in a damaging liquid, the escape action's to leave) must not freeze the walk-back on the same point.
     bool hazardAtMember = false;
     bool const hazardNear = FightTetherHazardNear(ai, bot, wx, wy, wz, hazardAtMember);
-    float const dist = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
-    if (walked.lastDist > 0.0f && dist > walked.lastDist - kFightTetherHeadwayYd)
-        ++walked.noHeadway;
-    else
-        walked.noHeadway = 0;
-    walked.lastDist = dist;
-    if (walked.noHeadway >= kFightTetherNoHeadwayWalks)
-    {
-        walked.noHeadway = 0;
-        walked.lastDist = 0.0f;
-        walked.backoffOn = true;
-        walked.backoffStartMs = now;
-        return false;
-    }
-    if (lastWalk.size() > 4096)
-        lastWalk.clear();
-    lastWalk[key] = now;
+    // Headway is measured to the spot the walk heads for (a healer walks to the living tank, whatever the anchor: with the tank out
+    // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
+    if (!FightTetherNoteWalkHeadway(walked, FightTetherHeadwayDist(tether, m), now))
+        return false; // no headway for a while: the member is left to its own movement
     if (hazardNear)
     {
         // Only the walk's end is covered: move it out to the edge of the hazard(s), on the member's side, as long as a point the
@@ -663,10 +614,6 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).
     Unit* const current = ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get() : nullptr;
     if (current)
-    {
-        walked.targetKey = TortoiseBots::guid::Key(current->GetGUID());
-        walked.holdOn = true;
-        walked.holdStartMs = now;
-    }
+        FightTetherHoldTarget(walked, TortoiseBots::guid::Key(current->GetGUID()), now);
     return true;
 }

@@ -64,6 +64,21 @@ void ProtectionPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& trig
         "low health",
         NextAction::array(0, new NextAction("templar's bulwark", ACTION_EMERGENCY - 1), NULL)));
 
+    // Protection heals itself the way Retribution does: Lay on Hands is the
+    // base row above, then the bubble and a Holy Light at the critical line,
+    // and Holy Light through the low band. Without these rows the spec had no
+    // heal of its own: an arena sweep (2026-12-11) logged no Holy Light, Flash
+    // of Light or Lay on Hands cast in 12 protection fights, and three of the
+    // four two-mob fights were lost with the tank dead and no heal spent.
+    triggers.push_back(new TriggerNode(
+        "critical health",
+        NextAction::array(0, new NextAction("divine shield", ACTION_EMERGENCY + 1),
+                             new NextAction("holy light", ACTION_EMERGENCY), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "low health",
+        NextAction::array(0, new NextAction("holy light", ACTION_MEDIUM_HEAL), NULL)));
+
     triggers.push_back(new TriggerNode(
         "hammer of the righteous",
         NextAction::array(0, new NextAction("hammer of the righteous", ACTION_HIGH + 1), NULL)));

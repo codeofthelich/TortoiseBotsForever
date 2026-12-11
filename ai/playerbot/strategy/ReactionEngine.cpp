@@ -37,6 +37,16 @@ ReactionEngine::ReactionEngine(PlayerbotAI* ai, AiObjectContext* factory, BotSta
 
 }
 
+bool ReactionEngine::CastBreakAllowed(Action* action) const
+{
+    if (!action || !action->ShouldReactionInterruptCast())
+        return true;
+    auto const it = castBreakRetries.find(action->getName());
+    if (it == castBreakRetries.end())
+        return true;
+    return ReactionCastRetryReady(true, it->second, WorldTimer::getMSTime());
+}
+
 bool ReactionEngine::FindReaction(bool isStunned)
 {
     // Steady-state fast path: with no live master, no transition, full
@@ -49,11 +59,16 @@ bool ReactionEngine::FindReaction(bool isStunned)
     // Don't find a new reaction if the previous reaction is still running
     if(!IsReacting())
     {
+        ++tick;
         aiObjectContext->Update();
         ai->HandleCommands();
 
         // This will populate the queue to be processed with the reactions that can be triggered
         ProcessTriggers(false);
+        // Same freshness rule as the main engine: a reaction basket whose
+        // trigger no longer holds must not run behind whatever is going on.
+        // Command baskets carry the Command origin and are never dropped here.
+        RevalidateQueue();
 
         ActionBasket* reactionItem = NULL;
 
@@ -75,6 +90,14 @@ bool ReactionEngine::FindReaction(bool isStunned)
                 if (reactionNode)
                 {
                     Action* reaction = InitializeAction(reactionNode);
+                    if (reaction && !CastBreakAllowed(reaction))
+                    {
+                        // Stood down after a failed execution: let its alternatives take this
+                        // tick, as when isPossible says no.
+                        MultiplyAndPush(reactionNode->getAlternatives(), reactionRelevance + 0.03, false, reactionEvent, "alt");
+                        delete reactionNode;
+                        continue;
+                    }
                     if (reaction)
                     {
                         // Update the reaction relevance
@@ -151,11 +174,19 @@ bool ReactionEngine::StartReaction()
         // off, since arguments evaluate before CountAction's off-check.
         Action* const reactionAction = incomingReaction.GetAction();
         std::string const reactionName = reactionAction ? reactionAction->getName() : std::string();
+        bool const breaksCast = reactionAction && reactionAction->ShouldReactionInterruptCast();
         // Execute the incoming reaction
         reactionExecuted = ListenAndExecute(reactionAction, incomingReaction.GetEvent());
         if (!reactionName.empty())
+        {
             botdiag::CountAction(ai->GetBot() ? ai->GetBot()->GetClass() : 0,
                 reactionName.c_str(), reactionExecuted);
+            // A cast-breaking action that did not act is stood down for a while
+            // (ReactionCastRetryPolicy.h): its trigger still holds, but it may not take
+            // another cast or another tick until the window passes.
+            if (breaksCast)
+                ReactionCastNoteExecution(castBreakRetries[reactionName], reactionExecuted, WorldTimer::getMSTime());
+        }
         if (reactionExecuted)
         {
             // Move the incoming reaction to the ongoing reaction
@@ -308,6 +339,7 @@ void ReactionEngine::Reset()
     ongoingReaction.Reset();
     incomingReaction.Reset();
     aiReactionUpdateDelay = 0U;
+    castBreakRetries.clear();
 }
 
 bool ReactionEngine::CanUpdateAIReaction() const
