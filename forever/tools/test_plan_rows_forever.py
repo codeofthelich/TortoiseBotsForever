@@ -6861,8 +6861,9 @@ def test_stratholme_live_malor():
     mig = os.path.join(ROOT, 'sql', 'world', SL_MALOR)
     if not os.path.exists(mig):
         return [f'{SL_MALOR} is missing']
-    rows, units = final_plan('stratholme_live')
-    old_rows, old_units = final_plan('stratholme_live', skip='live_malor')
+    # the horror-first file (TBF #2209) moves seq 33-45, 67 and 199 too: this file's own rows are checked on the plan without it
+    rows, units = final_plan('stratholme_live', skip='horror_first')
+    old_rows, old_units = final_plan('stratholme_live', skip=('live_malor', 'horror_first'))
     malor = (0, 159)
     if malor not in old_rows or old_rows[malor]['kind'] != 'pull' or str(old_rows[malor]['entries']) != '11032':
         problems.append(f'the plan without the file has no leg 0 seq 159 pull of 11032: {old_rows.get(malor)}')
@@ -6913,8 +6914,9 @@ def test_stratholme_live_pair_24():
     the header counts are the final plan's; the file is idempotent."""
     problems = []
     mig = os.path.join(ROOT, 'sql', 'world', SL_PAIR24)
-    rows, units = final_plan('stratholme_live')
-    old_rows, old_units = final_plan('stratholme_live', skip='live_pair_24')
+    # the horror-first file (TBF #2209) moves seq 33-45, 67 and 199 too: this file's own rows are checked on the plan without it
+    rows, units = final_plan('stratholme_live', skip='horror_first')
+    old_rows, old_units = final_plan('stratholme_live', skip=('live_pair_24', 'horror_first'))
     moved = ((0, 172), (0, 173), (0, 174))
     pull = (0, 175)
     stand = (3646.000, -3114.000, 134.940)
@@ -7055,6 +7057,185 @@ def test_stratholme_live_pair_24():
     again_rows, again_units = apply_migration(box_rows, box_units, text, 'stratholme_live', source=SL_PAIR24)
     if again_rows != box_rows or again_units != box_units:
         problems.append(f'{SL_PAIR24} is not idempotent on the plan without it (the box state)')
+    return problems
+
+
+# TBF #2209: the strat-fall-2209 run (2026-12-10, level 60) wiped at step 36, the stand pull of group 5: the gate waited for the
+# Patchwork Horror 10414 (patrol 20053943, path 800539430) to walk off, but its lap crosses the group 4 and group 5 fights and the
+# tank read "nearest alive Patchwork Horror at 0.0 yd" mid-fight. The horror was only pulled at seq 44, after both groups. The same
+# run paused at step 68 (the full rest's 60 s cap ran out at 58 % mana under the ordinary rest lines) and at step 198 (the group 27
+# stand had no sight of the patroller 20054227's lap end; the plain pull after resume cleared with 0 deaths).
+SL_HORROR = '2026_12_11_23_tortoisebots_plan_stratholme_live_horror_first.sql'
+SL_HORROR_STAND = (3515.000, -3377.000, 134.604)
+
+
+def test_stratholme_live_horror_first():
+    """TBF #2209: 2026_12_11_23 puts the patrol horror before pull groups 4 and 5: seq 33-35 (the walk, full rest and stand) move
+    to the horror's old stand 3515 -3377, seq 36 is its stand pull from the loop node 22.3 yd off, seq 37 is its wait_clear there
+    (the old seq 41-43 walk, rest and stand move to group 5's old stand, seq 44 becomes group 5's stand pull from the horror's
+    old centre and seq 45 the walk back on the group 5 stand). Seq 67 becomes an ordinary rest before the full rest at seq 68 (its
+    60 s cap then starts fresh), and seq 199 becomes a plain pull (its stand had no sight of the 20054227 lap end). Every other row
+    is the plan without the file, the counts stay 255/57/221, and the file is idempotent (also on the plan without it)."""
+    problems = []
+    rows, units = final_plan('stratholme_live')
+    old_rows, old_units = final_plan('stratholme_live', skip='horror_first')
+
+    def shape(r):
+        return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
+                round(float(r['radius']), 3), int(r['item']), int(r['param']), int(r['flags']), int(r['timeout_s']),
+                str(r['entries']), r['comment'])
+
+    ordinary_rest = ('rest', 0, 3515.0, -3377.0, 134.604, 0.0, 0, 0, 1048576, 0, '',
+                     'rest to the full lines before the pull (no fight forward past the stand)')
+    group5_rest = ('rest', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)')
+    horror_note = ('patrol horror (20053943): stand pull first, before pull groups 4 and 5 whose fights its lap crosses '
+                   '(strat-fall-2209 step 36); centre on its loop node 22.3 yd from the stand (path 800539430)')
+    wait_note = ('wait for the patroller 20053943 (path 800539430): its stand pull goes out within a loop; '
+                 'the wait holds up to 205 s')
+    want = {
+        (0, 33): ('move', 0, 3515.0, -3377.0, 134.604, 0.0, 0, 0, 0, 0, '', 'path to the pull stand'),
+        (0, 34): ordinary_rest,
+        (0, 35): ('move', 0, 3515.0, -3377.0, 134.604, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+        (0, 36): ('pull', 0, 3535.260, -3386.410, 132.376, 8.0, 0, 12, 8192, 0, '10414', horror_note),
+        (0, 37): ('wait_clear', 0, 3515.0, -3377.0, 134.604, 8.0, 0, 0, 0, 205, '', wait_note),
+        (0, 41): ('move', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 0, 0, '', 'path to the pull stand'),
+        (0, 42): group5_rest,
+        (0, 43): ('move', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+        (0, 44): ('pull', 0, 3539.460, -3348.300, 130.390, 9.5, 0, 0, 8192, 0, '10381,10382,10390,10391',
+                  'pull group 5; stand pull (after the patrol horror, strat-fall-2209)'),
+        (0, 45): ('move', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 0, 0, '', 'back on the group 5 stand'),
+        (0, 67): ('rest', 0, 3629.958, -3330.831, 123.740, 0.0, 0, 0, 0, 0, '',
+                  'rest to the ordinary lines first, where the last fight ended; the full rest after it then has its own 60 s '
+                  '(strat-fall-2209 step 68: the cap ran out at 58 % mana)'),
+        (0, 199): ('pull', 0, 3537.560, -3061.510, 135.668, 8.0, 0, 0, 0, 0, '10424,10426,10425',
+                   'pull group 27: a plain pull (the 3561 -3061 stand has no sight of the 20054227 lap end, strat-fall-2209 step '
+                   '198; the plain pull after resume cleared with 0 deaths)'),
+    }
+    for key, want_shape in sorted(want.items()):
+        r = rows.get(key)
+        if r is None:
+            problems.append(f'leg {key[0]} seq {key[1]} is gone')
+        elif shape(r) != want_shape:
+            problems.append(f'leg {key[0]} seq {key[1]} is {shape(r)}, not {want_shape}')
+        if len(want_shape[-1]) > 255:
+            problems.append(f'the seq {key[1]} comment is {len(want_shape[-1])} characters, the column holds 255')
+    # every other step and unit row is the plan without the file
+    touched = set(want)
+    here = {k: v for k, v in rows.items() if k not in touched}
+    before = {k: v for k, v in old_rows.items() if k not in touched}
+    if here != before:
+        diff = sorted(set(here) ^ set(before) | {k for k in here if k in before and here[k] != before[k]})[:6]
+        problems.append(f'the file changes rows other than leg 0 seq {sorted(k[1] for k in touched)}: {diff}')
+    unit_shape = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                            round(float(u['y']), 3), round(float(u['z']), 3), u['role'], u['comment'])
+    want_units = [(0, 36, 0, 10414, 3504.970, -3312.300, 130.530, 'pack', '')] + [
+        (0, 44, i, e, x, y, z, 'pack', '') for i, e, x, y, z in (
+            (0, 10381, 3539.780, -3343.310, 129.697), (1, 10382, 3534.210, -3345.590, 130.653),
+            (2, 10390, 3544.590, -3340.910, 129.432), (3, 10390, 3535.890, -3351.380, 131.246),
+            (4, 10390, 3540.670, -3351.090, 130.451), (5, 10391, 3537.680, -3355.870, 131.341),
+            (6, 10391, 3543.400, -3349.950, 129.913))]
+    got_units = sorted(unit_shape(u) for u in units if (int(u['leg']), int(u['seq'])) in ((0, 36), (0, 44)))
+    if got_units != sorted(want_units):
+        problems.append(f'leg 0 seq 36 and 44 unit rows are {got_units}, not {want_units}')
+    untouched_units = {(0, 36), (0, 44)}
+    if [(int(u['leg']), int(u['seq'])) for u in units if (int(u['leg']), int(u['seq'])) not in untouched_units] != \
+            [(int(u['leg']), int(u['seq'])) for u in old_units if (int(u['leg']), int(u['seq'])) not in untouched_units]:
+        problems.append('the file changes unit rows other than leg 0 seq 36 and 44')
+    elif any(u != v for u, v in zip((u for u in units if (int(u['leg']), int(u['seq'])) not in untouched_units),
+                                    (u for u in old_units if (int(u['leg']), int(u['seq'])) not in untouched_units))):
+        problems.append('the file changes unit rows other than leg 0 seq 36 and 44')
+    # the file adds or drops no step row, and leg 0 stays contiguous but for seq 159 (the malor file's deletion); the counts are
+    # the final plan's
+    leg0 = sorted(k[1] for k in rows if k[0] == 0)
+    if sorted(rows) != sorted(old_rows):
+        problems.append('the file adds or drops a step row')
+    if leg0 != [s for s in range(leg0[-1] + 1) if s != 159]:
+        problems.append(f'leg 0 seqs are not 0..{leg0[-1]} but the malor file\'s seq 159: {leg0[:8]}...')
+    counts = (len({k[0] for k in rows}), len(rows), sum(1 for v in rows.values() if v['kind'] == 'pull'), len(units))
+    if counts != (3, 255, 57, 221):
+        problems.append(f'the plan counts are {counts}, not (3, 255, 57, 221)')
+    # (2) the horror's pull: the only row on spawn 20053943 (entry 10414 is the east horror's too, seq 83), its stand 22-30 yd
+    # off its centre, its wait_clear on that stand
+    named = [k for k, r in sorted(rows.items()) if k[0] == 0 and '10414' in [e.strip() for e in str(r['entries']).split(',')]]
+    if named != [(0, 36), (0, 83)]:
+        problems.append(f'leg 0 rows naming 10414 are {named}, want seq 36 and the east horror at seq 83')
+    spawns, _paths = P.read_spawns(329)
+    horror = next((sp_ for sp_ in spawns if sp_['guid'] == 20053943), None)
+    if horror is None:
+        problems.append('spawns-map329.tsv has no 20053943 spawn')
+    else:
+        on = [k for k in named if any(int(u['leg']) == 0 and int(u['seq']) == k[1] and
+                                      math.hypot(float(u['x']) - horror['x'], float(u['y']) - horror['y']) <= 0.6
+                                      for u in units)]
+        if on != [(0, 36)]:
+            problems.append(f'leg 0 rows pulling the 20053943 spawn are {on}, want only seq 36')
+    r36, stand = rows.get((0, 36)), rows.get((0, 35))
+    if r36 and stand:
+        d = math.dist(shape(stand)[2:5], shape(r36)[2:5])
+        if not 22.0 <= d <= 30.0:
+            problems.append(f'the seq 35 stand is {d:.1f} yd from the seq 36 centre (want 22 to 30)')
+    wait = rows.get((0, 37))
+    if not wait or wait['kind'] != 'wait_clear':
+        problems.append('leg 0 seq 37 is no wait_clear')
+    elif math.dist(shape(wait)[2:5], SL_HORROR_STAND) > 0.5:
+        problems.append(f'leg 0 seq 37 waits at {shape(wait)[2:5]}, not on the seq 35 stand {SL_HORROR_STAND}')
+    # group 5 pulls the horror's old rows; its stand is 22-30 yd from its nearest unit
+    old36 = sorted(unit_shape(u) for u in old_units if int(u['leg']) == 0 and int(u['seq']) == 36)
+    new44 = sorted(unit_shape(u) for u in units if int(u['leg']) == 0 and int(u['seq']) == 44)
+    if [u[2:] for u in new44] != [u[2:] for u in old36] or len(new44) != 7:
+        problems.append(f'leg 0 seq 44 unit rows are not the old seq 36 seven: {new44}')
+    stand43 = rows.get((0, 43))
+    if stand43 and new44:
+        d = min(math.dist(shape(stand43)[2:5], u[4:7]) for u in new44)
+        if not 22.0 <= d <= 30.0:
+            problems.append(f'the seq 43 stand is {d:.1f} yd from the nearest group 5 unit (want 22 to 30)')
+    # group 4 is untouched
+    if rows.get((0, 40)) != old_rows.get((0, 40)):
+        problems.append('the file changes the group 4 pull at leg 0 seq 40')
+    # (3/4) the rests and the plain pull
+    if not rows.get((0, 67)) or rows[(0, 67)]['kind'] != 'rest' or int(rows[(0, 67)]['flags']) != 0:
+        problems.append(f'leg 0 seq 67 is no ordinary rest (flags {rows.get((0, 67), {}).get("flags")})')
+    if not rows.get((0, 68)) or rows[(0, 68)]['kind'] != 'rest' or int(rows[(0, 68)]['flags']) != 1048576:
+        problems.append(f'leg 0 seq 68 is no full rest (flags {rows.get((0, 68), {}).get("flags")})')
+    if not rows.get((0, 199)) or int(rows[(0, 199)]['flags']) != 0:
+        problems.append(f'leg 0 seq 199 is no plain pull (flags {rows.get((0, 199), {}).get("flags")})')
+    # (5) the five moved points are on the navmesh list. The list is keyed by seq and the file swaps two points between the two
+    # blocks, so each point is held by some row of the list, not necessarily at the seq it now sits on.
+    points = [(m[1], m[2], m[3], m[4]) for m in _sl_mesh().values()]
+    for key in ((0, 33), (0, 35), (0, 41), (0, 43), (0, 45)):
+        r = rows.get(key)
+        if not r:
+            continue
+        at = (float(r['x']), float(r['y']), float(r['z']))
+        m = next((p for p in points if max(abs(p[0] - at[0]), abs(p[1] - at[1]), abs(p[2] - at[2])) <= 0.002), None)
+        if m is None:
+            problems.append(f'leg 0 seq {key[1]}: its point {at} is not on the navmesh list')
+        elif m[3] > SL_MESH_MOVE_MAX:
+            problems.append(f'leg 0 seq {key[1]}: its point is {m[3]:.2f} yd off the mesh (want {SL_MESH_MOVE_MAX} or less)')
+    # (6/7) the header counts and idempotency, also when the file runs on the plan without it (the box state)
+    mig = os.path.join(ROOT, 'sql', 'world', SL_HORROR)
+    if not os.path.exists(mig):
+        return [f'{SL_HORROR} is missing'] + problems
+    text = open(mig, encoding='utf-8').read()
+    head = None
+    for line in text.splitlines():
+        if line.startswith('-- stratholme_live: map '):
+            head = line
+    mm = re.match(r'-- stratholme_live: map (\d+), (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
+    if not mm or tuple(int(x) for x in mm.groups()) != (329,) + counts:
+        problems.append(f'the header {head!r} does not say the final plan counts {(329,) + counts}')
+    if 'never edit this file once applied; add a newer migration' not in text:
+        problems.append(f'{SL_HORROR} does not say how it is edited once applied')
+    again_rows, again_units = apply_migration(rows, units, text, 'stratholme_live', source=SL_HORROR)
+    if again_rows != rows or again_units != units:
+        problems.append(f'{SL_HORROR} is not idempotent (running it twice changes the rows)')
+    box_rows, box_units = apply_migration(old_rows, old_units, text, 'stratholme_live', source=SL_HORROR)
+    if box_rows != rows or box_units != units:
+        diff = sorted(set(box_rows) ^ set(rows) | {k for k in box_rows if k in rows and box_rows[k] != rows[k]})[:6]
+        problems.append(f'{SL_HORROR} on the plan without it (the box state) writes other rows: {diff}')
+    again_rows, again_units = apply_migration(box_rows, box_units, text, 'stratholme_live', source=SL_HORROR)
+    if again_rows != box_rows or again_units != box_units:
+        problems.append(f'{SL_HORROR} is not idempotent on the plan without it (the box state)')
     return problems
 
 
@@ -7266,6 +7447,11 @@ def main():
     bad += bool(problems)
     problems = test_stratholme_live_pair_24()
     print('stratholme_live pair 24:', 'PASS' if not problems else 'FAIL')
+    for problem in problems[:20]:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_stratholme_live_horror_first()
+    print('stratholme_live horror first:', 'PASS' if not problems else 'FAIL')
     for problem in problems[:20]:
         print('   ', problem)
     bad += bool(problems)
