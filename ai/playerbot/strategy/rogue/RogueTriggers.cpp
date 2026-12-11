@@ -22,24 +22,6 @@ bool RiposteCastTrigger::IsActive()
 	return SpellCanBeCastedTrigger::IsActive() && isMelee;
 }
 
-bool SurpriseAttackTrigger::IsActive()
-{
-	// Tortoise 52511 requires the reactive dodge target (core OnCheckCast
-	// enforces REACTIVE_ROGUE_DODGE); mirror the Riposte melee sanity so a
-	// queued proc is not wasted on a ranged target.
-	Unit* target = GetTarget();
-	if (!target)
-		return false;
-
-	bool isMelee = true;
-	if (target->IsPlayer())
-	{
-		isMelee = !ai->IsRanged((Player*)target);
-	}
-
-	return SpellCanBeCastedTrigger::IsActive() && isMelee;
-}
-
 bool ShadowOfDeathTrigger::IsActive()
 {
 	// Tortoise 52710 banks a share of damage dealt during the sigil, capped by

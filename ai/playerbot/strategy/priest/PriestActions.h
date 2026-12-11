@@ -94,10 +94,6 @@ namespace ai
     // disc talents
     BUFF_ACTION(CastInnerFocusAction, "inner focus");
 
-    // holy talents (Tortoise): Ascendance 52962 is the Holy capstone (needs
-    // Spirit of Redemption). Self healing-throughput cooldown, DBC-driven.
-    BUFF_ACTION(CastAscendanceAction, "ascendance");
-
     // holy
     class CastLesserHealActionBase : public CastHealingSpellAction
     {
@@ -335,8 +331,6 @@ namespace ai
     SPELL_ACTION_U(CastStarshardsAction, "starshards", (AI_VALUE2(uint8, "mana", "self target") > 50 && AI_VALUE(Unit*, "current target") && AI_VALUE2(float, "distance", "current target") > 15.0f));
     BUFF_ACTION(CastElunesGraceAction, "elune's grace");
     BUFF_ACTION(CastFeedbackAction, "feedback");
-    BUFF_ACTION(CastSymbolOfHopeAction, "symbol of hope");
-    SPELL_ACTION(CastConsumeMagicAction, "consume magic");
     SNARE_ACTION(CastChastiseAction, "chastise");
 
     class CastRemoveShadowformAction : public Action

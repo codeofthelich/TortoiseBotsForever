@@ -33,7 +33,18 @@ Not necessary to consume a key, hence excluded from usage scan:
 
 ALLOWLIST gives a reason to keep for keys read but intentionally not yet
 consumed; DISPLAY_ONLY_ALLOWLIST for keys consumed only by the snapshot.
+
+The merge regen step runs it with --conf <generated config>: only a key that
+config actually advertises is fatal there. The loader still reads many legacy
+keys that nothing consumes and that the generator therefore does not ship
+(docs/server/config-keys.md lists them); a key with no config line cannot
+mislead an administrator, so it is not a merge failure. Without --conf every
+finding is fatal, which is the full-module audit scope.
+
+    python3 tools/verify_config_usage.py
+    python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist
 """
+import argparse
 import pathlib
 import re
 import sys
@@ -331,14 +342,20 @@ def consumption_index(root=None, files=None):
     return engine_index, display_index
 
 
-def check(root=None, files=None):
-    """Run the check; return a list of human-readable findings."""
+def check(root=None, files=None, shipped=None):
+    """Run the check; return a list of human-readable findings.
+
+    `shipped` limits the findings to members at least one of whose keys that generated config
+    advertises, so a legacy read key with no config line does not fail a merge.
+    """
     root = pathlib.Path(root) if root else ROOT
     findings = []
     keys_by_member, _ = scan_reads(root, files)
     engine_index, display_index = consumption_index(root, files)
     for member in sorted(keys_by_member):
         if member in ALLOWLIST:
+            continue
+        if shipped is not None and not (keys_by_member[member] & shipped):
             continue
         if any(member in tokens for tokens in engine_index.values()):
             continue
@@ -361,13 +378,34 @@ def check(root=None, files=None):
     return findings
 
 
-def main():
-    findings = check()
+def shipped_keys(conf_path):
+    """The AiPlayerbot.* keys a generated config advertises on an active (uncommented) line."""
+    shipped = set()
+    for line in pathlib.Path(conf_path).read_text(errors='replace').splitlines():
+        line = line.strip()
+        if not line or line[0] in '#;':
+            continue
+        key = line.split('=', 1)[0].strip()
+        if key.startswith('AiPlayerbot.'):
+            shipped.add(key)
+    return shipped
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Fail when a config key nothing consumes is shipped.")
+    parser.add_argument("--conf", metavar="FILE",
+                        help="the generated config: only a key it advertises is fatal")
+    args = parser.parse_args(argv)
+    shipped = shipped_keys(args.conf) if args.conf else None
+
+    findings = check(shipped=shipped)
     for member, reason in sorted({**ALLOWLIST, **DISPLAY_ONLY_ALLOWLIST}.items()):
         print(f"allowlisted {member}: {reason}")
     _, (literal_sites, dynamic_sites) = scan_reads()
     print(f"read scan: {literal_sites} AiPlayerbot Get*Default call sites "
           f"({dynamic_sites} dynamic keys not attributable to a member).")
+    if shipped is not None:
+        print(f"shipped config: {len(shipped)} AiPlayerbot keys in {args.conf}")
     if findings:
         print()
         for f in findings:

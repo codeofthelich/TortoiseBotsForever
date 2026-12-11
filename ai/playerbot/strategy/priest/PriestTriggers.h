@@ -139,16 +139,6 @@ namespace ai
         bool IsActive() override;
     };
 
-    // The capstone's cooldown runs all but a sliver of the fight while the
-    // aura is missing, so a plain buff trigger would arm the row (and refuse
-    // the cast) every tick; the balance gate stays the row's own business.
-    class AscendanceTrigger : public BuffTrigger
-    {
-    public:
-        AscendanceTrigger(PlayerbotAI* ai) : BuffTrigger(ai, "ascendance") {}
-        bool IsActive() override;
-    };
-
     // The threat ratio reads 100 while the tank holds nothing, so the
     // climbing-threat Fade waits for the tank to hold the mob
     // (runtime/policy/class/PriestFadePolicy.h). A mob on the priest sheds

@@ -47,7 +47,7 @@ The addon's `interrupt` action picks one party member that can interrupt the cur
 
 ## Hazards
 
-Bots step out of harmful ground effects and area auras when `AiPlayerbot.HazardEvasionDistance` (12 yards) and `AiPlayerbot.AvoidCreatureAuras` (on) apply. This is a general reaction, not per-boss scripting: a boss mechanic that needs a specific movement (a kite, a jump, a lineup) is still your call. The same goes for Gnomeregan's Dark Iron Land Mines: the party steps out of a mine's ring (the tank holding the pack excepted), and neither the stand-pull leash nor the fight tether walks anyone into one.
+Bots step out of harmful ground effects and area auras when `AiPlayerbot.HazardEvasionDistance` (12 yards) and `AiPlayerbot.AvoidCreatureAuras` (on) apply. This is a general reaction, not per-boss scripting: a boss mechanic that needs a specific movement (a kite, a jump, a lineup) is still your call. The same goes for Gnomeregan's Dark Iron Land Mines: every bot but a pack-holding tank steps out of a mine's ring; the tank waits until the walk out fits in the arming time left (about 2.5 seconds at normal speed), then steps out before the mine can fire, dragging its target along. Neither the stand-pull leash nor the fight tether walks anyone into one, follow and chase hold outside a live mine's ring when the bot or its goal stands on that mine's level, and the stand-pull walk is judged by the route it really takes (the navmesh path, or the straight line when none is found), so a walk out of a ring is never refused. A leash or tether walk already under way is checked again twice a second: a mine that appears on its way, or a re-path after a root, stops the walk.
 
 ## Following and catching up
 
@@ -104,6 +104,7 @@ See [Dungeon run leader](dungeon-run-leader.md) for the full command set and rou
 
 The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has a full-run proof also has a guide:
 
+- [Gnomeregan](dungeons/gnomeregan.md): the five legs, 79 pulls and four bosses, proven at level 34.
 - [Uldaman](dungeons/uldaman.md): the fourteen legs, the 63 pulls and the bosses' tactic rows, proven at level 44.
 - [Razorfen Downs](dungeons/razorfen-downs.md): the three legs, the 59 pulls and the three bosses, proven at level 40.
 - [Razorfen Kraul](dungeons/razorfen-kraul.md): the nine legs, 107 pulls and six bosses, proven at level 30.

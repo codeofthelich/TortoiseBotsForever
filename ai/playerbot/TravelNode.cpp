@@ -445,7 +445,7 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
                 path = backPath;
                 canPath = backNodePath->getComplete();
             }
-            else  if (path.back().distance(backPath.back()) < 5.0f) //Both paths are nearly touching. Make a jump.
+            else if (!path.empty() && path.back().distance(backPath.back()) < 5.0f) //Both paths are nearly touching. Make a jump.
             {
                 std::reverse(backPath.begin(), backPath.end());
                 path.insert(path.end(), backPath.begin(), backPath.end());
