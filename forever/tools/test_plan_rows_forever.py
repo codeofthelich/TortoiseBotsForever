@@ -5957,6 +5957,131 @@ def test_sunken_temple_jammalan_group2_stand():
     return problems
 
 
+ST45_MIG = os.path.join(ROOT, 'sql', 'world',
+                        '2026_12_11_71_tortoisebots_plan_sunken_temple_jammalan_groups45_stand.sql')
+ST45_STAND = (-463.000, -49.600, -90.730)
+ST45_COMMENT_1126 = 'pull groups 4 and 5 stand'
+ST45_COMMENT_1127 = 'pull group 4 (from its stand; group 5 may come with it)'
+ST45_COMMENT_1128 = 'pull group 5 stand'
+ST45_COMMENT_1129 = 'pull group 5 (from its stand)'
+ST45_ROWS = {
+    1126: dict(kind='move', x=-463.000, y=-49.600, z=-90.730, radius=0.0, flags=0, entries='',
+               comment=ST45_COMMENT_1126),
+    1127: dict(kind='pull', x=-450.040, y=-77.010, z=-90.830, radius=5.0, flags=8192, entries='5271',
+               comment=ST45_COMMENT_1127),
+    1128: dict(kind='move', x=-463.000, y=-49.600, z=-90.730, radius=0.0, flags=0, entries='',
+               comment=ST45_COMMENT_1128),
+    1129: dict(kind='pull', x=-459.830, y=-76.230, z=-90.830, radius=5.0, flags=8192, entries='5271,5273',
+               comment=ST45_COMMENT_1129),
+}
+ST45_UNITS = {
+    1127: [(5271, -450.099, -74.562, -90.827), (5271, -449.994, -79.468, -90.827)],
+    1129: [(5271, -459.757, -74.678, -90.828), (5273, -459.898, -77.784, -90.828)],
+}
+# The groups and the bosses around the stand that the one stand must keep the party away from.
+ST45_KEEP_AWAY = (1129, 1131, 1133, 1135, 1137)
+ST45_BOSS_ROW = 1275
+
+
+def test_sunken_temple_jammalan_groups45_stand():
+    """Sunken Temple leg 3 after st-full1-1319: "pull group 4" was a plain pull walked from the point east of the pack, so the
+    party fought it at the pack and group 5's High Priest, Ogom and Jammal'an joined: two wipes. Groups 4 and 5 are now both
+    pulled from one stand at (-463 -49.6), a point the plan already walks between seq 1125 and the old seq 1126, and seq
+    1127/1129 carry flag 8192. No seq is added or removed, the migration is idempotent, and the header's counts are the final
+    plan's."""
+    problems = []
+    if not os.path.exists(ST45_MIG):
+        return [f'{os.path.basename(ST45_MIG)} is missing']
+    text = open(ST45_MIG, encoding='utf-8').read()
+    rows, units = final_plan('sunken_temple')
+    base, base_units = final_plan('sunken_temple', skip='jammalan_groups45_stand')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    got_u = as_map(units)
+    # 1. the four rows the migration writes and the unit rows of its two pulls
+    for seq, want in sorted(ST45_ROWS.items()):
+        row = rows.get((3, seq))
+        if row is None:
+            problems.append(f'leg 3 seq {seq} is missing')
+            continue
+        if row['kind'] != want['kind']:
+            problems.append(f'leg 3 seq {seq} is {row["kind"]!r}, not {want["kind"]!r}')
+        for col in ('x', 'y', 'z', 'radius'):
+            if abs(float(row[col]) - want[col]) > 0.001:
+                problems.append(f'leg 3 seq {seq} sets {col} = {row[col]!r}, not {want[col]!r}')
+        if int(row['flags']) != want['flags']:
+            problems.append(f'leg 3 seq {seq} sets flags = {row["flags"]!r}, not {want["flags"]}')
+        for col in ('entries', 'comment'):
+            if row[col] != want[col]:
+                problems.append(f'leg 3 seq {seq} sets {col} = {row[col]!r}, not {want[col]!r}')
+    for seq, want_units in sorted(ST45_UNITS.items()):
+        own = [u for (leg, s, _idx), u in got_u.items() if leg == 3 and s == seq]
+        if len(own) != len(want_units):
+            problems.append(f'leg 3 seq {seq} owns {len(own)} unit rows, not {len(want_units)}')
+        for idx, want in enumerate(want_units):
+            u = got_u.get((3, seq, idx))
+            if u is None:
+                problems.append(f'leg 3 seq {seq} idx {idx} unit row is missing')
+                continue
+            got = (int(u['entry']), float(u['x']), float(u['y']), float(u['z']))
+            if got[0] != want[0] or any(abs(a - b) > 0.001 for a, b in zip(got[1:], want[1:])):
+                problems.append(f'leg 3 seq {seq} idx {idx} unit row reads {got}, not {want}')
+    # 2. the stand's distances: a shot's reach to both groups, and the next groups and the bosses far away
+    for seq, want_units in sorted(ST45_UNITS.items()):
+        near = min(math.dist(ST45_STAND, (u[1], u[2], u[3])) for u in want_units)
+        if not 22.0 <= near <= 34.0:
+            problems.append(f'the stand is {near:.1f} yd (3D) from the nearest unit of seq {seq} (want 22-34)')
+    for seq in ST45_KEEP_AWAY:
+        group = [u for (leg, s, _idx), u in got_u.items() if leg == 3 and s == seq]
+        if not group:
+            problems.append(f'leg 3 seq {seq} owns no unit row')
+        for u in group:
+            d = math.dist(ST45_STAND, (float(u['x']), float(u['y']), float(u['z'])))
+            if d < 25.0:
+                problems.append(f'the stand is {d:.1f} yd (3D) from {u["entry"]} of leg 3 seq {seq} (want 25 or more)')
+    boss = [u for (leg, s, _idx), u in got_u.items()
+            if leg == 3 and s == ST45_BOSS_ROW and int(u['entry']) in (5710, 5711)]
+    if len(boss) != 2:
+        problems.append(f'leg 3 seq {ST45_BOSS_ROW} owns {len(boss)} 5710/5711 unit rows, not 2')
+    for u in boss:
+        d = math.dist(ST45_STAND, (float(u['x']), float(u['y']), float(u['z'])))
+        if d < 45.0:
+            problems.append(f'the stand is {d:.1f} yd (3D) from {u["entry"]} of leg 3 seq {ST45_BOSS_ROW} '
+                            f'(want 45 or more)')
+    # 3. the stands add no clearance error, and need no pins file
+    for e in PC.clearance_errors(rows, units, 109, scope=PC.scope_rows((3, 1125, 1129))):
+        if 'seq 1126 stand' in e or 'seq 1128 stand' in e:
+            problems.append(f'the stand carries a clearance error: {e}')
+    pins = [p for p in glob.glob(os.path.join(ROOT, 'data', 'plans', '*'))
+            if 'pin' in os.path.basename(p) and 'sunken_temple' in os.path.basename(p)]
+    if pins:
+        problems.append(f'the fix adds a pins file: {pins}')
+    # 4. every other step and unit row of the plan is the plan without the file
+    for key in sorted(set(rows) | set(base)):
+        if key[0] == 3 and key[1] in ST45_ROWS:
+            continue
+        if rows.get(key) != base.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration writes only leg 3 seq 1126-1129')
+    base_u = as_map(base_units)
+    for key in sorted(set(got_u) | set(base_u)):
+        if got_u.get(key) != base_u.get(key):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} changed although the migration writes only '
+                            f'leg 3 seq 1126-1129')
+    # 5. idempotent, and the header's counts are the final plan's
+    again, again_units = apply_migration(rows, units, text, 'sunken_temple', source=os.path.basename(ST45_MIG))
+    if again != rows or as_map(again_units) != got_u:
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    counts = re.search(r'^-- sunken_temple: map 109, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', text, re.M)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    if not counts:
+        problems.append('the header line "-- sunken_temple: map 109, N legs, N steps, N pull groups, N unit rows" is missing')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want != (8, 4328, 91, 342):
+        problems.append(f'the plan is {want[0]} legs, {want[1]} steps, {want[2]} pull groups, {want[3]} unit rows, '
+                        f'not (8, 4328, 91, 342)')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -6155,6 +6280,11 @@ def main():
     bad += bool(problems)
     problems = test_sunken_temple_jammalan_group2_stand()
     print('sunken_temple jammalan group 2 stand:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_sunken_temple_jammalan_groups45_stand()
+    print('sunken_temple jammalan groups 4-5 stand:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
