@@ -435,10 +435,11 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
     UpdateCharmedAllyPetHold();
 
-    // TEMP JUMP HACK (jump tests only, comment it out before production): a bot near a real player, running or standing,
-    // in combat or not, jumps at every AI turn.
-    if (bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !IsJumping() && HasPlayerNearby())
-        DoSpecificAction("jump", ai::Event("jump hack", "random"), true);
+    // TEMP JUMP HACK (jump tests only, disabled): uncomment to make a running bot near a real player, in combat or not, jump
+    // at every AI turn.
+    // if (bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !IsJumping() && HasPlayerNearby() &&
+    //     !bot->movespline->Finalized())
+    //     DoSpecificAction("jump", ai::Event("jump hack", "random"), true);
 
     // The next jump of a series of random running jumps (JumpAction::Execute), once the previous one has landed. A bot that
     // stopped, fights or cannot jump ends the series.
