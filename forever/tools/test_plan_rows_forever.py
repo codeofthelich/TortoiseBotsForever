@@ -6862,8 +6862,8 @@ def test_stratholme_live_malor():
     if not os.path.exists(mig):
         return [f'{SL_MALOR} is missing']
     # the horror-first file (TBF #2209) moves seq 33-45, 67 and 199 too: this file's own rows are checked on the plan without it
-    rows, units = final_plan('stratholme_live', skip='horror_first')
-    old_rows, old_units = final_plan('stratholme_live', skip=('live_malor', 'horror_first'))
+    rows, units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand'))
+    old_rows, old_units = final_plan('stratholme_live', skip=('live_malor', 'horror_first', 'group37_rest_stand'))
     malor = (0, 159)
     if malor not in old_rows or old_rows[malor]['kind'] != 'pull' or str(old_rows[malor]['entries']) != '11032':
         problems.append(f'the plan without the file has no leg 0 seq 159 pull of 11032: {old_rows.get(malor)}')
@@ -6915,8 +6915,8 @@ def test_stratholme_live_pair_24():
     problems = []
     mig = os.path.join(ROOT, 'sql', 'world', SL_PAIR24)
     # the horror-first file (TBF #2209) moves seq 33-45, 67 and 199 too: this file's own rows are checked on the plan without it
-    rows, units = final_plan('stratholme_live', skip='horror_first')
-    old_rows, old_units = final_plan('stratholme_live', skip=('live_pair_24', 'horror_first'))
+    rows, units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand'))
+    old_rows, old_units = final_plan('stratholme_live', skip=('live_pair_24', 'horror_first', 'group37_rest_stand'))
     moved = ((0, 172), (0, 173), (0, 174))
     pull = (0, 175)
     stand = (3646.000, -3114.000, 134.940)
@@ -7079,8 +7079,8 @@ def test_stratholme_live_horror_first():
     seq 199 becomes a plain pull (its stand had no sight of the 20054227 lap end). Every other row is the plan without the file,
     the counts stay 255/57/221, and the file is idempotent (also on the plan without it)."""
     problems = []
-    rows, units = final_plan('stratholme_live')
-    old_rows, old_units = final_plan('stratholme_live', skip='horror_first')
+    rows, units = final_plan('stratholme_live', skip='group37_rest_stand')
+    old_rows, old_units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand'))
 
     def shape(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -7238,6 +7238,185 @@ def test_stratholme_live_horror_first():
     again_rows, again_units = apply_migration(box_rows, box_units, text, 'stratholme_live', source=SL_HORROR)
     if again_rows != box_rows or again_units != box_units:
         problems.append(f'{SL_HORROR} is not idempotent on the plan without it (the box state)')
+    return problems
+
+
+# TBF #2244: the strat-r6a-2244 run (2026-12-11, level 58) rested for pull group 37 at 3703 -3276, 26.4 yd from two of its seven
+# units: the 10382 spawn 20052210 and the 10391 spawn 20053164, random wanderers (movetype 1) whose wander the spawn list gives no
+# radius for. 25 s into the rest "Rarog running back with 7 attackers": the whole group came to the resting party, 3 deaths in 60 s
+# (10382, 10381), 6 by 22:04 (10383 too, the cadavers' death spawn), 0 kills, and the run never left seq 109.
+SL_GROUP37_REST_STAND_FIX = '2026_12_11_82_tortoisebots_plan_stratholme_live_group37_rest_stand.sql'
+SL_GROUP37_STAND = (3699.760, -3277.920, 129.317)
+SL_GROUP32_STAND = (3676.000, -3292.000, 128.227)
+SL_GROUP37_GUID = (20052210, 20053164)   # the two wandering cadavers the old rest drew
+SL_REST_CLEAR = 35.0                     # the rest's floor off every living hostile unit (the 26.4 yd the old rest stood at drew them)
+SL_WALK_CLEAR = 29.5                     # the walk into the group 37 stand (in shot, one yard under the 30.5 yd the plan stands at)
+SL_PULL_WALK_CLEAR = 25.0                # the walk out of it, at the same floor as plan_clearance's stands
+
+
+def test_stratholme_live_group37_rest_stand():
+    """TBF #2244: 2026_12_11_82 moves the walk, full rest and stand before pull group 37 (leg 0 seq 107-109) from 3703 -3276, where
+    the rest drew all seven units of the group, back to the group 32 stand 3676 -3292 128.227 (57.6 yd from the group) and to the
+    pull's stand 3699.760 -3277.920 129.317 (30.1 yd from the two wanders, 71.2 yd from the next living unit). The rest is 35 yd or
+    more from every living hostile unit, the stand 29.5-31 yd from the group's nearest unit and 32 yd or more from every other
+    living unit and lane, and the walks into and out of the stand are clear. Every other row and every unit row is the plan without
+    the file, the counts stay 255/57/221, plan_clearance finds no new error on seq 103-112, and the file is idempotent (also on the
+    plan without it)."""
+    problems = []
+    rows, units = final_plan('stratholme_live')
+    old_rows, old_units = final_plan('stratholme_live', skip='group37_rest_stand')
+
+    def shape(r):
+        return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
+                round(float(r['radius']), 3), int(r['item']), int(r['param']), int(r['flags']), int(r['timeout_s']),
+                str(r['entries']), r['comment'])
+
+    want = {
+        (0, 107): ('move', 0, 3676.0, -3292.0, 128.227, 0.0, 0, 0, 0, 0, '',
+                   'back on the group 32 stand: 57.6 yd from group 37 (at 3703 -3276, 26.4 yd from its wandering cadavers, the rest '
+                   'drew all seven, strat-r6a-2244)'),
+        (0, 108): ('rest', 0, 3676.0, -3292.0, 128.227, 0.0, 0, 0, 1048576, 0, '',
+                   'rest to the full lines before pull group 37, 57.6 yd from it (no fight forward past the stand)'),
+        (0, 109): ('move', 0, 3699.76, -3277.92, 129.317, 0.0, 0, 0, 0, 0, '',
+                   'pull group 37 stand: 30.1 yd from its nearest cadavers 20052210/20053164 (wanderers), every other living unit '
+                   '71 yd or more; on the road from the group 32 stand (strat-r6a-2244)'),
+    }
+    for key, want_shape in sorted(want.items()):
+        r = rows.get(key)
+        if r is None:
+            problems.append(f'leg {key[0]} seq {key[1]} is gone')
+        elif shape(r) != want_shape:
+            problems.append(f'leg {key[0]} seq {key[1]} is {shape(r)}, not {want_shape}')
+        if len(want_shape[-1]) > 255:
+            problems.append(f'the seq {key[1]} comment is {len(want_shape[-1])} characters, the column holds 255')
+    # every other step and every unit row is the plan without the file
+    touched = set(want)
+    here = {k: v for k, v in rows.items() if k not in touched}
+    before = {k: v for k, v in old_rows.items() if k not in touched}
+    if here != before:
+        diff = sorted(set(here) ^ set(before) | {k for k in here if k in before and here[k] != before[k]})[:6]
+        problems.append(f'the file changes rows other than leg 0 seq {sorted(k[1] for k in touched)}: {diff}')
+    unit_shape = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                            round(float(u['y']), 3), round(float(u['z']), 3), u['role'], u['comment'])
+    if [unit_shape(u) for u in units] != [unit_shape(u) for u in old_units]:
+        problems.append('the file changes a unit row')
+    counts = (len({k[0] for k in rows}), len(rows), sum(1 for v in rows.values() if v['kind'] == 'pull'), len(units))
+    if counts != (3, 255, 57, 221):
+        problems.append(f'the plan counts are {counts}, not (3, 255, 57, 221)')
+    # the liveness of every row the file moves, with plan_clearance's own spawn reading: pool alternates out, the citizens left out of
+    # the owners, a mover matched within 15 yd of its spawn or lane
+    spawns, paths = P.read_spawns(329)
+    spawns = [s for s in spawns if s['guid'] < SL_POOL_GUID]
+    hostile = [s for s in spawns if s['entry'] not in SL_NEUTRAL]
+    neutral = [s for s in spawns if s['entry'] in SL_NEUTRAL]
+    by_guid = {s['guid']: s for s in spawns}
+    owner, per_row = PC.owners_of(units, hostile, paths, 15.0)
+
+    def living(q):
+        return [s for s in hostile if owner.get(s['guid']) is None or owner[s['guid']] > q]
+
+    def live_lanes(q):
+        return [pid for pid in sorted(paths)
+                if any(s['path'] == pid and (owner.get(s['guid']) is None or owner[s['guid']] > q) for s in hostile)]
+
+    def together(p, s):
+        return abs(s['z'] - p[2]) <= 8.0
+
+    def flat(p, s):
+        return math.hypot(p[0] - s['x'], p[1] - s['y'])
+
+    def lane_yd(pid, p):
+        return min(PC._seg_point_z(p, a, b, 8.0) for a, b in PC._segments(paths[pid], closed=True))
+
+    # a. the rest: 35 yd off every living hostile unit, 25 yd off every living lane, 12 yd off every citizen
+    rest = shape(rows[(0, 108)])[2:5]
+    for s in living((0, 108)):
+        if together(rest, s) and flat(rest, s) < SL_REST_CLEAR:
+            problems.append(f'the seq 108 rest is {flat(rest, s):.1f} yd from the living {s["entry"]} {s["guid"]} '
+                            f'(want {SL_REST_CLEAR:.0f} or more)')
+    for pid in live_lanes((0, 108)):
+        if lane_yd(pid, rest) < SL_OTHER_CLEAR:
+            problems.append(f'the seq 108 rest is {lane_yd(pid, rest):.1f} yd from the living lane {pid} (want {SL_OTHER_CLEAR:.0f} or more)')
+    for s in neutral:
+        if together(rest, s) and flat(rest, s) < 12.0:
+            problems.append(f'the seq 108 rest is {flat(rest, s):.1f} yd from the citizen {s["guid"]} (want 12 or more)')
+    # b. the stand: 29.5-31 yd from group 37's nearest unit, 32 yd off every other living unit, 25 yd off every living lane
+    stand = shape(rows[(0, 109)])[2:5]
+    own = per_row.get((0, 110), [])
+    if len(own) != 7:
+        problems.append(f'leg 0 seq 110 owns {len(own)} units, not the group\'s seven')
+    near_own = min((flat(stand, by_guid[g]) for g in own if g in by_guid), default=None)
+    if near_own is None or not 29.5 <= near_own <= 31.0:
+        problems.append(f'the seq 109 stand is {near_own} yd from group 37\'s nearest unit (want 29.5 to 31)')
+    for s in living((0, 109)):
+        if s['guid'] in own or not together(stand, s):
+            continue
+        if flat(stand, s) < 32.0:
+            problems.append(f'the seq 109 stand is {flat(stand, s):.1f} yd from the living {s["entry"]} {s["guid"]} '
+                            '(want 32 or more)')
+    for pid in live_lanes((0, 109)):
+        if lane_yd(pid, stand) < SL_OTHER_CLEAR:
+            problems.append(f'the seq 109 stand is {lane_yd(pid, stand):.1f} yd from the living lane {pid} (want {SL_OTHER_CLEAR:.0f} or more)')
+    for s in neutral:
+        if together(stand, s) and flat(stand, s) < 12.0:
+            problems.append(f'the seq 109 stand is {flat(stand, s):.1f} yd from the citizen {s["guid"]} (want 12 or more)')
+    # c. the walks: into the stand from the group 32 stand (with group 32 dead, the group 37 pull ahead) and out of it (group 37 dead)
+    at = lambda q: shape(rows[q])[2:5]
+    walk = [(at((0, 105)), at((0, 107))), (at((0, 107)), at((0, 109)))]
+    for s in living((0, 106)):
+        if not together(at((0, 109)), s):
+            continue
+        d = min(_sl_seg_dist((s['x'], s['y']), (a[0], a[1]), (b[0], b[1])) for a, b in walk)
+        if d < SL_WALK_CLEAR:
+            problems.append(f'the walk into the seq 109 stand passes {d:.1f} yd from the living {s["entry"]} {s["guid"]} '
+                            f'(want {SL_WALK_CLEAR} or more)')
+    out = (at((0, 109)), at((0, 111)))
+    for s in living((0, 111)):
+        if not together(out[1], s):
+            continue
+        d = _sl_seg_dist((s['x'], s['y']), (out[0][0], out[0][1]), (out[1][0], out[1][1]))
+        if d < SL_PULL_WALK_CLEAR:
+            problems.append(f'the walk out of the seq 109 stand passes {d:.1f} yd from the living {s["entry"]} {s["guid"]} '
+                            f'(want {SL_PULL_WALK_CLEAR:.0f} or more)')
+    # plan_clearance over the rows the file can touch, as the plan's other checks run it: no error on seq 107-109 and the same
+    # errors on the other rows as the plan without the file
+    waive = {(0, seq, 'lane', pid): (floor, SL_LANE_WHY[(seq, pid)]) for (seq, pid), floor in SL_LANE_FLOOR.items()}
+    hops = {k: v[3] for k, v in _sl_hops().items()}
+    span = lambda q: q[0] == 0 and 103 <= q[1] <= 112
+    after = PC.clearance_errors(rows, units, 329, hops=hops, waive=waive, neutral=SL_NEUTRAL, scope=span)
+    was = PC.clearance_errors(old_rows, old_units, 329, hops=hops, waive=waive, neutral=SL_NEUTRAL, scope=span)
+    print(f'stratholme_live group37 rest/stand clearance (leg 0 seq 103-112): {len(was)} errors before, {len(after)} after')
+    moved = {107, 108, 109}
+    named = lambda errs: [e for e in errs if int(re.match(r'leg \d+ seq (\d+)', e).group(1)) in moved]
+    rest_of = lambda errs: [e for e in errs if int(re.match(r'leg \d+ seq (\d+)', e).group(1)) not in moved]
+    for e in named(after):
+        problems.append(f'plan_clearance on a moved row: {e}')
+    if rest_of(after) != rest_of(was):
+        problems.append(f'plan_clearance errors on seq 103-106 and 110-112 change: {rest_of(was)} -> {rest_of(after)}')
+    # the header counts and idempotency, also on the plan without the file
+    mig = os.path.join(ROOT, 'sql', 'world', SL_GROUP37_REST_STAND_FIX)
+    if not os.path.exists(mig):
+        return [f'{SL_GROUP37_REST_STAND_FIX} is missing'] + problems
+    text = open(mig, encoding='utf-8').read()
+    head = None
+    for line in text.splitlines():
+        if line.startswith('-- stratholme_live: map '):
+            head = line
+    mm = re.match(r'-- stratholme_live: map (\d+), (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
+    if not mm or tuple(int(x) for x in mm.groups()) != (329,) + counts:
+        problems.append(f'the header {head!r} does not say the final plan counts {(329,) + counts}')
+    if 'never edit this file once applied; add a newer migration' not in text:
+        problems.append(f'{SL_GROUP37_REST_STAND_FIX} does not say how it is edited once applied')
+    again_rows, again_units = apply_migration(rows, units, text, 'stratholme_live', source=SL_GROUP37_REST_STAND_FIX)
+    if again_rows != rows or again_units != units:
+        problems.append(f'{SL_GROUP37_REST_STAND_FIX} is not idempotent (running it twice changes the rows)')
+    box_rows, box_units = apply_migration(old_rows, old_units, text, 'stratholme_live', source=SL_GROUP37_REST_STAND_FIX)
+    if box_rows != rows or box_units != units:
+        diff = sorted(set(box_rows) ^ set(rows) | {k for k in box_rows if k in rows and box_rows[k] != rows[k]})[:6]
+        problems.append(f'{SL_GROUP37_REST_STAND_FIX} on the plan without it (the box state) writes other rows: {diff}')
+    again_rows, again_units = apply_migration(box_rows, box_units, text, 'stratholme_live', source=SL_GROUP37_REST_STAND_FIX)
+    if again_rows != box_rows or again_units != box_units:
+        problems.append(f'{SL_GROUP37_REST_STAND_FIX} is not idempotent on the plan without it (the box state)')
     return problems
 
 
@@ -7454,6 +7633,11 @@ def main():
     bad += bool(problems)
     problems = test_stratholme_live_horror_first()
     print('stratholme_live horror first:', 'PASS' if not problems else 'FAIL')
+    for problem in problems[:20]:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_stratholme_live_group37_rest_stand()
+    print('stratholme_live group 37 rest/stand:', 'PASS' if not problems else 'FAIL')
     for problem in problems[:20]:
         print('   ', problem)
     bad += bool(problems)
