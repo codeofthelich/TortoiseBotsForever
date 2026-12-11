@@ -4827,6 +4827,7 @@ MP_BASE = '2026_11_23_18_tortoisebots_plan_maraudon_purple.sql'
 MP_STANDS = '2026_12_09_05_tortoisebots_plan_maraudon_purple_approach_stands.sql'
 MP_LIVE139 = '2026_12_10_02_tortoisebots_plan_maraudon_purple_live139.sql'
 MP_LANE_PATROLS = '2026_12_10_60_tortoisebots_plan_maraudon_purple_lane_patrols.sql'
+MP_RESTS_AMBUSH = '2026_12_11_61_tortoisebots_plan_maraudon_purple_rests_ambush_stand.sql'
 MP_PINS = os.path.join(ROOT, 'data', 'plans', 'maraudon_purple-clearance-pins.tsv')
 MP_MESH = os.path.join(ROOT, 'data', 'maraudon-purple-mesh-points.tsv')
 MP_STAND_FLAG = 8192
@@ -5156,8 +5157,8 @@ def test_maraudon_purple_lane_patrols(mig=None):
         errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
     if re.findall(r"`leg` = (\d+)", code) != ['0'] * 7:
         errors.append('the migration deletes other rows than maraudon_purple leg 0 (four unit keys and three step rows)')
-    steps, units = final_plan('maraudon_purple')
-    old_steps, old_units = final_plan('maraudon_purple', skip='lane_patrols')
+    steps, units = final_plan('maraudon_purple', skip='rests_ambush_stand')
+    old_steps, old_units = final_plan('maraudon_purple', skip=('lane_patrols', 'rests_ambush_stand'))
     for key, want in MP_LANE_STEPS.items():
         row = steps.get(key)
         got = None if row is None else _mp_lane_step(row)
@@ -5202,6 +5203,196 @@ def test_maraudon_purple_lane_patrols(mig=None):
     rows2, units2 = apply_migration(rows1, units1, text, 'maraudon_purple', source=os.path.basename(mig))
     if rows2 != rows1 or units2 != units1:
         errors.append('the migration is not idempotent')
+    return errors
+
+
+# The two rests before the crossroads (both on the step-117 fight's point), the ambush through it, the two rests before the lane
+# 800545800 patrol pull, and the lane 800543360 stand moved onto the step-207 pull centre (live run marap-r3-2331).
+MP_CROSSROADS = (741.867, -332.000, -50.528)
+MP_PATROL_RESTS = (758.133, -136.533, -56.395)
+MP_LANE_STAND_POINT = (810.777, -253.192, -60.538)
+MP_CROSSROADS_LANES = ('800546820', '800546930', '800547210', '800547330')
+MP_PATROL_LANE = '800545800'
+MP_LANE_PATH = '800543360'
+MP_RESTS_ROWS = {
+    (0, 118): ('rest', 0, 741.867, -332.000, -50.528, 0.000, 0, 0, 0, 0, '',
+               'rest to the ordinary lines first where the step-117 fight left the party; the full rest after it then has its own '
+               '60 s (marap-r3-2331 step 121: the mage walked into the crossroads at 34 % mana and died to a stealthed 11792)'),
+    (0, 119): ('rest', 0, 741.867, -332.000, -50.528, 0.000, 0, 0, 1048576, 0, '',
+               'rest to the full lines before the crossroads of the 11792 and 13142 lanes (27.5 yd from lane 800546820, the nearest '
+               'hostile lane)'),
+    (0, 120): ('move', 0, 692.242, -325.948, -51.393, 0.000, 0, 0, 0, 0, '', 'approach path (the old seq 118 point)'),
+    (0, 121): ('pull', 0, 656.000, -319.200, -51.861, 5.000, 0, 0, 1, 0, '11792',
+               'walk through the crossroads as an ambush: the stealthed 11792 of lanes 800547210 / 800547330 fight where they show '
+               '(marap-r3-2331 step 121: Mxmag killed at 658.9 -320.4)'),
+    (0, 186): ('rest', 0, 758.133, -136.533, -56.395, 0.000, 0, 0, 0, 0, '',
+               'rest to the ordinary lines first, 29.7 yd from lane 800545800 (marap-r3-2331 step 188: the full rest at 766.7 -146.2, '
+               '16.8 yd from the lane, hit its 60 s cap at 45 % mana)'),
+    (0, 187): ('rest', 0, 758.133, -136.533, -56.395, 0.000, 0, 0, 1048576, 0, '',
+               'rest to the full lines before the patrol pull, off its lane'),
+    (0, 188): ('move', 0, 766.667, -146.209, -56.166, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 217): ('move', 0, 810.777, -253.192, -60.538, 0.000, 0, 0, 0, 0, '',
+               'to the lane 800543360 stand on the group 207 spot (marap-r3-2331 step 221: the old stand 792.1 -218.8 is 32.7 yd '
+               'from the lap, which never came into shot)'),
+    (0, 218): ('rest', 0, 810.777, -253.192, -60.538, 0.000, 0, 0, 0, 0, '',
+               'rest to the ordinary lines first at the patrol stand'),
+    (0, 219): ('rest', 0, 810.777, -253.192, -60.538, 0.000, 0, 0, 1048576, 0, '',
+               'rest to the full lines before the pull (no fight forward past the stand)'),
+    (0, 220): ('move', 0, 810.777, -253.192, -60.538, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+    (0, 221): ('pull', 0, 820.605, -234.961, -74.672, 5.000, 0, 0, 8192, 0, '12221',
+               'pull patrol (path 800543360) from the group 207 spot, 25.1 yd from its lap node 820.6 -235.0 (marap-r3-2331 step 221: '
+               'never in shot from 792.1 -218.8, and the plain fallback walked the tank into the lower basin)'),
+    (0, 222): ('wait_clear', 0, 810.777, -253.192, -60.538, 10.000, 0, 0, 0, 300, '',
+               'wait for the patrol (path 800543360): two laps'),
+}
+MP_RESTS_UNITS = {
+    (0, 121, 0): (11792, 665.035, -340.498, -52.486, 'patrol', 'lane 800547210'),
+    (0, 121, 1): (11792, 607.021, -380.379, -52.019, 'patrol', 'lane 800547330'),
+}
+
+
+def test_maraudon_purple_rests_ambush_stand(mig=None):
+    """TBF #1043, live run marap-r3-2331 (level 50, plan 1513 rows, until step 570): three member deaths and two pauses.
+
+    Step 121: the step-117 walk met group 61's pack and left the mage at 33-34 % mana for the crossroads where lanes 800547210
+    and 800547330 (stealthed 11792) meet lanes 800546820 and 800546930; he died to a 11792 at 658.9 -320.4, and the plan pulled
+    those 11792 only at steps 415/416. Steps 118 and 119 are now two rests on the step-117 point (the ordinary lines, then the
+    full lines, so the full rest has its own 60 s) and step 121 walks the crossroads as an ambush (flag 1, kPlanFlagAmbush) with
+    both 11792 spawns as its units; the later pulls stay. Step 188's full rest hit its 60 s cap at 45 % mana 16.8 yd from lane
+    800545800: an ordinary rest at 758.1 -136.5 (29.7 yd from the lane) now comes first. The lane 800543360 stand 792.1 -218.8
+    never saw its patroller (32.7 yd from the lane's nearest node) and the plain fallback walked the tank into the lower basin:
+    the stand moves to the step-207 pull centre 810.8 -253.2, 25.1 yd from the lane's node 820.6 -235.0 and 22.2 yd from the
+    pull's own patroller. Six legs, 1513 steps, 139 pull groups and 397 unit rows; idempotent."""
+    errors = []
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_RESTS_AMBUSH)
+    if not os.path.exists(mig):
+        return [f'{os.path.basename(mig)} is missing']
+    text = open(mig, encoding='utf-8').read()
+    code = '\n'.join(l for l in text.splitlines() if not l.startswith('--'))
+    if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
+            set(re.findall(r"^\('(\w+)', (\d+), ", code, re.M)) != {('maraudon_purple', '0')}:
+        errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
+    steps, units = final_plan('maraudon_purple')
+    base, base_units = final_plan('maraudon_purple', skip='rests_ambush_stand')
+
+    def sig(r):
+        return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
+                round(float(r['radius']), 3), int(r['item']), int(r['param']), int(r['flags']), int(r['timeout_s']),
+                str(r['entries']), str(r['comment']))
+
+    for key, want in MP_RESTS_ROWS.items():
+        row = steps.get(key)
+        got = None if row is None else sig(row)
+        if got != want:
+            errors.append(f'leg {key[0]} seq {key[1]} is {got}, want {want}')
+    for key in sorted(set(steps) | set(base)):
+        if key not in MP_RESTS_ROWS and steps.get(key) != base.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed')
+    new_units = [u for u in units if (int(u['leg']), int(u['seq'])) == (0, 121)]
+    got = tuple(_mp_lane_unit(u) for u in sorted(new_units, key=lambda u: int(u['idx'])))
+    want = tuple((idx,) + value for (leg, seq, idx), value in sorted(MP_RESTS_UNITS.items()))
+    if got != want:
+        errors.append(f'the unit rows of leg 0 seq 121 are {got}, want {want}')
+    if [u for u in units if (int(u['leg']), int(u['seq'])) != (0, 121)] != base_units:
+        errors.append('a unit row other than the two new seq 121 rows changed')
+    leg0 = sorted(k[1] for k in steps if k[0] == 0)
+    if leg0 != list(range(len(leg0))):
+        errors.append('leg 0 seq is not 0..n-1')
+    legs = len({k[0] for k in steps})
+    pulls = sum(1 for s in steps.values() if s['kind'] == 'pull')
+    if (legs, len(steps), pulls, len(units)) != (6, 1513, 139, 397):
+        errors.append(f'the plan has {(legs, len(steps), pulls, len(units))} (legs, steps, pulls, units), not (6, 1513, 139, 397)')
+    head = header_counts(mig, 'maraudon_purple')
+    if head != (legs, len(steps), pulls, len(units)):
+        errors.append(f'the header counts {head} are not the rows {(legs, len(steps), pulls, len(units))}')
+
+    def nodes_of(lane):
+        out = []
+        for line in open(os.path.join(ROOT, 'data', 'plans', 'paths-map349.tsv'), encoding='utf-8'):
+            c = line.rstrip('\n').split('\t')
+            if len(c) >= 5 and c[0] == lane:
+                out.append((float(c[2]), float(c[3]), float(c[4])))
+        return out
+
+    lanes = {lane: nodes_of(lane) for lane in MP_CROSSROADS_LANES + (MP_PATROL_LANE, MP_LANE_PATH)}
+    for lane, nodes in lanes.items():
+        if not nodes:
+            errors.append(f'path {lane} is gone from the map 349 path list')
+    # the rests stand on the step-117 fight's point, 25 yd or more (2D) from every node of the four crossroads lanes
+    old_117 = _mp_xyz(base[(0, 117)])
+    if _mp_xyz(steps[(0, 117)]) != old_117:
+        errors.append('leg 0 seq 117 moved: the two rests belong on its point')
+    if _mp_xyz(steps[(0, 118)]) != old_117 or _mp_xyz(steps[(0, 119)]) != old_117:
+        errors.append('the two rests are not on the old seq 117 point')
+    if tuple(round(v, 3) for v in old_117) != MP_CROSSROADS:
+        errors.append(f'the old seq 117 point is {old_117}, not the crossroads point {MP_CROSSROADS}')
+    for lane in MP_CROSSROADS_LANES:
+        if lanes[lane]:
+            d = min(math.hypot(n[0] - old_117[0], n[1] - old_117[1]) for n in lanes[lane])
+            if d < 25.0:
+                errors.append(f'the crossroads rests are {d:.1f} yd from a node of lane {lane} (want 25 or more)')
+    # the ambush row: flags exactly 1, the two 11792 spawns as its units, and the later pulls unchanged
+    row = steps[(0, 121)]
+    if (row['kind'], int(row['flags']), str(row['entries']), round(float(row['radius']), 3)) != ('pull', 1, '11792', 5.0):
+        errors.append(f"leg 0 seq 121 is kind {row['kind']!r}, flags {row['flags']}, entries {row['entries']!r}, radius "
+                      f"{row['radius']}: not an ambush pull of the 11792")
+    spawns, _paths = P.read_spawns(349)
+    by_guid = {s['guid']: s for s in spawns}
+    for guid in (20054721, 20054733):
+        s = by_guid.get(guid)
+        if s is None:
+            errors.append(f'the spawn {guid} is gone from the map 349 spawn list')
+            continue
+        hit = [u for u in new_units if int(u['entry']) == int(s['entry'])
+               and math.dist((float(u['x']), float(u['y']), float(u['z'])), (s['x'], s['y'], s['z'])) <= 0.6]
+        if len(hit) != 1:
+            errors.append(f'the ambush row has {len(hit)} unit rows on the spawn {guid} (want one)')
+    for seq in (415, 416):
+        if steps.get((0, seq)) != base.get((0, seq)):
+            errors.append(f'leg 0 seq {seq} changed: its 11792 pull stays')
+        inside = [u for u in units if (int(u['leg']), int(u['seq'])) == (0, seq)]
+        was = [u for u in base_units if (int(u['leg']), int(u['seq'])) == (0, seq)]
+        if inside != was:
+            errors.append(f'the unit rows of leg 0 seq {seq} changed')
+    # the rests before the lane 800545800 patrol pull stand on the old seq 185 point, 25 yd or more from the lane
+    old_185 = _mp_xyz(base[(0, 185)])
+    if tuple(round(v, 3) for v in old_185) != MP_PATROL_RESTS:
+        errors.append(f'the old seq 185 point is {old_185}, not {MP_PATROL_RESTS}')
+    if _mp_xyz(steps[(0, 186)]) != old_185 or _mp_xyz(steps[(0, 187)]) != old_185:
+        errors.append('the two rests are not on the old seq 185 point')
+    if lanes[MP_PATROL_LANE]:
+        d = min(math.hypot(n[0] - old_185[0], n[1] - old_185[1]) for n in lanes[MP_PATROL_LANE])
+        if d < 25.0:
+            errors.append(f'the rests before the patrol pull are {d:.1f} yd from a node of lane {MP_PATROL_LANE} (want 25 or more)')
+    # the lane 800543360 stand: on the step-207 point, 22 yd or more (3D) from the pull's own units, 27 yd or less from the lane
+    stand = MP_LANE_STAND_POINT
+    for seq in (217, 218, 219, 220, 222):
+        if tuple(round(v, 3) for v in _mp_xyz(steps[(0, seq)])) != stand:
+            errors.append(f'leg 0 seq {seq} is not at the new stand {stand}')
+    if tuple(round(v, 3) for v in _mp_xyz(base[(0, 207)])) != stand:
+        errors.append('the new stand is not the step-207 pull point')
+    u221 = [u for u in units if (int(u['leg']), int(u['seq'])) == (0, 221)]
+    if len(u221) != 2:
+        errors.append(f'leg 0 seq 221 has {len(u221)} unit rows, not its two patrollers')
+    for u in u221:
+        d = math.dist(stand, (float(u['x']), float(u['y']), float(u['z'])))
+        if d < 22.0:
+            errors.append(f'the stand {stand} is {d:.1f} yd 3D from a seq 221 unit (want 22 or more)')
+    if lanes[MP_LANE_PATH]:
+        d = min(math.dist(stand, n) for n in lanes[MP_LANE_PATH])
+        if d > 27.0:
+            errors.append(f'the stand {stand} is {d:.1f} yd 3D from the lane {MP_LANE_PATH} (want 27 or less)')
+    old221 = dict(base[(0, 221)])
+    old221['comment'] = MP_RESTS_ROWS[(0, 221)][-1]
+    if steps[(0, 221)] != old221:
+        errors.append('leg 0 seq 221 changed more than its comment')
+    # idempotent, and the file on the plan without it is the final plan
+    rows1, units1 = apply_migration(base, base_units, text, 'maraudon_purple', source=os.path.basename(mig))
+    rows2, units2 = apply_migration(rows1, units1, text, 'maraudon_purple', source=os.path.basename(mig))
+    if rows2 != rows1 or units2 != units1:
+        errors.append('the migration is not idempotent')
+    if rows1 != steps or units1 != units:
+        errors.append('the migration on the plan without it is not the final plan')
     return errors
 
 
@@ -6325,6 +6516,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_purple_lane_patrols()
     print('maraudon_purple lane patrols:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_purple_rests_ambush_stand()
+    print('maraudon purple rests ambush stand:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
