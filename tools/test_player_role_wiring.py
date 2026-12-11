@@ -125,6 +125,17 @@ class RoleWiring(unittest.TestCase):
         self.assertIn("ApplyRoleSpec(bot, write, engineNow, code, detail)", no_engine)
         self.assertIn('rec.S("status", "refused").S("code", code).T("msg", detail);', no_engine)
 
+    def test_role_spec_word_waits_while_a_feature_holds_the_role(self):
+        # #1029 follow-up: `.bot role <bot> <spec word>` rebuilds the kit, so it is refused while a run, fill or finder group holds
+        # the role; a bare role word stays allowed. The check runs after the word parses and before the write.
+        role = function_body(self.player, r"bool HandleRoleVerb\([^)]*\)\s*\{")
+        call = "RoleSpecWordRefused(self, parsed.isSpec, h3::RoleHeldByFeature(bot))"
+        self.assertIn(call, role)
+        self.assertLess(role.index(call), role.index("h3::ApplyRoleSpec("),
+                        "a held spec word is refused before the write")
+        self.assertIn('"temporary-role"', role)
+        self.assertIn("bool RoleHeldByFeature(Player* bot);", self.api)
+
     def test_player_commands_route_and_parse_before_writing(self):
         self.assertIn('if (verb == "role")', self.player)
         self.assertIn('if (verb == "talents")', self.player)

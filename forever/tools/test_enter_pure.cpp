@@ -377,7 +377,7 @@ int main()
         CHECK(FollowState(true, early) == Follow::LeaderRefused);
     }
     // 24. The same map is not the same copy: the core's own selection decides where the follower lands (a human group
-    //     member's live instance first, then an active instance lock, then the party's recent instance; MapManager.cpp:264-303).
+    //     member's live instance first, then an active instance lock, then the party's recent instance; MapManager.cpp:265-304).
     //     A leader in another instance, or a selection that names another copy still, keeps the follower out.
     {
         AtLeader otherCopy = leader;

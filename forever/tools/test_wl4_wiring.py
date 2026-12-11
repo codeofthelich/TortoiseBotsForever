@@ -355,7 +355,7 @@ class Generator(unittest.TestCase):
         self.assertNotIn("TravelGenTileCoordsMatch", loaded)
         load = func(world, "bool WorldPosition::loadMapAndVMap(")
         self.assertIn("ai::TravelGenGridInBounds(x, y, MAX_NUMBER_OF_GRIDS)", load)
-        # The core names its tiles in the same axis order (Map.cpp:296-299 passes gx, gy straight to LoadMMap), so the load
+        # The core names its tiles in the same axis order (Map.cpp:298-301 passes gx, gy straight to LoadMMap), so the load
         # pair is (x, y): no transpose.
         self.assertIn("loadMap(sWorld->GetDataPath(), mapId, instanceId, x, y)", func(world, "bool NavMeshLoadTile("))
 

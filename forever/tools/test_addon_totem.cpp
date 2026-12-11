@@ -39,6 +39,10 @@ static void TestParseSlotRejects()
     totem::Request r = totem::ParseTotemRequest("Garr fire frostbolt");
     CHECK(!r.ok && r.error == "unknown-totem");
     CHECK(r.message.find("fire") != std::string::npos);
+    // No Forever shaman learns Tranquil Air: the order is an unknown totem.
+    r = totem::ParseTotemRequest("Garr air tranquil air");
+    CHECK(!r.ok && r.error == "unknown-totem");
+    CHECK(r.message.find("air") != std::string::npos);
     CHECK(!totem::ParseTotemRequest("Garr earth").ok); // slot with no totem word
     CHECK(!totem::ParseTotemRequest("Garr water fire resistance totem extra").ok);
     // "fire resistance totem" is on both the fire and the water lists (TB's table).

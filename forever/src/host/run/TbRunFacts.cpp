@@ -208,30 +208,93 @@ struct FleeRoomHostileNear
     }
 };
 
-// The rescue teleport's read of a plan point (Run::rescueScanWanted, DungeonRunPolicy.h StrandedTeleportTick): the living, not
-// evading creatures hostile to the lead bot within kRescueScanYd of the point, with their aggro reach at the party's lowest level.
-// A rescue never sends the lead bot onto a point nobody read, so the policy refuses the teleport while rescueRead is false.
+// Where a creature holds a point of the rescue read (#1013, fx::RescueHoldSpot): its own position, or its home position while it
+// runs home in evade mode (the wipe's killers do, right after the wipe, and their home is the camp the return would land in).
+fx::HoldSpot CreatureHoldSpot(Creature const* creature)
+{
+    fx::HoldSpot now;
+    now.x = creature->GetPositionX();
+    now.y = creature->GetPositionY();
+    now.z = creature->GetPositionZ();
+    Position const& homePos = creature->GetHomePosition();
+    fx::HoldSpot home;
+    home.x = homePos.GetPositionX();
+    home.y = homePos.GetPositionY();
+    home.z = homePos.GetPositionZ();
+    return fx::RescueHoldSpot(creature->IsInEvadeMode(), now, home);
+}
+
+// The rescue teleport's read of a plan point (Run::rescueScanWanted, DungeonRunPolicy.h StrandedTeleportTick): the living creatures
+// hostile to the lead bot within kRescueScanYd of the point (a creature running home in evade mode counts at its home, #1013), with their
+// aggro reach at the party's lowest level. A rescue never sends the lead bot onto a point nobody read, so the policy refuses the teleport
+// while rescueRead is false, and so does a scan that spans an unloaded grid (ReadRescueFacts: no read, never an empty one).
+// A creature the read leaves out because it cannot threaten the party (#1013, fx::RescueUnitIgnored): the lead's live Stratholme run stalled
+// on a lone Plagued Insect that held every resume's point. The lone-trash exception is the resume check's only (RescueUnitTrash): a rescue or
+// wipe-return landing counts every aggressive unit, so the same insect on a landing holds the teleport.
+bool RescueCreatureIgnored(Creature const* creature, uint32 partyLowest, ai::DungeonPlan const* plan)
+{
+    fx::RescueUnitObs o;
+    o.ambient = IsAmbientCritter(creature);
+    o.passive = creature->GetReactState() == REACT_PASSIVE;
+    o.unattackable = creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC) ||
+        creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
+    o.civilian = creature->IsCivilian();
+    o.trigger = creature->IsTrigger();
+    return fx::RescueUnitIgnored(o, partyLowest);
+}
+
+// A lone unlisted non-elite unit at or below the party's level is left out of the read the resume gate judges (fx::DropLoneTrash); two or
+// more together, or one above the party's level, stay. Applied to the units the search kept, before the read is built from them, and only to
+// the gate's request: a rescue or wipe-return landing counts every aggressive unit.
+void DropLoneTrash(std::list<Creature*>& found, uint32 partyLowest, ai::DungeonPlan const* plan)
+{
+    std::vector<fx::TrashObs> obs;
+    for (Creature* creature : found)
+    {
+        fx::RescueUnitObs o;
+        o.normalRank = CreatureRankCompat(creature) == 0;
+        o.planListed = DungeonRun::PlanListsEntry(plan, creature->GetEntry());
+        o.level = creature->GetLevel();
+        fx::TrashObs t;
+        t.at = CreatureHoldSpot(creature);
+        t.trash = fx::RescueUnitTrash(o, partyLowest);
+        obs.push_back(t);
+    }
+    std::vector<bool> const drop = fx::DropLoneTrash(obs);
+    std::size_t i = 0;
+    for (auto it = found.begin(); it != found.end(); ++i)
+        it = drop[i] ? found.erase(it) : std::next(it);
+}
+
 struct RescueHostileNear
 {
     Unit const* lead = nullptr;
     float x = 0.0f, y = 0.0f, z = 0.0f, range = 0.0f;
+    uint32 partyLowest = 0;
+    ai::DungeonPlan const* plan = nullptr;
     bool operator()(Unit* unit) const
     {
-        if (!unit || !unit->IsCreature() || !unit->IsAlive() || static_cast<Creature*>(unit)->IsInEvadeMode() ||
-            !lead->IsHostileTo(unit))
+        if (!unit || !unit->IsCreature() || !unit->IsAlive() || !lead->IsHostileTo(unit) ||
+            RescueCreatureIgnored(static_cast<Creature*>(unit), partyLowest, plan))
             return false;
-        float const dx = unit->GetPositionX() - x;
-        float const dy = unit->GetPositionY() - y;
-        float const dz = unit->GetPositionZ() - z;
+        fx::HoldSpot const at = CreatureHoldSpot(static_cast<Creature*>(unit));
+        float const dx = at.x - x;
+        float const dy = at.y - y;
+        float const dz = at.z - z;
         return dx * dx + dy * dy + dz * dz <= range * range;
     }
 };
 
-void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
+void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f, bool loneTrashGate)
 {
     Player* const lead = c.lead;
     Map* const map = lead->FindMap();
     if (!map)
+        return;
+    // #1013: load the grids round the point first (a return after a long pause finds them unloaded), so the read below is rarely refused. A scan
+    // that still spans an unloaded grid is no read (Map::Visit skips it without a word): the point stays unread and the policy refuses it.
+    map->LoadGridsInRange(x, y, DungeonRun::kRescueEvadeVisitYd);
+    if (!fx::RescueScanIsRead(GridsLoadedAround(map, x, y, DungeonRun::kRescueEvadeVisitYd)))
         return;
     uint32 lowest = lead->GetLevel();
     for (Player* bot : c.bots)
@@ -239,20 +302,25 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
             lowest = bot->GetLevel();
     float const rate = sWorld->getRate(RATE_CREATURE_AGGRO);
     std::list<Creature*> found;
-    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd};
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, c.rec ? c.rec->run.plan : nullptr};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
-    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueScanYd);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd); // wider than the filter: an evader is found by its home
+    // The lone-trash exception is the resume check's (#1021): its read leaves a lone unlisted non-elite unit out, every other request (a rescue
+    // or wipe-return landing) counts every aggressive unit. Critters and passive units left out above stay left out on both.
+    if (loneTrashGate)
+        DropLoneTrash(found, lowest, c.rec ? c.rec->run.plan : nullptr);
     for (Creature* creature : found)
     {
         ai::AggroMob mob;
         mob.level = creature->GetLevel();
         mob.detectionYd = ai::kAggroDetectionYd;
+        fx::HoldSpot const at = CreatureHoldSpot(creature);
         DungeonRun::StandPackReach reach;
         reach.guid = c.H(creature->GetGUID()); // the same handle UnitFact::guid carries: the policy tells the step's own pack by it
         reach.entry = creature->GetEntry();
-        reach.x = creature->GetPositionX();
-        reach.y = creature->GetPositionY();
-        reach.z = creature->GetPositionZ();
+        reach.x = at.x;
+        reach.y = at.y;
+        reach.z = at.z;
         reach.reachYd = ai::AggroRadius(mob, lowest, rate);
         f.rescueReach.push_back(reach);
     }
@@ -429,6 +497,7 @@ fx::Config ReadConfig()
     c.aggroCeiling = sPlayerbotAIConfig.dungeonRunAggroCeiling;
     c.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroWalkRing;
     c.stallGuards = sPlayerbotAIConfig.dungeonRunStallGuards;
+    c.resumeLiveGate = sPlayerbotAIConfig.dungeonRunResumeLiveGate;
     c.autoCc = sPlayerbotAIConfig.dungeonRunAutoCc;
     c.autoCcAbove = sPlayerbotAIConfig.dungeonRunAutoCcAbove;
     c.autoCcRisky = sPlayerbotAIConfig.dungeonRunAutoCcRisky;
@@ -1907,8 +1976,12 @@ public:
     // matched spawns; of an entry its unit rows name, those alone; of another entry it names, the indexed spawns whose
     // spawn point lies within its radius + kSpawnOwnTolYd that no later step owns), each resolved by spawn id on the map:
     // the formation its creature walks in and whether a member of it is alive (CreatureGroup::HasAliveMembers; a
-    // creature in no group: itself). Map lookups only, no database query.
-    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out) override
+    // creature in no group: itself). Map lookups only, no database query. `spawnIds` gets the picked ids whole, whether or
+    // not the map holds a body of one (the chase veto's exemption is about the spawn, not the body). `formationSpawnIds` gets
+    // the leader's spawn id of each formation a picked spawn walks in (FormationMgr's row for a spawn whose body is gone, the
+    // live group's leader otherwise): the chase veto exempts a pack member that has no unit row of its own.
+    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out,
+        std::vector<std::uint32_t>& spawnIds, std::vector<std::uint32_t>& formationSpawnIds) override
     {
         if (!_c.map)
             return false;
@@ -1929,17 +2002,28 @@ public:
             near.push_back(s);
         }
         DungeonRun::Run const& run = _c.rec->run;
-        std::vector<std::uint32_t> const spawnIds =
-            fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
+        spawnIds = fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
+        auto noteFormation = [&formationSpawnIds](std::uint32_t leaderSpawnId)
+        {
+            if (leaderSpawnId &&
+                std::find(formationSpawnIds.begin(), formationSpawnIds.end(), leaderSpawnId) == formationSpawnIds.end())
+                formationSpawnIds.push_back(leaderSpawnId);
+        };
         for (std::uint32_t spawnId : spawnIds)
+        {
+            if (FormationInfo const* formation = sFormationMgr->GetFormationInfo(spawnId))
+                noteFormation(std::uint32_t(formation->LeaderSpawnId));
             if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
             {
                 fx::StandPullOwnObs o;
                 o.formation = FormationOf(_c, creature);
                 CreatureGroup* const group = creature->GetFormation();
                 o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
+                if (group)
+                    noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
                 out.push_back(o);
             }
+        }
         return !out.empty();
     }
 
@@ -2497,7 +2581,9 @@ void ReadStep(Ctx& c, Facts& f)
     lead.name = c.lead->GetName();
     // The step's OWN fight record (Run::stepOwnFought), one object lookup per recorded guid on the run's map: ReadStep
     // runs every tick, in and out of combat, so a pull row sees a survivor that left the pull scan. A handle past the
-    // lookup cap stays Unknown, which never reads as gone.
+    // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the run's own records
+    // (PublishChaseRowOwn), never from these state reads: an unread or dead unit is as much the row's as a live one.
+    PublishChaseRowOwn(*c.rec);
     if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
     {
         f.stepFightRead = true;
@@ -2575,13 +2661,17 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
     return true;
 }
 
-bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read)
+bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read, ai::DungeonPlan const* plan,
+    bool loneTrashGate)
 {
     out = PointHostileFact();
     if (read)
         *read = false;
     Map* const map = lead ? lead->FindMap() : nullptr;
-    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kRescueScanYd))
+    // #1013: the same load as the rescue read (ReadRescueFacts), so the note says "unread" only when the grids stay unloaded.
+    if (map)
+        map->LoadGridsInRange(x, y, DungeonRun::kRescueEvadeVisitYd);
+    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kRescueEvadeVisitYd))
         return false;
     uint32 lowest = lead->GetLevel();
     // The same party the rescue read's reach is computed from (ReadRescueFacts: the living bots on the lead's map), not
@@ -2594,9 +2684,13 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
                     lowest = member->GetLevel();
     float const rate = sWorld->getRate(RATE_CREATURE_AGGRO);
     std::list<Creature*> found;
-    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd};
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, plan};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
-    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueScanYd);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd);
+    // The lone-trash exception is the resume gate's read only (ReadRescueFacts): a wipe-return landing counts every
+    // aggressive unit, so the note names a lone unlisted unit that holds the point.
+    if (loneTrashGate)
+        DropLoneTrash(found, lowest, plan);
     if (read)
         *read = true;
     std::vector<wipenote::LiveUnit> units;
@@ -2609,16 +2703,17 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
         float const ownReach = ai::AggroRadius(mob, lowest, rate);
         // The hold's own storey rule (LiveHostileHoldsPoint): a floor between the unit and the point is no aggro,
         // however close it stands in 2D, so the note never names a unit that cannot wake on the point.
-        if (std::fabs(creature->GetPositionZ() - z) > ai::kAggroFloorDz)
+        fx::HoldSpot const at = CreatureHoldSpot(creature); // #1013: the read's own spot (an evading unit at its home)
+        if (std::fabs(at.z - z) > ai::kAggroFloorDz)
             continue;
-        float const d = DistanceTo(creature, x, y, z);
+        float const d = ai::PlanDistance(at.x, at.y, at.z, x, y, z);
         PointHostileFact fact;
         fact.entry = creature->GetEntry();
         fact.guidLow = creature->GetGUID().GetCounter();
         fact.hpPct = uint32(creature->GetHealthPct());
-        fact.x = creature->GetPositionX();
-        fact.y = creature->GetPositionY();
-        fact.z = creature->GetPositionZ();
+        fact.x = at.x;
+        fact.y = at.y;
+        fact.z = at.z;
         fact.distanceYd = d;
         fact.reachYd = ownReach;
         rows.push_back(fact);
@@ -2731,6 +2826,12 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     if (f.leadAlive)
         f.doors = InstanceDoors(rec.run.plan->map);
     ReadStep(c, f);
+    // The current row's own creatures by spawn id (the chase veto's exemption, Run::standChaseOwnSpawns): the read resolved
+    // them for the run's current pull or boss row.
+    DungeonRun::KeepChaseOwnSpawns(rec.run, f);
+    // ... and whether the row's fight has begun at all: the chase veto bounds a fight's chase, so it stays off until the party
+    // is in it (Run::standChaseFightStep), where the tank may walk its ordered pull out.
+    DungeonRun::KeepChaseFightStarted(rec.run, f);
     // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts, the Turtle glue's call right
     // after the read; #942): units, residue and patrollers of another formation are dropped, the pack's formations are
     // kept for the step. Every other row is left as read.
@@ -2740,10 +2841,11 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // once its members are moving the skip goes on, and the lead bot's own send is judged on this read, so it is serviced then.
     // A full wipe's return (strandWipe) is read in sight too: the party revives where it fell, within kSeeYd of the point, and
     // its return is never approved first (#946, Maraudon run 13: every point went unread and the return paused).
+    // rec.run.rescueScanGate says the request is the resume gate's own: only that read leaves a lone unlisted non-elite unit out.
     if (rec.run.rescueScanWanted && !(rec.run.strandApproach && !rec.run.strandWipe && !rec.run.skipApproved && f.seen) &&
         c.lead->IsAlive() &&
         c.lead->IsInWorld())
-        ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
+        ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f, rec.run.rescueScanGate);
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ,
@@ -2868,6 +2970,13 @@ bool ResolveHandle(ObjectGuid leader, uint64 handle, ObjectGuid& out)
 {
     auto const it = States().find(leader);
     return it != States().end() && it->second.handles.Resolve(handle, out);
+}
+
+void PublishChaseRowOwn(RunRec& rec)
+{
+    ObjectGuid const leader = rec.leader;
+    facts::FillChaseRowOwn(rec.run,
+        [leader](uint64 handle, ObjectGuid& out) { return ResolveHandle(leader, handle, out); }, rec.chaseRowOwn);
 }
 
 void ForgetRun(ObjectGuid leader)

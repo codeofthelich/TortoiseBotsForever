@@ -64,7 +64,7 @@ The bot verifies that the target does not have the *Weakened Soul* debuff before
 ## Custom abilities
 
 - **Chastise:** a ranged disorient at interrupt priority, used to stop enemy casters.
-- **Ascendance:** Not on ForeverCore yet.
+- **Ascendance:** Not on ForeverCore yet; no priest ability carries the name, so the kit has no row.
 
 ---
 

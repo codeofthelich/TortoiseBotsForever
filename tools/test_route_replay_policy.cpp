@@ -80,6 +80,37 @@ static void TestStoredLegAirVerdict()
     CHECK(!DispatchPointHangsInTheAir(false, false, 26.2f, -200000.0f, false));
 }
 
+static void TestAirCutAtTheFirstFloatingPoint()
+{
+    // A stored leg [ground z 40, z 449, z 2763, end z 40] over ground at z 40:
+    // only the highest point (z 2763) was tested once, so the cut kept the
+    // z 449 point and the bot walked into the cliff below it. Asked in path
+    // order, the cut lands on the first floating point (index 1): only the
+    // head is left, so the dispatch refuses the move instead of walking it.
+    std::vector<float> const leg = {40.0f, 449.0f, 2763.0f, 40.0f};
+    float const ground = 40.0f;
+    auto airborne = [&](std::size_t i)
+    {
+        return DispatchPointHangsInTheAir(false, false, leg[i], ground, false);
+    };
+    CHECK(FirstAirborneIndex(leg.size(), airborne) == 1);
+    std::vector<float> const flat = {40.0f, 41.0f, 42.0f};
+    CHECK(FirstAirborneIndex(flat.size(), [&](std::size_t i)
+    {
+        return DispatchPointHangsInTheAir(false, false, flat[i], ground, false);
+    }) == flat.size());
+    // The head is where the bot stands and is never asked; a floating end
+    // point is cut at its own index.
+    std::vector<float> const tailFloats = {449.0f, 40.0f, 449.0f};
+    CHECK(FirstAirborneIndex(tailFloats.size(), [&](std::size_t i)
+    {
+        return DispatchPointHangsInTheAir(false, false, tailFloats[i], ground, false);
+    }) == 2);
+    // A head-only path and an empty path have nothing to walk.
+    CHECK(FirstAirborneIndex(1, [&](std::size_t) { return true; }) == 1);
+    CHECK(FirstAirborneIndex(0, [&](std::size_t) { return true; }) == 0);
+}
+
 static void TestUnreachableNeverWalks()
 {
     RouteReplayProbe probe;
@@ -131,6 +162,8 @@ int main()
     std::cout << "  [PASS] detour holds the stored line\n";
     TestStoredLegAirVerdict();
     std::cout << "  [PASS] missing surface is no air verdict\n";
+    TestAirCutAtTheFirstFloatingPoint();
+    std::cout << "  [PASS] air cut takes the first floating point\n";
     TestUnreachableNeverWalks();
     std::cout << "  [PASS] unreachable never walks\n";
     TestDegenerateLengthsNeverWalk();

@@ -121,6 +121,18 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("holdRec->leader == bot->GetGUID()", fn)
         self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", fn)
 
+    def test_a_replaced_walk_is_settled_by_its_own_outcome(self):
+        # #1108 follow-up: a stand walk a newer walk replaced is looked up by its own sequence's outcome, so its fail:cancelled still
+        # reaches the hold; and the last walk outlives the hold (a late drop after the hold ended is no other order's refusal).
+        late = body(RUN_ORDERS, "void TakeLateFailures(RunRec& rec,")
+        self.assertIn("standHoldLastWalk", late)
+        self.assertIn("h3::OrderOutcome(", late)
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
+        self.assertNotIn("standHoldLastWalk", cleared)
+        # a step change drops the hold but not its last walk: that walk may still be queued, and its late drop must settle as the stand's
+        step_reset = body(POLICY, "inline void ResetStep(Run& r)")
+        self.assertNotIn("standHoldLastWalk", step_reset)
+
     def test_the_hold_leash_is_asked_in_both_tank_paths(self):
         # fu-holdleash: a sweeping hold's own leash on the tank, after the stand-pull hold in the tank's reach, and in the per-tick
         # supervision for a chase under way (a chase that started inside the edge ends once the unit is past it).

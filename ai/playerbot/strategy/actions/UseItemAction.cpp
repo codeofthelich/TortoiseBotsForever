@@ -26,6 +26,7 @@
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/strategy/values/ItemCountValue.h"
 #include "playerbot/ProtectionPotionPolicy.h"
+#include "playerbot/policy/gear/TrinketUsePolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/TravelMgr.h"
 
@@ -322,7 +323,12 @@ bool UseAction::UseItem(Player* requester, uint32 itemId, Item* target)
     return UseItemInternal(requester, itemId, nullptr, nullptr, target);
 }
 
-bool UseAction::UseItemInternal(Player* requester, uint32 itemId, Unit* unit, GameObject* gameObject, Item* item)
+bool UseAction::UseItemSpell(Player* requester, uint32 itemId, uint32 spellId)
+{
+    return UseItemInternal(requester, itemId, nullptr, nullptr, nullptr, spellId);
+}
+
+bool UseAction::UseItemInternal(Player* requester, uint32 itemId, Unit* unit, GameObject* gameObject, Item* item, uint32 onlySpellId)
 {
     // Check for valid item ID
     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
@@ -452,6 +458,9 @@ bool UseAction::UseItemInternal(Player* requester, uint32 itemId, Unit* unit, Ga
         {
             continue;
         }
+
+        if (!ItemEffectSpellWanted(onlySpellId, spellId))
+            continue;
 
         SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
         if (!spellInfo)

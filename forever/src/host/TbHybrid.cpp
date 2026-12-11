@@ -42,7 +42,7 @@ bool EndsWith(std::string const& text, char const* suffix)
     return text.size() >= n && text.compare(text.size() - n, n, suffix) == 0;
 }
 
-// The totems the bot owns now: slots 1..4 (SUMMON_SLOT_TOTEM .. SUMMON_SLOT_TOTEM_4, SharedDefines.h:6745-6748). A slot whose guid no longer resolves to a Totem
+// The totems the bot owns now: slots 1..4 (SUMMON_SLOT_TOTEM .. SUMMON_SLOT_TOTEM_4, SharedDefines.h:6747-6750). A slot whose guid no longer resolves to a Totem
 // (it expired or the owner died: Totem.cpp:34-51 unsummons it) is skipped. Seconds are rounded UP so a totem with 400 ms left still reads 1.
 std::vector<std::vector<std::string>> TotemItems(Player* bot)
 {

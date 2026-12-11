@@ -183,7 +183,7 @@ void BotSession::CapturePartyUpdate(WorldPacket const& packet)
     // PartyUpdate::Write (ForeverCore src/server/game/Server/Packets/PartyPackets.cpp:584-590) writes uint16 PartyFlags,
     // uint8 PartyIndex, uint8 PartyType, int32 MyIndex, ObjectGuid PartyGUID, then the rest. Only the flags and the party
     // are read. GROUP_FLAG_DESTROYED is the core's own word that this player is no longer in that group: Group::RemoveMember
-    // and Group::Disband send it through SendUpdateDestroyGroupToPlayer (Group.cpp:961-973, called at 695 and 786). A
+    // and Group::Disband send it through SendUpdateDestroyGroupToPlayer (Group.cpp:965-976, called at 699 and 790). A
     // ready-check start that party raised can never be answered once the bot has left it — the core does not replay a
     // check's start to a member who joins later — so the starts are dropped here, even if the bot rejoins the same
     // surviving group before the next poll.
@@ -209,7 +209,7 @@ void BotSession::CapturePartyUpdate(WorldPacket const& packet)
         _hasReadyCheckStart.store(_readyCheckStarts.HasUnraised(), std::memory_order_relaxed);
 }
 
-// SMSG_SUMMON_REQUEST (WorldPackets::Movement::SummonRequest::Write, MovementPackets.cpp:1100): ObjectGuid SummonerGUID, then the
+// SMSG_SUMMON_REQUEST (WorldPackets::Movement::SummonRequest::Write, MovementPackets.cpp:1107): ObjectGuid SummonerGUID, then the
 // realm address, area and reason, which the host does not read. The answer is Player::SummonIfPossible (host/TbHostSummonFlow.cpp),
 // the same call the client's CMSG_SUMMON_RESPONSE reaches.
 void BotSession::CaptureSummonRequest(WorldPacket const& packet)

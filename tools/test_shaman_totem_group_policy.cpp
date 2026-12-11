@@ -43,14 +43,13 @@ int main()
     CHECK(solo.members == 0);
     std::puts("  [PASS] census counts subgroup mates, skips self");
 
-    // Air: melee -> windfury; casters -> tranquil > grace; unknown -> empty.
-    CHECK(BestAirTotemForSubgroup(melee, true, true, true) == "windfury totem");
-    CHECK(BestAirTotemForSubgroup(melee, false, true, true) == "");
-    CHECK(BestAirTotemForSubgroup(caster, true, true, true) == "tranquil air totem");
-    CHECK(BestAirTotemForSubgroup(caster, true, true, false) == "grace of air totem");
-    CHECK(BestAirTotemForSubgroup(caster, true, false, false) == "");
-    CHECK(BestAirTotemForSubgroup(solo, true, true, true) == "tranquil air totem");
-    std::puts("  [PASS] air picks windfury for melee, tranquil/grace for casters");
+    // Air: melee -> windfury; casters -> grace; unknown -> empty.
+    CHECK(BestAirTotemForSubgroup(melee, true, true) == "windfury totem");
+    CHECK(BestAirTotemForSubgroup(melee, false, true) == "");
+    CHECK(BestAirTotemForSubgroup(caster, true, true) == "grace of air totem");
+    CHECK(BestAirTotemForSubgroup(caster, false, false) == "");
+    CHECK(BestAirTotemForSubgroup(solo, true, true) == "grace of air totem");
+    std::puts("  [PASS] air picks windfury for melee, grace for casters");
 
     // Water: any mana user -> spring; pure melee -> stream.
     CHECK(BestWaterTotemForSubgroup(caster, true, true) == "mana spring totem");

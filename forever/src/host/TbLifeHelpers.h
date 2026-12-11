@@ -87,7 +87,7 @@ inline Creature* RpgNpcIfCanInteractCompat(Player* bot, ObjectGuid const& guid, 
     return bot->GetNPCIfCanInteractWith(guid, static_cast<NPCFlags>(npcFlag), UNIT_NPC_FLAG_2_NONE);
 }
 
-// T keeps the duel in `m_duel`, F in the `duel` pointer (Player.h:2206).
+// T keeps the duel in `m_duel`, F in the `duel` pointer (Player.h:2230).
 inline bool RpgInDuelCompat(Player* player)
 {
     return player && player->duel != nullptr;
@@ -146,7 +146,7 @@ inline bool RpgTrainerRowEligibleCompat(Player* bot, Creature* trainer, TrainerS
 // =====================================================================================================================
 // Does the creature have gossip options at all? T reads the template's gossip_menu_id and its item bounds; F's template
 // keeps a list of menu ids (CreatureData.h:499) and the client-visible one is resolved per player
-// (Player::GetGossipMenuForSource, Player.cpp:15612), so a script-set id and every listed id are asked.
+// (Player::GetGossipMenuForSource, Player.cpp:15930), so a script-set id and every listed id are asked.
 inline bool RpgGossipMenuIdHasItems(uint32 menuId)
 {
     auto bounds = sObjectMgr->GetGossipMenuItemsMapBounds(menuId);
@@ -208,7 +208,7 @@ inline void RpgInitiateTradeCompat(Player* initiator, Player* target)
 }
 
 // Accepting a trade needs the trader's state index on F: the handler refuses a stale answer with TRADE_STATUS_STATE_CHANGED
-// (TradeHandler.cpp:267), and this call is the answer to the window the bot was just offered.
+// (TradeHandler.cpp:268), and this call is the answer to the window the bot was just offered.
 inline void RpgAcceptTradeCompat(Player* bot)
 {
     if (!bot || !bot->GetSession())

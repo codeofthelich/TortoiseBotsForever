@@ -186,7 +186,7 @@ void TakeInvite(Player* bot)
 
 void TakeSummonRequest(Player* bot, ObjectGuid summoner)
 {
-    // The client handler's own gate (WorldSession::HandleSummonResponseOpcode, MovementHandler.cpp:786): a dead or fighting player
+    // The client handler's own gate (WorldSession::HandleSummonResponseOpcode, MovementHandler.cpp:821): a dead or fighting player
     // does not answer. A bot that cannot come declines at once instead of leaving the caster's portal waiting for the timeout.
     if (!bot->HasSummonPending())
         return;

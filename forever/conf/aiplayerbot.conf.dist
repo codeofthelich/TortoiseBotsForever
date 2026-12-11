@@ -3,7 +3,7 @@
 # do not edit by hand, run the tool. Every uncommented line is a key with the default the code has; a commented line is a
 # key whose default the code computes, so it is left to the code until it is set here.
 # Install as aiplayerbot.conf in the directory that holds worldserver.conf (see forever/docs/SLICE1-R4C-NOTES.md).
-# 663 keys, 653 with a literal default, 10 computed; 18 reads with a non-literal key are not listed except the generated gear progression table at the end.
+# 664 keys, 654 with a literal default, 10 computed; 18 reads with a non-literal key are not listed except the generated gear progression table at the end.
 # 82 key(s) the loader reads are consumed by no compiled file and are not listed here; docs/server/config-keys.md names them.
 
 [AiPlayerbotConf]
@@ -244,6 +244,10 @@ AiPlayerbot.DungeonRunWalkBackRescue = 1
 # AiPlayerbot.DungeonRunStallGuards  (bool, PlayerbotAIConfig.cpp:268)
 #   0: the walk to the next point keeps its own retry rule. 1: a walk re-sent without motion is named at its pause (the retries, the stand-in search and the rescues run first), and a partial route driven nine times without closing in 5 yd pauses with stall:partial instead of the stuck pause
 AiPlayerbot.DungeonRunStallGuards = 0
+
+# AiPlayerbot.DungeonRunResumeLiveGate  (bool, PlayerbotAIConfig.cpp:268)
+#   1 (a safety fix): the first move after a `.tb run resume` or a wipe return reads the live hostiles at its point and pauses, naming the pack and the point, when a live pack not yet pulled holds it. 0: the old walk, no gate
+AiPlayerbot.DungeonRunResumeLiveGate = 1
 
 # AiPlayerbot.DungeonRunSwim  (bool, PlayerbotAIConfig.cpp:270)
 #   0: a run-issued move over deep water keeps the liquid rule and pauses. 1: the move, pull or boss point swims at the surface (the plan point on a pool floor included), the route is judged by the swim rule (water and ocean pass, lava, dark water and a damaging liquid refuse, a move that only crosses water keeps the 80 yd cap; a move to a wet point is swum from any start, the land part walked and the rest swum, a member whose own route is cut swims the lead's line, a skip or revive teleport may land in that water), and the walk to it is judged at the swim z. Off by default; turn it on for Blackfathom Deeps

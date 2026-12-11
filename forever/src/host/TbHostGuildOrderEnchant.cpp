@@ -7,7 +7,7 @@
 // giver puts the item in the "will not be traded" slot, the bot records the
 // enchant on the window (TradeData::SetSpell) and accepts; the core casts it
 // on the item and takes the bot's reagents when both sides accept
-// (TradeHandler.cpp:386-406 creates the spell, Spell.cpp:3831 stores a trade
+// (TradeHandler.cpp:387-407 creates the spell, Spell.cpp:3847-3857 stores a trade
 // cast until the accept). The item is verified in the giver's bags before the
 // row ends done.
 //
@@ -737,7 +737,7 @@ void HandleEnchantTrade(Player* bot, Player* giver, uint32_t botGuidLow, Session
     {
         // The client's trade-slot cast, in the state it leaves behind:
         // TradeHandler reads it on the accept and casts the spell at the
-        // giver's non-traded slot (Spell.cpp:3831 stores the cast).
+        // giver's non-traded slot (Spell.cpp:3857 stores the cast).
         mine->SetSpell(record.itemId);
         session.spellSet = true;
         session.parkedItemGuidLow = parkedGuid;
