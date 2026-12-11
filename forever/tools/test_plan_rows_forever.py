@@ -4221,6 +4221,82 @@ def test_dire_maul_east_camp_fix():
     return errors
 
 
+BRD_R2 = os.path.join(ROOT, 'sql', 'world', '2026_12_11_79_tortoisebots_plan_blackrock_depths_r2_stands_lava_lyceum.sql')
+
+
+def test_blackrock_depths_r2_1211():
+    """Blackrock Depths round 2 (segments brd-a..brd-e, 2026-12-11): the Ring of Law stand packs are pulled before the walk over the
+    stands (leg 1), group 22 / 10 / 8 before the walk past group 10 (leg 5), the two lava-floor Fireguard pulls move from leg 6 into
+    leg 7 beside the leg 7 pull on the same floor, and the Lyceum entry waits off group 0 (leg 8). Every alive pack and lane is
+    checked on the changed rows with plan_clearance."""
+    problems = []
+    if not os.path.exists(BRD_R2):
+        return [f'{os.path.basename(BRD_R2)} is missing']
+    text = open(BRD_R2, encoding='utf-8').read()
+    rows, units = final_plan('blackrock_depths')
+    base, base_units = final_plan('blackrock_depths', skip='blackrock_depths_r2')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    # idempotent
+    again, again_units = apply_migration(rows, units, text, 'blackrock_depths', source=os.path.basename(BRD_R2))
+    if again != rows or as_map(again_units) != as_map(units):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    # counts: 928 steps, legs 1/5/8 keep their size, leg 6 is 17 rows, leg 7 101; 937 unit rows; 251 pull rows
+    from collections import Counter
+    per_leg = Counter(k[0] for k in rows)
+    want_leg = {0: 74, 1: 357, 2: 35, 3: 19, 4: 102, 5: 61, 6: 17, 7: 101, 8: 144, 9: 18}
+    if len(rows) != 928 or dict(per_leg) != want_leg:
+        problems.append(f'plan has {len(rows)} steps, legs {dict(per_leg)}; want 928 and {want_leg}')
+    if len(units) != 937:
+        problems.append(f'{len(units)} unit rows, want 937')
+    if sum(1 for r in rows.values() if r['kind'] == 'pull') != 251:
+        problems.append('want 251 pull rows (257 minus the six folded groups)')
+    if text.splitlines()[0] != '-- blackrock_depths: map 230, 10 legs, 928 steps, 251 pull groups, 937 unit rows':
+        problems.append('header line does not state the final counts')
+    # untouched legs are byte-equal
+    for key in sorted(set(rows) | set(base)):
+        if key[0] in (0, 2, 3, 4, 9) and rows.get(key) != base.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration only writes legs 1, 5, 6, 7, 8')
+    # every unit row of the base plan still exists exactly once (moved, never lost or duplicated)
+    sig = lambda u: (int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3))
+    if Counter(sig(u) for u in units) != Counter(sig(u) for u in base_units):
+        problems.append('the unit rows are not the base unit rows moved: one is lost or duplicated')
+    # leg 1: the three stand fights come right after seq 87, before the walk over the stands (seq 94-101 = old 88-95)
+    for seq, n in ((88, 9), (90, 9), (92, 9)):
+        r = rows.get((1, seq), {})
+        if r.get('kind') != 'pull' or sum(1 for u in units if (int(u['leg']), int(u['seq'])) == (1, seq)) != n:
+            problems.append(f'leg 1 seq {seq} is not the folded stand pull with {n} unit rows')
+    for seq in (89, 91, 93):
+        if rows.get((1, seq), {}).get('kind') != 'move':
+            problems.append(f'leg 1 seq {seq} (a folded group) is not a plain move')
+    # leg 6 ends on Fineous Darkvire; leg 7 seq 70-78 are the old leg 6 seq 22,23,24,23,17,16,17,18,19
+    if rows.get((6, 16), {}).get('kind') != 'boss' or int(rows[(6, 16)]['entry']) != 9056:
+        problems.append('leg 6 seq 16 is not the boss 9056')
+    for nseq, oseq in zip(range(70, 79), (22, 23, 24, 23, 17, 16, 17, 18, 19)):
+        a, b = rows.get((7, nseq), {}), base.get((6, oseq), {})
+        if any(a.get(c) != b.get(c) for c in ('kind', 'x', 'y', 'z', 'radius', 'entries', 'comment')):
+            problems.append(f'leg 7 seq {nseq} is not the old leg 6 seq {oseq} row')
+    # leg 8 seq 34 waits off group 0
+    s34 = rows.get((8, 34), {})
+    if (float(s34.get('x', 0)), float(s34.get('y', 0))) != (1306.667, -377.867):
+        problems.append('leg 8 seq 34 is not the corridor point 1306.667 -377.867')
+    # clearance, every alive pack and lane on the changed rows
+    import plan_clearance as PC
+    errs, warns = PC.clearance(rows, units, 230, scope=PC.scope_rows((1, 86, 100), (7, 69, 79)))
+    problems += [f'plan_clearance (must be clean): {e}' for e in errs]
+    problems += [f'plan_clearance walk warning on the stand walk: {w}' for w in warns if ' walk' in w and re.search(r'leg 1 seq (9[4-9]|100) ', w)]
+    errs, _ = PC.clearance(rows, units, 230, scope=PC.scope_rows((5, 24, 29)))
+    problems += [f'plan_clearance leg 5: {e}' for e in errs if 'lane 800908280' not in e]  # the lone 8910 patroller of group 8 joins: accepted
+    for sc_new, sc_base in (([(5, 22, 30)], [(5, 22, 30), (5, 47, 47)]), ([(6, 14, 16), (7, 68, 80)], [(6, 14, 25), (7, 66, 72)]),
+                            ([(8, 33, 40)], [(8, 33, 40)])):
+        new = {(f.kind, f.ident) for f in PC.clearance_findings(rows, units, 230, scope=PC.scope_rows(*sc_new)) if f.level == 'error'}
+        old = {(f.kind, f.ident) for f in PC.clearance_findings(base, base_units, 230, scope=PC.scope_rows(*sc_base)) if f.level == 'error'}
+        if new - old:
+            problems.append(f'new clearance errors vs the base plan on {sc_new}: {sorted(new - old)}')
+    if any(re.match(r'leg 8 seq 34 walk', e) for e in PC.clearance_errors(rows, units, 230, scope=PC.scope_rows((8, 34, 34)))):
+        problems.append('leg 8 seq 34 still walks onto group 0')
+    return problems
+
+
 # TBF #970: the deep-water flag (524288) on dev's Blackfathom Deeps plan.
 BFD_SWIM_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_07_00_tortoisebots_plan_blackfathom_deeps_swim_rows.sql')
 BFD_SWIM_FLAG = 524288
@@ -6261,6 +6337,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_camp_fix()
     print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackrock_depths_r2_1211()
+    print('blackrock_depths r2 1211:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
