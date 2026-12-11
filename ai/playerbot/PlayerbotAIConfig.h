@@ -1276,6 +1276,10 @@ public:
     // 0 (default): the walk to the next step keeps its own retry rule. 1: a goal re-sent without motion, and a partial route re-driven
     // without closing in, are abandoned with a `stall:` pause note the run's own pause/resume path handles (DungeonRunPolicy.h WalkTo).
     bool dungeonRunStallGuards;
+    // 1 (default; a safety fix, #1013): the first move after a `tb run resume` or a wipe return reads the live hostiles at the next plain move
+    // point and pauses, naming the pack and the point, when a live pack not yet pulled holds it (DungeonRunPolicy.h ResumeLiveGateTick). 0: the old
+    // walk, no gate.
+    bool dungeonRunResumeLiveGate;
     // The run leader's route picks stay off deep water (DungeonRunPolicy.h DryWalkWanted, the glue's DryWayPath;
     // default off).
     bool dungeonRunDryWalk;

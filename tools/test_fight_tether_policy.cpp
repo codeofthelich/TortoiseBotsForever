@@ -294,6 +294,30 @@ int main()
         CHECK(!FightTetherOutside(t, At(FightTetherRole::Ranged, 90.0f)));
     }
 
+    // TestGuardedWalkRecheck: a walk under way is rechecked only while it is still the point move the leash or tether sent.
+    {
+        using Recheck = ai::GuardedWalkRecheck;
+        CHECK(PlanGuardedWalkRecheck(false, true, 0.0f, 9999) == Recheck::Forget);  // another move replaced the walk
+        CHECK(PlanGuardedWalkRecheck(false, false, 0.0f, 9999) == Recheck::Forget); // ... even without a destination to compare
+        CHECK(PlanGuardedWalkRecheck(true, false, 0.0f, 9999) == Recheck::Hold);    // a root or a cast pauses the walk: keep it
+        CHECK(PlanGuardedWalkRecheck(true, true, 0.6f, 9999) == Recheck::Forget);   // a re-pathed point is another walk
+        CHECK(PlanGuardedWalkRecheck(true, true, 0.2f, 499) == Recheck::Wait);       // not the recheck interval yet
+        CHECK(PlanGuardedWalkRecheck(true, true, 0.2f, 500) == Recheck::Check);
+        CHECK(PlanGuardedWalkRecheck(true, true, kGuardedWalkDestYd, 500) == Recheck::Check); // the tolerance's edge is still the walk
+    }
+
+    // TestGuardedWalkFlatOffYd: a ramp. The core snaps the point move's destination height to the ground while the leash point's
+    // height is a blend, so the two heights differ by a yard and say nothing about the walk; the flat distance is compared.
+    {
+        float const dx = 10.0f, dy = 20.0f, dz = 5.0f;   // the destination, snapped to the ground
+        float const x = 10.0f, y = 20.0f, z = 4.0f;      // the leash point, at a blended height
+        CHECK(Dist(dx, dy, dz, x, y, z) > kGuardedWalkDestYd);   // the old 3D compare forgot the walk on the first ramp
+        CHECK(GuardedWalkFlatOffYd(dx, dy, x, y) == 0.0f);
+        CHECK(PlanGuardedWalkRecheck(true, true, GuardedWalkFlatOffYd(dx, dy, x, y), 500) == ai::GuardedWalkRecheck::Check);
+        CHECK(GuardedWalkFlatOffYd(dx + 0.5f, dy, x, y) == kGuardedWalkDestYd);  // the tolerance still counts on the flat plane
+        CHECK(GuardedWalkFlatOffYd(dx + 0.6f, dy, x, y) > kGuardedWalkDestYd);
+    }
+
     std::cout << "All fight tether tests passed.\n";
     return 0;
 }

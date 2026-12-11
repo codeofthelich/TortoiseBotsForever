@@ -157,6 +157,8 @@ struct Mob
     std::uint32_t waitSpawnId = 0;
     // the formation it walks in (FormationOf: its group leader's handle; 0: none, it reads as its own handle)
     std::uint64_t formation = 0;
+    // the leader's spawn id of that formation (the chase veto's exemption: a joiner with no unit row is the row's too)
+    std::uint32_t formationSpawn = 0;
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -360,13 +362,19 @@ public:
         return !out.empty();
     }
     // A stand-pull pull row's own spawns, the way CoreStepWorld::StandPullOwn fills them: each pack spawn's formation, alive
-    // while any member of it is (CreatureGroup::HasAliveMembers); a spawn whose body is gone is not listed.
-    bool StandPullOwn(ai::PlanStep const&, std::vector<fx::StandPullOwnObs>& out) override
+    // while any member of it is (CreatureGroup::HasAliveMembers); a spawn whose body is gone is not listed. The spawn ids are
+    // its pack spawns' (the row's own creatures), the formation ids their formations' leaders'.
+    bool StandPullOwn(ai::PlanStep const&, std::vector<fx::StandPullOwnObs>& out,
+        std::vector<std::uint32_t>& spawnIds, std::vector<std::uint32_t>& formationSpawnIds) override
     {
         for (Mob const& m : mobs)
         {
             if (!m.packSpawn || !m.spawnLoaded)
                 continue;
+            spawnIds.push_back(std::uint32_t(m.handle));
+            if (m.formationSpawn &&
+                std::find(formationSpawnIds.begin(), formationSpawnIds.end(), m.formationSpawn) == formationSpawnIds.end())
+                formationSpawnIds.push_back(m.formationSpawn);
             fx::StandPullOwnObs o;
             o.formation = m.formation ? m.formation : m.handle;
             for (Mob const& other : mobs)
@@ -1892,11 +1900,12 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         sw.x = stand.x; sw.y = stand.y; sw.z = stand.z;
         Mob rider;
         rider.handle = 9; rider.entry = 14750; rider.x = pull.x; rider.y = pull.y; rider.z = pull.z;
-        rider.formation = 0x3e; rider.packSpawn = true;
+        rider.formation = 0x3e; rider.formationSpawn = 7001; rider.packSpawn = true;
         Mob bat = rider;
         bat.handle = 68; bat.entry = 11368; bat.x = pull.x + 60.0f; bat.packSpawn = true; // its loop's far side
         Mob through = rider;
-        through.handle = 77; through.formation = 0x50; through.packSpawn = false; through.x = pull.x + 1.0f;
+        through.handle = 77; through.formation = 0x50; through.formationSpawn = 7002; through.packSpawn = false;
+        through.x = pull.x + 1.0f;
         through.ownWaypoint = true; // walks through on its loop: its spawn is elsewhere (the scripted world reads none)
         sw.mobs = {rider, bat, through};
         fx::LeadView lead; lead.x = stand.x; lead.y = stand.y; lead.z = stand.z; lead.alive = true; lead.mapId = pullPlan.map;
@@ -1906,6 +1915,15 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         bool const read = f.standPullOwnRead == std::vector<std::uint64_t>{0x3e} &&
             f.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} && f.units.size() == 2 &&
             f.units[0].formation == 0x3e && f.units[1].formation == 0x50;
+        // The row's own creatures by spawn id reach the run (the chase veto's exemption): the pack spawns' (9, 68) and their
+        // formation's leader (7001), never the walk-through patrol's (77, its spawn is elsewhere).
+        bool const ownSpawnIds = f.standPullOwnSpawns == std::vector<std::uint32_t>{9, 68} &&
+            f.standPullOwnFormations == std::vector<std::uint32_t>{7001};
+        DungeonRun::KeepChaseOwnSpawns(r, f);
+        bool const ownKept = r.standChaseOwnStep == r.step && r.standChaseOwnSpawns == std::vector<std::uint32_t>{9, 68} &&
+            r.standChaseOwnFormations == std::vector<std::uint32_t>{7001} && DungeonRun::StandChaseVetoOwnUnit(r, 68, 0, false) &&
+            DungeonRun::StandChaseVetoOwnUnit(r, 79, 7001, false) && DungeonRun::StandChaseVetoOwnUnit(r, 0, 0, true) &&
+            !DungeonRun::StandChaseVetoOwnUnit(r, 77, 7002, false);
         DungeonRun::ScopeStandPullFacts(r, f);
         bool const scoped = f.units.size() == 1 && f.units.front().guid == 9;
         Facts plainRead;
@@ -1913,12 +1931,14 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         sw.Prepare(before);
         sw.mobs = {rider, bat, through};
         fx::ReadStepFacts(plainRead, before, lead, probe, sw);
-        bool const plainNone = plainRead.standPullOwnRead.empty() && plainRead.standPullOwnAlive.empty();
-        if (!read || !scoped || !plainNone)
+        bool const plainNone = plainRead.standPullOwnRead.empty() && plainRead.standPullOwnAlive.empty() &&
+            plainRead.standPullOwnSpawns.empty() && plainRead.standPullOwnFormations.empty();
+        if (!read || !ownSpawnIds || !ownKept || !scoped || !plainNone)
             failures.push_back("#942 r7: a stand-pull row must read its formations (own read/alive, units' formation) and scope "
                                "out another formation; a plain row reads none; got read " + std::to_string(f.standPullOwnRead.size()) +
                                " alive " + std::to_string(f.standPullOwnAlive.size()) + " units " + std::to_string(f.units.size()) +
-                               " scoped " + std::to_string(scoped) + " plain " + std::to_string(plainNone));
+                               " scoped " + std::to_string(scoped) + " plain " + std::to_string(plainNone) + " own " +
+                               std::to_string(ownSpawnIds) + " kept " + std::to_string(ownKept));
         // (b) The group away: nothing listed, the own formation alive: the row holds at the stand.
         Run held = Start(&pullPlan, 1);
         Facts away = pullFacts(22.0f, false);
@@ -2087,6 +2107,108 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "
                     "waits, boss holds then fires, %zu sight queries: ok\n", asked);
 }
+
+// #1517 r5/r6: the chase veto's exemption is the row's OWN records and nothing else. A map thread holds a live target's guid
+// while the records keep the read's handles, so the host publishes them as full guids (fx::FillChaseRowOwn): the units the
+// row's fight took (Run::stepOwnFought) and the pack its pull took (Run::joinerPack) — every recorded handle, whether the
+// tick's unit read found it alive, dead or gone or never reached it behind kStepFightLookups — and both again after the
+// policy's tick, which is what records a fight's units and a pull's pack during it. The row here is Maraudon's dryad pair (the
+// policy test's own geometry): a unit 45 yd off the row's pack is 19 yd from the later larva row's point, so the tank is
+// refused the reach there unless one of the row's own records names it.
+void ChaseRowOwnChecks(std::vector<std::string>& failures)
+{
+    std::size_t const before = failures.size();
+    ai::DungeonPlan plan;
+    plan.map = 349;
+    ai::PlanStep stand;
+    stand.kind = ai::PlanStepKind::Move;
+    stand.x = 895.500f;
+    stand.y = -277.300f;
+    stand.z = -45.730f;
+    stand.leg = 0;
+    ai::NormalizePlanStep(stand);
+    ai::PlanStep row;
+    row.kind = ai::PlanStepKind::Pull;
+    row.x = 905.405f;
+    row.y = -335.444f;
+    row.z = -49.669f;
+    row.entries = {11793};
+    row.radius = 5.0f;
+    row.flags = ai::kPlanFlagStandPull;
+    row.leg = 0;
+    ai::NormalizePlanStep(row);
+    ai::PlanStep later = row;
+    later.x = 918.644f;
+    later.y = -355.717f;
+    later.z = -50.476f;
+    later.entries = {13533};
+    later.flags = 0;
+    ai::NormalizePlanStep(later);
+    plan.steps = {stand, row, later};
+    Run r = Start(&plan, 1);
+    r.standLeashStep = r.step;
+    r.standChaseFightStep = r.step; // the row's fight is on (the veto's own gate, tested in the policy suite)
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    float const ax = 908.0f, ay = -340.0f, az = -49.6f; // 45+ yd off the row's pack, 19 yd from the later row's point
+    // The table the host resolves a handle through (its own handle -> the unit's guid).
+    std::map<std::uint64_t, std::uint64_t> const handles = {{0xA1, 0x11}, {0xA2, 0xA2}, {0xA3, 0x33}, {0xA5, 0xA5}};
+    auto publish = [&handles](Run const& run, std::unordered_set<std::uint64_t>& out)
+    {
+        fx::FillChaseRowOwn(run, [&handles](std::uint64_t handle, std::uint64_t& guid)
+        {
+            auto const it = handles.find(handle);
+            if (it == handles.end())
+                return false;
+            guid = it->second;
+            return true;
+        }, out);
+    };
+    // The first read: the fight has the row's own unit, not the add yet, which joins 45 yd off near the later point. No unit
+    // row, spawn id or formation of the row's is the add's, so the tank is refused the reach there.
+    r.stepOwnFought = {0xA1};
+    std::unordered_set<std::uint64_t> fought;
+    publish(r, fought);
+    bool const firstRead = fought.size() == 1 && fought.count(0x11) &&
+        v.on && ai::StandChaseVetoed(v, ax, ay, az) && StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az) &&
+        StandChaseVetoedUnit(v, r, 9001, 9001, fought.count(0x9001) != 0, ax, ay, az);
+    // The policy records the add during the tick and the host publishes again: the recorded unit is exempt at that spot, the
+    // Agent that never joined (9001) is still held, and one of the row's own recorded units still is (it is the pack's).
+    r.stepOwnFought = {0xA1, 0xA2};
+    publish(r, fought);
+    bool const taken = fought.size() == 2 && fought.count(0x11) && fought.count(0xA2) &&
+        !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az) &&
+        !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, 906.332f, -335.134f, -49.578f) &&
+        StandChaseVetoedUnit(v, r, 9001, 9001, fought.count(0x9001) != 0, ax, ay, az);
+    // A unit the row's own pull took (Run::joinerPack, the target and pack the row ordered the tank to pull) is the row's
+    // before any fight records it: the tank is sent to it and the veto only runs once the fight began, where its spot can be
+    // inside the ring.
+    r.stepOwnFought = {0xA1};
+    r.joinerPack = {0xA5};
+    publish(r, fought);
+    bool const listed = fought.size() == 2 && fought.count(0xA5) &&
+        !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA5) != 0, ax, ay, az) &&
+        StandChaseVetoedUnit(v, r, 9001, 9001, fought.count(0x9001) != 0, ax, ay, az);
+    // Whatever the tick's unit read made of it decides nothing: a handle the state read found dead or gone, or never reached
+    // behind kStepFightLookups, publishes as long as the table still answers it, and a handle the table dropped publishes
+    // nothing (a guid no live target can carry any more).
+    r.joinerPack.clear();
+    r.stepOwnFought = {0xA1, 0xA2, 0xA3, 0xA4};
+    publish(r, fought);
+    bool const recordOnly = fought.size() == 3 && fought.count(0x33) && !fought.count(0xA4);
+    // Each read follows the record both ways: the row's end clears it and the next publish exempts nothing.
+    r.stepOwnFought.clear();
+    publish(r, fought);
+    bool const cleared = fought.empty() && StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az);
+    if (failures.size() == before && !(firstRead && taken && listed && recordOnly && cleared))
+        failures.push_back("#1517 r5: the chase veto's exemption must be the row's own records published as full guids, every "
+                           "recorded handle and only recorded ones, while the unit read and its lookup budget decide nothing; "
+                           "got first-read " + std::to_string(firstRead) + " taken " + std::to_string(taken) + " listed " +
+                           std::to_string(listed) + " record-only " + std::to_string(recordOnly) + " cleared " +
+                           std::to_string(cleared));
+    if (failures.size() == before)
+        std::printf("chase veto own records (#1517 r5/r6): recorded add exempt at 45 yd, pulled pack exempt, unrecorded "
+                    "Agent held, unresolved handle dropped: ok\n");
+}
 }   // namespace
 
 int main(int argc, char** argv)
@@ -2128,6 +2250,7 @@ int main(int argc, char** argv)
         LeadPullChecks(bad);
         StandShotChecks(bad);
         StandPullFillChecks(bad);
+        ChaseRowOwnChecks(bad);
         for (std::string const& b : bad)
             fail(b);
         std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");

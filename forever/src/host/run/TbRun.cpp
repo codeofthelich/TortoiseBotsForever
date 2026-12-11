@@ -39,6 +39,8 @@
 #include "slice/SliceHybridPolicy.h"
 
 #include "Bag.h"
+#include "Creature.h"
+#include "CreatureGroups.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -552,9 +554,11 @@ bool PartyFighting(RunRec const& rec)
         rec.run.fighting);
 }
 
-// Run::ghostRescues (the policy's WipeGhostReturn): the released members of a full wipe's return that did not run
-// back on their own within the bound. Each is raised where its ghost stands and put beside the lead bot by the one
-// teleport path (`h4::TeleportBotNextTo`, the same rules as `.tb tele <bot> to <lead>`), bots only: a run never
+// Run::ghostRescues (the policy's WipeGhostReturn and FarGhostRaise): the released members of a full wipe's return that
+// did not run back on their own within the bound (raised where the ghost stands, then teleported), and a dead member, its
+// body lying or released, whose body is far from the lead bot (#1045: revived on the spot it would be alive in the pack that
+// killed it): raised BY the teleport that puts it beside the lead bot, so a refused teleport leaves the body where it lay.
+// One teleport path (`h4::TeleportBotNextTo`, the same rules as `.tb tele <bot> to <lead>`), bots only: a run never
 // raises a real player. The lead bot itself is only raised, it is the teleport's own destination. The run's event
 // ring says what was done with each.
 void Note(RunRec& rec, uint32 nowMs, char const* kind, int32 step, std::string why); // defined below (the ring and the log)
@@ -569,6 +573,25 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
         Player* bot = ObjectAccessor::FindPlayerByName(name.c_str());
         if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()) || bot->IsAlive() || bot->IsBeingTeleported())
             continue;
+        // A ghost standing in another copy of the lead bot's dungeon: the teleport is refused for it after the raise, which
+        // would leave it alive there with its corpse gone. It keeps its corpse run.
+        if (lead && bot != lead && bot->GetMapId() == lead->GetMapId() && bot->GetInstanceId() != lead->GetInstanceId())
+            continue;
+        // #1045: a released member whose corpse lies far from the living lead bot (the policy's FarGhostRaise; a full wipe's
+        // return owns its own ghosts) is raised BY the teleport (the core's revive at the teleport), so a teleport the host
+        // refuses (a fight, an entry refusal) leaves the ghost and its corpse as they were and the policy tries again later:
+        // a bot raised first and then refused would stand alive where its ghost was, with its corpse gone.
+        bool const farBody = lead && bot != lead && lead->IsAlive() && !rec.run.wipeReturnOwed && !rec.run.wipeReturnDue;
+        if (farBody)
+        {
+            h3::Rec line("teleport");
+            h4::TeleportResult const moved = h4::TeleportBotNextTo(bot, lead, true, line, nullptr, false, false, true, false, false);
+            Note(rec, nowMs, "revive", int32(at), moved
+                ? name + ": raised by the teleport to the lead bot (its corpse lay far from the lead bot)"
+                : name + ": still a ghost, its corpse kept (the teleport to the lead bot was refused: " +
+                    (moved.code.empty() ? std::string("no answer") : moved.code) + ")");
+            continue;
+        }
         bot->ResurrectPlayer(1.0f, false);
         bot->SpawnCorpseBones();
         if (!bot->IsAlive())
@@ -1613,7 +1636,7 @@ std::string WipeRefusalNote(Player* lead, RunRec& rec, std::uint32_t team, std::
         {
             PointHostileFact unit;
             bool read = false;
-            bool const found = NearestPointHostile(lead, p.x, p.y, p.z, unit, &read);
+            bool const found = NearestPointHostile(lead, p.x, p.y, p.z, unit, &read, run.plan, /*loneTrashGate=*/false);
             c.liveRead = read;
             c.readRangeYd = DungeonRun::kRescueScanYd;
             if (found)
@@ -2292,6 +2315,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    // The policy records the units this tick's fight took and the pack its pull took as it decides (Run::stepOwnFought,
+    // Run::joinerPack); the map threads' chase veto reads those records as full guids, so they are published here again,
+    // after the only writer that adds to them.
+    PublishChaseRowOwn(rec);
+    // The far-body rescue's owned dead (the glue's party revive reads them, TbRunOrders.cpp): the policy's own rule on this tick's facts.
+    rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);
     // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
     // cannot finish (an unfought flag, a unit the watch proved held, far units, another floor), and every party bot
     // when the held fight's bound is due. Both drivers carry them out at once, bots only (a player-led run's real
@@ -3210,7 +3239,7 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     }
     // S9 (C9): the group's loot method is group loot or need-before-greed: the bots vote both, so any other method would leave rolls un-voted
     // (master loot) or items to chance (free-for-all, round robin), and personal loot is a method the policy does not know. A new group is created in
-    // group loot (Group.cpp:296), so a refusal here means someone changed it.
+    // group loot (Group.cpp:297), so a refusal here means someone changed it.
     {
         std::string methodWhy;
         if (!tasks::RunLootMethodOk(tasks::PolicyLootMethod(uint32(group->GetLootMethod())), methodWhy))
@@ -3912,6 +3941,40 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
         tankFighting = ai::StandPullTankHolds(lead && lead->IsAlive(), lead && lead->IsInCombat(), leash.fightMs);
         Unit* const victim = lead ? lead->GetVictim() : nullptr;
         tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
+        return true;
+    }
+    return false;
+}
+
+// gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank: the veto is the tank's own reach bound, a bound member
+// gets false). The key AiPlayerbot.DungeonRunStandPullLeash turns it off with the leash (key 0: no walk back, no hold, no chase
+// bound). A unit of the row's own is never vetoed (its spawn id is one the read resolved for the row, it walks in a
+// formation one of those does, or one of the row's own records names it, DungeonRun::StandChaseVetoOwnUnit): the bound is
+// about the next packs, and the tank must reach its own. Same lock-free read as StandLeashOfMember: the table is written only by
+// the world thread while every map is idle.
+bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out)
+{
+    out = ai::StandChaseVeto();
+    if (!member || !target || !sPlayerbotAIConfig.dungeonRunStandPullLeash)
+        return false;
+    Creature* const creature = target->IsCreature() ? target->ToCreature() : nullptr;
+    std::uint32_t const spawnId = creature ? creature->GetSpawnId() : 0;
+    CreatureGroup* const group = creature ? creature->GetFormation() : nullptr;
+    std::uint32_t const formationSpawnId = group ? std::uint32_t(group->GetLeaderSpawnId()) : 0;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid)
+            continue;
+        ai::StandChaseVeto const veto = DungeonRun::StandChaseVetoFor(rec->run);
+        bool const rowSurvivor = rec->chaseRowOwn.count(target->GetGUID()) != 0;
+        if (!DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, rowSurvivor,
+                target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()))
+            return false;
+        out = veto;
         return true;
     }
     return false;

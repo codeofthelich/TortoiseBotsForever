@@ -36,6 +36,8 @@ namespace ai
     constexpr unsigned kFightTetherNoHeadwayWalks = 6;
     constexpr float kFightTetherHeadwayYd = 2.0f;             // a walk back that did not bring the member this much closer made no headway
     constexpr std::uint32_t kFightTetherWalkBackMs = 2000; // one walk back per member this often (the run's tick is 1 s)
+    constexpr float kGuardedWalkDestYd = 0.5f;            // the running point move is still the walk the leash or tether sent
+    constexpr std::uint32_t kGuardedWalkRecheckMs = 500;  // how often a walk under way is checked again
 
     enum class FightTetherRole : std::uint8_t { Melee, Ranged, Healer };
 
@@ -252,5 +254,32 @@ namespace ai
         // The edge FightTetherWalkBack stops at (its `inside`), so the pick reaches no farther than the walk that serves it.
         float const standingYd = m.role == FightTetherRole::Melee ? bound : std::max(1.0f, bound - kFightTetherEdgeMarginYd);
         return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= standingYd + std::max(0.0f, reachYd);
+    }
+
+    // The flat distance from a point move's destination to the point the leash or the tether sent. Only x and y are compared: the
+    // core snaps the final destination's height to the ground while a leash point's height is a blend of the member's and the edge's
+    // (StandPullLeashWalkBack), so on a ramp the two heights differ by more than the tolerance and say nothing about the walk.
+    inline float GuardedWalkFlatOffYd(float dx, float dy, float x, float y)
+    {
+        float const offX = dx - x, offY = dy - y;
+        return std::sqrt(offX * offX + offY * offY);
+    }
+
+    // The follow-up of the leash's and the tether's send-time walk check (#1116): a walk under way is checked again while it runs, so a
+    // mine an agent drops on the remaining route, or a re-path the core makes after a root or a speed change, does not walk the member
+    // into a ring. Forget: the walk ended or another move replaced it; Hold: the point move is still there but has no destination to
+    // compare (a root or a cast makes the core StopMoving during it, and the core re-paths on its own when that ends); Wait: not the
+    // recheck interval yet; Check: ask the walk gate now.
+    enum class GuardedWalkRecheck { Forget, Hold, Wait, Check };
+
+    inline GuardedWalkRecheck PlanGuardedWalkRecheck(bool pointMove, bool hasDest, float destOffYd, std::uint32_t sinceCheckMs)
+    {
+        if (!pointMove)
+            return GuardedWalkRecheck::Forget;   // the walk ended or another move replaced it
+        if (!hasDest)
+            return GuardedWalkRecheck::Hold;     // still the walk, but it stands still for now
+        if (destOffYd > kGuardedWalkDestYd)
+            return GuardedWalkRecheck::Forget;   // a re-pathed point is another walk
+        return sinceCheckMs < kGuardedWalkRecheckMs ? GuardedWalkRecheck::Wait : GuardedWalkRecheck::Check;
     }
 }

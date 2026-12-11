@@ -69,7 +69,7 @@ inline ObjectGuid GuidReadCompat(std::istream& in)
 inline bool WorldBoolConfigCompat(WorldBoolConfigs index) { return sWorld->getBoolConfig(index); }
 
 // The highest level a character can reach. T `DEFAULT_MAX_LEVEL` is the compile-time 60 (SharedDefines.h); F has no such
-// constant (the level cap is the setting MaxPlayerLevel, CONFIG_MAX_PLAYER_LEVEL, World.h:288).
+// constant (the level cap is the setting MaxPlayerLevel, CONFIG_MAX_PLAYER_LEVEL, World.h:305).
 inline uint32 MaxLevelCompat() { return sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL); }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -95,7 +95,7 @@ inline bool HasSpellCategoryCooldownCompat(Player const* player, uint32 category
 
 // Turn a unit to an angle now and tell the clients. T sets the orientation and sends a movement heartbeat
 // (`Unit::SendHeartBeat`); F has no such call (the heartbeat belongs to the movement generators) and turns a unit with a facing
-// spline, `SetFacingTo(ori, force)` (Unit.h:1218), which sets the orientation at its end and tells the clients itself.
+// spline, `SetFacingTo(ori, force)` (Unit.h:1221), which sets the orientation at its end and tells the clients itself.
 inline void SetOrientationAndSendCompat(Unit* unit, float angle) { unit->SetFacingTo(angle, true); }
 
 // The unit a chase or follow movement generator is going after (nullptr when the current generator is neither). T moved the
@@ -106,7 +106,7 @@ Unit* TargetedMovementTargetCompat(Unit* unit);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Auras, for the action log's dump of what a bot carries. T keeps a map of aura holders by spell id and 64 visible slots
-// as unit fields; F keeps the applied auras in a multimap by spell id (Unit.h:1335) and the visible ones in a set ordered by slot.
+// as unit fields; F keeps the applied auras in a multimap by spell id (Unit.h:1338) and the visible ones in a set ordered by slot.
 // ---------------------------------------------------------------------------------------------------------------
 inline std::vector<uint32> AuraSpellIdsCompat(Unit const* unit)
 {
@@ -126,7 +126,7 @@ inline std::vector<std::pair<uint32, uint32>> VisibleAuraSlotsCompat(Unit const*
 // ---------------------------------------------------------------------------------------------------------------
 // Item classes. The AhBot tables (PlayerbotAIConfig.h:217, runtime/policy/ah/AhBotItemPoolPolicy.h:46) hold the 16 classes of the
 // 1.12 data and every reader tests `itemClass >= kAhBotMaxItemClass` first. T `MAX_ITEM_CLASS` is that 16
-// (Objects/ItemPrototype.h:164); F's MAX_ITEM_CLASS is 21 (ItemTemplate.h:497, the later classes too), so the legacy count
+// (Objects/ItemPrototype.h:164); F's MAX_ITEM_CLASS is 21 (ItemTemplate.h:501, the later classes too), so the legacy count
 // is spelled out: an item of a class from 16 up is not priced, as the guard in the readers says.
 // ---------------------------------------------------------------------------------------------------------------
 inline constexpr uint32 LegacyItemClassCountCompat = 16;
@@ -244,7 +244,7 @@ inline std::string QuestTitleCompat(Quest const* quest, int locale)
 inline int32 QuestLevelCompat(Quest const* quest) { return quest->GetClassicQuestLevel(); }
 
 // An item's name in a locale index, `fallback` when there is no localised text. T the `ItemLocale` row of the item, F
-// `ItemTemplate::GetName(locale)` (ItemTemplate.h:905).
+// `ItemTemplate::GetName(locale)` (ItemTemplate.h:909).
 inline std::string ItemLocalizedNameCompat(uint32 itemId, int locale, std::string const& fallback)
 {
     if (locale >= 0)
@@ -329,7 +329,7 @@ inline bool CreatureIsGuardFlagCompat(CreatureTemplate const* info) { return (in
 // target" spawn (T NO_TARGET 0x20000; F's 0x20000 is NO_CRIT and it has no flag for an untargetable creature).
 inline bool CreatureNeverAggrosCompat(CreatureTemplate const* info) { return (info->flags_extra & CREATURE_FLAG_EXTRA_TRIGGER) != 0; }
 // Whether the template is more than a normal creature (elite, rare elite, boss, rare). T `rank > CREATURE_ELITE_NORMAL`, F the
-// classification (SharedDefines.h:5181): Elite, RareElite, Obsolete (T's world boss, 3) and Rare count; Trivial and MinusMob (5, 6) are
+// classification (SharedDefines.h:5182): Elite, RareElite, Obsolete (T's world boss, 3) and Rare count; Trivial and MinusMob (5, 6) are
 // below normal and do not. R4M: a template whose DIFFICULTY_NONE row carries the boss type flag counts too, which is the fact
 // `CreatureRankCompat` (V, common) calls a world boss on F, so "above normal" and "world boss" cannot disagree about one creature.
 inline bool CreatureIsAboveNormalCompat(CreatureTemplate const* info)

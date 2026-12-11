@@ -8,6 +8,7 @@
 #include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
 #include "MotionMaster.h"
+#include "PathGenerator.h"
 #include "host/run/TbRunPlan.h"
 #include <unordered_map>
 
@@ -55,6 +56,40 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
     return true;
 }
 
+// gnome-full-1517: the stand chase veto (DungeonRun::StandChaseVetoedUnit). The tank past its stand's 40 yd edge and within 50 yd of one of the row's next
+// pull/boss rows is no reach, whatever the leash says: in the Gnomeregan step-170 wipe the leash was already gone when it chased the
+// next packs. The row's own creatures are never vetoed, whatever their distance (the host read resolves their spawns, their formations and
+// the fight record's survivors): the tank must reach its own pack. Ends a chase of THIS target only, exactly like StandPullTankHeld (nothing
+// else is stopped, no move is issued), and writes one log line per bot per 5 s.
+bool StandChaseVetoHeld(Player* bot, Unit* target)
+{
+    ai::StandChaseVeto veto;
+    if (!TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto) || !veto.on)
+        return false;
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
+    }
+    thread_local std::unordered_map<uint64, uint32> lastLog;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    auto const last = lastLog.find(key);
+    if (last == lastLog.end() || now - last->second >= 5000)
+    {
+        if (lastLog.size() > 4096)
+            lastLog.clear();
+        lastLog[key] = now;
+        float const away = ai::StandPullLeashDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), veto.x, veto.y,
+            veto.z);
+        sLog.outBasic("[BOT] stand-chase-veto %s target=%u guid=%llu stand=%.1f", (bot->GetName()).c_str(), target->GetEntry(),
+            (unsigned long long)key, away);
+    }
+    return true;
+}
+
 // fu-holdleash: the tank's reach toward `target` under a sweeping hold's fight leash (DungeonRun::HoldTankLeashFor, ai::HoldTankReach).
 // zf-stairs-2010: the tank's chase followed a Sandfury down the ramp to the stairs' base, 50 yd off the hold spot, in between the run's
 // 4 s move orders (HoldLeashTick); zf-full2-1733: 29.7 yd off on wave 2, then the wipe. The tank stands and fights what comes to the
@@ -83,30 +118,58 @@ bool HoldTankHeld(Player* bot, Unit* target)
 }
 
 // #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
-// Dark Iron Land Mine, AvoidAoePolicy.h): it ends in one, or it starts outside and crosses one on its straight line (WalkEntersAoeHazard;
-// a walk out of a ring is no refusal). The pack that comes to the stand drops them at its own feet, and the avoid-aoe step-out moves the
-// members out of their rings; a walk back or an edge move into one would undo it (walk out, walk back, blown up). One scan of the mine's
-// entry around the member, only when the map lists a mine and only for a walk the leash is about to make.
+// Dark Iron Land Mine, AvoidAoePolicy.h): it ends in one, or it starts outside and crosses one on the way (PathEntersAoeHazard on the
+// path the walk takes; the straight line from the member is the fallback when the navmesh finds no path, and a walk out of a ring is no
+// refusal). #1116: the leash sends a MOVE_PATHFINDING point move, so its own PathGenerator path is judged, not only the line, and a
+// mine on a detour is found. The pack that comes to the stand drops them at its own feet, and the avoid-aoe step-out moves the
+// members out of their rings; a walk back or an edge move into one would undo it (walk out, walk back, blown up). One scan of the
+// mine's entry over the walk's reach, only when the map lists a mine and only for a walk the leash is about to make.
 // #1088 r4: exported (ReachTargetActions.h) for the host's one walk-allowed point (TbOrders.cpp PartyWalkAllowed): both party walks ask
 // it there too, so a point the leash's own sight fallback picked after its check is still checked before the move.
 bool ai::StandPullWalkEntersMineRing(Player* bot, float x, float y, float z)
 {
-    if (!sPlayerbotAIConfig.avoidCreatureAuras || !bot->GetMap())
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !bot->GetMap() || !ai::ProximityMineMapListed(bot->GetMapId()))
         return false;
+    // The leash walks with MOVE_PATHFINDING: one PathGenerator::CalculatePath(dest,
+    // false), which its point generator travels as a straight line when the
+    // navmesh finds no path. The path is built once here, as the walk builds it.
+    float const bx = bot->GetPositionX(), by = bot->GetPositionY(), bz = bot->GetPositionZ();
+    std::vector<std::array<float, 3>> walkPath;
+    float farYd = 0.0f;
+    PathGenerator path(bot);
+    if (path.CalculatePath(x, y, z, false) && !(static_cast<uint32>(path.GetPathType()) & PATHFIND_NOPATH))
+    {
+        for (G3D::Vector3 const& point : path.GetPath())
+        {
+            walkPath.push_back({ point.x, point.y, point.z });
+            float const dx = point.x - bx, dy = point.y - by;
+            float const dist = std::sqrt(dx * dx + dy * dy);
+            if (dist > farYd)
+                farYd = dist;
+        }
+    }
+    if (walkPath.size() < 2)
+    {
+        walkPath = { { bx, by, bz }, { x, y, z } };
+        float const dx = x - bx, dy = y - by;
+        farYd = std::sqrt(dx * dx + dy * dy);
+    }
     for (ai::ProximityMine const& mine : ai::kProximityMines)
     {
         if (mine.mapId != bot->GetMapId())
             continue;
-        float const dx = x - bot->GetPositionX(), dy = y - bot->GetPositionY();
-        float const scan = ai::ProximityMineRingYd(mine) + std::sqrt(dx * dx + dy * dy) + 1.0f;
+        // Every mine the walked path can touch: its last point stands up to
+        // `farYd` from the bot, and the ring is the mine's own reach (the grid
+        // query adds both combat reaches to its radius itself).
+        float const scan = ai::ProximityMineScanYd(mine, farYd);
         std::list<Creature*> found;
         bot->GetCreatureListWithEntryInGrid(found, mine.entry, scan);
         for (Creature* const unit : found)
         {
             if (!unit || !unit->IsInWorld() || !unit->IsAlive() || !sServerFacade.IsHostileTo(unit, bot))
                 continue;
-            if (ai::WalkEntersAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()),
-                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z))
+            if (ai::PathEntersAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(),
+                    unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach()), walkPath))
                 return true;
         }
     }
@@ -119,6 +182,9 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
         sServerFacade.IsFriendlyTo(bot, target))
         return 0;
     bool const tank = PlayerbotAI::IsTank(bot, true);
+    // gnome-full-1517: the tank's step-long outer bound sits before the leash read: in the evidence the leash was gone, and this must hold then.
+    if (tank && StandChaseVetoHeld(bot, target))
+        return 1;
     StandPullLeash leash;
     StandPullReachFacts facts;
     uint64_t tankTarget = 0;
@@ -211,6 +277,9 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         Unit* const chased = mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE ? sServerFacade.GetChaseTarget(bot) : nullptr;
         if (chased && chased->IsInWorld() && chased->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, chased))
         {
+            // gnome-full-1517: the chase the core already runs (an attack order) ends here too, before the leash's own tank read.
+            if (StandChaseVetoHeld(bot, chased))
+                return false;
             StandPullLeash tankLeash;
             StandPullReachFacts tankFacts;
             uint64_t tankTank = 0;

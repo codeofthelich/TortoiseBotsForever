@@ -11,7 +11,7 @@
 inline bool StunnedOrPendingStunCompat(Unit const* unit) { return unit->HasUnitState(UNIT_STATE_STUNNED); }
 
 // Hand a stack over: the item's owner field becomes the receiver. T `Item::SetOwnerGuid(ObjectGuid)`; F `Item::SetOwnerGUID(ObjectGuid)` (Item.h:206),
-// the same field (UF::ItemData::Owner). F's `Player::MoveItemToInventory` sets it again when the owner differs (Player.cpp:13192-13193), so the
+// the same field (UF::ItemData::Owner). F's `Player::MoveItemToInventory` sets it again when the owner differs (Player.cpp:13485-13486), so the
 // call is redundant there and harmless.
 inline void ItemSetOwnerCompat(Item* item, Unit const* owner) { item->SetOwnerGUID(owner->GetGUID()); }
 

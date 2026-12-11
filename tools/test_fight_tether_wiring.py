@@ -191,6 +191,36 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertLess(sup.index("++walked.noHeadway"), sup.index("if (hazardNear)"))
         self.assertLess(sup.index("if (hazardNear)"), sup.index("walked.holdOn = true;"))
 
+    def test_a_walk_under_way_is_rechecked_and_stopped_before_a_new_ring(self):
+        # #1116 f2 (follow-up of #1116): the send-time ring check is asked again while the walk runs, and a ring that appeared on
+        # it stops the walk. The table is per thread, keyed by the bot's guid, and bounded like the leash tables.
+        fn = body(ORDERS, "void RecheckGuardedPartyWalk(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("PlanGuardedWalkRecheck(", fn)
+        self.assertIn("mm.GetDestination(", fn)
+        self.assertIn("PartyWalkAllowed(ai, rec.x, rec.y, rec.z)", fn)
+        # A root or a cast makes the core StopMoving during the point move and GetDestination return false; the record is kept and
+        # made due, so the first tick after the root ends asks the gate before the core's own re-path is walked far.
+        hold = fn.index("case ai::GuardedWalkRecheck::Hold:")
+        wait = fn.index("case ai::GuardedWalkRecheck::Wait:", hold)
+        self.assertIn("rec.checkMs = now - ai::kGuardedWalkRecheckMs;", fn[hold:wait])
+        self.assertNotIn("walks.erase", fn[hold:wait])
+        # The leash point's height is a blend and the core snaps the destination to the ground: only the flat distance is compared.
+        self.assertIn("ai::GuardedWalkFlatOffYd(dx, dy, rec.x, rec.y), now - rec.checkMs", fn)
+        self.assertNotIn("offZ", fn)
+        stop = fn.index("if (PartyWalkAllowed(ai, rec.x, rec.y, rec.z))")
+        self.assertIn("mm.Clear();", fn[stop:])
+        self.assertIn("mm.Clear(MOTION_SLOT_DEFAULT);", fn[stop:])
+        self.assertIn("mm.MoveIdle();", fn[stop:])
+        tick = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(tick.index("RecheckGuardedPartyWalk(bot, ai);"), tick.index("bool const leashWalked = SuperviseStandLeash(bot, ai);"))
+        leash = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(leash.index("MovePointCompat("), leash.index("RecordGuardedPartyWalk("))
+        tether = body(ORDERS, "void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)")
+        self.assertLess(tether.index("MovePointCompat("), tether.index("RecordGuardedPartyWalk("))
+        self.assertIn("thread_local std::unordered_map<uint64, GuardedWalk>", ORDERS)
+        self.assertIn("TortoiseBots::guid::Key(bot->GetGUID())", ORDERS)
+        self.assertIn("if (walks.size() > 4096)", ORDERS)
+
     def test_a_hazard_at_the_walks_end_shortens_it_and_one_at_the_feet_does_not_walk(self):
         # #1141: a fire on the tank's spot held a far healer from healing. When only the walk's end is covered, the walk stops at the
         # hazard's edge on the member's side (the policy's FightTetherHazardShortPoint, tested in the policy test); at the member's
