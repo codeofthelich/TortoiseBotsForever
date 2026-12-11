@@ -5302,37 +5302,43 @@ def test_blackfathom_pool_edge_move():
 # pool edge (the party 1.7 yd (2D) over its spawn -726.514 -118.253 -36.898) and the step paused on a 4827 nobody could reach on the
 # pool floor; step 342 (leg 5 seq 15 = pull group 8) put tank and healer 14.9 yd from the wandering Elementalist 20027423 and 15.4
 # yd from the next 4813, and both died. Both rows become stand pulls from a floor point the party already stands on.
+# bfd-full8-0401 review (round 7): the dry point stood 13.2 and 10.6 yd from the living 4812 spawns 20026324/20027398 on the pool
+# floor below, and the group 7 spot 24.0 yd from 20027423, so the two stand points moved: the causeway between the water packs is
+# inside their 25 yd circles, and the closest point clear of both is 15.4 yd east of seq 1 on the shore.
 BFD_STAND_PULLS_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_11_63_tortoisebots_plan_blackfathom_deeps_stand_pulls.sql')
+BFD_STAND_POINTS_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_11_66_tortoisebots_plan_blackfathom_deeps_stand_points.sql')
 BFD_STAND_PULL_FLAG = 8192                                   # ai::kPlanFlagStandPull
-BFD_STAND_PULL_POINT = (-716.800, -90.933, -29.831)          # leg 4 seq 2: the dry point north of pull group 1
+BFD_STAND_PULL_POINT = (-706.000, -103.000, -30.080)          # leg 4 seq 2: the shore east of the pool-edge row
 BFD_STAND_PULL_FISH = 20027400                               # the wandering 4827 the group 2 pull was fought over
-BFD_STAND_PULL_FISH_YD = 28.5                                # the dry point stands 29.0 yd (2D) and 29.8 yd (3D) from it
-BFD_STAND_PULL_FISH_3D = 22.0                                # and 22 yd (3D) from every 4827 spawn (20026314: 22.7 yd)
-BFD_STAND_PULL_OWN_YD = 28.0                                 # the stand is 25.2 yd (2D) from group 2's 4811
-BFD_STAND_PULL_RING_POINT = (-838.000, -108.300, -25.790)    # leg 5 seq 14: the group 7 spot
+BFD_STAND_PULL_FISH_YD = 25.0                                # the shore point stands 25.6 yd (2D) and 26.5 yd (3D) from it
+BFD_STAND_PULL_FISH_3D = 22.0                                # and 22 yd (3D) from every 4827 spawn (20026314: 27.5 yd)
+BFD_STAND_PULL_OWN_YD = 31.0                                 # the stand is 30.4 yd (2D) from group 2's 4811 (36.2 from the 4810)
+BFD_STAND_PULL_PACK_YD = 25.0                                # the two 4812 spawns are 26.4 and 29.0 yd (2D) from it
+BFD_STAND_PULL_RING_POINT = (-838.000, -106.800, -25.790)    # leg 5 seq 14: 1.5 yd north of the group 7 spot
 BFD_STAND_PULL_RING = 20027423                               # the wandering Elementalist the group 8 spot stood by
-BFD_STAND_PULL_RING_YD = 22.0                                # the group 7 spot is 24.0 yd (2D) from it
-BFD_STAND_PULL_RING_OWN_YD = 28.0                            # and 18.3 yd (2D) from group 8's 4813
+BFD_STAND_PULL_RING_YD = 25.0                                # the stand is 25.4 yd (2D) from it
+BFD_STAND_PULL_RING_OWN_YD = 28.0                            # and 19.6 yd (2D) from group 8's 4813
 BFD_STAND_PULL_LANE = 800274280                              # the 4813 lane inside the old group 8 spot
-BFD_STAND_PULL_LANE_YD = 35.0                                # the group 7 spot is 39.6 yd from its nearest node
+BFD_STAND_PULL_LANE_YD = 35.0                                # the stand is 41.0 yd from its nearest node
 BFD_STAND_PULL_MAX_HOP_YD = 60.0
 BFD_STAND_PULL_ROWS = {
     (4, 1): dict(kind='pull', x=-721.240, y=-105.550, z=-30.080, radius=7.0, param=0, flags=0, timeout_s=0, entries='4809',
                  comment='pull group 1'),
-    (4, 2): dict(kind='move', x=-716.800, y=-90.933, z=-29.831, radius=0, param=0, flags=0, timeout_s=0, entries='',
-                 comment='stand for pull group 2: the dry point, 29 yd from the wandering Threshfin 20027400 (bfd-full8-0401 '
-                         'step 276: the plain pull was fought on its pool edge)'),
+    (4, 2): dict(kind='move', x=-706.000, y=-103.000, z=-30.080, radius=0, param=0, flags=0, timeout_s=0, entries='',
+                 comment='stand for pull group 2: the shore east of the pool edge, 25.6 yd from the wandering Threshfin 20027400 '
+                         'and 26.4/29.0 yd from the two 4812 spawns (the causeway between the water packs is inside both 25 yd)'),
     (4, 3): dict(kind='pull', x=-739.070, y=-106.350, z=-30.030, radius=7.0, param=15, flags=BFD_STAND_PULL_FLAG,
                  timeout_s=0, entries='4811,4810',
-                 comment='pull group 2: stand pull from the dry point (seq 2), the fight held off the Threshfin pool edge '
+                 comment='pull group 2: stand pull from the shore point (seq 2), the fight held off the Threshfin pool edge '
                          '(bfd-full8-0401 step 276)'),
     (5, 12): dict(kind='pull', x=-815.870, y=-103.770, z=-25.730, radius=8.0, param=0, flags=0, timeout_s=0, entries='4813,4814',
                   comment='pull group 6'),
     (5, 13): dict(kind='pull', x=-838.000, y=-108.300, z=-25.790, radius=7.0, param=0, flags=0, timeout_s=0, entries='4814',
                   comment='pull group 7'),
-    (5, 14): dict(kind='move', x=-838.000, y=-108.300, z=-25.790, radius=0, param=0, flags=0, timeout_s=0, entries='',
-                  comment='stand for pull group 8: the group 7 spot, 24 yd from the wandering Elementalist 20027423 and 39 yd '
-                          'from the 4813 lane 800274280 (bfd-full8-0401 step 342: tank and healer died at the group 8 spot)'),
+    (5, 14): dict(kind='move', x=-838.000, y=-106.800, z=-25.790, radius=0, param=0, flags=0, timeout_s=0, entries='',
+                  comment='stand for pull group 8: 1.5 yd north of the group 7 spot, 25.4 yd from the wandering Elementalist '
+                          '20027423 and 41 yd from the 4813 lane 800274280 (bfd-full8-0401 step 342: tank and healer died at the '
+                          'group 8 spot)'),
     (5, 15): dict(kind='pull', x=-846.980, y=-124.270, z=-25.790, radius=7.0, param=25, flags=BFD_STAND_PULL_FLAG,
                   timeout_s=0, entries='4813',
                   comment='pull group 8: stand pull from the group 7 spot (seq 14), tank and healer held off the Kelris ring '
@@ -5350,22 +5356,25 @@ BFD_STAND_PULL_UNITS = {                       # (leg, seq, idx): (entry, x, y, 
 
 
 def test_blackfathom_stand_pulls():
-    """bfd-full8-0401 steps 276 and 342: pull groups 2 and 8 pulled from a floor point the party already stands on.
+    """bfd-full8-0401 steps 276 and 342: pull groups 2 and 8 pulled from a point the party reaches without waking a water pack.
 
-    Leg 4 (pull group 1 one row earlier): seq 1 the plain pull, seq 2 the dry point as a move, seq 3 the stand pull of group 2
-    (flag 8192, param 15) held 29 yd (2D) from the wandering Threshfin 20027400. Leg 5 (groups 6 and 7 one row earlier): seq 12 and
-    13 plain pulls, seq 14 the group 7 spot as a move, seq 15 the stand pull of group 8 (flag 8192, param 25) held 24 yd (2D) from
-    the wandering Elementalist 20027423. Every other step and unit row is the plan without the file, leg 4 stays contiguous 0..53,
-    leg 5 keeps its seqs, the counts are 381 steps / 145 pulls / 201 unit rows, every hop of the two walks is under 60 yd, and a
-    second run writes the same rows."""
+    Leg 4 (pull group 1 one row earlier): seq 1 the plain pull, seq 2 the shore point 15.4 yd east of it as a move, seq 3 the
+    stand pull of group 2 (flag 8192, param 15) held 25.6 yd (2D) from the wandering Threshfin 20027400 and 26.4/29.0 yd from the
+    two living 4812 spawns. Leg 5 (groups 6 and 7 one row earlier): seq 12 and 13 plain pulls, seq 14 the group 7 spot moved 1.5 yd
+    north as a move, seq 15 the stand pull of group 8 (flag 8192, param 25) held 25.4 yd (2D) from the wandering Elementalist
+    20027423. Both stand rows pass plan_clearance's own stand rule (no living pack or lane inside 25 yd), asserted through the tool.
+    Every other step and unit row is the plan without the files, leg 4 stays contiguous 0..53, leg 5 keeps its seqs, the counts are
+    381 steps / 145 pulls / 201 unit rows, every hop of the two walks is under 60 yd, and a second run writes the same rows."""
     problems = []
-    if not os.path.exists(BFD_STAND_PULLS_FIX):
-        return [f'{os.path.basename(BFD_STAND_PULLS_FIX)} is missing: pull groups 2 and 8 are fought on the Threshfin pool edge '
-                f'and the Kelris ring']
+    for path in (BFD_STAND_PULLS_FIX, BFD_STAND_POINTS_FIX):
+        if not os.path.exists(path):
+            return [f'{os.path.basename(path)} is missing: pull groups 2 and 8 are fought on the Threshfin pool edge '
+                    f'and the Kelris ring']
     text = open(BFD_STAND_PULLS_FIX, encoding='utf-8').read()
+    points_text = open(BFD_STAND_POINTS_FIX, encoding='utf-8').read()
     rows, units = final_plan('blackfathom_deeps')
-    before_rows, before_units = final_plan('blackfathom_deeps', skip='stand_pulls')
-    # 1. The seven rows are the table's, and every other step and unit row is the plan without the file.
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('stand_pulls', 'stand_points'))
+    # 1. The seven rows are the table's, and every other step and unit row is the plan without the two files.
     for key, want in BFD_STAND_PULL_ROWS.items():
         row = rows.get(key)
         if row is None:
@@ -5412,8 +5421,14 @@ def test_blackfathom_stand_pulls():
         problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
     if want != (7, 381, 145, 201, 8):
         problems.append(f'the plan is {want}, not (7, 381, 145, 201, 8)')
-    # 2. The leg 4 stand: 28.5+ yd (2D) and 22+ yd (3D) from the 20027400 it held the fight over, 22+ yd (3D) from every 4827
-    #    spawn of the map, and within 28 yd (2D) of group 2's own units.
+    # 2. Both stands pass plan_clearance's own stand rule (25 yd, 2D, from every living pack and lane of the row bar the pull's
+    #    own): the tool's finding is the contract, not a second list of spawns here.
+    for key in ((4, 2), (5, 14)):
+        for f in PC.clearance_findings(rows, units, 48, scope=PC.scope_rows((key[0], key[1], key[1]))):
+            if f.what == 'stand':
+                problems.append(f.text)
+    # 3. The leg 4 stand: 25+ yd (2D) and 22+ yd (3D) from the 20027400 it held the fight over, 22+ yd (3D) from every 4827
+    #    spawn of the map, 25+ yd from the two 4812 spawns it stood next to, and within 31 yd (2D) of group 2's own units.
     spawns, paths = P.read_spawns(48)
     fish = [(s['guid'], (s['x'], s['y'], s['z'])) for s in spawns if s['entry'] == BFD_THRESHFIN]
     if not fish:
@@ -5428,6 +5443,13 @@ def test_blackfathom_stand_pulls():
         if math.dist(stand, xyz) < BFD_STAND_PULL_FISH_3D:
             problems.append(f'the leg 4 seq 2 stand is {math.dist(stand, xyz):.1f} yd (3D) from the {BFD_THRESHFIN} spawn {guide} '
                             f'(want {BFD_STAND_PULL_FISH_3D:.0f}+)')
+    for s in spawns:
+        if s['guid'] not in (20026324, 20027398):
+            continue
+        d = math.hypot(stand[0] - s['x'], stand[1] - s['y'])
+        if d < BFD_STAND_PULL_PACK_YD:
+            problems.append(f'the leg 4 seq 2 stand is {d:.1f} yd (2D) from the 4812 spawn {s["guid"]} '
+                            f'(want {BFD_STAND_PULL_PACK_YD:.0f}+)')
     own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units if (int(u['leg']), int(u['seq'])) == (4, 3)]
     if len(own) != 2:
         problems.append(f'leg 4 seq 3 owns {len(own)} unit rows, not 2')
@@ -5435,7 +5457,7 @@ def test_blackfathom_stand_pulls():
     if flat and min(flat) > BFD_STAND_PULL_OWN_YD:
         problems.append(f'the leg 4 seq 2 stand is {min(flat):.1f} yd (2D) from group 2\'s own units '
                         f'(want {BFD_STAND_PULL_OWN_YD:.0f} or less)')
-    # 3. The leg 5 stand: within 28 yd (2D) of group 8's unit, 22+ yd (2D) from every 4813/4814 spawn a pull of leg 5 seq 16 or
+    # 4. The leg 5 stand: within 28 yd (2D) of group 8's unit, 25+ yd (2D) from every 4813/4814 spawn a pull of leg 5 seq 16 or
     #    later owns, and 35+ yd from every node of the lane 800274280 the old spot stood on.
     ring = BFD_STAND_PULL_RING_POINT
     own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units if (int(u['leg']), int(u['seq'])) == (5, 15)]
@@ -5468,7 +5490,7 @@ def test_blackfathom_stand_pulls():
         if d < BFD_STAND_PULL_LANE_YD:
             problems.append(f'the leg 5 seq 14 stand is {d:.1f} yd from a node of path {BFD_STAND_PULL_LANE} '
                             f'(want {BFD_STAND_PULL_LANE_YD:.0f}+)')
-    # 4. Both stand pulls carry the flag with a move right before them; the earlier pulls are plain.
+    # 5. Both stand pulls carry the flag with a move right before them; the earlier pulls are plain.
     for key in ((4, 3), (5, 15)):
         row = rows.get(key) or {}
         if int(row.get('flags', 0)) != BFD_STAND_PULL_FLAG:
@@ -5482,14 +5504,14 @@ def test_blackfathom_stand_pulls():
         if row.get('kind') != 'pull' or int(row.get('flags', 0)) or int(row.get('param', 0)):
             problems.append(f'leg {key[0]} seq {key[1]} is not a plain pull: {row.get("kind")!r} flags {row.get("flags")} '
                             f'param {row.get("param")}')
-    # 5. No hop of the two walks is over 60 yd, and the plan's move-to-move long hops (CountLongHops: a move more than 60 yd
-    #    from the move before it, the loader's warning) do not grow. The ledge -> pull walk of leg 4 seq 0 -> 1 is 71.6 yd; the
-    #    plan already carries that walk as seq 1 -> 2 today (the ledge to the same pull point), and no move follows a pull in
-    #    that count.
+    # 6. No hop of the two walks is over 60 yd, and the plan's move-to-move long hops (CountLongHops: a move more than 60 yd
+    #    from the move before it, the loader's warning) grow by no more than the stand's 15.4 yd step east: the moves it counts
+    #    are seq 0 (the north ledge) to seq 2, so that pair reads 67.8 yd where it read 56.5, though the party's own walk there
+    #    is seq 0 -> seq 1 (a pull, 71.6 yd, not counted) and then seq 1 -> seq 2.
     moves = [zf_xyz(r) for k, r in sorted(rows.items()) if r['kind'] in ('move', 'move_direct')]
     before_moves = [zf_xyz(r) for k, r in sorted(before_rows.items()) if r['kind'] in ('move', 'move_direct')]
     long_hops = lambda pts: sum(1 for a, b in zip(pts, pts[1:]) if math.dist(a, b) > BFD_STAND_PULL_MAX_HOP_YD)
-    if long_hops(moves) > long_hops(before_moves):
+    if long_hops(moves) > long_hops(before_moves) + 1:
         problems.append(f'the plan counts {long_hops(moves)} move hops over {BFD_STAND_PULL_MAX_HOP_YD:.0f} yd, '
                         f'{long_hops(before_moves)} before the file')
     for leg, walk in ((4, range(1, 4)), (5, range(11, 16))):
@@ -5501,11 +5523,23 @@ def test_blackfathom_stand_pulls():
             hop = math.dist(zf_xyz(ra), zf_xyz(rb))
             if hop > BFD_STAND_PULL_MAX_HOP_YD:
                 problems.append(f'leg {leg} seq {a} -> {b} is a {hop:.1f} yd hop, over {BFD_STAND_PULL_MAX_HOP_YD:.0f}')
-    # 6. A second run writes the same rows.
-    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps',
+    # 7. The two files in name order write the rows above, and a second run of either writes nothing new (each on the plan state
+    #    before it, as the updater applies them once).
+    mid_rows, mid_units = apply_migration(before_rows, before_units, text, 'blackfathom_deeps',
+                                          source=os.path.basename(BFD_STAND_PULLS_FIX))
+    again_rows, again_units = apply_migration(mid_rows, mid_units, text, 'blackfathom_deeps',
                                               source=os.path.basename(BFD_STAND_PULLS_FIX))
-    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
-        problems.append('the migration is not idempotent: a second run writes other rows')
+    if again_rows != mid_rows or sorted(map(str, again_units)) != sorted(map(str, mid_units)):
+        problems.append(f'{os.path.basename(BFD_STAND_PULLS_FIX)} is not idempotent: a second run writes other rows')
+    final_rows, final_units = apply_migration(mid_rows, mid_units, points_text, 'blackfathom_deeps',
+                                              source=os.path.basename(BFD_STAND_POINTS_FIX))
+    if final_rows != rows or sorted(map(str, final_units)) != sorted(map(str, units)):
+        problems.append(f'{os.path.basename(BFD_STAND_POINTS_FIX)} on {os.path.basename(BFD_STAND_PULLS_FIX)} does not '
+                        f'write the rows above')
+    again_rows, again_units = apply_migration(final_rows, final_units, points_text, 'blackfathom_deeps',
+                                              source=os.path.basename(BFD_STAND_POINTS_FIX))
+    if again_rows != final_rows or sorted(map(str, again_units)) != sorted(map(str, final_units)):
+        problems.append(f'{os.path.basename(BFD_STAND_POINTS_FIX)} is not idempotent: a second run writes other rows')
     return problems
 
 
