@@ -7067,15 +7067,17 @@ def test_stratholme_live_pair_24():
 # stand had no sight of the patroller 20054227's lap end; the plain pull after resume cleared with 0 deaths).
 SL_HORROR = '2026_12_11_23_tortoisebots_plan_stratholme_live_horror_first.sql'
 SL_HORROR_STAND = (3515.000, -3377.000, 134.604)
+SL_G5_STAND = (3549.507, -3378.697, 132.762)
 
 
 def test_stratholme_live_horror_first():
     """TBF #2209: 2026_12_11_23 puts the patrol horror before pull groups 4 and 5: seq 33-35 (the walk, full rest and stand) move
-    to the horror's old stand 3515 -3377, seq 36 is its stand pull from the loop node 22.3 yd off, seq 37 is its wait_clear there
-    (the old seq 41-43 walk, rest and stand move to group 5's old stand, seq 44 becomes group 5's stand pull from the horror's
-    old centre and seq 45 the walk back on the group 5 stand). Seq 67 becomes an ordinary rest before the full rest at seq 68 (its
-    60 s cap then starts fresh), and seq 199 becomes a plain pull (its stand had no sight of the 20054227 lap end). Every other row
-    is the plan without the file, the counts stay 255/57/221, and the file is idempotent (also on the plan without it)."""
+    to the horror's old stand 3515 -3377, seq 36 is its stand pull from the loop node 22.3 yd off, seq 37 is its wait_clear there;
+    seq 41-43 (walk, rest, stand) and seq 45 move to the group-4 pull point 3549.507 -3378.697 (25.7 yd from group 5's nearest
+    unit, 32 yd from the 10384 civilians), seq 44 pulls group 5 from 3540.460 -3348.300, a yard east of its own centre (all seven
+    unit rows within 8.6 yd). Seq 67 becomes an ordinary rest before the full rest at seq 68 (its 60 s cap then starts fresh), and
+    seq 199 becomes a plain pull (its stand had no sight of the 20054227 lap end). Every other row is the plan without the file,
+    the counts stay 255/57/221, and the file is idempotent (also on the plan without it)."""
     problems = []
     rows, units = final_plan('stratholme_live')
     old_rows, old_units = final_plan('stratholme_live', skip='horror_first')
@@ -7087,7 +7089,7 @@ def test_stratholme_live_horror_first():
 
     ordinary_rest = ('rest', 0, 3515.0, -3377.0, 134.604, 0.0, 0, 0, 1048576, 0, '',
                      'rest to the full lines before the pull (no fight forward past the stand)')
-    group5_rest = ('rest', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)')
+    group5_rest = ('rest', 0, 3549.507, -3378.697, 132.762, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)')
     horror_note = ('patrol horror (20053943): stand pull first, before pull groups 4 and 5 whose fights its lap crosses '
                    '(strat-fall-2209 step 36); centre on its loop node 22.3 yd from the stand (path 800539430)')
     wait_note = ('wait for the patroller 20053943 (path 800539430): its stand pull goes out within a loop; '
@@ -7098,12 +7100,12 @@ def test_stratholme_live_horror_first():
         (0, 35): ('move', 0, 3515.0, -3377.0, 134.604, 0.0, 0, 0, 0, 0, '', 'pull stand'),
         (0, 36): ('pull', 0, 3535.260, -3386.410, 132.376, 8.0, 0, 12, 8192, 0, '10414', horror_note),
         (0, 37): ('wait_clear', 0, 3515.0, -3377.0, 134.604, 8.0, 0, 0, 0, 205, '', wait_note),
-        (0, 41): ('move', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 0, 0, '', 'path to the pull stand'),
+        (0, 41): ('move', 0, 3549.507, -3378.697, 132.762, 0.0, 0, 0, 0, 0, '', 'path to the pull stand'),
         (0, 42): group5_rest,
-        (0, 43): ('move', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 0, 0, '', 'pull stand'),
-        (0, 44): ('pull', 0, 3539.460, -3348.300, 130.390, 9.5, 0, 0, 8192, 0, '10381,10382,10390,10391',
+        (0, 43): ('move', 0, 3549.507, -3378.697, 132.762, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+        (0, 44): ('pull', 0, 3540.460, -3348.300, 130.390, 9.5, 0, 0, 8192, 0, '10381,10382,10390,10391',
                   'pull group 5; stand pull (after the patrol horror, strat-fall-2209)'),
-        (0, 45): ('move', 0, 3514.929, -3372.272, 135.046, 0.0, 0, 0, 0, 0, '', 'back on the group 5 stand'),
+        (0, 45): ('move', 0, 3549.507, -3378.697, 132.762, 0.0, 0, 0, 0, 0, '', 'back on the group 5 stand'),
         (0, 67): ('rest', 0, 3629.958, -3330.831, 123.740, 0.0, 0, 0, 0, 0, '',
                   'rest to the ordinary lines first, where the last fight ended; the full rest after it then has its own 60 s '
                   '(strat-fall-2209 step 68: the cap ran out at 58 % mana)'),

@@ -5,9 +5,14 @@
 -- 4.5 yd from the pull's own units, and during the fight the tank read "nearest alive Patchwork Horror at 0.0 yd". Group 4's
 -- stand was 6.8 yd off the same lane, and the horror's own pull came only at seq 44, after both fights.
 -- Seq 33-35 (the walk to the stand, the full rest and the stand) take the horror's stand 3515 -3377 134.604 (today seq 41-43), and
--- seq 36 is the horror's stand pull on its loop node 3535.26 -3386.41 (22.3 yd off) with its wait_clear at seq 37; seq 41-43 take
--- group 5's old stand 3514.929 -3372.272 135.046 and seq 44 pulls group 5 from the horror's old centre (28.0 yd from its nearest
--- unit); seq 45 walks back on the group 5 stand and seq 46 on. Group 4's walk, rest and pull (seq 38-40) stay.
+-- seq 36 is the horror's stand pull on its loop node 3535.26 -3386.41 (22.3 yd off) with its wait_clear at seq 37. The node stays:
+-- every node of its lane has a living unit or lane within 16.5 yd at seq 36, and those joiner lines are its spawn's neighbours,
+-- the same rows the plan had at seq 44.
+-- Seq 41-43 (the walk to the stand, the rest and the stand) and seq 45 take the group-4 pull point 3549.507 -3378.697 132.762
+-- (25.7 yd from group 5's nearest unit, 32.0 yd from the 10384 civilians; the old stand 3514.929 -3372.272 was 22.1 yd from one)
+-- and seq 44 pulls group 5 from 3540.460 -3348.300 130.390, a yard east of its own centre: the old centre 3539.46 -3348.3 was
+-- 9.7 yd from a 10384 civilian, so the walk to the pull point ran through it; all seven unit rows lie within 8.6 yd of the shift.
+-- Seq 45 walks back on the group 5 stand and seq 46 on. Group 4's walk, rest and pull (seq 38-40) stay.
 -- Seq 67 was a move into the full rest at seq 68: step 68 paused at the full rest's 60 s cap with the party at 58 % mana under the
 -- ordinary rest lines, so seq 67 is an ordinary rest there (flags 0) and the full rest after it then has its own 60 s.
 -- Seq 199 (group 27) was a stand pull on the 800542270 node 23.4 yd from the 3561 -3061 stand, which has no sight of the patroller
@@ -41,16 +46,16 @@ UPDATE `ai_dungeon_step` SET `kind` = 'wait_clear', `entry` = 0, `x` = 3515.000,
 `comment` = 'wait for the patroller 20053943 (path 800539430): its stand pull goes out within a loop; the wait holds up to 205 s'
 WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 37;
 
-UPDATE `ai_dungeon_step` SET `x` = 3514.929, `y` = -3372.272, `z` = 135.046
+UPDATE `ai_dungeon_step` SET `x` = 3549.507, `y` = -3378.697, `z` = 132.762
 WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 41;
 
-UPDATE `ai_dungeon_step` SET `x` = 3514.929, `y` = -3372.272, `z` = 135.046
+UPDATE `ai_dungeon_step` SET `x` = 3549.507, `y` = -3378.697, `z` = 132.762
 WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 42;
 
-UPDATE `ai_dungeon_step` SET `x` = 3514.929, `y` = -3372.272, `z` = 135.046
+UPDATE `ai_dungeon_step` SET `x` = 3549.507, `y` = -3378.697, `z` = 132.762
 WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 43;
 
-UPDATE `ai_dungeon_step` SET `x` = 3539.460, `y` = -3348.300, `z` = 130.390, `radius` = 9.500, `param` = 0, `flags` = 8192,
+UPDATE `ai_dungeon_step` SET `x` = 3540.460, `y` = -3348.300, `z` = 130.390, `radius` = 9.500, `param` = 0, `flags` = 8192,
 `timeout_s` = 0, `entries` = '10381,10382,10390,10391',
 `comment` = 'pull group 5; stand pull (after the patrol horror, strat-fall-2209)'
 WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 44;
@@ -65,7 +70,7 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('stratholme_live', 0, 44, 5, 10391, 3537.680, -3355.870, 131.341, 'pack', ''),
 ('stratholme_live', 0, 44, 6, 10391, 3543.400, -3349.950, 129.913, 'pack', '');
 
-UPDATE `ai_dungeon_step` SET `kind` = 'move', `entry` = 0, `x` = 3514.929, `y` = -3372.272, `z` = 135.046,
+UPDATE `ai_dungeon_step` SET `kind` = 'move', `entry` = 0, `x` = 3549.507, `y` = -3378.697, `z` = 132.762,
 `radius` = 0, `item` = 0, `param` = 0, `flags` = 0, `timeout_s` = 0, `entries` = '', `comment` = 'back on the group 5 stand'
 WHERE `plan` = 'stratholme_live' AND `leg` = 0 AND `seq` = 45;
 
