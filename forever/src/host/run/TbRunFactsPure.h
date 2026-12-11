@@ -55,6 +55,83 @@ constexpr std::size_t kStepFightLookups = 64;
 // visits every reference of every bot, so the tick grows with the pack instead of the group.
 constexpr std::size_t kMaxCombatVisits = 4 * kMaxListed;
 
+// #1013: the rescue read of a plan point (ReadRescueFacts) is a read only when every grid its scan box touches is loaded: Map::Visit skips an
+// unloaded grid without a word, and an empty answer from it used to read as "no hostile here" (live Stratholme: the wipe return judged the
+// camp's point clear while the party stood far away). The flee and corpse reads already refuse such a scan; this is their rule for the rescue.
+inline bool RescueScanIsRead(bool gridsLoaded)
+{
+    return gridsLoaded;
+}
+
+// #1013: where a creature holds a point the rescue read judges. A creature running home (evade mode) is invulnerable and walks to its home
+// position, where it wakes on whoever stands there: it is read at its home, not on the way (the old read dropped it, and the wipe's killers
+// stand in evade mode right after the wipe, so the return's read saw an empty camp). Every other creature holds where it stands.
+struct HoldSpot
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+inline HoldSpot RescueHoldSpot(bool evading, HoldSpot const& now, HoldSpot const& home)
+{
+    return evading ? home : now;
+}
+
+// #1013 (live Stratholme: a lone Plagued Insect stalled every resume): a creature the rescue read leaves out because it cannot threaten the
+// party. A critter or one-hp ambient creature, a passive or unattackable one, a civilian or trigger creature never wakes on a point
+// (RescueUnitIgnored). A non-elite unit no plan row lists, at or below the party's lowest level, is lone trash (RescueUnitTrash) and left out
+// only when it stands ALONE (DropLoneTrash: no other unit of the read within kRescueLoneYd (30 yd) of it): two or more together, or one above the
+// party's level, are a camp no row owns (Dire Maul East) and hold the point. An elite, or a unit a plan row lists, is never left out.
+struct RescueUnitObs
+{
+    bool ambient = false;
+    bool passive = false;
+    bool unattackable = false;
+    bool civilian = false;
+    bool trigger = false;
+    bool normalRank = false;   // creature_template rank is not elite
+    bool planListed = false;   // some plan row lists its entry
+    std::uint32_t level = 0;
+};
+inline bool RescueUnitIgnored(RescueUnitObs const& o, std::uint32_t partyLowestLevel)
+{
+    if (o.ambient || o.passive || o.unattackable || o.civilian || o.trigger)
+        return true;
+    return false;
+}
+// Lone-trash candidate: a non-elite unit no plan row lists, no higher than the party's lowest level.
+inline bool RescueUnitTrash(RescueUnitObs const& o, std::uint32_t partyLowestLevel)
+{
+    return o.normalRank && !o.planListed && o.level <= partyLowestLevel;
+}
+constexpr float kRescueLoneYd = 30.0f; // past a unit's aggro reach and its link radius: a camp spread 11-25 yd apart is no string of lone units
+struct TrashObs
+{
+    HoldSpot at;
+    bool trash = false; // RescueUnitTrash
+};
+// Which units of a read are dropped: a trash unit with no other unit of the read within kRescueLoneYd. `units` holds every unit the read kept
+// (trash or not); the answer has one flag per unit.
+inline std::vector<bool> DropLoneTrash(std::vector<TrashObs> const& units)
+{
+    std::vector<bool> drop(units.size(), false);
+    for (std::size_t i = 0; i < units.size(); ++i)
+    {
+        if (!units[i].trash)
+            continue;
+        bool alone = true;
+        for (std::size_t j = 0; j < units.size() && alone; ++j)
+        {
+            if (i == j)
+                continue;
+            float const dx = units[i].at.x - units[j].at.x;
+            float const dy = units[i].at.y - units[j].at.y;
+            float const dz = units[i].at.z - units[j].at.z;
+            alone = dx * dx + dy * dy + dz * dz > kRescueLoneYd * kRescueLoneYd;
+        }
+        drop[i] = alone;
+    }
+    return drop;
+}
+
 // One fight read's visit budget: `Take` once per candidate the glue is about to look at; false = the budget is spent, and the read is incomplete this
 // tick (`cut` counts the candidates it did not reach). A candidate never visited may be an engaged unit, so an incomplete read never claims nothing
 // is engaged.
@@ -109,6 +186,7 @@ struct Config
     bool standPullPlainFallback = false;   // #1028: a stand pull's patroller that never came into shot is pulled plain, no pause
     bool walkBackRescue = true;
     bool stallGuards = false;
+    bool resumeLiveGate = true; // AiPlayerbot.DungeonRunResumeLiveGate (#1013)
     bool aggroEstimate = false;
     std::uint32_t aggroCeiling = 0;
     bool aggroWalkRing = false;
@@ -178,6 +256,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.standPullPlainFallback = c.standPullPlainFallback;
     f.walkBackRescue = c.walkBackRescue;
     f.stallGuards = c.stallGuards;
+    f.resumeLiveGate = c.resumeLiveGate;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
     f.aggroWalkRing = c.aggroEstimate && c.aggroWalkRing;
     f.autoCc = c.autoCc;
@@ -320,6 +399,29 @@ private:
     std::unordered_map<std::uint64_t, Key> _byHandle;
     std::uint64_t _next = 1;
 };
+
+// The row's own recorded units as full guids, the shape a map thread's chase veto can compare a live target against
+// (RunRec::chaseRowOwn): the record keeps the read's handles, and a key that does not resolve is no unit any more. Two
+// records are the row's own, and both are published: the units its fight took (Run::stepOwnFought) and the pack its pull
+// took (Run::joinerPack) — a unit the row itself listed for the pull, which the tank must reach whether or not the fight has
+// recorded it yet. Nothing else decides: a handle is published whether its unit read alive, dead or gone, and whether it fell
+// past the tick's kStepFightLookups budget. The host publishes after every facts read and again after the policy's tick,
+// which is what records both.
+template <class Guid, class Resolve>
+void FillChaseRowOwn(DungeonRun::Run const& r, Resolve&& resolve, std::unordered_set<Guid>& out)
+{
+    out.clear();
+    auto const publish = [&out, &resolve](std::uint64_t handle)
+    {
+        Guid guid;
+        if (resolve(handle, guid))
+            out.insert(guid);
+    };
+    for (std::uint64_t handle : r.stepOwnFought)
+        publish(handle);
+    for (std::uint64_t handle : r.joinerPack)
+        publish(handle);
+}
 
 // ---- the party ----
 // One slot of the lead's group, as the world gave it. `present` = a player in the world on a map (not logging in or out, not being teleported):
@@ -1697,7 +1799,7 @@ inline void ReadFightFacts(Facts& f, ai::DungeonPlan const* plan, std::vector<En
 
 // ---- objects, waits, tasks (slice 9, package F9) ----
 // A wait_object step's object (Commander.cpp:12674-12700): the plan's words for its state are 0 ready (closed), 1 active (open), 2 active_alt; -1 is "not found".
-// The core's GOState numbers are the same three (GO_STATE_ACTIVE 0, GO_STATE_READY 1, GO_STATE_DESTROYED 2, SharedDefines.h:3278), but the plan's 0 is the
+// The core's GOState numbers are the same three (GO_STATE_ACTIVE 0, GO_STATE_READY 1, GO_STATE_DESTROYED 2, SharedDefines.h:3279), but the plan's 0 is the
 // core's READY: the map is by NAME, as the Turtle glue does it.
 inline int PlanObjectState(std::uint32_t coreState)
 {
@@ -2054,8 +2156,11 @@ public:
     // creature (alive, hostile, attackable, role). False = not read. A spawn the map does not know (unloaded, no
     // respawn pending) is left out (unread, never dead); one whose body is gone with a respawn pending is listed dead.
     virtual bool PackSpawns(std::vector<DungeonRun::PackSpawnFact>& /*out*/) { return false; }
-    // A stand-pull pull row's own spawns with the formation each walks in (StandPullOwnObs). False = not read.
-    virtual bool StandPullOwn(ai::PlanStep const& /*step*/, std::vector<StandPullOwnObs>& /*out*/) { return false; }
+    // A stand-pull pull row's own spawns with the formation each walks in (StandPullOwnObs), their spawn ids (the row's
+    // own creatures, the chase veto's exemption) and the spawn ids of the leaders of their formations (a member of one of
+    // those formations is the row's too). False = not read; the out lists then hold nothing.
+    virtual bool StandPullOwn(ai::PlanStep const& /*step*/, std::vector<StandPullOwnObs>& /*out*/,
+        std::vector<std::uint32_t>& /*spawnIds*/, std::vector<std::uint32_t>& /*formationSpawnIds*/) { return false; }
     // Hostile creatures within `range` of the lead that may be hop-pulled around (cx,cy,cz): the world applies the budget (line of sight, at most
     // kMaxHopPaths path queries) and leaves `pathRead` false on the rest.
     virtual void HopCandidates(float range, float cx, float cy, float cz, std::vector<HopObs>& out) = 0;
@@ -2282,10 +2387,22 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                 std::vector<DungeonRun::PackSpawnFact> spawns;
                 if (w.PackSpawns(spawns))
                     f.stepPackSpawns = std::move(spawns);
-                // A stand-pull pull row's own formations by its DB spawns, wherever their loop is (the pack is known
-                // before any of it is in the read's range, and after the member in the radius died).
+            }
+            // The current row's own creatures by spawn id (the chase veto's exemption, Run::standChaseOwnSpawns), for every
+            // pull and boss row: the row's unit rows matched on the map, and the spawns of the entries it names in its
+            // radius that no later step owns, with the formations they walk in (standChaseOwnFormations: a joiner of the
+            // pack with no unit row of its own is the row's too). A stand-pull pull row also gets its own formations by those
+            // spawns, wherever their loop is (the pack is known before any of it is in the read's range, and after the member
+            // in the radius died).
+            if (ownStep && lead.alive)
+            {
                 std::vector<StandPullOwnObs> own;
-                if (StandPullOwnWanted(run, step, lead.alive) && w.StandPullOwn(*step, own))
+                std::vector<std::uint32_t> ownSpawns;
+                std::vector<std::uint32_t> ownFormations;
+                bool const read = w.StandPullOwn(*step, own, ownSpawns, ownFormations);
+                f.standPullOwnSpawns = std::move(ownSpawns);
+                f.standPullOwnFormations = std::move(ownFormations);
+                if (read && StandPullOwnWanted(run, step, lead.alive))
                     FillStandPullOwn(f, own);
             }
             if (boss && ownStep && !run.bossPatrolRead && !run.bossSearchWanted)

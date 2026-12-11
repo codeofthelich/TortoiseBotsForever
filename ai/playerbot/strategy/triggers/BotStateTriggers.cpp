@@ -66,16 +66,38 @@ namespace
         // An explicit order still being walked to: the bot's own attack
         // target inside order range while the bot moves. A standing bot
         // holding a far order is wedged, not pulling.
+        bool const botClosing = sServerFacade.isMoving(bot) || (bot && bot->isMoving());
         if (!attackGuid.IsEmpty() && target->GetGUID() == attackGuid &&
-            bot->IsWithinDistInMap(target, sPlayerbotAIConfig.reactDistance) &&
-            (sServerFacade.isMoving(bot) || (bot && bot->isMoving())))
+            bot->IsWithinDistInMap(target, sPlayerbotAIConfig.reactDistance) && botClosing)
             return true;
         // Someone else's fight the bot walked into: a target already in
-        // core combat with threat on anyone holds while it is close enough
-        // to matter; far away it is scenery.
-        if (sServerFacade.IsInCombat(target) && target->GetVictim() &&
-            bot->IsWithinDistInMap(target, sPlayerbotAIConfig.sightDistance))
+        // core combat with a victim holds while the bot is still closing on
+        // it. A standing bot beside a mob that is fighting a third party is
+        // scenery - the mob's live victim kept the bot in the combat engine
+        // with no victim of its own, the issue #1190 latch.
+        if (WalkedIntoFight(botClosing, sServerFacade.IsInCombat(target),
+                target->GetVictim() != nullptr,
+                bot->IsWithinDistInMap(target, sPlayerbotAIConfig.sightDistance)))
             return true;
+        return false;
+    }
+
+    // True when "attackers" names a fight that is not one of the bot's own
+    // orders. AttackersValue counts the bot's attack, pull and explicit target
+    // as an attacker while they resolve (InCombat's checkPullTargets), so a
+    // raw "has attackers" veto held combat on the very order the idle exit
+    // exists to clear. Those orders were judged by CombatOrderHolds already.
+    bool HasForeignAttackers(PlayerbotAI* ai, ObjectGuid const& attackGuid,
+        ObjectGuid const& explicitGuid, ObjectGuid const& pullGuid)
+    {
+        std::list<ObjectGuid> const& attackers =
+            ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get();
+        for (ObjectGuid const& guid : attackers)
+        {
+            if (guid == attackGuid || guid == explicitGuid || guid == pullGuid)
+                continue;
+            return true;
+        }
         return false;
     }
 }
@@ -105,6 +127,7 @@ bool CombatEndTrigger::IsActive()
         // 5-minute combat-stuck rescue, the way Grin did.
         Unit* currentTarget = AI_VALUE(Unit*, "current target");
         ObjectGuid attackGuid = AI_VALUE(ObjectGuid, "attack target");
+        ObjectGuid explicitGuid = AI_VALUE(ObjectGuid, "explicit attack target");
         Unit* attackTarget = attackGuid.IsEmpty() ? nullptr : ai->GetUnit(attackGuid);
         bool orderHolds = CombatOrderHolds(
             currentTarget && sServerFacade.IsAlive(currentTarget) && sServerFacade.IsHostileTo(currentTarget, bot),
@@ -112,24 +135,36 @@ bool CombatEndTrigger::IsActive()
             CombatOrderHolds(
                 attackTarget && sServerFacade.IsAlive(attackTarget) && sServerFacade.IsHostileTo(attackTarget, bot),
                 attackTarget && CombatOrderEngaged(bot, attackTarget, attackGuid));
-        if (orderHolds)
-            return false;
 
-        // Check if any member of the group (near this bot) is getting attacked
-        if (AI_VALUE(bool, "has attackers"))
-            return false;
+        // The bot's own orders come back as "attackers" while they resolve,
+        // so only the rest can veto: those are the fights of a groupmate,
+        // the master, or a unit hitting the bot (see HasForeignAttackers).
+        // The cheap list decides the common "no attackers at all" case; only
+        // a non-empty list is walked to tell our own order from a real fight.
+        Unit* pullTarget = AI_VALUE(Unit*, "pull target");
+        ObjectGuid pullGuid = pullTarget ? pullTarget->GetGUID() : ObjectGuid();
+        bool const hasForeignAttackers = AI_VALUE(bool, "has attackers") &&
+            HasForeignAttackers(ai, attackGuid, explicitGuid, pullGuid);
 
-        // Core quiet, no attackers, no engaged order: clear whatever stale
-        // orders survive and switch at once when the idle window has passed,
-        // the way .combatstop does. The normal path keeps its instant switch
-        // when no order is held at all.
-        bool const staleOrder = currentTarget || attackTarget ||
-            !attackGuid.IsEmpty() || !AI_VALUE(ObjectGuid, "explicit attack target").IsEmpty();
+        // Core quiet, no foreign fight, no engaged order: clear whatever
+        // stale orders survive and switch at once when the idle window has
+        // passed, the way .combatstop does. The normal path keeps its instant
+        // switch when no order is held at all.
+        // Only an order on a live unit waits out the idle window: it may still
+        // turn into a fight. A killed or vanished target is a finished order;
+        // counting it kept every fight shorter than the window in the combat
+        // engine, standing idle by the corpse, until the window ran out.
+        Unit* explicitTarget = explicitGuid.IsEmpty() ? nullptr : ai->GetUnit(explicitGuid);
+        bool const anyOrder = currentTarget || attackTarget || !attackGuid.IsEmpty() || !explicitGuid.IsEmpty();
+        bool const staleOrder = (currentTarget && sServerFacade.IsAlive(currentTarget)) ||
+            (attackTarget && sServerFacade.IsAlive(attackTarget)) ||
+            (explicitTarget && sServerFacade.IsAlive(explicitTarget));
         time_t const combatStart = AI_VALUE(time_t, "combat start time");
         uint32 const idleSeconds = combatStart ? uint32(time(0) - combatStart) : 0;
-        if (staleOrder && !CombatIdleExitDue(sServerFacade.IsInCombat(bot), false, false, idleSeconds))
+        if (!CombatEndDue(hasForeignAttackers, orderHolds, staleOrder,
+                sServerFacade.IsInCombat(bot), idleSeconds))
             return false;
-        if (staleOrder)
+        if (anyOrder)
         {
             AiObjectContext* context = ai->GetAiObjectContext();
             context->GetValue<ObjectGuid>("attack target")->Set(ObjectGuid());

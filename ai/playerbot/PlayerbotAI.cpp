@@ -1075,10 +1075,13 @@ bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned)
             }
 
             if (ReactionCastBreakDue(interruptCast, reaction->YieldsToHealCast(),
-                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast))
+                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast) &&
+                reactionEngine->CastBreakAllowed(reaction->GetAction()))
             {
-                // The reaction engine's own cancel: the label splits it from the target picks and the walks.
-                InterruptSpell(true, "reaction_cast");
+                // The reaction engine's own cancel: the label splits it from the target picks and the walks, and
+                // names the reaction that broke the cast.
+                std::string const site = "reaction_cast:" + reaction->GetAction()->getName();
+                InterruptSpell(true, site.c_str());
             }
 
             if (reaction->ShouldInterruptMovement())
@@ -1736,6 +1739,12 @@ void PlayerbotAI::OnCombatEnded()
         {
             if (auto* explicitAttackTarget = aiObjectContext->GetValue<ObjectGuid>("explicit attack target"))
                 explicitAttackTarget->Reset();
+
+            // The combat engine's orders were just dropped: a cached list
+            // would still name them and re-enter combat on a stale guid
+            // (CombatStartTrigger reads it) for the next few ticks.
+            aiObjectContext->GetValue<std::list<ObjectGuid>>("attackers", 1)->Reset();
+            aiObjectContext->GetValue<bool>("has attackers")->Reset();
         }
 
         // Failure evidence belongs to this engagement only.
@@ -1752,6 +1761,14 @@ void PlayerbotAI::OnCombatEnded()
         {
             StopMoving();
         }
+
+        // A chase generator outlives the fight that started it: the core keeps
+        // it current while its target is alive, so a bot that gave up a mob
+        // still fighting a third party stood with a CHASE motion and nothing
+        // to chase (issue #1190). Movement the non-combat engine really wants
+        // is re-issued on its next tick.
+        if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+            StopMoving();
 
         // The combat engine drops the "pull anchor done" trigger with it: a
         // pullback parks the tank on stay at the anchor for the fight it brings
@@ -2992,6 +3009,15 @@ void PlayerbotAI::HandleTeleportAck()
         return;
 
     StopMoving();
+    // The stored leg was planned from the old position, and StopMoving clears the spline but not the leg: the next
+    // travel or loot turn would replay it from the landing (ResolveMovePath checks only the leg's end), walking the bot
+    // away. Invalidate it before the reset/fight decision below.
+    ForgetStoredRoute();
+
+    // A near teleport in a live fight is the bot's own Blink (TrinityCore moves the caster with a near
+    // teleport) or an encounter moving it: keep the fight. The full reset dropped the target and froze the
+    // bot 1-2 s, so a mage blinked away, stood still, re-picked its target and was caught again.
+    bool const keepFight = bot->IsBeingTeleportedNear() && sServerFacade.IsAlive(bot) && sServerFacade.IsInCombat(bot);
 
 	if (bot->IsBeingTeleportedNear())
 	{
@@ -3045,7 +3071,8 @@ void PlayerbotAI::HandleTeleportAck()
         }
 
         // add delay to simulate teleport delay
-        SetAIInternalUpdateDelay(urand(1000, 2000));
+        if (!keepFight)
+            SetAIInternalUpdateDelay(urand(1000, 2000));
 	}
 	else if (bot->IsBeingTeleportedFar())
 	{
@@ -3055,7 +3082,16 @@ void PlayerbotAI::HandleTeleportAck()
         SetAIInternalUpdateDelay(urand(2000, 5000));
 	}
 
-    Reset();
+    if (!keepFight)
+        Reset();
+}
+
+void PlayerbotAI::ForgetStoredRoute()
+{
+    // ResolveMovePath reuses a stored leg whenever its end still matches the destination, with no check of where the
+    // leg starts, so a teleport leaves a route leading away from the landing point. The route only: no reset, because a
+    // near teleport in a fight (Blink, an encounter moving the bot) must keep its targets.
+    aiObjectContext->GetValue<LastMovement&>("last movement")->Get().ClearRoute();
 }
 
 void PlayerbotAI::Reset(bool full)
@@ -3083,6 +3119,15 @@ void PlayerbotAI::Reset(bool full)
     // HandleTeleportAck -> Reset(), and a ghost dropped into non-combat travelled and
     // grinded as a ghost instead of going for its corpse, for hours.
     BotState const resetState = sServerFacade.IsAlive(bot) ? BotState::BOT_STATE_NON_COMBAT : BotState::BOT_STATE_DEAD;
+
+    // The reset drops the combat order below, and its chase generator goes
+    // with it: the core keeps a chase on a live target current even when the
+    // engine has given the fight up, and no non-combat action owns that
+    // motion (issue #1190). Only the combat engine starts a chase.
+    if (currentEngine == engines[(uint8)BotState::BOT_STATE_COMBAT] &&
+        bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+        StopMoving();
+
     currentEngine = engines[(uint8)resetState];
     currentState = resetState;
     ResetAIInternalUpdateDelay();

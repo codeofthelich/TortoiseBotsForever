@@ -359,6 +359,10 @@ void AfflictionWarlockPetPveStrategy::InitCombatTriggers(std::list<TriggerNode*>
 {
     AfflictionWarlockPetStrategy::InitCombatTriggers(triggers);
     WarlockPetPveStrategy::InitCombatTriggers(triggers);
+    // A fight can start before the upkeep summon lands (or after the pet died
+    // and a fast turnaround gave no downtime): recover the demon in combat.
+    // A live pet is never swapped here.
+    WarlockPetPveStrategy::InitSummonTriggers(triggers);
 }
 
 void AfflictionWarlockPetPveStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)

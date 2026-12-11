@@ -64,7 +64,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,paladin,holy,7,105324,2,Divine Precision,aotc 60: 85.0% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,8,110873,1,Infusion of Light,aotc 60: 97.9% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,9,105330,1,Oath of Light,aotc 60: 99.2% (usual 1/1); trait node id
-70959 trait tree,paladin,holy,10,105323,1,Holy Shock,aotc 60: 99.9% (usual 1/1); trait node id
+70959 trait tree,paladin,holy,10,105323,1,Holy Shock,replaces TB 456 (Holy Shock critical strike chance); aotc 60: 99.9% (usual 1/1); trait node id
 70959 trait tree,paladin,holy,11,113631,2,Boundless Light,aotc 60: 97.1% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,12,110873,1,Infusion of Light,aotc 60: 97.9% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,13,1627,5,Holy Power,aotc 60: 97.9% (usual 5/5)
@@ -72,7 +72,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,paladin,holy,15,1449,5,Divine Intellect,aotc 60: 97.9% (usual 5/5)
 70959 trait tree,paladin,holy,16,1407,5,Benediction,aotc 60: 98.3% (usual 5/5)
 70959 trait tree,paladin,holy,17,1411,3,Conviction,aotc 60: 95.1% (usual 3/3)
-70959 trait tree,paladin,holy,18,105701,3,Sanctified Judgement,aotc 60: 60.2% (usual 3/3); trait node id
+70959 trait tree,paladin,holy,18,105701,3,Sanctified Judgement,replaces TB 446 (Holy Judgement: Judgement shortens the next Holy Light); aotc 60: 60.2% (usual 3/3); trait node id
 70959 trait tree,paladin,holy,19,1634,2,Pursuit of Justice,aotc 60: 84.4% (usual 2/2)
 70959 trait tree,paladin,holy,20,105632,2,Sacred Duty,aotc 60: 45.3% (usual 2/2); trait node id
 70959 trait tree,paladin,protection,1,1421,5,Redoubt,aotc 60: 99.8% (usual 5/5)
@@ -116,7 +116,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,hunter,beastmastery,2,104975,2,Focused Fire,aotc 60: 98.6% (usual 2/2); trait node id
 70959 trait tree,hunter,beastmastery,3,1389,1,Endurance Training,aotc 60: 98.1% (usual 1/5)
 70959 trait tree,hunter,beastmastery,4,1625,2,Improved Revive Pet,aotc 60: 59.2% (usual 2/2)
-70959 trait tree,hunter,beastmastery,5,1396,5,Unleashed Fury,aotc 60: 99.9% (usual 5/5)
+70959 trait tree,hunter,beastmastery,5,1396,5,Unleashed Fury,replaces TB 385 (Scent of Blood: pet rage proc for +40% pet damage); aotc 60: 99.9% (usual 5/5)
 70959 trait tree,hunter,beastmastery,6,1391,1,Bestial Swiftness,aotc 60: 100.0% (usual 1/1)
 70959 trait tree,hunter,beastmastery,7,104966,1,Summon Hawk,aotc 60: 93.9% (usual 1/1); trait node id
 70959 trait tree,hunter,beastmastery,8,1393,5,Ferocity,aotc 60: 100.0% (usual 5/5)
@@ -141,7 +141,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,hunter,marksmanship,8,1349,5,Mortal Shots,aotc 60: 99.1% (usual 5/5)
 70959 trait tree,hunter,marksmanship,9,105007,1,Lone Wolf,aotc 60: 86.5% (usual 1/1); trait node id
 70959 trait tree,hunter,marksmanship,10,1347,3,Barrage,aotc 60: 95.2% (usual 3/3)
-70959 trait tree,hunter,marksmanship,11,1362,5,Ranged Weapon Specialization,aotc 60: 81.8% (usual 5/5)
+70959 trait tree,hunter,marksmanship,11,1362,5,Ranged Weapon Specialization,replaces TB 419 (Endless Quiver: 6% chance of a free extra ranged shot); aotc 60: 81.8% (usual 5/5)
 70959 trait tree,hunter,marksmanship,12,104997,1,Sniper Shot,aotc 60: 76.7% (usual 1/1); trait node id
 70959 trait tree,hunter,marksmanship,13,104999,2,Rapid Recuperation,aotc 60: 88.1% (usual 2/2); trait node id
 70959 trait tree,hunter,marksmanship,14,1382,5,Deadly Aspects,aotc 60: 72.1% (usual 5/5)
@@ -206,12 +206,12 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,rogue,subtlety,3,244,3,Camouflage,aotc 60: 96.1%
 70959 trait tree,rogue,subtlety,4,1123,3,Serrated Blades,aotc 60: 92.3%
 70959 trait tree,rogue,subtlety,5,265,2,Dirty Deeds,aotc 60: 96.2%
-70959 trait tree,rogue,subtlety,6,303,1,Ghostly Strike,aotc 60: 91.5%
+70959 trait tree,rogue,subtlety,6,303,1,Ghostly Strike,replaces TB 153 (Improved Ghostly Strike); aotc 60: 91.5%
 70959 trait tree,rogue,subtlety,7,381,1,Premeditation,aotc 60: 97.2%
 70959 trait tree,rogue,subtlety,8,245,3,Initiative,aotc 60: 96.1%
 70959 trait tree,rogue,subtlety,9,681,1,Hemorrhage,aotc 60: 91.4%
 70959 trait tree,rogue,subtlety,10,284,1,Preparation,aotc 60: 99.7%
-70959 trait tree,rogue,subtlety,11,201,2,Efficient Strikes,aotc 60: 92.4%
+70959 trait tree,rogue,subtlety,11,201,2,Efficient Strikes,replaces TB 162 (Bloody Mess: Hemorrhage energy cost); aotc 60: 92.4%
 70959 trait tree,rogue,subtlety,12,247,2,Elusiveness,aotc 60: 74.9%
 70959 trait tree,rogue,subtlety,13,105757,2,Dirty Tricks,aotc 60: 76.2%
 70959 trait tree,rogue,subtlety,14,276,3,Coup de Grace,aotc 60: 95.4%
@@ -219,7 +219,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,rogue,subtlety,16,110867,1,Quick Getaway,aotc 60: 70.8%
 70959 trait tree,rogue,subtlety,17,222,2,Improved Sprint,aotc 60: 61.2%
 70959 trait tree,rogue,subtlety,18,273,3,Ruthlessness,aotc 60: 60.4%
-70959 trait tree,rogue,subtlety,19,203,3,Improved Gouge,aotc 60: 69.0%
+70959 trait tree,rogue,subtlety,19,203,3,Improved Gouge,replaces TB 148 (Improved Gouge: longer Gouge); aotc 60: 69.0%
 70959 trait tree,rogue,subtlety,20,105718,1,Blood Splatter,aotc 60: 66.3%
 70959 trait tree,rogue,subtlety,21,269,2,Lethality,aotc 60: 70.5%
 70959 trait tree,rogue,subtlety,22,382,2,Vigor,aotc 60: 67.9%

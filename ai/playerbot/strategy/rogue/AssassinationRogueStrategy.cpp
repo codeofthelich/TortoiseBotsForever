@@ -56,10 +56,6 @@ void AssassinationRogueStrategy::InitCombatTriggers(std::list<TriggerNode*>& tri
         NextAction::array(0, new NextAction("rupture", ACTION_HIGH), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "noxious assault",
-        NextAction::array(0, new NextAction("noxious assault", ACTION_NORMAL + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
         "mutilate",
         NextAction::array(0, new NextAction("mutilate", ACTION_NORMAL + 1), NULL)));
 

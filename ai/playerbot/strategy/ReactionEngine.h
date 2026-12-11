@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine.h"
+#include "playerbot/ReactionCastRetryPolicy.h"
 
 namespace ai
 {
@@ -41,6 +42,9 @@ namespace ai
         bool HasIncomingReaction() const { return incomingReaction.IsValid(); }
         void SetReactionDuration(const Action* action);
         const Reaction* GetReaction() const;
+        // False while a cast-breaking action that failed to act last time is stood down
+        // (ReactionCastRetryPolicy.h): FindReaction skips it and its pick breaks no cast.
+        bool CastBreakAllowed(Action* action) const;
 
     private:
         bool FindReaction(bool isStunned);
@@ -63,5 +67,6 @@ namespace ai
 
     private:
         uint32 aiReactionUpdateDelay;
+        std::unordered_map<std::string, ReactionCastRetryState> castBreakRetries;
     };
 }

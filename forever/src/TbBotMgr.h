@@ -246,9 +246,9 @@ public:
     // its "add gathering loot" row, ai/playerbot/strategy/actions/AddLootAction.cpp) asks this again on every pass.
     bool ProfessionsEnabled() const { return _professionsEnabled; }
     // `.tb enter`: the bot walks into the area trigger's box (its engine is down meanwhile) and the core's own area-trigger handler is called for it
-    // (WorldSession::HandleAreaTriggerOpcode, MiscHandler.cpp:538), which asks the core's entry rule and teleports it. `leader` (not empty) = the
+    // (WorldSession::HandleAreaTriggerOpcode, MiscHandler.cpp:588), which asks the core's entry rule and teleports it. `leader` (not empty) = the
     // party leader's guid: the bot calls the handler only after the leader stands on the trigger's target map and the instance the core
-    // would select for the bot is the leader's (MapManager.cpp:264-303: a human member's live copy first, then a lock, then the recent one).
+    // would select for the bot is the leader's (MapManager.cpp:267-302: a human member's live copy first, then a lock, then the recent one).
     // `direct` = the D1 fallback: no walk and no handler, the same checks,
     // then Player::TeleportTo to the trigger's target (the instance's entrance when it names one), exactly the handler's last step.
     // Empty `code` = started (the walk begins), else the refusal (nothing was started or changed).
@@ -285,7 +285,7 @@ public:
     // D2: the entrance the host gave an instance (world_safe_locs id), 0 = none. `entranceFor(instance id)` is what the landing of an entry recorded.
     uint32 InstanceEntrance(Player* player) const;   // the instance script's entrance location for the map the player is on (0 = none, or not an instance)
     // `.tb order <bot> release` and the release rule read this: false while the instance the bot is in has NO entrance (no script or no trigger target),
-    // a release there would revive the bot at a graveyard outside (Player::RepopAtGraveyard, Player.cpp:5258-5263).
+    // a release there would revive the bot at a graveyard outside (Player::RepopAtGraveyard, Player.cpp:5366-5367).
     bool ReleaseHasEntrance(Player* bot) const;
 
     void Update(uint32 diff);
@@ -349,6 +349,7 @@ private:
         uint32 ownerLoadingMs = 0;   // how long the account's real session has been loading a character
         uint32 thinkMs = 0;
         uint32 lastTurnMs = 0;       // world time of this bot's last pass, so a budgeted bot gets the time since its last turn
+        uint32 lastPollMs = 0;       // world time of its last engine update (turn or poll): the engine clock and the poll pacing
         uint32 turnDueMs = 0;        // pool bots: when the next turn is due (0 = at once)
         TurnSituation turnSituation = TurnSituation::Normal;   // the situation that capped that wait
         std::int64_t lastSlowLogMs = 0;   // when this bot last wrote a BOTSLOW line (one per 10 s at most)

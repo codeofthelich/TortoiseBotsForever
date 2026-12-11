@@ -245,7 +245,7 @@ inline MovementGenerator* MotionMasterTopCompat(MotionMaster* master)
 }
 
 // The auras applied to a unit, as (spell id, aura) pairs. T Player::GetSpellAuraHolderMap is a map of SpellAuraHolder (the holder of one
-// spell); F keeps AuraApplication per applied aura (Unit.h:1335), whose GetBase() is the Aura (SpellAuras.h:134: GetAura() of the
+// spell); F keeps AuraApplication per applied aura (Unit.h:1338), whose GetBase() is the Aura (SpellAuras.h:82: GetBase() of the
 // application). The aura answers what the bot asks the holder (GetSpellProto, caster, stacks, duration).
 inline std::vector<std::pair<uint32, Aura*>> AuraHolderMapCompat(Unit const* unit)
 {

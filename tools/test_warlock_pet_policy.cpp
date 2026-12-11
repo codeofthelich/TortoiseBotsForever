@@ -8,9 +8,10 @@
 // Also covers the opt-in spec-fitting pet (AiPlayerbot.WarlockPetBySpec):
 // Affliction/Demonology -> Felhunter -> Succubus -> Voidwalker -> Imp by what
 // is learned, Destruction -> Imp, a tankless group keeps the Voidwalker, live
-// pets only swap for pool bots, a missing shard keeps the existing fallback.
-// WarlockSpecPetWanted (the caller's early return, before the bag read) is None
-// exactly when the decision is LeaveAlone whatever the shard holds.
+// pets only swap for pool bots out of combat, and a petless shardless warlock
+// falls down the chain to the Imp. WarlockSpecPetWanted (the caller's early
+// return, before the bag read) is None exactly when the decision is LeaveAlone
+// whatever the shard holds.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_warlock_pet_policy.cpp -o /tmp/test_warlock_pet
@@ -163,10 +164,36 @@ static void TestSpecTankRuleKeepsVoidwalker()
 
 static void TestSpecShardGate()
 {
-    // Shardless: every demon but the Imp stays quiet (the "no pet" summon-imp
-    // fallback covers the petless case); the Imp needs none.
-    CHECK(DecideWarlockSpecPet(Spec(WarlockSpec::Affliction, 60, false)) == WarlockSpecPetDecision::LeaveAlone);
+    // Shardless: a petless warlock drops down the chain to the Imp it knows
+    // from level 1; a live demon is never swapped (for want of a shard or
+    // otherwise).
+    CHECK(DecideWarlockSpecPet(Spec(WarlockSpec::Affliction, 60, false)) == WarlockSpecPetDecision::SummonImp);
     CHECK(DecideWarlockSpecPet(Spec(WarlockSpec::Destruction, 60, false)) == WarlockSpecPetDecision::SummonImp);
+    WarlockSpecPetInputs in = Spec(WarlockSpec::Affliction, 60, false);
+    in.hasPet = true;
+    in.canSwapLivePet = true;
+    in.currentPetEntry = WARLOCK_VOIDWALKER_PET_ENTRY;
+    CHECK(DecideWarlockSpecPet(in) == WarlockSpecPetDecision::LeaveAlone);
+}
+
+static void TestSpecCombatNeverSwaps()
+{
+    // Mid-fight a live demon stays, even a mismatched one a pool bot could
+    // swap out of combat.
+    WarlockSpecPetInputs in = Spec(WarlockSpec::Affliction, 60);
+    in.hasPet = true;
+    in.canSwapLivePet = true;
+    in.inCombat = true;
+    in.currentPetEntry = WARLOCK_VOIDWALKER_PET_ENTRY;
+    CHECK(WarlockSpecPetWanted(in) == WarlockPetKind::None);
+    CHECK(DecideWarlockSpecPet(in) == WarlockSpecPetDecision::LeaveAlone);
+    // A petless fight still summons the spec demon; without a shard it falls
+    // down the chain to the Imp it knows from level 1.
+    in.hasPet = false;
+    in.currentPetEntry = 0;
+    CHECK(DecideWarlockSpecPet(in) == WarlockSpecPetDecision::SummonFelhunter);
+    in.hasSoulShard = false;
+    CHECK(DecideWarlockSpecPet(in) == WarlockSpecPetDecision::SummonImp);
 }
 
 static void TestSpecLivePetSwap()
@@ -264,8 +291,9 @@ static void TestSpecWantedStands()
 
 // Over the whole input grid: a None from WarlockSpecPetWanted decides LeaveAlone
 // with or without a shard (so skipping the bag read is exact), and any other
-// wanted demon decides its summon once a shard is held; without one only the
-// Imp, which needs no shard, still summons.
+// wanted demon decides its summon once a shard is held. Without one a petless
+// warlock still summons the Imp; a live demon is never swapped for want of a
+// shard.
 static void TestSpecWantedIsShardFree()
 {
     WarlockSpec const specs[] = { WarlockSpec::Unknown, WarlockSpec::Affliction, WarlockSpec::Demonology, WarlockSpec::Destruction };
@@ -300,7 +328,8 @@ static void TestSpecWantedIsShardFree()
         else
         {
             CHECK(withShard == DecisionFor(want));
-            CHECK(noShard == (want == WarlockPetKind::Imp ? WarlockSpecPetDecision::SummonImp : WarlockSpecPetDecision::LeaveAlone));
+            CHECK(noShard == (in.hasPet && want != WarlockPetKind::Imp
+                ? WarlockSpecPetDecision::LeaveAlone : WarlockSpecPetDecision::SummonImp));
         }
     }
 }
@@ -494,6 +523,8 @@ int main()
     std::printf("  [PASS] spec tank rule keeps voidwalker\n");
     TestSpecShardGate();
     std::printf("  [PASS] spec shard gate\n");
+    TestSpecCombatNeverSwaps();
+    std::printf("  [PASS] spec combat never swaps\n");
     TestSpecLivePetSwap();
     std::printf("  [PASS] spec live pet swap\n");
     TestSpecConstants();

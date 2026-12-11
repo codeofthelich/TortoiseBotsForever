@@ -72,19 +72,14 @@ inline std::string BestEarthTotemForSubgroup(TotemSubgroupCensus const& census,
 }
 
 // Air slot: Windfury when the subgroup has melee to buff, otherwise the
-// agility for casters/healers (Grace of Air when trained, Tranquil Air when
-// trained and aggro matters — Turtle custom 25908 — else no air totem).
+// agility for casters/healers (Grace of Air when trained, else no air totem).
 // Manual `totem air ...` orders always win (caller checks HasStrategy).
 inline std::string BestAirTotemForSubgroup(TotemSubgroupCensus const& census,
-    bool windfuryKnown, bool graceKnown, bool tranquilKnown)
+    bool windfuryKnown, bool graceKnown)
 {
     if (census.meleeAttackers > 0)
         return windfuryKnown ? "windfury totem" : "";
-    if (tranquilKnown)
-        return "tranquil air totem";
-    if (graceKnown)
-        return "grace of air totem";
-    return "";
+    return graceKnown ? "grace of air totem" : "";
 }
 
 // Water slot: Mana Spring when anyone in the subgroup has mana to restore,
