@@ -12,6 +12,7 @@
 #include "host/TbHostTaxi.h"
 #include "host/TbHostTown.h"
 #include "host/TbHostTransport.h"
+#include "host/TbGuidKey.h"  // #1116 f2: the guarded-walk table's key for a bot's guid
 #include "host/TbIgnore.h"   // I13: explicit orders take a listed mob off the commander's ignore list
 #include "host/TbHostDowntime.h"     // an accepted order ends a downtime errand window
 #include "host/TbHostRitualFill.h"   // #14: an explicit movement order ends a named-use hold
@@ -60,6 +61,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 #include "Group.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
@@ -70,6 +72,7 @@
 #include "playerbot/AiFactory.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/FightTetherGlue.h"
+#include "playerbot/policy/combat/FightTetherPolicy.h"   // #1116 f2: PlanGuardedWalkRecheck
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/PlayerbotDbStore.h"
 #include "playerbot/PullStartPolicy.h"
@@ -606,6 +609,80 @@ bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)
         !ai::StandPullWalkEntersMineRing(bot, wx, wy, wz);
 }
 
+// #1116 f2: the send-time ring check above is not enough. The leash and the tether send a pathfinding point move, and nothing looked
+// at it again while it ran: a mine an agent drops on the remaining route, or a re-path the core makes after a root or a speed change,
+// walked the member into the ring. The point each walk was sent to is remembered here, and a walk still running (the same point move,
+// its flat destination gone no farther than kGuardedWalkDestYd) is asked again every kGuardedWalkRecheckMs; a ring that appeared on it
+// stops the walk. A walk the core pauses for a root keeps its record, so the route it re-paths is asked before it is walked.
+// The leash and the tether send again on their own throttles, and their send-time check decides the next walk.
+struct GuardedWalk
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    uint32 checkMs = 0;
+};
+
+std::unordered_map<uint64, GuardedWalk>& GuardedWalks()
+{
+    static thread_local std::unordered_map<uint64, GuardedWalk> walks;
+    return walks;
+}
+
+void RecordGuardedPartyWalk(Player* bot, float wx, float wy, float wz)
+{
+    if (!bot)
+        return;
+    auto& walks = GuardedWalks();
+    if (walks.size() > 4096)
+        walks.clear();   // the leash tables' own rule (ReachTargetActions.cpp): a table grown by bots that left is dropped whole
+    GuardedWalk& rec = walks[TortoiseBots::guid::Key(bot->GetGUID())];
+    rec.x = wx;
+    rec.y = wy;
+    rec.z = wz;
+    rec.checkMs = NowMs();
+}
+
+void RecheckGuardedPartyWalk(Player* bot, PlayerbotAI* ai)
+{
+    if (!bot || !ai)
+        return;
+    auto& walks = GuardedWalks();
+    auto const it = walks.find(TortoiseBots::guid::Key(bot->GetGUID()));
+    if (it == walks.end())
+        return;
+    GuardedWalk& rec = it->second;
+    MotionMaster& mm = *bot->GetMotionMaster();
+    bool const pointMove = mm.GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE;
+    float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+    bool const hasDest = mm.GetDestination(dx, dy, dz);
+    uint32 const now = NowMs();
+    switch (ai::PlanGuardedWalkRecheck(pointMove, hasDest, ai::GuardedWalkFlatOffYd(dx, dy, rec.x, rec.y), now - rec.checkMs))
+    {
+        case ai::GuardedWalkRecheck::Forget:
+            walks.erase(it);
+            return;
+        case ai::GuardedWalkRecheck::Hold:
+            // A root or a cast makes the core StopMoving during the point move and GetDestination return false; when it ends the
+            // core re-paths on its own, with no walk gate on that route. Keeping the record and making the check due means the
+            // first tick after the root ends asks the gate, before that route is walked far.
+            rec.checkMs = now - ai::kGuardedWalkRecheckMs;
+            return;
+        case ai::GuardedWalkRecheck::Wait:
+            return;
+        case ai::GuardedWalkRecheck::Check:
+            break;
+    }
+    rec.checkMs = now;
+    if (PartyWalkAllowed(ai, rec.x, rec.y, rec.z))
+        return;
+    float const gx = rec.x, gy = rec.y, gz = rec.z;
+    mm.Clear();
+    mm.Clear(MOTION_SLOT_DEFAULT);
+    mm.MoveIdle();
+    walks.erase(it);
+    sLog.outString("TortoiseBots: a live mine or keep-out ring now lies on %s's walk back (%.1f %.1f %.1f): the walk is stopped",
+        bot->GetName().c_str(), gx, gy, gz);
+}
+
 // Returns whether it walked the member this tick (the fight tether below does not walk it again: one owner per member per tick).
 bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
 {
@@ -635,6 +712,7 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     if (!PartyWalkAllowed(ai, wx, wy, wz))
         return false;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    RecordGuardedPartyWalk(bot, wx, wy, wz);
     sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
     return true;
 }
@@ -650,6 +728,7 @@ void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)
     if (!PartyWalkAllowed(ai, wx, wy, wz))
         return;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    RecordGuardedPartyWalk(bot, wx, wy, wz);
     sLog.outString("TortoiseBots: the fight tether walks %s back inside the bound (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
 
@@ -1695,6 +1774,9 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // #313 (b): a healer the run's pull holds on its own spot is let go the moment the tank leaves its reach or its sight.
     SuperviseRunPullHealer(bot, ai);
 
+    // #1116 f2: a leash or tether walk under way is checked again for a ring that appeared on it, and stopped before the member
+    // enters one. It runs before the two supervise calls, so a walk they send this tick is the record they make below.
+    RecheckGuardedPartyWalk(bot, ai);
     // #945: a member past the stand-pull leash's edge is walked back inside it.
     bool const leashWalked = SuperviseStandLeash(bot, ai);
     // #1049: ... and one past the fight tether's bound (the tank's, or the stand's) when the leash left it alone this tick.

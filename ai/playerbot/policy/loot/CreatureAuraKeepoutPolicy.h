@@ -29,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+#include "../../AvoidAoePolicy.h"
+
 namespace ai
 {
     struct CreatureAuraKeepout
@@ -85,6 +87,45 @@ namespace ai
             if (row.mapId == mapId && row.creatureEntry == creatureEntry)
                 return &row;
         return nullptr;
+    }
+
+    // #1116/#1133: the mine's ring as a keep-out row, so follow and chase hold
+    // at it exactly as at a listed creature aura. The ring is the reach-aware
+    // one the step-out and the leash walk check use (the trigger range plus
+    // both combat reaches plus the margin), so a hold can never stop inside
+    // the core's real detonation range. No marking aura (the creature is the
+    // hazard while alive), the pulse is the ring and the keep-out is the same
+    // ring, and no tank pass: a tank in combat is already exempt through
+    // ProximityMineAvoidedBy before this row is built.
+    inline CreatureAuraKeepout ProximityMineKeepoutRow(ProximityMine const& mine, float mineReach, float botReach)
+    {
+        float const ring = ProximityMineRingYd(mine, mineReach, botReach);
+        return { mine.mapId, mine.entry, 0u, ring, ring, false };
+    }
+
+    // #1116: the mine row for a bot `dz` yards above or below the mine. The
+    // follow and chase bands are 2D while the ring is a 3D distance, so a mine
+    // within the scan but outside the ring vertically must not hold the bot;
+    // the row's radii are the ring's slice at the bot's height. False: no row.
+    inline bool ProximityMineKeepoutRowAt(ProximityMine const& mine, float mineReach, float botReach, float dz,
+        CreatureAuraKeepout& out)
+    {
+        float const ring = ProximityMineRingYd(mine, mineReach, botReach);
+        float const off = std::fabs(dz);
+        if (off >= ring)
+            return false;
+        float const radius = std::sqrt(ring * ring - off * off);
+        out = { mine.mapId, mine.entry, 0u, radius, radius, false };
+        return true;
+    }
+
+    // How far above or below a mine the hold's deciding points are: the bot's
+    // spot and the goal it follows or chases to, whichever is closer to the
+    // mine's height. A bot on a ledge above a mine whose goal is down at the
+    // mine's level is held as on the mine's floor.
+    inline float ProximityMineHoldDz(float mineZ, float botZ, float goalZ)
+    {
+        return std::min(std::fabs(mineZ - botZ), std::fabs(mineZ - goalZ));
     }
 
     // The marker that makes a live listed creature a keep-out: its aura, or

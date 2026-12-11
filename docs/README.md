@@ -36,6 +36,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | Direct my party to interrupt a caster | [Interrupt](play/commands/party-actions.md#addon-action-buttons) |
 | Inspect a bot's stats | [Bot panel](play/commands/bot-panel.md#inspection) |
 | Read the kill orders and mechanics of a 5-man dungeon | [Dungeon reference](play/dungeon-reference.md) (Turtle data: layouts only, not Forever IDs) |
+| Run Gnomeregan with a bot party | [Gnomeregan guide](play/dungeons/gnomeregan.md) |
 | Run Uldaman with a bot party | [Uldaman guide](play/dungeons/uldaman.md) |
 | Run Razorfen Downs with a bot party | [Razorfen Downs guide](play/dungeons/razorfen-downs.md) |
 | Run Razorfen Kraul with a bot party | [Razorfen Kraul guide](play/dungeons/razorfen-kraul.md) |
@@ -70,6 +71,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | [Guild orders](play/guild-orders.md) | Sending a bot in your guild to farm, buy or craft; order states and delivery. |
 | [Dungeons and raids](play/dungeons-and-raids.md) | Pulling, CC, interrupts, hazards, wipes, loot and the GameMaster run leader. |
 | [Dungeon reference](play/dungeon-reference.md) | Creature IDs and events of Turtle WoW 5-mans; layouts only for Forever. |
+| [Gnomeregan guide](play/dungeons/gnomeregan.md) | The proven route, 79 pulls, four bosses and the level-34 proof's limits. |
 | [Uldaman guide](play/dungeons/uldaman.md) | The proven route, its fourteen legs, the bosses' rows and the level-44 proof's limits. |
 | [Razorfen Downs guide](play/dungeons/razorfen-downs.md) | The proven route, the three bosses and the level-40 proof's limits. |
 | [Razorfen Kraul guide](play/dungeons/razorfen-kraul.md) | The proven route, six bosses and the level-30 proof's limits. |

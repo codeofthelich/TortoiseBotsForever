@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 // Pure policy for the party around a stand-pull row's stand (issue #945).
@@ -195,6 +196,41 @@ namespace ai
         if (r.targetHitsParty && target <= kStandPullTankPickupYd)
             return StandPullReach::Free;
         return StandPullReach::Hold;
+    }
+
+    // gnome-full-1517: the stand-pull chase veto, a step-long outer bound on the tank's reach. Gnomeregan step 170 (12-09,
+    // level 34): the hold was lifted 10 s into the fight and the tank chased Dark Iron Agents 30-105 yd off its group-12 stand;
+    // 110 s later it died 104.9 yd from the stand, 12.8 yd from group 14's point and 30 yd from group 13's, the whole party after
+    // it (wipe). Nothing bounds that chase once the leash is gone: the tank's reach is Free for a fleeing unit, for a unit on
+    // another member within kStandPullTankPickupYd and after the give-up release, and the leash itself drops at that fight's end or
+    // once the lead bot has been past kStandPullTankRoamYd for kStandPullRoamGraceMs.
+    // This veto holds whatever the target is (fleeing, on a member, after the give-up release, after the hold lift and after the
+    // leash dropped: that is the point). kStandChaseVetoPackYd 50 covers every spot on the group-12 ramp more than kStandChaseVetoYd
+    // from the stand: a point 40.5 yd from the stand toward group 13 is 45.9 yd from group 13's pull point.
+    constexpr float kStandChaseVetoYd = kStandPullTankPickupYd;   // 40: past this from the stand ...
+    constexpr float kStandChaseVetoPackYd = 50.0f;                // ... and within this of a later pull/boss row's point: no reach
+    constexpr float kStandChaseVetoSamePackYd = 15.0f;            // a later row this close to the current row's point is the same pack
+    constexpr std::size_t kStandChaseVetoPoints = 4;              // the next four pull/boss rows of the leg
+    struct StandChaseVeto
+    {
+        bool on = false;
+        float x = 0.0f, y = 0.0f, z = 0.0f;                       // the row's stand (the plan's move row)
+        std::size_t n = 0;
+        float px[kStandChaseVetoPoints] = {}, py[kStandChaseVetoPoints] = {}, pz[kStandChaseVetoPoints] = {};
+    };
+
+    // True: the target stands MORE than kStandChaseVetoYd (3D) from the stand and within kStandChaseVetoPackYd of one of the n
+    // points. Nothing past the stand's own chase edge is reached then: the tank stands where it is, its other actions go on.
+    inline bool StandChaseVetoed(StandChaseVeto const& v, float tx, float ty, float tz)
+    {
+        if (!v.on || v.n == 0)
+            return false;
+        if (StandPullLeashDistance(tx, ty, tz, v.x, v.y, v.z) <= kStandChaseVetoYd)
+            return false;
+        for (std::size_t i = 0; i < v.n && i < kStandChaseVetoPoints; ++i)
+            if (StandPullLeashDistance(tx, ty, tz, v.px[i], v.py[i], v.pz[i]) <= kStandChaseVetoPackYd)
+                return true;
+        return false;
     }
 
     // What the per-tick supervision reads about a member in the leash's fight (the glue fills it).

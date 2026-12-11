@@ -134,7 +134,7 @@ relates_to:
 | `AiPlayerbot.DungeonRunStandPullPreCc` | `0` | bool | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.DungeonRunStandDiscipline` | `0` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunStandPullLosPause` | `0` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |
-| `AiPlayerbot.DungeonRunStandPullLeash` | `1` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |
+| `AiPlayerbot.DungeonRunStandPullLeash` | `1` | bool | yes | `forever/src/host/run/TbRun.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunAutoCc` | `0` | bool | yes | `ai/playerbot/strategy/actions/GenericSpellActions.cpp`, `ai/playerbot/strategy/values/AttackerWithoutAuraTargetValue.cpp`, `ai/playerbot/strategy/values/CcTargetValue.cpp` +2 more |
 | `AiPlayerbot.DungeonRunAutoCcAbove` | `2` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunAutoCcRisky` | `0` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |

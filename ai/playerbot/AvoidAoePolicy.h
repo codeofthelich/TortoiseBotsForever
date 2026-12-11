@@ -18,7 +18,9 @@
 // the rules stay testable in tools/test_avoid_aoe_policy.cpp.
 // No core includes.
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -315,6 +317,10 @@ namespace ai
     // caller's gate for the geometries where it does.
     constexpr float kMaxTankDragStepYd = kTrapScanRangeYd;
 
+    // The widest landing any step-out search tries: the widened last-resort
+    // pass, or the tank drag cap for a landing away from another hazard.
+    constexpr float kWidestAoeStepYd = kAoeFallbackWideStepYd > kMaxTankDragStepYd ? kAoeFallbackWideStepYd : kMaxTankDragStepYd;
+
     inline bool TankDragFitsCap(float radius, float targetReach, float botReach)
     {
         return TankDragNeedYd(radius, targetReach, botReach) <= kMaxTankDragStepYd;
@@ -344,21 +350,42 @@ namespace ai
     // Detonation 4043 and it kills itself. The 12-08 live run lost its healer
     // to one at the stand and the whole party after it. There is no spawn row
     // for it, so no plan row can route round it: the bots step out of its ring.
+    // A tank in combat holds its pack while a mine still has more than the lead
+    // time of arming left, then starts stepping out before the arming aura ends
+    // (the mine can fire the moment it is gone), dragging its target along
+    // (#1133).
     struct ProximityMine
     {
         std::uint32_t mapId;
         std::uint32_t entry;
-        float triggerYd; // the range of its line-of-sight events (centre to centre)
+        float triggerYd; // the range of its line-of-sight events, before both combat reaches
+        std::uint32_t armingAura; // the aura it carries while arming (0: always armed)
     };
 
     constexpr ProximityMine kProximityMines[] = {
-        { 90, 8035, 10.0f }, // Gnomeregan, Dark Iron Land Mine
+        { 90, 8035, 10.0f, 11816 }, // Gnomeregan, Dark Iron Land Mine (arming aura 'Land Mine Arming')
     };
 
-    // Extra yards past the trigger range the bots keep out, so a step-out that
-    // lands on the rim does not stand inside the range after the core's own
-    // combat-reach rounding.
-    constexpr float kProximityMineMarginYd = 2.0f;
+    // How long before its arming aura ends a tank in combat starts the step-out:
+    // the move has to be under way before the core can fire the mine, and the
+    // worst case is crossing the whole ring from the mine's centre (the escape
+    // path leaves the ring in at most the ring's radius) at the bot's current
+    // run speed. This margin covers the bot's next AI tick and the move reaching
+    // the core. Not a config key: it is bot scheduling plus travel, not a server
+    // setting.
+    constexpr std::uint32_t kProximityMineScheduleMarginMs = 400;
+
+    inline std::uint32_t ProximityMineLeadTimeMs(float ringYd, float runSpeedYdPerSec)
+    {
+        constexpr float baselineRunSpeedYdPerSec = 7.0f; // the pinned core's player run speed
+        float const speed = runSpeedYdPerSec > 0.0f ? runSpeedYdPerSec : baselineRunSpeedYdPerSec;
+        return std::uint32_t(ringYd / speed * 1000.0f) + kProximityMineScheduleMarginMs;
+    }
+
+    // Extra yards past the core's trigger range and both combat reaches, so a
+    // step-out that lands on the rim does not stand inside the range after the
+    // core's own 3D rounding.
+    constexpr float kProximityMineMarginYd = 1.5f;
 
     inline ProximityMine const* FindProximityMine(std::uint32_t mapId, std::uint32_t entry)
     {
@@ -368,31 +395,64 @@ namespace ai
         return nullptr;
     }
 
-    // The ring the bots keep out of: trigger range plus margin. Never past
-    // kMaxAoeAvoidRadiusYd (the sensors' own reach).
+    // Whether the map lists any proximity mine at all: the chase hold's tank
+    // early return must not skip a map on which a mine can hold a tank's
+    // target (#1116).
+    inline bool ProximityMineMapListed(std::uint32_t mapId)
+    {
+        for (ProximityMine const& mine : kProximityMines)
+            if (mine.mapId == mapId)
+                return true;
+        return false;
+    }
+
+    // The ring without the combat reaches: the trigger range plus the margin,
+    // capped at the sensors' own radius. The step-out, the leash walk and the
+    // follow/chase hold use the reach-aware ring below; this one is for a
+    // caller with no reaches to give.
     inline float ProximityMineRingYd(ProximityMine const& mine)
     {
         float const ring = mine.triggerYd + kProximityMineMarginYd;
         return ring < kMaxAoeAvoidRadiusYd ? ring : kMaxAoeAvoidRadiusYd;
     }
 
-    // Whether a mine counts for this bot: alive, hostile to it, and the bot is
-    // no tank in combat (the tank holds the pack that carries the mines and
-    // takes the blast; the others step out of the ring).
-    inline bool ProximityMineAvoidedBy(bool toggleOn, bool mineAlive, bool mineHostile, bool isTank, bool inCombat)
+    // The reach-aware ring (#1133): the core tests a mine's line-of-sight
+    // events with IsWithinDistInMap(unit, triggerYd), which adds the mine's and
+    // the bot's combat reaches to the range, so the ring carries both plus the
+    // margin. Centre to centre in 3D, the same measure as InsideAoeHazard.
+    inline float ProximityMineRingYd(ProximityMine const& mine, float mineReach, float botReach)
     {
-        return toggleOn && mineAlive && mineHostile && !(isTank && inCombat);
+        return mine.triggerYd + mineReach + botReach + kProximityMineMarginYd;
     }
 
-    // How far from the bot a mine can still matter to a step-out: the widest landing the search tries
-    // (kAoeFallbackWideStepYd, or the tank drag step cap kMaxTankDragStepYd for a landing away from another hazard) plus
-    // the mine's ring. The cached 15 yd trigger list does not reach that far, so a landing is judged against a scan of this
-    // radius (Codex review of #1083: a mine 18 yd off, absent from the list, with a candidate 14 yd that way landing 4 yd
-    // from it).
-    inline float ProximityMineScanYd(ProximityMine const& mine)
+    // Whether a mine counts for this bot: alive, hostile to it, and (for a tank
+    // in combat) at the point where the step-out has to start: the mine is
+    // armed, or its arming aura has no more than the lead time left (the travel
+    // to clear the ring at the bot's speed plus the scheduling margin,
+    // ProximityMineLeadTimeMs). Every other role steps out of an arming mine
+    // too. `armingLeftMs` is the arming aura's remaining duration (negative:
+    // permanent, so it never arms and the tank keeps holding). An ARMED mine
+    // counts for the tank too (#1133: live Gnomeregan step 169 lost the tank to
+    // one): the step-out drags the target it holds along (StrafeToSafety's tank
+    // drag).
+    inline bool ProximityMineAvoidedBy(bool toggleOn, bool mineAlive, bool mineHostile, bool isTank, bool inCombat,
+        bool armed, std::int32_t armingLeftMs, std::uint32_t leadMs)
     {
-        float const widest = kAoeFallbackWideStepYd > kMaxTankDragStepYd ? kAoeFallbackWideStepYd : kMaxTankDragStepYd;
-        return widest + ProximityMineRingYd(mine) + 1.0f;
+        bool const stepsOutNow = armed || (armingLeftMs >= 0 && std::uint32_t(armingLeftMs) <= leadMs);
+        return toggleOn && mineAlive && mineHostile && (!(isTank && inCombat) || stepsOutNow);
+    }
+
+    // How far from the bot a grid scan for the mine must reach when a check
+    // point can lie up to `extraYd` from the bot (a step-out landing, a leash
+    // walk's end): the point is inside the ring only when the mine is no farther
+    // than this. The scan's own query adds both units' combat reaches to its
+    // radius (IsWithinDist), exactly the ring's reach terms, so they are not
+    // part of this radius. The cached 15 yd trigger list does not reach the
+    // wider landings, so a landing is judged against a scan of this radius
+    // (Codex review of #1083).
+    inline float ProximityMineScanYd(ProximityMine const& mine, float extraYd)
+    {
+        return extraYd + mine.triggerYd + kProximityMineMarginYd + 1.0f;
     }
 
     // The radius a live mine is registered with as a movement hazard (chase, follow and position moves keep their end
@@ -400,9 +460,9 @@ namespace ai
     // (the keep-out rows' own margin, kCreatureAuraHazardMargin).
     constexpr float kProximityMineHazardMarginYd = 1.0f;
 
-    inline float ProximityMineHazardYd(ProximityMine const& mine)
+    inline float ProximityMineHazardYd(ProximityMine const& mine, float mineReach, float botReach)
     {
-        return ProximityMineRingYd(mine) + kProximityMineHazardMarginYd;
+        return ProximityMineRingYd(mine, mineReach, botReach) + kProximityMineHazardMarginYd;
     }
 
     // Whether a straight walk from A to B goes into the hazard's ring: it ends inside it, or it starts outside and passes
@@ -428,11 +488,190 @@ namespace ai
         return InsideAoeHazard(hazard, ax + dx * t, ay + dy * t, az + dz * t);
     }
 
-    // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
-    // measure and the core's for the mine's events), so a landing of a step-out (from
-    // this mine or another hazard) never lands in another mine's ring.
+    // How much ground a route (the bot's position first, then its waypoints)
+    // covers before it first leaves the circle it starts inside. The exit on a
+    // segment is interpolated, so a sparse navmesh leg is measured by the ground
+    // it crosses, not by its waypoints. 0 when the route already starts outside;
+    // -1 when it ends inside.
+    inline float RouteInsideLengthYd(const AoeHazardCircle& circle, const std::vector<AoePoint>& route)
+    {
+        if (route.empty() || circle.radius <= 0.0f)
+            return 0.0f;
+        float const sx = route.front().x - circle.x;
+        float const sy = route.front().y - circle.y;
+        float const sz = route.front().z - circle.z;
+        float const radiusSq = circle.radius * circle.radius;
+        if (sx * sx + sy * sy + sz * sz >= radiusSq)
+            return 0.0f;
+        float total = 0.0f;
+        AoePoint prev = route.front();
+        for (std::size_t i = 1; i < route.size(); ++i)
+        {
+            AoePoint const& cur = route[i];
+            float const dx = cur.x - prev.x, dy = cur.y - prev.y, dz = cur.z - prev.z;
+            float const seg = std::sqrt(dx * dx + dy * dy + dz * dz);
+            float const ex = cur.x - circle.x, ey = cur.y - circle.y, ez = cur.z - circle.z;
+            if (ex * ex + ey * ey + ez * ez >= radiusSq)
+            {
+                float const ax = prev.x - circle.x, ay = prev.y - circle.y, az = prev.z - circle.z;
+                float const qa = dx * dx + dy * dy + dz * dz;
+                float const qb = 2.0f * (ax * dx + ay * dy + az * dz);
+                float const qc = ax * ax + ay * ay + az * az - radiusSq;
+                float exitT = 1.0f;
+                if (qa > 0.0f)
+                {
+                    float const disc = qb * qb - 4.0f * qa * qc;
+                    if (disc >= 0.0f)
+                    {
+                        float const t = (-qb + std::sqrt(disc)) / (2.0f * qa); // the outward crossing
+                        exitT = t >= 0.0f && t <= 1.0f ? t : 1.0f;
+                    }
+                }
+                return total + seg * exitT;
+            }
+            total += seg;
+            prev = cur;
+        }
+        return -1.0f;
+    }
+
+    // Whether a route comes back into a circle after leaving it: a leg whose
+    // closest approach to the centre (3D, the same measure as InsideAoeHazard)
+    // lies inside the radius. A route that starts outside is judged from its
+    // first leg; one that starts inside may walk out, and only the legs after
+    // the exit count (a straight leg with both ends outside cannot re-enter).
+    inline bool RouteReentersAoe(const AoeHazardCircle& circle, const std::vector<AoePoint>& route)
+    {
+        if (route.size() < 2 || circle.radius <= 0.0f)
+            return false;
+        bool outside = !InsideAoeHazard(circle, route.front().x, route.front().y, route.front().z);
+        for (std::size_t i = 1; i < route.size(); ++i)
+        {
+            AoePoint const& a = route[i - 1];
+            AoePoint const& b = route[i];
+            if (!outside)
+            {
+                outside = !InsideAoeHazard(circle, b.x, b.y, b.z);
+                continue;
+            }
+            float const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+            float const len2 = dx * dx + dy * dy + dz * dz;
+            float t = 0.0f;
+            if (len2 > 0.0f)
+            {
+                t = ((circle.x - a.x) * dx + (circle.y - a.y) * dy + (circle.z - a.z) * dz) / len2;
+                t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+            }
+            if (InsideAoeHazard(circle, a.x + dx * t, a.y + dy * t, a.z + dz * t))
+                return true;
+        }
+        return false;
+    }
+
+    // #1116: the path a pathfinding walk actually takes, not only the straight
+    // line from A to B (the navmesh bends a walk around geometry). Consecutive
+    // points under 0.1 yd apart collapse first: a stitched path repeats its
+    // start, and a repeated start would be a zero-length first leg ending
+    // inside the ring, refusing the way out. Every leg that ends at or before
+    // the first point outside the ring is that way out and is allowed; a leg
+    // after it counts as entering when it starts or ends inside the ring or
+    // crosses it, so re-entering is refused. Fewer than two points: no walk.
+    inline bool PathEntersAoeHazard(const AoeHazardCircle& hazard, std::vector<std::array<float, 3>> const& pts)
+    {
+        std::vector<std::array<float, 3>> clean;
+        clean.reserve(pts.size());
+        for (std::array<float, 3> const& p : pts)
+        {
+            if (!clean.empty())
+            {
+                std::array<float, 3> const& prev = clean.back();
+                float const dx = p[0] - prev[0], dy = p[1] - prev[1], dz = p[2] - prev[2];
+                if (dx * dx + dy * dy + dz * dz < 0.01f)
+                    continue;
+            }
+            clean.push_back(p);
+        }
+        if (clean.size() < 2)
+            return false;
+        std::size_t firstOutside = 0;
+        while (firstOutside < clean.size() &&
+            InsideAoeHazard(hazard, clean[firstOutside][0], clean[firstOutside][1], clean[firstOutside][2]))
+            ++firstOutside;
+        if (firstOutside == clean.size())
+            return true; // the walk never leaves the ring
+        for (std::size_t i = firstOutside + 1; i < clean.size(); ++i)
+        {
+            if (InsideAoeHazard(hazard, clean[i - 1][0], clean[i - 1][1], clean[i - 1][2]) ||
+                InsideAoeHazard(hazard, clean[i][0], clean[i][1], clean[i][2]) ||
+                WalkEntersAoeHazard(hazard, clean[i - 1][0], clean[i - 1][1], clean[i - 1][2],
+                    clean[i][0], clean[i][1], clean[i][2]))
+                return true;
+        }
+        return false;
+    }
+
+    // Whether a route walks into a circle it does not start in: a leg that ends
+    // inside it, or that starts outside and passes within the radius. A leg
+    // that starts inside is no entry (the route is already in it and may leave,
+    // or stay inside until its own exit and re-entry rule decides).
+    inline bool RouteEntersAoeHazard(const AoeHazardCircle& hazard, const std::vector<AoePoint>& route)
+    {
+        if (hazard.radius <= 0.0f)
+            return false;
+        for (std::size_t i = 1; i < route.size(); ++i)
+        {
+            AoePoint const& a = route[i - 1];
+            if (InsideAoeHazard(hazard, a.x, a.y, a.z))
+                continue;
+            AoePoint const& b = route[i];
+            if (WalkEntersAoeHazard(hazard, a.x, a.y, a.z, b.x, b.y, b.z))
+                return true;
+        }
+        return false;
+    }
+
+    // The ground a route out of a mine's ring covers before it leaves, or -1
+    // when it is no exit: it still stands inside at the end, or it comes back
+    // into the ring on the way. The step-out prefers a route under one ring
+    // radius (the lead time's travel); a longer one is only the last resort,
+    // measured here so the shortest is kept.
+    inline float MineEscapeRouteExitYd(const AoeHazardCircle& ring, const std::vector<AoePoint>& route)
+    {
+        if (route.size() < 2)
+            return -1.0f;
+        float const exitYd = RouteInsideLengthYd(ring, route);
+        if (exitYd < 0.0f || RouteReentersAoe(ring, route))
+            return -1.0f;
+        return exitYd;
+    }
+
+    // Whether a route out of a mine's ring holds to the lead time's travel
+    // budget: it leaves the ring within one ring radius of walking (the lead is
+    // the time the bot needs to cross the ring at run speed, plus a scheduling
+    // margin, so more ground than that inside is slower than the mine's clock),
+    // and it never comes back into the ring on the way. Bends toward the mine
+    // are the escape itself while the route is inside; outside, only a leg that
+    // actually comes within the ring is a return (a corridor corner that stays
+    // clear is fine).
+    inline bool MineEscapeRouteFits(const AoeHazardCircle& ring, const std::vector<AoePoint>& route)
+    {
+        float const exitYd = MineEscapeRouteExitYd(ring, route);
+        return exitYd >= 0.0f && exitYd <= ring.radius + 0.5f;
+    }
+
+    // The mine's ring as a damaging circle for a caller with no reaches to
+    // give (the pure policy tests' hand-drawn walks).
     inline AoeHazardCircle ProximityMineCircle(ProximityMine const& mine, float mx, float my, float mz)
     {
         return AoeHazardCircle{ mx, my, mz, ProximityMineRingYd(mine) };
+    }
+
+    // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
+    // measure and the core's for the mine's events), so a landing of a step-out (from
+    // this mine or another hazard) never lands in another mine's ring.
+    inline AoeHazardCircle ProximityMineCircle(ProximityMine const& mine, float mx, float my, float mz,
+        float mineReach, float botReach)
+    {
+        return AoeHazardCircle{ mx, my, mz, ProximityMineRingYd(mine, mineReach, botReach) };
     }
 } // namespace ai

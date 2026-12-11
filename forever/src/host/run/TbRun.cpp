@@ -39,6 +39,8 @@
 #include "slice/SliceHybridPolicy.h"
 
 #include "Bag.h"
+#include "Creature.h"
+#include "CreatureGroups.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -2313,6 +2315,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    // The policy records the units this tick's fight took and the pack its pull took as it decides (Run::stepOwnFought,
+    // Run::joinerPack); the map threads' chase veto reads those records as full guids, so they are published here again,
+    // after the only writer that adds to them.
+    PublishChaseRowOwn(rec);
     // The far-body rescue's owned dead (the glue's party revive reads them, TbRunOrders.cpp): the policy's own rule on this tick's facts.
     rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);
     // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
@@ -3935,6 +3941,40 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
         tankFighting = ai::StandPullTankHolds(lead && lead->IsAlive(), lead && lead->IsInCombat(), leash.fightMs);
         Unit* const victim = lead ? lead->GetVictim() : nullptr;
         tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
+        return true;
+    }
+    return false;
+}
+
+// gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank: the veto is the tank's own reach bound, a bound member
+// gets false). The key AiPlayerbot.DungeonRunStandPullLeash turns it off with the leash (key 0: no walk back, no hold, no chase
+// bound). A unit of the row's own is never vetoed (its spawn id is one the read resolved for the row, it walks in a
+// formation one of those does, or one of the row's own records names it, DungeonRun::StandChaseVetoOwnUnit): the bound is
+// about the next packs, and the tank must reach its own. Same lock-free read as StandLeashOfMember: the table is written only by
+// the world thread while every map is idle.
+bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out)
+{
+    out = ai::StandChaseVeto();
+    if (!member || !target || !sPlayerbotAIConfig.dungeonRunStandPullLeash)
+        return false;
+    Creature* const creature = target->IsCreature() ? target->ToCreature() : nullptr;
+    std::uint32_t const spawnId = creature ? creature->GetSpawnId() : 0;
+    CreatureGroup* const group = creature ? creature->GetFormation() : nullptr;
+    std::uint32_t const formationSpawnId = group ? std::uint32_t(group->GetLeaderSpawnId()) : 0;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid)
+            continue;
+        ai::StandChaseVeto const veto = DungeonRun::StandChaseVetoFor(rec->run);
+        bool const rowSurvivor = rec->chaseRowOwn.count(target->GetGUID()) != 0;
+        if (!DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, rowSurvivor,
+                target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()))
+            return false;
+        out = veto;
         return true;
     }
     return false;

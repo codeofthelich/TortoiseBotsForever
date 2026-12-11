@@ -132,6 +132,10 @@ nodes:
     path: play/dungeon-reference.md
     category: play
     summary: The dungeon plans the run leader uses on ForeverCore, with each plan's map and boss order, and the dungeons that have no plan yet.
+  - id: play-dungeons-gnomeregan
+    path: play/dungeons/gnomeregan.md
+    category: play
+    summary: The proven Gnomeregan route for the run leader, with its five legs, 79 pulls and four bosses, the level-34 full-run proof, its keys and its limits.
   - id: play-dungeons-uldaman
     path: play/dungeons/uldaman.md
     category: play

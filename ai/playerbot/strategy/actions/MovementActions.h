@@ -15,6 +15,8 @@
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/policy/combat/TankFacingPolicy.h"
 #include <atomic>
+#include <cstdint>
+#include <set>
 
 namespace ai
 {
@@ -118,7 +120,9 @@ namespace ai
             bool isWalking);
 
         // False when the path leads nowhere (fewer than two points): nothing was launched.
-        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking);
+        // exactRoute: the caller's points are the checked route, so the hazard rewrite and the
+        // stored-leg replay (which both re-path it) are skipped.
+        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute = false);
         // The navmesh-island unstick (AiPlayerbot.DungeonRunPlaceUnstick, PlaceUnstickPolicy.h): feeds a
         // failed MoveTo2 dispatch into the NOPATH clock and teleports the bot to its master once the
         // policy says so. True when the bot was teleported.
@@ -138,7 +142,10 @@ namespace ai
 
         // packHold non-null: the route also ends just outside the aggro radius of the first
         // unpulled hostile creature on it (dungeon hold-before-pack follow); see ClipPath.
-        bool MoveTo2(const WorldPosition& endPos, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, PackHoldResult* packHold = nullptr, const char* castCancelSite = nullptr);
+        // exactRoute non-null: dispatch exactly these points, skipping route reuse, the shortcut,
+        // the clip and the hazard rewrite (the mine step-out scores the route it will walk).
+        bool MoveTo2(const WorldPosition& endPos, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, PackHoldResult* packHold = nullptr, const char* castCancelSite = nullptr,
+            std::vector<WorldPosition> const* exactRoute = nullptr);
 
         bool MoveTo(uint32 mapId, float x, float y, float z, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr);
         // A chase to a unit walks through the same interrupt: the site names the reason there too.
@@ -240,14 +247,14 @@ namespace ai
     private:
         bool GeneratePathAvoidingHazards(std::vector<WorldPosition>& movePath);
         // Shared by the follow and chase keep-out holds: plan against each
-        // listed creature near the bot for goal (gx, gy), then (ax, ay) if the
-        // first is clear; `engaged` carries the hysteresis, `nativeType` is
+        // listed creature near the bot for goal (gx, gy, gz), then (ax, ay) if
+        // the first is clear; `engaged` carries the hysteresis, `nativeType` is
         // the core generator (follow or chase) stopped when holding.
         // `first` (the chase target) is planned against before the cached
         // 15 yd list, so a target that is itself a keep-out creature is
         // known from any distance. `tankChase`: the bot is a tank on a chase,
         // which skips the rows that give tanks a pass.
-        bool HoldOutsideKeepout(float gx, float gy, float ax, float ay, ObjectGuid& engaged,
+        bool HoldOutsideKeepout(float gx, float gy, float gz, float ax, float ay, ObjectGuid& engaged,
             MovementGeneratorType nativeType, Unit* first = nullptr, bool tankChase = false);
 
         LedgeStepDownClock ledgeStepDown;
@@ -359,11 +366,16 @@ namespace ai
         virtual bool isPossible() override { return MovementAction::isPossible() && ai->CanMove(); }
 
     private:
+        // How a step-out ended, for the proximity mine's decision log.
+        enum class AoeStepOutcome { None, Moved, LastResort };
+
         bool AvoidAuraWithDynamicObj(float& outRadius, WorldPosition& outCenter);
         bool AvoidDamagingTrap(float& outRadius, WorldPosition& outCenter);
         bool AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter);
-        bool StrafeToSafety(const WorldPosition& hazardCenter, float radius);
+        bool StrafeToSafety(const WorldPosition& hazardCenter, float radius, AoeStepOutcome* outcome = nullptr);
         void RecallPetFromHazard(float radius, const WorldPosition& center);
+        void LogMineStep(AoeStepOutcome outcome, bool moved);
+        void LogMineHold(ObjectGuid const& mine, float dist, float ringYd);
 
         // Creature aura keep-out (AiPlayerbot.AvoidCreatureAuras): the listed
         // creature that caused the current step-out (empty otherwise), and a
@@ -372,6 +384,26 @@ namespace ai
         ObjectGuid keepoutSource;
         CreatureAuraKeepout const* keepoutRow = nullptr; // the row of keepoutSource
         uint32 keepoutNoLandingUntilMs = 0;
+        // The hazard this step-out leaves is a proximity mine: its escape must
+        // not cut across the mine (a landing on the far side stays inside the
+        // detonation range longer than the lead time covers).
+        bool hazardIsMine = false;
+        // The mine AvoidTriggerNpc chose to leave, so Execute can log the
+        // decision it took on it (logging only, never a decision input).
+        ObjectGuid hazardMine;
+        bool hazardMineArmed = true;
+        std::int32_t hazardMineLeftMs = 0;
+        std::uint32_t hazardMineLeadMs = 0;
+        float hazardMineDist = 0.0f;
+        float hazardMineRingYd = 0.0f;
+        // One decision line per mine per 2 s (the action is picked again every
+        // tick, and a step-out runs over several).
+        ObjectGuid mineStepLogMine;
+        std::uint32_t mineStepLogMs = 0;
+        // Mines a tank in combat held (AvoidTriggerNpc's continue), logged once
+        // each: pruned when the mine leaves the trigger list, cleared when the
+        // fight ends.
+        std::set<ObjectGuid> mineHoldLogged;
     };
 
     // Steps away from the roaming elite of the "dangerous elite" value.

@@ -1281,7 +1281,7 @@ void MovementAction::UpdateFlyingState(
 {
 }
 
-bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking)
+bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
@@ -1388,7 +1388,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         return true;
     }
 
-    bool const hazardRewrote = GeneratePathAvoidingHazards(path);
+    // The hazard rewrite and the stored-leg replay below both re-path the
+    // points; an exact route (the mine step-out's scored path) must reach the
+    // spline as checked.
+    bool const hazardRewrote = exactRoute ? false : GeneratePathAvoidingHazards(path);
     if (path.size() < 2)
     {
         AI_VALUE(LastMovement&, "last movement").moveFailReason = MOVE_FAIL_HAZARD_SHORT;
@@ -1399,13 +1402,13 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // path from the bot to the leg's end and walk that instead; when the end
     // cannot be reached, try a nearer stored point (half the index, a bounded
     // number of times). Only on land, and never over a hazard rewrite (which
-    // keeps its own bent shape): a mesh answer over a water or missing leg
-    // must never replace the stored points. The fallback keeps today's stored
-    // points, rate-limited on its own stamp so the lead can measure how often
-    // it still runs.
+    // keeps its own bent shape) or an exact route: a mesh answer over a water
+    // or missing leg must never replace the stored points. The fallback keeps
+    // today's stored points, rate-limited on its own stamp so the lead can
+    // measure how often it still runs.
     LastMovement& replayLog = AI_VALUE(LastMovement&, "last movement");
     bool usedStoredFallback = false;
-    if (!hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
+    if (!exactRoute && !hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
             bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
     {
@@ -2186,7 +2189,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 }
 
  
- bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite)
+ bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite, std::vector<WorldPosition> const* exactRoute)
 {
     LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
     // A new try: its own fail reason and path type only (the FAILED line's note).
@@ -2305,20 +2308,35 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
     bool isWalking = false;
 
+    // A caller that scored this very route (the mine step-out checks the path
+    // it will walk) hands it in: the resolver below would answer with a cached
+    // last path to a nearby landing, and the shortcut, the clip and the hazard
+    // rewrite can all bend or cut the route back into what it was cleared of.
+    bool const exactPath = exactRoute && exactRoute->size() >= 2;
     WorldPosition::LastPathStepType() = 0;
-    TravelPath movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
-    lastMove.movePathType = WorldPosition::LastPathStepType();
+    TravelPath movePath;
+    if (exactPath)
+        movePath.addPath(*exactRoute);
+    else
+    {
+        movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
+        lastMove.movePathType = WorldPosition::LastPathStepType();
+    }
 
     lastMove.setPath(movePath);
 
     // A bot in water whose own route goes nowhere: the core's swim (SwimHandoff). Round 1: the
     // follow's packHold reaches the hand-off (a hold never hands off); the hand-off clips its own
-    // route with the same ClipPath instead of running before it.
-    switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+    // route with the same ClipPath instead of running before it. Never for an exact route: the
+    // hand-off would replace the scored path.
+    if (!exactPath)
     {
-        case SwimHandoffResult::Moving: return true;
-        case SwimHandoffResult::Refused: return false;
-        case SwimHandoffResult::NotTaken: break;
+        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+        {
+            case SwimHandoffResult::Moving: return true;
+            case SwimHandoffResult::Refused: return false;
+            case SwimHandoffResult::NotTaken: break;
+        }
     }
 
     if (movePath.empty())
@@ -2328,7 +2346,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     }
 
 
-    if (!bot->GetTransport())
+    if (!exactPath && !bot->GetTransport())
         movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot);
 
     if (movePath.empty())
@@ -2375,7 +2393,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         lastMove.setPath(movePath);
     }
 
-    movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
+    if (!exactPath)
+        movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
 
     WorldPosition magmaAt;
     if (magmaGuard && !movePath.empty() && RouteEntersMagma(bot, startPos, movePath, magmaAt))
@@ -2564,7 +2583,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
-    if (!DispatchMovement(movePath, generatePath, masterWalking))
+    if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
         lastMove.setPath(TravelPath());
@@ -3220,7 +3239,7 @@ bool MovementAction::HoldFollowOutsideKeepout(Unit* target, float distance, floa
     float const slotAngle = target->GetOrientation() + angle;
     float const slotX = target->GetPositionX() + distance * cos(slotAngle);
     float const slotY = target->GetPositionY() + distance * sin(slotAngle);
-    return HoldOutsideKeepout(slotX, slotY, target->GetPositionX(), target->GetPositionY(),
+    return HoldOutsideKeepout(slotX, slotY, target->GetPositionZ(), target->GetPositionX(), target->GetPositionY(),
         keepoutFollowEngaged, FOLLOW_MOTION_TYPE);
 }
 
@@ -3664,7 +3683,7 @@ bool MovementAction::HoldChaseOutsideKeepout(WorldObject* target, float distance
     // Not for the rows that give tanks no pass (Living Poison): HoldOutsideKeepout
     // skips only the exempt rows for a tank.
     bool const tankChase = PlayerbotAI::IsTank(bot);
-    if (tankChase && !CreatureAuraMapHasNonTankExemptRow(bot->GetMapId()))
+    if (tankChase && !CreatureAuraMapHasNonTankExemptRow(bot->GetMapId()) && !ProximityMineMapListed(bot->GetMapId()))
     {
         keepoutChaseEngaged = ObjectGuid();
         keepoutChaseHoldTarget = ObjectGuid();
@@ -3677,7 +3696,7 @@ bool MovementAction::HoldChaseOutsideKeepout(WorldObject* target, float distance
     // does not see a sludge chased from farther away until the bot is almost
     // in its pulse.
     Unit* const targetUnit = target->ToUnit();
-    if (!HoldOutsideKeepout(gx, gy, gx, gy, keepoutChaseEngaged, CHASE_MOTION_TYPE, targetUnit, tankChase))
+    if (!HoldOutsideKeepout(gx, gy, target->GetPositionZ(), gx, gy, keepoutChaseEngaged, CHASE_MOTION_TYPE, targetUnit, tankChase))
     {
         keepoutChaseHoldTarget = ObjectGuid();
         return false;
@@ -3735,7 +3754,7 @@ bool MovementAction::HoldChaseOutsideKeepout(WorldObject* target, float distance
     return true;
 }
 
-bool MovementAction::HoldOutsideKeepout(float gx, float gy, float ax, float ay, ObjectGuid& engaged,
+bool MovementAction::HoldOutsideKeepout(float gx, float gy, float gz, float ax, float ay, ObjectGuid& engaged,
     MovementGeneratorType nativeType, Unit* first, bool tankChase)
 {
     float const bx = bot->GetPositionX(), by = bot->GetPositionY();
@@ -3764,10 +3783,44 @@ bool MovementAction::HoldOutsideKeepout(float gx, float gy, float ax, float ay, 
     {
         Unit* unit = ai->GetUnit(guid);
         CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(unit);
-        if (!CreatureAuraKeepoutApplies(true, row, true, true, guid == explicitTarget))
-            continue;
-        if (tankChase && CreatureAuraChaseExempt(*row, true))
-            continue; // a tank's chase is not held at this row
+        // #1116: a live proximity mine holds follow and chase like a keep-out
+        // row, judged on the trigger's own terms (alive, hostile, no tank in
+        // combat). Its ring is the keep-out, so a goal inside it is a hold.
+        CreatureAuraKeepout mineRow{};
+        ProximityMine const* const mine = (!row && unit && unit->IsCreature())
+            ? FindProximityMine(unit->GetMapId(), unit->GetEntry()) : nullptr;
+        // The arming clock decides the tank, as the step-out's trigger does: a
+        // tank in combat is held out only once the mine is armed or about to be.
+        bool armed = true;
+        std::int32_t armingLeftMs = 0;
+        if (mine && mine->armingAura)
+            if (Aura* const arming = unit->GetAura(mine->armingAura))
+            {
+                armed = false;
+                armingLeftMs = arming->GetDuration();
+            }
+        std::uint32_t const mineLeadMs = mine ? ProximityMineLeadTimeMs(
+            ProximityMineRingYd(*mine, unit->GetCombatReach(), bot->GetCombatReach()), bot->GetSpeed(MOVE_RUN)) : 0;
+        bool const mineRowInUse = mine &&
+            ProximityMineAvoidedBy(true, sServerFacade.IsAlive(unit), sServerFacade.IsHostileTo(unit, bot),
+                PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs, mineLeadMs);
+        if (mineRowInUse)
+        {
+            // #1116: the bands are 2D, so a mine is judged by the height of the
+            // bot and of the goal it is heading for: a bot above a mine whose
+            // goal stands at the mine's level is still held.
+            if (!ProximityMineKeepoutRowAt(*mine, unit->GetCombatReach(), bot->GetCombatReach(),
+                    ProximityMineHoldDz(unit->GetPositionZ(), bot->GetPositionZ(), gz), mineRow))
+                continue;
+            row = &mineRow;
+        }
+        else
+        {
+            if (!CreatureAuraKeepoutApplies(true, row, true, true, guid == explicitTarget))
+                continue;
+            if (tankChase && CreatureAuraChaseExempt(*row, true))
+                continue; // a tank's chase is not held at this row
+        }
         bool const wasEngaged = guid == engaged;
         float const cx = unit->GetPositionX(), cy = unit->GetPositionY();
         float hx = 0.0f, hy = 0.0f;
@@ -5202,6 +5255,7 @@ bool AvoidAoeAction::isUseful()
     WorldPosition center;
     keepoutSource = ObjectGuid();
     keepoutRow = nullptr;
+    hazardIsMine = false;
     // Cheap sensor first (dynobj scan the value already caches); the GO
     // and trigger scans run only when no aura already marks the bot.
     if (AvoidAuraWithDynamicObj(radius, center))
@@ -5223,6 +5277,7 @@ bool AvoidAoeAction::Execute(Event& event)
     WorldPosition center;
     keepoutSource = ObjectGuid();
     keepoutRow = nullptr;
+    hazardIsMine = false;
     if (!AvoidAuraWithDynamicObj(radius, center) &&
         !AvoidDamagingTrap(radius, center) &&
         !AvoidTriggerNpc(radius, center))
@@ -5231,9 +5286,12 @@ bool AvoidAoeAction::Execute(Event& event)
     // the bot when it stands inside the hazard. Packet only, no stance
     // change (the CC-discipline passive gate in CanPetAttack is untouched).
     RecallPetFromHazard(radius, center);
-    bool const moved = StrafeToSafety(center, radius);
+    AoeStepOutcome outcome = AoeStepOutcome::None;
+    bool const moved = StrafeToSafety(center, radius, &outcome);
     if (!moved && !keepoutSource.IsEmpty() && keepoutRow)
         keepoutNoLandingUntilMs = CreatureAuraNoLandingUntilMs(*keepoutRow, WorldTimer::getMSTime());
+    if (hazardIsMine)
+        LogMineStep(outcome, moved);
     return moved;
 }
 
@@ -5261,6 +5319,31 @@ void AvoidAoeAction::RecallPetFromHazard(float radius, const WorldPosition& cent
     packet.Action = command;
     packet.TargetGUID = targetGuid;
     bot->GetSession()->HandlePetAction(packet);
+}
+
+void AvoidAoeAction::LogMineStep(AoeStepOutcome outcome, bool moved)
+{
+    // One line per mine per 2 s: the reaction pick runs the action again every
+    // tick, and a step-out spans several ticks.
+    std::uint32_t const nowMs = WorldTimer::getMSTime();
+    if (hazardMine == mineStepLogMine && WorldTimer::getMSTimeDiff(mineStepLogMs, nowMs) < 2000)
+        return;
+    mineStepLogMine = hazardMine;
+    mineStepLogMs = nowMs;
+    char const* const result = !moved ? "no-landing"
+        : outcome == AoeStepOutcome::LastResort ? "last-resort" : "moved";
+    sLog.outBasic("[BOT] mine-step %s tank=%d combat=%d mine=%u armed=%d left=%d lead=%u dist=%.1f ring=%.1f result=%s",
+        bot->GetName().c_str(), PlayerbotAI::IsTank(bot) ? 1 : 0, bot->IsInCombat() ? 1 : 0,
+        uint32(hazardMine.GetCounter()), hazardMineArmed ? 1 : 0, int(hazardMineLeftMs), hazardMineLeadMs,
+        hazardMineDist, hazardMineRingYd, result);
+}
+
+void AvoidAoeAction::LogMineHold(ObjectGuid const& mine, float dist, float ringYd)
+{
+    if (!mineHoldLogged.insert(mine).second)
+        return;
+    sLog.outBasic("[BOT] mine-hold %s mine=%u dist=%.1f ring=%.1f",
+        bot->GetName().c_str(), uint32(mine.GetCounter()), dist, ringYd);
 }
 
 bool AvoidAoeAction::AvoidAuraWithDynamicObj(float& outRadius, WorldPosition& outCenter)
@@ -5314,6 +5397,28 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
 {
     std::list<ObjectGuid> const& triggers = AI_VALUE(std::list<ObjectGuid>, "possible triggers");
     ObjectGuid const explicitTarget = AI_VALUE(ObjectGuid, "explicit attack target");
+    // A hold is logged once per mine: forget a mine that left the trigger
+    // list, and the whole set when the fight ends.
+    if (!mineHoldLogged.empty())
+    {
+        if (!bot->IsInCombat())
+            mineHoldLogged.clear();
+        else
+            for (std::set<ObjectGuid>::iterator it = mineHoldLogged.begin(); it != mineHoldLogged.end();)
+            {
+                bool present = false;
+                for (ObjectGuid const& known : triggers)
+                    if (known == *it)
+                    {
+                        present = true;
+                        break;
+                    }
+                if (present)
+                    ++it;
+                else
+                    it = mineHoldLogged.erase(it);
+            }
+    }
     for (ObjectGuid const& guid : triggers)
     {
         Unit* unit = ai->GetUnit(guid);
@@ -5340,19 +5445,48 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
             return true;
         }
         // A listed proximity mine (Gnomeregan's Dark Iron Land Mine, #1080):
-        // every role but a tank in combat steps out of its ring, armed or still
-        // arming (it blows on the first player in range once armed). The ring is
-        // the mine's trigger range plus a margin, centre to centre in 3D.
+        // every role but a tank with more than the lead time of arming left
+        // steps out of its ring (the mine blows on the first player in range
+        // once armed, so the step has to be under way before then). The ring is
+        // the mine's trigger range plus both combat reaches plus a margin,
+        // centre to centre in 3D.
         if (ProximityMine const* mine = unit->IsCreature() ? FindProximityMine(unit->GetMapId(), unit->GetEntry()) : nullptr)
         {
+            // The arming aura's remaining duration is the only clock the mine
+            // has: the tank has to start leaving before the aura ends, not
+            // after, or the core can fire the mine on it first.
+            bool armed = true;
+            std::int32_t armingLeftMs = 0;
+            if (mine->armingAura)
+                if (Aura* const arming = unit->GetAura(mine->armingAura))
+                {
+                    armed = false;
+                    armingLeftMs = arming->GetDuration();
+                }
+            AoeHazardCircle const circle = ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(),
+                unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach());
+            bool const inside = InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            std::uint32_t const leadMs = ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN));
             if (!ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),
-                    PlayerbotAI::IsTank(bot), bot->IsInCombat()))
+                    PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs, leadMs))
+            {
+                // A tank in combat standing in an arming mine's ring holds it
+                // until the lead time: log the decision that lets it fire.
+                if (inside && PlayerbotAI::IsTank(bot) && bot->IsInCombat())
+                    LogMineHold(guid, bot->GetExactDist(unit), circle.radius);
                 continue;
-            AoeHazardCircle const circle = ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
-            if (!InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+            }
+            if (!inside)
                 continue;
             outRadius = circle.radius;
             outCenter = WorldPosition(unit->GetMapId(), unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+            hazardIsMine = true;
+            hazardMine = guid;
+            hazardMineArmed = armed;
+            hazardMineLeftMs = armingLeftMs;
+            hazardMineLeadMs = leadMs;
+            hazardMineDist = bot->GetExactDist(unit);
+            hazardMineRingYd = circle.radius;
             return true;
         }
         // Selectable spinning bosses (Herod 8989) count; a selectable mob
@@ -5409,7 +5543,7 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
     return false;
 }
 
-bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float radius)
+bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float radius, AoeStepOutcome* outcome)
 {
     Unit* target = AI_VALUE(Unit*, "current target");
     // Ordered offsets (policy): strafes off the target first, straight
@@ -5500,10 +5634,11 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             if (mine.mapId != bot->GetMapId())
                 continue;
             std::list<Creature*> found;
-            bot->GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine));
+            bot->GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine, kWidestAoeStepYd));
             for (Creature* const unit : found)
                 if (unit && unit->IsInWorld() && sServerFacade.IsAlive(unit) && sServerFacade.IsHostileTo(unit, bot))
-                    damagingHazards.push_back(ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()));
+                    damagingHazards.push_back(ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(),
+                        unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach()));
         }
     }
     // Candidate point for a heading: `stepYd` from the bot, on the ground.
@@ -5514,6 +5649,40 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         WorldPosition cand = botPos + WorldPosition(0, stepYd * cos(heading), stepYd * sin(heading), 1.0f);
         cand.setZ(cand.GetHeight());
         return cand;
+    };
+    // The ring a mine's escape is scored against: its route must leave the ring
+    // without coming back in, stay out of every other damaging circle (the exact
+    // dispatch skips the hazard rewrite) and prefer the lead time's travel.
+    ai::AoeHazardCircle const mineRing{ hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(), radius };
+    // The route's clean exit distance: -1 when it is no exit, or when it walks
+    // into another damaging circle (a second mine, a trap, a ground cloud).
+    auto mineRouteExitYd = [&mineRing, &damagingHazards](std::vector<WorldPosition> const& route)
+    {
+        std::vector<ai::AoePoint> points;
+        points.reserve(route.size());
+        for (WorldPosition const& p : route)
+            points.push_back(ai::AoePoint{ p.getX(), p.getY(), p.getZ() });
+        float const exitYd = ai::MineEscapeRouteExitYd(mineRing, points);
+        if (exitYd < 0.0f)
+            return -1.0f;
+        for (ai::AoeHazardCircle const& hazard : damagingHazards)
+            if (ai::RouteEntersAoeHazard(hazard, points))
+                return -1.0f;
+        return exitYd;
+    };
+    // A clean exit over the lead's travel is no candidate while a faster one
+    // exists, but the shortest of them is kept for the last resort.
+    float bestMineExitYd = 0.0f;
+    WorldPosition bestMineOut(bot->GetMapId(), 0.0f, 0.0f, 0.0f);
+    std::vector<WorldPosition> bestMineRoute;
+    auto rememberMineExit = [&](std::vector<WorldPosition> const& route, WorldPosition const& out, float exitYd)
+    {
+        if (bestMineRoute.empty() || exitYd < bestMineExitYd)
+        {
+            bestMineExitYd = exitYd;
+            bestMineOut = out;
+            bestMineRoute = route;
+        }
     };
     for (int pass = 0; pass < 3; ++pass)
     {
@@ -5568,6 +5737,8 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             }
             else if (cand.distance(hazardCenter) <= radius)
                 continue;
+            // A mine's escape never cuts across it or lingers inside: judged on
+            // the route below, the path that will be walked.
             bool inOtherKeepout = false;
             for (OtherKeepout const& other : otherKeepouts)
             {
@@ -5586,7 +5757,18 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             WorldPosition out = cand;
             if (!bot->IsWithinLOS(out.getX(), out.getY(), out.getZ() + bot->GetCollisionHeight()))
                 continue;
-            if (!botPos.canPathTo(out, bot))
+            std::vector<WorldPosition> route;
+            float mineExitYd = -1.0f;
+            if (hazardIsMine)
+            {
+                route = botPos.getPathTo(out, bot);
+                if (!out.isPathTo(route))
+                    continue;
+                mineExitYd = mineRouteExitYd(route);
+                if (mineExitYd < 0.0f)
+                    continue;
+            }
+            else if (!botPos.canPathTo(out, bot))
                 continue;
             bool nearUnpulled = false;
             for (ObjectGuid const& guid : possibleTargets)
@@ -5613,11 +5795,27 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             }
             if (nearUnpulled)
                 continue;
-            if (!MoveTo(bot->GetMapId(), out.getX(), out.getY(), out.getZ(), false, IsReaction(), false, true))
+            // A clean exit over the lead's travel (a wall forces the long way
+            // round): no step-out while one fits, but the shortest is kept.
+            if (hazardIsMine && mineExitYd > mineRing.radius + 0.5f)
+            {
+                rememberMineExit(route, out, mineExitYd);
+                continue;
+            }
+            // A mine's step-out walks exactly the route that was scored: the
+            // dispatcher's own resolver could answer with a cached last route to
+            // this landing, and its shortcut, clip and hazard rewrite can bend
+            // or cut the route back into the ring.
+            bool const moved = hazardIsMine
+                ? MoveTo2(out, false, IsReaction(), false, true, nullptr, nullptr, &route)
+                : MoveTo(bot->GetMapId(), out.getX(), out.getY(), out.getZ(), false, IsReaction(), false, true);
+            if (!moved)
                 continue;
             lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
                 bot->GetMapId(), botPos.GetAngleTo(out),
                 target ? sServerFacade.GetDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+            if (outcome)
+                *outcome = AoeStepOutcome::Moved;
             return true;
         }
     }
@@ -5637,7 +5835,11 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         if (bot->IsWithinLOS(away.getX(), away.getY(), away.getZ() + bot->GetCollisionHeight()) &&
             botPos.canPathTo(away, bot) &&
             MoveTo(bot->GetMapId(), away.getX(), away.getY(), away.getZ(), false, IsReaction(), false, true))
+        {
+            if (outcome)
+                *outcome = AoeStepOutcome::Moved;
             return true;
+        }
     }
     // Every ordered landing stands in fire: widen the search before giving up.
     // Sixteen headings all round the bot at three step lengths, nearest first,
@@ -5649,6 +5851,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         float headings[kAoeFallbackHeadings] = {};
         AoeFallbackHeadings(headings);
         std::vector<AoeLanding> landings;
+        // One entry per landing: the route scored for it, empty for anything
+        // but a mine (whose escape is dispatched exactly).
+        std::vector<std::vector<WorldPosition>> landingRoutes;
         float const steps[3] = { step, kAoeFallbackStepYd, kAoeFallbackWideStepYd };
         for (float stepYd : steps)
         {
@@ -5659,9 +5864,26 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 cand.setZ(cand.GetHeight());
                 if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
                     continue;
-                if (!botPos.canPathTo(cand, bot))
+                std::vector<WorldPosition> route;
+                if (hazardIsMine)
+                {
+                    route = botPos.getPathTo(cand, bot);
+                    if (!cand.isPathTo(route))
+                        continue;
+                    float const exitYd = mineRouteExitYd(route);
+                    if (exitYd < 0.0f)
+                        continue;
+                    if (exitYd > mineRing.radius + 0.5f)
+                    {
+                        rememberMineExit(route, cand, exitYd);
+                        continue;
+                    }
+                }
+                else if (!botPos.canPathTo(cand, bot))
                     continue;
                 landings.push_back(AoeLanding{ cand.getX(), cand.getY(), cand.getZ() });
+                if (hazardIsMine)
+                    landingRoutes.push_back(std::move(route));
             }
         }
         AoeHazardCircle const current{ hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(), radius };
@@ -5669,14 +5891,33 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         if (pick >= 0)
         {
             AoeLanding const& out = landings[pick];
-            if (MoveTo(bot->GetMapId(), out.x, out.y, out.z, false, IsReaction(), false, true))
+            bool const moved = hazardIsMine
+                ? MoveTo2(WorldPosition(bot->GetMapId(), out.x, out.y, out.z), false, IsReaction(), false, true,
+                    nullptr, nullptr, &landingRoutes[pick])
+                : MoveTo(bot->GetMapId(), out.x, out.y, out.z, false, IsReaction(), false, true);
+            if (moved)
             {
                 lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
                     bot->GetMapId(), botPos.GetAngleTo(WorldPosition(bot->GetMapId(), out.x, out.y, out.z)),
                     target ? sServerFacade.GetDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+                if (outcome)
+                    *outcome = AoeStepOutcome::Moved;
                 return true;
             }
         }
+    }
+    // No landing out of a mine fits the lead's travel (a wall forces the long
+    // way round): the shortest clean exit still beats standing in a mine that
+    // is already armed.
+    if (!bestMineRoute.empty() &&
+        MoveTo2(bestMineOut, false, IsReaction(), false, true, nullptr, nullptr, &bestMineRoute))
+    {
+        lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
+            bot->GetMapId(), botPos.GetAngleTo(bestMineOut),
+            target ? sServerFacade.GetDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+        if (outcome)
+            *outcome = AoeStepOutcome::LastResort;
+        return true;
     }
     return false;
 }

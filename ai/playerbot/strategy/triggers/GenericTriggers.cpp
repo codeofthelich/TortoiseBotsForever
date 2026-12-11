@@ -1731,16 +1731,38 @@ bool AoeThreatNearbyTrigger::IsActive()
         }
         for (ObjectGuid const& guid : keepouts)
         {
-            // A listed proximity mine (#1080): registered like a keep-out creature for every role that steps out of it, so a
-            // chase or a follow does not walk the bot back into the ring it just left (the mine blows on the first player
-            // in range once armed).
+            // A listed proximity mine (#1080): registered like a keep-out creature for every role that steps out of it (a tank
+            // too, once the mine is armed or its arming aura has less than the lead time left), so a chase or a follow does not
+            // walk the bot back into the ring it just left (the mine blows on the first player in range once armed).
             Unit* const listed = ai->GetUnit(guid);
             if (ProximityMine const* mine = listed && listed->IsCreature() ? FindProximityMine(listed->GetMapId(), listed->GetEntry()) : nullptr)
             {
+                bool armed = true;
+                std::int32_t armingLeftMs = 0;
+                if (mine->armingAura)
+                    if (Aura* const arming = listed->GetAura(mine->armingAura))
+                    {
+                        armed = false;
+                        armingLeftMs = arming->GetDuration();
+                    }
+                float const ringYd = ProximityMineRingYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());
                 if (ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),
-                        PlayerbotAI::IsTank(bot), bot->IsInCombat()))
+                        PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,
+                        ProximityMineLeadTimeMs(ringYd, bot->GetSpeed(MOVE_RUN))))
                 {
-                    Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine));
+                    // A registered ring the bot already stands in clips the
+                    // step-out itself (ClipPath cuts the route at its first
+                    // waypoint, inside the hazard), so the hazard may only block
+                    // re-entry: skip it while the bot is still inside the radius
+                    // the hazard is registered with, not the tighter detonation
+                    // ring (an escape landing in the one yard between them would
+                    // otherwise stall every ordinary move from that spot).
+                    float const hazardYd = ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());
+                    AoeHazardCircle const hazardRing{ listed->GetPositionX(), listed->GetPositionY(),
+                        listed->GetPositionZ(), hazardYd };
+                    if (InsideAoeHazard(hazardRing, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+                        continue;
+                    Hazard hazard(guid, kCreatureAuraHazardSeconds, hazardYd);
                     hazard.SetRefreshOnReAdd();
                     SET_AI_VALUE(Hazard, "add hazard", std::move(hazard));
                 }
