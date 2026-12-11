@@ -864,6 +864,9 @@ public:
     void SetRunOnAfterJump(WorldPosition const& pos) { runOnAfterJump = pos; }
     bool HasRunOnAfterJump() const { return bool(runOnAfterJump); }
     WorldPosition TakeRunOnAfterJump() { WorldPosition const pos = runOnAfterJump; runOnAfterJump = WorldPosition(); return pos; }
+    // A series of random running jumps, like a player's: the jumps still to come after this one's landing.
+    void SetJumpChainLeft(uint8 left) { jumpChainLeft = left; }
+    uint8 GetJumpChainLeft() const { return jumpChainLeft; }
     // ignoreReturnHold: the body's own state only (facing an attacker is no move).
     bool CanMove(bool ignoreReturnHold = false);
     // The UpdateAI call this is (a scan cache's key): one bot updates at a time on a thread.
@@ -1266,6 +1269,7 @@ protected:
     WorldPosition jumpDestination;
     uint32 jumpTime;
     WorldPosition runOnAfterJump;
+    uint8 jumpChainLeft = 0;
     bool fallAfterJump;
     // Last SpeedChange diagnostic row, in milliseconds (RaidBossDiagnostics).
     uint32 speedChangeAckLogMs = 0;
