@@ -2,24 +2,24 @@
 spec	kind	item	status	detail	source
 affliction	spell	amplify curse	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:348
 affliction	spell	banish	yes	trainer level 28	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:415
-affliction	spell	blood pact	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:511
-affliction	spell	choice pet	allow	allow.csv: pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:520
-affliction	spell	consume shadows	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:540
+affliction	spell	blood pact	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:547
+affliction	spell	choice pet	allow	allow.csv: pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:556
+affliction	spell	consume shadows	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:576
 affliction	spell	corruption	yes	trainer level 4	ai/playerbot/strategy/warlock/AfflictionWarlockStrategy.cpp:50
 affliction	spell	create firestone	yes	trainer level 28	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:125
 affliction	spell	create healthstone	yes	trainer level 10	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:90
 affliction	spell	create soul shard	allow	allow.csv: the spell exists on Forever but no trainer teaches it; isPossible() stays false and Drain Soul is the harvest path (WarlockActions.h)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:97
 affliction	spell	create soulstone	yes	trainer level 18	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:107
 affliction	spell	create spellstone	yes	trainer level 36	ai/playerbot/strategy/warlock/AfflictionWarlockStrategy.cpp:209
-affliction	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:633
+affliction	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:639
 affliction	spell	curse of exhaustion	no-talent	talent node the build does not take	ai/playerbot/strategy/warlock/AfflictionWarlockStrategy.cpp:327
 affliction	spell	death coil	yes	trainer level 42	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:404
 affliction	spell	demon armor	yes	trainer level 20	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:291
-affliction	spell	devour magic	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:495
+affliction	spell	devour magic	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:531
 affliction	spell	drain life	yes	trainer level 14	ai/playerbot/strategy/warlock/AfflictionWarlockStrategy.cpp:21
 affliction	spell	drain soul	yes	trainer level 10	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:46
 affliction	spell	fear	yes	trainer level 8	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:425
-affliction	spell	health funnel	yes	trainer level 12	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:504
+affliction	spell	health funnel	yes	trainer level 12	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:540
 affliction	spell	howl of terror	yes	trainer level 40	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:452
 affliction	spell	immolate	yes	trainer level 1	ai/playerbot/strategy/warlock/AfflictionWarlockStrategy.cpp:42
 affliction	spell	inferno	yes	kBookSpells at level <= 60	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:352
@@ -32,34 +32,34 @@ affliction	spell	shadow ward	yes	trainer level 32	ai/playerbot/strategy/warlock/
 affliction	spell	shadowburn	no-talent	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:51
 affliction	spell	siphon life	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/AfflictionWarlockStrategy.cpp:31
 affliction	spell	spell lock	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:396
-affliction	spell	suffering	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:569
-affliction	spell	summon felhunter	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:555
-affliction	spell	summon imp	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:593
-affliction	spell	summon succubus	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:551
-affliction	spell	summon voidwalker	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:590
-affliction	spell	torment	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:562
+affliction	spell	suffering	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:605
+affliction	spell	summon felhunter	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:495
+affliction	spell	summon imp	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:504
+affliction	spell	summon succubus	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:498
+affliction	spell	summon voidwalker	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:501
+affliction	spell	torment	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:598
 affliction	spell	unending breath	yes	trainer level 16	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:301
 affliction	spell	wrack	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/AfflictionWarlockStrategy.cpp:38
 demonology	spell	amplify curse	no-talent	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:348
 demonology	spell	banish	yes	trainer level 28	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:415
-demonology	spell	blood pact	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:511
-demonology	spell	choice pet	allow	allow.csv: pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:520
-demonology	spell	consume shadows	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:540
+demonology	spell	blood pact	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:547
+demonology	spell	choice pet	allow	allow.csv: pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:556
+demonology	spell	consume shadows	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:576
 demonology	spell	corruption	yes	trainer level 4	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:50
 demonology	spell	create firestone	yes	trainer level 28	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:125
 demonology	spell	create healthstone	yes	trainer level 10	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:90
 demonology	spell	create soul shard	allow	allow.csv: the spell exists on Forever but no trainer teaches it; isPossible() stays false and Drain Soul is the harvest path (WarlockActions.h)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:97
 demonology	spell	create soulstone	yes	trainer level 18	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:107
 demonology	spell	create spellstone	yes	trainer level 36	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:208
-demonology	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:633
+demonology	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:639
 demonology	spell	death coil	yes	trainer level 42	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:404
 demonology	spell	demon armor	yes	trainer level 20	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:291
-demonology	spell	devour magic	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:495
+demonology	spell	devour magic	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:531
 demonology	spell	drain life	yes	trainer level 14	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:149
 demonology	spell	drain soul	yes	trainer level 10	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:46
 demonology	spell	fear	yes	trainer level 8	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:425
 demonology	spell	fel domination	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:54
-demonology	spell	health funnel	yes	trainer level 12	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:504
+demonology	spell	health funnel	yes	trainer level 12	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:540
 demonology	spell	howl of terror	yes	trainer level 40	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:452
 demonology	spell	immolate	yes	trainer level 1	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:38
 demonology	spell	inferno	yes	kBookSpells at level <= 60	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:352
@@ -72,37 +72,37 @@ demonology	spell	shadow ward	yes	trainer level 32	ai/playerbot/strategy/warlock/
 demonology	spell	shadowburn	no-talent	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:51
 demonology	spell	soul link	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:202
 demonology	spell	spell lock	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:396
-demonology	spell	suffering	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:569
-demonology	spell	summon felhunter	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:555
-demonology	spell	summon imp	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:593
-demonology	spell	summon succubus	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:551
+demonology	spell	suffering	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:605
+demonology	spell	summon felhunter	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:495
+demonology	spell	summon imp	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:504
+demonology	spell	summon succubus	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:498
 demonology	spell	summon voidwalker	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:55
-demonology	spell	torment	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:562
+demonology	spell	torment	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:598
 demonology	spell	unending breath	yes	trainer level 16	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:301
 destruction	spell	amplify curse	no-talent	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:348
 destruction	spell	bane of havoc	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:38
 destruction	spell	banish	yes	trainer level 28	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:415
-destruction	spell	blood pact	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:511
-destruction	spell	choice pet	allow	allow.csv: pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:520
+destruction	spell	blood pact	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:547
+destruction	spell	choice pet	allow	allow.csv: pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:556
 destruction	spell	conflagrate	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:27
-destruction	spell	consume shadows	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:540
+destruction	spell	consume shadows	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:576
 destruction	spell	corruption	yes	trainer level 4	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:55
 destruction	spell	create firestone	yes	trainer level 28	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:192
 destruction	spell	create healthstone	yes	trainer level 10	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:90
 destruction	spell	create soul shard	allow	allow.csv: the spell exists on Forever but no trainer teaches it; isPossible() stays false and Drain Soul is the harvest path (WarlockActions.h)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:97
 destruction	spell	create soulstone	yes	trainer level 18	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:107
 destruction	spell	create spellstone	yes	trainer level 36	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:129
-destruction	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:633
-destruction	spell	curse of recklessness	yes	trainer level 14	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:423
-destruction	spell	curse of shadow	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:426
-destruction	spell	curse of the elements	yes	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:390
+destruction	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:639
+destruction	spell	curse of recklessness	yes	trainer level 14	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:426
+destruction	spell	curse of shadow	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:429
+destruction	spell	curse of the elements	yes	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:393
 destruction	spell	death coil	yes	trainer level 42	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:404
 destruction	spell	demon armor	yes	trainer level 20	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:291
-destruction	spell	devour magic	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:495
+destruction	spell	devour magic	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:531
 destruction	spell	drain life	yes	trainer level 14	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:149
 destruction	spell	drain soul	yes	trainer level 10	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:46
 destruction	spell	fear	yes	trainer level 8	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:425
-destruction	spell	health funnel	yes	trainer level 12	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:504
+destruction	spell	health funnel	yes	trainer level 12	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:540
 destruction	spell	howl of terror	yes	trainer level 40	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:452
 destruction	spell	immolate	yes	trainer level 1	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:31
 destruction	spell	incinerate	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:16
@@ -115,12 +115,12 @@ destruction	spell	shadow bolt	yes	trainer level 6	ai/playerbot/strategy/warlock/
 destruction	spell	shadow ward	yes	trainer level 32	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:282
 destruction	spell	shadowburn	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:51
 destruction	spell	spell lock	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:396
-destruction	spell	suffering	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:569
-destruction	spell	summon felhunter	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:555
-destruction	spell	summon imp	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:593
-destruction	spell	summon succubus	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:551
-destruction	spell	summon voidwalker	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:590
-destruction	spell	torment	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:562
+destruction	spell	suffering	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:605
+destruction	spell	summon felhunter	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:495
+destruction	spell	summon imp	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:504
+destruction	spell	summon succubus	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:498
+destruction	spell	summon voidwalker	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:501
+destruction	spell	torment	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:598
 destruction	spell	unending breath	yes	trainer level 16	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:301
 affliction	build	tb 337	kept	rank 5; forever 1005; matched_by spell	forever/data/waterys/talents-detail.csv:394
 affliction	build	tb 338	kept	rank 5; forever 1003; matched_by spell	forever/data/waterys/talents-detail.csv:395
@@ -204,7 +204,7 @@ destruction	build	1223 Demonic Embrace	forever-only	aotc 60: 63%	forever/data/wa
 destruction	build	1242 Fel Vitality	forever-only	aotc 60: 55.3%	forever/data/waterys/talent-builds.csv:448
 destruction	build	105902 Demonic Aegis	forever-only	aotc 60: 55.1%	forever/data/waterys/talent-builds.csv:449
 destruction	build	1281 Demonic Sacrifice	forever-only	aotc 60: 54.3%	forever/data/waterys/talent-builds.csv:450
-affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:380
+affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
 affliction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:540
 affliction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
 affliction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
@@ -239,15 +239,15 @@ affliction	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row th
 affliction	condition	HasSpell(19028)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
 affliction	condition	HasAura(19028, bot)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
 affliction	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:654
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:734
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:778
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:823
-demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:380
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:737
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:782
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:824
+demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
 demonology	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:540
 demonology	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
 demonology	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
@@ -282,15 +282,15 @@ demonology	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row th
 demonology	condition	HasSpell(19028)	live	spell id 19028 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
 demonology	condition	HasAura(19028, bot)	live	spell id 19028 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
 demonology	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:654
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:734
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:778
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:823
-destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:380
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:737
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:782
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:824
+destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
 destruction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:540
 destruction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
 destruction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
@@ -325,14 +325,14 @@ destruction	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row t
 destruction	condition	HasSpell(19028)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
 destruction	condition	HasAura(19028, bot)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
 destruction	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:654
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:734
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:778
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:823
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:737
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:782
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:824
 -	forever-only	aftermath	not-cast	sources line,talent; ids 18119;18120;18121;18122;18123	forever/data/spell-audit/class-spells.csv:1143
 -	forever-only	agonizing flames	not-cast	sources line,talent; ids 17927;17929;17930;17931;17932	forever/data/spell-audit/class-spells.csv:1144
 -	forever-only	apocalypse	not-cast	sources line,talent; ids 18096	forever/data/spell-audit/class-spells.csv:1146

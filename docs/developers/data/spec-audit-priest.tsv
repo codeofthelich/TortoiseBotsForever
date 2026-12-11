@@ -21,7 +21,7 @@ discipline	spell	mind blast	yes	trainer level 10	ai/playerbot/strategy/priest/Pr
 discipline	spell	power infusion	yes-talent	talent node is in the build	ai/playerbot/strategy/priest/PriestStrategy.cpp:590
 discipline	spell	power word: fortitude	yes	trainer level 1	ai/playerbot/strategy/priest/PriestStrategy.cpp:517
 discipline	spell	power word: shield	yes	trainer level 6	ai/playerbot/strategy/priest/DisciplinePriestStrategy.cpp:31
-discipline	spell	prayer of healing	yes	trainer level 30	ai/playerbot/strategy/priest/DisciplinePriestStrategy.cpp:230
+discipline	spell	prayer of healing	yes	trainer level 30	ai/playerbot/strategy/priest/DisciplinePriestStrategy.cpp:244
 discipline	spell	prayer of mending	no-talent	talent node the build does not take	ai/playerbot/strategy/priest/DisciplinePriestStrategy.cpp:80
 discipline	spell	psychic scream	yes	trainer level 14	ai/playerbot/strategy/priest/PriestStrategy.cpp:423
 discipline	spell	resurrection	yes	trainer level 10	ai/playerbot/strategy/priest/PriestStrategy.cpp:191
@@ -53,7 +53,7 @@ holy	spell	mind blast	yes	trainer level 10	ai/playerbot/strategy/priest/PriestSt
 holy	spell	power infusion	no-talent	talent node the build does not take	ai/playerbot/strategy/priest/PriestStrategy.cpp:590
 holy	spell	power word: fortitude	yes	trainer level 1	ai/playerbot/strategy/priest/PriestStrategy.cpp:517
 holy	spell	power word: shield	yes	trainer level 6	ai/playerbot/strategy/priest/HolyPriestStrategy.cpp:31
-holy	spell	prayer of healing	yes	trainer level 30	ai/playerbot/strategy/priest/HolyPriestStrategy.cpp:235
+holy	spell	prayer of healing	yes	trainer level 30	ai/playerbot/strategy/priest/HolyPriestStrategy.cpp:246
 holy	spell	prayer of mending	yes-talent	talent node is in the build	ai/playerbot/strategy/priest/HolyPriestStrategy.cpp:91
 holy	spell	psychic scream	yes	trainer level 14	ai/playerbot/strategy/priest/PriestStrategy.cpp:423
 holy	spell	resurrection	yes	trainer level 10	ai/playerbot/strategy/priest/PriestStrategy.cpp:191

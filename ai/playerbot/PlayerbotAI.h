@@ -473,6 +473,10 @@ public:
     static bool HandlesMasterIncomingOpcode(uint16 opcode);
     static bool HandlesMasterOutgoingOpcode(uint16 opcode);
 	void HandleTeleportAck();
+    // Any teleport moves the bot off the route it planned from its old position. Drops the stored leg and its rebuild
+    // cache (LastMovementValue.h ClearRoute) without a reset, so a Blink or a GM/command teleport is not followed by
+    // replaying that leg. HandleTeleportAck calls it for every acknowledged teleport, near or far.
+    void ForgetStoredRoute();
     void ChangeEngine(BotState type);
     // Run one engine decision. Module-owned human commands can force this
     // single decision to use the full activity path without changing the
