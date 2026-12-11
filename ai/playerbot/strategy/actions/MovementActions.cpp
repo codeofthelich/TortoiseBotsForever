@@ -6964,8 +6964,11 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     ai->SetRunOnAfterJump(WorldPosition());
     if (!inPlace && !bot->movespline->Finalized())
     {
-        G3D::Vector3 const& end = bot->movespline->FinalDestination();
+        G3D::Vector3 const end = bot->movespline->FinalDestination();
         ai->SetRunOnAfterJump(WorldPosition(bot->GetMapId(), end.x, end.y, end.z));
+        // The run on waits under the jump: the core starts it on its first motion update after the landing (the host's
+        // flight watcher sees a bot about once a second, far too late to restart it without a stop).
+        bot->GetMotionMaster()->MovePoint(0, end.x, end.y, end.z, true);
     }
     if (inPlace)
     {
@@ -6989,6 +6992,27 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     float const apex = std::max(1.0f, vSpeed * vSpeed / (2.0f * 19.2911f));
     Milliseconds const airTime(uint32(std::max(timeToLand, 0.1f) * IN_MILLISECONDS));
     bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), airTime, {}, apex, {}, false, true);
+
+    // A running bot's run waits under the jump. The core would restart it only on the motion update after the jump ends, and the
+    // client shows the landing as a stop until then: the run takes over just before the touchdown instead, timed by the bot's
+    // own event queue (each world tick). The jump starts now, so the hand-over is timed from its real start.
+    if (!inPlace && ai->HasRunOnAfterJump())
+    {
+        bot->GetMotionMaster()->Update(0);
+        Player* const jumper = bot;
+        bool const onFoot = !bot->IsMounted();
+        Milliseconds const handOver(std::max<int64>(0, int64(airTime.count()) - 50));
+        bot->m_Events.AddEventAtOffset([jumper, onFoot]()
+        {
+            MotionMaster* mm = jumper->GetMotionMaster();
+            if (mm->GetCurrentMovementGeneratorType() != EFFECT_MOTION_TYPE)
+                return;   // the jump is over or something replaced it
+            mm->Remove(EFFECT_MOTION_TYPE);
+            mm->Update(0);   // the run under it starts here, from the jump's last inches
+            if (onFoot)
+                jumper->HandleEmoteCommand(EMOTE_ONESHOT_JUMPLANDRUN);
+        }, handOver);
+    }
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))
     {
