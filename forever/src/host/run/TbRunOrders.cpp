@@ -1553,12 +1553,33 @@ void TakeLateFailures(RunRec& rec, uint32 nowMs, std::vector<LateFailure>& out)
         PlayerbotAI* memberAi = member ? AiOf(member) : nullptr;
         return memberAi && ai::SurfacingForBreath(memberAi);
     };
-    auto const lookup = [](ObjectGuid bot, uint32 seq)
+    bool standWalk = false;      // the pending entry is the stand hold's walk back (#1108 follow-up): set before each Settle
+    auto const lookup = [&standWalk](ObjectGuid bot, uint32 seq)
     {
         od::SlotResult r;
         h3::OrderStatus const status = h3::LastOrder(bot);
         if (status.seq > seq)
+        {
+            // #1108 follow-up: a stand walk a newer walk of the hold replaced is superseded the moment the newer one is queued, so LastOrder says
+            // nothing about the older one. A stand walk a newer walk replaced is settled by its own outcome, so its `fail:cancelled` still reaches the
+            // hold and refunds the walk it spent.
+            if (standWalk)
+            {
+                std::string word;
+                if (h3::OrderOutcome(seq, word))
+                {
+                    if (word == "ok")
+                        r.state = od::SlotState::Ok;
+                    else if (word.compare(0, 5, "fail:") == 0)
+                    {
+                        r.state = od::SlotState::Failed;
+                        r.result = word;
+                    }
+                    return r;   // queued, or pending:...: still waiting
+                }
+            }
             r.state = od::SlotState::Superseded;
+        }
         else if (status.seq == seq && status.result == "ok")
             r.state = od::SlotState::Ok;
         else if (status.seq == seq && status.result.compare(0, 5, "fail:") == 0)
@@ -1577,6 +1598,7 @@ void TakeLateFailures(RunRec& rec, uint32 nowMs, std::vector<LateFailure>& out)
                 break;
             }
         std::string failure;
+        standWalk = !rec.run.standHoldLastWalk.empty() && it->order == rec.run.standHoldLastWalk;
         if (od::Settle(*it, nowMs, lookup, failure))
         {
             if (!failure.empty())

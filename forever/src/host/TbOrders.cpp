@@ -585,18 +585,6 @@ run::RunRec* RunOf(Player* bot)
     return fallback;
 }
 
-// #1029 follow-up #5: whether a dungeon run, a group fill, the dungeon finder or a server-formed crew holds this bot's role right now.
-// The temporary-role check of ApplyRoleSpec read the stored roles only, so a run leader whose lasting role is already tank (active ==
-// lasting) passed it, and a `.tb spec <tank> <dps tree>` dropped Righteous Fury mid-run. The holders are asked directly instead.
-bool RoleHeldByFeature(Player* bot)
-{
-    if (!bot)
-        return false;
-    ObjectGuid const guid = bot->GetGUID();
-    return run::LiveRunMember(guid) || TortoiseBots::lfg::FillHoldsBot(guid) || TortoiseBots::groupfinder::ListingHoldsBot(guid) ||
-        TortoiseBots::botlfg::IsCrewMember(guid);
-}
-
 // #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine
 // tick of the fight the row's pullback from the stand opened. The reach actions alone left a member whose target was in range
 // where it stood (DME 12-08 seq 25: priest, mage, rogue and hunter 13-17 yd from the stand for 35 s). The tank is never walked
@@ -1555,6 +1543,18 @@ std::string JoinFrom(std::vector<std::string> const& words, size_t from)
     return out;
 }
 
+}
+
+// #1029 follow-up #5: whether a dungeon run, a group fill, the dungeon finder or a server-formed crew holds this bot's role right now.
+// The temporary-role check of ApplyRoleSpec read the stored roles only, so a run leader whose lasting role is already tank (active ==
+// lasting) passed it, and a `.tb spec <tank> <dps tree>` dropped Righteous Fury mid-run. The holders are asked directly instead.
+bool RoleHeldByFeature(Player* bot)
+{
+    if (!bot)
+        return false;
+    ObjectGuid const guid = bot->GetGUID();
+    return run::LiveRunMember(guid) || TortoiseBots::lfg::FillHoldsBot(guid) || TortoiseBots::groupfinder::ListingHoldsBot(guid) ||
+        TortoiseBots::botlfg::IsCrewMember(guid);
 }
 
 bool QueueRekit(Player* bot, std::string& code, uint32* seq)
