@@ -7008,9 +7008,6 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         // under a building (see the running jump) answers far below. Both keep the bot's own height.
         if (lz > z + 0.45f || lz < z - kMaxWaypointDrop)
             lz = z;
-        // JUMPINPLACE-DIAG (temporary): where the standing jump lands against the floors the core sees.
-        TC_LOG_INFO("server", "JUMPINPLACE-DIAG {} map {} at {:.1f} {:.1f}: bot z {:.2f}, map height {:.2f}, landing z {:.2f}",
-            bot->GetName(), bot->GetMapId(), lx, ly, z, bot->GetMapHeight(lx, ly, z + 0.5f), lz);
         landing = WorldPosition(bot->GetMapId(), lx, ly, lz);
     }
 
@@ -7027,26 +7024,27 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), airTime, {}, apex, {}, false, true);
 
     // The landing animation, timed per model: each race and sex has its own, of its own length, and the client's own end
-    // of a jump does not always fit it either. Seen in game (running / standing):
+    // of a jump does not always fit it either. Seen in game, running:
     //   male tauren: the running landing fits 30 ms early; female tauren, night elf, undead: at the touchdown;
-    //   human: 30 ms early running; orc: none (its running landing looked like a stop, its own standing
-    //   one is fine); gnome male, troll: fine as they are.
-    // Running jumps play the jump-land-run animation, standing ones the jump-end one; offsets are from the touchdown.
-    struct LandAnim { uint8 race; uint8 gender; bool runPlay; int32 runOffsetMs; bool standPlay; int32 standOffsetMs; };
+    //   human: 30 ms early; orc: none (its running landing looked like a stop, its own standing one is fine);
+    //   gnome male, troll: fine as they are.
+    // Running jumps play the jump-land-run animation; offsets are from the touchdown. A standing jump keeps the client's own
+    // landing: a jump-end animation sent near its touchdown left some bots hanging in the air in the client.
+    struct LandAnim { uint8 race; uint8 gender; bool runPlay; int32 runOffsetMs; };
     static constexpr LandAnim kLandAnims[] = {
-        { RACE_TAUREN,        GENDER_MALE,   true,  -30, false,   0 },
-        { RACE_TAUREN,        GENDER_FEMALE, true,    0, false,   0 },
-        { RACE_NIGHTELF,      GENDER_MALE,   true,    0, false,   0 },
-        { RACE_NIGHTELF,      GENDER_FEMALE, true,    0, false,   0 },
-        { RACE_UNDEAD_PLAYER, GENDER_MALE,   true,    0, false,   0 },
-        { RACE_UNDEAD_PLAYER, GENDER_FEMALE, true,    0, false,   0 },
-        { RACE_ORC,           GENDER_MALE,   false,   0, false,   0 },
-        { RACE_ORC,           GENDER_FEMALE, false,   0, false,   0 },
-        { RACE_HUMAN,         GENDER_MALE,   true,  -30, false,   0 },
-        { RACE_HUMAN,         GENDER_FEMALE, true,  -30, false,   0 },
-        { RACE_GNOME,         GENDER_MALE,   true,    0, false,   0 },
+        { RACE_TAUREN,        GENDER_MALE,   true,  -30 },
+        { RACE_TAUREN,        GENDER_FEMALE, true,    0 },
+        { RACE_NIGHTELF,      GENDER_MALE,   true,    0 },
+        { RACE_NIGHTELF,      GENDER_FEMALE, true,    0 },
+        { RACE_UNDEAD_PLAYER, GENDER_MALE,   true,    0 },
+        { RACE_UNDEAD_PLAYER, GENDER_FEMALE, true,    0 },
+        { RACE_ORC,           GENDER_MALE,   false,   0 },
+        { RACE_ORC,           GENDER_FEMALE, false,   0 },
+        { RACE_HUMAN,         GENDER_MALE,   true,  -30 },
+        { RACE_HUMAN,         GENDER_FEMALE, true,  -30 },
+        { RACE_GNOME,         GENDER_MALE,   true,    0 },
     };
-    LandAnim anim = { 0, 0, true, 0, false, 0 };   // every other model: the running landing at the touchdown, standing as is
+    LandAnim anim = { 0, 0, true, 0 };   // every other model: the landing at the touchdown
     for (LandAnim const& row : kLandAnims)
         if (row.race == bot->GetRace() && row.gender == bot->GetNativeGender())
             anim = row;
@@ -7079,8 +7077,6 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         if (anim.runPlay && ownShape)
             playLanding(EMOTE_ONESHOT_JUMPLANDRUN, anim.runOffsetMs);
     }
-    else if (inPlace && anim.standPlay && ownShape)
-        playLanding(EMOTE_ONESHOT_JUMPEND, anim.standOffsetMs);
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))
     {
