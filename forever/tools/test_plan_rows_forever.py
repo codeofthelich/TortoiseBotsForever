@@ -1810,7 +1810,7 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             if len(parts) < 2:
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             set_part, where_part = parts[0], " WHERE ".join(parts[1:])
-            plan_val = leg = leg_in = seq = kind = None
+            plan_val = leg = leg_in = seq = kind = entries = None
             abs_guards = []
             for clause in _split_outside(where_part, r"\s+AND\s+"):
                 if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
@@ -1823,6 +1823,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     seq = int(mc.group(1))
                 elif (mc := re.fullmatch(r"`?kind`?\s*=\s*'([^']*)'", clause, re.I)):
                     kind = mc.group(1)
+                elif (mc := re.fullmatch(r"`?entries`?\s*=\s*'([^']*)'", clause, re.I)):
+                    entries = mc.group(1)
                 elif (mc := re.fullmatch(r"ABS\(\s*`?(\w+)`?\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)\s*<\s*([-\d.]+)", clause, re.I)):
                     abs_guards.append((mc.group(1), float(mc.group(2)), float(mc.group(3))))
                 else:
@@ -1850,6 +1852,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                 continue
 
             def _apply_to(row):
+                if entries is not None and str(row['entries']) != entries:
+                    return False
                 if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
                     return False
                 for col, op, val in assigns:
@@ -6826,6 +6830,93 @@ def test_dire_maul_west_pylon1_stands():
     return errors
 
 
+DMW_PROTECTOR_TWO_LAPS_FIX = '2026_12_11_64_tortoisebots_plan_dire_maul_west_protector_two_laps.sql'
+DMW_PROTECTOR_TWO_LAPS = {1: 600, 4: 600, 7: 600, 10: 600, 13: 540, 16: 540, 19: 540, 22: 540}
+DMW_WALK_YD_S = 2.78   # a patroller's walk speed, the lap the plan's notes measure
+
+
+def test_dire_maul_west_protector_two_laps():
+    """The dmw-r6a-0538 live run: step 4's Protector stand pull held one lap of its lane (248 s) and paused, because the ring's
+    four Protectors walk one edge apart and the second one's pass came while the party fought the first. Every Protector stand
+    pull may now wait two laps before it pauses, so the rows' timeout_s must allow it (the gate caps its wait at the row's
+    timeout_s): the outer ring's four 600 s, the inner ring's four 540 s. Checks the eight rows' timeout_s and nothing else
+    changing, the counts, that each timeout_s covers two laps of its own lane and the plan's 600 s limit, the header and
+    idempotence."""
+    path = os.path.join(ROOT, 'sql', 'world', DMW_PROTECTOR_TWO_LAPS_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_PROTECTOR_TWO_LAPS_FIX} is missing']
+    text = open(path, encoding='utf-8').read()
+    steps, units = final_plan('dire_maul_west')
+    before_steps, before_units = final_plan('dire_maul_west', skip='protector_two_laps')
+    errors = []
+
+    # 1. The eight rows: timeout_s only, keyed by the plan, leg 0, seq, kind pull and entries 11459.
+    for seq, timeout in sorted(DMW_PROTECTOR_TWO_LAPS.items()):
+        row = steps.get((0, seq))
+        was = before_steps.get((0, seq))
+        if row is None or was is None:
+            errors.append(f'leg 0 seq {seq} is missing')
+            continue
+        if str(row['kind']) != 'pull' or str(row['entries']) != '11459':
+            errors.append(f'leg 0 seq {seq} is {row["kind"]} {row["entries"]!r}, want the Protector pull')
+        if int(row['timeout_s']) != timeout:
+            errors.append(f'leg 0 seq {seq} has timeout_s {row["timeout_s"]}, want {timeout}')
+        if {k: v for k, v in row.items() if k != 'timeout_s'} != {k: v for k, v in was.items() if k != 'timeout_s'}:
+            errors.append(f'leg 0 seq {seq} changes more than its timeout_s')
+
+    # 2. Every other step row and every unit row is unchanged; the plan keeps its counts.
+    for key, row in before_steps.items():
+        if key[0] == 0 and key[1] in DMW_PROTECTOR_TWO_LAPS:
+            continue
+        if steps.get(key) != row:
+            errors.append(f'leg {key[0]} seq {key[1]} changed, but the migration touches the eight Protector rows only')
+    if sorted(map(str, before_units)) != sorted(map(str, units)):
+        errors.append('a unit row changed, but the migration writes step rows only')
+    n_pull = sum(1 for r in steps.values() if r['kind'] == 'pull')
+    if (len(steps), n_pull, len(units)) != (497, 89, 272):
+        errors.append(f'the plan is {len(steps)} steps, {n_pull} pull groups, {len(units)} unit rows (want 497, 89, 272)')
+
+    # 3. Each timeout_s covers the two-lap wait of its own row's lane (2.4 laps + 10 s) and stays inside the plan's 600 s.
+    spawns, paths = P.read_spawns(429)
+
+    def pt(u):
+        return (float(u['x']), float(u['y']), float(u['z']))
+
+    def lap_s(guid):
+        nodes = paths[next(s['path'] for s in spawns if s['guid'] == guid)]
+        length = sum(math.dist(nodes[i][:2], nodes[(i + 1) % len(nodes)][:2]) for i in range(len(nodes)))
+        return length / DMW_WALK_YD_S
+
+    for seq, timeout in sorted(DMW_PROTECTOR_TWO_LAPS.items()):
+        own = [u for u in units if int(u['leg']) == 0 and int(u['seq']) == seq and int(u['entry']) == 11459]
+        if not own:
+            errors.append(f'leg 0 seq {seq} owns no 11459 unit row')
+            continue
+        for u in own:
+            guids = [s['guid'] for s in spawns if s['entry'] == 11459 and math.dist((s['x'], s['y'], s['z']), pt(u)) <= 0.01]
+            if len(guids) != 1:
+                errors.append(f'leg 0 seq {seq} unit {u["idx"]} is on {len(guids)} Protector spawns, want 1')
+                continue
+            need = min(600.0, 2.4 * lap_s(guids[0]) + 10.0)
+            if timeout + 1e-6 < need:
+                errors.append(f'leg 0 seq {seq} timeout_s {timeout} is under the two-lap wait {need:.0f} s of Protector {guids[0]}')
+            if timeout > 600:
+                errors.append(f'leg 0 seq {seq} timeout_s {timeout} is past the plan limit 600')
+
+    # 4. The count header and idempotence.
+    head = header_counts(path, 'dire_maul_west')
+    want_head = (len({l for l, _q in steps}), len(steps), n_pull, len(units))
+    if head != want_head:
+        errors.append(f'the count header says {head}, the plan is {want_head}')
+    once_rows, once_units = apply_migration(before_steps, before_units, text, 'dire_maul_west')
+    twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
+    if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
+        errors.append('the migration is not idempotent (a second run writes other rows)')
+    if once_rows != steps or sorted(map(str, once_units)) != sorted(map(str, units)):
+        errors.append('the migration does not leave the rows the plan loads')
+    return errors
+
+
 DMW_PINS = os.path.join(ROOT, 'data', 'plans', 'dire-maul-west-clearance-pins.tsv')
 DMW_NEUTRAL = {14361, 14369, 11466}   # the friendly Shen'dralar of the Dire Maul West halls
 # plan_clearance on dev grew after this plan's live run (#1004 round 5+): the stand-fallback walk to a pull's own point, the
@@ -7138,6 +7229,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_west_pylon1_stands()
     print('dire maul west pylon1 stands:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_protector_two_laps()
+    print('dire maul west protector two laps:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
