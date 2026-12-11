@@ -12,6 +12,7 @@
 #include "Chat.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MovementGenerator.h"
 #include "MoveSpline.h"
 #include "MoveSplineInit.h"
 #include "Player.h"
@@ -207,6 +208,23 @@ kb::GroundStep DecideNow(Player* bot, bool ownLanding, bool fromGroundFall)
     float const y = bot->GetPositionY();
     return kb::DecideGround(landing, [bot] { return ReadFloors(bot); },
         [bot, x, y](float floorZ) { return DamagingLiquidAt(bot, x, y, floorZ); });
+}
+
+// After a moving jump the core resumes the bot's own move one motion update after the jump spline ends: the bot stood
+// still on its landing for a tick, which a player never does. Pop the finished jump and restart that move now.
+void ResumeMoveNow(Player* bot)
+{
+    MotionMaster* mm = bot->GetMotionMaster();
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        MovementGenerator const* top = mm->GetCurrentMovementGenerator();
+        if (!top)
+            return;
+        bool const jumpDone = top->GetMovementGeneratorType() == EFFECT_MOTION_TYPE && bot->movespline->Finalized();
+        if (!jumpDone && !top->HasFlag(MOVEMENTGENERATOR_FLAG_DEACTIVATED))
+            return;
+        mm->Update(0);
+    }
 }
 
 // Queue the fall from where the knockback ended to `floorZ`: the core's falling spline (the one MoveFall launches for a creature), so a
@@ -446,6 +464,12 @@ void Update(Player* bot, engine::Brain* brain)
             record.falldmg = step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");
+            if (bot->IsAlive())
+            {
+                ResumeMoveNow(bot);
+                if (brain)
+                    engine::RunOnAfterJump(brain, bot);
+            }
             break;
         }
         case Kind::None:

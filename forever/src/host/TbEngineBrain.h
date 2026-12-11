@@ -88,6 +88,8 @@ void Destroy(Brain* brain);
 // its cast and its old jump target; both calls raise (never lower) the bot's jump time to `jumpUntilMs` (WorldTimer ms), so
 // PlayerbotAI::IsJumping holds its own StopMoving and its casts off the flight. No-op without a brain.
 void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start);
+// A bot that jumped while running runs on to where it was heading once it stands on its landing.
+void RunOnAfterJump(Brain* brain, Player* bot);
 
 // #1027: a walkable navmesh polygon at or under the bot's feet (z = its height), the floor a knocked-back bot is grounded to.
 // False when there is none, no mmap tile is loaded, or this build has no engine.

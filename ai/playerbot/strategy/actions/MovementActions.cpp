@@ -6237,6 +6237,22 @@ bool JumpAction::isUseful()
     return bot->IsInWorld() && ai->HasPlayerNearby() && !ai->IsJumping();
 }
 
+// The point `distance` yards ahead of the bot along its running spline (the core's own position at that time on it). False
+// when the spline ends sooner.
+static bool PointAheadOnSpline(Player* bot, float distance, float& x, float& y)
+{
+    Movement::MoveSpline const* spline = bot->movespline.get();
+    if (spline->Finalized() || bot->GetTransport() || spline->Velocity() <= 0.0f)
+        return false;
+    int32 const ahead = int32(distance / spline->Velocity() * IN_MILLISECONDS);
+    if (ahead > spline->timeRemaining())
+        return false;
+    Movement::Location const at = spline->ComputePosition(ahead);
+    x = at.x;
+    y = at.y;
+    return true;
+}
+
 bool JumpAction::Execute(ai::Event &event)
 {
     // Audit fix 125: no automatic jumps inside dungeons/raids (strategies);
@@ -6273,16 +6289,13 @@ bool JumpAction::Execute(ai::Event &event)
     {
         jumpInPlace = true;
     }
+    // Like a player: a bot standing still jumps in place, a running bot jumps forward at its running speed and runs on.
     if (options == "r" || options == "random")
     {
-        jumpInPlace = frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpInPlaceChance;
-        jumpBackward = frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpBackwardChance;
-        if (sServerFacade.isMoving(bot) || bot->IsMounted())
-        {
-            jumpInPlace = false;
-        }
-        if (jumpInPlace)
-            jumpBackward = false;
+        // A bot walks on a core spline, often without the roaming state IsStopped reads: a running spline is the move.
+        // A mounted bot never jumps in place.
+        jumpInPlace = !sServerFacade.isMoving(bot) && bot->movespline->Finalized() && !bot->IsMounted();
+        jumpBackward = false;
     }
     if (options == "b" || options == "back")
     {
@@ -6464,13 +6477,17 @@ bool JumpAction::Execute(ai::Event &event)
     else
     {
         jumpSpeed = jumpBackward ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeedRate(MOVE_RUN) * sPlayerbotAIConfig.jumpHSpeed;
+    }
 
-        if (options == "r" || options == "random")
-        {
-            // slow jump
-            if (urand(0, 1))
-                jumpSpeed = bot->GetSpeed(MOVE_WALK);
-        }
+    // A running bot jumps along its own path and lands back on it. It does not jump when that path ends within the jump
+    // and a few yards more: it would stop on landing.
+    if ((options == "r" || options == "random") && !jumpInPlace && !bot->movespline->Finalized())
+    {
+        float const reach = jumpSpeed * 2.0f * sPlayerbotAIConfig.jumpVSpeed / 19.2911f;
+        float ax, ay;
+        if (!PointAheadOnSpline(bot, reach + 4.0f, ax, ay) || !PointAheadOnSpline(bot, reach, ax, ay))
+            return false;
+        angle = bot->GetAbsoluteAngle(ax, ay);
     }
 
     float timeToLand, distToLand, maxHeight;
@@ -6511,7 +6528,22 @@ bool JumpAction::Execute(ai::Event &event)
                 highestPoint = point;
         }
 
-        return DoJump(jumpLanding, highestPoint, angle, sPlayerbotAIConfig.jumpVSpeed, jumpSpeed, timeToLand, distToLand, maxHeight, goodLanding, jumpInPlace, jumpBackward, showLanding);
+        bool const jumped = DoJump(jumpLanding, highestPoint, angle, sPlayerbotAIConfig.jumpVSpeed, jumpSpeed, timeToLand, distToLand, maxHeight, goodLanding, jumpInPlace, jumpBackward, showLanding);
+
+        // A player running ahead sometimes jumps two or three times in a row. The first random running jump of a series
+        // draws how many follow it (each with a 30% chance, 3 jumps in all at most); the AI launches them one per turn
+        // after each landing, while the bot still runs (PlayerbotAI::UpdateAI).
+        if (jumped && (options == "r" || options == "random") && event.getSource() != "jump chain")
+        {
+            constexpr float kJumpChainChance = 0.3f;
+            constexpr uint8 kJumpChainMax = 3;
+            uint8 left = 0;
+            if (!jumpInPlace && !bot->IsInCombat())
+                while (left + 1 < kJumpChainMax && frand(0.0f, 1.0f) < kJumpChainChance)
+                    ++left;
+            ai->SetJumpChainLeft(left);
+        }
+        return jumped;
     }
     return false;
 }
@@ -6938,24 +6970,113 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     }
 
     // ForeverCore: one core jump spline to the landing. The host's flight watcher keeps IsJumping up for the flight
-    // and lands it with the core's own fall damage, so no landing deadline or jump packet is needed here. A jump in
-    // place is a client animation and moves nobody; it only keeps the engine's airtime window.
+    // and lands it with the core's own fall damage, so no landing deadline or jump packet is needed here.
     ai->InterruptSpell(false, "jump");
-    ai->StopMoving();
+    // A moving jump keeps the bot's own move: the core's jump spline goes over it, and the core resumes it from the
+    // landing, so a running bot runs on. Clearing it made the bot stop where it landed until its next AI turn.
+    bool const inPlace = jumpInPlace || hSpeed <= 0.0f;
+    // A running bot runs on to where it was heading as soon as it lands (the host's flight watcher sends it there).
+    ai->SetRunOnAfterJump(WorldPosition());
+    if (!inPlace && !bot->movespline->Finalized())
+    {
+        G3D::Vector3 const end = bot->movespline->FinalDestination();
+        ai->SetRunOnAfterJump(WorldPosition(bot->GetMapId(), end.x, end.y, end.z));
+        // The run on waits under the jump: the core starts it on its first motion update after the landing (the host's
+        // flight watcher sees a bot about once a second, far too late to restart it without a stop). A chase or a follow
+        // already waits there and goes on after its target: it is kept, not replaced by a run to a fixed point.
+        MovementGeneratorType const under = bot->GetMotionMaster()->GetCurrentMovementGeneratorType();
+        if (under != CHASE_MOTION_TYPE && under != FOLLOW_MOTION_TYPE)
+            bot->GetMotionMaster()->MovePoint(0, end.x, end.y, end.z, true);
+    }
+    if (inPlace)
+    {
+        // A bot standing in a fight keeps its chase under the jump (it resumes after the landing); any other move stops.
+        MovementGeneratorType const held = bot->GetMotionMaster()->GetCurrentMovementGeneratorType();
+        if (held != CHASE_MOTION_TYPE && held != FOLLOW_MOTION_TYPE)
+            ai->StopMoving();
+        // The client only shows a jump it gets a spline for, and the core refuses a jump without horizontal speed: a
+        // jump in place lands a hair in front of the bot, on its own floor. The bot's server height often comes from its
+        // last path points, a little above the real floor: the landing is settled onto the floor like a running jump's,
+        // or the jump ended in the air (the client played the landing early, then dropped the bot to the floor).
+        float const o = bot->GetOrientation();
+        float lx = bot->GetPositionX() + 0.05f * cos(o);
+        float ly = bot->GetPositionY() + 0.05f * sin(o);
+        float const z = bot->GetPositionZ();
+        float lz = z + 0.5f;
+        bot->UpdateAllowedPositionZ(lx, ly, lz);
+        // No floor found leaves the search height untouched, half a yard up: the jump would end in the air. A floor missed
+        // under a building (see the running jump) answers far below. Both keep the bot's own height.
+        if (lz > z + 0.45f || lz < z - kMaxWaypointDrop)
+            lz = z;
+        landing = WorldPosition(bot->GetMapId(), lx, ly, lz);
+    }
 
     // A jump that hit something ends above the floor: the landing block then simulates the drop from there.
     if (!goodLanding)
         ai->SetFallAfterJump();
 
-    if (jumpInPlace || hSpeed <= 0.0f)
-        ai->SetJumpTime(WorldTimer::getMSTime() + uint32(timeToLand * static_cast<float>(IN_MILLISECONDS)) + 1000);
-    else
-        // The flight time, not the horizontal speed: MoveJump derives the spline's duration from the 3D distance,
-        // so a speed makes a landing below the take-off fly longer and arc higher than the jump it stands for.
-        // With the duration the spline follows the same parabola the landing was computed on, at any drop. The
-        // core caps a speed at 50 yd/s, which would also break the duration, so it must not apply.
-        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(),
-            Milliseconds(ai::JumpArc::SplineDurationMs(timeToLand)), {}, {}, {}, false, true);
+    // The flight time, not the horizontal speed: MoveJump derives the spline's duration from the 3D distance, so a speed
+    // makes a landing below the take-off fly longer and arc higher than the jump it stands for. With the duration the
+    // spline follows the same parabola the landing was computed on, at any drop; the core's 50 yd/s speed cap must not
+    // apply either. The arc never goes above the jump's own apex, a player's jump height: a long drop otherwise arcs up.
+    float const apex = std::max(1.0f, vSpeed * vSpeed / (2.0f * 19.2911f));
+    Milliseconds const airTime = Milliseconds(ai::JumpArc::SplineDurationMs(timeToLand));
+    bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), airTime, {}, apex, {}, false, true);
+
+    // The landing animation, timed per model: each race and sex has its own, of its own length, and the client's own end
+    // of a jump does not always fit it either. Seen in game, running:
+    //   male tauren: the running landing fits 30 ms early; female tauren, night elf, undead: at the touchdown;
+    //   human: 30 ms early; orc: none (its running landing looked like a stop, its own standing one is fine);
+    //   gnome male, troll: fine as they are.
+    // Running jumps play the jump-land-run animation; offsets are from the touchdown. A standing jump keeps the client's own
+    // landing: a jump-end animation sent near its touchdown left some bots hanging in the air in the client.
+    struct LandAnim { uint8 race; uint8 gender; bool runPlay; int32 runOffsetMs; };
+    static constexpr LandAnim kLandAnims[] = {
+        { RACE_TAUREN,        GENDER_MALE,   true,  -30 },
+        { RACE_TAUREN,        GENDER_FEMALE, true,    0 },
+        { RACE_NIGHTELF,      GENDER_MALE,   true,    0 },
+        { RACE_NIGHTELF,      GENDER_FEMALE, true,    0 },
+        { RACE_UNDEAD_PLAYER, GENDER_MALE,   true,    0 },
+        { RACE_UNDEAD_PLAYER, GENDER_FEMALE, true,    0 },
+        { RACE_ORC,           GENDER_MALE,   false,   0 },
+        { RACE_ORC,           GENDER_FEMALE, false,   0 },
+        { RACE_HUMAN,         GENDER_MALE,   true,  -30 },
+        { RACE_HUMAN,         GENDER_FEMALE, true,  -30 },
+        { RACE_GNOME,         GENDER_MALE,   true,    0 },
+    };
+    LandAnim anim = { 0, 0, true, 0 };   // every other model: the landing at the touchdown
+    for (LandAnim const& row : kLandAnims)
+        if (row.race == bot->GetRace() && row.gender == bot->GetNativeGender())
+            anim = row;
+    Player* const jumper = bot;
+    bool const ownShape = !bot->IsMounted() && bot->GetShapeshiftForm() == FORM_NONE;
+    auto playLanding = [&](Emote emote, int32 offsetMs)
+    {
+        bot->m_Events.AddEventAtOffset([jumper, emote]()
+        {
+            if (jumper->IsAlive() && !jumper->IsMounted())
+                jumper->HandleEmoteCommand(emote);
+        }, Milliseconds(std::max<int64>(0, int64(airTime.count()) + offsetMs)));
+    };
+
+    // A running bot's run waits under the jump. The core would restart it only on the motion update after the jump ends, and the
+    // client shows the landing as a stop until then: the run takes over just before the touchdown instead, timed by the bot's
+    // own event queue (each world tick). The jump starts now, so the hand-over is timed from its real start.
+    if (!inPlace && ai->HasRunOnAfterJump())
+    {
+        bot->GetMotionMaster()->Update(0);
+        Milliseconds const handOver(std::max<int64>(0, int64(airTime.count()) - 50));
+        bot->m_Events.AddEventAtOffset([jumper]()
+        {
+            MotionMaster* mm = jumper->GetMotionMaster();
+            if (mm->GetCurrentMovementGeneratorType() != EFFECT_MOTION_TYPE)
+                return;   // the jump is over or something replaced it
+            mm->Remove(EFFECT_MOTION_TYPE);
+            mm->Update(0);   // the run under it starts here, from the jump's last inches
+        }, handOver);
+        if (anim.runPlay && ownShape)
+            playLanding(EMOTE_ONESHOT_JUMPLANDRUN, anim.runOffsetMs);
+    }
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))
     {
