@@ -337,7 +337,7 @@ bool TryForm(Player* searcher)
             (bot->GetMap() && bot->GetMap()->Instanceable()))
             continue;
         pool.push_back(guid);
-        facts.push_back(lfg::BotFacts(bot, teamId, false, false));
+        facts.push_back(lfg::BotFacts(bot, false, false));
     }
 
     // The listing below carries every five-player dungeon whose band holds the searcher, so the crew must fit the lowest
