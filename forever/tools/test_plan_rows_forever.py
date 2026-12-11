@@ -5157,8 +5157,8 @@ def test_maraudon_purple_lane_patrols(mig=None):
         errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
     if re.findall(r"`leg` = (\d+)", code) != ['0'] * 7:
         errors.append('the migration deletes other rows than maraudon_purple leg 0 (four unit keys and three step rows)')
-    steps, units = final_plan('maraudon_purple', skip='rests_ambush_stand')
-    old_steps, old_units = final_plan('maraudon_purple', skip=('lane_patrols', 'rests_ambush_stand'))
+    steps, units = final_plan('maraudon_purple', skip=('rests_ambush_stand', 'floor_stand_lake'))
+    old_steps, old_units = final_plan('maraudon_purple', skip=('lane_patrols', 'rests_ambush_stand', 'floor_stand_lake'))
     for key, want in MP_LANE_STEPS.items():
         row = steps.get(key)
         got = None if row is None else _mp_lane_step(row)
@@ -5272,8 +5272,8 @@ def test_maraudon_purple_rests_ambush_stand(mig=None):
     if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
             set(re.findall(r"^\('(\w+)', (\d+), ", code, re.M)) != {('maraudon_purple', '0')}:
         errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
-    steps, units = final_plan('maraudon_purple')
-    base, base_units = final_plan('maraudon_purple', skip='rests_ambush_stand')
+    steps, units = final_plan('maraudon_purple', skip='floor_stand_lake')
+    base, base_units = final_plan('maraudon_purple', skip=('rests_ambush_stand', 'floor_stand_lake'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -5386,6 +5386,155 @@ def test_maraudon_purple_rests_ambush_stand(mig=None):
     old221['comment'] = MP_RESTS_ROWS[(0, 221)][-1]
     if steps[(0, 221)] != old221:
         errors.append('leg 0 seq 221 changed more than its comment')
+    # idempotent, and the file on the plan without it is the final plan
+    rows1, units1 = apply_migration(base, base_units, text, 'maraudon_purple', source=os.path.basename(mig))
+    rows2, units2 = apply_migration(rows1, units1, text, 'maraudon_purple', source=os.path.basename(mig))
+    if rows2 != rows1 or units2 != units1:
+        errors.append('the migration is not idempotent')
+    if rows1 != steps or units1 != units:
+        errors.append('the migration on the plan without it is not the final plan')
+    return errors
+
+
+# Maraudon (purple) leg 0's basin floor stand for the lane 800543360 patrol (pulled after 12224) and the dropped lake hydra
+# detours of legs 3 and 4 (live run marap-full6-1240).
+MP_FLOOR_STAND_LAKE = '2026_12_11_68_tortoisebots_plan_maraudon_purple_floor_stand_lake.sql'
+MP_FLOOR_STAND = (807.0, -224.0, -76.36)
+MP_FLOOR_LANE_NODE = (820.605, -234.961, -74.672)
+MP_FLOOR_GROUP_235 = {20054328: (830.777, -197.865, -74.758), 20054333: (844.032, -203.739, -76.285),
+                     20054335: (840.053, -208.914, -75.575), 20054343: (837.412, -199.512, -75.097),
+                     20054569: (833.022, -205.855, -74.772)}
+MP_FLOOR_LAKE_14_15 = ('shore point: the lake detour to hydra groups 14/15 (12207 on the lake floor, z -207/-209) dropped, '
+                       'a walk cannot reach them with swim off (marap-full6-1240 step 1157: way crosses liquid, depth 9.9 yd)')
+MP_FLOOR_LAKE_3_4 = ('shore point: the lake detour to hydra groups 3/4 (12207 on the lake floor, z -205/-206) dropped, '
+                     'a walk cannot reach them with swim off (marap-full6-1240 step 1157: way crosses liquid, depth 9.9 yd)')
+MP_FLOOR_ROWS = {
+    (0, 217): ('move', 0, 789.333, -213.333, -64.928, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 218): ('move', 0, 787.467, -208.800, -64.928, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 219): ('move', 0, 784.907, -201.546, -68.128, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 220): ('rest', 0, 784.907, -201.546, -68.128, 0.000, 0, 0, 1048576, 0, '',
+               'rest to the full lines before the pull (no fight forward past the stand)'),
+    (0, 221): ('move', 0, 784.907, -201.546, -68.128, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+    (0, 222): ('pull', 0, 804.199, -200.599, -77.066, 5.000, 0, 0, 8192, 0, '12224', 'pull 12224 pack (1) from a stand'),
+    (0, 223): ('move', 0, 784.267, -199.733, -68.928, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 224): ('move', 0, 784.533, -198.133, -69.728, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 225): ('move', 0, 788.267, -192.000, -72.928, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 226): ('move', 0, 805.547, -197.525, -76.390, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 227): ('rest', 0, 805.547, -197.525, -76.390, 0.000, 0, 0, 0, 0, '',
+               'rest to the ordinary lines first, 39 yd from lane 800543360'),
+    (0, 228): ('rest', 0, 805.547, -197.525, -76.390, 0.000, 0, 0, 1048576, 0, '',
+               'rest to the full lines before the patrol pull (no fight forward past the stand)'),
+    (0, 229): ('move', 0, 807.000, -224.000, -76.360, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+    (0, 230): ('pull', 0, 820.605, -234.961, -74.672, 5.000, 0, 0, 8192, 0, '12221',
+               'pull patrol (path 800543360) from the basin floor stand F (17.5 yd from its lap node, 31.7 yd from group 235, '
+               '12224 dead) (marap-full6-1240 step 221: the ledge stand 810.8 -253.2 never saw the floor, and the plain fallback '
+               'fought next to group 235)'),
+    (0, 231): ('wait_clear', 0, 807.000, -224.000, -76.360, 10.000, 0, 0, 0, 300, '',
+               'wait for the patrol (path 800543360): two laps'),
+    (0, 232): ('move', 0, 805.547, -197.525, -76.390, 0.000, 0, 0, 0, 0, '', 'approach path'),
+    (0, 233): ('rest', 0, 805.547, -197.525, -76.390, 0.000, 0, 0, 1048576, 0, '',
+               'rest to the full lines before the pull (no fight forward past the stand)'),
+    (0, 234): ('move', 0, 805.547, -197.525, -76.390, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+    (3, 250): ('move', 0, -23.200, -430.933, -194.795, 0.000, 0, 0, 0, 0, '', MP_FLOOR_LAKE_14_15),
+    (3, 251): ('move', 0, -23.200, -430.933, -194.795, 0.000, 0, 0, 0, 0, '', MP_FLOOR_LAKE_14_15),
+    (3, 252): ('move', 0, -23.200, -430.933, -194.795, 0.000, 0, 0, 0, 0, '', MP_FLOOR_LAKE_14_15),
+    (4, 31): ('move', 0, -23.200, -430.933, -194.795, 0.000, 0, 0, 0, 0, '', MP_FLOOR_LAKE_3_4),
+    (4, 32): ('move', 0, -23.200, -430.933, -194.795, 0.000, 0, 0, 0, 0, '', MP_FLOOR_LAKE_3_4),
+    (4, 33): ('move', 0, -23.200, -430.933, -194.795, 0.000, 0, 0, 0, 0, '', MP_FLOOR_LAKE_3_4),
+}
+MP_FLOOR_UNITS = {
+    (0, 222): ((0, 12224, 804.199, -200.599, -77.066, 'pack', ''),),
+    (0, 230): ((0, 12221, 822.136, -234.405, -74.588, 'pack', ''), (1, 12221, 817.915, -237.508, -74.518, 'pack', '')),
+}
+
+
+def test_maraudon_purple_floor_stand_lake(mig=None):
+    """TBF #1043, live run marap-full6-1240 (level 48, until step 1157 of 1512): the lane 800543360 patrol never came into shot
+    from the ledge stand 810.8 -253.2 (step 221 paused at 69 s; the stand is 14 yd above the basin floor and the lip hides it),
+    and the plain fallback re-pulled the pair mid-lane next to group 235 (two member deaths). The plan pulls 12224 first, then
+    walks to the floor stand F 807.0 -224.0 -76.36 (probed on the v16 mesh: snap 0.56 yd, complete hops to R and to the lap node)
+    17.5 yd from the lane's node and 31.7 yd from group 235. Leg 3 seq 250-252 and leg 4 seq 31-33 detoured into the lake to two
+    12207 spawns on the lake floor (z -205/-209, 10+ yd under the surface): swim off, so the steps pause on liquid. Both detours
+    become their shore point and their four unit rows go. 6 legs, 1513 steps, 135 pull groups, 393 unit rows; idempotent."""
+    errors = []
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_FLOOR_STAND_LAKE)
+    if not os.path.exists(mig):
+        return [f'{os.path.basename(mig)} is missing']
+    text = open(mig, encoding='utf-8').read()
+    code = '\n'.join(l for l in text.splitlines() if not l.startswith('--'))
+    if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
+            set(re.findall(r"^\('(\w+)', (\d+), ", code, re.M)) != {('maraudon_purple', str(leg)) for leg in (0, 3, 4)}:
+        errors.append('the migration writes rows of another plan or leg than maraudon_purple legs 0, 3 and 4')
+    if set(re.findall(r"(?:INSERT INTO|DELETE FROM) `(\w+)`", code)) != {'ai_dungeon_step', 'ai_dungeon_step_unit'}:
+        errors.append('the migration writes another table than the step and unit rows')
+    steps, units = final_plan('maraudon_purple')
+    base, base_units = final_plan('maraudon_purple', skip='floor_stand_lake')
+
+    def sig(r):
+        return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
+                round(float(r['radius']), 3), int(r['item']), int(r['param']), int(r['flags']), int(r['timeout_s']),
+                str(r['entries']), str(r['comment']))
+
+    for key, want in MP_FLOOR_ROWS.items():
+        row = steps.get(key)
+        got = None if row is None else sig(row)
+        if got != want:
+            errors.append(f'leg {key[0]} seq {key[1]} is {got}, want {want}')
+    for key in sorted(set(steps) | set(base)):
+        if key not in MP_FLOOR_ROWS and steps.get(key) != base.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed')
+    for key, want in MP_FLOOR_UNITS.items():
+        got = tuple(_mp_lane_unit(u) for u in sorted((u for u in units if (int(u['leg']), int(u['seq'])) == key),
+                                                     key=lambda u: int(u['idx'])))
+        if got != want:
+            errors.append(f'the unit rows of leg {key[0]} seq {key[1]} are {got}, want {want}')
+    for leg, seqs in ((3, (250, 251, 252)), (4, (31, 32, 33))):
+        left = [u for u in units if int(u['leg']) == leg and int(u['seq']) in seqs]
+        if left:
+            errors.append(f'the dropped lake detour of leg {leg} still has unit rows: {left}')
+    rewritten = set(MP_FLOOR_ROWS) | {(0, 235)}
+    kept = lambda u: (int(u['leg']), int(u['seq'])) not in rewritten
+    order = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    if sorted((u for u in units if kept(u)), key=order) != sorted((u for u in base_units if kept(u)), key=order):
+        errors.append('a unit row outside the rewritten rows changed')
+    for leg in sorted({k[0] for k in steps}):
+        seqs = sorted(k[1] for k in steps if k[0] == leg)
+        if seqs != list(range(len(seqs))):
+            errors.append(f'leg {leg} seq is not 0..n-1')
+    legs = len({k[0] for k in steps})
+    pulls = sum(1 for s in steps.values() if s['kind'] == 'pull')
+    counts = (legs, len(steps), pulls, len(units))
+    if counts != (6, 1513, 135, 393):
+        errors.append(f'the plan has {counts} (legs, steps, pulls, units), not (6, 1513, 135, 393)')
+    head = header_counts(mig, 'maraudon_purple')
+    if head != counts:
+        errors.append(f'the header counts {head} are not the rows {counts}')
+    # the floor stand F: near the patrol's lap node, well clear of group 235
+    if tuple(round(v, 3) for v in _mp_xyz(steps[(0, 229)])) != MP_FLOOR_STAND:
+        errors.append(f"leg 0 seq 229 is not the probed floor stand {MP_FLOOR_STAND}")
+    for row in (steps[(0, 231)],):
+        if tuple(round(v, 3) for v in _mp_xyz(row)) != MP_FLOOR_STAND:
+            errors.append('the wait_clear is not on the floor stand')
+    if steps[(0, 229)]['kind'] != 'move' or steps[(0, 230)]['kind'] != 'pull' \
+            or int(steps[(0, 230)]['flags']) != 8192 or steps[(0, 230)]['entries'] != '12221':
+        errors.append('leg 0 seq 229 is not a plain move directly before the stand pull of the patrol')
+    got = sorted((int(u['entry']),) + tuple(round(float(u[c]), 3) for c in 'xyz')
+                 for u in units if (int(u['leg']), int(u['seq'])) == (0, 235))
+    want = sorted((12221,) + point for point in MP_FLOOR_GROUP_235.values())
+    if got != want:
+        errors.append(f'the group 235 unit rows of leg 0 seq 235 are {got}, not the five 12221 spawns {want}')
+    for guid, point in MP_FLOOR_GROUP_235.items():
+        d = math.dist(MP_FLOOR_STAND, point)
+        if d < 25.0:
+            errors.append(f'the floor stand is {d:.1f} yd 3D from group 235 unit {guid} (want 25 or more)')
+    d = math.dist(MP_FLOOR_STAND, MP_FLOOR_LANE_NODE)
+    if d > 28.5:
+        errors.append(f'the floor stand is {d:.1f} yd 3D from lane node {MP_FLOOR_LANE_NODE} (want 28.5 or less)')
+    # the changed rows bring no clearance error
+    span = PC.scope_rows((0, 217, 235), (3, 249, 254), (4, 30, 35))
+    for f in PC.clearance_findings(steps, units, 349, scope=span):
+        if f.level == 'error':
+            errors.append(f'the final plan carries a clearance error on leg {f.leg} seq {f.seq}: {f.text}')
     # idempotent, and the file on the plan without it is the final plan
     rows1, units1 = apply_migration(base, base_units, text, 'maraudon_purple', source=os.path.basename(mig))
     rows2, units2 = apply_migration(rows1, units1, text, 'maraudon_purple', source=os.path.basename(mig))
@@ -6521,6 +6670,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_purple_rests_ambush_stand()
     print('maraudon purple rests ambush stand:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_purple_floor_stand_lake()
+    print('maraudon purple floor stand lake:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
