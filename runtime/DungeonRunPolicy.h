@@ -2919,12 +2919,12 @@ inline bool FrozenMember(const Facts& f, const std::string& name)
 inline std::uint32_t WipeDead(const Facts& f);
 inline std::uint32_t RunDeaths(const Facts& f);
 inline bool WipeLevel(const Facts& f, std::uint32_t dead);
-void std::uint32_t PartyDead(const Facts& f);
+std::uint32_t PartyDead(const Facts& f);
 inline bool PartyAllDead(const Facts& f);
 inline bool LivingPlayer(const Facts& f);
 struct Run;
-void void LosPullEnd(Run& r, const std::string& why);
-void bool LosPullKeepsHold(const Run& r);
+void LosPullEnd(Run& r, const std::string& why);
+bool LosPullKeepsHold(const Run& r);
 inline bool WindowWipe(const Run& r, const Facts& f);
 inline bool PartyGathered(const Facts& f);
 inline bool WipeReturnDecided(const Run& r);

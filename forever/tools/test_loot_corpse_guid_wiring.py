@@ -177,7 +177,7 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("LootCorpseRejected(r, s, f.taskText, !LootCorpseGoneText(f.taskText))", task)
         self.assertLess(task.index("LootCorpseUnusableText(f.taskText)"), task.index("GoneIsDone(&s, f.taskText)"),
             "the plan point is searched before gone-is-done counts the row")
-        refused_fn = function_body(POLICY, r"inline void OrderRefused\(")
+        refused_fn = function_body(POLICY, r"TB_RUN_FN void OrderRefused\(")
         self.assertIn("r.lootOrderCorpseGuid && LootCorpseUnusableText(answer)", refused_fn, "a refused guid is read too")
         self.assertIn("LootCorpseRejected(r, *s, answer, !LootCorpseGoneText(answer))", refused_fn)
 
