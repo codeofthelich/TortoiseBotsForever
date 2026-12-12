@@ -1589,6 +1589,18 @@ struct StandPullOwnObs
 {
     std::uint64_t formation = 0;
     bool alive = false;
+    // The spawn's own body (the map holds it): alive, carrying a stealth or invisibility aura (IsStealthed), in combat. A
+    // formation of stealthed bodies is unpullable (Pullable), so StandPullStealthedPass passes the row instead of waiting.
+    bool bodyAlive = false;
+    bool stealthed = false;
+    bool inCombat = false;
+    // The whole formation, read by the host over every loaded member of the creature's group (not only the row's own
+    // spawns): at least one alive, every alive one stealthed or invisible, none in combat. False is "not so, or not known":
+    // an escort the row does not list that stands visible keeps the formation out of Facts::standPullOwnStealthed.
+    bool formationStealthed = false;
+    // An own spawn with no body on the map and no respawn pending (its grid is not loaded): not read. No formation of the
+    // row is listed stealthed while one is, since its members may be visible (FillStandPullOwn).
+    bool unread = false;
 };
 
 // One indexed spawn near a stand-pull pull row (SpawnsAroundOnMap): its id, entry and spawn point.
@@ -1649,9 +1661,30 @@ inline bool UnseenStandPullRead(const DungeonRun::Run& r, ai::PlanStep const* st
 
 // Facts::standPullOwnRead (every formation of the row's spawns, alive or dead) and Facts::standPullOwnAlive (those with
 // a member alive), each once; 0 (not read) is skipped. ScopeStandPullFacts keeps the pack's formations by the first, and
-// StandPullAwayWait holds the row (never "pack cleared") while one of the second is alive out of the read.
+// StandPullAwayWait holds the row (never "pack cleared") while one of the second is alive out of the read. Facts::
+// standPullOwnStealthed: the alive formations whose every alive body of the row's own spawns carries a stealth or
+// invisibility aura and none is in combat, and so does every other alive member of its group (StandPullOwnObs::
+// formationStealthed; a member the row does not list counts: unknown is not stealthed; nor does an own spawn with no body read, StandPullOwnObs::unread) (Dire Maul West's gallery Spectres, Greater Invisibility 16380): the row cannot
+// pull them, and StandPullStealthedPass passes it. A formation with no alive body read is never in it.
 inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
 {
+    bool anyUnread = false;
+    for (StandPullOwnObs const& o : seen)
+        anyUnread = anyUnread || o.unread;
+    for (StandPullOwnObs const& o : seen)
+    {
+        // The formation's own read (formationStealthed: every configured member accounted for, the living ones stealthed and out
+        // of combat) is the evidence, whether the observed body lives, is a loaded corpse or stands in for a despawned one.
+        if (anyUnread || !o.formation || !o.alive)
+            continue;
+        bool all = true;
+        for (StandPullOwnObs const& m : seen)
+            if (m.formation == o.formation && !m.formationStealthed)
+                all = false;
+        if (all && std::find(f.standPullOwnStealthed.begin(), f.standPullOwnStealthed.end(), o.formation) ==
+                f.standPullOwnStealthed.end())
+            f.standPullOwnStealthed.push_back(o.formation);
+    }
     for (StandPullOwnObs const& o : seen)
     {
         if (!o.formation)
@@ -1674,6 +1707,15 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
 constexpr std::uint32_t kHurtPartyWindowMs = 5000;
 constexpr std::uint32_t kHurtWatchMs = 10000;
 constexpr std::uint32_t kHurtPruneEveryMs = 1000;
+
+// The configured-formation member index (TbRunFacts.cpp FormationMemberIndex) is a snapshot of the core's formation data, which a
+// GM edit (`.npc add formation`) changes at run time and no counter announces. It is rebuilt when it is older than this, or when
+// the spawn data changed size since it was built, so a visible escort added later is read within the bound.
+constexpr std::uint64_t kFormationIndexMaxAgeMs = 15000;
+inline bool FormationIndexStale(bool built, std::uint64_t nowMs, std::uint64_t builtMs, std::size_t nowSpawns, std::size_t builtSpawns)
+{
+    return !built || nowSpawns != builtSpawns || nowMs - builtMs >= kFormationIndexMaxAgeMs;
+}
 constexpr std::size_t kHurtLogKeep = 512;
 
 // The hook's lock-free first gate: true while some instance is armed. A hit is noted only through a true Active (the hook does

@@ -2536,6 +2536,9 @@ struct Facts
     // the read's range, and after the member in the radius died).
     std::vector<std::uint64_t> standPullOwnRead;
     std::vector<std::uint64_t> standPullOwnAlive; // ... those of them with that creature alive
+    // ... and those of the alive ones whose every alive body of the row's own spawns is stealthed or invisible and none in
+    // combat (fx::FillStandPullOwn): unpullable; StandPullStealthedPass passes the row.
+    std::vector<std::uint64_t> standPullOwnStealthed;
 
     // The pack-cleared gate (AiPlayerbot.DungeonRunPackClearMarginYd; 0: off, every list below empty).
     std::vector<UnitFact> packResidue; // living units of a pull step's entries outside its radius, 2D within
@@ -25503,6 +25506,92 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     return true;
 }
 
+// A stand-pull pull row whose own pack is stealthed or invisible is unpullable (Pullable: IsStealthed; Dire Maul West's
+// gallery Spectres carry Greater Invisibility 16380, recast every 16 s out of combat), so the stand pull would wait the
+// gate's 600 s (StandPullAwayWait for a formation alive out of sight) and then pause. The decision (pure, no side effects):
+// the row is passed like a stealthed pack the party walks through (the plain pack row's "walked through a stealthed pack")
+// when
+// - nothing is in combat (Facts::anyInCombat; and no unit of the row's fight record holds it, StepFightUnitsHold; the glue also leaves a formation with a body in combat out of
+//   Facts::standPullOwnStealthed), the row is no boss row (no plan boss among its entries: a stealthed boss is the boss
+//   rules'), and nothing pullable is listed (a unit of the pack in the read that the gate can still pull goes first);
+// - at least one own formation is alive out of the read (the away formations, as StandPullAwayWait picks them), and EVERY
+//   one of them is in Facts::standPullOwnStealthed, and so is every listed alive own formation (a visible evading one keeps
+//   the row). One visible (or not read as stealthed) away formation keeps the wait on
+//   it: the stealth of another is no sign it will come. A formation whose stealth dropped is no longer in the list, so the
+//   wait (and its clock, Run::standPullMs, which is never reset here) goes on as before.
+// A formation that later joins a fight is fought as a joiner as before (no pass is recorded against it: nothing is put in
+// Run::passed). `why` names what decided.
+inline bool StepFightUnitsHold(Run const& r, Facts const& f); // defined below (the row's fight record)
+inline bool StandPullStealthedDecision(const Run& r, const Facts& f, std::string* why = nullptr)
+{
+    if (!StandPullPullRow(r) || f.anyInCombat || f.standPullOwnStealthed.empty())
+        return false;
+    // A survivor of a fight this row engaged (Facts::stepFightUnits, alive and still the row's to kill) is no idle stealthed
+    // unit: the row's fight hold (StepFightHoldTick: re-pull, pause) owns it, never this pass.
+    if (StepFightUnitsHold(r, f))
+        return false;
+    // Only from the stand, with the creature scan the stand's read enables (UnseenStandPullRead): off it (after a summon or a
+    // resume) the empty target lists are no evidence that nothing is pullable, and the gate's walk back comes first. An authored
+    // ambush row still owes its walk-through (the plain pack row's rule) before anything passes it.
+    if (!f.leadAlive)
+        return false;
+    {
+        const PlanStep* const stand = StandPullStand(r, *Current(r));
+        if (!stand || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand->x, stand->y, stand->z) > kHoldReturnYd)
+            return false;
+    }
+    if ((Current(r)->flags & ai::kPlanFlagAmbush) && !r.walkedThrough)
+        return false;
+    const PlanStep* const s = Current(r);
+    bool boss = s && PlanBossEntry(r, s->entry);
+    if (s)
+        for (std::uint32_t entry : s->entries)
+            boss = boss || PlanBossEntry(r, entry);
+    if (boss)
+        return false;
+    for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+        for (const UnitFact& u : *list)
+            if (Pullable(r, u))
+                return false;
+    std::size_t away = 0;
+    std::string named;
+    for (std::uint64_t formation : f.standPullOwnAlive)
+    {
+        if (!formation)
+            continue;
+        bool listed = false;
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& u : *list)
+                listed = listed || (u.formation == formation && !r.passed.count(u.guid));
+        // Positive stealth evidence for EVERY living own formation, listed or away: a visible one in the read (even one not
+        // pullable right now, evading and due back) keeps the row, whatever else is stealthed.
+        if (std::find(f.standPullOwnStealthed.begin(), f.standPullOwnStealthed.end(), formation) ==
+            f.standPullOwnStealthed.end())
+            return false;
+        if (listed)
+            continue;
+        ++away;
+        named += (named.empty() ? "" : ", ") + GuidArg(formation);
+    }
+    if (!away)
+        return false;
+    if (why)
+        *why = named;
+    return true;
+}
+
+// The stand-pull gate's pass for a stealthed own formation (StandPullStealthedDecision): the row is done, noted as a
+// stealthed pass ("walked through a stealthed pack"). True: the row was passed this tick (the caller returns).
+inline bool StandPullStealthedPass(Run& r, const Facts& f)
+{
+    std::string named;
+    if (!StandPullStealthedDecision(r, f, &named))
+        return false;
+    NextStep(r, "walked through a stealthed pack (stand pull: the pack's formation " + named +
+                    " is stealthed or invisible, so nothing of it can be pulled; not waited for)");
+    return true;
+}
+
 // The clearance of a stand-pull pull row: its `param` in yd, 0 the default, never past what the glue lists.
 inline float StandPullClearYd(const PlanStep& s)
 {
@@ -26804,6 +26893,9 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 noWalkCeilingDue = noWalkCeilingDue || Pullable(r, u);
     if (!f.seen && s.kind == PlanStepKind::Pull && StandPullPullRow(r) && !f.anyInCombat)
     {
+        // The pack's own formation is stealthed (unpullable) and out of the read: pass the row, never the 600 s wait and pause.
+        if (StandPullStealthedPass(r, f))
+            return;
         // An active straggler try goes on (the tank walks off the stand to the patrol's loop point, so the distance says
         // nothing): it is served by the gate below, never cut by the approach (#1028).
         // An own formation alive out of sight whose wait is ending (the cap tick returned 'waiting'; a lap wait past 600 s
@@ -27161,6 +27253,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     {
         // Cleared, or a patroller to wait for (NotYet): WaitForPatroller decides. Residue is pulled first.
         if (PackResidueTick(r, f, s, dt, order))
+            return;
+        if (StandPullStealthedPass(r, f))
             return;
         if (StandPullAwayWait(r, f, dt, &order))
         {

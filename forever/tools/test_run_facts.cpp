@@ -142,6 +142,8 @@ struct Mob
     bool critter = false;
     bool spectator = false; // stands near the pull but never joins the fight: the skipped pack of the same entry
     bool packSpawn = false; // one of the step's own unit rows matched to a spawn: the pack-clear hold reads it
+    bool stealthed = false; // carries a stealth or invisibility aura (the gallery Spectres' Greater Invisibility 16380)
+    bool inCombat = false;  // the creature itself is in combat
     bool spawnLoaded = true; // false: no creature stands on the spawn (its body is gone)
     bool respawnPending = false; // ... and the map says it is waiting to respawn
     // a wait_clear guard: the creature's own DB spawn (the row guards that spawn wherever the creature has walked)
@@ -381,6 +383,46 @@ public:
     {
         for (Mob const& m : mobs)
         {
+            if (m.packSpawn && !m.spawnLoaded && !m.respawnPending)
+            {
+                // No body and no respawn pending: the host's unread own spawn (its grid is not loaded)
+                spawnIds.push_back(std::uint32_t(m.handle));
+                fx::StandPullOwnObs unread;
+                unread.unread = true;
+                out.push_back(unread);
+                continue;
+            }
+            if (m.packSpawn && !m.spawnLoaded && m.respawnPending)
+            {
+                // Dead, body despawned (respawn pending): the host reads its configured formation (ReadFormationStealth); a
+                // living member of it that is visible or not loaded blocks the pass, the way an unread spawn does.
+                spawnIds.push_back(std::uint32_t(m.handle));
+                bool visibleOrUnknown = false;
+                for (Mob const& other : mobs)
+                    if (&other != &m && (other.formation ? other.formation : other.handle) == (m.formation ? m.formation : m.handle))
+                        visibleOrUnknown = visibleOrUnknown || (!other.spawnLoaded ? !other.respawnPending
+                                                                                    : other.alive && (!other.stealthed || other.inCombat));
+                bool anyAliveStealthed = false;
+                for (Mob const& other : mobs)
+                    if (&other != &m && other.spawnLoaded && other.alive &&
+                        (other.formation ? other.formation : other.handle) == (m.formation ? m.formation : m.handle))
+                        anyAliveStealthed = true;
+                if (visibleOrUnknown)
+                {
+                    fx::StandPullOwnObs unread;
+                    unread.unread = true;
+                    out.push_back(unread);
+                }
+                else if (anyAliveStealthed)
+                {
+                    // Every living member stealthed: observed through one of them (CoreStepWorld::StandPullOwn's despawn branch)
+                    fx::StandPullOwnObs o;
+                    o.formation = m.formation ? m.formation : m.handle;
+                    o.alive = o.bodyAlive = o.stealthed = o.formationStealthed = true;
+                    out.push_back(o);
+                }
+                continue;
+            }
             if (!m.packSpawn || !m.spawnLoaded)
                 continue;
             spawnIds.push_back(std::uint32_t(m.handle));
@@ -389,6 +431,26 @@ public:
                 formationSpawnIds.push_back(m.formationSpawn);
             fx::StandPullOwnObs o;
             o.formation = m.formation ? m.formation : m.handle;
+            o.bodyAlive = m.alive;
+            o.stealthed = m.stealthed;
+            o.inCombat = m.inCombat;
+            // The whole formation, escorts the row does not list included (the host's FormationAllStealthed).
+            bool anyAlive = false, allStealth = true;
+            for (Mob const& other : mobs)
+            {
+                if ((other.formation ? other.formation : other.handle) != o.formation)
+                    continue;
+                if (!other.spawnLoaded)
+                {
+                    allStealth = allStealth && other.respawnPending; // no body, no respawn pending: unknown, not stealthed
+                    continue;
+                }
+                if (!other.alive)
+                    continue;
+                anyAlive = true;
+                allStealth = allStealth && other.stealthed && !other.inCombat;
+            }
+            o.formationStealthed = anyAlive && allStealth;
             for (Mob const& other : mobs)
                 o.alive = o.alive || (other.alive && (other.formation ? other.formation : other.handle) == o.formation);
             out.push_back(o);
@@ -1973,6 +2035,154 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         if (!holds || old.step != 2)
             failures.push_back("#942 r7: the own group away must hold the row at the stand (unfilled: pack cleared); got '" +
                 order + "' (" + held.note + "), unfilled step " + std::to_string(old.step));
+        // (b2) The same formation stealthed (the gallery Spectres, Greater Invisibility 16380): the read lists it in
+        // Facts::standPullOwnStealthed only while every alive body of the row's own spawns is stealthed and none is in
+        // combat, and the row is then passed ("walked through a stealthed pack") instead of the 600 s wait and its pause.
+        {
+            auto readStealth = [&](bool riderStealth, bool batStealth, bool batCombat, Run& out)
+            {
+                out = Start(&pullPlan, 1);
+                ScriptWorld w2;
+                w2.Prepare(out);
+                Mob r2 = rider, b2 = bat;
+                r2.stealthed = riderStealth;
+                b2.stealthed = batStealth;
+                b2.inCombat = batCombat;
+                w2.mobs = {r2, b2};
+                w2.x = stand.x; w2.y = stand.y; w2.z = stand.z;
+                Facts rf;
+                fx::ReadStepFacts(rf, out, lead, probe, w2);
+                return rf;
+            };
+            // A visible escort of the same formation that the row does not list (no pack spawn, so no own observation): the
+            // formation is not stealthed whatever the listed bodies carry (partial observation = unknown = the wait as before).
+            Run escortR;
+            Facts escortFacts;
+            {
+                escortR = Start(&pullPlan, 1);
+                ScriptWorld w3;
+                w3.Prepare(escortR);
+                Mob r3 = rider, b3 = bat, escort = rider;
+                r3.stealthed = b3.stealthed = true;
+                escort.handle = 90; escort.packSpawn = false; escort.stealthed = false; escort.x = pull.x + 3.0f;
+                w3.mobs = {r3, b3, escort};
+                w3.x = stand.x; w3.y = stand.y; w3.z = stand.z;
+                fx::ReadStepFacts(escortFacts, escortR, lead, probe, w3);
+            }
+            // A mixed pack: the loaded stealthed formation and an own spawn the map has no body for (grid not loaded, no respawn
+            // pending): unread is not stealthed, the wait as before. A dead one (respawn pending) is accounted for.
+            Run unreadR, deadR;
+            Facts unreadFacts, deadFacts;
+            for (bool pending : {false, true})
+            {
+                Run& run = pending ? deadR : unreadR;
+                run = Start(&pullPlan, 1);
+                ScriptWorld w4;
+                w4.Prepare(run);
+                Mob r4 = rider, b4 = bat, far = rider;
+                r4.stealthed = b4.stealthed = true;
+                far.handle = 95; far.formation = 0x77; far.formationSpawn = 7003; far.packSpawn = true; far.spawnLoaded = false;
+                far.respawnPending = pending;
+                w4.mobs = {r4, b4, far};
+                w4.x = stand.x; w4.y = stand.y; w4.z = stand.z;
+                fx::ReadStepFacts(pending ? deadFacts : unreadFacts, run, lead, probe, w4);
+            }
+            // A configured member of the formation that is not loaded (an escort outside the row's spawn list, no body, no respawn
+            // pending) is unknown: the loaded stealthed bodies do not make the formation stealthed. With its respawn pending it is
+            // dead and accounted for.
+            Run unloadedR, deadEscortR;
+            Facts unloadedFacts, deadEscortFacts;
+            for (bool pending : {false, true})
+            {
+                Run& run = pending ? deadEscortR : unloadedR;
+                run = Start(&pullPlan, 1);
+                ScriptWorld w5;
+                w5.Prepare(run);
+                Mob r5 = rider, b5 = bat, gone = rider;
+                r5.stealthed = b5.stealthed = true;
+                gone.handle = 96; gone.packSpawn = false; gone.spawnLoaded = false; gone.respawnPending = pending;
+                w5.mobs = {r5, b5, gone};
+                w5.x = stand.x; w5.y = stand.y; w5.z = stand.z;
+                fx::ReadStepFacts(pending ? deadEscortFacts : unloadedFacts, run, lead, probe, w5);
+            }
+            // A despawned corpse (an own spawn, respawn pending) of formation 0x77 whose escort stands visible outside the read, and a
+            // second formation (0x3e) fully stealthed: the escort's formation is not accounted for, so the row is not passed. With the
+            // escort stealthed too, the pass stands.
+            Facts corpseFacts[2];
+            for (int stealthEscort = 0; stealthEscort < 2; ++stealthEscort)
+            {
+                Run run = Start(&pullPlan, 1);
+                ScriptWorld w6;
+                w6.Prepare(run);
+                Mob r6 = rider, b6 = bat, corpse = rider, escort = rider;
+                r6.stealthed = b6.stealthed = true;
+                corpse.handle = 97; corpse.formation = 0x77; corpse.formationSpawn = 7004; corpse.packSpawn = true;
+                corpse.spawnLoaded = false; corpse.respawnPending = true; corpse.alive = false;
+                escort.handle = 98; escort.formation = 0x77; escort.packSpawn = false; escort.stealthed = stealthEscort == 1;
+                escort.x = pull.x + 4.0f;
+                w6.mobs = {r6, b6, corpse, escort};
+                w6.x = stand.x; w6.y = stand.y; w6.z = stand.z;
+                fx::ReadStepFacts(corpseFacts[stealthEscort], run, lead, probe, w6);
+            }
+            // A single formation whose only row-owned spawn is dead and whose surviving escort is stealthed and outside the pull
+            // read: the same pass evidence while the corpse is still loaded and after it despawned (respawn pending).
+            Facts survivorFacts[2];
+            for (int despawned = 0; despawned < 2; ++despawned)
+            {
+                Run run = Start(&pullPlan, 1);
+                ScriptWorld w7;
+                w7.Prepare(run);
+                Mob corpse = rider, escort = rider;
+                corpse.handle = 99; corpse.formation = 0x88; corpse.formationSpawn = 7005; corpse.packSpawn = true; corpse.alive = false;
+                corpse.spawnLoaded = despawned == 0; corpse.respawnPending = despawned == 1;
+                escort.handle = 100; escort.formation = 0x88; escort.packSpawn = false; escort.stealthed = true; escort.x = pull.x + 4.0f;
+                w7.mobs = {corpse, escort};
+                w7.x = stand.x; w7.y = stand.y; w7.z = stand.z;
+                fx::ReadStepFacts(survivorFacts[despawned], run, lead, probe, w7);
+            }
+            // The member snapshot is bounded: a fresh one stands, one past kFormationIndexMaxAgeMs or over spawn data of another size
+            // (a visible escort added by a GM after it was built) is rebuilt, and never-built is stale.
+            bool const indexBounded = fx::FormationIndexStale(false, 0, 0, 10, 10) &&
+                !fx::FormationIndexStale(true, 5000, 1000, 10, 10) &&
+                fx::FormationIndexStale(true, 1000 + fx::kFormationIndexMaxAgeMs, 1000, 10, 10) &&
+                fx::FormationIndexStale(true, 2000, 1000, 11, 10);
+            if (!indexBounded)
+                failures.push_back("the formation member snapshot must be rebuilt when old or when the spawn data changed size");
+            Run allR, someR, combatR;
+            Facts const all = readStealth(true, true, false, allR);
+            Facts const some = readStealth(true, false, false, someR);
+            Facts const combat = readStealth(true, true, true, combatR);
+            bool const listed = all.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && some.standPullOwnStealthed.empty() &&
+                combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty() && escortFacts.standPullOwnStealthed.empty() &&
+                escortFacts.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} &&
+                unloadedFacts.standPullOwnStealthed.empty() && corpseFacts[0].standPullOwnStealthed.empty() &&
+                survivorFacts[0].standPullOwnStealthed == std::vector<std::uint64_t>{0x88} &&
+                survivorFacts[1].standPullOwnStealthed == std::vector<std::uint64_t>{0x88} &&
+                corpseFacts[1].standPullOwnStealthed == std::vector<std::uint64_t>{0x3e, 0x77} && deadEscortFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} &&
+                unreadFacts.standPullOwnStealthed.empty() && deadFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e};
+            auto carry = [&](Facts const& read, bool seen)
+            {
+                Facts g = pullFacts(22.0f, false); // the lead's own facts at the stand, the row's own read laid over them
+                g.units.clear();
+                g.seen = seen;
+                g.standPullOwnRead = read.standPullOwnRead;
+                g.standPullOwnAlive = read.standPullOwnAlive;
+                g.standPullOwnStealthed = read.standPullOwnStealthed;
+                return g;
+            };
+            Facts g = carry(all, false);
+            DungeonRun::ScopeStandPullFacts(allR, g);
+            Tick(allR, g, kTickMs);
+            bool const passed = allR.step == 2 && allR.note.find("walked through a stealthed pack") != std::string::npos;
+            Facts h = carry(some, false);
+            DungeonRun::ScopeStandPullFacts(someR, h);
+            Tick(someR, h, kTickMs);
+            bool const waits = someR.step == 1 && someR.state == State::Running;
+            if (!listed || !passed || !waits)
+                failures.push_back("a stealthed own formation must be read (all bodies stealthed, none in combat) and passed, a "
+                                   "half-stealthed one waited for; got listed " + std::to_string(listed) + " passed " +
+                                   std::to_string(passed) + " (" + allR.note + ") waits " + std::to_string(waits));
+        }
         // (c) The other patrols.
         Facts pf = pullFacts(22.0f, true);
         pf.units.front().formation = 0x3e;
