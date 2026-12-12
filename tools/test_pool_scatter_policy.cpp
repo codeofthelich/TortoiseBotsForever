@@ -112,7 +112,7 @@ int main()
     CHECK(!ai::IsNoLevellingZone(0));
     CHECK(!ai::IsNoLevellingZone(12));
 
-    // A misplaced pool bot: the zone is ten or more levels below it, or it stands on an island start at 10+.
+    // A misplaced pool bot: the zone is ten or more levels below it, or it stands on an island start at any level.
     CHECK(PoolBotZoneMisplaced(30, 40, true));
     CHECK(PoolBotZoneMisplaced(31, 40, false));    // island: the level never decides
     CHECK(!PoolBotZoneMisplaced(31, 40, true));
@@ -123,7 +123,9 @@ int main()
     CHECK(!PoolBotZoneMisplaced(6, 15, true));     // nine above is not "far below"
     CHECK(!PoolBotZoneMisplaced(60, 60, true));
     CHECK(PoolBotZoneMisplaced(1, 10, false));     // island start, scatter floor
-    CHECK(!PoolBotZoneMisplaced(1, 9, false));     // below the floor the racial start is home
+    CHECK(PoolBotZoneMisplaced(1, 9, false));      // island below the floor: no way off, no way to level to it
+    CHECK(PoolBotZoneMisplaced(1, 1, false));      // a fresh island bot is rescued too
+    CHECK(!PoolBotZoneMisplaced(6, 9, true));      // mainland below the floor: the racial start keeps its quests
     CHECK(PoolBotZoneMisplaced(0, 60, false));
 
     // The correction moves one free, idle pool bot, and nothing else: a master, an alt, a pin, a fight, a trip, an
