@@ -27329,74 +27329,6 @@ static void TestStrandedJoinRefusalIsPerSpot()
     }
 }
 
-// Codex r3 12-12: the party's spot taking the glue's read slot spends the original landing's wait; the landing is asked for
-// again during the hold, so a patrol that walks off it after the party scan started frees it.
-static void TestStrandedLandingIsReadAgainAfterAPartyScan()
-{
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
-        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
-        Step(PlanStepKind::Rest)};
-    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
-    MemberFact a = Mem("Aaa", 0);
-    a.x = -400.0f;
-    a.y = 120.0f;
-    a.z = -172.9f;
-    a.yd = 100.0f;
-    f.members = {f.members[0], a};
-    auto hostile = [](Facts& g, float x, float y, float z)
-    {
-        StandPackReach mob;
-        mob.x = x;
-        mob.y = y;
-        mob.z = z;
-        mob.reachYd = 20.0f;
-        g.rescueRead = true;
-        g.rescueReadX = x;
-        g.rescueReadY = y;
-        g.rescueReadZ = z;
-        g.rescueReach = {mob};
-    };
-    // The glue answers whatever the run asked for the tick before: the landing held at first (a patrol), the party's spot held
-    // too; once the patrol has walked off, the landing reads clear.
-    // Run: the patrol leaves the landing at tick `goneAt`: early (after the party's spot was read held), and late (after the last
-    // periodic scan of the hold: the scan the hold's end schedules still finds it clear before the pause).
-    for (std::uint32_t const goneAt : {6u, 38u})
-    {
-    Run r = Start(&plan, 2);
-    NoteCheckpoint(r, 0);
-    r.walkBack = true;
-    r.walkBackIdx = r.walkBackStart = 1;
-    r.strandDue = true;
-    r.strandIdx = 1;
-    r.rescueScanWanted = true;
-    r.rescueScanX = -422.4f;
-    r.rescueScanY = 82.4f;
-    r.rescueScanZ = -172.9f;
-    bool patrolGone = false;
-    std::string order;
-    bool landingAskedAgain = false;
-    for (std::uint32_t t = 0; t < 60 && order.empty() && r.state == State::Running; ++t)
-    {
-        Facts g = f;
-        if (r.rescueScanWanted)
-        {
-            bool const landing = r.rescueScanX == -422.4f && r.rescueScanY == 82.4f;
-            if (landing && patrolGone)
-                RescueReadAt(g, -422.4f, 82.4f, -172.9f);
-            else
-                hostile(g, r.rescueScanX, r.rescueScanY, r.rescueScanZ);
-            landingAskedAgain = landingAskedAgain || (landing && patrolGone);
-        }
-        patrolGone = patrolGone || t == goneAt;
-        order = Tick(r, g);
-    }
-    CHECK(landingAskedAgain);
-    CHECK(order.find("rescue ") == 0 && !r.strandParty);
-    CHECK(r.state == State::Running);
-    }
-}
-
 // Codex r5 12-12: a stationary cluster whose preferred member's spot reads held is not given up on: the next member's spot is read
 // (its own fresh scan) and joined when clear.
 static void TestStrandedJoinTriesTheNextMember()
@@ -27499,7 +27431,7 @@ static void TestStrandedJoinPassesOverAWetMember()
 }
 
 // Codex r7 12-12: a member's spot whose landing scan never answers (grids unloaded) is passed over for the next member, which is
-// scanned and joined when clear; the unreadable spot is probed again once the hold clears its list.
+// scanned and joined when clear.
 static void TestStrandedJoinPassesOverAnUnreadSpot()
 {
     Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
@@ -27519,11 +27451,12 @@ static void TestStrandedJoinPassesOverAnUnreadSpot()
     Run r = Start(&plan, 1);
     MemberGroup group;
     CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Aaa");
-    // The first member's scan never answers: the wait runs out.
+    // The first member's scan never answers: the wait runs out with no proven hold (Unread), and the member is
+    // passed over like a held one.
     PartyJoinRead jr = PartyJoinRead::Waiting;
     for (int i = 0; i < 8 && jr == PartyJoinRead::Waiting; ++i)
         jr = ReadPartyJoin(r, f, group, kTickMs);
-    CHECK(jr == PartyJoinRead::Held && !r.rescueJoinHeldWet && r.rescueJoinHeldBy.size() == 1);
+    CHECK(jr == PartyJoinRead::Unread && !r.rescueJoinHeldWet && r.rescueJoinHeldBy.size() == 1);
     // The next member is chosen, scanned, and joined once its spot reads clear.
     CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Bbb");
     CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Waiting);
@@ -74641,7 +74574,6 @@ int main()
     TestStrandedJoinTriesTheNextMember();
     TestStrandedJoinPassesOverAWetMember();
     TestStrandedJoinPassesOverAnUnreadSpot();
-    TestStrandedLandingIsReadAgainAfterAPartyScan();
     TestLeadGroundUnreadFlag();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();

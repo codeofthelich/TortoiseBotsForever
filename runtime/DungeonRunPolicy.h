@@ -3912,9 +3912,6 @@ struct Run
     std::vector<std::string> rescueJoinHeldBy;
     std::vector<float> rescueJoinHeldAt; // x, y, z of each such spot, three floats a member: a member that moved is a new spot
     bool rescueJoinHeldWet = false;      // the last such refusal was liquid, not hostiles (the pause says which)
-    // The landing's own re-reads during a hold: the join's scans take the glue's one read slot, so the landing the rescue
-    // was armed for is asked for again on the hold's cadence, and a patrol that walked off it leaves it usable.
-    std::uint32_t rescuePointRescans = 0;
     // ---- The rescue's lifecycle (RescueLife*: arm in RescueDue, scan, choose, execute in SendRescue, disarm on every exit) ----
     // armed: a rescue is in flight for rescuePlanName. The ONE clock (rescueClockMs, advanced once a tick by RescueLifeTick) times
     // every ask of the off-floor rescue's scans: the log of its asks (a spot is asked again only kRescueScanGapMs after its
@@ -5744,7 +5741,6 @@ inline void RescueLifeDisarm(Run& r)
     r.rescueJoinHeldBy.clear();
     r.rescueJoinHeldAt.clear();
     r.rescueJoinHeldWet = false;
-    r.rescuePointRescans = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.rescueHoldMs = 0;
@@ -23782,6 +23778,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // run after kRescueHoldMs.
     MemberGroup group;
     bool groupFound = !destChosen && held && !WipeSkip(r) && MemberGroupPoint(f, p.x, p.y, p.z, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt);
+    // Every member's own spot has been read held (or unread): the join still judges the nearest one, so its read is
+    // probed again on the rescue's own cadence instead of the whole join being given up until the pause.
+    if (!groupFound)
+        groupFound = !destChosen && held && !WipeSkip(r) && MemberGroupPoint(f, p.x, p.y, p.z, group);
     // The join is bounded by the plan. A party that stands before the run's start step is never joined: the lead bot
     // would be put back behind the placed run (ZG walk 35: the rescue of step 204 joined a party clustered at step
     // 17, before the placed start step 37, and it walked back up for about 9 minutes). The group is classified
@@ -23931,19 +23931,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         else
         {
             r.rescueHoldMs += dt;
-            // The landing's own read was spent when the party's spot took the glue's read slot (ReadPartyJoin): ask for it again, so
-            // a landing the patrol left is used instead of held until the pause.
-            if (r.rescueHoldMs >= (r.rescuePointRescans + 1) * kRescueJoinReprobeMs)
-            {
-                ++r.rescuePointRescans;
-                r.rescueJoinHeldBy.clear(); // a spot a patrol left is tried again, probed at once
-                r.rescueJoinHeldAt.clear();
-                r.rescueJoinHeldWet = false;
-                r.rescueJoinHeldMs = kRescueJoinReprobeMs;
-                r.rescueScanMs = 0;
-                r.rescueBackFrom = static_cast<std::size_t>(-1); // the earlier points' reads are spent: the landing asks again first
-            }
-            if (r.rescueHoldMs >= kRescueHoldMs + kRescueScanWaitMs)
+            if (r.rescueHoldMs >= kRescueHoldMs)
             {
                 Pause(r, "the stranded lead bot has nowhere safe to go: the point of step " +
                     std::to_string(r.strandIdx + 1) + " " + heldWhy + " and " +
