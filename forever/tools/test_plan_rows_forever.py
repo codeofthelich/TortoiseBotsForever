@@ -5012,8 +5012,10 @@ def test_blackrock_depths_r5_1212():
     for leg in (1, 9):
         hist = collections.Counter(int(m.group(1)) for e in errs if (m := re.match(rf'leg {leg} seq (\d+) ', e)))
         base_hist = collections.Counter(int(m.group(1)) for e in base_errs if (m := re.match(rf'leg {leg} seq (\d+) ', e)))
-        print(f'  brd r5 clearance leg {leg} per seq: ' + ', '.join(
-            f'{seq} {base_hist[seq]}->{hist[seq]}' for seq in sorted(set(hist) | set(base_hist)) if hist[seq] != base_hist[seq]))
+        changed_seq = [seq for seq in sorted(set(hist) | set(base_hist)) if hist[seq] != base_hist[seq]]
+        if changed_seq:
+            print(f'  brd r5 clearance leg {leg} per seq: '
+                  + ', '.join(f'{seq} {base_hist[seq]}->{hist[seq]}' for seq in changed_seq))
     if len(errs) > len(base_errs):
         problems.append(f'plan_clearance reports {len(errs)} errors, more than the {len(base_errs)} before the fix')
     for leg in legs:
@@ -5023,7 +5025,14 @@ def test_blackrock_depths_r5_1212():
     # idempotent, and the strings fit their columns
     again, again_units = apply_migration(before, before_units, text, 'blackrock_depths', source=os.path.basename(BRD_R5))
     if again != rows or as_map(again_units) != as_map(units):
-        problems.append('the migration run twice on the base plan writes other rows')
+        row_diff = [k for k in sorted(set(again) | set(rows)) if again.get(k) != rows.get(k)]
+        unit_diff = [k for k in sorted(set(as_map(again_units)) | set(as_map(units)))
+                     if as_map(again_units).get(k) != as_map(units).get(k)]
+        first = row_diff[0] if row_diff else None
+        detail = '' if first is None else ' ' + str({c: (again.get(first, {}).get(c), rows.get(first, {}).get(c))
+                                                    for c in set(again.get(first, {})) | set(rows.get(first, {}))
+                                                    if again.get(first, {}).get(c) != rows.get(first, {}).get(c)})
+        problems.append(f'the migration run twice on the base plan writes other rows: {row_diff[:2]} {unit_diff[:2]}{detail}')
     widths = world_varchar_widths()
     for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)", text, re.S):
         cols = [c.strip(' `') for c in m.group(2).split(',')]
