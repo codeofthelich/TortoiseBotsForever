@@ -31,7 +31,6 @@ namespace ai
 
         virtual void Reset() override
         {
-            Trigger::Reset();
             triggered = false;
         }
     private:

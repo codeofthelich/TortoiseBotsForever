@@ -54,8 +54,6 @@ void Queue::Push(ActionBasket *action)
                     basket->setSkipPrerequisites(queued->isSkipPrerequisites());
                     queued->setAction(nullptr);
                 }
-                basket->setOrigin(queued->getOrigin(), queued->getSource());
-                basket->setLastSeenTick(queued->getLastSeenTick());
             }
             delete queued->getAction();
             delete queued;
@@ -75,7 +73,6 @@ void Queue::Push(ActionBasket *action)
                     basket->setAction(action->getAction());
                     basket->setSkipPrerequisites(action->isSkipPrerequisites());
                 }
-                basket->setOrigin(action->getOrigin(), action->getSource());
             }
             // A fresh request (trigger, default, alternative, continuer)
             // re-arms the prerequisites. The skip mark only belongs to the
@@ -84,11 +81,6 @@ void Queue::Push(ActionBasket *action)
             // impossible) and a lower action such as follow ran instead.
             if (!action->isSkipPrerequisites())
                 basket->clearSkipPrerequisites();
-            // A trigger or default request that merges proves its condition is
-            // current even when it loses on relevance; it does not extend the
-            // entry's ms expiry, which stays the original request's cap.
-            if (OriginObservesWorld(action->getOrigin()))
-                basket->setLastSeenTick(action->getCreatedTick());
             if (basket->getAction() != action->getAction())
             {
                 ActionNode *actionNode = action->getAction();
@@ -154,11 +146,10 @@ int Queue::Size()
 void Queue::RemoveExpired()
 {
     std::list<ActionBasket*> expired;
-    uint32_t const nowMs = WorldTimer::getMSTime();
     for (std::list<ActionBasket*>::iterator iter = actions.begin(); iter != actions.end(); iter++)
     {
         ActionBasket* basket = *iter;
-        if (sPlayerbotAIConfig.expireActionTime && basket->isExpired(nowMs, sPlayerbotAIConfig.expireActionTime))
+        if (sPlayerbotAIConfig.expireActionTime && basket->isExpired(sPlayerbotAIConfig.expireActionTime / 1000))
             expired.push_back(basket);
     }
 
