@@ -65,6 +65,10 @@ endif()
 
 add_library(tortoisebots STATIC ${PRIVATE_SOURCES})
 
+# runtime/DungeonRunPolicy.h is ~43,000 lines of inline functions; the module gives each TU its types and the
+# declarations instead (runtime/DungeonRunApi.h/.gen.h) and compiles the body once, in host/run/TbRunPolicyBody.cpp.
+target_compile_definitions(tortoisebots PRIVATE TB_RUN_POLICY_SPLIT=1)
+
 target_include_directories(tortoisebots
   PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/forever/src
