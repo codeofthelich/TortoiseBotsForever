@@ -623,8 +623,12 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Codex r10 high: a core chase (MoveChase) plans and re-plans its own route; no start-time check reads it. ONE gate sits in front of
         # every branch of ChaseTo that starts or keeps a chase generator, and the per-tick supervision ends a chase that runs anyway.
         chase = body(self.MOVE, "bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)", "\n}\n")
-        gate = chase.index("if (ai::StandLeashCoreChaseHeld(ai, bot, obj))\n        return StandLeashGuardedChase(obj, distance);")
+        gate = chase.index("StandLeashCoreChaseHeld(ai, bot, chaseX, chaseY, chaseZ)")
         self.assertEqual(chase.count("StandLeashCoreChaseHeld("), 1)
+        # the gate's route is the offset the core pathfinds to, computed only for a leashed member (Codex r19)
+        self.assertIn("if (ai::StandLeashHoldsMember(ai, bot))", chase)
+        self.assertIn("obj->GetNearPoint(bot, chaseX, chaseY, chaseZ, distance, obj->ToAbsoluteAngle(angle));", chase)
+        self.assertLess(chase.index("obj->GetNearPoint("), gate)
         # every branch that starts, keeps or re-targets a chase, spline or jump is behind the gate (the far branch before it is a MoveTo,
         # guarded by MoveTo2's own judge)
         for branch in ("HoldChaseOutOfMagma(", "init.MovebyPath(pointsArray);", "mm.MoveChase((Unit*)obj);", "mm.MoveChase((Unit*)obj, distance, angle);",
@@ -652,8 +656,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("false, false, false, false, nullptr, true);", fn)                                  # supportWalkRouteGuard
         self.assertLess(fn.index("CHASE_MOTION_TYPE"), fn.index("MoveTo(obj->GetMapId()"))                        # a running chase ends first
         self.assertIn("mm.MoveIdle();", fn)
-        gate = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)", "\n}\n")
+        gate = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, float endX, float endY, float endZ)", "\n}\n")
         self.assertIn("StandLeashScanIdlePacks(ai, bot, &route, f.idlePackInRead, f.routeCrossesIdlePack, kStandLeashChaseSlackYd)", gate)
+        # Codex r19: the route ends at the move's own end point, never at the target's position
+        self.assertIn("WorldPosition const to(bot->GetMapId(), endX, endY, endZ);", gate)
+        self.assertIn("from.GetPathTo(to, bot)", gate)
 
     def test_supervision_ends_any_core_chase_each_tick(self):
         sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
@@ -677,7 +684,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_native_follow_is_gated_and_supervised_like_the_chase(self):
         # Codex r11 high 1 / Opus F4: the native follow plans its own route too.
         follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
-        gate = follow.index("if (ai::StandLeashCoreChaseHeld(ai, bot, target))\n        return StandLeashGuardedChase(target, distance, StandLeashSource::Follow);")
+        gate = follow.index("if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))")
+        # Codex r19: the gate asks the route to the follow slot the core walks to, not to the target's position
+        self.assertIn("StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ)", follow)
+        self.assertLess(follow.index("StandLeashFollowDestination("), gate)
         self.assertLess(gate, follow.index("mm.MoveFollow(target, distance, ChaseAngle(angle));"))
         self.assertLess(gate, follow.index("GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE"))   # a running follow ends too
         sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
@@ -729,13 +739,98 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Opus N2, N3
         follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
         edge = follow.index("StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow,")
-        self.assertLess(edge, follow.index("StandLeashCoreChaseHeld(ai, bot, target)"))
+        self.assertLess(edge, follow.index("StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ)"))
         sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
         self.assertIn("StandLeashHoldsMember(ai, bot)) // a stand pull is a dungeon's", sup)
         self.assertIn("nowMs - last >= kStandLeashChaseReadMs", sup)
-        held = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)", "\n}\n")
+        held = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, float endX, float endY, float endZ)", "\n}\n")
         self.assertIn("from.GetPathTo(to, bot)", held)                       # Codex r12 high: the navmesh route, not the straight line
         self.assertLess(held.index("if (!f.idlePackInRead)"), held.index("GetPathTo"))   # no path computed without an idle unit
+
+    def test_a_ringed_destination_is_clamped_not_freed(self):
+        # Codex r19 high: a ringed end point freed the walk from the leash (the policy returned Allow), so a leashed member could walk
+        # INTO a damage ring past the stand's edge. The glue hands the policy the rings of its read; the policy clamps the end point out
+        # of them (the ring's edge + kStandLeashRingClearYd) and still bounds it by the stand, and an edge point inside a ring is no walk.
+        fn = body(POLICY, "inline StandLeashMoveVerdict StandLeashJudgeMove(")
+        self.assertIn("if (f.endPointRinged && !StandLeashRingClampPoint(f.dx, f.dy, f.rings, f.ringCount, tx, ty))", fn)
+        self.assertIn("StandLeashInRing(v.x, v.y, f.rings, f.ringCount)", fn)
+        self.assertNotIn("if (f.endPointRinged)\n            return v;", POLICY)
+        facts = body(POLICY, "struct StandLeashMoveFacts", "};")
+        self.assertIn("StandLeashRingUnit const* rings", facts)
+        self.assertIn("std::size_t ringCount", facts)
+        glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
+        self.assertIn("StandLeashEndRinged(ai, x, y, z, &rings)", glue)
+        self.assertIn("f.endPointRinged = true;", glue)
+        self.assertNotIn("verdict.move != StandLeashMove::Allow", glue)   # the ring read is no longer only for a held move
+        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
+        self.assertIn("*rings = units;", ringed)   # the clamp needs the rings the read can place
+
+    def test_the_ring_list_outlives_the_judge_call(self):
+        # Codex r20 high: the glue kept the ring vector inside the read's block and stored its data() in the facts, so the judge read
+        # freed storage for any ringed destination. The judge now takes the vector itself (bound for the whole call), and the glue's
+        # vector is declared before the read's block and never hands out a pointer.
+        glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
+        self.assertLess(glue.index("std::vector<StandLeashRingUnit> rings;"), glue.index("if (source != StandLeashSource::Hazard"))
+        self.assertIn("StandLeashMoveVerdict const v = StandLeashJudgeMove(leash, f, rings);", glue)
+        self.assertNotIn("rings.data()", glue)
+        self.assertIn("inline StandLeashMoveVerdict StandLeashJudgeMove(StandPullLeash const& l, StandLeashMoveFacts const& f,\n        std::vector<StandLeashRingUnit> const& rings)", POLICY)
+        self.assertIn("withRings.rings = rings.data();", POLICY)
+        self.assertIn("return StandLeashJudgeMove(l, withRings);", POLICY)   # the overload is the call; no pointer escapes the call
+
+    def test_the_projected_edge_point_is_asked_against_the_rings(self):
+        # Codex r20 high: the stand's projected edge point was only asked against the rings when the requested end point was itself
+        # ringed. A clear destination 18 yd out projected to 5 yd, inside a ring 8 yd out that the destination was clear of. The
+        # projection is asked for every destination: no walk ends inside a ring, and no point that satisfies both is invented.
+        fn = body(POLICY, "inline StandLeashMoveVerdict StandLeashJudgeMove(")
+        self.assertNotIn("if (f.endPointRinged && StandLeashInRing", fn)
+        self.assertIn("if (StandLeashInRing(v.x, v.y, f.rings, f.ringCount))\n            return hold();", fn)
+        # the rings are read for every destination, not only a ringed one
+        glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
+        self.assertNotIn("if (StandLeashEndRinged(ai, x, y, z, &rings))\n        {\n            f.rings", glue)
+        self.assertLess(glue.index("if (ai::StandLeashEndRinged(ai, x, y, z, &rings))"),
+                        glue.index("StandLeashJudgeMove(leash, f, rings)"))
+
+    def test_a_substituted_edge_point_is_asked_the_snapshot_check(self):
+        # Codex r21 high: the clamp knows only the rings of the nearby read, and the end point's own verdict came from the snapshot-aware
+        # check too, which knows rings that list lacks. The projected point went out after the local check alone, so a walk could be
+        # shortened onto a ring the snapshot knew (an already-engaged source stops no dispatch: the route guard only reads idle packs).
+        glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
+        check = glue.index("if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, v.x, v.y, v.z))")
+        self.assertLess(check, glue.index("return v;"))
+        self.assertIn("held.move = StandLeashMove::Hold;", glue[check:])
+        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
+        self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", ringed)   # the snapshot-aware half
+
+    def test_the_follow_edge_rule_asks_the_formation_slot(self):
+        # Codex r21 high: a follow walks to its formation slot (the target's near point), but the edge rule and the supervision asked the
+        # followed unit's own position: a leader standing inside the stand passed its follower a slot past the edge with both checks clear.
+        follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
+        slot = follow.index("StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ)")
+        judge = follow.index("StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, slotX, slotY, slotZ)")
+        self.assertLess(slot, judge)   # the slot is known before it is judged
+        self.assertLess(judge, follow.index("return MoveTo(bot->GetMapId(), followVerdict.x"))
+        self.assertNotIn("StandLeashSource::Follow,\n            target->GetPositionX()", follow)
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        self.assertLess(sup.index("StandLeashSplineEnd(bot, endX, endY, endZ)"),
+                        sup.index("StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow,"))
+        self.assertIn("hasEnd ? endX : generated->GetPositionX()", sup)   # a finished spline has no end: the target answers then
+        helper = body(REACH, "static bool StandLeashSplineEnd(Player* bot, float& x, float& y, float& z)", "\n}\n")
+        self.assertIn("if (!bot || bot->movespline->Finalized())", helper)
+        self.assertIn("spline.getPoint(last)", helper)
+
+    def test_native_movement_is_gated_on_the_route_it_walks(self):
+        # Codex r19 high: the gate and the supervision asked a path to the TARGET. A follow walks to its formation slot and a chase to
+        # its offset; the gate takes that end point, and after a replan the supervision reads the spline the generator launched.
+        follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
+        self.assertIn("StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ)", follow)
+        slot = body(self.MOVE, "static void StandLeashFollowDestination(", "\n}\n")
+        self.assertIn("target->GetNearPoint(bot, x, y, z, distance, target->ToAbsoluteAngle(tAngle));", slot)
+        self.assertIn("chaseAngle.IsAngleOkay(curAngle)", slot)   # the core's own angle choice
+        self.assertIn("target->GetRelativeAngle(bot)", slot)
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        self.assertIn("StandLeashLaunchedSplineHeld(ai, bot,", sup)
+        self.assertNotIn("StandLeashCoreChaseHeld(ai, bot, generated)", sup)
+        self.assertIn("generator == FOLLOW_MOTION_TYPE ? StandLeashSource::Follow : StandLeashSource::HostileReach", sup)
 
     def test_emergency_release_frees_only_the_tank(self):
         # Maraudon orange step 286: members keep the stand-edge leash when the tank hold is lifted by an emergency.
@@ -811,11 +906,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("constexpr float kStandLeashRingClearYd = 2.0f;", pol)
         self.assertIn("constexpr float kStandHoldInterceptYd = 10.0f;", pol)
         glue = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
-        end = body(glue, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)")
+        end = body(glue, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
         self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", end)
         self.assertIn("StandLeashInRing(x, y, units)", end)
-        # every leash ring check goes through it (the reach verdict, the destination judge, the tether walk)
-        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai,"), 3)
+        # every leash ring check goes through it (the reach verdict, the destination's end point, the point substituted for it, the tether walk)
+        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai,"), 4)
         step = body(glue, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)")
         self.assertIn("PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot)", step)
         self.assertIn("StandLeashRingStepOutPoint(", step)

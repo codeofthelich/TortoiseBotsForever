@@ -515,12 +515,20 @@ static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRin
 
 bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)
 {
+    return StandLeashEndRinged(ai, x, y, z, nullptr);
+}
+
+bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)
+{
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai)
         return false;
-    if (PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false))
-        return true;
+    // The rings this read can place come with the answer: a walk's end point inside one is clamped to its edge, never freed.
     std::vector<StandLeashRingUnit> units;
     StandLeashRingUnitsOf(ai, units);
+    if (rings)
+        *rings = units;
+    if (PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false))
+        return true;
     return StandLeashInRing(x, y, units);
 }
 
@@ -551,14 +559,13 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     return true;
 }
 
-bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)
+bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, float endX, float endY, float endZ)
 {
     // The core chase / follow cannot state its route: it is held when an idle pack's aggro radius (widened by kStandLeashChaseSlackYd)
-    // meets the navmesh path from the member to its target (the straight line where the mesh gives none; Codex r12: a switchback leaves the
-    // straight corridor), not for an idle unit anywhere in the read. A target that is not known asks the whole read (an idle unit in it,
-    // no route stated).
-    if (!target)
-        return StandLeashRouteUnstated(ai, bot, StandLeashSource::HostileReach);
+    // meets the navmesh path from the member to the point the generator will pathfind to (the straight line where the mesh gives none;
+    // Codex r12: a switchback leaves the straight corridor), not for an idle unit anywhere in the read.
+    // Codex r19: the end point is the follow slot / the chase offset, never the target's own position: a follow to a formation slot
+    // beyond a bend, a chase to an offset, walks a route the target's position does not show.
     StandPullLeash leash;
     StandLeashMoveFacts f;
     if (!StandLeashFacts(ai, bot, StandLeashSource::HostileReach, leash, f))
@@ -568,7 +575,7 @@ bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* targ
     if (!f.idlePackInRead)
         return false;
     WorldPosition const from(bot);
-    WorldPosition const to(target);
+    WorldPosition const to(bot->GetMapId(), endX, endY, endZ);
     std::vector<WorldPosition> route = from.GetPathTo(to, bot);
     if (route.size() < 2)
     {
@@ -594,6 +601,26 @@ bool ai::StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y
     if (route.size() < 2)
         return StandLeashRouteUnstated(ai, bot, StandLeashSource::LeashWalk);
     return StandLeashRouteVetoed(ai, bot, StandLeashSource::LeashWalk, route);
+}
+
+// The point a running generator will walk to: the last vertex of its launched spline. A follow's formation slot is the generator's own
+// (its requested angle and offset are private); the spline it walks is the public statement of where that slot is. False: no spline to
+// read (a finished or paused move).
+static bool StandLeashSplineEnd(Player* bot, float& x, float& y, float& z)
+{
+    if (!bot || bot->movespline->Finalized())
+        return false;
+    auto const& spline = bot->movespline->_Spline();
+    int32 last = -1;
+    for (int32 i = 0; i <= spline.last() && i < spline.getPointCount(); ++i)
+        last = i;
+    if (last < 0)
+        return false;
+    G3D::Vector3 const& p = spline.getPoint(last);
+    x = p.x;
+    y = p.y;
+    z = p.z;
+    return true;
 }
 
 // ... and the point move it starts is recorded like a guarded launch: the supervision judges the spline the core's point generator launches
@@ -653,15 +680,27 @@ ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player
     f.dx = x;
     f.dy = y;
     f.dz = z;
-    StandLeashMoveVerdict verdict = StandLeashJudgeMove(leash, f);
-    // The creature keep-out ring wins over the stand (#1088 r3): read only for a move that would be held or sent to the edge.
-    if (verdict.move != StandLeashMove::Allow && sPlayerbotAIConfig.avoidCreatureAuras &&
-        ai::StandLeashEndRinged(ai, x, y, z))
+    // Codex r19: a ringed end point no longer frees the walk from the leash (that let a member walk INTO the ring past the edge). The
+    // policy clamps it to the ring's edge and still bounds it by the stand; the read's rings come along for that clamp. r20: the rings
+    // are read for every destination (a clear end point can project the stand's edge point into a ring) and the judge takes the vector
+    // itself, so no pointer into it outlives the vector.
+    std::vector<StandLeashRingUnit> rings;
+    if (source != StandLeashSource::Hazard && sPlayerbotAIConfig.avoidCreatureAuras)
     {
-        f.endPointRinged = true;
-        verdict = StandLeashJudgeMove(leash, f);
+        if (ai::StandLeashEndRinged(ai, x, y, z, &rings))
+            f.endPointRinged = true;
     }
-    return verdict;
+    StandLeashMoveVerdict const v = StandLeashJudgeMove(leash, f, rings);
+    // r21: the policy's clamp knows only the rings this read can place; the end point's own verdict came from the snapshot-aware check
+    // too, so the point substituted for the walk is asked the same full check before it goes out. One the snapshot knows and the nearby
+    // list does not is otherwise walked into.
+    if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, v.x, v.y, v.z))
+    {
+        StandLeashMoveVerdict held;
+        held.move = StandLeashMove::Hold;
+        return held;
+    }
+    return v;
 }
 
 // A move that cannot state its route (a core chase, a lone point) with an idle unit in the read is no walk.
@@ -781,8 +820,15 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
         Unit* const generated = sServerFacade.GetChaseTarget(bot);
         bool held = false;
         if (generator == FOLLOW_MOTION_TYPE && generated && generated->IsInWorld() && generated->GetMapId() == bot->GetMapId())
-            held = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, generated->GetPositionX(), generated->GetPositionY(),
-                generated->GetPositionZ()).move != StandLeashMove::Allow;
+        {
+            // r21: the follow walks to its formation slot, not to the followed unit, so the edge rule asks where the launched spline
+            // ends (the slot the generator chose, re-read after every re-plan); the target's own position let a leader inside the stand
+            // pass its follower a slot past the edge. A finished spline has no end to judge: the target's position answers then, as before.
+            float endX = 0.0f, endY = 0.0f, endZ = 0.0f;
+            bool const hasEnd = StandLeashSplineEnd(bot, endX, endY, endZ);
+            held = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, hasEnd ? endX : generated->GetPositionX(),
+                hasEnd ? endY : generated->GetPositionY(), hasEnd ? endZ : generated->GetPositionZ()).move != StandLeashMove::Allow;
+        }
         if (!held)
         {
             // The route read walks the navmesh: once per kStandLeashChaseReadMs per member, not every tick.
@@ -792,7 +838,10 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
             if (nowMs - last >= kStandLeashChaseReadMs)
             {
                 last = nowMs;
-                held = StandLeashCoreChaseHeld(ai, bot, generated);
+                // Codex r19: the route the generator walks is the spline it launched (a follow walks to its formation slot, a chase
+                // to its offset, and each re-plan launches a new one), never a path query to the target's own position.
+                held = StandLeashLaunchedSplineHeld(ai, bot,
+                    generator == FOLLOW_MOTION_TYPE ? StandLeashSource::Follow : StandLeashSource::HostileReach);
             }
             if (chaseReadMs.size() > 4096)
                 chaseReadMs.clear();

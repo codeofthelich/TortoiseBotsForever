@@ -90,15 +90,19 @@ namespace ai
     bool StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot);
     // Maraudon orange step 286: a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit
     // (StandPullLeashPolicy.h). StandLeashEndRinged: the point lies in an ordinary keep-out ring OR in that wider clear radius (every
-    // leash walk and hold point asks it). StandLeashRingStepOut: a leashed member inside the clear radius gets the point to step out
+    // leash walk and hold point asks it); `rings` (when given) receives the ringed units of the read, the ones a ringed walk's end point
+    // is clamped out of. StandLeashRingStepOut: a leashed member inside the clear radius gets the point to step out
     // to (one per kStandPullWalkBackMs), false when it is clear or not leashed.
     bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z);
+    bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings);
     bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
     // dmn-r10 (Codex r10): the ONE gate of the core chase (MoveChase: its generator plans and re-plans its own route, which no guard
-    // reads). True while a leash holds the member with an idle pack near the straight line to `target` (aggro radius plus
-    // kStandLeashChaseSlackYd; no target: any idle unit in the read): no core chase or follow starts or goes on (ChaseTo walks the
-    // guarded route to the chase goal instead; StandLeashRouteSupervise ends any chase that runs anyway, on every engine tick).
-    bool StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target);
+    // reads). True while a leash holds the member with an idle pack near the navmesh route to the move's END POINT (aggro radius plus
+    // kStandLeashChaseSlackYd): no core chase or follow starts or goes on (ChaseTo walks the guarded route to the chase goal instead;
+    // StandLeashRouteSupervise ends any chase that runs anyway, on every engine tick). Codex r19: the end point is the follow slot or
+    // the chase offset the generator pathfinds to, never the target's own position (a follow to a formation slot beyond a bend took a
+    // route the target's position never shows).
+    bool StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, float endX, float endY, float endZ);
     // A pet already on a unit the leash holds it from is recalled (GenericActions.cpp; the host's engine tick).
     void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
 
