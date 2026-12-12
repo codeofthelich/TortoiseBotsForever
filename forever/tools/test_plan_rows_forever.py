@@ -5691,6 +5691,229 @@ def test_blackfathom_spur_skip():
     return problems
 
 
+# bfd-full10-1852 (2026-12-12, level 26): step 164 (leg 2 seq 55) walked past group 14's 4807s, noted "kill 4798 first", and the tank died
+# to a 4807. plan_clearance put the seq 51 point 13.8 and 24.1 yd from the 4798 patrol lanes 800262860 and 800261530, alive until seq 74
+# and 76, so a stand there stood inside both patrols: they are ambush-pulled on the way in (the rows nearest their spawns), and groups 20
+# and 14 are stand pulls.
+BFD_PATROLS_FIRST_FIX = os.path.join(ROOT, 'sql', 'world',
+                                     '2026_12_13_01_tortoisebots_plan_blackfathom_deeps_patrols_first.sql')
+BFD_AMBUSH = 1                                            # ai::kPlanFlagAmbush
+BFD_PATROL_PULLS = {                                      # (leg, seq): (radius, lane)
+    (2, 34): (22.0, 800261530),                           # the 4798 20026153 at its spawn, 21.6 yd from the row
+    (2, 37): (17.0, 800262860),                           # the 4798 20026286 at its spawn, 15.9 yd from the row
+}
+BFD_PATROL_GUIDS = {20026153: (2, 34), 20026286: (2, 37)}
+BFD_G20_STAND = (2, 51)                                   # the point group 20 is pulled from
+BFD_G20_STAND_XYZ = (-490.667, 0.000, -45.645)
+BFD_G20_POINT = (2, 69)                                   # as shipped: group 20's row, -518.230 -9.480 -43.150
+BFD_G21_YD = 25.6                                         # group 21's 4805 stands 25.6 yd (2D) from the stand
+BFD_G14_STAND = (2, 52)                                   # as shipped: the path point group 14 is pulled from
+BFD_G14_POINT = (2, 63)                                   # as shipped: group 14's row, -511.940 -46.270 -42.110
+BFD_MOVED_ROWS = ((2, 63), (2, 69), (2, 74), (2, 77))     # the four old pull rows, plain moves now
+BFD_PATROLS_FIRST_TOUCHED = ((2, 34), (2, 37), (2, 52), (2, 53), (2, 54)) + BFD_MOVED_ROWS
+BFD_PATROLS_FIRST_UNITS = {                               # (leg, seq, idx): (entry, x, y, z, role)
+    (2, 34, 0): (4798, -612.367, 27.198, -51.743, 'pack'),
+    (2, 37, 0): (4798, -562.737, -3.066, -45.330, 'pack'),
+    (2, 52, 0): (4805, -518.229, -9.478, -43.151, 'pack'),
+    (2, 54, 0): (4807, -505.342, -53.053, -42.054, 'pack'),
+    (2, 54, 1): (4807, -511.079, -33.157, -42.994, 'pack'),
+    (2, 54, 2): (4799, -514.260, -45.309, -42.152, 'pack'),
+    (2, 54, 3): (4807, -509.989, -58.549, -41.819, 'pack'),
+    (2, 54, 4): (4805, -519.014, -41.267, -41.528, 'pack'),
+}
+BFD_PATROLS_FIRST_COMMENTS = {
+    (2, 34): 'pull the 4798 on lane 800261530 at its spawn, on the way in; it crossed the seq 51 stand 24.1 yd off '
+             '(bfd-full10-1852 step 164)',
+    (2, 37): 'pull the 4798 on lane 800262860 at its spawn, on the way in; it crossed the seq 51 stand 13.8 yd off '
+             '(bfd-full10-1852 step 164)',
+    (2, 52): 'pull group 20: stand pull from the seq 51 point, 29.1 yd off; group 21 stands 25.6 yd from that point '
+             '(bfd-full10-1852 step 164)',
+    (2, 53): 'stand for pull group 14, 22.1 yd from its nearest 4807; the old seq 52 path point',
+    (2, 54): 'pull group 14: stand pull from the seq 53 point, 22.1 yd off; LOS from seq 52 to group 14 unverified '
+             '(rise at seq 53/54): live check probes it',
+    (2, 63): 'approach path (group 14 was stand-pulled at seq 54)',
+    (2, 69): 'approach path (group 20 was stand-pulled at seq 52)',
+    (2, 74): 'approach path (the lane 800262860 4798 was pulled at seq 37)',
+    (2, 77): 'approach path (the lane 800261530 4798 was pulled at seq 34)',
+}
+
+
+def test_blackfathom_leg2_patrols_first():
+    """bfd-full10-1852 step 164: the two 4798 patrols are pulled on the way in, then groups 20 and 14 from their stands.
+
+    Leg 2 seq 34 and 37 (the rows nearest their spawns, 21.6 and 15.9 yd) are ambush pulls (flag 1) of the 4798 patrols of lanes
+    800261530 and 800262860, radii 22 and 17 so each radius covers its spawn; seq 51 stays the plain move and the seq 51 point
+    holds group 20 as a stand pull at seq 52 (29.1 yd off, group 21 25.6 yd), seq 53 is the stand at the old seq 52 point and
+    seq 54 the stand pull of group 14 (22.1 yd from its nearest 4807). The old pull rows of group 14, group 20 and the two patrols
+    (seq 63, 69, 74, 77) are plain moves at their own points, the unit rows move with them, and every other step and unit row is
+    the plan without the file. plan_clearance reports no more errors than before, no stand finding on the seq 51 move (nothing
+    pack-shaped inside 25 yd of either stand), and both patrols are owned at seq 34 and 37, before the stand. The counts stay
+    7 legs / 381 steps / 143 pulls / 198 unit rows / 8 way-back rows, every hop of the rewritten stretch is under 60 yd, and a
+    second run writes the same rows."""
+    problems = []
+    if not os.path.exists(BFD_PATROLS_FIRST_FIX):
+        return [f'{os.path.basename(BFD_PATROLS_FIRST_FIX)} is missing: the 4798 patrols are still pulled after the seq 51 '
+                f'stand, so group 14 is met on the walk']
+    text = open(BFD_PATROLS_FIRST_FIX, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip='patrols_first')
+    # 1. The two patrol pulls keep their rows' approach points, are ambush pulls of their 4798, and their radii reach the spawns.
+    for key, (radius, lane) in BFD_PATROL_PULLS.items():
+        row, old = rows.get(key) or {}, before_rows.get(key) or {}
+        if row.get('kind') != 'pull':
+            problems.append(f'leg {key[0]} seq {key[1]} is {row.get("kind")!r}, not a pull')
+            continue
+        if any(abs(float(row[c]) - float(old[c])) > 0.001 for c in ('x', 'y', 'z')):
+            problems.append(f'leg {key[0]} seq {key[1]} moved to {zf_xyz(row)}, not its own approach point {zf_xyz(old)}')
+        if abs(float(row['radius']) - radius) > 0.001 or int(row['flags']) != BFD_AMBUSH:
+            problems.append(f'leg {key[0]} seq {key[1]} reads radius {row["radius"]} flags {row["flags"]}, '
+                            f'not {radius} / {BFD_AMBUSH}')
+        if (str(row['entries']) != '4798' or int(row['entry']) or int(row['item']) or int(row['timeout_s'])
+                or int(row['door']) or int(row['param'])):
+            problems.append(f'leg {key[0]} seq {key[1]} carries entries {row["entries"]!r}, entry {row["entry"]}, '
+                            f'item {row["item"]}, timeout {row["timeout_s"]}, param {row["param"]}, door {row["door"]}')
+        if str(lane) not in str(row['comment']):
+            problems.append(f'leg {key[0]} seq {key[1]} does not name its lane {lane}')
+        own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units if (int(u['leg']), int(u['seq'])) == key]
+        if len(own) != 1:
+            problems.append(f'leg {key[0]} seq {key[1]} owns {len(own)} unit rows, not 1')
+        elif math.dist(own[0], zf_xyz(row)) > radius:
+            problems.append(f'the leg {key[0]} seq {key[1]} patrol stands {math.dist(own[0], zf_xyz(row)):.1f} yd from the '
+                            f'row, past its own radius {radius:.0f}')
+    # 2. Groups 20 and 14 are stand pulls: the flagged row at the old pull's point, a plain move of the same leg right before it.
+    for key, old_key, radius in (((2, 52), BFD_G20_POINT, 7.0), ((2, 54), BFD_G14_POINT, 14.0)):
+        row, old = rows.get(key) or {}, before_rows.get(old_key) or {}
+        if row.get('kind') != 'pull' or int(row['flags']) != BFD_STAND_PULL:
+            problems.append(f'leg {key[0]} seq {key[1]} is {row.get("kind")!r} flags {row.get("flags")}, not a stand pull')
+            continue
+        if any(abs(float(row[c]) - float(old[c])) > 0.001 for c in ('x', 'y', 'z')):
+            problems.append(f'leg {key[0]} seq {key[1]} stands at {zf_xyz(row)}, not the shipped point {zf_xyz(old)}')
+        if abs(float(row['radius']) - radius) > 0.001 or int(row['param']) or int(row['entry']) or int(row['item']):
+            problems.append(f'leg {key[0]} seq {key[1]} reads radius {row["radius"]} param {row["param"]} '
+                            f'entry {row["entry"]} item {row["item"]}, not {radius} / 0 / 0 / 0')
+        prev = rows.get((key[0], key[1] - 1)) or {}
+        if prev.get('kind') != 'move' or int(prev['flags']) or str(prev['entries']):
+            problems.append(f'leg {key[0]} seq {key[1] - 1} is {prev.get("kind")!r} flags {prev.get("flags")}, '
+                            f'not the plain stand move before leg {key[0]} seq {key[1]}')
+    if rows[(2, 51)]['kind'] != 'move' or zf_xyz(rows[(2, 51)]) != BFD_G20_STAND_XYZ:
+        problems.append(f'leg 2 seq 51 is not the plain move at {BFD_G20_STAND_XYZ}')
+    if abs(zf_xyz(rows[(2, 53)])[0] - float(before_rows[BFD_G14_STAND]['x'])) > 0.001 or \
+            abs(zf_xyz(rows[(2, 53)])[1] - float(before_rows[BFD_G14_STAND]['y'])) > 0.001 or \
+            abs(zf_xyz(rows[(2, 53)])[2] - float(before_rows[BFD_G14_STAND]['z'])) > 0.001:
+        problems.append(f'leg 2 seq 53 is not the stand at the shipped seq 52 point {zf_xyz(before_rows[BFD_G14_STAND])}')
+    # 3. The four old pull rows are plain moves at their own points.
+    for key in BFD_MOVED_ROWS:
+        row, old = rows.get(key) or {}, before_rows.get(key) or {}
+        if row.get('kind') != 'move' or int(row['flags']) or str(row['entries']) or float(row['radius']) or int(row['param']):
+            problems.append(f'leg {key[0]} seq {key[1]} is {row.get("kind")!r} flags {row.get("flags")}, not a plain move')
+        if any(abs(float(row[c]) - float(old[c])) > 0.001 for c in ('x', 'y', 'z')):
+            problems.append(f'leg {key[0]} seq {key[1]} stands at {zf_xyz(row)}, not its own point {zf_xyz(old)}')
+        if int(row['entry']) or int(row['item']) or int(row['timeout_s']) or int(row['door']):
+            problems.append(f'leg {key[0]} seq {key[1]} carries entry {row["entry"]}, item {row["item"]}, '
+                            f'timeout {row["timeout_s"]}, door {row["door"]}')
+    for key, want in BFD_PATROLS_FIRST_COMMENTS.items():
+        if str((rows.get(key) or {}).get('comment')) != want:
+            problems.append(f'leg {key[0]} seq {key[1]} reads comment {str((rows.get(key) or {}).get("comment"))!r}, '
+                            f'not {want!r}')
+    # 4. Every other step and unit row is the plan without the file; the unit rows moved with their pulls.
+    for key in sorted(set(rows) | set(before_rows)):
+        if key in BFD_PATROLS_FIRST_TOUCHED:
+            continue
+        if rows.get(key) != before_rows.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration writes leg 2 seq {sorted(s for f, s in BFD_PATROLS_FIRST_TOUCHED if f == 2)}')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    got_units, was_units = as_map(units), as_map(before_units)
+    for key, (entry, x, y, z, role) in BFD_PATROLS_FIRST_UNITS.items():
+        got = got_units.get(key)
+        if got is None:
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} is missing')
+            continue
+        if (int(got['entry']), float(got['x']), float(got['y']), float(got['z']), str(got['role'])) != \
+                (entry, x, y, z, role):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} reads {got}, not '
+                            f'{entry} {x} {y} {z} {role}')
+    for key in sorted(set(got_units) | set(was_units)):
+        if key in BFD_PATROLS_FIRST_UNITS:
+            continue
+        if key[0] == 2 and key[1] in (63, 69, 74, 77):
+            if key in got_units:
+                problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} is still owned although its pull moved')
+            continue
+        if got_units.get(key) != was_units.get(key):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} reads {got_units.get(key)}, '
+                            f'not {was_units.get(key)}')
+    leg2 = sorted(k[1] for k in rows if k[0] == 2)
+    if leg2 != list(range(153)):
+        problems.append(f'leg 2 seqs are {leg2}, not 0..152')
+    # 5. The header counts equal the plan: 7 legs, 381 steps, 143 pulls, 198 unit rows, 8 way-back rows.
+    counts = re.search(r'^-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, '
+                       r'(\d+) way-back rows', text, re.M)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            sum(1 for r in rows.values() if 'way back' in str(r['comment'])))
+    if not counts:
+        problems.append('the header line "-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, '
+                        'N way-back rows" is missing')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want != (7, 381, 143, 198, 8):
+        problems.append(f'the plan is {want}, not (7, 381, 143, 198, 8)')
+    # 6. plan_clearance: no more errors than before, no stand finding on the seq 51 move, and nothing pack-shaped inside 25 yd of
+    #    either stand; both patrols are owned before the stand, so their lanes die first.
+    findings = PC.clearance_findings(rows, units, 48)
+    was_findings = PC.clearance_findings(before_rows, before_units, 48)
+    errors = sum(1 for f in findings if f.level == 'error')
+    was_errors = sum(1 for f in was_findings if f.level == 'error')
+    if errors > was_errors:
+        problems.append(f'the plan reports {errors} clearance errors, more than the {was_errors} before the file')
+    for f in findings:
+        if f.what != 'stand' or f.level != 'error':
+            continue
+        if f.seq == BFD_G20_STAND[1]:
+            problems.append(f'the seq 51 stand still reports: {f.text}')
+        elif f.kind == 'pack':
+            problems.append(f'a living pack is inside 25 yd of the seq {f.seq} stand (want 32.1 yd or more): {f.text}')
+    spawns, paths = P.read_spawns(48)
+    owner, _per_row = PC.owners_of(units, spawns, paths, roam_yd=15)
+    for guid, key in BFD_PATROL_GUIDS.items():
+        if owner.get(guid) != key:
+            problems.append(f'the 4798 spawn {guid} is owned at {owner.get(guid)}, not leg 2 seq {key[1]}, so its lane is '
+                            f'still alive at the stand')
+    # 7. The only move within 25 yd (2D) of a group 14 unit before its pull is the stand (seq 53): every other move at seq <= 53
+    #    keeps 25 yd, and the stand itself is within a ranged pull's reach of the pack.
+    g14 = [(float(u['x']), float(u['y'])) for u in units if (int(u['leg']), int(u['seq'])) == (2, 54)]
+    if len(g14) != 5:
+        problems.append(f'leg 2 seq 54 owns {len(g14)} unit rows, not 5')
+    stand_yd = None
+    for key, row in sorted(rows.items()):
+        if key[0] != 2 or row['kind'] not in ('move', 'move_direct', 'move_hop_exact') or key[1] > 53:
+            continue
+        d = min(math.hypot(float(row['x']) - x, float(row['y']) - y) for x, y in g14)
+        if key[1] == 53:
+            stand_yd = d
+        elif d < 25.0:
+            problems.append(f'leg 2 seq {key[1]} is a move {d:.1f} yd (2D) from a group 14 unit before the group 14 pull '
+                            f'(want 25 or more)')
+    if stand_yd is None or not 15.0 <= stand_yd <= 28.5:
+        problems.append(f'the group 14 stand is {stand_yd} yd (2D) from its nearest 4807, not inside a ranged pull\'s reach')
+    # 8. No hop of the rewritten stretch is over 60 yd (2D).
+    stretch = sorted(k[1] for k in rows if k[0] == 2 and 33 <= k[1] <= 55)
+    for a, b in zip(stretch, stretch[1:]):
+        hop = math.hypot(float(rows[(2, a)]['x']) - float(rows[(2, b)]['x']),
+                         float(rows[(2, a)]['y']) - float(rows[(2, b)]['y']))
+        if hop > 60.0:
+            problems.append(f'leg 2 seq {a} -> {b} is a {hop:.1f} yd hop, over 60')
+    # 9. The file on the before plan writes the rows above, and a second run writes nothing new.
+    fixed_rows, fixed_units = apply_migration(before_rows, before_units, text, 'blackfathom_deeps',
+                                              source=os.path.basename(BFD_PATROLS_FIRST_FIX))
+    if fixed_rows != rows or as_map(fixed_units) != got_units:
+        problems.append(f'{os.path.basename(BFD_PATROLS_FIRST_FIX)} does not write the rows above')
+    again_rows, again_units = apply_migration(fixed_rows, fixed_units, text, 'blackfathom_deeps',
+                                              source=os.path.basename(BFD_PATROLS_FIRST_FIX))
+    if again_rows != fixed_rows or as_map(again_units) != as_map(fixed_units):
+        problems.append(f'{os.path.basename(BFD_PATROLS_FIRST_FIX)} is not idempotent: a second run writes other rows')
+    return problems
+
+
 # TBF #1037: uldaman leg 7, the pull of group 4 (7290) beside Galgann's group.
 ULD_PLAN = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_uldaman.sql')
 ULD_GALGANN = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_uldaman_galgann_stand.sql')
@@ -7214,6 +7437,11 @@ def main():
     bad += bool(problems)
     problems = test_blackfathom_spur_skip()
     print('blackfathom spur skip:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_leg2_patrols_first()
+    print('blackfathom leg 2 patrols first:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
