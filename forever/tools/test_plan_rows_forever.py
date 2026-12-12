@@ -5032,7 +5032,9 @@ def test_blackrock_depths_r5_1212():
         detail = '' if first is None else ' ' + str({c: (again.get(first, {}).get(c), rows.get(first, {}).get(c))
                                                     for c in set(again.get(first, {})) | set(rows.get(first, {}))
                                                     if again.get(first, {}).get(c) != rows.get(first, {}).get(c)})
-        problems.append(f'the migration run twice on the base plan writes other rows: {row_diff[:2]} {unit_diff[:2]}{detail}')
+        problems.append(f'the migration run twice on the base plan writes other rows: {row_diff[:2]} {unit_diff[:2]}{detail}'
+                        f' [text {len(text)} chars, {text.count("UPDATE")} updates, before {len(before)} rows, '
+                        f'first {_split_sql_statements(text)[0][:40]!r}]')
     widths = world_varchar_widths()
     for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)", text, re.S):
         cols = [c.strip(' `') for c in m.group(2).split(',')]
