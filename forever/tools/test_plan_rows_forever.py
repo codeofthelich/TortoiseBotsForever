@@ -5193,8 +5193,9 @@ def test_maraudon_purple_lane_patrols(mig=None):
         errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
     if re.findall(r"`leg` = (\d+)", code) != ['0'] * 7:
         errors.append('the migration deletes other rows than maraudon_purple leg 0 (four unit keys and three step rows)')
-    steps, units = final_plan('maraudon_purple', skip=('rests_ambush_stand', 'floor_stand_lake'))
-    old_steps, old_units = final_plan('maraudon_purple', skip=('lane_patrols', 'rests_ambush_stand', 'floor_stand_lake'))
+    steps, units = final_plan('maraudon_purple', skip=('rests_ambush_stand', 'floor_stand_lake', 'lone_lurkers'))
+    old_steps, old_units = final_plan('maraudon_purple',
+                                       skip=('lane_patrols', 'rests_ambush_stand', 'floor_stand_lake', 'lone_lurkers'))
     for key, want in MP_LANE_STEPS.items():
         row = steps.get(key)
         got = None if row is None else _mp_lane_step(row)
@@ -5308,8 +5309,8 @@ def test_maraudon_purple_rests_ambush_stand(mig=None):
     if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
             set(re.findall(r"^\('(\w+)', (\d+), ", code, re.M)) != {('maraudon_purple', '0')}:
         errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
-    steps, units = final_plan('maraudon_purple', skip='floor_stand_lake')
-    base, base_units = final_plan('maraudon_purple', skip=('rests_ambush_stand', 'floor_stand_lake'))
+    steps, units = final_plan('maraudon_purple', skip=('floor_stand_lake', 'lone_lurkers'))
+    base, base_units = final_plan('maraudon_purple', skip=('rests_ambush_stand', 'floor_stand_lake', 'lone_lurkers'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -5503,8 +5504,8 @@ def test_maraudon_purple_floor_stand_lake(mig=None):
         errors.append('the migration writes rows of another plan or leg than maraudon_purple legs 0, 3 and 4')
     if set(re.findall(r"(?:INSERT INTO|DELETE FROM) `(\w+)`", code)) != {'ai_dungeon_step', 'ai_dungeon_step_unit'}:
         errors.append('the migration writes another table than the step and unit rows')
-    steps, units = final_plan('maraudon_purple')
-    base, base_units = final_plan('maraudon_purple', skip='floor_stand_lake')
+    steps, units = final_plan('maraudon_purple', skip='lone_lurkers')
+    base, base_units = final_plan('maraudon_purple', skip=('floor_stand_lake', 'lone_lurkers'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -5578,6 +5579,158 @@ def test_maraudon_purple_floor_stand_lake(mig=None):
         errors.append('the migration is not idempotent')
     if rows1 != steps or units1 != units:
         errors.append('the migration on the plan without it is not the final plan')
+    return errors
+
+
+# The three lone Cavern Lurkers of leg 0 whose stand pulls never drew a fight (live run marap-full8-2137).
+MP_LONE_LURKERS = '2026_12_12_84_tortoisebots_plan_maraudon_purple_lone_lurkers.sql'
+MP_LONE_ENTRY = 12223
+MP_LONE_SPAWNS = {158: 20054662, 166: 20054655, 180: 20054641}
+MP_LONE_CLEAR_YD = 25.0
+MP_LONE_ROWS = {
+    (0, 158): ('pull', 0, 617.370, -99.960, -57.420, 7.000, 0, 0, 0, 0, '12223',
+               'pull group 56 (lone Cavern Lurker 20054662, random wander, no path) as a plain pull '
+               '(marap-full8-2137: its stand pull drew no fight and paused 600 s)'),
+    (0, 166): ('pull', 0, 699.160, -89.090, -57.500, 5.000, 0, 0, 0, 0, '12223',
+               'pull group 40 (lone Cavern Lurker 20054655, random wander, no path) as a plain pull '
+               '(marap-full8-2137: its stand pull drew no fight and paused 600 s)'),
+    (0, 180): ('pull', 0, 765.097, -112.538, -57.417, 5.000, 0, 0, 0, 0, '12223',
+               'pull 12223 approach (lone Cavern Lurker 20054641, random wander, no path) as a plain pull '
+               '(marap-full8-2137: its stand pull drew no fight and paused 600 s twice)'),
+}
+
+
+def test_maraudon_purple_lone_lurkers(mig=None):
+    """TBF #1043, live run marap-full8-2137 (level 48, until step 180 of 1512): four pauses at stand pulls whose only unit is one
+    Cavern Lurker 12223 (seq 158 once, seq 166 once, seq 180 twice: "did not come within sight of the stand in 600 s"). The three
+    spawns (20054662 617.4 -100.0, 20054655 699.2 -89.1, 20054641 765.1 -112.5) are random wanderers (movetype 1, path 0), the only
+    members of their formations, so they are no lane patrollers and their rows become plain pulls; the rests and pull stands before
+    them stay, no unit row changes. 6 legs, 1513 steps, 135 pull groups, 393 unit rows; idempotent."""
+    errors = []
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_LONE_LURKERS)
+    if not os.path.exists(mig):
+        return [f'{os.path.basename(mig)} is missing']
+    text = open(mig, encoding='utf-8').read()
+    code = '\n'.join(l for l in text.splitlines() if not l.startswith('--'))
+    if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
+            set(re.findall(r"^\('(\w+)', (\d+), ", code, re.M)) != {('maraudon_purple', '0')}:
+        errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
+    if set(re.findall(r"(?:INSERT INTO|DELETE FROM) `(\w+)`", code)) != {'ai_dungeon_step'}:
+        errors.append('the migration writes another table than the step rows')
+    dels = re.findall(r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'maraudon_purple' AND `leg` = 0 AND `seq` = (\d+);", code)
+    if dels != ['158', '166', '180']:
+        errors.append(f'the migration deletes {dels}, not leg 0 seq 158, 166 and 180')
+    steps, units = final_plan('maraudon_purple')
+    base, base_units = final_plan('maraudon_purple', skip='lone_lurkers')
+
+    def sig(r):
+        return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
+                round(float(r['radius']), 3), int(r['item']), int(r['param']), int(r['flags']), int(r['timeout_s']),
+                str(r['entries']), str(r['comment']))
+
+    for key, want in MP_LONE_ROWS.items():
+        row = steps.get(key)
+        got = None if row is None else sig(row)
+        if got != want:
+            errors.append(f'leg {key[0]} seq {key[1]} is {got}, want {want}')
+    for key in sorted(set(steps) | set(base)):
+        if key not in MP_LONE_ROWS and steps.get(key) != base.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed')
+    if units != base_units:
+        errors.append('a unit row changed')
+    for leg in sorted({k[0] for k in steps}):
+        seqs = sorted(k[1] for k in steps if k[0] == leg)
+        if seqs != list(range(len(seqs))):
+            errors.append(f'leg {leg} seq is not 0..n-1')
+    legs = len({k[0] for k in steps})
+    pulls = sum(1 for s in steps.values() if s['kind'] == 'pull')
+    counts = (legs, len(steps), pulls, len(units))
+    if counts != (6, 1513, 135, 393):
+        errors.append(f'the plan has {counts} (legs, steps, pulls, units), not (6, 1513, 135, 393)')
+    head = header_counts(mig, 'maraudon_purple')
+    if head != counts:
+        errors.append(f'the header counts {head} are not the rows {counts}')
+    # idempotent, and the file on the plan without it is the final plan
+    rows1, units1 = apply_migration(base, base_units, text, 'maraudon_purple', source=os.path.basename(mig))
+    rows2, units2 = apply_migration(rows1, units1, text, 'maraudon_purple', source=os.path.basename(mig))
+    if rows2 != rows1 or units2 != units1:
+        errors.append('the migration is not idempotent')
+    if rows1 != steps or units1 != units:
+        errors.append('the migration on the plan without it is not the final plan')
+    # no patroller: each changed row stands on a random wanderer (movetype 1, path 0) of the map's spawn list
+    spawns, paths = P.read_spawns(349)
+    by_guid = {s['guid']: s for s in spawns}
+    lurkers = {}
+    for key in sorted(MP_LONE_ROWS):
+        here = [u for u in units if (int(u['leg']), int(u['seq'])) == key]
+        if len(here) != 1:
+            errors.append(f'leg {key[0]} seq {key[1]} has {len(here)} unit rows, not its one lurker')
+            continue
+        u = here[0]
+        point = (float(u['x']), float(u['y']), float(u['z']))
+        lurkers[key] = point
+        if int(u['entry']) != MP_LONE_ENTRY:
+            errors.append(f"leg {key[0]} seq {key[1]} stands on entry {u['entry']}, not Cavern Lurker {MP_LONE_ENTRY}")
+        s = by_guid.get(MP_LONE_SPAWNS[key[1]])
+        if s is None:
+            errors.append(f'spawn {MP_LONE_SPAWNS[key[1]]} is gone from spawns-map349.tsv')
+            continue
+        d = math.dist(point, (s['x'], s['y'], s['z']))
+        if s['entry'] != int(u['entry']) or d > 1.0:
+            errors.append(f'the unit row of leg {key[0]} seq {key[1]} names no spawn of entry {u["entry"]} within 1 yd '
+                          f'(spawn {s["guid"]}: {d:.2f} yd, entry {s["entry"]})')
+        if s['move'] != 1 or s['path'] != 0:
+            errors.append(f'spawn {s["guid"]} of leg {key[0]} seq {key[1]} is movetype {s["move"]}, path {s["path"]}, '
+                          'not a random wanderer (movetype 1, path 0)')
+    # the plain pull stands clear of every pack and lane still alive there: a spawn is dead at a step when a pull's unit row at
+    # or before that step names it
+    pull_units = []
+    for u in units:
+        key = (int(u['leg']), int(u['seq']))
+        step = steps.get(key)
+        if step is not None and step['kind'] == 'pull':
+            pull_units.append((key, int(u['entry']), (float(u['x']), float(u['y']), float(u['z']))))
+
+    def dead_at(key):
+        return {s['guid'] for s in spawns
+                if any(k <= key and e == s['entry'] and math.dist(w, (s['x'], s['y'], s['z'])) <= 1.0
+                       for k, e, w in pull_units)}
+
+    for key in sorted(lurkers):
+        point = lurkers[key]
+        dead = dead_at(key)
+        alive = [s for s in spawns if s['guid'] not in dead and s['guid'] != MP_LONE_SPAWNS[key[1]]]
+        near = min(alive, key=lambda s: math.dist(point, (s['x'], s['y'], s['z'])))
+        nd = math.dist(point, (near['x'], near['y'], near['z']))
+        lane = None
+        for s in alive:
+            for node in paths.get(s['path'], ()):
+                d = math.dist(point, node)
+                if lane is None or d < lane[0]:
+                    lane = (d, s['path'])
+        print(f'leg {key[0]} seq {key[1]}: nearest alive spawn {near["guid"]} ({near["entry"]}) at {nd:.1f} yd; '
+              + (f'nearest alive lane node {lane[0]:.1f} yd (path {lane[1]})' if lane else 'no alive lane'))
+        if nd < MP_LONE_CLEAR_YD:
+            errors.append(f'leg {key[0]} seq {key[1]} pulls its lurker {nd:.1f} yd 3D from the living {near["entry"]} '
+                          f'{near["guid"]} (want {MP_LONE_CLEAR_YD} or more)')
+        for s in alive:
+            if s['path'] == 0:
+                continue
+            for node in paths.get(s['path'], ()):
+                d = math.dist(point, node)
+                if d < MP_LONE_CLEAR_YD:
+                    errors.append(f'leg {key[0]} seq {key[1]} pulls its lurker {d:.1f} yd 3D from a node of lane '
+                                  f'{s["path"]} (spawn {s["guid"]})')
+    # the changed rows bring no clearance error, and the whole plan's findings are the plan without the file's
+    pins = PC.load_pins(MP_PINS)
+    for f in PC.clearance_findings(steps, units, 349, waive=pins, scope=PC.scope_rows((0, 150, 190))):
+        if f.level == 'error':
+            errors.append(f'the final plan carries a clearance error on leg {f.leg} seq {f.seq}: {f.text}')
+    errs, warns = PC.clearance(steps, units, 349, waive=pins)
+    old_errs, old_warns = PC.clearance(base, base_units, 349, waive=pins)
+    if (len(errs), len(warns)) != (len(old_errs), len(old_warns)):
+        errors.append(f'the plan has {(len(errs), len(warns))} clearance errors and warnings, the plan without the file '
+                      f'{(len(old_errs), len(old_warns))}')
     return errors
 
 
@@ -7031,6 +7184,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_purple_floor_stand_lake()
     print('maraudon purple floor stand lake:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_purple_lone_lurkers()
+    print('maraudon purple lone lurkers:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
