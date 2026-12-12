@@ -15,6 +15,7 @@
 #include "host/run/TbRun.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunPlayerLedPure.h"
+#include "host/run/TbRunPrekillPure.h"
 #include "host/run/TbRunStands.h"
 #include "runtime/DecisionCapture.h"
 
@@ -416,11 +417,28 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // to the step that starts it. Every step strictly before that index is the prekill's, and the start step's own units
         // are never touched, whatever the raw `before <N>` word says.
         std::size_t const beforeStep = check.fromStep;
-        // A dungeon run is going anywhere on the server: its tick reads packs and instances, and a kill under it is a
-        // change no run made. A test setup waits for it to end (the simplest rule that cannot be wrong).
+        // A test setup on a shared test server runs beside other groups' runs: only a run that owns what this prekill would
+        // kill refuses it, this leader's own run or another leader's run in this leader's instance copy. A run in another
+        // copy reads and kills other units, and the prekill kills in this leader's instance only.
+        std::vector<prekill::LiveRun> live;
         for (RunRec const* rec : All())
-            if (!Ended(*rec))
-                return Fail(handler, args, "run", "already-running", "prekill: refused, a run is active");
+        {
+            if (Ended(*rec))
+                continue;
+            prekill::LiveRun run;
+            run.sameLeader = rec->leader == leader->GetGUID();
+            run.leaderName = rec->leaderName;
+            run.mapId = rec->run.plan ? rec->run.plan->map : 0;
+            run.instanceId = rec->instanceId;
+            live.push_back(std::move(run));
+        }
+        prekill::Blocker const blocker = prekill::FindBlocker(
+            prekill::Site{leader->GetMapId(), leader->GetInstanceId()}, live);
+        if (blocker.blocked)
+            return Fail(handler, args, "run", "already-running",
+                blocker.sameLeader
+                    ? "prekill: refused, " + blocker.leaderName + " has an active run (.tb run stop " + blocker.leaderName + " first)"
+                    : "prekill: refused, " + blocker.leaderName + " is running in this instance (.tb run stop " + blocker.leaderName + " first)");
         if (!LastStepUnitLoad().read)
             return Fail(handler, args, "run", "no-units", "ai_dungeon_step_unit was not read at boot (or is missing in the world database): the packs of the plan are not known");
         std::vector<StepUnit> const units = UnitsOfPlan(plan->name);

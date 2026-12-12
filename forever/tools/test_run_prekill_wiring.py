@@ -3,8 +3,10 @@
 The command lives in the one `.tb run` handler (forever/src/host/run/TbRunCommands.cpp). This proves, by reading
 the sources, that (1) the verb is registered through the GM-only `.tb run` command and asks the console or an
 administrator account on top of it, (2) its words are parsed as `<leader> <plan> before <N>` and a bad one is
-refused before anything is read, (3) it refuses while ANY dungeon run is active, before the map or the plan check
-is read, (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
+refused before anything is read, (3) it refuses only a run that owns the units it would kill: this leader's own live run, or
+another leader's run in this leader's instance copy, while other groups' runs in other copies are allowed (the pure rule
+TbRunPrekillPure.h, table-tested in tools/test_run_prekill_pure.cpp), before the map or the plan check,
+(4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
 alike, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step (the step the
 start's own preflight resolves to, so a scripted event's move-back is followed), minus every spawn a row at or after
 it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
@@ -54,15 +56,27 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn('Lower(args.w[3]) != "before"', cpp)
         self.assertIn('".tb run prekill <leader> <plan> before <N>"', cpp)
 
-    def test_any_active_run_is_refused_before_the_instance_is_touched(self):
+    def test_only_a_run_that_owns_the_instance_refuses(self):
+        cpp = text("forever/src/host/run/TbRunCommands.cpp")
         body = prekill_body()
-        # The rule is the whole run table, not one leader: a test setup waits for every run to end.
+        # The decision is the pure rule: the live runs, this leader's place, and whether each run is the leader's own.
+        self.assertIn('#include "host/run/TbRunPrekillPure.h"', cpp)
         self.assertIn("for (RunRec const* rec : All())", body)
-        self.assertIn("if (!Ended(*rec))", body)
-        self.assertIn('"prekill: refused, a run is active"', body)
+        self.assertIn("if (Ended(*rec))", body)
+        self.assertIn("run.sameLeader = rec->leader == leader->GetGUID();", body)
+        self.assertIn("run.mapId = rec->run.plan ? rec->run.plan->map : 0;", body)
+        self.assertIn("run.instanceId = rec->instanceId;", body)
+        self.assertIn("prekill::FindBlocker(", body)
+        self.assertIn("prekill::Site{leader->GetMapId(), leader->GetInstanceId()}", body)
+        self.assertIn("if (blocker.blocked)", body)
         self.assertIn('"already-running"', body)
-        # The refusal stands before the map and the plan check are read: a running tick owns the packs.
-        self.assertLess(body.index('"prekill: refused, a run is active"'), body.index("CheckPlanOnMap("))
+        # Another group's run in another instance copy is not this leader's: only a run that owns these units refuses.
+        self.assertNotIn("a run is active", body)
+        self.assertIn("blocker.sameLeader", body)
+        self.assertIn("has an active run", body)
+        self.assertIn("is running in this instance", body)
+        # The refusal stands before the map and the plan check are read: a run that owns the units is not killed under.
+        self.assertLess(body.index("prekill::FindBlocker("), body.index("CheckPlanOnMap("))
 
     def test_the_cutoff_is_the_resolved_start_step(self):
         body = prekill_body()
@@ -216,6 +230,21 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("test_forever_plan_match: ok", run.stdout)
 
+    def test_the_pure_refusal_table_runs(self):
+        # Same leader / same instance other leader / other instance / no run are the table of
+        # tools/test_run_prekill_pure.cpp: the decision is run, not just read.
+        gxx = shutil.which("g++")
+        if gxx is None:
+            raise unittest.SkipTest("no g++")
+        binary = pathlib.Path(tempfile.mkdtemp()) / "test_run_prekill_pure"
+        build = subprocess.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-I", str(ROOT),
+            str(ROOT / "tools" / "test_run_prekill_pure.cpp"), "-o", str(binary)],
+            capture_output=True, text=True, timeout=600)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("test_run_prekill_pure: ok", run.stdout)
+
     def test_it_reads_the_leaders_own_instance_through_the_plan_check(self):
         body = prekill_body()
         self.assertIn("leader->GetMap()", body)
@@ -242,12 +271,16 @@ class RunPrekillWiring(unittest.TestCase):
         commander = text("docs/play/commands/commander.md")
         self.assertIn(".tb run prekill <leader> <plan> before <N>", commander)
         self.assertIn("prekill: admin only", commander)
-        self.assertIn("prekill: refused, a run is active", commander)
+        self.assertIn("has an active run", commander)
+        self.assertIn("is running in this instance", commander)
+        self.assertIn("other instance copies do not block it", commander)
         self.assertIn("encounter later", commander)
         run_leader = text("docs/play/dungeon-run-leader.md")
         self.assertIn("prekill <leader> <plan> before <N>", run_leader)
         self.assertIn("prekill: admin only", run_leader)
-        self.assertIn("prekill: refused, a run is active", run_leader)
+        self.assertIn("has an active run", run_leader)
+        self.assertIn("is running in this instance", run_leader)
+        self.assertIn("other instance copies do not block it", run_leader)
         self.assertIn("encounter later", run_leader)
         self.assertIn("test setup", run_leader.lower())
 
