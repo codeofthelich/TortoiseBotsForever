@@ -67,13 +67,25 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // takes the entry over whatever the relevance: a lower-relevance continuer that lost above would leave
     // the entry on its trigger origin, and the next tick's revalidation drops it once that trigger is quiet
     // (stand pull: "pull start" clears its own condition, the chained "pull action" was dropped unrun). The
-    // action a chain asked for stays until its normal expiry. The entry also takes the chain's relevance and
-    // event: it is the chain's request now, so it must not keep the quiet trigger's higher rank and run ahead
-    // of the work that ended it (a pull-end cleanup queued at that rank would lose a tie to the older entry).
+    // action a chain asked for stays until its normal expiry. A quiet observation's relevance and event do not
+    // survive the takeover: they are no longer the world's, and the entry must not run ahead of the work that
+    // ended the trigger (a pull-end cleanup queued at that rank would lose a tie to the older entry). An entry
+    // a trigger or default re-observed this tick still ranks as that request left it: it keeps the relevance and
+    // event for this tick as a loan, with the chain's own request saved aside (a walk-up a trigger asks for at a
+    // high rank and a low action also pushes as a prerequisite at +0.02 keeps its rank and event until the sweep).
     else if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
     {
-        basket->setRelevance(action->getRelevance());
-        basket->setEvent(action->getEvent());
+        if (basket->getLastSeenTick() >= action->getCreatedTick())
+        {
+            float const ownRelevance = action->isBorrowed() ? action->getFallbackRelevance() : action->getRelevance();
+            Event const ownEvent = action->isBorrowed() ? action->getFallbackEvent() : action->getEvent();
+            basket->markLoan(ownRelevance, ownEvent, action->getCreatedTick());
+        }
+        else
+        {
+            basket->setRelevance(action->getRelevance());
+            basket->setEvent(action->getEvent());
+        }
         // The chain's own request time starts the expiry clock: kept at the trigger entry's creation time, a
         // chain asked for at the end of its five seconds expires in the sweep before its first run (a delayed
         // "pull start" merges "pull action" into the old entry, then ends the turn). Only a chain takeover

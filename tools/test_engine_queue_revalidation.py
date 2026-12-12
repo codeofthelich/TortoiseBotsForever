@@ -136,15 +136,23 @@ class SourceWiringTest(unittest.TestCase):
     def test_chain_request_takes_a_trigger_entry(self):
         push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         # It is the else-branch of the relevance comparison (the lost-relevance case), and the entry takes the
-        # chain's relevance, event, origin and seen tick.
+        # chain's origin and seen tick; a quiet observation also loses its relevance and event to the chain.
         m = re.search(r"\}\s*(?://[^\n]*\s*)*else if \(ChainTakesEntry\(basket->getOrigin\(\), action->getOrigin\(\)\)\)"
                       r"\s*\{(.*?)\n    \}", push, re.S)
         self.assertIsNotNone(m, "the takeover must be the else of `basket->getRelevance() < action->getRelevance()`")
         self.assertIn("if (basket->getRelevance() < action->getRelevance())", push[:m.start()])
-        for call in ("basket->setCreatedMs(action->getCreatedMs());", "basket->setRelevance(action->getRelevance());", "basket->setEvent(action->getEvent());",
+        takeover = m.group(1)
+        for call in ("basket->setCreatedMs(action->getCreatedMs());",
                      "basket->setOrigin(action->getOrigin(), action->getSource());",
                      "basket->setLastSeenTick(action->getCreatedTick());"):
-            self.assertIn(call, m.group(1))
+            self.assertIn(call, takeover)
+        # An observation the entry was seen again by this tick keeps its rank and event as the tick's loan; only an
+        # observation older than the chain's request is demoted to the chain's own relevance and event.
+        guard = re.search(r"if \(basket->getLastSeenTick\(\) >= action->getCreatedTick\(\)\)\s*\{", takeover)
+        self.assertIsNotNone(guard, "the takeover demotes only an observation older than the chain's request")
+        self.assertIn("basket->markLoan(", takeover[guard.end():])
+        self.assertIn("basket->setRelevance(action->getRelevance());", takeover[guard.end():])
+        self.assertIn("basket->setEvent(action->getEvent());", takeover[guard.end():])
         self.assertIn("inline bool ChainTakesEntry(", PROVENANCE_H.read_text())
         # Ownership never moves back to a trigger: the outranking branch guards its setOrigin.
         self.assertIn("if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))\n"
@@ -279,7 +287,15 @@ class SimQueue:
             elif origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                 # Queue::Push: a chain request takes a trigger/default entry whatever the relevance.
                 basket.created_ms = self.now_ms
-                basket.relevance, basket.event = relevance, event
+                if basket.last_seen >= self.tick:
+                    # The entry was seen again this tick: its rank and event are this tick's loan, the chain's own
+                    # request is saved aside and comes back on the next sweep.
+                    own_rel, own_ev = borrowed if borrowed else (relevance, event)
+                    basket.own_relevance, basket.own_event = own_rel, own_ev
+                    basket.lent, basket.lent_tick = True, self.tick
+                else:
+                    basket.relevance, basket.event = relevance, event
+                    basket.lent = False
                 basket.origin = origin
                 basket.source = source
                 basket.last_seen = max(basket.last_seen, self.tick)
@@ -510,10 +526,15 @@ class CarriedBasketTest(unittest.TestCase):
         sim.push("pull action", 30, TRIGGER, source="pull start")
         self.assertEqual(sim.pop("pull start").name, "pull start")  # runs, clears its own condition
         sim.push("pull action", 10, CONTINUER)                     # follow-on merges into the trigger entry
-        self.assertEqual(sim.baskets[0].origin, CONTINUER)
-        self.assertEqual(sim.baskets[0].relevance, 10, "the entry takes the chain's relevance")
+        entry = sim.baskets[0]
+        self.assertEqual(entry.origin, CONTINUER)
+        # The trigger's 30 was seen again this tick, so it holds as the tick's loan; the chain's own 10 is set aside.
+        self.assertEqual((entry.relevance, entry.own_relevance), (30, 10))
+        self.assertTrue(entry.lent)
         sim.begin()
         sim.revalidate(lambda src: False)                           # the pull trigger is quiet now
+        self.assertEqual(entry.relevance, 10, "the chain's own relevance is back")
+        self.assertFalse(entry.lent)
         self.assertEqual(sim.names(), ["pull action"])
         self.assertEqual(sim.dropped, [])
         self.assertEqual(sim.pop().name, "pull action")
@@ -584,6 +605,45 @@ class CarriedBasketTest(unittest.TestCase):
         sim.begin()
         sim.revalidate(lambda src: False)
         self.assertEqual(sim.names(), [])
+
+    def test_low_chain_request_keeps_the_rank_seen_this_tick(self):
+        """A shared walk-up ("reach melee") a trigger asks for at a high rank and a low action also pushes as a
+        prerequisite at +0.02 keeps the observation's rank and event for its tick; the chain owns the entry and its
+        own rank and event are what remains once the observation is no longer this tick's."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("reach melee", 40, TRIGGER, source="reach", event="trigger target")
+        sim.push("reach melee", 10.02, PREREQUISITE, event="cast target")
+        entry = sim.baskets[0]
+        self.assertEqual(entry.origin, PREREQUISITE, "the chain owns the entry")
+        self.assertEqual((entry.relevance, entry.event), (40, "trigger target"),
+                         "the rank and event the entry was seen with this tick are kept")
+        self.assertEqual((entry.own_relevance, entry.own_event), (10.02, "cast target"),
+                         "the chain's own request is kept aside")
+        # Next tick with the trigger quiet: the chain's own rank and event, exactly as a takeover of a quiet entry.
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        self.assertEqual((entry.relevance, entry.event), (10.02, "cast target"))
+        self.assertEqual(entry.origin, PREREQUISITE)
+        self.assertEqual(sim.names(), ["reach melee"])
+        # While the trigger keeps re-observing, its rank and event hold every tick.
+        sim.begin()
+        sim.push("reach melee", 40, TRIGGER, source="reach", event="trigger target")
+        sim.revalidate(lambda src: True)
+        self.assertEqual((entry.relevance, entry.event), (40, "trigger target"))
+        self.assertEqual(entry.origin, PREREQUISITE)
+
+    def test_quiet_trigger_entry_still_loses_its_rank_to_the_chain(self):
+        """An observation from an earlier tick is quiet: the chain's rank and event replace the entry's at once."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("reach melee", 40, TRIGGER, source="reach", event="trigger target")
+        sim.begin()
+        sim.push("reach melee", 10.02, PREREQUISITE, event="cast target")
+        entry = sim.baskets[0]
+        self.assertEqual((entry.relevance, entry.event), (10.02, "cast target"))
+        self.assertEqual(entry.origin, PREREQUISITE)
+        self.assertFalse(entry.lent)
 
     def test_lent_priority_ends_with_the_lender(self):
         """Codex r4: a cleanup ranked between the chain (10) and the trigger's refresh (30) runs first once the
