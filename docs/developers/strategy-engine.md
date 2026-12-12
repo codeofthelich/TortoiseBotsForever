@@ -42,6 +42,19 @@ flowchart TD
 
 A *minimal* tick processes triggers normally but defers queue entries whose relevance is below 100 instead of executing them; the basket stays intact for the next full turn.
 
+## Carried baskets and freshness
+
+Only one action consumes a turn, so the rest of a tick's baskets wait in the queue for the next tick. A trigger checks on its own interval (`checkInterval`, 2–30 s for most combat rows), so the queued basket, not the trigger, is often the only carrier of that work.
+
+Each basket records why it was queued: a trigger observation (with its source trigger), a strategy default, an owner command, or a link in an execution chain (prerequisite, alternative, continuer, totem stagger). After triggers and defaults are evaluated and before the action loop, a basket from an earlier tick is revalidated:
+
+- **Trigger** baskets stay only while the source trigger still reports `IsActive()`; otherwise they are dropped unexecuted. The active result is cached per trigger for that sweep.
+- **Default** baskets stay only if this tick's default pass re-pushed them.
+- **Command** and **Explicit** baskets, and the execution-chain baskets, stay until the millisecond expiry (`AiPlayerbot.ExpireActionTime`, default 5000 ms). They are orders or work already chosen, not observations of the world.
+
+A fresh request that merges into an existing basket refreshes when it was last seen but not its creation time, so expiry remains the entry's hard cap. The `.bot why` trace snapshots the queue after this revalidation, so a dropped stale basket is never reported as a candidate.
+
+
 ## Module pass and world-tick scheduling
 
 The module drives every bot from one pass on the world thread: `BotMgr::Update`, called from `WorldScript::OnBeforeMapsUpdate` at the start of a world tick. The pass has two ordered phases:
