@@ -5004,10 +5004,16 @@ def test_blackrock_depths_r5_1212():
     print(f'  brd r5 plan_clearance: {len(errs)} errors (before the fix {len(base_errs)})')
     print('  brd r5 plan_clearance per leg: ' + ', '.join(f'leg {leg} {base_leg_errs[leg]}->{leg_errs[leg]}' for leg in legs))
     after_counts, before_counts = collections.Counter(errs), collections.Counter(base_errs)
-    for e, n in sorted((after_counts - before_counts).items()):
-        print(f'  brd r5 clearance added x{n}: {e}')
-    for e, n in sorted((before_counts - after_counts).items()):
-        print(f'  brd r5 clearance gone x{n}: {e}')
+    print(f'  brd r5 clearance items: after {len(errs)} ({len(after_counts)} texts), before {len(base_errs)} '
+          f'({len(before_counts)} texts)')
+    for text in sorted(set(after_counts) | set(before_counts)):
+        if after_counts[text] != before_counts[text]:
+            print(f'  brd r5 clearance {before_counts[text]}->{after_counts[text]}: {text}')
+    for leg in (1, 9):
+        hist = collections.Counter(int(m.group(1)) for e in errs if (m := re.match(rf'leg {leg} seq (\d+) ', e)))
+        base_hist = collections.Counter(int(m.group(1)) for e in base_errs if (m := re.match(rf'leg {leg} seq (\d+) ', e)))
+        print(f'  brd r5 clearance leg {leg} per seq: ' + ', '.join(
+            f'{seq} {base_hist[seq]}->{hist[seq]}' for seq in sorted(set(hist) | set(base_hist)) if hist[seq] != base_hist[seq]))
     if len(errs) > len(base_errs):
         problems.append(f'plan_clearance reports {len(errs)} errors, more than the {len(base_errs)} before the fix')
     for leg in legs:
