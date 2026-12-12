@@ -6530,12 +6530,12 @@ bool JumpAction::Execute(ai::Event &event)
     {
         jumpInPlace = true;
     }
-    // Like a player: a bot standing still jumps in place, a running bot jumps forward at its running speed and runs on.
     if (options == "r" || options == "random")
     {
-        // A bot walks on a core spline, often without the roaming state IsStopped reads: a running spline is the move.
-        // A mounted bot never jumps in place.
         jumpInPlace = !sServerFacade.isMoving(bot) && bot->movespline->Finalized() && !bot->IsMounted();
+        // Disable automatic standing jumps because their landing animation can end before touchdown.
+        if (!event.GetOwner() && jumpInPlace)
+            return false;
         jumpBackward = false;
     }
     if (options == "b" || options == "back")
