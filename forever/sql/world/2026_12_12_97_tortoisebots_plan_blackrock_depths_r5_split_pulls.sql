@@ -28,8 +28,9 @@ UPDATE `ai_dungeon_step` SET `kind` = 'move', `entry` = 0, `x` = 757.600, `y` = 
 UPDATE `ai_dungeon_step` SET `kind` = 'move', `entry` = 0, `x` = 1385.000, `y` = -760.000, `z` = -92.600, `radius` = 0.000, `item` = 0, `param` = 0, `flags` = 0, `timeout_s` = 0, `entries` = '', `comment` = 'pull group 2 stand (33.1 yd; groups 0 and 1 dead), also the group 7 approach from the north', `door` = 0 WHERE `plan` = 'blackrock_depths' AND `leg` = 9 AND `seq` = 4;
 UPDATE `ai_dungeon_step` SET `kind` = 'pull', `entry` = 0, `x` = 1380.950, `y` = -792.840, `z` = -92.720, `radius` = 7.000, `item` = 0, `param` = 0, `flags` = 8192, `timeout_s` = 0, `entries` = '8899', `comment` = 'pull group 2 (seq 4 until r5), stand pull from the row before: its plain pull drifted south into group 4, Moira and the Emperor (brd4-h)', `door` = 0 WHERE `plan` = 'blackrock_depths' AND `leg` = 9 AND `seq` = 5;
 
-DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'blackrock_depths' AND `leg` = 1 AND `seq` IN (70, 71, 72, 73, 74, 75, 234, 235);
-DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'blackrock_depths' AND `leg` = 9 AND `seq` IN (4, 5);
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'blackrock_depths' AND `leg` = 1 AND `seq` >= 70 AND `seq` <= 75;
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'blackrock_depths' AND `leg` = 1 AND `seq` >= 234 AND `seq` <= 235;
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'blackrock_depths' AND `leg` = 9 AND `seq` >= 4 AND `seq` <= 5;
 INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
 ('blackrock_depths', 1, 70, 0, 8896, 592.506, -280.569, -43.018, 'pack', ''),
 ('blackrock_depths', 1, 70, 1, 8896, 597.112, -279.821, -43.019, 'pack', ''),
