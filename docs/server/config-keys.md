@@ -145,7 +145,7 @@ relates_to:
 | `AiPlayerbot.DungeonRunStallGuards` | `0` | bool | yes | `forever/src/host/run/TbRun.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunResumeLiveGate` | `1` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunDryWalk` | `0` | bool | no | **not wired** — nothing in the Forever build reads it |
-| `AiPlayerbot.DungeonRunSwim` | `0` | bool | yes | `ai/playerbot/WorldPosition.cpp`, `ai/playerbot/strategy/actions/MovementActions.cpp`, `forever/src/host/run/TbRun.cpp` +4 more |
+| `AiPlayerbot.DungeonRunSwim` | `0` | bool | yes | `ai/playerbot/DungeonPlanMgr.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.RunTeleportReturnYd` | `0.0` | float | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.DungeonReviveHoldYd` | `0.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.DungeonRunFightForward` | `1` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |

@@ -41,6 +41,8 @@ leadMoving	1643	check	filled	5	PlayerbotAI seated meal, Unit::GetStandState, IsN
 leadResting	1646	A	filled	3	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadCasting	1647	check	filled	1	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadInWater	1652	check	filled	4	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
+leadFalling	0	check	filled	1	Unit::IsFalling (the off-floor rescue's guard: a lead bot in the air is no stuck one)
+leadOnTransport	0	check	filled	1	Unit::GetTransport (the lead's ground read; the off-floor rescue's guard)
 leadMoveFailed	1653	check	filled	3	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadMoveFailReason	1654	check	filled	5	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadStayWalkResting	1657	check	notknown	1	default: the stall fallback reads (second island sign, stay-walk back-off, swim line) are not ported

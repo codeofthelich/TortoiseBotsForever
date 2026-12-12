@@ -448,12 +448,46 @@ public:
     // included, chat or `.tb order`).
     bool RunHoldActive() const { return runHoldActive_; }
     void SetRunHoldActive(bool on) { runHoldActive_ = on; }
-    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves
-    // none; a lift in a fight of a run that is still going passes false, because the default (`follow` of a real player master)
-    // runs in the reaction engine in combat and would walk the lead toward its commander mid-pull. The hold's position entry
-    // stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
+    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves none. A lift in a fight of a run that is still going passes false,
+    // because the default (`follow` of a real player master) runs in the reaction engine in combat and would walk the lead toward its commander mid-pull.
+    // The hold's position entry stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
     // ("pull hold") is not the run's and is left to its own release.
     void LiftRunHold(bool restoreDefault);
+    // Put a movement mode back after a lifted run hold leaves none: the one the hold replaced (a follower follows its lead again), else the bot's own
+    // default. A mode the bot gained meanwhile is someone else's order and is left alone.
+    void RestoreRunHoldMovement(std::string const& replaced);
+    // A run's sight-pull straggler hold writes "stay" into the engines without the generic stop-on-add: StayStrategy::OnStrategyAdded stops any
+    // motion the bot has, which would cancel a point move the hold must leave alone. The hold stops the follow walk itself.
+    void ChangeStrategyWithoutStayStop(std::string const& names, BotState type);
+    // Whether adding "stay" to an engine stops the bot's motion; false only while ChangeStrategyWithoutStayStop writes it.
+    bool StayStopOnAddActive() const { return stayStopOnAdd_; }
+    // #1248: a run's temporary sight-pull hold on a straggler is an OVERLAY on the live engines, owned here and nowhere else: one install, one release,
+    // never part of the bot's saved AI settings (neither its strategies nor its anchor point). Installed: its stay stands in the reaction and non-combat
+    // engines and the modes it took out of them are owed, engine by engine. Owed: the stay is gone (the pull ended in a fight) and those modes go back
+    // when the fight ends. The host's record only says which
+    // pull placed it (TbOrders.cpp). Every strategy edit that names a movement mode releases an installed hold first (ChangeStrategy), so a player's
+    // edit - a combat-only one included - never leaves the stay behind; a settings snapshot leaves the hold out (SightHoldSnapshot).
+    bool SightHoldInstalled() const { return sightHold_ == SightHoldState::Installed; }
+    bool SightHoldOwed() const { return sightHold_ == SightHoldState::Owed; }
+    bool SightHoldActive() const { return sightHold_ != SightHoldState::None; }
+    // The movement generation: one more with every edit of a movement mode (chat shortcut, `co`/`nc`, order, the hold's own writes). A deferred cleanup
+    // owed by an earlier hold compares the epoch it noted with this one and runs only while nothing newer set the bot's movement.
+    uint32 MovementEpoch() const { return movementEpoch_; }
+    // Installs the hold at this point (or refreshes an installed one: the modes it took stay the ones it took). The point is the hold's own anchor,
+    // kept in no position entry: the bot's stay point (saved with its settings) is never touched. False: the engines would not take the stay; nothing
+    // is left installed and the modes are back.
+    bool InstallSightHold(float x, float y, float z, uint32 map);
+    // The hold's anchor while its stay stands: the stay walk reads it instead of the stay point (ai::EffectiveStayPoint).
+    bool SightHoldAnchor(float& x, float& y, float& z, uint32& map) const;
+    // Releases the hold: the stay goes. restoreNow gives back what the hold took, in the engine it took it from (the combat engine is never written, so a
+    // player's combat-only stay survives); otherwise it is owed until the fight ends (ResolveOwedSightHold). Nothing here stops a motion generator.
+    void ReleaseSightHold(bool restoreNow);
+    // Out of combat, the owed movement goes back (a mode the bot has meanwhile is someone else's order and is left alone). True: it was owed.
+    bool ResolveOwedSightHold();
+    // The engines are being wiped (a settings reload, a strategy reset): the hold's stay goes with them and nothing is owed afterwards.
+    void DropSightHold();
+    // The list a settings snapshot may store for an engine while the hold is on the bot (ai::SightHoldPersistable).
+    void SightHoldSnapshot(BotState type, std::vector<std::string>& names) const;
     // An explicit `.bot` movement order supersedes the movement orders still
     // waiting from chat ("stay", "follow", ...): drops them from the queued
     // chat commands and clears their triggers, so an older `/p stay` cannot
@@ -1349,6 +1383,19 @@ protected:
     ai::PullJoinWindow pullWindow_; // see StartPullWindow
     bool runHealOnly_ = false;      // see RunHealOnly
     bool runHoldActive_ = false;    // see RunHoldActive/LiftRunHold
+    bool stayStopOnAdd_ = true;     // false while a sight pull's straggler hold writes "stay" (ChangeStrategyWithoutStayStop)
+    enum class SightHoldState : uint8 { None, Installed, Owed };
+    SightHoldState sightHold_ = SightHoldState::None;   // see SightHoldInstalled
+    std::vector<std::string> sightHoldTaken_[2];        // the movement modes the hold took out of the reaction [0] and non-combat [1] engines
+    float sightHoldX_ = 0.0f, sightHoldY_ = 0.0f, sightHoldZ_ = 0.0f;   // the hold's own anchor (no position entry: nothing saves it)
+    uint32 sightHoldMap_ = 0;
+    uint32 sightHoldOwedEpoch_ = 0;                     // sightHoldEdits_ when the hold turned Owed
+    uint32 sightHoldEdits_ = 0;                         // movement edits of the non-combat or reaction engine (or all): they take an owed hold's debt
+    uint32 movementEpoch_ = 0;                          // one more with every strategy edit that names a movement mode: see MovementEpoch
+    bool sightHoldWriting_ = false;                     // the overlay's own engine writes: they are not an edit that yields the hold
+    void StripSightHoldStay();
+    void RestoreSightHoldModes(bool force = false);   // gives back what the hold took (force: unconditionally, ahead of an edit), then forgets it
+    void ForgetSightHold();
     std::string pullReleaseReason_; // PullHoldExpiredTrigger's reason, logged by EndPullWindow
     // Pet stance the pull hold parked passive (PausePartyPullHold): the
     // stance from before the hold, restored by EndPullWindow on this same

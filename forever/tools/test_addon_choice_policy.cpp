@@ -95,6 +95,7 @@ int main()
         assert(ai::ChoiceSpell(ai::CHOICE_AURA, "devotion") == "devotion aura");
         assert(ai::ChoiceSpell(ai::CHOICE_ASPECT, "hawk") == "aspect of the hawk");
         assert(ai::ChoiceSpell(ai::CHOICE_CURSE, "elements") == "curse of the elements");
+        assert(ai::ChoiceSpell(ai::CHOICE_CURSE, "shadow") == "curse of the elements");
         assert(ai::ChoiceSpell(ai::CHOICE_CURSE, "agony") == "curse of agony");
         assert(ai::ChoiceSpell(ai::CHOICE_POISON_MH, "mind") == "mind-numbing poison");
         assert(ai::ChoiceSpell(ai::CHOICE_STING, "viper") == "viper sting");

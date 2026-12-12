@@ -205,7 +205,8 @@ bool CcGuard::IsOwnReadyCcMark(Unit* unit)
     return IsCcBotReadyFor(ai, ai->GetBot(), unit);
 }
 
-bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip)
+bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip,
+    SpellInfo const* spell)
 {
     if (!center)
         return false;
@@ -225,6 +226,44 @@ bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool include
         // or free (build 11: the mage's own Flamestrike hit its Moon mob).
         bool const ownMark = !breakable && !held && IsOwnReadyCcMark(unit);
         if (CcAreaSpellBlocked(breakable, held, ownMark, ownMark && OnlyMarksLeftCached()))
+            return true;
+    }
+    // A mark the party means to crowd-control need not be fighting yet: before
+    // its pack is pulled it carries no threat on this bot, so "attackers" never
+    // lists it, and a burst over it starts the fight the party opens with a
+    // sheep (Blast Wave's opening burst on the pack next to the Moon mob). A
+    // crowd-control order gives the mark to one bot and clears `rti cc` on the
+    // others (TbCc.cpp ApplyCcOrder), so this bot's own assignment cannot see
+    // it: the group's CC-mark icons are walked instead, one of which the order
+    // always sets.
+    Group* const group = bot->GetGroup();
+    if (!group)
+        return false;
+    for (uint8 index = 0; index < 8; ++index)
+    {
+        ObjectGuid const guid = group->GetTargetIcon(index);
+        if (guid.IsEmpty())
+            continue;
+        Unit* unit = ai->GetUnit(guid);
+        // A raid mark can sit on an ally (a Moon on a party member): judge it
+        // by what this bot's area can hit, the same test the core's enemy-area
+        // selector applies (WorldObject::IsValidAttackTarget). A friendly mark
+        // fails it; an attackable neutral mob the pack has not engaged yet
+        // passes it, and the blast would hit that mob all the same. It must
+        // also stand inside the blast's cylinder: a mark on another floor is
+        // horizontally close but out of vertical reach.
+        if (!unit || !CcGuardCountsUnit(unit == skip) || !sServerFacade.IsAlive(unit) ||
+            !CcMarkInAreaCylinder(center->IsWithinDistInMap(unit, radius, false), radius,
+                unit->GetPositionZ() - center->GetPositionZ()) ||
+            !CcMarkIconHoldsArea(IsCcMark(unit), bot->IsValidAttackTarget(unit, spell)))
+            continue;
+        // Same verdicts as for an in-list mark, except that an untouched mark
+        // stays held even while only marks fight elsewhere: that release ends
+        // re-CC for the fight in progress, not a burst over a second pack.
+        bool const held = includeMarks &&
+            CcMarkBlocksArea(IsCcTarget(unit), sServerFacade.IsInCombat(unit), OnlyMarksLeftCached());
+        bool const ownMark = IsOwnReadyCcMark(unit);
+        if (CcAreaSpellBlocked(false, held, ownMark, ownMark && OnlyMarksLeftCached()))
             return true;
     }
     return false;
@@ -330,23 +369,34 @@ bool CcGuard::BreakableCcNear(float x, float y, float z, uint32 mapId, float rad
         [this](ObjectGuid const& guid) { return ai->GetUnit(guid); },
         [](Unit* unit) { return unit->IsAlive(); },
         [](Unit* unit, uint32 map) { return unit->GetMapId() == map; },
-        [](Unit* unit, float px, float py, float pz) { return unit->GetDistance(px, py, pz); },
+        // The core's enemy-area shape, not a 3D distance: a sheep on the stairs
+        // can be inside the horizontal and vertical limits while its
+        // straight-line distance exceeds the radius.
+        [](Unit* unit, float px, float py, float pz, float radius)
+        {
+            return ai::CcAreaCylinderContains(unit->GetExactDist2d(px, py),
+                unit->GetPositionZ() - pz, radius, unit->GetCombatReach());
+        },
         [this, bot](Unit* unit) { return PossibleAttackTargetsValue::HoldsBreakableCc(ai, unit, bot); },
         mapId, x, y, z, radius);
 }
 
-bool CcGuard::BreakableCcInArea(SpellInfo const* info, Unit* spellTarget)
+bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius, SpellInfo const* spell)
 {
-    if (!info || !spellTarget)
+    if (!center || !center->IsInWorld() || radius <= 0.0f)
         return false;
-    bool atTarget = false;
-    float radius = 0.0f;
-    if (!EnemyAreaOf(info, atTarget, radius) || radius <= 0.0f)
-        return false;
-    // A ground area or a chain lands on the spell's target; a caster-centred
-    // area or a cone is judged around this bot.
-    WorldObject* const center = atTarget ? static_cast<WorldObject*>(spellTarget) : ai->GetBot();
-    if (!center || !center->IsInWorld())
+    // Cheapest first: the ignore list is a small walk, the breakable-CC scan
+    // one list pass, the held-mark scan the attackers with per-unit aura tests.
+    if (IgnoredMobNear(center, radius))
+        return true;
+    if (BreakableCcNear(center, radius))
+        return true;
+    return ProtectedEnemyNear(center, radius, true, nullptr, spell);
+}
+
+bool CcGuard::BreakableCcNear(WorldObject* center, float radius)
+{
+    if (!center || !center->IsInWorld() || radius <= 0.0f)
         return false;
     return BreakableCcNear(center->GetPositionX(), center->GetPositionY(), center->GetPositionZ(),
         center->GetMapId(), radius);

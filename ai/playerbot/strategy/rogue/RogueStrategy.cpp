@@ -645,6 +645,8 @@ public:
             (actionName == "attack enemy flag carrier") ||
             (actionName == "attack enemy player") || // stealthed approach: the order walks to the player
             (actionName == "travel") ||
+            // A stealthed rogue drowned under water in Blackfathom Deeps (bfd-full-1500): the breath watch's order must land.
+            (actionName == "surface for breath") ||
             (actionName == "move to suppression device") ||
             (actionName == "disarm suppression device"))
         {

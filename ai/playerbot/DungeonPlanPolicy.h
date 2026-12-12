@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -397,6 +398,46 @@ namespace ai
         std::uint8_t leg = 0;
         std::string name;
     };
+
+    // TBF #1032: the maps whose plan has carried a swim-flagged row since the process started. A `.tb plan reload` that drops the
+    // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
+    // cleared before a restart. Published whole by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a
+    // committed reload) on the world thread; the map threads (the breath watch, the movement checks) read the snapshot through an
+    // atomic handle and never the plan table itself, so a reload cannot race them.
+    struct SwimPlanMaps
+    {
+        std::vector<std::uint32_t> ids;   // sorted, unique
+    };
+    inline std::shared_ptr<const SwimPlanMaps>& SwimPlanMapsHandle()
+    {
+        static std::shared_ptr<const SwimPlanMaps> handle = std::make_shared<const SwimPlanMaps>();
+        return handle;
+    }
+    inline std::shared_ptr<const SwimPlanMaps> PublishedSwimPlanMaps()
+    {
+        return std::atomic_load_explicit(&SwimPlanMapsHandle(), std::memory_order_acquire);
+    }
+    inline bool SwimPlanMapNoted(std::uint32_t map)
+    {
+        std::shared_ptr<const SwimPlanMaps> const maps = PublishedSwimPlanMaps();
+        return std::binary_search(maps->ids.begin(), maps->ids.end(), map);
+    }
+    inline void NoteSwimPlanMap(std::uint32_t map)
+    {
+        if (SwimPlanMapNoted(map))
+            return;
+        std::shared_ptr<const SwimPlanMaps> const current = PublishedSwimPlanMaps();
+        std::shared_ptr<SwimPlanMaps> next = std::make_shared<SwimPlanMaps>(*current);
+        next->ids.insert(std::lower_bound(next->ids.begin(), next->ids.end(), map), map);
+        std::atomic_store_explicit(&SwimPlanMapsHandle(), std::shared_ptr<const SwimPlanMaps>(std::move(next)),
+            std::memory_order_release);
+    }
+    // The map threads' swim mode (ai::DungeonRunSwimOn): the knob, or a map an accepted plan table marked. It never reads a
+    // plan table, so a reload on the world thread cannot race a breath or movement check.
+    inline bool PublishedSwimModeOn(bool knob, std::uint32_t map)
+    {
+        return knob || SwimPlanMapNoted(map);
+    }
 
     struct DungeonPlan
     {
@@ -1060,6 +1101,13 @@ namespace ai
                 for (const PlanStep& step : steps)
                     if (step.kind == PlanStepKind::Boss && step.entry)
                         bossEntries_.insert(BossKey(entry.second.map, step.entry));
+                // TBF #1032: a map whose plan flags a row as deep water (kPlanFlagSwimOk) is a map the swim mode serves.
+                for (const PlanStep& step : steps)
+                    if ((step.flags & kPlanFlagSwimOk) != 0)
+                    {
+                        swimMaps_.insert(entry.second.map);
+                        break;
+                    }
             }
             // Steps were sorted in place: a plan hash cached before the seal (unsorted) must not be served after it.
             DungeonPlanTableGeneration().fetch_add(1, std::memory_order_acq_rel);
@@ -1132,6 +1180,26 @@ namespace ai
             return false;
         }
 
+        // TBF #1032: whether a plan on `map` carries a row with the deep-water flag (kPlanFlagSwimOk). False before the seal.
+        // The swim mode (DungeonRun::SwimModeOn) is on for such a map whatever AiPlayerbot.DungeonRunSwim says: a flagged
+        // row must never meet the dry liquid rule, and the breath watch that keeps the party alive in that water is part
+        // of the same mode.
+        bool MapHasSwimRows(std::uint32_t map) const
+        {
+            return Sealed() && swimMaps_.count(map) != 0;
+        }
+
+        // Called only for a table the world accepted (the startup load, a reload that committed), on the world thread: publishes
+        // its swim maps for good (NoteSwimPlanMap: a new immutable snapshot carrying the earlier marks). A candidate table a
+        // reload then refuses never marks a map.
+        void PublishSwimMaps() const
+        {
+            if (!Sealed())
+                return;
+            for (std::uint32_t map : swimMaps_)
+                NoteSwimPlanMap(map);
+        }
+
         // The names of the plans on one map, sorted. Empty before the seal.
         std::vector<std::string> PlansOnMap(std::uint32_t map) const
         {
@@ -1177,11 +1245,23 @@ namespace ai
         }
 
         std::unordered_set<std::uint64_t> bossEntries_;
+        std::unordered_set<std::uint32_t> swimMaps_;   // maps with a swim-flagged row, set by the seal
         std::unordered_map<std::string, DungeonPlan> plans_;
         std::unordered_map<std::string, std::unordered_set<std::uint32_t>> stepKeys_;
         std::size_t steps_ = 0;
         std::atomic<bool> sealed_{false};
     };
+
+    // The swim mode of a map (TBF #1032): AiPlayerbot.DungeonRunSwim, or a map whose plan flags a row as deep water (this table's,
+    // or one an earlier accepted table had: SwimPlanMapNoted). Blackfathom Deeps' live run of 12-07 ran with the key at its
+    // default 0: its flagged move at step 17 met the dry liquid rule ("crosses or ends in liquid") and the breath watch of the mode
+    // was off, so a rogue drowned on each resume. A flagged row therefore turns the whole mode on for its map (move, legs, route
+    // lowering, breath watch, revive rescue); a map with no flagged row follows the key alone, so the key off stays a no-op there.
+    // The table form is for the loader and the tests; the map threads call PublishedSwimModeOn (no table read).
+    inline bool SwimModeOn(bool knob, std::uint32_t map, const DungeonPlanTable& table)
+    {
+        return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);
+    }
 
     // Distance in 3D.
     inline float PlanDistance(float ax, float ay, float az, float bx, float by, float bz)

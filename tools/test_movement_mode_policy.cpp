@@ -1,4 +1,7 @@
 #include "../ai/playerbot/MovementModePolicy.h"
+#include <algorithm>
+#include <string>
+#include <vector>
 
 #include <cstdlib>
 #include <iostream>
@@ -15,6 +18,7 @@
 using ai::DefaultFollowIsWander;
 using ai::IsMovementModeStrategy;
 using ai::NeedsDefaultMovementMode;
+using ai::SightHoldPersistable;
 using ai::StoredStrategyRows;
 
 // True when a stored "+a,+b,..." strategy row holds a movement mode.
@@ -104,6 +108,32 @@ int main()
     CHECK(!DefaultFollowIsWander(false, false, true, true));   // battlegrounds install neither mode
     CHECK(!DefaultFollowIsWander(true, true, true, true));
     std::cout << "  [PASS] wander is the default only for a masterless non-hire outside a battleground\n";
+
+    // #1248: a run's temporary sight-pull hold is never part of a stored snapshot. Table over every engine list the hold can be on: (list, stay installed,
+    // hold on, replaced mode) -> the list the store may keep. No row keeps the hold's stay, and the mode the hold replaced is written in its place.
+    {
+        struct Row { std::vector<std::string> in; bool stayInstalled; bool holdOn; std::vector<std::string> taken; std::vector<std::string> out; };
+        std::vector<Row> const table = {
+            { { "chat", "stay", "loot" }, true, true, { "follow" }, { "chat", "loot", "follow" } },        // installed: the stay goes, follow comes back
+            { { "chat", "stay", "loot" }, true, true, {}, { "chat", "loot" } },                           // took nothing: nothing written
+            { { "chat", "stay" }, true, true, { "stay" }, { "chat", "stay" } },                           // the bot's own stay is what it took: kept
+            { { "chat", "loot" }, false, true, { "follow" }, { "chat", "loot", "follow" } },              // owed (its stay already off, no mode yet): follow is owed
+            { { "chat", "wander" }, false, true, { "follow" }, { "chat", "wander" } },                    // a mode the bot has meanwhile is its own
+            { { "chat", "stay" }, false, false, { "follow" }, { "chat", "stay" } },                       // no hold on the bot: a player's stay is saved as it is
+            { { "chat", "stay", "wander" }, true, true, { "follow" }, { "chat", "wander" } },             // another mode in the list stays the bot's
+            { { "chat", "stay" }, true, true, { "follow", "passive" }, { "chat", "follow", "passive" } }, // every mode it took, in the engine it took it from
+            { { "chat", "stay" }, true, true, {}, { "chat" } },                                           // the engine it took nothing from (a combat-only stay's bot): none added
+        };
+        for (Row const& row : table)
+        {
+            std::vector<std::string> names = row.in;
+            SightHoldPersistable(names, row.stayInstalled, row.holdOn, row.taken);
+            CHECK(names == row.out);
+            if (row.holdOn && row.stayInstalled && std::find(row.taken.begin(), row.taken.end(), "stay") == row.taken.end())
+                CHECK(std::find(names.begin(), names.end(), "stay") == names.end());
+        }
+    }
+    std::cout << "  [PASS] a snapshot never keeps the sight hold's stay\n";
 
     std::cout << "All TortoiseBots movement-mode policy tests passed.\n";
     return 0;

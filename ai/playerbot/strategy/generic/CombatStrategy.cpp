@@ -243,6 +243,7 @@ float WaitForAttackMultiplier::GetValue(Action* action)
         (actionName != "pull action") &&
         (actionName != "pull end") &&
         (actionName != "release pull hold") &&
+        (actionName != "surface for breath") && // a stealthed rogue drowned under water (bfd-full-1500): the breath watch's order must land
         (actionName != "boss tactics avoid cast"))
     {
         return WaitForAttackStrategy::ShouldWait(ai) ? 0.0f : 1.0f;
