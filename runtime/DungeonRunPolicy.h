@@ -5511,21 +5511,6 @@ inline float OrderedCoord(float v)
     return std::strtof(Num(v).c_str(), nullptr);
 }
 
-// ---- The rescue's landing: ONE value object ----
-// An ordinary rescue teleport puts the bot on the floor under the order's coordinates plus kSkipFloorAboveYd. The order
-// carries its coordinates rounded to 0.1 yd, and the host resolves the floor again from those, so every check of a
-// candidate (floor band, liquid at the point and at the landing, live hostiles, the party join's read) is made on THIS
-// value, built once from the rounded coordinates, and the order is written from the same value (RescueOrderText): no
-// check ever reads the row's or the member's own coordinates, and the executor (DoRescue) judges the very same numbers
-// with the very same pure function (RescueSpotJudge).
-enum class RescueSpotVerdict : std::uint8_t
-{
-    Ok,
-    NoFloor, // no floor under the point (or no read of it)
-    OffBand, // the floor the host would resolve lies outside the point's own band (a stacked floor): another floor
-    Wet      // liquid at the point or at the height the teleport lands on
-};
-
 // THE landing judgement, pure: the policy calls it with the facts' reads, the executor with its own on the order's
 // coordinates. `z` is the point's (rounded) z; the floor must lie inside kSkipFloorBelowYd / kSkipFloorAboveYd of it. With
 // the swim mode on an approach skip may land in non-damaging liquid (TeleportLandingLiquidOk); an ordinary rescue is dry.
@@ -8070,20 +8055,6 @@ inline void PauseKeepsFallingBehind(Run& r, const std::string& name, float yd);
 constexpr std::uint32_t kFetchTries = 3;
 constexpr std::uint32_t kFetchRetryMs = 5000;
 constexpr float kFetchClearMarginYd = 3.0f;      // a return point stands this far outside every unpulled unit's reach
-// A point is held by live hostiles when one stands within its own aggro reach plus this much of it (the rescue
-// teleports that must not happen; ZG walk 32: the pack spread 50 yd wider than its plan radius and engaged the lead
-// bot 0.6 yd after a "safe" teleport).
-constexpr float kLiveHostileMarginYd = 8.0f;
-// The corpse regroup's own pack read around the body (Facts::corpseReach) reaches this far: the walk stays within
-// kFleeScanYd of the body, and the core caps a creature's aggro radius at 45 yd (Creature::GetAttackDistance), so a
-// pack within its reach plus kLiveHostileMarginYd of any point on that walk is read.
-constexpr float kCorpseScanYd = kFleeScanYd + 45.0f + kLiveHostileMarginYd;
-// The glue's scan around a rescue point for those hostiles: a pack's units stand a few tens of yards off it, and the
-// widest aggro reach stays inside this.
-constexpr float kRescueScanYd = 80.0f;
-// #1013: the scan visits this far round the point, so a creature running home in evade mode is found by its home (within kRescueScanYd of the
-// point) even while it still stands up to this far out; one that chased the party past it is beyond any leash this read can see.
-constexpr float kRescueEvadeVisitYd = kRescueScanYd + 60.0f;
 // #1013: a held point is read again for this long before the resume's gate pauses, so a patrol crossing at that moment does not stop the run.
 constexpr std::uint32_t kResumeGateRecheckMs = 6000;
 // #1013: the gate walks only on this many consecutive clear reads of the point, so a patrol just stepping out of reach at one read does not
@@ -9725,14 +9696,6 @@ TB_RUN_FN std::string RunStopNote(const std::string& reason)
 // `.bot run start [plan] [from [leg|step] <leg name|leg number|step number>]`
 // ---------------------------------------------------------------------------
 
-struct StartArgs
-{
-    bool ok = true;       // false: the words do not parse
-    std::string plan;     // "" = the one plan of the lead bot's map
-    StartFrom from = StartFrom::Beginning;
-    std::string value;    // the leg name / number or the step number
-};
-
 // `arg` is the text after `start`, already lowercased. Words before `from` are
 // the plan (at most one); after it an optional `leg` or `step`, then the value.
 TB_RUN_FN StartArgs ParseStartArgs(const std::string& arg)
@@ -9912,13 +9875,6 @@ inline SpeedRefusal CheckTestSpeed(float rate, bool playerLed, const std::string
     return {};
 }
 
-enum class FromResult : std::uint8_t
-{
-    Ok,
-    NoSuchLeg,
-    NoSuchStep,
-};
-
 TB_RUN_FN bool AllDigits(const std::string& v)
 {
     return !v.empty() && v.size() <= 5 && std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; });
@@ -10005,15 +9961,6 @@ TB_RUN_FN FromResult ResolveStartStep(const DungeonPlan& plan, StartFrom from, c
         *movedBack = step != i;
     return FromResult::Ok;
 }
-
-enum class UntilResult : std::uint8_t
-{
-    Ok,
-    NoBoss,      // no boss step at or after the start
-    NoSuchLeg,
-    NoSuchStep,
-    AtStart,     // the stop would be at or before the start step
-};
 
 // A boss step: a Boss row, or a hold (a scripted event) whose own `entry` or one of its `entries` is a boss of the
 // plan's map (BWL's Vaelastrasz and Nefarian holds, AQ40's boss hold). `isBossEntry` may be empty: Boss rows only.
@@ -10210,14 +10157,6 @@ inline bool PullMayBeDeferred(const Run& r)
     return true;
 }
 
-// Who resumes decides the step's death-round budget: a player's resume is a fresh attempt, the run's own recovery
-// (self-recover, a gather extension, a cause that ended, a player who left) is a retry of the same attempt.
-enum class ResumeKind
-{
-    Player,
-    Automatic,
-};
-
 // The stop note of an unreachable own move retried too often at one step: after kUnreachableMovePauses identical pauses
 // no automatic resume retries it, and the note names the step (the status line's 0-based index) and the plan's point. A
 // player's `.tb run resume` is always accepted and starts the count over, a `.tb run skip` advances the step (a new key),
@@ -10350,25 +10289,6 @@ TB_RUN_FN bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.note = "resumed: regrouping";
     return true;
 }
-
-// The lead bot as `.bot run resume` finds it (ResumeChecked). read: the glue
-// found it in the world; onPlanMap: on the plan's map.
-struct LeadSpot
-{
-    bool read = false;
-    bool alive = false;
-    bool onPlanMap = false;
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-};
-
-// The door as `.bot run resume` read it near the lead bot (unread when the
-// lead bot is not in the world or the door is out of its sight).
-enum class DoorRead
-{
-    Unread,
-    Closed,
-    Open,
-};
 
 inline bool DoorOpenWhilePaused(Run& r, const Facts& f, ResumeKind kind = ResumeKind::Automatic);
 
@@ -10892,8 +10812,6 @@ inline std::string SkippedLegsReport(const Run& r)
 // found open decides the leg. The bots stop only NEAR the door (DoorNear: the current step's point or the lead bot
 // within kDoorNearYd of it), so a long leg walks up to its door first.
 
-// The hold stops the party this near the door (yd): the step about to cross it, or the lead bot beside it.
-constexpr float kDoorNearYd = 25.0f;
 // DoorKeyOpen: the wait for the door to read open after an open order, and the orders before the hold takes over.
 constexpr std::uint32_t kDoorOpenWaitMs = 20000;
 constexpr std::uint32_t kDoorOpenTries = 3;
@@ -11628,17 +11546,6 @@ inline bool GoodSpotProbeWanted(float yd, float dz)
 // kMoveProbeCellYd cell of the lead bot (MoveProbeHit).
 constexpr float kMoveProbeCellYd = 2.0f;
 constexpr std::uint64_t kMoveProbeCacheMs = 5000;
-
-struct MoveProbeCache
-{
-    bool known = false;
-    std::size_t step = 0;
-    int cellX = 0, cellY = 0;
-    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
-    std::uint64_t atMs = 0; // Run::runMs of the reading
-    bool island = false;    // Facts::leadIsland it gave
-    bool good = false;      // Facts::leadPathGood it gave
-};
 
 TB_RUN_FN bool ForwardMoveProbeWanted(const Run& r, bool moveStep, bool seen, bool anyInCombat, float toPointYd)
 {
@@ -14364,31 +14271,6 @@ inline bool WalkBackStuckRescue(Run& r, const Facts& f, float dist, float x, flo
     return true;
 }
 
-// bfd-full-1500 (Blackfathom Deeps step 184, Blackfathom Deeps 2026-12-09): the lead bot stood 12 yd over its floor
-// (the height read -57.4 vs floor -69.7), every summon to it was refused (SummonLeadFloorOk), and the off-floor pause
-// had no way out: three resumes paused again within 10-25 s and only a GM could move the lead bot. It is the same
-// stuck-lead rescue the walk back has: out of combat, the lead bot is teleported to the point of the party's last
-// cleared fight, else the last reached point on the way it came (LastReachedBefore, then SafePointAtOrBefore: never
-// beside a live pack), once a step and kStrandTries a step, and the walk back goes on from there. bfd-full7-0015
-// step 192: the last reached move point lay nine pull rows and ~180 yd behind a party that had cleared them, so a
-// cleared fight's own point, dry and out of every live pack's reach, comes first. False: the pause as before (in
-// combat, the step's latch used, no reached point).
-// ---- The off-floor teleport's guard: the same rules as the approved fall rescue (FellTeleportAuthorized on
-// fu/1248-fellbring), for the lead bot that hangs off its floor. THE one decision: it authorizes ONLY a lead bot that is alive,
-// (a fight only delays the send: the executor refuses a lead bot in combat), read off its floor (more than kOffFloorYd over it: LeadOffFloor, which already counts a bot in water, on a
-// surface or aboard a transport as on its floor), neither in water nor falling nor aboard a transport, and that stood within
-// kOffFloorConfirmYd of one spot for kOffFloorConfirmMs (the fall rescue's two-read rule: a bot mid-air or still moving is
-// never proven). Every other state refuses; no missing datum can authorize by default.
-struct OffFloorFacts
-{
-    bool alive = false;
-    bool offFloor = false;
-    bool inWater = false;
-    bool falling = false;
-    bool onTransport = false;
-    std::uint32_t stillMs = 0;
-};
-
 inline OffFloorFacts OffFloorFactsOf(const Run& r, const Facts& f)
 {
     OffFloorFacts s;
@@ -15497,20 +15379,6 @@ inline bool BossStepUnit(const PlanStep* s, std::uint32_t entry, std::uint32_t f
     return entry == s->entry || formOf == s->entry ||
         std::find(s->entries.begin(), s->entries.end(), entry) != s->entries.end();
 }
-
-// A cc order: the unit, the bot, its spell and the mark. noMarkEntry: a unit
-// a bot could have held, left because no mark was free (unit null then).
-struct CcPick
-{
-    const UnitFact* unit = nullptr;
-    std::string bot;
-    CcFamily family = CcFamily::None;
-    std::string mark;
-    std::uint32_t noMarkEntry = 0;
-    // Facts::autoCc picked it: the order names the family (CcOrderText), so the
-    // bot's only cc row that fires is that one. A plan pick leaves it false.
-    bool autoOrder = false;
-};
 
 // Automatic crowd control (Facts::autoCc). The bodies of the pull against the
 // row's own ceiling (a deliberate max_bodies still gets cc) and the config's.
@@ -18428,18 +18296,6 @@ inline bool HealerManaShort(const Run& r, const Facts& f, std::string& who, std:
     return true;
 }
 
-// The run's own pull keeps each healer where it stands (AiPlayerbot.DungeonRunPullHoldHealer, issue #313). The fault it
-// removes is the healer FOLLOWING the tank in: at Ragefire Chasm leg 8 step 76 it stood 11.6 yd behind the tank at the
-// order and 5.2 yd behind it at the pack, then one neighbouring cultist it woke killed it. The held spot is the healer's
-// own, never a point behind the tank measured when the order runs (a stand 9 yd behind a tank that then ran 33 yd to the
-// pack left the healer 40+ yd from the fight, its sight checked from the wrong spot). The hold is the pull window's:
-// the healer is held only while the tank is within the pull healer's reach and in the healer's sight (the HealerOutOfReach
-// numbers, kPullHealerMaxYd), and let go the moment either fails: a healer left farther away cannot heal from there.
-struct PullHoldSpot
-{
-    bool held = false;
-    float x = 0.0f, y = 0.0f, z = 0.0f;   // the healer's own spot
-};
 TB_RUN_FN PullHoldSpot PullHoldHealer(bool keyOn, float ydToTank, bool sightToTank, float healerX, float healerY, float healerZ)
 {
     PullHoldSpot out;
@@ -20205,11 +20061,6 @@ TB_RUN_FN void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint3
 // own move points again, in order, from the one nearest the lead bot up to the
 // current step: the way the run came, with no new path search. Nothing to walk
 // when the current step's point is nearer than every earlier move point.
-// A point of a navmesh path (the glue's PathFinder points).
-struct PathPoint
-{
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-};
 
 // The point `maxYd` along a navmesh path (its first point the lead bot's spot), on the
 // path's own segments, never a straight line to its end; the path's end when it is
@@ -20495,20 +20346,6 @@ inline bool PathCrossesUnclearedPack(const DungeonPlan& plan, std::size_t from, 
     return false;
 }
 
-// The approach stand's search (ApproachStand; the glue's ApproachStandSearch), after
-// the Codex review of f1fdeb67: the refused move's stand-in search took the plan point
-// itself (the pack's centre) first and looked at no hostile near the stand or on its
-// path, so the walk to it could body-pull the target and more packs. Its own search:
-// candidates on rings of kApproachStandMinYd..kApproachStandYd around the step's point
-// (never inside the target's pull radius plus kApproachStandPullMarginYd), each with the
-// lead bot's navmesh path to it and a sight line to the pack's point. A hostile seen
-// near the pack (the glue's scan): its position and entry.
-struct StandHostile
-{
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    std::uint32_t entry = 0;
-};
-
 // The run leader's walk of one bot (RunBotWalk, the glue's `walk <bot> x y z`) on the bot's own navmesh path:
 // refused (the reason; empty: it goes) when the path is more than kDetourMaxPathYd longer than the straight line
 // (the stand-in detour's cap: a long way round through the dungeon), when it passes a pull or boss group not
@@ -20778,15 +20615,6 @@ TB_RUN_FN bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<Pat
         return false;
     return PlanLegBack(r, f, hostiles, maxYd, x, y, z);
 }
-
-struct StandCandidate
-{
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    bool reachable = false;    // the lead bot's path ends at it (DetourPointReachable, its length capped)
-    bool los = false;          // it sees the pack's point
-    float pathYd = 0.0f;       // that path's length
-    std::vector<PathPoint> path;
-};
 
 // Why a candidate is no approach stand ("" when it is one): off the ring, no path, no
 // sight of the pack, within the target's pull radius plus the margin of one of its units,
@@ -21500,15 +21328,6 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     r.note = "the lead bot is stranded: reading the party's spot (" + g.nearest + ") for live hostiles before joining it";
     return PartyJoinRead::Waiting;
 }
-
-// What holds a point for PointNearLivePack: a live unit of the glue's read or the plan's own pack, and the radius the
-// hold used. The wipe's return names it in its refusal note, so a live run says what each candidate was held by.
-struct PackHold
-{
-    bool unit = false;       // a live unit held it; false: a plan pack's authored radius
-    float clearYd = 0.0f;    // reachYd + kLiveHostileMarginYd, or radius + kPackClearanceYd
-    std::size_t step = static_cast<std::size_t>(-1); // the plan pack's step (a unit hold leaves it npos)
-};
 
 // The plan pack whose authored footprint covers (x, y, z): the nearest pull or boss step of the party's team that
 // WalkBackPackLive counts, its radius plus kPackClearanceYd around its own point. The footprint is a floor's outline,
@@ -28932,15 +28751,6 @@ inline bool MoveRefusedUnreachable(Run& r, const std::string& order, const std::
     return true;
 }
 
-// open / use_item: the bags of one bot, for PickItemCarrier.
-struct BagFact
-{
-    std::string name;
-    std::uint64_t guid = 0;          // the bot's guid (OutstandingCarrierVerdict)
-    std::vector<std::uint32_t> held; // the step's input items this bot carries
-    std::string away;                // why it cannot take the task ("dead", "not in the instance"); "": it can
-};
-
 // The bot an open / use_item goes to: the lead bot when it carries every input
 // of the step (its item, the item to use, and the second item in `param`),
 // else the first available bot that does. None does: the lead bot, and `split`
@@ -28984,21 +28794,6 @@ TB_RUN_FN std::string PickItemCarrier(const std::vector<BagFact>& bags, const st
     }
     return lead;
 }
-
-// open / use_item while its order is out (r.orderSent): the bot the order went
-// to (`carrierRaw`, the glue's slot) keeps the step, so its busy state, its
-// reply and the made item are read from that bot even after the use consumed
-// the inputs (Uldaman: the Medallion 7740 and the Shaft 7741 used by a bot
-// that is not the lead bot become the Staff 7733 in its bags; no bot carries
-// the inputs any more). The carrier is never picked again while the order is
-// out: when that bot left the party, is dead or off the lead bot's map, the
-// order is retired (RetireOrder) before the facts are read.
-enum class CarrierVerdict : std::uint8_t
-{
-    NoOrder, // no order out (or a new one, carrierRaw 0): PickItemCarrier picks
-    Pinned,  // the order's bot is there: it is the carrier (`name`)
-    Retire,  // the order's bot left, died or is off the map: RetireOrder
-};
 
 TB_RUN_FN CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRaw,
     const std::vector<BagFact>& bags, std::string* name = nullptr)
@@ -31684,18 +31479,6 @@ TB_RUN_FN std::vector<Run::LinkedEvent> TakeLinkedEvents(Run& r)
     return out;
 }
 
-// What the glue's guard read (ReadGuardFacts) reads this fight tick. `raidBoss`: a raid's boss fight under
-// AiPlayerbot.DungeonRunRaidBossRules (RaidBossRulesFight). `raidTrashOffTanks`: a raid's trash fight whose off-tanks
-// pick up (RaidTrashFight with a living off-tank: GuardTarget's dead-lead branch).
-enum class GuardRead
-{
-    None,       // nothing: no party guard without a living tank lead bot (as before the raid boss rules)
-    Lead,       // the party guard's facts around the lead bot, a living tank (its stay, its own mob, the attackers)
-    RaidAnchor, // the lead bot dead or no tank: only the raid's attackers (partyAttackers), read around a living
-                // anchor (the lead bot when alive, else an off-tank or any living bot). A boss fight's, so
-                // RaidGuardTick sends an off-tank at the boss on a non-tank and at the adds, or a raid trash
-                // fight's, so its off-tanks take the loose mobs the dead main tank left on the party
-};
 TB_RUN_FN GuardRead GuardReadMode(bool leadAlive, bool leadIsTank, bool raidBoss, bool raidTrashOffTanks)
 {
     if (leadAlive && leadIsTank)
@@ -36729,9 +36512,6 @@ inline bool CombatDropBlocker(const Run& r, const Facts& f)
     return !f.engagedUnits.empty();
 }
 
-// How long apart two combat drops of one bot are at least (a re-aggro starts the grace over anyway).
-constexpr std::uint32_t kCombatDropRepeatMs = 10000;
-
 // Blackfathom Deeps bfd-full2-1836 step 278 (live 2026-12-09): the party stood together at 100 % hp with no target,
 // all five members flagged in combat, and the 180 s fight ceiling paused the run on every resume ("kept on by
 // nothing hostile engaged"; kStaleCombatGraceMs only waits the flag out). Step 110 showed the same flag on three
@@ -39170,22 +38950,6 @@ inline void ForgetUnitsThatCame(Run& r, const Facts& f)
         r.neverCame.erase(f.leadAttacker.guid);
 }
 
-// ---------------------------------------------------------------------------
-// Fight forward (WASTED-TIME 2026-10-23 sink 2: 1,909 pulls walked 28.2 yd each beyond the farthest new ground, the
-// tank going back to the plan's stand and forward again; r24 slot 7 step 3: the pack at -194 2131, back to the stand
-// at -231 2144, 33 yd, then step 4 walked forward again). After a won fight (Run::fightForwardDue), when the steps
-// ahead are plain moves (no exact point, no launch, no direct step), at most kFightForwardMoves of them, up to a
-// pull of the party's team whose point lies within kFightForwardYd of the lead bot (and kStragglerDzYd up or down),
-// not an ambush, not left uncleared, and the straight line to it passes no other live pack (its radius plus
-// kPackClearanceYd), those moves are left out: the pull goes out from where the tank stands (the run's anchor is
-// set there, so the gather and the pullback's return are here). AiPlayerbot.DungeonRunWalkBackAfterWonFight = 1
-// keeps the old way. The pull's own rules stay: its gather, the firing stand (AiPlayerbot.DungeonRunPullStand: a
-// tank that cannot shoot from here still walks to one), crowd control and the aggro estimate. Never in an event or a
-// walk back.
-constexpr float kFightForwardYd = 30.0f;
-constexpr float kForwardAggroMarginYd = 5.0f; // a live hostile within its aggro radius plus this of the way: no skip
-constexpr std::size_t kFightForwardMoves = 4;
-
 // The pull step the moves from the current step lead to, if fight forward may take it (npos for none).
 inline std::size_t FightForwardTarget(const Run& r, const Facts& f)
 {
@@ -39410,8 +39174,6 @@ inline void EndRetreat(Run& r)
 constexpr float kLosPullFarYd = 8.0f;
 constexpr std::uint32_t kLosPullStillMs = 3000;
 constexpr float kLosPullStillMoveYd = 1.0f;
-constexpr float kLosPullMaxYd = 15.0f;
-constexpr float kLosPullIdleYd = kApproachStandHostileYd;
 constexpr std::uint32_t kLosPullSearchWaitMs = 2000;
 constexpr std::uint32_t kLosPullGoMs = 10000;
 constexpr std::uint32_t kLosPullGatherMs = 10000;   // at the point, the party has this long to be out of their sight, else the pull ends
@@ -39420,15 +39182,7 @@ constexpr std::uint32_t kLosPullHoldMs = 15000;
 constexpr float kLosPullCloseYd = 8.0f;
 constexpr std::uint32_t kLosPullSightEveryMs = 1000; // at the point, the glue is asked this often whether every bot is out of their sight
 constexpr std::uint32_t kLosPullHurtMs = 3000;   // a bot lost health this recently: a unit that is still and far is hurting it
-constexpr float kLosPullMaxPathYd = 2.0f * kLosPullMaxYd; // a point whose path is longer is a detour past what the search read
-constexpr float kLosPullPathIdleYd = 15.0f;     // no pack out of combat this close to any stretch of the path
-constexpr float kLosPullReachSlackYd = 0.5f;    // the point acceptance's own tolerance (LosPointRejectKind: no point past this)
-// The one idle read's radius (ReadLosIdleHostiles): a follower stands at most kLosPullMaxPathYd from the lead, its own way is at most
-// kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts: 2 * kLosPullMaxPathYd + kLosPullPathIdleYd.
-constexpr float kLosPullIdleReadYd = 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd;
 
-// #1233: a sight pull's move read only the followers near the lead: one past that read holds its own ground if it was following, else is left alone.
-enum class LosMoveFollower : std::uint8_t { Follow, Stay, Leave };
 TB_RUN_FN LosMoveFollower LosMoveFollowerOrder(std::uint32_t losSerial, float yardsToLead, bool following)
 {
     if (losSerial == 0 || yardsToLead <= kLosPullMaxPathYd)
@@ -39436,36 +39190,11 @@ TB_RUN_FN LosMoveFollower LosMoveFollowerOrder(std::uint32_t losSerial, float ya
     return following ? LosMoveFollower::Stay : LosMoveFollower::Leave;
 }
 
-// #1248: a sight pull's stay on a straggler stops only the follow walk it replaces: a chase (the fight's own) and a spell's own step keep their
-// motion generator. The stay itself never enters the combat engine, whose copy stops whatever the bot is doing when its state runs (StayStrategy's
-// OnStrategyAdded -> StopMoving): that is why the hold is written engine by engine, never through PlayerbotAI::SetMovementStrategy.
-// A formation slot walk is the follow strategy's own point move (FormationStationAction): removing `follow` leaves its spline running, so the hold
-// stops it too; any other point move is not the hold's to stop.
-enum class LosHoldMotion : std::uint8_t { Idle, Follow, FormationWalk, Chase, Other };
 TB_RUN_FN bool LosStragglerHoldStopsMotion(LosHoldMotion motion)
 {
     return motion == LosHoldMotion::Follow || motion == LosHoldMotion::FormationWalk;
 }
 constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
-
-// A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters
-// have a line of sight to it.
-struct LosCandidate
-{
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    bool reachable = false;
-    bool wet = false;
-    std::uint32_t seenBy = 0;
-    float pathYd = 0.0f;
-    std::vector<PathPoint> path;
-    // A living follower's own way to the point fails the same rules (the glue reads it for a point the lead bot's way passes): the followers
-    // only follow the tank, by their own way, which can pass a pack the tank's does not.
-    bool followerBad = false;
-};
-
-// Why a point is no line-of-sight point, by kind (None: it is one). The order is the order the checks run in; a point seen by a
-// shooter has no path read (the glue skips it), so sight comes before the path.
-enum class LosReject { None, TooFar, Wet, Seen, NoPath, Detour, IdleNear, BesideWay, UnclearedPack, FollowerWay, Count };
 
 TB_RUN_FN LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
     std::uint32_t team)
@@ -39624,10 +39353,6 @@ TB_RUN_FN bool LosHoldKeptWithPull(std::uint32_t holdRunId, std::uint32_t runId,
     return pullKeeps && holdRunId == runId && holdIs;
 }
 
-// #1248: why a straggler cannot take the sight pull's hold at the moment the move goes out, None when it can. The hold is applied there and then, not
-// queued: every bot drains its own order queue, and a bot surfacing for breath holds every order back (TbOrders.cpp), so a queued hold could still be
-// waiting while the tank walked toward the cover. A bot blocked here refuses the whole move instead.
-enum class LosHoldBlocked : std::uint8_t { None, Dead, Teleporting, Flying, NoEngine, Surfacing, PullOver };
 TB_RUN_FN LosHoldBlocked LosStragglerHoldBlocked(bool alive, bool teleporting, bool flying, bool hasEngine, bool surfacing, bool pullLive)
 {
     if (!alive) return LosHoldBlocked::Dead;
@@ -39652,22 +39377,6 @@ TB_RUN_FN bool LosHoldReleasesWithBinding(bool sightHold, std::uint32_t holdRunI
 {
     return sightHold && holdRunId == runId;
 }
-
-// #1248: the sight pull's straggler hold has ONE owner (TbOrders.cpp: install, refresh, release), and every way out of it names itself here. An order
-// that leaves the movement it took alone (a repair, a sell, a tactic) is no exit: dropping the record would orphan the stay it installed, and the
-// pull's end could never give the follow back. An order that takes the movement ends it, and the order's own mode owns the bot from then on.
-enum class SightHoldExit : std::uint8_t
-{
-    UnrelatedOrder,     // no exit: the hold stays (its stay, record and run claim are the pull's)
-    NewerMovementOrder, // an order set the bot's movement itself: the record goes, the hold's replaced mode is not put back over it
-    PullEnd,            // the sight pull ended: the movement comes back at once out of a fight, and when the fight ends in one
-    RefusedMove,        // the sight move was refused after its holds: the movement comes back at once, in a fight too
-    MemberLeaves,       // the member left the run's party
-    Death,              // the bot died
-    CombatEnd,          // the deferred pull end: the fight is over, so the movement comes back now
-    RunEnded,           // the run ended, stopped, restarted or paused, or nothing names the hold any more: the tick's check releases it (a missed path never parks the bot)
-    Count
-};
 
 // Whether this exit keeps the hold (only an unrelated order does). Every other exit drops the stay the hold installed.
 inline bool SightHoldExitKeepsHold(SightHoldExit exit)
@@ -42867,23 +42576,6 @@ inline std::string KillFirstLogLine(const std::string& plan, const std::string& 
     return line;
 }
 
-// The status line for the commander:
-//   TBM:RUN|<plan>|<state>|<step>/<steps>|<leg>|<kind>|<phase>|<note>[|left <K>][|label]
-// <step> counts from 1 (0 before the first, steps+1 is never sent: a done run
-// shows the last). '|' and line breaks in the note become spaces. The label is
-// "speed <x> (test)" and "until <clause> (step N)", "; "-joined, either alone;
-// the until half is gone once the stop came.
-// The fields StatusLine prints, read by the commands layer (SendRunLine and
-// CollectCommanderTelemetry) so the dashboard gets the same run without the
-// line. The note is already cleaned of '|' and line breaks.
-struct StatusFields
-{
-    std::string plan, state, leg, kind, phase, note;
-    std::size_t step = 0, steps = 0;
-    std::size_t left = 0;
-    std::string speed;
-    std::string waived;
-};
 TB_RUN_FN StatusFields StatusParts(const Run& r)
 {
     StatusFields f;
