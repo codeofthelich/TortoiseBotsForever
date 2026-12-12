@@ -5164,6 +5164,13 @@ struct UntilArgs
 // The body (every function after struct Run). Left out when TB_RUN_POLICY_TYPES_ONLY is set
 // (runtime/DungeonRunTypes.h): a file that only holds a Run does not parse 34,000 lines, and a body-only
 // edit leaves its preprocessed text unchanged (a ccache hit). A later full include still gets the body.
+// Split mode (the module only: CMakeLists.txt's TB_RUN_POLICY_SPLIT; every test and every gate g++ line stays on
+// the two rules above): host/run/TbRunPolicyBody.cpp alone defines TB_RUN_POLICY_BODY_TU and compiles this body,
+// and every other module TU gets the types (runtime/DungeonRunApi.h) plus runtime/DungeonRunApi.gen.h (the
+// declarations) instead, so a body edit recompiles one object. A body function the glue in forever/src or
+// runtime/ calls is marked TB_RUN_FN (inline without the define, empty with it): after adding one, run
+// python3 tools/gen_run_policy_api.py, and a build error "not declared" for it in the module is this rule.
+// A type or constant such a function's declaration needs moves to runtime/DungeonRunApi.h.
 #if !defined(TB_RUN_POLICY_TYPES_ONLY) && !defined(TB_DUNGEON_RUN_POLICY_BODY)
 #define TB_DUNGEON_RUN_POLICY_BODY
 #if defined(TB_RUN_POLICY_SPLIT) && !defined(TB_RUN_POLICY_BODY_TU)
