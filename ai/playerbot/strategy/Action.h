@@ -317,7 +317,7 @@ namespace ai
         float fallbackRelevance = 0.0f;
         Event fallbackEvent;
         uint32_t lentTick = 0;        // the engine tick that lent them
-        uint32_t ownTick = 0;         // the rank of the saved own relevance and event, restored with them
+        uint32_t ownTick = 0;         // request tick of the saved own relevance and event, restored with them
         float ownRelevance = 0.0f;    // the chain's own, restored when the lender stops re-pushing
         Event ownEvent;
 	};
