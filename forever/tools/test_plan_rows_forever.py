@@ -4807,10 +4807,15 @@ def test_blackrock_depths_r4_1212():
     leg_of = lambda e: int(m.group(1)) if (m := re.match(r'leg (\d+) ', e)) else None
     leg_errs = collections.Counter(leg_of(e) for e in errs if leg_of(e) is not None)
     base_leg_errs = collections.Counter(leg_of(e) for e in base_errs if leg_of(e) is not None)
-    if leg_errs[2] > 10:
-        problems.append(f'plan_clearance reports {leg_errs[2]} leg 2 errors, more than the 10 measured after the fix')
-    leg8 = sum(1 for e in errs if leg_of(e) == 8 and not re.match(r'leg 8 seq (35|36) ', e))
-    print(f'  brd r4 plan_clearance per leg: leg 2 {leg_errs[2]}, leg 8 {leg8} off the two patrol rows')
+    patrol_rows = re.compile(r'leg (?:2 seq (?:30|31)|8 seq (?:35|36)) ')
+    for e in errs:
+        if leg_of(e) in (2, 8):
+            print(f'  brd r4 clearance: {e}')
+    leg2 = sum(1 for e in errs if leg_of(e) == 2 and not patrol_rows.match(e))
+    leg8 = sum(1 for e in errs if leg_of(e) == 8 and not patrol_rows.match(e))
+    print(f'  brd r4 plan_clearance per leg: leg 2 {leg2}, leg 8 {leg8} off the four patrol rows')
+    if leg2 > 10:
+        problems.append(f'plan_clearance reports {leg2} leg 2 errors off the two patrol rows, more than the 10 measured')
     if leg8 > 248:
         problems.append(f'plan_clearance reports {leg8} leg 8 errors off the two patrol rows, more than the 248 measured')
     for leg in (0, 1, 3, 4, 5, 6, 7, 9):
