@@ -6143,6 +6143,13 @@ DMN_RAMP_EDGE_LANES = (801348350, 801348210, 802016150, 802016170)   # the four 
 DMN_RAMP_PATROL_FLAGS = 16785408       # kPlanFlagStandPull | kPlanFlagStandPullNoWalk
 DMN_RAMP_CLEAR_YD = 25.0               # every walk and stand stays this far (3D, one floor) from living units and lanes
 DMN_RAMP_PATROL_SEQS = (17, 19, 24, 26, 28, 30)   # the six patroller stand pulls before the group 8 walk
+DMN_RAMP_STANDS_SIGHT_FIX = '2026_12_12_89_tortoisebots_plan_dire_maul_north_ramp_stands_sight.sql'
+DMN_RAMP_STAND_T = (393.333, 320.0, 9.905)   # the zero-off move point 1.7 yd above S2b that sees the y 296-298 edge
+# each stand pull's own lane and the least distance its stand keeps from it: S2b closes to 19.2 yd for the Brute 20134835, T
+# stands 21.8 / 23.7 / 23.1 yd from the lanes of the three others
+DMN_RAMP_STAND_SIGHT_YD = {24: (801348350, 19.0), 26: (801348210, 21.5), 28: (802016150, 23.0), 30: (802016170, 23.0)}
+DMN_RAMP_STAND_OTHER_YD = 23.0   # every other living edge lane stays this far from the stand of the pull
+DMN_RAMP_STAND_UNIT_YD = 25.0    # and every living pack unit this far (group 8's pack is 44+ yd away)
 
 
 def dmn_apply(rows, units, text):
@@ -6514,7 +6521,7 @@ def test_dire_maul_north_live_fix(fix=DMN_FIX):
     problems += dmn_opening_problems(rows, units)
     problems += dmn_clearance_problems(rows, units)
     # (3) the mesh list: the final plan (the entrance migration moves leg 0 seq 0).
-    final_rows, _final_units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    final_rows, _final_units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
     probe = dmn_mesh_probe()
     if probe is None:
         problems.append('forever/data/dire-maul-north-mesh-points.tsv is missing')
@@ -6557,8 +6564,8 @@ def test_dire_maul_north_entrance():
     if not os.path.exists(path):
         return [f'{DMN_ENTRANCE_FIX} is missing: step 0 is still pull group 0\'s spawn, so the party lands in the pack']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('dire_maul_north_entrance', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('dire_maul_north_entrance', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
     first = rows.get((0, 0))
     if first is None:
         problems.append('the plan has no leg 0 seq 0 row')
@@ -6622,11 +6629,11 @@ def test_dire_maul_north_stands():
         return [f'{DMN_STANDS_FIX} is missing: step 11 still stands 12 yd above the Mastiff loop and steps 89, 119 and 132 walk '
                 'into their packs']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('north_stands', 'loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('north_stands', 'loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
     # a later file swaps leg 0 seq 11 and 17 (pull group 16 before the Mastiff loop): the assertions about those two rows read the
     # plan without that file, the steps this file writes
-    pre_rows, pre_units = final_plan('dire_maul_north', skip=('loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    pre_rows, pre_units = final_plan('dire_maul_north', skip=('loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -6734,7 +6741,7 @@ def test_dire_maul_north_stands():
                             f'earlier pull owns: {sorted(woke)[:8]}')
 
     # (4) the header counts are the plan this file produces (the later Slip'kik and group 7 files drop pulls and unit rows)
-    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
     counts = header_counts(path, 'dire_maul_north')
     want = (len({k[0] for k in pre_slipkick_rows}), len(pre_slipkick_rows),
             sum(1 for r in pre_slipkick_rows.values() if r['kind'] == 'pull'), len(pre_slipkick_units))
@@ -6777,10 +6784,10 @@ def test_dire_maul_north_loop_floor():
     text = open(path, encoding='utf-8').read()
     # a later file (patrols_first) rotates leg 0 seq 11, 14 and 17, the three rows this test pins: its row, unit and
     # idempotency assertions read the plan as this migration produced it, before that rotation
-    rows, units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('loop_floor', 'patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('loop_floor', 'patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
     # the plan this file produces: the later Slip'kik and group 7 files drop pulls and unit rows
-    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
     if (0, 10) not in rows:
         return ['leg 0 seq 10 is missing']
     stand = dmn_xyz(rows[(0, 10)])
@@ -6900,8 +6907,8 @@ def test_dire_maul_north_slipkik_moves():
     if not os.path.exists(path):
         return [f'{DMN_SLIPKIK_FIX} is missing: leg 2 still pulls and fights Guard Slip\'kik 14323, who cannot be attacked here']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -6954,7 +6961,7 @@ def test_dire_maul_north_slipkik_moves():
 
     # (3) the header counts are the plan this file produces (the later group 7 file drops one pull and three unit rows), and
     # the fix adds and drops no step
-    pre_group7_rows, pre_group7_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    pre_group7_rows, pre_group7_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
     counts = header_counts(path, 'dire_maul_north')
     want_counts = (len({k[0] for k in pre_group7_rows}), len(pre_group7_rows),
                    sum(1 for r in pre_group7_rows.values() if r['kind'] == 'pull'), len(pre_group7_units))
@@ -7003,8 +7010,8 @@ def test_dire_maul_north_group7_detour():
     if not os.path.exists(path):
         return [f'{DMN_GROUP7_FIX} is missing: the plan still walks west into group 7\'s dead-end room and back']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -7124,8 +7131,8 @@ def test_dire_maul_north_patrols_first():
     if not os.path.exists(path):
         return [f'{DMN_PATROLS_FIRST_FIX} is missing: both Mastiff patrols are still pulled after pull group 16']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -7234,8 +7241,8 @@ def test_dire_maul_north_ramp_foot_stand():
         return [f'{DMN_RAMP_FOOT_FIX} is missing: the patrol stands still sit 25.7 yd from pull group 16 (a fleeing Mastiff '
                 'calls it in)']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -7377,8 +7384,8 @@ def test_dire_maul_north_courtyard_stands():
     if not os.path.exists(path):
         return [f'{DMN_COURTYARD_FIX} is missing: group 8 still stands 7.9 yd off a patrol lane and group 16 is a plain pull']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -7590,8 +7597,8 @@ def test_dire_maul_north_patrols_before_group8():
     if not os.path.exists(path):
         return [f'{DMN_PATROLS_BEFORE_G8_FIX} is missing: the courtyard lane Brutes still join group 8\'s stand pull']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -7971,8 +7978,8 @@ def test_dire_maul_north_kromcrush_rests():
     if not os.path.exists(path):
         return [f'{DMN_KROMCRUSH_RESTS_FIX} is missing: both three-elite pulls on Kromcrush\'s floor start with no rest']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip='ramp_patrols_first')
-    before_rows, before_units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_patrols_first', 'ramp_stands_sight'))
+    before_rows, before_units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -8241,8 +8248,8 @@ def test_dire_maul_north_ramp_patrols_first():
     if not os.path.exists(path):
         return [f'{DMN_RAMP_PATROLS_FIRST_FIX} is missing: the walk to group 8\'s ledge stand crosses the ramp patrols']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north')
-    before_rows, before_units = final_plan('dire_maul_north', skip='ramp_patrols_first')
+    rows, units = final_plan('dire_maul_north', skip='ramp_stands_sight')
+    before_rows, before_units = final_plan('dire_maul_north', skip=('ramp_patrols_first', 'ramp_stands_sight'))
 
     def close(a, b):
         try:
@@ -8613,6 +8620,215 @@ def test_dire_maul_north_ramp_patrols_first():
     return problems
 
 
+def test_dire_maul_north_ramp_stands_sight():
+    """dmn-r14: the live run dmn-r13a-0713 (level 58, from global 71) paused at global step 91 (leg 1 seq 24, the Brute
+    20134835 pulled from S2a) and step 93 (leg 1 seq 26, the Brute 20134821 pulled from S2b) with "cannot be shot from the stand
+    (it never came into shot (28.5 yd) or sight in 205/228 s [lap 164/183 s])": the ramp stands sit below the ledge (z 5.6 and
+    8.2 against its 11.2) and its lip hides the y 296-298 edge, so the stand pulls could never fire. The resumed plain pull
+    walked the tank 69.9 yd beside group 8's Mastiffs and the party wiped (7 deaths).
+
+    * the five stand rows move up: seq 23 to S2b (19.2 yd from its Brute's lane 801348350, in sight of its node 388.7 305.2),
+      seq 25/27/29 and the seq 31 rest to T 393.333 320.0 9.905 (21.8 / 23.7 / 23.1 yd from the three other edge lanes); every
+      other step and unit row is unchanged, nothing is added (181 steps / 73 pulls / 235 unit rows);
+    * at each stand pull's stand the row's own lane keeps its measured distance (>= 19.0 / 21.5 / 23.0 / 23.0 yd), every other
+      living edge lane >= 23 yd and every living pack unit >= 25 yd, and the six patrollers keep their owners;
+    * plan_clearance adds no error but the documented sight exception (the stand findings on the three T lanes and S2b's lane);
+    * the migration applies twice to the same rows, and S2b and T are in the mesh list within 1.0 yd."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', DMN_RAMP_STANDS_SIGHT_FIX)
+    if not os.path.exists(path):
+        return [f'{DMN_RAMP_STANDS_SIGHT_FIX} is missing: the ramp stands cannot see the ledge edge']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('dire_maul_north')
+    before_rows, before_units = final_plan('dire_maul_north', skip='ramp_stands_sight')
+
+    def close(a, b):
+        try:
+            return abs(float(a) - float(b)) <= 0.0015
+        except (TypeError, ValueError):
+            return str(a) == str(b)
+
+    # (1) the five rows as the migration's table has them, and nothing else moved
+    want_rows = {
+        23: ('move', 0, DMN_RAMP_S2B, 0, 0, 0, '',
+             'ramp stand for the Brute 20134835: 19.2 yd from its lane 801348350 and in sight of its node 388.7 305.2 '
+             '(dmn-r13a-0713 LOS); 25.8+ yd from the other edge lanes'),
+        25: ('move', 0, DMN_RAMP_STAND_T, 0, 0, 0, '',
+             'ramp stand for the three other ledge-edge Brutes, 1.7 yd above the old 393.3 324.0 that saw none of the y 296-298 '
+             'edge (dmn-r13a-0713): 21.8/23.7/23.1 yd from lanes 801348210/802016150/802016170'),
+        27: ('move', 0, DMN_RAMP_STAND_T, 0, 0, 0, '', 'ramp stand for the Brute 20201615'),
+        29: ('move', 0, DMN_RAMP_STAND_T, 0, 0, 0, '', 'ramp stand for the Brute 20201617'),
+    }
+    for seq, (kind, entry, point, radius, param, flags, entries, comment) in sorted(want_rows.items()):
+        r = rows.get((1, seq))
+        if r is None:
+            problems.append(f'leg 1 seq {seq} is missing')
+            continue
+        if r['kind'] != kind:
+            problems.append(f'leg 1 seq {seq} is a {r["kind"]}, not a {kind}')
+        if int(r['entry']) != entry:
+            problems.append(f'leg 1 seq {seq} entry is {r["entry"]}, not {entry}')
+        for col, want in (('x', point[0]), ('y', point[1]), ('z', point[2]), ('radius', radius), ('item', 0),
+                          ('param', param), ('flags', flags), ('timeout_s', 0), ('door', 0)):
+            if not close(r.get(col), want):
+                problems.append(f'leg 1 seq {seq} {col} is {r.get(col)!r}, not {want!r}')
+        if str(r.get('entries')) != entries:
+            problems.append(f'leg 1 seq {seq} entries are {r.get("entries")!r}, not {entries!r}')
+        if str(r.get('comment')) != comment:
+            problems.append(f'leg 1 seq {seq} comment is {r.get("comment")!r}, not {comment!r}')
+    rest = rows.get((1, 31))
+    if rest is None:
+        problems.append('leg 1 seq 31 (the rest before group 8) is missing')
+    else:
+        for col in ('kind', 'entry', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment', 'door'):
+            if not close(rest.get(col), before_rows[(1, 31)].get(col)):
+                problems.append(f'leg 1 seq 31 {col} is {rest.get(col)!r}, the plan without this migration has '
+                                f'{before_rows[(1, 31)].get(col)!r}')
+        for col, want in (('x', DMN_RAMP_STAND_T[0]), ('y', DMN_RAMP_STAND_T[1]), ('z', DMN_RAMP_STAND_T[2])):
+            if not close(rest.get(col), want):
+                problems.append(f'leg 1 seq 31 {col} is {rest.get(col)!r}, not {want!r}')
+    rewritten = {(1, s) for s in (23, 25, 27, 29, 31)}
+    for k in sorted(set(rows) | set(before_rows)):
+        if k in rewritten:
+            continue
+        if rows.get(k) != before_rows.get(k):
+            problems.append(f'leg {k[0]} seq {k[1]} changed, though it is outside the five rows this migration rewrites')
+
+    def unit_sig(u):
+        return tuple((c, u[c]) for c in sorted(u))
+
+    if sorted(map(str, (unit_sig(u) for u in units))) != sorted(map(str, (unit_sig(u) for u in before_units))):
+        problems.append('a unit row changed, though the migration rewrites step rows only')
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    if len(rows) != 181 or pulls != 73 or len(units) != 235:
+        problems.append(f'the final plan is {len(rows)} steps / {pulls} pulls / {len(units)} unit rows, not 181 / 73 / 235')
+    counts = header_counts(path, 'dire_maul_north')
+    if counts != (5, 181, 73, 235):
+        problems.append(f'the migration header counts {counts}, the final plan is (5, 181, 73, 235)')
+    probe = dmn_mesh_probe()
+    if probe is None:
+        problems.append('forever/data/dire-maul-north-mesh-points.tsv is missing')
+    else:
+        for pt in (DMN_RAMP_S2B, DMN_RAMP_STAND_T):
+            hit = [e for e in probe if e[0] == 'move' and all(abs(a - b) <= 0.0015 for a, b in zip(e[1], pt))]
+            if not hit:
+                problems.append(f'the stand {pt} is not in the mesh list')
+            elif min(e[2] for e in hit) > 1.0:
+                problems.append(f'the stand {pt} is {min(e[2] for e in hit):.2f} yd off the mesh (over 1.0)')
+
+    # (2) liveness and distance at each stand pull's stand, with the helper's own owner map and geometry (2D, one floor, dz 8)
+    spawns, paths = P.read_spawns(429)
+    owner, per_row = PC.owners_of(units, spawns, paths, 15.0)
+    by_guid = {s['guid']: s for s in spawns}
+    lane_segs = {pid: PC._segments(nodes, closed=True) for pid, nodes in paths.items() if nodes}
+    lane_end = {}
+    for s in spawns:
+        pid = s['path']
+        if not pid or pid not in paths:
+            continue
+        o = owner.get(s['guid'])
+        if pid not in lane_end:
+            lane_end[pid] = o
+        elif lane_end[pid] is not None:
+            lane_end[pid] = None if o is None else max(lane_end[pid], o)
+    packs = [s for s in spawns if not s['path'] or s['path'] not in paths]
+
+    def alive(o, q):
+        return o is None or o > q
+
+    def point_unit_yd(p, s):
+        return PC._seg_point_z((s['x'], s['y'], s['z']), p, p, 8.0)
+
+    def point_lane_yd(p, pid):
+        return min(PC._seg_point_z(p, a, b, 8.0) for a, b in lane_segs[pid])
+
+    for seq, (own_lane, own_floor) in sorted(DMN_RAMP_STAND_SIGHT_YD.items()):
+        q = (1, seq)
+        stand_row = rows.get((1, seq - 1))
+        if stand_row is None or stand_row['kind'] != 'move':
+            problems.append(f'leg 1 seq {seq} has no plain move before it as its stand')
+            continue
+        stand = dmn_xyz(stand_row)
+        own_lanes = sorted({by_guid[g]['path'] for g in per_row.get(q, []) if g in by_guid and by_guid[g]['path']})
+        if own_lanes != [own_lane]:
+            problems.append(f'leg 1 seq {seq} owns the lanes {own_lanes}, not {own_lane}')
+        if own_lane in lane_segs:
+            d = point_lane_yd(stand, own_lane)
+            if d < own_floor:
+                problems.append(f'leg 1 seq {seq} stands {d:.1f} yd from its own lane {own_lane} (under {own_floor:.1f})')
+        others = sorted((point_lane_yd(stand, pid), pid) for pid in lane_segs
+                        if pid not in own_lanes and alive(lane_end.get(pid), q))
+        near_u = sorted((point_unit_yd(stand, s), s['guid'], s['entry'])
+                        for s in packs if alive(owner.get(s['guid']), q))
+        print(f'   leg 1 seq {seq} stand {stand[0]:.2f} {stand[1]:.2f} {stand[2]:.2f}: own lane {own_lane} '
+              f'{point_lane_yd(stand, own_lane) if own_lane in lane_segs else float("inf"):.1f} yd; nearest living lane '
+              f'{others[0][0] if others else float("inf"):.1f} yd ({others[0][1] if others else None}); nearest living unit '
+              f'{near_u[0][0] if near_u else float("inf"):.1f} yd ({near_u[0][2] if near_u else None})')
+        for d, pid in others:
+            if d < DMN_RAMP_STAND_OTHER_YD:
+                problems.append(f'leg 1 seq {seq} stands {d:.1f} yd from the living edge lane {pid} '
+                                f'(under {DMN_RAMP_STAND_OTHER_YD:.0f})')
+        for d, guid, entry in near_u:
+            if d < DMN_RAMP_STAND_UNIT_YD:
+                problems.append(f'leg 1 seq {seq} stands {d:.1f} yd from the living {entry} {guid} '
+                                f'(under {DMN_RAMP_STAND_UNIT_YD:.0f})')
+    for guid, want in {20134835: (1, 24), 20134821: (1, 26), 20201615: (1, 28), 20201617: (1, 30), 20084379: (1, 17),
+                       20201698: (1, 19)}.items():
+        if owner.get(guid) != want:
+            problems.append(f'the spawn {guid} is owned by {owner.get(guid)}, not leg 1 seq {want[1]}')
+
+    # (3) every stand pull has its plain move right before it, at its stand
+    for seq, stand in ((24, DMN_RAMP_S2B), (26, DMN_RAMP_STAND_T), (28, DMN_RAMP_STAND_T), (30, DMN_RAMP_STAND_T)):
+        prev = rows.get((1, seq - 1))
+        if prev is None or prev['kind'] != 'move':
+            problems.append(f'leg 1 seq {seq} is a stand pull with no plain move right before it')
+        elif not all(close(a, b) for a, b in zip(dmn_xyz(prev), stand)):
+            problems.append(f'leg 1 seq {seq} pulls from {dmn_xyz(prev)}, not from its stand {stand}')
+
+    # (4) plan_clearance over the whole plan: the only new errors are the documented sight exception (the stand rows of the
+    # four stand pulls, on the lanes they stand closest to)
+    after_f = PC.clearance_findings(rows, units, 429)
+    before_f = PC.clearance_findings(before_rows, before_units, 429)
+    after_e = [f for f in after_f if f.level == 'error']
+    before_e = [f for f in before_f if f.level == 'error']
+
+    def sight_exception(f):
+        return (f.what == 'stand' and f.kind == 'lane' and f.leg == 1 and f.seq in (23, 25, 27, 29)
+                and f.ident in DMN_RAMP_EDGE_LANES)
+
+    documented = [f for f in after_e if sight_exception(f)]
+    unexplained = [f for f in after_e if not sight_exception(f)]
+    print(f'   plan_clearance: {len(after_e)} errors / {len(after_f) - len(after_e)} warnings after, '
+          f'{len(before_e)} errors / {len(before_f) - len(before_e)} warnings before; {len(documented)} documented')
+    for f in documented:
+        print(f'   documented ({f.level}, {f.what} {f.kind} {f.ident}, {f.yd:.1f} yd): {f.text}')
+    if len(unexplained) > len(before_e):
+        problems.append(f'plan_clearance finds {len(unexplained)} errors outside the documented sight exception, more than '
+                        f'the {len(before_e)} the plan had')
+    before_texts = {(f.leg, f.seq, f.what, f.kind, f.ident, f.text) for f in before_e}
+    for f in unexplained:
+        if (f.leg, f.seq, f.what, f.kind, f.ident, f.text) not in before_texts:
+            problems.append(f'plan_clearance reports a new finding outside the documented sight exception: {f.text}')
+
+    # (5) the migration applied twice is the final plan, and its text fits the tables' columns
+    def plan_sig(rs, us):
+        sig = [tuple((c, u[c]) for c in sorted(u)) for u in us]
+        return ({k: tuple(sorted(v.items())) for k, v in rs.items()}, sorted(sig, key=str))
+
+    once = apply_migration(before_rows, before_units, text, 'dire_maul_north', source=DMN_RAMP_STANDS_SIGHT_FIX)
+    twice = apply_migration(once[0], once[1], text, 'dire_maul_north', source=DMN_RAMP_STANDS_SIGHT_FIX)
+    if plan_sig(*once) != plan_sig(rows, units):
+        problems.append('applying the migration to the plan without it does not give the final plan')
+    if plan_sig(*twice) != plan_sig(*once):
+        problems.append('the migration is not idempotent')
+    table = P.parse_sql(text)
+    for (t, c), w in WIDTH.items():
+        for r in table.get(t, (None, []))[1]:
+            if c in r and isinstance(r[c], str) and len(r[c]) > w:
+                problems.append(f'{t}.{c} is {len(r[c])} characters (column {w}): {r[c][:40]}...')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -8877,6 +9093,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_north_ramp_patrols_first()
     print('dire_maul_north ramp patrols first:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_north_ramp_stands_sight()
+    print('dire_maul_north ramp stands sight:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

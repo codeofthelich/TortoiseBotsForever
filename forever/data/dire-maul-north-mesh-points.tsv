@@ -11,6 +11,8 @@
 # (off 0.08) and S2b 393.3 324.0 8.17 (off 0.03) - and all five new hops are complete, at most 1.01x their straight line:
 # 405.93 333.93 2.87 (group 7's pull point) -> S1 8.5 yd (8.5), S1 -> 393.6 336.533 2.971 20.4 yd (20.4), 393.067 336.0 2.971 ->
 # S2a 6.5 yd (6.5), S2a -> S2b 6.5 yd (6.5), S2b -> 393.333 320.0 9.905 4.4 yd (4.4).
+# 2026_12_12_89 (ramp_stands_sight) moves the five leg 1 stand rows to S2b and to 393.333 320.0 9.905, both listed above; its one
+# new hop 393.067 336.0 2.971 -> S2b 393.3 324.0 8.17 is complete, 13.1 yd (1.09x its 12.0 yd straight line).
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
