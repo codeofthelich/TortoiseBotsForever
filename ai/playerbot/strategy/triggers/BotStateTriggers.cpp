@@ -150,13 +150,21 @@ bool CombatEndTrigger::IsActive()
         // stale orders survive and switch at once when the idle window has
         // passed, the way .combatstop does. The normal path keeps its instant
         // switch when no order is held at all.
-        bool const staleOrder = currentTarget || attackTarget || !attackGuid.IsEmpty() || !explicitGuid.IsEmpty();
+        // Only an order on a live unit waits out the idle window: it may still
+        // turn into a fight. A killed or vanished target is a finished order;
+        // counting it kept every fight shorter than the window in the combat
+        // engine, standing idle by the corpse, until the window ran out.
+        Unit* explicitTarget = explicitGuid.IsEmpty() ? nullptr : ai->GetUnit(explicitGuid);
+        bool const anyOrder = currentTarget || attackTarget || !attackGuid.IsEmpty() || !explicitGuid.IsEmpty();
+        bool const staleOrder = (currentTarget && sServerFacade.IsAlive(currentTarget)) ||
+            (attackTarget && sServerFacade.IsAlive(attackTarget)) ||
+            (explicitTarget && sServerFacade.IsAlive(explicitTarget));
         time_t const combatStart = AI_VALUE(time_t, "combat start time");
         uint32 const idleSeconds = combatStart ? uint32(time(0) - combatStart) : 0;
         if (!CombatEndDue(hasForeignAttackers, orderHolds, staleOrder,
                 sServerFacade.IsInCombat(bot), idleSeconds))
             return false;
-        if (staleOrder)
+        if (anyOrder)
         {
             AiObjectContext* context = ai->GetAiObjectContext();
             context->GetValue<ObjectGuid>("attack target")->Set(ObjectGuid());
