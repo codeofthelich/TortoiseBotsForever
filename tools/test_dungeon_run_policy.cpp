@@ -4510,6 +4510,127 @@ static void TestWaterReleaseDecisionTable()
     CHECK(!WaterReleasedFight(base, hurtFight) && !UnattackableFightLetGo(base, hurtFight));
 }
 
+// Blackfathom Deeps step 335 live (bfd-s9a, build with the fish fix): the party stood at the pool's edge (lead bot at -29.95, the
+// surface at -31.8), only the warrior still in combat, the Deep Pool Threshfin 4827 attackable at 100 % and untouched, and three 180 s
+// pauses came with no water release: a lead bot above the water is not 5 yd over a fish that swims 2 yd under the surface.
+static void TestWaterReleaseShallowSwimmerAtTheEdge()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    UnitFact fish = DeepUnit(7, 4827, -34.0f); // 2.2 yd under the surface, 4 yd under the lead bot
+    fish.health = 100;
+    fish.maxHealth = 100;
+    fish.hitsParty = true; // it targets the warrior it cannot reach, and the warrior has it as its victim (a real fight to the run)
+    fish.partyHits = true;
+    fish.partyHitters = {11};
+    Facts f = DeepFightFacts(-29.95f);
+    MemberFact war;
+    war.name = "Bfwar";
+    war.inCombat = true;
+    war.engagedRead = true;
+    war.engaged = {fish};
+    MemberFact priest;
+    priest.name = "Bfpri";
+    priest.inCombat = false;
+    priest.engagedRead = true;
+    f.members = {war, priest};
+    f.engagedUnits = {fish};
+    CHECK(UnitOutOfReachInLiquid(f, fish));
+    CHECK(WaterUnitNowOf(f, fish).belowLead && WaterUnitNowOf(f, fish).inLiquid);
+    // A unit at the surface, or less than the shallow margin under it, is still the pull's fight; a lead bot in the water
+    // reaches what is within kDeepUnitYd of it, whatever the surface.
+    UnitFact atSurface = fish;
+    atSurface.z = -32.5f;
+    CHECK(!UnitOutOfReachInLiquid(f, atSurface));
+    UnitFact shallow = fish;
+    shallow.z = -33.6f; // 1.8 yd under
+    CHECK(!UnitOutOfReachInLiquid(f, shallow));
+    Facts swimming = f;
+    swimming.leadZ = -33.0f;
+    CHECK(!UnitOutOfReachInLiquid(swimming, fish));
+    // The shallow margin is a dry-ground party's. A member in the water swims down to the swimmer it would call out of reach,
+    // so with anyone in the water neither depth rule puts the fish out of reach.
+    Facts inWater = f;
+    inWater.members[0].inWater = true; // the warrior swims in the fish's own pool, fighting another fish
+    CHECK(!UnitOutOfReachInLiquid(inWater, fish));
+    UnitFact deepFish = fish;
+    deepFish.z = -36.2f; // more than kDeepUnitYd under the lead bot
+    CHECK(!UnitOutOfReachInLiquid(inWater, deepFish));
+    CHECK(UnitOutOfReachInLiquid(f, deepFish)); // nobody in the water: the deep rule, as before
+    Facts leadSwims = f;
+    leadSwims.leadInWater = true;
+    CHECK(!UnitOutOfReachInLiquid(leadSwims, fish));
+    // A lead bot on a ledge makes nothing deep: the fish stands 6 yd under it there, and a member swimming beside it still
+    // reaches it, whatever the lead's height.
+    Facts ledge = f;
+    ledge.leadZ = -24.0f;
+    CHECK(UnitOutOfReachInLiquid(ledge, fish));
+    ledge.members[0].inWater = true;
+    CHECK(!UnitOutOfReachInLiquid(ledge, fish));
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    auto atCeiling = [&](const UnitFact& unit)
+    {
+        Run r = Start(&plan);
+        r.fighting = true;
+        r.fightMs = kFightCapMs + 5000;
+        r.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(r);
+        r.fightHp[7].low = 1000;
+        r.fightHp[7].lastHealth = unit.health;
+        return r;
+    };
+    Facts shallowFight = f;
+    shallowFight.engagedUnits = {fish};
+    Run released = atCeiling(fish);
+    for (std::uint32_t i = 0; i < graceTicks; ++i)
+        Tick(released, shallowFight);
+    CHECK(released.state == State::Running && released.unattackableFight && !released.fighting &&
+          released.waterReleased.count(fish.guid) == 1);
+    // The same fish with a member in the water: no release and no grace, and the ceiling pauses naming the depth.
+    Facts wetFight = f;
+    wetFight.engagedUnits = {fish};
+    wetFight.members[0].engaged = {fish};
+    wetFight.members[0].inWater = true;
+    Run wet = atCeiling(fish);
+    for (int i = 0; i < 20 && wet.state != State::Paused; ++i)
+        Tick(wet, wetFight);
+    CHECK(wet.state == State::Paused && wet.waterReleased.empty());
+    CHECK(wet.note.find("[water release refused: a party member is in the water") != std::string::npos);
+    // The ledge lead bot with the same swimming member: the deep rule alone would have released the fish 10 yd under it, and
+    // the member beside the fish keeps the fight on.
+    Facts ledgeFight = ledge;
+    ledgeFight.engagedUnits = {fish};
+    ledgeFight.members[0].engaged = {fish};
+    Run ledged = atCeiling(fish);
+    for (int i = 0; i < 20 && ledged.state != State::Paused; ++i)
+        Tick(ledged, ledgeFight);
+    CHECK(ledged.state == State::Paused && ledged.waterReleased.empty());
+    CHECK(ledged.note.find("[water release refused: a party member is in the water") != std::string::npos);
+    // The unit at the surface is held as before, and the pause names why the release was refused.
+    Facts surfaceFight = f; // the same party read, the unit at the surface
+    surfaceFight.engagedUnits = {atSurface};
+    surfaceFight.members[0].engaged = {atSurface};
+    Run paused = atCeiling(atSurface);
+    for (int i = 0; i < 20 && paused.state != State::Paused; ++i)
+        Tick(paused, surfaceFight);
+    CHECK(paused.state == State::Paused);
+    CHECK(paused.note.find("a fight lasted more than 180 s") != std::string::npos);
+    CHECK(paused.note.find("[water release refused: a unit is not out of reach in the liquid") != std::string::npos);
+    // No liquid unit, no note: a dry fight's pause reads as before.
+    UnitFact dry = DeepUnit(7, 4827, -30.5f);
+    dry.health = 100;
+    dry.maxHealth = 100;
+    dry.hitsParty = true;
+    dry.partyHits = true;
+    Facts dryFight = f;
+    dryFight.engagedUnits = {dry};
+    dryFight.members[0].engaged = {dry};
+    Run dryRun = atCeiling(dry);
+    for (int i = 0; i < 20 && dryRun.state != State::Paused; ++i)
+        Tick(dryRun, dryFight);
+    CHECK(dryRun.state == State::Paused && dryRun.note.find("water release refused") == std::string::npos);
+}
+
 static void TestWaterReleaseTicksAndCarries()
 {
     DungeonPlan plan;
@@ -74172,6 +74293,7 @@ int main()
     TestUnitsDeepUnderTheWaterHoldNoFight();
     TestWaterReleaseDecisionTable();
     TestWaterReleaseTicksAndCarries();
+    TestWaterReleaseShallowSwimmerAtTheEdge();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();

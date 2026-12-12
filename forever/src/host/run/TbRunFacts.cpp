@@ -1122,6 +1122,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.x = bot->GetPositionX();
         m.y = bot->GetPositionY();
         m.z = bot->GetPositionZ();
+        m.inWater = sameMap && (bot->IsInWater() || IsUnderwaterCompat(bot)); // the party is no dry-ground party: the water release's shallow margin holds only while nobody is in the water
         m.healer = e.healer;
         m.tank = e.tank;
         m.manaPct = e.manaPct;
