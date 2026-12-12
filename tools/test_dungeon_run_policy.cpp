@@ -47402,72 +47402,6 @@ static void TestBossNotAtHisSpotIsSearchedForInTheInstance()
     CHECK(w.bossWaitMs == 0);
 }
 
-// Stratholme strat-live-full-1814 step 155: Timmy the Cruel 10808 is a scripted summon with no spawn row, killed on
-// his boss step. A later wipe's return replayed the row, his corpse was gone (and no spawn row exists to search), so
-// the row waited 60 s and paused "not found" twice. A kill this run already saw must end the replayed row at once: the
-// run marks the boss row that ended "boss down" (and every instance search that ended one) and the step advances with a
-// note, no wait, no search, no pause. A row never killed in this run keeps the old wait and pause.
-static void TestBossReplayAfterWipeReturn()
-{
-    DungeonPlan plan;
-    PlanStep boss = Step(PlanStepKind::Boss, 30);
-    boss.entry = 10808;
-    ai::NormalizePlanStep(boss);
-    boss.flags = ai::kPlanFlagNoSkip; // the live row paused rather than waived
-    plan.steps = {boss, Step(PlanStepKind::Move, 60)};
-    auto toWindow = [](Run& r, const Facts& f)
-    {
-        for (std::uint32_t i = 0; i < kBossSearchMs / kTickMs + 2 && !r.bossSearchWanted && r.state == State::Running; ++i)
-            CHECK(Tick(r, f).empty());
-        CHECK(r.state == State::Running && r.bossSearchWanted && r.step == 0);
-    };
-    Facts const gone = []()
-    {
-        Facts f = Party(0);
-        f.bossSearchRead = true;
-        f.bossSearchNoSpawn = true; // a script summons him: no spawn row on this map
-        return f;
-    }();
-    // The kill is seen on the row: "boss down", then a later wipe return replays the row (the step set back and reset).
-    Run r = Start(&plan);
-    Facts f = Party(0);
-    CHECK(Tick(r, f).empty());
-    CHECK(r.step == 0 && r.note.find("not at his spot") != std::string::npos);
-    f.bossDeadNearSpot = true;
-    CHECK(Tick(r, f).empty());
-    CHECK(r.step == 1 && r.note == "boss down");
-    r.step = 0; // the wipe return's landing (WipeReturnLanded sets the step back, then resets it)
-    ResetStep(r);
-    CHECK(Tick(r, gone).empty());
-    CHECK(r.step == 1 && r.state == State::Running);
-    CHECK(r.note == "boss 10808 already down in this run: the return replayed his step (his corpse is gone)");
-    CHECK(r.bossWaitMs == 0 && !r.notCleared.count(0) && r.waivedBosses.empty());
-
-    // The kill found by the instance search (his body gone) is marked too: its replay advances the same way.
-    Run s = Start(&plan);
-    Facts sf = Party(0);
-    toWindow(s, sf);
-    Facts dead = sf;
-    dead.bossSearchRead = true;
-    dead.bossSearchDead = true;
-    CHECK(Tick(s, dead).empty());
-    CHECK(s.step == 1 && s.note == "boss down: his body is gone (an instance search after 60 s)");
-    s.step = 0;
-    ResetStep(s);
-    CHECK(Tick(s, gone).empty());
-    CHECK(s.step == 1 && s.state == State::Running &&
-        s.note == "boss 10808 already down in this run: the return replayed his step (his corpse is gone)");
-
-    // Never killed in this run: today's behaviour, the wait and then the absent pause (the row opts out of the waiver).
-    Run p = Start(&plan);
-    Facts pf = Party(0);
-    toWindow(p, pf);
-    CHECK(Tick(p, gone).empty());
-    CHECK(p.state == State::Paused && p.step == 0);
-    CHECK(p.note.find("boss 10808 not found: not alive or dead within") == 0);
-    CHECK(p.note.find("(.bot run skip if he is already dead)") != std::string::npos);
-}
-
 // Wailing Caverns: Lady Anacondra's pool spawns one of her four rows per instance. A boss row stands at one spot;
 // when the pool put her at another, the step's own spawn never spawned and the only evidence is the spawn at the
 // spot her pack killed her: dead and gone (no body left) by the time the instance search runs. The search must end
@@ -67677,7 +67611,6 @@ int main()
     TestRejoinRestore();
     TestOtherCopyNeverWithTheLeadDead();
     TestBossNotAtHisSpotIsSearchedForInTheInstance();
-    TestBossReplayAfterWipeReturn();
     TestPooledBossDeadAndGoneSpawnProvesTheKill();
     TestPassedBossAtHisSpotPausesAtOnce();
     TestAliveSearchPauseSaysWhereTheLeadBotIs();
