@@ -1787,6 +1787,7 @@ struct EngagedObs
     bool summon = false;            // a summoned creature (UnitFact::summon)
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
+    std::vector<std::uint64_t> partyHitters; // ... which ones (handles; UnitFact::partyHitters)
     bool hitsParty = false;         // its victim is a party bot or pet
     bool victimPet = false;         // ... and that victim is a pet (UnitFact::victimPet)
     std::string victimBot;          // ... and that victim is a bot: its name (UnitFact::victimBot)
@@ -1819,6 +1820,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.health = e.health;
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
+    u.partyHitters = e.partyHitters;
     u.hitsParty = e.hitsParty;
     u.victimPet = e.victimPet;
     u.victimBot = e.victimBot;

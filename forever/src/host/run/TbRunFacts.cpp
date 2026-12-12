@@ -1249,7 +1249,7 @@ void ReadRezRoster(Ctx& c, Facts& f)
 
 // ---- engaged units: the units on the attacker sets of the bots and their pets, and their victims (Commander.cpp:8860-8937) ----
 void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::vector<fx::EngagedObs>& out,
-    std::unordered_set<ObjectGuid> const& victims)
+    std::unordered_map<ObjectGuid, std::vector<uint64>> const& victims)
 {
     if (!other || !other->IsAlive() || c.partyGuids.count(other->GetGUID()) || sServerFacade.IsFriendlyTo(other, c.lead) || !seen.insert(other->GetGUID()).second)
         return;
@@ -1266,7 +1266,12 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.summon = other->IsSummon();
     e.health = other->GetHealth();
     e.maxHealth = other->GetMaxHealth();
-    e.partyHits = victims.count(other->GetGUID()) != 0;
+    if (auto const hit = victims.find(other->GetGUID()); hit != victims.end())
+    {
+        e.partyHits = true;
+        e.partyHitters = hit->second;
+        std::sort(e.partyHitters.begin(), e.partyHitters.end());
+    }
     bool inMeleeReach = false;
     if (Unit* victim = other->GetVictim())
     {
@@ -1300,17 +1305,18 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
 
 void ReadEngaged(Ctx& c, Facts& f)
 {
-    std::unordered_set<ObjectGuid> victims;
+    // victim -> the handles of the bots and pets that have it as their victim (UnitFact::partyHitters)
+    std::unordered_map<ObjectGuid, std::vector<uint64>> victims;
     for (Player* bot : c.bots)
     {
         if (!bot->IsAlive())
             continue;
         if (Unit* v = bot->GetVictim())
-            victims.insert(v->GetGUID());
+            victims[v->GetGUID()].push_back(c.H(bot->GetGUID()));
         if (Pet* pet = bot->GetPet())
             if (pet->IsAlive() && pet->IsInWorld())
                 if (Unit* v = pet->GetVictim())
-                    victims.insert(v->GetGUID());
+                    victims[v->GetGUID()].push_back(c.H(pet->GetGUID()));
     }
     std::unordered_set<ObjectGuid> seen;
     std::vector<fx::EngagedObs> obs;
@@ -1388,6 +1394,23 @@ void ReadEngaged(Ctx& c, Facts& f)
                         break;
                 if (ok)
                     ok = visitPartner(pet->GetVictim(), true);
+                // The pet's own PvE combat references, read like the bot's above: a hostile that holds the pet in combat
+                // without attacking it or being its victim is an engaged unit too, so a released swimmer (#1248) can never
+                // clear the combat of a pet that is fighting something else.
+                if (ok)
+                    for (auto const& ref : pet->GetCombatManager().GetPvECombatRefs())
+                    {
+                        if (!budget.Take())
+                        {
+                            ok = false;
+                            break;
+                        }
+                        Unit* other = ref.second ? ref.second->GetOther(pet) : nullptr;
+                        note(other, true);
+                        if (ref.second && ref.second->IsSuppressedFor(pet))
+                            continue;
+                        AddEngaged(c, other, seen, obs, victims);
+                    }
             }
         // The bot and its pet carry the combat flag separately: each one in combat must have a partner read to explain it, and every
         // partner must be ambient. A pet in combat with a unit of a kind this read does not list (a PvE reference of the pet) keeps
@@ -1461,7 +1484,7 @@ void ReadEngaged(Ctx& c, Facts& f)
         Player* bot = known->second;
         std::unordered_set<ObjectGuid> mseen;
         std::vector<fx::EngagedObs> mobs;
-        std::unordered_set<ObjectGuid> const none;
+        std::unordered_map<ObjectGuid, std::vector<uint64>> const none;
         bool read = true, budgetOut = false;
         auto listVisit = [&](Unit* unit) -> bool
         {

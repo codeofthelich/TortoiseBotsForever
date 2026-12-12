@@ -4068,6 +4068,680 @@ static void TestUnitsDeepUnderTheWaterHoldNoFight()
     CHECK(FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), laterBoss));
 }
 
+// Blackfathom Deeps step 333: everything died but a Deep Pool Threshfin 4827 that swam to z -36 under the party (the lead bot at
+// -29.9, 6 yd above it; surface -31.8), out of melee reach, and the fight ceiling paused the run three times ("a fight lasted more
+// than 180 s and no engaged unit lost hp in 60 s (kept on by entry 4827 ... attackable at 95 %)"). UnitDeepUnderWater asks the unit
+// kDeepUnitYd under the surface too, which this fish (4.2 yd under it) misses. #1248's one release decision
+// (WaterReleaseBegin at the ceiling, WaterReleaseRevoked every tick after): a released unit is ignored ONLY while it stays out of
+// reach, in the liquid, below the lead bot and losing no hp; it surfacing, coming within reach, losing hp, hitting a party member,
+// or new combat with it revokes the release at once, and the release carries across steps and quiet ticks.
+static UnitFact SwimmerFish()
+{
+    UnitFact fish = DeepUnit(7, 4827, -36.0f);
+    fish.health = 95;
+    fish.maxHealth = 100;
+    return fish;
+}
+
+static Run::WaterRelease WaterRecOf(const UnitFact& u, std::uint32_t dead = 0)
+{
+    Run::WaterRelease rec;
+    rec.health = u.health;
+    rec.maxHealth = u.maxHealth;
+    rec.partyHits = u.partyHits;
+    rec.dead = dead;
+    return rec;
+}
+
+// The hp watch's mark of the swimmer (SwimmerFish) read for the whole window: WaterReleaseBegin wants each unit's own proof.
+static void SeedSwimmerMark(Run& r)
+{
+    Run::HpLow mark;
+    mark.entry = 4827;
+    mark.low = 950;
+    mark.hittable = true;
+    mark.inRead = true;
+    mark.seenAt = 0;
+    mark.lastHealth = 95;
+    r.fightHp[7] = mark;
+}
+
+// A run at the fight ceiling with a mature hp watch: the state WaterReleaseBegin reads.
+static Run WaterCeilingRun(const DungeonPlan* plan)
+{
+    Run r = Start(plan);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(r);
+    return r;
+}
+
+static void TestWaterReleaseDecisionTable()
+{
+    Facts f = DeepFightFacts(-29.9f);
+    UnitFact const fish = SwimmerFish();
+    f.engagedUnits = {fish};
+    Run::WaterRelease const rec = WaterRecOf(fish);
+    auto holds = [](const Facts& facts, const UnitFact& u, const Run::WaterRelease& rc)
+    { return WaterReleaseRevoked(rc, WaterUnitNowOf(facts, u)) == nullptr; };
+    CHECK(UnitOutOfReachInLiquid(f, fish));
+    // Stays released: nothing changed; hp up (healed); the party's bots already had it as their victim at the release and
+    // still do (they target it all along, which is no new combat); the dead count did not rise.
+    CHECK(holds(f, fish, rec));
+    UnitFact healed = fish;
+    healed.health = 97;
+    CHECK(holds(f, healed, rec));
+    Run::WaterRelease withVictim = rec;
+    withVictim.partyHits = true;
+    UnitFact targeted = fish;
+    targeted.partyHits = true;
+    CHECK(holds(f, targeted, withVictim));
+    Run::WaterRelease withDead = WaterRecOf(fish, 1);
+    Facts oneDead = f;
+    oneDead.dead = 1;
+    CHECK(holds(oneDead, fish, withDead));
+    // Each of these revokes it at once.
+    UnitFact surfaced = fish;
+    surfaced.z = -31.5f; // above the surface at -31.8: out of the liquid
+    CHECK(!holds(f, surfaced, rec));
+    UnitFact reaches = fish;
+    reaches.reachesTarget = true;
+    CHECK(!holds(f, reaches, rec));
+    Facts leadDown = DeepFightFacts(-34.0f); // the lead bot swims down: the unit is no longer more than 5 yd under it
+    leadDown.engagedUnits = {fish};
+    CHECK(!holds(leadDown, fish, rec));
+    UnitFact hurt = fish;
+    hurt.health = 94;
+    CHECK(!holds(f, hurt, rec));
+    UnitFact unreadHp = fish;
+    unreadHp.maxHealth = 0;
+    CHECK(!holds(f, unreadHp, rec));
+    // Codex r5 high: a victim it only targets and cannot reach (a bot that fell in the water, a pet) is no threat and no
+    // revocation; the fall or water rescue owns that bot. Only reach (reachesTarget) is one.
+    UnitFact targetsParty = fish;
+    targetsParty.hitsParty = true;
+    CHECK(holds(f, targetsParty, rec));
+    CHECK(!holds(f, targeted, rec)); // the party started on it: new combat
+    CHECK(!holds(oneDead, fish, rec)); // a party member died since
+    Facts noSurface = f;
+    noSurface.pointLiquidSurfaceZ = nullptr;
+    CHECK(!holds(noSurface, fish, rec));
+    // Codex r4 medium: who targets it, not only whether anybody does. A bot already on it at the release; another bot or pet (or a
+    // member that joined later) starting on it keeps the boolean and changes the list: new combat. An attacker that stopped
+    // and returns is new too (the list is the last tick's).
+    UnitFact oneOn = fish;
+    oneOn.partyHits = true;
+    oneOn.partyHitters = {11};
+    Run::WaterRelease recOne = WaterRecOf(oneOn);
+    recOne.partyHitters = {11};
+    CHECK(holds(f, oneOn, recOne));
+    UnitFact twoOn = oneOn;
+    twoOn.partyHitters = {22, 11}; // unsorted on purpose: the read is sorted by the decision
+    CHECK(!holds(f, twoOn, recOne));
+    UnitFact swapped = oneOn;
+    swapped.partyHitters = {22}; // same count, another attacker
+    CHECK(!holds(f, swapped, recOne));
+    UnitFact stopped = oneOn;
+    stopped.partyHits = false;
+    stopped.partyHitters.clear();
+    CHECK(holds(f, stopped, recOne));
+    DungeonPlan trackPlan;
+    trackPlan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Run tracked = WaterCeilingRun(&trackPlan);
+    tracked.waterReleased[fish.guid] = recOne;
+    Facts stoppedRead = f;
+    stoppedRead.engagedUnits = {stopped};
+    WaterReleaseTick(tracked, stoppedRead); // the attacker stops: the baseline follows the read
+    CHECK(tracked.waterReleased.count(fish.guid) == 1 && tracked.waterReleased.at(fish.guid).partyHitters.empty());
+    Facts oneOnRead = f;
+    oneOnRead.engagedUnits = {oneOn};
+    WaterReleaseTick(tracked, oneOnRead); // it returns: new combat
+    CHECK(tracked.waterReleased.empty() && tracked.waterRevoked.count(fish.guid) == 1);
+    // The records follow the read tick by tick (WaterReleaseTick): hp is carried forward, the dead count down, and a
+    // revoked, absent or combat-ended unit is dropped; an unread tick judges nothing.
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Run r = WaterCeilingRun(&plan);
+    r.waterReleased[fish.guid] = rec;
+    WaterReleaseTick(r, f);
+    CHECK(r.waterReleased.count(fish.guid) == 1);
+    Facts healedRead = f;
+    healedRead.engagedUnits = {healed};
+    WaterReleaseTick(r, healedRead);
+    CHECK(r.waterReleased.at(fish.guid).health == 97);
+    Facts hurtRead = f;
+    hurtRead.engagedUnits = {fish}; // 95 after a heal to 97: a loss against the carried baseline
+    WaterReleaseTick(r, hurtRead);
+    CHECK(r.waterReleased.empty());
+    r.waterReleased[fish.guid] = rec;
+    Facts unreadTick = f;
+    unreadTick.engagedRead = false;
+    unreadTick.engagedUnits.clear();
+    WaterReleaseTick(r, unreadTick);
+    CHECK(r.waterReleased.size() == 1);
+    Facts gone = f;
+    gone.engagedUnits.clear();
+    WaterReleaseTick(r, gone);
+    CHECK(r.waterReleased.empty());
+    r.waterReleased[fish.guid] = rec;
+    Facts over = f;
+    over.anyInCombat = false;
+    WaterReleaseTick(r, over);
+    CHECK(r.waterReleased.empty());
+    // WaterReleaseBegin: the ceiling's release. The baseline row.
+    Run base = WaterCeilingRun(&plan);
+    CHECK(WaterReleaseBegin(base, f) && base.waterReleased.size() == 1);
+    CHECK(base.waterReleased.at(fish.guid).health == 95 && base.waterReleased.at(fish.guid).maxHealth == 100);
+    CHECK(WaterReleasedFight(base, f) && UnattackableFightLetGo(base, f));
+    // Below the ceiling it is still that pull's fight; a watch younger than its window proves no stall.
+    Run below = WaterCeilingRun(&plan);
+    below.fightMs = kFightCapMs - 1000;
+    CHECK(!WaterReleaseBegin(below, f) && below.waterReleased.empty());
+    Run young = WaterCeilingRun(&plan);
+    young.fightHpMs = kFightProgressWindowMs - 1000;
+    CHECK(!WaterReleaseBegin(young, f));
+    // Codex r1 medium: hp lost in the window, a new low on this very read, a party death in the window or on this read.
+    Run lost = WaterCeilingRun(&plan);
+    Run::HpLow mark;
+    mark.entry = 4827;
+    mark.low = 890;
+    mark.at = lost.fightHpMs - 30000;
+    mark.fell = true;
+    mark.hittable = true;
+    lost.fightHp[fish.guid] = mark;
+    CHECK(!WaterReleaseBegin(lost, f));
+    lost.fightHp[fish.guid].at = lost.fightHpMs - kFightProgressWindowMs - 1000; // older than the window: no proof of a loss
+    CHECK(WaterReleaseBegin(lost, f));
+    Run newLow = WaterCeilingRun(&plan);
+    Run::HpLow mark950;
+    mark950.entry = 4827;
+    mark950.low = 950;
+    mark950.at = newLow.fightHpMs - 30000;
+    newLow.fightHp[fish.guid] = mark950;
+    UnitFact lower = fish;
+    lower.health = 90; // 900 permille: a new low under the mark's 950
+    Facts lowerRead = f;
+    lowerRead.engagedUnits = {lower};
+    CHECK(!WaterReleaseBegin(newLow, lowerRead));
+    Run deathNow = WaterCeilingRun(&plan);
+    Facts deadRead = f;
+    deadRead.dead = 1;
+    CHECK(!WaterReleaseBegin(deathNow, deadRead));
+    Run deathWindow = WaterCeilingRun(&plan);
+    deathWindow.fightHpDeath = true;
+    deathWindow.fightHpDeathAt = deathWindow.fightHpMs - 30000;
+    CHECK(!WaterReleaseBegin(deathWindow, f));
+    // Every unit that keeps the fight on must qualify: one that reaches, one not in the liquid, one above it,
+    // one near the lead bot, one whose hp is unread holds the whole fight and no record is made for the others.
+    for (int variant = 0; variant < 5; ++variant)
+    {
+        UnitFact other = DeepUnit(8, 4811, -36.0f);
+        other.health = 80;
+        other.maxHealth = 100;
+        if (variant == 0)
+            other.reachesTarget = true;
+        else if (variant == 1)
+            other.z = -30.5f; // dry at its spot: no surface read
+        else if (variant == 2)
+            other.z = -29.0f; // above the lead bot's feet: dry, not in the liquid
+        else if (variant == 3)
+            other.z = -33.0f; // 3 yd under the lead bot
+        else
+            other.maxHealth = 0;
+        Facts mixed = DeepFightFacts(variant == 3 ? -30.4f : -29.9f);
+        mixed.engagedUnits = {fish, other};
+        Run m = WaterCeilingRun(&plan);
+        CHECK(!WaterReleaseBegin(m, mixed) && m.waterReleased.empty());
+    }
+    // Codex r3 medium: a kill in the watch's window is progress, also one of a unit no longer in the read (the add died just after
+    // the ceiling and only the swimmer remains), and one that leaves the read on this very tick.
+    Run killed = WaterCeilingRun(&plan);
+    Run::HpLow addMark;
+    addMark.entry = 4811;
+    addMark.low = 1000;
+    addMark.at = killed.fightHpMs - 10000;
+    addMark.fell = true;
+    addMark.hittable = true;
+    killed.fightHp[9] = addMark;
+    CHECK(!WaterReleaseBegin(killed, f) && killed.waterReleased.empty());
+    killed.fightHp[9].at = killed.fightHpMs - kFightProgressWindowMs - 1000; // older than the window
+    CHECK(WaterReleaseBegin(killed, f));
+    Run leaving = WaterCeilingRun(&plan);
+    Run::HpLow seenAdd;
+    seenAdd.entry = 4811;
+    seenAdd.low = 1000;
+    seenAdd.hittable = true;
+    seenAdd.inRead = true; // in the last tick's read, not in this one: dead on this tick
+    leaving.fightHp[9] = seenAdd;
+    CHECK(!WaterReleaseBegin(leaving, f));
+    // Codex r3 high: a unit whose release was revoked in this combat is not released again before the combat ends, however
+    // little it lost (one hp point is under the watch's new-low step), and the ban follows the combat's end.
+    Run revoked = WaterCeilingRun(&plan);
+    revoked.waterReleased[fish.guid] = rec;
+    UnitFact oneLess = fish;
+    oneLess.health = 94;
+    Facts oneLessRead = f;
+    oneLessRead.engagedUnits = {oneLess};
+    WaterReleaseTick(revoked, oneLessRead);
+    CHECK(revoked.waterReleased.empty() && revoked.waterRevoked.count(fish.guid) == 1);
+    CHECK(!WaterReleaseBegin(revoked, oneLessRead) && !WaterReleaseBegin(revoked, f));
+    WaterReleaseTick(revoked, over);
+    CHECK(revoked.waterRevoked.empty() && WaterReleaseBegin(revoked, f));
+    // A unit that left the read is no revocation: it needs the ceiling's proof again, no more.
+    Run absent = WaterCeilingRun(&plan);
+    absent.waterReleased[fish.guid] = rec;
+    WaterReleaseTick(absent, gone);
+    CHECK(absent.waterRevoked.empty());
+    // Codex r5 high: a swimmer that only targets a party bot it cannot reach (hitsParty, no reach) is released at the ceiling too.
+    Run targeting = WaterCeilingRun(&plan);
+    Facts targetsRead = f;
+    targetsRead.engagedUnits = {targetsParty};
+    CHECK(WaterReleaseBegin(targeting, targetsRead) && WaterReleasedFight(targeting, targetsRead));
+    // Codex r5 medium: a validated release feeds the combat cleanup (the whole-party drop, the per-bot drop and its glue
+    // re-check), or the real flags outlive the quiet view and refuse the next rest or summon.
+    MemberFact bot;
+    bot.name = "Bot";
+    bot.inCombat = true;
+    bot.engagedRead = true;
+    bot.engaged = {fish};
+    Facts withBot = f;
+    withBot.members = {bot};
+    Run dropRun = WaterCeilingRun(&plan);
+    dropRun.waterReleased[fish.guid] = rec;
+    Run noRecord = WaterCeilingRun(&plan);
+    CHECK(HeldByNoKill(dropRun, bot, withBot) && !HeldByNoKill(noRecord, bot, withBot));
+    CHECK(HeldByUnattackable(bot, &withBot, &dropRun) && !HeldByUnattackable(bot, &withBot) &&
+          !HeldByUnattackable(bot, &withBot, &noRecord));
+    bool due = false, dueWithout = false;
+    for (std::uint32_t i = 0; i < kHeldCombatDropMs / kTickMs + 2; ++i)
+    {
+        due = HeldCombatDropTick(dropRun, withBot, kTickMs) || due;
+        dueWithout = HeldCombatDropTick(noRecord, withBot, kTickMs) || dueWithout;
+    }
+    CHECK(due && !dueWithout);
+    // A revoked release (the fish lost hp) feeds none of it.
+    Facts hurtBot = withBot;
+    hurtBot.engagedUnits = {hurt};
+    hurtBot.members[0].engaged = {hurt};
+    CHECK(!HeldByNoKill(dropRun, hurtBot.members[0], hurtBot) && !HeldByUnattackable(hurtBot.members[0], &hurtBot, &dropRun));
+    // Opus review (1): a living player in combat is a fight of his own: no release, and a release in hand does not count.
+    Facts withPlayer = f;
+    PlayerFact fighter;
+    fighter.alive = true;
+    fighter.inCombat = true;
+    withPlayer.players = {fighter};
+    Run playerRun = WaterCeilingRun(&plan);
+    CHECK(!WaterReleaseBegin(playerRun, withPlayer) && playerRun.waterReleased.empty());
+    CHECK(WaterReleasedFight(dropRun, f) && !WaterReleasedFight(dropRun, withPlayer) &&
+          !UnattackableFightLetGo(dropRun, withPlayer));
+    PlayerFact idle = fighter;
+    idle.inCombat = false;
+    Facts withIdle = f;
+    withIdle.players = {idle};
+    CHECK(WaterReleasedFight(dropRun, withIdle));
+    // Opus review (2): each unit's own stall window. A swimmer with no mark, or one read for less than the window, is no proof
+    // of a stall however long the fight's watch has run (it joined late).
+    Run noMark = WaterCeilingRun(&plan);
+    noMark.fightHp.erase(fish.guid);
+    CHECK(!WaterReleaseBegin(noMark, f));
+    Run justJoined = WaterCeilingRun(&plan);
+    justJoined.fightHp[fish.guid].seenAt = justJoined.fightHpMs - 10000;
+    CHECK(!WaterReleaseBegin(justJoined, f));
+    justJoined.fightHp[fish.guid].seenAt = justJoined.fightHpMs - kFightProgressWindowMs;
+    CHECK(WaterReleaseBegin(justJoined, f));
+    // Opus review (3): an escort event's own rows never release (a swimmer on the escort NPC revokes nothing).
+    DungeonPlan escortPlan;
+    PlanStep gossip = Step(PlanStepKind::Gossip, 0);
+    PlanStep escortHold = Step(PlanStepKind::Hold, 40);
+    escortHold.flags |= ai::kPlanFlagEscortNpc;
+    escortHold.radius = 30;
+    escortPlan.steps = {gossip, Step(PlanStepKind::Move, 20), escortHold};
+    Run escortRun = WaterCeilingRun(&escortPlan);
+    escortRun.step = 1;
+    CHECK(EscortEventStep(escortRun) && !WaterReleaseAllowed(escortRun, f) && !WaterReleaseBegin(escortRun, f));
+    // Opus review (4): one release a step. The records end with the combat (the drop), so a re-aggro that holds the step another
+    // ceiling is not released again: it pauses as before; a new step starts the allowance over.
+    Run once = WaterCeilingRun(&plan);
+    CHECK(WaterReleaseBegin(once, f) && once.waterReleases == 1);
+    WaterReleaseTick(once, over); // the combat ended
+    CHECK(once.waterReleased.empty());
+    CHECK(!WaterReleaseBegin(once, f));
+    NextStep(once, "step done");
+    once.fightMs = kFightCapMs + 5000;
+    once.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(once);
+    CHECK(once.waterReleases == 0 && WaterReleaseBegin(once, f));
+    // Codex r7 high: the per-bot drops and the glue's re-check use the one guard of the release (WaterReleasedUnit): a living
+    // player in combat after the release, or an escort row reached with it, ends the drop, and the pending timer with it.
+    Facts botPlayer = withBot;
+    botPlayer.players = {fighter};
+    CHECK(HeldByNoKill(dropRun, bot, withBot) && !HeldByNoKill(dropRun, bot, botPlayer));
+    CHECK(HeldByUnattackable(bot, &withBot, &dropRun) && !HeldByUnattackable(bot, &botPlayer, &dropRun));
+    Run pending = dropRun;
+    pending.heldCombatMs = kHeldCombatDropMs;
+    CHECK(!HeldCombatDropTick(pending, botPlayer, kTickMs) && pending.heldCombatMs == 0);
+    Run escortDrop = WaterCeilingRun(&escortPlan);
+    escortDrop.step = 1;
+    escortDrop.waterReleased[fish.guid] = rec;
+    CHECK(!HeldByNoKill(escortDrop, bot, withBot) && !HeldByUnattackable(bot, &withBot, &escortDrop));
+    // Codex r9 high: the member's list shows only the released swimmer, while the party-wide read also holds attackable trash (a
+    // fresh pull on another bot's threat list): no per-bot drop, no glue re-check, no whole-party drop on that release.
+    Facts freshTrash = withBot;
+    freshTrash.engagedUnits = {fish, DeepUnit(9, 4811, -33.0f)};
+    CHECK(!WaterReleasedFight(dropRun, freshTrash));
+    CHECK(!HeldByNoKill(dropRun, bot, freshTrash) && !HeldByUnattackable(bot, &freshTrash, &dropRun));
+    Run pendingTrash = dropRun;
+    pendingTrash.heldCombatMs = kHeldCombatDropMs;
+    CHECK(!HeldCombatDropTick(pendingTrash, freshTrash, kTickMs) && pendingTrash.heldCombatMs == 0);
+    // Codex r7 medium: a swimmer that comes back (left the read, an incomplete read, not out of reach in the liquid for a tick)
+    // starts its own stall window over, whatever the fight's watch has run: the old mark proves nothing about the gap.
+    Run returning = WaterCeilingRun(&plan);
+    returning.fightHp[fish.guid].hittable = false; // its leaving is no kill in this row
+    Facts someoneElse = f;
+    someoneElse.engagedUnits = {DeepUnit(8, 4811, -33.0f)};
+    FightProgressTick(returning, someoneElse, kTickMs);
+    CHECK(!returning.fightHp.at(fish.guid).inRead);
+    FightProgressTick(returning, f, kTickMs);
+    CHECK(returning.fightHp.at(fish.guid).seenAt == returning.fightHpMs);
+    CHECK(!WaterReleaseBegin(returning, f));
+    returning.fightHp.erase(8);
+    returning.fightHp[fish.guid].seenAt = returning.fightHpMs - kFightProgressWindowMs;
+    CHECK(WaterReleaseBegin(returning, f));
+    // Codex r8 high: a swimmer healed above an old low and hit again without crossing it is being fought: hp lost on the
+    // ceiling's own read, or on any read of its window, keeps it (the window starts over at the loss).
+    Run healedHit = WaterCeilingRun(&plan);
+    healedHit.fightHp[fish.guid].low = 400; // it fell to 40 % earlier, long ago, and healed to 95 %
+    CHECK(WaterReleaseBegin(healedHit, f) && healedHit.waterReleased.size() == 1);
+    Run hitNow = WaterCeilingRun(&plan);
+    hitNow.fightHp[fish.guid].low = 400;
+    UnitFact hitDown = fish;
+    hitDown.health = 70; // under last read's 95, above the old low's 40
+    Facts hitDownRead = f;
+    hitDownRead.engagedUnits = {hitDown};
+    CHECK(!WaterReleaseBegin(hitNow, hitDownRead));
+    FightProgressTick(hitNow, hitDownRead, kTickMs);
+    CHECK(hitNow.fightHp.at(fish.guid).seenAt == hitNow.fightHpMs && hitNow.fightHp.at(fish.guid).lastHealth == 70);
+    CHECK(!WaterReleaseBegin(hitNow, hitDownRead));
+    hitNow.fightHp[fish.guid].seenAt = hitNow.fightHpMs - kFightProgressWindowMs; // a full quiet window at 70 % after it
+    CHECK(WaterReleaseBegin(hitNow, hitDownRead));
+    Run surfacing = WaterCeilingRun(&plan);
+    Facts nearLead = DeepFightFacts(-34.0f); // the fish is no longer 5 yd under the lead bot
+    nearLead.engagedUnits = {fish};
+    FightProgressTick(surfacing, nearLead, kTickMs);
+    CHECK(surfacing.fightHp.at(fish.guid).seenAt == surfacing.fightHpMs && !WaterReleaseBegin(surfacing, f));
+    // A boss step keeps its fight, and so does a step in an event.
+    DungeonPlan bossPlan;
+    PlanStep boss = Step(PlanStepKind::Boss, 40);
+    boss.entry = 4830;
+    bossPlan.steps = {boss};
+    Run b = Start(&bossPlan);
+    b.fighting = true;
+    b.fightMs = kBossFightCapMs + 5000;
+    b.fightHpMs = kFightProgressWindowMs + 1000;
+    CHECK(!WaterReleaseBegin(b, f));
+    DungeonPlan holdPlan;
+    PlanStep hold = Step(PlanStepKind::Hold);
+    hold.radius = 30;
+    holdPlan.steps = {hold};
+    Run ev = WaterCeilingRun(&holdPlan);
+    CHECK(InEvent(ev) && !WaterReleaseBegin(ev, f));
+    // A released unit alongside one that is not: the fight stands on the other; with the other gone it is let go.
+    Run joinedRun = WaterCeilingRun(&plan);
+    CHECK(WaterReleaseBegin(joinedRun, f));
+    UnitFact fresh = DeepUnit(8, 4811, -33.0f);
+    Facts joined = f;
+    joined.engagedUnits = {fish, fresh};
+    CHECK(!WaterReleasedFight(joinedRun, joined) && !UnattackableFightLetGo(joinedRun, joined));
+    // Dropped release (a hurt unit) leaves the fight a fight on the next read.
+    Facts hurtFight = f;
+    hurtFight.engagedUnits = {hurt};
+    CHECK(!WaterReleasedFight(base, hurtFight) && !UnattackableFightLetGo(base, hurtFight));
+}
+
+static void TestWaterReleaseTicksAndCarries()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Facts f = DeepFightFacts(-29.9f);
+    UnitFact const fish = SwimmerFish();
+    f.engagedUnits = {fish};
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    // The release at the ceiling: every grace tick notes the let-go and sends no pause; the grace's last tick runs the step on
+    // the quiet view.
+    auto released = [&]()
+    {
+        Run r = Start(&plan);
+        r.fighting = true;
+        r.fightMs = kFightCapMs + 5000;
+        r.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(r);
+        for (std::uint32_t i = 1; i < graceTicks; ++i)
+        {
+            Tick(r, f);
+            CHECK(r.state == State::Running && r.fighting && r.step == 0);
+            CHECK(r.note.find("out of reach in the water, letting it go") != std::string::npos);
+        }
+        Tick(r, f);
+        CHECK(r.state == State::Running && !r.fighting && r.unattackableFight && r.waterReleased.count(fish.guid) == 1);
+        CHECK(r.note.find("lasted more than") == std::string::npos);
+        return r;
+    };
+    Run r = released();
+    CHECK(r.note.find("in combat with units out of the party's reach in the water only (entry 4827") != std::string::npos);
+    // Codex r1 high: the plan goes on with the same fish still in combat. NextStep starts the fight clock over, and the
+    // release carries with its record: no second 180 s ceiling, no pause, the same unit.
+    Run carried = released();
+    NextStep(carried, "step done");
+    CHECK(carried.fightMs == 0 && carried.step == 1 && carried.waterReleased.count(fish.guid) == 1);
+    for (std::uint32_t i = 0; i < 3; ++i)
+        Tick(carried, f);
+    CHECK(carried.state == State::Running && !carried.fighting && carried.unattackableFight && carried.step == 1);
+    CHECK(carried.note.find("lasted more than") == std::string::npos);
+    CHECK(carried.waterReleased.count(fish.guid) == 1);
+    // Codex r1 medium: new progress on the grace's last tick keeps the fight (hp lost; a party member lost).
+    Run late = Start(&plan);
+    late.fighting = true;
+    late.fightMs = kFightCapMs + 5000;
+    late.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(late);
+    for (std::uint32_t i = 1; i < graceTicks; ++i)
+        Tick(late, f);
+    UnitFact hurt = fish;
+    hurt.health = 90;
+    Facts hurtRead = f;
+    hurtRead.engagedUnits = {hurt};
+    Tick(late, hurtRead);
+    CHECK(late.state == State::Running && late.fighting && !late.unattackableFight && late.waterReleased.empty());
+    CHECK(late.note.find("in combat with units out of the party's reach") == std::string::npos);
+    Run deathTick = Start(&plan);
+    deathTick.fighting = true;
+    deathTick.fightMs = kFightCapMs + 5000;
+    deathTick.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(deathTick);
+    for (std::uint32_t i = 1; i < graceTicks; ++i)
+        Tick(deathTick, f);
+    Facts oneDown = f;
+    oneDown.dead = 1;
+    Tick(deathTick, oneDown);
+    CHECK(!deathTick.unattackableFight && deathTick.waterReleased.empty());
+    CHECK(deathTick.note.find("a party member died") != std::string::npos);
+    // Codex r2 high: after a REAL release (the quiet view cleared the hp watch) renewed combat is seen at once, on the
+    // release's own baseline: damage on the fish, a party death, the fish within reach or surfacing; also after the step
+    // went on.
+    for (int afterStep = 0; afterStep < 2; ++afterStep)
+        for (int what = 0; what < 6; ++what)
+        {
+            Run run = released();
+            if (afterStep)
+            {
+                NextStep(run, "step done");
+                Tick(run, f);
+                CHECK(run.unattackableFight && !run.fighting && run.step == 1);
+            }
+            Facts g = f;
+            UnitFact u = fish;
+            if (what == 0)
+                u.health = 94; // a ranged bot damages the submerged fish
+            else if (what == 1)
+                g.dead = 1; // a party member dies while the same fish stands there
+            else if (what == 2)
+                u.reachesTarget = true;
+            else if (what == 3)
+                u.z = -31.5f; // it surfaces
+            else if (what == 4)
+                u.partyHitters = {99}; // a bot or pet starts on it (none did at the release)
+            else
+                u.partyHits = true; // the party starts on it
+            g.engagedUnits = {u};
+            Tick(run, g);
+            CHECK(!run.unattackableFight && run.waterReleased.empty());
+            if (what != 1) // a party death has its own rules (a regroup, a pause) on top
+                CHECK(run.state == State::Running && run.fighting);
+        }
+    // A fish that stays down and loses nothing stays released through the following quiet ticks.
+    Run steady = released();
+    for (int i = 0; i < 6; ++i)
+        Tick(steady, f);
+    CHECK(steady.state == State::Running && steady.unattackableFight && !steady.fighting &&
+          steady.waterReleased.count(fish.guid) == 1);
+    // Codex r3 high, full ticks: one hp point lost, or a party bot starting on it, on the grace's last tick revokes the release
+    // and the same read does not make it again (neither on that tick nor after it).
+    for (int what = 0; what < 2; ++what)
+    {
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
+        for (std::uint32_t i = 1; i < graceTicks; ++i)
+            Tick(run, f);
+        CHECK(run.waterReleased.count(fish.guid) == 1);
+        UnitFact u = fish;
+        if (what == 0)
+            u.health = 94;
+        else
+            u.partyHits = true;
+        Facts g = f;
+        g.engagedUnits = {u};
+        for (int i = 0; i < 3; ++i)
+        {
+            Tick(run, g); // past the ceiling with no new low: the plain ceiling pause is the right answer here
+            CHECK(!run.unattackableFight && run.step == 0);
+            CHECK(run.waterReleased.empty() && run.waterRevoked.count(fish.guid) == 1);
+        }
+    }
+    // Codex r3 medium, full ticks: an add killed just after the ceiling, only the swimmer left: the kill is progress, so no
+    // release and no grace for the window.
+    {
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs - 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
+        UnitFact add = DeepUnit(8, 4811, -33.0f);
+        add.health = 50;
+        add.maxHealth = 100;
+        Facts both = f;
+        both.engagedUnits = {fish, add};
+        Tick(run, both);
+        run.fightMs = kFightCapMs + 5000;
+        for (int i = 0; i < 3; ++i)
+        {
+            Tick(run, f); // the add is gone
+            CHECK(run.state == State::Running && run.fighting && !run.unattackableFight && run.waterReleased.empty());
+        }
+    }
+    // Codex r4 medium, full ticks: a bot is on the fish at the release; a second one starts on it on the grace's last tick.
+    {
+        Facts withOne = f;
+        UnitFact one = fish;
+        one.partyHits = true;
+        one.partyHitters = {11};
+        withOne.engagedUnits = {one};
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
+        for (std::uint32_t i = 1; i < graceTicks; ++i)
+            Tick(run, withOne);
+        CHECK(run.waterReleased.count(fish.guid) == 1);
+        UnitFact two = one;
+        two.partyHitters = {11, 22};
+        Facts withTwo = f;
+        withTwo.engagedUnits = {two};
+        Tick(run, withTwo);
+        CHECK(!run.unattackableFight && run.waterReleased.empty() && run.waterRevoked.count(fish.guid) == 1);
+    }
+    // Codex r4 high: a release made on a trash step never touches a boss or an event step it is carried into: the step's own fight
+    // ceiling, with its rules, runs as before.
+    {
+        DungeonPlan bossAfter;
+        PlanStep bossStep = Step(PlanStepKind::Boss, 80);
+        bossStep.entry = 4830;
+        bossAfter.steps = {Step(PlanStepKind::Move, 40), bossStep};
+        Run run = Start(&bossAfter);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
+        for (std::uint32_t i = 0; i < graceTicks; ++i)
+            Tick(run, f);
+        CHECK(run.unattackableFight && run.waterReleased.count(fish.guid) == 1);
+        NextStep(run, "step done");
+        CHECK(run.step == 1 && !WaterReleasedFight(run, f) && !UnattackableFightLetGo(run, f));
+        Tick(run, f);
+        CHECK(!run.unattackableFight);
+        // ... and the ceiling's own timeout is not bypassed on it: past the boss cap with no loss, it pauses.
+        Run past = run;
+        past.state = State::Running;
+        past.fighting = true;
+        past.fightMs = kBossFightCapMs + 5000;
+        past.fightHpMs = kFightProgressWindowMs + 1000;
+        Tick(past, f);
+        CHECK(past.state == State::Paused);
+        DungeonPlan eventAfter;
+        PlanStep holdStep = Step(PlanStepKind::Hold);
+        holdStep.radius = 30;
+        eventAfter.steps = {holdStep};
+        Run ev = Start(&eventAfter);
+        ev.waterReleased[fish.guid] = WaterRecOf(fish);
+        CHECK(InEvent(ev) && !WaterReleasedFight(ev, f) && !UnattackableFightLetGo(ev, f));
+    }
+    // Codex r5 high, full ticks: a swimmer that targets a bot it cannot reach is let go like any other, and stays so.
+    {
+        UnitFact targets = fish;
+        targets.hitsParty = true;
+        Facts g = f;
+        g.engagedUnits = {targets};
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
+        for (std::uint32_t i = 0; i < graceTicks + 2; ++i)
+            Tick(run, g);
+        CHECK(run.state == State::Running && run.unattackableFight && !run.fighting && run.waterReleased.count(fish.guid) == 1);
+    }
+    // The combat ending ends the release: a new combat with the same fish is a fight again (not counted before the
+    // ceiling), and a unit that joins a released fight counts.
+    Run ended = released();
+    Facts calm = f;
+    calm.anyInCombat = false;
+    calm.leadInCombat = false;
+    calm.engagedUnits.clear();
+    Tick(ended, calm);
+    CHECK(ended.waterReleased.empty());
+    Tick(ended, f);
+    CHECK(ended.state == State::Running && ended.fighting && !ended.unattackableFight);
+    Run joinedRun = released();
+    Facts joined = f;
+    joined.engagedUnits = {fish, DeepUnit(8, 4811, -33.0f)};
+    Tick(joinedRun, joined);
+    CHECK(joinedRun.fighting && !joinedRun.unattackableFight);
+}
+
 static void TestHopPullLeavesTheDeepUnitsAlone()
 {
     DungeonPlan plan;
@@ -70540,6 +71214,8 @@ int main()
     TestSwumRowLegsCountAgainstThePlanLegCap();
     TestSwimWalkRepeatedPathLegGoesOnToTheDryRows();
     TestUnitsDeepUnderTheWaterHoldNoFight();
+    TestWaterReleaseDecisionTable();
+    TestWaterReleaseTicksAndCarries();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();
