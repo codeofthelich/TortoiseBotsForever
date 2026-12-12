@@ -21,6 +21,7 @@
 #include "SharedDefines.h"
 
 #include "playerbot/PlayerbotAIConfig.h"
+#include "runtime/DungeonRunPolicy.h"
 
 #include <algorithm>
 #include <list>

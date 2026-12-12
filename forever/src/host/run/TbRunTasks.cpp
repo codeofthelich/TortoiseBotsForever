@@ -61,6 +61,7 @@
 #include "playerbot/strategy/Value.h"
 #include "playerbot/strategy/actions/LootAction.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace TortoiseBots
 {

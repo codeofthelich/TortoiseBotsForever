@@ -3,6 +3,7 @@
 #pragma once
 
 #include "host/run/TbRun.h"
+#include "runtime/PlayerLedPolicy.h"   // PlayerLed::Anchor (the body part of the policy)
 
 namespace TortoiseBots
 {

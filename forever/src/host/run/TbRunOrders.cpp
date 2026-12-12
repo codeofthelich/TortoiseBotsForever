@@ -49,6 +49,7 @@
 #include "playerbot/WorldPosition.h"
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace TortoiseBots
 {

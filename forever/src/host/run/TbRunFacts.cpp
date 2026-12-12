@@ -75,6 +75,7 @@
 #include "playerbot/strategy/values/PositionValue.h"
 #include "runtime/RemoteCommanderPolicy.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace TortoiseBots
 {

@@ -38,6 +38,7 @@
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Unit.h"
+#include "runtime/DungeonRunPolicy.h"
 
 #include <algorithm>
 #include <chrono>

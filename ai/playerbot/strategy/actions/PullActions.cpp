@@ -10,7 +10,7 @@
 #include "playerbot/strategy/values/PositionValue.h"
 #include "PathGenerator.h"           // #313: the healer stand's navmesh check
 #include "playerbot/WorldPosition.h"   // #313: ai::WorldPosition::ExcludeSteepSlopes
-#include "runtime/DungeonRunPolicy.h"  // #313: DungeonRun::HealerBackPoint / kHealerBackYd
+#include "runtime/DungeonRunTypes.h"  // #313: DungeonRun::HealerBackPoint / kHealerBackYd
 #include "../../runtime/BotManager.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 
