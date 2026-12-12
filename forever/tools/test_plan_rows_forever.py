@@ -4867,13 +4867,14 @@ BRD_R5_STAND = 8192             # kPlanFlagStandPull: the party stands where it 
 BRD_R5_PATROL_LANE = 800477930  # the Blazing Fireguard patrol through the Shadowforge city floor
 # (leg, seq) -> (kind, x, y, z, radius, flags, entries): every row the migration writes, in place.
 BRD_R5_ROWS = {
-    (1, 69): ('move', 589.867, -256.533, -37.665, 0.0, 0, ''),
+    (1, 69): ('move', 600.000, -256.000, -37.665, 0.0, 0, ''),
     (1, 70): ('pull', 596.320, -284.250, -43.020, 11.0, BRD_R5_STAND, '8896,8913,8914'),
-    (1, 71): ('move', 589.867, -256.533, -37.665, 0.0, 0, ''),
-    (1, 72): ('pull', 558.450, -272.100, -43.020, 15.0, BRD_R5_STAND, '8897,8896,8894'),
+    (1, 71): ('move', 600.000, -256.000, -37.665, 0.0, 0, ''),
+    (1, 72): ('pull', 558.450, -272.100, -43.020, 15.0, 0, '8897,8896,8894'),
     (1, 73): ('pull', 569.650, -240.280, -35.470, 16.0, 0, '8916,8893,8894'),
     (1, 74): ('pull', 560.290, -235.090, -35.460, 7.0, 0, '8916'),
     (1, 75): ('move', 589.867, -256.533, -37.665, 0.0, 0, ''),
+    (1, 233): ('move', 600.000, -10.000, -70.198, 0.0, 0, ''),
     (1, 234): ('pull', 601.830, 27.180, -73.270, 17.0, BRD_R5_STAND, '8892,8894,8893,8895,8921'),
     (1, 235): ('pull', 542.420, 31.460, -70.610, 7.0, 0, '8910'),
     (1, 237): ('pull', 650.600, -48.310, -73.300, 7.0, BRD_R5_STAND, '8910'),
@@ -4885,9 +4886,8 @@ BRD_R5_ROWS = {
 # (leg, seq) of a stand pull -> (the move point before it, the 3D yard band from it to the pack's unit rows). The patrol's row has
 # no band: it is pulled where it patrols, its spawn far from the stand (the patrols-first exception).
 BRD_R5_STANDS = {
-    (1, 70): ((589.867, -256.533, -37.665), 24.8, 33.6),
-    (1, 72): ((589.867, -256.533, -37.665), 31.0, 39.2),
-    (1, 234): ((576.0, 0.0, -70.198), 34.0, 41.8),
+    (1, 70): ((600.0, -256.0, -37.665), 24.6, 33.9),
+    (1, 234): ((600.0, -10.0, -70.198), 25.1, 40.5),
     (1, 237): ((597.333, 7.733, -69.398), None, None),
     (9, 5): ((1385.0, -760.0, -92.6), 33.1, 33.1),
 }
@@ -4904,10 +4904,10 @@ def brd_r5_xyz(row):
 
 
 def test_blackrock_depths_r5_1212():
-    """Blackrock Depths round 5 (segments brd4-a..h, 2026-12-12): groups 14 and 11 (leg 1 seq 69-75) are stand pulls from the
-    seq 68 point, groups 3+4 are a stand pull from the far stand before group 17, the throne room's group 2 is pulled north to the
-    group 7 approach, and leg 7 walks the two points leg 4 walks the other way. Rows are updated in place: no row count changes,
-    no unit row is lost, and every pack moves with the row that pulls it."""
+    """Blackrock Depths round 5 (segments brd4-a..h, 2026-12-12): group 14 (leg 1 seq 69-75) is a stand pull from 600 -256 and
+    group 11 stays a plain pull behind it, groups 3+4 are a stand pull from the far stand before group 17, the throne room's group 2
+    is pulled north to the group 7 approach, and leg 7 walks the two points leg 4 walks the other way. Rows are updated in place:
+    no row count changes, no unit row is lost, and every pack moves with the row that pulls it."""
     problems = []
     if not os.path.exists(BRD_R5):
         return [f'{os.path.basename(BRD_R5)} is missing']
