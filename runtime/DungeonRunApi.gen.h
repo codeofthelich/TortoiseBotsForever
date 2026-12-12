@@ -5,5 +5,379 @@
 
 namespace TortoiseBots {
 namespace DungeonRun {
-}
+
+void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f);
+
+std::string FightShapeText(const Run::FightShape& shape);
+
+const PlanStep* Current(const Run& r);
+
+bool EscortEventOn(const Run& r);
+
+const PlanStep* EventHoldAhead(const Run& r);
+
+bool InEvent(const Run& r);
+
+std::string Num(float v);
+
+RescueSpotVerdict RescueSpotJudge(bool floorFound, float floorZ, float z, bool wetAtPoint, bool wetAtLanding, bool swim,
+    bool swimWaterAtPoint, bool swimWaterAtLanding);
+
+std::string MoveOrder(float x, float y, float z, bool direct);
+
+void EnterPhase(Run& r, Phase p);
+
+void Pause(Run& r, const std::string& why);
+
+void ResetStep(Run& r);
+
+std::string WipeCounts(const Run& r);
+
+std::string UntilLabel(const Run& r);
+
+bool DirectJoinWanted(const Run& r, float& x, float& y, float& z);
+
+bool DirectJoinWanted(const Run& r);
+
+float LeadFloorZ(float mapFloorZ, bool probeFound, float probeZ);
+
+bool LeadOffFloorRead(float leadZ, bool mmapLoaded, float mapFloorZ, bool probeFound, float probeZ, bool inWater,
+    bool onTransport, bool surfaceFound, float surfaceZ);
+
+bool HasActiveSummonWalk(const Run& r, const std::string& name);
+
+std::string WaitNote(const Run& r, const Facts& f);
+
+bool IsGatherOrder(const Run& r, const std::string& order);
+
+const PlanStep* FactStep(const Run& r);
+
+std::size_t OwnerFrom(const Run& r);
+
+void ClearApproachStand(Run& r);
+
+void EndRunEarly(Run& r, const std::string& note);
+
+void NextStep(Run& r, const std::string& note);
+
+Run Start(const DungeonPlan* plan, std::size_t fromStep = 0);
+
+float SpeedRateNow(Run& r, const Facts& f, std::uint32_t dt);
+
+std::string LowerCopy(std::string v);
+
+GossipOrder::RunGossipStep RunGossipStepOf(const Run* r);
+
+void NoteTriggerFired(Run& r, std::uint32_t id);
+
+bool RunTimeLimitReached(std::uint64_t elapsedMs, std::uint32_t maxMinutes);
+
+std::string RunTimeLimitNote(std::uint32_t maxMinutes);
+
+std::string RunStopNote(const std::string& reason);
+
+StartArgs ParseStartArgs(const std::string& arg);
+
+bool AllDigits(const std::string& v);
+
+UntilArgs TakeUntil(const std::string& arg);
+
+bool AllDigits(const std::string& v);
+
+std::size_t EventStartStep(const DungeonPlan& plan, std::size_t idx);
+
+FromResult ResolveStartStep(const DungeonPlan& plan, StartFrom from, const std::string& value,
+    std::size_t& step, bool* movedBack = nullptr);
+
+UntilResult ResolveUntilStep(const DungeonPlan& plan, UntilKind kind, const std::string& value, std::size_t startStep,
+    const std::function<bool(std::uint32_t)>& isBossEntry, std::size_t& stop);
+
+bool Resume(Run& r, ResumeKind kind = ResumeKind::Player);
+
+bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, DoorRead door = DoorRead::Closed);
+
+bool HeldFightSkipAllowed(const Run& r);
+
+bool Skip(Run& r);
+
+bool BackOffSkipAllowed(const Run& r);
+
+bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint32_t dt);
+
+void PauseLeadOffMap(Run& r, unsigned planMap);
+
+bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
+
+bool RenamePauseToLeadOffMap(Run& r, bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
+
+bool LeadBackWhilePaused(Run& r, bool leadBack, std::uint32_t dt);
+
+void PausePlayer(Run& r, const std::string& why);
+
+const ai::PlanLegNeed* LegDoorNeed(const Run& r);
+
+std::string TakeSay(Run& r);
+
+bool LeadOnIsland(bool pathNoPath, bool pathIncomplete, float endFromLeadYd, float toPointYd);
+
+bool LeadPathGood(bool pathNoPath, bool pathIncomplete, float endFromLeadYd);
+
+bool DetourPointReachable(bool pathNoPath, bool pathIncomplete, float endFromPointYd, float endFromLeadYd,
+    float pointFromLeadYd, float pathYd = 0.0f);
+
+bool DetourCandidateLeadsOn(bool probeNoPath, bool probeIncomplete, float probeEndFromCandidateYd,
+    float probeEndFromLeadYd, float candidateFromPointYd, float probeEndFromPointYd, float candidateDz);
+
+bool ForwardMoveProbeWanted(const Run& r, bool moveStep, bool seen, bool anyInCombat, float toPointYd);
+
+bool MoveProbeHit(const MoveProbeCache& c, std::size_t step, float lx, float ly, float tx, float ty, float tz,
+    std::uint64_t nowMs);
+
+void StoreMoveProbe(MoveProbeCache& c, std::size_t step, float lx, float ly, float tx, float ty, float tz,
+    std::uint64_t nowMs, bool island, bool good);
+
+bool WipeSkip(const Run& r);
+
+bool WipeSkip(const Run& r);
+
+void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr);
+
+const PlanStep* EventHoldAhead(const Run& r);
+
+bool InEvent(const Run& r);
+
+void NoteMovePathType(Run& r, const std::string& order, std::uint32_t pathType);
+
+std::uint32_t WaitClearCount(const PlanStep& s, const Facts& f);
+
+bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h);
+
+bool OffFloorTeleportAuthorized(const OffFloorFacts& s);
+
+bool MoveMayWade(bool runIssued, bool liveStep);
+
+bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn);
+
+bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direct, std::uint32_t dt,
+    std::string& order);
+
+void CcOrderTaken(Run& r, std::string const& order, bool accepted);
+
+bool OwnSpawnIsTheBoss(std::uint32_t currentEntry, std::uint32_t changedFrom, std::uint32_t stepEntry,
+    float spawnFromSpotYd = 0.0f);
+
+std::vector<std::pair<int, std::uint64_t>> CcIconsToClear(const Run& r);
+
+const PlanStep* StandPullStand(const Run& r, const PlanStep& s);
+
+const PlanStep* StandPullRowStand(const Run& r);
+
+bool StandPullPullRow(const Run& r);
+
+bool StandTankHoldKeeps(const Run& r);
+
+std::uint32_t StandHoldWalkToken(const Run& r);
+
+bool StandHoldWalkLive(const Run& r, std::uint32_t token);
+
+ai::StandPullLeash StandLeashFor(const Run& r);
+
+ai::StandChaseVeto StandChaseVetoFor(const Run& r);
+
+bool StandChaseVetoedUnit(const ai::StandChaseVeto& v, const Run& r, std::uint32_t spawnId,
+    std::uint32_t formationSpawnId, bool rowSurvivor, float tx, float ty, float tz);
+
+bool AuthoredStandStep(const Run& r);
+
+PullHoldSpot PullHoldHealer(bool keyOn, float ydToTank, bool sightToTank, float healerX, float healerY, float healerZ);
+
+bool PullHoldHealerKeep(float ydToTank, bool sightToTank, bool pullLanded);
+
+float ApproachStandMinRing(const PlanStep& s);
+
+std::vector<std::string> TakeSkipRefusals(Run& r);
+
+bool PlanListsEntry(const ai::DungeonPlan* plan, std::uint32_t entry);
+
+bool ApproachStandFound(Run& r, const Facts& f, bool found, float x, float y, float z);
+
+bool SwimLegWalk(const Run& r, const Facts& f);
+
+void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order,
+    const std::string& what, bool skipByTele = false);
+
+bool TooFarLegWanted(const Run& r, const std::string& order, const std::string& answer);
+
+bool TooFarLegRepeats(const Run& r, float lx, float ly, float lz);
+
+std::string TooFarLegRepeatNote(const Run& r, float lx, float ly, float lz);
+
+bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz, bool accepted,
+    const std::string& legAnswer, bool fromPlan = false, bool swimLeg = false);
+
+float SegmentDistance(const PathPoint& a, const PathPoint& b, float px, float py, float pz);
+
+float TooFarLegMaxYd(float reactDistance);
+
+bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPoint>& path,
+    const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y, float& z, bool& fromPlan,
+    bool* swimLeg = nullptr, bool skipSwimLeg = false);
+
+int PickApproachStand(const Run& r, const PlanStep& s, const std::vector<StandCandidate>& candidates,
+    const std::vector<StandHostile>& hostiles, std::uint32_t team);
+
+bool PathWalkable(bool noPath, bool incomplete, float sx, float sy, float sz, float endX, float endY, float endZ,
+    float x, float y, float z);
+
+bool NavPathIsFallback(bool shortcut, bool notUsingPath);
+
+bool NavPathReaches(bool noPath, bool incomplete, bool shortcut, bool notUsingPath, float endX, float endY,
+    float endZ, float x, float y, float z);
+
+bool PathFitsStraight(float pathYd, float straightYd);
+
+bool HopUnitReachable(bool los, bool noPath, bool incomplete, bool shortcut, bool notUsingPath,
+    float endX, float endY, float endZ, float targetX, float targetY, float targetZ,
+    float pathYd, float straightYd);
+
+const PlanStep* PackFootprintAt(const Run& r, std::uint32_t team, float x, float y, float z, float* clearYd = nullptr,
+    const PlanStep* ownPack = nullptr);
+
+bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y, float z,
+    const Facts* live = nullptr, PackHold* hold = nullptr, const PlanStep* ownPack = nullptr, bool wipeLiveOnly = false);
+
+std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f);
+
+std::vector<std::string> TakeWipeReturnRefusals(Run& r);
+
+const PlanStep* WipeOwnPack(const Run& r);
+
+bool SpawnOwned(const PullReadIn& in, float radius);
+
+bool AirborneFloorAsked(const PullReadIn& in, float radius, float marginYd);
+
+bool SameFloorUnder(bool groundFound, float groundZ, float centreZ);
+
+PullRead ClassifyPullRead(const PullReadIn& in, float radius, float marginYd, float patrolSeeYd = kPatrolSeeYd);
+
+bool StandPullPullRow(const Run& r);
+
+bool StandPullPullRow(const Run& r);
+
+void KeepChaseOwnSpawns(Run& r, Facts& f);
+
+void KeepChaseFightStarted(Run& r, const Facts& f);
+
+void ScopeStandPullFacts(Run& r, Facts& f);
+
+bool StepFightUnitRan(Run const& r, std::uint64_t guid);
+
+float MoveFallbackYd(const PlanStep& s);
+
+bool StallStandIn(Run& r, bool found, float dx, float dy, float dz);
+
+bool StallDirectRefused(Run& r, const std::string& order, const std::string& answer);
+
+std::string PickItemCarrier(const std::vector<BagFact>& bags, const std::vector<std::uint32_t>& inputs,
+    const std::string& lead, std::string* split = nullptr);
+
+CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRaw,
+    const std::vector<BagFact>& bags, std::string* name = nullptr);
+
+void RetireOrder(Run& r);
+
+std::size_t EventStartStep(const Run& r);
+
+std::size_t EventGossipStartStep(const Run& r);
+
+const PlanStep* CrewKeyHold(const Run& r);
+
+bool HoldSweepNearDue(const Run& r);
+
+float HoldReadRadius(const ai::PlanStep& s);
+
+std::vector<Run::LinkedEvent> TakeLinkedEvents(Run& r);
+
+GuardRead GuardReadMode(bool leadAlive, bool leadIsTank, bool raidBoss, bool raidTrashOffTanks);
+
+ai::HoldTankLeash HoldTankLeashFor(const Run& r);
+
+bool ReachAggroCounts(float ydFromPullTarget);
+
+void RevivePartySent(Run& r, const Facts& f);
+
+bool CannotDieNow(const Run& r, std::uint64_t guid);
+
+bool CombatLetGo(const Run& r);
+
+bool CombatLetGoAllowsSkip(const Run& r, bool fighting);
+
+std::vector<std::string> HeldCombatSweepNames(const Run& r, const Facts& f);
+
+Run::CombatDropKind DropKindOf(const Run& r, const std::string& name);
+
+std::vector<std::string> DropCombatNames(const Run& r, const Facts& f);
+
+const PlanStep* HeldProbeHold(const Run& r);
+
+std::uint32_t PartyDead(const Facts& f);
+
+void ApplyPlayerFacts(Facts& f);
+
+void EndLosPull(Run& r);
+
+std::vector<Run::EventNote> TakeRunEvents(Run& r);
+
+std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, const RestLines& lines = RestLines());
+
+LosMoveFollower LosMoveFollowerOrder(std::uint32_t losSerial, float yardsToLead, bool following);
+
+bool LosStragglerHoldStopsMotion(LosHoldMotion motion);
+
+LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
+    std::uint32_t team);
+
+bool LosRouteClear(const Run& r, const LosCandidate& lead, const std::vector<LosCandidate>& followers,
+    const std::vector<StandHostile>& idle, std::uint32_t team);
+
+bool LosIdleCounts(float ux, float uy, float uz, float refX, float refY, float refZ, float leadX, float leadY, float leadZ,
+    const std::vector<PathPoint>& followers);
+
+int PickLosPoint(const Run& r, const std::vector<LosCandidate>& candidates, const std::vector<StandHostile>& idle,
+    std::uint32_t team);
+
+void EndLosPull(Run& r);
+
+bool LosPullKeepsHold(const Run& r);
+
+bool LosPullHoldIs(const Run& r, std::size_t step, std::uint32_t serial);
+
+bool LosHoldReleasedWithPull(std::uint32_t holdRunId, std::uint32_t runId, bool pullKeeps, bool holdIs);
+
+bool LosHoldKeptWithPull(std::uint32_t holdRunId, std::uint32_t runId, bool pullKeeps, bool holdIs);
+
+LosHoldBlocked LosStragglerHoldBlocked(bool alive, bool teleporting, bool flying, bool hasEngine, bool surfacing, bool pullLive);
+
+bool LosHoldReleasesWithBinding(bool sightHold, std::uint32_t holdRunId, std::uint32_t runId);
+
+bool SightHoldExitRestoresMovement(SightHoldExit exit, bool inCombat);
+
+char const* SightHoldExitName(SightHoldExit exit);
+
+void LosPullEnd(Run& r, const std::string& why);
+
+void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, const std::vector<StandHostile>& idle,
+    std::uint32_t team);
+
+void LosSightAnswered(Run& r, const std::vector<std::string>& exposed);
+
+std::uint32_t NearWipeStopCount(bool raidOn, bool partyOn, std::uint32_t key);
+
+std::string PhaseText(const Run& r);
+
+StatusFields StatusParts(const Run& r);
+
+std::string StatusLine(const Run& r);
+
+} // namespace DungeonRun
 } // namespace TortoiseBots
