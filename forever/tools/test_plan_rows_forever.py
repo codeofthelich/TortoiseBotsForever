@@ -7203,8 +7203,8 @@ def test_stratholme_live_malor():
     if not os.path.exists(mig):
         return [f'{SL_MALOR} is missing']
     # the horror-first file (TBF #2209) moves seq 33-45, 67 and 199 too: this file's own rows are checked on the plan without it
-    rows, units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand'))
-    old_rows, old_units = final_plan('stratholme_live', skip=('live_malor', 'horror_first', 'group37_rest_stand'))
+    rows, units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand', 'timmy_summoned'))
+    old_rows, old_units = final_plan('stratholme_live', skip=('live_malor', 'horror_first', 'group37_rest_stand', 'timmy_summoned'))
     malor = (0, 159)
     if malor not in old_rows or old_rows[malor]['kind'] != 'pull' or str(old_rows[malor]['entries']) != '11032':
         problems.append(f'the plan without the file has no leg 0 seq 159 pull of 11032: {old_rows.get(malor)}')
@@ -7256,8 +7256,8 @@ def test_stratholme_live_pair_24():
     problems = []
     mig = os.path.join(ROOT, 'sql', 'world', SL_PAIR24)
     # the horror-first file (TBF #2209) moves seq 33-45, 67 and 199 too: this file's own rows are checked on the plan without it
-    rows, units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand'))
-    old_rows, old_units = final_plan('stratholme_live', skip=('live_pair_24', 'horror_first', 'group37_rest_stand'))
+    rows, units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand', 'timmy_summoned'))
+    old_rows, old_units = final_plan('stratholme_live', skip=('live_pair_24', 'horror_first', 'group37_rest_stand', 'timmy_summoned'))
     moved = ((0, 172), (0, 173), (0, 174))
     pull = (0, 175)
     stand = (3646.000, -3114.000, 134.940)
@@ -7420,8 +7420,8 @@ def test_stratholme_live_horror_first():
     seq 199 becomes a plain pull (its stand had no sight of the 20054227 lap end). Every other row is the plan without the file,
     the counts stay 255/57/221, and the file is idempotent (also on the plan without it)."""
     problems = []
-    rows, units = final_plan('stratholme_live', skip='group37_rest_stand')
-    old_rows, old_units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand'))
+    rows, units = final_plan('stratholme_live', skip=('group37_rest_stand', 'timmy_summoned'))
+    old_rows, old_units = final_plan('stratholme_live', skip=('horror_first', 'group37_rest_stand', 'timmy_summoned'))
 
     def shape(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -7604,8 +7604,8 @@ def test_stratholme_live_group37_rest_stand():
     the file, the counts stay 255/57/221, plan_clearance finds no new error on seq 103-112, and the file is idempotent (also on the
     plan without it)."""
     problems = []
-    rows, units = final_plan('stratholme_live')
-    old_rows, old_units = final_plan('stratholme_live', skip='group37_rest_stand')
+    rows, units = final_plan('stratholme_live', skip='timmy_summoned')
+    old_rows, old_units = final_plan('stratholme_live', skip=('group37_rest_stand', 'timmy_summoned'))
 
     def shape(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -7758,6 +7758,136 @@ def test_stratholme_live_group37_rest_stand():
     again_rows, again_units = apply_migration(box_rows, box_units, text, 'stratholme_live', source=SL_GROUP37_REST_STAND_FIX)
     if again_rows != box_rows or again_units != box_units:
         problems.append(f'{SL_GROUP37_REST_STAND_FIX} is not idempotent on the plan without it (the box state)')
+    return problems
+
+
+# TBF #2244 (run strat-r7b-0717): Timmy the Cruel (10808) has no spawn row on map 329. The Crimson Guardsman spawn 20054070
+# (10418, 3664.29 -3157.06 128.357), unit index 1 of the pull at leg 0 seq 142, summons him at 3614.7 -3187.64 131.406 on its
+# death and unsummons itself; Timmy leaves no corpse on his own death. The party killed him at step 146/147, so at his boss row
+# (seq 155) he was neither alive nor dead within 30 yd and the row's kPlanFlagNoSkip paused the run twice. 2026_12_12_90 drops
+# NoSkip and the 180 s wait: an absent Timmy is waived after 30 s, one alive at his spot is pulled as before.
+STRAT_LIVE_TIMMY_SUMMONED_FIX = '2026_12_12_90_tortoisebots_plan_stratholme_live_timmy_summoned.sql'
+SL_TIMMY_SPAWNER = 20054070
+SL_TIMMY_COMMENT = ('Timmy the Cruel: summoned by the death of Crimson Guardsman 20054070 (row 142) and gone without a corpse '
+                    'when he dies; waived when absent after 30 s, pulled when alive at his spot (strat-r7b-0717)')
+SL_ROUTE_GATES = ('open', 'wait_object', 'use_on')   # ai::PlanStepIsRouteGate
+
+
+def test_stratholme_live_timmy_summoned():
+    """TBF #2244: Timmy the Cruel's boss row (leg 0 seq 155) may be waived, because ForeverCore summons him from the Crimson
+    Guardsman 20054070 (unit index 1 of the pull at seq 142) and he leaves no corpse. The row stays at 3614.7 -3187.64 131.406,
+    drops kPlanFlagNoSkip, waits 30 s and carries the comment on where he comes from; no unit row is added and every other step
+    and unit row is the plan without the file. No route gate follows before leg 0's next pull or boss, so the loader cannot set
+    NoSkip back; the spawner is owned by seq 142; plan_clearance finds the same errors as before, whole plan and leg 0 seq
+    109-175 (this file moves no row); and the file is idempotent, also on the plan without it."""
+    problems = []
+    rows, units = final_plan('stratholme_live')
+    old_rows, old_units = final_plan('stratholme_live', skip='timmy_summoned')
+    counts = (len({k[0] for k in rows}), len(rows), sum(1 for v in rows.values() if v['kind'] == 'pull'), len(units))
+
+    def shape(s):
+        return (s['kind'], int(s['entry']), round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3),
+                round(float(s['radius']), 3), int(s['item']), int(s['param']), int(s['flags']), int(s['timeout_s']),
+                str(s['entries']), s['comment'])
+
+    # 1. the row itself, and nothing else moved
+    r = rows.get((0, 155))
+    want_shape = ('boss', 10808, 3614.7, -3187.64, 131.406, 0.0, 0, 0, 0, 30, '', SL_TIMMY_COMMENT)
+    if r is None:
+        problems.append('leg 0 seq 155 (Timmy the Cruel) is gone')
+    elif shape(r) != want_shape:
+        problems.append(f'leg 0 seq 155 is {shape(r)}, not {want_shape}')
+    if len(SL_TIMMY_COMMENT) > 255:
+        problems.append(f'the seq 155 comment is {len(SL_TIMMY_COMMENT)} characters, the column holds 255')
+    if [u for u in units if (int(u['leg']), int(u['seq'])) == (0, 155)]:
+        problems.append('leg 0 seq 155 has a unit row (Timmy has no spawn row on map 329)')
+    here = {k: shape(v) for k, v in rows.items() if k != (0, 155)}
+    before = {k: shape(v) for k, v in old_rows.items() if k != (0, 155)}
+    if here != before:
+        diff = sorted(set(here) ^ set(before) | {k for k in here if k in before and here[k] != before[k]})[:6]
+        problems.append(f'the file changes rows other than leg 0 seq 155: {diff}')
+    unit_shape = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                            round(float(u['y']), 3), round(float(u['z']), 3), u['role'], u['comment'])
+    if [unit_shape(u) for u in units] != [unit_shape(u) for u in old_units]:
+        problems.append('the file changes a unit row')
+    if counts != (3, 255, 57, 221):
+        problems.append(f'the plan counts are {counts}, not (3, 255, 57, 221)')
+    # 2. no route gate between seq 155 and leg 0's next pull or boss: the loader would set NoSkip again
+    later = sorted(k for k in rows if k[0] == 0 and k[1] > 155)
+    nxt = next((k for k in later if rows[k]['kind'] in ('pull', 'boss')), None)
+    if nxt is None:
+        problems.append('leg 0 has no pull or boss after seq 155')
+    else:
+        gates = [k for k in later if k < nxt and rows[k]['kind'] in SL_ROUTE_GATES]
+        if gates:
+            problems.append(f'a route gate {gates} stands between seq 155 and the next pull or boss {nxt}: the loader sets NoSkip back')
+    # 3. Timmy's spawner is the unit index 1 of the pull at seq 142
+    spawns, paths = P.read_spawns(329)
+    spawns = [s for s in spawns if s['guid'] < SL_POOL_GUID]
+    owner, per_row = PC.owners_of(units, spawns, paths, 15.0)
+    if owner.get(SL_TIMMY_SPAWNER) != (0, 142):
+        problems.append(f'the spawn {SL_TIMMY_SPAWNER} is owned by {owner.get(SL_TIMMY_SPAWNER)}, not the pull at leg 0 seq 142')
+    elif SL_TIMMY_SPAWNER not in per_row.get((0, 142), []):
+        problems.append(f'the pull at leg 0 seq 142 does not own the spawn {SL_TIMMY_SPAWNER}')
+    # 4. plan_clearance: the same errors as before, whole plan and leg 0 seq 109-175 (the file moves no row)
+    for label, scope in (('whole plan', None), ('leg 0 seq 109-175', PC.scope_rows((0, 109, 175)))):
+        kw = {} if scope is None else {'scope': scope}
+        was = PC.clearance_errors(old_rows, old_units, 329, **kw)
+        after = PC.clearance_errors(rows, units, 329, **kw)
+        print(f'stratholme_live timmy clearance ({label}): {len(was)} errors before, {len(after)} after')
+        if after != was:
+            problems.append(f'plan_clearance errors change on the {label}: {len(was)} -> {len(after)}')
+    # the stands and walks around Timmy's summon point, as the lead reads them: nearest living unit and lane of every row
+    hostile = [s for s in spawns if s['entry'] not in SL_NEUTRAL]
+
+    def living(q):
+        return [s for s in hostile if owner.get(s['guid']) is None or owner[s['guid']] > q]
+
+    def live_lanes(q):
+        return [pid for pid in sorted(paths)
+                if any(s['path'] == pid and (owner.get(s['guid']) is None or owner[s['guid']] > q) for s in hostile)]
+
+    def lane_yd(pid, p):
+        return min(PC._seg_point_z(p, a, b, 8.0) for a, b in PC._segments(paths[pid], closed=True))
+
+    for q in range(142, 156):
+        r = rows.get((0, q))
+        if r is None:
+            continue
+        p = (float(r['x']), float(r['y']), float(r['z']))
+        near = sorted((math.hypot(p[0] - s['x'], p[1] - s['y']), s['guid'], s['entry'])
+                      for s in living((0, q)) if abs(s['z'] - p[2]) <= 8.0)
+        lanes = sorted((lane_yd(pid, p), pid) for pid in live_lanes((0, q)))
+        unit = f'{near[0][2]} {near[0][1]} at {near[0][0]:.1f} yd' if near else 'none'
+        lane = f'{lanes[0][1]} at {lanes[0][0]:.1f} yd' if lanes and lanes[0][0] < 1e8 else 'none'
+        print(f'stratholme_live timmy row (0,{q}) {r["kind"]}: nearest living unit {unit}, nearest living lane {lane}')
+    # 5. the header counts, the one UPDATE and idempotency, also on the plan without the file
+    mig = os.path.join(ROOT, 'sql', 'world', STRAT_LIVE_TIMMY_SUMMONED_FIX)
+    if not os.path.exists(mig):
+        return [f'{STRAT_LIVE_TIMMY_SUMMONED_FIX} is missing'] + problems
+    text = open(mig, encoding='utf-8').read()
+    head = None
+    for line in text.splitlines():
+        if line.startswith('-- stratholme_live: map '):
+            head = line
+    mm = re.match(r'-- stratholme_live: map (\d+), (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head or '')
+    if not mm or tuple(int(x) for x in mm.groups()) != (329,) + counts:
+        problems.append(f'the header {head!r} does not say the final plan counts {(329,) + counts}')
+    if 'never edit this file once applied; add a newer migration' not in text:
+        problems.append(f'{STRAT_LIVE_TIMMY_SUMMONED_FIX} does not say how it is edited once applied')
+    updates = re.findall(r"\bUPDATE\s+`?ai_dungeon_step`?\s+SET\s+(.*?)\bWHERE\s+(.*?);", text, re.S)
+    if len(updates) != 1 or 'ABS' in updates[0][1]:
+        problems.append(f'{STRAT_LIVE_TIMMY_SUMMONED_FIX} must be one UPDATE keyed by plan, leg and seq (not a float guard): {updates}')
+    again_rows, again_units = apply_migration(rows, units, text, 'stratholme_live', source=STRAT_LIVE_TIMMY_SUMMONED_FIX)
+    if again_rows != rows or again_units != units:
+        problems.append(f'{STRAT_LIVE_TIMMY_SUMMONED_FIX} is not idempotent (running it twice changes the rows)')
+    box_rows, box_units = apply_migration(old_rows, old_units, text, 'stratholme_live', source=STRAT_LIVE_TIMMY_SUMMONED_FIX)
+    if box_rows != rows or box_units != units:
+        diff = sorted(set(box_rows) ^ set(rows) | {k for k in box_rows if k in rows and box_rows[k] != rows[k]})[:6]
+        problems.append(f'{STRAT_LIVE_TIMMY_SUMMONED_FIX} on the plan without it (the box state) writes other rows: {diff}')
+    again_rows, again_units = apply_migration(box_rows, box_units, text, 'stratholme_live', source=STRAT_LIVE_TIMMY_SUMMONED_FIX)
+    if again_rows != box_rows or again_units != box_units:
+        problems.append(f'{STRAT_LIVE_TIMMY_SUMMONED_FIX} is not idempotent on the plan without it (the box state)')
     return problems
 
 
@@ -7994,6 +8124,11 @@ def main():
     bad += bool(problems)
     problems = test_stratholme_live_group37_rest_stand()
     print('stratholme_live group 37 rest/stand:', 'PASS' if not problems else 'FAIL')
+    for problem in problems[:20]:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_stratholme_live_timmy_summoned()
+    print('stratholme_live timmy summoned:', 'PASS' if not problems else 'FAIL')
     for problem in problems[:20]:
         print('   ', problem)
     bad += bool(problems)
