@@ -6368,9 +6368,9 @@ def test_dire_maul_west_eldreth_stands():
     # the plan as this file left it: later migrations rewrite leg 0 seq 91-95 and move the group 3 stand (seq 26), so this
     # file's own seq 26/27 check reads the plan without the east-stand file
     steps, units = final_plan('dire_maul_west', skip=('group21_first', 'group3_east_stand', 'pylon1_stands', 'upper_room_stands',
-                                                      'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+                                                      'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('eldreth_stands', 'group21_first', 'group3_east_stand',
-                                                                  'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+                                                                  'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     def chk(seq, **want):
@@ -6457,7 +6457,7 @@ def test_dire_maul_west_eldreth_stands():
         # the plan as this file left it: later migrations (the leg 1 walk file, the group 21/20 swap, the group 3 east stand)
         # change the counts
         h_steps, h_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first', 'group3_east_stand', 'pylon1_stands',
-                                                              'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+                                                              'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
         want = (len({l for l, _q in h_steps}), len(h_steps), sum(1 for r in h_steps.values() if r['kind'] == 'pull'), len(h_units))
         got = tuple(int(x) for x in m.groups())
         if got != want:
@@ -6485,9 +6485,9 @@ def test_dire_maul_west_leg1_walk():
     if not os.path.exists(path):
         return [f'{DMW_LEG1_WALK_FIX} is missing']
     # the plan as this file left it: the later group 21/20 swap rewrites leg 0 seq 91-95
-    steps, units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('leg1_walk', 'group21_first', 'pylon1_stands', 'upper_room_stands',
-                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     def chk(key, **want):
@@ -6615,9 +6615,9 @@ def test_dire_maul_west_group21_first():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP21_FIRST_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP21_FIRST_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('group21_first', 'pylon1_stands', 'upper_room_stands',
-                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     def chk(seq, **want):
@@ -6729,8 +6729,8 @@ def test_dire_maul_west_full_rests():
     path = os.path.join(ROOT, 'sql', 'world', DMW_FULL_RESTS_FIX)
     if not os.path.exists(path):
         return [f'{DMW_FULL_RESTS_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('full_rests', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('full_rests', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     def chk(seq, **want):
@@ -6879,9 +6879,9 @@ def test_dire_maul_west_group3_east_stand():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP3_EAST_STAND_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP3_EAST_STAND_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     before_steps, before_units = final_plan('dire_maul_west', skip=('group3_east_stand', 'pylon1_stands', 'upper_room_stands',
-                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+                                                                  'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     def chk(seq, **want):
@@ -6979,8 +6979,8 @@ def test_dire_maul_west_pylon1_stands():
     path = os.path.join(ROOT, 'sql', 'world', DMW_PYLON1_STANDS_FIX)
     if not os.path.exists(path):
         return [f'{DMW_PYLON1_STANDS_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     # 1. The 21 rows the migration writes: kind, entry, x/y/z, radius, param, flags, timeout_s, entries.
@@ -7192,8 +7192,8 @@ def test_dire_maul_west_protector_two_laps():
     if not os.path.exists(path):
         return [f'{DMW_PROTECTOR_TWO_LAPS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('protector_two_laps', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('protector_two_laps', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     # 1. The eight rows: timeout_s only, keyed by the plan, leg 0, seq, kind pull and entries 11459.
@@ -7284,8 +7284,8 @@ def test_dire_maul_west_upper_room_stands():
     if not os.path.exists(path):
         return [f'{DMW_UPPER_ROOM_STANDS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     # 1. The four rows: the two stands' points and comments, the two pull rows' comments only.
@@ -7418,8 +7418,8 @@ def test_dire_maul_west_stand_lanes():
     if not os.path.exists(path):
         return [f'{DMW_STAND_LANES_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     # 1. The two stands: point and comment only.
@@ -7563,9 +7563,9 @@ def test_dire_maul_west_spectre_camp():
     if not os.path.exists(path):
         return [f'{DMW_SPECTRE_CAMP_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('group29_rest_stand', 'spectre_lane_points'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
-    r7_steps, _r7_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
+    r7_steps, _r7_units = final_plan('dire_maul_west', skip=('upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     def pt(seq):
@@ -7820,8 +7820,8 @@ def test_dire_maul_west_group29_rest_stand():
     if not os.path.exists(path):
         return [f'{DMW_GROUP29_REST_STAND_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip='spectre_lane_points')
-    before_steps, before_units = final_plan('dire_maul_west', skip=('group29_rest_stand', 'spectre_lane_points'))
+    steps, units = final_plan('dire_maul_west', skip=('spectre_lane_points', 'float_safe_relanding'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     def pt(seq):
@@ -8015,8 +8015,8 @@ def test_dire_maul_west_spectre_lane_points():
     if not os.path.exists(path):
         return [f'{DMW_SPECTRE_LANE_POINTS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_west')
-    before, before_units = final_plan('dire_maul_west', skip='spectre_lane_points')
+    rows, units = final_plan('dire_maul_west', skip='float_safe_relanding')
+    before, before_units = final_plan('dire_maul_west', skip=('spectre_lane_points', 'float_safe_relanding'))
     errors = []
 
     # 1. The seven rows exactly as the migration writes them (the point, the pull shape and the comment); seq 110 and every other
@@ -8163,6 +8163,246 @@ def test_dire_maul_west_spectre_lane_points():
         errors.append('the migration is not idempotent (a second run writes other rows)')
     if once_rows != rows or sorted(map(str, once_units)) != sorted(map(str, units)):
         errors.append('the migration does not leave the rows the plan loads')
+    return errors
+
+
+DMW_FLOAT_SAFE_FIX = '2026_12_12_85_tortoisebots_plan_dire_maul_west_float_safe_relanding.sql'
+# 2026_12_11_75 (the group 29 rest and stand) and 2026_12_11_81 (the seven Spectre lane points) key their UPDATEs on a bare float
+# equality over the FLOAT columns `x`/`y`/`z`. MySQL compares a FLOAT column with a decimal literal in double precision, so
+# `x = 105.905` matches no stored float (MySQL 8.0.46: `SELECT CAST(105.905 AS FLOAT) = 105.905` is 0, and the same for 84.985
+# and -80.695). Neither file landed a row on the server, while the replay applies both, so the plan tests and plan_clearance
+# validated points the server never loaded: the runs pulled group 29 from 85.0 449.8 and read the row 127 point at 36.120
+# 557.748, 66.3 yd off the camp.
+DMW_FLOAT_SAFE_SKIP = ('group29_rest_stand', 'spectre_lane_points')   # the server's state before DMW_FLOAT_SAFE_FIX
+DMW_FLOAT_SAFE_ROWS = {   # seq -> (kind, x, y, z): the nine rows the file lands, with the values 75's and 81's SET clauses write
+    102: ('rest', 72.000, 450.000, -3.518),
+    103: ('move', 87.000, 441.000, -3.518),
+    112: ('pull', 104.764, 533.630, 28.602),
+    115: ('pull', 105.539, 531.377, 28.601),
+    117: ('pull', 103.938, 530.885, 28.601),
+    120: ('pull', 118.556, 537.663, 28.601),
+    122: ('pull', 118.131, 537.016, 28.601),
+    125: ('pull', 118.772, 540.197, 28.605),
+    127: ('pull', 118.035, 538.464, 28.601),
+}
+DMW_FLOAT_SAFE_LEGACY = {   # the float-keyed migrations that matched no row, and why each may keep its key
+    '2026_12_11_75_tortoisebots_plan_dire_maul_west_group29_rest_stand.sql':
+        'x = 79.628 and 84.985 are FLOAT equalities that matched no row: never edit an applied file, 85 lands its rest and stand',
+    '2026_12_11_81_tortoisebots_plan_dire_maul_west_spectre_lane_points.sql':
+        'x = 105.905 / -80.695 / ... are FLOAT equalities that matched no row: never edit an applied file, 85 lands its points',
+}
+DMW_ELDRETH_GHOSTS = (11471, 11472, 11475)   # every group 29 and group 28 unit: Apparition, Spirit, Phantasm
+DMW_FLOAT_SAFE_REST_YD = 30.0         # the rest is this far from every living Eldreth ghost (32.7 at the nearest)
+DMW_FLOAT_SAFE_STAND_YD = 32.0        # the stand, from every living ghost but the one in shot (32.1 at the nearest)
+DMW_FLOAT_SAFE_OWN_YD = (27.0, 30.0)  # Spirit 20300088, the pull row's own: inside the stand's 30 yd shot, out of its reach
+DMW_FLOAT_SAFE_POINT_YD = 30.0        # a Spectre point, from every living pack unit (31.1 at the nearest)
+DMW_FLOAT_SAFE_LANE_YD = 0.5          # and on its own lane
+DMW_FLOAT_KEY = re.compile(r"`?(?:x|y|z|radius)`?\s*=\s*[-\d.]+$")   # a WHERE clause on a FLOAT column: matches no server row
+
+
+def dmw_update_sets(path):
+    """{seq: SET text} of the `ai_dungeon_step` UPDATEs in a migration: the text between SET and WHERE."""
+    out = {}
+    for stmt in _split_sql_statements(open(path, encoding='utf-8').read()):
+        m = re.match(r"^UPDATE\s+`?ai_dungeon_step`?\s+SET\s+", stmt, re.I | re.S)
+        if not m:
+            continue
+        parts = _split_outside(stmt[m.end():], r"\s+WHERE\s+")   # a quoted SET value may hold the word WHERE
+        seq_m = re.search(r"`?seq`?\s*=\s*(\d+)", parts[1]) if len(parts) > 1 else None
+        if seq_m:
+            out[int(seq_m.group(1))] = parts[0].strip()
+    return out
+
+
+def test_dire_maul_west_float_safe_relanding():
+    """Live runs dmw-r10a-2138 and dmw-r11a-0109 (level 58, AutoCc=0 StandPullPreCc=0 StallGuards=1): the group 29 stand pull
+    opened with the tank at 85.0 449.8, the point 2026_12_11_75 replaces, and the row 127 status read "the pack's point is 66.3 yd
+    off" with the tank at the camp, the distance to the old point 36.120 556.748 that 2026_12_11_81 replaces. Both files key their
+    UPDATEs on a bare float equality over the FLOAT columns `x`/`y`/`z`; MySQL compares a FLOAT column with a decimal literal in
+    double precision, so neither matched a row on the server while the replay applied them. This file writes the same nine SET
+    clauses keyed by (plan, leg, seq, kind), which compare exactly. Checks: the overlay is unchanged, the server model (75 and 81
+    skipped) is the plan the tests load, the rest and the stand and the seven points against the living packs with the helper's
+    own owners and lane ends, plan_clearance identical on both models, no other migration keying a step row on a FLOAT equality,
+    the count header and idempotence."""
+    import plan_clearance as PC
+    path = os.path.join(ROOT, 'sql', 'world', DMW_FLOAT_SAFE_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_FLOAT_SAFE_FIX} is missing']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('dire_maul_west')
+    overlay, overlay_units = final_plan('dire_maul_west', skip='float_safe_relanding')
+    server, server_units = final_plan('dire_maul_west', skip=DMW_FLOAT_SAFE_SKIP)
+    errors = []
+    n_pull = sum(1 for r in rows.values() if r['kind'] == 'pull')
+
+    # 1. The overlay holds 75's and 81's values already: the file changes no row it replays.
+    moved = [k for k in sorted(set(rows) | set(overlay)) if rows.get(k) != overlay.get(k)]
+    if moved:
+        errors.append(f'the migration changes the plan the overlay holds at leg {moved[0][0]} seq {moved[0][1]}')
+    if sorted(map(str, overlay_units)) != sorted(map(str, units)):
+        errors.append('the migration changes a unit row, but it writes step rows only')
+
+    # 2. The server's real state (75 and 81 matched no row, this file applies) is the plan the tests load, and the nine rows hold
+    #    exactly the values 75's and 81's SET clauses write.
+    moved = [k for k in sorted(set(rows) | set(server)) if rows.get(k) != server.get(k)]
+    if moved:
+        errors.append(f'the server would hold leg {moved[0][0]} seq {moved[0][1]} other than the plan: 75 and 81 never landed')
+    if sorted(map(str, server_units)) != sorted(map(str, units)):
+        errors.append('the server would hold other unit rows than the plan')
+    if (len(rows), n_pull, len(units)) != (519, 97, 280):
+        errors.append(f'the plan is {len(rows)} steps, {n_pull} pull groups, {len(units)} unit rows (want 519, 97, 280)')
+    for seq, (kind, x, y, z) in sorted(DMW_FLOAT_SAFE_ROWS.items()):
+        row = server.get((0, seq))
+        if row is None:
+            errors.append(f'leg 0 seq {seq} is missing')
+            continue
+        got = (row['kind'], float(row['x']), float(row['y']), float(row['z']))
+        if got != (kind, x, y, z):
+            errors.append(f'leg 0 seq {seq} is {got}, want {(kind, x, y, z)}')
+    legacy = {}
+    for base in DMW_FLOAT_SAFE_LEGACY:
+        legacy.update(dmw_update_sets(os.path.join(ROOT, 'sql', 'world', base)))
+    wrote = dmw_update_sets(path)
+    if sorted(wrote) != sorted(DMW_FLOAT_SAFE_ROWS):
+        errors.append(f'the migration updates seqs {sorted(wrote)}, want {sorted(DMW_FLOAT_SAFE_ROWS)}')
+    for seq in sorted(set(wrote) & set(DMW_FLOAT_SAFE_ROWS)):
+        if wrote[seq] != legacy.get(seq):
+            errors.append(f'leg 0 seq {seq}: the SET clause is not the one 75/81 writes, character for character: '
+                          f'{wrote[seq][:100]}')
+    for stmt in _split_sql_statements(text):
+        m = re.match(r"^UPDATE\s+`?ai_dungeon_step`?\s+SET\s+", stmt, re.I | re.S)
+        if not m:
+            continue
+        parts = _split_outside(stmt[m.end():], r"\s+WHERE\s+")
+        cols = set()
+        for clause in _where_clauses(" WHERE ".join(parts[1:])):
+            mc = re.fullmatch(r"`?(plan|leg|seq|kind)`?\s*=\s*(.+)", clause)
+            if not mc:
+                errors.append(f'an UPDATE is keyed on {clause.strip()!r}, not on (plan, leg, seq, kind) alone')
+                break
+            cols.add(mc.group(1))
+        if cols and cols != {'plan', 'leg', 'seq', 'kind'}:
+            errors.append(f'an UPDATE is keyed on {sorted(cols)}, want plan, leg, seq and kind')
+
+    # 3. Liveness with the helper's own owners and lane ends on the server model (DMW_NEUTRAL left out, the same dz 8): the rest
+    #    30 yd or more from every living Eldreth ghost, the stand 30 yd or more from group 28's units and 32 yd or more from every
+    #    living ghost but Spirit 20300088 (the row's own, 27-30 yd), and each Spectre point 30 yd or more from every living pack
+    #    unit and 0.5 yd or less from its own lane.
+    spawns, paths = P.read_spawns(429)
+    sn = [s for s in spawns if s['guid'] < PC.POOL_GUID and s['entry'] not in DMW_NEUTRAL]
+    owner, per_row = PC.owners_of(server_units, sn, paths, 15.0)
+    packs = [s for s in sn if not s['path'] or s['path'] not in paths]
+
+    def alive(q, s):
+        o = owner.get(s['guid'])
+        return o is None or o > q
+
+    def spot(seq):
+        r = server[(0, seq)]
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    def at(s):
+        return (s['x'], s['y'], s['z'])
+
+    def nearest(q, p):
+        best = (1e9, None)
+        for s in packs:
+            if not alive(q, s):
+                continue
+            d = PC._seg_point_z(at(s), p, p, 8.0)
+            if d < best[0]:
+                best = (d, s)
+        return best
+
+    def where(near):
+        return f'{near[1]["entry"]} {near[1]["guid"]}' if near[1] is not None else 'no living unit'
+
+    for seq, limit, what in ((102, DMW_FLOAT_SAFE_REST_YD, 'rest'), (103, DMW_FLOAT_SAFE_REST_YD, 'stand')):
+        p, q = spot(seq), (0, seq)
+        near = nearest(q, p)
+        print(f'    seq {seq} {what}: nearest living pack unit {where(near)} at {near[0]:.1f} yd')
+        for s in sn:
+            if not alive(q, s):
+                continue
+            d = PC._seg_point_z(at(s), p, p, 8.0)
+            if s['guid'] in set(per_row.get((0, 106), ())) and d < limit:
+                errors.append(f'the leg 0 seq {seq} {what} is {d:.1f} yd from group 28\'s living {s["entry"]} {s["guid"]} '
+                              f'(want {limit:.0f} or more)')
+            if s['entry'] not in DMW_ELDRETH_GHOSTS:
+                continue
+            if s['guid'] == 20300088:
+                continue   # the stand pull's own ghost: in shot, out of reach (checked below); the rest has no own ghost
+            if seq == 102 and d < DMW_FLOAT_SAFE_REST_YD:
+                errors.append(f'the leg 0 seq 102 rest is {d:.1f} yd from the living {s["entry"]} {s["guid"]} (want '
+                              f'{DMW_FLOAT_SAFE_REST_YD:.0f} or more)')
+            if seq == 103 and d < DMW_FLOAT_SAFE_STAND_YD:
+                errors.append(f'the leg 0 seq 103 stand is {d:.1f} yd from the living {s["entry"]} {s["guid"]} (want '
+                              f'{DMW_FLOAT_SAFE_STAND_YD:.0f} or more)')
+    own = [s for s in sn if s['guid'] == 20300088 and alive((0, 103), s)]
+    if not own:
+        errors.append('Spirit 20300088 is not alive at the leg 0 seq 103 stand: the pull has no ghost in shot')
+    else:
+        d = PC._seg_point_z(at(own[0]), spot(103), spot(103), 8.0)
+        if not DMW_FLOAT_SAFE_OWN_YD[0] <= d <= DMW_FLOAT_SAFE_OWN_YD[1]:
+            errors.append(f'the leg 0 seq 103 stand is {d:.1f} yd from Spirit 20300088 (want '
+                          f'{DMW_FLOAT_SAFE_OWN_YD[0]:.0f}-{DMW_FLOAT_SAFE_OWN_YD[1]:.0f})')
+    for seq, (lane, _x, _y, _z, _off, _comment) in sorted(DMW_SPECTRE_LANE_POINTS.items()):
+        p, q = spot(seq), (0, seq)
+        near = nearest(q, p)
+        print(f'    seq {seq}: nearest living pack unit {where(near)} at {near[0]:.1f} yd')
+        if near[1] is not None and near[0] < DMW_FLOAT_SAFE_POINT_YD:
+            errors.append(f'the leg 0 seq {seq} point is {near[0]:.1f} yd from the living {where(near)} (want '
+                          f'{DMW_FLOAT_SAFE_POINT_YD:.0f} or more)')
+        if lane not in paths:
+            errors.append(f'the leg 0 seq {seq} lane {lane} has no path')
+            continue
+        d = min(PC._seg_point_z(p, a, b, 8.0) for a, b in PC._segments(paths[lane], closed=True))
+        print(f'    seq {seq}: lane {lane} {d:.2f} yd off')
+        if d > DMW_FLOAT_SAFE_LANE_YD:
+            errors.append(f'the leg 0 seq {seq} point is {d:.1f} yd from its lane {lane} (want '
+                          f'{DMW_FLOAT_SAFE_LANE_YD:.1f} or less)')
+
+    # 4. plan_clearance on leg 0 seq 100-141 finds the same set on the server model and on the overlay.
+    span = PC.scope_rows((0, 100, 141))
+    after = PC.clearance_findings(server, server_units, 429, neutral=DMW_NEUTRAL, scope=span)
+    ref = PC.clearance_findings(rows, units, 429, neutral=DMW_NEUTRAL, scope=span)
+    key = lambda f: (f.level, f.leg, f.seq, f.what, f.kind, f.ident, round(f.yd, 3), f.text)
+    if {key(f) for f in after} != {key(f) for f in ref}:
+        errors.append(f'plan_clearance finds other rows on the server model than in the overlay: '
+                      f'{sorted({key(f) for f in after} ^ {key(f) for f in ref})[:3]}')
+    print(f'    plan_clearance leg 0 seq 100-141: {len(after)} findings on the server model, {len(ref)} in the overlay '
+          f'({sum(1 for f in after if f.level == "error")} errors on the server model)')
+
+    # 5. No migration keys a step or unit row on a FLOAT equality (the two that did, and matched no row, are the only ones).
+    for sql in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        bname = os.path.basename(sql)
+        for stmt in _split_sql_statements(open(sql, encoding='utf-8').read()):
+            m = re.match(r"^UPDATE\s+`?ai_dungeon_step(?:_unit)?`?\s+SET\s+", stmt, re.I | re.S)
+            if m:
+                parts = _split_outside(stmt[m.end():], r"\s+WHERE\s+")
+                if len(parts) < 2:
+                    continue
+                where = " WHERE ".join(parts[1:])
+            else:
+                m = re.match(r"^DELETE\s+FROM\s+`?ai_dungeon_step(?:_unit)?`?\s+WHERE\s+(.+)$", stmt, re.I | re.S)
+                if not m:
+                    continue
+                where = m.group(1)
+            hits = [c.strip() for c in _where_clauses(where) if DMW_FLOAT_KEY.fullmatch(c.strip())]
+            if hits and bname not in DMW_FLOAT_SAFE_LEGACY:
+                errors.append(f'{bname} keys a step row on the FLOAT column equality {hits[0]}, which matches no server row: '
+                              'key it on (plan, leg, seq, kind)')
+
+    # 6. Idempotence on the server model and on the overlay, and the count header.
+    for label, base_rows, base_units in (('server', server, server_units), ('overlay', rows, units)):
+        once_rows, once_units = apply_migration(base_rows, base_units, text, 'dire_maul_west')
+        twice_rows, twice_units = apply_migration(once_rows, once_units, text, 'dire_maul_west')
+        if once_rows != twice_rows or sorted(map(str, once_units)) != sorted(map(str, twice_units)):
+            errors.append(f'the migration is not idempotent on the {label} rows (a second run writes other rows)')
+    head = header_counts(path, 'dire_maul_west')
+    want_head = (len({l for l, _q in rows}), len(rows), n_pull, len(units))
+    if head != want_head:
+        errors.append(f'the count header says {head}, the plan is {want_head}')
     return errors
 
 
@@ -8523,6 +8763,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_west_spectre_lane_points()
     print('dire maul west spectre lane points:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_float_safe_relanding()
+    print('dire maul west float safe relanding:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
