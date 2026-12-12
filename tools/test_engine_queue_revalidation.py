@@ -154,9 +154,9 @@ class SourceWiringTest(unittest.TestCase):
         self.assertIn("basket->setRelevance(action->getRelevance());", takeover[guard.end():])
         self.assertIn("basket->setEvent(action->getEvent());", takeover[guard.end():])
         self.assertIn("basket->setRankTick(action->getCreatedTick());", takeover[guard.end():])
-        # A borrowed push carries the lender's rank and event: an entry already on loan this tick keeps its payload.
+        # A borrowed push carries the lender's rank and event for the tick only: an entry already on loan keeps its loan.
         self.assertIn("bool const borrowedIntoLoan = action->isBorrowed() && basket->isLent();", push)
-        self.assertIn("else if (!borrowedIntoLoan)", push)
+        self.assertIn("if (!borrowedIntoLoan)\n                basket->clearLent();", push)
         self.assertIn("inline bool ChainTakesEntry(", PROVENANCE_H.read_text())
         # Ownership never moves back to a trigger: the outranking branch guards its setOrigin.
         self.assertIn("if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))\n"
@@ -204,8 +204,8 @@ class SourceWiringTest(unittest.TestCase):
         push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         self.assertIn("basket->setLastSeenTick(action->getCreatedTick());", push)
         self.assertIn("OriginObservesWorld(action->getOrigin())", push)
-        # An observation at least at the entry's rank also makes that rank this tick's; a weaker one does not.
-        self.assertIn("if (action->getRelevance() >= basket->getRelevance())", push)
+        # An observation at the entry's own rank also makes that rank this tick's, with its fresh event.
+        self.assertIn("if (!IsChainOrigin(basket->getOrigin()) && action->getRelevance() >= basket->getRelevance())", push)
         self.assertIn("basket->setRankTick(action->getCreatedTick());", push)
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", push)
         self.assertNotIn("setCreatedTick", push)
@@ -280,8 +280,8 @@ class SimQueue:
             note_rel, note_event = borrowed if borrowed else (relevance, event)  # a borrowed push notes its fallback
             if not lender and basket.lent and basket.own_relevance < note_rel:
                 basket.own_relevance, basket.own_event = note_rel, note_event
-            # A borrowed push (from a lent entry) carries the lender's rank and event: an entry already on loan keeps
-            # its own payload, so the borrowed one cannot replace it.
+            # A borrowed push (from a lent entry) carries the lender's rank and event for this tick: an entry already
+            # on loan ranks at it and keeps its loan, so nothing of the borrowed pair becomes its own.
             borrowed_into_loan = borrowed and basket.lent
             if basket.relevance < relevance:
                 if origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
@@ -292,9 +292,10 @@ class SimQueue:
                         basket.own_tick, basket.lent = basket.rank_tick, True
                     basket.relevance, basket.event, basket.lent_tick = relevance, event, self.tick
                     basket.rank_tick = self.tick
-                elif not borrowed_into_loan:
+                else:
                     basket.relevance, basket.event, basket.rank_tick = relevance, event, self.tick
-                    basket.lent = False  # a non-lending owner replaced the loan: its payload and rank stay
+                    if not borrowed_into_loan:
+                        basket.lent = False  # a non-lending owner replaced the loan: its payload and rank stay
                 if not (basket.origin in CHAINS and lender):
                     basket.origin = origin
                     basket.source = source
@@ -318,11 +319,13 @@ class SimQueue:
                 basket.skip = False
             if origin in OBSERVES:
                 basket.last_seen = max(basket.last_seen, self.tick)
-                if relevance >= basket.relevance:  # a request at least at the entry's rank makes that rank current
-                    basket.rank_tick = self.tick
+                if basket.origin not in CHAINS and relevance >= basket.relevance:
+                    # an observation at the entry's own rank takes the fresh event with the rank
+                    basket.event, basket.rank_tick = event, self.tick
             return
         self.baskets.append(Basket(name, relevance, origin, self.tick, source,
-                                   self.now_ms, self.tick, skip, slot, event=event, rank_tick=self.tick))
+                                   self.now_ms, self.tick, skip=skip, slot=slot, event=event,
+                                   rank_tick=self.tick))
 
     def push_from_loan(self, name, relevance, origin, event, own_relevance, own_event):
         """A push made from a lent entry (Engine::DoNextAction) and Queue::MarkLoan's rule: only the entry this push
@@ -680,9 +683,9 @@ class CarriedBasketTest(unittest.TestCase):
         self.assertEqual(entry.origin, PREREQUISITE)
         self.assertFalse(entry.lent)
 
-    def test_borrowed_push_leaves_a_lent_entry_alone(self):
-        """Another chain's lent prerequisite can outrank an entry that is already on loan this tick: the entry keeps
-        its loan, its rank and its event, and its own request is what the next sweep restores."""
+    def test_borrowed_push_borrows_the_tick_without_keeping_it(self):
+        """Another chain's lent prerequisite can outrank an entry that is already on loan this tick: the entry ranks
+        at the borrowed rank and event for this tick, keeps its loan, and its own request is what the sweep restores."""
         sim = SimQueue()
         sim.begin()
         sim.push("reach pull", 10, PREREQUISITE, event="chain-b")
@@ -690,14 +693,29 @@ class CarriedBasketTest(unittest.TestCase):
         self.assertTrue(sim.baskets[0].lent)
         sim.push_from_loan("reach pull", 50.02, PREREQUISITE, "lent-a", 12.0, "chain-a")  # outranks the loan
         entry = sim.baskets[0]
-        self.assertEqual((entry.relevance, entry.event), (40, "lent-b"), "the loan holds this tick")
-        self.assertTrue(entry.lent)
+        self.assertEqual((entry.relevance, entry.event), (50.02, "lent-a"), "the borrowed rank runs this tick")
+        self.assertTrue(entry.lent, "the destination keeps its loan, so the borrowed pair is not its own")
         self.assertEqual((entry.own_relevance, entry.own_event), (12.0, "chain-a"),
                          "the borrowed request's own fallback is what is noted")
         sim.begin()
         sim.revalidate(lambda src: False)
         self.assertEqual((entry.relevance, entry.event), (12.0, "chain-a"))
         self.assertFalse(entry.lent)
+
+    def test_equal_rank_refresh_takes_the_fresh_event_with_the_rank(self):
+        """A trigger that re-pushes its own rank carries a fresh event: the entry adopts both, so a weaker chain
+        request in the same tick keeps today's payload rather than the previous observation's."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("reach melee", 50, TRIGGER, source="reach", event="old target")
+        sim.begin()
+        sim.push("reach melee", 50, TRIGGER, source="reach", event="new target")
+        entry = sim.baskets[0]
+        self.assertEqual((entry.relevance, entry.event), (50, "new target"))
+        self.assertEqual(entry.rank_tick, sim.tick)
+        sim.push("reach melee", 30, PREREQUISITE, event="cast target")
+        self.assertEqual((entry.relevance, entry.event), (50, "new target"))
+        self.assertEqual((entry.own_relevance, entry.own_event), (30, "cast target"))
 
     def test_lent_priority_ends_with_the_lender(self):
         """Codex r4: a cleanup ranked between the chain (10) and the trigger's refresh (30) runs first once the

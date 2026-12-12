@@ -35,9 +35,9 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         else
             basket->noteOwnRequest(action->getRelevance(), action->getEvent());
     }
-    // A borrowed request (pushed from a lent entry) carries the lender's rank and event, not its own: an entry already
-    // on loan this tick keeps that loan, its rank and its event, and its own request is what the next sweep restores.
-    // Nothing of the borrowed pair may become the entry's, so it may not replace the entry's payload.
+    // A borrowed request (pushed from a lent entry) carries the lender's rank and event for that tick only. An entry
+    // already on loan ranks at it like any request, but keeps its loan: its own request is what the next sweep puts
+    // back, so the borrowed pair never becomes the entry's own rank and event.
     bool const borrowedIntoLoan = action->isBorrowed() && basket->isLent();
     if (basket->getRelevance() < action->getRelevance())
     {
@@ -45,12 +45,15 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         // re-pushing (a tick without the refresh puts the chain's own back, Engine::RevalidateQueue).
         if (EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
             basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());
-        else if (!borrowedIntoLoan)
+        else
         {
             basket->setRelevance(action->getRelevance());
             basket->setEvent(action->getEvent());
             basket->setRankTick(action->getCreatedTick());
-            basket->clearLent();  // a non-lending owner (chain, order) replaced the loan: its payload and rank stay
+            // A non-lending owner (chain, order) replaced the loan: its payload and rank stay. A borrowed request only
+            // borrows the tick, so the entry keeps its loan and the request's own fallback stays what it restores.
+            if (!borrowedIntoLoan)
+                basket->clearLent();
         }
         // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
         // action either way). A leftover filler basket must not run its switch where the plain row asked this tick.
@@ -109,14 +112,19 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         basket->clearSkipPrerequisites();
     // A trigger or default request that merges proves its condition is
     // current even when it loses on relevance; it does not extend the
-    // entry's ms expiry, which stays the original request's cap. A request
-    // that asks at least the rank the entry holds also makes that rank
-    // this tick's: a chain request below it must not treat it as quiet.
+    // entry's ms expiry, which stays the original request's cap. An
+    // observation at the entry's own rank takes the fresh event with it and
+    // makes that rank this tick's, so a chain request below it keeps today's
+    // payload instead of an older one. A chain-owned entry keeps its own
+    // payload: a trigger or default request only lends through the branch above.
     if (OriginObservesWorld(action->getOrigin()))
     {
         basket->setLastSeenTick(action->getCreatedTick());
-        if (action->getRelevance() >= basket->getRelevance())
+        if (!IsChainOrigin(basket->getOrigin()) && action->getRelevance() >= basket->getRelevance())
+        {
+            basket->setEvent(action->getEvent());
             basket->setRankTick(action->getCreatedTick());
+        }
     }
     if (basket->getAction() != action->getAction())
     {
