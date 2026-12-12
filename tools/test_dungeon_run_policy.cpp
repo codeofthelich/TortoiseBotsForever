@@ -150,7 +150,6 @@ static void OffFloorProven(Run& r, const Facts& f)
     r.offFloorZ = f.leadZ;
     r.offFloorStillMs = kOffFloorConfirmMs;
 }
-
 static UnitFact Unit(std::uint64_t guid, std::uint32_t entry, float dist)
 {
     UnitFact u;
@@ -3382,6 +3381,7 @@ static void TestFarSwimBossTakesStraightSwimLegs()
 // liquid rule ("crosses or ends in liquid: no walkable path avoids it") and the breath watch of the swim mode was off. A map
 // whose plan flags a row as deep water now has the swim mode on whatever the knob says; a map with no flagged row follows
 // the knob, so a liquid move there still refuses.
+
 static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
 {
     ai::DungeonPlanTable flagged;
@@ -3474,7 +3474,6 @@ static void TestSwimMapsArePublishedAsAnAtomicSnapshot()
     CHECK(ai::SwimPlanMapNoted(7001));   // the new snapshot carries the earlier marks forward
     CHECK(!ai::PublishedSwimModeOn(false, 7003));
 }
-
 // H2: a refused far swim (no leg can be cut, or the executor refuses the leg) falls back to the old path, never the pause:
 // the stand search, then the pause only when it finds none; the step swims once, so a resume hops, then goes to the stand
 // search at once instead of swimming again.
@@ -26320,7 +26319,7 @@ static void TestTheRescueNeverTeleportsAloneOntoLiveHostiles()
             "step 2 is held)");
         CHECK(r.rescueScanX == -460.0f && r.rescueScanY == 50.0f);
         // Its read does not come either: the hold, and after kRescueHoldMs the pause for the party to be put together.
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             Tick(r, g);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("put the party together") != std::string::npos);
@@ -26473,13 +26472,19 @@ static void TestStrandedJoinReadsTheParty()
         mob.z = -172.9f;
         mob.reachYd = 20.0f;
         gh.rescueReach = {mob};
+        // The hold re-asks the original landing every kRescueJoinReprobeMs (its patrol may have left), so a tick's note is the
+        // hold's or that ask's: the hold's note must show, and no teleport goes out while every read stays hostile.
         bool rescueSent = false;
+        bool sawHeld = false;
         for (int i = 0; i < 20; ++i)
+        {
             if (Tick(r, gh).find("rescue ") != std::string::npos)
                 rescueSent = true;
+            sawHeld = sawHeld || r.note.find("is held by live hostiles") != std::string::npos;
+        }
         CHECK(!rescueSent);
         CHECK(!r.strandOn && !r.strandParty);
-        CHECK(r.state == State::Running && r.note.find("is held by live hostiles") != std::string::npos);
+        CHECK(r.state == State::Running && sawHeld);
     }
     {
         // The spot's read is clear: the join goes out to the member's spot.
@@ -26494,6 +26499,307 @@ static void TestStrandedJoinReadsTheParty()
     }
 }
 
+// Codex r2 12-12: a hostile read of the party's spot is that spot's alone. A group that regroups on other ground gets its
+// own read and is joined there; a group that stays is probed again, and a patrol that walked off no longer holds it.
+static void TestStrandedJoinRefusalIsPerSpot()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    f.members = {f.members[0], a};
+    f.rescueRead = true;
+    f.rescueReadX = -422.4f;
+    f.rescueReadY = 82.4f;
+    f.rescueReadZ = -172.9f;
+    StandPackReach pointMob;
+    pointMob.x = -422.4f;
+    pointMob.y = 82.4f;
+    pointMob.z = -172.9f;
+    pointMob.reachYd = 20.0f;
+    f.rescueReach = {pointMob};
+    auto stranded = [&]()
+    {
+        Run r = Start(&plan, 2);
+        NoteCheckpoint(r, 0);
+        r.walkBack = true;
+        r.walkBackIdx = r.walkBackStart = 1;
+        r.strandDue = true;
+        r.strandIdx = 1;
+        r.rescueScanWanted = true;
+        r.rescueScanX = -422.4f;
+        r.rescueScanY = 82.4f;
+        r.rescueScanZ = -172.9f;
+        return r;
+    };
+    auto hostileAt = [](Facts g, float x, float y, float z)
+    {
+        StandPackReach mob;
+        mob.x = x;
+        mob.y = y;
+        mob.z = z;
+        mob.reachYd = 20.0f;
+        g.rescueRead = true;
+        g.rescueReadX = x;
+        g.rescueReadY = y;
+        g.rescueReadZ = z;
+        g.rescueReach = {mob};
+        return g;
+    };
+    {
+        // The first spot reads held; the group then stands 80 yd away: that spot gets its own read and is joined.
+        Run r = stranded();
+        CHECK(Tick(r, f).empty()); // the party's spot is asked for
+        Facts held = hostileAt(f, -400.0f, 120.0f, -172.9f);
+        for (int i = 0; i < 3; ++i)
+            CHECK(Tick(r, held).find("rescue ") == std::string::npos);
+        CHECK(!r.strandOn && r.rescueJoinScanMs >= kRescueScanWaitMs);
+        Facts moved = f;
+        moved.members[1].x = -385.0f;
+        moved.members[1].y = 135.0f;
+        std::string order;
+        bool asked = false;
+        for (int i = 0; i < 4 && order.empty(); ++i)
+        {
+            // Each tick: the new spot's read is asked for, and the glue answers it clear the tick after.
+            Facts answer = moved;
+            if (asked)
+                RescueReadAt(answer, -385.0f, 135.0f, -172.9f);
+            order = Tick(r, answer);
+            asked = asked || (r.rescueScanWanted && r.rescueScanX == -385.0f && r.rescueScanY == 135.0f);
+        }
+        CHECK(order == "rescue from -960.0 620.0 -172.9 to -385.0 135.0 -172.9");
+        CHECK(r.strandOn && r.strandParty && r.strandPartyX == -385.0f && r.strandPartyY == 135.0f);
+    }
+    {
+        // The group stays on the held spot: it is probed again after kRescueJoinReprobeMs, and a clear answer joins it.
+        Run r = stranded();
+        CHECK(Tick(r, f).empty());
+        Facts held = hostileAt(f, -400.0f, 120.0f, -172.9f);
+        CHECK(Tick(r, held).find("rescue ") == std::string::npos);
+        std::string order;
+        bool probed = false;
+        for (std::uint32_t t = 0; t < 6 * kRescueJoinReprobeMs / kTickMs && order.empty(); ++t)
+        {
+            Facts answer = f;
+            if (probed)
+                RescueReadAt(answer, -400.0f, 120.0f, -172.9f); // the patrol walked off: the spot reads clear
+            order = Tick(r, answer);
+            probed = probed || (r.rescueScanWanted && r.rescueScanX == -400.0f && r.rescueScanY == 120.0f);
+        }
+        CHECK(probed);
+        CHECK(order == "rescue from -960.0 620.0 -172.9 to -400.0 120.0 -172.9");
+    }
+}
+
+// Codex r3 12-12: the party's spot taking the glue's read slot spends the original landing's wait; the landing is asked for
+// again during the hold, so a patrol that walks off it after the party scan started frees it.
+static void TestStrandedLandingIsReadAgainAfterAPartyScan()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    f.members = {f.members[0], a};
+    auto hostile = [](Facts& g, float x, float y, float z)
+    {
+        StandPackReach mob;
+        mob.x = x;
+        mob.y = y;
+        mob.z = z;
+        mob.reachYd = 20.0f;
+        g.rescueRead = true;
+        g.rescueReadX = x;
+        g.rescueReadY = y;
+        g.rescueReadZ = z;
+        g.rescueReach = {mob};
+    };
+    // The glue answers whatever the run asked for the tick before: the landing held at first (a patrol), the party's spot held
+    // too; once the patrol has walked off, the landing reads clear.
+    // Run: the patrol leaves the landing at tick `goneAt`: early (after the party's spot was read held), and late (after the last
+    // periodic scan of the hold: the scan the hold's end schedules still finds it clear before the pause).
+    for (std::uint32_t const goneAt : {6u, 38u})
+    {
+    Run r = Start(&plan, 2);
+    NoteCheckpoint(r, 0);
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = 1;
+    r.strandDue = true;
+    r.strandIdx = 1;
+    r.rescueScanWanted = true;
+    r.rescueScanX = -422.4f;
+    r.rescueScanY = 82.4f;
+    r.rescueScanZ = -172.9f;
+    bool patrolGone = false;
+    std::string order;
+    bool landingAskedAgain = false;
+    for (std::uint32_t t = 0; t < 60 && order.empty() && r.state == State::Running; ++t)
+    {
+        Facts g = f;
+        if (r.rescueScanWanted)
+        {
+            bool const landing = r.rescueScanX == -422.4f && r.rescueScanY == 82.4f;
+            if (landing && patrolGone)
+                RescueReadAt(g, -422.4f, 82.4f, -172.9f);
+            else
+                hostile(g, r.rescueScanX, r.rescueScanY, r.rescueScanZ);
+            landingAskedAgain = landingAskedAgain || (landing && patrolGone);
+        }
+        patrolGone = patrolGone || t == goneAt;
+        order = Tick(r, g);
+    }
+    CHECK(landingAskedAgain);
+    CHECK(order.find("rescue ") == 0 && !r.strandParty);
+    CHECK(r.state == State::Running);
+    }
+}
+
+// Codex r5 12-12: a stationary cluster whose preferred member's spot reads held is not given up on: the next member's spot is read
+// (its own fresh scan) and joined when clear.
+static void TestStrandedJoinTriesTheNextMember()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    MemberFact b = Mem("Bbb", 0);
+    b.x = -385.0f;
+    b.y = 135.0f;
+    b.z = -172.9f;
+    b.yd = 110.0f;
+    f.members = {f.members[0], a, b};
+    Run r = Start(&plan, 2);
+    NoteCheckpoint(r, 0);
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = 1;
+    r.strandDue = true;
+    r.strandIdx = 1;
+    r.rescueScanWanted = true;
+    r.rescueScanX = -422.4f;
+    r.rescueScanY = 82.4f;
+    r.rescueScanZ = -172.9f;
+    std::string order;
+    bool askedA = false, askedB = false;
+
+    for (std::uint32_t t = 0; t < 60 && order.empty() && r.state == State::Running; ++t)
+    {
+        Facts g = f;
+        if (r.rescueScanWanted)
+        {
+            float const x = r.rescueScanX, y = r.rescueScanY, z = r.rescueScanZ;
+            bool const spotB = x == -385.0f && y == 135.0f;
+            askedA = askedA || (x == -400.0f && y == 120.0f);
+            askedB = askedB || spotB;
+            if (spotB)
+                RescueReadAt(g, x, y, z); // Bbb's spot is clear
+            else
+            {
+                StandPackReach mob;
+                mob.x = x;
+                mob.y = y;
+                mob.z = z;
+                mob.reachYd = 20.0f;
+                g.rescueRead = true;
+                g.rescueReadX = x;
+                g.rescueReadY = y;
+                g.rescueReadZ = z;
+                g.rescueReach = {mob};
+            }
+        }
+        order = Tick(r, g);
+    }
+    CHECK(askedA && askedB);
+    CHECK(order == "rescue from -960.0 620.0 -172.9 to -385.0 135.0 -172.9");
+    CHECK(r.strandParty && r.strandPartyX == -385.0f && r.strandPartyY == 135.0f);
+}
+
+// Codex r6 12-12: the preferred member may stand in water (refused with no scan): it is passed over like a held spot, and the next,
+// dry member is read and joined. (Driven through the join read itself: a wet member is also walked out of the water by the run.)
+static void TestStrandedJoinPassesOverAWetMember()
+{
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    MemberFact b = Mem("Bbb", 0);
+    b.x = -385.0f;
+    b.y = 135.0f;
+    b.z = -172.9f;
+    b.yd = 110.0f;
+    f.members = {f.members[0], a, b};
+    f.pointLiquid = [](float x, float y, float) { return x == -400.0f && y == 120.0f; };
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f), Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f)};
+    Run r = Start(&plan, 1);
+    MemberGroup group;
+    CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Aaa");
+    CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Held);
+    CHECK(r.rescueJoinHeldWet && r.rescueJoinHeldBy.size() == 1);
+    // The wet member no longer wins the ranking: the dry one is read, and joined once its spot reads clear.
+    CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Bbb");
+    CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Waiting);
+    CHECK(r.rescueScanWanted && r.rescueScanX == -385.0f && r.rescueScanY == 135.0f);
+    RescueReadAt(f, -385.0f, 135.0f, -172.9f);
+    CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Clear);
+    // Nobody else: with the dry member also held, no member is left to join.
+    r.rescueJoinHeldBy.push_back("Bbb");
+    r.rescueJoinHeldAt.insert(r.rescueJoinHeldAt.end(), {-385.0f, 135.0f, -172.9f});
+    CHECK(!MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt));
+}
+
+// Codex r7 12-12: a member's spot whose landing scan never answers (grids unloaded) is passed over for the next member, which is
+// scanned and joined when clear; the unreadable spot is probed again once the hold clears its list.
+static void TestStrandedJoinPassesOverAnUnreadSpot()
+{
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    MemberFact b = Mem("Bbb", 0);
+    b.x = -385.0f;
+    b.y = 135.0f;
+    b.z = -172.9f;
+    b.yd = 110.0f;
+    f.members = {f.members[0], a, b};
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f), Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f)};
+    Run r = Start(&plan, 1);
+    MemberGroup group;
+    CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Aaa");
+    // The first member's scan never answers: the wait runs out.
+    PartyJoinRead jr = PartyJoinRead::Waiting;
+    for (int i = 0; i < 8 && jr == PartyJoinRead::Waiting; ++i)
+        jr = ReadPartyJoin(r, f, group, kTickMs);
+    CHECK(jr == PartyJoinRead::Held && !r.rescueJoinHeldWet && r.rescueJoinHeldBy.size() == 1);
+    // The next member is chosen, scanned, and joined once its spot reads clear.
+    CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Bbb");
+    CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Waiting);
+    CHECK(r.rescueScanWanted && r.rescueScanX == -385.0f && r.rescueScanY == 135.0f);
+    RescueReadAt(f, -385.0f, 135.0f, -172.9f);
+    CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Clear);
+}
 // The same party join when its spot's read is clear on the first answer: it goes out at once.
 static void TestStrandedJoinWithAClearRead()
 {
@@ -27069,7 +27375,6 @@ static void TestThePartyJoinSpendsItsAskWhenItsLandingLeaves()
         CHECK(r.state == State::Paused);
     }
 }
-
 // ZG walk 33 f step 438 / c-r6 step 452: the rescue teleport put the lead bot in the canal at -11944.3 -1353.9 62.3
 // ("lead in water: yes") and the run stranded there. No rescue, strand or return point may be a point in liquid: the
 // pickers fall back to the previous dry candidate.
@@ -27295,7 +27600,7 @@ static void TestThePartyJoinIsBoundedByThePlan()
         // pauses naming why, not with "no member stands out of combat".
         Facts f = partyAt(195.0f);
         Run r = stranded(5);
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("the stranded lead bot has nowhere safe to go") != std::string::npos);
@@ -27426,7 +27731,7 @@ static void TestThePartyJoinKeepsTheBaseFallbacks()
             heldAt(f, 0.0f, y, 0.0f);
             Tick(r, f);
         }
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("the party stands off the plan") != std::string::npos);
@@ -27527,7 +27832,7 @@ static void TestThePartyJoinCountsReachedRowsOnly()
             heldAt(f, y);
             CHECK(Tick(r, f).empty());
         }
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Paused);
         CHECK(!r.strandOn && !r.strandParty);
@@ -42515,6 +42820,29 @@ static void TestOffFloorRescueOnClearedPullWalksBackWithoutARepull()
     }
     CHECK(walkedBack && moved);
     CHECK(r.step == 4);
+}
+
+// ReadLeadGround: a map with no navmesh, or no height at all, is an unread floor; water and a transport are judged states.
+static void TestLeadGroundUnreadFlag()
+{
+    namespace fx = TortoiseBots::run::facts;
+    Facts f;
+    fx::LeadGround g;
+    fx::ReadLeadGround(f, 90.0f, g); // no navmesh
+    CHECK(!f.leadOffFloor && f.leadFloorUnread);
+    g.mmapLoaded = true;
+    g.mapFloorZ = 90.0f; // the glue's fallback when the height query fails: the lead bot's own Z
+    fx::ReadLeadGround(f, 90.0f, g); // navmesh, but the height query found nothing
+    CHECK(!f.leadOffFloor && f.leadFloorUnread);
+    g.surfaceFound = true;
+    g.surfaceZ = 77.68f;
+    g.mapFloorZ = 77.68f;
+    fx::ReadLeadGround(f, 90.0f, g); // a real read: off the floor
+    CHECK(f.leadOffFloor && !f.leadFloorUnread);
+    g.surfaceFound = false;
+    g.inWater = true;
+    fx::ReadLeadGround(f, 90.0f, g);
+    CHECK(!f.leadOffFloor && !f.leadFloorUnread);
 }
 
 // A lead bot on a game-object platform or elevator reads as off the floor (the terrain floor and the mesh probe do not
@@ -72577,6 +72905,12 @@ int main()
     TestAnUnansweredPartyJoinScanClosesItsAsk();
     TestARefusedRescuePointSpendsItsAsk();
     TestThePartyJoinSpendsItsAskWhenItsLandingLeaves();
+    TestStrandedJoinRefusalIsPerSpot();
+    TestStrandedJoinTriesTheNextMember();
+    TestStrandedJoinPassesOverAWetMember();
+    TestStrandedJoinPassesOverAnUnreadSpot();
+    TestStrandedLandingIsReadAgainAfterAPartyScan();
+    TestLeadGroundUnreadFlag();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();

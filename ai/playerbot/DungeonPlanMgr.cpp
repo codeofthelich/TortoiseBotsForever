@@ -25,6 +25,11 @@ DungeonPlanTable& ai::GetDungeonPlans()
     return DungeonPlanHolder().Current();
 }
 
+std::shared_ptr<DungeonPlanTable const> ai::DungeonPlanSnapshot()
+{
+    return DungeonPlanHolder().Snapshot();
+}
+
 bool ai::DungeonRunSwimOn(std::uint32_t mapId)
 {
     // The map threads call this every AI tick: only the published accepted marks, never the plan table (a reload on the

@@ -194,7 +194,7 @@ bool IsBossUnit(uint32 mapId, Creature* creature)
 {
     if (!creature)
         return false;
-    if (ai::GetDungeonPlans().IsBossEntry(mapId, creature->GetEntry()))
+    if (ai::DungeonPlanSnapshot()->IsBossEntry(mapId, creature->GetEntry()))
         return true;
     CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(creature->GetEntry());
     return info && (info->flags_extra & (CREATURE_FLAG_EXTRA_DUNGEON_BOSS | CREATURE_FLAG_EXTRA_INSTANCE_BIND));

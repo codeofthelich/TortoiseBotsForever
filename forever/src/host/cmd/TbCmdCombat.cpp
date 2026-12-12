@@ -145,7 +145,7 @@ P::Rank RankOfEntry(uint32 mapId, uint32 entry)
 {
     if (!entry)
         return P::Rank::None;
-    bool const planBoss = ai::GetDungeonPlans().IsBossEntry(mapId, entry);
+    bool const planBoss = ai::DungeonPlanSnapshot()->IsBossEntry(mapId, entry);
     CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(entry);
     if (!info)
         return planBoss ? P::Rank::Boss : P::Rank::None;

@@ -37,6 +37,7 @@ leadY	1637	A	filled	128	the lead Player (Player::IsAlive, position, GetName, Get
 leadZ	1637	A	filled	131	the lead Player (Player::IsAlive, position, GetName, GetTeam)
 leadOffFloor	1641	A	filled	4	Map height read (GetHeightCompat, Map.h:330) and the navmesh presence (WorldPosition::isMmapLoaded); no feet probe: leadFloorZ is the height read
 leadFloorZ	1642	check	filled	1	Map height read (GetHeightCompat, Map.h:330) and the navmesh presence (WorldPosition::isMmapLoaded); no feet probe: leadFloorZ is the height read
+leadFloorUnread	1642	check	filled	1	The same height read and navmesh presence: no navmesh, or no height read at all, is an unread floor (leadOffFloor false then is "not judged", not "on its floor")
 leadMoving	1643	check	filled	5	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadResting	1646	A	filled	3	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadCasting	1647	check	filled	1	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value

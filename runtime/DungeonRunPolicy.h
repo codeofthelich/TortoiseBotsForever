@@ -2282,6 +2282,10 @@ struct Facts
     // `leadFloorZ` is the floor that test compared against, for the note that names both heights.
     bool leadOffFloor = false;
     float leadFloorZ = 0.0f;
+    // The floor could not be read (no navmesh for the lead's map, or the height query failed and the floor fell back to the
+    // lead bot's own Z): leadOffFloor is false then because nothing could judge it, not because the lead bot stands on its
+    // floor. An armed off-floor rescue is called off only by a valid reading (StrandedTeleportTick).
+    bool leadFloorUnread = false;
     bool leadMoving = false;           // the lead bot is moving now (Unit::IsMoving): an exact point's proof waits
     // The walk after a rest (Run::restWalkDue): the lead bot is in a rest state (a meal or drink aura up, or not
     // standing), or casting a spell (a heal, a buff: never cut, the walk waits for the cast to end).
@@ -4018,6 +4022,14 @@ struct Run
     // A read answered the spot the join's wait was asked for (its own verdict; reset by the next ask). False with the
     // wait over: no scan came back (the host's grids stay unloaded), so the hold is unread, never a hostile nobody saw.
     bool rescueJoinAnswered = false;
+    // The members whose own spot read held (live hostiles on it, or it is no dry landing): the next join candidate is
+    // another member, not the same one again; cleared when the rescue ends, so a spot a patrol left is tried again.
+    std::vector<std::string> rescueJoinHeldBy;
+    std::vector<float> rescueJoinHeldAt; // x, y, z of each such spot, three floats a member: a member that moved is a new spot
+    bool rescueJoinHeldWet = false;      // the last such refusal was liquid, not hostiles (the pause says which)
+    // The landing's own re-reads during a hold: the join's scans take the glue's one read slot, so the landing the rescue
+    // was armed for is asked for again on the hold's cadence, and a patrol that walked off it leaves it usable.
+    std::uint32_t rescuePointRescans = 0;
     // ---- The rescue's lifecycle (RescueLife*: arm in RescueDue, scan, choose, execute in SendRescue, disarm on every exit) ----
     // armed: a rescue is in flight for rescuePlanName. The ONE clock (rescueClockMs, advanced once a tick by RescueLifeTick) times
     // every ask of the off-floor rescue's scans: the log of its asks (a spot is asked again only kRescueScanGapMs after its
@@ -5791,6 +5803,10 @@ inline void RescueLifeDisarm(Run& r)
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
     r.rescueJoinAnswered = false;
+    r.rescueJoinHeldBy.clear();
+    r.rescueJoinHeldAt.clear();
+    r.rescueJoinHeldWet = false;
+    r.rescuePointRescans = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.rescueHoldMs = 0;
@@ -7996,6 +8012,7 @@ constexpr std::uint32_t kRescueJoinRereads = 3;
 // that walked off the spot leaves it joinable, so one hostile scan never blocks a safe join until the pause.
 constexpr std::uint32_t kRescueJoinReprobeMs = 5000;
 constexpr std::uint32_t kRescueJoinReprobes = 4;
+
 constexpr std::uint32_t kStrandSummonTries = 3;  // the stranded lead bot's summons per bot left behind
 
 // Bot-only parties only: a real player would see his party mates teleport.
@@ -20957,11 +20974,18 @@ struct MemberGroup
     std::uint32_t count = 0;
     std::string nearest;
 };
-inline bool MemberGroupPoint(const Facts& f, float px, float py, float pz, MemberGroup& out)
+inline bool MemberGroupPoint(const Facts& f, float px, float py, float pz, MemberGroup& out,
+    const std::vector<std::string>* heldBy = nullptr, const std::vector<float>* heldAt = nullptr)
 {
-    auto const free = [&f](const MemberFact& m)
+    auto const free = [&f, heldBy, heldAt](const MemberFact& m)
     {
-        // The lead bot itself is the one being teleported; another map (yd 1000) cannot be reached.
+        // The lead bot itself is the one being teleported; another map (yd 1000) cannot be reached. A member whose own spot
+        // read held is passed over for the next one (`heldBy`).
+        if (heldBy)
+            for (std::size_t i = 0; i < heldBy->size(); ++i)
+                if ((*heldBy)[i] == m.name && heldAt && heldAt->size() >= 3 * (i + 1) &&
+                    ai::PlanDistance(m.x, m.y, m.z, (*heldAt)[3 * i], (*heldAt)[3 * i + 1], (*heldAt)[3 * i + 2]) <= kArriveYd)
+                    return false;
         return !m.name.empty() && m.name != f.carrier && m.yd > kArriveYd && !m.inCombat && m.attackers == 0 &&
             m.yd < 1000.0f;
     };
@@ -21008,7 +21032,23 @@ inline bool RescueSpotHostileHeld(const RescueSpot& spot, const std::vector<Stan
 {
     return LiveHostileNearPoint(read, spot.x, spot.y, spot.landingZ);
 }
-
+// A spot whose own read held (or that is no dry landing): its member is passed over for the next one until the rescue ends.
+inline void NoteJoinSpotHeld(Run& r, const MemberGroup& g, bool wet = false)
+{
+    if (g.nearest.empty())
+        return;
+    r.rescueJoinHeldWet = wet;
+    for (std::size_t i = 0; i < r.rescueJoinHeldBy.size(); ++i)
+        if (r.rescueJoinHeldBy[i] == g.nearest)
+        {
+            r.rescueJoinHeldAt[3 * i] = g.x;
+            r.rescueJoinHeldAt[3 * i + 1] = g.y;
+            r.rescueJoinHeldAt[3 * i + 2] = g.z;
+            return;
+        }
+    r.rescueJoinHeldBy.push_back(g.nearest);
+    r.rescueJoinHeldAt.insert(r.rescueJoinHeldAt.end(), {g.x, g.y, g.z});
+}
 // The read of the party's spot before a rescue joins the group: its own live-hostile read (the same the plan point
 // gets), never the member's word alone.
 enum class PartyJoinRead
@@ -21026,8 +21066,10 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     if (!landing.Ok())
     {
         // The member stepped off the landing the join's read was asked for (or it is wet now): the read can no longer
-        // authorize a join there, so its ask is spent, never left scanning the abandoned spot through the hold.
+        // authorize a join there, so its ask is spent, never left scanning the abandoned spot through the hold, and the
+        // member is passed over for the next one.
         SpendJoinScan(r);
+        NoteJoinSpotHeld(r, g, PointInLiquid(&f, g.x, g.y, g.z));
         return PartyJoinRead::Held;
     }
     if (r.rescueJoinScanMs >= kRescueScanWaitMs)
@@ -21043,6 +21085,7 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
             if (!RescueSpotHostileHeld(landing, *read))
                 return PartyJoinRead::Clear;
             r.rescueJoinHeldMs = 0;
+            NoteJoinSpotHeld(r, g);
             return PartyJoinRead::Held;
         }
         // No read for it: a group on materially different ground gets its own read (bounded), and one that stays is
@@ -21053,13 +21096,19 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
         {
             r.rescueJoinHeldMs += dt;
             if (r.rescueJoinHeldMs < kRescueJoinReprobeMs || r.rescueJoinReprobes >= kRescueJoinReprobes)
+            {
+                NoteJoinSpotHeld(r, g);
                 return heldOrUnread;
+            }
             ++r.rescueJoinReprobes;
         }
         else if (r.rescueJoinRereads < kRescueJoinRereads)
             ++r.rescueJoinRereads;
         else
+        {
+            NoteJoinSpotHeld(r, g);
             return PartyJoinRead::Unread; // the group stood where no read was asked for
+        }
         r.rescueJoinScanMs = 0;
         r.rescueJoinHeldMs = 0;
     }
@@ -23416,7 +23465,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // together after a wipe stands on the lead bot's spot: there is no group, and the held point used to pause the
     // run after kRescueHoldMs.
     MemberGroup group;
-    bool groupFound = !destChosen && held && !WipeSkip(r) && MemberGroupPoint(f, p.x, p.y, p.z, group);
+    bool groupFound = !destChosen && held && !WipeSkip(r) && MemberGroupPoint(f, p.x, p.y, p.z, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt);
     // The join is bounded by the plan. A party that stands before the run's start step is never joined: the lead bot
     // would be put back behind the placed run (ZG walk 35: the rescue of step 204 joined a party clustered at step
     // 17, before the placed start step 37, and it walked back up for about 9 minutes). The group is classified
@@ -23428,6 +23477,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // option (the base's join, so a party there never turns into a pause).
     std::string partyOff;
     bool groupBehindPoint = false;
+    if (!groupFound && !r.rescueJoinHeldBy.empty())
+        partyOff = "the party's spot (" + r.rescueJoinHeldBy.back() + ") " +
+            (r.rescueJoinHeldWet ? "is in liquid" : "is held by live hostiles");
     if (groupFound)
     {
         std::size_t const groupRow = NearestMoveRow(r, group.x, group.y, group.z, r.step + 1, kSeeYd);
@@ -23563,7 +23615,19 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         else
         {
             r.rescueHoldMs += dt;
-            if (r.rescueHoldMs >= kRescueHoldMs)
+            // The landing's own read was spent when the party's spot took the glue's read slot (ReadPartyJoin): ask for it again, so
+            // a landing the patrol left is used instead of held until the pause.
+            if (r.rescueHoldMs >= (r.rescuePointRescans + 1) * kRescueJoinReprobeMs)
+            {
+                ++r.rescuePointRescans;
+                r.rescueJoinHeldBy.clear(); // a spot a patrol left is tried again, probed at once
+                r.rescueJoinHeldAt.clear();
+                r.rescueJoinHeldWet = false;
+                r.rescueJoinHeldMs = kRescueJoinReprobeMs;
+                r.rescueScanMs = 0;
+                r.rescueBackFrom = static_cast<std::size_t>(-1); // the earlier points' reads are spent: the landing asks again first
+            }
+            if (r.rescueHoldMs >= kRescueHoldMs + kRescueScanWaitMs)
             {
                 Pause(r, "the stranded lead bot has nowhere safe to go: the point of step " +
                     std::to_string(r.strandIdx + 1) + " " + heldWhy + " and " +
