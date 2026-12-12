@@ -4953,7 +4953,7 @@ def test_blackrock_depths_r5_1212():
         elif any(int(r[c]) != 0 for c in ('entry', 'item', 'param', 'timeout_s', 'door')):
             problems.append(f'leg {leg} seq {seq} sets entry, item, param, timeout_s or door')
     for key, tag in (((1, 69), '(brd4-a)'), ((1, 234), '(brd4-b)'), ((1, 237), '(brd4-b)'),
-                     ((7, 16), '(brd4-f'), ((9, 5), '(brd4-h)')):
+                     ((7, 16), 'brd4-f'), ((9, 5), '(brd4-h)')):
         if tag not in rows.get(key, {}).get('comment', ''):
             problems.append(f'leg {key[0]} seq {key[1]}: the comment does not name {tag}')
     # the packs move with their row: the unit rows of each new row are the old row's, and no unit row is lost or duplicated
@@ -5003,6 +5003,10 @@ def test_blackrock_depths_r5_1212():
     legs = sorted(set(leg_errs) | set(base_leg_errs))
     print(f'  brd r5 plan_clearance: {len(errs)} errors (before the fix {len(base_errs)})')
     print('  brd r5 plan_clearance per leg: ' + ', '.join(f'leg {leg} {base_leg_errs[leg]}->{leg_errs[leg]}' for leg in legs))
+    for e in sorted(set(errs) - set(base_errs)):
+        print(f'  brd r5 clearance added: {e}')
+    for e in sorted(set(base_errs) - set(errs)):
+        print(f'  brd r5 clearance gone: {e}')
     if len(errs) > len(base_errs):
         problems.append(f'plan_clearance reports {len(errs)} errors, more than the {len(base_errs)} before the fix')
     for leg in legs:
