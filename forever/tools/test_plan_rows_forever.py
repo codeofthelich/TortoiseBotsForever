@@ -19,6 +19,7 @@ The Turtle-route plans (TBF #546) are also regenerated from their data/sql sourc
 --from-steps and compared byte for byte with the shipped file, so the commits stay the tool's output.
 
 usage: python3 forever/tools/test_plan_rows_forever.py        (exit 0 = PASS)"""
+import collections
 import glob
 import math
 import os
@@ -4233,8 +4234,8 @@ def test_blackrock_depths_r2_1211():
     if not os.path.exists(BRD_R2):
         return [f'{os.path.basename(BRD_R2)} is missing']
     text = open(BRD_R2, encoding='utf-8').read()
-    rows, units = final_plan('blackrock_depths')
-    base, base_units = final_plan('blackrock_depths', skip='blackrock_depths_r2')
+    rows, units = final_plan('blackrock_depths', skip='blackrock_depths_r3')
+    base, base_units = final_plan('blackrock_depths', skip=('blackrock_depths_r2', 'blackrock_depths_r3'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     # idempotent
     again, again_units = apply_migration(rows, units, text, 'blackrock_depths', source=os.path.basename(BRD_R2))
@@ -4294,6 +4295,324 @@ def test_blackrock_depths_r2_1211():
             problems.append(f'new clearance errors vs the base plan on {sc_new}: {sorted(new - old)}')
     if any(re.match(r'leg 8 seq 34 walk', e) for e in PC.clearance_errors(rows, units, 230, scope=PC.scope_rows((8, 34, 34)))):
         problems.append('leg 8 seq 34 still walks onto group 0')
+    return problems
+
+
+BRD_R3 = os.path.join(ROOT, 'sql', 'world', '2026_12_12_88_tortoisebots_plan_blackrock_depths_r3_city_throne.sql')
+BRD_R3_MESH_FILE = os.path.join(ROOT, 'data', 'blackrock-depths-mesh-points.tsv')
+BRD_R3_STAND = 8192           # kPlanFlagStandPull: the party stands where it is and pulls
+BRD_R3_STAND_NOWALK = 16785408  # kPlanFlagStandPull | kPlanFlagStandPullNoWalk
+BRD_R3_WALK_ERROR_YD = 10.0   # the party's walks keep every living pack and lane this far away
+# The seven move rows the mesh probe lists (leg, seq) -> the point the probe measured.
+BRD_R3_PROBED = {(1, 236): (597.333, 7.733, -69.398), (7, 13): (589.6, -66.133, -51.798),
+                      (9, 5): (1385.0, -760.0, -92.6), (9, 7): (1395.0, -772.0, -92.6), (9, 9): (1398.0, -788.0, -91.8),
+                      (9, 11): (1344.8, -770.0, -91.8), (9, 13): (1362.0, -792.0, -91.8)}
+# Leg 1 of the round-3 plan: seq 104 (group 15) and the nine city rows 234-243, as (kind, x, y, z, radius, entries, flags).
+BRD_R3_LEG1 = {
+    104: ('pull', 593.27, -55.73, -59.96, 8.0, '8891', 0),
+    234: ('pull', 542.42, 31.46, -70.61, 7.0, '8910', 0),
+    235: ('pull', 601.83, 27.18, -73.27, 17.0, '8892,8894,8893,8895,8921', 0),
+    236: ('move', 597.333, 7.733, -69.398, 0.0, '', 0),
+    237: ('pull', 650.6, -48.31, -73.3, 7.0, '8910', BRD_R3_STAND_NOWALK),
+    238: ('pull', 605.19, 44.47, -74.05, 7.0, '8921', 0),
+    239: ('pull', 613.84, 89.14, -73.79, 13.0, '8895,8893,8894', 0),
+    240: ('move', 583.0, 17.0, -69.0, 0.0, '', 0),
+    241: ('move', 605.867, 4.0, -70.465, 0.0, '', 0),
+    242: ('pull', 629.07, -24.93, -73.37, 11.0, '8894,8895,8893', 0),
+    243: ('pull', 639.33, -52.72, -73.84, 8.0, '8921', 0),
+}
+
+
+def brd_r3_same_row(a, b):
+    """Two step rows equal in every column but `seq` (a row that moved to another seq keeps its own values)."""
+    return a is not None and b is not None and {k: v for k, v in a.items() if k != 'seq'} == {k: v for k, v in b.items() if k != 'seq'}
+
+
+def brd_r3_rows_units(us, leg, seq):
+    """The unit rows of one step as (idx, entry, x, y, z), rounded: what "the same pack" means to the loader."""
+    return sorted((int(u['idx']), int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3),
+                   round(float(u['z']), 3)) for u in us if (int(u['leg']), int(u['seq'])) == (leg, seq))
+
+
+def brd_r3_liveness(rows, units, problems):
+    """The round-3 liveness: the shadowsforge city rows and the throne room rows walk only past packs pulled later.
+
+    The party model: a move or a plain pull leaves the party on the row's point; a stand pull (flag 8192) leaves it at its stand (the
+    plain move before the row), so a stand row has no walk. Every living pack unit and patrol lane that the row does not own keeps
+    `BRD_R3_WALK_ERROR_YD` from each walked segment (the same floor plan_clearance uses, dz 8 for stacked floors); leg 2 seq 26,
+    leg 9 seq 1 and the Emperor's approach and boss rows are the documented exceptions and carry their own floors."""
+    spawns, paths = P.read_spawns(230)
+    owner, per_row = PC.owners_of(units, spawns, paths, 15.0)
+    by_guid = {s['guid']: s for s in spawns}
+    packs = [s for s in spawns if not s['path'] or s['path'] not in paths]
+    lane_segs = {pid: PC._segments(nodes, closed=True) for pid, nodes in paths.items() if nodes}
+    lane_members = collections.defaultdict(list)
+    for s in spawns:
+        if s['path'] in lane_segs:
+            lane_members[s['path']].append(s)
+    lane_end = {}   # a lane dies with its last patroller; an unowned patroller keeps it for the whole plan
+    for s in spawns:
+        pid = s['path']
+        if not pid or pid not in paths:
+            continue
+        o = owner.get(s['guid'])
+        if pid not in lane_end:
+            lane_end[pid] = o
+        elif lane_end[pid] is not None:
+            lane_end[pid] = None if o is None else max(lane_end[pid], o)
+    alive = lambda o, q: o is None or o > q
+
+    def own_lanes(key):
+        """The lanes the row owns: as in plan_clearance, only while every member still living at the row belongs to it."""
+        lanes = {by_guid[g]['path'] for g in per_row.get(key, ()) if g in by_guid and by_guid[g]['path']}
+        return {pid for pid in lanes
+                if all((o := owner.get(s['guid'])) is not None and o <= key for s in lane_members.get(pid, ()))}
+
+    def nearest(kind, q, segs, own):
+        """(distance, guid or path id, entry) of the nearest living pack unit or patrol lane the row does not own."""
+        if kind == 'pack':
+            best = (1e9, None, None)
+            for s in packs:
+                if s['guid'] in own or not alive(owner.get(s['guid']), q):
+                    continue
+                d = min(PC._seg_point_z((s['x'], s['y'], s['z']), a, b, 8.0) for a, b in segs)
+                d = max(0.0, d - s.get('wander', 0.0))
+                if d < best[0]:
+                    best = (d, s['guid'], s['entry'])
+            return best
+        best = (1e9, None, None)
+        for pid, lsegs in lane_segs.items():
+            if pid in own or not alive(lane_end.get(pid), q):
+                continue
+            d = min(PC._seg_seg(a, b, c, e, 8.0) for a, b in segs for c, e in lsegs)
+            if d < best[0]:
+                best = (d, pid, None)
+        return best
+
+    for leg, lo, hi in ((1, 233, 243), (2, 20, 25), (9, 2, 14)):
+        prev = rows.get((leg, lo - 1))
+        pos = (float(prev['x']), float(prev['y']), float(prev['z']))
+        for seq in range(lo, hi + 1):
+            q = (leg, seq)
+            r = rows[q]
+            here = (float(r['x']), float(r['y']), float(r['z']))
+            stand = r['kind'] in ('pull', 'boss') and int(r['flags']) & BRD_R3_STAND and rows.get((leg, seq - 1), {}).get('kind') == 'move'
+            if stand:
+                print(f'  brd r3 leg {leg} seq {seq}: stand pull, the party stays at {pos[0]:.3f} {pos[1]:.3f} {pos[2]:.3f}')
+                continue
+            segs = PC._segments([pos, here]) if math.dist(pos, here) > 0.5 else [(here, here)]
+            unit_d, unit_guid, unit_entry = nearest('pack', q, segs, set(per_row.get(q, ())))
+            lane_d, lane_pid, _ = nearest('lane', q, segs, own_lanes(q))
+            print(f'  brd r3 leg {leg} seq {seq} {r["kind"]}: nearest living {unit_entry} {unit_guid} {unit_d:.1f} yd, '
+                  f'lane {lane_pid} {lane_d:.1f} yd')
+            if unit_d < BRD_R3_WALK_ERROR_YD:
+                problems.append(f'leg {leg} seq {seq}: the walk passes the living {unit_entry} {unit_guid} at {unit_d:.1f} yd')
+            if lane_d < BRD_R3_WALK_ERROR_YD:
+                problems.append(f'leg {leg} seq {seq}: the walk passes the living lane {lane_pid} at {lane_d:.1f} yd')
+            pos = here
+
+    # Exempt rows, with their own floors. The two `to` rows walk onto the pack of the pull right after them: the nearest living
+    # pack must be that pull's own.
+    for to_row, pull_row in (((2, 26), (2, 27)), ((9, 1), (9, 2))):
+        prev = rows[(to_row[0], to_row[1] - 1)]
+        pos = (float(prev['x']), float(prev['y']), float(prev['z']))
+        r = rows[to_row]
+        segs = PC._segments([pos, (float(r['x']), float(r['y']), float(r['z']))])
+        b, guid, entry = nearest('pack', to_row, segs, set(per_row.get(to_row, ())))
+        if guid not in per_row.get(pull_row, ()):
+            problems.append(f'leg {to_row[0]} seq {to_row[1]} is not the `to` row onto the own pack of leg {pull_row[0]} '
+                            f'seq {pull_row[1]} (nearest living {entry} {guid} at {b:.1f} yd)')
+    # The Emperor's approach (leg 9 seq 15) and boss (leg 9 seq 16): the encounter's own floor, no walk rule.
+    for q, prev_key, floors in (((9, 15), (9, 13), {9019: 13.0, 8929: 13.5}), ((9, 16), (9, 15), {8929: 4.5})):
+        prev, r = rows[prev_key], rows[q]
+        segs = PC._segments([(float(prev['x']), float(prev['y']), float(prev['z'])), (float(r['x']), float(r['y']), float(r['z']))])
+        for entry, floor in floors.items():
+            d = min([min(PC._seg_point_z((s['x'], s['y'], s['z']), a, b, 8.0) for a, b in segs)
+                     for s in packs if s['entry'] == entry and s['guid'] not in per_row.get(q, ())] or [1e9])
+            print(f'  brd r3 leg {q[0]} seq {q[1]}: the living {entry} is {d:.1f} yd away (floor {floor:g})')
+            if d + 0.05 < floor:
+                problems.append(f'leg {q[0]} seq {q[1]}: the living {entry} came {floor - d:.1f} yd inside its {floor:g} yd floor')
+    # The four throne-room stand pulls stand 22-38 yd (3D) from the packs they pull.
+    for seq in (8, 10, 12, 14):
+        q = (9, seq)
+        stand = rows[(9, seq - 1)]
+        sp = (float(stand['x']), float(stand['y']), float(stand['z']))
+        own = [u for u in units if (int(u['leg']), int(u['seq'])) == q]
+        d = min(math.dist(sp, (float(u['x']), float(u['y']), float(u['z']))) for u in own) if own else 1e9
+        print(f'  brd r3 leg 9 seq {seq}: the stand is {d:.1f} yd (3D) from its own pack')
+        if not 22.0 <= d <= 38.0:
+            problems.append(f'leg 9 seq {seq}: the stand is {d:.1f} yd (3D) from its own pack, want 22-38')
+
+
+def test_blackrock_depths_r3_1212():
+    """Blackrock Depths round 3 (segments brd2-a..h, 2026-12-12): the Shadowforge city packs of leg 4 (groups 1-5, 8, 9, 15, 17)
+    are pulled in leg 1 before legs 1 and 2 walk the city floor, leg 7 seq 13 takes leg 1's ramp point (the hop from 573.8 -56.1 to
+    601.333 -74.4 got no path), and the throne room groups 7, 3, 4, 6, 5 are pulled in that order, 3-6 as stand pulls 43-49 yd from
+    the Emperor. Legs 1, 4, 7 and 9 are replaced whole; the other legs, the packs and every unit row stay."""
+    problems = []
+    if not os.path.exists(BRD_R3):
+        return [f'{os.path.basename(BRD_R3)} is missing']
+    text = open(BRD_R3, encoding='utf-8').read()
+    rows, units = final_plan('blackrock_depths')
+    before, before_units = final_plan('blackrock_depths', skip='blackrock_depths_r3')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    # counts: 927 steps, 250 pull rows, 937 unit rows; legs 1, 4 and 9 lose rows, leg 1 gains
+    per_leg = collections.Counter(k[0] for k in rows)
+    want_leg = {0: 74, 1: 366, 2: 35, 3: 19, 4: 93, 5: 61, 6: 17, 7: 101, 8: 144, 9: 17}
+    if len(rows) != 927 or dict(per_leg) != want_leg:
+        problems.append(f'plan has {len(rows)} steps, legs {dict(per_leg)}; want 927 and {want_leg}')
+    if len(units) != 937:
+        problems.append(f'{len(units)} unit rows, want 937')
+    if sum(1 for r in rows.values() if r['kind'] == 'pull') != 250:
+        problems.append('want 250 pull rows')
+    if text.splitlines()[0] != '-- blackrock_depths: map 230, 10 legs, 927 steps, 250 pull groups, 937 unit rows':
+        problems.append('header line does not state the final counts')
+    # untouched legs are byte-equal, unit rows too
+    for key in sorted(set(rows) | set(before)):
+        if key[0] in (0, 2, 3, 5, 6, 8) and rows.get(key) != before.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration only writes legs 1, 4, 7, 9')
+    for leg in (0, 2, 3, 5, 6, 8):
+        for seq in range(max(k[1] for k in before if k[0] == leg) + 1):
+            if brd_r3_rows_units(units, leg, seq) != brd_r3_rows_units(before_units, leg, seq):
+                problems.append(f'leg {leg} seq {seq}: the unit rows changed although the migration only writes legs 1, 4, 7, 9')
+    # every unit row of the base plan still exists exactly once (moved, never lost or duplicated)
+    sig = lambda u: (int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3))
+    if collections.Counter(sig(u) for u in units) != collections.Counter(sig(u) for u in before_units):
+        problems.append('the unit rows are not the base unit rows moved: one is lost or duplicated')
+    # leg 4: the nine moved rows leave, the rest keep their order and their rows
+    moved4 = {24, 25, 26, 27, 28, 49, 50, 56, 65}
+    kept4 = [k[1] for k in sorted(before) if k[0] == 4 and k[1] not in moved4]
+    if len(kept4) != 93:
+        problems.append(f'leg 4 keeps {len(kept4)} rows, want 93')
+    for new_seq, old_seq in enumerate(kept4):
+        if not brd_r3_same_row(rows.get((4, new_seq)), before.get((4, old_seq))):
+            problems.append(f'leg 4 seq {new_seq} is not the old leg 4 seq {old_seq} row')
+    # leg 7: only seq 13's point (and its comment) changed
+    for key in sorted(k for k in before if k[0] == 7):
+        a, b = rows.get(key), before.get(key)
+        if key == (7, 13):
+            if a is None or (float(a['x']), float(a['y']), float(a['z'])) != (589.6, -66.133, -51.798):
+                problems.append('leg 7 seq 13 is not the point 589.6 -66.133 -51.798')
+            elif any(a.get(c) != b.get(c) for c in ('kind', 'radius', 'entries', 'flags')):
+                problems.append('leg 7 seq 13 changed more than its point')
+        elif a != b:
+            problems.append(f'leg 7 seq {key[1]} changed although the migration only moves seq 13')
+    # leg 1: the two city pulls 104 and 234-243, the old walk rows 233/234 renumbered to 240/241, the rest shifted by one at 104
+    for seq, want in BRD_R3_LEG1.items():
+        r = rows.get((1, seq))
+        if r is None:
+            problems.append(f'leg 1 seq {seq} is missing')
+            continue
+        kind, x, y, z, radius, entries, flags = want
+        if (r['kind'] != kind or abs(float(r['x']) - x) > 0.01 or abs(float(r['y']) - y) > 0.01 or abs(float(r['z']) - z) > 0.01
+                or abs(float(r['radius']) - radius) > 0.01 or str(r['entries']) != entries or int(r['flags']) != flags):
+            problems.append(f'leg 1 seq {seq} is not {want}')
+    for seq in range(105, 234):
+        if not brd_r3_same_row(rows.get((1, seq)), before.get((1, seq - 1))):
+            problems.append(f'leg 1 seq {seq} is not the old leg 1 seq {seq - 1} row shifted by the new seq 104')
+    for seq in range(244, 366):
+        if not brd_r3_same_row(rows.get((1, seq)), before.get((1, seq - 9))):
+            problems.append(f'leg 1 seq {seq} is not the old leg 1 seq {seq - 9} row')
+    # the moved rows' unit rows follow them by entry and point
+    for new_key, old_key in (((1, 104), (4, 56)), ((1, 234), (4, 65)), ((1, 237), (4, 50)), ((1, 238), (4, 25)),
+                             ((1, 239), (4, 24)), ((1, 240), (1, 233)), ((1, 241), (1, 234)), ((1, 242), (4, 28)),
+                             ((1, 243), (4, 49))):
+        if brd_r3_rows_units(units, *new_key) != brd_r3_rows_units(before_units, *old_key):
+            problems.append(f'leg {new_key[0]} seq {new_key[1]}: the unit rows are not those of the old leg {old_key[0]} '
+                            f'seq {old_key[1]}')
+    # seq 235 folds group 3 with the Bloodhound of group 4 15.7 yd off: the six unit rows, the hound last
+    merged = brd_r3_rows_units(units, 1, 235)
+    want = [u[1:] for u in brd_r3_rows_units(before_units, 4, 26)] + [u[1:] for u in brd_r3_rows_units(before_units, 4, 27)]
+    if [u[1:] for u in merged] != want or [u[0] for u in merged] != list(range(len(want))):
+        problems.append('leg 1 seq 235 is not group 3 with the hound of group 4 appended as its last unit row')
+    # leg 9: the throne room order, the four stand pulls and the north approach of group 7
+    for seq in range(5):
+        if rows.get((9, seq)) != before.get((9, seq)):
+            problems.append(f'leg 9 seq {seq} changed')
+    for seq, old_seq, flag in ((6, 14, 0), (8, 5, BRD_R3_STAND), (10, 6, BRD_R3_STAND), (12, 8, BRD_R3_STAND), (14, 7, BRD_R3_STAND)):
+        a, b = rows.get((9, seq)), before.get((9, old_seq))
+        if a is None or b is None:
+            problems.append(f'leg 9 seq {seq} or old seq {old_seq} is missing')
+        elif (any(a.get(c) != b.get(c) for c in ('kind', 'x', 'y', 'z', 'radius', 'entries')) or int(a['flags']) != flag):
+            problems.append(f'leg 9 seq {seq} is not the old leg 9 seq {old_seq} row with flags {flag}')
+        elif brd_r3_rows_units(units, 9, seq) != brd_r3_rows_units(before_units, 9, old_seq):
+            problems.append(f'leg 9 seq {seq}: the unit rows are not those of the old leg 9 seq {old_seq}')
+    for seq, (x, y, z) in ((5, (1385.0, -760.0, -92.6)), (7, (1395.0, -772.0, -92.6)), (9, (1398.0, -788.0, -91.8)),
+                           (11, (1344.8, -770.0, -91.8)), (13, (1362.0, -792.0, -91.8))):
+        r = rows.get((9, seq), {})
+        if (r.get('kind') != 'move' or abs(float(r.get('x', 1e9)) - x) > 0.01 or abs(float(r.get('y', 1e9)) - y) > 0.01
+                or abs(float(r.get('z', 1e9)) - z) > 0.01 or int(r.get('flags', -1)) != 0):
+            problems.append(f'leg 9 seq {seq} is not the plain move {x} {y} {z}')
+    for seq, old_seq in ((15, 16), (16, 17)):
+        if not brd_r3_same_row(rows.get((9, seq)), before.get((9, old_seq))):
+            problems.append(f'leg 9 seq {seq} is not the old leg 9 seq {old_seq} row')
+    if rows.get((9, 16), {}).get('kind') != 'boss':
+        problems.append('leg 9 does not end on the boss row')
+    # every stand pull has a plain move of its leg right before it, and the two documented flag values
+    for q, flag in (((1, 237), BRD_R3_STAND_NOWALK), ((9, 8), BRD_R3_STAND), ((9, 10), BRD_R3_STAND),
+                    ((9, 12), BRD_R3_STAND), ((9, 14), BRD_R3_STAND)):
+        r, prev = rows.get(q), rows.get((q[0], q[1] - 1))
+        if r is None or int(r['flags']) != flag:
+            problems.append(f'leg {q[0]} seq {q[1]} does not carry flags {flag}')
+        if prev is None or prev['kind'] != 'move':
+            problems.append(f'leg {q[0]} seq {q[1]}: no plain move of the leg right before the stand pull')
+    # the patrols-first exception: leg 1 seq 237 pulls the Blazing Fireguard where it patrols (650.6 -48.31) and seq 238 walks
+    # from there; those findings are listed, never pinned, and nothing else on the three rows may be an error
+    listed = [f for f in PC.clearance_findings(rows, units, 230, scope=PC.scope_rows((1, 236, 238))) if f.level == 'error']
+    for f in listed:
+        print(f'  brd r3 listed (patrols-first): {f.text}')
+    for f in listed:
+        if f.seq not in (237, 238) or f.what not in ('walk into pull', 'pull'):
+            problems.append(f'leg 1 seq {f.seq} {f.what}: an error outside the patrols-first exception: {f.text}')
+    if not any(f.seq == 237 and f.what == 'walk into pull' for f in listed):
+        problems.append('leg 1 seq 237 has no walk-into-pull finding at the patrol spot any more: re-measure the exception')
+    # liveness on the city and throne rows, then the whole-plan clearance total
+    brd_r3_liveness(rows, units, problems)
+    errs = PC.clearance_errors(rows, units, 230)
+    if len(errs) > 1001:
+        problems.append(f'plan_clearance reports {len(errs)} errors, more than the 1001 measured after the fix')
+    for e in errs:
+        if re.match(r'leg 2 seq (24|25|26) walk: ', e):
+            problems.append(f'plan_clearance walk error on a leg 2 city row: {e}')
+        m = re.match(r'leg 9 seq (\d+) ', e)
+        if m and rows.get((9, int(m.group(1))), {}).get('kind') in PC.MOVE_KINDS:
+            problems.append(f'plan_clearance error on a leg 9 move row: {e}')
+    # the mesh probe: the seven moved points, on the mesh
+    if not os.path.exists(BRD_R3_MESH_FILE):
+        problems.append(f'{os.path.basename(BRD_R3_MESH_FILE)} is missing')
+    else:
+        probed = {}
+        for line in open(BRD_R3_MESH_FILE, encoding='utf-8'):
+            if line.startswith('#') or not line.strip():
+                continue
+            leg, seq, kind, x, y, z, off, mesh_z = line.rstrip('\n').split('\t')
+            key = (int(leg), int(seq))
+            probed[key] = (kind, float(x), float(y), float(z), float(off), float(mesh_z))
+            if float(off) > 1.0:
+                problems.append(f'mesh probe leg {leg} seq {seq}: off_yd {off} is over 1.0')
+            if abs(float(mesh_z) - float(z)) > 1.0:
+                problems.append(f'mesh probe leg {leg} seq {seq}: mesh_z {mesh_z} is more than 1 yd above or below the row')
+            r = rows.get(key)
+            if r is None or r['kind'] != kind or abs(float(r['x']) - float(x)) > 0.01 or abs(float(r['y']) - float(y)) > 0.01 \
+                    or abs(float(r['z']) - float(z)) > 0.01:
+                problems.append(f'mesh probe leg {leg} seq {seq} is not the move row {x} {y} {z}')
+        if set(probed) != set(BRD_R3_PROBED):
+            problems.append(f'the mesh probe lists {sorted(probed)}, want {sorted(BRD_R3_PROBED)}')
+    # idempotent, and the strings fit their columns
+    again, again_units = apply_migration(before, before_units, text, 'blackrock_depths', source=os.path.basename(BRD_R3))
+    if again != rows or as_map(again_units) != as_map(units):
+        problems.append('the migration run twice on the base plan writes other rows')
+    widths = world_varchar_widths()
+    for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)", text, re.S):
+        cols = [c.strip(' `') for c in m.group(2).split(',')]
+        for line in m.group(3).split('\n'):
+            line = line.strip().rstrip(',')
+            if not line.startswith('('):
+                continue
+            for col, val in zip(cols, sql_row_strings(line[1:-1])):
+                n = widths.get((m.group(1), col))
+                if n is not None and val is not None and len(val) > n:
+                    problems.append(f'{m.group(1)}.{col} is {len(val)} characters, the column holds {n}: {line[:60]}')
     return problems
 
 
@@ -6342,6 +6661,11 @@ def main():
     bad += bool(problems)
     problems = test_blackrock_depths_r2_1211()
     print('blackrock_depths r2 1211:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackrock_depths_r3_1212()
+    print('blackrock_depths r3 1212:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
