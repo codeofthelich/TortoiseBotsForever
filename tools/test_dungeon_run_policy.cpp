@@ -49637,6 +49637,122 @@ static void TestStandPullLeashWalksMembersBack()
     CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 9.0f, 22.0f, true), wx, wy, wz));
 }
 
+// dmn-r9c (DMN step 11, dmn-diag1 2026-12-11): the pull window's "wait for attack safe distance" walked the priest, rogue, hunter
+// and mage 14-26 yd off the stand in 4 s (04:31:35-38: 14.2, 13.8 and 13.7 yd off in one 2 s sample, the rogue 17 times in 3 s) and
+// the mage died on the loop floor, while the healer healed nothing for 8 s (the tank at 36% at 04:31:42). Under the leash the walk
+// holds for every member but the run's lead bot (the leash's tank: the member stays at the stand, the pack comes to it), and a
+// healer's heals and support pass the wait while its damage waits as before (round 1: Judgement and the melee weave stayed gated).
+static void TestStandPullLeashHoldsThePullWindow()
+{
+    ai::StandPullLeash l;
+    l.on = true; // the stand at the origin
+    // The leash holds and the lead bot fights: the walk is off for every member but the lead (a second tank-role member is no
+    // lead and stays at the stand); a healer's heal/support passes, its damage and a dps's action wait.
+    CHECK(ai::StandPullLeashHoldsPullWindow(l, true));
+    CHECK(ai::StandPullSafeDistanceWalkOff(l, true, false));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(l, true, true));   // the lead bot walks as before
+    CHECK(ai::StandPullHealerPassesWait(l, true, true, ai::StandPullHealerAct::Support));
+    CHECK(!ai::StandPullHealerPassesWait(l, true, true, ai::StandPullHealerAct::Offensive)); // Judgement, the melee weave
+    CHECK(!ai::StandPullHealerPassesWait(l, true, false, ai::StandPullHealerAct::Support));  // a dps waits as before
+    // The lead bot past kStandPullTankRoamYd (membersSuspended): nothing is held, nobody skips the wait.
+    l.membersSuspended = true;
+    CHECK(!ai::StandPullLeashHoldsPullWindow(l, true));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(l, true, false));
+    CHECK(!ai::StandPullHealerPassesWait(l, true, true, ai::StandPullHealerAct::Support));
+    l.membersSuspended = false;
+    // The lead dead or out of the fight: the window is free as before.
+    CHECK(!ai::StandPullLeashHoldsPullWindow(l, false));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(l, false, false));
+    CHECK(!ai::StandPullHealerPassesWait(l, false, true, ai::StandPullHealerAct::Support));
+    // No leash at all.
+    ai::StandPullLeash off;
+    CHECK(!ai::StandPullLeashHoldsPullWindow(off, true));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(off, true, false));
+    CHECK(!ai::StandPullHealerPassesWait(off, true, true, ai::StandPullHealerAct::Support));
+    // The tank released (nothing came to the stand) is no leash going: the pure rule reads only membersSuspended (StandLeashFor
+    // sets that from the release), so the window stays held.
+    l.tankReleased = true;
+    CHECK(ai::StandPullLeashHoldsPullWindow(l, true));
+    CHECK(ai::StandPullSafeDistanceWalkOff(l, true, false));
+}
+
+// dmn-r9c: the support walk the pull window's exemption lets through kept its chosen point inside an idle
+// pack's aggro range when the path walk found no safer in-range point (a corner pull, the tank out of sight), and the healer
+// walked off the stand into the next pack while the rest of the party still waited. Such a walk is refused: it stays at the
+// stand and heals only what is in reach. The whole route is read, segment by segment, not the line to its end point.
+static void TestStandPullSupportWalkStaysClearOfIdlePacks()
+{
+    // One idle pack between the stand and the only in-range, in-sight casting point: the walk's end is 5 yd inside its 10 yd
+    // aggro radius (the corner pull: every reachable point the healer could cast from lies in the pack's range).
+    ai::StandPullIdlePack const pack{0.0f, 5.0f, 10.0f};
+    ai::StandPullWalkPoint const toPack[2] = {{-20.0f, 0.0f}, {0.0f, 0.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(toPack, 2, &pack, 1));
+    // The whole line is the walk, not only its end: both ends 20.6 yd off the pack, the line crosses 5 yd from it.
+    ai::StandPullWalkPoint const across[2] = {{-20.0f, 0.0f}, {20.0f, 0.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(across, 2, &pack, 1));
+    // A walk that ends outside the radius and never comes closer is dispatched as before.
+    ai::StandPullWalkPoint const awayLine[2] = {{-20.0f, 0.0f}, {-30.0f, 0.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(awayLine, 2, &pack, 1));
+    ai::StandPullWalkPoint const south[2] = {{-20.0f, 0.0f}, {0.0f, -20.0f}}; // 25 yd from the pack's line
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(south, 2, &pack, 1));
+    // Round-4 review: the navmesh route can bend around a wall through an idle pack while the straight segment to the same
+    // destination clears it. Every segment is checked, so the bend is refused and the straight walk is not.
+    ai::StandPullIdlePack const bendPack{10.0f, 12.0f, 5.0f};
+    ai::StandPullWalkPoint const bendRoute[3] = {{0.0f, 0.0f}, {10.0f, 16.0f}, {20.0f, 0.0f}};
+    ai::StandPullWalkPoint const bendDirect[2] = {{0.0f, 0.0f}, {20.0f, 0.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(bendDirect, 2, &bendPack, 1)); // the direct line clears it
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(bendRoute, 3, &bendPack, 1));   // the route through the bend does not
+    // The walk's own rule (ApproachPointClearOfPack): a member already inside the radius may step away, never closer. The start
+    // of the route is the member, across all its segments.
+    ai::StandPullIdlePack const own{0.0f, 0.0f, 10.0f};
+    ai::StandPullWalkPoint const closer[2] = {{0.0f, 12.0f}, {0.0f, 8.0f}};  // 12 yd -> 8 yd: in and closer
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(closer, 2, &own, 1));
+    ai::StandPullWalkPoint const stepAway[3] = {{0.0f, 12.0f}, {0.0f, 14.0f}, {0.0f, 18.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(stepAway, 3, &own, 1));    // stepping away, leg by leg
+    ai::StandPullWalkPoint const nearerOutside[2] = {{0.0f, 12.0f}, {0.0f, 11.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(nearerOutside, 2, &own, 1)); // closer, still outside the radius
+    // Codex r6: the reach is the core's own, measured in 3D. A healer on a ledge above an idle unit, descending to its floor at
+    // the same horizontal separation, never comes closer in XY but does come into the reach: the descent is refused, and the
+    // same drop that stays above it is the walk it was.
+    ai::StandPullIdlePack const below{0.0f, 0.0f, 10.0f, 0.0f};
+    ai::StandPullWalkPoint const descent[2] = {{5.0f, 0.0f, 20.0f}, {5.0f, 0.0f, 0.0f}};  // 5 yd flat, 20 yd -> 0 yd up
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(descent, 2, &below, 1));
+    ai::StandPullWalkPoint const descentHigh[2] = {{5.0f, 0.0f, 30.0f}, {5.0f, 0.0f, 12.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(descentHigh, 2, &below, 1)); // 13 yd at the closest, above the reach
+    // The escape exception is for a member the pack already reaches: inside the real (3D) reach stepping away stands, stepping
+    // closer does not.
+    ai::StandPullWalkPoint const insideAway[2] = {{0.0f, 0.0f, 8.0f}, {0.0f, 0.0f, 12.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(insideAway, 2, &below, 1));
+    ai::StandPullWalkPoint const insideCloser[2] = {{0.0f, 0.0f, 8.0f}, {0.0f, 0.0f, 4.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(insideCloser, 2, &below, 1));
+    // Codex r7: the guard must read the heights the launch sends. The core's UpdateAllowedPositionZ can lower a waypoint onto
+    // an idle unit's floor; the same waypoint at its unclamped height clears the reach, so a guard asked before the clamp
+    // approves the spline that walks down into the pack. Read the lowered points and the descent is refused.
+    ai::StandPullIdlePack const floorPack{8.0f, 0.0f, 6.0f, 0.0f};
+    ai::StandPullWalkPoint const unclamped[2] = {{0.0f, 0.0f, 12.0f}, {8.0f, 0.0f, 8.0f}};  // 8 yd up at the waypoint
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(unclamped, 2, &floorPack, 1));
+    ai::StandPullWalkPoint const clamped[2] = {{0.0f, 0.0f, 12.0f}, {8.0f, 0.0f, 0.0f}};    // the clamp put it on the floor
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(clamped, 2, &floorPack, 1));
+    // A route with no leg (the member alone), and no pack read, veto nothing.
+    ai::StandPullWalkPoint const alone[1] = {{0.0f, 0.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(alone, 1, &pack, 1));
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(toPack, 2, nullptr, 0));
+    // Any one pack of the read is enough.
+    ai::StandPullIdlePack const packs[2] = {{40.0f, 40.0f, 10.0f}, {0.0f, 5.0f, 10.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(toPack, 2, packs, 2));
+    // The list is read whole: sixteen packs clear of the route and the seventeenth on it still refuse the walk, so a guard that
+    // stops after a fixed number of creatures cannot approve a dense read.
+    ai::StandPullIdlePack many[17];
+    for (int i = 0; i < 16; ++i)
+        many[i] = ai::StandPullIdlePack{200.0f + 10.0f * i, 200.0f, 10.0f};
+    many[16] = ai::StandPullIdlePack{0.0f, 5.0f, 10.0f};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(toPack, 2, many, 17));
+    // The same question per pack, the way the guard asks it as it reads each unit.
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(toPack, 2, many[0]));
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(toPack, 2, many[16]));
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(alone, 1, many[16]));
+}
+
 // #949 dme-9 (12-06, DME seq 10 and 25): the tank walked 13.5 yd (seq 10: stand -176 -337, fight at -165 -328, the pulled treant 19.2 yd
 // from it) and 12 yd (seq 25: stand -132 -201, fight at -120 -204) off the stand and fought there. The leash held no
 // tank. dme-10b (12-06): the hold ended kStandPullTankComeMs (10 s) into the fight and the tank walked 22.6 yd out of the stand (seq 8,
@@ -49693,6 +49809,530 @@ static void TestStandPullTankReachHoldsTheStand()
     ai::StandPullLeash off;
     CHECK(ai::StandPullTankReach(off, r) == ai::StandPullReach::Free);
     CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd == 40.0f);
+}
+
+// dmn-r10 (Maraudon orange step 286, 2026-12-11, still wiped with the leash on): ONE stand-leash movement policy that every movement
+// source of a member asks (StandLeashJudgeMove), with the window from the pull order until the pack is in melee at the stand. The
+// table below is every source x every phase; the stand is at the origin, the edge 6 yd (kStandPullHoldYd, 5 yd edge point).
+static ai::StandPullLeash LeashIn(ai::StandLeashPhase phase)
+{
+    ai::StandPullLeash l;
+    l.on = phase != ai::StandLeashPhase::Off;
+    l.packArrived = phase == ai::StandLeashPhase::Fight;
+    return l;
+}
+
+static ai::StandLeashMoveFacts LeashMove(ai::StandLeashSource source, float destYd, float botYd = 0.0f)
+{
+    ai::StandLeashMoveFacts f;
+    f.source = source;
+    f.bx = botYd;
+    f.dx = destYd;
+    return f;
+}
+
+static const char* MoveName(ai::StandLeashMove m)
+{
+    return m == ai::StandLeashMove::Allow ? "Allow" : (m == ai::StandLeashMove::Hold ? "Hold" : "ToEdge");
+}
+
+static void TestStandLeashPhasesOfTheWindow()
+{
+    using ai::StandLeashPhase;
+    ai::StandPullLeash l;
+    // No leash, or the party free of it: Off.
+    CHECK(ai::StandLeashPhaseOf(l, true) == StandLeashPhase::Off);
+    l.on = true;
+    CHECK(ai::StandLeashPhaseOf(l, true) == StandLeashPhase::Window);   // from the pull order: the pullback just went out
+    CHECK(ai::StandLeashPhaseOf(l, false) == StandLeashPhase::Off);     // the lead bot dead or out of the fight: the pull is abandoned
+    l.membersSuspended = true;                                           // the lead bot past kStandPullTankRoamYd, a release, a sight pull
+    CHECK(ai::StandLeashPhaseOf(l, true) == StandLeashPhase::Off);
+    l.membersSuspended = false;
+    // Not the 7 s of the pull window: a slow pack (Creeping Sludge) walking in keeps the window, up to the tank's give-up.
+    l.fightMs = 7000;
+    CHECK(ai::StandLeashPhaseOf(l, true) == StandLeashPhase::Window);
+    l.fightMs = ai::kStandPullWindowMaxMs - 1;
+    CHECK(ai::StandLeashPhaseOf(l, true) == StandLeashPhase::Window);
+    l.fightMs = ai::kStandPullWindowMaxMs;
+    CHECK(ai::StandLeashPhaseOf(l, true) == StandLeashPhase::Fight);
+    l.fightMs = 0;
+    l.packArrived = true;                                                // the pack is in melee at the stand
+    CHECK(ai::StandLeashPhaseOf(l, true) == StandLeashPhase::Fight);
+    // The party's join delay lasts for the Window phase only, never for the lead bot.
+    l.packArrived = false;
+    CHECK(ai::StandLeashKeepsJoinDelay(l, true, false));
+    CHECK(!ai::StandLeashKeepsJoinDelay(l, true, true));
+    CHECK(!ai::StandLeashKeepsJoinDelay(l, false, false));
+    l.packArrived = true;
+    CHECK(!ai::StandLeashKeepsJoinDelay(l, true, false));
+    CHECK(!ai::StandLeashKeepsJoinDelay(ai::StandPullLeash(), true, false));
+}
+
+// Codex r9 high: the window holds the join delay (the timer, the cap, "tank-first"), never the party's defence: an add on a party member, a
+// held member hit, the tank dead or low release at once, window or not.
+static void TestStandLeashWindowNeverHoldsEmergencyRelease()
+{
+    for (char const* emergency : { "party-add", "tank-dead", "hit", "tank-low" })
+        CHECK(ai::StandLeashReleaseIsEmergency(emergency));
+    for (char const* normal : { "cap", "tank-first", "expired", "melee", "delay", "timeout", "requester-gone", "hits", "part", "" })
+        CHECK(!ai::StandLeashReleaseIsEmergency(normal));
+    CHECK(!ai::StandLeashReleaseIsEmergency(nullptr));
+}
+
+static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
+{
+    // Opus F1: sap / polymorph / evade / combat are no idle pack.
+    CHECK(ai::StandLeashUnitIsIdle(false, false, false, false));
+    CHECK(!ai::StandLeashUnitIsIdle(true, false, false, false));   // has a victim
+    CHECK(!ai::StandLeashUnitIsIdle(false, true, false, false));   // in combat
+    CHECK(!ai::StandLeashUnitIsIdle(false, false, true, false));   // sapped / polymorphed by us
+    CHECK(!ai::StandLeashUnitIsIdle(false, false, false, true));   // evading
+    // Opus F2: the core chase's route is read with the slack: a pack 14 yd off it with radius 10 holds it (10 + 6 > 14), a pack 30 yd off
+    // does not.
+    ai::StandPullWalkPoint const line[2] = { {0.0f, 0.0f, 0.0f}, {40.0f, 0.0f, 0.0f} };
+    ai::StandPullIdlePack const near20{20.0f, 14.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
+    ai::StandPullIdlePack const far30{20.0f, 30.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(line, 2, near20));
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(line, 2, far30));
+    // Opus F3, Codex r14: a unit is stopped when it stands still (its own movement under kStandPullStillYdPerS) for kStandPullStoppedMs; one
+    // that keeps walking, sideways or away from the stand, is not.
+    std::uint32_t stopped = 0;
+    CHECK(!ai::StandLeashPackStoppedTick(0.0f, false, stopped, 500));      // first read: nothing to compare
+    CHECK(!ai::StandLeashPackStoppedTick(0.0f, true, stopped, 1000));      // still 1 s
+    CHECK(!ai::StandLeashPackStoppedTick(0.1f, true, stopped, 900));       // still 1.9 s (0.1 yd in 0.9 s is under 0.5 yd/s)
+    CHECK(ai::StandLeashPackStoppedTick(0.0f, true, stopped, 200));        // 2.1 s: stopped
+    CHECK(!ai::StandLeashPackStoppedTick(3.0f, true, stopped, 500));       // moves again: reset
+    // a unit on a switchback walks 2.5 yd/s sideways, at constant distance to the stand, for 10 s: never stopped
+    stopped = 0;
+    for (int i = 0; i < 40; ++i)
+        CHECK(!ai::StandLeashPackStoppedTick(0.625f, true, stopped, 250));
+    // Codex r13: settled = within the chase edge, or stopped.
+    CHECK(ai::StandLeashUnitSettled(ai::kStandPullChaseYd, false));
+    CHECK(ai::StandLeashUnitSettled(25.0f, true));
+    CHECK(!ai::StandLeashUnitSettled(ai::kStandPullChaseYd + 0.1f, false));
+}
+
+// Maraudon orange step 286 (12-12): an emergency release ("a member has had attackers for 3 s") lets the TANK go of the stand; the members keep
+// the stand-edge leash (a member being hit fights at the stand), and a flee or a distance walk away from the melee is clamped to the edge for
+// the whole fight, not only the window. Without an emergency release the roam still suspends them.
+static void TestStandLeashEmergencyReleaseFreesOnlyTheTank()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(StandLeashFor(r).on);
+    float const sx = r.standLeashX, sy = r.standLeashY, sz = r.standLeashZ;
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.leadX = sx + 30.0f; fight.leadY = sy; fight.leadZ = sz; // the tank, let go, 30 yd off the stand (past the roam edge)
+    // No emergency release: the tank's roam suspends the members at once (the members' own range logic, as before).
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).membersSuspended);
+    // The emergency release (the stand hold's lift): the members keep the leash, through the roam grace and past it.
+    r.standHoldStep = r.step;
+    r.standHoldReleased = true;
+    r.standHoldEmergency = true;
+    CHECK(!StandLeashFor(r).membersSuspended);
+    for (std::uint32_t ms = 0; ms < ai::kStandPullRoamGraceMs + 5000; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+    // Every phase of that fight: a flee to a spot past the edge is held, a distance walk is clamped to the edge, for a ranged member and a
+    // healer alike (and a spot inside the edge is free).
+    ai::StandPullLeash const leash = StandLeashFor(r);
+    for (bool arrived : { false, true })
+    {
+        ai::StandPullLeash l = leash;
+        l.packArrived = arrived;
+        for (bool melee : { false, true })
+        {
+            ai::StandLeashMoveFacts m;
+            m.tankFighting = true;
+            m.melee = melee;
+            m.bx = l.x + 3.0f; m.by = l.y; m.bz = l.z;
+            m.source = ai::StandLeashSource::Flee;
+            m.dx = l.x + 25.0f; m.dy = l.y; m.dz = l.z;
+            CHECK(ai::StandLeashJudgeMove(l, m).move == ai::StandLeashMove::Hold);
+            m.dx = l.x + 2.0f;
+            CHECK(ai::StandLeashJudgeMove(l, m).move == ai::StandLeashMove::Allow);
+            if (arrived) // the distance walk keeps the window's hold when the pack comes, and is clamped to the edge in the fight
+            {
+                m.source = ai::StandLeashSource::SafeDistance;
+                m.dx = l.x + 25.0f;
+                CHECK(ai::StandLeashJudgeMove(l, m).move == ai::StandLeashMove::ToEdge);
+            }
+        }
+    }
+    // A different step's hold release is no emergency of this leash.
+    r.standHoldStep = r.step + 1;
+    CHECK(StandLeashFor(r).membersSuspended);
+    // Codex r17: a ROUTINE release (the fight's timeout, the tank too far off, spent or refused walks: no emergency) suspends the members in
+    // the same tick, and the roam still ends the leash after its grace.
+    r.standHoldStep = r.step;
+    r.standHoldEmergency = false;
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).membersSuspended);
+    for (std::uint32_t ms = 0; ms < ai::kStandPullRoamGraceMs + 2000 && StandLeashFor(r).on; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(!StandLeashFor(r).on);
+}
+
+// Codex r17 (high): a partial combat read (the scan ran out of its budget: engagedRead false) is "unknown", never "the pack is at the stand":
+// an add at the edge in a partial read does not end the window, and the complete read that follows shows the unit still walking in.
+static void TestStandLeashPartialReadNeverEndsTheWindow()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    float const sx = r.standLeashX, sy = r.standLeashY, sz = r.standLeashZ;
+    auto unitG = [&](std::uint64_t guid, float yd)
+    {
+        UnitFact u = Unit(guid, 4511, yd);
+        u.x = sx + yd; u.y = sy; u.z = sz;
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 100;
+        return u;
+    };
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.leadX = sx; fight.leadY = sy; fight.leadZ = sz;
+    // Partial read: only the fast add, at the edge. Not at the stand, for as long as the reads stay partial (well past kStandPullStoppedMs).
+    fight.engagedRead = false;
+    for (std::uint32_t ms = 0; ms < 5000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitG(0x800, ai::kStandPullChaseYd)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).packArrived);
+    // The complete read: the add at the edge, a second unit still walking in: still the window.
+    fight.engagedRead = true;
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitG(0x800, ai::kStandPullChaseYd), unitG(0x801, 40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
+    // Both within the edge in a complete read: the window ends.
+    fight.engagedUnits = {unitG(0x800, ai::kStandPullChaseYd), unitG(0x801, 9.0f)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
+}
+
+static void TestStandLeashEveryMovementSourceEveryPhase()
+{
+    using ai::StandLeashMove;
+    using ai::StandLeashPhase;
+    using ai::StandLeashSource;
+    constexpr float kFar = 30.0f;   // down the approach
+    constexpr float kNear = 3.0f;   // on the stand
+    struct Row
+    {
+        StandLeashSource source;
+        // Off (far), Window far / near, Fight far / near
+        StandLeashMove off, windowFar, windowNear, fightFar, fightNear;
+    };
+    constexpr StandLeashMove A = StandLeashMove::Allow, H = StandLeashMove::Hold, E = StandLeashMove::ToEdge;
+    Row const rows[] = {
+        // the healer's walk to a patient, buffs and cures: held to the edge (gap 1: 33 walks after out-of-range patients)
+        { StandLeashSource::SupportWalk, A, E, A, E, A },
+        // a reach toward a hostile: StandPullLeashReach has the destination; the policy only has the route
+        { StandLeashSource::HostileReach, A, A, A, A, A },
+        // a point move by coordinates (the default of every MoveTo that names no source)
+        { StandLeashSource::PointMove, A, E, A, E, A },
+        // the swim hand-off carries a move judged at its start: its route only
+        { StandLeashSource::SwimHandoff, A, A, A, A, A },
+        { StandLeashSource::Follow, A, E, A, E, A },
+        // a flee or a Blink lands where it lands: past the edge it is not made (gap 3)
+        { StandLeashSource::Flee, A, H, A, H, A },
+        { StandLeashSource::Blink, A, H, A, H, A },
+        // the pet: never in the window (gap 2), after it only within the chase edge (10 yd)
+        { StandLeashSource::PetCommand, A, H, H, H, A },
+        // the pull window's keep-safe-distance walk: held in the window, kept at the stand after it
+        { StandLeashSource::SafeDistance, A, H, H, E, A },
+        // the leash's own walk back: inside the edge by construction
+        { StandLeashSource::LeashWalk, A, A, A, A, A },
+        // a step out of a hazard: the hazard wins
+        { StandLeashSource::Hazard, A, A, A, A, A },
+    };
+    CHECK(sizeof(rows) / sizeof(rows[0]) == ai::kStandLeashSourceCount);
+    for (Row const& row : rows)
+    {
+        auto check = [&](StandLeashPhase phase, float destYd, StandLeashMove want, char const* what)
+        {
+            ai::StandLeashMoveVerdict const v = ai::StandLeashJudgeMove(LeashIn(phase), LeashMove(row.source, destYd));
+            if (v.move != want)
+            {
+                std::fprintf(stderr, "source %d %s: %s, wanted %s\n", int(row.source), what, MoveName(v.move), MoveName(want));
+                CHECK(false);
+            }
+            if (v.move == StandLeashMove::ToEdge)
+                CHECK(std::fabs(v.x - 5.0f) < 0.001f && v.y == 0.0f && v.z == 0.0f); // kStandPullEdgeMarginYd inside the 6 yd edge, on the line to the destination
+        };
+        check(StandLeashPhase::Off, kFar, row.off, "off far");
+        check(StandLeashPhase::Window, kFar, row.windowFar, "window far");
+        check(StandLeashPhase::Window, kNear, row.windowNear, "window near");
+        check(StandLeashPhase::Fight, kFar, row.fightFar, "fight far");
+        check(StandLeashPhase::Fight, kNear, row.fightNear, "fight near");
+    }
+    // The pet edge is the chase edge, exactly.
+    CHECK(ai::StandLeashJudgeMove(LeashIn(StandLeashPhase::Fight), LeashMove(StandLeashSource::PetCommand, ai::kStandPullChaseYd)).move == A);
+    CHECK(ai::StandLeashJudgeMove(LeashIn(StandLeashPhase::Fight), LeashMove(StandLeashSource::PetCommand, ai::kStandPullChaseYd + 0.5f)).move == H);
+}
+
+static void TestStandLeashRouteGuardCoversEverySourceThatWalks()
+{
+    using ai::StandLeashMove;
+    using ai::StandLeashPhase;
+    using ai::StandLeashSource;
+    // An idle pack on the route holds every source that walks one (the whole route, in the window and in the fight), not only the
+    // healer's support walk; a Blink is a jump and a pet command the pet's own walk; a hazard step wins over the pack.
+    StandLeashSource const walks[] = { StandLeashSource::SupportWalk, StandLeashSource::HostileReach, StandLeashSource::PointMove,
+        StandLeashSource::SwimHandoff, StandLeashSource::Follow, StandLeashSource::Flee, StandLeashSource::SafeDistance,
+        StandLeashSource::LeashWalk };
+    for (StandLeashPhase phase : { StandLeashPhase::Window, StandLeashPhase::Fight })
+    {
+        for (StandLeashSource source : walks)
+        {
+            ai::StandLeashMoveFacts f = LeashMove(source, 2.0f);
+            f.routeCrossesIdlePack = true;
+            CHECK(ai::StandLeashJudgeMove(LeashIn(phase), f).move == StandLeashMove::Hold);
+            CHECK(ai::StandLeashRouteHeld(LeashIn(phase), f));
+            // A route that cannot be stated (the core chase, a lone point) with an idle unit in the read is no walk; with none it is.
+            f.routeCrossesIdlePack = false;
+            f.routeStated = false;
+            f.idlePackInRead = true;
+            CHECK(ai::StandLeashRouteHeld(LeashIn(phase), f));
+            f.idlePackInRead = false;
+            CHECK(!ai::StandLeashRouteHeld(LeashIn(phase), f));
+        }
+        for (StandLeashSource source : { StandLeashSource::Blink, StandLeashSource::PetCommand, StandLeashSource::Hazard })
+        {
+            ai::StandLeashMoveFacts f = LeashMove(source, 2.0f);
+            f.routeCrossesIdlePack = true;
+            CHECK(!ai::StandLeashRouteHeld(LeashIn(phase), f));
+        }
+    }
+    // Off, the lead bot and a tank that has left the fight: nothing is held.
+    ai::StandLeashMoveFacts f = LeashMove(StandLeashSource::SupportWalk, 2.0f);
+    f.routeCrossesIdlePack = true;
+    CHECK(!ai::StandLeashRouteHeld(LeashIn(StandLeashPhase::Off), f));
+    f.isLead = true;
+    CHECK(ai::StandLeashJudgeMove(LeashIn(StandLeashPhase::Window), f).move == StandLeashMove::Allow);
+    f.isLead = false;
+    f.tankFighting = false;
+    CHECK(ai::StandLeashJudgeMove(LeashIn(StandLeashPhase::Window), f).move == StandLeashMove::Allow);
+    // The route rule outranks a destination inside the edge: a patient on the stand, an idle pack on the way to it.
+    f = LeashMove(StandLeashSource::SupportWalk, 1.0f);
+    f.routeCrossesIdlePack = true;
+    CHECK(ai::StandLeashJudgeMove(LeashIn(StandLeashPhase::Fight), f).move == StandLeashMove::Hold);
+}
+
+static void TestStandLeashDestinationDetails()
+{
+    using ai::StandLeashMove;
+    using ai::StandLeashPhase;
+    using ai::StandLeashSource;
+    ai::StandPullLeash const fight = LeashIn(StandLeashPhase::Fight);
+    // A member already on its edge point is held, not walked on the spot.
+    CHECK(ai::StandLeashJudgeMove(fight, LeashMove(StandLeashSource::SupportWalk, 30.0f, 5.0f)).move == StandLeashMove::Hold);
+    CHECK(ai::StandLeashJudgeMove(fight, LeashMove(StandLeashSource::SupportWalk, 30.0f, 5.5f)).move == StandLeashMove::Hold);
+    CHECK(ai::StandLeashJudgeMove(fight, LeashMove(StandLeashSource::SupportWalk, 30.0f, 0.0f)).move == StandLeashMove::ToEdge);
+    // The edge is exactly kStandPullHoldYd; a member past it is walked back to the edge point by its next support walk.
+    CHECK(ai::StandLeashJudgeMove(fight, LeashMove(StandLeashSource::PointMove, ai::kStandPullHoldYd)).move == StandLeashMove::Allow);
+    CHECK(ai::StandLeashJudgeMove(fight, LeashMove(StandLeashSource::PointMove, ai::kStandPullHoldYd + 0.1f)).move == StandLeashMove::ToEdge);
+    ai::StandLeashMoveVerdict const back = ai::StandLeashJudgeMove(fight, LeashMove(StandLeashSource::SupportWalk, 20.0f, 14.0f));
+    CHECK(back.move == StandLeashMove::ToEdge && std::fabs(back.x - 5.0f) < 0.001f);
+    // The point is on the stand's line to the destination, in 3D.
+    ai::StandLeashMoveFacts diag = LeashMove(StandLeashSource::Follow, 0.0f);
+    diag.dx = 12.0f; diag.dy = 16.0f; diag.dz = 0.0f; // 20 yd out
+    ai::StandLeashMoveVerdict const toEdge = ai::StandLeashJudgeMove(fight, diag);
+    CHECK(toEdge.move == StandLeashMove::ToEdge && std::fabs(toEdge.x - 3.0f) < 0.001f && std::fabs(toEdge.y - 4.0f) < 0.001f);
+    // A melee member's edge is the chase edge once the fight has run kStandPullComeMs; a ranged one's never is.
+    ai::StandPullLeash late = fight;
+    late.fightMs = ai::kStandPullComeMs;
+    ai::StandLeashMoveFacts melee = LeashMove(StandLeashSource::PointMove, 9.0f);
+    melee.melee = true;
+    CHECK(ai::StandLeashJudgeMove(late, melee).move == StandLeashMove::Allow);
+    melee.melee = false;
+    CHECK(ai::StandLeashJudgeMove(late, melee).move == StandLeashMove::ToEdge);
+    // The creature keep-out ring wins over the stand (#1088 r3): a ringed end point is let through.
+    ai::StandLeashMoveFacts ringed = LeashMove(StandLeashSource::Follow, 30.0f);
+    ringed.endPointRinged = true;
+    CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Allow);
+    // ... but an idle pack on the way still holds it.
+    ringed.routeCrossesIdlePack = true;
+    CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Hold);
+}
+
+static void TestStandLeashGuardedRouteObject()
+{
+    using ai::StandLeashPhase;
+    using ai::StandLeashRouteCheck;
+    // The route a guarded move launched is dispatched unchanged: the same spline is kept; another one (the point generator's re-path after
+    // a speed change or a root, a later move) is judged by the same guard before it walks on; a finished spline or a leash that no
+    // longer holds the member ends the record. Codex r8 high: a re-path took a different line around a corner and pulled a second pack.
+    for (StandLeashPhase phase : { StandLeashPhase::Window, StandLeashPhase::Fight })
+    {
+        CHECK(ai::StandLeashRouteRecheck(phase, false, true) == StandLeashRouteCheck::Keep);
+        CHECK(ai::StandLeashRouteRecheck(phase, false, false) == StandLeashRouteCheck::Judge);
+        CHECK(ai::StandLeashRouteRecheck(phase, true, true) == StandLeashRouteCheck::Forget);
+        CHECK(ai::StandLeashRouteRecheck(phase, true, false) == StandLeashRouteCheck::Forget);
+    }
+    // Codex r9 high: the record of a hazard step-out ends at once (it replaced the guarded walk; the escape is never judged by the guard it
+    // is exempt from); every other source's record is kept or judged as above.
+    for (StandLeashPhase phase : { StandLeashPhase::Window, StandLeashPhase::Fight })
+    {
+        CHECK(ai::StandLeashRouteRecheck(phase, false, true, ai::StandLeashSource::Hazard) == StandLeashRouteCheck::Forget);
+        CHECK(ai::StandLeashRouteRecheck(phase, false, false, ai::StandLeashSource::Hazard) == StandLeashRouteCheck::Forget);
+        for (ai::StandLeashSource source : { ai::StandLeashSource::SupportWalk, ai::StandLeashSource::Follow, ai::StandLeashSource::HostileReach })
+        {
+            CHECK(ai::StandLeashRouteRecheck(phase, false, true, source) == StandLeashRouteCheck::Keep);
+            CHECK(ai::StandLeashRouteRecheck(phase, false, false, source) == StandLeashRouteCheck::Judge);
+        }
+    }
+    // Codex r15 high: a finalized spline under a live point generator is a pause (rooted, casting), not an end: the record is kept, and the
+    // spline the generator launches on resume is judged like any replacement. A finished move (no generator) and a hazard step-out end it.
+    for (StandLeashPhase phase : { StandLeashPhase::Window, StandLeashPhase::Fight })
+    {
+        for (bool same : { true, false })
+        {
+            CHECK(ai::StandLeashRouteRecheck(phase, true, same, ai::StandLeashSource::PointMove, true) == StandLeashRouteCheck::Keep);
+            CHECK(ai::StandLeashRouteRecheck(phase, true, same, ai::StandLeashSource::PointMove, false) == StandLeashRouteCheck::Forget);
+            CHECK(ai::StandLeashRouteRecheck(phase, true, same, ai::StandLeashSource::Hazard, true) == StandLeashRouteCheck::Forget);
+        }
+        CHECK(ai::StandLeashRouteRecheck(phase, false, false, ai::StandLeashSource::LeashWalk, true) == StandLeashRouteCheck::Judge);  // the resumed spline
+    }
+    CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, true, true, ai::StandLeashSource::PointMove, true) == StandLeashRouteCheck::Forget);
+    CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, false, true) == StandLeashRouteCheck::Forget);
+    CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, false, false) == StandLeashRouteCheck::Forget);
+    // Codex r8 medium: the swim hand-off's first leg starts at the swimmer's actual 3D position; a first waypoint on the same ground spot is
+    // that vertex (within a yard on the ground plane), whatever its height; one farther is a leg of its own.
+    CHECK(ai::StandLeashHandoffFirstIsStart(0.0f, 0.0f, 0.0f, 0.0f));
+    CHECK(ai::StandLeashHandoffFirstIsStart(0.0f, 0.0f, 0.5f, 0.5f));
+    CHECK(!ai::StandLeashHandoffFirstIsStart(0.0f, 0.0f, 1.0f, 0.5f));
+    // ... and its first leg is read from that position: a swimmer 6 yd above an idle unit whose first waypoint shares its ground spot but sits
+    // at the unit's own depth swims down onto it; the leg from the actual start passes the aggro radius, the leg from the waypoint's height
+    // (both ends at the unit's depth) does not move toward it at all.
+    ai::StandPullWalkPoint const start{0.0f, 0.0f, 6.0f};
+    ai::StandPullWalkPoint const firstWaypoint{0.0f, 0.0f, 0.0f};
+    ai::StandPullWalkPoint const next{0.0f, 0.0f, -0.5f};
+    ai::StandPullIdlePack const unit{0.0f, 0.5f, 5.0f, 0.0f};
+    ai::StandPullWalkPoint const fromActual[] = {start, next};
+    ai::StandPullWalkPoint const fromWaypoint[] = {firstWaypoint, next};
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(fromActual, 2, unit));      // 6 yd above, inside the radius or not: it descends onto the unit
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(fromWaypoint, 2, unit));   // the member is already inside the radius at that height: it may step away
+}
+
+// dmn-r10: the window ends when the pulled pack is in melee at the stand, not with the 7 s of the pull window: a unit that walks in
+// slowly keeps it, the unit within the chase edge ends it for the fight (latched: it leaves again, the window does not come back).
+static void TestStandLeashWindowEndsWhenThePackArrives()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).packArrived);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Window);   // from the pull order
+    float const sx = r.standLeashX, sy = r.standLeashY, sz = r.standLeashZ;
+    auto unitAt = [&](float yd)
+    {
+        UnitFact u = Unit(0x500, 4511, yd);
+        u.x = sx + yd; u.y = sy; u.z = sz;
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 100;
+        return u;
+    };
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.leadX = sx; fight.leadY = sy; fight.leadZ = sz; // the lead bot holds the stand: this test is not about the roam grace
+    // 5 s of fight with the pack still walking in (1.5 yd/s from 40 yd, 32.5 yd out at the end: the sludges' walk in): still the window (the
+    // whole test stays under the window's 20 s cap and the tank's 20 s give-up).
+    for (std::uint32_t ms = 0; ms < 5000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitAt(40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).packArrived);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Window);
+    // dmn-r11 (Codex r12 medium): a caster stopped at 17.5 yd beside a melee unit still walking in: the window stays open ...
+    r.standLeashProgress.clear();
+    UnitFact caster = unitAt(17.5f);
+    caster.guid = 0x501;
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
+    {
+        fight.engagedUnits = {caster, unitAt(40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
+    // ... and once the melee unit stops too (casters at their range, terrain), the window ends after kStandPullStoppedMs.
+    fight.engagedUnits = {caster, unitAt(34.0f)};
+    for (std::uint32_t ms = 0; ms < ai::kStandPullStoppedMs + 3 * kTickMs && !StandLeashFor(r).packArrived; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Fight);
+    r.standLeashArrived = false; // the rest of this test reads the latch from the chase edge
+    r.standLeashProgress.clear();
+    fight.engagedUnits = {unitAt(60.0f)};
+    StandLeashTick(r, fight, kTickMs);
+    r.standLeashAwayMs = 0; // the tank's own 20 s give-up is a separate clock: keep this test under it
+    // Codex r14 high: a pack that keeps walking sideways at a constant distance to the stand (a switchback) for more than 2 s is not stopped.
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
+    {
+        UnitFact a = unitAt(18.0f), b = unitAt(18.0f);
+        a.guid = 0x700; b.guid = 0x701;
+        a.y = sy + 2.5f * static_cast<float>(ms) / 1000.0f;
+        b.y = sy - 2.5f * static_cast<float>(ms) / 1000.0f;
+        fight.engagedUnits = {a, b};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
+    // Codex r13 high: one unit within the chase edge while another is still walking in does NOT end the window ...
+    auto unitG = [&](std::uint64_t guid, float yd)
+    {
+        UnitFact u = unitAt(yd);
+        u.guid = guid;
+        return u;
+    };
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitG(0x600, ai::kStandPullChaseYd), unitG(0x601, 40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Window);
+    // ... both within the edge: the pack is at the stand.
+    fight.engagedUnits = {unitG(0x600, ai::kStandPullChaseYd), unitG(0x601, 9.0f)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Fight);
+    // Some stopped short: one at the edge, the other standing 18 yd out for kStandPullStoppedMs: settled (stopped), the window ends.
+    r.standLeashArrived = false;
+    r.standLeashProgress.clear();
+    fight.engagedUnits = {unitG(0x600, ai::kStandPullChaseYd), unitG(0x601, 18.0f)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(!StandLeashFor(r).packArrived);
+    for (std::uint32_t ms = 0; ms < ai::kStandPullStoppedMs + 3 * kTickMs && !StandLeashFor(r).packArrived; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
+    // Latched for the fight: the unit steps back out, the window does not come back.
+    fight.engagedUnits = {unitAt(18.0f)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
+    // The fight's end drops the leash and the latch with it; the next pull's leash starts in the window again.
+    StandLeashTick(r, f, kTickMs);
+    CHECK(!StandLeashFor(r).on && !StandLeashFor(r).packArrived && !r.standLeashArrived);
+    Run again = Start(&plan, 1);
+    CHECK(Tick(again, f) == "pullback 9");
+    CHECK(!StandLeashFor(again).packArrived && ai::StandLeashPhaseOf(StandLeashFor(again), true) == ai::StandLeashPhase::Window);
+    // A pull abandoned (the lead bot dead) leaves the window.
+    Facts dead = fight;
+    dead.leadAlive = false;
+    StandLeashTick(again, dead, kTickMs);
+    CHECK(!StandLeashFor(again).on);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(again), true) == ai::StandLeashPhase::Off);
 }
 
 // #1203 (gnome-full-1517, 12-09, level 34): Gnomeregan step 170, a stand-pull row of leg 3 (the group-12 stand at -761 631 -299.949).
@@ -50247,6 +50887,86 @@ static Facts EngagedStandFacts(const Facts& base, float tankDx)
     f.leadPullRead = true;        // the glue asked the lead's pull strategy
     f.leadPullActive = false;     // and the pullback is over
     return f;
+}
+
+// Maraudon orange step 286 (12-12): a pack with a creature keep-out row (4 Creeping Sludges, Poison Shock within 5 yd) walks onto the tank
+// on the stand while the members stand within kStandPullHoldYd of it, in overlapping rings. The tank meets the pack
+// kStandHoldInterceptYd in front of the stand (never past the unit), latched for the fight; a pack without a row is met on the stand
+// as before; and a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit.
+static std::vector<ai::StandLeashRingUnit> SludgeRings(float cx, float cy, float cz)
+{
+    ai::CreatureAuraKeepout const& sludge = *ai::FindCreatureAuraKeepout(349, 12222);
+    std::vector<ai::StandLeashRingUnit> v;
+    for (int i = 0; i < 4; ++i)
+    {
+        ai::StandLeashRingUnit u;
+        u.x = cx + 0.8f * static_cast<float>(i % 2);
+        u.y = cy + 0.8f * static_cast<float>(i / 2);
+        u.z = cz;
+        u.keepout = sludge.keepoutRadius;
+        v.push_back(u);
+    }
+    return v;
+}
+
+static void TestStandLeashSludgePackInterceptAndRingClear()
+{
+    // Pure rows: the clear radius is the row's keep-out + 2 (10 yd for the sludge), and a point inside it is in the ring.
+    float const keepout = ai::FindCreatureAuraKeepout(349, 12222)->keepoutRadius;
+    CHECK(ai::StandLeashRingClearRadius(keepout) == keepout + ai::kStandLeashRingClearYd);
+    std::vector<ai::StandLeashRingUnit> const rings = SludgeRings(10.0f, 0.0f, 0.0f);
+    CHECK(ai::StandLeashInRing(10.0f + ai::StandLeashRingClearRadius(keepout) - 0.5f, 0.0f, rings));
+    CHECK(!ai::StandLeashInRing(10.0f + 0.8f + ai::StandLeashRingClearRadius(keepout) + 0.1f, 0.0f, rings) ||
+          ai::StandLeashInRing(10.0f, 0.0f, rings)); // (a point past every unit's clear radius is clear)
+    // A member on the stand 2.8 yd from a sludge (the rogue of run maro-sl4a-0956): the step-out point is clear of EVERY ring.
+    float ox = 0.0f, oy = 0.0f;
+    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, rings, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, rings));
+    for (ai::StandLeashRingUnit const& u : rings)
+        CHECK(std::sqrt((ox - u.x) * (ox - u.x) + (oy - u.y) * (oy - u.y)) >= ai::StandLeashRingClearRadius(u.keepout));
+    // A member already clear of every ring is not moved; no unit: not moved.
+    CHECK(!ai::StandLeashRingStepOutPoint(-20.0f, 0.0f, rings, ox, oy));
+    CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, {}, ox, oy));
+    // The meeting point: 10 yd in front of the stand toward the nearest ringed unit, z along the line; a unit nearer than 11 yd is met a
+    // yard short of it; one on the stand (no direction) is no meeting point.
+    float ix = 0.0f, iy = 0.0f, iz = 0.0f;
+    CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 5.0f, SludgeRings(25.0f, 0.0f, 9.0f), ix, iy, iz));
+    CHECK(std::fabs(ix - 10.0f) < 0.01f && std::fabs(iy) < 0.01f && std::fabs(iz - 6.6f) < 0.01f);
+    CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(6.0f, 0.0f, 0.0f), ix, iy, iz));
+    CHECK(std::fabs(ix - 5.0f) < 0.01f);
+    CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(1.5f, 0.0f, 0.0f), ix, iy, iz));
+    CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, {}, ix, iy, iz));
+
+    // The run: the tank 25 yd off the stand, the sludge pack engaged 14 yd in front of it. The walk goes to the meeting point, not the stand.
+    DungeonPlan plan = PatrolPullPlan();
+    plan.map = 349;
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    fight.engagedUnits[0].entry = 12222;
+    fight.engagedUnits[0].x = -12250.0f + 14.0f;
+    fight.engagedUnits[0].y = -1497.5f;
+    fight.engagedUnits[0].z = 132.8f;
+    CHECK(Tick(r, fight) == "walk Tanky -12240.0 -1497.5 132.8");
+    CHECK(r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 1);
+    // The tank at the meeting point is home: nothing is sent, and the point stays (latched) when the pack moves.
+    Facts home = fight;
+    home.leadX = -12240.0f;
+    home.engagedUnits[0].x = -12238.0f;
+    for (int i = 0; i < 8; ++i)
+        CHECK(Tick(r, home).empty());
+    CHECK(StandTankHoldKeeps(r) && CountEvents(r, "stand-pull-intercept") == 1);
+    // The same fight against a pack without a keep-out row: the walk goes to the stand as before.
+    Run plain = Start(&plan, 1);
+    CHECK(Tick(plain, calm) == "pullback 9");
+    Facts plainFight = fight;
+    plainFight.engagedUnits[0].entry = 14750;
+    CHECK(Tick(plain, plainFight) == "walk Tanky -12250.0 -1497.5 132.8");
+    CHECK(!plain.standHoldInterceptOn && CountEvents(plain, "stand-pull-intercept") == 0);
 }
 
 static void TestStandPullTankWalksBackToTheStandOnceEngaged()
@@ -73257,6 +73977,18 @@ int main()
     TestStandPullLeashReach();
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
+    TestStandPullLeashHoldsThePullWindow();
+    TestStandPullSupportWalkStaysClearOfIdlePacks();
+    TestStandLeashPhasesOfTheWindow();
+    TestStandLeashWindowNeverHoldsEmergencyRelease();
+    TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack();
+    TestStandLeashEmergencyReleaseFreesOnlyTheTank();
+    TestStandLeashPartialReadNeverEndsTheWindow();
+    TestStandLeashEveryMovementSourceEveryPhase();
+    TestStandLeashRouteGuardCoversEverySourceThatWalks();
+    TestStandLeashDestinationDetails();
+    TestStandLeashGuardedRouteObject();
+    TestStandLeashWindowEndsWhenThePackArrives();
     TestStandPullTankReachHoldsTheStand();
     TestStandChaseVetoGnomeregan170();
     TestStandChaseVetoOutlivesTheLeash();
@@ -73269,6 +74001,7 @@ int main()
     TestStandLeashGiveUpCountsEachUnitsHpOnce();
     TestStandLeashMembersFreeWhileTheLeadRoams();
     TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff();
+    TestStandLeashSludgePackInterceptAndRingClear();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();

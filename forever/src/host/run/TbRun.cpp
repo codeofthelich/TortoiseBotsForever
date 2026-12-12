@@ -3954,6 +3954,25 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
     return false;
 }
 
+bool StandLeashLeadOfMember(Player* member)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        if (!DungeonRun::StandLeashFor(rec->run).on)
+            return false;
+        return rec->leader == guid;
+    }
+    return false;
+}
+
 // gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank: the veto is the tank's own reach bound, a bound member
 // gets false). The key AiPlayerbot.DungeonRunStandPullLeash turns it off with the leash (key 0: no walk back, no hold, no chase
 // bound). A unit of the row's own is never vetoed (its spawn id is one the read resolved for the row, it walks in a

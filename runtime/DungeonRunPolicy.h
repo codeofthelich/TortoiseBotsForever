@@ -61,6 +61,7 @@
 #include "../ai/playerbot/policy/combat/RangedApproachPolicy.h"
 #include "../ai/playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "../ai/playerbot/policy/combat/StandPullLeashPolicy.h"
+#include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h" // StandHoldTargetPoint: the keep-out rows
 #include "../ai/playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "../ai/playerbot/policy/dungeon/NoMotionGuardPolicy.h"
 #include "../ai/playerbot/policy/dungeon/PartialRouteStallPolicy.h"
@@ -3577,8 +3578,11 @@ struct Run
     std::uint32_t standLeashWaitMs = 0;
     std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp
     bool standLeashReleased = false;      // the tank's hold is released (ai::kStandPullTankGiveUpMs of that)
+    bool standLeashArrived = false;       // dmn-r10: a unit of the pulled pack came within ai::kStandPullChaseYd of the stand (StandLeashAwayTick); ends the leash's pull window
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
     bool standLeashHpKnown = false;
+    struct StandLeashUnitProgress { bool seen = false; float x = 0.0f, y = 0.0f, z = 0.0f; std::uint32_t stoppedMs = 0; };
+    std::map<std::uint64_t, StandLeashUnitProgress> standLeashProgress; // dmn-r11: per engaged unit, where it stood last tick and for how long it has stood still (ai::StandLeashPackStoppedTick)
     std::uint32_t standLeashRoamMs = 0; // how long the lead bot has been past ai::kStandPullTankRoamYd (the pullback run is no roam)
     // #1016: the tank's hold at the stand of a stand-pull row's fight (StandTankHoldTick, armed by the row's pullback from the
     // stand, ArmStandTankHold). standHoldFightMs: the fight's clock from its first tick; standHoldEngagedMs: the time the pack
@@ -3592,6 +3596,9 @@ struct Run
     std::uint32_t standHoldEngagedMs = 0;
     bool standHoldKeeps = false;
     bool standHoldReleased = false;
+    bool standHoldInterceptOn = false;      // Maraudon 286: the tank's meeting point with a ringed pack (latched for the fight)
+    float standHoldInterceptX = 0.0f, standHoldInterceptY = 0.0f, standHoldInterceptZ = 0.0f;
+    bool standHoldEmergency = false;       // dmn-r12: the release was an emergency (tank hurt, a member hit or hurt), not the timeout, the distance or spent walks
     bool standHoldWalked = false;
     std::uint32_t standHoldWalkMs = 0;
     float standHoldWalkOrderAwayYd = 0.0f; // the tank's distance from the stand when this tick's walk was built
@@ -6230,8 +6237,10 @@ inline void ResetStep(Run& r)
     r.standLeashRoamMs = 0;
     r.standLeashAwayMs = 0;
     r.standLeashReleased = false;
+    r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
+    r.standLeashProgress.clear();
     r.standHoldStep = static_cast<std::size_t>(-1);
     r.standHoldFought = false;
     r.standHoldWaitMs = 0;
@@ -6239,6 +6248,8 @@ inline void ResetStep(Run& r)
     r.standHoldEngagedMs = 0;
     r.standHoldKeeps = false;
     r.standHoldReleased = false;
+    r.standHoldEmergency = false;
+    r.standHoldInterceptOn = false;
     r.standHoldWalked = false;
     r.standHoldWalkMs = 0;
     r.standHoldWalkAwayYd = 0.0f;
@@ -16377,8 +16388,10 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
         r.standLeashRoamMs = 0;
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
+        r.standLeashArrived = false;
         r.standLeashHpSum = 0;
         r.standLeashHpKnown = false;
+        r.standLeashProgress.clear();
         return;
     }
     if (r.standLeashOn)
@@ -16397,8 +16410,10 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     r.standLeashRoamMs = 0;
     r.standLeashAwayMs = 0;
     r.standLeashReleased = false;
+    r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
+    r.standLeashProgress.clear();
 }
 
 // The tank's give-up (lead 12-06, after dme-10b): its hold at the stand (ai::StandPullTankReach) waits for the pulled units to
@@ -16426,8 +16441,33 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
             nearestEntry = u.entry;
         }
     };
+    // dmn-r11 (Codex r12 medium, r13 high): every engaged unit of the pulled pack keeps its own approach record; the pack is at the stand
+    // only when ALL of them are settled (within the chase edge, or stopped): one stationary caster beside a melee unit still walking in,
+    // or one fast add at the edge beside a unit still crossing a ramp, keeps the window open.
+    bool haveEngaged = false;
+    bool allSettled = true;
+    std::map<std::uint64_t, Run::StandLeashUnitProgress> progress;
     for (const UnitFact& u : f.engagedUnits)
+    {
         note(u);
+        if (u.guid && u.hostile)
+        {
+            haveEngaged = true;
+            Run::StandLeashUnitProgress p;
+            auto const old = r.standLeashProgress.find(u.guid);
+            if (old != r.standLeashProgress.end())
+                p = old->second;
+            float const d = ai::PlanDistance(u.x, u.y, u.z, r.standLeashX, r.standLeashY, r.standLeashZ);
+            float const moved = p.seen ? ai::PlanDistance(u.x, u.y, u.z, p.x, p.y, p.z) : 0.0f;
+            bool const stopped = ai::StandLeashPackStoppedTick(moved, p.seen, p.stoppedMs, dt); // every unit's record runs every tick
+            p.seen = true;
+            p.x = u.x; p.y = u.y; p.z = u.z;
+            if (!ai::StandLeashUnitSettled(d, stopped))
+                allSettled = false;
+            progress[u.guid] = p;
+        }
+    }
+    r.standLeashProgress.swap(progress);
     for (const UnitFact& u : f.partyAttackers)
         note(u);
     for (const MemberFact& m : f.members)
@@ -16440,10 +16480,18 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
         return;
     if (nearest <= ai::kStandPullChaseYd)
     {
+        // The nearest unit within the edge resets the tank's give-up; it ends the party's window only with the whole pack settled (or, with
+        // no engaged unit listed, as before: the nearest hostile of any list).
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
+        if (f.engagedRead && (!haveEngaged || allSettled)) // Codex r17: a partial combat read is "unknown": keep waiting (the 20 s cap still ends it)
+            r.standLeashArrived = true; // dmn-r10: the pulled pack is at the stand: the leash's pull window is over (latched for the fight)
         return;
     }
+    // dmn-r11 (Opus F3): a pack that stopped short of the edge (casters at their range, terrain) is at the stand too: the window ends
+    // when every engaged unit is settled, so the join delay and the tank's reach do not wait out the 20 s cap for units that will not come.
+    if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)
+        r.standLeashArrived = true; // the tank's own give-up below (20 s) is a separate clock and still runs
     if (r.standLeashReleased)
         return;
     if (hurt)
@@ -16481,8 +16529,10 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
         r.standLeashRoamMs = 0;
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
+        r.standLeashArrived = false;
         r.standLeashHpSum = 0;
         r.standLeashHpKnown = false;
+        r.standLeashProgress.clear();
     };
     // The lead bot's own shot walk takes it off the stand (DME 12-08 seq 25: 11.9 yd) and its fight is still the stand's: only
     // a lead bot dragged past ai::kStandPullTankRoamYd ends the leash (before r5: kHoldReturnYd, 8 yd, which the shot walk passed),
@@ -16496,7 +16546,8 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.standLeashX, r.standLeashY, r.standLeashZ) > ai::kStandPullTankRoamYd)
     {
         r.standLeashRoamMs += dt;
-        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs)
+        // A tank freed by an emergency release roams by design: its fight is still the stand's (the members hold the edge) until it ends.
+        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs && !(r.standHoldReleased && r.standHoldEmergency && r.standHoldStep == r.standLeashStep))
         {
             drop();
             return;
@@ -16599,6 +16650,8 @@ inline void ClearStandTankHold(Run& r)
     r.standHoldEngagedMs = 0;
     r.standHoldKeeps = false;
     r.standHoldReleased = false;
+    r.standHoldEmergency = false;
+    r.standHoldInterceptOn = false;
     r.standHoldWalked = false;
     r.standHoldWalkMs = 0;
     r.standHoldWalkAwayYd = 0.0f;
@@ -16654,6 +16707,55 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
 // and its distance from the stand). Then, with AiPlayerbot.DungeonRunStandPullLeash, a tank off the stand is walked back to it once
 // the pack is engaged and the party has joined (StandHoldPartyJoined), and the host keeps its run hold there (StandTankHoldKeeps) until a release. The hold goes with the fight's end,
 // the step's change, a dead lead bot, or a pull that drew no fight in kPullNoFightMs. True when this tick sends the walk (`order`).
+// Maraudon orange step 286: where the tank holds. The stand, or (a pack with a creature keep-out row engaged) the point
+// kStandHoldInterceptYd in front of it toward the nearest ringed unit, latched for the fight: the pack stops at the tank there, and the
+// members held within kStandPullHoldYd of the stand stay out of the rings. Logged once.
+inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)
+{
+    x = st.x;
+    y = st.y;
+    z = st.z;
+    if (r.standHoldInterceptOn)
+    {
+        x = r.standHoldInterceptX;
+        y = r.standHoldInterceptY;
+        z = r.standHoldInterceptZ;
+        return;
+    }
+    if (!r.plan)
+        return;
+    std::vector<ai::StandLeashRingUnit> ringed;
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        if (!u.guid || !u.hostile)
+            continue;
+        ai::CreatureAuraKeepout const* const row = ai::FindCreatureAuraKeepout(r.plan->map, u.entry);
+        if (!row)
+            continue;
+        ai::StandLeashRingUnit ru;
+        ru.x = u.x;
+        ru.y = u.y;
+        ru.z = u.z;
+        ru.keepout = row->keepoutRadius;
+        ringed.push_back(ru);
+    }
+    float ix = 0.0f, iy = 0.0f, iz = 0.0f;
+    if (!ai::StandHoldInterceptPoint(st.x, st.y, st.z, ringed, ix, iy, iz))
+        return;
+    r.standHoldInterceptOn = true;
+    r.standHoldInterceptX = ix;
+    r.standHoldInterceptY = iy;
+    r.standHoldInterceptZ = iz;
+    x = ix;
+    y = iy;
+    z = iz;
+    Run::EventNote event;
+    event.name = "stand-pull-intercept";
+    event.why = "stand pull: the pack carries a creature keep-out row: the tank meets it at " + StandHoldPoint(ix, iy, iz) + ", " +
+        std::to_string(static_cast<int>(ai::kStandHoldInterceptYd)) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
+    r.runEvents.push_back(event);
+}
+
 inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     r.standHoldKeeps = false;
@@ -16731,6 +16833,9 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     r.standHoldMemberHitMs = memberHit ? r.standHoldMemberHitMs + dt : 0;
     if (why.empty() && memberHit && r.standHoldMemberHitMs >= kStandHoldMemberHitMs)
         why = hitName + " has had attackers for " + std::to_string(kStandHoldMemberHitMs / 1000) + " s";
+    // Codex r17: only these four are emergencies (the members keep the stand-edge leash while the tank is let go); the timeout and the
+    // tank's distance are routine: the fight leaves the stand, and the members' leash goes with the hold.
+    bool const emergency = !why.empty();
     if (why.empty() && r.standHoldEngagedMs >= kStandHoldFightMaxMs)
         why = "the fight has run " + std::to_string(kStandHoldFightMaxMs / 1000) + " s";
     if (why.empty() && away > kStandHoldBackMaxYd)
@@ -16738,6 +16843,7 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     if (!why.empty())
     {
         r.standHoldReleased = true;
+        r.standHoldEmergency = emergency;
         Run::EventNote event;
         event.name = "stand-pull-tank-hold-lifted";
         event.why = "stand pull: the tank is let go of the stand: " + why;
@@ -16752,15 +16858,19 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     r.standHoldKeeps = true;
     // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
     // none to keep. By design: the stand leash's own reach rules hold the party, and the tank may roam this far (accepted leash design).
-    if (away <= kHoldReturnYd)
+    // Maraudon 286: the hold point is the stand, or the meeting point in front of it against a pack with a keep-out row.
+    float hx = st->x, hy = st->y, hz = st->z;
+    StandHoldTargetPoint(r, f, *st, hx, hy, hz);
+    float const holdAway = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, hx, hy, hz);
+    if (holdAway <= kHoldReturnYd)
         return;
     if (r.standHoldWalked && r.runMs - r.standHoldWalkMs < kRunWalkStallMs)
         return;
     // Each walk is an ordinary `come` (a reset of the bot's AI and targets): a tank that is making way back (nearer the stand by
     // kStandHoldProgressYd since the last walk or the last look) is left to walk; a second walk goes out only for a stalled tank.
-    if (r.standHoldWalked && away <= r.standHoldWalkAwayYd - kStandHoldProgressYd)
+    if (r.standHoldWalked && holdAway <= r.standHoldWalkAwayYd - kStandHoldProgressYd)
     {
-        r.standHoldWalkAwayYd = away;
+        r.standHoldWalkAwayYd = holdAway;
         r.standHoldWalkMs = r.runMs;
         return;
     }
@@ -16778,10 +16888,10 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         return;
     }
     // The walk is only built here: StandHoldWalkCommit sends it when nothing else of the tick sent an order, so the rest of the tick runs.
-    r.standHoldWalkOrder = WalkOrder(f.carrier, st->x, st->y, st->z);
-    r.standHoldWalkOrderAwayYd = away;
-    r.standHoldWalkWhy = "stand pull: the pack is engaged and the tank stands " + Num(away) + " yd from the stand: walking it back to " +
-        StandHoldPoint(st->x, st->y, st->z);
+    r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);
+    r.standHoldWalkOrderAwayYd = holdAway;
+    r.standHoldWalkWhy = "stand pull: the pack is engaged and the tank stands " + Num(holdAway) + " yd from " + (r.standHoldInterceptOn ? "its meeting point" : "the stand") +
+        ": walking it back to " + StandHoldPoint(hx, hy, hz);
 }
 
 // The walk back StandTankHoldTick built this tick goes out when no other order of the tick took the tick's one slot (Tick, after the body).
@@ -16856,10 +16966,20 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     l.z = r.standLeashZ;
     l.fightMs = r.standLeashFightMs;
     l.tankReleased = r.standLeashReleased;
+    l.packArrived = r.standLeashArrived;
     // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
     // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
     // ... and while a sight pull has the party out of the stand's line of sight: the leash would walk the ranged members back toward the shooters.
-    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased || LosPullKeepsHold(r);
+    // An emergency release (a member hit, the tank low, a party add: standHoldReleased) frees the TANK's hold only: the members keep the
+    // stand-edge leash while the tank is let go and roams, so a member being hit fights at the stand and never runs from it (Maraudon
+    // orange step 286, 12-12: the healer left heal range for 24 -> 38 yd and the party wiped). The roam and the tank give-up still
+    // suspend them when no emergency freed the tank.
+    bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;
+    bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;
+    // Codex r17: a ROUTINE release (the fight's timeout, the tank too far off the stand, spent or refused walks) means the fight has left the
+    // stand: the members' leash goes with the hold in the same tick, so they follow and fight with the tank.
+    bool const routineRelease = holdReleased && !r.standHoldEmergency;
+    l.membersSuspended = routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r);
     return l;
 }
 

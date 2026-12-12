@@ -53,6 +53,10 @@ bool UnitIsFleeing(Unit* unit);
 // run table with no lock: the table is written only by the world thread while every map is idle (see the top of this file).
 bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
 
+// dmn-r9c: whether `member` is the lead bot of the running run whose stand-pull leash StandLeashOfMember hands out (that run's
+// tank, whatever its role): the pull window's safe-distance walk is its to make. False: no such run, or no leash. Same lock-free
+// read as StandLeashOfMember.
+bool StandLeashLeadOfMember(Player* member);
 // gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank): the row's stand and the next pull/boss rows of its leg
 // (DungeonRun::StandChaseVetoFor), the outer bound on the tank's reach for the whole step (StandChaseVetoedUnit), for one target. False: no
 // running run, the player is not its lead bot (the veto is the tank's own), the row's pullback did not go out from the stand this step,

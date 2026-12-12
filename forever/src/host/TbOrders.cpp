@@ -93,6 +93,9 @@
 
 // #945 r5: ReachTargetActions.cpp (the stand-pull leash's per-tick supervision, SuperviseStandLeash below).
 namespace ai { bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); }
+// dmn-r10: the one stand-leash policy's per-tick supervision (ReachTargetActions.cpp, GenericActions.cpp).
+namespace ai { bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z); bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
+              bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z); bool StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot); }
 // #1088 r4: ReachTargetActions.cpp (the party walks' live-mine-ring check, asked by PartyWalkAllowed below).
 namespace ai { bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z); }
 
@@ -606,7 +609,7 @@ bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)
     Player* const bot = ai ? ai->GetBot() : nullptr;
     if (!bot || !sPlayerbotAIConfig.avoidCreatureAuras)
         return true;
-    return !PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false) &&
+    return !ai::StandLeashEndRinged(ai, wx, wy, wz) &&
         !ai::StandPullWalkEntersMineRing(bot, wx, wy, wz);
 }
 
@@ -693,6 +696,19 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     // Nobody is walked mid-cast (a walk cancels it): a caster is moved in the gap between two casts.
     if (bot->IsNonMeleeSpellCast(false, false, true))
         return false;
+    // Maraudon 286: a leashed member inside a ringed unit's clear radius (keep-out + 2 yd) steps out first, healer included (a ring's
+    // damage outweighs the heal-reach walk below), through the same walk checks as the walk back.
+    if (ai::StandLeashRingStepOut(ai, bot, wx, wy, wz))
+    {
+        if (!PartyWalkAllowed(ai, wx, wy, wz) || ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz))
+            return false;
+        MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+        if (!ai::StandLeashWalkBackRemember(ai, bot)) // Codex r18: the core's launched route is read first; a failing one is stopped (hold in place)
+            return false;
+        RecordGuardedPartyWalk(bot, wx, wy, wz);
+        sLog.outString("TortoiseBots: the stand-pull leash steps %s out of a keep-out ring (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
+        return true;
+    }
     if (!ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
         return false;
     // A healer is not sent where it could not reach or see the tank (the heal reach walks it to the tank; a walk back and a
@@ -712,7 +728,12 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     }
     if (!PartyWalkAllowed(ai, wx, wy, wz))
         return false;
+    // Codex r15: the walk back takes the idle-pack route guard like every other walk of a member under the leash.
+    if (ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz))
+        return false;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    if (!ai::StandLeashWalkBackRemember(ai, bot))
+        return false;
     RecordGuardedPartyWalk(bot, wx, wy, wz);
     sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
     return true;
@@ -728,7 +749,11 @@ void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)
         return;
     if (!PartyWalkAllowed(ai, wx, wy, wz))
         return;
+    if (ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz)) // Codex r15: the same idle-pack route guard
+        return;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    if (!ai::StandLeashWalkBackRemember(ai, bot))
+        return;
     RecordGuardedPartyWalk(bot, wx, wy, wz);
     sLog.outString("TortoiseBots: the fight tether walks %s back inside the bound (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
@@ -2022,6 +2047,10 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // #1116 f2: a leash or tether walk under way is checked again for a ring that appeared on it, and stopped before the member
     // enters one. It runs before the two supervise calls, so a walk they send this tick is the record they make below.
     RecheckGuardedPartyWalk(bot, ai);
+    // dmn-r10: the guarded support route is the spline the guard read; a spline that took its place (a generator's re-path, a later move) is
+    // read by the same guard before it walks on, and a pet on a unit the leash holds it from is recalled.
+    ai::StandLeashRouteSupervise(ai, bot);
+    ai::StandLeashPetSupervise(ai, bot);
     // #945: a member past the stand-pull leash's edge is walked back inside it.
     bool const leashWalked = SuperviseStandLeash(bot, ai);
     // #1049: ... and one past the fight tether's bound (the tank's, or the stand's) when the leash left it alone this tick.

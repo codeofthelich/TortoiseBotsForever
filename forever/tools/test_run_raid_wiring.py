@@ -315,6 +315,11 @@ def check_boundaries():
                "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
                "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
                "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h",
+               # The pull window's queued safe-distance walk rechecks the hold inside the wait action that would dispatch it,
+               # so that action changes with the window.
+               "ai/playerbot/strategy/actions/WaitForAttackAction.cpp",
+               # The window's exemption is the wait multiplier, which lives in the combat strategy beside ShouldWait.
+               "ai/playerbot/strategy/generic/CombatStrategy.cpp",
                # The stand-pull leash and the fight tether (#945/#1049) are that feature's own engine code: its leash and tether
                # policies, the run-to-AI bridge, the reach that asks them, the ranged approach whose firing point the bound
                # constrains, and the hunter's kite landing behind the bound.

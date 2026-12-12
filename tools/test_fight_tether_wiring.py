@@ -135,7 +135,7 @@ class FightTetherWiringTest(unittest.TestCase):
         # (the pulled sludge pack sat on the stand), and the decision is the policy's, with the toggle read at the call site.
         walk = body(ORDERS, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)")
         self.assertIn("sPlayerbotAIConfig.avoidCreatureAuras", walk)
-        self.assertIn("PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false)", walk)
+        self.assertIn("ai::StandLeashEndRinged(ai, wx, wy, wz)", walk)
         # #1088 r4 (with #1083): the same gate asks the live proximity mine's ring (the leash's one check, exported in the reach
         # header), so a leash walk re-picked by its own sight fallback is refused too.
         self.assertIn("ai::StandPullWalkEntersMineRing(bot, wx, wy, wz)", walk)
@@ -143,7 +143,7 @@ class FightTetherWiringTest(unittest.TestCase):
         held = verdict.index("facts.bx : wx")
         self.assertIn("StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged)", verdict)
         self.assertLess(held, verdict.index("StandPullRingVerdict("))          # the hold reads where the member stands ...
-        self.assertIn("EndPointRinged(ai, here ? facts.bx : wx", verdict)        # ... the walks read the point they head for
+        self.assertIn("StandLeashEndRinged(ai, here ? facts.bx : wx", verdict)        # ... the walks read the point they head for
         self.assertIn("return 0;", verdict[verdict.index("StandPullRingVerdict("):])  # Free: the member is released
         # The walk-back is still asked before any point move, and the ring check needs no timer of its own.
         for fn in (verdict, walk):
@@ -153,7 +153,7 @@ class FightTetherWiringTest(unittest.TestCase):
         # point is a walk that makes no headway (the direct walk and the backoff still engage), but it must not hold a target for a
         # move that never happens.
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
-        ring = sup.index("EndPointRinged(ai, wx, wy, wz, nullptr, false)")
+        ring = sup.index("ai::StandLeashEndRinged(ai, wx, wy, wz)")
         self.assertLess(sup.index("FightTetherNoteWalkHeadway("), ring)
         self.assertLess(ring, sup.index("FightTetherHoldTarget("))
 
@@ -163,7 +163,7 @@ class FightTetherWiringTest(unittest.TestCase):
         # ring is refused and sets no 8 s target hold.
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
         veto = sup.index("StandPullWalkEntersMineRing(bot, wx, wy, wz)")
-        self.assertIn("EndPointRinged(ai, wx, wy, wz, nullptr, false)) ||", sup[veto - 200:veto])
+        self.assertIn("ai::StandLeashEndRinged(ai, wx, wy, wz)) ||", sup[veto - 200:veto])
         self.assertIn("return false;", sup[veto:veto + 80])
         self.assertLess(sup.index("FightTetherNoteWalkHeadway("), veto)
         self.assertLess(veto, sup.index("FightTetherHoldTarget("))
@@ -239,7 +239,7 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("if (hazardAtMember || !ShortenOutOfHazards(ai, bot, tether, m, wx, wy, wz)", sup)
         shorten = sup.index("ShortenOutOfHazards(ai, bot, tether, m, wx, wy, wz")
         # The ring and live-mine veto runs on the shortened point, and the target hold only after a walk is really made.
-        for later in ("EndPointRinged(ai, wx, wy, wz, nullptr, false)", "StandPullWalkEntersMineRing(bot, wx, wy, wz)",
+        for later in ("ai::StandLeashEndRinged(ai, wx, wy, wz)", "StandPullWalkEntersMineRing(bot, wx, wy, wz)",
                       "FightTetherHoldTarget("):
             self.assertLess(shorten, sup.index(later))
         # Every hazard covering the end proposes its own edge, and a point still covered by any hazard is passed over: two fires
