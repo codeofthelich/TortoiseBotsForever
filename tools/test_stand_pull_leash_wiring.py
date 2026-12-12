@@ -79,8 +79,8 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # #949 review H1: the run's give-up (tankReleased) and the members' suspension are fields of the leash the run builds
         # (StandLeashFor); the bridge hands the leash whole to every reader, never field by field (a copy of x/y/z/fightMs alone
         # left the release in the run: it logged `hold released` while the tank kept holding).
-        self.assertIn("l.tankReleased = r.standLeashReleased;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
-        self.assertIn("l.membersSuspended =", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
+        self.assertIn("l.tankReleased = r.standLeashReleased;", body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor("))
+        self.assertIn("l.membersSuspended =", body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor("))
         bridge = body(RUN, "bool StandLeashOfMember(")
         self.assertIn("out = leash;", bridge)
         self.assertNotRegex(bridge, r"fightMs\s*=")
@@ -158,7 +158,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("rec->chaseRowOwn.count(target->GetGUID())", fn)
         self.assertIn("DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, rowSurvivor,", fn)
         self.assertIn("DungeonRun::KeepChaseOwnSpawns(rec.run, f);", FACTS)
-        store = body(RUN_POLICY, "inline void KeepChaseOwnSpawns(", "\n}\n")
+        store = body(RUN_POLICY, "TB_RUN_FN void KeepChaseOwnSpawns(", "\n}\n")
         self.assertIn("r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);", store)
         self.assertIn("r.standChaseOwnFormations = std::move(f.standPullOwnFormations);", store)
         self.assertIn("r.standChaseOwnStep = r.step;", store)
@@ -197,13 +197,13 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # would refuse the tank the approach to the row's ordered pull: it is off until the party is in the fight on this step.
         fn = body(FACTS, "bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* report)", "\n}\n")
         self.assertIn("DungeonRun::KeepChaseFightStarted(rec.run, f);", fn)
-        keep = body(RUN_POLICY, "inline void KeepChaseFightStarted(", "\n}\n")
+        keep = body(RUN_POLICY, "TB_RUN_FN void KeepChaseFightStarted(", "\n}\n")
         self.assertIn("if (f.anyInCombat)", keep)
         self.assertIn("r.standChaseFightStep = r.step;", keep)
-        veto = body(RUN_POLICY, "inline ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
+        veto = body(RUN_POLICY, "TB_RUN_FN ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
         self.assertIn("r.standChaseFightStep != r.step", veto)
         self.assertNotIn("standLeashFought", veto)  # the marker outlives the leash it armed the veto with
-        reset = body(RUN_POLICY, "inline void ResetStep(", "\n}\n")
+        reset = body(RUN_POLICY, "TB_RUN_FN void ResetStep(", "\n}\n")
         self.assertIn("r.standChaseFightStep = static_cast<std::size_t>(-1);", reset)
 
     def test_sight_helper_uses_the_compat_line_of_sight(self):
@@ -512,7 +512,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_the_run_latches_the_arrival_and_resets_it_with_the_leash(self):
         self.assertIn("r.standLeashArrived = true;", RUN_POLICY)
         self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 4)  # ResetStep, ArmStandLeash x2, StandLeashTick drop
-        fn = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(const Run& r)")
+        fn = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("l.packArrived = r.standLeashArrived;", fn)
         away = body(RUN_POLICY, "inline void StandLeashAwayTick(")
         self.assertIn("if (nearest <= ai::kStandPullChaseYd)", away)
@@ -739,7 +739,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_emergency_release_frees_only_the_tank(self):
         # Maraudon orange step 286: members keep the stand-edge leash when the tank hold is lifted by an emergency.
-        leash = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(const Run& r)")
+        leash = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;", leash)
         self.assertIn("routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
         self.assertIn("bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;", leash)

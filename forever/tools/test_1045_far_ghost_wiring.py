@@ -27,7 +27,7 @@ class FarGhostWiring(unittest.TestCase):
         self.assertIn("EngagedPlanBoss(r, f)", rule)
         self.assertIn("r.ghostRescues.push_back(name)", rule)
         # who the rescue owns: far non-sentinel dead bodies of a bot-only party (an unread member slot defers), tries left
-        owned = policy[policy.index("inline std::vector<std::string> FarRescueOwned("):start]
+        owned = policy[policy.index("TB_RUN_FN std::vector<std::string> FarRescueOwned("):start]
         self.assertIn("f.unreadMemberSlots != 0", owned)
         self.assertIn("f.raid.on", owned)
         self.assertIn("corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd", owned)

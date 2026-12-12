@@ -158,7 +158,7 @@ class LosPullWiringTest(unittest.TestCase):
         for caller in (body(STANDS, "void SearchLosPoint("), body(STANDS, "bool LosPointStillClear(")):
             self.assertLess(caller.index("ReadLosFollowers(lead, followers);"),
                             caller.index("ReadLosIdleHostiles(lead, run, followers, idle);"))
-        idle = body(POLICY, "inline bool LosIdleCounts(")
+        idle = body(POLICY, "TB_RUN_FN bool LosIdleCounts(")
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", idle)   # the point's own reach, outer ring included
         self.assertIn("kLosPullMaxPathYd + kLosPullPathIdleYd", idle)     # the lead and every follower
         self.assertIn("for (const PathPoint& f : followers)", idle)
@@ -217,7 +217,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
     def test_a_late_settlement_of_the_sight_move_is_no_pause(self):
         self.assertIn("losMoveOrder", POLICY)
-        refused = body(POLICY, "inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)")
+        refused = body(POLICY, "TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)")
         i = refused.index("if (!r.losMoveOrder.empty() && order == r.losMoveOrder)")
         self.assertIn("return;", refused[i:i + 250])
         go = refused.index("r.losPhase == LosPullPhase::Go && !r.losOrder.empty()")
@@ -341,7 +341,7 @@ class LosPullWiringTest(unittest.TestCase):
         rollback = body(ORDERS, "void ReleaseLosStragglerHold(Player* bot)")
         self.assertIn("DungeonRun::SightHoldExit::RefusedMove", rollback)
         # The table restores the movement for that exit in a fight too: the move never went out, so nothing may change for the rest of the fight.
-        table = POLICY[POLICY.index("inline bool SightHoldExitRestoresMovement("):]
+        table = POLICY[POLICY.index("TB_RUN_FN bool SightHoldExitRestoresMovement("):]
         self.assertIn("case SightHoldExit::PullEnd: return !inCombat;", table[:900])
         self.assertIn("default: return true;", table[:900])
 
