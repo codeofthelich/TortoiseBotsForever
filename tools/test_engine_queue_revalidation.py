@@ -185,6 +185,8 @@ class SourceWiringTest(unittest.TestCase):
         mark = function_body(QUEUE_CPP.read_text(), "void Queue::MarkLoan(")
         self.assertIn("info.onLoan", mark)
         self.assertIn("entry->getRelevance() != pushedRelevance", mark)
+        # A created entry stands for the chain's own request whatever rank it took: the loan is marked even below it.
+        self.assertNotIn("pushedRelevance > ownRelevance", mark)
         queue_push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         self.assertIn("(action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit))\n        basket->restoreLent();",
                       queue_push)
@@ -342,9 +344,9 @@ class SimQueue:
         if (info and info["on_loan"]) or basket.lent or basket.origin not in CHAINS or basket.relevance != relevance:
             return
         if info is None or not info["chain"]:
-            if relevance > own_relevance:
-                basket.own_relevance, basket.own_event, basket.own_tick = own_relevance, own_event, self.tick
-                basket.lent, basket.lent_tick, basket.rank_tick = True, self.tick, self.tick
+            # created or first on the chain's own state: it carries the loan whatever rank it took
+            basket.own_relevance, basket.own_event, basket.own_tick = own_relevance, own_event, self.tick
+            basket.lent, basket.lent_tick, basket.rank_tick = True, self.tick, self.tick
         elif relevance > info["relevance"]:
             basket.own_relevance, basket.own_event, basket.own_tick = info["relevance"], info["event"], self.tick
             basket.lent, basket.lent_tick, basket.rank_tick = True, self.tick, self.tick
@@ -716,6 +718,26 @@ class CarriedBasketTest(unittest.TestCase):
         sim.push("reach melee", 30, PREREQUISITE, event="cast target")
         self.assertEqual((entry.relevance, entry.event), (50, "new target"))
         self.assertEqual((entry.own_relevance, entry.own_event), (30, "cast target"))
+
+    def test_borrowed_retry_below_the_fallback_still_carries_the_loan(self):
+        """A retry whose rank a multiplier cut below the chain's own rank still carries the loan: the sweep restores
+        the chain's own rank and event instead of leaving the borrowed payload past its tick."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        entry = sim.baskets[0]
+        own_relevance, own_event = entry.own_relevance, entry.own_event
+        sim.pop("pull action")                                              # popped at the lent rank
+        sim.push_from_loan("pull action", 5, AGAIN, "lent", own_relevance, own_event)  # cut to 5 by a multiplier
+        retry = sim.baskets[0]
+        self.assertEqual((retry.relevance, retry.event), (5, "lent"))
+        self.assertTrue(retry.lent, "the retry still stands for the chain's own request")
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        self.assertEqual((retry.relevance, retry.event), (10, "chain"))
 
     def test_lent_priority_ends_with_the_lender(self):
         """Codex r4: a cleanup ranked between the chain (10) and the trigger's refresh (30) runs first once the

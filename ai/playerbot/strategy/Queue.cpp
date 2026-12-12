@@ -210,11 +210,11 @@ void Queue::MarkLoan(QueuePushInfo const& info, float pushedRelevance, float own
     // chain's or trigger's and is not ours to put on loan.
     if (entry->isLent() || !IsChainOrigin(entry->getOrigin()) || entry->getRelevance() != pushedRelevance)
         return;
+    // An entry this push created or first put on the chain's own state stands for the chain's own request whatever rank
+    // it ranked at: a retry a multiplier cut below that rank still carries the loan, or the borrowed event would stay
+    // past the tick that lent it.
     if (info.created || !info.priorChain)
-    {
-        if (pushedRelevance > ownRelevance)
-            entry->markLoan(ownRelevance, ownEvent, tick);
-    }
+        entry->markLoan(ownRelevance, ownEvent, tick);
     else if (info.raised)
         entry->markLoan(info.priorRelevance, info.priorEvent, tick);
 }
