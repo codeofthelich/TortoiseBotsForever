@@ -7,6 +7,10 @@
 # row of the plan to this list by point: every move point is listed, none over 5 yd (leg and seq only say where it was probed).
 # Every hop between two consecutive move rows of a leg (and from the leg's first row to its second) was also planned with
 # Planner.PathTo: all complete, the path ending within the row's off_yd of its point. Regenerate it after any change to a move row.
+# 2026_12_12_87 (ramp_patrols_first) adds three stands to leg 1 - S1 414.0 336.5 2.9 (off 0.07, mesh 2.97), S2a 393.25 330.0 5.57
+# (off 0.08) and S2b 393.3 324.0 8.17 (off 0.03) - and all five new hops are complete, at most 1.01x their straight line:
+# 405.93 333.93 2.87 (group 7's pull point) -> S1 8.5 yd (8.5), S1 -> 393.6 336.533 2.971 20.4 yd (20.4), 393.067 336.0 2.971 ->
+# S2a 6.5 yd (6.5), S2a -> S2b 6.5 yd (6.5), S2b -> 393.333 320.0 9.905 4.4 yd (4.4).
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
@@ -57,6 +61,7 @@
 1	5	move	439.642	134.562	-2.499	0.40	-2.10
 1	7	move	458.133	152.8	4.038	0.00	4.04
 1	8	move	460.8	156.0	4.038	0.00	4.04
+1	16	move	414.0	336.5	2.97	0.07	2.97
 1	16	move	400.0	336.267	2.971	0.00	2.97
 1	17	move	393.6	336.533	2.971	0.00	2.97
 1	18	move	393.067	336.0	2.971	0.00	2.97
@@ -64,7 +69,9 @@
 1	20	move	393.6	315.467	11.238	0.00	11.24
 1	21	move	413.26	310.47	11.24	0.00	11.24
 1	21	move	420.0	322.0	15.238	0.00	15.24
+1	23	move	393.25	330.0	5.57	0.08	5.57
 1	23	move	420.0	322.0	15.238	0.00	15.24
+1	25	move	393.3	324.0	8.17	0.03	8.17
 1	25	move	420.0	322.0	15.238	0.00	15.24
 1	23	move	423.467	280.533	11.238	0.00	11.24
 1	24	move	422.133	277.333	13.105	0.00	13.10
