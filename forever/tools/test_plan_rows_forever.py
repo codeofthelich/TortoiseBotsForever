@@ -5006,9 +5006,9 @@ def test_blackrock_depths_r5_1212():
     after_counts, before_counts = collections.Counter(errs), collections.Counter(base_errs)
     print(f'  brd r5 clearance items: after {len(errs)} ({len(after_counts)} texts), before {len(base_errs)} '
           f'({len(before_counts)} texts)')
-    for text in sorted(set(after_counts) | set(before_counts)):
-        if after_counts[text] != before_counts[text]:
-            print(f'  brd r5 clearance {before_counts[text]}->{after_counts[text]}: {text}')
+    for finding in sorted(set(after_counts) | set(before_counts)):
+        if after_counts[finding] != before_counts[finding]:
+            print(f'  brd r5 clearance {before_counts[finding]}->{after_counts[finding]}: {finding}')
     for leg in (1, 9):
         hist = collections.Counter(int(m.group(1)) for e in errs if (m := re.match(rf'leg {leg} seq (\d+) ', e)))
         base_hist = collections.Counter(int(m.group(1)) for e in base_errs if (m := re.match(rf'leg {leg} seq (\d+) ', e)))
@@ -5032,9 +5032,7 @@ def test_blackrock_depths_r5_1212():
         detail = '' if first is None else ' ' + str({c: (again.get(first, {}).get(c), rows.get(first, {}).get(c))
                                                     for c in set(again.get(first, {})) | set(rows.get(first, {}))
                                                     if again.get(first, {}).get(c) != rows.get(first, {}).get(c)})
-        problems.append(f'the migration run twice on the base plan writes other rows: {row_diff[:2]} {unit_diff[:2]}{detail}'
-                        f' [text {len(text)} chars, {text.count("UPDATE")} updates, before {len(before)} rows, '
-                        f'first {_split_sql_statements(text)[0][:40]!r}]')
+        problems.append(f'the migration run twice on the base plan writes other rows: {row_diff[:2]} {unit_diff[:2]}{detail}')
     widths = world_varchar_widths()
     for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)", text, re.S):
         cols = [c.strip(' `') for c in m.group(2).split(',')]
