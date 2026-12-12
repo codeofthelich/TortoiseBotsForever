@@ -46861,6 +46861,36 @@ static void TestDecideStandPullTable()
         CHECK(DecideStandPull(f).verdict == V::Pause);
         CHECK(DecideStandPull(f).why == StandPullWhy::OwnWait);
     }
+    // r11: the time a held pass spent stays out of the target's own wait after the target leaves the shot: the row does not
+    // charge it back on the first tick the shot is gone (the blocker still there), and its own clock still ends the wait.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InSight; // out of shot now, the blocker holding it still
+        f.kind = StandPullKind::Gate;
+        f.blocked = true;
+        f.blockerBounded = false;
+        f.capMs = hard;  // raised while the pass was held, never lowered
+        f.heldMs = 400000;
+        f.otherMs = 400000;
+        f.rowMs = 700000; // 700 s on the row clock: 300 s of its own wait, 400 held
+        StandPullDecision d = DecideStandPull(f);
+        CHECK(d.verdict == V::Wait);
+        CHECK(d.waitedMs == 300000); // the held 400 s are no part of its wait
+        f.rowMs = 999999;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = 1000000; // 600 s of its own wait
+        d = DecideStandPull(f);
+        CHECK(d.verdict == V::Pause && d.why == StandPullWhy::BlockerStayed);
+        // The row's own clock without the held time is what a lap wait spends too: the same 400 s held, out of shot and
+        // unblocked, is not charged against its laps.
+        f.sight = S::InSight;
+        f.kind = StandPullKind::Lap;
+        f.blocked = false;
+        f.otherMs = 400000;
+        f.rowMs = 700000;
+        d = DecideStandPull(f);
+        CHECK(d.verdict == V::Wait && d.waitedMs == 300000);
+    }
 }
 
 // #1028 (review): the ceiling of a pause row's wait ends it on its own tick. Two laps of a 750 s lap are 1,800 s (the hard
@@ -47703,6 +47733,83 @@ static void TestStandPullPauseNamesTheUnitThatHeldIt()
         CHECK(r.state == State::Paused && r.step == 1);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (it never came into shot (24.0 yd) or "
             "sight in 401 s [patrol wait 401 s (2 x lap 163 s)]); .bot run resume pulls it as a plain pull");
+    }
+}
+
+// A pass another unit held in the row's shot stays out of the target's wait once the shot is gone: the row does not charge
+// that time back on the first tick the target leaves it with the blocker still there, and ends the wait on its own 600 s.
+static void TestStandPullHeldPassStaysOutOfTheWaitAfterItLeavesTheShot()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.stragglerPull = true; // an unbounded hold: the gate's 600 s and the pause
+    f.leadIsTank = true;
+    f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+    for (std::uint32_t i = 0; i < 400 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullMs == 400000 && r.standPullHeldMs == 400000);
+    f.units.front().distLead = 40.0f; // out of shot (24.0 yd), in sight, the blocker still holding
+    for (std::uint32_t i = 0; i < 599 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1); // 599 s of its own wait: the held 400 s are no part of it
+    CHECK(r.standPullMs == 999000 && r.standPullHeldMs == 400000);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Paused && r.step == 1); // its own 600 s, not the held time counted twice
+    CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 11368 0x0000000000000014 at 30.0 yd "
+        "(clearance) for 400 s: the stand's shot never cleared; pull it, then .bot run resume (the step then pulls as a "
+        "plain pull), or .bot run skip");
+}
+
+// A held pass is the pair's (target and holder): the pause credits the unit that held it when the wait ended with that
+// unit's own time, and names the row's whole held time when another unit held the pass before it.
+static void TestStandPullHeldPauseCreditsThePairThatHeldIt()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    auto heldThenOutOfShot = [](Facts& f)
+    {
+        f.stragglerPull = true; // an unbounded hold: the gate's 600 s and the pause
+        f.leadIsTank = true;
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+    };
+    {
+        // Another unit takes over the hold: its own second is what the pause credits it, and the row's minutes are named
+        // as the row's (a pause that credited it with the other unit's five minutes sent the player at the wrong patrol).
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        heldThenOutOfShot(f);
+        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.standPullHeldMs == 60000 && r.standPullHeldPairMs == 60000);
+        f.standPatrols.back() = PatrolUnit(21, 11369, 30.0f, 200);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.standPullHeldMs == 61000 && r.standPullHeldPairMs == 1000);
+        f.units.front().distLead = 40.0f;
+        for (std::uint32_t i = 0; i < 599 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 11369 0x0000000000000015 at 30.0 yd "
+            "(clearance) for 1 s (61 s held in all): the stand's shot never cleared; pull it, then .bot run resume (the "
+            "step then pulls as a plain pull), or .bot run skip");
+    }
+    {
+        // The row's next target was never held: the hold recorded on the first one is no reason for the pause on this one.
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        heldThenOutOfShot(f);
+        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.standPullHeldMs == 60000 && r.standPullHeldTarget == 9);
+        f.units.front() = PatrolUnit(10, 14750, 40.0f, 100); // the first is gone (dead, or out of the read): out of shot
+        for (std::uint32_t i = 0; i < 700 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x000000000000000a did not come within 24.0 yd of the stand with no other "
+            "patrol within 40.0 yd in 600 s: pull it, then .bot run resume (the step then pulls as a plain pull), or .bot "
+            "run skip");
     }
 }
 
@@ -71596,6 +71703,8 @@ int main()
     TestPatrolStandPullCeilingPauses();
     TestStandPullHeldPassKeepsTheClearanceWait();
     TestStandPullPauseNamesTheUnitThatHeldIt();
+    TestStandPullHeldPassStaysOutOfTheWaitAfterItLeavesTheShot();
+    TestStandPullHeldPauseCreditsThePairThatHeldIt();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
     TestPatrolStandPullStandingWaypointSpawnPullsPlain();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();
