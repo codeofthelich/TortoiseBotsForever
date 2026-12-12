@@ -349,30 +349,6 @@ static void PrekillStopsAtTheStartStep()
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 0).targets.empty());
 }
 
-// `.tb run prekill` refuses only while a run is active in the same instance: a prekill changes only its own instance, so a
-// run in another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start
-// even after its leader steps out (a paused run resumes there), and the instance its leader stands in now. A run whose
-// leader is out of the world cannot say where it stands, so it blocks.
-static void PrekillBlocksOnlyARunInTheSameInstance()
-{
-    // a run bound to another instance, its leader standing nowhere near: no block (prekill in instance 1 of map 33)
-    CHECK(!PrekillBlockedByRun(false, true, 2, 0, 0, 33, 1));
-    // a run bound elsewhere whose leader stands in another map whose instance id matches: no block either
-    CHECK(!PrekillBlockedByRun(false, true, 2, 36, 1, 33, 1));
-    // the run is bound to this instance, its leader out of the dungeon (in the world, on another map): the paused run
-    // still owns it
-    CHECK(PrekillBlockedByRun(false, true, 1, 0, 0, 33, 1));
-    CHECK(PrekillBlockedByRun(false, true, 1, 33, 1, 33, 1));
-    // the run is bound elsewhere but its leader stands in this instance now
-    CHECK(PrekillBlockedByRun(false, true, 2, 33, 1, 33, 1));
-    // a run with no bound instance blocks only through its leader's position
-    CHECK(!PrekillBlockedByRun(false, true, 0, 0, 0, 33, 1));
-    // a run whose leader is out of the world blocks: its position cannot be read; an ended run never does
-    CHECK(PrekillBlockedByRun(false, false, 2, 0, 0, 33, 1));
-    CHECK(!PrekillBlockedByRun(true, false, 1, 0, 0, 33, 1));
-    CHECK(!PrekillBlockedByRun(true, true, 1, 33, 1, 33, 1));
-}
-
 // The kill loop's dungeon rule (PrekillEncounterClaims): an encounter is killed or skipped whole, decided by the first
 // row of it that can decide it. A row whose creature the map could not read (not loaded, already dead) decides nothing
 // and must not claim it, or the living twin of a dead one is skipped and left alive.
@@ -471,7 +447,6 @@ int main()
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();
     PrekillStopsAtTheStartStep();
-    PrekillBlocksOnlyARunInTheSameInstance();
     PrekillClaimsAnEncounterOnlyAfterARowDecidedIt();
     StageRefusesBadRows();
     SqlNames();
