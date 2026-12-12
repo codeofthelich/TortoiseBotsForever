@@ -8,6 +8,9 @@
 # Complete mesh paths (same query, all `complete`, none across a water polygon): along the corridor 640.0 -110.7 -> 680.0 -107.8 (40.1 yd)
 # -> 689.9 -107.1 (9.9) -> 704.0 -106.1 -> 718.7 -105.3 -> 725.3 -106.7 -> 737.0 -106.5 (18.4) -> 746.7 -128.0 (23.6) -> 758.1 -136.5
 # (14.3), and 624.5 -135.7 -> group 55's pull centre (7.0); the walk back west is the old rows' own hops.
+# The rows of 2026_12_12_91_tortoisebots_plan_maraudon_purple_camps_first_rotgrip.sql walk 697.77 -225.18 -49.24 -> 689.333 -248.8
+# -51.061 (the reverse of the hop above: complete, 25.5 yd for a 25.2 yd straight line, goal on the mesh) and 687.733 -249.067
+# -53.728 -> 682.667 -256.0 -52.928 (complete, 8.6 yd for 8.6, both ends on the mesh), both probed on this same mesh.
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	143	move	622.667	-140.533	-54.528	0.00	-54.53
 0	144	move	624.533	-135.733	-54.261	0.00	-54.26
