@@ -5003,10 +5003,11 @@ def test_blackrock_depths_r5_1212():
     legs = sorted(set(leg_errs) | set(base_leg_errs))
     print(f'  brd r5 plan_clearance: {len(errs)} errors (before the fix {len(base_errs)})')
     print('  brd r5 plan_clearance per leg: ' + ', '.join(f'leg {leg} {base_leg_errs[leg]}->{leg_errs[leg]}' for leg in legs))
-    for e in sorted(set(errs) - set(base_errs)):
-        print(f'  brd r5 clearance added: {e}')
-    for e in sorted(set(base_errs) - set(errs)):
-        print(f'  brd r5 clearance gone: {e}')
+    after_counts, before_counts = collections.Counter(errs), collections.Counter(base_errs)
+    for e, n in sorted((after_counts - before_counts).items()):
+        print(f'  brd r5 clearance added x{n}: {e}')
+    for e, n in sorted((before_counts - after_counts).items()):
+        print(f'  brd r5 clearance gone x{n}: {e}')
     if len(errs) > len(base_errs):
         problems.append(f'plan_clearance reports {len(errs)} errors, more than the {len(base_errs)} before the fix')
     for leg in legs:
