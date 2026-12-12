@@ -318,6 +318,14 @@ party once at the stand pull and fell on the third try: they cannot be split (fo
 be walked round (no navmesh point 24 yd or more from them between y -160 and -139: the passage runs through them), and the stand
 pull and the rest before it are already there. Recommended level 50 for this plan (Maraudon's range is 45-55); crowd control (AiPlayerbot.DungeonRunAutoCc) is the alternative at a lower level.
 
+Round 22 (`2026_12_10_02`, live run maro-rest25-1715 at level 50): the larva's wait never ran. Its leg 0 row (seq 33) had
+carried 750 s since `2026_12_06_05`, over the loader's 600 s ceiling for a row of a kind other than hold (`kPlanMaxTimeoutS`,
+`ai/playerbot/DungeonPlanPolicy.h`), so every start logged `ai_dungeon_step: plan 'maraudon_orange' leg 0 seq 33 (wait_clear)
+skipped (BadTimeout)` and the plan loaded 943 of its 944 rows. The Spewed Larva 13533 was out on its lap when the pull came up
+(`#15 step step=32 unit=13533 arrived`, `#16 step step=33 pack cleared` one second later), no wait held, and it joined the fights
+from step 34 to 42 and paused the run twice at step index 40. The wait is 600 s now, about two and a half laps of its 617 yd lap
+at 2.5 yd/s; at its timeout with the larva alive the run still pauses. Plan unchanged: 944 steps, 143 pull groups, 402 unit rows.
+
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
 and 40 route points plus 5 pull stands leave no move-to-move hop over 60 yd (issue #920's live run).
