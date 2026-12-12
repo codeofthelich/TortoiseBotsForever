@@ -279,6 +279,15 @@ namespace ai
             FormationStationGiveUp(memory, botX, botY);
     }
 
+    // #1248: whether the bot's live point move is the station's own slot walk: the station's last walk was accepted and the bot's spline is still
+    // running to that slot (the spline's own end, within kFormationWalkOwnYd of the slot it was sent to). A point move the station did not send (a
+    // pull's walk, a stay walk, a spell's step) ends elsewhere and is not its.
+    constexpr float kFormationWalkOwnYd = 3.0f;
+    inline bool FormationWalkInFlight(FormationStationMemory const& memory, bool splineRunning, float destX, float destY)
+    {
+        return memory.aimAccepted && splineRunning && FormationStationDistance(destX, destY, memory.aimX, memory.aimY) <= kFormationWalkOwnYd;
+    }
+
     // The station owns the bot while a slot walk is in flight; the follow
     // action yields to it, because the follow generator's dead zone would park
     // the bot out of formation.

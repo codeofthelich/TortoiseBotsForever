@@ -10,7 +10,7 @@
 // list through this scan.
 //
 // Plain candidates and callables only: the callers own the game state (unit
-// lookup, aliveness, map, distance, the damage-breakable CC test), so
+// lookup, aliveness, map, the area shape, the damage-breakable CC test), so
 // tools/test_cc_area_guard_policy.cpp compiles the real rule.
 
 #include <cstdint>
@@ -18,14 +18,28 @@
 
 namespace ai
 {
-    // True when a candidate `getUnit` resolves stands alive on `mapId`, within
-    // `radius` of (x, y, z), and `breakableCc` judges it damage-breakable crowd
-    // control. `distance(unit, x, y, z)` is the 3D distance (production:
-    // Unit::GetDistance).
-    template <typename Guid, typename GetUnit, typename Alive, typename SameMap, typename Distance,
+    // The core's enemy-area shape (WorldObjectSpellAreaTargetCheck): horizontal
+    // reach and vertical separation are tested separately, i.e. a cylinder. A
+    // mob on stairs or a slope can be inside both while its straight-line
+    // distance from the blast centre exceeds the radius, so the scan must not
+    // judge candidates by one 3D distance. `horizontalReach` is the unit's
+    // combat reach, which WorldObject::IsInRange2d adds to the radius.
+    inline bool CcAreaCylinderContains(float horizontalDistance, float heightDifference, float radius,
+        float horizontalReach = 0.0f)
+    {
+        return radius > 0.0f && horizontalDistance <= radius + horizontalReach &&
+            heightDifference >= -radius && heightDifference <= radius;
+    }
+
+    // True when a candidate `getUnit` resolves stands alive on `mapId`, inside
+    // the area, and `breakableCc` judges it damage-breakable crowd control.
+    // `inArea(unit, x, y, z, radius)` is the area test of the spell that is
+    // about to run (production: the cylinder above, from the unit's exact 2D
+    // distance and combat reach).
+    template <typename Guid, typename GetUnit, typename Alive, typename SameMap, typename InArea,
         typename BreakableCc>
     inline bool AnyBreakableCcInArea(std::list<Guid> const& candidates, GetUnit getUnit, Alive alive,
-        SameMap sameMap, Distance distance, BreakableCc breakableCc, std::uint32_t mapId, float x, float y, float z,
+        SameMap sameMap, InArea inArea, BreakableCc breakableCc, std::uint32_t mapId, float x, float y, float z,
         float radius)
     {
         for (Guid const& guid : candidates)
@@ -33,7 +47,7 @@ namespace ai
             auto* const unit = getUnit(guid);
             if (!unit || !alive(unit) || !sameMap(unit, mapId))
                 continue;
-            if (distance(unit, x, y, z) > radius)
+            if (!inArea(unit, x, y, z, radius))
                 continue;
             if (breakableCc(unit))
                 return true;

@@ -192,9 +192,22 @@ bool ReturnAction::isUseful()
     return pos.isSet() && AI_VALUE2(float, "distance", "position_random") > ai->GetRange("follow");
 }
 
+PositionEntry ai::EffectiveStayPoint(PlayerbotAI* ai, PositionEntry stay)
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    uint32 map = 0;
+    if (ai && ai->SightHoldAnchor(x, y, z, map))
+        stay.Set(x, y, z, map);
+    return stay;
+}
+
 bool ReturnToStayPositionAction::isPossible()
 {
     PositionMap& posMap = AI_VALUE(PositionMap&, "position");
+    float ax = 0.0f, ay = 0.0f, az = 0.0f;
+    uint32 amap = 0;
+    if (ai->SightHoldAnchor(ax, ay, az, amap))
+        return true;   // the hold's own point is where the bot stands: nothing to give up on, and the saved stay entry is never rewritten
     PositionEntry stayPosition = posMap["stay"];
     if (stayPosition.isSet())
     {
@@ -276,7 +289,7 @@ bool ai::StayWalkDueNow(PlayerbotAI* ai, Player* bot, PositionEntry const& stayP
 
 bool ReturnToStayPositionAction::isUseful()
 {
-    PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
+    PositionEntry stayPosition = EffectiveStayPoint(ai, AI_VALUE(PositionMap&, "position")["stay"]);
     if (!stayPosition.isSet() || stayPosition.mapId != bot->GetMapId() || !ai->CanMove())
         return false;
     // A bot standing in deep water is settled onto its swim z each tick (SettleSwimZ): Execute takes that before the stay walk.
@@ -292,7 +305,7 @@ bool ReturnToStayPositionAction::isUseful()
 bool ReturnToStayPositionAction::Execute(Event& event)
 {
     (void)event;
-    PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
+    PositionEntry stayPosition = EffectiveStayPoint(ai, AI_VALUE(PositionMap&, "position")["stay"]);
     if (!stayPosition.isSet())
         return false;
     // A bot standing in deep water floats at its swim z before the stay walk (the walk's z is the stay point's). It is not a

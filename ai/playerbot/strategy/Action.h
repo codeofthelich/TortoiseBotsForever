@@ -99,6 +99,12 @@ namespace ai
         virtual NextAction** getPrerequisites() { return NULL; }
         virtual NextAction** getAlternatives() { return NULL; }
         virtual NextAction** getContinuers() { return NULL; }
+        // The engine queues a node's alternatives after an impossible or failed
+        // action, and execution can refuse a cast that passed the probe (a
+        // moving bot without a real player master needs a turn first). An
+        // action whose fallback would break a rule in that state stands it down
+        // here (the raid Howl never walks the Hamstring alternative).
+        virtual bool isAlternativeAllowed() { return true; }
         virtual ActionThreatType getThreatType() { return ActionThreatType::ACTION_THREAT_NONE; }
         virtual ActionThreatType GetThreatType() { return getThreatType(); }
         void Update() {}  //Nonfunctional see AiObjectContext::Update() to enable.

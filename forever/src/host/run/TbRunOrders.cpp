@@ -17,6 +17,7 @@
 #include "host/TbTactics.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRun.h"
+#include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/run/TbRunBindingPure.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFacts.h"
@@ -268,7 +269,10 @@ bool WadeOrder(Party const& ctx)
 bool SwimOrder(Party const& ctx)
 {
     bool const liveStep = ctx.runRec && ctx.runRec->run.plan && ctx.runRec->run.step < ctx.runRec->run.plan->steps.size();
-    return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, sPlayerbotAIConfig.dungeonRunSwim);
+    // TBF #1032: the swim mode of the run's map (the knob, or a plan row flagged as deep water), so a flagged row never meets the dry rule.
+    // The same resolver as the facts and the breath watch (ai::DungeonRunSwimOn), so a plan reload cannot split them.
+    bool const swimOn = liveStep && ai::DungeonRunSwimOn(ctx.runRec->run.plan->map);
+    return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, swimOn);
 }
 
 // The floor snap and the path of one mover. Differences from Turtle (said in the notes): the snap reads no liquid (a water point is not kept in the
@@ -827,6 +831,10 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = lead->GetMapId();
+    // The stragglers this move will hold: every check - the binding, the route, and each hold's own pre-flight - runs before any hold is applied, so a
+    // move refused over a later participant leaves no hold (and no replaced movement) to roll back in a fight. The guard covers the one failure the
+    // apply itself can still have - a hold the engines would not take - and its release gives the movement back at once (SightHoldExit::RefusedMove).
+    std::vector<Player*> sightHolds;
     for (Player* bot : party.bots)
         if (bot != lead && bot->IsAlive())
         {
@@ -837,18 +845,56 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             }
             if (IsRouteOrWalkOwned(ctx, bot))
                 continue;
-            // The sight pull read the routes of the followers within kLosPullMaxPathYd of the tank only: a straggler keeps its own ground
-            // instead of being walked toward the cover along a way the search never checked.
-            if (ctx.losSerial != 0 && ai::PlanDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lead->GetPositionX(),
-                                             lead->GetPositionY(), lead->GetPositionZ()) > DungeonRun::kLosPullMaxPathYd)
+            // The sight pull read the routes of the followers within kLosPullMaxPathYd of the tank only: a straggler is never walked toward
+            // the cover along a way the search never checked. One following the lead already holds its own ground instead; one that is not
+            // following is left alone (it may be on the run's own stay walk, which this move does not own).
+            PlayerbotAI* const followerAi = AiOf(bot);
+            // A straggler this pull's earlier move already holds (its overlay stands, the follow it took is owed) still counts as following: it holds
+            // its ground again (the hold is refreshed to this move) instead of being left to the tick's check, which would release a hold of an older move.
+            bool const following = followerAi && (followerAi->SightHoldInstalled() || followerAi->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+                followerAi->HasStrategy("follow", BotState::BOT_STATE_REACTION));
+            DungeonRun::LosMoveFollower const drag = DungeonRun::LosMoveFollowerOrder(ctx.losSerial,
+                ai::PlanDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lead->GetPositionX(),
+                                 lead->GetPositionY(), lead->GetPositionZ()),
+                following);
+            if (drag == DungeonRun::LosMoveFollower::Leave)
                 continue;
+            if (drag == DungeonRun::LosMoveFollower::Stay)
+            {
+                // Applied after every other participant and the tank's order pass, but still now, never queued: each bot drains its own order
+                // queue, and a straggler surfacing for breath holds every order back, so a queued hold could still be waiting while the tank walked.
+                std::string why;
+                if (!h3::LosStragglerHoldReady(bot, ctx.losSerial, why))
+                    return Refuse("straggler-hold", NameOf(bot) + " " + why + ": the sight move is not sent");
+                sightHolds.push_back(bot);
+                continue;
+            }
             batch.Add(bot, "follow", false, false);
             batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
         }
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
+    struct SightHoldGuard
+    {
+        std::vector<Player*>& holds;
+        bool keep = false;
+        ~SightHoldGuard()
+        {
+            if (keep)
+                return;
+            for (Player* held : holds)
+                h3::ReleaseLosStragglerHold(held);
+        }
+    } sightHoldGuard{ sightHolds };
+    for (Player* bot : sightHolds)
+    {
+        std::string why;
+        if (!h3::ApplyLosStragglerHold(bot, ctx.losSerial, why))
+            return Refuse("straggler-hold", NameOf(bot) + " " + why + ": the sight move is not sent");
+    }
     Commit(ctx, order, nowMs, batch, answer);
+    sightHoldGuard.keep = true;
     return Accept(answer, "party", answer.bots);
 }
 
@@ -995,17 +1041,18 @@ OrderAnswer DoRescueMember(Party const& ctx, ResolvedParty const& party, od::Par
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
+    // The landing is judged by the policy's own pure function on the order's coordinates (DungeonRun::RescueSpotJudge), the
+    // same value the policy chose the point on: the floor from the same 4-yd search, the liquid at the point and at the landing.
     float const floor = GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f);
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
-    bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
-        floor <= p.z + DungeonRun::kSkipFloorAboveYd;
     bool const swim = SwimOrder(ctx);
     float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
     bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
     bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
     bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
     bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
-    if (!onFloor || !DungeonRun::TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding))
+    if (DungeonRun::RescueSpotJudge(floor > INVALID_HEIGHT, floor, p.z, wetPoint, wetLanding, swim, swimPoint, swimLanding) !=
+        DungeonRun::RescueSpotVerdict::Ok)
         return Refuse("landing", NameOf(bot) + "'s landing is off its floor band or in liquid.");
     bot->NearTeleportTo(p.x, p.y, ground + 0.5f, bot->GetOrientation());
     botAi->DropQueuedMovementOrders();
@@ -1036,6 +1083,28 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     if (ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.fromX, p.fromY, p.fromZ) >
         DungeonRun::kEscapeMovedYd)
         return Refuse("wait", "The lead bot moved since it was read stranded.");
+    // The off-floor rescue (DungeonRun::OffFloorRescue) teleports only a lead bot the executor itself reads as still off its
+    // floor, by the policy's own pure decision (DungeonRun::OffFloorTeleportAuthorized, the fall rescue's rules): not in
+    // water, not falling, not aboard a transport, and standing still for the proof's time (the run's own clock of it). Every
+    // other state is refused here, whatever the policy read a tick earlier.
+    if (ctx.runRec && ctx.runRec->run.strandOffFloor && !p.skip)
+    {
+        float const leadZ = lead->GetPositionZ();
+        float const surface = GetHeightCompat(map, lead->GetPositionX(), lead->GetPositionY(), leadZ + 0.5f);
+        bool const surfaceFound = surface > INVALID_HEIGHT + 1.0f;
+        DungeonRun::OffFloorFacts off;
+        off.alive = lead->IsAlive();
+        off.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+        off.falling = lead->IsFalling();
+        off.onTransport = lead->GetTransport() != nullptr;
+        ai::WorldPosition feet(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), leadZ);
+        off.offFloor = DungeonRun::LeadOffFloorRead(leadZ, feet.isMmapLoaded(lead->GetInstanceId()),
+            surfaceFound ? surface : leadZ, false, 0.0f, off.inWater, off.onTransport, surfaceFound, surface);
+        off.stillMs = ctx.runRec->run.offFloorSeen ? ctx.runRec->run.offFloorStillMs : 0;
+        if (!DungeonRun::OffFloorTeleportAuthorized(off))
+            return Refuse("not-off-floor", "The lead bot is not proven off its floor (on it, in water, falling, aboard a "
+                                           "transport or still moving): it is not teleported.");
+    }
     // The full wipe's return leaves the entrance fight behind (see DoRescueMember): the bots only, the lead bot last.
     bool const wipeReturn = ctx.runRec && DungeonRun::WipeSkip(ctx.runRec->run);
     if (!wipeReturn && lead->IsInCombat())
@@ -1049,26 +1118,23 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
-    // The approach skip (the order's `skip`) lands only where the policy's own read found it dry: the floor of its 4-yd probe
-    // within DungeonRun::kSkipFloorBelowYd / kSkipFloorAboveYd of the point, and out of liquid both at the point and at the
-    // height the lead bot lands on (SkipLandingDry); with the swim mode on a landing may be in non-damaging liquid
-    // (SkipLandingSwim). The order's coordinates are rounded to 0.1 yd and a wider search can find another floor, so the same
-    // checks are made here on the coordinates the teleport goes to.
-    float const floor = p.skip ? GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f) : GetHeightCompat(map, p.x, p.y, p.z);
+    // Every rescue lands on the floor under the order's coordinates plus 0.5 yd, and the policy judges its destination at
+    // that landing (DungeonRun::RescueLandingOk: the point's floor from the same 4-yd search, dry at the point and at the
+    // landing; an approach skip may land in water the swim mode allows, SkipLandingSwim). The order's coordinates are
+    // rounded to 0.1 yd and the host resolves the floor itself, so the same checks are made here and a floor outside the
+    // point's band (a stacked landing) is refused instead of teleporting onto ground the policy never checked.
+    float const floor = GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f);
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
-    if (p.skip)
-    {
-        bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
-            floor <= p.z + DungeonRun::kSkipFloorAboveYd;
-        bool const swim = SwimOrder(ctx);
-        float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
-        bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
-        bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
-        bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
-        bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
-        if (!onFloor || !DungeonRun::TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding))
-            return Refuse("landing", "The approach skip's landing is off its floor band or in liquid.");
-    }
+    bool const swim = p.skip && SwimOrder(ctx);
+    float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
+    bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
+    bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
+    bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
+    bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
+    if (DungeonRun::RescueSpotJudge(floor > INVALID_HEIGHT, floor, p.z, wetPoint, wetLanding, swim, swimPoint, swimLanding) !=
+        DungeonRun::RescueSpotVerdict::Ok)
+        return Refuse("landing", p.skip ? "The approach skip's landing is off its floor band or in liquid."
+                                        : "The rescue's landing is off its floor band or in liquid.");
     lead->NearTeleportTo(p.x, p.y, ground + 0.5f, lead->GetOrientation());
     ai->DropQueuedMovementOrders();
     ai->Reset();

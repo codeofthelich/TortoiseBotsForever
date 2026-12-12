@@ -149,7 +149,7 @@ namespace ai
                 creators["curse recklessness"] = [](PlayerbotAI* ai) { return new WarlockManualCurseStrategy(ai, "curse recklessness", "curse of recklessness", "curse of recklessness"); };
                 creators["curse weakness"] = [](PlayerbotAI* ai) { return new WarlockManualCurseStrategy(ai, "curse weakness", "curse of weakness", "curse of weakness"); };
                 creators["curse tongues"] = [](PlayerbotAI* ai) { return new WarlockManualCurseStrategy(ai, "curse tongues", "curse of tongues", "curse of tongues"); };
-                creators["curse shadow"] = [](PlayerbotAI* ai) { return new WarlockManualCurseStrategy(ai, "curse shadow", "curse of shadow", "curse of shadow"); };
+                creators["curse shadow"] = [](PlayerbotAI* ai) { return new WarlockManualCurseStrategy(ai, "curse shadow", "curse of the elements", "curse of the elements"); };
                 creators["curse exhaustion"] = [](PlayerbotAI* ai) { return new WarlockCurseOfExhaustionStrategy(ai); };
             }
         };
@@ -219,9 +219,6 @@ namespace ai
                 creators["curse of weakness on attacker"] = [](PlayerbotAI* ai) { return new CurseOfWeaknessOnAttackerTrigger(ai); };
                 creators["curse of tongues"] = [](PlayerbotAI* ai) { return new CurseOfTonguesTrigger(ai); };
                 creators["curse of tongues on attacker"] = [](PlayerbotAI* ai) { return new CurseOfTonguesOnAttackerTrigger(ai); };
-                creators["curse of shadow"] = [](PlayerbotAI* ai) { return new CurseOfShadowTrigger(ai); };
-                creators["curse of shadow raid"] = [](PlayerbotAI* ai) { return new CurseOfShadowRaidTrigger(ai); };
-                creators["curse of shadow on attacker"] = [](PlayerbotAI* ai) { return new CurseOfShadowOnAttackerTrigger(ai); };
                 creators["banish"] = [](PlayerbotAI* ai) { return new BanishTrigger(ai); };
                 creators["seduction"] = [](PlayerbotAI* ai) { return new SeductionTrigger(ai); };
                 creators["spellstone"] = [](PlayerbotAI* ai) { return new SpellstoneTrigger(ai); };
@@ -242,7 +239,6 @@ namespace ai
                 creators["choice curse curse of the elements"] = [](PlayerbotAI* ai) { return new ChoiceCurseTrigger(ai, "curse of the elements"); };
                 creators["choice curse curse of weakness"] = [](PlayerbotAI* ai) { return new ChoiceCurseTrigger(ai, "curse of weakness"); };
                 creators["choice curse curse of tongues"] = [](PlayerbotAI* ai) { return new ChoiceCurseTrigger(ai, "curse of tongues"); };
-                creators["choice curse curse of shadow"] = [](PlayerbotAI* ai) { return new ChoiceCurseTrigger(ai, "curse of shadow"); };
                 creators["choice curse curse of recklessness"] = [](PlayerbotAI* ai) { return new ChoiceCurseTrigger(ai, "curse of recklessness"); };
                 creators["choice curse curse of doom"] = [](PlayerbotAI* ai) { return new ChoiceCurseTrigger(ai, "curse of doom"); };
                 creators["choice curse curse of exhaustion"] = [](PlayerbotAI* ai) { return new ChoiceCurseTrigger(ai, "curse of exhaustion"); };
@@ -329,7 +325,6 @@ namespace ai
                 creators["curse of weakness on attacker"] = [](PlayerbotAI* ai) { return new CastCurseOfWeaknessOnAttackerAction(ai); };
                 creators["curse of tongues"] = [](PlayerbotAI* ai) { return new CastCurseOfTonguesAction(ai); };
                 creators["curse of tongues on attacker"] = [](PlayerbotAI* ai) { return new CastCurseOfTonguesOnAttackerAction(ai); };
-                creators["curse of shadow"] = [](PlayerbotAI* ai) { return new CastCurseOfShadowAction(ai); };
                 creators["drain soul"] = [](PlayerbotAI* ai) { return new CastDrainSoulAction(ai); };
                 creators["create soul shard"] = [](PlayerbotAI* ai) { return new CastCreateSoulShardAction(ai); };
                 creators["destroy soul shard"] = [](PlayerbotAI* ai) { return new DestroySoulShardAction(ai); };

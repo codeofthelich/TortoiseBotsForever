@@ -1,7 +1,6 @@
 
 #include "playerbot/playerbot.h"
 #include "host/TbSpellHelpers.h"
-#include "playerbot/policy/class/ArcaneRupturePolicy.h"
 #include "playerbot/policy/class/FlamestrikeWindowPolicy.h"
 #include "playerbot/policy/class/MageAoeSafetyPolicy.h"
 #include "playerbot/strategy/values/LastSpellCastValue.h"
@@ -240,9 +239,10 @@ bool HeatingUpTrigger::IsActive()
 
 bool NoImprovedScorchDebuffTrigger::IsActive()
 {
-    // Fire Vulnerability talent ranks (Turtle ids, same set as
-    // NoFireVulnerabilityTrigger).
-    if (!bot->HasSpell(11095) && !bot->HasSpell(12872) && !bot->HasSpell(12873) && !bot->HasSpell(12874) && !bot->HasSpell(12875))
+    // Improved Scorch ranks 1-3 (11095/12872/12873 on Forever); the Turtle
+    // ranks 4-5 have no Forever row, so a bot that knows only those would
+    // never fire here.
+    if (!bot->HasSpell(11095) && !bot->HasSpell(12872) && !bot->HasSpell(12873))
         return false;
 
     Unit* target = GetTarget();
@@ -337,25 +337,6 @@ bool EvocationChannelCheckTrigger::IsActive()
     return false;
 }
 
-bool ArcaneRuptureTrigger::IsActive()
-{
-    // Cheap gates first: known spell, then the self-buff aura check.
-    if (!ai->HasSpell("arcane rupture"))
-        return false;
-    // 15s category cooldown (category 1013) outlives the 8s self buff, so
-    // without a readiness gate the trigger would sit active-but-uncastable
-    // most of each cycle. ColdSnapTrigger in this file is the precedent.
-    uint32 ruptureId = AI_VALUE2(uint32, "spell id", "arcane rupture");
-    if (!ruptureId || !sServerFacade.IsSpellReady(bot, ruptureId))
-        return false;
-    // Rupture targets an enemy; refuse without a live one.
-    Unit* target = AI_VALUE(Unit*, "current target");
-    if (!target || !target->IsAlive())
-        return false;
-    ArcaneRuptureState state{false, true, false};
-    state.hasRuptureBuff = ai->HasAura(52502, bot) || ai->HasAura(52588, bot);
-    return ShouldCastArcaneRupture(state);
-}
 bool FlamestrikeWindowTrigger::IsActive()
 {
     // Cheap checks first: last cast must be our flamestrike, then the

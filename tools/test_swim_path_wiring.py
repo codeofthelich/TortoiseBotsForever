@@ -50,7 +50,7 @@ class SwimPathWiringTest(unittest.TestCase):
         # A route over deep water is lowered to the swim z at both returns (issue #786): the navmesh holds a pool on its surface,
         # so the bot would otherwise walk on top of it.
         self.assertIn("LowerSwimRouteFor(bot, retvec);\n            return retvec;", self.step)
-        self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())", WORLDPOS)
+        self.assertIn("if (!bot || !ai::DungeonRunSwimOn(bot->GetMapId()) || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())", WORLDPOS)
         self.assertIn("ai::LowerSwimRoute(path, levelFloorAt, bot->GetCollisionHeight());", WORLDPOS)
         self.assertIn("floorZ = RouteFloorHeight(map, x, y, z);", WORLDPOS)
         # Only the points the lowering moved carry the mark.
@@ -122,7 +122,7 @@ class SwimSettleWiringTest(unittest.TestCase):
         self.settle = body(MOVES, "bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRange)", "\n}\n")
 
     def test_the_knob_gates_the_settle(self):
-        self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport())", self.water)
+        self.assertIn("if (!bot || !ai::DungeonRunSwimOn(bot->GetMapId()) || !bot->IsAlive() || bot->GetTransport())", self.water)
         self.assertIn("if (!DeepWaterUnder(bot, level, groundZ))", self.settle)
         # Lava and slime are no water to settle onto.
         self.assertIn("if (!BotLiquidRead(bot, level, groundZ, hazard) || hazard)", self.water)
@@ -319,7 +319,7 @@ class BreathWatchWiringTest(unittest.TestCase):
         self.assertIn("BotLiquidRead(bot, lvl, floorZ, hazard)", surface)
         self.assertIn('"TortoiseBots: surface for breath: %s breath %d s"', surface)
         # The rule is gated on the swim knob like the settle (DeepWaterUnder checks it) and clears the state when it is off.
-        self.assertIn("if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive()", surface)
+        self.assertIn("if (!bot || !ai::DungeonRunSwimOn(bot->GetMapId()) || !bot->IsAlive()", surface)
         self.assertIn("lastMove.breathSurfaceSinceMs = 0;", surface)
         # A water-breathing bot cannot drown: a disabled timer from the aura is not the unknown countdown.
         self.assertIn("breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING)", surface)

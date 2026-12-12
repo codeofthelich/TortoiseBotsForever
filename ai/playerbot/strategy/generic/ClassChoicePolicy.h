@@ -143,7 +143,9 @@ inline std::string ChoiceSpell(int kind, std::string const& word)
     case CHOICE_ASPECT:
         return "aspect of the " + word;
     case CHOICE_CURSE:
-        if (word == "elements")
+        // Forever merged Curse of Shadow into Curse of the Elements: the old
+        // "shadow" order casts the merged curse, so ordering it is not refused.
+        if (word == "elements" || word == "shadow")
             return "curse of the elements";
         return "curse of " + word;
     case CHOICE_POISON_MH:

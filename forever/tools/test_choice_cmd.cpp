@@ -329,6 +329,12 @@ int main()
         CHECK(ai::ChoiceSpell(ai::CHOICE_ASPECT, "hawk") == "aspect of the hawk");
         CHECK(ai::ChoiceSpell(ai::CHOICE_CURSE, "elements") == "curse of the elements");
         CHECK(ai::ChoiceSpell(ai::CHOICE_CURSE, "agony") == "curse of agony");
+        // Forever merged Curse of Shadow into Curse of the Elements. `ChoiceKnown`
+        // (`.bot choice` and the addon) asks the book for this spell, so a new
+        // `shadow` order validates for a warlock trained in Elements, and the
+        // same resolver gives a saved "shadow" order the curse the rows cast.
+        CHECK(ai::ChoiceSpell(ai::CHOICE_CURSE, "shadow") == "curse of the elements");
+        CHECK(ai::ChoiceSpell(ai::CHOICE_CURSE, "shadow") == ai::ChoiceSpell(ai::CHOICE_CURSE, "elements"));
         CHECK(ai::ChoiceSpell(ai::CHOICE_POISON_MH, "mind") == "mind-numbing poison");
         CHECK(ai::ChoiceSpell(ai::CHOICE_POISON_OH, "instant") == "instant poison");
         CHECK(ai::ChoiceSpell(ai::CHOICE_STING, "serpent") == "serpent sting");

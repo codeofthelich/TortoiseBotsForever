@@ -1009,7 +1009,7 @@ bool DebuffTrigger::IsActive()
     {
         if (!ai->HasAura(spell, target, false, checkIsOwner))
         {
-            return !HasMaxDebuffs();
+            return !HasMaxDebuffs() || IgnoresDebuffCap();
         }
     }
 
@@ -1801,7 +1801,7 @@ bool AoeThreatNearbyTrigger::IsActive()
 
 bool ReturnToStayPositionTrigger::IsActive()
 {
-    PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
+    PositionEntry stayPosition = EffectiveStayPoint(ai, AI_VALUE(PositionMap&, "position")["stay"]);
     if (stayPosition.isSet() && stayPosition.mapId == bot->GetMapId())
     {
         // The walk's own question (StayWalkDueNow, PositionAction.cpp: the shared 3D rule and
