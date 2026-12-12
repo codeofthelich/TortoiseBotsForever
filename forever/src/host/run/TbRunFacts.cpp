@@ -454,6 +454,7 @@ struct RunnerPackObs
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float reachYd = 0.0f;
     bool inert = false;
+    bool evading = false; // running home: no aggro on the way, and none to hold a body with
 };
 
 bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
@@ -491,6 +492,7 @@ bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float 
         pack.inert = creature->IsInCombat() || creature->GetVictim() || creature->GetReactState() == REACT_PASSIVE ||
             creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC) ||
             creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
+        pack.evading = creature->IsInEvadeMode();
         out.push_back(pack);
     }
     return true;
@@ -555,6 +557,55 @@ void ReadCorpseFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
         f.corpseReach.push_back(reach);
     }
     f.corpseRead = true;
+}
+
+// The dead members' bodies' own pack read (Run::rezBodyScanWanted, DungeonRunPolicy.h the regroup's revive): the flee
+// read's scan around each dead body (Facts::rezMembers' placed dead entries, at most kRezBodyScanMax of them), with a
+// living member as the searcher. A body the scan could not cover stays out of the read (the policy keeps the old way
+// for it), and so does one in another copy of the dungeon (its corpse distance is the sentinel).
+void ReadRezBodyFacts(Ctx& c, DungeonRun::Facts& f)
+{
+    Player* searcher = nullptr;
+    for (Player* bot : c.bots)
+        if (bot->IsAlive() && !bot->IsCharmed())
+        {
+            searcher = bot;
+            break;
+        }
+    if (!searcher || !searcher->FindMap())
+        return;
+    std::size_t scanned = 0;
+    for (TortoiseBots::RezHold::Member const& m : f.rezMembers)
+    {
+        if (scanned >= DungeonRun::kRezBodyScanMax)
+            break;
+        if (!m.dead || !m.placed || m.corpseYd >= DungeonRun::kFarGhostSentinelYd)
+            continue;
+        ++scanned;
+        DungeonRun::RezBodyRead body;
+        body.name = m.name;
+        body.x = m.bodyX;
+        body.y = m.bodyY;
+        body.z = m.bodyZ;
+        std::vector<RunnerPackObs> packs;
+        if (!ReadRunnerPacksImpl(searcher, ObjectGuid(), m.bodyX, m.bodyY, m.bodyZ, DungeonRun::kCorpseScanYd, packs))
+            continue; // no read for this body: the policy keeps the old way for it
+        for (RunnerPackObs const& p : packs)
+        {
+            if (p.inert || p.evading)
+                continue; // a passive, unattackable or evading unit aggros nothing: no pack that holds a body
+            DungeonRun::StandPackReach reach;
+            reach.guid = c.H(p.guid);
+            reach.entry = p.entry;
+            reach.x = p.x;
+            reach.y = p.y;
+            reach.z = p.z;
+            reach.reachYd = p.reachYd;
+            body.packs.push_back(reach);
+        }
+        f.rezBodies.push_back(body);
+    }
+    f.rezBodiesRead = true;
 }
 
 fx::Config ReadConfig()
@@ -3246,6 +3297,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // The corpse regroup's own pack read around the dead lead bot's body (Run::corpseScanWanted).
     if (rec.run.corpseScanWanted && c.lead->IsInWorld())
         ReadCorpseFacts(c, rec.run.corpseScanX, rec.run.corpseScanY, rec.run.corpseScanZ, f);
+    // The dead members' bodies' own pack read (Run::rezBodyScanWanted): no revive or resurrection raises a member a
+    // live, unpulled pack still holds.
+    if (rec.run.rezBodyScanWanted)
+        ReadRezBodyFacts(c, f);
     // The stand pull's shot (#942, Commander.cpp ReadPullStand): the lead bot's ranged opening range from its own pull
     // strategy, on an authored stand-pull step and a sweeping data hold's step once its sweep is near due (DungeonRun::HoldSweepNearDue:
     // its ranged sweep pull, TBF #977) only (fx::LeadShotYd); 0 everywhere else, so plain pulls are unchanged.
