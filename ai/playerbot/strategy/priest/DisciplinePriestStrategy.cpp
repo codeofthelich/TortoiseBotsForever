@@ -92,6 +92,20 @@ void DisciplinePriestStrategy::InitCombatTriggers(std::list<TriggerNode*>& trigg
     triggers.push_back(new TriggerNode(
         "party member to heal out of spell range",
         NextAction::array(0, new NextAction("reach party member to heal", ACTION_CRITICAL_HEAL + 2), NULL)));
+
+    // The same ladder for the priest's own health. The party rows above shield
+    // first, but the base self bands go straight to the cast-time heal while
+    // the only self shield row ("target of attacker") sits at ACTION_HIGH,
+    // below every heal. The shield is instant and an absorbed hit causes no
+    // pushback, so a solo healer under two mobs shields before it heals
+    // instead of starting Greater Heal into the damage.
+    triggers.push_back(new TriggerNode(
+        "critical health",
+        NextAction::array(0, new NextAction("power word: shield", ACTION_CRITICAL_HEAL + 1), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "low health",
+        NextAction::array(0, new NextAction("power word: shield", ACTION_MEDIUM_HEAL + 4), NULL)));
 }
 
 void DisciplinePriestStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)

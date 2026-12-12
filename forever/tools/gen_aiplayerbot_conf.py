@@ -95,12 +95,13 @@ TEMPLATE_NOTES = {
         "(the retries, the stand-in search and the rescues run first), and a partial route driven nine times without "
         "closing in 5 yd pauses with stall:partial instead of the stuck pause",
     "AiPlayerbot.DungeonRunSwim":
-        "0: a run-issued move over deep water keeps the liquid rule and pauses. 1: the move, pull or boss point swims at "
+        "0: a run-issued move over deep water keeps the liquid rule and pauses, except on a map whose plan has swim rows "
+        "(flag 524288, Blackfathom Deeps): there the swim mode turns on by itself. 1: the swim mode is on for every map: the move, pull or boss point swims at "
         "the surface (the plan point on a pool floor included), the route is judged by the swim rule (water and ocean pass, "
         "lava, dark water and a damaging liquid refuse, a move that only crosses water keeps the 80 yd cap; a move to a wet "
         "point is swum from any start, the land part walked and the rest swum, a member whose own route is cut swims the "
         "lead's line, a skip or revive teleport may land in that water), and the walk to it is judged at the swim z. "
-        "Off by default; turn it on for Blackfathom Deeps",
+        "Off by default; a map whose plan has swim rows turns it on by itself, this key turns it on for every map",
     "AiPlayerbot.DungeonRunBetweenRunsVendor":
         "off: no bot sells between runs. 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs; "
         "it never sells the copies a quest in its log still awaits a turn-in for (unfinished or ready to turn in), "

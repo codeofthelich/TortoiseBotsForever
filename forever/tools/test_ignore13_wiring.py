@@ -69,7 +69,10 @@ def check_wiring(scripts, ignore_h, ignore_cpp, compat_f,
         raise AssertionError("TargetValue.h must declare CcGuard::IgnoredMobNear")
     if "bool CcGuard::IgnoredMobNear(" not in tval_cpp or "AoEBlockedByIgnored" not in tval_cpp:
         raise AssertionError("TargetValue.cpp must implement IgnoredMobNear on the AoE rule")
-    if "ccGuard.IgnoredMobNear(" not in cast:
+    if "bool AreaSpellBlocked(WorldObject* center, float radius, SpellInfo const* spell = nullptr);" not in tval_h or \
+            "IgnoredMobNear(center, radius)" not in tval_cpp:
+        raise AssertionError("CcGuard::AreaSpellBlocked must read the ignore list for every area guard")
+    if "ccGuard.AreaSpellBlocked(center, radius, info)" not in cast:
         raise AssertionError("GenericSpellActions.cpp BreaksCcInArea must block AoE near ignored mobs")
     if "ccGuard.IgnoredMobNear(bot, radius)" not in warrior:
         raise AssertionError("WarriorActions.h must cancel Sweeping Strikes near ignored mobs")
@@ -110,9 +113,9 @@ class IgnoreWiring(unittest.TestCase):
                          RTI, DPS, GRIND, TVAL_H, TVAL_CPP, CAST, WARRIOR, ROGUE, DOCS, POLICY)
         with self.assertRaises(AssertionError):
             check_wiring(SCRIPTS, IGNORE_H, IGNORE_CPP, COMPAT_F, SHIM_F, H3, ORDERS, CC,
-                         ISVALID, RTI, DPS, GRIND, TVAL_H, TVAL_CPP,
-                         CAST.replace("ccGuard.IgnoredMobNear(", "ccGuard.ProtectedEnemyNear("),
-                         WARRIOR, ROGUE, DOCS, POLICY)
+                         ISVALID, RTI, DPS, GRIND, TVAL_H,
+                         TVAL_CPP.replace("if (IgnoredMobNear(center, radius))", "if (false)"),
+                         CAST, WARRIOR, ROGUE, DOCS, POLICY)
 
 
 if __name__ == "__main__":

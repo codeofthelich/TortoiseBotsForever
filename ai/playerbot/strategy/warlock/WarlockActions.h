@@ -8,6 +8,7 @@
 #include "playerbot/AoeFearPolicy.h"
 #include "../../../runtime/policy/pet/VoidwalkerPolicy.h"
 #include "WarlockPetTaunt.h"
+#include "WarlockCurseOrder.h"
 #include "../../../runtime/policy/pet/DevourMagicPolicy.h"
 #include "../../../runtime/policy/pet/HealthFunnelPolicy.h"
 #include "../../../runtime/policy/pet/SeductionPolicy.h"
@@ -215,12 +216,22 @@ namespace ai
                 return false;
             static const char* const curses[] = {
                 "curse of agony", "curse of doom", "curse of recklessness",
-                "curse of shadow", "curse of the elements", "curse of weakness",
+                "curse of the elements", "curse of weakness",
                 "curse of tongues", "curse of exhaustion"
             };
+            // A player's order for this curse replaces the bot's own running
+            // curse in its slot; an automatic pick leaves the running one
+            // alone. A running curse that is itself an order for the same slot
+            // stays, so two manual rows cannot swap the one aura every cast.
+            bool const playerOrdered = CurseCastPlayerOrdered(ai, GetSpellName());
             for (const char* curse : curses)
             {
-                if (GetSpellName() != curse && ai->HasAura(curse, target, false, true))
+                if (GetSpellName() == curse || !ai->HasAura(curse, target, false, true))
+                    continue;
+                bool const sameSlot = TortoiseBots::WarlockCurseIsBane(curse) ==
+                                      TortoiseBots::WarlockCurseIsBane(GetSpellName());
+                if (!TortoiseBots::WarlockCurseSwapsRunning(
+                        playerOrdered, sameSlot && CurseCastPlayerOrdered(ai, curse)))
                     return false;
             }
             if (BuffClaimRegistry::IsTargetClaimedByOther(bot, target, GetSpellName()))
@@ -269,10 +280,25 @@ namespace ai
         CastCurseOfAgonyAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of agony") {}
     };
 
-    class CastCurseOfAgonyOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    // A curse spread row casts only while its curse is the effective order (or
+    // nothing is ordered): after a target switch a stale manual row must not
+    // overwrite the saved order's aura on the enemy the bot left behind.
+    class CastCurseOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
     {
     public:
-        CastCurseOfAgonyOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of agony") {}
+        CastCurseOnAttackerAction(PlayerbotAI* ai, std::string spell)
+            : CastRangedDebuffSpellOnAttackerAction(ai, spell) {}
+        bool isUseful() override
+        {
+            return CurseSpreadCastAllowed(ai, GetSpellName()) &&
+                   CastRangedDebuffSpellOnAttackerAction::isUseful();
+        }
+    };
+
+    class CastCurseOfAgonyOnAttackerAction : public CastCurseOnAttackerAction
+    {
+    public:
+        CastCurseOfAgonyOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of agony") {}
     };
 
     class CastCurseOfDoomAction : public CastCurseSlotAction
@@ -281,10 +307,10 @@ namespace ai
         CastCurseOfDoomAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of doom") {}
     };
 
-    class CastCurseOfDoomOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfDoomOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-		CastCurseOfDoomOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of doom") {}
+		CastCurseOfDoomOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of doom") {}
     };
 
 
@@ -294,16 +320,16 @@ namespace ai
         CastCurseOfTheElementsAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of the elements") {}
     };
 
-    class CastCurseOfTheElementsOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfTheElementsOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfTheElementsOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of the elements") {}
+        CastCurseOfTheElementsOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of the elements") {}
 
     protected:
         std::string GetTargetName() override
         {
-            // Match the trigger: a manual order lifts the health line only.
-            return ai->HasStrategy("curse elements", BotState::BOT_STATE_COMBAT)
+            // Match the trigger: a player's order lifts the health line only.
+            return CurseElementsOrdered(ai)
                 ? "warlock spread attacker manual" : "warlock spread attacker";
         }
     };
@@ -314,10 +340,10 @@ namespace ai
         CastCurseOfRecklessnessAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of recklessness") {}
     };
 
-    class CastCurseOfRecklessnessOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfRecklessnessOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfRecklessnessOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of recklessness") {}
+        CastCurseOfRecklessnessOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of recklessness") {}
     };
 
     class CastCurseOfWeaknessAction : public CastCurseSlotAction
@@ -326,10 +352,10 @@ namespace ai
         CastCurseOfWeaknessAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of weakness") {}
     };
 
-    class CastCurseOfWeaknessOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfWeaknessOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfWeaknessOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of weakness") {}
+        CastCurseOfWeaknessOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of weakness") {}
     };
 
     class CastCurseOfTonguesAction : public CastCurseSlotAction
@@ -338,22 +364,10 @@ namespace ai
         CastCurseOfTonguesAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of tongues") {}
     };
 
-    class CastCurseOfTonguesOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfTonguesOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfTonguesOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of tongues") {}
-    };
-
-    class CastCurseOfShadowAction : public CastCurseSlotAction
-    {
-    public:
-        CastCurseOfShadowAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of shadow") {}
-    };
-
-    class CastCurseOfShadowOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
-    {
-    public:
-        CastCurseOfShadowOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of shadow") {}
+        CastCurseOfTonguesOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of tongues") {}
     };
 
     class CastDemonicSacrificeAction : public CastBuffSpellAction

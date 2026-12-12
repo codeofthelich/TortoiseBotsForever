@@ -1705,8 +1705,8 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 wait + "', '" + shot + "', unfilled '" + oldOrder + "' (" + old.note + ")");
     }
     // #1028: the patrol's lap from its waypoint path comes with the read (UnitFact::cycleMs), through the real policy: a
-    // 248 s lap holds the out-of-shot row past the old 90 s and 180 s (the Dire Maul West Protector was pulled plainly from
-    // 73.5 yd after 90 s); a lap the glue could not read (0) keeps the 90 s.
+    // 248 s lap holds the out-of-shot row past the old 90 s and 180 s, two laps (605 s) on the pause path (the Dire Maul West
+    // Protector was pulled plainly from 73.5 yd after 90 s); a lap the glue could not read (0) keeps the 90 s.
     {
         world = {{9, Seen{true, false, 248000}}};
         Facts lap = pullFacts(73.5f, true);
@@ -1718,7 +1718,7 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         for (int i = 0; i < 200 && order.empty() && r.state == State::Running; ++i)
             order = Tick(r, f, kTickMs);
         bool const heldPast180 = order.empty() && r.state == State::Running && r.step == 1 &&
-            r.note.find("[patrol wait 307 s (lap 248 s)]") != std::string::npos;
+            r.note.find("[patrol wait 605 s (2 x lap 248 s)]") != std::string::npos;
         world = {{9, Seen{true, false, 0}}};
         Facts unread = pullFacts(73.5f, true);
         unread.standPullPlainFallback = true; // AiPlayerbot.DungeonRunStandPullPlainFallback: the plain pull (off: a pause)
@@ -1732,7 +1732,7 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         }
         if (!read1 || !heldPast180 || unread.units.front().cycleMs != 0 ||
             u.note.find("never came into shot (29.0 yd) in 90 s: plain pull") == std::string::npos)
-            failures.push_back("#1028: a read lap must size the stand pull's patrol wait (248 s: held past 200 s; unread: 90 s); got '" +
+            failures.push_back("#1028: a read lap must size the stand pull's patrol wait (248 s: two laps 605 s, held past 200 s; unread: 90 s); got '" +
                 order + "' (" + r.note + ") and '" + uorder + "' (" + u.note + ")");
         // The other patrols carry their lap too (fx::FillStandPatrols): the hold on one is two of ITS laps.
         fx::StandPatrolObs lane;

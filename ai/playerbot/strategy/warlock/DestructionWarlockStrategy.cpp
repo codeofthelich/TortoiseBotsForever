@@ -338,6 +338,9 @@ void DestructionWarlockPetPveStrategy::InitCombatTriggers(std::list<TriggerNode*
 {
     DestructionWarlockPetStrategy::InitCombatTriggers(triggers);
     WarlockPetPveStrategy::InitCombatTriggers(triggers);
+    // Same combat recovery as affliction: summon the spec Imp when petless,
+    // never swap the demon that is already out.
+    WarlockPetPveStrategy::InitSummonTriggers(triggers);
 }
 
 void DestructionWarlockPetPveStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
@@ -413,15 +416,12 @@ void DestructionWarlockCursesRaidStrategy::InitCombatTriggers(std::list<TriggerN
     DestructionWarlockCursesStrategy::InitCombatTriggers(triggers);
     WarlockCursesRaidStrategy::InitCombatTriggers(triggers);
     // Raid curse assignment: while no curse sits on the target, a second
-    // warlock covers Recklessness (melee AP) or Shadow (shadow damage)
-    // instead of doubling Elements. Both rows stand down the moment any
-    // curse lands (see the raid triggers), so the first curse wins and the
-    // pair never knocks each other off. Recklessness outranks Shadow: its
-    // melee-AP gain applies to every physical DPS on the boss.
+    // warlock covers Recklessness (melee AP, which every physical DPS on the
+    // boss gains from) instead of doubling Elements. The row stands down the
+    // moment any curse lands (see the raid trigger), so the first curse wins.
+    // Forever merged Curse of Shadow into Curse of the Elements, so there is
+    // no second magic-damage curse left to cover.
     triggers.push_back(new TriggerNode(
         "curse of recklessness raid",
         NextAction::array(0, new NextAction("curse of recklessness", ACTION_NORMAL + 1), NULL)));
-    triggers.push_back(new TriggerNode(
-        "curse of shadow raid",
-        NextAction::array(0, new NextAction("curse of shadow", ACTION_NORMAL), NULL)));
 }

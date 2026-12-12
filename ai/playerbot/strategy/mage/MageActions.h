@@ -6,6 +6,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/actions/UseItemAction.h"
+#include "playerbot/strategy/values/TargetValue.h"
 
 namespace ai
 {
@@ -72,15 +73,6 @@ namespace ai
     {
     public:
         CastArcaneWrathAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane wrath") {}
-    };
-
-    // Turtle Arcane Rupture (51949-51954): direct damage that lands the
-    // self buff (52502/52588, +19% missiles, 8s). Builder half of the
-    // arcane rupture->missiles rhythm (MAG-5).
-    class CastArcaneRuptureAction : public CastSpellAction
-    {
-    public:
-        CastArcaneRuptureAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane rupture") {}
     };
 
     class CastPyroblastAction : public CastSpellAction
@@ -173,13 +165,7 @@ namespace ai
 	class CastRemoveCurseAction : public CastCureSpellAction
     {
 	public:
-		CastRemoveCurseAction(PlayerbotAI* ai) : CastCureSpellAction(ai, "remove curse") {}
-	};
-
-	class CastRemoveLesserCurseAction : public CastCureSpellAction
-    {
-	public:
-		CastRemoveLesserCurseAction(PlayerbotAI* ai) : CastCureSpellAction(ai, "remove lesser curse") {}
+		CastRemoveCurseAction(PlayerbotAI* ai) : CastCureSpellAction(ai, "remove lesser curse") {}
 	};
 
 	class CastCombustionAction : public CastBuffSpellAction
@@ -194,13 +180,7 @@ namespace ai
     class CastRemoveCurseOnPartyAction : public CurePartyMemberAction
     {
     public:
-        CastRemoveCurseOnPartyAction(PlayerbotAI* ai) : CurePartyMemberAction(ai, "remove curse", DISPEL_CURSE) {}
-    };
-
-    class CastRemoveLesserCurseOnPartyAction : public CurePartyMemberAction
-    {
-    public:
-        CastRemoveLesserCurseOnPartyAction(PlayerbotAI* ai) : CurePartyMemberAction(ai, "remove lesser curse", DISPEL_CURSE) {}
+        CastRemoveCurseOnPartyAction(PlayerbotAI* ai) : CurePartyMemberAction(ai, "remove lesser curse", DISPEL_CURSE) {}
     };
 
 	class CastConjureFoodAction : public CastBuffSpellAction
@@ -447,6 +427,18 @@ namespace ai
     {
     public:
         CastBlastWaveAction(PlayerbotAI* ai) : CastMeleeAoeSpellAction(ai, "blast wave", 10.0f) {}
+        // Blast Wave bursts in a 10-yard circle around the mage. The base area
+        // guard only reads a spell whose data names an enemy area; this action
+        // applies the same verdict to that circle, so a sheep or sap in it, a
+        // `.tb ignore` mob near it, or a protected CC mark in it holds the
+        // cast. A clear area still casts.
+        bool isUseful() override
+        {
+            if (!CastMeleeAoeSpellAction::isUseful())
+                return false;
+            CcGuard ccGuard(ai);
+            return !ccGuard.AreaSpellBlocked(bot, radius, sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE));
+        }
     };
 
     class UseManaGemAction : public UseItemIdAction
