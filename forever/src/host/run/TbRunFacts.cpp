@@ -96,7 +96,7 @@ struct CcKnownRead
 };
 
 // A member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadKind), read for a member more than
-// DungeonRun::kFellThroughDzYd below the lead bot: which kind of answer the navmesh gave (DungeonRun::NavWay), and how long
+// DungeonRun::kFellDeepDzYd below the lead bot: which kind of answer the navmesh gave (DungeonRun::NavWay), and how long
 // the route is when one reaches. Kept for DungeonRun::kFellWayReadMs, and only for the end points it was read at
 // (kFellWayMoveYd, the map and the copy too): a read taken before either end moved somewhere a route reaches the member
 // never decides a teleport (FellProven).
@@ -806,7 +806,7 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 // ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadKind) ----
 // One read a member, at most once per kFellWayReadMs (MemberWayRead), and again at once when either end moved kFellWayMoveYd
 // or the member changed map or copy (fx::DecideWayCache; a member or lead bot aboard a transport holds no read at all): the answer is always for where the member stands now. Read only for a member more
-// than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. The sight line stays
+// than DungeonRun::kFellDeepDzYd below the lead bot (FellDeepBelow), the shape a fall through the floor has. The sight line stays
 // unread there (the fall rule reads the way alone).
 //
 // The core's PathGenerator decides only whether a route REACHES the lead bot (a ramp or stairs the member can walk: a
@@ -824,6 +824,12 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
     float const leadX = lead->GetPositionX();
     float const leadY = lead->GetPositionY();
     float const leadZ = lead->GetPositionZ();
+    // Read fresh on every call, not with the cached route: a member that stepped into water or into the air since the last
+    // read is no fall any more, and the depth rescue never teleports one that is swimming or still falling (MemberFact::inWater,
+    // MemberFact::airborne): the route only says where it stood when it was taken.
+    bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);
+    m.inWater = inWater;
+    m.airborne = bot->IsFalling();
     fx::WayCacheFacts cache;
     cache.haveRead = read.atMs != 0;
     // Checked on every call, before the cache is reused: a member or lead bot aboard a transport (an elevator, a boat, a
@@ -866,7 +872,6 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
             if (fx::ClassifyMemberWay(p, fx::NavProbe::NotRun, leadX, leadY, leadZ, reachLen) != DungeonRun::NavWay::Reaches)
                 probe = navprobe::ProbeRoute(bot->GetMapId(), bot->GetInstanceId(), botX, botY, botZ, leadX, leadY, leadZ);
             // A member in water or in the air is never off the mesh, and a fall needs a second off-mesh read at the same spot.
-            bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);
             bool const falling = bot->IsFalling();
             read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd, inWater, falling);
             read.kind = fx::ConfirmOffMesh(read.offMesh, read.kind, read.atMs, botX, botY, botZ);
@@ -1165,7 +1170,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.dz = sameMap ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
         // A member this far below the lead bot may have fallen through the floor: read its own walk back (once per 5 s)
         // so a ramp or stairs it can walk are no fall (DungeonRun::FellThroughNoWalk).
-        if (sameMap && !e.isLead && m.dz < -DungeonRun::kFellThroughDzYd)
+        if (sameMap && !e.isLead && m.dz < -DungeonRun::kFellDeepDzYd)
             ReadMemberWayBack(c, bot, lead, m);
         m.inCombat = e.inCombat;
         m.pullHeld = memberAi && memberAi->HasPullWindow(); // #1016: still in the pull's join window
