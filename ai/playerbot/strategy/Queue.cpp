@@ -35,16 +35,21 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         else
             basket->noteOwnRequest(action->getRelevance(), action->getEvent());
     }
+    // A borrowed request (pushed from a lent entry) carries the lender's rank and event, not its own: an entry already
+    // on loan this tick keeps that loan, its rank and its event, and its own request is what the next sweep restores.
+    // Nothing of the borrowed pair may become the entry's, so it may not replace the entry's payload.
+    bool const borrowedIntoLoan = action->isBorrowed() && basket->isLent();
     if (basket->getRelevance() < action->getRelevance())
     {
         // A trigger or default request lends its relevance and event to a chain-owned entry only while it keeps
         // re-pushing (a tick without the refresh puts the chain's own back, Engine::RevalidateQueue).
         if (EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
             basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());
-        else
+        else if (!borrowedIntoLoan)
         {
             basket->setRelevance(action->getRelevance());
             basket->setEvent(action->getEvent());
+            basket->setRankTick(action->getCreatedTick());
             basket->clearLent();  // a non-lending owner (chain, order) replaced the loan: its payload and rank stay
         }
         // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
@@ -69,13 +74,13 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // (stand pull: "pull start" clears its own condition, the chained "pull action" was dropped unrun). The
     // action a chain asked for stays until its normal expiry. A quiet observation's relevance and event do not
     // survive the takeover: they are no longer the world's, and the entry must not run ahead of the work that
-    // ended the trigger (a pull-end cleanup queued at that rank would lose a tie to the older entry). An entry
-    // a trigger or default re-observed this tick still ranks as that request left it: it keeps the relevance and
-    // event for this tick as a loan, with the chain's own request saved aside (a walk-up a trigger asks for at a
-    // high rank and a low action also pushes as a prerequisite at +0.02 keeps its rank and event until the sweep).
+    // ended the trigger (a pull-end cleanup queued at that rank would lose a tie to the older entry). An entry whose
+    // rank is this tick's observation still ranks as that request left it: it keeps the relevance and event for this
+    // tick as a loan, with the chain's own request saved aside (a walk-up a trigger asks for at a high rank and a low
+    // action also pushes as a prerequisite at +0.02 keeps its rank and event until the sweep).
     else if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
     {
-        if (basket->getLastSeenTick() >= action->getCreatedTick())
+        if (basket->getRankTick() >= action->getCreatedTick())
         {
             float const ownRelevance = action->isBorrowed() ? action->getFallbackRelevance() : action->getRelevance();
             Event const ownEvent = action->isBorrowed() ? action->getFallbackEvent() : action->getEvent();
@@ -85,6 +90,7 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         {
             basket->setRelevance(action->getRelevance());
             basket->setEvent(action->getEvent());
+            basket->setRankTick(action->getCreatedTick());
         }
         // The chain's own request time starts the expiry clock: kept at the trigger entry's creation time, a
         // chain asked for at the end of its five seconds expires in the sweep before its first run (a delayed
@@ -103,9 +109,15 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         basket->clearSkipPrerequisites();
     // A trigger or default request that merges proves its condition is
     // current even when it loses on relevance; it does not extend the
-    // entry's ms expiry, which stays the original request's cap.
+    // entry's ms expiry, which stays the original request's cap. A request
+    // that asks at least the rank the entry holds also makes that rank
+    // this tick's: a chain request below it must not treat it as quiet.
     if (OriginObservesWorld(action->getOrigin()))
+    {
         basket->setLastSeenTick(action->getCreatedTick());
+        if (action->getRelevance() >= basket->getRelevance())
+            basket->setRankTick(action->getCreatedTick());
+    }
     if (basket->getAction() != action->getAction())
     {
         ActionNode *actionNode = action->getAction();
