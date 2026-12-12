@@ -5698,6 +5698,7 @@ def test_blackfathom_spur_skip():
 BFD_PATROLS_FIRST_FIX = os.path.join(ROOT, 'sql', 'world',
                                      '2026_12_13_01_tortoisebots_plan_blackfathom_deeps_patrols_first.sql')
 BFD_AMBUSH = 1                                            # ai::kPlanFlagAmbush
+BFD_PATROLS_FIRST_STAND = 8192                             # ai::kPlanFlagStandPull
 BFD_PATROL_PULLS = {                                      # (leg, seq): (radius, lane)
     (2, 34): (22.0, 800261530),                           # the 4798 20026153 at its spawn, 21.6 yd from the row
     (2, 37): (17.0, 800262860),                           # the 4798 20026286 at its spawn, 15.9 yd from the row
@@ -5783,7 +5784,7 @@ def test_blackfathom_leg2_patrols_first():
     # 2. Groups 20 and 14 are stand pulls: the flagged row at the old pull's point, a plain move of the same leg right before it.
     for key, old_key, radius in (((2, 52), BFD_G20_POINT, 7.0), ((2, 54), BFD_G14_POINT, 14.0)):
         row, old = rows.get(key) or {}, before_rows.get(old_key) or {}
-        if row.get('kind') != 'pull' or int(row['flags']) != BFD_STAND_PULL:
+        if row.get('kind') != 'pull' or int(row['flags']) != BFD_PATROLS_FIRST_STAND:
             problems.append(f'leg {key[0]} seq {key[1]} is {row.get("kind")!r} flags {row.get("flags")}, not a stand pull')
             continue
         if any(abs(float(row[c]) - float(old[c])) > 0.001 for c in ('x', 'y', 'z')):
