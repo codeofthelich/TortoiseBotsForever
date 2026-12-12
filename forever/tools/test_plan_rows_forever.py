@@ -3364,6 +3364,10 @@ MARAUDON_REST_LEG1 = (957.3, -98.9, -63.1)       # leg 1's path point: 26.1 yd f
 MARAUDON_GROUP12_UNIT = (12219, 926.689, -312.426, -49.711)
 MARAUDON_GROUP12_STAND_FIX = '2026_12_11_78_tortoisebots_plan_maraudon_orange_group12_stand.sql'
 MARAUDON_GROUP12_STAND = (907.48, -325.02, -48.77)   # leg 0's dry pull stand south of the pool
+MARAUDON_LEG1_REST_FIX = '2026_12_12_92_tortoisebots_plan_maraudon_orange_leg1_rest_off_lasher.sql'
+MARAUDON_LEG1_REST = (950.0, -185.0, -63.33)         # leg 1's group 3 stand: 40.4 yd from the wandering lasher 20054449
+MARAUDON_LEG1_REST_YD = 22.0                         # no living pack or lane may stand closer than this to leg 1's full rest
+MARAUDON_LEG1_UNIT_SPAWN_YD = 5.0                    # the plan check's unit-to-spawn match (kPlanUnitSpawnYd, TbPlanMatch.h)
 
 
 def test_maraudon_orange_rest_rows():
@@ -3382,8 +3386,8 @@ def test_maraudon_orange_rest_rows():
     if not os.path.exists(path):
         return [f'{MARAUDON_REST_ROWS_FIX} is missing']
     problems = []
-    rows, units = final_plan('maraudon_orange', skip='group12_stand')
-    old_rows, old_units = final_plan('maraudon_orange', skip=('rest_rows', 'group12_stand'))
+    rows, units = final_plan('maraudon_orange', skip=('group12_stand', 'leg1_rest_off_lasher'))
+    old_rows, old_units = final_plan('maraudon_orange', skip=('rest_rows', 'group12_stand', 'leg1_rest_off_lasher'))
 
     def row_key(s):
         return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
@@ -3651,8 +3655,8 @@ def test_maraudon_orange_group12_stand():
     if not os.path.exists(path):
         return [f'{MARAUDON_GROUP12_STAND_FIX} is missing']
     problems = []
-    rows, units = final_plan('maraudon_orange')
-    old_rows, old_units = final_plan('maraudon_orange', skip='group12_stand')
+    rows, units = final_plan('maraudon_orange', skip='leg1_rest_off_lasher')
+    old_rows, old_units = final_plan('maraudon_orange', skip=('group12_stand', 'leg1_rest_off_lasher'))
 
     def row_key(s):
         return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
@@ -3741,6 +3745,165 @@ def test_maraudon_orange_group12_stand():
     old_errors = _maraudon_group12_stand_errors(old_rows, old_units)
     if not any('line from leg 0 seq 36' in e for e in old_errors):
         problems.append(f'the geometry check does not fail on the plan without the migration: {old_errors[:3]}')
+
+    text = open(path, encoding='utf-8').read()
+    again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
+    if {k: row_key(s) for k, s in again_rows.items()} != {k: row_key(s) for k, s in rows.items()} or \
+            sorted(map(str, (unit_key(u) for u in again_units))) != sorted(map(str, (unit_key(u) for u in units))):
+        problems.append('the migration is not idempotent')
+    return problems
+
+
+def _maraudon_leg1_rest_errors(rows, units):
+    """Every pack and lane alive at leg 1's full rest before group 1 (live run maro-s1-0718 step 69), each with its distance.
+
+    The rest is leg 1's first full rest (flag 1048576). A spawn is alive there when its entry is a unit-row entry of this plan and
+    no pull or boss row before the rest holds a unit row on it (same entry, within MARAUDON_LEG1_UNIT_SPAWN_YD), and its patrol lap
+    is alive with it. A pack must stay MARAUDON_LEG1_REST_YD off the rest point (2D, on the rest's storey), every segment of a
+    living closed lap the same. Read from the plan's unit rows, spawns-map349.tsv and paths-map349.tsv, never from literals."""
+    rests = sorted(k for k in rows if k[0] == 1 and rows[k]['kind'] == 'rest' and int(rows[k]['flags']) & 1048576)
+    if not rests:
+        return ['leg 1 has no full rest']
+    q = rests[0]
+    r = rows[q]
+    if not any(rows.get((1, q[1] + n), {}).get('kind') == 'pull' for n in (1, 2)):
+        return [f'the leg 1 full rest at seq {q[1]} is not right before a pull row']
+    p2 = (float(r['x']), float(r['y']))
+    pz = float(r['z'])
+    spawns, paths = P.read_spawns(349)
+    entries = {int(u['entry']) for u in units}
+    killed = {}
+    for u in units:
+        k = (int(u['leg']), int(u['seq']))
+        if k >= q or rows[k]['kind'] not in ('pull', 'boss'):
+            continue
+        killed.setdefault(int(u['entry']), []).append((float(u['x']), float(u['y']), float(u['z'])))
+    alive = [s for s in spawns
+             if s['entry'] in entries and s['guid'] < PC.POOL_GUID
+             and not any(math.dist((s['x'], s['y'], s['z']), b) <= MARAUDON_LEG1_UNIT_SPAWN_YD
+                         for b in killed.get(s['entry'], ()))]
+    errors = []
+    for s in alive:
+        if s['path'] in paths or abs(s['z'] - pz) > 8.0:
+            continue                     # a patroller is its lap, checked below; a spawn on another storey is out of the rest's floor
+        d = math.hypot(s['x'] - p2[0], s['y'] - p2[1])
+        if d < MARAUDON_LEG1_REST_YD:
+            errors.append(f'leg 1 seq {q[1]} rest: {d:.1f} yd from the living pack spawn {s["guid"]} (entry {s["entry"]} at '
+                          f'{s["x"]:.3f} {s["y"]:.3f} {s["z"]:.3f}) (want {MARAUDON_LEG1_REST_YD:.0f} or more)')
+    for pid in sorted(paths):
+        if not any(s['path'] == pid for s in alive):
+            continue
+        pts = [(float(n[0]), float(n[1]), float(n[2])) for n in paths[pid]]
+        segs = list(zip(pts, pts[1:])) + ([(pts[-1], pts[0])] if len(pts) > 1 else [])
+        best = min(PC._seg_point_z((p2[0], p2[1], pz), a, b, 8.0) for a, b in segs)
+        if best < MARAUDON_LEG1_REST_YD:
+            errors.append(f'leg 1 seq {q[1]} rest: {best:.1f} yd from the living patrol lap {pid} '
+                          f'(want {MARAUDON_LEG1_REST_YD:.0f} or more)')
+    return errors
+
+
+def test_maraudon_orange_leg1_rest_off_lasher():
+    """Live run maro-s1-0718 step 69: the full rest on leg 1's stand, 16.9 yd from the wandering lasher, drew the lasher by
+    itself; its flight drifted east and brought group 0's Constrictor Vines and the sister pair, and priest, mage, rogue and
+    hunter died 9 s into the rest. maro-full6 and maro-full9 rested in the same row without the lasher coming, but their pull
+    of it (the row after the rest) took the vines and the sisters too and was won.
+
+    The migration makes leg 1 seq 8 that full rest at the seq 6 stand 950.0 -185.0 (40.4 yd from the lasher) and seq 9 the move to
+    931.0 -158.0 right before the lasher's pull; nothing else changes. Every living pack and lane stays 22 yd off the rest point
+    (the check below fails on the plan without the file), no step is added or dropped, the count header is the replayed plan, and a
+    second run writes the same rows."""
+    path = os.path.join(ROOT, 'sql', 'world', MARAUDON_LEG1_REST_FIX)
+    if not os.path.exists(path):
+        return [f'{MARAUDON_LEG1_REST_FIX} is missing']
+    problems = []
+    rows, units = final_plan('maraudon_orange')
+    old_rows, old_units = final_plan('maraudon_orange', skip='leg1_rest_off_lasher')
+
+    def row_key(s):
+        return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
+                round(float(s['y']), 3), round(float(s['z']), 3), round(float(s['radius']), 3), int(s['item']),
+                int(s['param']), int(s['flags']), int(s['timeout_s']), str(s['entries']), str(s['comment']), int(s['door']))
+
+    def unit_key(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                round(float(u['y']), 3), round(float(u['z']), 3), str(u['role']), str(u['comment']))
+
+    def point(s):
+        return (round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3))
+
+    # The migration's own rows, as written.
+    want = {
+        (1, 8): ('rest', 0, 950.000, -185.000, -63.330, 0.0, 0, 0, 1048576, 0, '',
+                 'rest to the full lines at the group 3 stand, 40.4 yd from the wandering lasher 20054449 (maro-s1-0718 step 69: '
+                 'the rest on the stand 16.9 yd from it drew the lasher, its flight brought group 0 and the sisters, 4 deaths)'),
+        (1, 9): ('move', 0, 931.000, -158.000, -60.870, 0.0, 0, 0, 0, 0, '',
+                 "pull stand (walked to right before the pull; the full rest is the row before, off the lasher's wander reach)"),
+    }
+    for key, vals in want.items():
+        s = rows.get(key)
+        old = old_rows.get(key)
+        if s is None or old is None:
+            problems.append(f'leg {key[0]} seq {key[1]} is missing (with or without the migration)')
+            continue
+        got = (s['kind'], int(s['entry']), round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3),
+               round(float(s['radius']), 3), int(s['item']), int(s['param']), int(s['flags']), int(s['timeout_s']),
+               str(s['entries']), str(s['comment']))
+        if got != vals:
+            problems.append(f'leg {key[0]} seq {key[1]} is {got}, want {vals}')
+        if int(s['door']) != int(old['door']):
+            problems.append(f'leg {key[0]} seq {key[1]} door {s["door"]} differs from the plan without the migration '
+                            f'({old["door"]})')
+
+    # Every other step row and every unit row is the plan without the migration.
+    changed = set(want)
+    if set(rows) != set(old_rows):
+        problems.append(f'the migration adds or drops rows: gone {sorted(set(old_rows) - set(rows))[:4]}, '
+                        f'new {sorted(set(rows) - set(old_rows))[:4]}')
+    got_other = {k: row_key(s) for k, s in rows.items() if k not in changed}
+    want_other = {k: row_key(s) for k, s in old_rows.items() if k not in changed}
+    if got_other != want_other:
+        bad = sorted(k for k in set(got_other) & set(want_other) if got_other[k] != want_other[k])
+        problems.append(f'the migration changed a row other than its two: {bad[:4]}')
+    if sorted(map(str, (unit_key(u) for u in units))) != sorted(map(str, (unit_key(u) for u in old_units))):
+        problems.append('the unit rows differ from the plan without the migration')
+
+    # Legs stay contiguous; the count header is the replayed plan; the counts are the plan's.
+    for leg in {k[0] for k in rows}:
+        seqs = sorted(k[1] for k in rows if k[0] == leg)
+        if seqs != list(range(len(seqs))):
+            problems.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
+    pulls = sum(1 for s in rows.values() if s['kind'] == 'pull')
+    counts = (len({leg for leg, _ in rows}), len(rows), pulls, len(units))
+    if counts != (7, 869, 139, 397):
+        problems.append(f'the replayed plan is {counts}, want (7, 869, 139, 397)')
+    head = header_counts(path, 'maraudon_orange')
+    if head != counts:
+        problems.append(f'the count header says {head}, the replayed plan is {counts}')
+
+    # The swap: the full rest at the group 3 stand, the walk row right before the lasher's pull, group 3's pull right before it.
+    rest = rows.get((1, 8))
+    if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != 1048576 or point(rest) != MARAUDON_LEG1_REST:
+        problems.append(f'leg 1 seq 8 is not the full rest on {MARAUDON_LEG1_REST} ({rest})')
+    stand = rows.get((1, 9))
+    if stand is None or stand['kind'] != 'move' or int(stand['flags']) != 0 or \
+            point(stand) != (931.000, -158.000, -60.870):
+        problems.append(f'leg 1 seq 9 is not the plain move on 931.0 -158.0 -60.87 ({stand})')
+    before = sorted(k for k in rows if k[0] == 1 and k[1] < 10)
+    if not before or before[-1] != (1, 9) or rows.get((1, 10), {}).get('kind') != 'pull':
+        problems.append('leg 1 seq 9 is not the row right before the seq 10 pull')
+    pulls_before = [k for k in sorted(rows) if k[0] == 1 and k[1] < 8 and rows[k]['kind'] == 'pull']
+    if not pulls_before or pulls_before[-1] != (1, 7):
+        problems.append('leg 1 seq 7 (pull group 3) is not the pull right before the seq 8 rest')
+
+    # The rest point's clearance, and the proof that the old rest point's fails.
+    problems.extend(_maraudon_leg1_rest_errors(rows, units))
+    old_errors = _maraudon_leg1_rest_errors(old_rows, old_units)
+    if not any('20054449' in e and '16.9' in e for e in old_errors):
+        problems.append('the pack check does not fail on the plan without the migration at 16.9 yd from the lasher 20054449: '
+                        f'{old_errors[:3]}')
+    if not any('800543270' in e and '12.8' in e for e in old_errors):
+        problems.append("the lane check does not fail on the plan without the migration at 12.8 yd from the sisters' lap "
+                        f'800543270: {old_errors[:3]}')
 
     text = open(path, encoding='utf-8').read()
     again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
@@ -6763,6 +6926,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_orange_group12_stand()
     print('maraudon orange group 12 stand:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_orange_leg1_rest_off_lasher()
+    print('maraudon orange leg 1 rest off the lasher:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
