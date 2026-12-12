@@ -96,6 +96,15 @@ namespace ai
         return origin != Origin::Default;
     }
 
+    // A queue entry's identity, for a push record that outlives the push: a fold can free an entry mid-batch (the
+    // school switch flipped) and a later basket of the same batch can be handed its address, so the record names the
+    // entry by this id, never by its address alone (Queue::Push, Queue::MarkLoan).
+    inline uint64_t NextEntryId()
+    {
+        static uint64_t next = 0;
+        return ++next;
+    }
+
     // Wrap-safe millisecond expiry: the unsigned difference is the core's getMSTimeDiff rule.
     inline bool BasketExpired(uint32_t createdMs, uint32_t nowMs, uint32_t expireMs)
     {

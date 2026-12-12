@@ -240,6 +240,8 @@ namespace ai
 	public:
 		float getRelevance() {return relevance;}
 		ActionNode* getAction() {return action;}
+        // The entry's identity for a push record (Queue::MarkLoan): stable across a fold's freed address.
+        uint64_t getEntryId() const { return entryId; }
         Event getEvent() { return event; }
         bool isSkipPrerequisites() { return skipPrerequisites; }
         void clearSkipPrerequisites() { skipPrerequisites = false; }
@@ -312,6 +314,7 @@ namespace ai
         uint32_t lentTick = 0;        // the engine tick that lent them
         float ownRelevance = 0.0f;    // the chain's own, restored when the lender stops re-pushing
         Event ownEvent;
+        uint64_t entryId = NextEntryId();  // identity for a push record, which must survive a fold freeing the entry
 	};
 }
 

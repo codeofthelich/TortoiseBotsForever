@@ -2,6 +2,7 @@
 #include "ActionBasket.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <list>
 #include <string>
 #include <vector>
@@ -18,7 +19,7 @@ struct PendingAction
 // What one Queue::Push did to its queue entry, for the engine's loan hand-over (Queue::MarkLoan).
 struct QueuePushInfo
 {
-    ActionBasket* entry = nullptr;   // the entry that now holds the request
+    uint64_t entryId = 0;            // the entry that now holds the request, by id: a fold can free it mid-batch
     bool created = false;            // the request created the entry
     bool onLoan = false;             // the entry was already lent to this tick (it keeps that loan)
     bool raised = false;             // an existing entry ranks higher than before the push
@@ -38,9 +39,9 @@ public:
 	ActionNode* Pop(ActionBasket* action = nullptr);
     ActionBasket* Peek();
     // A request pushed from a lent entry (prerequisite, retry) carries the loan, but only into the entry that push created
-    // or raised and that is not already on loan: an entry another chain or trigger owns is left alone. The fallback is
-    // the lending entry's own state for a created entry, the stronger of the entry's prior state and the lending entry's
-    // own for a raised one.
+    // or raised and that is not already on loan: an entry another chain or trigger owns is left alone. The record names
+    // that entry by id, because a fold can free it mid-batch. The fallback is the lending entry's own state for a created
+    // entry, the stronger of the entry's prior state and the lending entry's own for a raised one.
     void MarkLoan(QueuePushInfo const& info, float pushedRelevance, float ownRelevance, const Event& ownEvent, uint32_t tick);
 	int Size();
 	void RemoveExpired();

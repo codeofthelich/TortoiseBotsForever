@@ -23,11 +23,17 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // not against a stale trigger's (the trigger that is still active lends again below, with its fresh event).
     if (basket->isLent() && basket->getLentTick() < action->getCreatedTick())
         basket->restoreLent();
-    // A command or explicit order takes the entry against the chain's own relevance, not the transient loan's, and
-    // only when it outranks it: an order that loses leaves this tick's loan standing.
+    // A command, explicit order or chain request takes the entry against the chain's own relevance, not the transient
+    // loan's, and only when it outranks it: a request that loses leaves this tick's loan standing. A loan set below the
+    // owner (the requeue a relevance multiplier downranked) must not let a weaker request take the entry on the loan's
+    // low rank, nor a stronger one wait behind it, so owners rank against the entry's own request below. A borrowed push
+    // only lends its rank for the tick, so it keeps ranking against the visible one.
     bool const order = IsOrderOrigin(action->getOrigin());
     if (basket->isLent() && order && basket->getOwnRelevance() < action->getRelevance())
         basket->restoreLent();
+    bool const owner = !lender && !action->isBorrowed();
+    float const entryRelevance = (owner && basket->isLent()) ? basket->getOwnRelevance() : basket->getRelevance();
+    bool const entryWasOrder = IsOrderOrigin(basket->getOrigin());
     // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
     // A borrowed request (pushed from a lent entry) records its own chain's fallback, never the borrowed rank and event.
     if (!lender)
@@ -41,7 +47,7 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // request behind the loan ranks no higher than the order, the order keeps the entry, its event and its origin.
     bool const orderKeepsEntry = action->isBorrowed() && IsOrderOrigin(basket->getOrigin()) &&
                                  action->getFallbackRelevance() <= basket->getRelevance();
-    if (!orderKeepsEntry && basket->getRelevance() < action->getRelevance())
+    if (!orderKeepsEntry && entryRelevance < action->getRelevance())
     {
         // A trigger or default request lends its relevance and event to a chain-owned entry only while it keeps
         // re-pushing (a tick without the refresh puts the chain's own back, Engine::RevalidateQueue).
@@ -94,6 +100,33 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         basket->setCreatedMs(action->getCreatedMs());
         basket->setOrigin(action->getOrigin(), action->getSource());
         basket->setLastSeenTick(action->getCreatedTick());
+    }
+    // A borrowed push is its chain's own request behind this tick's rank. When that request outranks the entry's own,
+    // the entry keeps it, however low the borrowed rank was, so the loan ending never drops the stronger request. A
+    // chain entry takes it as its own fallback and resumes it once the loan ends; an order's entry is handed to the
+    // chain now, rank, event and origin together, so the expiry never leaves the order running the chain's payload.
+    if (action->isBorrowed() &&
+        action->getFallbackRelevance() > (basket->isLent() ? basket->getOwnRelevance() : basket->getRelevance()))
+    {
+        if (entryWasOrder)
+        {
+            basket->setRelevance(action->getFallbackRelevance());
+            basket->setEvent(action->getFallbackEvent());
+            basket->setCreatedMs(action->getCreatedMs());
+            basket->setOrigin(action->getOrigin(), action->getSource());
+            basket->clearLent();
+            if (name != basket->getAction()->getName())
+            {
+                delete basket->getAction();
+                basket->setAction(action->getAction());
+                basket->setSkipPrerequisites(action->isSkipPrerequisites());
+            }
+        }
+        else
+        {
+            basket->setOrigin(action->getOrigin(), action->getSource());
+            basket->markLoan(action->getFallbackRelevance(), action->getFallbackEvent(), action->getCreatedTick());
+        }
     }
     // A fresh request (trigger, default, alternative, continuer)
     // re-arms the prerequisites. The skip mark only belongs to the
@@ -160,7 +193,7 @@ ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
             {
                 // The entry's own state before this request: the chain's own when it is on loan.
                 bool const loanNow = basket->isLent() && basket->getLentTick() >= action->getCreatedTick();
-                info->entry = basket;
+                info->entryId = basket->getEntryId();
                 info->onLoan = loanNow;
                 info->priorChain = IsChainOrigin(basket->getOrigin());
                 info->priorRelevance = basket->isLent() ? basket->getOwnRelevance() : basket->getRelevance();
@@ -174,7 +207,7 @@ ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
 		actions.push_back(action);
         if (info)
         {
-            info->entry = action;
+            info->entryId = action->getEntryId();
             info->created = true;
         }
         return action;
@@ -184,17 +217,25 @@ ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
 
 void Queue::MarkLoan(QueuePushInfo const& info, float pushedRelevance, float ownRelevance, const Event& ownEvent, uint32_t tick)
 {
-    ActionBasket* const entry = info.entry;
-    if (!entry || info.onLoan || std::find(actions.begin(), actions.end(), entry) == actions.end())
+    if (info.onLoan)
         return;
+    // The entry a push named must still be queued: a fold can free it mid-batch (the school switch flipped) and a
+    // later basket of that batch can be handed its address, so the record names it by id, never by address.
+    std::list<ActionBasket*>::iterator const queued = std::find_if(actions.begin(), actions.end(),
+        [&info](ActionBasket* basket) { return basket->getEntryId() == info.entryId; });
+    if (queued == actions.end())
+        return;
+    ActionBasket* const entry = *queued;
     // Only the chain-owned entry the push set to the pushed rank holds a loan; one that kept a higher rank is another
     // chain's or trigger's and is not ours to put on loan.
     if (entry->isLent() || !IsChainOrigin(entry->getOrigin()) || entry->getRelevance() != pushedRelevance)
         return;
     if (info.created || !info.priorChain)
     {
-        if (pushedRelevance > ownRelevance)
-            entry->markLoan(ownRelevance, ownEvent, tick);
+        // Every push made from a lent entry is borrowed, so its entry falls back to the lending chain's own request
+        // whatever rank the push used: a requeue below that rank (a relevance multiplier, a retry) would otherwise
+        // keep the lender's rank and event as the entry's own for the rest of its expiry.
+        entry->markLoan(ownRelevance, ownEvent, tick);
     }
     else if (info.raised)
     {
