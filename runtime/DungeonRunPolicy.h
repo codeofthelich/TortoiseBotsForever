@@ -5157,6 +5157,8 @@ struct UntilArgs
 
 } // namespace DungeonRun
 } // namespace TortoiseBots
+
+#include "DungeonRunApi.h"
 #endif // TB_DUNGEON_RUN_POLICY_TYPES
 
 // The body (every function after struct Run). Left out when TB_RUN_POLICY_TYPES_ONLY is set
@@ -5164,6 +5166,9 @@ struct UntilArgs
 // edit leaves its preprocessed text unchanged (a ccache hit). A later full include still gets the body.
 #if !defined(TB_RUN_POLICY_TYPES_ONLY) && !defined(TB_DUNGEON_RUN_POLICY_BODY)
 #define TB_DUNGEON_RUN_POLICY_BODY
+#if defined(TB_RUN_POLICY_SPLIT) && !defined(TB_RUN_POLICY_BODY_TU)
+#include "DungeonRunApi.gen.h" // split mode: the declarations; the body compiles once in host/run/TbRunPolicyBody.cpp
+#else
 namespace TortoiseBots {
 namespace DungeonRun {
 
@@ -42924,4 +42929,5 @@ inline bool Supported(PlanStepKind kind)
 
 } // namespace DungeonRun
 } // namespace TortoiseBots
+#endif // split
 #endif // TB_DUNGEON_RUN_POLICY_BODY
