@@ -125,7 +125,7 @@ namespace ai
     {
         float x = 0.0f;
         float y = 0.0f;
-        float radius = 0.0f; // the unit's aggro radius against the member
+        float radius = 0.0f; // the range it wakes on the member (PullAggroEstimatePolicy.h AggroWakeRangeYd)
         float z = 0.0f;      // the unit's own height: the reach is measured in 3D, as the core's is
     };
 
@@ -133,8 +133,9 @@ namespace ai
     // path to it crosses an idle pack's aggro range (the path walk's safer-point step-back has none to offer around a corner, and
     // the straight line to the point need not be the route the walk takes). Walking there aggroed the pack next to the stand while
     // the rest of the party still waited. The walk's whole route is checked, segment by segment, in 3D (the core's own aggro reach
-    // is): not dispatched, the healer stays at the stand and heals what is in reach. A member already inside a radius may step
-    // away, not in (the walk's own ApproachPointClearOfPack rule); that escape is only for a member the pack already reaches.
+    // is): not dispatched, the healer stays at the stand and heals what is in reach. A member already inside the range may step
+    // away, not in (the walk's own ApproachPointClearOfPack rule); that escape is only for a member the pack already reaches, and
+    // it ends once the route steps outside the range: coming back in would wake the pack where it never woke before.
     struct StandPullWalkPoint
     {
         float x = 0.0f;
@@ -155,21 +156,31 @@ namespace ai
         return std::sqrt(ex * ex + ey * ey + ez * ez);
     }
 
-    // Whether any segment of the route (the member first, the destination last) passes one idle pack's aggro radius and comes
-    // closer to it than the member already stands. The radius is 3D like the pack's reach: descending from a ledge above a unit
+    // Whether any segment of the route (the member first, the destination last) passes one idle pack's aggro range and comes
+    // closer to it than the member already stands. The range is 3D like the pack's reach: descending from a ledge above a unit
     // to its floor closes the distance even when the horizontal separation never shrinks. Per pack, so a caller can read a unit
     // and ask at once: the guard over the whole read then costs one route per unit and no list of packs to cut short.
+    //
+    // The escape allowance ends where the route leaves the circle: a member the pack already reaches may walk out, not in, but a
+    // walk that steps out and comes back in is no escape. It could not come closer than its start and still cross the guard, yet
+    // it re-enters a range the member never woke the pack in (a wall between them at the start, a sight line the returning leg
+    // rounds). Every segment from the one that leaves the circle on is held to the full waking range.
     inline bool StandPullSupportWalkPassesIdlePack(StandPullWalkPoint const* route, std::size_t routeCount,
         StandPullIdlePack const& pack)
     {
         if (routeCount < 2)
             return false;
-        float const here = StandPullLeashDistance(route[0].x, route[0].y, route[0].z, pack.x, pack.y, pack.z);
-        float const radius = pack.radius < here ? pack.radius : here;
         StandPullWalkPoint const centre{pack.x, pack.y, pack.z};
+        float const here = StandPullLeashDistance(route[0].x, route[0].y, route[0].z, pack.x, pack.y, pack.z);
+        bool escaped = here >= pack.radius;          // the member already stands outside: the full range from the first leg
+        float const escapeRadius = pack.radius < here ? pack.radius : here;
         for (std::size_t i = 1; i < routeCount; ++i)
-            if (StandPullSegmentDistanceYd(route[i - 1], route[i], centre) < radius)
+        {
+            if (StandPullSegmentDistanceYd(route[i - 1], route[i], centre) < (escaped ? pack.radius : escapeRadius))
                 return true;
+            if (StandPullLeashDistance(route[i].x, route[i].y, route[i].z, pack.x, pack.y, pack.z) >= pack.radius)
+                escaped = true;
+        }
         return false;
     }
 
@@ -204,6 +215,7 @@ namespace ai
     // this slack: only a pack near that route holds the core chase; one elsewhere in the 60 yd read does not.
     constexpr float kStandLeashChaseSlackYd = 6.0f;
     constexpr std::uint32_t kStandLeashChaseReadMs = 250; // the supervision reads a running chase's route (a navmesh walk) this often per member
+    constexpr float kStandLeashFollowSlotYd = 1.0f;       // a member this close to its formation slot stands in it: no guarded walk
 
     // dmn-r11 (Codex r11 high 2): a launched guarded route is read again against the live idle packs this often, spline id or not (a
     // patrol walks into a later segment after the launch).
@@ -354,6 +366,10 @@ namespace ai
 
     // The pushes that get a point out of overlapping rings (the rings overlap; the step out and the ring clamp share it).
     constexpr int kStandLeashRingPushes = 6;
+
+    // A ring's step-out point is a point the member will walk to: the pushes give a 2D point only, so the member's own height answers
+    // unless the floor under it is this close; with no floor, no navmesh or no sight of it the member holds where it stands.
+    constexpr float kStandLeashStepOutDropYd = 2.0f;
 
     // Where a point inside a ring goes: pushed out along the ray from each ring's centre to the point, to the ring's clear radius (a
     // hair past the boundary against float rounding), unit by unit, repeated while another ring holds it. False: no clear point within

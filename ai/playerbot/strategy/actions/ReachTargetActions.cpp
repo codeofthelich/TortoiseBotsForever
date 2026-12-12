@@ -6,6 +6,7 @@
 #include "playerbot/strategy/values/PossibleTargetsValue.h"   // #1088 r3: the keep-out ring read of a leash point
 #include "playerbot/FightTetherGlue.h"
 #include "playerbot/AvoidAoePolicy.h"
+#include "playerbot/PullAggroEstimatePolicy.h"   // AggroWakeRangeYd: the idle pack's waking range against the member
 #include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
 #include "MotionMaster.h"
@@ -378,8 +379,8 @@ bool ai::StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot)
         StandPullHealerAct::Support);
 }
 
-// dmn-r9c: one idle unit of the support walk's read: a live hostile nobody has pulled (no victim), with its aggro radius against
-// the member; 0 when the unit is not one. Same read as the path walk's own idle-pack step-back (possible targets no los: around a
+// dmn-r9c: one idle unit of the support walk's read: a live hostile nobody has pulled (no victim), with the range it wakes on the
+// member; 0 when the unit is not one. Same read as the path walk's own idle-pack step-back (possible targets no los: around a
 // corner the next pack has no sight line to the member yet).
 static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid)
 {
@@ -394,8 +395,10 @@ static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid co
     if (!ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(), false, creature->IsInEvadeMode()) ||
         !ai::StandLeashUnitIsIdle(false, false, ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), false))
         return 0.0f;
-    float const radius = creature->GetAttackDistance(bot);
-    return radius > 0.0f ? radius : 0.0f;
+    // The core's own waking range against this member, never GetAttackDistance alone: CanStartAttack measures edge to edge
+    // (PullAggroEstimatePolicy.h AggroWakeRangeYd), so a guard that stops at the attack distance approves a walk the pack wakes on.
+    return ai::AggroWakeRangeYd(creature->GetAttackDistance(bot), creature->m_CombatDistance, creature->GetCombatReach(),
+        bot->GetCombatReach());
 }
 
 // ---- dmn-r10: the ONE stand-leash movement policy's glue (StandPullLeashPolicy.h StandLeashJudgeMove) ----------------------------------
@@ -532,6 +535,15 @@ bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::ve
     return StandLeashInRing(x, y, units);
 }
 
+// The plain keep-out check (no clear radius): the walks of a member no stand pull holds (the fight tether, any party walk outside a
+// pull) keep the row's own radius; the wider clear radius is the stand pull's, where the pack's auras overlap the stand.
+bool ai::StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z)
+{
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai)
+        return false;
+    return PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false);
+}
+
 bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
 {
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat() ||
@@ -544,6 +556,18 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     float ox = 0.0f, oy = 0.0f;
     if (!StandLeashRingStepOutPoint(bot->GetPositionX(), bot->GetPositionY(), units, ox, oy))
         return false;
+    // The pushes place the point in 2D; the member walks to it, so it needs the walkable mesh under it (a tile the map holds), a floor
+    // within step-out reach of its own height, and its own sight of it. None of them: the member holds where it stands, and the ring
+    // check is asked again on the step's clock.
+    WorldPosition const point(bot->GetMapId(), ox, oy, bot->GetPositionZ());
+    if (!bot->GetMap() || !point.isValid() || !point.isMmapLoaded(bot->GetInstanceId()))
+        return false;
+    float const groundZ = point.GetHeight();
+    if (groundZ <= INVALID_HEIGHT || std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd)
+        return false;
+    float const h = 2.0f;   // eye height, the stand checks' own line
+    if (!IsInLineOfSightCompat(bot->GetMap(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + h, ox, oy, groundZ + h))
+        return false;
     thread_local std::unordered_map<uint64, uint32> lastStep;
     uint32 const now = WorldTimer::getMSTime();
     uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
@@ -555,7 +579,7 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     lastStep[key] = now;
     wx = ox;
     wy = oy;
-    wz = bot->GetPositionZ();
+    wz = groundZ;
     return true;
 }
 
@@ -831,20 +855,28 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
         }
         if (!held)
         {
-            // The route read walks the navmesh: once per kStandLeashChaseReadMs per member, not every tick.
-            static thread_local std::unordered_map<uint64, uint32> chaseReadMs;
-            uint32 const nowMs = WorldTimer::getMSTime();
-            uint32& last = chaseReadMs[TortoiseBots::guid::Key(bot->GetGUID())];
-            if (nowMs - last >= kStandLeashChaseReadMs)
+            // The route read walks the navmesh: a spline the member did not have last time is read at once (a re-plan is a route no
+            // read has judged yet), an unchanged one once per kStandLeashChaseReadMs per member, not every tick.
+            struct ChaseRead
             {
-                last = nowMs;
+                uint32 splineId = 0;
+                uint32 readMs = 0;
+            };
+            static thread_local std::unordered_map<uint64, ChaseRead> chaseReads;
+            uint32 const nowMs = WorldTimer::getMSTime();
+            ChaseRead& read = chaseReads[TortoiseBots::guid::Key(bot->GetGUID())];
+            uint32 const splineId = bot->movespline->GetId();
+            if (read.splineId != splineId || nowMs - read.readMs >= kStandLeashChaseReadMs)
+            {
+                read.splineId = splineId;
+                read.readMs = nowMs;
                 // Codex r19: the route the generator walks is the spline it launched (a follow walks to its formation slot, a chase
                 // to its offset, and each re-plan launches a new one), never a path query to the target's own position.
                 held = StandLeashLaunchedSplineHeld(ai, bot,
                     generator == FOLLOW_MOTION_TYPE ? StandLeashSource::Follow : StandLeashSource::HostileReach);
             }
-            if (chaseReadMs.size() > 4096)
-                chaseReadMs.clear();
+            if (chaseReads.size() > 4096)
+                chaseReads.clear();
         }
         if (held)
         {
@@ -1170,7 +1202,7 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // throttle slot, not one per tick. What it must not do is hold the member's target for a move it did not make: no target hold.
     // #1083 (Gnomeregan's mine rings) is part of the same veto, on the final point and before the hold: a tether walk that crosses
     // into a live mine's ring is refused here as well, so the walk-back never leads the member into the blast.
-    if ((sPlayerbotAIConfig.avoidCreatureAuras && ai::StandLeashEndRinged(ai, wx, wy, wz)) ||
+    if ((sPlayerbotAIConfig.avoidCreatureAuras && ai::StandLeashEndKeepout(ai, wx, wy, wz)) ||
         StandPullWalkEntersMineRing(bot, wx, wy, wz))
         return false;
     // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).

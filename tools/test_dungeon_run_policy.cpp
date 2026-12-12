@@ -3,6 +3,7 @@
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
+#include "../ai/playerbot/PullAggroEstimatePolicy.h"   // AggroWakeRangeYd: an idle pack's waking range (the route guards)
 #include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h"   // #1088 r3: the ring the leash gives way to
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
@@ -51125,6 +51126,18 @@ static void TestStandPullSupportWalkStaysClearOfIdlePacks()
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(stepAway, 3, &own, 1));    // stepping away, leg by leg
     ai::StandPullWalkPoint const nearerOutside[2] = {{0.0f, 12.0f}, {0.0f, 11.0f}};
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(nearerOutside, 2, &own, 1)); // closer, still outside the radius
+    // Codex r2 high: the escape allowance ends where the walk leaves the circle. The member starts 10 yd from a pack with a 20 yd range
+    // (inside it), walks out to 25 and comes back to 15: never closer than its start, yet the return leg is inside a range the pack never
+    // woke it in (a wall between them at the start, a sight line the returning leg rounds). The way out stands, the way back does not.
+    ai::StandPullIdlePack const wide{0.0f, 0.0f, 20.0f};
+    ai::StandPullWalkPoint const stepOut[2] = {{0.0f, 10.0f}, {0.0f, 25.0f}};
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(stepOut, 2, wide));
+    ai::StandPullWalkPoint const outAndBack[3] = {{0.0f, 10.0f}, {0.0f, 25.0f}, {0.0f, 15.0f}};
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(outAndBack, 3, wide));
+    ai::StandPullWalkPoint const outAndBackOutside[3] = {{0.0f, 10.0f}, {0.0f, 25.0f}, {0.0f, 21.0f}};
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(outAndBackOutside, 3, wide));  // back to 21 yd: still outside the range
+    ai::StandPullWalkPoint const backInside[3] = {{0.0f, 8.0f}, {0.0f, 18.0f}, {0.0f, 12.0f}};
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(backInside, 3, wide));         // never left the range: the escape still stands
     // Codex r6: the reach is the core's own, measured in 3D. A healer on a ledge above an idle unit, descending to its floor at
     // the same horizontal separation, never comes closer in XY but does come into the reach: the descent is refused, and the
     // same drop that stays above it is the walk it was.
@@ -51324,6 +51337,24 @@ static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
     CHECK(ai::StandLeashUnitSettled(ai::kStandPullChaseYd, false));
     CHECK(ai::StandLeashUnitSettled(25.0f, true));
     CHECK(!ai::StandLeashUnitSettled(ai::kStandPullChaseYd + 0.1f, false));
+}
+
+// Codex r1 high (fu/standleash-followups): a route guard reads the range the core wakes a creature on, never GetAttackDistance alone. The
+// core's CanStartAttack measures edge to edge (GetAttackDistance plus the creature's combat distance, and IsWithinDistInMap adds both
+// bodies' combat reaches), so a support route that clears the attack distance can still run through the pack's waking range.
+static void TestStandLeashIdlePackWakingRange()
+{
+    float const raw = 15.0f;                                            // Creature::GetAttackDistance, equal level
+    float const wake = ai::AggroWakeRangeYd(raw, 0.0f, 1.5f, 1.5f);
+    CHECK(wake == 18.0f);                                               // the attack distance plus both combat reaches
+    CHECK(ai::AggroWakeRangeYd(raw, 10.0f, 1.5f, 1.5f) == 28.0f);       // a ranged creature's combat distance wakes further out
+    CHECK(ai::AggroWakeRangeYd(raw, -1.0f, -1.0f, -1.0f) == raw);       // a read without reaches adds nothing
+    CHECK(ai::AggroWakeRangeYd(0.0f, 10.0f, 1.5f, 1.5f) == 0.0f);       // never by proximity: no range to keep clear of
+    ai::StandPullWalkPoint const route[2] = { {0.0f, 0.0f, 0.0f}, {40.0f, 0.0f, 0.0f} };
+    ai::StandPullIdlePack const clear{20.0f, 17.0f, raw, 0.0f};         // 17 yd off the route: outside the attack distance
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(route, 2, clear));
+    ai::StandPullIdlePack const waking{20.0f, 17.0f, wake, 0.0f};       // ... and inside the range it wakes on
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(route, 2, waking));
 }
 
 // Maraudon orange step 286 (12-12): an emergency release ("a member has had attackers for 3 s") lets the TANK go of the stand; the members keep
@@ -76078,6 +76109,7 @@ int main()
     TestStandLeashPhasesOfTheWindow();
     TestStandLeashWindowNeverHoldsEmergencyRelease();
     TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack();
+    TestStandLeashIdlePackWakingRange();
     TestStandLeashEmergencyReleaseFreesOnlyTheTank();
     TestStandLeashPartialReadNeverEndsTheWindow();
     TestStandLeashEveryMovementSourceEveryPhase();
