@@ -3178,6 +3178,39 @@ bool IsTankMember(Player* bot)
     return bot && TortoiseBots::slice::hybrid::CountsAsTank(unsigned(bot->GetClass()), PlayerbotAI::IsTank(bot));
 }
 
+// Where the tank steps off a stand it cannot see its pull from (DungeonRun::UnitFact::stepOff*): the first point on the straight way from the
+// stand's point to the unit that has its line of sight, asked every 2 yd out to DungeonRun::kStandPullStepOffSearchYd, on the ground, dry,
+// within 10 yd of the stand's own height. The tank walks at the unit to open, so that line is where a step off the stand gains it; a step to
+// the side is not searched and reads as no point (the run pauses then rather than guess a spot by a patrol lane). One ray per point, the first
+// hit ends it, so a stand whose sight is only nicked costs one or two.
+bool ReadStepOffPoint(Map* map, ai::PlanStep const& stand, float ux, float uy, float uz, fx::StandPullUnitObs& o, uint32& losQueries)
+{
+    float const dx = ux - stand.x, dy = uy - stand.y;
+    float const flat = std::hypot(dx, dy);
+    if (flat < 1.0f)
+        return false;
+    o.stepOffRead = true;
+    float const nx = dx / flat, ny = dy / flat;
+    for (float yd = 2.0f; yd <= DungeonRun::kStandPullStepOffSearchYd + 0.01f; yd += 2.0f)
+    {
+        float const px = stand.x + nx * yd, py = stand.y + ny * yd;
+        float const ground = GetHeightCompat(map, px, py, stand.z + 5.0f);
+        if (ground <= INVALID_HEIGHT || std::fabs(ground - stand.z) > 10.0f)
+            continue;
+        if (liquid::PointRefusedOnMap(map, px, py, ground))
+            continue; // never a step into lava or water
+        ++losQueries;
+        if (!IsInLineOfSightCompat(map, px, py, ground + 2.0f, ux, uy, uz + 2.0f))
+            continue;
+        o.stepOffKnown = true;
+        o.stepOffX = px;
+        o.stepOffY = py;
+        o.stepOffZ = ground;
+        return true;
+    }
+    return false;
+}
+
 bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* report)
 {
     auto const started = std::chrono::steady_clock::now();
@@ -3343,6 +3376,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                     o.losStandRead = true;
                     o.losStand = IsInLineOfSightCompat(c.lead->GetMap(), sightStand->x, sightStand->y, sightStand->z + 2.0f,
                         creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ() + 2.0f);
+                    // The stand cannot see it: where the tank would step off it for the sight (the row allows a few steps only).
+                    if (!o.losStand)
+                        ReadStepOffPoint(c.lead->GetMap(), *sightStand, creature->GetPositionX(), creature->GetPositionY(),
+                            creature->GetPositionZ(), o, c.R().losQueries);
                 }
             }
         });

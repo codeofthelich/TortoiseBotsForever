@@ -66,7 +66,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `30` | A revived member starts the walk to the lead bot only this far from it (or at the entrance). |
 | [`AiPlayerbot.DungeonRunResumeLiveGate`](#aiplayerbotdungeonrunresumelivegate) | `1` | The first move after a resume or a wipe return does not walk the party into a live pack: it pauses and names the pack. A safety fix, on by default. |
 | [`AiPlayerbot.DungeonRunStandPullLeash`](#aiplayerbotdungeonrunstandpullleash) | `1` | Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party, and never chases toward the next packs. |
-| [`AiPlayerbot.DungeonRunStandPullLosPause`](#aiplayerbotdungeonrunstandpulllospause) | `0` | A stand-pull row whose stand cannot see the pull's unit is logged, and with `1` pauses instead of the tank walking off the stand to shoot it. |
+| [`AiPlayerbot.DungeonRunStandPullLosPause`](#aiplayerbotdungeonrunstandpulllospause) | `0` | A stand-pull row whose stand cannot see the pull's unit may step the tank up to 8 yd off the stand for the sight; farther (or no point on the way seeing it) the pull pauses, and `1` pauses on any step off. |
 | [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorKeepsAway`](#aiplayerbotdungeonrunthreatsuccessorkeepsaway) | `0` | A cursed tank still counts as on the boss for the threat line. |
@@ -660,17 +660,26 @@ The opening is logged whatever the key says: `stand-pull-order` when the pullbac
 </details>
 
 ### `AiPlayerbot.DungeonRunStandPullLosPause`
-A stand-pull row whose stand cannot see the pull's unit pauses instead of the tank walking off the stand to shoot it.
-**Default:** `0` (a corner stand's pullback can be the plan's design, so the line is only logged) · **Values:** `0` log only (the pull goes out as before), `1` pause · **Restart:** not needed (read every tick)
+A stand-pull row whose stand cannot see the pull's unit walks the tank a few yards off the stand for the sight, and pauses when the sight is farther off.
+**Default:** `0` (a corner stand's few steps can be the plan's design) · **Values:** `0` a step up to 8 yd is allowed, farther pauses, `1` any step off the stand pauses · **Restart:** not needed (read every tick)
 
 <details>
 <summary>How it works in detail</summary>
 
 When the pullback of a stand-pull row is about to go out, the tank stands within 8 yd of the stand, the unit is within the tank's shot and the game's line-of-sight check from the
 stand's point (at eye height) to the unit says no, the tank would walk off the stand to get a line of sight. The run says `stand <point> has no line of sight to <unit>` once for that unit and
-step (a `stand-pull-no-los` event), and with the key at `1` it pauses with that line: pull the unit from the stand, then `.bot run resume` (the pull then goes out as it did
-before, without a second pause), or `.bot run skip`. With the key at `0` (the default) the line is still logged and the pull goes out at once. The gate's own pick (a unit the tank sees from up to 8 yd off the stand) is judged the same way, from the stand's point. The away-patrol re-pull (after the bounded wait the row pulls the nearest unit left where it walks) is judged the same way. A unit past the tank's shot is not
-judged (the range, not the sight, walks the tank), nor is a hop or body pull, or a row without the stand-pull flag.
+step (a `stand-pull-no-los` event), then reads where the tank's first point with a line of sight lies: the first point on the straight way from the stand toward the unit, on the ground, that
+sees it. Within 8 yd of the stand (a corner stand's few steps) the run walks the tank to that point itself and the pull waits for the walk; the pullback goes out once the tank's own sight
+holds from where it stands, so the shot happens at the point the patrol clearance was read at, never wherever the pull's own walk at the unit happens to stop. A tank that reaches the point
+and still cannot see the unit pauses there. Farther off, or no such point on the way at all, the run pauses with that line whatever the key says, and the note names the distance: pull the
+unit from the stand, then `.bot run resume` (the pull then goes out as it did before, without a second pause), or `.bot run skip`. The sight and the point are read again on every attempt, so
+a unit that moved while a mark, a gather or another rule held the order is judged where it stands. The key at `1` is the strict rule and pauses on any step off the stand. The gate's own
+pick, and the away-patrol re-pull (after the bounded wait the row pulls the nearest unit left where it walks), are judged the same way: a unit of the row in the tank's shot that the stand
+cannot see starts the same short walk from the gate itself, so a patrol that never comes into the stand's sight cannot spend the row's wait. The walk is that unit's, and the shot never
+goes out from more than 8 yd off the stand: a route that bows past it walks the tank on to the point (or back to the stand, when the gate picked another unit meanwhile or the point the
+unit moved to is past the bound), and the pull goes out only once the tank stands within the bound. An allowed step also moves the patrol clearance:
+another patrol must be clear of the stand and of the point the tank steps to, like the clearance at the stand. A unit past the tank's shot is not judged (the range, not the sight, walks the
+tank), nor is a hop or body pull, or a row without the stand-pull flag.
 </details>
 
 ### `AiPlayerbot.DungeonRunStallGuards`
