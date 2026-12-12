@@ -16722,6 +16722,164 @@ static void TestStandReturnFallbackMustReachTheRestStand_1248()
     CHECK(r.state != State::Paused || r.note.find("did not reach the stand") == std::string::npos);
 }
 
+// #1248 follow-up: the lead bot dies beside the pull row and comes back at the graveyard 250 yd behind the party
+// (LeadRevivedAway, its regroup's own walk back). The walk replays move points only and ends at the waypoint before the
+// REST stand, so the pull row is never pulled from there: the party is sent to the stand first, and only on it does the
+// pull go out. Fails before the fix: this walk back latched no stand arrival, so the row went on 160 yd short of it.
+static void TestLeadRevivedAwayWalksToTheStandBeforeThePull_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 130.0f), Step(PlanStepKind::Rest, 260.0f),
+        PullStep(290.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.startStep = 0;
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    Facts live = Party(300.0f);
+    live.seen = false;
+    live.anyInCombat = true; // the lead bot dies in a fight: no death regroup before it revives
+    Tick(r, live); // the lead bot seen beside the pull row
+    Facts dead = live;
+    dead.leadAlive = false;
+    dead.dead = 1;
+    dead.alive = 4;
+    dead.deadNames = {"Tanky"};
+    Tick(r, dead);
+    CHECK(r.leadDied && !r.regroup);
+    // Revived at the graveyard 250 yd behind the fight spot out of combat: LeadRevivedAway's own regroup.
+    Facts up = Party(50.0f);
+    up.members = {Mem("Fyran", 2), Mem("Healy", 2), Mem("Magey", 2), Mem("Bo", 2)};
+    for (MemberFact& m : up.members)
+        m.x = 50.0f;
+    up.maxMemberYd = 2;
+    up.seen = false;
+    CHECK(Tick(r, up).empty());
+    CHECK(r.regroup && r.walkBackDue && r.autoRegroups == 1);
+    for (int i = 0; i < 10 && r.regroup; ++i)
+        Tick(r, up);
+    CHECK(!r.regroup);
+    CHECK(r.walkBack); // the regroup's walk back toward the pull row
+    CHECK(r.standArrivalOwed); // fails before the fix: no stand arrival owed by this walk back
+    // At the waypoint before the REST stand: the walk is over, the stand is 130 yd on. No pull from here: the stand's
+    // own read is asked for, then the lead bot is sent to it.
+    Facts at = up;
+    at.leadX = 130.0f;
+    at.members = {Mem("Fyran", 2), Mem("Healy", 2), Mem("Magey", 2), Mem("Bo", 2)};
+    for (MemberFact& m : at.members)
+        m.x = 130.0f;
+    at.maxMemberYd = 2;
+    at.seen = true; // the walk's own point in sight: the walk ends on it
+    std::string first;
+    for (int i = 0; i < 40 && r.walkBack; ++i)
+    {
+        std::string const o = Tick(r, at);
+        if (first.empty() && !o.empty())
+            first = o;
+    }
+    CHECK(!r.walkBack);
+    at.seen = false; // the pull row's point is 160 yd on: no pull from here
+    CHECK(Tick(r, at).empty()); // the row's guard reads the stand first, no order
+    CHECK(first.find("pull") == std::string::npos);
+    CHECK(r.standArrivalOwed && r.rescueScanWanted && r.rescueScanX == 260.0f);
+    Facts clear = at;
+    clear.rescueRead = true;
+    clear.rescueReadX = 260.0f;
+    clear.rescueReadY = 0.0f;
+    clear.rescueReadZ = 0.0f;
+    clear.rescueReach.clear();
+    CHECK(Tick(r, clear) == "move 260.0 0.0 0.0");
+    // On the stand the debt is paid; the pull row goes on from it, never from the waypoint.
+    Facts on = clear;
+    on.leadX = 260.0f;
+    on.members = {Mem("Fyran", 2), Mem("Healy", 2), Mem("Magey", 2), Mem("Bo", 2)};
+    for (MemberFact& m : on.members)
+        m.x = 260.0f;
+    on.maxMemberYd = 2;
+    Tick(r, on);
+    CHECK(!r.standArrivalOwed);
+}
+
+// #1248 follow-up: the whole-party rescue stops before it moves a member with a real player in the party
+// (WholePartyStops' fallback): the party walks back from where it stands, and that walk owes the row's stand too. At the
+// waypoint before the REST stand the pull row is not pulled: the stand's read, then the move to it, then the pull.
+static void TestWholePartyStopWalksToTheStandBeforeThePull_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Rest, 60.0f),
+        PullStep(90.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.startStep = 0;
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    r.strandApproach = true;
+    r.strandWipe = true;
+    Facts f = Party(30.0f);
+    PlayerFact player;
+    player.name = "Guest";
+    f.players.push_back(player);
+    f.members = {Mem("Fyran", 2), Mem("Healy", 2), Mem("Magey", 2)};
+    for (MemberFact& m : f.members)
+        m.x = 30.0f;
+    f.maxMemberYd = 2;
+    f.seen = false;
+    WholePartyStops(r, f, "the teleport to the point of step 2 is not taken: a member is on another map");
+    CHECK(!r.walkBack && !r.strandApproach && !r.strandWipe);
+    CHECK(r.standArrivalOwed); // fails before the fix: the fallback's walk back latched nothing
+    // No pull from the waypoint: the stand's own read first, then the lead bot is sent to it.
+    for (int i = 0; i < 8 && !r.rescueScanWanted && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).find("pull") == std::string::npos);
+    CHECK(r.rescueScanWanted && r.rescueScanX == 60.0f);
+    Facts clear = f;
+    clear.rescueRead = true;
+    clear.rescueReadX = 60.0f;
+    clear.rescueReadY = 0.0f;
+    clear.rescueReadZ = 0.0f;
+    clear.rescueReach.clear();
+    CHECK(Tick(r, clear) == "move 60.0 0.0 0.0");
+    Facts on = clear;
+    on.leadX = 60.0f;
+    on.members = {Mem("Fyran", 2), Mem("Healy", 2), Mem("Magey", 2)};
+    for (MemberFact& m : on.members)
+        m.x = 60.0f;
+    on.maxMemberYd = 2;
+    Tick(r, on);
+    CHECK(!r.standArrivalOwed);
+}
+
+// #1248 follow-up (review LOW 3): with the lead bot dead and the stand arrival still owed, the pull row neither pulls
+// nor runs the arrival clock down: it waits for the regroup that brings the lead bot back, then walks it to the stand.
+static void TestDeadLeadOwedStandWaitsForTheRegroup_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 60.0f), PullStep(90.0f, {1})};
+    Run r = Start(&plan, 2);
+    r.checkpoint = 0;
+    r.routeKnown = true;
+    r.standArrivalOwed = true;
+    Facts f = Party(0.0f);
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    f.deadNames = {"Tanky"};
+    f.seen = false;
+    std::string order;
+    CHECK(StandArrivalGate(r, f, kTickMs, order)); // fails before the fix: false, the row went on to its pull
+    CHECK(order.empty());
+    CHECK(r.standArrivalOwed && r.standArrivalMs == 0);
+    CHECK(r.state == State::Running);
+    CHECK(r.note.find("once the lead bot is up") != std::string::npos);
+    // The living lead bot's clock runs again.
+    Facts live = f;
+    live.leadAlive = true;
+    live.dead = 0;
+    live.alive = 5;
+    live.deadNames.clear();
+    std::string order2;
+    StandArrivalGate(r, live, kTickMs, order2);
+    CHECK(r.standArrivalMs == kTickMs);
+    CHECK(r.standArrivalOwed);
+}
+
 // #1248 (Codex r7, named row): teleport recovery is off for the party (the rescue key off, or a real player in it), so no
 // stand return arms, yet the arrival at the rest stand is still owed: a pull placed right after a coordinate-bearing rest
 // row (its walk back would end at the pull itself) is not retried from the fight spot; the lead bot is sent to the stand.
@@ -16762,6 +16920,84 @@ static void TestStandArrivalIsOwedWithoutTheTeleportReturn_1248()
     on.walkBackRescue = false;
     Tick(r, on);
     CHECK(!r.standArrivalOwed);
+}
+
+// #1248 (Codex r2, named row): a placed run's lead bot that revived behind its start step is teleported by PlacedRunRescue
+// to a point on the way it came, a move waypoint short of the REST stand the row's return goes to. The walk back that
+// follows owes the stand's arrival too: the rescue never spends it. Fails before the fix: StartWalkBack returned at the
+// rescue, before the debt was latched, and the pull row went on 30 yd short of its stand.
+static void TestPlacedRunRescueStillOwesTheStand_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Move, 100.0f),
+        Step(PlanStepKind::Rest, 130.0f), PullStep(160.0f, {1})};
+    Run r = Start(&plan, 4);
+    r.startStep = 2; // the host placed the run on the third row
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    Facts f = StandRow1104Up(5.0f); // the lead bot revived at the entrance, behind the start step
+    f.seen = false;
+    StartWalkBack(r, f);
+    CHECK(r.strandDue && r.strandIdx == 2); // the safe point on the way it came, a move waypoint
+    CHECK(r.standArrivalOwed);              // fails before the fix: the rescue returned before the debt was latched
+    // The rescue landed the lead bot on that waypoint and the replay is over: the pull row is 30 yd short of its REST
+    // stand, so it is never pulled from here. The stand's own read is asked for, no order goes out unread.
+    r.strandDue = false;
+    r.strandOn = false;
+    r.walkBack = false;
+    Facts at = StandRow1104Up(100.0f);
+    at.seen = false;
+    CHECK(Tick(r, at).find("pull") == std::string::npos);
+    CHECK(r.standArrivalOwed && r.rescueScanWanted && r.rescueScanX == 130.0f);
+    Facts clear = at;
+    clear.rescueRead = true;
+    clear.rescueReadX = 130.0f;
+    clear.rescueReadY = 0.0f;
+    clear.rescueReadZ = 0.0f;
+    clear.rescueReach.clear();
+    CHECK(Tick(r, clear) == "move 130.0 0.0 0.0");
+    Facts on = StandRow1104Up(130.0f);
+    on.seen = false;
+    Tick(r, on);
+    CHECK(!r.standArrivalOwed);
+}
+
+// #1248 (Codex r2, named row): a recovery walk back that replays the stand's own move point reads the stand before the
+// move to it goes out. The resume live gate reads only a resume's replay, and this walk back armed no teleport (the
+// walk-back rescue is off), so nothing else would read the point: the party walked into the pack holding it. Fails before
+// the fix: the move to the held stand went out unread.
+static void TestWalkBackReadsTheStandBeforeEnteringIt_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run r = Start(&plan, 2);
+    r.wipeReturnStandRow = true; // the return goes to the stand of step 2, the move row itself
+    Facts f = StandRow1104Up(10.0f);
+    f.walkBackRescue = false; // no teleport: the walk back replays the points
+    f.resumeLiveGate = false; // and no resume live gate reads the replay
+    StartWalkBack(r, f);
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.standArrivalOwed);
+    // The replay's next point is the stand (x 50): it is read before the walk to it goes out.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    // A held read is the return's own refusal: the walk never goes into the pack.
+    Run held = r;
+    CHECK(Tick(held, ReadHeldAt(f, 50.0f)).empty());
+    CHECK(held.standRefused && held.state == State::Running);
+    CHECK(Tick(held, ReadHeldAt(f, 50.0f)).empty());
+    CHECK(held.state == State::Paused);
+    CHECK(held.note.find("wipe return refused: the stand of step 2 is still held") == 0);
+    // A clear read lets the walk go on to the stand.
+    Facts clear = f;
+    clear.rescueRead = true;
+    clear.rescueReadX = 50.0f;
+    clear.rescueReadY = 0.0f;
+    clear.rescueReadZ = 0.0f;
+    clear.rescueReach.clear();
+    std::string const seen = Tick(r, clear);
+    CHECK(seen.find("pull") == std::string::npos);
+    CHECK(!r.standRefused && !r.rescueScanWanted);
+    CHECK(r.note.find("reading the stand of step 2") == std::string::npos);
 }
 
 // #1248 (Codex r8): an injured party off the stand with its arrival owed walks to the stand BEFORE it rests (the recovery
@@ -19714,6 +19950,12 @@ static void TestWipeRegroupsAndWalksBack()
     // A point the navmesh refuses now is passed for the next one.
     OrderRefused(r, "move 50.0 0.0 0.0", "unreachable");
     CHECK(r.state == State::Running);
+    // The next point is the stand itself (x 90): the replay reads it before the walk to it goes out.
+    f.rescueRead = true;
+    f.rescueReadX = 90.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach.clear();
     CHECK(Tick(r, f) == "move 90.0 0.0 0.0");
     f.leadX = 90;
     CHECK(Tick(r, f).empty());
@@ -31397,6 +31639,12 @@ static void TestNoWalkBackBeforeHeldSummonsLand()
     f.maxMemberYd = 6;
     CHECK(Tick(r, f).empty()); // the walk back starts; the next tick reads the facts for its point
     CHECK(!r.regroup && r.walkBack && r.hold.empty() && r.heldSummons.empty());
+    // The walk back's point is the stand (x 200) before the pull row: its live read comes first.
+    f.rescueRead = true;
+    f.rescueReadX = 200.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach.clear();
     CHECK(Tick(r, f).compare(0, 5, "move ") == 0);
 }
 
@@ -70071,6 +70319,12 @@ static void TestPlayerPauseResumeKeepsNearestRoutePoint()
         Tick(r, f); // straight to the nearer checkpoint
         CHECK(r.walkBack);
         CHECK(r.walkBackIdx == 4);
+        // The checkpoint is the stand of the pull row (x 150): its live read comes before the move to it.
+        f.rescueRead = true;
+        f.rescueReadX = 150.0f;
+        f.rescueReadY = 0.0f;
+        f.rescueReadZ = -15.0f;
+        f.rescueReach.clear();
         std::string const order = Tick(r, f); // the point is in sight: the move goes out
         CHECK(order.compare(0, 5, "move ") == 0);
         OrderRefused(r, order, "unreachable: The lead bot has no walkable path to that point.");
@@ -73512,6 +73766,7 @@ static void TestPrekillSelection()
     CHECK((selectedSpawns(5) == std::set<std::uint32_t>{1, 2, 4, 5, 6, 7}));
 }
 
+
 // ---- TBF #1248 r9: the rescue's lifecycle, its landing value and its teleport guard ----
 
 // A lead bot hanging 12 yd over its floor, a party member far behind, a pack on the way (the off-floor rescue's own facts).
@@ -74829,6 +75084,11 @@ int main()
     TestOrdinaryPullRefusedStandFallsBackToAnEarlierPoint_1248();
     TestBossRefusedStandFallsBackToAnEarlierPoint_1248();
     TestRefusedStandWithNoFallbackPauses_1248();
+    TestLeadRevivedAwayWalksToTheStandBeforeThePull_1248();
+    TestWholePartyStopWalksToTheStandBeforeThePull_1248();
+    TestPlacedRunRescueStillOwesTheStand_1248();
+    TestWalkBackReadsTheStandBeforeEnteringIt_1248();
+    TestDeadLeadOwedStandWaitsForTheRegroup_1248();
     TestFullWipeKeepsTheSelectedStand_1248();
     TestReturnTargetDecisionTable_1248();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
