@@ -22,6 +22,7 @@
 #include "host/run/TbRunTasks.h"
 
 #include <chrono>
+#include <algorithm>
 #include <limits>
 #include <list>
 #include <map>
@@ -1825,6 +1826,30 @@ StepSpawns SpawnsOfStep(Ctx& c, ai::PlanStep const& step)
     return out;
 }
 
+// The loot row's own unit: the spawn of the row's entry nearest its point within kEntrySearchYd (the plan's point is the
+// unit's spawn point), the same match the by-entry loot search makes on corpses. 0: no spawn row of the entry there.
+uint32 LootSpawnOfStep(Ctx& c, ai::PlanStep const& step)
+{
+    if (!step.entry || !c.map)
+        return 0;
+    uint32 best = 0;
+    float bestYd = 0.0f;
+    bool have = false;
+    for (SpawnRef const& spawn : SpawnsOfEntryOnMap(c.map, step.entry))
+    {
+        float const yd = ai::PlanDistance(spawn.x, spawn.y, spawn.z, step.x, step.y, step.z);
+        if (yd > tasks::kEntrySearchYd)
+            continue;
+        if (!have || yd < bestYd || (yd == bestYd && spawn.spawnId < best))
+        {
+            have = true;
+            best = spawn.spawnId;
+            bestYd = yd;
+        }
+    }
+    return best;
+}
+
 fx::BossSpawnObs ObserveSpawn(Ctx& c, uint32 spawnId, bool own)
 {
     fx::BossSpawnObs o;
@@ -2269,6 +2294,110 @@ public:
         for (SpawnRef const& spawn : SpawnsOfEntryOnMap(_c.map, step.entry))
             out.push_back(ObserveSpawn(_c, spawn.spawnId, spawn.spawnId == spawns.own));
         return !out.empty();
+    }
+
+    // loot: a spawned game object of the row's entry at its point (the host's by-entry search takes it before any corpse).
+    bool LootObjectAtPoint(ai::PlanStep const& step) override
+    {
+        return ReadObject(step.entry, step.x, step.y, step.z, tasks::kEntrySearchYd).found;
+    }
+
+    // loot: the row's candidate corpses (fx::StepWorld::LootCorpses): every dead body of the row's entry within
+    // tasks::kEntrySearchYd of its point (nearest first, lowest handle on a tie: the host's own by-entry search), then the
+    // row's own unit by the plan's spawn row (the spawn of the entry nearest the point, as for the boss read) when it lies
+    // dead elsewhere, in the lead's map. Each carries every party member's loot view of it: lootable (a view with loot left),
+    // hasItem (a view that still holds the row's item), and the members whose own navmesh path does not reach it.
+    bool LootCorpses(ai::PlanStep const& step, std::vector<DungeonRun::LootCandFact>& out) override
+    {
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        if (!step.entry || !_c.map || !_c.lead || !plan || _c.map->GetId() != plan->map)
+            return false;
+        Group* group = _c.lead->GetGroup();
+        if (!group)
+            return false;
+        std::vector<Player*> members{ _c.lead };
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (slot.guid != _c.lead->GetGUID() && members.size() < fx::kMaxMembers)
+                if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+                    members.push_back(member);
+        auto observe = [&](Creature* body, bool planPoint)
+        {
+            DungeonRun::LootCandFact c;
+            c.guid = _c.H(body->GetGUID());
+            c.x = body->GetPositionX();
+            c.y = body->GetPositionY();
+            c.z = body->GetPositionZ();
+            c.planPoint = planPoint;
+            for (Player* member : members)
+                if (Loot* loot = body->GetLootForPlayer(member))
+                {
+                    if (loot->isLooted())
+                        continue;
+                    c.lootable = true;
+                    if (!step.item)
+                        c.hasItem = true;
+                    for (LootItem const& item : loot->items)
+                        if (step.item && item.itemid == step.item && !item.is_looted)
+                            c.hasItem = true;
+                }
+            // Each member's OWN path to the body: a bot that can walk there may loot it whatever the lead's path says. A member
+            // whose path cannot be read (not in the world) is not named: unread is no verdict. No estimate of the body's
+            // removal time is read: only a body gone from the map is gone.
+            // A member within the loot task's range of the body needs no path; a farther one is read toward the stand point the
+            // task walks to (RemoteCommander::StandingPoint on the floor), not the body's centre, which may lie just off the navmesh.
+            for (Player* member : members)
+            {
+                bool const withinRange = member->GetDistance(body) <= tasks::kCorpseRangeYd;
+                float sx = c.x, sy = c.y, sz = c.z;
+                fx::PathObs path;
+                if (!withinRange)
+                {
+                    RemoteCommander::Point3 const stand = RemoteCommander::StandingPoint(
+                        member->GetPositionX(), member->GetPositionY(), c.x, c.y, c.z);
+                    sx = stand.x;
+                    sy = stand.y;
+                    float const ground = GetHeightCompat(_c.map, sx, sy, std::max(c.z, member->GetPositionZ()) + 1.0f, true, 12.0f);
+                    sz = ground > INVALID_HEIGHT ? ground : member->GetPositionZ();
+                    path = QueryPath(_c, member, sx, sy, sz);
+                }
+                if (!fx::LootMemberReaches(withinRange, path, sx, sy, sz))
+                    c.unreachableFor.push_back(std::string(member->GetName()));
+            }
+            out.push_back(c);
+        };
+        float const px = step.x, py = step.y, pz = step.z;
+        float const range = _c.lead->GetDistance(px, py, pz) + tasks::kEntrySearchYd + 1.0f;
+        std::list<Creature*> bodies;
+        _c.lead->GetCreatureListWithEntryInGrid(bodies, step.entry, range);
+        std::vector<std::pair<float, Creature*>> atPoint;
+        for (Creature* body : bodies)
+        {
+            if (!body || body->IsAlive())
+                continue;
+            float const yd = ai::PlanDistance(body->GetPositionX(), body->GetPositionY(), body->GetPositionZ(), px, py, pz);
+            if (yd <= tasks::kEntrySearchYd)
+                atPoint.emplace_back(yd, body);
+        }
+        std::sort(atPoint.begin(), atPoint.end(), [](std::pair<float, Creature*> const& a, std::pair<float, Creature*> const& b)
+        {
+            return a.first != b.first ? a.first < b.first : GuidKeyCompat(a.second->GetGUID()) < GuidKeyCompat(b.second->GetGUID());
+        });
+        for (auto const& entry : atPoint)
+            observe(entry.second, true);
+        // The row's own unit, dead away from the point (a unit that walked into another group's fight): the spawn row of the
+        // entry nearest the point, whose creature the map holds as a corpse.
+        if (uint32 const spawnId = LootSpawnOfStep(_c, step))
+            if (Creature* body = _c.map->GetCreatureBySpawnId(spawnId))
+                if (!body->IsAlive())
+                {
+                    uint64 const handle = _c.H(body->GetGUID());
+                    bool listed = false;
+                    for (DungeonRun::LootCandFact const& have : out)
+                        listed = listed || have.guid == handle;
+                    if (!listed)
+                        observe(body, false);
+                }
+        return true;
     }
 
     // One full round of the step's own spawn patrol: its waypoint path, closed back to the first node unless it walks

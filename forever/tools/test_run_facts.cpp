@@ -334,6 +334,18 @@ public:
             }
         return !out.empty();
     }
+    // The loot row's candidate corpses (CoreStepWorld::LootCorpses): known only when the scenario scripts them.
+    bool lootCorpsesKnown = false;
+    bool lootChest = false;
+    bool LootObjectAtPoint(ai::PlanStep const&) override { return lootChest; }
+    std::vector<DungeonRun::LootCandFact> lootCorpses;
+    bool LootCorpses(ai::PlanStep const&, std::vector<DungeonRun::LootCandFact>& out) override
+    {
+        if (!lootCorpsesKnown)
+            return false;
+        out = lootCorpses;
+        return true;
+    }
     bool BossPatrol(ai::PlanStep const& s, std::uint32_t& cycleMs) override
     {
         if (!step || step->kind != ai::PlanStepKind::Boss || step->entry != s.entry)
@@ -2209,6 +2221,118 @@ void ChaseRowOwnChecks(std::vector<std::string>& failures)
         std::printf("chase veto own records (#1517 r5/r6): recorded add exempt at 45 yd, pulled pack exempt, unrecorded "
                     "Agent held, unresolved handle dropped: ok\n");
 }
+
+// The loot row's candidate corpses (Facts::lootCands): the world's list is copied as read, each with the party members whose own
+// path does not reach it (unreachableFor: any member with a path may loot, so the lead's path alone never vetoes); not read while an
+// order is out, over a corpse the run already remembers for the entry, or when the world cannot read.
+void LootCorpseChecks(std::vector<std::string>& failures)
+{
+    ai::DungeonPlan plan;
+    plan.name = "lootcase";
+    plan.map = 230;
+    ai::PlanStep step;
+    step.leg = 0;
+    step.seq = 0;
+    step.kind = ai::PlanStepKind::Loot;
+    step.entry = 9956;
+    step.item = 11885;
+    step.x = 1331.28f;
+    step.y = -462.23f;
+    step.z = -91.935f;
+    ai::NormalizePlanStep(step);
+    plan.steps.push_back(step);
+    std::size_t const before = failures.size();
+    auto cand = [&](std::uint64_t guid, float dx, bool planPoint)
+    {
+        DungeonRun::LootCandFact c;
+        c.guid = guid;
+        c.x = step.x + dx;
+        c.y = step.y;
+        c.z = step.z;
+        c.planPoint = planPoint;
+        c.lootable = true;
+        c.hasItem = true;
+        return c;
+    };
+    auto read = [&](bool known, bool orderOut, bool mark) -> Facts
+    {
+        ScriptWorld w;
+        w.x = step.x + 10.0f;
+        w.y = step.y;
+        w.z = step.z;
+        w.lootCorpsesKnown = known;
+        w.lootCorpses = {cand(4242, 1.0f, true), cand(4243, 40.0f, false)};
+        w.lootCorpses[1].unreachableFor = {"Tanky"};
+        Run r = Start(&plan);
+        r.orderSent = orderOut;
+        if (mark)
+            r.corpses[9956] = CorpseMark{ 0xF130000F88009C5Dull, step.x, step.y, step.z };
+        Facts f;
+        fx::LeadView lead;
+        lead.x = w.x;
+        lead.y = w.y;
+        lead.z = w.z;
+        lead.alive = true;
+        lead.mapId = plan.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        return f;
+    };
+    Facts const list = read(true, false, false);
+    if (!list.lootCandsRead || list.lootCands.size() != 2 || list.lootCands[0].guid != 4242 || !list.lootCands[0].planPoint ||
+        list.lootCands[1].guid != 4243 || list.lootCands[1].planPoint || list.lootCands[1].x != step.x + 40.0f ||
+        !list.lootCands[0].unreachableFor.empty() || list.lootCands[1].unreachableFor != std::vector<std::string>{"Tanky"} ||
+        !list.lootCands[1].lootable || !list.lootCands[1].hasItem)
+        failures.push_back("a loot row's candidate corpses must be copied as the world read them, with the members that have no path");
+    // r10: a game object of the row's entry at its point (a chest sharing the entry with a creature) keeps the entry@point order: no corpse is named
+    {
+        ScriptWorld w;
+        w.x = step.x + 10.0f; w.y = step.y; w.z = step.z;
+        w.lootCorpsesKnown = true;
+        w.lootChest = true;
+        w.lootCorpses = {cand(4242, 1.0f, true)};
+        Run r = Start(&plan);
+        Facts f;
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z;
+        lead.alive = true;
+        lead.mapId = plan.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        if (f.lootCandsRead || !f.lootCands.empty())
+            failures.push_back("a chest of the row's entry at its point: the corpse list must stay unread (the host takes the object first)");
+    }
+    Facts const unknown = read(false, false, false);
+    if (unknown.lootCandsRead || !unknown.lootCands.empty())
+        failures.push_back("a world that cannot read the corpses must leave the list unread (the entry@point order stands)");
+    Facts const busy = read(true, true, false);
+    if (busy.lootCandsRead || !busy.lootCands.empty())
+        failures.push_back("no corpse list is read while the row has an order out");
+    Facts const marked = read(true, false, true);
+    if (marked.lootCandsRead || !marked.lootCands.empty())
+        failures.push_back("a corpse the run already remembers for the entry stands: the row's own read must not run");
+    // one member's path reading (fx::LootPathReaches): none, partial ending far short, partial ending near, a full path, unread
+    fx::PathObs full;
+    full.valid = true;
+    fx::PathObs none = full;
+    none.noPath = true;
+    fx::PathObs farShort = full;
+    farShort.incomplete = true;
+    farShort.endX = step.x - 30.0f; farShort.endY = step.y; farShort.endZ = step.z;
+    fx::PathObs nearEnd = farShort;
+    nearEnd.endX = step.x - 3.0f;
+    if (!fx::LootPathReaches(full, step.x, step.y, step.z) || fx::LootPathReaches(none, step.x, step.y, step.z) ||
+        fx::LootPathReaches(farShort, step.x, step.y, step.z) || !fx::LootPathReaches(nearEnd, step.x, step.y, step.z) ||
+        !fx::LootPathReaches(fx::PathObs(), step.x, step.y, step.z))
+        failures.push_back("a member's path must read: full reaches, none and a partial ending 30 yd short do not, one ending 3 yd short does, unread is no verdict");
+    // r9: a body just off the navmesh (no path to its centre) is still looted from where a member stands within the task's range, and
+    // from a member whose path to the task's stand point reads; only a member with neither is unreachable
+    if (!fx::LootMemberReaches(true, none, step.x, step.y, step.z) || !fx::LootMemberReaches(false, full, step.x - 1.5f, step.y, step.z) ||
+        fx::LootMemberReaches(false, none, step.x - 1.5f, step.y, step.z) || fx::LootMemberReaches(false, farShort, step.x - 1.5f, step.y, step.z))
+        failures.push_back("a member in range reaches whatever the path reads; one out of range needs its path to the stand point");
+    if (failures.size() == before)
+        std::printf("loot row candidate corpses: list copied with the members that have no path, unread world, order out and remembered corpse read nothing, path rule: ok\n");
+}
 }   // namespace
 
 int main(int argc, char** argv)
@@ -2251,6 +2375,7 @@ int main(int argc, char** argv)
         StandShotChecks(bad);
         StandPullFillChecks(bad);
         ChaseRowOwnChecks(bad);
+        LootCorpseChecks(bad);
         for (std::string const& b : bad)
             fail(b);
         std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");

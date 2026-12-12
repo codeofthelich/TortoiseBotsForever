@@ -105,6 +105,18 @@ static MemberFact Mem(const std::string& name, float yd, float dz = 0.0f)
     return m;
 }
 
+// A member at a world position (MemberFact::x/y/z are absolute, unlike Mem's lead-relative x): the corpse reach reads them.
+static MemberFact MemberAt(const std::string& name, float x, float y, float z, float fromLeadYd)
+{
+    MemberFact m;
+    m.name = name;
+    m.yd = fromLeadYd;
+    m.x = x;
+    m.y = y;
+    m.z = z;
+    return m;
+}
+
 // The glue's clear answer for the run's rescue point (StrandedTeleportTick reads that point before it sends): no
 // live hostile within its aggro reach of it.
 static void RescueReadClear(Facts& f, const Run& r)
@@ -70322,6 +70334,622 @@ static void TestOtherPartWaitSummonsTheLivingToTheLead()
     CHECK(std::count(orders.begin(), orders.end(), "summon Stabby") == 1);
 }
 
+// A loot row names a unit by entry and point (Blackrock Depths' Flame Keepers, entry 9956, torch 11885). Which corpse the row
+// walks to is ONE decision over the candidates the facts read (DecideLootTarget): the corpses of the entry at the plan's point
+// and the row's own unit wherever it died (it may have joined another group's fight), each with whether it exists, is lootable
+// for the party, still holds the item, can be reached by the bot the order names and was rejected before. Done / Target / Entry
+// / Pause, re-decided each time an order is built.
+//
+// 1. The table: every combination of one candidate's facts and of the row's two flags, against the rule written out apart.
+static LootTargetKind LootRuleKind(const LootCandidate& c, bool itemRow, bool itemInParty)
+{
+    if (itemRow && itemInParty)
+        return LootTargetKind::Done;
+    bool const holds = c.exists && !c.rejected && c.lootable && c.hasItem;
+    if (!holds)
+        return LootTargetKind::Entry;
+    if (!c.reachable)
+        return LootTargetKind::Pause;
+    return LootTargetKind::Target;
+}
+
+static LootCandidate LootCandOf(int bits, std::uint64_t guid, bool planPoint)
+{
+    LootCandidate c;
+    c.guid = guid;
+    c.planPoint = planPoint;
+    c.exists = bits & 1;
+    c.lootable = bits & 2;
+    c.hasItem = bits & 4;
+    c.reachable = bits & 8;
+    c.rejected = bits & 16;
+    c.deferred = bits & 32;
+    return c;
+}
+
+static void TestLootTargetDecisionTable()
+{
+    // one candidate: all 64 fact combinations x itemRow x itemInParty
+    for (int bits = 0; bits < 64; ++bits)
+        for (int flags = 0; flags < 4; ++flags)
+        {
+            bool const itemRow = flags & 1, inParty = flags & 2;
+            std::vector<LootCandidate> one = {LootCandOf(bits, 7, true)};
+            LootTargetDecision const d = DecideLootTarget(one, itemRow, inParty);
+            CHECK(d.kind == LootRuleKind(one[0], itemRow, inParty));
+            if (d.kind == LootTargetKind::Entry && one[0].exists)
+                CHECK(d.skip.size() == 1 && d.skip[0] == 7); // the entry search leaves the candidate out
+            if (d.kind == LootTargetKind::Entry && !one[0].exists)
+                CHECK(d.skip.empty());
+        }
+    // two candidates (the plan point's, then the row's displaced unit): all 64 x 64 combinations. A corpse not deferred wins, then the plan point's; any target beats pausing, pausing beats the entry search; a skip lists every existing body.
+    for (int a = 0; a < 64; ++a)
+        for (int b = 0; b < 64; ++b)
+        {
+            std::vector<LootCandidate> two = {LootCandOf(b, 22, false), LootCandOf(a, 11, true)}; // list order: unit first
+            LootTargetDecision const d = DecideLootTarget(two, true, false);
+            LootTargetKind const ka = LootRuleKind(two[1], true, false);
+            LootTargetKind const kb = LootRuleKind(two[0], true, false);
+            LootTargetKind want = LootTargetKind::Entry;
+            for (LootTargetKind k : {LootTargetKind::Target, LootTargetKind::Pause})
+                if (ka == k || kb == k)
+                {
+                    want = k;
+                    break;
+                }
+            CHECK(d.kind == want);
+            if (want == LootTargetKind::Target)
+            {
+                bool const aOk = ka == LootTargetKind::Target, bOk = kb == LootTargetKind::Target;
+                bool const pickA = aOk && (!bOk || two[1].deferred == two[0].deferred || !two[1].deferred);
+                CHECK(two[d.index].guid == (pickA ? 11u : 22u));
+            }
+            if (want == LootTargetKind::Entry)
+            {
+                CHECK(d.skip.size() == std::size_t(two[0].exists) + std::size_t(two[1].exists));
+            }
+        }
+    // the item already in the party: done whatever the corpses say (the item row only; an item-less row has no such answer)
+    std::vector<LootCandidate> some = {LootCandOf(1 | 2 | 4 | 8, 7, true)};
+    CHECK(DecideLootTarget(some, true, true).kind == LootTargetKind::Done);
+    CHECK(DecideLootTarget(some, false, true).kind == LootTargetKind::Target);
+    // no candidate at all (the row's entry is a game object, or no corpse is in the map): the entry@point search, nothing to skip
+    CHECK(DecideLootTarget({}, true, false).kind == LootTargetKind::Entry);
+    CHECK(DecideLootTarget({}, true, false).skip.empty());
+}
+
+// 2. Named rows: every finding of the adversarial reviews, as candidates.
+static void TestLootTargetDecisionNamedRows()
+{
+    auto good = [](std::uint64_t guid, bool planPoint) { return LootCandOf(1 | 2 | 4 | 8, guid, planPoint); };
+    // r1: an unusable (emptied) displaced corpse never overrides a valid plan-point target
+    {
+        LootCandidate unit = good(22, false);
+        unit.lootable = false;
+        unit.hasItem = false;
+        std::vector<LootCandidate> c = {unit, good(11, true)};
+        LootTargetDecision const d = DecideLootTarget(c, true, false);
+        CHECK(d.kind == LootTargetKind::Target && c[d.index].guid == 11);
+    }
+    // r1/r4: the plan's point is the authored target and goes first when both hold the item
+    {
+        std::vector<LootCandidate> c = {good(22, false), good(11, true)};
+        CHECK(c[DecideLootTarget(c, true, false).index].guid == 11);
+    }
+    // r2: a corpse that despawned on the walk is rejected, the next candidate is the target, never the rejected one again
+    {
+        LootCandidate unit = good(22, false);
+        unit.rejected = true;
+        std::vector<LootCandidate> c = {unit, good(11, true)};
+        LootTargetDecision const d = DecideLootTarget(c, true, false);
+        CHECK(d.kind == LootTargetKind::Target && c[d.index].guid == 11);
+        std::vector<LootCandidate> only = {unit};
+        LootTargetDecision const e = DecideLootTarget(only, true, false);
+        CHECK(e.kind == LootTargetKind::Entry && e.skip.size() == 1 && e.skip[0] == 22); // the entry search leaves it out too
+    }
+    // r4 (1): a displaced corpse across a pathing barrier: the reachable plan-point corpse wins; with no other, the row pauses
+    {
+        LootCandidate unit = good(22, false);
+        unit.reachable = false;
+        std::vector<LootCandidate> c = {unit, good(11, true)};
+        LootTargetDecision const d = DecideLootTarget(c, true, false);
+        CHECK(d.kind == LootTargetKind::Target && c[d.index].guid == 11);
+        std::vector<LootCandidate> only = {unit};
+        CHECK(DecideLootTarget(only, true, false).kind == LootTargetKind::Pause);
+    }
+    // r4 (2): the item taken from the displaced corpse while other loot is left on it: that corpse is spent for the row, the
+    // plan-point corpse that still holds the item is the target
+    {
+        LootCandidate unit = good(22, false);
+        unit.hasItem = false; // lootable stays: other loot remains
+        std::vector<LootCandidate> c = {unit, good(11, true)};
+        LootTargetDecision const d = DecideLootTarget(c, true, false);
+        CHECK(d.kind == LootTargetKind::Target && c[d.index].guid == 11);
+        // ... and with no other corpse the row is not paused by the decision: the entry search answers (skipping the spent one)
+        std::vector<LootCandidate> only = {unit};
+        CHECK(DecideLootTarget(only, true, false).kind == LootTargetKind::Entry);
+        // ... or a member took it: done
+        CHECK(DecideLootTarget(only, true, true).kind == LootTargetKind::Done);
+    }
+    // r6: a corpse whose first bots answered on the loot rules goes last: any other target first, and it is still a target alone
+    {
+        LootCandidate plan = good(11, true);
+        plan.deferred = true;
+        std::vector<LootCandidate> c = {plan, good(22, false)};
+        CHECK(c[DecideLootTarget(c, true, false).index].guid == 22);
+        std::vector<LootCandidate> only = {plan};
+        CHECK(only[DecideLootTarget(only, true, false).index].guid == 11);
+    }
+    // r5: no estimate removes a corpse: a listed corpse that holds the item is a target (a despawn is only ever confirmed by the
+    // body leaving the facts' list, which the table row `exists = false` covers), whatever else is listed
+    {
+        std::vector<LootCandidate> only = {good(22, false)};
+        LootTargetDecision const d = DecideLootTarget(only, true, false);
+        CHECK(d.kind == LootTargetKind::Target && only[d.index].guid == 22);
+    }
+}
+
+// 3. The candidates the policy builds from the facts for the bot an order names (LootCandidatesOf): the reach rules and the row's memory.
+static void TestLootCandidatesOfTheFacts()
+{
+    Run r;
+    Facts f = Party(100.0f);
+    f.leadY = 0;
+    f.leadZ = 0;
+    f.lootCandsRead = true;
+    f.moveReachYd = 150.0f;
+    f.members = {MemberAt("Tanky", 100.0f, 0, 0, 0)};
+    auto cand = [](std::uint64_t guid, float x, bool planPoint)
+    {
+        LootCandFact c;
+        c.guid = guid;
+        c.x = x;
+        c.planPoint = planPoint;
+        c.lootable = true;
+        c.hasItem = true;
+        return c;
+    };
+    f.lootCands = {cand(1, 100.0f, true), cand(2, 100.0f + kLootCorpsePartyYd, false)};
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2); // exactly kLootCorpsePartyYd from the lead bot: listed
+    f.lootCands[1].x += 1.0f;
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 1); // one yard past it: the walk is not made
+    f.lootCands[1].x = 140.0f;
+    f.moveReachYd = 30.0f;
+    // r8: beyond the looter's own reach (the host's too-far) the corpse stays listed, unreachable for that bot (another bot near it is asked)
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2 && !LootCandidatesOf(r, f, "Tanky")[1].reachable);
+    f.moveReachYd = 0.0f;
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2 && LootCandidatesOf(r, f, "Tanky")[1].reachable); // unread reach: no limit
+    f.moveReachYd = 100.0f;
+    CHECK(LootCandidatesOf(r, f, "Unknown").size() == 2 && !LootCandidatesOf(r, f, "Unknown")[1].reachable); // a looter not in the facts: its distance is unknown
+    // the plan-point corpse is listed whatever the reach: it is the point the row always searched
+    f.moveReachYd = 1.0f;
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2 && LootCandidatesOf(r, f, "Tanky")[0].guid == 1 && LootCandidatesOf(r, f, "Tanky")[0].reachable);
+    // the row's memory: a corpse answered gone is rejected for everyone, a failed walk is that bot's alone
+    f.moveReachYd = 0.0f;
+    r.lootRejected.push_back(1);
+    r.lootBotRejected.emplace_back("Tanky", 2);
+    std::vector<LootCandidate> c = LootCandidatesOf(r, f, "Tanky");
+    CHECK(c.size() == 2 && c[0].rejected && !c[1].rejected && !c[1].reachable);
+    c = LootCandidatesOf(r, f, "Healy");
+    CHECK(c.size() == 2 && c[0].rejected && c[1].reachable);
+    // r8: the loot rules' refusals are per (bot, corpse): the bot refused a corpse reads it rejected, the others do not; two of them defer it
+    r.lootRejected.clear();
+    r.lootBotRejected.clear();
+    r.lootAsked.emplace_back("Tanky", 2);
+    c = LootCandidatesOf(r, f, "Tanky");
+    CHECK(c[1].rejected && !c[1].deferred && !c[0].rejected);
+    c = LootCandidatesOf(r, f, "Healy");
+    CHECK(!c[1].rejected && !c[1].deferred);
+    r.lootAsked.emplace_back("Healy", 2);
+    CHECK(LootCandidatesOf(r, f, "Mage")[1].deferred && !LootCandidatesOf(r, f, "Mage")[1].rejected && !LootCandidatesOf(r, f, "Mage")[0].deferred);
+    r.lootAsked.clear();
+    r.lootRejected.push_back(1);
+    r.lootBotRejected.emplace_back("Tanky", 2);
+    // r5: the glue's path read is each member's own: the lead's missing path vetoes the lead only, any member with a path may loot
+    f.lootCands[1].unreachableFor = {"Tanky"};
+    r.lootBotRejected.clear();
+    CHECK(!LootCandidatesOf(r, f, "Tanky")[1].reachable);
+    CHECK(LootCandidatesOf(r, f, "Healy")[1].reachable);
+    CHECK(LootCandidatesOf(r, f, "Unread")[1].reachable); // a member whose path was not read is not named: no verdict
+    f.lootCands[1].unreachableFor = {"Tanky", "Healy"};
+    CHECK(!LootCandidatesOf(r, f, "Healy")[1].reachable);
+}
+
+static PlanStep LootStepOf9956()
+{
+    PlanStep loot = Step(PlanStepKind::Loot, 1331.28f, -462.23f, -91.935f);
+    loot.entry = 9956;
+    loot.item = 11885;
+    ai::NormalizePlanStep(loot);
+    return loot;
+}
+
+static LootCandFact LootCandFactAt(std::uint64_t guid, float x, float y, float z, bool planPoint)
+{
+    LootCandFact c;
+    c.guid = guid;
+    c.x = x;
+    c.y = y;
+    c.z = z;
+    c.planPoint = planPoint;
+    c.lootable = true;
+    c.hasItem = true;
+    return c;
+}
+
+// 4. Through the run (Tick): the order, and what each answer does. The unit's corpse 40 yd from the point (guid A), another body
+// at the point (guid B).
+static void TestLootRowDecisionThroughTheRun()
+{
+    std::uint64_t const A = 0xF13000390700C09Eull, B = 0xF13000390700C0A0ull;
+    PlanStep loot = LootStepOf9956();
+    DungeonPlan plan;
+    plan.steps = {loot, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
+    std::string const entryOrder = "loot " + EntryArg(loot.entry, loot.x, loot.y, loot.z) + " Tanky 11885";
+    auto orderOn = [&](std::uint64_t guid, const char* bot = "Tanky") { return "loot " + GuidArg(guid) + " " + bot + " 11885"; };
+    auto facts = [&]()
+    {
+        Facts f = Party(loot.x);
+        f.leadY = loot.y;
+        f.leadZ = loot.z;
+        f.moveReachYd = 150.0f;
+        f.members = {MemberAt("Tanky", loot.x, loot.y, loot.z, 0.0f), MemberAt("Healy", loot.x + 5.0f, loot.y, loot.z, 5.0f)};
+        f.lootCandsRead = true;
+        return f;
+    };
+    auto unitCand = [&]() { return LootCandFactAt(A, loot.x + 40.0f, loot.y, loot.z, false); };
+    auto pointCand = [&]() { return LootCandFactAt(B, loot.x + 1.0f, loot.y, loot.z, true); };
+    // the replies of the task half
+    auto answer = [&](Run& r, Facts& f, const std::string& text)
+    {
+        f.taskReply = 2;
+        f.taskText = text;
+        Tick(r, f);
+        f.taskReply = 0;
+        f.taskText.clear();
+    };
+    // ticks until an order comes (the row may spend a tick deciding), at most six
+    auto nextOrder = [&](Run& r, const Facts& f)
+    {
+        for (int i = 0; i < 6; ++i)
+        {
+            std::string const o = Tick(r, f);
+            if (!o.empty() || r.state != State::Running)
+                return o;
+        }
+        return std::string();
+    };
+
+    // not read (a boss's remembered corpse, or a glue that cannot read): the row's entry@point order, as before
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCandsRead = false;
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == entryOrder && r.lootOrderCorpseGuid == 0);
+    }
+    // read, no corpse anywhere (a game object's row, a body not loaded): the entry@point order, with nothing to skip
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        CHECK(Tick(r, f) == entryOrder);
+    }
+    // the unit's corpse alone: ordered by guid, the note naming where it fell
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A) && r.lootOrderCorpseGuid == A);
+        CHECK(r.note == "loot by Tanky: the corpse of 9956 at " + Num(loot.x + 40.0f) + " " + Num(loot.y) + " " + Num(loot.z));
+    }
+    // both bodies: the plan's point first (r1: an emptied displaced corpse never overrides it either)
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {pointCand(), unitCand()};
+        CHECK(Tick(r, f) == orderOn(B));
+        Run q = Start(&plan);
+        f.lootCands[1].lootable = false;
+        f.lootCands[1].hasItem = false;
+        CHECK(Tick(q, f) == orderOn(B));
+    }
+    // a boss's remembered corpse stays the target; the list never replaces it and no answer rejects a corpse of the list
+    {
+        Run r = Start(&plan);
+        r.corpses[loot.entry] = CorpseMark{0xF130000F88009C5Dull, loot.x, loot.y + 6.0f, loot.z};
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(0xF130000F88009C5Dull) && r.lootOrderCorpseGuid == 0);
+    }
+    // r2: the unit's corpse despawned on the walk (the task's own answer): rejected, the point's corpse is next, never A again
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()}; // only A listed for the first order
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "invalid-target: The object is gone.");
+        CHECK(r.state == State::Running && r.step == 0 && r.pendingMissing == 0);
+        CHECK(r.lootRejected.size() == 1 && r.lootRejected[0] == A && r.lootOrderCorpseGuid == 0);
+        f.lootCands = {unitCand(), pointCand()}; // A still reads (its fact lags the despawn): B is the target, A is not ordered
+        CHECK(Tick(r, f) == orderOn(B));
+        // B is gone too: the entry search, which carries both bodies as `skip:`; its refusal pauses as it always did
+        answer(r, f, "invalid-target: The object is gone.");
+        std::string const entryOrderSkip = nextOrder(r, f);
+        CHECK(entryOrderSkip == entryOrder + " skip:" + GuidArg(A) + "+" + GuidArg(B));
+        OrderRefused(r, entryOrderSkip, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
+        CHECK(r.state == State::Paused);
+    }
+    // the same for the answers "the guid no longer resolves", "empty" and the act's "cannot be looted"
+    for (const char* text : {"failed: The object cannot be looted by this bot (on its skip list, not a chest, or a lock it has no way to open)."})
+    {
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        Run q = Start(&plan);
+        CHECK(Tick(q, f) == orderOn(A));
+        answer(q, f, text);
+        CHECK(q.state == State::Running && q.lootRejected.size() == 1 && q.lootRejected[0] == A);
+        CHECK(nextOrder(q, f) == entryOrder + " skip:" + GuidArg(A));
+    }
+    // r6: "Nothing is left to loot" is one bot's own (personal) view: held against that bot only, the next bot is asked for the same
+    // corpse. Only when every member's view reads empty (the facts: not lootable) is the corpse spent for the row.
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "failed: Nothing is left to loot on this corpse.");
+        CHECK(r.state == State::Running && r.lootRejected.empty() && r.lootBotRejected.size() == 1);
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        Run q = Start(&plan);
+        Facts g = facts();
+        g.lootCands = {unitCand()};
+        CHECK(Tick(q, g) == orderOn(A));
+        answer(q, g, "failed: Nothing is left to loot on this corpse.");
+        g.lootCands[0].lootable = false; // every member's view is all taken now
+        g.lootCands[0].hasItem = false;
+        CHECK(nextOrder(q, g) == entryOrder + " skip:" + GuidArg(A));
+    }
+    // r6: the bots asked for one corpse on the loot rules are capped: after two answers the row tries its next corpse with the whole
+    // roster. r7/r8: the roster is per corpse and bot: a bot refused A is still asked for B, a bot never asked about A comes back to it
+    {
+        std::string const rights = "failed: This corpse has nothing this bot may loot under the group's loot rules (another member's turn, "
+            "already looted, or not tapped by the group).";
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.members.push_back(MemberAt("Mage", loot.x + 6.0f, loot.y, loot.z, 6.0f));
+        f.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true), LootCandFactAt(B, loot.x + 40.0f, loot.y, loot.z, false)};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f) == orderOn(B) && r.lootAsked.size() == 2); // the cap: the second corpse goes next, to the first bot (never asked about it)
+        // the second corpse is gone: the first one is the target again, for the bot that was never asked about it
+        answer(r, f, "invalid-target: The object is gone.");
+        CHECK(nextOrder(r, f) == orderOn(A, "Mage"));
+        // every bot has been refused the first corpse and the second is gone: the row pauses
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f).empty() && r.state == State::Paused);
+        // the second corpse stays visible and refuses the bots: the third bot, never asked about the first corpse, takes it there
+        Run u = Start(&plan);
+        Facts h = f;
+        CHECK(Tick(u, h) == orderOn(A));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(A, "Healy"));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(B));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(B, "Healy"));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(A, "Mage") && u.state == State::Running); // never asked about the first corpse: it comes back
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(B, "Mage") && u.state == State::Running);
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h).empty() && u.state == State::Paused && u.lootAsked.size() == 6);
+        // with no other corpse to try, the roster is never cut short
+        Run q = Start(&plan);
+        Facts g = facts();
+        g.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true)};
+        CHECK(Tick(q, g) == orderOn(A));
+        answer(q, g, rights);
+        CHECK(nextOrder(q, g) == orderOn(A, "Healy") && q.lootAsked.size() == 1);
+    }
+    // r8 (1): changing the bot changes the corpse: the round-robin turn is Healy's, who cannot path to the second corpse. Tanky is
+    // refused the first corpse, Healy is refused it too, and the carrier is then asked about the second one (never skipped for having
+    // been tried on another corpse)
+    {
+        std::string const rights = "failed: This corpse has nothing this bot may loot under the group's loot rules (another member's turn, "
+            "already looted, or not tapped by the group).";
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootTurn = "Healy";
+        f.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true), LootCandFactAt(B, loot.x + 40.0f, loot.y, loot.z, false)};
+        f.lootCands[1].unreachableFor = {"Healy"};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f) == orderOn(B) && r.state == State::Running);
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f).empty() && r.state == State::Paused); // every eligible pair was asked
+    }
+    // r9: the walk stage's budget running out is that bot failing that corpse, never a pause: the next bot is asked (the act stage's own
+    // timeout is no walk failure)
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "timeout: The bot did not reach the object in time.");
+        CHECK(r.state == State::Running && r.lootRejected.empty() && r.lootBotRejected.size() == 1 && r.lootBotRejected[0].first == "Tanky");
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        CHECK(!LootBotCannotReachText("timeout: Loot timed out: loot-view=yes items-taken=0"));
+        CHECK(LootBotCannotReachText("timeout: The bot did not reach the object in time."));
+    }
+    // r8 (2): the displaced corpse is beyond the first bot's reach and it is the only body that holds the item: the bot that stands
+    // near it is asked (no plan-point search, no pause)
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.moveReachYd = 30.0f;
+        f.members = {MemberAt("Tanky", loot.x, loot.y, loot.z, 0.0f), MemberAt("Healy", loot.x + 30.0f, loot.y, loot.z, 30.0f)};
+        f.lootCands = {unitCand()};
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        // no bot near it: the row pauses (never a plan-point search that fails as target missing)
+        Run q = Start(&plan);
+        Facts g = f;
+        g.moveReachYd = 5.0f;
+        std::string const none = nextOrder(q, g);
+        CHECK(none.empty() && q.state == State::Paused);
+    }
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, "invalid-target: No corpse or game object with that GUID is on the bot's map.");
+        CHECK(r.state == State::Running && r.lootRejected.size() == 1);
+    }
+    // a gone-is-done row with no item: the despawn alone is not "done", the plan's point is searched first
+    {
+        PlanStep gone = Step(PlanStepKind::Loot, loot.x, loot.y, loot.z);
+        gone.entry = loot.entry;
+        gone.flags = ai::kPlanFlagGoneIsDone;
+        ai::NormalizePlanStep(gone);
+        DungeonPlan gonePlan;
+        gonePlan.steps = {gone, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
+        Run r = Start(&gonePlan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == "loot " + GuidArg(A) + " Tanky");
+        answer(r, f, "invalid-target: The object is gone.");
+        CHECK(r.state == State::Running && r.step == 0);
+        std::string const skip = nextOrder(r, f);
+        CHECK(skip == "loot " + EntryArg(gone.entry, gone.x, gone.y, gone.z) + " Tanky skip:" + GuidArg(A));
+        OrderRefused(r, skip, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
+        CHECK(r.step == 1 && r.note.find("object gone: counted as done") != std::string::npos);
+    }
+    // r4 (2): the item was taken from the displaced corpse (other loot left): the window closes without the item for the bot;
+    // the facts then read A without the item, so the row asks for the plan point's corpse instead of pausing
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "failed: That item was not in the loot for this bot (group rules, taken, or no room in its bags).");
+        CHECK(r.state == State::Running && r.lootRights);
+        f.lootCands = {unitCand(), pointCand()};
+        f.lootCands[0].hasItem = false; // another member took the item; lootable stays
+        CHECK(nextOrder(r, f) == orderOn(B) && r.lootRejected.size() == 1 && r.lootRejected[0] == A);
+    }
+    // ... but with the item still on the corpse for another member (this bot's rights or bags), the next bot is asked for it
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "failed: That item was not in the loot for this bot (group rules, taken, or no room in its bags).");
+        CHECK(r.state == State::Running && r.lootRejected.empty());
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+    }
+    // r3: one bot with no loot view is no verdict on the corpse for the party: the next bot is asked for the same corpse
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "failed: This corpse has nothing this bot may loot under the group's loot rules (no loot view for this bot: "
+            "another member's turn, or not tapped by the group).");
+        CHECK(r.state == State::Running && r.lootRejected.empty() && r.lootOrderCorpseGuid == A);
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+    }
+    // r3: the displaced corpse is out of this bot's reach: it is not listed, the plan point's corpse is the target
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.moveReachYd = 30.0f;
+        f.lootCands = {unitCand(), pointCand()};
+        CHECK(Tick(r, f) == orderOn(B));
+    }
+    // r4 (1): a displaced corpse across a pathing barrier (the glue's path read): the plan point's corpse is the target
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand(), pointCand()};
+        f.lootCands[0].unreachableFor = {"Tanky"};
+        CHECK(Tick(r, f) == orderOn(B));
+    }
+    // ... the walk of the plan-point order itself fails for this bot only: the order is dropped for it, not the corpse for the party
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "unreachable: The bot stopped short of the object and cannot get closer.");
+        CHECK(r.state == State::Running && r.lootRejected.empty() && r.lootBotRejected.size() == 1);
+        // Tanky has no other corpse and cannot reach A: Healy is asked for A (never a pause while a bot is untried)
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        answer(r, f, "unreachable: The bot stopped short of the object and cannot get closer.");
+        std::string const last = nextOrder(r, f);
+        CHECK(last.empty() && r.state == State::Paused && r.pendingMissing == 11885); // every bot tried: the row pauses
+    }
+    // ... and the host's own too-far refusal is that bot's reach, not the corpse's
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        std::string const order = Tick(r, f);
+        CHECK(order == orderOn(A));
+        OrderRefused(r, order, "too-far: The object is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
+        CHECK(r.state == State::Running && r.lootRejected.empty() && r.lootBotRejected.size() == 1);
+    }
+    // every candidate unreachable for the lead's path and no bot left: pause (never a walk the path says cannot be made)
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.members = {MemberAt("Tanky", loot.x, loot.y, loot.z, 0.0f)};
+        f.lootCands = {unitCand()};
+        f.lootCands[0].unreachableFor = {"Tanky"};
+        CHECK(nextOrder(r, f).empty() && r.state == State::Paused);
+    }
+    // r5: the lead (the carrier) has no path to the only corpse but another member has: that member is asked, no pause
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        f.lootCands[0].unreachableFor = {"Tanky"};
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy") && r.state == State::Running);
+    }
+    // ... and when no member has a path the row pauses after asking each
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        f.lootCands[0].unreachableFor = {"Tanky", "Healy"};
+        CHECK(nextOrder(r, f).empty() && r.state == State::Paused);
+    }
+    // the item in a party bag already: the row is done without an order
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        f.partyHasItem = true;
+        f.itemHolder = "Healy";
+        Tick(r, f);
+        CHECK(r.step == 1);
+    }
+    // another row kind of the same entry never reads the list
+    {
+        PlanStep open = Step(PlanStepKind::Open, loot.x, loot.y, loot.z);
+        open.entry = 9956;
+        Run r;
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        std::vector<LootCandidate> cands;
+        CHECK(LootOrderText(r, loot, "Tanky", f) == orderOn(A));
+        CHECK(DecideLootRow(r, f, open, "Tanky", cands).kind == LootTargetKind::Entry);
+    }
+}
+
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
 // before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
 // command kills through the one-to-one plan check.
@@ -72540,6 +73168,10 @@ int main()
     TestRouteReturnArrivalRadiusFollowsTheRouteKind();
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
+    TestLootTargetDecisionTable();
+    TestLootTargetDecisionNamedRows();
+    TestLootCandidatesOfTheFacts();
+    TestLootRowDecisionThroughTheRun();
     TestPrekillSelection();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;

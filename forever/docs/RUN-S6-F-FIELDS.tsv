@@ -162,6 +162,8 @@ bossSearchCorpseGuid	1871	yes	filled	2	the matched spawns of the boss entry (S5 
 bossSearchCorpseX	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseY	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseZ	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
+lootCandsRead	2544	yes	filled	2	the loot row's candidate corpses: StepWorld::LootCorpses -> WorldObject::GetCreatureListWithEntryInGrid Object.h:500 and Map::GetCreatureBySpawnId; read while the row has no order out and no boss corpse is remembered
+lootCands	2545	yes	filled	3	one entry per dead body of the row's entry at the plan's point and of its own unit by the plan's spawn: handle, place, Creature::GetLootForPlayer of every party member (lootable, still holding the item), and the party members whose own PathGenerator path does not reach it (unreachableFor)
 bossPatrolRead	1959	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon.PathId): one full round at the path speed
 bossPatrolCycleMs	1960	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon or creature_template_addon PathId): one full round at the path speed, its node delays and a script's waypoint pause included
 bossGateStacks	1878	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
