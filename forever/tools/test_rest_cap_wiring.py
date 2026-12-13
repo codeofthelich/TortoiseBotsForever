@@ -39,7 +39,7 @@ class RestCapWiring(unittest.TestCase):
     def test_pause_names_why_the_extension_did_not_wait_on(self):
         policy = text("runtime/DungeonRunPolicy.h")
         self.assertIn("RestCapWhyNote(r)", policy)
-        self.assertIn('"the extension is off, TortoiseBots.Run.RestCapExtend = 0"', policy)
+        self.assertIn("the extension is off, TortoiseBots.Run.RestCapExtend = 0", policy)
         self.assertIn('"no reading the party was short of rose over a 10 s window"', policy)
 
 
