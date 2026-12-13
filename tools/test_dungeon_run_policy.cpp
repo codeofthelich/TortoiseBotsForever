@@ -77353,7 +77353,7 @@ int main()
     TestPatrolStandPullWalksToTheStepOffForAHiddenPatrol();
     TestPatrolStandPullNeverShootsFromBeyondTheStandBound();
     TestPatrolStandPullWalksBackWhenTheStepOffMovesPastTheBound();
-    TestStandPullStepOffWalkSpendsTheRowsWait();
+    TestPatrolStandPullStepOffWalkSpendsTheRowsWait();
     TestStandLeashPurple171PackOnTheStand();
     TestStandLeashInterceptWhileTheMembersStillWait();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
