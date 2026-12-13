@@ -243,7 +243,6 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillDoors const doors = PrekillDoorsToOpen(*plan, beforeStep);", body)
         self.assertLess(body.index("PrekillDoorsToOpen(*plan, beforeStep)"), body.index("map->LoadGrid(grid.x, grid.y)"))
         self.assertIn("for (PrekillDoorRow const& door : doors.rows)", body)
-        self.assertIn("missing.push_back(PrekillMissingSpawn{ door.x, door.y, false });", body)
         # A row at or after the start keeps its object: the run still uses it (a wait would pass at once, a hold's event
         # would start early), and the check is the entry the rows at or after N use.
         self.assertIn("if (doors.protectedEntries.count(row.entry))", body)
@@ -257,15 +256,19 @@ class RunPrekillWiring(unittest.TestCase):
         # The wanted state is the plan's own: the first wait_object row after the last opener row before the start.
         self.assertIn("lastOpener[entry] = i", fn)
         self.assertIn("plan.steps[j].kind == ai::PlanStepKind::WaitObject && plan.steps[j].entry == entry", fn)
-        self.assertIn("wanted[entry] = plan.steps[j].param", fn)
-        self.assertIn("state == wanted.end() ? 1u : state->second", fn)
+        self.assertIn("readAt[entry] = ReadAt{ wait.param, wait.x, wait.y, wait.z };", fn)
+        self.assertIn("row.state = hit->second.state;", fn)
+        self.assertIn("row.x = hit->second.x;", fn)
+        self.assertIn("row.radius = ai::kPlanDoorSearchYd;", fn)
         self.assertIn("std::uint32_t const entry = openerEntry(step);", fn)
         self.assertIn("case ai::PlanStepKind::Gossip: return step.door;", fn)
         self.assertIn("case ai::PlanStepKind::Open: return step.openProof ? 0 : step.entry;", fn)
         self.assertIn("case ai::PlanStepKind::UseOn: return step.entry;", fn)
         # The state is set through the core's GM path on the leader's own instance, and read back.
-        self.assertIn("FindGameObjectNear(map, row.entry, row.x, row.y, row.z,", body)
-        self.assertIn("row.kind == ai::PlanStepKind::Gossip ? ai::kPlanDoorSearchYd : tasks::kEntrySearchYd", body)
+        self.assertIn("FindGameObjectNear(map, row.entry, row.x, row.y, row.z, row.radius)", body)
+        # The wait row's own point is where the object is searched (the gossip row's point is the NPC, far from the door).
+        self.assertIn("missing.push_back(PrekillMissingSpawn{ door.x, door.y, false });", body)
+        self.assertIn("float radius = 5.0f;", match)
         self.assertIn("GAMEOBJECT_TYPE_DOOR && go->GetGoType() != GAMEOBJECT_TYPE_BUTTON", body)
         self.assertIn("GOState const wantedState = row.state == 2 ? GO_STATE_DESTROYED : GO_STATE_ACTIVE;", body)
         self.assertIn("go->SetGoState(wantedState)", body)

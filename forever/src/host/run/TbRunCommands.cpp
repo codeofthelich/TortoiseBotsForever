@@ -31,7 +31,6 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "WorldSession.h"
-#include "host/run/TbRunTasksPure.h"
 
 #include <algorithm>
 #include <array>
@@ -720,8 +719,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 why = "a row at or after the start uses it";
             else if (row.state != 1 && row.state != 2)
                 why = "its row wants it closed";
-            else if (!(go = FindGameObjectNear(map, row.entry, row.x, row.y, row.z,
-                    row.kind == ai::PlanStepKind::Gossip ? ai::kPlanDoorSearchYd : tasks::kEntrySearchYd)))
+            else if (!(go = FindGameObjectNear(map, row.entry, row.x, row.y, row.z, row.radius)))
                 why = "not found on the instance";
             else if (go->GetGoType() != GAMEOBJECT_TYPE_DOOR && go->GetGoType() != GAMEOBJECT_TYPE_BUTTON)
                 why = "not a door or a lever";
@@ -749,13 +747,13 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     std::to_string(row.seq) + "): " + why;
             }
         }
-        if (!doorSkips.empty())
-            handler->PSendSysMessage("prekill: door rows skipped: %s", doorSkips.c_str());
         handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, pool stand-ins %u, pooled out %u, already dead %u, kept for the run %u), doors opened %u, door rows skipped %u",
             plan->name.c_str(), beforeStep, killed,
             killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut,
             skippedCombat, encounterLater, raidBoss, notLoaded, gridsLoaded, poolStandIns, pooledOut, alreadyDead, keptForRun,
             doorsOpened, doorRowsSkipped);
+        if (!doorSkips.empty())
+            handler->PSendSysMessage("prekill: door rows skipped: %s", doorSkips.c_str());
         return true;
     }
 

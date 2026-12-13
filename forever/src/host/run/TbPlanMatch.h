@@ -407,9 +407,11 @@ inline std::set<std::uint32_t> PrekillSpawnsToRead(ai::DungeonPlan const& plan, 
 }
 
 // A row before a placed start that opens a door or an object: `gossip` opens the game object of its own `door` column, and
-// `open` and `use_on` use the game object of their `entry`. The wanted state is the plan's own: the last `wait_object` row
-// before the start that reads the same object decides it (`param`: 0 ready, 1 active, 2 active_alt), and a row without one
-// wants it active, which is what the object's own use does.
+// `open` and `use_on` use the game object of their `entry`. The wanted state is the plan's own: the first `wait_object` row
+// after the opener that reads the same object decides it (`param`: 0 ready, 1 active, 2 active_alt), and a row without one
+// wants it active, which is what the object's own use does. That wait row also names where the object stands (the gossip
+// row's point is the NPC, which can be far from the door it opens), so `x`, `y`, `z` and the search radius are the wait
+// row's own when there is one.
 struct PrekillDoorRow
 {
     std::uint8_t leg = 0;
@@ -417,7 +419,8 @@ struct PrekillDoorRow
     ai::PlanStepKind kind = ai::PlanStepKind::None;
     std::uint32_t entry = 0;          // the game object the row opens
     std::uint32_t state = 1;          // the plan's wanted state: 1 active (open), 2 active_alt
-    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float x = 0.0f, y = 0.0f, z = 0.0f;  // where the object is searched for
+    float radius = 5.0f;              // the row's own object search (tasks::kEntrySearchYd)
     std::string label;
 };
 
@@ -466,12 +469,19 @@ inline PrekillDoors PrekillDoorsToOpen(ai::DungeonPlan const& plan, std::size_t 
     for (std::size_t i = 0; i < plan.steps.size() && i < beforeStep; ++i)
         if (std::uint32_t const entry = openerEntry(plan.steps[i]))
             lastOpener[entry] = i;
-    std::map<std::uint32_t, std::uint32_t> wanted;
+    // The wait row's state and point, per object.
+    struct ReadAt
+    {
+        std::uint32_t state = 1;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+    std::map<std::uint32_t, ReadAt> readAt;
     for (auto const& [entry, from] : lastOpener)
         for (std::size_t j = from + 1; j < plan.steps.size() && j < beforeStep; ++j)
             if (plan.steps[j].kind == ai::PlanStepKind::WaitObject && plan.steps[j].entry == entry)
             {
-                wanted[entry] = plan.steps[j].param;
+                ai::PlanStep const& wait = plan.steps[j];
+                readAt[entry] = ReadAt{ wait.param, wait.x, wait.y, wait.z };
                 break;
             }
     for (std::size_t i = 0; i < plan.steps.size(); ++i)
@@ -486,9 +496,27 @@ inline PrekillDoors PrekillDoorsToOpen(ai::DungeonPlan const& plan, std::size_t 
         std::uint32_t const entry = openerEntry(step);
         if (!entry)
             continue;
-        auto const state = wanted.find(entry);
-        out.rows.push_back(PrekillDoorRow{ step.leg, step.seq, step.kind, entry,
-            state == wanted.end() ? 1u : state->second, step.x, step.y, step.z, step.label });
+        PrekillDoorRow row;
+        row.leg = step.leg;
+        row.seq = step.seq;
+        row.kind = step.kind;
+        row.entry = entry;
+        row.x = step.x;
+        row.y = step.y;
+        row.z = step.z;
+        row.radius = step.kind == ai::PlanStepKind::Gossip ? ai::kPlanDoorSearchYd : 5.0f;
+        row.label = step.label;
+        if (auto const hit = readAt.find(entry); hit != readAt.end())
+        {
+            row.state = hit->second.state;
+            row.x = hit->second.x;
+            row.y = hit->second.y;
+            row.z = hit->second.z;
+            // A door read by its own wait_object row stands at that row's point (kPlanDoorSearchYd: the door can stand
+            // farther from the NPC than a row's own object).
+            row.radius = ai::kPlanDoorSearchYd;
+        }
+        out.rows.push_back(row);
     }
     return out;
 }

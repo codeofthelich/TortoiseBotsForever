@@ -318,10 +318,15 @@ static void PrekillPicksTheDoorRowsBeforeTheStart()
     PrekillDoors const doors = PrekillDoorsToOpen(plan, 7);
     CHECK(doors.rows.size() == 3);
     CHECK(doors.rows[0].entry == 176907 && doors.rows[0].state == 1 && doors.rows[0].kind == ai::PlanStepKind::Gossip);
-    CHECK(doors.rows[0].leg == 1 && doors.rows[0].seq == 1 && doors.rows[0].x == 10.0f && doors.rows[0].y == -20.0f);
+    CHECK(doors.rows[0].leg == 1 && doors.rows[0].seq == 1);
+    // The wait row names where the object stands: the gossip row's point is the NPC, which can be far from the door.
+    CHECK(doors.rows[0].x == 20.0f && doors.rows[0].y == -40.0f && doors.rows[0].radius == ai::kPlanDoorSearchYd);
     CHECK(doors.rows[0].label == "Ironbark opens the Conservatory");
     CHECK(doors.rows[1].entry == 124371 && doors.rows[1].state == 2 && doors.rows[1].kind == ai::PlanStepKind::Open);
+    CHECK(doors.rows[1].x == 40.0f && doors.rows[1].y == -80.0f && doors.rows[1].radius == ai::kPlanDoorSearchYd);
+    // No wait row: the opener's own point and its own 5 yd object search.
     CHECK(doors.rows[2].entry == 16398 && doors.rows[2].state == 1 && doors.rows[2].kind == ai::PlanStepKind::UseOn);
+    CHECK(doors.rows[2].x == 50.0f && doors.rows[2].y == -100.0f && doors.rows[2].radius == 5.0f);
     CHECK(doors.protectedEntries == (std::set<std::uint32_t>{ 16397, 170571, 600, 700 }));
 
     // A start at the first step opens nothing and keeps every object the plan uses.
@@ -366,16 +371,20 @@ static void PrekillPicksTheDoorRowsBeforeTheStart()
     waitClosed.kind = ai::PlanStepKind::WaitObject;
     waitClosed.entry = 600;
     waitClosed.param = 0;
+    waitClosed.x = 5.0f;
     ai::PlanStep open;
     open.kind = ai::PlanStepKind::Open;
     open.entry = 600;
+    open.x = 10.0f;
     ai::PlanStep waitAlt;
     waitAlt.kind = ai::PlanStepKind::WaitObject;
     waitAlt.entry = 600;
     waitAlt.param = 2;
+    waitAlt.x = 20.0f;
     sequence.steps = { waitClosed, open, waitAlt };
     PrekillDoors const state = PrekillDoorsToOpen(sequence, 3);
     CHECK(state.rows.size() == 1 && state.rows[0].entry == 600 && state.rows[0].state == 2);
+    CHECK(state.rows[0].x == 20.0f && state.rows[0].radius == ai::kPlanDoorSearchYd);
 }
 
 // The spawns a prekill has to read before it selects: the rows before N it may kill (only the ones the check bound
