@@ -406,6 +406,93 @@ inline std::set<std::uint32_t> PrekillSpawnsToRead(ai::DungeonPlan const& plan, 
     return out;
 }
 
+// A row before a placed start that opens a door or an object: `gossip` opens the game object of its own `door` column, and
+// `open` and `use_on` use the game object of their `entry`. The wanted state is the plan's own: the last `wait_object` row
+// before the start that reads the same object decides it (`param`: 0 ready, 1 active, 2 active_alt), and a row without one
+// wants it active, which is what the object's own use does.
+struct PrekillDoorRow
+{
+    std::uint8_t leg = 0;
+    std::uint16_t seq = 0;
+    ai::PlanStepKind kind = ai::PlanStepKind::None;
+    std::uint32_t entry = 0;          // the game object the row opens
+    std::uint32_t state = 1;          // the plan's wanted state: 1 active (open), 2 active_alt
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::string label;
+};
+
+// The game object a row USES (0 = none): every kind that reads, orders or holds an object, so a prekill never opens an
+// object a row at or after the start still uses (a wait_object would pass at once, a hold's event would start early, a chest
+// would be emptied, a ritual would find its altar lit).
+inline std::uint32_t PlanStepObjectUse(ai::PlanStep const& step)
+{
+    switch (step.kind)
+    {
+        case ai::PlanStepKind::Gossip: return step.door;
+        case ai::PlanStepKind::Open:
+        case ai::PlanStepKind::UseOn:
+        case ai::PlanStepKind::WaitObject:
+        case ai::PlanStepKind::Loot:
+        case ai::PlanStepKind::Ritual: return step.entry;
+        case ai::PlanStepKind::Hold: return (step.flags & ai::kPlanFlagDoneObject) ? step.entry : 0;
+        default: return 0;
+    }
+}
+
+// What a prekill opens before a placed start and what it must leave alone.
+struct PrekillDoors
+{
+    std::vector<PrekillDoorRow> rows;          // the opening rows before N, in plan order
+    std::set<std::uint32_t> protectedEntries;  // the objects a row at or after N uses: never opened
+};
+
+inline PrekillDoors PrekillDoorsToOpen(ai::DungeonPlan const& plan, std::size_t beforeStep)
+{
+    PrekillDoors out;
+    auto openerEntry = [](ai::PlanStep const& step) -> std::uint32_t
+    {
+        switch (step.kind)
+        {
+            case ai::PlanStepKind::Gossip: return step.door;
+            // An open_proof row uses a statue or a shrine whose use changes no state: there is no door to set.
+            case ai::PlanStepKind::Open: return step.openProof ? 0 : step.entry;
+            case ai::PlanStepKind::UseOn: return step.entry;
+            default: return 0;
+        }
+    };
+    // The last opener row of each object: the state the plan expects after it is the first wait_object row that follows it
+    // and still stands before the start. A wait before the opener describes the state the opener replaces, not this one.
+    std::map<std::uint32_t, std::size_t> lastOpener;
+    for (std::size_t i = 0; i < plan.steps.size() && i < beforeStep; ++i)
+        if (std::uint32_t const entry = openerEntry(plan.steps[i]))
+            lastOpener[entry] = i;
+    std::map<std::uint32_t, std::uint32_t> wanted;
+    for (auto const& [entry, from] : lastOpener)
+        for (std::size_t j = from + 1; j < plan.steps.size() && j < beforeStep; ++j)
+            if (plan.steps[j].kind == ai::PlanStepKind::WaitObject && plan.steps[j].entry == entry)
+            {
+                wanted[entry] = plan.steps[j].param;
+                break;
+            }
+    for (std::size_t i = 0; i < plan.steps.size(); ++i)
+    {
+        ai::PlanStep const& step = plan.steps[i];
+        if (i >= beforeStep)
+        {
+            if (std::uint32_t const entry = PlanStepObjectUse(step))
+                out.protectedEntries.insert(entry);
+            continue;
+        }
+        std::uint32_t const entry = openerEntry(step);
+        if (!entry)
+            continue;
+        auto const state = wanted.find(entry);
+        out.rows.push_back(PrekillDoorRow{ step.leg, step.seq, step.kind, entry,
+            state == wanted.end() ? 1u : state->second, step.x, step.y, step.z, step.label });
+    }
+    return out;
+}
+
 // One spawn a prekill kills, with the entry its own row names and the encounter it belongs to (0 = none).
 struct PrekillTarget
 {
