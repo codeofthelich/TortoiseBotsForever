@@ -165,6 +165,8 @@ struct Config
     float routeReturnFarYd = 30.0f;
     float moveReachYd = 150.0f;             // AiPlayerbot.ReactDistance: one `walk`'s own far limit
     float followYd = 4.0f;                  // AiPlayerbot.RaidFollowDistance: the executor's stay deadband in a dungeon
+    // TortoiseBots.Run.QuestSteps: the run's `quest` rows run (default 1). Off, a quest row pauses with its reason.
+    bool questSteps = false;
     std::uint32_t routeReturnFightCeilingSec = 120;
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
@@ -225,6 +227,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.routeReturnFarYd = c.routeReturnFarYd;
     f.moveReachYd = c.moveReachYd;
     f.followYd = c.followYd;
+    f.questStepsOn = c.questSteps;
     f.routeReturnFightCeilingMs = c.routeReturnFightCeilingSec * 1000u;
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
@@ -2033,6 +2036,10 @@ struct BagObs
     DungeonRun::BagFact fact;
     bool hasStepItem = false;
     bool hasEntryItem = false;
+    // quest: the bot's status for the step's quest id (step.item) and how many of the vendor's item it carries.
+    std::uint32_t questStatus = 0;
+    std::uint32_t itemCount = 0;
+    bool hostBot = false;           // a module bot, not a real player's character
 };
 
 // What a loot step reads from the remembered corpse after a refusal (no scan).
@@ -2162,6 +2169,82 @@ inline bool ReadGossipFacts(Facts& f, DungeonRun::Run const& run, std::string co
                 f.taskText = v.replyText;
             }
         }
+    return false;
+}
+
+// A quest step's carrier: the bot the buy or turn-in goes to. Without an order the lead bot first (the world lists it
+// first) when it can still take or hand in the quest, else the member that can; a rewarded member is never picked. The
+// order's bot is kept while its answer is outstanding, and the order is retired when that bot left, died or is off the map.
+// True when the order has to be RETIRED.
+inline bool ReadQuestFacts(Facts& f, DungeonRun::Run const& run, TaskView const& v)
+{
+    using namespace DungeonRun;
+    constexpr std::uint32_t kStatusNone = 0, kStatusComplete = 1, kStatusIncomplete = 3, kStatusFailed = 5, kStatusRewarded = 6;
+    // The hand-in comes first (a complete quest is one turn-in away), then the one already in the log, then taking it;
+    // a failed copy is last but still taken (the core allows taking it again after the failure).
+    auto const rank = [](std::uint32_t status) -> std::uint32_t
+    {
+        switch (status)
+        {
+            case kStatusComplete: return 0;
+            case kStatusIncomplete: return 1;
+            case kStatusNone: return 2;
+            case kStatusFailed: return 3;
+            default: return 99;
+        }
+    };
+    f.questRead = !v.bags.empty();
+    bool anyLive = false, allRewarded = true;
+    for (BagObs const& b : v.bags)
+    {
+        if (!b.hostBot || !b.fact.away.empty())
+            continue;
+        anyLive = true;
+        allRewarded = allRewarded && b.questStatus == kStatusRewarded;
+    }
+    f.questAllRewarded = anyLive && allRewarded;
+    std::vector<BagFact> bags;
+    for (BagObs const& b : v.bags)
+        bags.push_back(b.fact);
+    std::string name;
+    if (run.orderSent && v.taskCarrierKey)
+    {
+        CarrierVerdict const verdict = OutstandingCarrierVerdict(true, v.taskCarrierKey, bags, &name);
+        if (verdict == CarrierVerdict::Retire)
+            return true;
+    }
+    BagObs const* chosen = nullptr;
+    if (!name.empty())
+        for (BagObs const& b : v.bags)
+            if (b.fact.name == name)
+                chosen = &b;
+    if (!chosen)
+    {
+        std::uint32_t best = 100;
+        for (BagObs const& b : v.bags)
+        {
+            if (!b.hostBot || !b.fact.away.empty() || b.questStatus == kStatusRewarded)
+                continue;
+            std::uint32_t const r = rank(b.questStatus);
+            if (r < best)
+            {
+                best = r;
+                chosen = &b;
+            }
+        }
+    }
+    if (!chosen)
+        return false;
+    f.carrier = chosen->fact.name;
+    f.questStatus = chosen->questStatus;
+    f.questItemCount = chosen->itemCount;
+    for (std::uint64_t key : v.busyKeys)
+        f.carrierBusy = f.carrierBusy || key == chosen->fact.guid;
+    if (v.taskCarrierKey && v.taskCarrierKey == chosen->fact.guid)
+    {
+        f.taskReply = v.reply;
+        f.taskText = v.replyText;
+    }
     return false;
 }
 
@@ -2739,6 +2822,25 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                 TaskView again;
                 if (w.TaskBags(*step, again))
                     ReadGossipFacts(f, run, lead.name, again);
+            }
+            break;
+        }
+        case ai::PlanStepKind::Quest:
+        {
+            // The object the turn-ins open (the bar door): looked up by entry within kQuestDoorSearchYd of the row's point,
+            // once the lead is close enough that its area is loaded. The row is done when it already reads the wanted state.
+            if (step->door && f.seen)
+                ReadWaitObject(f, w.ObjectNear(step->door, step->x, step->y, step->z, ai::kQuestDoorSearchYd));
+            TaskView view;
+            if (!w.TaskBags(*step, view))
+                break;
+            if (ReadQuestFacts(f, run, view))
+            {
+                w.RetireTask();
+                f.carrier.clear();
+                TaskView again;
+                if (w.TaskBags(*step, again))
+                    ReadQuestFacts(f, run, again);
             }
             break;
         }

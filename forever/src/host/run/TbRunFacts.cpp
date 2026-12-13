@@ -494,6 +494,7 @@ fx::Config ReadConfig()
     c.routeReturnFarYd = sPlayerbotAIConfig.dungeonRunRouteReturnFarYd;
     c.moveReachYd = sPlayerbotAIConfig.reactDistance;
     c.followYd = sPlayerbotAIConfig.raidFollowDistance;
+    c.questSteps = sConfigMgr->GetBoolDefault("TortoiseBots.Run.QuestSteps", true);
     c.routeReturnFightCeilingSec = sPlayerbotAIConfig.dungeonRunRouteReturnFightCeilingSec;
     c.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     c.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
@@ -2594,7 +2595,7 @@ public:
         Group* group = lead->GetGroup();
         if (!group)
             return false;
-        if (step.kind != ai::PlanStepKind::Ritual)
+        if (step.kind != ai::PlanStepKind::Ritual && step.kind != ai::PlanStepKind::Quest)
         {
             out.inputs.push_back(step.kind == ai::PlanStepKind::Open || step.kind == ai::PlanStepKind::UseOn ? step.item : step.entry);
             if (step.param) out.inputs.push_back(step.param);
@@ -2620,6 +2621,12 @@ public:
                     b.fact.held.push_back(item);
             b.hasStepItem = step.item && bot->HasItemCount(step.item);
             b.hasEntryItem = step.kind == ai::PlanStepKind::UseItem && bot->HasItemCount(step.entry);
+            b.hostBot = h3::IsHostBot(bot);
+            if (step.kind == ai::PlanStepKind::Quest)
+            {
+                b.questStatus = uint32(bot->GetQuestStatus(step.item));
+                b.itemCount = step.vendorItem ? bot->GetItemCount(step.vendorItem, false) : 0;
+            }
             if (tasks::Busy(_c.rec->leader, guid))
                 out.busyKeys.push_back(b.fact.guid);
             out.bags.push_back(b);

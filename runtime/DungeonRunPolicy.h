@@ -1035,6 +1035,10 @@ constexpr std::uint32_t kEscortRefusalsPerUnit = 3;
 constexpr std::uint32_t kUnitsHoldResetMs = 5000;
 constexpr float kGossipWalkYd = 30.0f;            // a gossip step walks to its point first when the lead bot is farther than this
 constexpr std::uint32_t kGossipNpcRetryMs = 5000;  // ai::kPlanFlagWaitForNpc: a gossip order refused no-npc goes out again this often, for the row's timeout
+// A quest row's vendor wait: an out-of-stock answer is retried every kQuestStockRetryMs, and after kQuestStockCapMs the
+// row pauses naming the item and the vendor (a vendor's own incrtime is usually 60 s).
+constexpr std::uint32_t kQuestStockRetryMs = 5000;
+constexpr std::uint32_t kQuestStockCapMs = 120000;
 constexpr std::uint32_t kRitualNoReplyMs = 5000;  // a ritual whose bots are free again with no answer this long: pause
 constexpr std::uint32_t kEventResetWaitMs = 60000; // before a ritual: an encounter still in progress or failed (a boss
                                                    // walking home) is waited for this long, then the ritual goes out
@@ -2274,6 +2278,8 @@ struct Facts
     // AiPlayerbot.DungeonRunSwim (default 0): the run's moves may swim (MoveMaySwim), and a walk to a point over deep water is
     // judged at the swim z the glue read for it (walkSwim, walkSwimX/Y/Z: the walk point the read was made for).
     bool swim = false;
+    // TortoiseBots.Run.QuestSteps (default 1): a `quest` row runs; off, the row pauses with "quest steps off".
+    bool questStepsOn = false;
     bool walkSwim = false;
     float walkSwimX = 0.0f, walkSwimY = 0.0f, walkSwimZ = 0.0f;
     float walkSwimPointZ = 0.0f;  // the z of the walk point the read was made for (the walk's identity, Run::walkZ)
@@ -2683,6 +2689,14 @@ struct Facts
     bool corpseHasItem = false;         // ... and is in the map, still holding the step's item (not looted)
     int taskReply = 0;                  // the carrier's task answer since the run's order: 0 none, 1 ACK, 2 ERR
     std::string taskText;
+    // quest: the party member the next buy or turn-in goes to (the lead bot first), its status for the row's quest
+    // (QuestStatus numbers: 0 none, 1 complete, 3 incomplete, 5 failed, 6 rewarded), how many of the vendor's item it
+    // carries, and whether every living member the read reached already has the quest rewarded. questRead false: the
+    // party could not be read this tick.
+    bool questRead = false;
+    std::uint32_t questStatus = 0;
+    std::uint32_t questItemCount = 0;
+    bool questAllRewarded = false;
     // AiPlayerbot.DungeonRunLootFfa (default 0): read every tick, only a loot step looks at them.
     bool lootFfaOn = false;             // the key is on
     int lootMethod = -1;                // the group's loot method (RemoteCommander::kLoot*), -1: no group
@@ -3774,6 +3788,21 @@ struct Run
     std::uint32_t gossipRetryMs = 0;
     bool gossipNoNpcWaiting = false;
     std::string gossipNpcWhere; // #1018: where the module's last no-npc answer says the NPC stands alive (the instance script's words), "" none
+    // The quest step's own run (QuestStep): the plan step it belongs to, the turn-ins done, whether the next order is the
+    // vendor buy, and whether the party's hold (passive: no auto-attack, no AoE, no pull) went out for this row. stockMs
+    // is the time spent waiting for a restock (the row pauses past kQuestStockCapMs); stockRetryMs is the time since the
+    // last out-of-stock answer (the buy goes out again every kQuestStockRetryMs). ResetStep clears all of it: a resume
+    // reads the party again (a bot rewarded meanwhile is passed over).
+    struct Quest
+    {
+        std::size_t step = static_cast<std::size_t>(-1);
+        std::uint32_t cycle = 0;
+        bool buying = true;
+        bool held = false;
+        std::uint32_t stockMs = 0;
+        std::uint32_t stockRetryMs = 0;
+    };
+    Quest quest;
     // loot (#940): the step whose loot order a fight cut (its answer was in-combat:), or -1. A chest the order opened can
     // start the fight (a grave releasing its dead): the order then goes out again after the fight onto a chest that is open
     // already. Any "already open" answer of a step with no item is done (LootAlreadyOpenIsDone); this only picks the note
@@ -5365,8 +5394,8 @@ inline const PlanStep* EventHoldAhead(const Run& r)
 {
     const PlanStep* s = Current(r);
     if (!s || (s->kind != PlanStepKind::Ritual && s->kind != PlanStepKind::Open && s->kind != PlanStepKind::UseItem &&
-            s->kind != PlanStepKind::Gossip && s->kind != PlanStepKind::UseOn && s->kind != PlanStepKind::Move &&
-            s->kind != PlanStepKind::MoveDirect))
+            s->kind != PlanStepKind::Gossip && s->kind != PlanStepKind::UseOn && s->kind != PlanStepKind::Quest &&
+            s->kind != PlanStepKind::Move && s->kind != PlanStepKind::MoveDirect))
         return nullptr;
     for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
     {
@@ -5995,6 +6024,7 @@ inline void ResetStep(Run& r)
     r.gossipRetryMs = 0;
     r.gossipNoNpcWaiting = false;
     r.gossipNpcWhere.clear();
+    r.quest = Run::Quest();
     r.taskBot.clear();
     r.lootTried.clear();
     r.lootRefusal.clear();
@@ -9442,6 +9472,17 @@ inline GossipOrder::RunGossipStep RunGossipStepOf(const Run* r)
     return out;
 }
 
+// The quest step of a run-bound bot's run: the current step when it is a `quest` row (a running or paused run binds its
+// bots, HoldsItsDead). The order module lets a `buy` or `quest` order act only on this row's own vendor and NPC, so a
+// player's `.tb cmd` cannot make a bot buy or hand in anything the plan did not name. Null for no run or another step.
+inline PlanStep const* RunQuestStepOf(const Run* r)
+{
+    if (!r || !HoldsItsDead(*r))
+        return nullptr;
+    PlanStep const* s = Current(*r);
+    return s && s->kind == PlanStepKind::Quest ? s : nullptr;
+}
+
 // The area triggers a run-bound bot may fire beyond AiPlayerbot.BotAreaTriggers
 // (ai::IsBotAreaTriggerArmed): a move or move_direct step's `entry` is armed once the
 // run has reached that step (Tick calls ArmReachedTriggers before and after each
@@ -10029,8 +10070,8 @@ inline bool PullMayBeDeferred(const Run& r)
         if (n.leg != s->leg)
             continue;
         bool const gate = k == PlanStepKind::Hold || k == PlanStepKind::WaitClear || k == PlanStepKind::WaitObject ||
-            k == PlanStepKind::Open || k == PlanStepKind::Gossip || k == PlanStepKind::Loot ||
-            k == PlanStepKind::Ritual || k == PlanStepKind::UseOn || k == PlanStepKind::MoveDirect ||
+            k == PlanStepKind::Open || k == PlanStepKind::Gossip || k == PlanStepKind::Quest ||
+            k == PlanStepKind::Loot || k == PlanStepKind::Ritual || k == PlanStepKind::UseOn || k == PlanStepKind::MoveDirect ||
             k == PlanStepKind::Boss || IsExactPoint(r.plan, i);
         float const reach = (n.radius > 0.0f ? n.radius : kDeferGateYd) + s->radius;
         if (gate && ai::PlanDistance(n.x, n.y, n.z, s->x, s->y, s->z) <= reach)
@@ -28631,6 +28672,186 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
     r.note = what + ": waiting for the answer";
 }
 
+// How many of the vendor's item one turn-in of a quest row buys: the row's `vendor_count` (the total the row needs)
+// shared over its repeats, the remainder on the first turn-ins (6 over 3 buys 2 each; 7 over 3 buys 3, 2, 2).
+inline std::uint32_t QuestVendorShare(const PlanStep& s, std::uint32_t cycle)
+{
+    if (!s.param)
+        return s.vendorCount;
+    return s.vendorCount / s.param + (cycle < s.vendorCount % s.param ? 1u : 0u);
+}
+
+// quest: the run's own quest hand-in (the Blackrock Depths bar door: Rocknot's Ale 4295, three turn-ins). The lead
+// bot's party is held passive once (no auto-attack, no AoE, no pull: the vendor and the bar's patrons are never
+// attacked), then for each of the row's `param` turn-ins: the bot that can still take or hand in the quest (the lead
+// first, a member rewarded already is passed over) buys `vendor_count` of `vendor_item` from `vendor` when it carries
+// fewer, and accepts and turns the quest in at `entry`. The task's ACK is the core's quest log (rewarded), not the
+// first reply. After the last turn-in the row waits up to its timeout for object `door` to read `object_state`, and
+// pauses naming the state it read when it never does. A vendor out of stock is retried every kQuestStockRetryMs and
+// pauses past kQuestStockCapMs; an NPC nobody finds pauses with the order's own refusal.
+inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
+{
+    std::string const what = "quest " + std::to_string(s.item) + " at " + std::to_string(s.entry);
+    if (!f.questStepsOn)
+    {
+        Pause(r, what + ": quest steps off (TortoiseBots.Run.QuestSteps = 0)");
+        return;
+    }
+    // The object already reads the wanted state: nothing to do (a player opened it, or another row did).
+    if (s.door && f.objectState >= 0 && std::uint32_t(f.objectState) == s.objectState)
+    {
+        NextStep(r, what + ": door " + std::to_string(s.door) + " already reads state " + std::to_string(s.objectState) + ": done");
+        return;
+    }
+    Run::Quest& q = r.quest;
+    if (q.step != r.step)
+    {
+        q = Run::Quest();
+        q.step = r.step;
+    }
+    // Every turn-in is done: wait for what they opened.
+    if (q.cycle >= s.param)
+    {
+        if (!s.door)
+        {
+            NextStep(r, what + ": " + std::to_string(q.cycle) + (q.cycle == 1 ? " turn-in" : " turn-ins") + " done");
+            return;
+        }
+        if (r.phase != Phase::Wait)
+            EnterPhase(r, Phase::Wait);
+        if (f.objectState >= 0 && std::uint32_t(f.objectState) == s.objectState)
+        {
+            NextStep(r, what + ": door " + std::to_string(s.door) + " reads state " + std::to_string(s.objectState) +
+                " after " + std::to_string(q.cycle) + (q.cycle == 1 ? " turn-in" : " turn-ins"));
+            return;
+        }
+        if (r.phaseMs >= s.timeoutS * 1000)
+        {
+            Pause(r, "waited " + std::to_string(s.timeoutS) + " s for object " + std::to_string(s.door) +
+                (f.objectState < 0 ? " (not found near its point)" : " (state " + std::to_string(f.objectState) + ")") +
+                " after " + std::to_string(q.cycle) + (q.cycle == 1 ? " turn-in" : " turn-ins") + " of quest " +
+                std::to_string(s.item) + ": it did not open");
+            return;
+        }
+        r.note = "waiting for object " + std::to_string(s.door) + " after " + std::to_string(q.cycle) +
+            (q.cycle == 1 ? " turn-in" : " turn-ins") + " (state " +
+            (f.objectState < 0 ? std::string("not found") : std::to_string(f.objectState)) + ", wants " +
+            std::to_string(s.objectState) + ")";
+        return;
+    }
+    // The party is held passive for the row: no bot starts an attack, casts an AoE or pulls anything while the errand
+    // runs. One order; the task's own walks and acts still go.
+    if (!q.held)
+    {
+        q.held = true;
+        order = "hold";
+        r.note = what + ": the party holds (no attack, no AoE, no pull) during the errand";
+        return;
+    }
+    // A vendor out of stock: wait for its restock, then buy again, and pause when the cap runs out. An order in flight
+    // is answered below: its reply is read (an ACK ends the wait) before any further wait.
+    if (q.stockMs && !r.orderSent)
+    {
+        q.stockMs += dt;
+        q.stockRetryMs += dt;
+        if (q.stockMs >= kQuestStockCapMs)
+        {
+            Pause(r, what + ": the vendor of item " + std::to_string(s.vendorItem) + " had no stock for " +
+                std::to_string(kQuestStockCapMs / 1000) + " s; restock it (or give the item to the bot), then .bot run resume");
+            return;
+        }
+        if (q.stockRetryMs < kQuestStockRetryMs)
+        {
+            r.note = "waiting for the vendor to restock item " + std::to_string(s.vendorItem) + " (" +
+                std::to_string((kQuestStockCapMs - q.stockMs) / 1000) + " s left; .bot run skip goes on)";
+            return;
+        }
+        q.stockRetryMs = 0;
+    }
+    if (!f.questRead)
+    {
+        r.note = what + ": waiting for the party's quest log";
+        return;
+    }
+    if (f.carrier.empty())
+    {
+        if (f.questAllRewarded)
+            Pause(r, what + ": every living party bot has quest " + std::to_string(s.item) +
+                " rewarded already: no turn-in is left (a member that has not done it is needed); .bot run skip goes on");
+        else
+            r.note = what + ": waiting for a party bot that can take the quest";
+        return;
+    }
+    std::string const by = f.carrier;
+    if (!r.orderSent)
+    {
+        if (f.carrierBusy)
+        {
+            r.note = what + ": waiting for " + by + " to finish an earlier order";
+            return;
+        }
+        r.orderSent = true;
+        EnterPhase(r, Phase::AwaitTask);
+        if (s.vendor && f.questItemCount < QuestVendorShare(s, q.cycle))
+        {
+            q.buying = true;
+            std::uint32_t const want = QuestVendorShare(s, q.cycle) - f.questItemCount;
+            order = "buy " + std::to_string(s.vendor) + " " + by + " " + std::to_string(s.vendorItem) + " " +
+                std::to_string(want);
+            r.note = "buying " + std::to_string(want) + " x " + std::to_string(s.vendorItem) + " from " +
+                std::to_string(s.vendor) + " for " + by + " (turn-in " + std::to_string(q.cycle + 1) + "/" +
+                std::to_string(s.param) + ")";
+        }
+        else
+        {
+            q.buying = false;
+            order = "quest " + std::to_string(s.entry) + " " + by + " " + std::to_string(s.item);
+            r.note = what + " by " + by + " (turn-in " + std::to_string(q.cycle + 1) + "/" + std::to_string(s.param) + ")";
+        }
+        return;
+    }
+    if (f.taskReply == 2)
+    {
+        if (q.buying && f.taskText.compare(0, 12, "out-of-stock") == 0)
+        {
+            q.stockMs = dt ? dt : 1;
+            q.stockRetryMs = 0;
+            r.orderSent = false;
+            EnterPhase(r, Phase::Begin);
+            r.note = what + ": " + f.taskText + ": waiting for the restock";
+            return;
+        }
+        Pause(r, what + ": " + f.taskText);
+        return;
+    }
+    if (f.taskReply == 1)
+    {
+        q.stockMs = 0;
+        q.stockRetryMs = 0;
+        if (q.buying)
+        {
+            q.buying = false;
+            r.orderSent = false;
+            EnterPhase(r, Phase::Begin);
+            r.note = what + ": " + f.taskText + "; turning it in";
+            return;
+        }
+        ++q.cycle;
+        q.buying = true;
+        r.orderSent = false;
+        EnterPhase(r, Phase::Begin);
+        r.note = what + ": " + f.taskText + " (turn-in " + std::to_string(q.cycle) + "/" + std::to_string(s.param) + ")" +
+            (q.cycle >= s.param && s.door ? ": waiting for the door" : "");
+        return;
+    }
+    if (r.phaseMs >= s.timeoutS * 1000 && !f.carrierBusy)
+    {
+        Pause(r, what + ": no answer in " + std::to_string(s.timeoutS) + " s (.bot run resume sends it again)");
+        return;
+    }
+    r.note = (q.buying ? "buying for " + what : what) + ": waiting for the answer";
+}
+
 // use_on: the carrier (the bot of the party that carries item `item`, the lead
 // bot first) uses that item ON game object `entry` at x,y,z: the commander's
 // `use <item> <bot> entry:<obj>@x,y,z`, which walks the bot to the object and
@@ -28834,7 +29055,7 @@ inline std::size_t EventStartStep(const Run& r)
     {
         PlanStepKind const k = r.plan->steps[i].kind;
         if (k == PlanStepKind::Ritual || k == PlanStepKind::Open || k == PlanStepKind::UseItem ||
-            k == PlanStepKind::Gossip || k == PlanStepKind::UseOn)
+            k == PlanStepKind::Gossip || k == PlanStepKind::UseOn || k == PlanStepKind::Quest)
             return i;
         if (k != PlanStepKind::Move && k != PlanStepKind::MoveDirect && k != PlanStepKind::Rest &&
             k != PlanStepKind::WaitObject && k != PlanStepKind::WaitClear)
@@ -38550,6 +38771,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         case PlanStepKind::Open:
         case PlanStepKind::UseItem:
         case PlanStepKind::UseOn:
+        case PlanStepKind::Quest:
         case PlanStepKind::WaitObject:
             if (!ai::StepForTeam(*s, f.team))
             {
@@ -40913,6 +41135,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             break;
         case PlanStepKind::Gossip:
             GossipStep(r, f, *s, dt, order);
+            break;
+        case PlanStepKind::Quest:
+            QuestStep(r, f, *s, dt, order);
             break;
         case PlanStepKind::UseOn:
             UseOnStep(r, f, *s, order);

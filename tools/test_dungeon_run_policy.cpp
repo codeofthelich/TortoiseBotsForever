@@ -70235,6 +70235,161 @@ static void TestPartyJoinAskRefusedByTheClockReadsUnread()
     CHECK(!r.rescueScanWanted && !r.rescueJoinScanWanted);
 }
 
+// ---- quest step (the run's own hand-in, the Blackrock Depths bar door) ----
+
+static PlanStep QuestRow(std::uint32_t repeat = 3)
+{
+    PlanStep s;
+    s.kind = PlanStepKind::Quest;
+    s.entry = 9503;       // Private Rocknot
+    s.x = 891.2f;
+    s.y = -197.9f;
+    s.z = -43.6f;
+    s.item = 4295;        // Rocknot's Ale
+    s.param = repeat;
+    s.door = 170571;      // the bar door
+    s.objectState = 1;    // active: open
+    s.vendor = 9499;      // Plugger Spazzring
+    s.vendorItem = 11325; // Dark Iron Ale Mug
+    s.vendorCount = 2 * repeat; // 2 per turn-in, bought as the row's total
+    s.timeoutS = 180;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::None);
+    return s;
+}
+
+static Facts QuestParty(float x = 0)
+{
+    Facts f = Party(x);
+    f.questStepsOn = true;
+    f.questRead = true;
+    f.carrier = "Tanky";
+    f.questStatus = 0;   // none: the bot can take it
+    f.questItemCount = 0;
+    return f;
+}
+
+// One turn-in's two orders: the vendor buy, then the quest hand-in, each ACKed. The bags and the quest log are
+// simulated on the facts (2 mugs bought, 2 spent by the turn-in).
+static void QuestCycle(Run& r, Facts& f)
+{
+    std::string const buy = Tick(r, f);
+    CHECK(buy.compare(0, 4, "buy ") == 0);
+    f.carrierBusy = true;
+    f.taskReply = 1;
+    f.taskText = "bought 2 x 11325 (carrying 2)";
+    Tick(r, f);
+    f.carrierBusy = false;
+    f.taskReply = 0;
+    f.taskText.clear();
+    f.questItemCount = 2;
+    std::string const quest = Tick(r, f);
+    CHECK(quest.compare(0, 6, "quest ") == 0);
+    f.carrierBusy = true;
+    f.taskReply = 1;
+    f.taskText = "rewarded quest 4295 (accepted and turned in)";
+    Tick(r, f);
+    f.carrierBusy = false;
+    f.taskReply = 0;
+    f.taskText.clear();
+    f.questItemCount = 0;
+}
+
+// The party is held passive once, then each repeat buys and turns in; after the last the row ends when the door reads
+// the wanted state.
+static void TestQuestBuyAndTurnInThenDoor()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(3), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    CHECK(r.note.find("no attack, no AoE, no pull") != std::string::npos);
+    QuestCycle(r, f);
+    CHECK(r.quest.cycle == 1 && r.step == 0 && r.state == State::Running);
+    QuestCycle(r, f);
+    QuestCycle(r, f);
+    CHECK(r.quest.cycle == 3 && r.step == 0);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.phase == Phase::Wait && r.note.find("waiting for object 170571") != std::string::npos);
+    f.objectState = 1;
+    Tick(r, f);
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(r.note.find("reads state 1") != std::string::npos);
+}
+
+// A vendor with no stock: the buy is retried for the cap, then the row pauses naming the item and the vendor.
+static void TestQuestVendorOutOfStockPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    std::string const buy = Tick(r, f);
+    CHECK(buy.compare(0, 4, "buy ") == 0);
+    f.carrierBusy = true;
+    f.taskReply = 2;
+    f.taskText = "out-of-stock: The vendor has no 11325 in stock right now (60 s per restock); waiting for a restock.";
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.quest.stockMs != 0);
+    // The retried buys keep answering out of stock; the cap still pauses (checked once a second).
+    for (std::uint32_t ms = 0; ms < kQuestStockCapMs + 5000 && r.state == State::Running; ms += 1000)
+    {
+        std::string const order = Tick(r, f, 1000);
+        if (!order.empty())
+        {
+            f.carrierBusy = true;
+            f.taskReply = 2;
+            f.taskText = "out-of-stock: The vendor has no 11325 in stock right now (60 s per restock); waiting for a restock.";
+        }
+        else
+        {
+            f.carrierBusy = false;
+            f.taskReply = 0;
+            f.taskText.clear();
+        }
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("had no stock") != std::string::npos);
+    CHECK(r.note.find("11325") != std::string::npos);
+}
+
+// A quest NPC nobody finds: the order is refused and the run pauses with the module's own words.
+static void TestQuestNpcMissingPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    f.questItemCount = 2;   // no buy: the hand-in goes out at once
+    std::string const quest = Tick(r, f);
+    CHECK(quest.compare(0, 6, "quest ") == 0);
+    OrderRefused(r, quest, "no-npc: No living NPC of entry 9503 is within 40 yd of Tanky.");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("no-npc") != std::string::npos);
+}
+
+// The turn-ins happened but the object never reads its state: the row waits out its timeout and pauses naming what it read.
+static void TestQuestDoorNeverOpensPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    QuestCycle(r, f);
+    CHECK(r.quest.cycle == 1);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.phase == Phase::Wait);
+    f.objectState = 0; // still shut
+    for (std::uint32_t ms = 0; ms < 180000 && r.state == State::Running; ms += 1000)
+        Tick(r, f, 1000);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("did not open") != std::string::npos);
+    CHECK(r.note.find("(state 0)") != std::string::npos);
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -71865,6 +72020,10 @@ int main()
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
     TestPrekillSelection();
+    TestQuestBuyAndTurnInThenDoor();
+    TestQuestVendorOutOfStockPauses();
+    TestQuestNpcMissingPauses();
+    TestQuestDoorNeverOpensPauses();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }

@@ -17,7 +17,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KINDS = {"move", "move_direct", "move_hop_exact", "pull", "boss", "loot", "open", "open_proof", "use_item", "wait_object",
-         "wait_clear", "rest", "ritual", "hold", "gossip", "use_on"}
+         "wait_clear", "rest", "ritual", "hold", "gossip", "use_on", "quest"}
 # The opt-in Gahz'rilla plan for test runs (never applied automatically: not under data/sql/world).
 OPT_IN = pathlib.Path(ROOT) / "tools/optional-plans/zulfarrak-gahzrilla.sql"
 TABLES = ("ai_dungeon_plan", "ai_dungeon_leg", "ai_dungeon_step", "ai_dungeon_leg_need", "ai_dungeon_boss",
@@ -437,6 +437,29 @@ class DungeonPlanSql(unittest.TestCase):
         for table, cols in loaded.items():
             missing = cols - created.get(table, set())
             self.assertFalse(missing, "%s: the loader reads columns no migration creates: %s" % (table, missing))
+
+    def test_quest_step_row_passes_the_loader_checks(self):
+        # A `quest` row: the step's NPC, quest id and repeat, with the vendor's item and the door it opens. The row runs
+        # through the loader's own code (DungeonPlanPolicy.h), so an accepted row is one the startup loader keeps.
+        compiler = shutil.which("g++")
+        if compiler is None:
+            self.skipTest("g++ is not installed")
+        rows = [
+            ["S", "quest_probe", "1", "1", "quest", "9503", "891.2", "-197.9", "-43.6", "0", "4295", "3", "0", "180", "",
+             "170571", "9499", "11325", "2", "1"],
+            ["S", "quest_probe", "1", "2", "quest", "9503", "891.2", "-197.9", "-43.6", "0", "0", "3", "0", "180", "",
+             "0", "0", "0", "0", "0"],
+        ]
+        lines = ["P\tquest_probe\t230"] + ["\t".join(r) for r in rows]
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = os.path.join(tmp, "rows")
+            build = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", os.path.join(ROOT, "tools/test_dungeon_plan_rows.cpp"), "-o", binary],
+                                   capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([binary], input="\n".join(lines) + "\n", capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertEqual(run.stdout.strip().splitlines(),
+                         ["refused quest_probe 1 2 quest MissingEntry", "rows 1 refused 1"], run.stdout)
 
     def test_forever_schema_carries_every_turtle_added_column(self):
         # ForeverCore applies forever/sql/world only, while the Turtle migrations are not in its update path. The

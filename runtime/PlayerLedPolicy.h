@@ -485,6 +485,7 @@ inline bool IsTask(const PlanStep& s)
         case PlanStepKind::UseOn:
         case PlanStepKind::Ritual:
         case PlanStepKind::Gossip:
+        case PlanStepKind::Quest:
         case PlanStepKind::WaitObject:
         case PlanStepKind::WaitClear:
         case PlanStepKind::Hold:
