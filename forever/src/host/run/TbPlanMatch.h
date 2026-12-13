@@ -475,19 +475,22 @@ struct PrekillPoolPick
     bool kept = false;           // a protected creature stands there instead: the run still meets it
 };
 
-// The live pool member standing at a pooled-out spawn's point: alive, pooled (poolId != 0), its spawn point within
-// kPrekillPoolSpotYd (3D) of `at`; nearest first, ties by lower spawnId. 0 = none. Never a spawn in `protectedIds`,
-// and never one whose point is within kPrekillPoolSpotYd of any point in `protectedPoints` (a row at or after N meets that
-// spot): such a creature is `kept`, never a stand-in.
-inline PrekillPoolPick PrekillPoolStandIn(float x, float y, float z, std::vector<PrekillPoolCandidate> const& loaded,
-    std::set<std::uint32_t> const& protectedIds, std::vector<std::array<float, 3>> const& protectedPoints)
+// The live pool member standing at a pooled-out spawn's point: alive, of the same pool (poolId != 0, and equal to
+// `poolId`), its spawn point within kPrekillPoolSpotYd (3D) of `at`; nearest first, ties by lower spawnId. 0 = none. Never
+// a spawn in `protectedIds`, and never one whose point is within kPrekillPoolSpotYd of any point in `protectedPoints` (a
+// row at or after N meets that spot): such a creature is `kept`, never a stand-in.
+inline PrekillPoolPick PrekillPoolStandIn(std::uint32_t poolId, float x, float y, float z,
+    std::vector<PrekillPoolCandidate> const& loaded, std::set<std::uint32_t> const& protectedIds,
+    std::vector<std::array<float, 3>> const& protectedPoints)
 {
     PrekillPoolPick out;
+    if (!poolId)
+        return out;
     float bestYd = 0.0f;
     bool protectedSpot = false;
     for (PrekillPoolCandidate const& candidate : loaded)
     {
-        if (!candidate.alive || !candidate.poolId)
+        if (!candidate.alive || candidate.poolId != poolId)
             continue;
         float const yd = Dist3(x, y, z, candidate.x, candidate.y, candidate.z);
         if (yd > kPrekillPoolSpotYd)

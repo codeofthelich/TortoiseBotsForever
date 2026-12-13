@@ -542,9 +542,9 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     ++alreadyDead;   // dead, its body gone: the respawn is pending
                 else if (CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId); data && data->poolId)
                 {
-                    // The row bound a pool alternate the pool did not pick: kill the live member standing at its point.
-                    PrekillPoolPick const pick = PrekillPoolStandIn(data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(),
-                        data->spawnPoint.GetPositionZ(), loaded, selection.later, protectedPoints);
+                    // The row bound a pool alternate the pool did not pick: kill the live member of that pool at its point.
+                    PrekillPoolPick const pick = PrekillPoolStandIn(data->poolId, data->spawnPoint.GetPositionX(),
+                        data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ(), loaded, selection.later, protectedPoints);
                     if (pick.kept)
                         ++keptForRun;   // the creature at that spot is the run's own
                     else if (!pick.spawnId || usedStandIns.count(pick.spawnId))
@@ -556,6 +556,8 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                             ++pooledOut;
                         else if (!standIn->IsAlive())
                             ++alreadyDead;
+                        else if (bossOf && bossOf(pick.spawnId, standIn->GetEntry()))
+                            ++raidBoss;   // a raid's boss is left for the run or the operator
                         else if (target.encounter || encounterOf(pick.spawnId, standIn->GetEntry()))
                             ++pooledOut;   // a boss-linked creature is not the test setup's to take
                         else
