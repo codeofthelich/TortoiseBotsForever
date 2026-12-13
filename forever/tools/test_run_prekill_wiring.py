@@ -26,6 +26,10 @@ the instance never loaded is killed instead of left for the run; the reply count
 here too, from tools/test_forever_plan_match.cpp. (12) a row bound to a pool alternate the pool did not pick kills the
 live creature of that pool standing within 1 yd of its point (`pool stand-ins`, inside `killed`), else counts it `pooled out`;
 a protected creature or protected point at that spot is `kept for the run`, and a different pool's member is never chosen.
+(13) a door or object an earlier row opens (a gossip row's `door`, an `open` or `use_on` row's object) is set to the state the
+plan's own wait_object row expects through the core's GM state on the leader's instance, never an object a row at or after the
+start still uses, and never one whose lock asks for a key item or a lock skill; the reply counts `doors opened` and names every
+skipped row in `door rows skipped`.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -249,6 +253,63 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillFindsThePoolStandInAtTheSpot", text("tools/test_forever_plan_match.cpp"))
         self.assertIn("PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, one, { 42 }, {})", text("tools/test_forever_plan_match.cpp"))
 
+    def test_the_doors_of_the_earlier_rows_are_opened(self):
+        body = prekill_body()
+        cpp = text("forever/src/host/run/TbRunCommands.cpp")
+        # The rows that open an object before the start (gossip: `door`, open/use_on: `entry`), read before the grids so an
+        # unloaded door is not counted missing.
+        self.assertIn("PrekillDoors const doors = PrekillDoorsToOpen(*plan, beforeStep);", body)
+        self.assertLess(body.index("PrekillDoorsToOpen(*plan, beforeStep)"), body.index("map->LoadGrid(grid.x, grid.y)"))
+        self.assertIn("for (PrekillDoorRow const& door : doors.rows)", body)
+        # A row at or after the start keeps its object: the run still uses it (a wait would pass at once, a hold's event
+        # would start early), and the check is the entry the rows at or after N use.
+        self.assertIn("if (doors.protectedEntries.count(row.entry))", body)
+        self.assertIn('"a row at or after the start uses it"', body)
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline PrekillDoors PrekillDoorsToOpen(")
+        fn = match[start:match.index("\n}\n", start)]
+        self.assertIn("i >= beforeStep", fn)
+        self.assertIn("out.protectedEntries.insert(entry)", fn)
+        self.assertIn("PlanStepObjectUse(step)", fn)
+        # The wanted state is the plan's own: the first wait_object row after the last opener row before the start.
+        self.assertIn("lastOpener[entry] = i", fn)
+        self.assertIn("plan.steps[j].kind == ai::PlanStepKind::WaitObject && plan.steps[j].entry == entry", fn)
+        self.assertIn("readAt[entry] = ReadAt{ wait.param, wait.x, wait.y, wait.z };", fn)
+        self.assertIn("row.state = hit->second.state;", fn)
+        self.assertIn("row.x = hit->second.x;", fn)
+        self.assertIn("row.radius = ai::kPlanDoorSearchYd;", fn)
+        self.assertIn("std::uint32_t const entry = openerEntry(step);", fn)
+        self.assertIn("case ai::PlanStepKind::Gossip: return step.door;", fn)
+        self.assertIn("case ai::PlanStepKind::Open: return step.openProof ? 0 : step.entry;", fn)
+        self.assertIn("case ai::PlanStepKind::UseOn: return step.entry;", fn)
+        # The state is set through the core's GM path on the leader's own instance, and read back.
+        self.assertIn("FindGameObjectNear(map, row.entry, row.x, row.y, row.z, row.radius)", body)
+        # The wait row's own point is where the object is searched (the gossip row's point is the NPC, far from the door).
+        self.assertIn("missing.push_back(PrekillMissingSpawn{ door.x, door.y, false });", body)
+        self.assertIn("float radius = 5.0f;", match)
+        self.assertIn("GAMEOBJECT_TYPE_DOOR && go->GetGoType() != GAMEOBJECT_TYPE_BUTTON", body)
+        self.assertIn("GOState const wantedState = row.state == 2 ? GO_STATE_DESTROYED : GO_STATE_ACTIVE;", body)
+        self.assertIn("go->SetGoState(wantedState)", body)
+        self.assertIn("go->GetGoState() == wantedState", body)
+        # The object's own lock row gates it: a key item or a lock skill is the plan's to satisfy, not the GM path's.
+        self.assertIn("ObjectLockGate(go)", body)
+        # The lock read lives in the file's own helper, next to the object search.
+        self.assertIn("std::string ObjectLockGate(GameObject* go)", cpp)
+        self.assertIn("sLockStore.LookupEntry(info->GetLockId())", cpp)
+        self.assertIn("LOCK_KEY_ITEM", cpp)
+        self.assertIn("LOCK_KEY_SKILL", cpp)
+        # The report names the skipped rows and counts the doors and the skipped rows.
+        self.assertIn('"prekill: door rows skipped: %s"', body)
+        self.assertIn("doors opened %u, door rows skipped %u", body)
+        self.assertIn("doorsOpened, doorRowsSkipped", body)
+        # Null-safe: no object, no template and no lock row are all answered, never dereferenced.
+        self.assertIn("if (!go || !go->isSpawned() || go->GetEntry() != entry)", cpp)
+        self.assertIn("GameObjectTemplate const* const info = go ? go->GetGOInfo() : nullptr;", cpp)
+        self.assertIn("if (!lock)", cpp)
+        # The doors are set after the kills (the reply carries both counts), and the pure selection runs standalone.
+        self.assertLess(body.index("Unit::Kill(creature, creature, false)"), body.index("go->SetGoState(wantedState)"))
+        self.assertIn("PrekillPicksTheDoorRowsBeforeTheStart", text("tools/test_forever_plan_match.cpp"))
+
     def test_the_whole_encounter_is_checked_against_the_later_spawns(self):
         body = prekill_body()
         # The encounter key alone cannot protect a later boss: a plan-named boss reads its plan step's key there and an
@@ -355,6 +416,11 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("other instance copies do not block it", run_leader)
         self.assertIn("encounter later", run_leader)
         self.assertIn("test setup", run_leader.lower())
+        # The door pass is in both manuals with its own counts.
+        for manual in (commander, run_leader):
+            self.assertIn("doors opened", manual)
+            self.assertIn("door rows skipped", manual)
+            self.assertIn("key item or a lock skill", manual)
 
 
 if __name__ == "__main__":
