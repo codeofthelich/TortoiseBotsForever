@@ -3789,16 +3789,18 @@ struct Run
     bool gossipNoNpcWaiting = false;
     std::string gossipNpcWhere; // #1018: where the module's last no-npc answer says the NPC stands alive (the instance script's words), "" none
     // The quest step's own run (QuestStep): the plan step it belongs to, the turn-ins done, whether the next order is the
-    // vendor buy, and whether the party's hold (passive: no auto-attack, no AoE, no pull) went out for this row. stockMs
-    // is the time spent waiting for a restock (the row pauses past kQuestStockCapMs); stockRetryMs is the time since the
-    // last out-of-stock answer (the buy goes out again every kQuestStockRetryMs). ResetStep clears all of it: a resume
-    // reads the party again (a bot rewarded meanwhile is passed over).
+    // vendor buy, whether the party's hold (passive: no auto-attack, no AoE, no pull) went out for this row, and whether
+    // the post-turn-in door wait has started (so entering it resets phaseMs even if the run was already in Phase::Wait).
+    // stockMs is the time spent waiting for a restock (the row pauses past kQuestStockCapMs); stockRetryMs is the time
+    // since the last out-of-stock answer (the buy goes out again every kQuestStockRetryMs). ResetStep clears all of it:
+    // a resume reads the party again (a bot rewarded meanwhile is passed over).
     struct Quest
     {
         std::size_t step = static_cast<std::size_t>(-1);
         std::uint32_t cycle = 0;
         bool buying = true;
         bool held = false;
+        bool doorWait = false;
         std::uint32_t stockMs = 0;
         std::uint32_t stockRetryMs = 0;
     };
@@ -28686,8 +28688,11 @@ inline std::uint32_t QuestVendorShare(const PlanStep& s, std::uint32_t cycle)
 // walks into a door nobody proved open.
 inline void QuestDoorWait(Run& r, const Facts& f, const PlanStep& s, const std::string& what, const std::string& after)
 {
-    if (r.phase != Phase::Wait)
+    if (!r.quest.doorWait || r.phase != Phase::Wait)
+    {
+        r.quest.doorWait = true;
         EnterPhase(r, Phase::Wait);
+    }
     if (f.objectState >= 0 && std::uint32_t(f.objectState) == s.objectState)
     {
         NextStep(r, what + ": door " + std::to_string(s.door) + " reads state " + std::to_string(s.objectState) + " " + after);

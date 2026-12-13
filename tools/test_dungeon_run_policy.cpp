@@ -70471,6 +70471,30 @@ static void TestQuestDoorNeverOpensPauses()
     CHECK(r.note.find("(state 0)") != std::string::npos);
 }
 
+// Entering the quest door wait while the run is already in Phase::Wait still resets the door-wait timer to zero.
+static void TestQuestDoorWaitResetsPreExistingWaitTimer()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    QuestCycle(r, f);
+    r.phase = Phase::Wait;
+    r.phaseMs = 180000;
+    f.objectState = 0;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.phase == Phase::Wait);
+    CHECK(r.quest.doorWait && r.phaseMs == 0);
+    CHECK(r.note.find("waiting for object 170571") != std::string::npos);
+    for (std::uint32_t ms = 0; ms < 179000; ms += 1000)
+        Tick(r, f, 1000);
+    CHECK(r.state == State::Running && r.phase == Phase::Wait);
+    Tick(r, f, 1000);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("did not open") != std::string::npos);
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -72109,6 +72133,7 @@ int main()
     TestQuestRewardedForEveryBotUnreadDoorPauses();
     TestQuestRewardedAfterTurnInsStillWaitsForDoor();
     TestQuestDoorNeverOpensPauses();
+    TestQuestDoorWaitResetsPreExistingWaitTimer();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }
