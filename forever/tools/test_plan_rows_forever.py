@@ -59,6 +59,8 @@ EXPECTED_MAPS = {
     'ruins_of_ahnqiraj': 509, 'temple_of_ahnqiraj': 531, 'zul_gurub': 309,
     # TBF #279: the first plan for a new WoW Forever instance.
     'ruins_of_lordaeron': 2999,
+    # The Hall of Thanes, the second new-instance plan.
+    'hall_of_thanes': 3065,
 }
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.

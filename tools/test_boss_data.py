@@ -954,16 +954,19 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        # 401 bosses and 1446 abilities: The Hall of Thanes' four SmartAI bosses add 4 and 10.
+        self.assertEqual(len(doc["bosses"]), 401)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1446)
 
 
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        # 401 bosses and 1446 abilities: The Hall of Thanes' four SmartAI bosses add 4 and 10.
+        self.assertEqual(len(doc["bosses"]), 401)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1446)
 
 
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        # 401 bosses and 1446 abilities: The Hall of Thanes' four SmartAI bosses add 4 and 10.
+        self.assertEqual(len(doc["bosses"]), 401)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1446)
 
     def test_committed_anchored_timers(self):
         rows = boss_data.read_rows(boss_data.DEFAULT_CSV)
@@ -1382,8 +1385,9 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names, extra_maps=TRASH_MAPS)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        # 401 bosses and 1446 abilities: The Hall of Thanes' four SmartAI bosses add 4 and 10.
+        self.assertEqual(len(doc["bosses"]), 401)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1446)
 
 
     def test_every_panel_name_is_present(self):
@@ -2421,6 +2425,10 @@ EXPECTED_SOURCE_PROBLEMS = {
     # Jeklik's self Great Heal is cast on himself but applies no aura: the
     # `self` flag overstates it. Pre-existing ZG data.
     ("self-no-aura", 23954): "Jeklik Great Heal heals himself, no aura",
+    # The Hall of Thanes' two Forever custom spells: no spell_template row in
+    # the Turtle V2 fixture DB the check reads, so their rows cannot resolve.
+    ("ability-missing", 1292602): "Forever custom Anvilmar's Curse, not in the Turtle V2 fixture DB",
+    ("ability-missing", 1293228): "Forever custom Combust, not in the Turtle V2 fixture DB",
 }
 
 

@@ -2517,3 +2517,13 @@ ruins_of_lordaeron,250660,ability,5568,4000,8000,12000,t=aoe;ok=heal,sql/custom/
 ruins_of_lordaeron,250660,ability,17307,7700,8000,12000,t=victim,sql/custom/world/2026_10_11_03_world_classic_ruins_of_lordaeron_events.sql:21
 ruins_of_lordaeron,250631,note,,The Abandoned has no SmartAI casts of his own: the statue's stalker summons him after its four waves and he flies from the statue to the courtyard. The plan's hold is the event.,,,,sql/custom/world/2026_10_11_03_world_classic_ruins_of_lordaeron_events.sql:122
 ruins_of_lordaeron,256097,note,,Bjork has no SmartAI casts at the pin: a melee elite who patrols a 906 yd loop (path 213002940 / about 6 min a round). The boss step waits up to 300 s for him.,,,,sql/custom/world/2026_10_11_01_world_forever_sniff_ruins_of_lordaeron.sql:301
+hall_of_thanes,261306,ability,1292602,2100,25000,30000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:18
+hall_of_thanes,261306,ability,13860,4900,10000,15000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:19
+hall_of_thanes,261311,ability,21055,7200,10000,15000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:22
+hall_of_thanes,261311,ability,11130,8100,10000,15000,t=aoe,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:23
+hall_of_thanes,261311,ability,22911,0,15000,20000,t=victim,sql/custom/world/2026_11_19_68_world_forever_hall_of_thanes_plunder_charge.sql:8
+hall_of_thanes,261316,ability,11970,3600,10000,15000,t=aoe,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:25
+hall_of_thanes,261316,ability,1293228,8100,10000,15000,t=random;int,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:26
+hall_of_thanes,261319,ability,11977,8300,15000,18000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:28
+hall_of_thanes,261319,ability,25710,9200,10000,15000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:29
+hall_of_thanes,261319,ability,19134,11900,20000,25000,t=aoe,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:30
