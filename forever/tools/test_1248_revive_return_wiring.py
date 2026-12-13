@@ -177,8 +177,9 @@ class ReviveReturnWiring(unittest.TestCase):
         gate = gate[:gate.index("\n}\n")]
         self.assertIn("if (!r.standArrivalOwed || r.standRefused || !r.plan)", gate)
         self.assertIn("standIdx != r.walkBackIdx", gate)
-        # the read comes first: no walk into a held stand, and a held read is the return's own refusal
-        self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
+        # the read comes first: no walk into a held stand, and a held read is the return's own refusal (the resume
+        # gate's filtered read is no read of the stand: RescueLiveReachFull)
+        self.assertLess(gate.index("RescueLiveReachFull(f, stand.x, stand.y, stand.z) == nullptr"),
                         gate.index("r.standRefused = true;"))
         self.assertIn("StandPointRefused(f, stand)", gate)
         # the walk to the point (the move that enters the stand) reads it first; the approach hops above do not
