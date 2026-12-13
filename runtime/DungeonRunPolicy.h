@@ -3346,6 +3346,14 @@ struct Run
     // units all ran off (Run::fightJoinerOnly), so this set tells it from a fight against a pack that stood and took
     // it. Cleared with the fight.
     std::set<std::uint64_t> fightEngagedFled;
+    // The engaged units that ever read evading (leashing home): an evader is no runner for the joiner test's low-health
+    // read (JoinerLeftAlive), so it counts its round like a pack that stood does (a leash loop is what the count is
+    // for). Cleared with the fight.
+    std::set<std::uint64_t> fightEngagedEvaded;
+    // The engaged units the glue's lookup stopped finding on the map (Gone) while the fight went on: Gone is erased from
+    // fightEngagedGuids at once (so the kill watch and the grace never take it for a standing enemy), and this set keeps
+    // the fight's own proof that it was engaged and left the map alive (JoinerLeftAlive). Cleared with the fight.
+    std::set<std::uint64_t> fightEngagedGone;
     // The fight-end kill grace: the step's round whose fight ended with its engaged units still alive or unproven
     // (a unit at 0-5 %, a runner), so the round waits kFightKillGraceMs for their deaths instead of counting at once.
     // A corpse among fightGraceGuids is that round's kill (kills, the #813 count reset); past the wait a runner that
@@ -6081,6 +6089,8 @@ inline void ResetStep(Run& r)
     r.fightEngagedGuids.clear();
     r.fightEngagedHpPct.clear();
     r.fightEngagedFled.clear();
+    r.fightEngagedEvaded.clear();
+    r.fightEngagedGone.clear();
     for (std::uint64_t guid : r.fightGraceGuids)
         r.ownFightGuids.erase(guid);
     r.fightGraceGuids.clear();
@@ -18344,6 +18354,56 @@ inline bool FightEngagedOwnPack(const Run& r, const Facts& f)
             if ((u.engaged || u.hitsParty) && isOwn(u.guid, &u))
                 return true;
     return false;
+}
+
+// Whether an engaged unit ran from the joiner fight rather than standing in it (Run::fightJoinerOnly's allRan): it read
+// running (Run::fightEngagedFled), or the glue's fight-end lookup no longer finds it on the map (Gone: it left the map,
+// still no proven death), or it is read alive at kFleeFinishHealthPct or under while this tick's engaged lists do not
+// hold it and it never read evading. Maraudon maro-full13 step 42: the Spewed Larvae 13533 despawned at 2-13 % without
+// ever being read fleeing, so the ran test missed them and each fight counted a fruitless round. An evader's leash loop
+// is exactly what the round count is for, so it never counts through the low-health read; a Dead unit is a kill, never a
+// runner.
+inline bool JoinerLeftAlive(const Run& r, const Facts& f, std::uint64_t guid)
+{
+    if (!guid)
+        return false;
+    if (r.fightEngagedFled.count(guid))
+        return true;
+    // Gone: the glue's lookup no longer finds it on the map (it left the map alive, never a proven death). The set
+    // keeps that proof for the fight-end tick, where the guid has already left fightEngagedGuids.
+    if (r.fightEngagedGone.count(guid))
+        return true;
+    bool gone = false;
+    bool alive = false;
+    if (f.ownFightRead)
+        for (const OwnUnitFact& u : f.ownFightUnits)
+            if (u.guid == guid)
+            {
+                gone = gone || u.state == OwnUnitState::Gone;
+                alive = alive || u.state == OwnUnitState::Alive;
+            }
+    if (gone)
+        return true;
+    if (!alive || r.fightEngagedEvaded.count(guid))
+        return false;
+    auto const hp = r.fightEngagedHpPct.find(guid);
+    if (hp == r.fightEngagedHpPct.end() || hp->second < 0 ||
+        hp->second > static_cast<std::int32_t>(kFleeFinishHealthPct))
+        return false;
+    // Still in this tick's engaged read: it stands in the fight, not beside it.
+    auto const has = [guid](const std::vector<UnitFact>& list)
+    {
+        for (const UnitFact& u : list)
+            if (u.guid == guid)
+                return true;
+        return false;
+    };
+    if (has(f.engagedUnits) || has(f.partyAttackers))
+        return false;
+    for (const MemberFact& m : f.members)
+        if (has(m.engaged))
+            return false;
+    return true;
 }
 
 inline bool IsStepTarget(const PlanStep& s, std::uint32_t entry);
@@ -39355,6 +39415,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     if (r.fightGraceStep == r.step)
                         r.fruitlessFights = 0;
                 }
+                if (!dead && r.fightEngagedGuids.count(u.guid))
+                    r.fightEngagedGone.insert(u.guid);
                 r.ownFightGuids.erase(u.guid);
                 r.fightEngagedGuids.erase(u.guid);
             }
@@ -39542,6 +39604,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightEngagedGuids.clear();
                 r.fightEngagedHpPct.clear();
                 r.fightEngagedFled.clear();
+                r.fightEngagedEvaded.clear();
+                r.fightEngagedGone.clear();
                 // The pull/rest/fight-end loop's baseline (FruitlessFightsTick): the row's units open now. A row
                 // the step moved on from starts the count over.
                 if (r.fightRoundStep != r.step)
@@ -39687,6 +39751,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.fightEngagedGuids.insert(u.guid);
             if (u.fleeing)
                 r.fightEngagedFled.insert(u.guid);
+            if (u.evading)
+                r.fightEngagedEvaded.insert(u.guid);
             r.fightEngagedHpPct[u.guid] = u.maxHealth
                 ? static_cast<std::int32_t>(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) : -1;
         };
@@ -40162,6 +40228,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool fleeLive = false;
         bool skirmishEnd = false;
         bool joinerOnly = false;
+        std::string joinerStand;
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -40189,12 +40256,32 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // engaged. So it opens neither, counts no fruitless fight, and resets nothing; the #946 chase of its
             // runner still goes out. A foreign fight that stood and took it (another pack's, a pet's target) still
             // counts: that loop is what the count is for.
-            bool allRan = !r.fightEngagedGuids.empty();
+            bool allRan = !r.fightEngagedGuids.empty() || !r.fightEngagedGone.empty();
             for (std::uint64_t guid : r.fightEngagedGuids)
-                allRan = allRan && r.fightEngagedFled.count(guid) > 0;
+                allRan = allRan && JoinerLeftAlive(r, f, guid);
+            for (std::uint64_t guid : r.fightEngagedGone)
+                allRan = allRan && JoinerLeftAlive(r, f, guid);
             joinerOnly = !r.fightOwnEngaged && !r.fightRowEntryEngaged && !r.fightWipe && !wipeNow && !lost &&
                 r.fightShape.kills == 0 && allRan;
             r.fightJoinerOnly = joinerOnly;
+            // A fight that engaged none of the row's units, killed nothing and is no skirmish names the first engaged
+            // unit that failed the ran test, so the fight-end line says why its round counted (maro-full13 step 42: the
+            // larvae left the map at 2-13 % and no line said which unit held the test).
+            if (!joinerOnly && !r.fightOwnEngaged && !r.fightRowEntryEngaged && r.fightShape.kills == 0 &&
+                !r.fightWipe && !wipeNow && (s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss))
+                for (std::uint64_t guid : r.fightEngagedGuids)
+                    if (!JoinerLeftAlive(r, f, guid))
+                    {
+                        std::uint32_t entry = 0;
+                        for (const Run::FightShape::Unit& u : r.fightShape.units)
+                            if (u.guid == guid)
+                            {
+                                entry = u.entry;
+                                break;
+                            }
+                        joinerStand = "joiner test: " + std::to_string(entry) + " " + GuidArg(guid) + " stood";
+                        break;
+                    }
             skirmishEnd = joinerOnly;
             if (joinerOnly)
             {
@@ -40280,6 +40367,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.fightEngagedGuids.clear();
             r.fightEngagedHpPct.clear();
             r.fightEngagedFled.clear();
+            r.fightEngagedEvaded.clear();
+            r.fightEngagedGone.clear();
             if (!fleeUp && (r.fightWipe || wipeNow || lost || r.fightShape.kills))
             {
                 // A kill or a wipe of this fight ends any grace the fight carried in (a re-entered fight's): its
@@ -40298,6 +40387,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // Back to the step's start: it looks at what is left, and rests first. The shape stays for this tick's
         // `fight-end` event (the host reads it) and the next fight open clears it.
         r.fightShape.record = FightRecordEndText(r, f);
+        if (!joinerStand.empty())
+            r.fightShape.record += (r.fightShape.record.empty() ? "" : "; ") + joinerStand;
         r.fightShapeReady = true;
         r.fighting = false;
         r.fightOwnEngaged = false;
