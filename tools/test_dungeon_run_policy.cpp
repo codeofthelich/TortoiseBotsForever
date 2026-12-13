@@ -17121,6 +17121,8 @@ static void TestStandPullHeldStandRestsAtTheEarlierPoint_1212()
 //                                                         (the current row is a waypoint: a skip would leave the pull in);
 //   the stand held at its row                          -> the pause names the pack and `.bot run resume` after clearing
 //                                                         it, never a skip of the pull;
+//   the route point before the stand (1213 review)      -> its own full read before the walk: the retreat walk spends the
+//                                                         resume gate's one read, so every forward row reads again;
 //   `.bot run resume`                                  -> keeps the stand's guard.
 // Fails before the fix: the landing cleared the refusal (ResetStep) and the retreat consumed the resume gate, so the
 // stand's row walked the party into the still-held stand, and the landing note pointed at `.bot run skip`.
@@ -17175,7 +17177,16 @@ static void TestStandPullLandingKeepsTheStandGuard_1212()
     back.leadX = 10.0f;
     CHECK(Tick(r, back).empty()); // arrived: the row before the stand follows
     CHECK(r.step == 1);
-    CHECK(Tick(r, back) == "move 30.0 0.0 0.0"); // the route point before the stand
+    // 1213 review: the resume gate's one read is spent by the retreat walk itself, so every forward move row back to the
+    // stand is read again in full: no order to the route point before the stand without its own read.
+    CHECK(Tick(r, back).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 30.0f && !r.rescueScanGate);
+    CHECK(r.note == "wipe return: reading the route point of step 2 for live hostiles before the walk to it");
+    Facts clear30 = back;
+    RescueReadAt(clear30, 30.0f, 0.0f, 0.0f);
+    clear30.rescueReadGate = false;
+    CHECK(Tick(r, clear30) == "move 30.0 0.0 0.0"); // the route point before the stand, on its own clear read
+    back = clear30;
     back.leadX = 30.0f;
     CHECK(Tick(r, back).empty()); // arrived: the stand's own row follows
     CHECK(r.step == 2);
@@ -17197,10 +17208,11 @@ static void TestStandPullLandingKeepsTheStandGuard_1212()
     plan.steps[3].radius = 30.0f;
 }
 
-// T28 (1212 review HIGH): the party must not rest before it reaches the earlier safe point a held stand's return
-// settled on. The landing placed the run on that point, but the party still stands beside the stand: with the pack
-// alive there, a depleted party that sat down to eat would do it inside the pack's reach. The retreat walks first;
-// the ordinary rest may start once the party stands on the point (and not before).
+// T28 (1212 review HIGH, 1213 review row): the party must not rest before it reaches the earlier safe point a held stand's
+// return settled on. The landing placed the run on that point, but the party still stands beside the stand: with the
+// pack alive there, a depleted party that sat down to eat would do it inside the pack's reach. The retreat walks first;
+// the ordinary rest may start once the party stands on the point (and not before). A stall 4 yd short of it (1213 review)
+// re-sends the move and keeps the row: only kArriveYd ends the retreat, never the walk's 3-6 yd stall arrival.
 // Fails before the fix: the landing reset the step to Begin with the rest due, and the next tick rested there.
 static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
 {
@@ -17246,6 +17258,27 @@ static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
     CHECK(Tick(r, back) == "move 10.0 0.0 0.0");
     CHECK(r.phase != Phase::Rest);
     CHECK(r.wipeReturnSettleIdx == 0);
+    // 1213 review HIGH: the retreat's row takes no stand-in and no automatic skip. A stand-in (UseDetour) lands short
+    // of the safe point; walking to it would finish the row within kArriveYd of the stand-in, the rest gate would take
+    // that row change for the retreat's end, and the party would rest beside the pack. A move refused unreachable on
+    // the row is not skipped either: the retreat waits for the point or the player's own skip.
+    Run noStandIn = r;
+    CHECK(!UseDetour(noStandIn, 16.0f, 0.0f, 0.0f));
+    CHECK(!noStandIn.detour);
+    CHECK(!MoveRefusedUnreachable(noStandIn, "move 10.0 0.0 0.0", "unreachable: no path", false, 0, 0, 0));
+    CHECK(noStandIn.step == 0 && noStandIn.wipeReturnSettleIdx == 0);
+    CHECK(!StallStandIn(noStandIn, true, 16.0f, 0.0f, 0.0f));
+    CHECK(!noStandIn.detour && noStandIn.step == 0 && noStandIn.wipeReturnSettleIdx == 0);
+    // 1213 review: a stall 4 yd short of the point never ends the retreat. The walk's 3-6 yd stall arrival counts the row
+    // done normally, and the party would rest from there; here the move is re-sent and the row stays.
+    Facts stalled = back;
+    stalled.leadX = 6.0f; // 4 yd short of the point of step 1
+    CHECK(Tick(r, stalled).empty()); // the lead bot stopped 4 yd short: the walk counts the ground once
+    r.walkStillMs = kWalkRetryMs - kTickMs;
+    CHECK(Tick(r, stalled) == "move 10.0 0.0 0.0"); // 12 s without a way: the move again, the row not done
+    CHECK(r.step == 0);
+    CHECK(r.wipeReturnSettleIdx == 0);
+    CHECK(r.phase != Phase::Rest);
     // On the point the return settled on, the retreat's row is done and the ordinary rest starts (never during the
     // walk: the rest gate only runs at a row's Begin, so the arrival tick finishes the row first).
     back.leadX = 10.0f;
@@ -17305,6 +17338,112 @@ static void TestStandPullStandGuardIgnoresTheGateRead_1212()
     CHECK(Tick(h, ReadHeldAt(f, 50.0f)).empty());
     CHECK(h.state == State::Paused);
     CHECK(h.note.find("wipe return: the stand of step 3 is still held") == 0);
+}
+
+// T31 (1213 review HIGH): a held-stand guarded direct row after a resume. The resume gate is owed the exact-launch
+// read, and the host answers one rescue scan a tick; the guard's own full read of the landing must not take that
+// answer away. Fails before the fix: the guard ran first, so on the tick the launch's answer arrived it asked the
+// landing again and the gate never consumed it; the two traded the answer until the gate paused for an unread launch
+// and no order was ever sent.
+static void TestStandGuardLeavesTheLaunchReadToTheGate_1213()
+{
+    DungeonPlan plan;
+    PlanStep exact = Step(PlanStepKind::Move, 30.0f);
+    exact.flags = ai::kPlanFlagExact;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), exact, Step(PlanStepKind::MoveDirect, 50.0f),
+        Step(PlanStepKind::Move, 60.0f), PullStep(90.0f, {1}, ai::kPlanFlagStandPull)};
+
+    // The host's answer to the run's last ask: one rescue read a tick, for the requested point (or none).
+    auto answer = [](const Run& run, Facts& f)
+    {
+        f.rescueRead = run.rescueScanWanted;
+        f.rescueReach.clear();
+        f.rescueReadGate = run.rescueScanWanted && run.rescueScanGate;
+        if (run.rescueScanWanted)
+        {
+            f.rescueReadX = run.rescueScanX;
+            f.rescueReadY = run.rescueScanY;
+            f.rescueReadZ = run.rescueScanZ;
+        }
+    };
+    auto hold = [](Facts& f, float x)
+    {
+        StandPackReach unit;
+        unit.x = x;
+        unit.reachYd = 20.0f;
+        f.rescueReach = {unit};
+    };
+
+    // Resumed off the launch: the launch is read, the lead walks onto it, and the hop goes out on the guard's full
+    // read of the landing.
+    Run r = Start(&plan, 2); // the direct row: its landing 50, its launch 30
+    r.standRefusedIdx = 3;   // a route row on the way back to the stand
+    r.standRefusedWalkFrom = 0;
+    r.resumeGateOn = true;
+    Facts f = Party(0.0f);
+    f.resumeLiveGate = true;
+    std::string orders;
+    bool fullLandingOnTheHop = false;
+    for (int i = 0; i < 200 && r.state == State::Running; ++i)
+    {
+        answer(r, f);
+        std::string const order = Tick(r, f);
+        if (!order.empty())
+            orders += order + ";";
+        if (order.find("direct") != std::string::npos)
+        {
+            fullLandingOnTheHop = f.rescueRead && !f.rescueReadGate && f.rescueReadX == 50.0f;
+            break;
+        }
+        if (order == "move 30.0 0.0 0.0")
+        {
+            f.leadX = 30.0f; // the walk to the launch arrives; the proof runs on the spot
+            f.leadMoving = false;
+        }
+    }
+    CHECK(r.state == State::Running);
+    CHECK(orders.find("move 30.0 0.0 0.0") != std::string::npos);
+    CHECK(orders.find("move 50.0 0.0 0.0 direct") != std::string::npos);
+    CHECK(fullLandingOnTheHop);
+
+    // A live unit on the launch pauses the gate before any order; the guard never takes its read.
+    Run l = Start(&plan, 2);
+    l.standRefusedIdx = 3;
+    l.standRefusedWalkFrom = 0;
+    l.resumeGateOn = true;
+    Facts g = Party(0.0f);
+    g.resumeLiveGate = true;
+    for (int i = 0; i < 60 && l.state == State::Running; ++i)
+    {
+        answer(l, g);
+        if (g.rescueRead && g.rescueReadX == 30.0f)
+            hold(g, 30.0f);
+        CHECK(Tick(l, g).find("direct") == std::string::npos);
+    }
+    CHECK(l.state == State::Paused);
+    CHECK(l.note.find("live pack") != std::string::npos);
+
+    // A live unit on the landing: the gate's own filtered read leaves it out, so the guard's full read pauses the hop.
+    Run b = Start(&plan, 2);
+    b.standRefusedIdx = 3;
+    b.standRefusedWalkFrom = 0;
+    b.resumeGateOn = true;
+    Facts c = Party(30.0f); // on the launch: only the landing is walked to before the hop
+    c.resumeLiveGate = true;
+    bool guardReadLanding = false;
+    for (int i = 0; i < 60 && b.state == State::Running; ++i)
+    {
+        answer(b, c);
+        if (c.rescueRead && !c.rescueReadGate && c.rescueReadX == 50.0f)
+        {
+            guardReadLanding = true;
+            hold(c, 50.0f);
+        }
+        CHECK(Tick(b, c).find("direct") == std::string::npos);
+    }
+    CHECK(guardReadLanding);
+    CHECK(b.state == State::Paused);
+    CHECK(b.note.find("wipe return: the route point of step 3 is still held") == 0);
 }
 
 // T30 (1212, live Maraudon purple step 171): a full wipe on a stand-pull PULL row returns to the row's own stand.
@@ -77821,6 +77960,7 @@ int main()
     TestStandPullLandingKeepsTheStandGuard_1212();
     TestStandPullNoRestBeforeTheFallbackIsReached_1212();
     TestStandPullStandGuardIgnoresTheGateRead_1212();
+    TestStandGuardLeavesTheLaunchReadToTheGate_1213();
     TestStandPullFullWipeReturnsToTheStand_1212();
     TestPlainPullRefusedStandSurvivesResume_1248();
     TestRefusedStandUnderThePartyNeverStays_1248();
