@@ -28688,7 +28688,9 @@ inline std::uint32_t QuestVendorShare(const PlanStep& s, std::uint32_t cycle)
 // fewer, and accepts and turns the quest in at `entry`. The task's ACK is the core's quest log (rewarded), not the
 // first reply. After the last turn-in the row waits up to its timeout for object `door` to read `object_state`, and
 // pauses naming the state it read when it never does. A vendor out of stock is retried every kQuestStockRetryMs and
-// pauses past kQuestStockCapMs; an NPC nobody finds pauses with the order's own refusal.
+// pauses past kQuestStockCapMs; an NPC nobody finds pauses with the order's own refusal. The party's quest log is the
+// done check: a row whose turn-ins are not reached again after a resume skips the quest when every living bot already
+// has it rewarded.
 inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
     std::string const what = "quest " + std::to_string(s.item) + " at " + std::to_string(s.entry);
@@ -28779,11 +28781,15 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
     }
     if (f.carrier.empty())
     {
+        // The party's own quest log says the errand is over: every living bot has the quest rewarded. The turn-in count
+        // above is only this run's; a resume (ResetStep zeroes it) or a player who did the quest leaves the row with
+        // nothing to hand in, so it goes on instead of pausing.
         if (f.questAllRewarded)
-            Pause(r, what + ": every living party bot has quest " + std::to_string(s.item) +
-                " rewarded already: no turn-in is left (a member that has not done it is needed); .bot run skip goes on");
-        else
-            r.note = what + ": waiting for a party bot that can take the quest";
+        {
+            NextStep(r, what + ": quest " + std::to_string(s.item) + " is rewarded for every living party bot already: nothing to turn in");
+            return;
+        }
+        r.note = what + ": waiting for a party bot that can take the quest";
         return;
     }
     std::string const by = f.carrier;

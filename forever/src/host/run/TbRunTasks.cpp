@@ -714,6 +714,12 @@ ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
     QuestStatus status = bot->GetQuestStatus(questId);
     if (status == QUEST_STATUS_REWARDED)
         return ActFailed("already-rewarded", "Quest " + std::to_string(questId) + " is rewarded already for " + task.botName + ".");
+    // The core's normal turn-in path requires the NPC's quest-involved relation (the creature that ends this quest)
+    // unless the quest auto-completes. The bot both takes and hands the quest in at this one NPC, so a row pointing at a
+    // giver that cannot finish it refuses here, before the accept, instead of doing half the errand.
+    if (!quest->HasFlag(QUEST_FLAGS_AUTO_COMPLETE) && !npc->hasInvolvedQuest(questId))
+        return ActFailed("not-ender", "The NPC does not end quest " + std::to_string(questId) +
+            " (it is not the quest's turn-in NPC).");
     bool accepted = false;
     if (status == QUEST_STATUS_NONE)
     {
@@ -742,21 +748,26 @@ ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
         return ActFailed("not-ready", "Quest " + std::to_string(questId) + " is not ready to turn in" +
             (needs.empty() ? std::string(" (its objectives are not complete)") : ": it needs " + needs) + ".");
     }
-    // A choice of rewards: the first choice the bot can store; a quest with no choice pays no choice item.
+    // The bag room the hand-in needs, checked before the quest is completed: the fixed rewards always (the core's
+    // RewardQuest skips one it cannot store), and the first choice the bot can store when the quest offers choices.
     uint32_t choice = 0;
     if (quest->GetRewChoiceItemsCount() > 0)
     {
         bool found = false;
         for (uint32_t i = 0; i < quest->GetRewChoiceItemsCount(); ++i)
-            if (tbhost::quest::CanRewardWithChoice(bot, quest, i, false))
+            if (tbhost::quest::CanStoreReward(bot, quest, i, false))
             {
                 choice = i;
                 found = true;
                 break;
             }
         if (!found)
-            return ActFailed("bags-full", "The bot cannot store any of quest " + std::to_string(questId) + "'s reward choices.");
+            return ActFailed("bags-full", "The bot cannot store any of quest " + std::to_string(questId) +
+                "'s reward choices (a full bag or a unique-item limit).");
     }
+    else if (!tbhost::quest::CanStoreReward(bot, quest, 0, false))
+        return ActFailed("bags-full", "The bot cannot store quest " + std::to_string(questId) +
+            "'s reward (a full bag or a unique-item limit).");
     tbhost::quest::RewardDirect(bot, quest, choice, npc, true);
     QuestStatus const after = bot->GetQuestStatus(questId);
     bool const rewarded = after == QUEST_STATUS_REWARDED || (quest->IsRepeatable() && after == QUEST_STATUS_NONE);
