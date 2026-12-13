@@ -381,7 +381,13 @@ def check_boundaries():
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
-    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h"}
+    # TbPlanCommands.cpp: the plan verb's own two reads (`CountPlanRows`, `ReadPlanSource`) already
+    # escaped their plan name with the world pool before this boundary rule and go through the
+    # TbSqlNames guard; `.tb plan reload`'s body moved into the one shared function `.tb run replan`
+    # also calls, so the file is edited without touching those reads. Only added lines are checked,
+    # so a new direct database touch in it still fails.
+    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h",
+                               "forever/src/host/run/TbPlanCommands.cpp"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""

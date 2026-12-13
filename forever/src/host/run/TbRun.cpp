@@ -28,6 +28,7 @@
 #include "host/run/TbRunRaidPure.h"
 #include "host/run/TbRunRolesPure.h"
 #include "host/run/TbRunRelogPure.h"
+#include "host/run/TbRunReplanPure.h"
 #include "host/run/TbRunStartPure.h"
 #include "host/TbOrdersApi.h"
 #include "host/TbH4.h"
@@ -539,6 +540,26 @@ combat::FightRead FightReadOf(Player* unit)
     return read;
 }
 
+// The fight of the party as the group stands now, not as the run bound it: an ended run gave its bindings back and its members are free bots
+// again, so PartyInCombat sees only the leader. A retry must not bind a member that is in a fight of its own: the start resets its role and
+// strategy under it. The read is the skip's (a victim or an attacker), so the bare flag a failed pull leaves holds nothing.
+bool PartyGroupInCombat(Player* leader)
+{
+    if (!leader)
+        return false;
+    auto const fighting = [](Player* unit) { return combat::InFight(FightReadOf(unit)); };
+    if (fighting(leader))
+        return true;
+    Group* group = leader->GetGroup();
+    if (!group)
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (slot.guid != leader->GetGUID())
+            if (fighting(InWorld(slot.guid)))
+                return true;
+    return false;
+}
+
 // A member or its pet in a fight: it has a victim, or something is attacking it. A combat flag with neither is a
 // unit holding the bot on a threat list (the party fights nothing), and it must not refuse a skip: such a flag can
 // stand for minutes after the pull that drew it failed. A fight the run still counts (rec.run.fighting) keeps the
@@ -927,6 +948,12 @@ void Note(RunRec& rec, uint32 nowMs, char const* kind, int32 step, std::string w
             unit = UnitOfStep(plan->steps[step]);
     }
     NoteWithUnit(rec, nowMs, kind, step, unit, std::move(why));
+}
+
+void NoteReplan(RunRec& rec, uint32 nowMs, int32 step, std::string const& why)
+{
+    // The step the run restarted at, with no unit: the event is about the plan rows, not about a pack.
+    NoteWithUnit(rec, nowMs, "replan", step, -1, why);
 }
 
 // #809: a member death. The cause is the one the slice feed recorded when the core reported the death (TbRunObservePure.h): the
@@ -3114,6 +3141,47 @@ bool PreflightRunControl(ChatHandler* handler, RunRec* rec, std::string const& l
         return false;
     }
     return h3::CheckRunObserverAccess(handler, rec->leader, code, detail);
+}
+
+ReplanPreflight PreflightReplan(RunRec* rec)
+{
+    ReplanPreflight out;
+    replanpolicy::Obs obs;
+    obs.haveRun = rec != nullptr;
+    std::string peer;       // the other live run that holds the same plan
+    if (rec)
+    {
+        obs.playerLed = IsPlayerLed(*rec);
+        // The run's own party (its bindings, still in place for a release that waits) AND the group as it stands: a stopped run released its
+        // members, and a retry must see the follower that has picked a fight of its own since.
+        obs.inCombat = PartyInCombat(*rec) || rec->releasePending || PartyGroupInCombat(InWorld(rec->leader));
+        for (RunRec const* other : All())
+            if (other != rec && !Ended(*other))
+            {
+                // A plan is matched by its name and its rows by (leg, seq): a second live run of the name would read the swapped rows under itself.
+                if (other->planName == rec->planName && !obs.planShared)
+                {
+                    obs.planShared = true;
+                    peer = other->leaderName;
+                }
+                // Any other live run at all reads the one unit table the swap installs.
+                if (other->planName != rec->planName && out.unitKeeper.empty())
+                    out.unitKeeper = other->leaderName;
+            }
+    }
+    replanpolicy::Verdict const verdict = replanpolicy::DecideReplan(obs);
+    out.code = verdict.code;
+    if (out.code == "player-led")
+        out.detail = rec->leaderName + " leads a player-led run: a replan restarts a bot-led run, and only that takes a placed start";
+    else if (out.code == "in-combat")
+        out.detail = "the party is in a fight, or the run's party release still waits for one: replan once it is over, or end a waiting release with a second "
+            ".tb run stop " + (rec ? rec->leaderName : std::string());
+    else if (out.code == "plan-shared")
+        out.detail = "another run (" + peer + ") uses plan " + rec->planName + ": .tb run stop " + peer +
+            " first (a plan's rows are matched by leg and seq, under both runs)";
+    else if (out.code == "no-run")
+        out.detail = "the leader has no run";
+    return out;
 }
 
 StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs, size_t fromStep, size_t untilStep,

@@ -22,6 +22,7 @@ The command is a GameMaster command: in game, on the console, over remote access
 
 ```text
 .tb run start <leader> <plan> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] [lead=player]
+.tb run replan <leader> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>]
 .tb run prekill <leader> <plan> before <N>   (test setup, administrator only, dungeons and raids)
 .tb run stop <leader> [reason]
 .tb run pause <leader>
@@ -54,6 +55,20 @@ A protection paladin tank plays the protection kit: once it knows Seal of Fury (
 Only a GameMaster can reload the plans, and it works with no run going. It re-reads `ai_dungeon_plan`, `ai_dungeon_leg`, `ai_dungeon_step`, `ai_dungeon_leg_need`, `ai_dungeon_boss` and `ai_boss_tactic` and swaps the new set in only when every row passes. A refused row, a missing plan, a failed query, or a table that changed while it was read keeps the old set. A run in progress keeps the plan it started with.
 
 `.tb plan list` shows the loaded plans, `.tb plan <plan> info` shows one plan's legs and steps and how many database rows the loader skipped, and `.tb plan <plan> check <character>` checks a bot's path through it.
+
+### Changing the plan mid-run (`.tb run replan`)
+
+A run keeps the plan it started with, so a plan fixed in the database needs no server restart: `.tb run replan <leader>` stops the run, reads the plan rows again with the same all-or-nothing check as `.tb plan reload`, and starts the run again at the step the party stands on. Edit the rows first, then type it once. The party is left where it is: the restart is the placed start (`from step <N>`), and a placed start never teleports, so the party must already stand at that step's point; a party farther than `AiPlayerbot.ReactDistance` from it is refused `too-far` for that reason, and the run stays stopped until it is back.
+
+- `from step <N>` / `from leg <leg>` restart somewhere else in the new plan (`N` is the 0-based number `status` shows). Without it the run restarts at the same row (its leg and sequence) only when the edit left the step list unchanged; an edit that inserts, removes or replaces a row refuses the default (`step-moved`, naming the step and leg to type), because the old index would restart at another step. `until ...` is not carried over: type it again if the shortened run should still stop before a boss.
+- The command refuses while the party is fighting (`in-combat`: the run's own members and the leader's group as it stands, pets included, so a follower that picked a fight after a failed attempt counts too), for a player-led run (`player-led`: it follows its player and has no placed start), and while another live run uses a plan of the same name (`plan-shared`: stop that run first, because a plan's rows are matched by leg and sequence under both).
+- The unit rows are one table for every run (each run's pack matches and its wait-clear guard spawns come from it), so while any other run is live the reload may only install the rows already in place: an edit to `ai_dungeon_step_unit` is refused (`swapped=no`, the reason names the other run and the plan), and the command works again once that run has ended. Plan-row edits alone go through.
+- A run keeps the plan it started with, so the spawns its steps search stay in the reloaded index even when the edit drops that step: another live run's boss step still finds its boss. Nothing another run holds is removed or re-created by the swap.
+- A row the loader refuses swaps nothing: the run stays stopped and the reply says `swapped=no` with the loader's reason. Fix the row and type the command again.
+- When the rows swapped but the start is refused (the party too far, a step the new plan lacks, a member out of the world), the run stays stopped on the new rows and the reply names the start's own code. Nothing is undone.
+- On success the reply ends with `swapped=yes changes=<n> restarted=yes`, and the new run's event list gets one `replan` event at the step it restarted at.
+
+A run the command stopped has given its party back (the same release `.tb run stop` does), so a failed replan leaves the party idle where it stands until the command is typed again or the run is started.
 
 ## Tables
 

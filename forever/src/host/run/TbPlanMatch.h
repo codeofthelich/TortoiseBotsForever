@@ -36,6 +36,22 @@ struct StepUnit
     std::string role;
 };
 
+// Two reads of one plan's rows hand over the same packs: same count, and every row the same, in the (leg, seq, idx) order the store keeps. A reload
+// that changes nothing installs exactly these, so `.tb run replan` can refuse a swap that would change what another live run reads.
+inline bool SameUnitRows(std::vector<StepUnit> const& a, std::vector<StepUnit> const& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        StepUnit const& x = a[i];
+        StepUnit const& y = b[i];
+        if (x.leg != y.leg || x.seq != y.seq || x.idx != y.idx || x.entry != y.entry || x.role != y.role || x.x != y.x || x.y != y.y || x.z != y.z)
+            return false;
+    }
+    return true;
+}
+
 // What the last load of the unit rows saw.
 struct StepUnitLoad
 {

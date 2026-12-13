@@ -438,6 +438,35 @@ static void StageRefusesBadRows()
     CHECK(staged.load.refused == 30 && staged.refusals.size() == kMaxLoggedRefusals);
 }
 
+static void UnitRowsCompare()
+{
+    // A reload that changes nothing installs the rows already in place: `.tb run replan` compares the staged table with the installed one row
+    // for row, so an empty answer is only for exactly these rows, in the store's (leg, seq, idx) order.
+    std::vector<StepUnit> rows{ Row(0, 1, 0, 11318, 1, 2, 3, "pack"), Row(0, 1, 1, 11318, 4, 5, 6, "patrol") };
+    CHECK(SameUnitRows(rows, rows));
+    std::vector<StepUnit> same = rows;
+    CHECK(SameUnitRows(rows, same));
+    // one row dropped or added
+    std::vector<StepUnit> shorter{ rows[0] };
+    CHECK(!SameUnitRows(rows, shorter));
+    CHECK(!SameUnitRows(shorter, rows));
+    // one field of one row moved: the pack would be matched elsewhere
+    std::vector<StepUnit> moved = rows;
+    moved[0].x = 1.5f;
+    CHECK(!SameUnitRows(rows, moved));
+    moved = rows;
+    moved[1].role = "pack";
+    CHECK(!SameUnitRows(rows, moved));
+    moved = rows;
+    moved[1].entry = 11317;
+    CHECK(!SameUnitRows(rows, moved));
+    // the order is the store's: a swap of two rows is a different table read
+    std::vector<StepUnit> swapped{ rows[1], rows[0] };
+    CHECK(!SameUnitRows(rows, swapped));
+    // two empty lists are the same (a plan with no unit rows)
+    CHECK(SameUnitRows(std::vector<StepUnit>(), std::vector<StepUnit>()));
+}
+
 static void SqlNames()
 {
     std::string table;
@@ -474,6 +503,7 @@ int main()
     PrekillClaimsAnEncounterOnlyAfterARowDecidedIt();
     PrekillBlocksOnlyARunInTheSameInstance();
     StageRefusesBadRows();
+    UnitRowsCompare();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";
     return 0;

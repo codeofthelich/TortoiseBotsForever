@@ -11,11 +11,13 @@
 
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/TbH3.h"
+#include "host/run/TbPlanCommands.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunPlayerLedPure.h"
 #include "host/run/TbRunPrekillPure.h"
+#include "host/run/TbRunReplanPure.h"
 #include "host/run/TbRunStands.h"
 #include "runtime/DecisionCapture.h"
 
@@ -136,7 +138,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     Words const args = Split(tail);
     if (!RequireBuilt(handler, args, "run"))
         return false;
-    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] [lead=player] | prekill <leader> <plan> before <N> | stop <leader> [reason] | pause <leader> | resume <leader> | skip <leader> | status <leader|all> | events <leader> [since=<seq>] | decisions <leader|run> [since=<seq>] [limit=<n>] | list [<leader>] | mode <leader> | here [<leader>]";
+    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] [lead=player] | replan <leader> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] | prekill <leader> <plan> before <N> | stop <leader> [reason] | pause <leader> | resume <leader> | skip <leader> | status <leader|all> | events <leader> [since=<seq>] | decisions <leader|run> [since=<seq>] [limit=<n>] | list [<leader>] | mode <leader> | here [<leader>]";
     if (args.w.empty())
         return Fail(handler, args, "run", "missing-argument", usage);
     std::string const verb = Lower(args.w[0]);
@@ -147,7 +149,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return Fail(handler, args, "run", "bad-argument", "lead= takes player or bot (once): .tb run start <tank> <plan> lead=player");
 
     // ---- syntax first: nothing is read or changed before the words are known to be well formed ----
-    if (verb != "start" && verb != "prekill" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "skip" && verb != "status" &&
+    if (verb != "start" && verb != "replan" && verb != "prekill" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "skip" && verb != "status" &&
         verb != "events" && verb != "decisions" && verb != "list" && verb != "mode" && verb != "here")
         return Fail(handler, args, "run", "unknown-verb", args.w[0]);
     // `.tb run list [<leader>]`: the loaded plans, and with a leader the legs of its run's plan. No run (and no leader) is needed.
@@ -192,6 +194,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     DungeonRun::StartFrom startFrom = DungeonRun::StartFrom::Beginning;
     std::string startFromValue;
     DungeonRun::UntilArgs untilArgs;
+    std::string replanRest;     // `.tb run replan <leader> ...`: the words after the leader, `until` taken out (the start's own helpers read them)
     if (verb == "start")
     {
         if (startWords.size() < 3)
@@ -285,6 +288,19 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             return Fail(handler, args, "run", "unexpected-argument", args.w[5]);
         if (!ParseSeq(args.w[4], prekillBefore))
             return Fail(handler, args, "run", "bad-argument", "before takes the step number a start from step takes (0 to the plan's last step)");
+    }
+    else if (verb == "replan")
+    {
+        // The words after the leader are the start's own: `until ...` anywhere (TakeUntil), the rest for ParseStartArgs (given the run's plan
+        // name in the handler, so a placed start reads exactly as `.tb run start` reads it). Nothing of the world is read here.
+        std::string joined;
+        for (size_t i = 2; i < args.w.size(); ++i)
+            joined += (joined.empty() ? "" : " ") + Lower(args.w[i]);
+        untilArgs = DungeonRun::TakeUntil(joined);
+        if (!untilArgs.ok)
+            return Fail(handler, args, "run", "bad-until", "until takes boss, step <N> or leg <name|N>: .tb run replan " + leaderName +
+                " [from step <N>] until boss");
+        replanRest = untilArgs.rest;
     }
     else if (args.w.size() > 2)
         return Fail(handler, args, "run", "unexpected-argument", args.w[2]);
@@ -708,10 +724,96 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         reply.End(end);
         return true;
     }
-    // One preflight for every verb that changes an existing run (stop, pause, resume, skip): no-run or the leader's access rule.
+    // One preflight for every verb that changes an existing run (stop, pause, resume, skip, replan): no-run or the leader's access rule.
     std::string code, detail;
     if (!PreflightRunControl(handler, rec, leaderName, code, detail))
         return Fail(handler, args, "run", code, detail);
+    // ---- replan: stop, swap the plan rows, start again at step N where the party stands (never a teleport) ----
+    if (verb == "replan")
+    {
+        // The placed start's words, read against the run's own plan name: ParseStartArgs and the start's preflight are the ones `.tb run start`
+        // uses, so `from step N` means exactly what it means there.
+        DungeonRun::StartArgs const parsed = DungeonRun::ParseStartArgs(Lower(rec->planName) + (replanRest.empty() ? "" : " " + replanRest));
+        if (!parsed.ok)
+            return Fail(handler, args, "run", "unexpected-argument", args.w.size() > 2 ? args.w[2] : replanRest);
+        ReplanPreflight const may = PreflightReplan(rec);
+        if (!may.code.empty())
+            return Fail(handler, args, "run", may.code, may.detail);
+        // No `from`: the step the run stands on. The reload may move that row, so the old list's size and the row's (leg, seq) are kept before the
+        // stop replaces the record's plan and index.
+        size_t const requested = rec->run.step;
+        std::size_t const oldSize = rec->run.plan ? rec->run.plan->steps.size() : 0;
+        std::uint8_t const oldLeg = rec->run.plan && requested < oldSize ? rec->run.plan->steps[requested].leg : 0;
+        std::uint16_t const oldSeq = rec->run.plan && requested < oldSize ? rec->run.plan->steps[requested].seq : 0;
+        if (!Ended(*rec))
+        {
+            StopOutcome const stopped = StopRun(*rec, nowMs, "replan");
+            if (!stopped.code.empty())
+                return Fail(handler, args, "run", stopped.code, stopped.detail);
+            // The in-combat check above reads the same flags in the same call, so the party release never waits here; a start over a record whose
+            // release still waited would remove the record and pay that release in the fight.
+            if (stopped.pending)
+                return Fail(handler, args, "run", "in-combat", "the stop's party release is waiting for the fight: replan again once it is over");
+        }
+        // The swap installs the one unit table every run reads: with another live run it may only install the rows already in place (`may.unitKeeper`).
+        PlanSwap const swap = ReloadPlansNow(may.unitKeeper);
+        if (!swap.swapped)
+        {
+            // Nothing was swapped: the run stays stopped, the operator fixes the rows and types replan again.
+            Rec end("run");
+            end.S("verb", "replan").B("swapped", false).B("restarted", false).T("why", swap.why);
+            ReplyRun(handler, args, *rec, nowMs, end);
+            handler->SetSentErrorMessage(true);
+            return true;
+        }
+        // The swap stands from here on: a refused start leaves the run stopped on the new rows and names why.
+        auto const notRestarted = [&](char const* startCode, std::string const& why)
+        {
+            Rec end("run");
+            end.S("verb", "replan").B("swapped", true).N("changes", int64(swap.changes)).B("restarted", false).S("code", startCode).T("why", why);
+            ReplyRun(handler, args, *rec, nowMs, end);
+            handler->SetSentErrorMessage(true);
+            return true;
+        };
+        ai::DungeonPlan const* plan = FindPlan(ai::GetDungeonPlans(), rec->planName);
+        if (!plan || plan->steps.empty())
+            return notRestarted("no-plan", rec->planName + " is not a loaded plan with steps after the reload");
+        bool const placed = parsed.from != DungeonRun::StartFrom::Beginning;
+        std::size_t current = requested;
+        if (!placed)
+        {
+            // No `from`: restart the row, not the index. A changed list size, or a missing (leg, seq), would restart at another step and report a
+            // success for a route the party never walked.
+            std::vector<replanpolicy::StepKey> steps;
+            steps.reserve(plan->steps.size());
+            for (ai::PlanStep const& step : plan->steps)
+                steps.push_back(replanpolicy::StepKey{ step.leg, step.seq });
+            replanpolicy::RestartStep const settled = replanpolicy::DefaultRestartStep(steps, oldSize, replanpolicy::StepKey{ oldLeg, oldSeq });
+            if (settled.code[0] != '\0')
+                return notRestarted(settled.code, "the reload changed the step list: pass from step " + std::to_string(requested) + " or from leg " +
+                    std::to_string(int(oldLeg)));
+            current = settled.index;
+        }
+        DungeonRun::StartFrom const from = placed ? parsed.from : DungeonRun::StartFrom::Step;
+        std::string const fromValue = placed ? parsed.value : std::to_string(current);
+        // The start's own preflight against the NEW table (the access rules, the plan, the step N), then the start: it removes the ended record and
+        // binds the party. `rec` is gone after StartRun; the reply and its event read `started.rec`.
+        Player* const leader = FindOnline(leaderName);
+        StartPreflight const check = PreflightStart(handler, leader, rec->leaderName, rec->planName, from, fromValue, untilArgs);
+        if (!check.code.empty())
+            return notRestarted(check.code.c_str(), check.detail);
+        StartOutcome const started = StartRun(leader, check.plan, nowMs, check.fromStep, check.untilStep, check.untilText);
+        if (!started.code.empty())
+            return notRestarted(started.code.c_str(), started.detail);
+        NoteReplan(*started.rec, nowMs, int32(check.fromStep), "plan rows reloaded: " + std::to_string(swap.changes) + " changes; restarted at step " +
+            std::to_string(check.fromStep));
+        Rec end("run");
+        end.S("verb", "replan").B("swapped", true).N("changes", int64(swap.changes)).B("restarted", true);
+        if (!started.warn.empty())
+            end.T("warn", started.warn);
+        ReplyRun(handler, args, *started.rec, nowMs, end);
+        return true;
+    }
     if (verb == "skip")
     {
         SkipOutcome const skipped = SkipRun(*rec, nowMs);
