@@ -950,12 +950,6 @@ void Note(RunRec& rec, uint32 nowMs, char const* kind, int32 step, std::string w
     NoteWithUnit(rec, nowMs, kind, step, unit, std::move(why));
 }
 
-void NoteReplan(RunRec& rec, uint32 nowMs, int32 step, std::string const& why)
-{
-    // The step the run restarted at, with no unit: the event is about the plan rows, not about a pack.
-    NoteWithUnit(rec, nowMs, "replan", step, -1, why);
-}
-
 // #809: a member death. The cause is the one the slice feed recorded when the core reported the death (TbRunObservePure.h): the
 // killer's entry is the event's unit (-1 for a player, the environment or an unknown killer), and the text names the killer, its
 // guid (unknown when only the bot's last-attacker record is left) and where the member fell.
@@ -2608,6 +2602,14 @@ void ReleasePendingOver(std::vector<std::uint64_t> const& party, uint32 nowMs)
         uint32 const stayed = ReleaseParty(*other, nowMs);
         NoteTaskEvent(*other, nowMs, "release", -1, "released early: a new run took the party (stay=" + std::to_string(stayed) + ")");
     }
+}
+
+// `.tb run replan`: declared in TbRun.h and called from TbRunCommands.cpp, so it must sit outside the anonymous namespace NoteWithUnit lives in
+// (inside it the function is internal and the worldserver link fails with an undefined reference).
+void NoteReplan(RunRec& rec, uint32 nowMs, int32 step, std::string const& why)
+{
+    // The step the run restarted at, with no unit: the event is about the plan rows, not about a pack.
+    NoteWithUnit(rec, nowMs, "replan", step, -1, why);
 }
 
 // #809: a member of a live run that logs out. The run tick cannot see it: BotMgr::OnPlayerLogout takes the bot out of the group right
