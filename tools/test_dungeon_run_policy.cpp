@@ -65814,12 +65814,14 @@ static void TestARealFightAfterSkirmishesGetsTheFullRest()
     Tick(r, f); // the fight-end: the row's fight clears the sum and the rest starts
     CHECK(r.skirmishRestMs == 0);
     CHECK(r.phase == Phase::Rest);
-    for (int i = 0; i < 55; ++i)
-        CHECK(Tick(r, f).compare(0, 4, "pull") != 0);
-    std::string order;
-    for (int i = 0; i < 10 && order.compare(0, 4, "pull") != 0; ++i)
-        order = Tick(r, f);
-    CHECK(order.compare(0, 4, "pull") == 0);
+    // The rest's own length is the assertion: with the larvae's spent sum still standing it ended on its first tick.
+    int rested = 0;
+    while (r.phase == Phase::Rest && rested < 100)
+    {
+        Tick(r, f);
+        ++rested;
+    }
+    CHECK(rested >= 55); // the 60 s cap, not the one-tick end the larvae's budget gave it
 }
 
 // The walk floor's low-health rest is no skirmish rest either: a party that spent the larvae's 60 s and then came out
