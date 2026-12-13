@@ -4575,8 +4575,8 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
         Tick(released, shallowFight);
     CHECK(released.state == State::Running && released.unattackableFight && !released.fighting &&
           released.waterReleased.count(fish.guid) == 1);
-    // The same fish with a member in the water: the release is still refused, but a joined fish under the shallow margin
-    // is no fight the party can win from the surface (#1265), so the grace lets it go instead of the ceiling pausing.
+    // The same fish with a member in the water: a joined fish under the shallow margin is now out of reach there too
+    // (#1265), so the release goes ahead instead of refusing, and the fight is let go.
     Facts wetFight = f;
     wetFight.engagedUnits = {fish};
     wetFight.members[0].engaged = {fish};
@@ -4584,18 +4584,15 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     Run wet = atCeiling(fish);
     for (int i = 0; i < 20 && !wet.unattackableFight; ++i)
         Tick(wet, wetFight);
-    CHECK(wet.state == State::Running && wet.unattackableFight && wet.waterReleased.empty());
-    CHECK(wet.note.find("out of the party's reach in the water only (entry 4827") != std::string::npos);
-    // The ledge lead bot with the same swimming member: the deep rule alone would have released the fish 10 yd under it, and
-    // the joined fish is out of reach there too.
+    CHECK(wet.state == State::Running && wet.unattackableFight && wet.waterReleased.count(fish.guid) == 1);
+    // The ledge lead bot with the same swimming member: the joined fish is out of reach there too.
     Facts ledgeFight = ledge;
     ledgeFight.engagedUnits = {fish};
     ledgeFight.members[0].engaged = {fish};
     Run ledged = atCeiling(fish);
     for (int i = 0; i < 20 && !ledged.unattackableFight; ++i)
         Tick(ledged, ledgeFight);
-    CHECK(ledged.state == State::Running && ledged.unattackableFight && ledged.waterReleased.empty());
-    CHECK(ledged.note.find("out of the party's reach in the water only (entry 4827") != std::string::npos);
+    CHECK(ledged.state == State::Running && ledged.unattackableFight && ledged.waterReleased.count(fish.guid) == 1);
     // The unit at the surface is held as before, and the pause names why the release was refused.
     Facts surfaceFight = f; // the same party read, the unit at the surface
     surfaceFight.engagedUnits = {atSurface};
@@ -4682,13 +4679,6 @@ static void TestJoinedFishOutOfReachIsNoRepullTarget()
     hurts.engagedUnits = {hitter};
     CHECK(!JoinedUnitUnderWater(r, hurts, hitter));
     CHECK(StepFightHoldPick(r, hurts) != nullptr);
-    // The ceiling's keepers leave the joined fish out while nothing engaged reaches the party, and name it otherwise.
-    CHECK(EngagedUnitsNote(r, f, true).find("4827") == std::string::npos);
-    Facts reaching = f;
-    UnitFact other = DeepUnit(11, 4811, -30.0f);
-    other.reachesTarget = true;
-    reaching.engagedUnits = {fish, other};
-    CHECK(EngagedUnitsNote(r, reaching, true).find("entry 4827") != std::string::npos);
 }
 
 static void TestWaterReleaseTicksAndCarries()
