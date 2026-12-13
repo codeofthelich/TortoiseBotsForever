@@ -14209,7 +14209,9 @@ inline std::string WaitClearGuardList(const Run& r, const PlanStep& s, const Fac
         if (WaitClearSpawnHolds(r, w))
         {
             named.insert(w.entry);
-            add(std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId));
+            add(std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId) +
+                (w.unread ? " (walks its waypoint path, not read)"
+                          : w.walksPath ? " (walks its waypoint path)" : ""));
         }
     for (const HostileSpot& h : f.clearUnits)
         if (WaitClearSpotIsSpawnBound(s, h) && named.insert(h.entry).second)
