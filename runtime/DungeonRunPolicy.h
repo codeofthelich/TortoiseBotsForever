@@ -1779,6 +1779,10 @@ struct MemberFact
     // says whether the member is losing the fight it is in. Unread: 100.
     std::uint32_t healthPct = 100;
     float dz = 0.0f;        // signed height difference to the lead bot (below is negative; another floor)
+    // In the water or under it now (Player::IsInWater / IsUnderwater, the lead bot's own read): a member in the water can swim
+    // down to what a party on dry ground cannot reach, so the water release's shallow margin holds only while nobody is in it
+    // (BelowPartyReach, PartyInTheWater). Unread: false.
+    bool inWater = false;
     // It is seated (a meal or drink aura up, or its stand state is not stand): a member revived away from the lead waits
     // for its drink to end before the bring (ReviveBringTick, kReviveBringStandMs at most). Unread: false (standing).
     bool resting = false;
@@ -15118,8 +15122,43 @@ inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
     return surface == surface && u.z < surface - Tuning().deepUnitYd && u.z < f.leadZ - Tuning().deepUnitYd;
 }
 
+// Where a unit in liquid is under the party's reach: nothing of it while a party member is in the water there, which swims down
+// to it whatever the lead bot's height (a lead bot on a ledge must not make a fish beside a swimming bot deep); otherwise more
+// than kDeepUnitYd below the lead bot, or, with the lead bot above the liquid's surface there (on the edge or a ledge; a lead
+// bot in the water reaches what is within kDeepUnitYd of it), more than kShallowSwimmerYd under that surface: a swimmer that
+// stays that far under the surface is out of reach of a party standing on dry ground, whatever its height against the lead bot
+// (Blackfathom Deeps step 335: the Deep Pool Threshfin 4827 held three ceilings at the pool's edge with no loss and no hp lost
+// on it). A unit at the surface (M2) is still a fight.
+constexpr float kShallowSwimmerYd = 2.0f;
+
+// A party member in the water now (the lead bot's own read, every member's): the party the depth rules above are about. One on
+// dry ground reaches nothing under the surface (the run never asks a bot to dive), so only a member already in the water counts.
+inline bool PartyInTheWater(const Facts& f)
+{
+    if (f.leadInWater)
+        return true;
+    for (const MemberFact& m : f.members)
+        if (m.inWater)
+            return true;
+    return false;
+}
+
+// More than kShallowSwimmerYd under the surface, with the lead bot above it there: the shallow margin alone.
+inline bool UnderTheShallowMargin(const Facts& f, const UnitFact& u, float surface)
+{
+    return f.leadZ >= surface && u.z < surface - kShallowSwimmerYd;
+}
+
+inline bool BelowPartyReach(const Facts& f, const UnitFact& u, float surface)
+{
+    if (PartyInTheWater(f))
+        return false;
+    return u.z < f.leadZ - kDeepUnitYd || UnderTheShallowMargin(f, u, surface);
+}
+
 // A unit out of the party's reach in the water: under the surface at its own spot (a surface read there, whatever its depth
-// under it), more than kDeepUnitYd below the lead bot, and not hurting a party bot from where it stands. UnitDeepUnderWater
+// under it), below the party's reach (BelowPartyReach: kDeepUnitYd under the lead bot, or the shallow margin under a lead bot
+// above the surface, and nobody of the party in the water), and not hurting a party bot from where it stands. UnitDeepUnderWater
 // asks a further kDeepUnitYd under the surface, which a unit that swims up to it keeps out of: Blackfathom Deeps step 333's
 // Deep Pool Threshfin 4827 stood 4.2 yd under a surface at -31.8 with the lead bot at -29.9 (6 yd above it), stayed
 // attackable at 95 % and held the fight ceiling. Only the ceiling reads this: the walk's pull and the let-go grace keep
@@ -15129,7 +15168,7 @@ inline bool UnitOutOfReachInLiquid(const Facts& f, const UnitFact& u)
     if (u.reachesTarget || !f.pointLiquidSurfaceZ)
         return false;
     float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
-    return surface == surface && u.z < surface && u.z < f.leadZ - kDeepUnitYd;
+    return surface == surface && u.z < surface && BelowPartyReach(f, u, surface);
 }
 
 // Facts::hopUnits without the units deep under the water (UnitDeepUnderWater): a walk's hop pull never pulls them.
@@ -27156,6 +27195,43 @@ inline bool BossDownEvidence(const Run& r, const Facts& f)
     return f.bossDeadNearSpot || f.bossOwnDead || (r.bossSeenAlive && f.bossDeadNearLead);
 }
 
+// A joined unit out of the party's reach under the water (#1265; the shallow margin of the fish release, #1248): an
+// engaged unit the current pull row does not read as its own (not one of its units, residue or patrollers, nor a guid of
+// the pack its pull took), more than kShallowSwimmerYd under the liquid surface at its own spot with the lead bot above
+// that surface, and not hurting a party bot or pet from where it stands. The party stands at the surface and the run
+// never asks a bot to dive, so a pack that wakes a pool's fish must not wait on it: it is no re-pull's target, it holds
+// no row as one of its own survivors, and the water release lets a fight only it holds go. A party swimming at the fish
+// (the lead bot at or under the surface there) reaches what is within kDeepUnitYd of it: the deep rule keeps that fight.
+// Blackfathom Deeps step 285 (bfd-s12, 12-13): a group 4 fight woke a Deep Pool Threshfin 4827 that joined 6 yd under
+// the party, stayed attackable and held the 180 s ceiling while nobody could hit it.
+inline bool JoinedUnitUnderWater(const Run& r, const Facts& f, const UnitFact& u)
+{
+    const PlanStep* const s = Current(r);
+    if (!s || s->kind == PlanStepKind::Boss || InEvent(r) || EscortEventOn(r) || !f.leadAlive)
+        return false;
+    if (!u.guid || u.reachesTarget || StepOwnEngagedUnit(r, f, u) || !f.pointLiquidSurfaceZ)
+        return false;
+    float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+    return surface == surface && UnderTheShallowMargin(f, u, surface);
+}
+
+// The same rule for a unit the glue resolved from the step's fight record (OwnUnitFact): out of combat there is no
+// engaged read of it, and the record carries its own place, entry and health.
+inline bool JoinedUnitUnderWater(const Run& r, const Facts& f, const OwnUnitFact& u)
+{
+    if (const UnitFact* const engaged = EngagedHostile(f, u.guid))
+        return JoinedUnitUnderWater(r, f, *engaged);
+    UnitFact fact;
+    fact.guid = u.guid;
+    fact.entry = u.entry;
+    fact.x = u.x;
+    fact.y = u.y;
+    fact.z = u.z;
+    fact.hostile = u.hostile;
+    fact.attackable = u.attackable;
+    return JoinedUnitUnderWater(r, f, fact);
+}
+
 // Whether one of the step's own fight units still holds its row: alive now, hostile, attackable, and not one the run
 // gave up on. A unit the glue could not resolve (Unknown) or the map did not find (Gone) is not this rule's: it holds by
 // StepFightUnreadHolds when it ran, and a dead one is done with. A unit the run left for the step (its pullback refused unreachable, or a flier
@@ -27219,10 +27295,18 @@ inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
     return !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
 }
 
-// Whether a record unit holds the row: read alive and still the row's, or out of the lookup after it ran.
+// Whether a record unit holds the row: read alive and still the row's, or out of the lookup after it ran. A joined unit
+// out of the party's reach under the water holds nothing (JoinedUnitUnderWater): the run walks out on it as on a deep
+// one instead of pausing a fight nobody can win.
 inline bool StepFightRecordHolds(Run const& r, Facts const& f, OwnUnitFact const& u)
 {
-    return (StepFightUnitHolds(r, u) && !StepFightLetGo(r, f, u)) || StepFightUnreadHolds(r, u);
+    if (StepFightUnitHolds(r, u))
+    {
+        if (JoinedUnitUnderWater(r, f, u))
+            return false;
+        return !StepFightLetGo(r, f, u);
+    }
+    return StepFightUnreadHolds(r, u);
 }
 
 // Where the step's fight stands for a runner's leash: its anchor on this step, else the lead bot.
@@ -27426,6 +27510,7 @@ inline std::string FightRecordNote(Run const& r, Facts const& f)
             : FightRecordIgnoresEntry(u.entry) ? "a summon the row never waits for"
             : r.passed.count(u.guid) ? "passed"
             : r.unreachable.count(u.guid) ? "unreachable"
+            : JoinedUnitUnderWater(r, f, u) ? "a joined unit out of reach under the water"
             : "left for the step";
         if (list.size() < 200)
             list += (list.empty() ? "" : ", ") + std::to_string(u.entry) + " " + GuidArg(u.guid) + " " +
@@ -27554,6 +27639,10 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
         if (!StepFightUnitHolds(r, u) || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
+            continue;
+        // A joined unit out of reach under the water is no re-pull's target (#1265): the pull would send the tank
+        // swimming at a fish nobody can hit.
+        if (JoinedUnitUnderWater(r, f, u))
             continue;
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
         if (!pick || yd < best)
@@ -36281,6 +36370,9 @@ struct WaterUnitNow
     bool reachesTarget = false; // it hurts a party bot or pet from where it stands (UnitFact::reachesTarget)
     bool inLiquid = false;      // a surface read at its spot, and it is under it
     bool belowLead = false;     // more than kDeepUnitYd under the lead bot
+    // A joined unit out of reach under the shallow margin (JoinedUnitUnderWater): the joiner case of the release,
+    // which holds with a party member in the water (#1265).
+    bool joinedUnder = false;
     bool partyHits = false;     // a party bot or pet has it as its victim
     std::vector<std::uint64_t> partyHitters; // sorted handles of those bots and pets
     std::uint32_t health = 0;
@@ -36288,16 +36380,20 @@ struct WaterUnitNow
     std::uint32_t dead = 0;     // the party's dead
 };
 
-inline WaterUnitNow WaterUnitNowOf(const Facts& f, const UnitFact& u)
+inline WaterUnitNow WaterUnitNowOf(const Facts& f, const UnitFact& u, const Run* r = nullptr)
 {
     WaterUnitNow n;
     n.reachesTarget = u.reachesTarget;
+    n.belowLead = u.z < f.leadZ - kDeepUnitYd;
     if (f.pointLiquidSurfaceZ)
     {
         float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
         n.inLiquid = surface == surface && u.z < surface;
+        if (n.inLiquid)
+            n.belowLead = BelowPartyReach(f, u, surface);
     }
-    n.belowLead = u.z < f.leadZ - kDeepUnitYd;
+    if (r)
+        n.joinedUnder = JoinedUnitUnderWater(*r, f, u);
     n.partyHits = u.partyHits;
     n.partyHitters = u.partyHitters;
     std::sort(n.partyHitters.begin(), n.partyHitters.end());
@@ -36319,7 +36415,7 @@ inline const char* WaterReleaseRevoked(const Run::WaterRelease& rec, const Water
         return "it is within reach of the party";
     if (!now.inLiquid)
         return "it is not in the liquid";
-    if (!now.belowLead)
+    if (!now.belowLead && !now.joinedUnder)
         return "it is not below the lead bot";
     if (!now.maxHealth)
         return "its hp is not read";
@@ -36345,7 +36441,7 @@ inline bool WaterReleasedUnit(const Run& r, const Facts& f, const UnitFact& u)
     if (!WaterReleaseAllowed(r, f) || EngagedPlanBossOrHold(r, f))
         return false;
     auto const it = r.waterReleased.find(u.guid);
-    return it != r.waterReleased.end() && !WaterReleaseRevoked(it->second, WaterUnitNowOf(f, u));
+    return it != r.waterReleased.end() && !WaterReleaseRevoked(it->second, WaterUnitNowOf(f, u, &r));
 }
 
 // Keeps the records true to this tick's read, before anything reads them: the combat over ends them all (a new combat with
@@ -36378,21 +36474,22 @@ inline void WaterReleaseTick(Run& r, const Facts& f)
             it = r.waterReleased.erase(it);
             continue;
         }
-        if (WaterReleaseRevoked(it->second, WaterUnitNowOf(f, *unit)))
+        if (WaterReleaseRevoked(it->second, WaterUnitNowOf(f, *unit, &r)))
         {
             r.waterRevoked.insert(it->first);
             it = r.waterReleased.erase(it);
             continue;
         }
         it->second.health = unit->health;
-        it->second.partyHitters = WaterUnitNowOf(f, *unit).partyHitters; // the last read's attackers: one that stopped and returns is new
+        it->second.partyHitters = WaterUnitNowOf(f, *unit, &r).partyHitters; // the last read's attackers: one that stopped and returns is new
         it->second.dead = std::min<std::uint32_t>(it->second.dead, f.dead);
         ++it;
     }
 }
 
 // An engaged unit the fight rules do not count: the ones a step lets go as nobody's fight (held, deep under the water) and
-// the ones whose water release holds.
+// the ones whose water release holds. A joined unit out of reach under the water is not here: the water release's own
+// decision (WaterReleaseWhyNot) must still see it.
 inline bool UnitLetGoOrReleased(const Run& r, const Facts& f, const UnitFact& u)
 {
     return KeepsNoFightOn(r, u) || UnitDeepUnderWater(f, u) || WaterReleasedUnit(r, f, u);
@@ -36445,48 +36542,84 @@ inline bool WaterReleasedUnitInFight(const Run& r, const Facts& f, const UnitFac
 // stand out of reach in the liquid (UnitOutOfReachInLiquid), with its hp read, and have been read in the watch for its whole window (no mark, or one made less than the window ago, is no
 // proof of a stall); a unit that can hurt a party member from where it stands is not out of reach. Each gets a record
 // (Run::waterReleased), once a step. Returns whether it did.
-inline bool WaterReleaseBegin(Run& r, const Facts& f)
+inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<const UnitFact*>* fresh)
 {
-    if (!WaterReleaseAllowed(r, f) || r.waterReleases > 0 || !f.anyInCombat || !f.engagedRead || f.engagedUnits.empty() ||
-        EngagedPlanBossOrHold(r, f) || FightCeilingMs(r) <= kFightCapMs || r.fightHpMs < kFightProgressWindowMs)
-        return false;
+    if (!WaterReleaseAllowed(r, f))
+        return "step, escort row or a player in combat";
+    if (r.waterReleases > 0)
+        return "already released once on this step";
+    if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
+        return "engaged units not read";
+    if (EngagedPlanBossOrHold(r, f))
+        return "a plan boss or hold unit is engaged";
+    if (FightCeilingMs(r) <= kFightCapMs)
+        return "below the fight ceiling";
+    if (r.fightHpMs < kFightProgressWindowMs)
+        return "hp watch younger than its window";
     if (r.fightHpDeath && r.fightHpMs - r.fightHpDeathAt < kFightProgressWindowMs)
-        return false;
+        return "a party member died in the window";
     if (f.dead > r.fightHpDead)
-        return false;
+        return "a party member died on this read";
     // The watch's own verdict first (FightProgressTick): any mark of the fight, a unit that left the read included, that set
     // a new low in the window is progress (a kill just after the ceiling), and a hittable unit gone from this read died on
     // this tick.
     for (const auto& [guid, mark] : r.fightHp)
     {
         if (mark.fell && r.fightHpMs - mark.at <= kFightProgressWindowMs)
-            return false;
+            return "a unit lost hp in the window";
         if (mark.inRead && mark.hittable)
         {
             bool present = false;
             for (const UnitFact& u : f.engagedUnits)
                 present = present || u.guid == guid;
             if (!present)
-                return false;
+                return "a unit left the read on this tick";
         }
     }
-    std::vector<const UnitFact*> fresh;
+    bool any = false;
     for (const UnitFact& u : f.engagedUnits)
     {
         if (UnitLetGoOrReleased(r, f, u))
             continue;
-        if (!u.maxHealth || r.waterRevoked.count(u.guid) || !UnitOutOfReachInLiquid(f, u))
-            return false;
+        if (!u.maxHealth)
+            return "a unit's hp is not read";
+        if (r.waterRevoked.count(u.guid))
+            return "its release was revoked in this combat";
+        if (!UnitOutOfReachInLiquid(f, u) && !JoinedUnitUnderWater(r, f, u))
+        {
+            if (u.reachesTarget)
+                return "a unit can hurt the party";
+            if (!f.pointLiquidSurfaceZ)
+                return "no liquid surface read";
+            float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+            // In the liquid and no depth rule reached it: a member in the water takes both away, whatever the lead bot's height.
+            if (surface == surface && u.z < surface && PartyInTheWater(f))
+                return "a party member is in the water";
+            return "a unit is not out of reach in the liquid (depth or surface)";
+        }
         auto const mark = r.fightHp.find(u.guid);
-        if (mark == r.fightHp.end() || r.fightHpMs - mark->second.seenAt < kFightProgressWindowMs ||
-            u.health < mark->second.lastHealth) // hp lost on this very read, before the watch has seen it
-            return false;
+        if (mark == r.fightHp.end())
+            return "a unit has no watch mark";
+        if (r.fightHpMs - mark->second.seenAt < kFightProgressWindowMs)
+            return "a unit has not been out of reach in the liquid for the whole window";
+        if (u.health < mark->second.lastHealth)
+            return "a unit lost hp on this read";
         std::uint32_t const pm =
             static_cast<std::uint32_t>(static_cast<std::uint64_t>(u.health) * 1000u / u.maxHealth);
         if ((u.attackable || u.partyHits) && pm + kFightProgressPermille <= mark->second.low)
-            return false;
-        fresh.push_back(&u);
+            return "a unit set a new low on this read";
+        any = true;
+        if (fresh)
+            fresh->push_back(&u);
     }
+    return any ? nullptr : "every unit is let go already";
+}
+
+inline bool WaterReleaseBegin(Run& r, const Facts& f)
+{
+    std::vector<const UnitFact*> fresh;
+    if (WaterReleaseWhyNot(r, f, &fresh))
+        return false;
     for (const UnitFact* u : fresh)
     {
         Run::WaterRelease rec;
@@ -36500,9 +36633,21 @@ inline bool WaterReleaseBegin(Run& r, const Facts& f)
         rec.depthBelowLead = f.leadZ - u->z;
         r.waterReleased[u->guid] = rec;
     }
-    if (!fresh.empty())
-        ++r.waterReleases;
-    return !fresh.empty();
+    ++r.waterReleases;
+    return true;
+}
+
+// What the ceiling's pause says about the water release when an engaged unit stands in liquid: why it was refused (empty
+// when none is in liquid, or the release would go ahead), so a live run's log shows which condition held a fish.
+inline std::string WaterReleaseRefusalNote(const Run& r, const Facts& f)
+{
+    bool inLiquid = false;
+    for (const UnitFact& u : f.engagedUnits)
+        inLiquid = inLiquid || WaterUnitNowOf(f, u).inLiquid;
+    if (!inLiquid)
+        return std::string();
+    const char* const why = WaterReleaseWhyNot(r, f, nullptr);
+    return why ? std::string(" [water release refused: ") + why + "]" : std::string();
 }
 
 inline bool UnattackableFightLetGo(const Run& r, const Facts& f)
@@ -38470,7 +38615,7 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
                 continue;
             }
             Run::HpLow& mark = had->second;
-            if (!mark.inRead || !UnitOutOfReachInLiquid(f, u))
+            if (!mark.inRead || !(UnitOutOfReachInLiquid(f, u) || JoinedUnitUnderWater(r, f, u)))
                 mark.seenAt = now; // a gap in the read, or not out of reach in the liquid: the stall window starts over
             if (u.health < mark.lastHealth)
                 mark.seenAt = now; // it lost hp since the last read: it is being fought
@@ -41923,7 +42068,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             else if (withHp)
                 why = " and no engaged unit lost hp in " + std::to_string(kFightProgressWindowMs / 1000) + " s";
             Pause(r, "a fight lasted more than " + std::to_string(over / 1000) + " s" + why +
-                (kept.empty() ? std::string() : " (kept on by " + kept + ")"));
+                (kept.empty() ? std::string() : " (kept on by " + kept + ")") + (event ? std::string() : WaterReleaseRefusalNote(r, f)));
             r.ceilingPaused = true;
             r.ceilingQuietMs = 0;
             r.resumesByItself = true;
