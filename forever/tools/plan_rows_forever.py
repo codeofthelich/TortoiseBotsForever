@@ -722,6 +722,49 @@ def fix_gnomeregan(steps, units, log):
                    f"own pack {gap:.1f} yd out) so a left-behind 6232 dies before the next stand")
 
 
+KROLDOK_APPROACH = (-7526.7056, -3746.284, 143.957)
+
+
+def fix_kroldok_stronghold(steps, units, log):
+    """Leg 0 pull group 4 (the Twilight Grunt 258042 pack): the run's own stand cannot be walked to.
+
+    The plan gives the group no approach point, so the player-led run computes its own stand on the line from the
+    party to the pack: -7532.1 -3747.0 142.0. That point stands 2.6 yd under the map's floor, and the floor polygon
+    above it is cut off from the party's spot by a mesh gap (the run's walk answers partial, ending at
+    -7527.0 -3745.3 144.5). The nearest floor point the run's walk does complete from where it stands is 5.5 yd out;
+    it is 19.5 yd from the pack (the tank's shot) and 84 yd from every pack not cleared yet. The move row below is
+    that point: the run walks it and pulls the pack from there, so no stand is derived under the mesh.
+
+    A later leg has the same shape (leg 0 pull group 13 at -7487 -3855, leg 2's stands 8-15 yd under its upper
+    floor): those are for their own rounds, each checked from where the party stands."""
+    stand = KROLDOK_APPROACH
+    pull = next(s for s in steps if s['leg'] == 0 and s['kind'] == 'pull'
+                and re.match(r'pull group 4(;|$)', str(s['comment'])))
+    ents = sorted(int(e) for e in str(pull['entries']).split(',') if e.strip())
+    assert ents == [258042], pull['entries']
+    own = [u for u in units if (u['leg'], u['seq']) == (0, pull['seq'])]
+    assert own, 'pull group 4 units'
+    near = min(math.dist(stand, (u['x'], u['y'], u['z'])) for u in own)
+    assert 15.0 <= near <= 30.0, near
+    later = [(u['x'], u['y'], u['z']) for u in units if (u['leg'], u['seq']) > (0, pull['seq'])]
+    assert later and min(math.dist(stand, q) for q in later) >= 25.0
+    comment = ("pull group 4 approach (the run's derived stand -7532.1 -3747.0 142.0 stands 2.6 yd under the floor "
+               "with no walk to it; this floor point 5.5 yd out is the nearest the party's walk completes)")
+    have = next((s for s in steps if s['leg'] == 0 and s['kind'] == 'move'
+                 and s['seq'] == pull['seq'] - 1), None)
+    if have is None:
+        insert_step(steps, units, 0, pull['seq'],
+                    dict(kind='move', x=stand[0], y=stand[1], z=stand[2], comment=comment))
+        log.append(f"  fix: leg 0 pull group 4: an approach move at {stand[0]:.1f} {stand[1]:.1f} {stand[2]:.1f} "
+                   f"before the pull, {near:.1f} yd from its pack and {min(math.dist(stand, q) for q in later):.1f} yd "
+                   f"from the nearest pack not cleared yet")
+    else:
+        have['x'], have['y'], have['z'] = stand
+        have['comment'] = comment
+        log.append(f"  fix: leg 0 pull group 4: the approach move before the pull is the checked point "
+                   f"{stand[0]:.1f} {stand[1]:.1f} {stand[2]:.1f}")
+
+
 def fix_blackfathom_deeps(steps, units, log):
     """The instance entrance to the first pool: the route the world's own mesh walks.
 
@@ -812,6 +855,7 @@ APPLIED_INPUT_PLANS = {'shadowfang_keep'}
 PLAN_FIXES = {
     'razorfen_kraul': fix_razorfen_kraul,
     'gnomeregan': fix_gnomeregan,
+    'kroldok_stronghold': fix_kroldok_stronghold,
     'deadmines': fix_deadmines,
     'shadowfang_keep': fix_shadowfang_keep,
     'blackfathom_deeps': fix_blackfathom_deeps,
