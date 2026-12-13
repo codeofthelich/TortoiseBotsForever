@@ -6160,6 +6160,7 @@ inline void ResetStep(Run& r)
     r.standHoldWalkOrder.clear();
     r.standHoldWalkWhy.clear();
     r.standHoldSentWalk.clear();
+    r.standHoldPartyAway = false;
     r.standFightBackStep = static_cast<std::size_t>(-1);
     r.standFightBackNoPointStep = static_cast<std::size_t>(-1);
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
