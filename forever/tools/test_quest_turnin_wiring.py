@@ -58,9 +58,12 @@ class QuestTurnInWiring(unittest.TestCase):
 
     def test_store_helper_runs_the_cores_inventory_check(self):
         helper = body(HELPERS, "inline bool CanStoreReward(")
-        self.assertIn("CanRewardQuest(quest, LootItemType::Item, rewardItemId, msg)", helper)
-        # the chosen reward is the choice when there is one, else none: the core's overload checks the fixed items either way
-        self.assertIn("GetRewChoiceItemsCount()", helper)
+        # both paths go through the overload that checks the fixed items (the plain CanRewardQuest(quest, msg) is the
+        # status check, with no inventory check in it)
+        self.assertIn("if (quest->GetRewChoiceItemsCount() == 0)", helper)
+        self.assertIn("CanRewardQuest(quest, LootItemType::Item, 0, msg)", helper)
+        self.assertIn("CanRewardQuest(quest, LootItemType::Item, quest->RewardChoiceItemId[rewardIndex], msg)", helper)
+        self.assertNotIn("CanRewardQuest(quest, msg)", helper)
 
 
 if __name__ == "__main__":
