@@ -104,7 +104,8 @@ Three creatures carry a keep-out ring (a fourth, below, is a mine):
   (`AiPlayerbot.DungeonRunFightTetherYd`).
 - During a stand pull a leashed member keeps 2 yards more than the row's own keep-out from every ringed unit (the pulled pack's auras
   overlap the stand there): it steps out to that clear point, and every leash walk or hold point stays outside it. Outside a stand pull
-  (the fight tether included) a walk keeps the row's own radius. The point a member steps out to must stand on the walkable mesh, on a
+  (the fight tether included) a walk keeps the row's own radius, so a bot no stand pull holds is refused only inside the ring itself.
+  The point a member steps out to must stand on the walkable mesh, on a
   floor within 2 yards of its feet and in its sight, within 10 yards of the stand, and no nearer to a unit nobody has pulled than the
   member's own spot; with none of them it holds where it stands. While a stand pull's leash holds a member in combat, that step-out is
   the only one that moves it: the plain step-out of a ringed creature (the AoE avoidance action) leaves the member to it, so a leashed

@@ -342,26 +342,30 @@ namespace ai
         float keepout = 0.0f; // the row's keep-out radius (yd)
     };
 
-    inline float StandLeashRingClearRadius(float keepout)
+    // clearYd 0 is the row's own keep-out (the ordinary ring every keep-out check refuses); kStandLeashRingClearYd
+    // adds the leashed member's margin, and only a stand pull holding the member applies it.
+    inline float StandLeashRingClearRadius(float keepout, float clearYd = kStandLeashRingClearYd)
     {
-        return keepout + kStandLeashRingClearYd;
+        return keepout + clearYd;
     }
 
     // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius.
-    inline bool StandLeashInRing(float px, float py, StandLeashRingUnit const* units, std::size_t count)
+    inline bool StandLeashInRing(float px, float py, StandLeashRingUnit const* units, std::size_t count,
+        float clearYd = kStandLeashRingClearYd)
     {
         for (std::size_t i = 0; i < count; ++i)
         {
             float const dx = units[i].x - px, dy = units[i].y - py;
-            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(units[i].keepout))
+            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(units[i].keepout, clearYd))
                 return true;
         }
         return false;
     }
 
-    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units)
+    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units,
+        float clearYd = kStandLeashRingClearYd)
     {
-        return StandLeashInRing(px, py, units.data(), units.size());
+        return StandLeashInRing(px, py, units.data(), units.size(), clearYd);
     }
 
     // The pushes that get a point out of overlapping rings (the rings overlap; the step out and the ring clamp share it).
@@ -863,7 +867,7 @@ namespace ai
     {
         bool have = false;
         float best = 0.0f;
-        StandLeashRingUnit near;
+        StandLeashRingUnit closest;
         for (StandLeashRingUnit const& u : units)
         {
             float const dx = u.x - sx, dy = u.y - sy;
@@ -872,15 +876,15 @@ namespace ai
             {
                 have = true;
                 best = d;
-                near = u;
+                closest = u;
             }
         }
         if (!have || best <= kStandHoldInterceptYd + 1.0f)
             return false;
         float const k = kStandHoldInterceptYd / best;
-        ix = sx + (near.x - sx) * k;
-        iy = sy + (near.y - sy) * k;
-        iz = sz + (near.z - sz) * k;
+        ix = sx + (closest.x - sx) * k;
+        iy = sy + (closest.y - sy) * k;
+        iz = sz + (closest.z - sz) * k;
         return true;
     }
 }

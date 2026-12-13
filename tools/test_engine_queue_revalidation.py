@@ -358,6 +358,13 @@ class SimQueue:
         self.baskets.append(Basket(name, relevance, origin, self.tick, source,
                                    self.now_ms, self.tick, skip, slot, event=event))
 
+    def fold(self, survivor, folded):
+        """Queue::Push's duplicate fold: the survivor keeps the newer sighting of the two."""
+        a = next(b for b in self.baskets if b.name == survivor)
+        b = next(b for b in self.baskets if b.name == folded)
+        self.baskets.remove(b)
+        a.last_seen = max(a.last_seen, b.last_seen)
+
     def push_from_loan(self, name, relevance, origin, event, own_relevance, own_event):
         """A push made from a lent entry (Engine::DoNextAction) and Queue::MarkLoan's rule: only the entry this push
         created or raised, not already on loan, takes the loan; a raised entry falls back to its own prior state."""
@@ -572,6 +579,20 @@ class CarriedBasketTest(unittest.TestCase):
         sim.begin()
         sim.revalidate(lambda src: src == "fire spells locked")
         self.assertEqual(sim.names(), ["fire blast"])
+
+    def test_fold_keeps_the_newer_seen_tick(self):
+        """Case 6b: folding an older duplicate never rewinds the survivor's sighting."""
+        push = function_body(QUEUE_CPP.read_text(), "ActionBasket* Queue::Push(")
+        self.assertIn("basket->setLastSeenTick(std::max(basket->getLastSeenTick(), queuedSeen));", push)
+        sim = SimQueue()
+        sim.begin()
+        sim.push("starfire filler", 40, TRIGGER, source="filler")
+        sim.push("starfire", 30, TRIGGER, source="starfire")
+        sim.begin()
+        sim.push("starfire filler", 40, TRIGGER, source="filler")  # re-observed this tick
+        sim.fold("starfire filler", "starfire")                     # the folded basket is older
+        sim.revalidate(lambda src: False)                            # both triggers quiet
+        self.assertEqual(sim.names(), ["starfire filler"], "the survivor's own sighting keeps it")
 
     def test_continuer_merge_into_trigger_entry_survives_quiet_trigger(self):
         """Trigger T pushes A(30)+B(30); A runs, its continuer B(10) merges and loses on relevance;

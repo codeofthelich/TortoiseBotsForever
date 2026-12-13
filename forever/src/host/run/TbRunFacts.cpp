@@ -1586,6 +1586,10 @@ void ReadEngaged(Ctx& c, Facts& f)
             resolve(handle);
         for (std::uint64_t handle : c.rec->run.fightGraceGuids)
             resolve(handle);
+        // A joiner skirmish's stragglers: no round of the row waits on them, but a corpse inside their watch's window
+        // is still the step's kill (Run::skirmishWatch*), whatever fight takes the tick.
+        for (auto const& watched : c.rec->run.skirmishWatchSince)
+            resolve(watched.first);
         // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
         // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
         if (c.rec->run.fighting)
@@ -2387,6 +2391,35 @@ public:
             if (ReadSpawnFact(row, fact))
             {
                 fact.walksPath = addon && addon->PathId;
+                // #1043 f3: the walker's own spot, whether the lead bot sees it, its fight state and the glue's count of
+                // other living hostiles beside it (RescueHostileNear: alive, not evading, hostile to the lead), read only
+                // for an alive role "pack" walker within a pull's reach plus a margin.
+                if (fact.walksPath && fact.role == "pack" && fact.alive)
+                    if (Creature* creature = _c.map->GetCreatureBySpawnId(row.spawnId))
+                        if (_c.lead->GetDistance(creature) <= DungeonRun::kWaitWalkerPullYd + 10.0f)
+                        {
+                            fact.posRead = true;
+                            fact.x = creature->GetPositionX();
+                            fact.y = creature->GetPositionY();
+                            fact.z = creature->GetPositionZ();
+                            fact.inSight = IsWithinLOSInMapCompat(_c.lead, creature);
+                            fact.engaged = creature->IsInCombat();
+                            fact.fleeing = IsFleeingMob(creature);
+                            fact.evading = creature->IsInEvadeMode();
+                            // Map::Visit skips an unloaded grid without a word: a scan that spans one reads 0 neighbors and proves
+                            // nothing, so it is not marked read (neighborsRead) and the policy never pulls on it.
+                            fact.neighborsRead = GridsLoadedAround(_c.map, fact.x, fact.y, DungeonRun::kWaitWalkerPackYd);
+                            if (fact.neighborsRead)
+                            {
+                                std::list<Creature*> near;
+                                RescueHostileNear check{_c.lead, fact.x, fact.y, fact.z, DungeonRun::kWaitWalkerPackYd};
+                                Trinity::CreatureListSearcher<RescueHostileNear> searcher(_c.lead, near, check);
+                                Cell::VisitAllObjects(fact.x, fact.y, _c.map, searcher, DungeonRun::kWaitWalkerPackYd);
+                                for (Creature* other : near)
+                                    if (other != creature)
+                                        ++fact.othersNear;
+                            }
+                        }
                 out.push_back(fact);
             }
         }
@@ -3095,6 +3128,37 @@ bool UnitIsFleeing(Unit* unit)
     return IsFleeingMob(unit);
 }
 
+bool WaitWalkerStillVetted(Player* lead, Unit* walker)
+{
+    if (!lead || !walker || !walker->IsInWorld() || !walker->IsCreature() || !walker->IsAlive() || !lead->IsHostileTo(walker) ||
+        walker->IsInCombat() || IsFleeingMob(walker) || lead->GetMap() != walker->GetMap())
+        return false;
+    Creature* const creature = static_cast<Creature*>(walker);
+    if (creature->IsInEvadeMode())
+        return false;
+    PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
+    ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+    float const shot = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+    float const minYd = shot > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;
+    float const yd = lead->GetDistance(walker);
+    if (shot <= DungeonRun::kShotMarginYd || yd > DungeonRun::kWaitWalkerPullYd || yd > shot - DungeonRun::kShotMarginYd ||
+        yd < minYd + DungeonRun::kWaitWalkerMinMarginYd || std::fabs(walker->GetPositionZ() - lead->GetPositionZ()) > DungeonRun::kWaitGuardZYd ||
+        !IsWithinLOSInMapCompat(lead, walker))
+        return false;
+    Map* const map = lead->GetMap();
+    float const x = walker->GetPositionX(), y = walker->GetPositionY(), z = walker->GetPositionZ();
+    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kWaitWalkerPackYd))
+        return false;   // an unloaded grid is skipped by the visit: no read, no pull
+    std::list<Creature*> near;
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kWaitWalkerPackYd};
+    Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, near, check);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kWaitWalkerPackYd);
+    for (Creature* other : near)
+        if (other != creature)
+            return false;
+    return true;
+}
+
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
 {
     out.clear();
@@ -3507,6 +3571,19 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             if (f.packNearestLeft.guid && f.packNearestLeft.formation)
                 f.packNearestLeft.cycleMs = lapOf(f.packNearestLeft.guid);
         }
+    }
+    // #1043 f3: a wait_clear's returning-walker pull opens from where the party waits with the same ranged `pullback`, so the
+    // wait reads the lead bot's shot too: DungeonRun::WaitWalkerToPull pulls the walker only within it and otherwise waits as
+    // before, so the tank never walks at it. 0 on every other step.
+    if (const ai::PlanStep* const wait = DungeonRun::Current(rec.run);
+        wait && wait->kind == ai::PlanStepKind::WaitClear && c.lead->IsAlive() && c.lead->IsInWorld())
+    {
+        PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(c.lead);
+        ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+        // The walker pull's own shot (never leadShotYd: a wait_clear step's walk-back hop pulls keep the plain rules).
+        f.waitWalkerShotYd = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+        // The opener's dead zone: a walker inside it would send the tank in for a melee `reach pull` (WaitWalkerToPull).
+        f.waitWalkerShotMinYd = f.waitWalkerShotYd > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);
     NotKnownField(c, "members.actedMs(exact)");

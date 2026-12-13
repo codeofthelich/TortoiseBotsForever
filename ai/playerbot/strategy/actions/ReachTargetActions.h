@@ -1230,10 +1230,25 @@ namespace ai
             // prerequisite without touching PullAction, so sample the
             // approach headway here too: a progressing walk keeps the pull's
             // target past the flat pull window (issue #910).
+            // A `stand` pull never moves for its shot: out of range, or inside the dead zone (a melee reach), it ends
+            // here, before NotePullApproach and every MoveTo or chase below.
             if (Unit* target = GetTarget())
             {
                 if (PullStrategy* strategy = PullStrategy::Get(ai))
+                {
+                    if (strategy->IsCommandStationary())
+                    {
+                        if (strategy->StationaryShotBlocked(target))
+                        {
+                            strategy->CancelStationaryPull();
+                            return false;
+                        }
+                        // In the shot from here: the prerequisite is met. This action's own range is the pull's less a margin
+                        // (Qualify), and a target in that gap would send the base action walking: a `stand` pull never takes it.
+                        return true;
+                    }
                     strategy->NotePullApproach(target->GetDistance(bot), sServerFacade.isMoving(bot));
+                }
             }
             // The order's start check reads this: an airborne target's launch waits for the next
             // tick only after the reach really ran (commands/Action.cpp, PullWalkStarted).

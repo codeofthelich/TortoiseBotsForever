@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/CastCancelLog.h"
 #include "playerbot/strategy/PassiveMultiplier.h"
 #include "../../runtime/BotManager.h"
 #include "../../runtime/PlayerbotAIStorage.h"
@@ -78,6 +79,7 @@ PullStrategy::PullStrategy(PlayerbotAI* ai, std::string pullAction, std::string 
 , commandActive(false)
 , commandRangedOrder(false)
 , commandBodyOrder(false)
+, commandStationary(false)
 , commandWantsRanged(false)
 , openingReason(PullOpeningReason::BodyPull)
 , pathReachable(true)
@@ -323,6 +325,50 @@ float PullStrategy::GetRangedOpeningRange() const
     return range > 0.0f ? range : 0.0f;
 }
 
+void PullStrategy::CancelStationaryPull()
+{
+    // The core fires an armed auto-repeat shot from the spell's own target, not from the AI's pull target: clearing the pull
+    // alone would let the arrow fly (or keep a wand on the walker) after the run withdrew the pull. Only the shot this pull
+    // opened on this target is dropped; a cast of the bot's own is left alone.
+    Player* bot = ai->GetBot();
+    Unit* target = GetTarget();
+    if (bot && target && HasPullActionCast())
+        if (Spell* shot = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
+            if (shot->m_targets.GetUnitTargetGUID() == target->GetGUID())
+            {
+                ai::LogCastCancel(ai, "stand pull withdrawn", CURRENT_AUTOREPEAT_SPELL);
+                bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
+            }
+    SetTarget(nullptr);
+}
+
+bool PullStrategy::StationaryShotBlocked(Unit* target) const
+{
+    if (!target || !target->IsInWorld())
+        return true;
+    // The live action name, as the opening action reads it: a blocked shot (no weapon, ammo, skill, or the target inside the
+    // dead zone at this distance) is a melee `reach pull`, which walks in.
+    if (GetPullActionName() == "reach pull")
+        return true;
+    // Sight too: a target that rounded a corner while still in range would have the reach action walk the tank at it to
+    // regain the line (ReachTargetAction's force-move and MoveIntoRange), which a `stand` pull never does.
+    if (!ai->GetBot()->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS))
+        return true;
+    return ai->GetBot()->GetDistance(target) > GetRange();
+}
+
+float PullStrategy::GetRangedOpeningMinRange() const
+{
+    if (pullActionName != "shoot")
+        return 0.0f; // a pull spell has no dead zone here
+    const Item* weapon = ai->GetBot()->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+    float maxRange = 0.0f;
+    float minRange = 0.0f;
+    // The same dead zone GetRangedBlocker(distance) reads: no range data, or no minimum on it, is 8 yd.
+    bool const hasRange = ai->GetSpellRange(ShootSpellOf(weapon ? weapon->GetTemplate() : nullptr), &maxRange, &minRange);
+    return hasRange && minRange > 0.0f ? minRange : 8.0f;
+}
+
 std::string PullStrategy::GetPreActionName() const
 {
     std::string modPullActionName = preActionName;
@@ -494,6 +540,7 @@ void PullStrategy::OnPullEnded()
     commandPullback = false;
     commandRangedOrder = false;
     commandBodyOrder = false;
+    commandStationary = false;
     commandWantsRanged = false;
     openingReason = PullOpeningReason::BodyPull;
     pathReachable = true;
@@ -512,6 +559,7 @@ void PullStrategy::BeginCommand(bool pullback, bool hadPullBackStrategy, uint32 
     commandPullback = pullback;
     commandRangedOrder = rangedOrder;
     commandBodyOrder = bodyOrder;
+    commandStationary = false;
     reachPullAttempted = false;
     // Until the target is known (RequestPull) the order's own words decide:
     // a pullback and a `ranged` order open from range, a plain pull walks in,

@@ -45,6 +45,10 @@ bool FightAnchorOfMember(Player* member, float& x, float& y, float& z);
 // Whether a unit runs from the fight (the same read as UnitFact::fleeing: the core's flee state, or the low-hp flee for help).
 bool UnitIsFleeing(Unit* unit);
 
+// The wait's walker pull is still safe to open on `walker` (TbRunFacts.cpp WaitWalkerStillVetted): alive, hostile, out of combat, in sight,
+// inside the shot and past the dead zone, neighbor scan read and empty. The pull action asks it right before a `stand` opener goes out.
+bool WaitWalkerStillVetted(Player* lead, Unit* walker);
+
 // #945: the stand-pull leash of the running run this player leads or is bound to (DungeonRun::StandLeashFor): the
 // stand (the lead bot's spot for a pull sent from off the stand), how long the fight has run, the tank's give-up release and the
 // members' suspension while the lead bot roams (`leash` carries them whole), whether the run's tank (its lead bot, on the member's map) is alive and in combat

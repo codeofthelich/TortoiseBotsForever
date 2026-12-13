@@ -144,7 +144,7 @@ class FightTetherWiringTest(unittest.TestCase):
         held = verdict.index("facts.bx : wx")
         self.assertIn("StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged)", verdict)
         self.assertLess(held, verdict.index("StandPullRingVerdict("))          # the hold reads where the member stands ...
-        self.assertIn("StandLeashEndRinged(ai, here ? facts.bx : wx", verdict)        # ... the walks read the point they head for
+        self.assertIn("StandLeashEndRinged(ai, here ? facts.bx : wx", verdict)   # ... the walks read the point they head for
         self.assertIn("return 0;", verdict[verdict.index("StandPullRingVerdict("):])  # Free: the member is released
         # The walk-back is still asked before any point move, and the ring check needs no timer of its own.
         for fn in (verdict, walk):

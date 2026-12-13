@@ -1515,8 +1515,9 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
 }
 
 // #942: Facts::leadShotYd. The glue reads PullStrategy::GetRangedOpeningRange (a bow tank: Shoot Bow's 35 yd less the
-// contact distance; no ranged weapon, skill, spell or ammo: 0) and keeps it on an authored stand-pull step only
-// (AuthoredStandStep, the same rule the glue calls); every other row reads 0. A stand request reads as none found.
+// contact distance; no ranged weapon, skill, spell or ammo: 0) and keeps it on an authored stand-pull step
+// (AuthoredStandStep, the same rule the glue calls) and on a wait_clear step (its returning-walker pull, #1043: the
+// glue passes true there too); every other row reads 0. A stand request reads as none found.
 // #1016: the lead's pull strategy state reaches Facts with the guard read (and only then).
 void LeadPullChecks(std::vector<std::string>& failures)
 {

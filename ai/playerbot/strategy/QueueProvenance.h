@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -101,8 +102,9 @@ namespace ai
     // entry by this id, never by its address alone (Queue::Push, Queue::MarkLoan).
     inline uint64_t NextEntryId()
     {
-        static uint64_t next = 0;
-        return ++next;
+        // Engines on different map threads push at the same time: one shared counter, so every entry id is unique.
+        static std::atomic<uint64_t> next{0};
+        return next.fetch_add(1, std::memory_order_relaxed) + 1;
     }
 
     // Wrap-safe millisecond expiry: the unsigned difference is the core's getMSTimeDiff rule.

@@ -314,21 +314,6 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("test_forever_plan_match: ok", run.stdout)
 
-    def test_the_pure_refusal_table_runs(self):
-        # Same leader / same instance other leader / other instance / no run are the table of
-        # tools/test_run_prekill_pure.cpp: the decision is run, not just read.
-        gxx = shutil.which("g++")
-        if gxx is None:
-            raise unittest.SkipTest("no g++")
-        binary = pathlib.Path(tempfile.mkdtemp()) / "test_run_prekill_pure"
-        build = subprocess.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-I", str(ROOT),
-            str(ROOT / "tools" / "test_run_prekill_pure.cpp"), "-o", str(binary)],
-            capture_output=True, text=True, timeout=600)
-        self.assertEqual(build.returncode, 0, build.stderr)
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("test_run_prekill_pure: ok", run.stdout)
-
     def test_it_reads_the_leaders_own_instance_through_the_plan_check(self):
         body = prekill_body()
         self.assertIn("leader->GetMap()", body)

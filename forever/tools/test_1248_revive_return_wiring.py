@@ -104,10 +104,11 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertTrue(all(dispatch < at and enclosing(at) == "TickBody" for at in fight))
         self.assertIn("r.phase != Phase::AwaitPull &&", policy[dispatch - 200:dispatch])
         # every function that starts a pull on a unit: none other than the known callers (a new one must be
-        # reviewed against the gate before it is added here)
+        # reviewed against the gate before it is added here). TickBody's own call is a wait row's walker pull: a wait
+        # row has no stand of its own, and a pull or boss row still passes the dispatch guard above before FightStep.
         pulls = {enclosing(m.start()) for m in re.finditer(r"PullUnit\(r, f,", policy)}
         self.assertEqual(pulls, {"WalkBack", "PackResidueTick", "StandPullAwayWait", "StepFightHoldTick", "FightStep",
-                                 "MoveStep", "HoldStep"})
+                                 "MoveStep", "HoldStep", "TickBody"})
 
     def test_the_stand_arrival_is_owed_without_the_teleport_return(self):
         policy = text("runtime/DungeonRunPolicy.h")

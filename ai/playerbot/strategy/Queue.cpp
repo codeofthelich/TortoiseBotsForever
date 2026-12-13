@@ -184,7 +184,7 @@ ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
             queued->restoreLent();
             uint32_t const queuedSeen = queued->getLastSeenTick();
             MergeIntoEntry(basket, queued);
-            basket->setLastSeenTick(queuedSeen);
+            basket->setLastSeenTick(std::max(basket->getLastSeenTick(), queuedSeen));
         }
 
         if (basket)
