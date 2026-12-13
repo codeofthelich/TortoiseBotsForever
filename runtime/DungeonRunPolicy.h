@@ -3049,7 +3049,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | guard-chase-skipped
+        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | stand-pull-tank-wait | guard-chase-skipped
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
