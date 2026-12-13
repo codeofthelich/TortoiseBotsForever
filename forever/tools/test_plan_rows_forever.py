@@ -6367,9 +6367,9 @@ def test_dire_maul_west_eldreth_stands():
         return [f'{DMW_ELDRETH_FIX} is missing']
     # the plan as this file left it: later migrations rewrite leg 0 seq 91-95 and move the group 3 stand (seq 26), so this
     # file's own seq 26/27 check reads the plan without the east-stand file
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group21_first', 'group3_east_stand', 'pylon1_stands', 'upper_room_stands',
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group21_first', 'group3_east_stand', 'pylon1_stands', 'upper_room_stands',
                                                       'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'eldreth_stands', 'group21_first', 'group3_east_stand',
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'eldreth_stands', 'group21_first', 'group3_east_stand',
                                                                   'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
@@ -6456,7 +6456,7 @@ def test_dire_maul_west_eldreth_stands():
     else:
         # the plan as this file left it: later migrations (the leg 1 walk file, the group 21/20 swap, the group 3 east stand)
         # change the counts
-        h_steps, h_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'leg1_walk', 'group21_first', 'group3_east_stand', 'pylon1_stands',
+        h_steps, h_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'leg1_walk', 'group21_first', 'group3_east_stand', 'pylon1_stands',
                                                               'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
         want = (len({l for l, _q in h_steps}), len(h_steps), sum(1 for r in h_steps.values() if r['kind'] == 'pull'), len(h_units))
         got = tuple(int(x) for x in m.groups())
@@ -6485,8 +6485,8 @@ def test_dire_maul_west_leg1_walk():
     if not os.path.exists(path):
         return [f'{DMW_LEG1_WALK_FIX} is missing']
     # the plan as this file left it: the later group 21/20 swap rewrites leg 0 seq 91-95
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group21_first', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'leg1_walk', 'group21_first', 'pylon1_stands', 'upper_room_stands',
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group21_first', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'leg1_walk', 'group21_first', 'pylon1_stands', 'upper_room_stands',
                                                                   'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
@@ -6615,8 +6615,8 @@ def test_dire_maul_west_group21_first():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP21_FIRST_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP21_FIRST_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group21_first', 'pylon1_stands', 'upper_room_stands',
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group21_first', 'pylon1_stands', 'upper_room_stands',
                                                                   'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
@@ -6729,8 +6729,8 @@ def test_dire_maul_west_full_rests():
     path = os.path.join(ROOT, 'sql', 'world', DMW_FULL_RESTS_FIX)
     if not os.path.exists(path):
         return [f'{DMW_FULL_RESTS_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'full_rests', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'full_rests', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     def chk(seq, **want):
@@ -6879,8 +6879,8 @@ def test_dire_maul_west_group3_east_stand():
     path = os.path.join(ROOT, 'sql', 'world', DMW_GROUP3_EAST_STAND_FIX)
     if not os.path.exists(path):
         return [f'{DMW_GROUP3_EAST_STAND_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group3_east_stand', 'pylon1_stands', 'upper_room_stands',
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group3_east_stand', 'pylon1_stands', 'upper_room_stands',
                                                                   'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
@@ -6979,8 +6979,8 @@ def test_dire_maul_west_pylon1_stands():
     path = os.path.join(ROOT, 'sql', 'world', DMW_PYLON1_STANDS_FIX)
     if not os.path.exists(path):
         return [f'{DMW_PYLON1_STANDS_FIX} is missing']
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pylon1_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     # 1. The 21 rows the migration writes: kind, entry, x/y/z, radius, param, flags, timeout_s, entries.
@@ -7192,8 +7192,8 @@ def test_dire_maul_west_protector_two_laps():
     if not os.path.exists(path):
         return [f'{DMW_PROTECTOR_TWO_LAPS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'protector_two_laps', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'protector_two_laps', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     # 1. The eight rows: timeout_s only, keyed by the plan, leg 0, seq, kind pull and entries 11459.
@@ -7284,8 +7284,8 @@ def test_dire_maul_west_upper_room_stands():
     if not os.path.exists(path):
         return [f'{DMW_UPPER_ROOM_STANDS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     # 1. The four rows: the two stands' points and comments, the two pull rows' comments only.
@@ -7418,8 +7418,8 @@ def test_dire_maul_west_stand_lanes():
     if not os.path.exists(path):
         return [f'{DMW_STAND_LANES_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     # 1. The two stands: point and comment only.
@@ -7563,9 +7563,9 @@ def test_dire_maul_west_spectre_camp():
     if not os.path.exists(path):
         return [f'{DMW_SPECTRE_CAMP_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    r7_steps, _r7_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    r7_steps, _r7_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'upper_room_stands', 'stand_lanes', 'spectre_camp', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     def pt(seq):
@@ -7820,8 +7820,8 @@ def test_dire_maul_west_group29_rest_stand():
     if not os.path.exists(path):
         return [f'{DMW_GROUP29_REST_STAND_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    steps, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
-    before_steps, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    steps, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    before_steps, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'group29_rest_stand', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     def pt(seq):
@@ -8015,8 +8015,8 @@ def test_dire_maul_west_spectre_lane_points():
     if not os.path.exists(path):
         return [f'{DMW_SPECTRE_LANE_POINTS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'float_safe_relanding', 'pack_before_illyanna'))
-    before, before_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
+    rows, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'float_safe_relanding', 'pack_before_illyanna'))
+    before, before_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'spectre_lane_points', 'float_safe_relanding', 'pack_before_illyanna'))
     errors = []
 
     # 1. The seven rows exactly as the migration writes them (the point, the pull shape and the comment); seq 110 and every other
@@ -8229,9 +8229,9 @@ def test_dire_maul_west_float_safe_relanding():
     if not os.path.exists(path):
         return [f'{DMW_FLOAT_SAFE_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pack_before_illyanna'))
-    overlay, overlay_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'float_safe_relanding', 'pack_before_illyanna'))
-    server, server_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pack_before_illyanna',) + DMW_FLOAT_SAFE_SKIP)
+    rows, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pack_before_illyanna'))
+    overlay, overlay_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'float_safe_relanding', 'pack_before_illyanna'))
+    server, server_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pack_before_illyanna',) + DMW_FLOAT_SAFE_SKIP)
     errors = []
     n_pull = sum(1 for r in rows.values() if r['kind'] == 'pull')
 
@@ -8456,8 +8456,8 @@ def test_dire_maul_west_sweep_stands():
     if not os.path.exists(path):
         return [f'{DMW_SWEEP_STANDS_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    old, old_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pack_before_illyanna'))
-    new, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'r2_routes', 'hall_ring_sweep', 'pack_before_illyanna'))
+    old, old_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'r2_routes', 'sweep_stands', 'pack_before_illyanna'))
+    new, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'r2_routes', 'hall_ring_sweep', 'pack_before_illyanna'))
     errors = []
     n_pull = sum(1 for r in new.values() if r['kind'] == 'pull')
 
@@ -8731,8 +8731,8 @@ def test_dire_maul_west_r2_routes():
     if not os.path.exists(path):
         return [f'{DMW_R2_ROUTES_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    old, old_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'r2_routes', 'hall_ring_sweep', 'pack_before_illyanna'))
-    new, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'pack_before_illyanna'))
+    old, old_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'r2_routes', 'hall_ring_sweep', 'pack_before_illyanna'))
+    new, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'pack_before_illyanna'))
     errors = []
     n_pull = sum(1 for r in new.values() if r['kind'] == 'pull')
 
@@ -9047,8 +9047,8 @@ def test_dire_maul_west_hall_ring_sweep():
     if not os.path.exists(path):
         return [f'{DMW_HALL_RING_SWEEP_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    old, old_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'hall_ring_sweep', 'pack_before_illyanna'))
-    new, units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'pack_before_illyanna'))
+    old, old_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'hall_ring_sweep', 'pack_before_illyanna'))
+    new, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'pack_before_illyanna'))
     errors = []
     n_pull = sum(1 for r in new.values() if r['kind'] == 'pull')
 
@@ -9360,8 +9360,8 @@ def test_dire_maul_west_pack_before_illyanna():
     if not os.path.exists(path):
         return [f'{DMW_PACK_BEFORE_ILLYANNA_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    old, old_units = final_plan('dire_maul_west', skip=('east_gallery_walk', 'pack_before_illyanna'))
-    new, units = final_plan('dire_maul_west', skip='east_gallery_walk')
+    old, old_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk', 'pack_before_illyanna'))
+    new, units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk'))
     errors = []
     n_pull = sum(1 for r in new.values() if r['kind'] == 'pull')
 
@@ -9569,8 +9569,8 @@ def test_dire_maul_west_east_gallery_walk():
     if not os.path.exists(path):
         return [f'{DMW_EAST_GALLERY_WALK_FIX} is missing']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_west')
-    old, old_units = final_plan('dire_maul_west', skip='east_gallery_walk')
+    rows, units = final_plan('dire_maul_west', skip='gallery_order')
+    old, old_units = final_plan('dire_maul_west', skip=('gallery_order', 'east_gallery_walk'))
     errors = []
     n_pull = sum(1 for r in rows.values() if r['kind'] == 'pull')
 
@@ -9680,6 +9680,211 @@ def test_dire_maul_west_east_gallery_walk():
                 errors.append(f'the migration keys a statement on {c!r}, not on plan/leg/seq/kind alone')
     if n_upd != len(DMW_EAST_GALLERY_WALK_ROWS):
         errors.append(f'the migration writes {n_upd} statements, want {len(DMW_EAST_GALLERY_WALK_ROWS)} UPDATEs')
+    return errors
+
+
+DMW_GALLERY_ORDER_FIX = '2026_12_13_29_tortoisebots_plan_dire_maul_west_gallery_order.sql'
+# The five leg 2 rows the file rewrites: seq -> (kind, (x, y, z)), and the old row each copies (seq aside, comment aside).
+DMW_GALLERY_ORDER_ROWS = {124: ('pull', (3.7, 564.22, 28.61)), 125: ('move', (-21.333, 554.667, 28.682)),
+                          126: ('pull', (-47.2, 562.24, 28.61)), 127: ('move', (-38.238, 556.185, 28.725)),
+                          128: ('move', (-21.333, 554.667, 28.682))}
+DMW_GALLERY_ORDER_FROM = {124: (2, 128), 125: (2, 124), 126: (2, 125), 127: (2, 127), 128: (2, 124)}
+DMW_GALLERY_ORDER_COMMENTS = {
+    124: 'pull group 16 first, walked in from the east (dmw-r5s-2013 step 354: the walk to group 15 passed 11.0 yd from it and fought it)',
+    125: 'approach path',
+    126: 'pull group 15',
+    127: 'walk back east from group 15',
+    128: 'walk back east: the group 15 approach point, then the r5 south line'}
+# The walks with their floors: (from, to, yd). The (2,124) -> (2,125) approach ends at the group 15 approach point, as before.
+DMW_GALLERY_ORDER_WALKS = [((2, 122), (2, 123), 25.0), ((2, 123), (2, 124), 25.0), ((2, 124), (2, 125), 21.0),
+                           ((2, 126), (2, 127), 25.0), ((2, 127), (2, 128), 25.0), ((2, 128), (2, 129), 25.0),
+                           ((2, 129), (2, 130), 25.0)]
+DMW_GALLERY_ORDER_GROUP15 = {20300130, 20084318, 20084321, 20300048, 20300148}   # the five of old (2,125), now (2,126)
+DMW_GALLERY_ORDER_GROUP16 = {20300140, 20300139, 20300138}                        # the three of old (2,128), now (2,124)
+# The listed minima the plan is built for: the group 16 walk keeps 45.9 yd off group 15 and 27.0 off groups 8/9; the approach
+# keeps 21.5 off group 15; the walk back keeps 27.2 off groups 8/9. The old (2,123) -> (2,124) walk passes group 16 at 11.0.
+DMW_GALLERY_ORDER_YD = {((2, 123), (2, 124)): 27.0, ((2, 124), (2, 125)): 21.5, ((2, 128), (2, 129)): 27.2}
+DMW_GALLERY_ORDER_OLD_YD = 11.0
+
+
+def test_dire_maul_west_gallery_order():
+    """The dmw-r5s-2013 segment run (level 60, AutoCc=0 StandPullPreCc=0 StallGuards=1 LosPull=1, steps 352-425): step 354, the
+    walk (2,123) -> (2,124) west, passed 11.0 yd from the Darter 20300140 of pull group 16 (14.5 from 20300139, 16.1 from
+    20300138), which stands alive until its own pull at step 358, and fought it; step 355's wipe came from the (2,63) pack the
+    segment's prekill did not reach, a segment artifact. The party walking west meets group 16 first, so leg 2 seq 124-128 now
+    pull group 16 from the east, walk to the old group-15 approach point, pull group 15 and walk back east. Checks the counts and
+    count line, every other row and unit row preserved, the five rows' sources and comments, the 25 yd floor of the walks (21.0
+    on the group 15 approach; old 11.0 proves the check bites), plan_clearance not grown on (2,115,135), the clearance ratchets,
+    idempotence and no float key."""
+    path = os.path.join(ROOT, 'sql', 'world', DMW_GALLERY_ORDER_FIX)
+    if not os.path.exists(path):
+        return [f'{DMW_GALLERY_ORDER_FIX} is missing']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('dire_maul_west')
+    old, old_units = final_plan('dire_maul_west', skip='gallery_order')
+    errors = []
+
+    # 1. The counts, and the file's header line.
+    got = (len({l for l, _q in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    head = header_counts(path, 'dire_maul_west')
+    print(f'    plan {got[1]} steps, {got[2]} pull groups, {got[3]} unit rows; header {head}')
+    if head != got:
+        errors.append(f'the count header says {head}, the plan is {got}')
+    if got != (6, 611, 113, 300):
+        errors.append(f'the plan is {got}, want 6 legs, 611 steps, 113 pull groups, 300 unit rows')
+
+    # 2. Preservation: every other row and unit row identical; each new row is its old row but for seq and comment.
+    moved = {s for s in DMW_GALLERY_ORDER_ROWS}
+    for q in sorted(set(old) | set(rows)):
+        a, b = old.get(q), rows.get(q)
+        if q[0] == 2 and q[1] in moved:
+            continue
+        if a is None or b is None:
+            errors.append(f'leg {q[0]} seq {q[1]} is in one plan only')
+        elif a != b:
+            errors.append(f'leg {q[0]} seq {q[1]} changed outside the five rows')
+
+    def without(row, cols):
+        return {k: v for k, v in row.items() if k not in cols}
+
+    for seq, old_key, cols in ((124, (2, 128), ('seq', 'comment')), (126, (2, 125), ('seq', 'comment'))):
+        b, a = rows[(2, seq)], old[old_key]
+        if without(b, cols) != without(a, cols):
+            errors.append(f'leg 2 seq {seq} is not old {old_key} in every column but seq and comment')
+        if b['kind'] != DMW_GALLERY_ORDER_ROWS[seq][0]:
+            errors.append(f'leg 2 seq {seq} is a {b["kind"]}, want a {DMW_GALLERY_ORDER_ROWS[seq][0]}')
+    for seq in (125, 127, 128):
+        b, a = rows[(2, seq)], old[DMW_GALLERY_ORDER_FROM[seq]]
+        if b['kind'] != 'move':
+            errors.append(f'leg 2 seq {seq} is a {b["kind"]}, want a move')
+        if tuple(float(b[c]) for c in 'xyz') != tuple(float(a[c]) for c in 'xyz'):
+            errors.append(f'leg 2 seq {seq} is not at old {DMW_GALLERY_ORDER_FROM[seq]}\'s point')
+        if seq != 127 and without(b, ('seq', 'comment', 'x', 'y', 'z')) != without(a, ('seq', 'comment', 'x', 'y', 'z')):
+            errors.append(f'leg 2 seq {seq} changed a column other than its point and comment')
+    for seq, want in DMW_GALLERY_ORDER_ROWS.items():
+        if (float(rows[(2, seq)]['x']), float(rows[(2, seq)]['y']), float(rows[(2, seq)]['z'])) != want[1]:
+            errors.append(f'leg 2 seq {seq} is at {(rows[(2, seq)]["x"], rows[(2, seq)]["y"], rows[(2, seq)]["z"])}, '
+                          f'want {want[1]}')
+        if rows[(2, seq)]['comment'] != DMW_GALLERY_ORDER_COMMENTS[seq]:
+            errors.append(f'leg 2 seq {seq} does not carry its new comment')
+
+    def unit_key(u, drop=()):
+        return tuple(sorted((k, v) for k, v in u.items() if k not in drop))
+
+    inside = lambda u: int(u['leg']) == 2 and 124 <= int(u['seq']) <= 128
+    if sorted(map(str, (u for u in old_units if not inside(u)))) != sorted(map(str, (u for u in units if not inside(u)))):
+        errors.append('a unit row outside leg 2 seq 124-128 changed')
+    for seq, old_key in ((124, (2, 128)), (126, (2, 125))):
+        a = sorted(unit_key(u, ('seq',)) for u in old_units if (int(u['leg']), int(u['seq'])) == old_key)
+        b = sorted(unit_key(u, ('seq',)) for u in units if (int(u['leg']), int(u['seq'])) == (2, seq))
+        if a != b:
+            errors.append(f'the unit rows of leg 2 seq {seq} are not old {old_key}\'s (seq aside)')
+
+    # 3. Geometry, flat, against every unit on the walk's floor still alive when it runs: the owner is later than the walk's
+    #    target row (an unowned spawn is alive all plan), DMW_NEUTRAL left out, the target pull's own units are its pack.
+    #    Groups 8/9 (leg 3), group 16 and group 15 are the packs this stretch meets, and the listed minima are theirs.
+    spawns, paths = P.read_spawns(429)
+    by_guid = {s['guid']: s for s in spawns}
+    gallery = set(DMW_EAST_GALLERY_SPAWNS) | DMW_GALLERY_ORDER_GROUP15 | DMW_GALLERY_ORDER_GROUP16
+    missing = sorted(g for g in gallery if g not in by_guid)
+    if missing:
+        errors.append(f'spawn(s) {missing} not on map 429')
+    owner_new, per_new = PC.owners_of(units, spawns, paths, roam_yd=15.0)
+    owner_old, per_old = PC.owners_of(old_units, spawns, paths, roam_yd=15.0)
+
+    def at(row):
+        return (float(row['x']), float(row['y']), float(row['z']))
+
+    def min_yd(steps, owner, per_row, a_key, b_key, gids=None):
+        """Flat yd from the walk to every unit on its floor still alive at its target row (an unowned spawn is alive for the
+        whole plan, as plan_clearance reads it); the target pull's own units are its pack, not a risk."""
+        tgt = b_key
+        own = set(per_row.get(tgt, ())) if steps[tgt]['kind'] == 'pull' else set()
+        floor = at(steps[a_key])[2]
+        origin = spawns if gids is None else [by_guid[g] for g in gids if g in by_guid]
+        pts = [s for s in origin if s['guid'] not in own and s['entry'] not in DMW_NEUTRAL and abs(s['z'] - floor) <= 8.0
+               and (owner.get(s['guid']) is None or owner[s['guid']] > tgt)]
+        if not pts:
+            return None
+        return min(_dmw_flat_seg_yd((s['x'], s['y']), at(steps[a_key]), at(steps[b_key])) for s in pts)
+
+    print('    leg 2 seq 122-131 (x y z old -> new):')
+    for seq in range(122, 132):
+        a, b = old.get((2, seq)), rows.get((2, seq))
+        print(f'      (2,{seq}) ' + ('missing' if a is None or b is None else
+                                     f'{a["x"]} {a["y"]} {a["z"]} -> {b["x"]} {b["y"]} {b["z"]}'))
+    print('    walk minima old -> new (flat yd; every living unit on the walk\'s floor):')
+    def show(d):
+        return 'none' if d is None else f'{d:.1f} yd'
+    for a_key, b_key, floor in DMW_GALLERY_ORDER_WALKS:
+        d_old = min_yd(old, owner_old, per_old, a_key, b_key)
+        d_new = min_yd(rows, owner_new, per_new, a_key, b_key)
+        print(f'      {a_key} -> {b_key}: old {show(d_old)}, new {show(d_new)} (floor {floor:.0f})')
+        if d_new is None or d_new < floor:
+            errors.append(f'the walk {a_key} -> {b_key} passes {d_new} yd from the living units (want {floor:.0f} or more)')
+    groups = (('groups 8/9', set(DMW_EAST_GALLERY_SPAWNS)), ('group 15', DMW_GALLERY_ORDER_GROUP15),
+              ('group 16', DMW_GALLERY_ORDER_GROUP16))
+    print('    listed minima to each pack:')
+    for a_key, b_key in (((2, 123), (2, 124)), ((2, 124), (2, 125)), ((2, 128), (2, 129))):
+        for label, gids in groups:
+            d = min_yd(rows, owner_new, per_new, a_key, b_key, gids)
+            if d is not None:
+                print(f'      {a_key} -> {b_key} to {label}: {d:.1f} yd')
+    for (a_key, b_key), want in sorted(DMW_GALLERY_ORDER_YD.items()):
+        d = min_yd(rows, owner_new, per_new, a_key, b_key, gallery)
+        if d is None or d < want - 0.1:
+            errors.append(f'the walk {a_key} -> {b_key} keeps {d} yd, below the {want:.1f} yd the rows are built for')
+    d15 = min_yd(rows, owner_new, per_new, (2, 123), (2, 124), DMW_GALLERY_ORDER_GROUP15)
+    if d15 is None or d15 < 45.9 - 0.1:
+        errors.append(f'the walk (2,123) -> (2,124) passes {d15} yd from group 15, want 45.9')
+    d89 = min_yd(rows, owner_new, per_new, (2, 123), (2, 124), set(DMW_EAST_GALLERY_SPAWNS))
+    if d89 is None or d89 < 27.0 - 0.1:
+        errors.append(f'the walk (2,123) -> (2,124) passes {d89} yd from groups 8/9, want 27.0')
+    d15b = min_yd(rows, owner_new, per_new, (2, 124), (2, 125), DMW_GALLERY_ORDER_GROUP15)
+    if d15b is None or d15b < 21.5 - 0.1:
+        errors.append(f'the approach (2,124) -> (2,125) passes {d15b} yd from group 15, want 21.5')
+    d89c = min_yd(rows, owner_new, per_new, (2, 128), (2, 129), set(DMW_EAST_GALLERY_SPAWNS))
+    if d89c is None or d89c < 27.2 - 0.1:
+        errors.append(f'the walk back (2,128) -> (2,129) passes {d89c} yd from groups 8/9, want 27.2')
+    d_old16 = min_yd(old, owner_old, per_old, (2, 123), (2, 124), DMW_GALLERY_ORDER_GROUP16)
+    if d_old16 is None or abs(d_old16 - DMW_GALLERY_ORDER_OLD_YD) > 0.15 or d_old16 >= 25.0:
+        errors.append(f'the old walk (2,123) -> (2,124) reads {d_old16} yd from group 16, want the run\'s 11.0 yd '
+                      '(below the 25 yd floor)')
+
+    # 4. plan_clearance on the rows this file changes (the walk tier is 15 yd there, so it missed step 354): no more findings.
+    scope = PC.scope_rows((2, 115, 135))
+    old_f = PC.clearance_findings(old, old_units, 429, neutral=DMW_NEUTRAL, scope=scope)
+    new_f = PC.clearance_findings(rows, units, 429, neutral=DMW_NEUTRAL, scope=scope)
+    print(f'    plan_clearance scoped (2,115,135): old {len(old_f)} findings, new {len(new_f)} findings')
+    for f in new_f:
+        print('     ', f.text)
+    if len(new_f) > len(old_f):
+        errors.append(f'plan_clearance finds {len(new_f)} on the new rows, more than the {len(old_f)} before the file')
+    for label, found in (('all legs', dmw_clearance_errors(rows, units)),
+                         ('leg 0 of the loaded plan', dmw_protector_errors(rows, units))):
+        print(f'    clearance ratchet ({label}): {len(found)} errors')
+        if found:
+            errors.append(f'the clearance ratchet fails ({label}): {found[:5]}')
+
+    # 5. Idempotence and the keys: the deletes are keyed by (plan, leg, seq range), never a FLOAT column.
+    once_r, once_u = apply_migration(old, old_units, text, 'dire_maul_west')
+    twice_r, twice_u = apply_migration(once_r, once_u, text, 'dire_maul_west')
+    if once_r != rows:
+        errors.append('the migration does not leave the rows the plan loads')
+    if sorted(map(str, once_u)) != sorted(map(str, units)):
+        errors.append('the migration does not leave the unit rows the plan loads')
+    if twice_r != once_r or sorted(map(str, twice_u)) != sorted(map(str, once_u)):
+        errors.append('the migration is not idempotent (a second run writes other rows)')
+    for stmt in _split_sql_statements(text):
+        if not re.match(r'^(DELETE\s+FROM|UPDATE)\s+', stmt, re.I):
+            continue
+        where = _split_outside(stmt, r"\s+WHERE\s+")[-1]
+        for clause in _where_clauses(where):
+            c = clause.strip()
+            if DMW_FLOAT_KEY.fullmatch(c):
+                errors.append(f'the migration keys a statement on the FLOAT column equality {c!r}')
+            elif not re.fullmatch(r"`?(plan|leg|seq|kind)`?\s*(?:=|>=|BETWEEN\s+\d+\s+AND)\s*(?:'[a-z_]+'|\d+)", c):
+                errors.append(f'the migration keys a statement on {c!r}, not on plan/leg/seq alone')
     return errors
 
 
@@ -9981,6 +10186,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_west_east_gallery_walk()
     print('dire maul west east gallery walk:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_west_gallery_order()
+    print('dire maul west gallery order:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
