@@ -204,7 +204,8 @@ destruction	build	1242 Fel Vitality	forever-only	aotc 60: 55.3%	forever/data/wat
 destruction	build	105902 Demonic Aegis	forever-only	aotc 60: 55.1%	forever/data/waterys/talent-builds.csv:449
 destruction	build	1281 Demonic Sacrifice	forever-only	aotc 60: 54.3%	forever/data/waterys/talent-builds.csv:450
 affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
-affliction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:554
+affliction	condition	HasAura("soul link", bot)	dead	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockActions.h:398
+affliction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:571
 affliction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
 affliction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
 affliction	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:119
@@ -242,7 +243,8 @@ affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unrea
 affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:762
 affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:804
 demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
-demonology	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:554
+demonology	condition	HasAura("soul link", bot)	live	talent node is in the build	ai/playerbot/strategy/warlock/WarlockActions.h:398
+demonology	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:571
 demonology	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
 demonology	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
 demonology	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:119
@@ -280,7 +282,8 @@ demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unrea
 demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:762
 demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:804
 destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
-destruction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:554
+destruction	condition	HasAura("soul link", bot)	dead	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockActions.h:398
+destruction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:571
 destruction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
 destruction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
 destruction	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:119
