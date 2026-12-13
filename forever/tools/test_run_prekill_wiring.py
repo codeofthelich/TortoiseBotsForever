@@ -137,7 +137,7 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("if (creature->IsInCombat())", body)
         self.assertIn("++skippedCombat;", body)
         self.assertIn("skipped: in combat %u", body)
-        self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;", body)
+        self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedCombat = 0, poolStandIns = 0, pooledOut = 0;", body)
         # A whole encounter with a member in the fight is left alone too.
         self.assertIn("if (member->IsAlive() && member->IsInCombat())", body)
         # The claim reads the earlier rounds took (tap list, threat list) are gone with the simpler rule.
