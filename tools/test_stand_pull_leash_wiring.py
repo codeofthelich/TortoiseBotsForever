@@ -701,6 +701,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         end = sup[chase:sup.index("auto& routes = StandLeashRoutes();")]
         for call in ("chaseMm.Clear();", "chaseMm.Clear(MOTION_SLOT_DEFAULT);", "chaseMm.MoveIdle();", "bot->StopMoving();"):
             self.assertIn(call, end)
+        # A follow or chase the bot re-issues every tick is ended, and said, every tick: the line is throttled per member (5 s).
+        self.assertIn(">= 5000", end)
+        self.assertIn("endsLogMs", end)
+        self.assertLess(end.index("endsLogMs"), end.index('sLog.outString("TortoiseBots: a core %s of %s ends during the stand pull"'))
 
     def test_a_refused_walk_leaves_the_active_cast_alone(self):
         # Codex r10 medium: the guarded walk's cast interrupt waits for the dispatch to launch; a refused walk returns without it.

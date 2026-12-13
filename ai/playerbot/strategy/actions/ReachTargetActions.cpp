@@ -236,7 +236,7 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (verdict != StandPullReach::Free && sPlayerbotAIConfig.avoidCreatureAuras)
     {
         bool const here = verdict == StandPullReach::Hold;
-        bool const endRinged = ai::StandLeashEndRinged(ai, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
+        bool const endRinged = ai::StandLeashEndRinged(ai, bot, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
         verdict = StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged);
         if (verdict == StandPullReach::Free)
             return 0;
@@ -516,7 +516,7 @@ static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRin
     }
 }
 
-bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)
+bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z)
 {
     return StandLeashEndRinged(ai, x, y, z, nullptr);
 }
@@ -920,8 +920,20 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
             chaseMm.Clear(MOTION_SLOT_DEFAULT);
             chaseMm.MoveIdle();
             bot->StopMoving();
-            sLog.outString("TortoiseBots: a core %s of %s ends during the stand pull", generator == CHASE_MOTION_TYPE ? "chase" : "follow",
-                bot->GetName().c_str());
+            // A follow or chase the bot re-issues every tick is ended (and would log) every tick: one line per member per 5 s, the
+            // stand-chase veto's own cadence.
+            static thread_local std::unordered_map<uint64, uint32> endsLogMs;
+            uint32 const logNow = WorldTimer::getMSTime();
+            uint64 const botKey = TortoiseBots::guid::Key(bot->GetGUID());
+            auto const logged = endsLogMs.find(botKey);
+            if (logged == endsLogMs.end() || logNow - logged->second >= 5000)
+            {
+                if (endsLogMs.size() > 4096)
+                    endsLogMs.clear();
+                endsLogMs[botKey] = logNow;
+                sLog.outString("TortoiseBots: a core %s of %s ends during the stand pull",
+                    generator == CHASE_MOTION_TYPE ? "chase" : "follow", bot->GetName().c_str());
+            }
         }
     }
     auto& routes = StandLeashRoutes();

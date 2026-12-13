@@ -54073,6 +54073,12 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
     float const keepout = ai::FindCreatureAuraKeepout(349, 12222)->keepoutRadius;
     CHECK(ai::StandLeashRingClearRadius(keepout) == keepout + ai::kStandLeashRingClearYd);
     std::vector<ai::StandLeashRingUnit> const rings = SludgeRings(10.0f, 0.0f, 0.0f);
+    // The +2 yd margin is the leashed member's (the glue asks for it only while a stand pull holds the member): with no margin a point
+    // just outside the row's keep-out is clear, and one inside the keep-out is still refused.
+    CHECK(ai::StandLeashRingClearRadius(keepout, 0.0f) == keepout);
+    CHECK(ai::StandLeashInRing(10.0f + keepout - 0.5f, 0.0f, rings, 0.0f));
+    CHECK(!ai::StandLeashInRing(10.0f + keepout + 1.0f, 0.0f, rings, 0.0f));
+    CHECK(ai::StandLeashInRing(10.0f + keepout + 1.0f, 0.0f, rings));
     CHECK(ai::StandLeashInRing(10.0f + ai::StandLeashRingClearRadius(keepout) - 0.5f, 0.0f, rings));
     CHECK(!ai::StandLeashInRing(10.0f + 0.8f + ai::StandLeashRingClearRadius(keepout) + 0.1f, 0.0f, rings) ||
           ai::StandLeashInRing(10.0f, 0.0f, rings)); // (a point past every unit's clear radius is clear)
