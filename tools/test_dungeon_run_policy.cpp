@@ -16289,12 +16289,13 @@ static void TestStandPullRescueLatchesAnUnreadStand_1104()
 // the refusal and the walk back walked into the unread stand.
 static void RefusedStandSurvivesResumeBody_1104(std::uint32_t flags)
 {
+    bool const standPull = (flags & ai::kPlanFlagStandPull) != 0;
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
         Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, flags)};
-    // The walk back to the stand of a refused rescue: the lead bot at the earlier point, the stand read held there and
-    // the walk back paused with the return's refusal.
-    auto walkBackToTheHeldStand = [&plan](Run& r)
+    // The walk back to the stand of a refused rescue: the lead bot at the earlier point, the stand read held there, and
+    // the outcome the return's row takes on that read (the stand pull retreats, a plain pull pauses).
+    auto walkBackToTheHeldStand = [&plan, standPull](Run& r)
     {
         r.checkpoint = 2;
         r.routeKnown = true;
@@ -16323,13 +16324,34 @@ static void RefusedStandSurvivesResumeBody_1104(std::uint32_t flags)
         CHECK(Tick(r, arrived).empty()); // no order to the unread stand
         CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
         CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
-        CHECK(r.state == State::Paused);
-        CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
-        CHECK(r.standRefused);
+        if (standPull)
+        {
+            // The stand pull's return settles on the earlier safe point and rests there (T26), the refusal kept for the
+            // stand: no pause to resume from.
+            CHECK(r.state == State::Running);
+            CHECK(r.step == 1);
+            CHECK(!r.walkBack);
+            CHECK(r.standRefusedIdx == 2);
+            CHECK(r.standRefused);
+            CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
+        }
+        else
+        {
+            CHECK(r.state == State::Paused);
+            CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+            CHECK(r.standRefused);
+        }
         return arrived;
     };
     Run r = Start(&plan, 3);
     Facts arrived = walkBackToTheHeldStand(r);
+    if (standPull)
+    {
+        // The refusal stays latched after the retreat, so every walk back to the stand reads it again first (T26 rows
+        // 1-3 pin the clear read and the resume after the all-held pause).
+        CHECK(r.standRefused);
+        return;
+    }
     // The resume keeps the refusal, so the walk back it starts reads the stand before passing it.
     CHECK(Resume(r));
     CHECK(r.standRefused); // fails before the fix: the resume's step reset and regroup cleared it
