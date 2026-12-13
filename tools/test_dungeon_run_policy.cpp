@@ -65944,6 +65944,75 @@ static void TestASkirmishBelowTheWalkFloorStillGetsItsRest()
     CHECK(rested >= 55); // the safety rest's own 60 s, not the one-tick end the spent sum gave it
 }
 
+// The walk-floor safety rest is owed on a Pull step too: its gate covers Move steps only, so before this a joiner
+// skirmish that left a member at 30 % after the step's skirmish budget was spent set no rest due, and the pull went
+// out at that health (a rest that did start ended on its first tick). The party rests and holds the pull until the
+// health is back.
+static void TestALowHealthSkirmishOnAPullStepHoldsThePull()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.lightRest = false; // the full start line: 30 % mana is under 35 and over the light rest's 25
+    f.minManaPct = 30;
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f) == "rest");
+    // Larva skirmishes every 16 s while the party rests: the stints sum to the step's 60 s cap.
+    std::uint64_t guid = 0x6b;
+    for (int t = 0; t < 112; ++t)
+    {
+        bool const fought = t % 16 >= 12 && t % 16 < 14;
+        f.anyInCombat = fought;
+        f.engagedRead = fought;
+        f.engagedUnits = fought ? std::vector<UnitFact>{RunningJoiner(guid, 13533, 6, 5)} : std::vector<UnitFact>();
+        if (fought)
+        {
+            f.ownFightRead = true;
+            f.ownFightUnits = {{guid, OwnUnitState::Alive}};
+        }
+        Tick(r, f);
+        if (t % 16 == 15)
+        {
+            ++guid;
+            f.ownFightRead = false;
+            f.ownFightUnits.clear();
+        }
+    }
+    CHECK(r.skirmishRestMs >= kRestCapMs);
+    CHECK(r.step == 0);
+    // The step's pull bookkeeping is no rule of this test: the skirmish below is a fresh fight.
+    r.pulls = 0;
+    r.fruitlessPulls = 0;
+    r.pullTries.clear();
+    // A further larva leaves a member at 30 % and ends: on a Pull step only the rest gate checks that health.
+    f.minHealthPct = 30;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x9b, 13533, 54, 5)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x9b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    std::string order = Tick(r, f); // the skirmish's end: joiner, so the sum stands, and the low health still owes the rest
+    CHECK(r.fightJoinerOnly);
+    CHECK(r.skirmishRestMs >= kRestCapMs);
+    CHECK(r.phase == Phase::Rest);
+    CHECK(order.compare(0, 4, "pull") != 0);
+    for (int i = 0; i < 30; ++i)
+        CHECK(Tick(r, f).compare(0, 4, "pull") != 0); // the spent sum no longer ends the rest on its first tick
+    // Healed and back on mana: the rest ends on the lines and the pull goes out.
+    f.minHealthPct = 100;
+    f.minManaPct = 100;
+    for (int i = 0; i < 10 && order.compare(0, 4, "pull") != 0; ++i)
+        order = Tick(r, f);
+    CHECK(order.compare(0, 4, "pull") == 0);
+    CHECK(r.state == State::Running);
+}
+
 // Control: a rest row keeps its own 60 s clock across a joiner skirmish, as today: the row's clock does not restart.
 static void TestARestRowKeepsItsOwnCapWithSkirmishes()
 {
@@ -72395,6 +72464,7 @@ int main()
     TestARealFightAfterSkirmishesGetsTheFullRest();
     TestALowHealthMemberAfterSkirmishesStillRests();
     TestASkirmishBelowTheWalkFloorStillGetsItsRest();
+    TestALowHealthSkirmishOnAPullStepHoldsThePull();
     TestARestRowKeepsItsOwnCapWithSkirmishes();
     TestAFullRestRowStillPausesAtItsCapWithSkirmishes();
     TestTheIdleCeilingNamesJoinerSkirmishes();

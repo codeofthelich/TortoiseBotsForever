@@ -40309,7 +40309,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // larvae's spent budget ending it on its first tick. The count stays for the pause text.
         if (!joinerOnly)
             r.skirmishRestMs = 0;
-        r.restDue = !fleeLive && (!skirmishEnd || r.skirmishRestMs < kRestCapMs);
+        // A joiner skirmish that leaves a member under the walk floor still owes the rest: a pull, boss or hold step
+        // has no walk-floor gate of its own, and the spent sum alone would let the pull go out at that health.
+        r.restDue = !fleeLive && (!skirmishEnd || r.skirmishRestMs < kRestCapMs || f.minHealthPct < kWalkFloorHealthPct);
         r.eatWaitMs = 0;
         r.restForPullMana = false; // a fight ended the hold's rest: the rest due now is an ordinary rest, not the mana line's
         r.pullGuid = 0;
@@ -40532,13 +40534,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.eatWaitMs += dt;
         // The row's cap, not the stint's: a rest row that spent its 60 s and then saw someone eat does not rest again.
         // Off a rest row the skirmish sum caps the ordinary rest, so a larva that ends each stint early cannot hold the
-        // step. The walk floor's safety rest is no top-up: it exists because a member is under the health floor, so a
-        // spent skirmish budget never ends it (a skirmish that hurt a member must not leave the party walking on at
-        // 20 %); its own clock still caps it.
-        // The rest-cap extension splits this into capHit = capNow && !capExtend: the skirmish budget folds into
-        // capNow, which off a rest row is max(phaseMs, skirmishRestMs), and phaseMs alone on the walk-floor rest.
+        // step. Three rests take their own clock only, never the sum: the walk-floor rest (it exists because a member
+        // is under the health floor, so a spent budget must not end it at 20 %), a rest that starts with a member under
+        // the floor on any step (a pull waits for the health, and the sum would end it on its first tick), and the
+        // pull's healer mana hold (the sum would flip it Rest/Begin every tick and resend `rest`).
         bool const capHit = restRow ? r.restRowMs >= kRestCapMs
-                                    : (r.restFloor ? r.phaseMs : std::max(r.phaseMs, r.skirmishRestMs)) >= kRestCapMs;
+                                    : (r.restFloor || f.minHealthPct < kWalkFloorHealthPct || r.restForPullMana
+                                           ? r.phaseMs
+                                           : std::max(r.phaseMs, r.skirmishRestMs)) >= kRestCapMs;
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
