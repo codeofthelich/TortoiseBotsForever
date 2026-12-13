@@ -27442,10 +27442,6 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (r.phase == Phase::AwaitPull)
             return;
     }
-    // #1104 follow-up (1212 review): every move row on the way back to the stand a stand-row return settled short of
-    // is read in full before the route walks it, and never walked while it reads held.
-    if (StandRefusedWalkTick(r, f, dt))
-        return;
     // #1013: the first move after a resume or a wipe return reads its point for a live pack before any walk. A direct row still to be
     // launched from an exact waypoint reads its landing first (the point the launch leads to), then that waypoint: the walk to it goes
     // unread otherwise (the landing is read once more once the launch is proved).
@@ -27474,6 +27470,13 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         r.resumeGateLandingOk = r.step;
     }
     if (ResumeLiveGateTick(r, f, r.plan->steps[gateIdx], gateIdx, dt))
+        return;
+    // #1104 follow-up (1212 review): every move row on the way back to the stand a stand-row return settled short of
+    // is read in full before the route walks it, and never walked while it reads held. The gate runs first: it is owed
+    // the rescue scan for the exact launch of a direct row, and the host answers one scan a tick; a guard that asked
+    // first traded the answer with the gate until the gate's cap paused the run. On this row the guard's own full read
+    // of the landing still goes before any order, the launch's walk included (its read is the gate's).
+    if (StandRefusedWalkTick(r, f, dt))
         return;
     // An event's road is cleared ahead: the pack of a pull step just past these walk rows is pulled before the escort
     // walks into it, not beside him (EscortClearAheadTick), and never while a unit is on him (TickBody's guard runs

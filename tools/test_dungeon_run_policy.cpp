@@ -15625,6 +15625,112 @@ static void TestStandPullStandGuardIgnoresTheGateRead_1212()
     CHECK(h.note.find("wipe return: the stand of step 3 is still held") == 0);
 }
 
+// T31 (1213 review HIGH): a held-stand guarded direct row after a resume. The resume gate is owed the exact-launch
+// read, and the host answers one rescue scan a tick; the guard's own full read of the landing must not take that
+// answer away. Fails before the fix: the guard ran first, so on the tick the launch's answer arrived it asked the
+// landing again and the gate never consumed it; the two traded the answer until the gate paused for an unread launch
+// and no order was ever sent.
+static void TestStandGuardLeavesTheLaunchReadToTheGate_1213()
+{
+    DungeonPlan plan;
+    PlanStep exact = Step(PlanStepKind::Move, 30.0f);
+    exact.flags = ai::kPlanFlagExact;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), exact, Step(PlanStepKind::MoveDirect, 50.0f),
+        Step(PlanStepKind::Move, 60.0f), PullStep(90.0f, {1}, ai::kPlanFlagStandPull)};
+
+    // The host's answer to the run's last ask: one rescue read a tick, for the requested point (or none).
+    auto answer = [](const Run& run, Facts& f)
+    {
+        f.rescueRead = run.rescueScanWanted;
+        f.rescueReach.clear();
+        f.rescueReadGate = run.rescueScanWanted && run.rescueScanGate;
+        if (run.rescueScanWanted)
+        {
+            f.rescueReadX = run.rescueScanX;
+            f.rescueReadY = run.rescueScanY;
+            f.rescueReadZ = run.rescueScanZ;
+        }
+    };
+    auto hold = [](Facts& f, float x)
+    {
+        StandPackReach unit;
+        unit.x = x;
+        unit.reachYd = 20.0f;
+        f.rescueReach = {unit};
+    };
+
+    // Resumed off the launch: the launch is read, the lead walks onto it, and the hop goes out on the guard's full
+    // read of the landing.
+    Run r = Start(&plan, 2); // the direct row: its landing 50, its launch 30
+    r.standRefusedIdx = 3;   // a route row on the way back to the stand
+    r.standRefusedWalkFrom = 0;
+    r.resumeGateOn = true;
+    Facts f = Party(0.0f);
+    f.resumeLiveGate = true;
+    std::string orders;
+    bool fullLandingOnTheHop = false;
+    for (int i = 0; i < 200 && r.state == State::Running; ++i)
+    {
+        answer(r, f);
+        std::string const order = Tick(r, f);
+        if (!order.empty())
+            orders += order + ";";
+        if (order.find("direct") != std::string::npos)
+        {
+            fullLandingOnTheHop = f.rescueRead && !f.rescueReadGate && f.rescueReadX == 50.0f;
+            break;
+        }
+        if (order == "move 30.0 0.0 0.0")
+        {
+            f.leadX = 30.0f; // the walk to the launch arrives; the proof runs on the spot
+            f.leadMoving = false;
+        }
+    }
+    CHECK(r.state == State::Running);
+    CHECK(orders.find("move 30.0 0.0 0.0") != std::string::npos);
+    CHECK(orders.find("move 50.0 0.0 0.0 direct") != std::string::npos);
+    CHECK(fullLandingOnTheHop);
+
+    // A live unit on the launch pauses the gate before any order; the guard never takes its read.
+    Run l = Start(&plan, 2);
+    l.standRefusedIdx = 3;
+    l.standRefusedWalkFrom = 0;
+    l.resumeGateOn = true;
+    Facts g = Party(0.0f);
+    g.resumeLiveGate = true;
+    for (int i = 0; i < 60 && l.state == State::Running; ++i)
+    {
+        answer(l, g);
+        if (g.rescueRead && g.rescueReadX == 30.0f)
+            hold(g, 30.0f);
+        CHECK(Tick(l, g).find("direct") == std::string::npos);
+    }
+    CHECK(l.state == State::Paused);
+    CHECK(l.note.find("live pack") != std::string::npos);
+
+    // A live unit on the landing: the gate's own filtered read leaves it out, so the guard's full read pauses the hop.
+    Run b = Start(&plan, 2);
+    b.standRefusedIdx = 3;
+    b.standRefusedWalkFrom = 0;
+    b.resumeGateOn = true;
+    Facts c = Party(30.0f); // on the launch: only the landing is walked to before the hop
+    c.resumeLiveGate = true;
+    bool guardReadLanding = false;
+    for (int i = 0; i < 60 && b.state == State::Running; ++i)
+    {
+        answer(b, c);
+        if (c.rescueRead && !c.rescueReadGate && c.rescueReadX == 50.0f)
+        {
+            guardReadLanding = true;
+            hold(c, 50.0f);
+        }
+        CHECK(Tick(b, c).find("direct") == std::string::npos);
+    }
+    CHECK(guardReadLanding);
+    CHECK(b.state == State::Paused);
+    CHECK(b.note.find("wipe return: the route point of step 3 is still held") == 0);
+}
+
 // T30 (1212, live Maraudon purple step 171): a full wipe on a stand-pull PULL row returns to the row's own stand.
 // The pull row's own point is the pack's ground, ~33 yd from the stand: a placed run (started at the pull row) has no
 // reached point before it, so the generic search named the pull row itself and the landing failed. Fails before the
@@ -71113,6 +71219,7 @@ int main()
     TestStandPullLandingKeepsTheStandGuard_1212();
     TestStandPullNoRestBeforeTheFallbackIsReached_1212();
     TestStandPullStandGuardIgnoresTheGateRead_1212();
+    TestStandGuardLeavesTheLaunchReadToTheGate_1213();
     TestStandPullFullWipeReturnsToTheStand_1212();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
