@@ -9187,7 +9187,7 @@ def test_dire_maul_west_hall_ring_sweep():
             d = PC._seg_point_z(at(s), p, p, 8.0)
             if d < 1e8:
                 best.append((max(0.0, d - s.get('wander', 0.0)), s['guid'], s['entry'], s['path']))
-        best.sort()
+        best.sort(key=lambda x: (x[0], str(x[1]), str(x[2])))
         if include_lanes:
             for pid, segs in lane_segs.items():
                 if pid in ring_paths or not alive(lane_end.get(pid)):
@@ -9195,7 +9195,7 @@ def test_dire_maul_west_hall_ring_sweep():
                 d = min(PC._seg_seg(p, p, a, b, 8.0) for a, b in segs)
                 if d < 1e8:
                     best.append((d, None, 'lane', pid))
-            best.sort()
+            best.sort(key=lambda x: (x[0], str(x[1]), str(x[2])))
         return best
 
     nc = near(DMW_HALL_RING_CAMP, True)
