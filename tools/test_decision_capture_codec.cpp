@@ -11,6 +11,7 @@
 // bounds are report-only, the measured times are printed as "not enforced", and
 // the rest of the test still runs.
 #include "../runtime/DecisionCaptureRecorder.h"
+#include "../runtime/DungeonRunPolicy.h" // DungeonRun::Start and Tick (the recorder header takes the run leader's types only)
 
 #include <algorithm>
 #include <chrono>

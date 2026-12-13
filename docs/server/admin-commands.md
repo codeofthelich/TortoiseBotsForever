@@ -24,6 +24,7 @@ All `.tb` commands are registered by the module and are available while it is en
 | Most `.tb` commands | GameMaster, or the server console. |
 | `.tb create`, `.tb pool create` | The account-create permission (the same right `.account create` needs). |
 | `.tb pool prune confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool prune` alone is a dry run and needs only GM. |
+| `.tb pool purge confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool purge` alone is a read-only preview and needs only GM. |
 | `.tb pool` | GameMaster or server console. |
 
 Answers are one line per result, prefixed `TortoiseBots:`. A refusal carries a short code, for example `TortoiseBots: run: refused no-bot: ...`.
@@ -37,7 +38,9 @@ The pool owns its own accounts (`TBPOOL0001` ...) and characters. See [Managing 
 | `.tb pool create <n>` | Create up to `n` new pool characters, one at a time at `TortoiseBots.Pool.CreatePerMinute` and never past `TortoiseBots.Pool.MaxCharacters`. Needs `TortoiseBots.Pool.Enable = 1`. |
 | `.tb pool prune` | Dry run: show failed pool rows and the accounts/characters they would remove. |
 | `.tb pool prune confirm` | Remove them after re-checking the database. Requires the account-delete permission. |
-| `.tb pool start` | Start the login scheduler (also restarts one that is draining). |
+| `.tb pool purge` | Read-only preview of retiring the pool: how many pool characters a purge would delete, how many characters on the pool's accounts it would keep, and every fact that blocks it (a guild-claimed bot, an auction listing, guild gold, a player session, a `.tb pool create` job still running, a database read that did not answer). |
+| `.tb pool purge confirm` | Delete every ready pool character, one per world tick, after checking the same facts again. Accounts, hired companions, auction-house sellers, player characters and every character that is not a pool character stay. Records no new pool generation and refills nothing; the pool stays paused across restarts until `.tb pool start`. Requires the account-delete permission. |
+| `.tb pool start` | Start the login scheduler (also restarts one that is draining, and clears the pause a purge left). |
 | `.tb pool stop` | Drain every pool bot, at five logouts per second. A bot in a running battleground is held until its match ends or `TortoiseBots.Bg.MaxMinutes`. |
 | `.tb pool status` | One status block: scheduler state and target, online bots and factions, pool size, returns due, battleground holds, logins in the last minute, the drain queue, the last pass cost, and the reset line `reset=... phase=... targets=... applied=...`. With the day rhythm on it adds `rhythm=on hour=03 pct=30 goal=12 effective=12 walking=0`: the server-local hour (or the pinned one), the curve's percent, the curve's goal, the effective target the pass plans with, and the bots walking out. |
 | `.tb pool population <n\|low\|high>` | Change the online target for this run. `low`/`high` use `TortoiseBots.Pool.PopulationLow` (10) and `PopulationHigh` (50). `.reload config` restores `TargetOnline`. With the day rhythm on this is the day's peak; the effective target follows the curve. |

@@ -13,6 +13,7 @@
 #include "host/pool/TbPoolLineage.h"
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
+#include "ai/playerbot/policy/world/PoolPurgePolicy.h"
 #include "host/pool/TbPoolScheduler.h"
 #include "host/pool/TbPoolScatter.h"
 #include "host/pool/TbPoolSpawn.h"
@@ -1059,6 +1060,7 @@ public:
         {
             { "create", HandlePoolCreate, rbac::RBAC_PERM_COMMAND_ACCOUNT_CREATE, Console::Yes },
             { "prune",  HandlePoolPrune,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "purge",  HandlePoolPurge,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // retire the pool; `confirm` needs the account-delete permission too
             { "start",  HandlePoolStart,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // W0-B: the scheduler
             { "stop",   HandlePoolStop,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "status", HandlePoolStatus, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -1322,6 +1324,35 @@ public:
         if (!report.applied)
             handler->PSendSysMessage("TortoiseBots: prune dry run: %u account(s), %u character(s) and %u row(s) would be removed; run `.tb pool prune confirm` to remove them.",
                 report.accounts, report.characters, report.rows);
+        return true;
+    }
+
+    // `.tb pool purge [confirm]` (retiring the pool): `purge` alone previews and changes nothing; `confirm` runs the reset's
+    // preflight again, stores the pause latch and deletes every ready pool character one per world tick. Accounts, hired
+    // companions, auction-house sellers and anything that is not a ready pool row are never touched, and the pool stays paused
+    // until `.tb pool start`. Both need GM; the deletion needs the permission of `.account delete`.
+    static bool HandlePoolPurge(ChatHandler* handler, Tail args)
+    {
+        std::vector<std::string> const words = WordsOf(args);
+        TortoiseBots::world::PoolPurgeCommand const command = TortoiseBots::world::ParsePoolPurgeCommand(words);
+        if (command == TortoiseBots::world::PoolPurgeCommand::Invalid)
+            return Fail(handler, "usage: `.tb pool purge` (a read-only preview) or `.tb pool purge confirm`.");
+        bool const confirm = command == TortoiseBots::world::PoolPurgeCommand::Confirm;
+        if (confirm && !handler->HasPermission(rbac::RBAC_PERM_COMMAND_ACCOUNT_DELETE))
+            return Fail(handler, "`.tb pool purge confirm` deletes characters: it needs the permission of `.account delete`. `.tb pool purge` alone is the preview.");
+        TortoiseBots::pool::Reset::PurgeReport const report = confirm
+            ? TortoiseBots::pool::Reset::StartPurge()
+            : TortoiseBots::pool::Reset::PreviewPurge();
+        for (std::string const& line : TortoiseBots::world::CappedPoolPurgeLines(report.lines))
+            handler->PSendSysMessage("TortoiseBots: %s", line.c_str());
+        if (!report.poolOn || !report.clear)
+        {
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        if (confirm)
+            handler->PSendSysMessage("TortoiseBots: purge started: %u pool character(s) will be deleted, one per world tick; accounts and player characters are kept. The pool stays paused until `.tb pool start`.",
+                report.targets);
         return true;
     }
 

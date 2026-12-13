@@ -62,6 +62,15 @@ namespace ai
 	SPELL_ACTION(CastHolyShockAction, "holy shock");
 	HEAL_PARTY_ACTION_E(CastHolyShockOnPartyAction, "holy shock", 25, HealManaEfficiency::LOW);
 
+	// Aimed at the bot: Holy Shock heals a friendly target, so this heals
+	// instead of damaging the current enemy target.
+	class CastHolyShockOnSelfAction : public CastHealingSpellAction
+	{
+	public:
+		CastHolyShockOnSelfAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "holy shock") {}
+		std::string getName() override { return "holy shock on self"; }
+	};
+
 	// Holy talent setup casts on the group's tank: Light's Vigil makes the
 	// next Holy Shock on that ally cooldown-free, Oath of Light raises the
 	// paladin's Holy Light and Flash of Light on the sworn ally.
@@ -648,6 +657,35 @@ namespace ai
     {
     public:
         CastFlashOfLightOnPartyAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "flash of light", 15, HealManaEfficiency::HIGH) {}
+    };
+
+    // Daybreak heals name the buffed member directly: the "party member to
+    // heal" pick can be somebody else, wasting the boosted heal.
+    class CastHolyLightOnDaybreakAction : public HealPartyMemberAction
+    {
+    public:
+        CastHolyLightOnDaybreakAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "holy light", 50, HealManaEfficiency::MEDIUM) {}
+        std::string getName() override { return "holy light on daybreak"; }
+    protected:
+        std::string GetTargetName() override { return "party member with daybreak"; }
+    };
+
+    class CastFlashOfLightOnDaybreakAction : public HealPartyMemberAction
+    {
+    public:
+        CastFlashOfLightOnDaybreakAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "flash of light", 15, HealManaEfficiency::HIGH) {}
+        std::string getName() override { return "flash of light on daybreak"; }
+    protected:
+        std::string GetTargetName() override { return "party member with daybreak"; }
+    };
+
+    class CastHolyShockOnDaybreakAction : public HealPartyMemberAction
+    {
+    public:
+        CastHolyShockOnDaybreakAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "holy shock", 25, HealManaEfficiency::LOW) {}
+        std::string getName() override { return "holy shock on daybreak"; }
+    protected:
+        std::string GetTargetName() override { return "party member with daybreak"; }
     };
 
     class CastLayOnHandsAction : public CastHealingSpellAction

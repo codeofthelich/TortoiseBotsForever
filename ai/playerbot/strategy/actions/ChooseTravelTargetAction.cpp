@@ -2540,6 +2540,7 @@ namespace
             return -1;
 
         facts.freeBot = sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster();
+        facts.inGroup = bot->GetGroup() != nullptr;
         facts.alive = bot->IsAlive();
         facts.inWorld = bot->IsInWorld();
         facts.beingTeleported = bot->IsBeingTeleported();

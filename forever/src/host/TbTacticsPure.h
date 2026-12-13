@@ -7,7 +7,7 @@
 #pragma once
 
 #include "ai/playerbot/policy/combat/CcPermissionPolicy.h"
-#include "runtime/DungeonRunPolicy.h"
+#include "runtime/RunCcTable.h"
 
 #include <cctype>
 #include <cstddef>
