@@ -422,6 +422,7 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f, bo
     f.rescueReadX = x;
     f.rescueReadY = y;
     f.rescueReadZ = z;
+    f.rescueReadGate = loneTrashGate;
 }
 
 // The flee chase's pack read (Run::fleeScanWanted): the living, not friendly creatures within kFleeScanYd of the

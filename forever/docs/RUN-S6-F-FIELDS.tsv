@@ -77,6 +77,7 @@ rescueRead	2169	A	filled	2	the rescue's own point read, only while the run asks 
 rescueReadX	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
 rescueReadY	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
 rescueReadZ	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
+rescueReadGate	2413	A	filled	1	the read is the resume gate's own (Run::rescueScanGate, fx::DropLoneTrash): the stand guards refuse it and ask for a full read of the stand (RescueLiveReachFull)
 rescueReach	2171	A	filled	2	the hostile units the rescue read found, each with its handle, entry, position and aggro reach (ReadRescueFacts)
 fetchReach	1715	no	skipped	2	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 fetchSpots	1716	no	skipped	8	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands

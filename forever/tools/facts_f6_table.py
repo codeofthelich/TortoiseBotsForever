@@ -35,7 +35,7 @@ put("walkBackRescue joinerCeiling aggroWalkRing pullStand standClearance standDi
 put("autoCc autoCcAbove autoCcRisky", C, "PlayerbotAIConfig (DungeonRunAutoCc/Above/Risky), copied once per read; the risky families only with DungeonRunAutoCc on")
 put("leadTargetGuid", F, "the lead bot's selected target as a guid handle, read when the automatic crowd control is on")
 put("bossTacticNoCc", C, "the map's kill_first and linked_death entries (ai::GetBossTactics().NoCcEntries), read when the automatic crowd control is on")
-put("rescueRead rescueReadX rescueReadY rescueReadZ rescueReach", F, "the rescue's own point read (ReadRescueFacts): a point grid search of the hostile creatures within kRescueScanYd, their aggro reach at the party's lowest level; read only on the tick the run asks")
+put("rescueRead rescueReadX rescueReadY rescueReadZ rescueReadGate rescueReach", F, "the rescue's own point read (ReadRescueFacts): a point grid search of the hostile creatures within kRescueScanYd, their aggro reach at the party's lowest level; read only on the tick the run asks")
 put("teleportReturnYd reviveHoldYd dryWalk rezHold lootFfaOn", X, "forced off: the teleport return and the revive stand-still hold are GM powers, the dry walk has no reader")
 put("standPullPreCc totemFocus auraGatedTargets packFocusSparesTacticUnits", X, "forced off whatever the conf says: the readers of these features (pre-pull crowd control, totems, the aura-gated skip) are not ported")
 put("engagedUnits engagedRead staleCombat anyInCombat leadInCombat", F, "Unit::getAttackers Unit.h:749, GetVictim :743, IsInCombat :1075 of the bots and their pets")
