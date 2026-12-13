@@ -1,5 +1,8 @@
 
 #include "playerbot/playerbot.h"
+
+#include <ctime>
+
 #include "host/TbGuidKey.h"
 #include "host/TbItemCast.h"
 #include "host/TbSpellChains.h"
@@ -13,6 +16,7 @@
 #include "host/run/TbRunPlan.h"
 #include "playerbot/RaidTankHealing.h"
 #include "playerbot/GroupBuffPolicy.h"
+#include "playerbot/policy/item/MissingReagentPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/WandPolicy.h"
@@ -40,6 +44,7 @@
 #include <utility>
 
 using namespace ai;
+using namespace TortoiseBots::MissingReagent;
 
 namespace
 {
@@ -50,9 +55,10 @@ namespace
 // shape is EnemyAreaOf (EnemyAreaSpell.h), the same helper the running
 // channel's cancel reads: caster-centred areas and cones use the caster (a
 // cone is checked as a full circle), ground/dest areas and chains the spell
-// target. The crowd-controlled scan is CcGuard::BreakableCcInArea, which reads
-// "possible targets no los": a mob under CC carries no threat and is missing
-// from "attackers", so the start guard must not see less than the cancel does.
+// target. CcGuard::AreaSpellBlocked then applies the one verdict every area
+// guard shares (it reads "possible targets no los" too: a mob under CC
+// carries no threat and is missing from "attackers", so the start guard must
+// not see less than the cancel does).
 bool BreaksCcInArea(PlayerbotAI* ai, Player* bot, SpellInfo const* info, Unit* spellTarget)
 {
     if (!info || !spellTarget)
@@ -66,13 +72,8 @@ bool BreaksCcInArea(PlayerbotAI* ai, Player* bot, SpellInfo const* info, Unit* s
     // Instant areas and chains spare a held mark too (CcAreaSpellBlocked):
     // build 13 had the tank on the Moon mob inside its hold.
     WorldObject* const center = atTarget ? static_cast<WorldObject*>(spellTarget) : bot;
-    // `.tb ignore`: no area spell goes out near a listed mob: within the
-    // ignore radius of the bot, or within the blast plus that radius of it.
     CcGuard ccGuard(ai);
-    if (ccGuard.IgnoredMobNear(center, radius))
-        return true;
-    return ccGuard.BreakableCcInArea(info, spellTarget) ||
-        ccGuard.ProtectedEnemyNear(center, radius, true);
+    return ccGuard.AreaSpellBlocked(center, radius, info);
 }
 
 // The spell on a live cast bar (preparing or channeling), 0 when none. A
@@ -111,6 +112,7 @@ uint32 const BUFF_RETRY_COOLDOWN = 3;
 uint32 const GREATER_BUFF_RETRY_COOLDOWN = 60;
 // Seconds between two "SelfBuff" telemetry rows for the same bot and spell.
 uint32 const SELF_BUFF_EVENT_INTERVAL = 10;
+
 // Mana floors live in ai::BuffManaFloor (GroupBuffPolicy.h): 40/70 pool,
 // 20/40 with a real player master.
 
@@ -912,6 +914,42 @@ bool BuffOnPartyAction::isUseful()
 bool CastBuffSpellAction::Execute(Event& event)
 {
     Unit* const target = GetTarget();
+
+    // A buff the bot can never pay for would retry forever without a word: name the first missing reagent to the
+    // master out of combat, once per bot, spell and reagent, again after ten minutes or straight away when a
+    // different reagent is the short one. In combat the buff just fails silently.
+    if (!ai->HasCheat(BotCheatMask::item) && !bot->IsInCombat())
+    {
+        SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
+        // The core waives the reagent cost for some casts (preparation, Reagent Economy perk): then the cast runs as usual.
+        if (buffInfo && !bot->CanNoReagentCast(buffInfo))
+        {
+            ReagentNeed needs[MAX_SPELL_REAGENTS];
+            std::size_t count = 0;
+            for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+            {
+                if (buffInfo->ReagentCount[i] <= 0 || buffInfo->Reagent[i] <= 0)
+                    continue;
+                uint32 const itemId = uint32(buffInfo->Reagent[i]);
+                needs[count++] = ReagentNeed{ itemId, uint32(buffInfo->ReagentCount[i]), bot->GetItemCount(itemId) };
+            }
+            ReagentNeed const missing = FirstMissing(needs, count);
+            if (IsMissing(missing))
+            {
+                if (Player* master = ai->GetMaster())
+                    if (SharedTellThrottle().Due(bot->GetGUID().GetCounter(), GetSpellID(), missing.itemId,
+                            time(nullptr)))
+                        if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(missing.itemId))
+                        {
+                            std::ostringstream out;
+                            out << "I cannot keep up " << ChatHelper::formatSpell(buffInfo) << ": missing "
+                                << DescribeNeed(missing, ChatHelper::formatItem(proto).c_str());
+                            ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
+                        }
+                return false;
+            }
+        }
+    }
 
     if (!CastSpellAction::Execute(event))
         return false;

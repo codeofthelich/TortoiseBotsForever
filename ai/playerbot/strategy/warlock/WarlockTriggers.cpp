@@ -4,6 +4,7 @@
 #include "WarlockTriggers.h"
 #include "../generic/ClassChoicePolicy.h"
 #include "WarlockActions.h"
+#include "WarlockCurseOrder.h"
 #include "WarlockPetTaunt.h"
 #include "playerbot/strategy/values/PossibleAttackTargetsValue.h"
 #include "WarlockSpreadTargeting.h"
@@ -141,38 +142,17 @@ bool SiphonLifeTrigger::IsActive()
 
 namespace
 {
-// The curse the saved `.bot choice` order wants, as its spell name; empty
-// on auto or when the bot no longer knows it (respec falls back to auto).
-// Doom keeps no sanity rules here: if ordered, it is cast.
-std::string OrderedCurseFor(PlayerbotAI* ai)
-{
-    std::string const stored =
-        ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", "choice curse")->Get();
-    if (stored.empty() || stored == "auto")
-        return std::string();
-    std::string const want = stored == "elements" ? "curse of the elements" : "curse of " + stored;
-    static const char* const known[] = {
-        "curse of agony", "curse of the elements", "curse of shadow", "curse of recklessness",
-        "curse of weakness", "curse of tongues", "curse of doom", "curse of exhaustion"
-    };
-    for (const char* curse : known)
-        if (want == curse)
-            return ai->HasSpell(want) ? want : std::string();
-    return std::string();
-}
-
-// A curse row fires when nothing is ordered (today's behaviour), when it
-// is the ordered curse (replacing the automatic pick, even beside a chat
-// "curse ..." row for another curse), or when its own chat "curse ..."
-// manual row is set. `no curse` only means "nothing to do" with no order.
-bool ChoiceCurseRowActive(PlayerbotAI* ai, char const* row, char const* manual)
+// A curse row fires when nothing is ordered (today's behaviour), when it is
+// the effective order, or when its own manual row names a curse in the other
+// slot. The saved order beats a stale row for the same slot, and this is the
+// same resolution the slot guard and the cap exception ask, so the two cannot
+// swap one aura back and forth.
+bool ChoiceCurseRowActive(PlayerbotAI* ai, char const* row, bool manual)
 {
     std::string const ordered = OrderedCurseFor(ai);
     if (ordered.empty())
         return true;
-    if (ordered == row)
-        return true;
-    return ai->HasStrategy(manual, BotState::BOT_STATE_COMBAT);
+    return TortoiseBots::WarlockCurseIsPlayerOrdered(ordered, row, manual);
 }
 
 } // namespace
@@ -188,7 +168,8 @@ std::string ChoiceCurseTrigger::getName() { return "choice curse " + spell; }
 
 bool CurseOfAgonyTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of agony", "curse agony"))
+    if (!ChoiceCurseRowActive(ai, "curse of agony",
+            CurseManualRowActive(ai, "curse of agony")))
         return false;
     if (AI_VALUE2(uint8, "health", "current target") <= 20)
         return false;
@@ -222,12 +203,11 @@ Value<Unit*>* ImmolateOnAttackerTrigger::GetTargetValue()
 
 bool CurseOfTheElementsTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of the elements", "curse elements"))
+    if (!ChoiceCurseRowActive(ai, "curse of the elements", CurseElementsManual(ai)))
         return false;
-    // An order or the manual "curse elements" row is a player order, so the
-    // life gate never silences it.
-    bool const playerOrdered = !OrderedCurseFor(ai).empty() ||
-        ai->HasStrategy("curse elements", BotState::BOT_STATE_COMBAT);
+    // An order or the manual Elements row (its `curse shadow` alias too) is a
+    // player order, so the life gate never silences it.
+    bool const playerOrdered = CurseElementsOrdered(ai);
     if (!playerOrdered && !WarlockDotTargetAllowed(ai, GetTarget(), false, true))
         return false;
     return DebuffTrigger::IsActive();
@@ -235,17 +215,53 @@ bool CurseOfTheElementsTrigger::IsActive()
 
 bool CurseOfTheElementsOnAttackerTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of the elements", "curse elements"))
+    if (!ChoiceCurseRowActive(ai, "curse of the elements", CurseElementsManual(ai)))
         return false;
     return DebuffOnAttackerTrigger::IsActive();
 }
 
 Value<Unit*>* CurseOfTheElementsOnAttackerTrigger::GetTargetValue()
 {
-    // The manual order lifts the health line only; the raid cap still holds.
-    bool const manual = ai->HasStrategy("curse elements", BotState::BOT_STATE_COMBAT) ||
-        OrderedCurseFor(ai) == "curse of the elements";
+    // The player's order lifts the health line only; the raid cap still holds.
+    bool const manual = CurseElementsOrdered(ai);
     return context->GetValue<Unit*>(manual ? "warlock spread attacker manual" : "warlock spread attacker", spell);
+}
+
+// A curse spread row fires only for the effective order: a stale manual row
+// must not queue its curse on a secondary attacker beside the saved order.
+bool CurseOfAgonyOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of agony", CurseManualRowActive(ai, "curse of agony")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfDoomOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of doom", CurseManualRowActive(ai, "curse of doom")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfRecklessnessOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of recklessness", CurseManualRowActive(ai, "curse of recklessness")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfWeaknessOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of weakness", CurseManualRowActive(ai, "curse of weakness")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfTonguesOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of tongues", CurseManualRowActive(ai, "curse of tongues")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
 }
 
 // Out-of-combat tap discipline (review pr-593): the OOC rows beat food/drink
@@ -324,46 +340,43 @@ bool DrainSoulTrigger::IsActive()
 
 bool CurseOfDoomTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of doom", "curse doom"))
+    if (!ChoiceCurseRowActive(ai, "curse of doom",
+            CurseManualRowActive(ai, "curse of doom")))
         return false;
     return DebuffTrigger::IsActive();
 }
 
 bool CurseOfRecklessnessTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of recklessness", "curse recklessness"))
+    if (!ChoiceCurseRowActive(ai, "curse of recklessness",
+            CurseManualRowActive(ai, "curse of recklessness")))
         return false;
     return DebuffTrigger::IsActive();
 }
 
 bool CurseOfWeaknessTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of weakness", "curse weakness"))
+    if (!ChoiceCurseRowActive(ai, "curse of weakness",
+            CurseManualRowActive(ai, "curse of weakness")))
         return false;
     return DebuffTrigger::IsActive();
 }
 
 bool CurseOfTonguesTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of tongues", "curse tongues"))
-        return false;
-    return DebuffTrigger::IsActive();
-}
-
-bool CurseOfShadowTrigger::IsActive()
-{
-    if (!ChoiceCurseRowActive(ai, "curse of shadow", "curse shadow"))
+    if (!ChoiceCurseRowActive(ai, "curse of tongues",
+            CurseManualRowActive(ai, "curse of tongues")))
         return false;
     return DebuffTrigger::IsActive();
 }
 
 bool CurseOfExhaustionSnareTrigger::IsActive()
 {
-    // The manual "curse exhaustion" row fires as today; the saved order
-    // casts through the same chassis and must not let the row fire for any
-    // other reason (the snare target exists in most fights).
-    if (!ai->HasStrategy("curse exhaustion", BotState::BOT_STATE_COMBAT) &&
-        OrderedCurseFor(ai) != "curse of exhaustion")
+    // The manual "curse exhaustion" row fires as today, unless a saved order
+    // for another curse in the same slot overrides it; the saved order casts
+    // through the same chassis and must not let the row fire for any other
+    // reason (the snare target exists in most fights).
+    if (!CurseCastPlayerOrdered(ai, "curse of exhaustion"))
         return false;
     return SnareTargetTrigger::IsActive();
 }
@@ -373,11 +386,9 @@ bool NoCurseTrigger::IsActive()
 	if (!ai->HasSpell("curse of agony") &&
 		!ai->HasSpell("curse of doom") &&
 		!ai->HasSpell("curse of recklessness") &&
-		!ai->HasSpell("curse of shadow") &&
 		!ai->HasSpell("curse of the elements") &&
 		!ai->HasSpell("curse of weakness") &&
-		!ai->HasSpell("curse of tongues") &&
-		!ai->HasSpell("curse of exhaustion"))
+		!ai->HasSpell("curse of tongues"))
 		return false;
 
 	Unit* target = GetTarget();
@@ -392,7 +403,6 @@ bool NoCurseTrigger::IsActive()
 		return !ai->HasAura("curse of agony", target, false, true) &&
 			   !ai->HasAura("curse of doom", target, false, true) &&
 			   !ai->HasAura("curse of recklessness", target, false, true) &&
-			   !ai->HasAura("curse of shadow", target, false, true) &&
 			   !ai->HasAura("curse of the elements", target, false, true) &&
 			   !ai->HasAura("curse of weakness", target, false, true) &&
 			   !ai->HasAura("curse of tongues", target, false, true) &&
@@ -403,30 +413,12 @@ bool NoCurseTrigger::IsActive()
 
 namespace
 {
-// True while any curse sits on the target, anyone-sees (checkIsOwner=false):
-// one curse per target in this core, so a groupmate's curse covers the slot.
-// The caster's OWN curse: the core keeps one curse per warlock per target,
-// so a second warlock may add a different curse beside the first one.
-bool HasMyCurse(PlayerbotAI* ai, Unit* target)
-{
-    static const char* const curses[] = {
-        "curse of agony", "curse of doom", "curse of recklessness", "curse of shadow",
-        "curse of the elements", "curse of weakness", "curse of tongues", "curse of exhaustion"
-    };
-    if (!target)
-        return false;
-    for (const char* curse : curses)
-        if (ai->HasAura(curse, target, false, true))
-            return true;
-    return false;
-}
-
 // The spread's "this attacker already wears my curse" test. It reads the same
-// slot as HasMyCurse, plus the Destruction Bane of Havoc: on Forever the Bane
+// slot as HasMyCurseOn, plus the Destruction Bane of Havoc: on Forever the Bane
 // is a curse there, so the Agony spread must not replace it.
 bool SpreadCurseOnAttacker(PlayerbotAI* ai, Unit* attacker)
 {
-    if (HasMyCurse(ai, attacker))
+    if (HasMyCurseOn(ai, attacker))
         return true;
     // Own aura only: another warlock's Bane does not occupy this bot's slot.
     return ai->HasAura(HAVOC_AURA_ID, attacker, true);
@@ -442,17 +434,7 @@ bool CurseOfRecklessnessRaidTrigger::IsActive()
     // Raid utility: worth the curse slot at any target health.
     if (!WarlockDotTargetAllowed(ai, GetTarget(), false, true))
         return false;
-    return DebuffTrigger::IsActive() && !HasMyCurse(ai, GetTarget());
-}
-
-bool CurseOfShadowRaidTrigger::IsActive()
-{
-    if (!OrderedCurseFor(ai).empty())
-        return false;
-    // Raid utility: worth the curse slot at any target health.
-    if (!WarlockDotTargetAllowed(ai, GetTarget(), false, true))
-        return false;
-    return DebuffTrigger::IsActive() && !HasMyCurse(ai, GetTarget());
+    return DebuffTrigger::IsActive() && !HasMyCurseOn(ai, GetTarget());
 }
 
 bool NoCurseOnAttackerTrigger::IsActive()
@@ -463,11 +445,9 @@ bool NoCurseOnAttackerTrigger::IsActive()
 	if (!ai->HasSpell("curse of agony") &&
 		!ai->HasSpell("curse of doom") &&
 		!ai->HasSpell("curse of recklessness") &&
-		!ai->HasSpell("curse of shadow") &&
 		!ai->HasSpell("curse of the elements") &&
 		!ai->HasSpell("curse of weakness") &&
-		!ai->HasSpell("curse of tongues") &&
-		!ai->HasSpell("curse of exhaustion"))
+		!ai->HasSpell("curse of tongues"))
 		return false;
 
     // The Agony spread is a spread row too: a raid keeps at most two extra

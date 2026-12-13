@@ -1286,6 +1286,7 @@ public:
     // 0 (default): the run's moves keep the liquid rule (deep water pauses). 1: a run-issued move, pull or boss point over
     // deep water swims at the surface (DungeonRunPolicy.h MoveMaySwim, BotSwimPolicy.h SwimGoalZ), and the route is judged
     // by the swim rule (TbRunLiquid.h): water and ocean pass, lava, dark water or a damaging liquid still refuse.
+    // TBF #1032: read through ai::DungeonRunSwimOn(mapId), which is also on for a map whose plan flags a row as deep water.
     bool dungeonRunSwim;
     // A member a run brings back from farther than this is teleported with its combat dropped (0: the old summon).
     float runTeleportReturnYd;

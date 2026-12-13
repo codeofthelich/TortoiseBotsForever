@@ -666,6 +666,10 @@ namespace ai
 
     protected:
         bool HasMaxDebuffs();
+        // A row whose cast replaces a debuff in place (one curse per caster)
+        // keeps the count flat and may go through at the cap; a row that adds
+        // one stays capped.
+        virtual bool IgnoresDebuffCap() { return false; }
     };
 
     class DebuffOnAttackerTrigger : public DebuffTrigger

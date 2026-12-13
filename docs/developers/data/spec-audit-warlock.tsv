@@ -94,7 +94,6 @@ destruction	spell	create soulstone	yes	trainer level 18	ai/playerbot/strategy/wa
 destruction	spell	create spellstone	yes	trainer level 36	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:129
 destruction	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:639
 destruction	spell	curse of recklessness	yes	trainer level 14	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:426
-destruction	spell	curse of shadow	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:429
 destruction	spell	curse of the elements	yes	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:393
 destruction	spell	death coil	yes	trainer level 42	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:404
 destruction	spell	demon armor	yes	trainer level 20	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:291
@@ -141,7 +140,7 @@ affliction	build	tb 354	replaced	rank 1; forever 1022; matched_by position-custo
 affliction	build	tb 322	replaced	rank 5; forever 941; matched_by spell	forever/data/waterys/talents-detail.csv:410
 affliction	build	tb 324	replaced	rank 5; forever 943; matched_by spell	forever/data/waterys/talents-detail.csv:411
 affliction	build	tb 327	replaced	rank 1; forever 963; matched_by spell	forever/data/waterys/talents-detail.csv:412
-affliction	build	105917 Pandemic	forever-only	aotc 60: 98.9%	forever/data/waterys/talent-builds.csv:402
+affliction	build	105917 Pandemic	forever-only	aotc 60: 98.9% (replaces TB 340 Resilient Shadows: -5%/rank Affliction dispel chance; no Forever dispel node)	forever/data/waterys/talent-builds.csv:402
 affliction	build	110876 Malevolence	forever-only	aotc 60: 97%	forever/data/waterys/talent-builds.csv:404
 affliction	build	105909 Wrack	forever-only	aotc 60: 93.7%	forever/data/waterys/talent-builds.csv:408
 affliction	build	1061 Amplify Curse	forever-only	aotc 60: 77%	forever/data/waterys/talent-builds.csv:410
@@ -168,7 +167,7 @@ demonology	build	tb 369	replaced	rank 3; forever 1283; matched_by row-custom	for
 demonology	build	tb 370	kept	rank 5; forever 1244; matched_by spell	forever/data/waterys/talents-detail.csv:428
 demonology	build	tb 371	kept	rank 3; forever 1244; matched_by position-custom	forever/data/waterys/talents-detail.csv:429
 demonology	build	tb 372	kept	rank 1; forever 1282; matched_by spell	forever/data/waterys/talents-detail.csv:430
-demonology	build	105899 Demonic Energies	forever-only	aotc 60: 99.1%	forever/data/waterys/talent-builds.csv:417
+demonology	build	105899 Demonic Energies	forever-only	aotc 60: 99.1% (replaces TB 364 Improved Stones: +25%/rank stone effect; no Forever stone node)	forever/data/waterys/talent-builds.csv:417
 demonology	build	1243 Improved Sayaad	forever-only	aotc 60: 53.6%	forever/data/waterys/talent-builds.csv:421
 demonology	build	105896 Demonic Brand	forever-only	aotc 60: 97.7%	forever/data/waterys/talent-builds.csv:422
 demonology	build	105893 Demonic Knowledge	forever-only	aotc 60: 99.7%	forever/data/waterys/talent-builds.csv:425
@@ -194,7 +193,7 @@ destruction	build	tb 334	kept	rank 1; forever 967; matched_by spell	forever/data
 destruction	build	tb 335	replaced	rank 5; forever 966; matched_by spell	forever/data/waterys/talents-detail.csv:446
 destruction	build	tb 336	replaced	rank 1; forever 968; matched_by spell	forever/data/waterys/talents-detail.csv:447
 destruction	build	105880 Conflagrate	forever-only	aotc 60: 97.8%	forever/data/waterys/talent-builds.csv:439
-destruction	build	965 Agonizing Flames	forever-only	aotc 60: 97.6%	forever/data/waterys/talent-builds.csv:440
+destruction	build	965 Agonizing Flames	forever-only	aotc 60: 97.6% (replaces TB 323 Demonic Swiftness: faster Imp Firebolt and Succubus Lash of Pain; no Destruction pet node)	forever/data/waterys/talent-builds.csv:440
 destruction	build	105877 Fire and Brimstone	forever-only	aotc 60: 88.6%	forever/data/waterys/talent-builds.csv:441
 destruction	build	105876 Bane of Havoc	forever-only	aotc 60: 89.9%	forever/data/waterys/talent-builds.csv:442
 destruction	build	105875 Shadow and Flame	forever-only	aotc 60: 96.6%	forever/data/waterys/talent-builds.csv:443
@@ -205,134 +204,122 @@ destruction	build	1242 Fel Vitality	forever-only	aotc 60: 55.3%	forever/data/wat
 destruction	build	105902 Demonic Aegis	forever-only	aotc 60: 55.1%	forever/data/waterys/talent-builds.csv:449
 destruction	build	1281 Demonic Sacrifice	forever-only	aotc 60: 54.3%	forever/data/waterys/talent-builds.csv:450
 affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
-affliction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:540
-affliction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
-affliction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
-affliction	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:118
-affliction	condition	HasSpell("corruption")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:123
-affliction	condition	HasSpell(want)	unread	the regex cannot read want	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:160
-affliction	condition	HasAura("food", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:259
-affliction	condition	HasAura("drink", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:259
-affliction	condition	HasSpell("life tap")	live	trainer level 6	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:264
-affliction	condition	HasSpell("drain soul")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:306
-affliction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:373
-affliction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:374
-affliction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:375
-affliction	condition	HasSpell("curse of shadow")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:376
-affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:377
-affliction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:378
-affliction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:379
-affliction	condition	HasSpell("curse of exhaustion")	dead-all	talent node the build does not take (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:380
-affliction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:463
-affliction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:464
-affliction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:465
-affliction	condition	HasSpell("curse of shadow")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:466
-affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:467
-affliction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:468
-affliction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:469
-affliction	condition	HasSpell("curse of exhaustion")	dead-all	talent node the build does not take (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:470
-affliction	condition	HasSpell(18788)	live	spell id 18788 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:611
-affliction	condition	HasAura(18789, bot)	dead-all	spell id 18789 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:612
-affliction	condition	HasAura(18790, bot)	dead-all	spell id 18790 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:613
-affliction	condition	HasAura(18791, bot)	dead-all	spell id 18791 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:614
-affliction	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:615
-affliction	condition	HasSpell(19028)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
-affliction	condition	HasAura(19028, bot)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
-affliction	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:654
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:737
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:782
-affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:824
+affliction	condition	HasAura("soul link", bot)	dead	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockActions.h:398
+affliction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:571
+affliction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
+affliction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
+affliction	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:119
+affliction	condition	HasSpell("corruption")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:124
+affliction	condition	HasAura("food", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:275
+affliction	condition	HasAura("drink", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:275
+affliction	condition	HasSpell("life tap")	live	trainer level 6	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:280
+affliction	condition	HasSpell("drain soul")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:322
+affliction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:386
+affliction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:387
+affliction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:388
+affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:389
+affliction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:390
+affliction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:391
+affliction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:445
+affliction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:446
+affliction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:447
+affliction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:448
+affliction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:449
+affliction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:450
+affliction	condition	HasSpell(18788)	live	spell id 18788 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:591
+affliction	condition	HasAura(18789, bot)	dead-all	spell id 18789 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:592
+affliction	condition	HasAura(18790, bot)	dead-all	spell id 18790 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:593
+affliction	condition	HasAura(18791, bot)	dead-all	spell id 18791 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:594
+affliction	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:595
+affliction	condition	HasSpell(19028)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:603
+affliction	condition	HasAura(19028, bot)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:603
+affliction	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:634
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:715
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:716
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:717
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:759
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:760
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:761
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:762
+affliction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:804
 demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
-demonology	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:540
-demonology	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
-demonology	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
-demonology	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:118
-demonology	condition	HasSpell("corruption")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:123
-demonology	condition	HasSpell(want)	unread	the regex cannot read want	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:160
-demonology	condition	HasAura("food", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:259
-demonology	condition	HasAura("drink", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:259
-demonology	condition	HasSpell("life tap")	live	trainer level 6	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:264
-demonology	condition	HasSpell("drain soul")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:306
-demonology	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:373
-demonology	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:374
-demonology	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:375
-demonology	condition	HasSpell("curse of shadow")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:376
-demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:377
-demonology	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:378
-demonology	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:379
-demonology	condition	HasSpell("curse of exhaustion")	dead-all	talent node the build does not take (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:380
-demonology	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:463
-demonology	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:464
-demonology	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:465
-demonology	condition	HasSpell("curse of shadow")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:466
-demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:467
-demonology	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:468
-demonology	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:469
-demonology	condition	HasSpell("curse of exhaustion")	dead-all	talent node the build does not take (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:470
-demonology	condition	HasSpell(18788)	live	spell id 18788 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:611
-demonology	condition	HasAura(18789, bot)	dead-all	spell id 18789 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:612
-demonology	condition	HasAura(18790, bot)	dead-all	spell id 18790 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:613
-demonology	condition	HasAura(18791, bot)	dead-all	spell id 18791 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:614
-demonology	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:615
-demonology	condition	HasSpell(19028)	live	spell id 19028 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
-demonology	condition	HasAura(19028, bot)	live	spell id 19028 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
-demonology	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:654
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:737
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:782
-demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:824
+demonology	condition	HasAura("soul link", bot)	live	talent node is in the build	ai/playerbot/strategy/warlock/WarlockActions.h:398
+demonology	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:571
+demonology	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
+demonology	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
+demonology	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:119
+demonology	condition	HasSpell("corruption")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:124
+demonology	condition	HasAura("food", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:275
+demonology	condition	HasAura("drink", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:275
+demonology	condition	HasSpell("life tap")	live	trainer level 6	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:280
+demonology	condition	HasSpell("drain soul")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:322
+demonology	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:386
+demonology	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:387
+demonology	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:388
+demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:389
+demonology	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:390
+demonology	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:391
+demonology	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:445
+demonology	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:446
+demonology	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:447
+demonology	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:448
+demonology	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:449
+demonology	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:450
+demonology	condition	HasSpell(18788)	live	spell id 18788 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:591
+demonology	condition	HasAura(18789, bot)	dead-all	spell id 18789 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:592
+demonology	condition	HasAura(18790, bot)	dead-all	spell id 18790 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:593
+demonology	condition	HasAura(18791, bot)	dead-all	spell id 18791 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:594
+demonology	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:595
+demonology	condition	HasSpell(19028)	live	spell id 19028 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:603
+demonology	condition	HasAura(19028, bot)	live	spell id 19028 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:603
+demonology	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:634
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:715
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:716
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:717
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:759
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:760
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:761
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:762
+demonology	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:804
 destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp:383
-destruction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:540
-destruction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
-destruction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:56
-destruction	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:118
-destruction	condition	HasSpell("corruption")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:123
-destruction	condition	HasSpell(want)	unread	the regex cannot read want	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:160
-destruction	condition	HasAura("food", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:259
-destruction	condition	HasAura("drink", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:259
-destruction	condition	HasSpell("life tap")	live	trainer level 6	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:264
-destruction	condition	HasSpell("drain soul")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:306
-destruction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:373
-destruction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:374
-destruction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:375
-destruction	condition	HasSpell("curse of shadow")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:376
-destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:377
-destruction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:378
-destruction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:379
-destruction	condition	HasSpell("curse of exhaustion")	dead-all	talent node the build does not take (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:380
-destruction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:463
-destruction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:464
-destruction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:465
-destruction	condition	HasSpell("curse of shadow")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:466
-destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:467
-destruction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:468
-destruction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:469
-destruction	condition	HasSpell("curse of exhaustion")	dead-all	talent node the build does not take (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:470
-destruction	condition	HasSpell(18788)	live	spell id 18788 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:611
-destruction	condition	HasAura(18789, bot)	dead-all	spell id 18789 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:612
-destruction	condition	HasAura(18790, bot)	dead-all	spell id 18790 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:613
-destruction	condition	HasAura(18791, bot)	dead-all	spell id 18791 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:614
-destruction	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:615
-destruction	condition	HasSpell(19028)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
-destruction	condition	HasAura(19028, bot)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:623
-destruction	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:654
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:735
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:736
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:737
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:779
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:780
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:781
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:782
-destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:824
+destruction	condition	HasAura("soul link", bot)	dead	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockActions.h:398
+destruction	condition	HasAura("blood pact", bot)	live	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockActions.h:571
+destruction	condition	HasSpell("demon skin")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
+destruction	condition	HasSpell("demon armor")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:57
+destruction	condition	HasSpell(1122)	live	spell id 1122 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:119
+destruction	condition	HasSpell("corruption")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:124
+destruction	condition	HasAura("food", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:275
+destruction	condition	HasAura("drink", bot)	dead-all	not in class-spells for warlock (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:275
+destruction	condition	HasSpell("life tap")	live	trainer level 6	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:280
+destruction	condition	HasSpell("drain soul")	live	trainer level 10	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:322
+destruction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:386
+destruction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:387
+destruction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:388
+destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:389
+destruction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:390
+destruction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:391
+destruction	condition	HasSpell("curse of agony")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:445
+destruction	condition	HasSpell("curse of doom")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:446
+destruction	condition	HasSpell("curse of recklessness")	live	trainer level 14	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:447
+destruction	condition	HasSpell("curse of the elements")	live	trainer level 20	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:448
+destruction	condition	HasSpell("curse of weakness")	live	trainer level 4	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:449
+destruction	condition	HasSpell("curse of tongues")	live	trainer level 26	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:450
+destruction	condition	HasSpell(18788)	live	spell id 18788 is in a known row	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:591
+destruction	condition	HasAura(18789, bot)	dead-all	spell id 18789 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:592
+destruction	condition	HasAura(18790, bot)	dead-all	spell id 18790 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:593
+destruction	condition	HasAura(18791, bot)	dead-all	spell id 18791 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:594
+destruction	condition	HasAura(18792, bot)	dead-all	spell id 18792 is in no row the spec knows (no warlock spec knows it)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:595
+destruction	condition	HasSpell(19028)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:603
+destruction	condition	HasAura(19028, bot)	dead	spell id 19028 is in no row the spec knows	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:603
+destruction	condition	HasSpell(ChoiceSpell(CHOICE_PET, word))	unread	the regex cannot read ChoiceSpell(CHOICE_PET, word)	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:634
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:715
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:716
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:717
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_IMP_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_IMP_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:759
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:760
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_SUCCUBUS_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:761
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_FELHUNTER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:762
+destruction	condition	HasSpell(TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL)	unread	the regex cannot read TortoiseBots::WARLOCK_VOIDWALKER_SUMMON_SPELL	ai/playerbot/strategy/warlock/WarlockTriggers.cpp:804
 -	forever-only	aftermath	not-cast	sources line,talent; ids 18119;18120;18121;18122;18123	forever/data/spell-audit/class-spells.csv:1143
 -	forever-only	agonizing flames	not-cast	sources line,talent; ids 17927;17929;17930;17931;17932	forever/data/spell-audit/class-spells.csv:1144
 -	forever-only	apocalypse	not-cast	sources line,talent; ids 18096	forever/data/spell-audit/class-spells.csv:1146

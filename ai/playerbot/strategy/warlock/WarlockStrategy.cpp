@@ -662,7 +662,7 @@ void WarlockCursesStrategy::InitChoiceCurseTriggers(std::list<TriggerNode*>& tri
 {
     char const* const choiceCurses[] = {
         "curse of agony", "curse of the elements", "curse of weakness", "curse of tongues",
-        "curse of shadow", "curse of recklessness", "curse of doom", "curse of exhaustion"
+        "curse of recklessness", "curse of doom", "curse of exhaustion"
     };
     for (char const* curse : choiceCurses)
         triggers.push_back(new TriggerNode(

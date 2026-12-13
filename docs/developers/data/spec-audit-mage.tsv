@@ -2,84 +2,84 @@
 spec	kind	item	status	detail	source
 arcane	spell	arcane barrage	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:60
 arcane	spell	arcane blast	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:48
-arcane	spell	arcane brilliance	yes	kBookSpells at level <= 60	ai/playerbot/strategy/mage/MageStrategy.cpp:315
+arcane	spell	arcane brilliance	yes	kBookSpells at level <= 60	ai/playerbot/strategy/mage/MageStrategy.cpp:309
 arcane	spell	arcane explosion	yes	trainer level 14	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:197
-arcane	spell	arcane intellect	yes	trainer level 1	ai/playerbot/strategy/mage/MageStrategy.cpp:300
+arcane	spell	arcane intellect	yes	trainer level 1	ai/playerbot/strategy/mage/MageStrategy.cpp:294
 arcane	spell	arcane missiles	yes	trainer level 8	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:36
 arcane	spell	arcane power	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:293
 arcane	spell	arcane wrath	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:54
-arcane	spell	blink	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:80
+arcane	spell	blink	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:74
 arcane	spell	blizzard	yes	trainer level 20	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:185
-arcane	spell	conjure food	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:145
-arcane	spell	conjure water	yes	trainer level 4	ai/playerbot/strategy/mage/MageStrategy.cpp:141
-arcane	spell	counterspell	yes	trainer level 24	ai/playerbot/strategy/mage/MageStrategy.cpp:440
-arcane	spell	evocation	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:105
-arcane	spell	fire blast	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:112
-arcane	spell	fire ward	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:284
+arcane	spell	conjure food	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:139
+arcane	spell	conjure water	yes	trainer level 4	ai/playerbot/strategy/mage/MageStrategy.cpp:135
+arcane	spell	counterspell	yes	trainer level 24	ai/playerbot/strategy/mage/MageStrategy.cpp:434
+arcane	spell	evocation	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:99
+arcane	spell	fire blast	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:106
+arcane	spell	fire ward	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:278
 arcane	spell	flamestrike	yes	trainer level 16	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:189
-arcane	spell	frost nova	yes	trainer level 10	ai/playerbot/strategy/mage/MageStrategy.cpp:55
-arcane	spell	frost ward	yes	trainer level 22	ai/playerbot/strategy/mage/MageStrategy.cpp:288
+arcane	spell	frost nova	yes	trainer level 10	ai/playerbot/strategy/mage/MageStrategy.cpp:49
+arcane	spell	frost ward	yes	trainer level 22	ai/playerbot/strategy/mage/MageStrategy.cpp:282
 arcane	spell	frostbolt	yes	trainer level 4	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:86
-arcane	spell	ice armor	yes	trainer level 30	ai/playerbot/strategy/mage/MageStrategy.cpp:348
-arcane	spell	ice block	no-talent	talent node the build does not take	ai/playerbot/strategy/mage/MageStrategy.cpp:76
-arcane	spell	mage armor	yes	trainer level 34	ai/playerbot/strategy/mage/MageStrategy.cpp:366
-arcane	spell	mana shield	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:292
-arcane	spell	polymorph	yes	trainer level 8	ai/playerbot/strategy/mage/MageStrategy.cpp:448
+arcane	spell	ice armor	yes	trainer level 30	ai/playerbot/strategy/mage/MageStrategy.cpp:342
+arcane	spell	ice block	no-talent	talent node the build does not take	ai/playerbot/strategy/mage/MageStrategy.cpp:70
+arcane	spell	mage armor	yes	trainer level 34	ai/playerbot/strategy/mage/MageStrategy.cpp:360
+arcane	spell	mana shield	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:286
+arcane	spell	polymorph	yes	trainer level 8	ai/playerbot/strategy/mage/MageStrategy.cpp:442
 arcane	spell	presence of mind	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:297
 arcane	spell	pyroblast	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/ArcaneMageStrategy.cpp:72
-arcane	spell	remove curse	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/mage/MageStrategy.cpp:502
-fire	spell	arcane brilliance	yes	kBookSpells at level <= 60	ai/playerbot/strategy/mage/MageStrategy.cpp:315
+arcane	spell	remove lesser curse	yes	trainer level 18	ai/playerbot/strategy/mage/MageStrategy.cpp:496
+fire	spell	arcane brilliance	yes	kBookSpells at level <= 60	ai/playerbot/strategy/mage/MageStrategy.cpp:309
 fire	spell	arcane explosion	yes	trainer level 14	ai/playerbot/strategy/mage/FireMageStrategy.cpp:175
-fire	spell	arcane intellect	yes	trainer level 1	ai/playerbot/strategy/mage/MageStrategy.cpp:300
-fire	spell	blast wave	no-talent	talent node the build does not take	ai/playerbot/strategy/mage/FireMageStrategy.cpp:329
-fire	spell	blink	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:80
+fire	spell	arcane intellect	yes	trainer level 1	ai/playerbot/strategy/mage/MageStrategy.cpp:294
+fire	spell	blast wave	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/FireMageStrategy.cpp:329
+fire	spell	blink	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:74
 fire	spell	blizzard	yes	trainer level 20	ai/playerbot/strategy/mage/FireMageStrategy.cpp:170
 fire	spell	combustion	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/FireMageStrategy.cpp:279
-fire	spell	conjure food	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:145
-fire	spell	conjure water	yes	trainer level 4	ai/playerbot/strategy/mage/MageStrategy.cpp:141
-fire	spell	counterspell	yes	trainer level 24	ai/playerbot/strategy/mage/MageStrategy.cpp:440
-fire	spell	evocation	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:105
+fire	spell	conjure food	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:139
+fire	spell	conjure water	yes	trainer level 4	ai/playerbot/strategy/mage/MageStrategy.cpp:135
+fire	spell	counterspell	yes	trainer level 24	ai/playerbot/strategy/mage/MageStrategy.cpp:434
+fire	spell	evocation	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:99
 fire	spell	fire blast	yes	trainer level 6	ai/playerbot/strategy/mage/FireMageStrategy.cpp:40
-fire	spell	fire ward	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:284
+fire	spell	fire ward	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:278
 fire	spell	fireball	yes	trainer level 6	ai/playerbot/strategy/mage/FireMageStrategy.cpp:27
 fire	spell	flamestrike	yes	trainer level 16	ai/playerbot/strategy/mage/FireMageStrategy.cpp:179
-fire	spell	frost nova	yes	trainer level 10	ai/playerbot/strategy/mage/MageStrategy.cpp:55
-fire	spell	frost ward	yes	trainer level 22	ai/playerbot/strategy/mage/MageStrategy.cpp:288
+fire	spell	frost nova	yes	trainer level 10	ai/playerbot/strategy/mage/MageStrategy.cpp:49
+fire	spell	frost ward	yes	trainer level 22	ai/playerbot/strategy/mage/MageStrategy.cpp:282
 fire	spell	frostbolt	yes	trainer level 4	ai/playerbot/strategy/mage/FireMageStrategy.cpp:64
-fire	spell	ice armor	yes	trainer level 30	ai/playerbot/strategy/mage/MageStrategy.cpp:348
-fire	spell	ice block	no-talent	talent node the build does not take	ai/playerbot/strategy/mage/MageStrategy.cpp:76
-fire	spell	mage armor	yes	trainer level 34	ai/playerbot/strategy/mage/MageStrategy.cpp:366
-fire	spell	mana shield	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:292
-fire	spell	polymorph	yes	trainer level 8	ai/playerbot/strategy/mage/MageStrategy.cpp:448
+fire	spell	ice armor	yes	trainer level 30	ai/playerbot/strategy/mage/MageStrategy.cpp:342
+fire	spell	ice block	no-talent	talent node the build does not take	ai/playerbot/strategy/mage/MageStrategy.cpp:70
+fire	spell	mage armor	yes	trainer level 34	ai/playerbot/strategy/mage/MageStrategy.cpp:360
+fire	spell	mana shield	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:286
+fire	spell	polymorph	yes	trainer level 8	ai/playerbot/strategy/mage/MageStrategy.cpp:442
 fire	spell	pyroblast	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/FireMageStrategy.cpp:56
-fire	spell	remove curse	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/mage/MageStrategy.cpp:502
+fire	spell	remove lesser curse	yes	trainer level 18	ai/playerbot/strategy/mage/MageStrategy.cpp:496
 fire	spell	scorch	yes	trainer level 22	ai/playerbot/strategy/mage/FireMageStrategy.cpp:44
-frost	spell	arcane brilliance	yes	kBookSpells at level <= 60	ai/playerbot/strategy/mage/MageStrategy.cpp:315
+frost	spell	arcane brilliance	yes	kBookSpells at level <= 60	ai/playerbot/strategy/mage/MageStrategy.cpp:309
 frost	spell	arcane explosion	yes	trainer level 14	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:143
-frost	spell	arcane intellect	yes	trainer level 1	ai/playerbot/strategy/mage/MageStrategy.cpp:300
-frost	spell	blink	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:80
+frost	spell	arcane intellect	yes	trainer level 1	ai/playerbot/strategy/mage/MageStrategy.cpp:294
+frost	spell	blink	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:74
 frost	spell	blizzard	yes	trainer level 20	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:138
 frost	spell	cold snap	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:258
 frost	spell	cone of cold	yes	trainer level 26	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:147
-frost	spell	conjure food	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:145
-frost	spell	conjure water	yes	trainer level 4	ai/playerbot/strategy/mage/MageStrategy.cpp:141
-frost	spell	counterspell	yes	trainer level 24	ai/playerbot/strategy/mage/MageStrategy.cpp:440
-frost	spell	evocation	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:105
-frost	spell	fire blast	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:112
-frost	spell	fire ward	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:284
+frost	spell	conjure food	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:139
+frost	spell	conjure water	yes	trainer level 4	ai/playerbot/strategy/mage/MageStrategy.cpp:135
+frost	spell	counterspell	yes	trainer level 24	ai/playerbot/strategy/mage/MageStrategy.cpp:434
+frost	spell	evocation	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:99
+frost	spell	fire blast	yes	trainer level 6	ai/playerbot/strategy/mage/MageStrategy.cpp:106
+frost	spell	fire ward	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:278
 frost	spell	flamestrike	yes	trainer level 16	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:154
-frost	spell	frost nova	yes	trainer level 10	ai/playerbot/strategy/mage/MageStrategy.cpp:55
-frost	spell	frost ward	yes	trainer level 22	ai/playerbot/strategy/mage/MageStrategy.cpp:288
+frost	spell	frost nova	yes	trainer level 10	ai/playerbot/strategy/mage/MageStrategy.cpp:49
+frost	spell	frost ward	yes	trainer level 22	ai/playerbot/strategy/mage/MageStrategy.cpp:282
 frost	spell	frostbolt	yes	trainer level 4	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:11
-frost	spell	ice armor	yes	trainer level 30	ai/playerbot/strategy/mage/MageStrategy.cpp:348
+frost	spell	ice armor	yes	trainer level 30	ai/playerbot/strategy/mage/MageStrategy.cpp:342
 frost	spell	ice barrier	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:208
-frost	spell	ice block	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/MageStrategy.cpp:76
+frost	spell	ice block	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/MageStrategy.cpp:70
 frost	spell	ice lance	yes-talent	talent node is in the build	ai/playerbot/strategy/mage/FrostMageStrategy.cpp:27
-frost	spell	mage armor	yes	trainer level 34	ai/playerbot/strategy/mage/MageStrategy.cpp:366
-frost	spell	mana shield	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:292
-frost	spell	polymorph	yes	trainer level 8	ai/playerbot/strategy/mage/MageStrategy.cpp:448
-frost	spell	pyroblast	no-talent	talent node the build does not take	ai/playerbot/strategy/mage/MageStrategy.cpp:116
-frost	spell	remove curse	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/mage/MageStrategy.cpp:502
+frost	spell	mage armor	yes	trainer level 34	ai/playerbot/strategy/mage/MageStrategy.cpp:360
+frost	spell	mana shield	yes	trainer level 20	ai/playerbot/strategy/mage/MageStrategy.cpp:286
+frost	spell	polymorph	yes	trainer level 8	ai/playerbot/strategy/mage/MageStrategy.cpp:442
+frost	spell	pyroblast	no-talent	talent node the build does not take	ai/playerbot/strategy/mage/MageStrategy.cpp:110
+frost	spell	remove lesser curse	yes	trainer level 18	ai/playerbot/strategy/mage/MageStrategy.cpp:496
 arcane	build	tb 37	kept	rank 2; forever 74; matched_by spell	forever/data/waterys/talents-detail.csv:340
 arcane	build	tb 38	replaced	rank 3; forever 1650; matched_by spell	forever/data/waterys/talents-detail.csv:341
 arcane	build	tb 39	kept	rank 5; forever 80; matched_by spell	forever/data/waterys/talents-detail.csv:342
@@ -120,7 +120,7 @@ fire	build	tb 8	kept	rank 1; forever 29; matched_by spell	forever/data/waterys/t
 fire	build	tb 9	replaced	rank 2; forever 23; matched_by spell	forever/data/waterys/talents-detail.csv:368
 fire	build	tb 10	kept	rank 3; forever 25; matched_by spell	forever/data/waterys/talents-detail.csv:369
 fire	build	tb 12	kept	rank 3; forever 1639; matched_by spell	forever/data/waterys/talents-detail.csv:370
-fire	build	tb 13	replaced	rank 1; forever 32; matched_by spell	forever/data/waterys/talents-detail.csv:371
+fire	build	tb 13	kept	rank 1; forever 32; matched_by spell	forever/data/waterys/talents-detail.csv:371
 fire	build	tb 14	kept	rank 3; forever 33; matched_by spell	forever/data/waterys/talents-detail.csv:372
 fire	build	tb 15	kept	rank 2; forever 33; matched_by row-custom	forever/data/waterys/talents-detail.csv:373
 fire	build	tb 16	kept	rank 5; forever 35; matched_by spell	forever/data/waterys/talents-detail.csv:374
@@ -130,7 +130,6 @@ fire	build	1649 Precision	forever-only	aotc 60: 93.4%	forever/data/waterys/talen
 fire	build	80 Improved Channeling	forever-only	aotc 60: 49.3%	forever/data/waterys/talent-builds.csv:309
 fire	build	105809 Missile Barrage	forever-only	aotc 60: 51.8%	forever/data/waterys/talent-builds.csv:312
 fire	build	105806 Arcane Blast	forever-only	aotc 60: 43.1%	forever/data/waterys/talent-builds.csv:313
-fire	build	1142 Arcane Meditation	forever-only	aotc 60: 46.4%	forever/data/waterys/talent-builds.csv:314
 frost	build	tb 37	replaced	rank 2; forever 74; matched_by spell	forever/data/waterys/talents-detail.csv:376
 frost	build	tb 38	replaced	rank 3; forever 1650; matched_by spell	forever/data/waterys/talents-detail.csv:377
 frost	build	tb 42	kept	rank 5; forever 75; matched_by spell	forever/data/waterys/talents-detail.csv:378
@@ -159,77 +158,56 @@ arcane	condition	HasSpell(SPELL_CONJURE_MANA_RUBY)	unread	the regex cannot read 
 arcane	condition	HasSpell(SPELL_CONJURE_MANA_CITRINE)	unread	the regex cannot read SPELL_CONJURE_MANA_CITRINE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:98
 arcane	condition	HasSpell(SPELL_CONJURE_MANA_JADE)	unread	the regex cannot read SPELL_CONJURE_MANA_JADE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:100
 arcane	condition	HasSpell(SPELL_CONJURE_MANA_AGATE)	unread	the regex cannot read SPELL_CONJURE_MANA_AGATE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:102
-arcane	condition	HasSpell(28271)	live	spell id 28271 is in a known row	ai/playerbot/strategy/mage/MageActions.h:322
-arcane	condition	HasSpell(28272)	live	spell id 28272 is in a known row	ai/playerbot/strategy/mage/MageActions.h:324
-arcane	condition	HasSpell("mana shield")	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:171
-arcane	condition	HasAura("mana shield", bot)	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:174
-arcane	condition	HasSpell("arcane missiles")	live	trainer level 8	ai/playerbot/strategy/mage/MageTriggers.cpp:180
-arcane	condition	HasAura(MISSILE_BARRAGE_PROC, bot)	unread	the regex cannot read MISSILE_BARRAGE_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:182
-arcane	condition	HasAura(FINGERS_OF_FROST_PROC, bot)	unread	the regex cannot read FINGERS_OF_FROST_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:193
-arcane	condition	HasSpell("pyroblast")	live	talent node is in the build	ai/playerbot/strategy/mage/MageTriggers.cpp:224
+arcane	condition	HasSpell(28271)	live	spell id 28271 is in a known row	ai/playerbot/strategy/mage/MageActions.h:302
+arcane	condition	HasSpell(28272)	live	spell id 28272 is in a known row	ai/playerbot/strategy/mage/MageActions.h:304
+arcane	condition	HasSpell("mana shield")	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:170
+arcane	condition	HasAura("mana shield", bot)	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:173
+arcane	condition	HasSpell("arcane missiles")	live	trainer level 8	ai/playerbot/strategy/mage/MageTriggers.cpp:179
+arcane	condition	HasAura(MISSILE_BARRAGE_PROC, bot)	unread	the regex cannot read MISSILE_BARRAGE_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:181
+arcane	condition	HasAura(FINGERS_OF_FROST_PROC, bot)	unread	the regex cannot read FINGERS_OF_FROST_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:192
+arcane	condition	HasSpell("pyroblast")	live	talent node is in the build	ai/playerbot/strategy/mage/MageTriggers.cpp:223
 arcane	condition	HasSpell(11095)	dead	spell id 11095 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.cpp:245
 arcane	condition	HasSpell(12872)	dead	spell id 12872 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.cpp:245
 arcane	condition	HasSpell(12873)	dead	spell id 12873 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-arcane	condition	HasSpell(12874)	dead-all	spell id 12874 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-arcane	condition	HasSpell(12875)	dead-all	spell id 12875 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-arcane	condition	HasSpell("arcane rupture")	dead-all	allow.csv: Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066) (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:343
-arcane	condition	HasAura(52502, bot)	dead-all	spell id 52502 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:356
-arcane	condition	HasAura(52588, bot)	dead-all	spell id 52588 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:356
-arcane	condition	HasSpell(11095)	dead	spell id 11095 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:339
-arcane	condition	HasSpell(12872)	dead	spell id 12872 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:339
-arcane	condition	HasSpell(12873)	dead	spell id 12873 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:339
-arcane	condition	HasSpell(12874)	dead-all	spell id 12874 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.h:339
-arcane	condition	HasSpell(12875)	dead-all	spell id 12875 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.h:339
+arcane	condition	HasSpell(11095)	dead	spell id 11095 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:330
+arcane	condition	HasSpell(12872)	dead	spell id 12872 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:330
+arcane	condition	HasSpell(12873)	dead	spell id 12873 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:330
 fire	condition	HasSpell(SPELL_CONJURE_MANA_RUBY)	unread	the regex cannot read SPELL_CONJURE_MANA_RUBY	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:96
 fire	condition	HasSpell(SPELL_CONJURE_MANA_CITRINE)	unread	the regex cannot read SPELL_CONJURE_MANA_CITRINE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:98
 fire	condition	HasSpell(SPELL_CONJURE_MANA_JADE)	unread	the regex cannot read SPELL_CONJURE_MANA_JADE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:100
 fire	condition	HasSpell(SPELL_CONJURE_MANA_AGATE)	unread	the regex cannot read SPELL_CONJURE_MANA_AGATE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:102
-fire	condition	HasSpell(28271)	live	spell id 28271 is in a known row	ai/playerbot/strategy/mage/MageActions.h:322
-fire	condition	HasSpell(28272)	live	spell id 28272 is in a known row	ai/playerbot/strategy/mage/MageActions.h:324
-fire	condition	HasSpell("mana shield")	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:171
-fire	condition	HasAura("mana shield", bot)	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:174
-fire	condition	HasSpell("arcane missiles")	live	trainer level 8	ai/playerbot/strategy/mage/MageTriggers.cpp:180
-fire	condition	HasAura(MISSILE_BARRAGE_PROC, bot)	unread	the regex cannot read MISSILE_BARRAGE_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:182
-fire	condition	HasAura(FINGERS_OF_FROST_PROC, bot)	unread	the regex cannot read FINGERS_OF_FROST_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:193
-fire	condition	HasSpell("pyroblast")	live	talent node is in the build	ai/playerbot/strategy/mage/MageTriggers.cpp:224
+fire	condition	HasSpell(28271)	live	spell id 28271 is in a known row	ai/playerbot/strategy/mage/MageActions.h:302
+fire	condition	HasSpell(28272)	live	spell id 28272 is in a known row	ai/playerbot/strategy/mage/MageActions.h:304
+fire	condition	HasSpell("mana shield")	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:170
+fire	condition	HasAura("mana shield", bot)	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:173
+fire	condition	HasSpell("arcane missiles")	live	trainer level 8	ai/playerbot/strategy/mage/MageTriggers.cpp:179
+fire	condition	HasAura(MISSILE_BARRAGE_PROC, bot)	unread	the regex cannot read MISSILE_BARRAGE_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:181
+fire	condition	HasAura(FINGERS_OF_FROST_PROC, bot)	unread	the regex cannot read FINGERS_OF_FROST_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:192
+fire	condition	HasSpell("pyroblast")	live	talent node is in the build	ai/playerbot/strategy/mage/MageTriggers.cpp:223
 fire	condition	HasSpell(11095)	live	spell id 11095 is in a known row	ai/playerbot/strategy/mage/MageTriggers.cpp:245
 fire	condition	HasSpell(12872)	live	spell id 12872 is in a known row	ai/playerbot/strategy/mage/MageTriggers.cpp:245
 fire	condition	HasSpell(12873)	live	spell id 12873 is in a known row	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-fire	condition	HasSpell(12874)	dead-all	spell id 12874 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-fire	condition	HasSpell(12875)	dead-all	spell id 12875 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-fire	condition	HasSpell("arcane rupture")	dead-all	allow.csv: Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066) (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:343
-fire	condition	HasAura(52502, bot)	dead-all	spell id 52502 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:356
-fire	condition	HasAura(52588, bot)	dead-all	spell id 52588 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:356
-fire	condition	HasSpell(11095)	live	spell id 11095 is in a known row	ai/playerbot/strategy/mage/MageTriggers.h:339
-fire	condition	HasSpell(12872)	live	spell id 12872 is in a known row	ai/playerbot/strategy/mage/MageTriggers.h:339
-fire	condition	HasSpell(12873)	live	spell id 12873 is in a known row	ai/playerbot/strategy/mage/MageTriggers.h:339
-fire	condition	HasSpell(12874)	dead-all	spell id 12874 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.h:339
-fire	condition	HasSpell(12875)	dead-all	spell id 12875 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.h:339
+fire	condition	HasSpell(11095)	live	spell id 11095 is in a known row	ai/playerbot/strategy/mage/MageTriggers.h:330
+fire	condition	HasSpell(12872)	live	spell id 12872 is in a known row	ai/playerbot/strategy/mage/MageTriggers.h:330
+fire	condition	HasSpell(12873)	live	spell id 12873 is in a known row	ai/playerbot/strategy/mage/MageTriggers.h:330
 frost	condition	HasSpell(SPELL_CONJURE_MANA_RUBY)	unread	the regex cannot read SPELL_CONJURE_MANA_RUBY	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:96
 frost	condition	HasSpell(SPELL_CONJURE_MANA_CITRINE)	unread	the regex cannot read SPELL_CONJURE_MANA_CITRINE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:98
 frost	condition	HasSpell(SPELL_CONJURE_MANA_JADE)	unread	the regex cannot read SPELL_CONJURE_MANA_JADE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:100
 frost	condition	HasSpell(SPELL_CONJURE_MANA_AGATE)	unread	the regex cannot read SPELL_CONJURE_MANA_AGATE	ai/playerbot/strategy/mage/GenericMageStrategy.cpp:102
-frost	condition	HasSpell(28271)	live	spell id 28271 is in a known row	ai/playerbot/strategy/mage/MageActions.h:322
-frost	condition	HasSpell(28272)	live	spell id 28272 is in a known row	ai/playerbot/strategy/mage/MageActions.h:324
-frost	condition	HasSpell("mana shield")	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:171
-frost	condition	HasAura("mana shield", bot)	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:174
-frost	condition	HasSpell("arcane missiles")	live	trainer level 8	ai/playerbot/strategy/mage/MageTriggers.cpp:180
-frost	condition	HasAura(MISSILE_BARRAGE_PROC, bot)	unread	the regex cannot read MISSILE_BARRAGE_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:182
-frost	condition	HasAura(FINGERS_OF_FROST_PROC, bot)	unread	the regex cannot read FINGERS_OF_FROST_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:193
-frost	condition	HasSpell("pyroblast")	dead	talent node the build does not take	ai/playerbot/strategy/mage/MageTriggers.cpp:224
+frost	condition	HasSpell(28271)	live	spell id 28271 is in a known row	ai/playerbot/strategy/mage/MageActions.h:302
+frost	condition	HasSpell(28272)	live	spell id 28272 is in a known row	ai/playerbot/strategy/mage/MageActions.h:304
+frost	condition	HasSpell("mana shield")	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:170
+frost	condition	HasAura("mana shield", bot)	live	trainer level 20	ai/playerbot/strategy/mage/MageTriggers.cpp:173
+frost	condition	HasSpell("arcane missiles")	live	trainer level 8	ai/playerbot/strategy/mage/MageTriggers.cpp:179
+frost	condition	HasAura(MISSILE_BARRAGE_PROC, bot)	unread	the regex cannot read MISSILE_BARRAGE_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:181
+frost	condition	HasAura(FINGERS_OF_FROST_PROC, bot)	unread	the regex cannot read FINGERS_OF_FROST_PROC	ai/playerbot/strategy/mage/MageTriggers.cpp:192
+frost	condition	HasSpell("pyroblast")	dead	talent node the build does not take	ai/playerbot/strategy/mage/MageTriggers.cpp:223
 frost	condition	HasSpell(11095)	dead	spell id 11095 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.cpp:245
 frost	condition	HasSpell(12872)	dead	spell id 12872 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.cpp:245
 frost	condition	HasSpell(12873)	dead	spell id 12873 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-frost	condition	HasSpell(12874)	dead-all	spell id 12874 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-frost	condition	HasSpell(12875)	dead-all	spell id 12875 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:245
-frost	condition	HasSpell("arcane rupture")	dead-all	allow.csv: Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066) (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:343
-frost	condition	HasAura(52502, bot)	dead-all	spell id 52502 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:356
-frost	condition	HasAura(52588, bot)	dead-all	spell id 52588 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.cpp:356
-frost	condition	HasSpell(11095)	dead	spell id 11095 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:339
-frost	condition	HasSpell(12872)	dead	spell id 12872 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:339
-frost	condition	HasSpell(12873)	dead	spell id 12873 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:339
-frost	condition	HasSpell(12874)	dead-all	spell id 12874 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.h:339
-frost	condition	HasSpell(12875)	dead-all	spell id 12875 is in no row the spec knows (no mage spec knows it)	ai/playerbot/strategy/mage/MageTriggers.h:339
+frost	condition	HasSpell(11095)	dead	spell id 11095 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:330
+frost	condition	HasSpell(12872)	dead	spell id 12872 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:330
+frost	condition	HasSpell(12873)	dead	spell id 12873 is in no row the spec knows	ai/playerbot/strategy/mage/MageTriggers.h:330
 -	forever-only	accelerant	not-cast	sources line,talent; ids 11069;12338;12339;12340;12341	forever/data/spell-audit/class-spells.csv:375
 -	forever-only	amplify magic	not-cast	sources line,trainer; ids 1008;8455;10169;10170; level 18	forever/data/spell-audit/class-spells.csv:376
 -	forever-only	arcane concentration	not-cast	sources line,talent; ids 11213;12574;12575;12576;12577	forever/data/spell-audit/class-spells.csv:380

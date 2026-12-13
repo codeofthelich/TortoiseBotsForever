@@ -346,6 +346,23 @@ int main()
     std::printf("Starting TortoiseBots formation station policy tests...\n");
 
     CHECK(Near(FormationStationDistance(0.0f, 0.0f, 3.0f, 4.0f), 5.0f));
+
+    // #1248: a sight pull's straggler hold stops the station's own slot walk and nothing else. Table: (walk accepted, spline running, where it ends)
+    // against the slot the walk was sent to.
+    {
+        FormationStationMemory memory;
+        memory.aimX = 10.0f;
+        memory.aimY = 20.0f;
+        memory.aimAccepted = true;
+        CHECK(FormationWalkInFlight(memory, true, 10.0f, 20.0f));                    // the walk the station sent, still running
+        CHECK(FormationWalkInFlight(memory, true, 10.0f + kFormationWalkOwnYd, 20.0f));   // its end snapped a little by the pathing
+        CHECK(!FormationWalkInFlight(memory, true, 10.0f + kFormationWalkOwnYd + 0.5f, 20.0f));   // a point move that ends elsewhere is not its
+        CHECK(!FormationWalkInFlight(memory, false, 10.0f, 20.0f));                  // the spline is done: nothing to stop
+        memory.aimAccepted = false;
+        CHECK(!FormationWalkInFlight(memory, true, 10.0f, 20.0f));                   // the last walk was refused: whatever runs is another's
+        FormationStationMemory fresh;
+        CHECK(!FormationWalkInFlight(fresh, true, 0.0f, 0.0f));                      // a bot the station never walked
+    }
     CHECK(Near(FormationStationDistance(1.0f, 1.0f, 1.0f, 1.0f), 0.0f));
 
     TestSetAndStand();

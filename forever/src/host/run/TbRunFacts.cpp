@@ -10,10 +10,12 @@
 
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
+#include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunHurtLog.h"
 #include "host/run/TbRunLiquid.h"
+#include "host/run/TbRunNavProbe.h"
 #include "host/run/TbRunWipeNotePure.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
 #include "slice/SliceHybridPolicy.h"
@@ -90,12 +92,30 @@ struct CcKnownRead
     uint32 cc = 0;
 };
 
+// A member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadKind), read for a member more than
+// DungeonRun::kFellThroughDzYd below the lead bot: which kind of answer the navmesh gave (DungeonRun::NavWay), and how long
+// the route is when one reaches. Kept for DungeonRun::kFellWayReadMs, and only for the end points it was read at
+// (kFellWayMoveYd, the map and the copy too): a read taken before either end moved somewhere a route reaches the member
+// never decides a teleport (FellProven).
+struct MemberWayRead
+{
+    uint32 atMs = 0;
+    DungeonRun::NavWay kind = DungeonRun::NavWay::Unread;
+    float pathLenYd = 0.0f;
+    float botX = 0.0f, botY = 0.0f, botZ = 0.0f;
+    float leadX = 0.0f, leadY = 0.0f, leadZ = 0.0f;
+    uint32 mapId = 0;
+    uint32 instanceId = 0;
+    fx::OffMeshSeen offMesh; // the first off-mesh sighting: a fall is confirmed by a second read at the same spot (ConfirmOffMesh)
+};
+
 struct RunState
 {
     fx::HandleTable<ObjectGuid> handles;
     DungeonRun::MoveProbeCache moveProbe;
     std::map<ObjectGuid, DungeonRun::ParticipationClock> participation;
     std::map<ObjectGuid, CcKnownRead> ccKnown;  // the run cc families a bot's class knows, at most once per 5 s a bot
+    std::map<ObjectGuid, MemberWayRead> memberWay; // a deep-below member's path to the lead bot, at most once per 5 s
     // A patrolling walker's lap by its spawn id (0: no path read), read once per spawn per run (PatrolLapMs, #1028): the
     // stand pull reads it every tick while it waits, and the path, its delays and its script pauses do not change.
     std::map<uint64, uint32> patrolLaps; // (spawn id << 32 | path id) -> lap ms: a path change is a new key
@@ -637,7 +657,7 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
         return out;
     ++c.R().pathQueries;
     PathGenerator path(who);
-    PathCalculateCompat(path, x, y, z, false);
+    out.calculated = PathCalculateCompat(path, x, y, z, false);
     uint32 const type = PathTypeCompat(path);
     out.valid = true;
     out.noPath = (type & PATHFIND_NOPATH) != 0;
@@ -656,6 +676,84 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
             out.lengthYd += ai::PlanDistance(way[i - 1].x, way[i - 1].y, way[i - 1].z, way[i].x, way[i].y, way[i].z);
     }
     return out;
+}
+
+// ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadKind) ----
+// One read a member, at most once per kFellWayReadMs (MemberWayRead), and again at once when either end moved kFellWayMoveYd
+// or the member changed map or copy (fx::DecideWayCache; a member or lead bot aboard a transport holds no read at all): the answer is always for where the member stands now. Read only for a member more
+// than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. The sight line stays
+// unread there (the fall rule reads the way alone).
+//
+// The core's PathGenerator decides only whether a route REACHES the lead bot (a ramp or stairs the member can walk: a
+// detour, no fall). Everything it does not reach is put to the host's own navmesh probe (ProbeRoute), which asks one thing:
+// does the member stand on the walkable mesh at all? No route is searched for (a no-route answer over a mesh with unloaded
+// tiles proved nothing). fx::ClassifyMemberWay names the answer; a member in water or in the air is never off the mesh, and
+// fx::ConfirmOffMesh lets an off-mesh read authorize only when a second one, 2 s later at the same spot, agrees. A query
+// that could not be made, a failed calculation, a fallback and every missing datum are kinds of their own and never a fall.
+void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
+{
+    MemberWayRead& read = c.state->memberWay[bot->GetGUID()];
+    float const botX = bot->GetPositionX();
+    float const botY = bot->GetPositionY();
+    float const botZ = bot->GetPositionZ();
+    float const leadX = lead->GetPositionX();
+    float const leadY = lead->GetPositionY();
+    float const leadZ = lead->GetPositionZ();
+    fx::WayCacheFacts cache;
+    cache.haveRead = read.atMs != 0;
+    // Checked on every call, before the cache is reused: a member or lead bot aboard a transport (an elevator, a boat, a
+    // platform) stands on no mesh and moves, and a sample taken just before boarding must not be served as fresh.
+    cache.botAboard = bot->GetTransport() != nullptr;
+    cache.leadAboard = lead->GetTransport() != nullptr;
+    cache.mapChanged = read.mapId != bot->GetMapId();
+    cache.copyChanged = read.instanceId != bot->GetInstanceId();
+    cache.moved = ai::PlanDistance(read.botX, read.botY, read.botZ, botX, botY, botZ) > DungeonRun::kFellWayMoveYd ||
+        ai::PlanDistance(read.leadX, read.leadY, read.leadZ, leadX, leadY, leadZ) > DungeonRun::kFellWayMoveYd;
+    cache.ageMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;
+    switch (fx::DecideWayCache(cache))
+    {
+        case fx::WayCache::Aboard:
+            // No read at all while aboard, and none kept: the first call after disembarking samples again.
+            read = MemberWayRead();
+            read.kind = DungeonRun::NavWay::NoQuery;
+            m.pathToLead = false;
+            m.pathLenYd = 0.0f;
+            m.pathLeadKind = DungeonRun::NavWay::NoQuery;
+            m.pathLeadAgeMs = 0;
+            return;
+        case fx::WayCache::Resample:
+        {
+            read.atMs = c.nowMs ? c.nowMs : 1;
+            read.kind = DungeonRun::NavWay::Unread;
+            read.pathLenYd = 0.0f;
+            read.botX = botX;
+            read.botY = botY;
+            read.botZ = botZ;
+            read.leadX = leadX;
+            read.leadY = leadY;
+            read.leadZ = leadZ;
+            read.mapId = bot->GetMapId();
+            read.instanceId = bot->GetInstanceId();
+            fx::PathObs const p = QueryPath(c, bot, leadX, leadY, leadZ);
+            fx::NavProbe probe = fx::NavProbe::NotRun;
+            // The probe is the second question, asked only when the core's route does not already reach the lead bot.
+            float reachLen = 0.0f;
+            if (fx::ClassifyMemberWay(p, fx::NavProbe::NotRun, leadX, leadY, leadZ, reachLen) != DungeonRun::NavWay::Reaches)
+                probe = navprobe::ProbeRoute(bot->GetMapId(), bot->GetInstanceId(), botX, botY, botZ, leadX, leadY, leadZ);
+            // A member in water or in the air is never off the mesh, and a fall needs a second off-mesh read at the same spot.
+            bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);
+            bool const falling = bot->IsFalling();
+            read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd, inWater, falling);
+            read.kind = fx::ConfirmOffMesh(read.offMesh, read.kind, read.atMs, botX, botY, botZ);
+            break;
+        }
+        case fx::WayCache::Reuse:
+            break;
+    }
+    m.pathToLead = read.kind == DungeonRun::NavWay::Reaches;
+    m.pathLenYd = read.pathLenYd;
+    m.pathLeadKind = read.kind;
+    m.pathLeadAgeMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;
 }
 
 // ---- creature -> plain observation ----
@@ -940,6 +1038,10 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.resting = e.eating || bot->GetStandState() != UNIT_STAND_STATE_STAND;
         m.yd = bot == lead ? 0.0f : sameMap ? bot->GetDistance(lead) : 1000.0f;
         m.dz = sameMap ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
+        // A member this far below the lead bot may have fallen through the floor: read its own walk back (once per 5 s)
+        // so a ramp or stairs it can walk are no fall (DungeonRun::FellThroughNoWalk).
+        if (sameMap && !e.isLead && m.dz < -DungeonRun::kFellThroughDzYd)
+            ReadMemberWayBack(c, bot, lead, m);
         m.inCombat = e.inCombat;
         m.pullHeld = memberAi && memberAi->HasPullWindow(); // #1016: still in the pull's join window
         m.healthPct = e.healthPct;
@@ -1595,6 +1697,7 @@ void ReadLead(Ctx& c, Facts& f)
     lo.moving = IsMovingCompat(lead);
     lo.casting = lead->IsNonMeleeSpellCast(true, false, true);
     lo.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+    lo.falling = lead->IsFalling(); // the off-floor rescue's guard: a lead bot in the air is no stuck one
     // The lead's role, every tick: the escort guard and follow key on it while the party is out of combat, and a unit on
     // the event's NPC alone does not put the party in a fight. The guard block below stays the fight read.
     lo.isTank = IsTankMember(lead);
@@ -2767,6 +2870,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     c.state = &StateOf(rec.leader);
     fx::Config const cfg = ReadConfig();
     fx::ApplyConfig(f, cfg);
+    // TBF #1032: a plan that flags a row as deep water turns the swim mode on for its map, whatever the knob says.
+    if (rec.run.plan)
+        f.swim = ai::DungeonRunSwimOn(rec.run.plan->map);
     c.lead = ObjectAccessor::FindPlayer(rec.leader);
     if (!InWorldPlayer(c.lead) || !rec.run.plan)
     {
