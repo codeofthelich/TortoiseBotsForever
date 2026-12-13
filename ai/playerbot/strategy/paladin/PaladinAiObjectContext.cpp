@@ -449,6 +449,10 @@ namespace ai
                 creators["repentance on cc"] = [](PlayerbotAI* ai) { return new CastRepentanceOnCcAction(ai); };
                 creators["holy shock"] = [](PlayerbotAI* ai) { return new CastHolyShockAction(ai); };
                 creators["holy shock on party"] = [](PlayerbotAI* ai) { return new CastHolyShockOnPartyAction(ai); };
+                creators["holy shock on self"] = [](PlayerbotAI* ai) { return new CastHolyShockOnSelfAction(ai); };
+                creators["holy shock on daybreak"] = [](PlayerbotAI* ai) { return new CastHolyShockOnDaybreakAction(ai); };
+                creators["holy light on daybreak"] = [](PlayerbotAI* ai) { return new CastHolyLightOnDaybreakAction(ai); };
+                creators["flash of light on daybreak"] = [](PlayerbotAI* ai) { return new CastFlashOfLightOnDaybreakAction(ai); };
                 creators["blessing of freedom"] = [](PlayerbotAI* ai) { return new CastBlessingOfFreedomAction(ai); };
                 creators["blessing of sacrifice"] = [](PlayerbotAI* ai) { return new CastBlessingOfSacrificeAction(ai); };
                 creators["hand of reckoning"] = [](PlayerbotAI* ai) { return new CastHandOfReckoningAction(ai); };
