@@ -689,6 +689,14 @@ static_assert(RunTuning{}.restCapMs == kRestCapMs, "TortoiseBots.Run.RestCapSec 
 // a hard cap of 3 x kRestCapMs. The window is the age of the readings a still-recovering party is judged against.
 constexpr std::uint32_t kRestCapExtendWindowMs = 10000;
 constexpr std::uint32_t kRestCapExtendHardCapMs = 3u * kRestCapMs;
+// Why a full-flag rest row's 60 s cap ended (Run::restCapStops): the pause names what applied, so a run never reads
+// a 60 s cap or a 180 s one that did not.
+constexpr std::uint8_t kRestCapStopKeyOff = 1u;
+constexpr std::uint8_t kRestCapStopHardCap = 2u;
+constexpr std::uint8_t kRestCapStopUnread = 4u;
+constexpr std::uint8_t kRestCapStopHostile = 8u;
+constexpr std::uint8_t kRestCapStopCombat = 16u;
+constexpr std::uint8_t kRestCapStopStalled = 32u;
 constexpr std::uint32_t kRestRepeatMs = 20000;
 // #947 (mara-9): a rest refused because a bot is still in combat (the flags linger some seconds after the last enemy dies) is sent again after this
 // long, not after the full kRestRepeatMs: a 20 s resend left the party standing out of combat for up to 20 s before the first drink.
@@ -3076,6 +3084,9 @@ struct Run
     bool restWindowRead = false;
     std::uint32_t restWindowHealthPct = 0, restWindowHealerManaPct = 0, restWindowManaPct = 0;
     bool restRising = false; // the short readings rose against that sample
+    // Why the row's 60 s cap ended without waiting on (kRestCapStop* bits), kept from the cap tick: a player hold
+    // that answers before the row acts pauses on a later tick, and the pause still names the reason the cap fired.
+    std::uint8_t restCapStops = 0;
     bool restForEating = false; // the rest phase is the meal wait: it also ends when nobody eats any more
     // A rest phase ended (the rest gate): the next walk (WalkTo) the lead bot has not started within
     // kRestWalkResendMs is sent again, once, with leadWalkReset (RestWalkResendDue says when). Kept over the step
@@ -5781,6 +5792,7 @@ inline void ResetRestCapExtend(Run& r)
     r.restWindowHealerManaPct = 0;
     r.restWindowManaPct = 0;
     r.restRising = false;
+    r.restCapStops = 0;
 }
 
 // The pull stand's state of one step (HoldForShot).
@@ -13574,6 +13586,35 @@ inline RestLines LightLines(const RestLines& full)
     l.endHealerMana = std::min(full.endHealerMana, Tuning().lightRestLines.endHealerMana);
     l.endMana = std::min(full.endMana, Tuning().lightRestLines.endMana);
     return l;
+}
+
+// Why a full-flag rest row's clock ended, for the pause that names the readings (RestCapExtend): the clause says
+// whether the key was off, the party stalled, a hostile held a member or the hard cap ended a recovering rest, so
+// a run never reads a 60 s cap or a 180 s one that did not apply.
+inline std::string RestCapWhyNote(const Run& r)
+{
+    if (r.restCapStops & kRestCapStopKeyOff)
+        return "; the extension is off, TortoiseBots.Run.RestCapExtend = 0";
+    if (r.restCapStops & kRestCapStopHardCap)
+        return "; it waited on to its 180 s hard cap while the party kept recovering";
+    std::string why;
+    auto add = [&why](char const* item)
+    {
+        if (!why.empty())
+            why += ", ";
+        why += item;
+    };
+    if (r.restCapStops & kRestCapStopUnread)
+        add("the hostiles near the party were not read");
+    else if (r.restCapStops & kRestCapStopHostile)
+        add("a living hostile held a party member within its aggro reach");
+    if (r.restCapStops & kRestCapStopCombat)
+        add("the party was in combat");
+    if (r.restCapStops & kRestCapStopStalled)
+        add("no reading the party was short of rose over a 10 s window");
+    if (why.empty())
+        return "; the party did not recover";
+    return "; it did not wait on: " + why;
 }
 
 TB_RUN_FN const PlanStep* EventHoldAhead(const Run& r);
@@ -42555,6 +42596,27 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const capExtend = fullRestRow && capNow && f.restCapExtend && r.restRowMs < 3u * Tuning().restCapMs &&
             !f.anyInCombat && f.restHostileRead && !f.restHostileNear && r.restRising;
         bool const capHit = capNow && !capExtend;
+        // Why the row's cap fired, for the pause's own clause: the key off, the hard cap, or the reads that kept it
+        // from waiting on. Kept on the run, since a player hold can pause the row on a later tick.
+        if (fullRestRow && capHit)
+        {
+            r.restCapStops = 0;
+            if (!f.restCapExtend)
+                r.restCapStops |= kRestCapStopKeyOff;
+            else if (r.restRowMs >= kRestCapExtendHardCapMs)
+                r.restCapStops |= kRestCapStopHardCap;
+            else
+            {
+                if (!f.restHostileRead)
+                    r.restCapStops |= kRestCapStopUnread;
+                else if (f.restHostileNear)
+                    r.restCapStops |= kRestCapStopHostile;
+                if (f.anyInCombat)
+                    r.restCapStops |= kRestCapStopCombat;
+                if (!r.restRising)
+                    r.restCapStops |= kRestCapStopStalled;
+            }
+        }
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
@@ -43234,9 +43296,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             {
                 if (r.wipeFullRestDue)
                     r.wipeFullRestKeepStep = r.step;
-                Pause(r, "rest cap, the party still short (" + partyReadings() + "): the full rest's 60 s cap ran out under the ordinary rest "
-                         "lines (90 % health, 80 % healer mana, 60 % mana; up to 180 s while the party kept recovering); let the party "
-                         "recover, then .bot run resume (rests again), or .bot run skip");
+                Pause(r, "rest cap, the party still short (" + partyReadings() + "): the full rest ended at " +
+                         std::to_string(r.restRowMs / 1000) + " s under the ordinary rest lines (90 % health, 80 % healer mana, 60 % mana" +
+                         RestCapWhyNote(r) + "); let the party recover, then .bot run resume (rests again), or .bot run skip");
             }
             else
             {
