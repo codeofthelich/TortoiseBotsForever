@@ -406,6 +406,41 @@ def check(path, map_id):
             if any(str(t['entries']).split(',').count('8035') or int(t['entry']) == 8035 for t in steps.values()
                    if t['kind'] in ('pull', 'boss')) or any(int(u['entry']) == 8035 for u in units):
                 errs.append('gnomeregan: a row names the Dark Iron Land Mine 8035, which the 6212 summons in combat')
+    if plan['plan'] == 'kroldok_stronghold':
+        # The map 3039 mesh check (plan-check --forever on the map's tiles, 12-13): leg 0 pull group 4 (the 258042
+        # pack) is the group the plan gives no approach point, and the stand the run derives for it
+        # (-7532.1 -3747.0 142.0) stands 2.6 yd under the map's floor. Its floor is cut off from the party's spot by a
+        # mesh gap, so the run's walk answers partial and stops. The move row before the pull is the nearest floor
+        # point the walk completes from where the party stands (5.5 yd out); it stays in the tank's shot of the pack
+        # and clear of every pack not cleared yet.
+        pull = next((t for t in steps.values() if t['leg'] == 0 and t['kind'] == 'pull'
+                     and str(t['comment']) == 'pull group 4'), None)
+        stand = steps.get((0, pull['seq'] - 1)) if pull else None
+        if pull is None:
+            errs.append('kroldok_stronghold: leg 0 pull group 4 is gone')
+        elif stand is None or stand['kind'] != 'move':
+            errs.append('kroldok_stronghold: leg 0 pull group 4 has no approach move right before it')
+        else:
+            pt = (float(stand['x']), float(stand['y']), float(stand['z']))
+            if not (abs(pt[0] + 7526.7056) < 0.01 and abs(pt[1] + 3746.284) < 0.01 and abs(pt[2] - 143.957) < 0.01):
+                errs.append('kroldok_stronghold: the pull group 4 approach is not the mesh-checked point '
+                            '-7526.7056 -3746.284 143.957')
+            own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units
+                   if (u['leg'], u['seq']) == (0, pull['seq'])]
+            later = [(float(u['x']), float(u['y']), float(u['z'])) for u in units
+                     if (u['leg'], u['seq']) > (0, pull['seq'])]
+            if not own:
+                errs.append('kroldok_stronghold: leg 0 pull group 4 has no pack unit rows')
+            else:
+                near = min(math.dist(pt, q) for q in own)
+                if not 15.0 <= near <= 30.0:
+                    errs.append('kroldok_stronghold: the pull group 4 approach stands %.1f yd from its pack '
+                                '(15-30 yd: the tank\'s shot)' % near)
+            if later and min(math.dist(pt, q) for q in later) < 25.0:
+                errs.append('kroldok_stronghold: the pull group 4 approach stands within 25 yd of a pack not '
+                            'cleared yet')
+            errs.extend('kroldok_stronghold: clearance: %s' % e for e in PC.clearance_errors(
+                steps, units, int(plan['map']), scope=PC.scope_rows((0, pull['seq'] - 1, pull['seq']))))
     if plan['plan'] == 'razorfen_kraul':
         # The z 80 platform pack (pull group 10) is pulled from the plan's own platform stand: the 'pull group 20
         # approach' move at 2110.0 1600.0 82.1, 6.2 yd from the row's point and 1.4 yd above the pack's floor, which
