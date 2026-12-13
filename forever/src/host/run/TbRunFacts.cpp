@@ -1528,8 +1528,8 @@ void ReadEngaged(Ctx& c, Facts& f)
             resolve(handle);
         // A joiner skirmish's stragglers: no round of the row waits on them, but a corpse inside their watch's window
         // is still the step's kill (Run::skirmishWatch*), whatever fight takes the tick.
-        for (std::uint64_t handle : c.rec->run.skirmishWatchGuids)
-            resolve(handle);
+        for (auto const& watched : c.rec->run.skirmishWatchSince)
+            resolve(watched.first);
         // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
         // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
         if (c.rec->run.fighting)

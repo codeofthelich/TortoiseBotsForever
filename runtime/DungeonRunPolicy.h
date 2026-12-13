@@ -1172,8 +1172,9 @@ constexpr float kGuardChaseMaxYd = 60.0f;
 // sight and within its shot, with no other living hostile within kWaitWalkerPackYd of it and no live plan pack over its
 // spot, is pulled with the hop pull from where the party waits (WaitWalkerToPull). The pull is prepared by one attempt at
 // a time (Run::waitWalkerPullGuid): the gather it needs starts once and its own straggler ladder and cap run, so a retry
-// only re-issues the pull. At most kWaitWalkerPulls pulls and kWaitWalkerAttempts attempts that send no pull a row, and an
-// attempt that has run kWaitWalkerTryMs gives up; then it only waits.
+// only re-issues the pull. At most kWaitWalkerPulls pulls and kWaitWalkerAttempts attempts that send no pull a row (a pull
+// the tank refuses before its opener opened is refunded and spends an attempt), and an attempt that has run kWaitWalkerTryMs
+// gives up; then it only waits.
 constexpr float kWaitWalkerPullYd = 30.0f;
 constexpr float kWaitWalkerPackYd = 15.0f;
 constexpr std::uint32_t kWaitWalkerPulls = 3;
@@ -3335,12 +3336,12 @@ struct Run
     // round of the row, so the watch holds no pull and counts no round, but a death inside the window is still the
     // step's kill (Razorfen Kraul's units at 1-28 % that died a second or two after the fight end, #877). Its clock
     // is its own: the next fight's opening neither settles nor clears it (a straggler may die inside that fight), and
-    // that fight's own grace never shares it. Erased per guid as the glue proves the death; cleared with the clock or
-    // the step.
+    // that fight's own grace never shares it. Each guid keeps its own window: a second skirmish inside the first's
+    // window adds its stragglers beside the ones still watched, never over them. Erased per guid as the glue proves
+    // the death or its window ends; cleared with the step.
     bool skirmishWatchOn = false;
     std::size_t skirmishWatchStep = static_cast<std::size_t>(-1);
-    std::uint32_t skirmishWatchMs = 0;
-    std::set<std::uint64_t> skirmishWatchGuids;
+    std::map<std::uint64_t, std::uint32_t> skirmishWatchSince; // guid -> the runMs its watch opened
     // The fight's open units last read running (fleeing at low health, or evading home): a unit that leaves the read
     // while it runs is alive at its last sight, so its leaving is no kill and clears no round count. Cleared with the
     // fight.
@@ -3445,11 +3446,13 @@ struct Run
     // kWaitUnreadSteadyMs of them.
     std::uint32_t waitUnreadMs = 0;
     // #1043 f3: the hop pulls this wait row sent at its returning walker (WaitWalkerToPull): at most kWaitWalkerPulls,
-    // then the wait only waits (its timeout pause stays).
+    // then the wait only waits (its timeout pause stays). A pull the tank refuses before its opener opened is refunded
+    // and spends one of the attempts below instead.
     std::uint32_t waitWalkerPulls = 0;
     // The walker whose hop pull is being prepared right now (0 none), the ticks that preparation has run (kWaitWalkerTryMs
-    // ends it) and the preparations that sent no pull (kWaitWalkerAttempts are all a row gets). One attempt at a time: the
-    // gather it enters is kept across the retries, so the gather's straggler ladder and cap run instead of starting over.
+    // ends it) and the preparations that sent no pull (kWaitWalkerAttempts are all a row gets; a refused pull is one of
+    // them). One attempt at a time: the gather it enters is kept across the retries, so the gather's straggler ladder and
+    // cap run instead of starting over.
     std::uint64_t waitWalkerPullGuid = 0;
     std::uint32_t waitWalkerTryMs = 0;
     std::uint32_t waitWalkerTries = 0;
@@ -5330,18 +5333,21 @@ inline bool GraceRoundPending(const Run& r)
 }
 
 // One tick of a joiner skirmish's kill watch (Run::skirmishWatch*): no round to settle, so its clock runs whatever the
-// party fights, and no pull waits on it. A straggler that outlived the window is a runner whose kill the step no
+// party fights, and no pull waits on it. A straggler that outlived its own window is a runner whose kill the step no
 // longer credits.
 inline void SkirmishKillWatchTick(Run& r)
 {
     if (!r.skirmishWatchOn)
         return;
-    if (r.skirmishWatchGuids.empty() || r.runMs - r.skirmishWatchMs >= kFightKillGraceMs)
+    for (auto it = r.skirmishWatchSince.begin(); it != r.skirmishWatchSince.end();)
+        if (r.runMs - it->second < kFightKillGraceMs)
+            ++it;
+        else
+            it = r.skirmishWatchSince.erase(it);
+    if (r.skirmishWatchSince.empty())
     {
-        r.skirmishWatchGuids.clear();
         r.skirmishWatchOn = false;
         r.skirmishWatchStep = static_cast<std::size_t>(-1);
-        r.skirmishWatchMs = 0;
     }
 }
 
@@ -6223,12 +6229,11 @@ inline void ResetStep(Run& r)
     r.fightGraceStep = static_cast<std::size_t>(-1);
     r.fightGraceMs = 0;
     r.fightGraceKilled = false;
-    for (std::uint64_t guid : r.skirmishWatchGuids)
-        r.ownFightGuids.erase(guid);
-    r.skirmishWatchGuids.clear();
+    for (auto const& watched : r.skirmishWatchSince)
+        r.ownFightGuids.erase(watched.first);
+    r.skirmishWatchSince.clear();
     r.skirmishWatchOn = false;
     r.skirmishWatchStep = static_cast<std::size_t>(-1);
-    r.skirmishWatchMs = 0;
     r.fightFled.clear();
     r.fightOwnEngaged = false;
     r.fightRowEntryEngaged = false;
@@ -13379,9 +13384,11 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // unavailable) pause as before.
     bool const rangedPullOrder = order.compare(0, 9, "pullback ") == 0;
     bool const bodyPullOrder = !r.bodyPullOrder.empty() && order == r.bodyPullOrder;
-    // The wait's walker pull (`pullback <guid> stand`) refused as an invalid target: the walker may only have unloaded
-    // between the facts read and the dispatch, so a living guard is never left out for the run. Its pull stays spent (the
-    // row's kWaitWalkerPulls bounds the retries), the pending mark is cleared and the wait takes its clock back.
+    // The wait's walker pull (`pullback <guid> stand`) refused as an invalid target: the walker may only have unloaded,
+    // moved out of the tank's vet or gained a neighbor between the facts read and the dispatch, so a living guard is never
+    // left out for the run. The tank re-vets the walker before its opener, so this means no shot went out: the pull is
+    // refunded (a row spends kWaitWalkerPulls on pulls that opened) and the refusal spends one of kWaitWalkerAttempts
+    // instead, which bounds the retries. The pending mark is cleared and the wait takes its clock back.
     if (rangedPullOrder && order.size() >= 6 && order.compare(order.size() - 6, 6, " stand") == 0 &&
         answer.compare(0, 14, "invalid-target") == 0)
     {
@@ -13389,6 +13396,9 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         if (r.pullGuid == guid)
             r.pullGuid = 0;
         r.waitWalkerOutGuid = 0;
+        if (r.waitWalkerPulls > 0)
+            --r.waitWalkerPulls;
+        ++r.waitWalkerTries; // an attempt that sent no pull: the retries are bounded like the gathers'
         EnterPhase(r, Phase::Begin);
         r.note = "the walker pull was refused (" + answer + "): the walker is read again, not left out";
         return;
@@ -41126,7 +41136,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
                 // A skirmish's straggler is no shape unit of a fight now on (its opening cleared the shape): its death
                 // still resets the step's count below, but it counts no kill of the fight that took the tick.
-                bool const skirmished = r.skirmishWatchGuids.erase(u.guid) > 0;
+                bool const skirmished = r.skirmishWatchSince.erase(u.guid) > 0;
                 // A shape unit belongs to the live fight: it counts once (Run::FightShape::killed), and only while the fight goes
                 // on. After the fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
                 Run::FightShape::Unit* shapeUnit = nullptr;
@@ -42117,10 +42127,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     {
                         // No round to hold and no pull to keep back, so neither the chase nor a fight the party
                         // walks into next settles it: its own watch lives out its window (SkirmishKillWatchTick).
+                        // A straggler another skirmish still watches keeps its own window; this one adds its own.
                         r.skirmishWatchOn = true;
                         r.skirmishWatchStep = r.step;
-                        r.skirmishWatchMs = r.runMs;
-                        r.skirmishWatchGuids = pending;
+                        for (std::uint64_t const guid : pending)
+                            r.skirmishWatchSince[guid] = r.runMs;
                     }
                     else if (!fleeUp)
                     {

@@ -40371,7 +40371,9 @@ static void TestWaitClearWalkerPullIsStationary()
     }
     // (g) CODEX r6 HIGH: the walker unloaded between the facts read and the dispatch, so the module refused the pull as an
     // invalid target. The living walker is not left out for the run: no unreachable entry, the pending mark is cleared, the
-    // pull stays spent, and the walker read again is pulled on the next tick (bounded by the row's kWaitWalkerPulls).
+    // walker read again is pulled on the next tick. CODEX r2 MEDIUM: the tank re-vets the walker before its opener, so a
+    // refusal never opened: the pull is refunded and the refusal spends an attempt instead, and repeated refusals end at
+    // kWaitWalkerAttempts rather than using up the row's pulls without a shot.
     {
         DungeonPlan plan = Plan();
         Run r = Start(&plan);
@@ -40385,9 +40387,19 @@ static void TestWaitClearWalkerPullIsStationary()
         CHECK(!r.unreachable.count(0x77) && !r.passed.count(0x77) && !r.neverCame.count(0x77));
         CHECK(r.waitWalkerOutGuid == 0 && r.pullGuid == 0 && r.phase != Phase::AwaitPull);
         CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.waitWalkerPulls == 0 && r.waitWalkerTries == 1);  // no opener: the pull is refunded, the refusal is an attempt
         CHECK(WaitClearSpawnHolds(r, f.waitClearSpawns[0]));      // the guard still holds the wait
         CHECK(Tick(r, f) == "pullback 119 stand");                // read again: pulled again
-        CHECK(r.waitWalkerPulls == 2);
+        CHECK(r.waitWalkerPulls == 1);
+        for (std::uint32_t tries = 2; tries <= kWaitWalkerAttempts; ++tries)
+        {
+            OrderRefused(r, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+            CHECK(r.waitWalkerPulls == 0 && r.waitWalkerTries == tries);
+            if (tries < kWaitWalkerAttempts)
+                CHECK(Tick(r, f) == "pullback 119 stand");
+        }
+        CHECK(Tick(r, f).empty());                       // the attempts are spent: the wait only waits
+        CHECK(r.state == State::Running && r.step == 1);
         // The step's own plain pullback keeps the generic rule: an invalid target is left out.
         Run other = Start(&plan);
         other.pullGuid = 0x55;
@@ -70180,7 +70192,7 @@ static void TestASkirmishWatchOutlivesTheNextFightOpening()
     Tick(r, f);
     CHECK(r.fightJoinerOnly);
     CHECK(!r.fightGraceOn && !GraceRoundPending(r));
-    CHECK(r.skirmishWatchOn && r.skirmishWatchGuids.count(0x6b) == 1);
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
     CHECK(r.fruitlessFights == 1);
     // The row's pack is engaged before the straggler dies: the opening settles a fight's grace, never the watch.
     f.anyInCombat = true;
@@ -70233,7 +70245,7 @@ static void TestASkirmishUnderAChaseStillWatchesItsKill()
     Tick(r, f);
     CHECK(r.fightJoinerOnly);
     CHECK(!r.fightGraceOn);
-    CHECK(r.skirmishWatchOn && r.skirmishWatchGuids.count(0x6b) == 1);
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
     CHECK(r.fruitlessFights == 1);
     CHECK(r.fleeRoundGuid == 0x6b); // the chase is eligible: the skirmish opens no round for it
     // The chase goes out though the watch is on: no round of the skirmish waits on it and no pull holds.
@@ -70248,6 +70260,68 @@ static void TestASkirmishUnderAChaseStillWatchesItsKill()
     CHECK(!r.skirmishWatchOn);
     CHECK(r.fruitlessFights == 0);
     CHECK(r.state == State::Running && r.step == 0);
+}
+
+// Two joiner skirmishes end inside one kill window: the second one's watch is added beside the first one's instead of
+// replacing it, and each guid keeps its own window, so the first skirmish's straggler dying after the second ends is
+// still the step's kill.
+static void TestASecondSkirmishKeepsTheFirstWatch()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmishes' kills reset.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6a, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    // The first skirmish: a larva runs off at 6 % and its own watch opens.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6b, 13533, 6, 6)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
+    std::uint32_t const firstWatch = r.skirmishWatchSince[0x6b];
+    // A second skirmish ends a few ticks later, inside the first one's window: its stragglers join the watch.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6d, 13534, 7, 4)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}, {0x6d, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.skirmishWatchSince.count(0x6b) == 1);    // kept, never overwritten by the second skirmish
+    CHECK(r.skirmishWatchSince.count(0x6d) == 1);
+    CHECK(r.skirmishWatchSince[0x6b] == firstWatch); // each guid keeps its own clock
+    // The first straggler dies after the second skirmish ended: still the step's kill.
+    f.ownFightUnits = {{0x6b, OwnUnitState::Dead}, {0x6d, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.skirmishWatchSince.count(0x6b) == 0);
+    CHECK(r.skirmishWatchSince.count(0x6d) == 1);
+    // Its own window runs out (the first's opened ten ticks earlier): the watch ends with it.
+    for (int i = 0; i < static_cast<int>(kFightKillGraceMs / kTickMs); ++i)
+        Tick(r, f);
+    CHECK(!r.skirmishWatchOn && r.skirmishWatchSince.empty());
 }
 
 
@@ -77933,6 +78007,7 @@ int main()
     TestTheIdleCeilingNamesJoinerSkirmishes();
     TestASkirmishWatchOutlivesTheNextFightOpening();
     TestASkirmishUnderAChaseStillWatchesItsKill();
+    TestASecondSkirmishKeepsTheFirstWatch();
     TestADespawnedAliveRowUnitIsNoKill();
     TestAUnitOverTheLowLineHoldsNoGrace();
     TestAKillAtTheFightEndEndsStaleGrace();
