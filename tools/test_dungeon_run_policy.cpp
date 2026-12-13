@@ -49424,6 +49424,36 @@ static void TestStandPullFightBackRetreatEndsWithThePull()
     }
 }
 
+// A pack that engages before the member retreat placed the party: the healer is still on the firing stand while the tank is
+// 25 yd off. The tank's walk to the point waits for the party (no walk, no kept hold, one line); once the healer is placed
+// the walk goes out as usual.
+static void TestStandPullFightBackTankWaitsWhilePartyStands()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    CHECK(Tick(r, f) == "pullback 9");
+    Facts fight = DmnEdgeFightFacts(kDmnS2bX + 25.0f, kDmnS2bY); // the healer stays on the firing stand
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK(Tick(r, fight).empty());
+        CHECK(!StandTankHoldKeeps(r));
+    }
+    CHECK(CountEvents(r, "stand-pull-tank-wait") == 1);
+    CHECK(CountEvents(r, "stand-pull-tank-hold") == 0);
+    bool waitOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-wait")
+            waitOk = e.why ==
+                "stand pull: Prist still stands on the firing stand's side of the fight point: the tank waits for the party";
+    CHECK(waitOk);
+    // The healer is placed at the point: the tank's own walk goes out.
+    fight.members[1].x = kDmnS2bX;
+    fight.members[1].y = kDmnS2bY;
+    CHECK(Tick(r, fight) == "walk Tanky 393.3 324.0 8.2");
+    CHECK(StandTankHoldKeeps(r));
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -71747,6 +71777,7 @@ int main()
     TestStandPullFightBackOffKeepsTheStand();
     TestStandPullFightBackWithoutItsRowNotesAndHoldsAtTheStand();
     TestStandPullFightBackRetreatEndsWithThePull();
+    TestStandPullFightBackTankWaitsWhilePartyStands();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();

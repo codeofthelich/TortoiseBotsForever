@@ -3570,6 +3570,10 @@ struct Run
     // then acts as off). ResetStep clears both.
     std::size_t standFightBackStep = static_cast<std::size_t>(-1);
     std::size_t standFightBackNoPointStep = static_cast<std::size_t>(-1);
+    // kPlanFlagStandPullFightBack: the tank waits (no walk, no kept hold) while a member still stands on the firing stand's side of
+    // the fight point. The member retreat runs out of combat, so a pack that engages first leaves the party there; the tank must not
+    // walk off to the point without it. Set once per hold, for the event line; ClearStandTankHold resets it.
+    bool standHoldPartyAway = false;
     std::string standHoldLastWalk; // the last walk the stand hold sent, kept after the hold ends and across a step change (only a fresh run starts with none): a late (fail:cancelled) of it is settled here, never as another order's refusal
     // The hold's generation: one more with every armed hold (never reset). With the walk's own count it is the token the host's queued walk carries
     // (StandHoldWalkToken), so a walk still queued when the hold was released, the step moved on or a newer walk went out is dropped at execution.
@@ -15893,6 +15897,17 @@ inline bool StandFightBackAtStand(float x, float y, float z, const PlanStep& sta
     return ai::PlanDistance(x, y, z, stand.x, stand.y, stand.z) < ai::PlanDistance(x, y, z, fight.x, fight.y, fight.z);
 }
 
+// kPlanFlagStandPullFightBack: the living member other than the tank that still stands on the firing stand's side of the fight
+// point, or null (the party is placed). The member retreat runs out of combat only (StandPullFightBackMembersTick from FightStep),
+// so a pack that engages first leaves the healer and the damage dealers here while the tank's hold walks it to the point.
+inline const MemberFact* StandFightBackPartyAtStand(const Facts& f, const PlanStep& stand, const PlanStep& fight)
+{
+    for (const MemberFact& m : f.members)
+        if (!m.name.empty() && m.name != f.carrier && StandFightBackAtStand(m.x, m.y, m.z, stand, fight))
+            return &m;
+    return nullptr;
+}
+
 inline bool StandPullPullRow(const Run& r); // defined below (the stand-pull gate's row)
 
 // #1104 (live Maraudon orange step 285): a wipe-level loss on a stand-pull PULL row with the lead bot (or, dead, the spot it fell at) more
@@ -16314,6 +16329,7 @@ inline void ClearStandTankHold(Run& r)
 {
     r.standHoldStep = static_cast<std::size_t>(-1);
     r.standFightBackStep = static_cast<std::size_t>(-1); // the pull's fight is over: no party walk to its fight point
+    r.standHoldPartyAway = false;
     r.standHoldFought = false;
     r.standHoldWaitMs = 0;
     r.standHoldFightMs = 0;
@@ -16485,6 +16501,24 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     // that handoff. No walk and no kept hold (the host's lift is as before) until then.
     if (!StandHoldPartyJoined(f))
         return;
+    // kPlanFlagStandPullFightBack: the member retreat that places the party at the point runs out of combat. A pack that engaged
+    // before it ended leaves members on the firing stand, and walking the tank to the point now would split the party: the healer
+    // and the damage dealers left behind, in the reach the flag moves the fight out of. The tank waits with them; once they are
+    // placed (or walk off by themselves) the walk goes out as usual.
+    if (anchor != st)
+        if (const MemberFact* const behind = StandFightBackPartyAtStand(f, *st, *anchor))
+        {
+            if (!r.standHoldPartyAway)
+            {
+                r.standHoldPartyAway = true;
+                Run::EventNote event;
+                event.name = "stand-pull-tank-wait";
+                event.why = "stand pull: " + behind->name +
+                    " still stands on the firing stand's side of the fight point: the tank waits for the party";
+                r.runEvents.push_back(event);
+            }
+            return;
+        }
     r.standHoldKeeps = true;
     // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
     // none to keep. By design: the stand leash's own reach rules hold the party, and the tank may roam this far (accepted leash design).
