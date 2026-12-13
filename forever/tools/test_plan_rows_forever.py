@@ -4797,9 +4797,10 @@ def test_blackfathom_ledge_way_back():
         return [f'{os.path.basename(BFD_LEDGE_FIX)} is missing: the party climbs the ledge above the pool at step 110']
     text = open(BFD_LEDGE_FIX, encoding='utf-8').read()
     # The later stand_pulls file rewrites leg 5 seq 12-15; its own test judges them.
-    rows, units = final_plan('blackfathom_deeps', skip=('threshfin_moves', 'serrakis_left', 'stand_pulls', 'spur_skip'))
+    rows, units = final_plan('blackfathom_deeps', skip=('threshfin_moves', 'serrakis_left', 'stand_pulls', 'spur_skip',
+                                                        'pool_group6_skip'))
     before_rows, before_units = final_plan('blackfathom_deeps', skip=('ledge_way_back', 'threshfin_moves', 'serrakis_left',
-                                                                       'stand_pulls', 'spur_skip'))
+                                                                       'stand_pulls', 'spur_skip', 'pool_group6_skip'))
     # 1. The rows of leg 1 seq 10..17, and leg 1 is contiguous 0..17.
     leg1 = [k[1] for k in sorted(k for k in rows if k[0] == 1)]
     if leg1 != list(range(18)):
@@ -5168,7 +5169,8 @@ def test_blackfathom_ledge_wait():
     # 3. No leg 4 row keeps the old dry point, except seq 5. The later pool_edge_move file walks seq 4 through that point
     # (it is the dry point the seq 3 pull leads to) and the later stand_pulls file makes seq 2 the dry point stand; this check
     # judges the plan without them.
-    pre_pool_rows, _pre_pool_units = final_plan('blackfathom_deeps', skip=('pool_edge_move', 'stand_pulls', 'spur_skip'))
+    pre_pool_rows, _pre_pool_units = final_plan('blackfathom_deeps', skip=('pool_edge_move', 'stand_pulls', 'spur_skip',
+                                                                            'pool_group6_skip'))
     old = sorted(k for k in pre_pool_rows if k[0] == 4 and abs(float(pre_pool_rows[k]['x']) - BFD_LEDGE_WAIT_OLD[0]) < 0.01
                  and abs(float(pre_pool_rows[k]['y']) - BFD_LEDGE_WAIT_OLD[1]) < 0.01)
     if old != [(4, 5)]:
@@ -5580,7 +5582,7 @@ def test_blackfathom_stand_pulls():
 BFD_POOL_GROUP6_SKIP_FIX = os.path.join(ROOT, 'sql', 'world',
                                         '2026_12_13_08_tortoisebots_plan_blackfathom_deeps_pool_group6_skip.sql')
 BFD_POOL_GROUP6_SEQS = (10, 11, 14, 15, 31, 32)
-BFD_POOL_GROUP6_HINT = 'group 14/15 pulled at seq 10/11'
+BFD_POOL_GROUP6_HINT = 'ledge (group 14/15 pulled at seq 10/11)'
 BFD_POOL_GROUP6_ROWS = {
     (4, 10): dict(kind='pull', x=-721.470, y=4.490, z=-29.990, radius=7.0, param=0, flags=0, entries='4810,4812',
                   comment='pull group 14 before the approach: its pack held the seq 10 resume point 11.5 yd off '
