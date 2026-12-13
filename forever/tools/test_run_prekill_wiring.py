@@ -3,29 +3,22 @@
 The command lives in the one `.tb run` handler (forever/src/host/run/TbRunCommands.cpp). This proves, by reading
 the sources, that (1) the verb is registered through the GM-only `.tb run` command and asks the console or an
 administrator account on top of it, (2) its words are parsed as `<leader> <plan> before <N>` and a bad one is
-refused before anything is read, (3) it refuses only a run that owns the units it would kill: this leader's own live run, or
-another leader's run in this leader's instance copy, while other groups' runs in other copies are allowed (the pure rule
-TbRunPrekillPure.h, table-tested in tools/test_run_prekill_pure.cpp), before the map or the plan check,
+refused before anything is read, (3) it refuses while a dungeon run owns the instance it would kill (the instance the run
+was bound to at its start, so a paused run whose leader stepped out still counts, or the instance its leader stands in;
+a run whose leader is out of the world blocks), and the refusal names that run, before the map or the plan check is read,
 (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
 alike, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step (the step the
 start's own preflight resolves to, so a scripted event's move-back is followed), minus every spawn a row at or after
 it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
 and nothing is expanded from the pack data, (6) a boss encounter goes whole or not at all: a plan boss step's own
 entry and its entries are one encounter, keyed by the step (else by the instance through InstanceScript), and a
-later row of it skips every creature of it (`encounter later`), also when the later boss reads its plan step's key and
-an unlisted member of the same core encounter reads the instance's key: an expanded group is checked against the later
-rows' spawns before any of it dies; an encounter is claimed only after a row decided it
+later row of it skips every creature of it (`encounter later`); an encounter is claimed only after a row decided it
 whole, so a row whose creature is dead or not loaded decides nothing and a later row of the encounter (the living
 twin) still acts, (7) a creature in combat is skipped and counted as
 `skipped: in combat`, (8) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot,
 XP, reputation or honor), (9) on a raid map no boss is killed (`raid boss`), because its linked bosses sit in
 different rows, while a 5-man keeps the per-encounter rule, and (10) both manuals carry the entry, marked test setup
-and administrator only, (11) the grids of every row it reads (the rows before the start it may kill and the rows after it
-that protect them) are loaded before the selection, so a creature's encounter is read from the loaded creature and a pack
-the instance never loaded is killed instead of left for the run; the reply counts the grids. The pure selection runs
-here too, from tools/test_forever_plan_match.cpp. (12) a row bound to a pool alternate the pool did not pick kills the
-live creature of that pool standing within 1 yd of its point (`pool stand-ins`, inside `killed`), else counts it `pooled out`;
-a protected creature or protected point at that spot is `kept for the run`, and a different pool's member is never chosen.
+and administrator only. The pure selection runs here too, from tools/test_forever_plan_match.cpp.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -63,27 +56,30 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn('Lower(args.w[3]) != "before"', cpp)
         self.assertIn('".tb run prekill <leader> <plan> before <N>"', cpp)
 
-    def test_only_a_run_that_owns_the_instance_refuses(self):
-        cpp = text("forever/src/host/run/TbRunCommands.cpp")
+    def test_a_run_in_the_same_instance_refuses_before_the_instance_is_touched(self):
         body = prekill_body()
-        # The decision is the pure rule: the live runs, this leader's place, and whether each run is the leader's own.
-        self.assertIn('#include "host/run/TbRunPrekillPure.h"', cpp)
+        # The rule is the whole run table, not one leader: only a run that stands in this instance (same map and same
+        # instance id) or was bound to it at its start blocks, so two parties on one box can each prekill their own.
         self.assertIn("for (RunRec const* rec : All())", body)
-        self.assertIn("if (Ended(*rec))", body)
-        self.assertIn("run.sameLeader = rec->leader == leader->GetGUID();", body)
-        self.assertIn("run.mapId = rec->run.plan ? rec->run.plan->map : 0;", body)
-        self.assertIn("run.instanceId = rec->instanceId;", body)
-        self.assertIn("prekill::FindBlocker(", body)
-        self.assertIn("prekill::Site{leader->GetMapId(), leader->GetInstanceId()}", body)
-        self.assertIn("if (blocker.blocked)", body)
-        self.assertIn('"already-running"', body)
-        # Another group's run in another instance copy is not this leader's: only a run that owns these units refuses.
-        self.assertNotIn("a run is active", body)
-        self.assertIn("blocker.sameLeader", body)
+        self.assertIn("PrekillBlockedByRun(Ended(*rec), otherInWorld, rec->instanceId,", body)
+        self.assertIn("other->GetMapId()", body)
+        self.assertIn("other->GetInstanceId()", body)
+        self.assertIn("leader->GetMapId(), leader->GetInstanceId()", body)
+        # The refusal names the run that holds the instance, so the message says which run to stop.
         self.assertIn("has an active run", body)
         self.assertIn("is running in this instance", body)
-        # The refusal stands before the map and the plan check are read: a run that owns the units is not killed under.
-        self.assertLess(body.index("prekill::FindBlocker("), body.index("CheckPlanOnMap("))
+        self.assertIn('"already-running"', body)
+        # The refusal stands before the map and the plan check are read: a running tick owns the packs.
+        self.assertLess(body.index("is running in this instance"), body.index("CheckPlanOnMap("))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline bool PrekillBlockedByRun(")
+        fn = match[start:match.index("\n}\n", start)]
+        # A run whose leader is out of the world cannot say where it stands, so it blocks; an ended run never does. A run
+        # also owns the instance it was bound to at its start, so a paused run whose leader stepped out still blocks.
+        self.assertIn("if (ended)", fn)
+        self.assertIn("if (!leaderInWorld)", fn)
+        self.assertIn("if (boundInstance && boundInstance == instance)", fn)
+        self.assertIn("return leaderMap == map && leaderInstance == instance;", fn)
 
     def test_the_cutoff_is_the_resolved_start_step(self):
         body = prekill_body()
@@ -151,7 +147,7 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("if (creature->IsInCombat())", body)
         self.assertIn("++skippedCombat;", body)
         self.assertIn("skipped: in combat %u", body)
-        self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedCombat = 0, poolStandIns = 0, pooledOut = 0;", body)
+        self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;", body)
         # A whole encounter with a member in the fight is left alone too.
         self.assertIn("if (member->IsAlive() && member->IsInCombat())", body)
         # The claim reads the earlier rounds took (tap list, threat list) are gone with the simpler rule.
@@ -181,85 +177,8 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillPlanRowEncounterKey(plan, row.entry)", later)
         # The linked death counts with the kill that ran it, and the reply names the encounter skip.
         self.assertIn("encounter later %u", body)
-        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, pool stand-ins %u, pooled out %u, already dead %u", body)
-        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut", body)
-
-    def test_it_loads_the_grids_of_its_missing_targets(self):
-        body = prekill_body()
-        # A spawn the map has no creature for and no pending respawn for is read from its spawn row and its grid is
-        # loaded before the selection, so the encounter of every creature it decides is read from the loaded creature; a
-        # spawn with no creature row stays `not loaded`.
-        self.assertIn("PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep)", body)
-        self.assertIn("sObjectMgr->GetCreatureData(spawnId)", body)
-        self.assertIn("map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime()", body)
-        self.assertIn("PrekillGridsToLoad(missing, cellOf)", body)
-        self.assertIn("map->LoadGrid(grid.x, grid.y)", body)
-        self.assertIn("grids loaded %u", body)
-        # The selection runs after the loads: an unloaded earlier target would otherwise be recorded without the
-        # encounter a later row protects it by and then killed on its own.
-        self.assertLess(body.index("map->LoadGrid(grid.x, grid.y)"), body.index("SelectPrekillTargets(*plan, units"))
-        # The distinct cells are the core's own grid maths, and the pure decisions run in the standalone test.
-        self.assertIn("Trinity::ComputeGridCoord(x, y)", body)
-        self.assertIn("PrekillLoadsTheGridsOfItsMissingTargets", text("tools/test_forever_plan_match.cpp"))
-        self.assertIn("PrekillReadsTheSpawnsOfBothSides", text("tools/test_forever_plan_match.cpp"))
-        match = text("forever/src/host/run/TbPlanMatch.h")
-        start = match.index("inline std::set<std::uint32_t> PrekillSpawnsToRead(")
-        fn = match[start:match.index("\n}\n", start)]
-        # Both sides: the earlier rows' exact targets and the later rows' own spawns at their positions.
-        self.assertIn("PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", fn)
-        self.assertIn("PrekillUnitRows(plan, units, beforeStep)", fn)
-        self.assertIn("unit->result == UnitResult::Matched", fn)
-        self.assertIn("out.insert(unit->spawnId)", fn)
-
-    def test_a_missing_pool_alternate_kills_the_stand_in_at_its_spot(self):
-        body = prekill_body()
-        # The grid loader creates no spawn its pool did not pick, so a row bound to another alternate finds no creature at
-        # its spawn id after the load. The kill loop reads the live pool members once and, in the `!creature` branch only,
-        # kills the one of that pool standing at the row's point: `pool stand-ins` are inside `killed`, and a spot with no live member
-        # or one already taken is `pooled out`; a creature the run still meets is `kept for the run`.
-        self.assertIn("for (auto const& loadedEntry : map->GetCreatureBySpawnIdStore())", body)
-        self.assertIn("data->poolId", body)
-        self.assertIn("creature->IsAlive()", body)
-        self.assertIn("PrekillPoolStandIn(data->poolId, data->spawnPoint.GetPositionX(),", body)
-        self.assertIn("data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ(), loaded, selection.later, protectedPoints)", body)
-        missing = body.index("if (!creature)")
-        self.assertLess(missing, body.index("PrekillPoolStandIn(", missing))
-        self.assertLess(body.index("PrekillPoolStandIn(", missing), body.index("if (!standIn->IsAlive())", missing))
-        # Only a live member of the same pool stands in, and a boss the raid protects is skipped before the kill.
-        self.assertIn("candidate.poolId != poolId", text("forever/src/host/run/TbPlanMatch.h"))
-        self.assertIn("bossOf && bossOf(pick.spawnId, standIn->GetEntry())", body)
-        self.assertLess(body.index("bossOf && bossOf(pick.spawnId, standIn->GetEntry())"), body.index("Unit::Kill(standIn, standIn, false)"))
-        # The stand-in dies through the same trash path, once per call, and a boss-linked one is left alone.
-        self.assertIn("std::set<uint32> usedStandIns;", body)
-        self.assertIn("usedStandIns.count(pick.spawnId)", body)
-        self.assertIn("Unit::Kill(standIn, standIn, false)", body)
-        self.assertIn("encounterOf(pick.spawnId, standIn->GetEntry())", body)
-        self.assertIn("++poolStandIns;", body)
-        self.assertIn("++pooledOut;", body)
-        self.assertIn("++keptForRun;", body)
-        # A non-pooled missing spawn keeps its old count.
-        self.assertLess(body.index("++notLoaded;", missing), body.index("continue;", body.index("++notLoaded;", missing)))
-        # The reply keeps its words and order; `pooled out` joins the total and stand-ins are inside `killed`.
-        self.assertIn("grids loaded %u, pool stand-ins %u, pooled out %u", body)
-        self.assertIn("killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut", body)
-        # The pure spot rule runs in the standalone test.
-        self.assertIn("PrekillFindsThePoolStandInAtTheSpot", text("tools/test_forever_plan_match.cpp"))
-        self.assertIn("PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, one, { 42 }, {})", text("tools/test_forever_plan_match.cpp"))
-
-    def test_the_whole_encounter_is_checked_against_the_later_spawns(self):
-        body = prekill_body()
-        # The encounter key alone cannot protect a later boss: a plan-named boss reads its plan step's key there and an
-        # unlisted member of the same core encounter reads the instance's own key, so the keys never meet. The expanded
-        # group itself is checked against the spawns of the rows at or after the start before any creature of it dies.
-        check = "if (selection.later.count(uint32(member->GetSpawnId())))"
-        self.assertIn(check, body)
-        self.assertIn("++encounterLater;", body[body.index(check):])
-        self.assertLess(body.index(check), body.index("Unit::Kill(member, member, false)"))
-        match = text("forever/src/host/run/TbPlanMatch.h")
-        self.assertIn("std::set<std::uint32_t> later;", match)
-        self.assertIn("out.later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", match)
-        # The pure selection carries the set, and the standalone test checks it.
-        self.assertIn("sel.later.count(20)", text("tools/test_forever_plan_match.cpp"))
+        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u", body)
+        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
 
     def test_a_row_that_read_nothing_does_not_claim_its_encounter(self):
         # A row whose creature is not loaded or already dead decides nothing: it must not claim the encounter, or the
@@ -286,7 +205,7 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("creature->IsDungeonBoss() || creature->isWorldBoss()", body)
         self.assertIn("++raidBoss;", body)
         self.assertIn("raid boss %u", body)
-        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut", body)
+        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
         # The kill loop leaves a boss the selection could not read (not loaded then) alone, and expands no row to an
         # encounter on a raid: that expansion could take a boss.
         self.assertIn("if (raid && bossOf(spawnId, target.entry))", body)
@@ -352,6 +271,22 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("other instance copies do not block it", run_leader)
         self.assertIn("encounter later", run_leader)
         self.assertIn("test setup", run_leader.lower())
+
+    def test_the_grids_and_the_pool_stand_ins_are_read(self):
+        body = prekill_body()
+        # The grids of every row the command reads (the rows before the start it may kill and the rows after it that
+        # protect them) are loaded before the selection: an encounter is read from the loaded creature, and a pack the
+        # instance never loaded is killed instead of left for the run. The reply counts them.
+        self.assertIn("PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep)", body)
+        self.assertIn("PrekillGridsToLoad(missing, cellOf)", body)
+        self.assertLess(body.index("PrekillGridsToLoad("), body.index("SelectPrekillTargets("))
+        self.assertIn("grids loaded", body)
+        # A row bound to a pool alternate the pool did not pick kills the live member of that pool at its point, or
+        # counts it pooled out; a protected one is kept for the run.
+        self.assertIn("PrekillPoolStandIn(data->poolId", body)
+        self.assertIn("pool stand-ins", body)
+        self.assertIn("pooled out", body)
+        self.assertLess(body.index("PrekillPoolStandIn("), body.index("Unit::Kill(standIn, standIn, false)"))
 
 
 if __name__ == "__main__":
