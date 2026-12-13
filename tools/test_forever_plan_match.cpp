@@ -240,6 +240,42 @@ static void PrekillLoadsTheGridsOfItsMissingTargets()
     CHECK(PrekillGridsToLoad({}, cellOf).empty());
 }
 
+// The live pool member standing at a pooled-out spawn's point (PrekillPoolStandIn): only an alive creature of the same
+// pool within 1 yd, nearest first, ties by lower spawn id; a protected creature or a protected point makes the spot the
+// run's, and a member of another pool is never a stand-in.
+static void PrekillFindsThePoolStandInAtTheSpot()
+{
+    // Two alternates at one point, only the higher spawn id alive: the pool picked it.
+    std::vector<PrekillPoolCandidate> const alternates{
+        { 300, 10, 100.0f, 20.0f, 3.0f, false },
+        { 301, 10, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, alternates, {}, {}).spawnId == 301);
+
+    // 1.5 yd away is another spot, and a non-pooled creature is no alternate.
+    std::vector<PrekillPoolCandidate> const far{ { 40, 10, 101.5f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, far, {}, {}).spawnId == 0);
+    std::vector<PrekillPoolCandidate> const notPooled{ { 41, 0, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, notPooled, {}, {}).spawnId == 0);
+
+    // A live member of a different pool at the point is another pool's, never this row's stand-in.
+    std::vector<PrekillPoolCandidate> const otherPool{ { 43, 11, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, otherPool, {}, {}).spawnId == 0);
+
+    std::vector<PrekillPoolCandidate> const one{ { 42, 10, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(0, 100.0f, 20.0f, 3.0f, one, {}, {}).spawnId == 0);
+    PrekillPoolPick const byId = PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, one, { 42 }, {});
+    CHECK(byId.spawnId == 0 && byId.kept);
+    PrekillPoolPick const byPoint = PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, one, {},
+        { std::array<float, 3>{ 100.5f, 20.0f, 3.0f } });
+    CHECK(byPoint.spawnId == 0 && byPoint.kept);
+
+    // Two alive at the point: the lower spawn id wins the tie.
+    std::vector<PrekillPoolCandidate> const pair{
+        { 51, 10, 100.0f, 20.0f, 3.0f, true },
+        { 50, 10, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, pair, {}, {}).spawnId == 50);
+}
+
 // The spawns a prekill has to read before it selects: the rows before N it may kill (only the ones the check bound
 // exactly) and the rows at or after N that protect them, read from the raw rows and their positions.
 static void PrekillReadsTheSpawnsOfBothSides()
@@ -542,6 +578,7 @@ int main()
     CacheHoldsAcrossReloadAndEviction();
     PrekillSelectsOnlyTheListedEarlierRows();
     PrekillLoadsTheGridsOfItsMissingTargets();
+    PrekillFindsThePoolStandInAtTheSpot();
     PrekillReadsTheSpawnsOfBothSides();
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();

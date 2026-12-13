@@ -34,6 +34,7 @@
 #include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -542,9 +543,27 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
         // without a row of its own stays alive.
         PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, beforeStep, bossOf);
+        // A row bound to one member of a spawn pool can have no creature at its spawn id after the load: the core's grid
+        // loader skips every spawn its pool did not pick. The pool's pick stands at the same point, so the kill loop kills
+        // that live stand-in instead; a creature the run still meets is protected by its spawn id or by its point.
+        std::vector<PrekillPoolCandidate> loaded;
+        for (auto const& loadedEntry : map->GetCreatureBySpawnIdStore())
+            if (Creature* const creature = loadedEntry.second)
+            {
+                uint32 const loadedSpawnId = uint32(loadedEntry.first);
+                CreatureData const* const data = sObjectMgr->GetCreatureData(loadedSpawnId);
+                if (data && data->poolId)
+                    loaded.push_back(PrekillPoolCandidate{ loadedSpawnId, data->poolId, data->spawnPoint.GetPositionX(),
+                        data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ(), creature->IsAlive() });
+            }
+        std::vector<std::array<float, 3>> protectedPoints;
+        for (uint32 const spawnId : selection.later)
+            if (CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId))
+                protectedPoints.push_back({ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ() });
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 raidBoss = selection.raidBoss;
-        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
+        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0, poolStandIns = 0, pooledOut = 0;
+        std::set<uint32> usedStandIns;
         PrekillEncounterClaims claims(raid);
         for (PrekillTarget const& target : selection.targets)
         {
@@ -558,6 +577,40 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             {
                 if (map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
                     ++alreadyDead;   // dead, its body gone: the respawn is pending
+                else if (CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId); data && data->poolId)
+                {
+                    // The row bound a pool alternate the pool did not pick: kill the live member of that pool at its point.
+                    PrekillPoolPick const pick = PrekillPoolStandIn(data->poolId, data->spawnPoint.GetPositionX(),
+                        data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ(), loaded, selection.later, protectedPoints);
+                    if (pick.kept)
+                        ++keptForRun;   // the creature at that spot is the run's own
+                    else if (!pick.spawnId || usedStandIns.count(pick.spawnId))
+                        ++pooledOut;    // no live member at the spot, or it was already taken by another row
+                    else
+                    {
+                        Creature* const standIn = map->GetCreatureBySpawnId(pick.spawnId);
+                        if (!standIn)
+                            ++pooledOut;
+                        else if (!standIn->IsAlive())
+                            ++alreadyDead;
+                        else if (bossOf && bossOf(pick.spawnId, standIn->GetEntry()))
+                            ++raidBoss;   // a raid's boss is left for the run or the operator
+                        else if (target.encounter || encounterOf(pick.spawnId, standIn->GetEntry()))
+                            ++pooledOut;   // a boss-linked creature is not the test setup's to take
+                        else
+                        {
+                            usedStandIns.insert(pick.spawnId);
+                            Unit::Kill(standIn, standIn, false);
+                            if (standIn->IsAlive())
+                                ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp)
+                            else
+                            {
+                                ++killed;
+                                ++poolStandIns;
+                            }
+                        }
+                    }
+                }
                 else
                     ++notLoaded;     // not spawned now (unloaded or never loaded): unread, never dead
                 continue;            // no decision for its encounter
@@ -632,10 +685,10 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             // Every path that reaches here decided the encounter: killed or skipped whole.
             claims.Claim(target.encounter);
         }
-        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, already dead %u, kept for the run %u)",
+        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, pool stand-ins %u, pooled out %u, already dead %u, kept for the run %u)",
             plan->name.c_str(), beforeStep, killed,
-            killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun,
-            skippedCombat, encounterLater, raidBoss, notLoaded, gridsLoaded, alreadyDead, keptForRun);
+            killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut,
+            skippedCombat, encounterLater, raidBoss, notLoaded, gridsLoaded, poolStandIns, pooledOut, alreadyDead, keptForRun);
         return true;
     }
 

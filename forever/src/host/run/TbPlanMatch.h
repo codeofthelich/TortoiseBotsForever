@@ -9,6 +9,7 @@
 #include "../../../../ai/playerbot/DungeonPlanPolicy.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -470,6 +471,63 @@ inline std::vector<PrekillGridLoad> PrekillGridsToLoad(std::vector<PrekillMissin
             continue;
         out.push_back(PrekillGridLoad{ cell, spawn.x, spawn.y });
     }
+    return out;
+}
+
+// A creature loaded on the map, with its spawn record's pool (0 = not pooled), spawn point and whether it is alive.
+struct PrekillPoolCandidate
+{
+    std::uint32_t spawnId = 0;
+    std::uint32_t poolId = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool alive = false;
+};
+
+constexpr float kPrekillPoolSpotYd = 1.0f;
+
+struct PrekillPoolPick
+{
+    std::uint32_t spawnId = 0;   // the live pool member standing at the point
+    bool kept = false;           // a protected creature stands there instead: the run still meets it
+};
+
+// The live pool member standing at a pooled-out spawn's point: alive, of the same pool (poolId != 0, and equal to
+// `poolId`), its spawn point within kPrekillPoolSpotYd (3D) of `at`; nearest first, ties by lower spawnId. 0 = none. Never
+// a spawn in `protectedIds`, and never one whose point is within kPrekillPoolSpotYd of any point in `protectedPoints` (a
+// row at or after N meets that spot): such a creature is `kept`, never a stand-in.
+inline PrekillPoolPick PrekillPoolStandIn(std::uint32_t poolId, float x, float y, float z,
+    std::vector<PrekillPoolCandidate> const& loaded, std::set<std::uint32_t> const& protectedIds,
+    std::vector<std::array<float, 3>> const& protectedPoints)
+{
+    PrekillPoolPick out;
+    if (!poolId)
+        return out;
+    float bestYd = 0.0f;
+    bool protectedSpot = false;
+    for (PrekillPoolCandidate const& candidate : loaded)
+    {
+        if (!candidate.alive || candidate.poolId != poolId)
+            continue;
+        float const yd = Dist3(x, y, z, candidate.x, candidate.y, candidate.z);
+        if (yd > kPrekillPoolSpotYd)
+            continue;
+        bool protectedCandidate = protectedIds.count(candidate.spawnId) != 0;
+        for (std::array<float, 3> const& point : protectedPoints)
+            if (Dist3(candidate.x, candidate.y, candidate.z, point[0], point[1], point[2]) <= kPrekillPoolSpotYd)
+                protectedCandidate = true;
+        if (protectedCandidate)
+        {
+            protectedSpot = true;
+            continue;
+        }
+        if (!out.spawnId || yd < bestYd || (yd == bestYd && candidate.spawnId < out.spawnId))
+        {
+            out.spawnId = candidate.spawnId;
+            bestYd = yd;
+        }
+    }
+    if (!out.spawnId)
+        out.kept = protectedSpot;
     return out;
 }
 
