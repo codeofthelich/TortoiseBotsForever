@@ -57,7 +57,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertLess(pull.index("StandPullNoLosCheck("), pull.index('order = body ? "pull "'))
         # #1057: the run walks the tank to the point the stand's sight needs itself, and only the pause is remembered: the sight is
         # read on every attempt, never skipped from an earlier one's answer (a deferred pull judged on the read that goes out).
-        check = body(POLICY, "inline bool StandPullNoLosCheck(", "\n}\n\ninline ai::StandPullLeash StandLeashFor(")
+        check = body(POLICY, "inline bool StandPullNoLosCheck(", "\n}\n\nTB_RUN_FN ai::StandPullLeash StandLeashFor(")
         self.assertIn("WalkTo(r, f, u.stepOffX, u.stepOffY, u.stepOffZ, false, dt, order, kStandPullStepOffArriveYd)", check)
         self.assertIn("if (r.standNoLosPaused.count(u.guid))", check)
         self.assertNotIn("standNoLosSeen.insert(u.guid).second)\n        return false", check)
