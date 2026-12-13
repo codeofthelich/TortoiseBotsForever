@@ -29075,7 +29075,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         std::string const nearestNote = NearestLeftNote(r, f, s);
         std::string const spawnNote = SpawnHoldExpiredNote(r, f);
         std::string const recordNote = FightRecordNote(r, f);
-        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote + recordNote);
+        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote + recordNote +
+            WaitSpawnDropNotes(r, f.stepPackSpawns));
         r.fightForwardDue = fought; // FightForwardTick
     }
     else if (end == FightEnd::BossDown)
