@@ -3102,9 +3102,8 @@ def test_maraudon_orange_vines_fix():
     # Every leg's seqs are 0.. and every unit row sits on a step.
     for leg in {k[0] for k in steps}:
         seqs = sorted(k[1] for k in steps if k[0] == leg)
-        if seqs != list(range(seqs[0], seqs[0] + len(seqs)))\
-                or seqs[0] != min(s for (l, s) in old if l == leg):
-            errors.append(f'leg {leg} seqs are not contiguous from {min(s for (l, s) in old if l == leg)}')
+        if seqs != list(range(len(seqs))):
+            errors.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
     for k in by_step:
         if k not in steps:
             errors.append(f'unit rows on leg {k[0]} seq {k[1]} with no step')
