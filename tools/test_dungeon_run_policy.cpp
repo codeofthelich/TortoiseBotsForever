@@ -16326,13 +16326,13 @@ static void RefusedStandSurvivesResumeBody_1104(std::uint32_t flags)
         CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
         if (standPull)
         {
-            // The stand pull's return settles on the earlier safe point and rests there (T26), the refusal kept for the
-            // stand: no pause to resume from.
+            // The stand pull's return settles on the earlier safe point and rests there (T26): no pause to resume from,
+            // and the stand's guard stays with the rows (standRefusedIdx, StandRefusedWalkTick), not the halt flag.
             CHECK(r.state == State::Running);
             CHECK(r.step == 1);
             CHECK(!r.walkBack);
             CHECK(r.standRefusedIdx == 2);
-            CHECK(r.standRefused);
+            CHECK(r.standRefusedWalkFrom == 1);
             CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
         }
         else
@@ -16347,9 +16347,9 @@ static void RefusedStandSurvivesResumeBody_1104(std::uint32_t flags)
     Facts arrived = walkBackToTheHeldStand(r);
     if (standPull)
     {
-        // The refusal stays latched after the retreat, so every walk back to the stand reads it again first (T26 rows
-        // 1-3 pin the clear read and the resume after the all-held pause).
-        CHECK(r.standRefused);
+        // The retreat keeps the stand's own guard on every row back to it, so a later walk back reads it again first (T26
+        // rows 1-3 pin the clear read and the resume after the all-held pause).
+        CHECK(r.standRefusedIdx == 2);
         return;
     }
     // The resume keeps the refusal, so the walk back it starts reads the stand before passing it.
