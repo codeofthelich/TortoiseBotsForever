@@ -722,47 +722,75 @@ def fix_gnomeregan(steps, units, log):
                    f"own pack {gap:.1f} yd out) so a left-behind 6232 dies before the next stand")
 
 
-KROLDOK_APPROACH = (-7526.7056, -3746.284, 143.957)
+# The pull groups whose stand the run computes itself: on map 3039's mesh that stand lands off the floor (under a
+# stair, inside the rock, or under the storey above), so the run's walk cannot complete to it and stops. Each row
+# below gives the group an approach point on the floor where the walk from the party's spot completes: the nearest
+# one the walk reaches, clear of the packs not cleared yet.
+KROLDOK_APPROACHES = (
+    (0, 4, (-7526.7056, -3746.284, 143.957),
+     "pull group 4 approach (the run's derived stand -7532.1 -3747.0 142.0 stands 2.6 yd under the floor "
+     "with no walk to it; this floor point 5.5 yd out is the nearest the party's walk completes)"),
+    (0, 12, (-7488.0000, -3851.2000, 137.6703),
+     "pull group 12 approach (the run's derived stand -7487.1 -3854.8 130.9 stands 3.4 yd under the floor "
+     "with no walk to it; this floor point 7.8 yd out is the nearest the party's walk completes)"),
+    (2, 4, (-7312.2866, -3995.0090, 264.4987),
+     "pull group 4 approach (the run's derived stand -7312.3 -3997.0 249.6 stands 14.9 yd under the upper "
+     "floor; this floor point above it is the nearest the party's walk completes)"),
+    (2, 11, (-7309.4712, -4232.6313, 250.0395),
+     "pull group 11 approach (the run's derived stand -7306.9 -4230.1 239.8 cannot be walked to; this floor "
+     "point 10.8 yd out is the nearest the party's walk completes)"),
+    (3, 3, (-7364.0801, -4408.8315, 167.8212),
+     "pull group 3 approach (the run's derived stand -7365.1 -4409.2 168.0 stands 0.2 yd off the floor and "
+     "the walk cannot complete to it; this floor point 1.1 yd out is the nearest the walk completes)"),
+    (4, 1, (-7145.6885, -4437.4478, 183.7317),
+     "pull group 1 approach (the run's derived stand -7144.7 -4439.4 202.3 stands 18.7 yd above the floor; "
+     "this floor point is the nearest the party's walk completes outside the pack, 12.2 yd from its nearest member)"),
+    (4, 3, (-7200.2437, -4395.4048, 242.1005),
+     "pull group 3 approach (the run's derived stand -7202.7 -4390.8 226.8 cannot be walked to; this floor "
+     "point 16.9 yd out is the nearest the party's walk completes)"),
+    (4, 7, (-7227.7583, -4301.4053, 188.9617),
+     "pull group 7 approach (the run's derived stand -7225.7 -4301.4 199.9 stands 11.2 yd above the floor; "
+     "this floor point is the nearest the party's walk completes)"),
+    (4, 8, (-7102.9189, -4269.1616, 207.9686),
+     "pull group 8 approach (the run's derived stand -7121.5 -4258.9 205.9 cannot be walked to; this floor "
+     "point 21.4 yd out is the nearest the party's walk completes)"),
+)
 
 
 def fix_kroldok_stronghold(steps, units, log):
-    """Leg 0 pull group 4 (the Twilight Grunt 258042 pack): the run's own stand cannot be walked to.
+    """The pull groups whose run-computed stand lands off the map's mesh (every one the plan check reports).
 
-    The plan gives the group no approach point, so the player-led run computes its own stand on the line from the
-    party to the pack: -7532.1 -3747.0 142.0. That point stands 2.6 yd under the map's floor, and the floor polygon
-    above it is cut off from the party's spot by a mesh gap (the run's walk answers partial, ending at
-    -7527.0 -3745.3 144.5). The nearest floor point the run's walk does complete from where it stands is 5.5 yd out;
-    it is 19.5 yd from the pack (the tank's shot) and 84 yd from every pack not cleared yet. The move row below is
-    that point: the run walks it and pulls the pack from there, so no stand is derived under the mesh.
+    A pull group the plan gives no approach point is fought from a stand the player-led run computes on the line
+    from the party to the pack. On map 3039's mesh several of those stands land under the floor or the storey
+    above (leg 0 pull groups 4 and 12, leg 2's 4 and 11, leg 3's 3, leg 4's 1, 3, 7 and 8): the run's walk
+    answers partial and stops before the pack. Each gets a move row at a floor point the walk from the party's
+    spot completes, 12-30 yd from its own pack and at least 25 yd from every pack not cleared yet, so the run
+    walks the row and pulls from the floor instead of deriving a stand under the mesh.
 
-    A later leg has the same shape (leg 0 pull group 13 at -7487 -3855, leg 2's stands 8-15 yd under its upper
-    floor): those are for their own rounds, each checked from where the party stands."""
-    stand = KROLDOK_APPROACH
-    pull = next(s for s in steps if s['leg'] == 0 and s['kind'] == 'pull'
-                and re.match(r'pull group 4(;|$)', str(s['comment'])))
-    ents = sorted(int(e) for e in str(pull['entries']).split(',') if e.strip())
-    assert ents == [258042], pull['entries']
-    own = [u for u in units if (u['leg'], u['seq']) == (0, pull['seq'])]
-    assert own, 'pull group 4 units'
-    near = min(math.dist(stand, (u['x'], u['y'], u['z'])) for u in own)
-    assert 15.0 <= near <= 30.0, near
-    later = [(u['x'], u['y'], u['z']) for u in units if (u['leg'], u['seq']) > (0, pull['seq'])]
-    assert later and min(math.dist(stand, q) for q in later) >= 25.0
-    comment = ("pull group 4 approach (the run's derived stand -7532.1 -3747.0 142.0 stands 2.6 yd under the floor "
-               "with no walk to it; this floor point 5.5 yd out is the nearest the party's walk completes)")
-    have = next((s for s in steps if s['leg'] == 0 and s['kind'] == 'move'
-                 and s['seq'] == pull['seq'] - 1), None)
-    if have is None:
-        insert_step(steps, units, 0, pull['seq'],
-                    dict(kind='move', x=stand[0], y=stand[1], z=stand[2], comment=comment))
-        log.append(f"  fix: leg 0 pull group 4: an approach move at {stand[0]:.1f} {stand[1]:.1f} {stand[2]:.1f} "
-                   f"before the pull, {near:.1f} yd from its pack and {min(math.dist(stand, q) for q in later):.1f} yd "
-                   f"from the nearest pack not cleared yet")
-    else:
-        have['x'], have['y'], have['z'] = stand
-        have['comment'] = comment
-        log.append(f"  fix: leg 0 pull group 4: the approach move before the pull is the checked point "
-                   f"{stand[0]:.1f} {stand[1]:.1f} {stand[2]:.1f}")
+    The points are checked on map 3039's ForeverCore tiles with the run's own route (forever-agent plan-check
+    --forever): 67 walk hops planned, 0 the walk cannot complete."""
+    for leg, n, stand, comment in KROLDOK_APPROACHES:
+        pull = next(s for s in steps if s['leg'] == leg and s['kind'] == 'pull'
+                    and re.match(r'pull group %d(;|$)' % n, str(s['comment'])))
+        own = [u for u in units if (u['leg'], u['seq']) == (leg, pull['seq'])]
+        assert own, (leg, n, 'units')
+        near = min(math.dist(stand, (u['x'], u['y'], u['z'])) for u in own)
+        assert 12.0 <= near <= 30.0, (leg, n, near)
+        later = [(u['x'], u['y'], u['z']) for u in units if (u['leg'], u['seq']) > (leg, pull['seq'])]
+        assert later and min(math.dist(stand, q) for q in later) >= 25.0, (leg, n)
+        have = next((s for s in steps if s['leg'] == leg and s['kind'] == 'move'
+                     and s['seq'] == pull['seq'] - 1), None)
+        if have is None:
+            insert_step(steps, units, leg, pull['seq'],
+                        dict(kind='move', x=stand[0], y=stand[1], z=stand[2], comment=comment))
+            log.append(f"  fix: leg {leg} pull group {n}: an approach move at {stand[0]:.1f} {stand[1]:.1f} "
+                       f"{stand[2]:.1f} before the pull, {near:.1f} yd from its pack and "
+                       f"{min(math.dist(stand, q) for q in later):.1f} yd from the nearest pack not cleared yet")
+        else:
+            have['x'], have['y'], have['z'] = stand
+            have['comment'] = comment
+            log.append(f"  fix: leg {leg} pull group {n}: the approach move before the pull is the checked point "
+                       f"{stand[0]:.1f} {stand[1]:.1f} {stand[2]:.1f}")
 
 
 def fix_blackfathom_deeps(steps, units, log):
