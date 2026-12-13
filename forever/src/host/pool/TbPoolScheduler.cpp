@@ -996,6 +996,7 @@ void StartAtStartup()
         BotMgr::Instance().Enabled(),
         Enabled(),
         Reset::PoolAvailable(),
+        Reset::PurgePaused(),
         s.settings.targetOnline,
         s.operatorStopped,
         s.running,
@@ -1007,6 +1008,9 @@ void StartAtStartup()
         Start();
         return;
     }
+    if (in.moduleEnabled && in.poolEnabled && in.purgePaused)
+        Log::instance()->OutMessage("tortoisebots", LOG_LEVEL_INFO,
+            "TortoiseBots: the pool is paused after a purge; `.tb pool start` resumes it");
     if (in.moduleEnabled && in.poolEnabled && !in.poolAvailable && Reset::Active()
         && in.targetOnline > 0 && !in.operatorStopped && !in.running && !in.stopping)
     {
@@ -1025,6 +1029,7 @@ bool Update(std::uint32_t diff)
             BotMgr::Instance().Enabled(),
             Enabled(),
             Reset::PoolAvailable(),
+            Reset::PurgePaused(),
             s.settings.targetOnline,
             s.operatorStopped,
             s.running,
@@ -1110,6 +1115,14 @@ SwitchResult Start()
         result.ok = true;
         result.message = Trinity::StringFormat("the pool is already running (target {}, {} online: {} alliance, {} horde)",
             s.settings.targetOnline, counted, alliance, horde);
+        return result;
+    }
+    // An explicit start is the admin act that un-retires a purged pool; the stored pause must clear before the pool may run,
+    // otherwise the next restart would stop it again.
+    std::string pauseWhy;
+    if (Reset::PurgePaused() && !Reset::ClearPurgePause(pauseWhy))
+    {
+        result.message = "the pool was retired by a purge and the pause could not be cleared: " + pauseWhy;
         return result;
     }
     s.running = true;

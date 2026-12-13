@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Wiring pins for the rest cap extension (TortoiseBots.Run.RestCapExtend): the host reads the key with the same
+default the shipped template sets, and the policy's hard cap stays 3 x the 60 s rest cap.
+
+Run: python3 -m unittest forever/tools/test_rest_cap_wiring.py
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def text(rel):
+    return (ROOT / rel).read_text()
+
+
+class RestCapWiring(unittest.TestCase):
+    def test_option_on_by_default(self):
+        facts = text("forever/src/host/run/TbRunFacts.cpp")
+        self.assertIn('sConfigMgr->GetBoolDefault("TortoiseBots.Run.RestCapExtend", true)', facts)
+        conf = text("forever/conf/tortoisebots.conf.dist")
+        self.assertIn("TortoiseBots.Run.RestCapExtend = 1", conf)
+
+    def test_hard_cap_is_three_times_the_rest_cap(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertIn("constexpr std::uint32_t kRestCapMs = 60000;", policy)
+        self.assertIn("constexpr std::uint32_t kRestCapExtendHardCapMs = 3u * kRestCapMs;", policy)
+
+    def test_extension_needs_a_clear_party_read(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertIn("!f.anyInCombat && f.restHostileRead && !f.restHostileNear && r.restRising", policy)
+
+
+if __name__ == "__main__":
+    unittest.main()

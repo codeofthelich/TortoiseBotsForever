@@ -160,6 +160,9 @@ struct Config
     bool linkedDeath = false;
     bool fightForward = true;
     bool lightRest = true;
+    // TortoiseBots.Run.RestCapExtend (default on): a full-flag rest row's cap waits on while the party is safe and
+    // still recovering (DungeonRunPolicy's rest cap extension).
+    bool restCapExtend = true;
     bool reviveRouteReturn = true;
     std::uint32_t routeReturnStallSec = 60;
     float routeReturnFarYd = 30.0f;
@@ -220,6 +223,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
 {
     f.fightForward = c.fightForward;
     f.lightRest = c.lightRest;
+    f.restCapExtend = c.restCapExtend;
     f.reviveRouteReturn = c.reviveRouteReturn;
     f.routeReturnStallMs = c.routeReturnStallSec * 1000u;
     f.routeReturnFarYd = c.routeReturnFarYd;

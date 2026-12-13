@@ -615,6 +615,7 @@ fx::Config ReadConfig()
     c.linkedDeath = sPlayerbotAIConfig.dungeonRunLinkedDeath;
     c.fightForward = sPlayerbotAIConfig.dungeonRunFightForward;
     c.lightRest = sPlayerbotAIConfig.dungeonRunLightRest;
+    c.restCapExtend = sConfigMgr->GetBoolDefault("TortoiseBots.Run.RestCapExtend", true);
     c.reviveRouteReturn = sPlayerbotAIConfig.dungeonRunReviveRouteReturn;
     c.routeReturnStallSec = sPlayerbotAIConfig.dungeonRunRouteReturnStallSec;
     c.routeReturnFarYd = sPlayerbotAIConfig.dungeonRunRouteReturnFarYd;
@@ -3319,6 +3320,47 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // after the read; #942): units, residue and patrollers of another formation are dropped, the pack's formations are
     // kept for the step. Every other row is left as read.
     DungeonRun::ScopeStandPullFacts(rec.run, f);
+    // The rest cap extension (TortoiseBots.Run.RestCapExtend): on a full-flag rest row within a window of its 60 s
+    // cap or past it, one grid scan for the living hostiles near the party. One holding the lead bot or a living
+    // member within its own aggro reach keeps the old cap and pause; a clear read lets a still-rising rest wait on.
+    // Not read (no key, no full rest row, a rest far from its cap): the policy never extends on an unread party.
+    ai::PlanStep const* const restStep = DungeonRun::Current(rec.run);
+    if (f.restCapExtend && c.lead->IsAlive() && rec.run.phase == DungeonRun::Phase::Rest && restStep &&
+        restStep->kind == ai::PlanStepKind::Rest && (restStep->flags & ai::kPlanFlagRestFull) &&
+        rec.run.restRowMs + DungeonRun::kRestCapExtendWindowMs >= DungeonRun::kRestCapMs)
+    {
+        // The party's own spread (a member may stand a walk behind) plus one aggro reach, around the lead bot.
+        float const restScanYd = DungeonRun::kSeeYd + 30.0f;
+        std::list<Unit*> around;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, restScanYd);
+        Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);
+        ++c.R().gridScans;
+        Cell::VisitAllObjects(c.lead, searcher, restScanYd);
+        f.restHostileRead = true;
+        for (Unit* unit : around)
+        {
+            if (!unit->IsCreature() || !unit->IsAlive() || !unit->GetOwnerGUID().IsEmpty() || !c.lead->IsHostileTo(unit))
+                continue;
+            float const aggroReach = static_cast<Creature*>(unit)->GetAttackDistance(c.lead);
+            auto const holds = [unit, aggroReach](float x, float y, float z)
+            {
+                return fx::Dist3(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), x, y, z) <= aggroReach;
+            };
+            if (holds(f.leadX, f.leadY, f.leadZ))
+            {
+                f.restHostileNear = true;
+                break;
+            }
+            for (DungeonRun::MemberFact const& m : f.members)
+                if (holds(m.x, m.y, m.z))
+                {
+                    f.restHostileNear = true;
+                    break;
+                }
+            if (f.restHostileNear)
+                break;
+        }
+    }
     // The rescue's own point read, only while the run asks for it (one grid scan per request, never per tick). An approach skip
     // whose point is in sight by now is dropped by the policy before any read (StrandedTeleportTick) only until it is approved:
     // once its members are moving the skip goes on, and the lead bot's own send is judged on this read, so it is serviced then.

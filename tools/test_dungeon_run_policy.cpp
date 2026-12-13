@@ -2169,6 +2169,118 @@ static void TestRestEndNote()
     }
 }
 
+// TortoiseBots.Run.RestCapExtend: a full-flag rest row at its 60 s cap does not pause while nobody fights the party,
+// no hostile holds a member within its aggro reach, and every reading the party is short of rose since one window
+// ago (still drinking or regenerating); it waits on to a hard cap of 3 x kRestCapMs. A stalled party, a hostile
+// near, an unread party or the key off keeps the old cap and pause (TBF #941).
+static void TestRestCapExtend()
+{
+    DungeonPlan plan;
+    PlanStep rest;
+    rest.kind = PlanStepKind::Rest;
+    rest.flags = ai::kPlanFlagRestFull;
+    plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+    // A resting party whose mana climbs for one window, then a cap-sized tick: the cap's own decision.
+    auto risingAtCap = [](Run& r, Facts& f, std::uint32_t capMs)
+    {
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+        for (int i = 0; i < 10; ++i)
+        {
+            f.minHealerManaPct += 2;
+            f.minManaPct += 2;
+            Tick(r, f);
+        }
+        f.minHealerManaPct += 5;
+        f.minManaPct += 5;
+        Tick(r, f, capMs);
+    };
+    auto shortParty = [](Facts& f)
+    {
+        f.minHealthPct = 100;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        f.restHostileRead = true;
+        // Facts carry the key as the glue sets it from the config; shortParty is the shipped default (on). The
+        // key-off row below clears it and must keep the old cap.
+        f.restCapExtend = true;
+    };
+    // Rising mana: the rest keeps waiting past the old cap, and the row finishes once the party is full.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        shortParty(f);
+        risingAtCap(r, f, kRestCapMs);
+        CHECK(r.phase == Phase::Rest);
+        CHECK(r.state == State::Running);
+        CHECK(r.restRowMs >= kRestCapMs);
+        f.minHealthPct = 95;
+        f.minHealerManaPct = 95;
+        f.minManaPct = 95;
+        Tick(r, f);
+        Tick(r, f);
+        CHECK(r.step == 1);
+        CHECK(r.state == State::Running);
+    }
+    // Mana not rising (drinking blocked): the old cap ends the rest and the row pauses as before.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        shortParty(f);
+        CHECK(Tick(r, f) == "rest");
+        Tick(r, f, kRestCapMs);
+        CHECK(r.phase != Phase::Rest);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("rest cap, the party still short") == 0);
+    }
+    // A hostile near: no extension, the old cap and pause.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        shortParty(f);
+        f.restHostileNear = true;
+        risingAtCap(r, f, kRestCapMs);
+        CHECK(r.state == State::Paused);
+    }
+    // The party not read for hostiles: no extension (never on an unread party).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        shortParty(f);
+        f.restHostileRead = false;
+        risingAtCap(r, f, kRestCapMs);
+        CHECK(r.state == State::Paused);
+    }
+    // The key off: today's behaviour, rising or not.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        shortParty(f);
+        f.restCapExtend = false;
+        risingAtCap(r, f, kRestCapMs);
+        CHECK(r.state == State::Paused);
+    }
+    // The hard cap of 3 x kRestCapMs: a party still rising waits on to it, then pauses as before.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        shortParty(f);
+        risingAtCap(r, f, kRestCapMs);
+        CHECK(r.phase == Phase::Rest && r.state == State::Running);
+        f.minHealerManaPct += 2;
+        f.minManaPct += 2;
+        Tick(r, f, kRestCapMs);
+        CHECK(r.phase == Phase::Rest && r.state == State::Running);
+        f.minHealerManaPct += 2;
+        f.minManaPct += 2;
+        Tick(r, f, kRestCapMs);
+        CHECK(r.restRowMs >= kRestCapExtendHardCapMs);
+        CHECK(r.phase != Phase::Rest);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("rest cap, the party still short") == 0);
+    }
+}
+
 // T1 through the tick: a rest fight whose tank leaves stay without a guard
 // pick-up, so no guard return is pending: a kill_first focus (CommanderFocus
 // takes every bot off "stay", RelaxTacticalMovement). Only Run::fighting
@@ -76296,6 +76408,7 @@ int main()
     TestRestFullGate();
     TestRestFullHoldsAfterAFight();
     TestRestEndNote();
+    TestRestCapExtend();
     TestRestFightLeavesTheLeadOffStay();
     TestRestFightFocusLeavesTheLeadOffStay();
     TestRestStaleCombatStillHoldsTheLead();
