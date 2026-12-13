@@ -53352,9 +53352,10 @@ static Facts EngagedStandFacts(const Facts& base, float tankDx)
 }
 
 // Maraudon orange step 286 (12-12): a pack with a creature keep-out row (4 Creeping Sludges, Poison Shock within 5 yd) walks onto the tank
-// on the stand while the members stand within kStandPullHoldYd of it, in overlapping rings. The tank meets the pack
+// on the stand while the members stand within kStandPullHoldYd of it, in overlapping rings. The tank meets the pack that is still out
 // kStandHoldInterceptYd in front of the stand (never past the unit), latched for the fight; a pack without a row is met on the stand
-// as before; and a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit.
+// as before; and a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit, stepping out only within
+// kStandRingStepOutMaxYd of the stand and never toward an idle unit.
 static std::vector<ai::StandLeashRingUnit> SludgeRings(float cx, float cy, float cz)
 {
     ai::CreatureAuraKeepout const& sludge = *ai::FindCreatureAuraKeepout(349, 12222);
@@ -53380,22 +53381,77 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
     CHECK(ai::StandLeashInRing(10.0f + ai::StandLeashRingClearRadius(keepout) - 0.5f, 0.0f, rings));
     CHECK(!ai::StandLeashInRing(10.0f + 0.8f + ai::StandLeashRingClearRadius(keepout) + 0.1f, 0.0f, rings) ||
           ai::StandLeashInRing(10.0f, 0.0f, rings)); // (a point past every unit's clear radius is clear)
-    // A member on the stand 2.8 yd from a sludge (the rogue of run maro-sl4a-0956): the step-out point is clear of EVERY ring.
+    // A member 2.8 yd from a sludge (the rogue of run maro-sl4a-0956): the step-out point is clear of EVERY ring, and it stays within
+    // the stand's kStandRingStepOutMaxYd (it never walks out of the tank's reach to leave a ring).
     float ox = 0.0f, oy = 0.0f;
-    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, rings, ox, oy));
+    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 0.0f, 0.0f, rings, {}, ox, oy));
     CHECK(!ai::StandLeashInRing(ox, oy, rings));
     for (ai::StandLeashRingUnit const& u : rings)
         CHECK(std::sqrt((ox - u.x) * (ox - u.x) + (oy - u.y) * (oy - u.y)) >= ai::StandLeashRingClearRadius(u.keepout));
+    CHECK(std::sqrt(ox * ox + oy * oy) <= ai::kStandRingStepOutMaxYd);
+    // The same rings with the stand 20 yd east of them: the outward point lies past the stand's 10 yd, so the nearest clear point
+    // inside it is taken on a heading round the member (here south-east of the rings); it meets both bounds.
+    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 20.0f, 0.0f, rings, {}, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, rings));
+    CHECK(std::sqrt((ox - 20.0f) * (ox - 20.0f) + oy * oy) <= ai::kStandRingStepOutMaxYd);
+    // A ring with no clear point inside the stand's bound at all (its clear radius is wider than the bound): the member keeps its place.
+    std::vector<ai::StandLeashRingUnit> tooWide(1);
+    tooWide[0].x = 0.0f;
+    tooWide[0].y = 0.0f;
+    tooWide[0].keepout = ai::kStandRingStepOutMaxYd; // clear radius past the bound
+    CHECK(!ai::StandLeashRingStepOutPoint(0.0f, 0.5f, 0.0f, 0.0f, tooWide, {}, ox, oy));
+    // A ring a little east of the stand whose outward side lies past the stand's 10 yd: a clear landing inside the bound is found
+    // instead of leaving the member in the aura (no idle pack and no terrain in the way).
+    std::vector<ai::StandLeashRingUnit> eastRing(1);
+    eastRing[0].x = 5.5f;
+    eastRing[0].y = 0.0f;
+    eastRing[0].keepout = 8.0f;
+    CHECK(ai::StandLeashRingStepOutPoint(6.0f, 0.0f, 0.0f, 0.0f, eastRing, {}, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, eastRing));
+    CHECK(std::sqrt(ox * ox + oy * oy) <= ai::kStandRingStepOutMaxYd);
     // A member already clear of every ring is not moved; no unit: not moved.
-    CHECK(!ai::StandLeashRingStepOutPoint(-20.0f, 0.0f, rings, ox, oy));
-    CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, {}, ox, oy));
-    // The meeting point: 10 yd in front of the stand toward the nearest ringed unit, z along the line; a unit nearer than 11 yd is met a
-    // yard short of it; one on the stand (no direction) is no meeting point.
+    CHECK(!ai::StandLeashRingStepOutPoint(-20.0f, 0.0f, 0.0f, 0.0f, rings, {}, ox, oy));
+    CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 0.0f, 0.0f, {}, {}, ox, oy));
+    // (d) One ring east of the purple stand, a member inside it: the outward clear point lies west, where the lane's lurker stands (its
+    // west end node, 627.4 -96.6). That point is nearer to the lurker than the member's own spot, so the search takes the nearest
+    // clear point inside the stand's bound that is not nearer to it (south-west of the ring); with no idle unit in the read the
+    // outward point is taken.
+    std::vector<ai::StandLeashRingUnit> laneRing(1);
+    laneRing[0].x = 645.0f;
+    laneRing[0].y = -110.667f;
+    laneRing[0].z = -56.128f;
+    laneRing[0].keepout = keepout;
+    CHECK(ai::StandLeashRingStepOutPoint(642.0f, -110.667f, 640.0f, -110.667f, laneRing, {}, ox, oy));
+    CHECK(std::fabs(ox - 634.0f) < 0.01f && std::fabs(oy + 110.667f) < 0.01f);
+    std::vector<ai::StandPullIdlePack> lurker(1);
+    lurker[0].x = 627.4f;
+    lurker[0].y = -96.6f;
+    lurker[0].radius = 20.0f;
+    lurker[0].z = -55.0f;
+    CHECK(ai::StandLeashRingStepOutPoint(642.0f, -110.667f, 640.0f, -110.667f, laneRing, lurker, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, laneRing));
+    CHECK(std::sqrt((ox - 640.0f) * (ox - 640.0f) + (oy + 110.667f) * (oy + 110.667f)) <= ai::kStandRingStepOutMaxYd);
+    {
+        float const toLurker = (ox - lurker[0].x) * (ox - lurker[0].x) + (oy - lurker[0].y) * (oy - lurker[0].y);
+        float const fromBot = (642.0f - lurker[0].x) * (642.0f - lurker[0].x) + (-110.667f - lurker[0].y) * (-110.667f - lurker[0].y);
+        CHECK(toLurker >= fromBot);
+    }
+    // A unit standing away from the point does not refuse it.
+    std::vector<ai::StandPullIdlePack> away(1);
+    away[0].x = 652.0f;
+    away[0].y = -60.0f;
+    away[0].radius = 20.0f;
+    away[0].z = -50.0f;
+    CHECK(ai::StandLeashRingStepOutPoint(642.0f, -110.667f, 640.0f, -110.667f, laneRing, away, ox, oy));
+    // The meeting point: 10 yd in front of the stand toward the nearest ringed unit, z along the line; a pack already at the stand (its
+    // nearest unit within 11 yd) is no meeting point: the tank holds the stand (marap-full3-1950 step 171).
     float ix = 0.0f, iy = 0.0f, iz = 0.0f;
     CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 5.0f, SludgeRings(25.0f, 0.0f, 9.0f), ix, iy, iz));
     CHECK(std::fabs(ix - 10.0f) < 0.01f && std::fabs(iy) < 0.01f && std::fabs(iz - 6.6f) < 0.01f);
-    CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(6.0f, 0.0f, 0.0f), ix, iy, iz));
-    CHECK(std::fabs(ix - 5.0f) < 0.01f);
+    CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(11.0f, 0.0f, 0.0f), ix, iy, iz));
+    CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(11.5f, 0.0f, 0.0f), ix, iy, iz));
+    CHECK(std::fabs(ix - 10.0f) < 0.01f);
+    CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(6.0f, 0.0f, 0.0f), ix, iy, iz));
     CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(1.5f, 0.0f, 0.0f), ix, iy, iz));
     CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, {}, ix, iy, iz));
 
@@ -53415,6 +53471,12 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
     fight.engagedUnits[0].z = 132.8f;
     CHECK(Tick(r, fight) == "walk Tanky -12240.0 -1497.5 132.8");
     CHECK(r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 1);
+    // (c) The event names the point's real distance from the stand, read off the point, never the constant.
+    bool interceptOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-intercept")
+            interceptOk = e.why.find("the tank meets it at -12240.0 -1497.5 132.8, 10.0 yd in front of the stand -12250.0 -1497.5 132.8") != std::string::npos;
+    CHECK(interceptOk);
     // The tank at the meeting point is home: nothing is sent, and the point stays (latched) when the pack moves.
     Facts home = fight;
     home.leadX = -12240.0f;
@@ -53429,6 +53491,101 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
     plainFight.engagedUnits[0].entry = 14750;
     CHECK(Tick(plain, plainFight) == "walk Tanky -12250.0 -1497.5 132.8");
     CHECK(!plain.standHoldInterceptOn && CountEvents(plain, "stand-pull-intercept") == 0);
+    // (a) The pack walked onto the stand (marap-full3-1950 step 171): no intercept either, the tank walks to the stand and holds it.
+    Run onStand = Start(&plan, 1);
+    CHECK(Tick(onStand, calm) == "pullback 9");
+    Facts atStand = fight;
+    atStand.engagedUnits[0].x = -12250.0f + 1.5f;
+    CHECK(Tick(onStand, atStand) == "walk Tanky -12250.0 -1497.5 132.8");
+    CHECK(!onStand.standHoldInterceptOn && CountEvents(onStand, "stand-pull-intercept") == 0);
+}
+
+// marap-full3-1950 step 171 (Maraudon purple, stand 640.000 -110.667): three Creeping Sludges, one walked onto the stand, and the
+// lane's lurker at its west end node. The tank holds the stand, and no member is stepped out past its kStandRingStepOutMaxYd.
+static void TestStandLeashPurple171PackOnTheStand()
+{
+    float const standX = 640.0f, standY = -110.667f, standZ = -56.128f;
+    ai::CreatureAuraKeepout const& sludge = *ai::FindCreatureAuraKeepout(349, 12222);
+    float const xs[3] = {641.5f, 669.841f, 664.059f};
+    float const ys[3] = {-111.0f, -110.025f, -109.324f};
+    std::vector<ai::StandLeashRingUnit> rings;
+    for (int i = 0; i < 3; ++i)
+    {
+        ai::StandLeashRingUnit u;
+        u.x = xs[i];
+        u.y = ys[i];
+        u.z = standZ;
+        u.keepout = sludge.keepoutRadius;
+        rings.push_back(u);
+    }
+    float ix = 0.0f, iy = 0.0f, iz = 0.0f;
+    CHECK(!ai::StandHoldInterceptPoint(standX, standY, standZ, rings, ix, iy, iz));
+    // Every member spot within the leash: a step-out point, when one is found, stays within kStandRingStepOutMaxYd of the stand and
+    // clear of every ring.
+    std::vector<ai::StandPullIdlePack> const none;
+    for (float angle = 0.0f; angle < 6.2831f; angle += 0.5236f)
+        for (float r = 0.0f; r <= ai::kStandPullHoldYd; r += 1.0f)
+        {
+            float const bx = standX + std::cos(angle) * r, by = standY + std::sin(angle) * r;
+            float ox = 0.0f, oy = 0.0f;
+            if (!ai::StandLeashRingStepOutPoint(bx, by, standX, standY, rings, none, ox, oy))
+                continue;
+            CHECK(!ai::StandLeashInRing(ox, oy, rings));
+            CHECK(std::sqrt((ox - standX) * (ox - standX) + (oy - standY) * (oy - standY)) <= ai::kStandRingStepOutMaxYd);
+        }
+    // The west of the on-stand ring is where the lane's lurker stands: that side is refused (the point would stand nearer to the lurker
+    // than the member's own spot), so the nearest clear point inside the stand's bound on another heading is taken instead.
+    std::vector<ai::StandPullIdlePack> lurker(1);
+    lurker[0].x = 627.4f;
+    lurker[0].y = -96.6f;
+    lurker[0].radius = 20.0f;
+    lurker[0].z = -55.0f;
+    float ox = 0.0f, oy = 0.0f;
+    CHECK(ai::StandLeashRingStepOutPoint(standX, standY, standX, standY, rings, lurker, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, rings));
+    CHECK(std::sqrt((ox - standX) * (ox - standX) + (oy - standY) * (oy - standY)) <= ai::kStandRingStepOutMaxYd);
+    {
+        float const toLurker = (ox - lurker[0].x) * (ox - lurker[0].x) + (oy - lurker[0].y) * (oy - lurker[0].y);
+        float const fromBot = (standX - lurker[0].x) * (standX - lurker[0].x) + (standY - lurker[0].y) * (standY - lurker[0].y);
+        CHECK(toLurker >= fromBot);
+        CHECK(ox < standX && oy < standY); // south-west of the stand, away from the lurker
+    }
+}
+
+// The meeting point goes out while the members still wait out their join delay (the join clears when the pack stands on the stand,
+// where a meeting point is refused: a tank that waits for the join has nothing left to meet). The tank on the stand, a ringed pack
+// 25 yd out and a member still held: the tank is walked 10 yd out to it; before the pull's handoff no walk goes out.
+static void TestStandLeashInterceptWhileTheMembersStillWait()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    plan.map = 349;
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts incoming = EngagedStandFacts(calm, 0.0f);
+    incoming.standPullLeash = true;
+    incoming.engagedUnits[0].entry = 12222;
+    incoming.engagedUnits[0].x = -12250.0f + 25.0f;
+    incoming.engagedUnits[0].y = -1497.5f;
+    incoming.engagedUnits[0].z = 132.8f;
+    incoming.members[1].inCombat = false;
+    incoming.members[1].pullHeld = true; // still in its join delay
+    Facts pulling = incoming;
+    pulling.leadPullActive = true; // the lead's pull strategy still runs
+    CHECK(Tick(r, pulling).empty());
+    CHECK(!r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 0);
+    CHECK(Tick(r, incoming) == "walk Tanky -12240.0 -1497.5 132.8");
+    CHECK(r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 1);
+    CHECK(StandTankHoldKeeps(r));
+    // A pack at the stand is no meeting point: the join delay alone sends nothing.
+    Run onStand = Start(&plan, 1);
+    CHECK(Tick(onStand, calm) == "pullback 9");
+    Facts atStand = incoming;
+    atStand.engagedUnits[0].x = -12250.0f + 3.0f;
+    CHECK(Tick(onStand, atStand).empty());
+    CHECK(!onStand.standHoldInterceptOn && !StandTankHoldKeeps(onStand));
 }
 
 static void TestStandPullTankWalksBackToTheStandOnceEngaged()
@@ -77196,7 +77353,9 @@ int main()
     TestPatrolStandPullWalksToTheStepOffForAHiddenPatrol();
     TestPatrolStandPullNeverShootsFromBeyondTheStandBound();
     TestPatrolStandPullWalksBackWhenTheStepOffMovesPastTheBound();
-    TestPatrolStandPullStepOffWalkSpendsTheRowsWait();
+    TestStandPullStepOffWalkSpendsTheRowsWait();
+    TestStandLeashPurple171PackOnTheStand();
+    TestStandLeashInterceptWhileTheMembersStillWait();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();

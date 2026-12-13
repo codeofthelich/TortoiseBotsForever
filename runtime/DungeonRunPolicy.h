@@ -16994,10 +16994,12 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
 // and its distance from the stand). Then, with AiPlayerbot.DungeonRunStandPullLeash, a tank off the stand is walked back to it once
 // the pack is engaged and the party has joined (StandHoldPartyJoined), and the host keeps its run hold there (StandTankHoldKeeps) until a release. The hold goes with the fight's end,
 // the step's change, a dead lead bot, or a pull that drew no fight in kPullNoFightMs. True when this tick sends the walk (`order`).
-// Maraudon orange step 286: where the tank holds. The stand, or (a pack with a creature keep-out row engaged) the point
-// kStandHoldInterceptYd in front of it toward the nearest ringed unit, latched for the fight: the pack stops at the tank there, and the
-// members held within kStandPullHoldYd of the stand stay out of the rings. Logged once.
-inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)
+// Maraudon orange step 286: where the tank holds. The stand, or (a pack with a creature keep-out row engaged that is still out) the
+// point kStandHoldInterceptYd in front of it toward the nearest ringed unit, latched for the fight: the pack stops at the tank there, and
+// the members held within kStandPullHoldYd of the stand stay out of the rings. A ringed pack already at the stand (its nearest unit
+// within kStandHoldInterceptYd + 1 yd of it) is no intercept: the tank holds the stand (marap-full3-1950 step 171). Logged once.
+// True: the point is that meeting point (the pack is still out), the tick's reason to walk the tank before the party has joined.
+inline bool StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)
 {
     x = st.x;
     y = st.y;
@@ -17007,10 +17009,10 @@ inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
         x = r.standHoldInterceptX;
         y = r.standHoldInterceptY;
         z = r.standHoldInterceptZ;
-        return;
+        return true;
     }
     if (!r.plan)
-        return;
+        return false;
     std::vector<ai::StandLeashRingUnit> ringed;
     for (const UnitFact& u : f.engagedUnits)
     {
@@ -17028,7 +17030,7 @@ inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
     }
     float ix = 0.0f, iy = 0.0f, iz = 0.0f;
     if (!ai::StandHoldInterceptPoint(st.x, st.y, st.z, ringed, ix, iy, iz))
-        return;
+        return false;
     r.standHoldInterceptOn = true;
     r.standHoldInterceptX = ix;
     r.standHoldInterceptY = iy;
@@ -17039,8 +17041,9 @@ inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
     Run::EventNote event;
     event.name = "stand-pull-intercept";
     event.why = "stand pull: the pack carries a creature keep-out row: the tank meets it at " + StandHoldPoint(ix, iy, iz) + ", " +
-        std::to_string(static_cast<int>(ai::kStandHoldInterceptYd)) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
+        Num(std::sqrt((ix - st.x) * (ix - st.x) + (iy - st.y) * (iy - st.y))) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
     r.runEvents.push_back(event);
+    return true;
 }
 
 inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
@@ -17137,17 +17140,23 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         r.runEvents.push_back(event);
         return;
     }
-    // The pullback is still the tank's own until its pull strategy has ended and the party has joined the fight (PullEndAction hands the
-    // target over, the party's join delay starts): a walk now is an ordinary `come`, which resets the bot and ends the pull strategy without
-    // that handoff. No walk and no kept hold (the host's lift is as before) until then.
-    if (!StandHoldPartyJoined(f))
+    // The pullback is still the tank's own until its pull strategy has ended (PullEndAction hands the target over): a walk now is an
+    // ordinary `come`, which resets the bot and ends the pull strategy without that handoff. No walk and no kept hold (the host's lift
+    // is as before) until then. The meeting point is the exception: the members' join delay clears when the pack stands on the stand,
+    // where a meeting point is refused (its nearest unit within kStandHoldInterceptYd + 1 yd), so a tank that waits for the join has
+    // nothing left to meet; with the handoff done and the pack still out, it walks out while the members wait (Codex r1).
+    bool const joined = StandHoldPartyJoined(f);
+    bool const handoff = f.leadPullRead && !f.leadPullActive;
+    if (!joined && !handoff)
         return;
-    r.standHoldKeeps = true;
     // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
     // none to keep. By design: the stand leash's own reach rules hold the party, and the tank may roam this far (accepted leash design).
     // Maraudon 286: the hold point is the stand, or the meeting point in front of it against a pack with a keep-out row.
     float hx = st->x, hy = st->y, hz = st->z;
-    StandHoldTargetPoint(r, f, *st, hx, hy, hz);
+    bool const meeting = StandHoldTargetPoint(r, f, *st, hx, hy, hz);
+    if (!joined && !meeting)
+        return;
+    r.standHoldKeeps = true;
     float const holdAway = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, hx, hy, hz);
     if (holdAway <= kHoldReturnYd)
         return;
