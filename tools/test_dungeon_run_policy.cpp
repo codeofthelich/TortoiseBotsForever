@@ -48792,12 +48792,17 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         Facts off = f;
         off.leadY += 70.0f; // off the stand, the patroller out of shot
         off.units.front().distLead = 70.0f;
+        // The walk back to the stand reads the stand first (#1248): the host's clear answer at its own point.
+        if (const PlanStep* const stand = StandPullStand(r, *Current(r)))
+            RescueReadAt(off, stand->x, stand->y, stand->z);
         bool pulled = true;
         lap(r, off, 30, pulled);
         CHECK(!pulled && r.state == State::Running);
         Facts in = f;
         in.units.front().distLead = 22.0f;
         in.units.front().losLead = true;
+        if (const PlanStep* const stand = StandPullStand(r, *Current(r)))
+            RescueReadAt(in, stand->x, stand->y, stand->z);
         std::uint32_t waited = 0;
         CHECK(TickUntilOrder(r, in, 10 * kTickMs, waited) == "pullback 9" && r.state == State::Running);
     }
