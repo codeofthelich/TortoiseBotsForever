@@ -15406,6 +15406,8 @@ static void TestStandPullHeldStandRestsAtTheEarlierPoint_1212()
 //                                                         (the current row is a waypoint: a skip would leave the pull in);
 //   the stand held at its row                          -> the pause names the pack and `.bot run resume` after clearing
 //                                                         it, never a skip of the pull;
+//   the route point before the stand (1213 review)      -> its own full read before the walk: the retreat walk spends the
+//                                                         resume gate's one read, so every forward row reads again;
 //   `.bot run resume`                                  -> keeps the stand's guard.
 // Fails before the fix: the landing cleared the refusal (ResetStep) and the retreat consumed the resume gate, so the
 // stand's row walked the party into the still-held stand, and the landing note pointed at `.bot run skip`.
@@ -15460,7 +15462,16 @@ static void TestStandPullLandingKeepsTheStandGuard_1212()
     back.leadX = 10.0f;
     CHECK(Tick(r, back).empty()); // arrived: the row before the stand follows
     CHECK(r.step == 1);
-    CHECK(Tick(r, back) == "move 30.0 0.0 0.0"); // the route point before the stand
+    // 1213 review: the resume gate's one read is spent by the retreat walk itself, so every forward move row back to the
+    // stand is read again in full: no order to the route point before the stand without its own read.
+    CHECK(Tick(r, back).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 30.0f && !r.rescueScanGate);
+    CHECK(r.note == "wipe return: reading the route point of step 2 for live hostiles before the walk to it");
+    Facts clear30 = back;
+    RescueReadAt(clear30, 30.0f, 0.0f, 0.0f);
+    clear30.rescueReadGate = false;
+    CHECK(Tick(r, clear30) == "move 30.0 0.0 0.0"); // the route point before the stand, on its own clear read
+    back = clear30;
     back.leadX = 30.0f;
     CHECK(Tick(r, back).empty()); // arrived: the stand's own row follows
     CHECK(r.step == 2);
@@ -15482,10 +15493,11 @@ static void TestStandPullLandingKeepsTheStandGuard_1212()
     plan.steps[3].radius = 30.0f;
 }
 
-// T28 (1212 review HIGH): the party must not rest before it reaches the earlier safe point a held stand's return
-// settled on. The landing placed the run on that point, but the party still stands beside the stand: with the pack
-// alive there, a depleted party that sat down to eat would do it inside the pack's reach. The retreat walks first;
-// the ordinary rest may start once the party stands on the point (and not before).
+// T28 (1212 review HIGH, 1213 review row): the party must not rest before it reaches the earlier safe point a held stand's
+// return settled on. The landing placed the run on that point, but the party still stands beside the stand: with the
+// pack alive there, a depleted party that sat down to eat would do it inside the pack's reach. The retreat walks first;
+// the ordinary rest may start once the party stands on the point (and not before). A stall 4 yd short of it (1213 review)
+// re-sends the move and keeps the row: only kArriveYd ends the retreat, never the walk's 3-6 yd stall arrival.
 // Fails before the fix: the landing reset the step to Begin with the rest due, and the next tick rested there.
 static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
 {
@@ -15531,6 +15543,16 @@ static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
     CHECK(Tick(r, back) == "move 10.0 0.0 0.0");
     CHECK(r.phase != Phase::Rest);
     CHECK(r.wipeReturnSettleIdx == 0);
+    // 1213 review: a stall 4 yd short of the point never ends the retreat. The walk's 3-6 yd stall arrival counts the row
+    // done normally, and the party would rest from there; here the move is re-sent and the row stays.
+    Facts stalled = back;
+    stalled.leadX = 6.0f; // 4 yd short of the point of step 1
+    CHECK(Tick(r, stalled).empty()); // the lead bot stopped 4 yd short: the walk counts the ground once
+    r.walkStillMs = kWalkRetryMs - kTickMs;
+    CHECK(Tick(r, stalled) == "move 10.0 0.0 0.0"); // 12 s without a way: the move again, the row not done
+    CHECK(r.step == 0);
+    CHECK(r.wipeReturnSettleIdx == 0);
+    CHECK(r.phase != Phase::Rest);
     // On the point the return settled on, the retreat's row is done and the ordinary rest starts (never during the
     // walk: the rest gate only runs at a row's Begin, so the arrival tick finishes the row first).
     back.leadX = 10.0f;
