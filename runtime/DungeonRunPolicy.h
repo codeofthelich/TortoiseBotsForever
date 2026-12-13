@@ -3374,7 +3374,8 @@ struct Run
     bool fightJoinerOnly = false;
     // The rest a step spends after its first joiner skirmish, summed over the stints a fresh joiner ends, and how many
     // skirmishes it had. Every fight-end enters the phase again with the stint clock at zero, so a larva that walks in
-    // every ~16 s never lets one stint reach kRestCapMs and the pull never goes out; the sum is what caps them.
+    // every ~16 s never lets one stint reach kRestCapMs and the pull never goes out; the sum is what caps them. A
+    // fight-end that is not a joiner skirmish clears the sum: the rest after the row's own fight is the party's own.
     // lastSkirmishEntry is the runner the step's idle-ceiling pause names.
     std::uint32_t skirmishRestMs = 0;
     std::uint32_t joinerSkirmishes = 0;
@@ -40154,6 +40155,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // (joinerOnly below): a larva that walks in and runs off, again and again, is not the row's fight.
         bool fleeLive = false;
         bool skirmishEnd = false;
+        bool joinerOnly = false;
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -40184,7 +40186,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             bool allRan = !r.fightEngagedGuids.empty();
             for (std::uint64_t guid : r.fightEngagedGuids)
                 allRan = allRan && r.fightEngagedFled.count(guid) > 0;
-            bool const joinerOnly = !r.fightOwnEngaged && !r.fightRowEntryEngaged && !r.fightWipe && !wipeNow && !lost &&
+            joinerOnly = !r.fightOwnEngaged && !r.fightRowEntryEngaged && !r.fightWipe && !wipeNow && !lost &&
                 r.fightShape.kills == 0 && allRan;
             r.fightJoinerOnly = joinerOnly;
             skirmishEnd = joinerOnly;
@@ -40296,6 +40298,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fightWipe = false;
         r.fightFought = false;
         r.fightFullRead = false;
+        // The skirmish sum is the step's rest for passing larvae only: a fight that was not a joiner skirmish (the
+        // row's pack, a boss, a wipe) spends it, so the rest due after it gets its own full kRestCapMs instead of the
+        // larvae's spent budget ending it on its first tick. The count stays for the pause text.
+        if (!joinerOnly)
+            r.skirmishRestMs = 0;
         r.restDue = !fleeLive && (!skirmishEnd || r.skirmishRestMs < kRestCapMs);
         r.eatWaitMs = 0;
         r.restForPullMana = false; // a fight ended the hold's rest: the rest due now is an ordinary rest, not the mana line's
@@ -40519,6 +40526,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.eatWaitMs += dt;
         // The row's cap, not the stint's: a rest row that spent its 60 s and then saw someone eat does not rest again.
         // Off a rest row the skirmish sum caps it too, so a larva that ends each stint early cannot hold the step.
+        // The rest-cap extension splits this into capHit = capNow && !capExtend: the skirmish budget folds into
+        // capNow, so off a rest row capNow is max(phaseMs, skirmishRestMs).
         bool const capHit = restRow ? r.restRowMs >= kRestCapMs
                                     : std::max(r.phaseMs, r.skirmishRestMs) >= kRestCapMs;
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
