@@ -70405,7 +70405,7 @@ static void TestQuestRewardedForEveryBotStillWaitsForDoor()
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.step == 0 && r.phase == Phase::Wait);
     CHECK(r.note.find("waiting for object 170571") != std::string::npos);
-    CHECK(r.note.find("(state 0)") != std::string::npos);
+    CHECK(r.note.find("(state 0,") != std::string::npos);
     CHECK(r.note.find("4295") != std::string::npos);
     f.objectState = 1;
     Tick(r, f);
