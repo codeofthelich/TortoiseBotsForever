@@ -6459,7 +6459,7 @@ def test_blackfathom_group8_plain_pull():
     if sorted(k[1] for k in rows if k[0] == 5) != list(range(len([k for k in rows if k[0] == 5]))):
         problems.append('leg 5 seqs are not 0..' + str(len([k for k in rows if k[0] == 5]) - 1))
     for key, was in sorted(was_units.items()):
-        got = got_units.get(bfd_group8_plain_shift(key) + (key[2],))
+        got = got_units.get(bfd_group8_plain_shift(key))
         if not same_row(got, was, ('entry', 'x', 'y', 'z', 'role', 'comment')):
             problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} reads {got}, not the plan without the file at '
                             f'{bfd_group8_plain_shift(key)}')
