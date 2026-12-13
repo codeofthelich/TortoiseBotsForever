@@ -13,6 +13,8 @@
 # S2a 6.5 yd (6.5), S2a -> S2b 6.5 yd (6.5), S2b -> 393.333 320.0 9.905 4.4 yd (4.4).
 # 2026_12_12_89 (ramp_stands_sight) moves the five leg 1 stand rows to S2b and to 393.333 320.0 9.905, both listed above; its one
 # new hop 393.067 336.0 2.971 -> S2b 393.3 324.0 8.17 is complete, 13.1 yd (1.09x its 12.0 yd straight line).
+# 2026_12_13_28 (kromcrush_split) adds the group 9b stand B 537.61 483.58 29.73 (off 0.05, mesh 29.73); its hops from the fight
+# point 500.0 485.867 29.638 to B and B back to it are complete, 37.7 yd each (1.00x their 37.7 yd straight line).
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
@@ -103,6 +105,7 @@
 3	15	move	495.467	487.2	30.438	0.00	30.44
 3	16	move	500.0	485.867	29.638	0.00	29.64
 3	17	move	533.36	482.79	29.82	0.18	29.64
+3	22	move	537.61	483.58	29.73	0.05	29.73
 4	0	move	667.484	467.305	29.539	0.10	29.64
 4	5	move	761.809	474.034	28.305	0.00	28.30
 4	6	move	761.867	474.133	28.305	0.00	28.31
