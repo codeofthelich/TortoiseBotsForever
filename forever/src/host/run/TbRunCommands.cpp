@@ -348,6 +348,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // N6: the stand searches (once per request of the policy): ring points tested, navmesh queries, the worst single search.
         StandCost const& stands = StandTotals();
         end.N("stand_candidates", int64(stands.candidates)).N("stand_paths", int64(stands.pathQueries)).N("stand_max_us", stands.costUs);
+        end.S("tuning", DungeonRun::IsDefault(DungeonRun::Tuning()) ? "default" : "custom");
         reply.End(end);
         return true;
     }

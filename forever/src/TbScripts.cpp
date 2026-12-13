@@ -55,6 +55,7 @@
 #include "host/run/TbRunGiveItems.h"
 #include "host/run/TbRunHooks.h"
 #include "host/run/TbRunLiquid.h"
+#include "host/run/TbRunTuning.h"
 #include "host/gear/TbGearGen.h"
 #include "host/TbSpecEnchant.h"
 #include "host/gear/TbGearSourceTier.h"
@@ -306,6 +307,9 @@ public:
 #endif
         TortoiseBots::Dashboard::LoadConfig();
         TortoiseBots::DashRuns::LoadConfig();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        TortoiseBots::run::tuning::LoadConfig();   // the run's live tuning (TortoiseBots.Run.*), re-read at every config load
+#endif
         TortoiseBots::pool::LoadConfig();      // W0: the pool key, its rate and the registry rows (re-read on a reload)
         TortoiseBots::pool::PoolScheduler::LoadConfig();   // W0-B: the scheduler's target, window, session and offline times
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -415,6 +419,9 @@ public:
 #endif
         TortoiseBots::Dashboard::LoadConfig();
         TortoiseBots::DashRuns::LoadConfig();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        TortoiseBots::run::tuning::LoadConfig();   // the run's live tuning (TortoiseBots.Run.*), re-read at every config load
+#endif
         TortoiseBots::pool::LoadConfig();      // W0
         TortoiseBots::pool::PoolScheduler::LoadConfig();   // W0-B
         // The core's hire brokers stand on our recruiters' spots (host/TbCoreHireBrokers.h). The database update ran

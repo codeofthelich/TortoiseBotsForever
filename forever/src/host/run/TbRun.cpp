@@ -2880,7 +2880,7 @@ void TankStillNote(RunRec& rec, uint32 nowMs)
             }
             members.push_back(std::move(m));
         }
-    DungeonRun::RestLines const rest;
+    DungeonRun::RestLines const rest = DungeonRun::Tuning().restLines;
     ai::stall::TankStillLimits lim;
     lim.lowHpPct = int(rest.endHealth);
     lim.healerFarYd = DungeonRun::kPullHealerMaxYd;

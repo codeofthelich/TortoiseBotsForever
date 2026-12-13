@@ -15,7 +15,8 @@
 // Record grammar (kRecordVersion 1):
 //   hdr  once per segment: schema, capture, plan, tactics, settings
 //   tick seq from 1; `facts`/`run` are deltas against the previous record
-//        (all fields on a keyframe), `post` against its own pre-tick Run
+//        (all fields on a keyframe), `post` against its own pre-tick Run,
+//        `tune` the run tuning the tick read (whole, every tick: DungeonRun::Tuning)
 //   stub seq,t,bytes: a record over the size cap; the next tick is a keyframe
 //   gap  seq,dropped: the sink refused lines; the next tick is a keyframe
 //   end  t,reason,records,dropped
@@ -104,6 +105,7 @@ public:
         AddEncodeMicros(clock);
         pendingDt_ = dt;
         pendingNow_ = nowUnixMs;
+        pendingTune_ = DungeonRun::Tuning(); // the numbers this tick's decision reads
         pendingState_ = run.state;
         pendingPlan_ = run.plan;
         pendingTactics_ = run.liveTactics;
@@ -190,6 +192,8 @@ public:
         line += OutObject(run, order);
         line += ",\"post\":";
         line += DeltaObject(pendingRun_, postRun);
+        line += ",\"tune\":";
+        line += TuningJson(pendingTune_);
         line += ",\"capUs\":";
         line += std::to_string(stats_.lastCapUs);
         line += "}";
@@ -507,6 +511,7 @@ private:
     FieldMap pendingRun_;
     std::uint32_t pendingDt_ = 0;
     std::uint64_t pendingNow_ = 0;
+    DungeonRun::RunTuning pendingTune_;
     DungeonRun::State pendingState_ = DungeonRun::State::Running;
     const ai::DungeonPlan* pendingPlan_ = nullptr;
     const ai::BossTacticTable* pendingTactics_ = nullptr;

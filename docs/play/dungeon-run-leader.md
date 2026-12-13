@@ -627,3 +627,22 @@ Not supported:
 - `area_trigger` is exported with a warning but never runs.
 
 With `AiPlayerbot.DecisionCapture.Enabled = 1` (off by default, test servers only) every tick's facts, run and order are also written to a rotating capture: see [Decision capture](../server/decision-capture.md).
+
+## Tuning a run live
+
+The run's own numbers are `TortoiseBots.Run.*` keys in `tortoisebots.conf`, read again on every config load (`reload config`), so a change reaches a run that is already walking: each key is read where it is used, and the run picks the new value up on its next tick. The defaults are exactly the numbers the run ships with, and a value outside its range is clamped (one log line names it), so a server that sets none of them behaves as before. `.tb run status all` ends its reply with `tuning=default` or `tuning=custom`, so a live check can see that a reload took. With the decision capture on, every tick's record also carries the numbers that tick read, so a replay of a run under custom keys (or across a reload) decides the same (see [Decision capture](../server/decision-capture.md)).
+
+| Key (`TortoiseBots.Run.`) | Default | Range | What it changes |
+|---|---|---|---|
+| `RestLines` | `"80 50 35 90 80 60"` | each 1-100, end at least start | The six rest gate lines: start health, start healer mana, start other mana, end health, end healer mana, end other mana. |
+| `LightRestLines` | `"60 35 25 75 60 45"` | same | The light lines before a small pull; never above `RestLines`. |
+| `WalkFloorHealthPct` | `50` | 1-100 | A member under this health rests before a walk step. |
+| `RestCapSec` | `60` | 10-600 | The longest one rest holds the party. |
+| `PatrolWaitSec` | `60` | 5-600 | How long a pull step waits for a patrol outside its radius (a shorter row `timeout_s` and `PatrolWaitCapSec` still cap it). |
+| `PatrolLapSec` | `90` | 10-600 | One patrol loop when the glue could not read the loop from the waypoint path. |
+| `PatrolWaitCapSec` | `1800` | 60-3600 | The hard ceiling of any patrol wait. |
+| `PullStallSec` | `180` | 30-1800 | Out-of-combat time after a frozen pull cycle before the pull round is stalled. |
+| `IdleStallSec` | `90` | 30-1800 | Out-of-combat time after a fight-end cycle nobody fought before the step is stalled. |
+| `WalkMovingCapSec` | `120` | 30-1800 | How long a walk may make progress that is not toward its point. |
+| `DeepUnitYd` | `5.0` | 1-20 | How deep under the liquid surface a unit is too deep to fight. |
+| `WadeDepthYd` | `2.03128` | 0.5-5 | The deepest water a run-issued move may wade. |

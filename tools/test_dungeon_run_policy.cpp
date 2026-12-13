@@ -75476,8 +75476,256 @@ static void TestOtherPartUsesTheLastStandRow_1248()
     CHECK(OtherPartSafePoint(r, wet) == 0);
 }
 
+// ---------------------------------------------------------------------------
+// TortoiseBots.Run.*: the tunables of DungeonRunTuning.h, read at the point of use so `.reload config` reaches a run
+// that is already walking. These pin the defaults (the run's own constants) and three keys whose use they flip.
+namespace
+{
+// Puts the shipped tuning back when a test leaves, whatever it changed.
+struct TuningGuard
+{
+    TuningGuard() { SetTuning(RunTuning()); }
+    ~TuningGuard() { SetTuning(RunTuning()); }
+};
+} // namespace
+
+static void TestRunTuningDefaults()
+{
+    RunTuning const tuning{};
+    CHECK(IsDefault(tuning));
+    CHECK(tuning.restLines == RestLines{});
+    CHECK(tuning.restLines.startHealth == 80 && tuning.restLines.startHealerMana == 50 && tuning.restLines.startMana == 35);
+    CHECK(tuning.restLines.endHealth == 90 && tuning.restLines.endHealerMana == 80 && tuning.restLines.endMana == 60);
+    CHECK(tuning.lightRestLines == kLightRestLines);
+    CHECK(tuning.walkFloorHealthPct == kWalkFloorHealthPct);
+    CHECK(tuning.restCapMs == kRestCapMs);
+    CHECK(tuning.patrolWaitMs == kPatrolWaitMs);
+    CHECK(tuning.patrolPullCycleMs == kPatrolPullCycleMs);
+    CHECK(tuning.patrolLapMaxWaitMs == kPatrolLapMaxWaitMs);
+    CHECK(tuning.pullStallMs == kPullStallMs);
+    CHECK(tuning.idleStallMs == kIdleStallMs);
+    CHECK(tuning.walkMovingCapMs == kWalkMovingCapMs);
+    CHECK(tuning.deepUnitYd == kDeepUnitYd);
+    CHECK(tuning.wadeDepthYd == 2.03128f); // run::liquid::kSwimDepthYd: the liquid header is not a part of this test
+    // Any one field makes the tuning custom, and the store hands the changed value to every reader.
+    TuningGuard guard;
+    RunTuning custom = tuning;
+    custom.restCapMs += 1000;
+    CHECK(!IsDefault(custom));
+    SetTuning(custom);
+    CHECK(!IsDefault(Tuning()));
+    CHECK(Tuning().restCapMs == kRestCapMs + 1000);
+    SetTuning(RunTuning());
+    CHECK(IsDefault(Tuning()));
+}
+
+// The rest lines: a start health raised past 84 % rests a party the shipped 80 % line walks on from.
+static void TestRunTuningRestStartHealth()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {4851}), Step(PlanStepKind::Move, 90)};
+    auto facts = []()
+    {
+        Facts f = Party(0);
+        f.lightRest = false; // the full lines, not a small pull's light ones
+        f.minHealthPct = 84;
+        f.minHealerManaPct = 85;
+        f.minManaPct = 85;
+        return f;
+    };
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        CHECK(Tick(r, f) != "rest");
+        CHECK(r.phase != Phase::Rest);
+    }
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.restLines.startHealth = 90;
+        SetTuning(tuned);
+        Run r = Start(&plan);
+        Facts f = facts();
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+    }
+    CHECK(IsDefault(Tuning()));
+}
+
+// A float key that names no number (nan, inf) is no value to clamp (a clamp passes nan through, and `level - depth >
+// nan` is never true, so a nan water depth would make every depth wadeable): the shipped default stands.
+static void TestRunTuningNonFiniteFloats()
+{
+    float const nan = std::numeric_limits<float>::quiet_NaN();
+    float const inf = std::numeric_limits<float>::infinity();
+    CHECK(FiniteOr(nan, RunTuning{}.deepUnitYd) == RunTuning{}.deepUnitYd);
+    CHECK(FiniteOr(nan, RunTuning{}.wadeDepthYd) == RunTuning{}.wadeDepthYd);
+    CHECK(FiniteOr(inf, RunTuning{}.deepUnitYd) == RunTuning{}.deepUnitYd);
+    CHECK(FiniteOr(-inf, RunTuning{}.wadeDepthYd) == RunTuning{}.wadeDepthYd);
+    CHECK(FiniteOr(3.5f, RunTuning{}.deepUnitYd) == 3.5f); // a number that is one stands as read
+}
+
+// The patrol gate's wait: 30 s instead of the shipped 60 s, and back.
+static void TestRunTuningPatrolWait()
+{
+    WaitOut(0, 60); // a row without timeout_s carries the 60 s default
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 30000;
+        SetTuning(tuned);
+        WaitOut(0, 30);
+    }
+    CHECK(IsDefault(Tuning()));
+    WaitOut(0, 60); // the next run reads the restored default
+}
+
+// The hard ceiling bounds the ordinary patrol wait too: 60 s of ceiling ends a 600 s wait, it never raises a shorter
+// wait or a shorter row timeout, and a reload that lowers the ceiling ends a wait already running.
+static void TestRunTuningPatrolWaitCeiling()
+{
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 600000;
+        tuned.patrolLapMaxWaitMs = 60000;
+        SetTuning(tuned);
+        WaitOut(0, 60);
+    }
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 30000;
+        tuned.patrolLapMaxWaitMs = 1800000;
+        SetTuning(tuned);
+        WaitOut(0, 30);
+        WaitOut(20, 20); // the shorter row timeout still wins
+    }
+    {
+        TuningGuard guard;
+        DungeonPlan plan = StewardPlan(0);
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.patrollers = {Patroller(0x6b51, 4860, 34.0f, 22.0f)};
+        for (std::uint32_t i = 0; i < 30; ++i)
+        {
+            Tick(r, f);
+            CHECK(r.step == 0);
+        }
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 600000;
+        tuned.patrolLapMaxWaitMs = 30000;
+        SetTuning(tuned);
+        Tick(r, f);
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note == "pack cleared; the patroller 4860 0x0000000000006b51 did not come within 30 s");
+    }
+    CHECK(IsDefault(Tuning()));
+}
+
+// The stand-pull gate's ceiling is the gate's 600 s or the step's raised lap wait, never past PatrolWaitCapSec: a
+// reload that lowers it ends a wait already running, and the pause names the deadline that actually ran.
+static void TestStandPullCeilingFollowsTheTuning()
+{
+    Run r;
+    CHECK(StandPullCapMs(r) == kStandPullWaitMs);
+    r.standPullCapMs = 900000;
+    CHECK(StandPullCapMs(r) == 900000); // the shipped 1800 s ceiling leaves the step's own deadline
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolLapMaxWaitMs = 60000;
+        SetTuning(tuned);
+        CHECK(StandPullCapMs(r) == 60000);
+        r.standPullCapMs = 0;
+        CHECK(StandPullCapMs(r) == 60000); // the gate's own 600 s is bounded too
+    }
+    CHECK(IsDefault(Tuning()));
+    r.standPullCapMs = 900000;
+    CHECK(StandPullCapMs(r) == 900000); // the shipped ceiling gives the step its own deadline back
+
+    // The gate's own pause, named: a NoWalk row with a unit it could pull reaches its raised 900 s deadline at 60 s once
+    // PatrolWaitCapSec is lowered, and the line says the 60 s that ran.
+    DungeonPlan plan = PatrolPullPlan();
+    plan.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+    Run q = Start(&plan, 1);
+    Facts f = PatrolPullFacts(60.0f, false);
+    f.pullStand = false;
+    f.standClearance = false;
+    f.standDiscipline = false;
+    f.stragglerPull = false;
+    f.leadShotYd = 30.0f;
+    f.standPatrols.clear();
+    f.units.front().formation = 0;
+    q.standPullStep = q.step;
+    q.standPullCapMs = 900000;
+    q.standPullMs = 60000;
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolLapMaxWaitMs = 60000;
+        SetTuning(tuned);
+        Tick(q, f);
+        CHECK(q.state == State::Paused);
+        CHECK(Has(q.note, "the gate's wait of 60 s ended with it not shot"));
+    }
+    CHECK(IsDefault(Tuning()));
+}
+
+// The rest lines' text: six integers, read signed so a negative clamps to 1 and never wraps to 100.
+static void TestRunTuningRestLinesText()
+{
+    ParsedRestLines parsed = ParseRestLines("80 50 35 90 80 60");
+    CHECK(parsed.ok && !parsed.clamped && parsed.lines == RestLines{});
+    parsed = ParseRestLines("-1 50 35 90 80 60");
+    CHECK(parsed.ok && parsed.clamped);
+    CHECK(parsed.lines.startHealth == 1); // never 100
+    CHECK(parsed.lines.endHealth == 90);
+    parsed = ParseRestLines("0 50 35 150 80 60");
+    CHECK(parsed.ok && parsed.clamped);
+    CHECK(parsed.lines.startHealth == 1 && parsed.lines.endHealth == 100);
+    parsed = ParseRestLines("90 50 35 40 80 60"); // an end under its start is raised to it
+    CHECK(parsed.ok && parsed.clamped && parsed.lines.endHealth == 90);
+    for (char const* text : {"80 50 35 90 80", "80 50 35 90 80 60 70", "80 50 35 90 80 60 junk", "80 50 35 90 80 6.5",
+             "80 50 35 90 80 x"})
+    {
+        parsed = ParseRestLines(text);
+        CHECK(!parsed.ok); // not exactly six numbers: the fallback is kept
+    }
+}
+
+// The water depth: a unit 6 yd under the surface is deep at the shipped 5 yd, not at 8 yd. The lead bot stands at
+// the surface, so the unit is under it too (a unit above the lead is never deep).
+static void TestRunTuningDeepUnit()
+{
+    Facts f = Party(0);
+    f.leadZ = 0.0f;
+    f.pointLiquidSurfaceZ = [](float, float, float) { return 0.0f; };
+    UnitFact u = Unit(0x7001, 4851, 10.0f);
+    u.z = -6.0f;
+    CHECK(UnitDeepUnderWater(f, u));
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.deepUnitYd = 8.0f;
+        SetTuning(tuned);
+        CHECK(!UnitDeepUnderWater(f, u));
+        SetTuning(RunTuning());
+        CHECK(UnitDeepUnderWater(f, u));
+    }
+    CHECK(IsDefault(Tuning()));
+}
+
 int main()
 {
+    TestRunTuningDefaults();
+    TestRunTuningRestStartHealth();
+    TestRunTuningNonFiniteFloats();
+    TestRunTuningPatrolWait();
+    TestRunTuningPatrolWaitCeiling();
+    TestStandPullCeilingFollowsTheTuning();
+    TestRunTuningRestLinesText();
+    TestRunTuningDeepUnit();
     TestPullManaGateHoldsThePull();
     TestRestLetGoClearsThePullManaHold();
     TestPullManaGateUsesTheAfterDeathLine();
