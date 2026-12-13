@@ -19,6 +19,7 @@ echo ""
 echo "=== 2. Verifying Slice Registry & Context ==="
 python3 forever/tools/slice_gen_context.py --check
 python3 forever/tools/slice_registry_check.py --quiet
+python3 tools/gen_run_policy_api.py --check
 echo "✓ Slice registry and context verified."
 
 echo ""

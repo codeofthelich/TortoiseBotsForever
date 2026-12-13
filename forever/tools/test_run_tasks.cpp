@@ -43,6 +43,14 @@ static void TestGrammar()
     CHECK(p.task.itemId == 5397 && p.task.bot == "Mtank");
     p = Parse("loot " + DR::EntryArg(17155, -96.0f, -722.0f, 18.0f) + " Mtank 5397");
     CHECK(p.task.spec.entry == 17155 && p.task.itemId == 5397);
+    // The plan-point retry after the row's own corpse answered gone or empty (DungeonRunPolicy.h LootOrderText): the order
+    // leaves that body out of the task half's corpse search, with and without the item, and carries every handle named.
+    p = Parse("loot " + DR::EntryArg(17155, -96.0f, -722.0f, 18.0f) + " Mtank 5397 skip:" + DR::GuidArg(3));
+    CHECK(p.task.spec.entry == 17155 && p.task.spec.hasPoint && p.task.itemId == 5397 && p.task.skip.size() == 1 && p.task.skip[0] == 3);
+    p = Parse("loot " + DR::EntryArg(17155, -96.0f, -722.0f, 18.0f) + " Mtank skip:" + DR::GuidArg(3) + "+" + DR::GuidArg(4));
+    CHECK(p.task.itemId == 0 && p.task.skip.size() == 2 && p.task.skip[0] == 3 && p.task.skip[1] == 4);
+    p = Parse("loot " + DR::GuidArg(12) + " Mtank skip:" + DR::GuidArg(3));
+    CHECK(!p.task.spec.ByEntry() && p.task.skip.size() == 1 && p.task.skip[0] == 3);
     // the free-for-all detour and its restore (the policy builds them from RemoteCommander::LootMethodName)
     p = Parse("lootmethod ffa");
     CHECK(p.verb == od::Verb::LootMethod && p.task.method == RC::kLootFfa && !p.task.hasThreshold);
@@ -56,7 +64,10 @@ static void TestGrammar()
     p = Parse("use 5397 Mtank");
     CHECK(p.verb == od::Verb::Use && p.task.itemId == 5397 && p.task.bot == "Mtank");
     // broken ones are `invalid`, never accepted
-    for (char const* bad : { "loot", "loot 12", "loot entry:0 Mtank", "loot 12 Mtank x", "open", "open 12", "open entry:1@1,2 Mtank", "lootmethod", "lootmethod sideways", "lootmethod group 9 9", "use 5397", "use abc Mtank" })
+    for (char const* bad : { "loot", "loot 12", "loot entry:0 Mtank", "loot 12 Mtank x", "open", "open 12", "open entry:1@1,2 Mtank", "lootmethod", "lootmethod sideways", "lootmethod group 9 9", "use 5397", "use abc Mtank",
+             "loot entry:1@1,2,3 Mtank skip:", "loot entry:1@1,2,3 Mtank skip:0xzz", "loot entry:1@1,2,3 Mtank 5397 5398",
+             "loot entry:1@1,2,3 Mtank skip:0x1 skip:0x2", "loot entry:1@1,2,3 Mtank 5397 5398 5399",
+             "loot entry:1@1,2,3 Mtank skip:0x1,0x2", "loot entry:1@1,2,3 Mtank skip:0x1+" })
     {
         od::Parsed q;
         std::string code, message;

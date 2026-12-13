@@ -242,7 +242,11 @@ def check_boundaries():
     # runner's chase is bounded where its movement is decided, so it changes with
     # its policy, its value glue and the fight anchor.
     # The swim mode of a map (TBF #1032): the plan loader's one query, ai::DungeonRunSwimOn, beside the plan table it reads.
+    # The breath watch's order has to reach a bot the stealth, prowl and wait-for-attack multipliers hold back, so their
+    # three allow-lists change with it (one action name each); nothing else in those files belongs to the run.
     settled = {"ai/playerbot/DungeonPlanMgr.cpp", "ai/playerbot/DungeonPlanMgr.h",
+               "ai/playerbot/strategy/rogue/RogueStrategy.cpp", "ai/playerbot/strategy/druid/DpsFeralDruidStrategy.cpp",
+               "ai/playerbot/strategy/generic/CombatStrategy.cpp",
                "ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "ai/playerbot/DungeonPlanPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",

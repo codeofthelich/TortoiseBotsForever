@@ -11,6 +11,7 @@
 // ones must pass; an `open` fixture that passes is XPASS and CI red.
 
 #include "../runtime/DecisionCaptureCodec.h"
+#include "../runtime/DungeonRunPolicy.h" // DungeonRun::Tick (the codec header takes the run leader's types only)
 
 #include <algorithm>
 #include <cstdint>

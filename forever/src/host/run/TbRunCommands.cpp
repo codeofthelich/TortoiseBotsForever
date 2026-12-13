@@ -29,6 +29,8 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "WorldSession.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -447,7 +449,10 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     otherInWorld ? other->GetMapId() : 0, otherInWorld ? other->GetInstanceId() : 0,
                     leader->GetMapId(), leader->GetInstanceId()))
                 continue;
-            return Fail(handler, args, "run", "already-running", "prekill: refused, a run is active in this instance");
+            return Fail(handler, args, "run", "already-running",
+                rec->leader == leader->GetGUID()
+                    ? "prekill: refused, " + rec->leaderName + " has an active run (.tb run stop " + rec->leaderName + " first)"
+                    : "prekill: refused, " + rec->leaderName + " is running in this instance (.tb run stop " + rec->leaderName + " first)");
         }
         if (!LastStepUnitLoad().read)
             return Fail(handler, args, "run", "no-units", "ai_dungeon_step_unit was not read at boot (or is missing in the world database): the packs of the plan are not known");

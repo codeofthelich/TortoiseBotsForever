@@ -1576,7 +1576,8 @@ TortoiseBots.AutoTools = 1
 
 TortoiseBots.AutoHunterPet = 1
 #    TortoiseBots.AutoFood
-#        Description: Pool and free bots receive level-fitting vendor food (and water for mana users) on login and level-up.
+#        Description: Pool and free bots receive level-fitting vendor food (and water for mana users) on login and level-up, and
+#                     dungeon-run party members when the run rests them.
 
 TortoiseBots.AutoFood = 1
 

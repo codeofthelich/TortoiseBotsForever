@@ -58,10 +58,13 @@ put("approachIncomplete approachKnown approachRead approachX approachY approachZ
 put("units patrollers packResidue packNearestLeft packNearestLeftRead", F, "grid search of the step's entries, classified by the policy's own ClassifyPullRead; Creature::GetCreatureData spawnPoint, GetDefaultMovementType, GetFormation")
 put("hopUnits", F, "Trinity::AnyUnfriendlyUnitInObjectRangeCheck Grids/Notifiers/GridNotifiers.h:1190 + Cell::VisitAllObjects, IsWithinLOSInMap Object.h:364, at most 4 path queries")
 put("leadShotYd", F, "PullStrategy::GetRangedOpeningRange of the lead bot, on an authored stand-pull step only (fx::LeadShotYd, #942); 0 elsewhere and under 20 yd")
+put("waitWalkerShotYd", F, "PullStrategy::GetRangedOpeningRange of the lead bot, on a wait_clear step only (its returning-walker pull; fx::LeadShotYd); 0 elsewhere and under 20 yd")
+put("waitWalkerShotMinYd", F, "PullStrategy::GetRangedOpeningMinRange of the lead bot (a shoot pull's dead zone, 8 yd; 0 for a spell pull), on a wait_clear step only (the walker pull stays outside it); 0 elsewhere")
 put("shotStandGuid", F, "no firing-stand reader: a stand request reads as none found (fx::AnswerShotStandUnread, #942)")
 # ---- C yes ----
 put("bossSearchRead bossSearchAlive bossSearchAliveEntry bossAliveX bossAliveY bossAliveZ bossSearchDead bossSearchUnloaded bossSearchOwnDead bossSearchCorpseGuid bossSearchCorpseX bossSearchCorpseY bossSearchCorpseZ", F, "the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:281")
 put("bossSearchNoSpawn bossSearchEventOff bossSearchEventId bossSearchEventName", N, "false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)")
+put("lootCandsRead lootCands", F, "the loot row's candidate corpses (StepWorld::LootCorpses): the dead bodies of its entry within kEntrySearchYd of the point and its own unit by the plan's spawn row, each with every party member's loot view (Creature::GetLootForPlayer), and the members whose own path does not reach it; the policy decides the target (DecideLootTarget)")
 put("shortcutRead shortcutFor shortcutOk forwardRead forwardFor forwardPathOk forwardLos forwardHostileNear forwardHopAlive", F, "PathGenerator query and a hostile scan on the tick after the policy asked (Run::fightForwardWanted, shortcutWanted)")
 # ---- C check ----
 put("bossHpPct", F, "Unit::GetHealthPct of the living plan boss")

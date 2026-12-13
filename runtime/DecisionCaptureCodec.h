@@ -19,7 +19,7 @@
 
 #include "MiniJson.h"
 #include "DecisionCaptureFields.gen.h"
-#include "DungeonRunPolicy.h"
+#include "DungeonRunTypes.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
 
 #include <array>

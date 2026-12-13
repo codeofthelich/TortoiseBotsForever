@@ -50,6 +50,7 @@ ROOTS = (
 # headers; the standard library is never parsed.
 HEADERS = (
     "runtime/DungeonRunTuning.h",
+    "runtime/RunCcTable.h",
     "runtime/DungeonRunPolicy.h",
     "runtime/GossipOrderPolicy.h",
     "runtime/RemoteCommanderTasks.h",
