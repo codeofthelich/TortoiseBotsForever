@@ -435,6 +435,26 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
     UpdateCharmedAllyPetHold();
 
+    // TEMP JUMP HACK (jump tests only, disabled): uncomment to make a running bot near a real player, in combat or not, jump
+    // at every AI turn.
+    // if (bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !IsJumping() && HasPlayerNearby() &&
+    //     !bot->movespline->Finalized())
+    //     DoSpecificAction("jump", ai::Event("jump hack", "random"), true);
+
+    // The next jump of a series of random running jumps (JumpAction::Execute), once the previous one has landed. A bot that
+    // stopped, fights or cannot jump ends the series.
+    if (GetJumpChainLeft() && !IsJumping())
+    {
+        if (!bot->movespline->Finalized() && bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !bot->IsInCombat())
+        {
+            SetJumpChainLeft(GetJumpChainLeft() - 1);
+            if (!DoSpecificAction("jump", ai::Event("jump chain", "random"), true))
+                SetJumpChainLeft(0);
+        }
+        else
+            SetJumpChainLeft(0);
+    }
+
     // Action log scope (AiPlayerbot.ActionLogScope = commanded): re-read at most
     // every 15 s per bot, here because the group, binding and hire lookups are
     // world-thread state. One branch while the log is off.
@@ -669,7 +689,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             fallAfterJump = false;
             ResetJumpDestination();
 
-            bot->StopMoving();
+            // A move the core resumed after a moving jump is running already: the bot runs on instead of stopping.
+            if (bot->movespline->Finalized())
+                bot->StopMoving();
         }
         // falling after hitting something
         else
