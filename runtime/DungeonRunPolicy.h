@@ -3358,16 +3358,23 @@ struct Run
     // (a unit at 0-5 %, a runner), so the round waits kFightKillGraceMs for their deaths instead of counting at once.
     // A corpse among fightGraceGuids is that round's kill (kills, the #813 count reset); past the wait a runner that
     // stayed alive makes it a fruitless round. No new pull goes out while it waits (GraceRoundPending). Settled at the
-    // next fight open or the step's end.
+    // next fight open or the step's end. A joiner skirmish opens none: it is no round of the row (its own watch is
+    // Run::skirmishWatch*).
     bool fightGraceOn = false;
     std::size_t fightGraceStep = static_cast<std::size_t>(-1);
     std::uint32_t fightGraceMs = 0;
     bool fightGraceKilled = false;
     std::set<std::uint64_t> fightGraceGuids;
-    // The grace watches a joiner skirmish's stragglers (fightJoinerOnly): that fight is no round of the row, so the
-    // grace holds no pull and counts no round, but a death inside the window is still the step's kill (Razorfen
-    // Kraul's units at 1-28 % that died a second or two after the fight end, #877). Cleared with the grace.
-    bool fightGraceSkirmish = false;
+    // A joiner skirmish's stragglers, watched past its fight end for a death (kFightKillGraceMs): the skirmish is no
+    // round of the row, so the watch holds no pull and counts no round, but a death inside the window is still the
+    // step's kill (Razorfen Kraul's units at 1-28 % that died a second or two after the fight end, #877). Its clock
+    // is its own: the next fight's opening neither settles nor clears it (a straggler may die inside that fight), and
+    // that fight's own grace never shares it. Erased per guid as the glue proves the death; cleared with the clock or
+    // the step.
+    bool skirmishWatchOn = false;
+    std::size_t skirmishWatchStep = static_cast<std::size_t>(-1);
+    std::uint32_t skirmishWatchMs = 0;
+    std::set<std::uint64_t> skirmishWatchGuids;
     // The fight's open units last read running (fleeing at low health, or evading home): a unit that leaves the read
     // while it runs is alive at its last sight, so its leaving is no kill and clears no round count. Cleared with the
     // fight.
@@ -5209,31 +5216,45 @@ inline std::string FightShapeText(const Run::FightShape& shape)
 // unit at 0-5 %, a runner) waits kFightKillGraceMs for their deaths before its round is settled. The death loop counts
 // them (Run::fightGraceGuids); a kill is progress and clears the #813 round count, and a runner that stayed alive past
 // the wait makes the round a fruitless one. countRound false: the kill's own settle, or a step that is done with it.
-// A grace a joiner skirmish left counts nothing (Run::fightGraceSkirmish): that fight is no round of the row, and the
-// grace only watched its stragglers for a kill.
+// A joiner skirmish opens no grace (its own watch is Run::skirmishWatch*): it is no round of the row.
 // The watched units stay in Run::ownFightGuids: the opening tick re-adds them before this settles, and erasing them
 // here would drop own units the fight already read for a tick.
 inline void EndFightKillGrace(Run& r, bool countRound)
 {
     if (!r.fightGraceOn)
         return;
-    if (countRound && !r.fightGraceSkirmish && !r.fightGraceKilled && r.fightGraceStep == r.step)
+    if (countRound && !r.fightGraceKilled && r.fightGraceStep == r.step)
         ++r.fruitlessFights;
     r.fightGraceGuids.clear();
     r.fightGraceOn = false;
     r.fightGraceStep = static_cast<std::size_t>(-1);
     r.fightGraceMs = 0;
     r.fightGraceKilled = false;
-    r.fightGraceSkirmish = false;
 }
 
 // Whether a fight-end grace still holds this step's round outcome (a low-health enemy or a runner the death loop has
 // not settled): the round is no fruitless one yet, and no new pull goes out before it settles. A grace an earlier
 // step left (its pack cleared while a low-health add still lived) counts no round here; its clock or the next fight
-// open settles it. A skirmish's grace holds no round: the pull goes out, it only watches the stragglers for a kill.
+// open settles it.
 inline bool GraceRoundPending(const Run& r)
 {
-    return r.fightGraceOn && r.fightGraceStep == r.step && !r.fightGraceKilled && !r.fightGraceSkirmish;
+    return r.fightGraceOn && r.fightGraceStep == r.step && !r.fightGraceKilled;
+}
+
+// One tick of a joiner skirmish's kill watch (Run::skirmishWatch*): no round to settle, so its clock runs whatever the
+// party fights, and no pull waits on it. A straggler that outlived the window is a runner whose kill the step no
+// longer credits.
+inline void SkirmishKillWatchTick(Run& r)
+{
+    if (!r.skirmishWatchOn)
+        return;
+    if (r.skirmishWatchGuids.empty() || r.runMs - r.skirmishWatchMs >= kFightKillGraceMs)
+    {
+        r.skirmishWatchGuids.clear();
+        r.skirmishWatchOn = false;
+        r.skirmishWatchStep = static_cast<std::size_t>(-1);
+        r.skirmishWatchMs = 0;
+    }
 }
 
 // One tick of the grace: the death loop's kill ends the wait at once (no round), and the wait's own end makes the
@@ -6104,7 +6125,12 @@ inline void ResetStep(Run& r)
     r.fightGraceStep = static_cast<std::size_t>(-1);
     r.fightGraceMs = 0;
     r.fightGraceKilled = false;
-    r.fightGraceSkirmish = false;
+    for (std::uint64_t guid : r.skirmishWatchGuids)
+        r.ownFightGuids.erase(guid);
+    r.skirmishWatchGuids.clear();
+    r.skirmishWatchOn = false;
+    r.skirmishWatchStep = static_cast<std::size_t>(-1);
+    r.skirmishWatchMs = 0;
     r.fightFled.clear();
     r.fightOwnEngaged = false;
     r.fightRowEntryEngaged = false;
@@ -39383,8 +39409,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // fight-end tick reads nothing engaged, and an enemy read at 0-5 % a tick earlier often dies a second later, so
     // #813 would take that kill for no progress and pause the row (Razorfen Kraul 4442 and the live steps 15-18). A
     // unit the fight engaged counts whatever killed it (a stray spawn, a leftover pack, a patrol), as does one the
-    // grace still watches (kFightKillGraceMs past the fight-end). The dead guid is read once (the erase takes it out
-    // of the glue's list), so it counts once.
+    // grace still watches (kFightKillGraceMs past the fight-end) and one a skirmish's own watch does. The dead guid is
+    // read once (the erase takes it out of the glue's list), so it counts once.
     if (f.ownFightRead)
         for (const OwnUnitFact& u : f.ownFightUnits)
             if (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone)
@@ -39393,8 +39419,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 // reset) is no death evidence for the kill totals and resets no fruitless round. It still ends a step
                 // (ownFightGuids below), where the missing object is the answer.
                 bool const dead = u.state == OwnUnitState::Dead;
-                bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
+                bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn || r.skirmishWatchOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
+                // A skirmish's straggler is no shape unit of a fight now on (its opening cleared the shape): its death
+                // still resets the step's count below, but it counts no kill of the fight that took the tick.
+                bool const skirmished = r.skirmishWatchGuids.erase(u.guid) > 0;
                 // A shape unit belongs to the live fight: it counts once (Run::FightShape::killed), and only while the fight goes
                 // on. After the fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
                 Run::FightShape::Unit* shapeUnit = nullptr;
@@ -39406,7 +39435,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     }
                 bool const countable = shapeUnit ? r.fighting
                     : (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) || r.fightEngagedGuids.count(u.guid));
-                if (dead && watched && !r.fightShape.killed.count(u.guid) && (graced || countable))
+                if (dead && watched && !r.fightShape.killed.count(u.guid) && (graced || (skirmished && shapeUnit) || countable))
                 {
                     ++r.fightShape.kills;
                     r.fightShape.killed.insert(u.guid);
@@ -39422,6 +39451,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     if (r.fightGraceStep == r.step)
                         r.fruitlessFights = 0;
                 }
+                if (dead && skirmished && r.skirmishWatchStep == r.step)
+                    r.fruitlessFights = 0;
                 if (!dead && r.fightEngagedGuids.count(u.guid))
                     r.fightEngagedGone.insert(u.guid);
                 r.ownFightGuids.erase(u.guid);
@@ -39450,6 +39481,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     }
             }
     FightKillGraceTick(r);
+    SkirmishKillWatchTick(r);
     // The step's own fight record: a guid the glue found dead or gone is done with, so the row's end can take its
     // next pull or clear. One it could not resolve (past the lookup cap, or a dropped handle) stays Unknown, which
     // the hold counts as gone: the record keeps it, the row does not wait on it.
@@ -40261,7 +40293,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // the party every ~16 s, a new guid each fight, and ran off at 1-23 %; the grace and the flee round it
             // opened held the row's pull, and every settle counted, until the row paused (33 fight ends in 550 s) for
             // a pack the party never engaged. So it holds no round and counts no fruitless fight, and resets nothing;
-            // only a kill watch over its low-health stragglers stays (fightGraceSkirmish), and the #946 chase of its
+            // only a kill watch over its low-health stragglers stays (Run::skirmishWatch*), and the #946 chase of its
             // runner still goes out. A foreign fight that stood and took it (another pack's, a pet's target) still
             // counts: that loop is what the count is for.
             bool allRan = !r.fightEngagedGuids.empty() || !r.fightEngagedGone.empty();
@@ -40334,8 +40366,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // earlier dies a second or two later. The round waits kFightKillGraceMs for a death of any unit the fight
             // engaged (whatever killed it) before it counts as a fight that killed nothing; a runner that stayed
             // alive is named `fled` in the shape and makes it fruitless when the wait ends. A joiner skirmish holds
-            // no round, but its low-health stragglers are watched the same way: a death inside the window is still
-            // the step's kill (Run::fightGraceSkirmish).
+            // no round, but its low-health stragglers are watched the same way, on a clock of its own: a death inside
+            // the window is still the step's kill (Run::skirmishWatch*), and the chase of its runner goes out
+            // meanwhile.
             {
                 // The fight's engaged units still alive or unproven at its end (the next reads either prove them dead
                 // — a corpse, the count above — or leave them running; a guid only missing from the map is no death).
@@ -40363,15 +40396,26 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                         hp->second <= static_cast<std::int32_t>(kFleeFinishHealthPct))
                         low = true;
                 }
-                if (!fleeUp && !r.fightWipe && !wipeNow && !lost && r.fightShape.kills == 0 &&
+                if (!r.fightWipe && !wipeNow && !lost && r.fightShape.kills == 0 &&
                     f.ownFightRead && !pending.empty() && low)
                 {
-                    r.fightGraceOn = true;
-                    r.fightGraceStep = r.step;
-                    r.fightGraceMs = r.runMs;
-                    r.fightGraceKilled = false;
-                    r.fightGraceGuids = pending;
-                    r.fightGraceSkirmish = joinerOnly;
+                    if (joinerOnly)
+                    {
+                        // No round to hold and no pull to keep back, so neither the chase nor a fight the party
+                        // walks into next settles it: its own watch lives out its window (SkirmishKillWatchTick).
+                        r.skirmishWatchOn = true;
+                        r.skirmishWatchStep = r.step;
+                        r.skirmishWatchMs = r.runMs;
+                        r.skirmishWatchGuids = pending;
+                    }
+                    else if (!fleeUp)
+                    {
+                        r.fightGraceOn = true;
+                        r.fightGraceStep = r.step;
+                        r.fightGraceMs = r.runMs;
+                        r.fightGraceKilled = false;
+                        r.fightGraceGuids = pending;
+                    }
                 }
             }
             r.fightEngagedGuids.clear();
