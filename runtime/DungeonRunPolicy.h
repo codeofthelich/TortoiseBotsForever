@@ -9189,6 +9189,15 @@ inline void ForgetStandRefused(Run& r)
     r.standRefusedWalkFrom = static_cast<std::size_t>(-1);
 }
 
+// The move row a stand-row return settled on short of its safe point (WipeReturnLanded): the retreat is owed until the
+// lead bot stands on the point itself, so nothing short of that may finish the row. A stand-in (UseDetour) and the
+// unreachable-move skip (MoveRefusedUnreachable) land the party elsewhere; the rest gate takes their row change for the
+// retreat's end and rests beside the pack that wiped it.
+inline bool WipeReturnSettleRow(const Run& r)
+{
+    return r.wipeReturnSettleIdx != static_cast<std::size_t>(-1) && r.wipeReturnSettleIdx == r.step;
+}
+
 // The run ends before its plan does (`.bot run stop`, the time limit): every pull still
 // deferred, and a retry under way, is listed as left alive in the note.
 inline void EndRunEarly(Run& r, const std::string& note)
@@ -27719,6 +27728,8 @@ inline bool UseDetour(Run& r, float x, float y, float z)
     // is the very thing the flag forbids. The refusal pauses the run.
     if (IsExactPoint(r.plan, r.step) || ExactLaunch(r.plan, r.step) != static_cast<std::size_t>(-1))
         return false;
+    if (WipeReturnSettleRow(r))
+        return false;
     if (ai::PlanDistance(x, y, z, s->x, s->y, s->z) > MoveFallbackYd(*s))
         return false;
     r.detour = true;
@@ -27842,7 +27853,7 @@ inline bool MoveRefusedUnreachable(Run& r, const std::string& order, const std::
     if (!again && RefusedFromIsland(r, order, answer))
         return true;
     std::size_t const next = r.step + 1;
-    if (NeverSkipMove(r) ||
+    if (NeverSkipMove(r) || WipeReturnSettleRow(r) ||
         (r.guardReturn && order == MoveOrder(r.guardX, r.guardY, r.guardZ, false)) || LeadNoProgressRefusal(answer))
         return false;
     ++r.moveRefusals;

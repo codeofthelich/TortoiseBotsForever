@@ -15543,6 +15543,17 @@ static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
     CHECK(Tick(r, back) == "move 10.0 0.0 0.0");
     CHECK(r.phase != Phase::Rest);
     CHECK(r.wipeReturnSettleIdx == 0);
+    // 1213 review HIGH: the retreat's row takes no stand-in and no automatic skip. A stand-in (UseDetour) lands short
+    // of the safe point; walking to it would finish the row within kArriveYd of the stand-in, the rest gate would take
+    // that row change for the retreat's end, and the party would rest beside the pack. A move refused unreachable on
+    // the row is not skipped either: the retreat waits for the point or the player's own skip.
+    Run noStandIn = r;
+    CHECK(!UseDetour(noStandIn, 16.0f, 0.0f, 0.0f));
+    CHECK(!noStandIn.detour);
+    CHECK(!MoveRefusedUnreachable(noStandIn, "move 10.0 0.0 0.0", "unreachable: no path", false, 0, 0, 0));
+    CHECK(noStandIn.step == 0 && noStandIn.wipeReturnSettleIdx == 0);
+    CHECK(!StallStandIn(noStandIn, true, 16.0f, 0.0f, 0.0f));
+    CHECK(!noStandIn.detour && noStandIn.step == 0 && noStandIn.wipeReturnSettleIdx == 0);
     // 1213 review: a stall 4 yd short of the point never ends the retreat. The walk's 3-6 yd stall arrival counts the row
     // done normally, and the party would rest from there; here the move is re-sent and the row stays.
     Facts stalled = back;
