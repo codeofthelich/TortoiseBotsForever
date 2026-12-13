@@ -1430,6 +1430,17 @@ bool FarRescueOwnsBody(Party const& ctx, Player* bot)
     return std::find(owned.begin(), owned.end(), bot->GetName()) != owned.end();
 }
 
+// A dead bot whose body a live, unpulled pack holds (RunRec::rezBodyHeld, DungeonRunPolicy.h SyncRezBodyHeld): its
+// release would revive it on the spot, in that pack, and it would die there again. Left down like a ghost; the run's own
+// far-body rescue raises it at the lead bot where its rules allow, and the run's note says what it waits for meanwhile.
+bool RezBodyHeldByRun(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec)
+        return false;
+    std::vector<std::string> const& held = ctx.runRec->rezBodyHeld;
+    return std::find(held.begin(), held.end(), bot->GetName()) != held.end();
+}
+
 // `revive party`: every dead bot releases its spirit (slice 4: inside the instance the core revives it at the entrance, D2), every living member follows the
 // lead. A bot that already released (a ghost) is on its own way back and is left alone. Nothing dead: refused not-dead.
 OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::string const& order, uint32 nowMs)
@@ -1456,8 +1467,9 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
             continue;
         }
         // #1045: a body the run's far-body rescue is raising by the teleport to the lead bot (this tick, or a try it still has): a
-        // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
-        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot))
+        // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost. A body a live, unpulled
+        // pack still holds goes the same way: a release would revive it in that pack before any rule sees it.
+        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot) || RezBodyHeldByRun(ctx, bot))
         {
             ++ghosts;
             continue;

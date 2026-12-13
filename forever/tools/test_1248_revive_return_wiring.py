@@ -159,6 +159,34 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertIn("std::size_t last = LastReachedStandBefore(r, r.step);", body)
         self.assertIn("last = LastReachedOrStart(r);", body)
 
+    def test_a_placed_runs_rescue_still_owes_the_stand(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        walk = policy[policy.index("inline void StartWalkBack("):]
+        walk = walk[:walk.index("// Issue #828 (live wipes of Shadowfang Keep")]
+        # the debt is latched before the rescue can return: the rescue lands short of a rest or hold stand
+        debt = walk.index("if (standRow != static_cast<std::size_t>(-1))\n        r.standArrivalOwed = true;")
+        self.assertLess(debt, walk.index("if (PlacedRunRescue(r, f))"))
+        self.assertEqual(walk.count("PlacedRunRescue(r, f)"), 1)
+
+    def test_a_walk_back_reads_the_stand_before_the_replay_enters_it(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertEqual(policy.count("inline bool StandReplayReadGate("), 1)
+        gate = policy[policy.index("inline bool StandReplayReadGate("):]
+        gate = gate[:gate.index("\n}\n")]
+        self.assertIn("if (!r.standArrivalOwed || r.standRefused || !r.plan)", gate)
+        self.assertIn("standIdx != r.walkBackIdx", gate)
+        # the read comes first: no walk into a held stand, and a held read is the return's own refusal
+        self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
+                        gate.index("r.standRefused = true;"))
+        self.assertIn("StandPointRefused(f, stand)", gate)
+        # the walk to the point (the move that enters the stand) reads it first; the approach hops above do not
+        walk = policy[policy.index("inline bool WalkBack("):]
+        self.assertIn("if (StandReplayReadGate(r, f, dt))\n        return true;", walk)
+        self.assertEqual(walk.count("StandReplayReadGate(r, f, dt)"), 1)
+        gate_at = walk.index("StandReplayReadGate(r, f, dt)")
+        self.assertLess(walk.index("if (!f.seen && !(r.phase == Phase::Walk"), gate_at)
+        self.assertLess(gate_at, walk.index("if (WalkTo(r, f, p.x, p.y, p.z, direct, dt, order))"))
+
 
 if __name__ == "__main__":
     unittest.main()

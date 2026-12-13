@@ -259,7 +259,7 @@ float WaitForAttackMultiplier::GetValue(Action* action)
 #endif
     // dmn-r9c: a healer under a stand pull's leash keeps its heals and support through the join delay; ShouldWait stays true, so its
     // damage and every other action wait as before.
-    if (IsStandPullHealerSupport(action, ai->GetBot()) && StandPullHealerPassesWaitFor(ai, ai->GetBot()))
+    if (StandPullHealerPassesWaitFor(ai, ai->GetBot()) && IsStandPullHealerSupport(action, ai->GetBot()))
         return 1.0f;
     if ((actionName != "wait for attack keep safe distance") &&
         (actionName != "dps assist") &&

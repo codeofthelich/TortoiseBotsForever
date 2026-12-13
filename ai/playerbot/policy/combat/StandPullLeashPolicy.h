@@ -343,6 +343,8 @@ namespace ai
         float keepout = 0.0f; // the row's keep-out radius (yd)
     };
 
+    // clearYd 0 is the row's own keep-out (the ordinary ring every keep-out check refuses); kStandLeashRingClearYd
+    // adds the leashed member's margin, and only a stand pull holding the member applies it.
     inline float StandLeashRingClearRadius(float keepout, float clearYd = kStandLeashRingClearYd)
     {
         return keepout + clearYd;

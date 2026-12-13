@@ -1282,7 +1282,7 @@ void MovementAction::UpdateFlyingState(
 {
 }
 
-bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool supportWalkRouteGuard, bool exactRoute)
+bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute, bool supportWalkRouteGuard)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
@@ -2708,7 +2708,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
-    if (!DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard, exactPath))
+    if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
         lastMove.setPath(TravelPath());

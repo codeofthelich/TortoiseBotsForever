@@ -66,6 +66,10 @@ struct RunRec
     // #1045: the dead members the policy's far-body rescue owns after this tick (DungeonRun::FarRescueOwned on the tick's own facts):
     // the glue's `revive party` leaves exactly these bodies down (DoReviveParty), so one rule decides both. Set every tick.
     std::vector<std::string> farRescueOwned;
+    // The dead whose bodies a live, unpulled pack holds (Run::rezBodyHeld: the policy's read of the bodies this tick): the glue's
+    // `revive party` leaves them down and a resurrection offered to one of them is declined (TbOrders.cpp BeforeEngineTick), so no
+    // revive raises a member into the pack that would kill it again. Set every tick.
+    std::vector<std::string> rezBodyHeld;
     ObjectGuid leader;
     std::string leaderName;
     std::string planName;

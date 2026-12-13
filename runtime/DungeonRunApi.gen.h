@@ -161,7 +161,7 @@ bool MoveMayWade(bool runIssued, bool liveStep);
 bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn);
 
 bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direct, std::uint32_t dt,
-    std::string& order);
+    std::string& order, float arriveYd = kArriveYd);
 
 void CcOrderTaken(Run& r, std::string const& order, bool accepted);
 

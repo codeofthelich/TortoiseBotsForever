@@ -236,7 +236,7 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (verdict != StandPullReach::Free && sPlayerbotAIConfig.avoidCreatureAuras)
     {
         bool const here = verdict == StandPullReach::Hold;
-        bool const endRinged = ai::StandLeashEndRinged(ai, bot, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
+        bool const endRinged = ai::StandLeashEndRinged(ai, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
         verdict = StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged);
         if (verdict == StandPullReach::Free)
             return 0;
@@ -516,7 +516,7 @@ static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRin
     }
 }
 
-bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z)
+bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)
 {
     return StandLeashEndRinged(ai, x, y, z, nullptr);
 }

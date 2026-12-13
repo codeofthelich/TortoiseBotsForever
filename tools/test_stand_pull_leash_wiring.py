@@ -348,7 +348,9 @@ class PullWindowWiringTest(unittest.TestCase):
     def test_multiplier_passes_only_heals_support_and_their_walk(self):
         fn = body(STRATEGY, "float WaitForAttackMultiplier::GetValue(Action* action)")
         asked = fn.index("StandPullHealerPassesWaitFor(ai, ai->GetBot())")
-        self.assertIn("IsStandPullHealerSupport(action, ai->GetBot())", fn[:asked])
+        # The cheap pull-window and leash read is asked first: the healer-support classification (up to seven
+        # dynamic_casts) runs only inside a pull window.
+        self.assertGreater(fn.index("IsStandPullHealerSupport(action, ai->GetBot())"), asked)
         self.assertLess(asked, fn.index("WaitForAttackStrategy::ShouldWait(ai) ? 0.0f : 1.0f"))
         self.assertIn("return 1.0f;", fn[asked:asked + 120])
         kind = body(STRATEGY, "bool IsStandPullHealerSupport(Action* action, Player* bot)", "\n}\n")
@@ -426,7 +428,7 @@ class PullWindowWiringTest(unittest.TestCase):
         # segment, so a prefix can skip the bends the walk really takes.
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
-        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard, exactPath)", move)
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
         guard = dispatch.rindex("if (supportWalkRouteGuard)\n    {\n        std::vector<WorldPosition> walkedRoute;")
         self.assertGreater(guard, dispatch.index("std::size_t const airAt"))          # after the rewrites
         point_path = dispatch.index("std::vector<G3D::Vector3> pointPath =")
@@ -461,6 +463,16 @@ class PullWindowWiringTest(unittest.TestCase):
         legs = ledge[ledge.index("std::vector<WorldPosition> route;"):veto]
         self.assertIn("choice.edge.x", legs)   # the raw spline's edge leg
         self.assertIn("choice.point.x", legs)  # and its landing leg
+
+    def test_route_flags_keep_their_positions(self):
+        # exactRoute is the old fourth argument: a caller that still passes it positionally must bind it there, never to
+        # supportWalkRouteGuard, so the support-walk flag stays last and defaults off.
+        header = (ROOT / "ai/playerbot/strategy/actions/MovementActions.h").read_text()
+        self.assertIn("bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, "
+                      "bool exactRoute = false, bool supportWalkRouteGuard = false);", header)
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        self.assertEqual(move.count("DispatchMovement("), 2)  # the definition and MoveTo2's one call
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
 
     def test_swim_handoff_runs_the_support_route_guard(self):
         # Codex r6: a support walk in water could hand its move to the swim hand-off, which launched its own spline (or let
@@ -710,7 +722,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Codex r10 medium: the guarded walk's cast interrupt waits for the dispatch to launch; a refused walk returns without it.
         fn = body(self.MOVE, "bool MovementAction::MoveTo2(", "\n}\n")
         before = fn.index("if (!supportWalkRouteGuard && bot->IsNonMeleeSpellCast(true, false, true))")
-        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard, exactPath))")
+        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))")
         after = fn.index("if (supportWalkRouteGuard && bot == mover && bot->IsNonMeleeSpellCast(true, false, true))")
         refused = fn.index("return false; // nowhere to go", dispatch)
         self.assertLess(before, dispatch)

@@ -65,7 +65,7 @@ The orders go to the party your binding commands; `.tb cmd` needs a player chara
 | `walk <bot> <x> <y> <z>` | One named bot walks to the point. |
 | `attack <guid> [bot]` | The party attacks the unit; naming a bot sends only that bot. Healers keep healing, and a tank on a mob it holds stays on it. |
 | `pull <guid> [seconds] [ranged\|body]` | The lead tank pulls. The rest hold at the lead until the pull lands, then join after the delay. |
-| `pullback <guid> [seconds] [ranged\|body]` | The tank opens from range and returns to the lead anchor; the rest join after it is back. |
+| `pullback <guid> [seconds] [ranged\|body]` | The tank opens from range and returns to the lead anchor; the rest join after it is back. `pullback <guid> stand` is run-internal (the walker shot); a player's own use is checked like the run's walker (within 30 yd, nothing else within 15 yd, not in combat), else it is refused as `invalid-target`. |
 | `focus <guid>` | Sets Skull on the target and orders focused damage. |
 | `cc <mark> <guid> [bot\|family] [family]` | Gives a crowd-control mark to a capable bot. |
 | `cc clear [bot] [mark guid]` | Clears a bot's crowd-control mark; with a mark and a unit, clears that icon too. |
