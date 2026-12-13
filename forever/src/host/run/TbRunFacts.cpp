@@ -2952,30 +2952,42 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         restStep->kind == ai::PlanStepKind::Rest && (restStep->flags & ai::kPlanFlagRestFull) &&
         rec.run.restRowMs + DungeonRun::kRestCapExtendWindowMs >= DungeonRun::kRestCapMs)
     {
-        // The party's own spread (a member may stand a walk behind) plus one aggro reach, around the lead bot.
+        // The party's own spread (a member may stand a walk behind) plus one aggro reach, around the lead bot and
+        // around every living member that stands farther out than the spread the lead bot's scan already covers
+        // (kSeeYd + 30 within kSeeYd of it): a member beyond it is scanned at its own spot, so no member is left unscanned.
         float const restScanYd = DungeonRun::kSeeYd + 30.0f;
+        float const restCoveredYd = restScanYd - DungeonRun::kSeeYd;
         std::list<Unit*> around;
-        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, restScanYd);
-        Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);
-        ++c.R().gridScans;
-        Cell::VisitAllObjects(c.lead, searcher, restScanYd);
+        auto scanAround = [&](WorldObject const* centre)
+        {
+            Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(centre, c.lead, restScanYd);
+            Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);
+            ++c.R().gridScans;
+            Cell::VisitAllObjects(centre, searcher, restScanYd);
+        };
+        scanAround(c.lead);
+        for (Player* bot : c.bots)
+            if (bot != c.lead && bot->GetDistance(c.lead) > restCoveredYd)
+                scanAround(bot);
         f.restHostileRead = true;
         for (Unit* unit : around)
         {
             if (!unit->IsCreature() || !unit->IsAlive() || !unit->GetOwnerGUID().IsEmpty() || !c.lead->IsHostileTo(unit))
                 continue;
-            float const aggroReach = static_cast<Creature*>(unit)->GetAttackDistance(c.lead);
-            auto const holds = [unit, aggroReach](float x, float y, float z)
+            Creature* const creature = static_cast<Creature*>(unit);
+            auto const holds = [creature](Player* bot)
             {
-                return fx::Dist3(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), x, y, z) <= aggroReach;
+                float const aggroReach = creature->GetAttackDistance(bot);
+                return fx::Dist3(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ(),
+                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()) <= aggroReach;
             };
-            if (holds(f.leadX, f.leadY, f.leadZ))
+            if (holds(c.lead))
             {
                 f.restHostileNear = true;
                 break;
             }
-            for (DungeonRun::MemberFact const& m : f.members)
-                if (holds(m.x, m.y, m.z))
+            for (Player* bot : c.bots)
+                if (bot != c.lead && holds(bot))
                 {
                     f.restHostileNear = true;
                     break;

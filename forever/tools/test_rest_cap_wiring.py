@@ -30,6 +30,18 @@ class RestCapWiring(unittest.TestCase):
         policy = text("runtime/DungeonRunPolicy.h")
         self.assertIn("!f.anyInCombat && f.restHostileRead && !f.restHostileNear && r.restRising", policy)
 
+    def test_hostile_scan_covers_every_member(self):
+        facts = text("forever/src/host/run/TbRunFacts.cpp")
+        self.assertIn("Cell::VisitAllObjects(centre, searcher, restScanYd);", facts)
+        self.assertIn("if (bot != c.lead && bot->GetDistance(c.lead) > restCoveredYd)", facts)
+        self.assertIn("if (bot != c.lead && holds(bot))", facts)
+
+    def test_pause_names_why_the_extension_did_not_wait_on(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertIn("RestCapWhyNote(r)", policy)
+        self.assertIn('"the extension is off, TortoiseBots.Run.RestCapExtend = 0"', policy)
+        self.assertIn('"no reading the party was short of rose over a 10 s window"', policy)
+
 
 if __name__ == "__main__":
     unittest.main()
