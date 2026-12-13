@@ -2253,9 +2253,16 @@ public:
     {
         for (StepPackSpawn const& row : _packSpawnRows)
         {
+            // The spawn's own creature_addon path, as the core reads it for the spawn (the template's addon is no
+            // spawn's own path): the row's pack walker is named as on its path in the cleared note, and a later
+            // wait_clear names it, not its spawn.
+            CreatureAddon const* const addon = sObjectMgr->GetCreatureAddon(row.spawnId);
             DungeonRun::PackSpawnFact fact;
             if (ReadSpawnFact(row, fact))
+            {
+                fact.walksPath = addon && addon->PathId;
                 out.push_back(fact);
+            }
         }
         return !out.empty();
     }

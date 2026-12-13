@@ -41872,7 +41872,13 @@ static void TestWaitClearGuardRunnerIsFinishedPastTheLeash()
     PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
     walker.spawnId = 20054127;
     walker.walksPath = true;
-    CHECK(!WaitClearSpawnHolds(Run(), walker)); // a waypoint walker holds no wait, as before
+    CHECK(WaitClearSpawnHolds(Run(), walker)); // the pull row's own pack unit holds wherever its path has taken it
+    PackSpawnFact unnamed = walker;
+    unnamed.role = "";
+    CHECK(!WaitClearSpawnHolds(Run(), unnamed)); // a walker found only by the radius scan holds nothing
+    PackSpawnFact patrol = walker;
+    patrol.role = "patrol";
+    CHECK(!WaitClearSpawnHolds(Run(), patrol));
     // (a) The larva runs at 5 % 45 yd out (past the 30 yd leash, within 60 of the spot): chased, killed, back, cleared.
     {
         DungeonPlan plan = Plan();
