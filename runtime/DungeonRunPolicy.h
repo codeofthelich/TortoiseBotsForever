@@ -34670,12 +34670,12 @@ inline void WaterReleaseTick(Run& r, const Facts& f)
     }
 }
 
-// An engaged unit the fight rules do not count: the ones a step lets go as nobody's fight (held, deep under the water, a
-// joined unit out of reach under it) and the ones whose water release holds.
+// An engaged unit the fight rules do not count: the ones a step lets go as nobody's fight (held, deep under the water) and
+// the ones whose water release holds. A joined unit out of reach under the water is not here: the water release's own
+// decision (WaterReleaseWhyNot) must still see it.
 inline bool UnitLetGoOrReleased(const Run& r, const Facts& f, const UnitFact& u)
 {
-    return KeepsNoFightOn(r, u) || UnitDeepUnderWater(f, u) || JoinedUnitUnderWater(r, f, u) ||
-        WaterReleasedUnit(r, f, u);
+    return KeepsNoFightOn(r, u) || UnitDeepUnderWater(f, u) || WaterReleasedUnit(r, f, u);
 }
 
 // Where a water release may act: a step that lets a fight go (UnattackableLetGoStep), but not an escort event's own rows
