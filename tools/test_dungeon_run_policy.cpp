@@ -49275,7 +49275,8 @@ static void TestStandPullFightBackFightsAtTheRowBeforeTheStand()
     Run hold = Start(&plan, 2);
     CHECK(Tick(hold, f) == "pullback 9");
     Facts fight = DmnEdgeFightFacts(kDmnS2bX + 25.0f, kDmnS2bY);
-    fight.members[1] = DmnMember("Prist", kDmnS2bX, kDmnS2bY); // the party is at the point: the tank's walk is this tick's
+    fight.members[1].x = kDmnS2bX; // the party is at the point (a live healer in the fight): the tank's walk is this tick's
+    fight.members[1].y = kDmnS2bY;
     CHECK(Tick(hold, fight) == "walk Tanky 393.3 324.0 8.2");
     CHECK(StandTankHoldKeeps(hold));
     bool whyOk = false;
@@ -49288,12 +49289,14 @@ static void TestStandPullFightBackFightsAtTheRowBeforeTheStand()
     Run tankOnStand = Start(&plan, 2);
     CHECK(Tick(tankOnStand, f) == "pullback 9");
     Facts tankHome = DmnEdgeFightFacts(kDmnTX, kDmnTY);
-    tankHome.members[1] = DmnMember("Prist", kDmnS2bX, kDmnS2bY);
+    tankHome.members[1].x = kDmnS2bX;
+    tankHome.members[1].y = kDmnS2bY;
     CHECK(Tick(tankOnStand, tankHome) == "walk Tanky 393.3 324.0 8.2");
     CHECK(StandTankHoldKeeps(tankOnStand));
     // Within kHoldReturnYd of S2b there is nothing to walk: the hold stays.
     Facts home = DmnEdgeFightFacts(kDmnS2bX + 3.0f, kDmnS2bY);
-    home.members[1] = DmnMember("Prist", kDmnS2bX, kDmnS2bY);
+    home.members[1].x = kDmnS2bX;
+    home.members[1].y = kDmnS2bY;
     for (int i = 0; i < 3; ++i)
         CHECK(Tick(hold, home).empty());
     CHECK(StandTankHoldKeeps(hold));
