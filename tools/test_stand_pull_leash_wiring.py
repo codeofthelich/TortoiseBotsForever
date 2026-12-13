@@ -970,8 +970,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_the_ring_step_out_point_needs_the_mesh_and_sight(self):
         # The step-out pushes answer a 2D point; the member walks to it, so every candidate the search would take must stand on the
         # loaded mesh, on a floor near its own height, and in its sight. The search is handed the member's read and asks it of each
-        # heading, so a point that fails is passed over for another instead of leaving the member in the aura. None: it holds where
-        # it stands (no step clock slot is used).
+        # heading, so a point that fails is passed over for another instead of leaving the member in the aura.
         step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
         self.assertIn("point.isMmapLoaded(bot->GetInstanceId())", step)
         self.assertIn("std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd", step)
@@ -979,12 +978,22 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("z = groundZ;", step)                              # the read reports the floor it found
         self.assertIn("units, idle, walkable, ox, oy, outZ)", step)
         self.assertIn("wz = outZ;", step)                                # the walk goes to the floor the read found
-        self.assertLess(step.index("groundZ"), step.index("lastStep[key] = now;"))
         self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 3)
         take = body(POLICY, "inline bool StandLeashRingStepOutPoint(", "\n    }\n")
         self.assertIn("return walk(px, py, pz);", take)                  # the read is the last test of every candidate
         self.assertIn("if (!takeable(qx, qy, qz))", take)                # ... and it is asked on every heading
         self.assertIn("takeable(px, py, pz)", take)                      # ... not only on the pushed-out point
+
+    def test_the_ring_step_out_search_is_throttled_before_it_runs(self):
+        # The search can make 16 headings x 40 steps of mmap-height and line-of-sight reads; with no walkable landing a member would
+        # run it every tick. The step clock is read and stamped before the search, so an attempt (found or not) is made at most once
+        # per kStandPullWalkBackMs.
+        step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
+        search = step.index("StandLeashRingStepOutPoint(")
+        self.assertLess(step.index("now - last->second < kStandPullWalkBackMs"), search)
+        self.assertLess(step.index("lastStep[key] = now;"), search)      # every attempt stamps, not only a found point
+        self.assertLess(search, step.index("wx = ox;"))
+        self.assertEqual(step.count("lastStep[key] = now;"), 1)
 
     def test_guarded_follow_walks_to_the_formation_slot(self):
         # The native follow is refused while a pack sits on its line; the walk that takes its place went to the point on the member's
