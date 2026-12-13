@@ -2,7 +2,7 @@
 // type, so forever/tools/test_run_tasks.cpp runs it standalone, next to the run leader's own header (runtime/DungeonRunPolicy.h), which proves that every answer
 // text is the one the policy parses (LootRefusalOpen, TaskResendable, GoneIsDone).
 //
-// What is here: the order grammar of `open`, `loot`, `lootmethod` and `use` (the policy's own strings), the verdicts of the lock and of the loot window, the
+// What is here: the order grammar of `open`, `loot`, `lootmethod`, `use`, `gossip`, `buy` and `quest` (the policy's own strings), the verdicts of the lock and of the loot window, the
 // task clock (the Turtle machine of runtime/RemoteCommanderTasks.h: walk, act, result, one task per bot) as ONE function over an observation of the world,
 // and the loot-method rule. The core half (TbRunTasks.cpp) fills the observation from the core's public API and carries out what this half decides.
 //
@@ -81,7 +81,7 @@ inline std::string LootRefusalText(std::string const& why)
 }
 
 // ---- the grammar ----
-enum class Verb : uint8_t { None, Open, Loot, LootMethod, Use, Gossip };
+enum class Verb : uint8_t { None, Open, Loot, LootMethod, Use, Gossip, Buy, Quest };
 enum class OwnerKind : uint8_t { Run, Commander };
 
 struct TaskOrder
@@ -89,8 +89,9 @@ struct TaskOrder
     Verb verb = Verb::None;
     RC::TargetSpec spec;            // open, loot, use, gossip: the target as the policy typed it (a handle of ReadFacts, or entry:id@x,y,z)
     std::string bot;                // open, loot, use, gossip
-    uint32_t itemId = 0;            // loot: only this item (0 = everything); use: the item
+    uint32_t itemId = 0;            // loot: only this item (0 = everything); use: the item; buy: the item bought; quest: the quest id
     std::vector<uint64_t> skip;     // loot: the handles its entry search leaves out (a corpse this run already answered gone or empty)
+    uint32_t count = 0;             // buy: how many to buy
     int method = -1;                // lootmethod: RC::kLoot*
     int threshold = 0;
     bool hasThreshold = false;
@@ -121,11 +122,33 @@ inline char const* VerbName(Verb v)
         case Verb::LootMethod: return "lootmethod";
         case Verb::Use: return "use";
         case Verb::Gossip: return "gossip";
+        case Verb::Buy: return "buy";
+        case Verb::Quest: return "quest";
         default: return "none";
     }
 }
 
 // `words` = the order split by RC::SplitOrderArgs, the verb word first and lower case. False with a code and a message in the legacy words.
+inline bool ParseTaskNumber(std::string const& token, uint32_t& out)
+{
+    out = 0;
+    if (token.empty() || token.size() > 10)
+        return false;
+    uint64_t value = 0;
+    for (char c : token)
+    {
+        if (c < '0' || c > '9')
+            return false;
+        value = value * 10 + static_cast<uint64_t>(c - '0');
+        if (value > 0xFFFFFFFFull)
+            return false;
+    }
+    if (!value)
+        return false;
+    out = static_cast<uint32_t>(value);
+    return true;
+}
+
 inline bool ParseTaskOrder(std::string const& verb, std::vector<std::string> const& args, TaskOrder& out, std::string& code, std::string& message)
 {
     out = TaskOrder();
@@ -193,6 +216,32 @@ inline bool ParseTaskOrder(std::string const& verb, std::vector<std::string> con
         // read and every run gossip was refused `invalid-target` (Shadowfang Keep live run, 2026-11-23: "cmd gossip 3850 Dmtank 1
         // refused: invalid-target: No corpse or game object with that handle ...").
         out.spec.entry = out.gossip.entry;
+        return true;
+    }
+    if (verb == "buy")
+    {
+        // `buy <vendor entry> <bot> <item> <count>`: the run's own quest step walks the bot to the vendor and buys the
+        // item. A commander's `.tb cmd` is refused by the executor, not here.
+        uint32_t vendor = 0, count = 0;
+        if (args.size() != 4 || !ParseTaskNumber(args[0], vendor) || !RC::ParseItemId(args[2], out.itemId) ||
+            !ParseTaskNumber(args[3], count) || count > 255)
+            return invalid("buy <vendor entry> <bot> <itemId> <count 1-255>");
+        out.verb = Verb::Buy;
+        out.spec.entry = vendor;
+        out.bot = args[1];
+        out.count = count;
+        return true;
+    }
+    if (verb == "quest")
+    {
+        // `quest <npc entry> <bot> <questId>`: accept the quest from the NPC (when the bot has not taken it) and turn it
+        // in. The quest id is read as an item id (1-999999); the step's own repeat count repeats the order.
+        uint32_t npc = 0;
+        if (args.size() != 3 || !ParseTaskNumber(args[0], npc) || !RC::ParseItemId(args[2], out.itemId))
+            return invalid("quest <npc entry> <bot> <questId>");
+        out.verb = Verb::Quest;
+        out.spec.entry = npc;
+        out.bot = args[1];
         return true;
     }
     code = "invalid";
@@ -355,7 +404,7 @@ inline uint32_t PackState(uint32_t lootState, uint32_t goState) { return (lootSt
 inline bool AlreadyUsed(uint32_t goState) { return goState != 1u; }
 
 // ---- the task clock ----
-enum class Kind : uint8_t { Open, Loot, Gossip, Use };
+enum class Kind : uint8_t { Open, Loot, Gossip, Use, Buy, Quest };
 
 struct TaskRec
 {
@@ -390,6 +439,10 @@ inline RC::TaskKind ToRcKind(Kind kind)
         case Kind::Loot: return RC::TaskKind::Loot;
         case Kind::Gossip: return RC::TaskKind::Gossip;
         case Kind::Use: return RC::TaskKind::Use;
+        // buy and quest walk to an NPC and act once: the act itself answers Done or Fail at its first call, so the
+        // object task's walk machine carries the walk and the act never reaches ActDone.
+        case Kind::Buy:
+        case Kind::Quest: return RC::TaskKind::Open;
     }
     return RC::TaskKind::Open;
 }
@@ -454,6 +507,10 @@ inline bool ActDone(TaskRec const& r, Obs const& o)
         return false;
     // The core runs the choice inside the select handler (commands/Commander.cpp TaskActDone: "the act is over at once").
     if (r.kind == Kind::Gossip)
+        return true;
+    // buy and quest act synchronously in BeginAct: a Started answer is never given, and a look after one would read the
+    // NPC as the "object" that must react.
+    if (r.kind == Kind::Buy || r.kind == Kind::Quest)
         return true;
     // The item's cast is the act: it is over when the bot casts nothing any more (an instant use is over on the next look).
     if (r.kind == Kind::Use)

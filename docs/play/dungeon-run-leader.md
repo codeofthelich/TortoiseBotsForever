@@ -110,8 +110,10 @@ One row is one thing to do, run in `(leg, seq)` order with primary key `(plan, l
 | `x`, `y`, `z` | Point on the plan's map, by kind. |
 | `radius` | Yards, by kind, at most 100. |
 | `item` | Item entry, by kind, `0` for none. |
-| `param` | By kind: `wait_object` state to wait for, `ritual` bot count (`0` = 3), `gossip` menu option (1-15), `hold` done value. |
-| `door` | `gossip` only: the game object the talk opens, looked up by entry within 60 yd of the row's point, `0` for none. |
+| `param` | By kind: `wait_object` state to wait for, `ritual` bot count (`0` = 3), `gossip` menu option (1-15), `quest` repeat count (1-10), `hold` done value. |
+| `door` | `gossip` and `quest`: the game object the talk or the turn-ins open, looked up by entry within 60 yd of the row's point, `0` for none. |
+| `vendor`, `vendor_item`, `vendor_count` | `quest` only: the vendor creature entry the row buys from, the item it sells and the total the row needs (all `0`: nothing to buy). The total is shared over the repeats, the remainder first (6 over 3 buys 2 each), and each bot buys its own share. |
+| `object_state` | `quest` only, with `door`: the state the object must read after the last turn-in (the `wait_object` states `0`-`2`). |
 | `flags` | Bitmask; see [Step flags](#step-flags). |
 | `timeout_s` | `0` means 60, at most 600 s, and hold steps up to 1800 s. |
 | `entries` | Comma creature entry list, at most 16, by kind. |
@@ -119,19 +121,20 @@ One row is one thing to do, run in `(leg, seq)` order with primary key `(plan, l
 
 Defaults by kind: pull radius `0` means 15, boss radius `0` means 30, hold radius `0` means 30, and `ritual` `param` `0` means 3 bots.
 `wait_object` states are `0` ready/closed, `1` active/open, and `2` active_alt.
+A `quest` row's `param` is its repeat count (1-10), `item` is the quest id, and its vendor's three columns stand together or are all `0`.
 `move_hop_exact` is its own kind for a direct hop after an exact move.
 `open_proof` needs a proof radius over 0 and at most 20.
 `use_on` reads only the team flags.
 
-The loader skips rows it cannot use and names them in the server log: an unknown kind, a `pull` without entries, a `boss`, `loot`, `open`, `use_item`, `wait_object`, `ritual`, `gossip` or `use_on` without `entry`, a `gossip` with `param` outside 1-15 or a flag but 2/4/512/4096/4194304 (4096 and 4194304 together are refused), a `door` on a kind other than `gossip`, a `loot` row with 8388608 and an item, 8388608 on any other kind, a `use_on` with a flag but 2/4 or a param, a `use_on` without `item` or without a point, a negative or over-100 radius, a `wait_clear` without a radius, a timeout over the cap, a `wait_object` state above 2, a stand pull with `param` over 60, a pull with `item` over 80, an `open_proof` with proof equal to entry, with `param` or timeout set, or with 2048 misused, the exact flag on a non-`move` step, the never-skip flag on a step that is not a `boss` or together with the old skip flag, or a wade flag on a kind other than `move`, `pull` or `boss`. A `rest` row with a flag other than 1048576, or 1048576 on any other kind, is refused the same way. Flag 16777216 on a row that is not a `pull` with 8192 is refused too.
+The loader skips rows it cannot use and names them in the server log: an unknown kind, a `pull` without entries, a `boss`, `loot`, `open`, `use_item`, `wait_object`, `ritual`, `gossip`, `use_on` or `quest` without `entry`, a `gossip` with `param` outside 1-15 or a flag but 2/4/512/4096/4194304 (4096 and 4194304 together are refused), a `door` on a kind other than `gossip` or `quest`, a `quest` with no quest id, a repeat outside 1-10, a flag but 2/4, a vendor without its item and count, or an `object_state` above 2 or without a `door`, a `loot` row with 8388608 and an item, 8388608 on any other kind, a `use_on` with a flag but 2/4 or a param, a `use_on` without `item` or without a point, a negative or over-100 radius, a `wait_clear` without a radius, a timeout over the cap, a `wait_object` state above 2, a stand pull with `param` over 60, a pull with `item` over 80, an `open_proof` with proof equal to entry, with `param` or timeout set, or with 2048 misused, the exact flag on a non-`move` step, the never-skip flag on a step that is not a `boss` or together with the old skip flag, or a wade flag on a kind other than `move`, `pull` or `boss`. A `rest` row with a flag other than 1048576, or 1048576 on any other kind, is refused the same way. Flag 16777216 on a row that is not a `pull` with 8192 is refused too.
 
 ### Step flags
 
 | Flag | Steps | Meaning |
 | :---: | :--- | :--- |
 | `1` | `pull` | A stealthed pack. |
-| `2` | `pull`, `boss`, `gossip`, `open`, `use_item`, `use_on`, `wait_object` | Alliance team: a `pull`/`boss` is fought only for this team, the other rows are skipped at once for a Horde party. |
-| `4` | `pull`, `boss`, `gossip`, `open`, `use_item`, `use_on`, `wait_object` | Horde team, the same way. |
+| `2` | `pull`, `boss`, `gossip`, `open`, `use_item`, `use_on`, `quest`, `wait_object` | Alliance team: a `pull`/`boss` is fought only for this team, the other rows are skipped at once for a Horde party. |
+| `4` | `pull`, `boss`, `gossip`, `open`, `use_item`, `use_on`, `quest`, `wait_object` | Horde team, the same way. |
 | `8` | `hold` | Done when the instance data reads `param`. |
 | `16` | `hold` | Done when the object within 30 yd reads `param`. |
 | `32` | `hold` | Reads encounter states 0/1/2/3; fails on 2 or reset. |
@@ -174,6 +177,7 @@ The loader skips rows it cannot use and names them in the server log: an unknown
 | `ritual` | Entry, near point, bot count | Several bots use the object together, and its answer starts the event or pauses. |
 | `hold` | Spot, radius, units, done condition, timeout | Stands on the spot and fights what comes until the done condition reads true (see Events). |
 | `gossip` | NPC entry, near point, option 1-15, door | Talks to the NPC and picks one menu option, searched within 40 yd after the lead bot walks within 30 yd first. With `door`, ends at once when that object already reads open, and a gone/dead NPC with the door shut pauses naming the door (flag 4096 skips it instead). |
+| `quest` | NPC entry, quest id in `item`, repeat in `param`, vendor entry/item/total, door and `object_state` | The party is held passive for the row (no attack, no AoE, no pull), then each repeat uses one bot that can still take or hand in the quest (the lead bot first; a rewarded member is passed over): it buys its share of the row's vendor total (6 over 3 buys 2 each) when its bags hold fewer, walks to `entry`, accepts the quest and turns it in, and the answer is read back from the quest log (rewarded). The NPC must be the quest's own turn-in NPC (the server's relation check, the one a player's hand-in passes) and the fixed rewards and the picked choice must fit in the bot's bags together before the quest is completed; either refusal pauses the row naming the reason (`not-ender`, `bags-full`). A quest every living party bot has rewarded already is not turned in again (a resumed row or a player who did it): a row without a door then goes on, and one with a door still waits for it as below. An out-of-stock vendor is retried for 120 s, then the row pauses. After the last turn-in the row waits up to `timeout_s` for object `door` to read `object_state` and pauses naming what it read; an all-rewarded party waits on that door too, since the last hand-in may have landed with the door's read failed or wrong. |
 
 ### Door, lever and ordered-object recipes
 
@@ -186,7 +190,15 @@ The step kinds above already express the doors, levers and ordered objects the p
 | `gossip` | 3849 | 1 | 18895 | `4` (Horde) | Talks to Adamant; the step ends at once when the door already reads open, and pauses naming door 18895 when he is gone or dead and it is shut. |
 | `gossip` | 3850 | 1 | 18895 | `2` (Alliance) | The same for Ashcrombe. `item` is unused on a gossip row. |
 
-The door is looked up by entry within 60 yd of the row's point (the courtyard door stands about 46 yd from the entrance cells), so the row's point stays on the NPC the talk walks to. Only the row for the party's team runs: the other one is skipped before any order (`gossip`, `open`, `use_item`, `use_on` and `wait_object` carry the same team flags as `pull` and `boss`). An `open` row on the door (with the key item its lock needs) is the alternative when the plan has no opener for a team.
+The door is looked up by entry within 60 yd of the row's point (the courtyard door stands about 46 yd from the entrance cells), so the row's point stays on the NPC the talk walks to. Only the row for the party's team runs: the other one is skipped before any order (`gossip`, `open`, `use_item`, `use_on`, `quest` and `wait_object` carry the same team flags as `pull` and `boss`). An `open` row on the door (with the key item its lock needs) is the alternative when the plan has no opener for a team.
+
+**A quest hand-in opens a door.** Blackrock Depths' bar door 170571 opens after Private Rocknot (9503) has taken and handed in *Rocknot's Ale* (4295) three times; each turn-in needs 2 Dark Iron Ale Mug (11325), sold by Plugger Spazzring (9499). One row does the errands and then waits on the door:
+
+| kind | entry | x, y, z | item | param | door | vendor | vendor_item | vendor_count | object_state | timeout_s |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `quest` | 9503 | 891.2, -197.9, -43.6 | 4295 | 3 | 170571 | 9499 | 11325 | 6 | 2 | 180 |
+
+The row holds the party passive, so Plugger and the bar's patrons are never attacked; each of the three bot-chosen turn-ins buys its own two mugs and hands them to Rocknot. The door is read within 60 yd of the row's point and the row ends when it reads state 2 (the script sets `GO_STATE_DESTROYED`, the `active_alt` state; state 1 is a door's plain `active`); a party where every bot already has 4295 rewarded skips the turn-ins and still waits on the door, pausing when it never reads state 2.
 
 **A lever.** Deadmines' Heavy Door 16400 at (-290.294, -536.960, 49.435) is opened for 15 s by the lever 101832 at (-287.3, -539.9) on its far side (Sneed's death opens it too). A plan that must pass from that side uses the lever (an `open` row with `item` 0) and then reads the door:
 

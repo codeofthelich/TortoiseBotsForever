@@ -218,6 +218,11 @@ proofUp	1920	no	filled	2	TbRunFacts.cpp CoreStepWorld::ProofAt (#1035): the open
 carrierHasItem	1921	no	skipped	5	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 carrierHasEntryItem	1922	no	skipped	1	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 carrierBusy	1923	no	skipped	10	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
+questStepsOn	2278	no	config	1	copied from TortoiseBots.Run.QuestSteps by TbRunFacts.cpp ReadConfig (default on); no quest row in the RFC plan
+questRead	2691	no	filled	1	set by ReadQuestFacts (TbRunFactsPure.h) from TaskBags' party read; not read by an RFC run (no quest row)
+questStatus	2692	no	filled	1	set by ReadQuestFacts from the bot's quest log (GetQuestStatus); not read by an RFC run (no quest row)
+questItemCount	2693	no	filled	1	set by ReadQuestFacts from the bot's bags (the row's vendor item); not read by an RFC run (no quest row)
+questAllRewarded	2694	no	filled	1	set by ReadQuestFacts from every living host bot's quest log; not read by an RFC run (no quest row)
 partyHasItem	1925	no	skipped	3	not read by an RFC run (other): the Facts() default stands
 itemHolder	1926	no	skipped	2	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 lootTurn	1928	no	skipped	4	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
