@@ -32,6 +32,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- Run leader: the rest that keeps a party member under 50% health from walking on is no longer cut short by the step's summed skirmish rest; it keeps its own 60 s, so a passing enemy that hurts someone cannot send the party on at low health.
 - Run leader: the party now rests its full 60 s after a real fight (the row's pack, a boss attempt, a wipe) on a step where passing enemies had already spent the step's summed skirmish rest; before, that rest ended at once and the party went on at 30 % health.
 - Run leader: a step's rest time after its first joiner skirmish is summed to one 60 s cap, so a passing enemy that walks in every few seconds no longer restarts the rest each time and holds the step's pull or walk (Maraudon's Spewed Larva held a pull step 665 s until the idle pause).
 - Run leader: a fight with only a passing enemy that runs off no longer holds the step's pull or counts toward the "fight ends kill nothing" pause (Maraudon's Spewed Larva).

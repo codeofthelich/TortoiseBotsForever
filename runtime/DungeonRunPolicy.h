@@ -3066,6 +3066,10 @@ struct Run
     std::uint32_t playerHoldMs = 0;   // a hold for a player (PlayerHoldNote) or a regroup's wait for a dead one, kPlayerHoldCapMs
     bool restDue = true;     // check the rest lines before the step
     std::size_t floorRestStep = static_cast<std::size_t>(-1); // the step whose walk-floor rest ran (once a step)
+    // The walk floor's rest (a member under kWalkFloorHealthPct never starts a walk): the step's skirmish sum must
+    // never end it, so a skirmish that hurt a member cannot leave the party walking on under the floor. Its own phase
+    // clock still caps it. Set where that rest starts; EnterPhase clears it whenever the phase leaves Rest.
+    bool restFloor = false;
     int regroupDead = -1;    // the dead when the regroup was first read (-1 not yet): more than that is a new wipe
     std::uint32_t eatWaitMs = 0; // meal wait used since the last fight (kRestCapMs per fight: it cannot loop)
     // The current `rest` row's own clock, every Rest stint on it counted (the meal hold's too): its 60 s cap is the
@@ -5613,6 +5617,8 @@ inline std::string AheadNoteText(const Facts& f)
 
 inline void EnterPhase(Run& r, Phase p)
 {
+    if (p != Phase::Rest)
+        r.restFloor = false; // the walk-floor rest is over: only the rest that starts now can arm it again
     r.phase = p;
     r.phaseMs = 0;
 }
@@ -40525,11 +40531,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (r.restForEating)
             r.eatWaitMs += dt;
         // The row's cap, not the stint's: a rest row that spent its 60 s and then saw someone eat does not rest again.
-        // Off a rest row the skirmish sum caps it too, so a larva that ends each stint early cannot hold the step.
+        // Off a rest row the skirmish sum caps the ordinary rest, so a larva that ends each stint early cannot hold the
+        // step. The walk floor's safety rest is no top-up: it exists because a member is under the health floor, so a
+        // spent skirmish budget never ends it (a skirmish that hurt a member must not leave the party walking on at
+        // 20 %); its own clock still caps it.
         // The rest-cap extension splits this into capHit = capNow && !capExtend: the skirmish budget folds into
-        // capNow, so off a rest row capNow is max(phaseMs, skirmishRestMs).
+        // capNow, which off a rest row is max(phaseMs, skirmishRestMs), and phaseMs alone on the walk-floor rest.
         bool const capHit = restRow ? r.restRowMs >= kRestCapMs
-                                    : std::max(r.phaseMs, r.skirmishRestMs) >= kRestCapMs;
+                                    : (r.restFloor ? r.phaseMs : std::max(r.phaseMs, r.skirmishRestMs)) >= kRestCapMs;
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
@@ -40623,6 +40632,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.floorRestStep = r.step;
         r.restDue = false;
         EnterPhase(r, Phase::Rest);
+        r.restFloor = true; // its own clock only: the step's skirmish sum never ends this rest
         r.restForEating = false;
         r.restLight = false;
         r.restForJoiners = false;
