@@ -28756,8 +28756,8 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
         q.stockRetryMs += dt;
         if (q.stockMs >= kQuestStockCapMs)
         {
-            Pause(r, what + ": the vendor of item " + std::to_string(s.vendorItem) + " had no stock for " +
-                std::to_string(kQuestStockCapMs / 1000) + " s; restock it (or give the item to the bot), then .bot run resume");
+            Pause(r, what + ": vendor " + std::to_string(s.vendor) + " had no item " + std::to_string(s.vendorItem) +
+                " in stock for " + std::to_string(kQuestStockCapMs / 1000) + " s; restock it (or give the item to the bot), then .bot run resume");
             return;
         }
         if (q.stockRetryMs < kQuestStockRetryMs)
@@ -28814,7 +28814,8 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
     {
         if (q.buying && f.taskText.compare(0, 12, "out-of-stock") == 0)
         {
-            q.stockMs = dt ? dt : 1;
+            if (!q.stockMs)
+                q.stockMs = dt ? dt : 1; // the wait starts once; a retried buy's answer adds no new wait
             q.stockRetryMs = 0;
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);

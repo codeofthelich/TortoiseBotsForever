@@ -646,11 +646,11 @@ std::string VendorRestockText(Creature* vendor, uint32_t item)
 ActResult BeginBuyAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
 {
     if (!npc || !npc->IsAlive())
-        return ActFailed(RC::kCodeNoNpc, "The vendor is gone or dead.");
+        return ActFailed(GossipOrder::kCodeNoNpc, "The vendor is gone or dead.");
     if (!npc->IsWithinDistInMap(bot, INTERACTION_DISTANCE))
         return ActFailed(RC::kCodeUnreachable, "The bot is not within the vendor's interaction range.", ActStart::Retry);
     if (!tbhost::town::NpcIfCanInteract(bot, npc->GetGUID(), UNIT_NPC_FLAG_VENDOR))
-        return ActFailed(RC::kCodeNpcBusy, "The bot cannot trade with that NPC (not a vendor, hostile, or busy).");
+        return ActFailed(GossipOrder::kCodeNpcBusy, "The bot cannot trade with that NPC (not a vendor, hostile, or busy).");
     uint32_t slot = 0;
     if (!VendorSlotOf(npc, task.rec.itemId, slot))
         return ActFailed("not-sold", "The vendor does not sell item " + std::to_string(task.rec.itemId) + ".");
@@ -700,11 +700,11 @@ ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
 {
     uint32_t const questId = task.rec.itemId;
     if (!npc || !npc->IsAlive())
-        return ActFailed(RC::kCodeNoNpc, "The quest giver is gone or dead.");
+        return ActFailed(GossipOrder::kCodeNoNpc, "The quest giver is gone or dead.");
     if (!npc->IsWithinDistInMap(bot, INTERACTION_DISTANCE))
         return ActFailed(RC::kCodeUnreachable, "The bot is not within the quest giver's interaction range.", ActStart::Retry);
     if (!tbhost::town::NpcIfCanInteract(bot, npc->GetGUID(), UNIT_NPC_FLAG_QUESTGIVER))
-        return ActFailed(RC::kCodeNpcBusy, "The bot cannot interact with that NPC (not a quest giver, hostile, or busy).");
+        return ActFailed(GossipOrder::kCodeNpcBusy, "The bot cannot interact with that NPC (not a quest giver, hostile, or busy).");
     Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
     if (!quest)
         return ActFailed("bad-quest", "No quest " + std::to_string(questId) + " exists on this server.");
@@ -1247,14 +1247,14 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 if (target.npc)
                     result = BeginBuyAct(task, bot, ai, target.npc);
                 else
-                    result = ActFailed(RC::kCodeNoNpc, "The vendor is gone.");
+                    result = ActFailed(GossipOrder::kCodeNoNpc, "The vendor is gone.");
             }
             else if (task.rec.kind == Kind::Quest)
             {
                 if (target.npc)
                     result = BeginQuestAct(task, bot, ai, target.npc);
                 else
-                    result = ActFailed(RC::kCodeNoNpc, "The quest giver is gone.");
+                    result = ActFailed(GossipOrder::kCodeNoNpc, "The quest giver is gone.");
             }
             else if (task.rec.kind == Kind::Use)
                 result = BeginItemUseAct(task, bot, ai);

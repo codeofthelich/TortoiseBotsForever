@@ -181,9 +181,9 @@ The door is looked up by entry within 60 yd of the row's point (the courtyard do
 
 | kind | entry | x, y, z | item | param | door | vendor | vendor_item | vendor_count | object_state | timeout_s |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `quest` | 9503 | 891.2, -197.9, -43.6 | 4295 | 3 | 170571 | 9499 | 11325 | 6 | 1 | 180 |
+| `quest` | 9503 | 891.2, -197.9, -43.6 | 4295 | 3 | 170571 | 9499 | 11325 | 6 | 2 | 180 |
 
-The row holds the party passive, so Plugger and the bar's patrons are never attacked; each of the three bot-chosen turn-ins buys its own two mugs and hands them to Rocknot. The door is read within 60 yd of the row's point and the row ends when it stands open (state 1); a party where every bot already has 4295 rewarded pauses instead.
+The row holds the party passive, so Plugger and the bar's patrons are never attacked; each of the three bot-chosen turn-ins buys its own two mugs and hands them to Rocknot. The door is read within 60 yd of the row's point and the row ends when it reads state 2 (the script sets `GO_STATE_DESTROYED`, the `active_alt` state; state 1 is a door's plain `active`); a party where every bot already has 4295 rewarded pauses instead.
 
 **A lever.** Deadmines' Heavy Door 16400 at (-290.294, -536.960, 49.435) is opened for 15 s by the lever 101832 at (-287.3, -539.9) on its far side (Sneed's death opens it too). A plan that must pass from that side uses the lever (an `open` row with `item` 0) and then reads the door:
 

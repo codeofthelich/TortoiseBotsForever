@@ -70350,7 +70350,7 @@ static void TestQuestVendorOutOfStockPauses()
         }
     }
     CHECK(r.state == State::Paused);
-    CHECK(r.note.find("had no stock") != std::string::npos);
+    CHECK(r.note.find("in stock for") != std::string::npos);
     CHECK(r.note.find("11325") != std::string::npos);
 }
 
