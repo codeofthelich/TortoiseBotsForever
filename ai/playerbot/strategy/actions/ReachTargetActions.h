@@ -9,6 +9,7 @@
 #include "Map.h"
 #include "Phasing/PhasingHandler.h"
 #include "playerbot/PullStartPolicy.h"
+#include "playerbot/PullAggroEstimatePolicy.h"   // AggroWakeRangeYd: an idle pack's waking range on the approach route
 #include "playerbot/strategy/generic/PullStrategy.h"
 #include "playerbot/strategy/NamedObjectContext.h"
 #include "playerbot/strategy/values/MoveStyleValue.h"
@@ -657,7 +658,9 @@ namespace ai
                     Creature* creature = unit->ToCreature();
                     if (!creature)
                         continue;
-                    float const radius = creature->GetAttackDistance(bot);
+                    // Its waking range on the approach, the core's own measure (edge to edge), not the attack distance alone.
+                    float const radius = ai::AggroWakeRangeYd(creature->GetAttackDistance(bot), creature->m_CombatDistance,
+                        creature->GetCombatReach(), bot->GetCombatReach());
                     if (radius <= 0.0f)
                         continue;
                     ApproachIdlePack pack;

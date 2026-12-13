@@ -96,7 +96,7 @@ struct CcKnownRead
 };
 
 // A member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadKind), read for a member more than
-// DungeonRun::kFellThroughDzYd below the lead bot: which kind of answer the navmesh gave (DungeonRun::NavWay), and how long
+// DungeonRun::kFellDeepDzYd below the lead bot: which kind of answer the navmesh gave (DungeonRun::NavWay), and how long
 // the route is when one reaches. Kept for DungeonRun::kFellWayReadMs, and only for the end points it was read at
 // (kFellWayMoveYd, the map and the copy too): a read taken before either end moved somewhere a route reaches the member
 // never decides a teleport (FellProven).
@@ -454,6 +454,7 @@ struct RunnerPackObs
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float reachYd = 0.0f;
     bool inert = false;
+    bool evading = false; // running home: no aggro on the way, and none to hold a body with
 };
 
 bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
@@ -491,6 +492,7 @@ bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float 
         pack.inert = creature->IsInCombat() || creature->GetVictim() || creature->GetReactState() == REACT_PASSIVE ||
             creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC) ||
             creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
+        pack.evading = creature->IsInEvadeMode();
         out.push_back(pack);
     }
     return true;
@@ -555,6 +557,55 @@ void ReadCorpseFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
         f.corpseReach.push_back(reach);
     }
     f.corpseRead = true;
+}
+
+// The dead members' bodies' own pack read (Run::rezBodyScanWanted, DungeonRunPolicy.h the regroup's revive): the flee
+// read's scan around each dead body (Facts::rezMembers' placed dead entries, at most kRezBodyScanMax of them), with a
+// living member as the searcher. A body the scan could not cover stays out of the read (the policy keeps the old way
+// for it), and so does one in another copy of the dungeon (its corpse distance is the sentinel).
+void ReadRezBodyFacts(Ctx& c, DungeonRun::Facts& f)
+{
+    Player* searcher = nullptr;
+    for (Player* bot : c.bots)
+        if (bot->IsAlive() && !bot->IsCharmed())
+        {
+            searcher = bot;
+            break;
+        }
+    if (!searcher || !searcher->FindMap())
+        return;
+    std::size_t scanned = 0;
+    for (TortoiseBots::RezHold::Member const& m : f.rezMembers)
+    {
+        if (scanned >= DungeonRun::kRezBodyScanMax)
+            break;
+        if (!m.dead || !m.placed || m.corpseYd >= DungeonRun::kFarGhostSentinelYd)
+            continue;
+        ++scanned;
+        DungeonRun::RezBodyRead body;
+        body.name = m.name;
+        body.x = m.bodyX;
+        body.y = m.bodyY;
+        body.z = m.bodyZ;
+        std::vector<RunnerPackObs> packs;
+        if (!ReadRunnerPacksImpl(searcher, ObjectGuid(), m.bodyX, m.bodyY, m.bodyZ, DungeonRun::kCorpseScanYd, packs))
+            continue; // no read for this body: the policy keeps the old way for it
+        for (RunnerPackObs const& p : packs)
+        {
+            if (p.inert || p.evading)
+                continue; // a passive, unattackable or evading unit aggros nothing: no pack that holds a body
+            DungeonRun::StandPackReach reach;
+            reach.guid = c.H(p.guid);
+            reach.entry = p.entry;
+            reach.x = p.x;
+            reach.y = p.y;
+            reach.z = p.z;
+            reach.reachYd = p.reachYd;
+            body.packs.push_back(reach);
+        }
+        f.rezBodies.push_back(body);
+    }
+    f.rezBodiesRead = true;
 }
 
 fx::Config ReadConfig()
@@ -755,7 +806,7 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 // ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadKind) ----
 // One read a member, at most once per kFellWayReadMs (MemberWayRead), and again at once when either end moved kFellWayMoveYd
 // or the member changed map or copy (fx::DecideWayCache; a member or lead bot aboard a transport holds no read at all): the answer is always for where the member stands now. Read only for a member more
-// than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. The sight line stays
+// than DungeonRun::kFellDeepDzYd below the lead bot (FellDeepBelow), the shape a fall through the floor has. The sight line stays
 // unread there (the fall rule reads the way alone).
 //
 // The core's PathGenerator decides only whether a route REACHES the lead bot (a ramp or stairs the member can walk: a
@@ -773,6 +824,12 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
     float const leadX = lead->GetPositionX();
     float const leadY = lead->GetPositionY();
     float const leadZ = lead->GetPositionZ();
+    // Read fresh on every call, not with the cached route: a member that stepped into water or into the air since the last
+    // read is no fall any more, and the depth rescue never teleports one that is swimming or still falling (MemberFact::inWater,
+    // MemberFact::airborne): the route only says where it stood when it was taken.
+    bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);
+    m.inWater = inWater;
+    m.airborne = bot->IsFalling();
     fx::WayCacheFacts cache;
     cache.haveRead = read.atMs != 0;
     // Checked on every call, before the cache is reused: a member or lead bot aboard a transport (an elevator, a boat, a
@@ -815,7 +872,6 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
             if (fx::ClassifyMemberWay(p, fx::NavProbe::NotRun, leadX, leadY, leadZ, reachLen) != DungeonRun::NavWay::Reaches)
                 probe = navprobe::ProbeRoute(bot->GetMapId(), bot->GetInstanceId(), botX, botY, botZ, leadX, leadY, leadZ);
             // A member in water or in the air is never off the mesh, and a fall needs a second off-mesh read at the same spot.
-            bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);
             bool const falling = bot->IsFalling();
             read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd, inWater, falling);
             read.kind = fx::ConfirmOffMesh(read.offMesh, read.kind, read.atMs, botX, botY, botZ);
@@ -1114,7 +1170,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.dz = sameMap ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
         // A member this far below the lead bot may have fallen through the floor: read its own walk back (once per 5 s)
         // so a ramp or stairs it can walk are no fall (DungeonRun::FellThroughNoWalk).
-        if (sameMap && !e.isLead && m.dz < -DungeonRun::kFellThroughDzYd)
+        if (sameMap && !e.isLead && m.dz < -DungeonRun::kFellDeepDzYd)
             ReadMemberWayBack(c, bot, lead, m);
         m.inCombat = e.inCombat;
         m.pullHeld = memberAi && memberAi->HasPullWindow(); // #1016: still in the pull's join window
@@ -1122,6 +1178,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.x = bot->GetPositionX();
         m.y = bot->GetPositionY();
         m.z = bot->GetPositionZ();
+        m.inWater = sameMap && (bot->IsInWater() || IsUnderwaterCompat(bot)); // the party is no dry-ground party: the water release's shallow margin holds only while nobody is in the water
         m.healer = e.healer;
         m.tank = e.tank;
         m.manaPct = e.manaPct;
@@ -3205,6 +3262,39 @@ bool IsTankMember(Player* bot)
     return bot && TortoiseBots::slice::hybrid::CountsAsTank(unsigned(bot->GetClass()), PlayerbotAI::IsTank(bot));
 }
 
+// Where the tank steps off a stand it cannot see its pull from (DungeonRun::UnitFact::stepOff*): the first point on the straight way from the
+// stand's point to the unit that has its line of sight, asked every 2 yd out to DungeonRun::kStandPullStepOffSearchYd, on the ground, dry,
+// within 10 yd of the stand's own height. The tank walks at the unit to open, so that line is where a step off the stand gains it; a step to
+// the side is not searched and reads as no point (the run pauses then rather than guess a spot by a patrol lane). One ray per point, the first
+// hit ends it, so a stand whose sight is only nicked costs one or two.
+bool ReadStepOffPoint(Map* map, ai::PlanStep const& stand, float ux, float uy, float uz, fx::StandPullUnitObs& o, uint32& losQueries)
+{
+    float const dx = ux - stand.x, dy = uy - stand.y;
+    float const flat = std::hypot(dx, dy);
+    if (flat < 1.0f)
+        return false;
+    o.stepOffRead = true;
+    float const nx = dx / flat, ny = dy / flat;
+    for (float yd = 2.0f; yd <= DungeonRun::kStandPullStepOffSearchYd + 0.01f; yd += 2.0f)
+    {
+        float const px = stand.x + nx * yd, py = stand.y + ny * yd;
+        float const ground = GetHeightCompat(map, px, py, stand.z + 5.0f);
+        if (ground <= INVALID_HEIGHT || std::fabs(ground - stand.z) > 10.0f)
+            continue;
+        if (liquid::PointRefusedOnMap(map, px, py, ground))
+            continue; // never a step into lava or water
+        ++losQueries;
+        if (!IsInLineOfSightCompat(map, px, py, ground + 2.0f, ux, uy, uz + 2.0f))
+            continue;
+        o.stepOffKnown = true;
+        o.stepOffX = px;
+        o.stepOffY = py;
+        o.stepOffZ = ground;
+        return true;
+    }
+    return false;
+}
+
 bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* report)
 {
     auto const started = std::chrono::steady_clock::now();
@@ -3324,6 +3414,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // The corpse regroup's own pack read around the dead lead bot's body (Run::corpseScanWanted).
     if (rec.run.corpseScanWanted && c.lead->IsInWorld())
         ReadCorpseFacts(c, rec.run.corpseScanX, rec.run.corpseScanY, rec.run.corpseScanZ, f);
+    // The dead members' bodies' own pack read (Run::rezBodyScanWanted): no revive or resurrection raises a member a
+    // live, unpulled pack still holds.
+    if (rec.run.rezBodyScanWanted)
+        ReadRezBodyFacts(c, f);
     // The stand pull's shot (#942, Commander.cpp ReadPullStand): the lead bot's ranged opening range from its own pull
     // strategy, on an authored stand-pull step and a sweeping data hold's step once its sweep is near due (DungeonRun::HoldSweepNearDue:
     // its ranged sweep pull, TBF #977) only (fx::LeadShotYd); 0 everywhere else, so plain pulls are unchanged.
@@ -3366,6 +3460,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                     o.losStandRead = true;
                     o.losStand = IsInLineOfSightCompat(c.lead->GetMap(), sightStand->x, sightStand->y, sightStand->z + 2.0f,
                         creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ() + 2.0f);
+                    // The stand cannot see it: where the tank would step off it for the sight (the row allows a few steps only).
+                    if (!o.losStand)
+                        ReadStepOffPoint(c.lead->GetMap(), *sightStand, creature->GetPositionX(), creature->GetPositionY(),
+                            creature->GetPositionZ(), o, c.R().losQueries);
                 }
             }
         });

@@ -304,6 +304,8 @@ fleeReadGaveUpWhy	1933	A	filled	1	why that read gave up ("grids unloaded", "N ho
 fleeReach	1934	A	filled	2	the live packs around that runner within kLiveHostileMarginYd of its walk (one grid read, the tick after the policy asks)
 corpseRead	2181	A	filled	1	the corpse regroup's own pack read answered (Run::corpseScanWanted): ReadCorpseFacts (TbRunFacts.cpp) sets it once the scan around the dead lead bot's body ran; the walk waits for it
 corpseReach	2182	A	filled	2	the live, not friendly creatures within kCorpseScanYd of the dead lead bot's body with their aggro reach (ReadCorpseFacts, the flee read's scan keyed to a living member)
+rezBodiesRead	2379	check	skipped	0	not read by an RFC run (the run's revive read): the glue's ReadRezBodyFacts (TbRunFacts.cpp) answers it only for a run the policy asks (Run::rezBodyScanWanted), and the scripted world answers no body scan, so the Facts() default stands
+rezBodies	2380	check	skipped	0	not read by an RFC run (the run's revive read): the dead bodies' own live-pack scan the policy asks for (Run::rezBodyScanWanted); the scripted world answers none, so the Facts() default stands and no body is held
 swim	1912	A	config	1	PlayerbotAIConfig AiPlayerbot.DungeonRunSwim (default 0): the run's moves may swim, copied once per read
 walkSwim	1913	A	filled	2	the live walk point over deep water: a liquid probe in ReadWalk, judged by ai::BotSwimPolicy::SwimGoalZ
 walkSwimX	1914	A	filled	2	the walk point the swim read was made for (Run::walkX)

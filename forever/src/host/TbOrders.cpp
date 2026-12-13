@@ -96,7 +96,7 @@
 // #945 r5: ReachTargetActions.cpp (the stand-pull leash's per-tick supervision, SuperviseStandLeash below).
 namespace ai { bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); }
 // dmn-r10: the one stand-leash policy's per-tick supervision (ReachTargetActions.cpp, GenericActions.cpp).
-namespace ai { bool StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z); bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
+namespace ai { bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z); bool StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z); bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
               bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z); bool StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot); }
 // #1088 r4: ReachTargetActions.cpp (the party walks' live-mine-ring check, asked by PartyWalkAllowed below).
 namespace ai { bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z); }
@@ -611,7 +611,10 @@ bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)
     Player* const bot = ai ? ai->GetBot() : nullptr;
     if (!bot || !sPlayerbotAIConfig.avoidCreatureAuras)
         return true;
-    return !ai::StandLeashEndRinged(ai, bot, wx, wy, wz) &&
+    // The wider clear radius (keep-out + kStandLeashRingClearYd) is the stand pull's: the fight tether and every other party walk keep
+    // the row's own radius.
+    bool const leashed = ai::StandLeashHoldsMember(ai, bot);
+    return !(leashed ? ai::StandLeashEndRinged(ai, wx, wy, wz) : ai::StandLeashEndKeepout(ai, wx, wy, wz)) &&
         !ai::StandPullWalkEntersMineRing(bot, wx, wy, wz);
 }
 
@@ -2104,13 +2107,40 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     if (!bot->IsAlive() && bot->IsResurrectRequested() && ActionRegistered(ai, "accept resurrect"))
         if (Player* offerer = ResurrectOffererOf(bot))
         {
-            uint32 const nowMs = NowMs();
-            uint32& last = LastAcceptMs()[guid];
-            if (!last || nowMs - last >= 1000)
+            // A body the run's revive read found in a live, unpulled pack's reach (RunRec::rezBodyHeld, DungeonRunPolicy.h
+            // SyncRezBodyHeld). The raise does not land on the corpse: the core records the caster's own place when the spell
+            // lands, lifted onto the floor there, and teleports the member to it when it answers (Player::SetResurrectRequestData,
+            // Player::ResurrectUsingRequestData). That recorded place cannot be read from the module, and the caster's place a
+            // tick later is not it: a caster that walked out of the pack after the spell landed would still raise the member in
+            // it. So no offer is taken over a held body; it is declined instead (which clears the core's single request slot,
+            // so a later offer is judged afresh), and the run's far-body rescue raises the member at the lead bot where its rules
+            // allow. The hold is the run's alone while it is active: an ended run's record (RunOf's fallback) or a paused one
+            // keeps its last copy, and a body released by hand afterwards is nobody's to veto.
+            run::RunRec* const heldRec = RunOf(bot);
+            bool const held = heldRec && heldRec->run.state == DungeonRun::State::Running &&
+                std::find(heldRec->rezBodyHeld.begin(), heldRec->rezBodyHeld.end(), bot->GetName()) != heldRec->rezBodyHeld.end();
+            if (held)
             {
-                last = nowMs;
-                bool const done = ai->DoSpecificAction("accept resurrect", Event("resurrect request", offerer->GetGUID(), bot), true);
-                sLog.outString("TortoiseBots: %s answers the resurrection offered by %s: %s", bot->GetName().c_str(), offerer->GetName().c_str(), done ? "accepted" : "the action did not accept");
+                if (bot->GetSession())
+                {
+                    WorldPackets::Misc::ResurrectResponse decline{ WorldPacket(CMSG_RESURRECT_RESPONSE) };
+                    decline.Response = 1;
+                    bot->GetSession()->HandleResurrectResponse(decline);
+                    sLog.outString("TortoiseBots: %s declined the resurrection offered by %s: its body lies in a live pack the run "
+                        "does not revive in, and the raise lands where the caster stood when the spell landed, a place the run "
+                        "cannot check", bot->GetName().c_str(), offerer->GetName().c_str());
+                }
+            }
+            else
+            {
+                uint32 const nowMs = NowMs();
+                uint32& last = LastAcceptMs()[guid];
+                if (!last || nowMs - last >= 1000)
+                {
+                    last = nowMs;
+                    bool const done = ai->DoSpecificAction("accept resurrect", Event("resurrect request", offerer->GetGUID(), bot), true);
+                    sLog.outString("TortoiseBots: %s answers the resurrection offered by %s: %s", bot->GetName().c_str(), offerer->GetName().c_str(), done ? "accepted" : "the action did not accept");
+                }
             }
         }
 

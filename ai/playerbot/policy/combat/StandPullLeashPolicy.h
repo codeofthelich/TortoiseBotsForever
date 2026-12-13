@@ -125,7 +125,7 @@ namespace ai
     {
         float x = 0.0f;
         float y = 0.0f;
-        float radius = 0.0f; // the unit's aggro radius against the member
+        float radius = 0.0f; // the range it wakes on the member (PullAggroEstimatePolicy.h AggroWakeRangeYd)
         float z = 0.0f;      // the unit's own height: the reach is measured in 3D, as the core's is
     };
 
@@ -133,8 +133,9 @@ namespace ai
     // path to it crosses an idle pack's aggro range (the path walk's safer-point step-back has none to offer around a corner, and
     // the straight line to the point need not be the route the walk takes). Walking there aggroed the pack next to the stand while
     // the rest of the party still waited. The walk's whole route is checked, segment by segment, in 3D (the core's own aggro reach
-    // is): not dispatched, the healer stays at the stand and heals what is in reach. A member already inside a radius may step
-    // away, not in (the walk's own ApproachPointClearOfPack rule); that escape is only for a member the pack already reaches.
+    // is): not dispatched, the healer stays at the stand and heals what is in reach. A member already inside the range may step
+    // away, not in (the walk's own ApproachPointClearOfPack rule); that escape is only for a member the pack already reaches, and
+    // it ends once the route steps outside the range: coming back in would wake the pack where it never woke before.
     struct StandPullWalkPoint
     {
         float x = 0.0f;
@@ -155,21 +156,31 @@ namespace ai
         return std::sqrt(ex * ex + ey * ey + ez * ez);
     }
 
-    // Whether any segment of the route (the member first, the destination last) passes one idle pack's aggro radius and comes
-    // closer to it than the member already stands. The radius is 3D like the pack's reach: descending from a ledge above a unit
+    // Whether any segment of the route (the member first, the destination last) passes one idle pack's aggro range and comes
+    // closer to it than the member already stands. The range is 3D like the pack's reach: descending from a ledge above a unit
     // to its floor closes the distance even when the horizontal separation never shrinks. Per pack, so a caller can read a unit
     // and ask at once: the guard over the whole read then costs one route per unit and no list of packs to cut short.
+    //
+    // The escape allowance ends where the route leaves the circle: a member the pack already reaches may walk out, not in, but a
+    // walk that steps out and comes back in is no escape. It could not come closer than its start and still cross the guard, yet
+    // it re-enters a range the member never woke the pack in (a wall between them at the start, a sight line the returning leg
+    // rounds). Every segment from the one that leaves the circle on is held to the full waking range.
     inline bool StandPullSupportWalkPassesIdlePack(StandPullWalkPoint const* route, std::size_t routeCount,
         StandPullIdlePack const& pack)
     {
         if (routeCount < 2)
             return false;
-        float const here = StandPullLeashDistance(route[0].x, route[0].y, route[0].z, pack.x, pack.y, pack.z);
-        float const radius = pack.radius < here ? pack.radius : here;
         StandPullWalkPoint const centre{pack.x, pack.y, pack.z};
+        float const here = StandPullLeashDistance(route[0].x, route[0].y, route[0].z, pack.x, pack.y, pack.z);
+        bool escaped = here >= pack.radius;          // the member already stands outside: the full range from the first leg
+        float const escapeRadius = pack.radius < here ? pack.radius : here;
         for (std::size_t i = 1; i < routeCount; ++i)
-            if (StandPullSegmentDistanceYd(route[i - 1], route[i], centre) < radius)
+        {
+            if (StandPullSegmentDistanceYd(route[i - 1], route[i], centre) < (escaped ? pack.radius : escapeRadius))
                 return true;
+            if (StandPullLeashDistance(route[i].x, route[i].y, route[i].z, pack.x, pack.y, pack.z) >= pack.radius)
+                escaped = true;
+        }
         return false;
     }
 
@@ -204,6 +215,7 @@ namespace ai
     // this slack: only a pack near that route holds the core chase; one elsewhere in the 60 yd read does not.
     constexpr float kStandLeashChaseSlackYd = 6.0f;
     constexpr std::uint32_t kStandLeashChaseReadMs = 250; // the supervision reads a running chase's route (a navmesh walk) this often per member
+    constexpr float kStandLeashFollowSlotYd = 1.0f;       // a member this close to its formation slot stands in it: no guarded walk
 
     // dmn-r11 (Codex r11 high 2): a launched guarded route is read again against the live idle packs this often, spline id or not (a
     // patrol walks into a later segment after the launch).
@@ -317,6 +329,88 @@ namespace ai
         return false;
     }
 
+    // Maraudon orange step 286 (12-12, run maro-sl4a-0956): four Creeping Sludges (Poison Shock, ~200 nature every 2 s within 5 yd, a
+    // keep-out row in CreatureAuraKeepoutPolicy.h) walked onto the tank on the stand while every member was held within kStandPullHoldYd
+    // of it: the members stood in overlapping rings and a rogue died 2.8 yd from one. A member keeps keep-out + kStandLeashRingClearYd
+    // from every ringed unit while it is leashed: the leash gives way to the clear point (StandLeashRingStepOutPoint) and no leash walk
+    // ends inside a ring (StandLeashInRing). The tank meets such a pack in front of the stand instead (StandHoldInterceptPoint below).
+    constexpr float kStandLeashRingClearYd = 2.0f;    // past the row's keep-out radius
+
+    struct StandLeashRingUnit
+    {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float keepout = 0.0f; // the row's keep-out radius (yd)
+    };
+
+    // clearYd 0 is the row's own keep-out (the ordinary ring every keep-out check refuses); kStandLeashRingClearYd
+    // adds the leashed member's margin, and only a stand pull holding the member applies it.
+    inline float StandLeashRingClearRadius(float keepout, float clearYd = kStandLeashRingClearYd)
+    {
+        return keepout + clearYd;
+    }
+
+    // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius.
+    inline bool StandLeashInRing(float px, float py, StandLeashRingUnit const* units, std::size_t count,
+        float clearYd = kStandLeashRingClearYd)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            float const dx = units[i].x - px, dy = units[i].y - py;
+            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(units[i].keepout, clearYd))
+                return true;
+        }
+        return false;
+    }
+
+    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units,
+        float clearYd = kStandLeashRingClearYd)
+    {
+        return StandLeashInRing(px, py, units.data(), units.size(), clearYd);
+    }
+
+    // The pushes that get a point out of overlapping rings (the rings overlap; the step out and the ring clamp share it).
+    constexpr int kStandLeashRingPushes = 6;
+
+    // A ring's step-out point is a point the member will walk to: the pushes give a 2D point only, so the member's own height answers
+    // unless the floor under it is this close; with no floor, no navmesh or no sight of it the member holds where it stands.
+    constexpr float kStandLeashStepOutDropYd = 2.0f;
+
+    // Where a point inside a ring goes: pushed out along the ray from each ring's centre to the point, to the ring's clear radius (a
+    // hair past the boundary against float rounding), unit by unit, repeated while another ring holds it. False: no clear point within
+    // kStandLeashRingPushes pushes. The clamp of a walk's end point (Codex r19: the ring's edge bounds the walk, never a reason to walk
+    // past the stand's leash).
+    inline bool StandLeashRingClampPoint(float px, float py, StandLeashRingUnit const* units, std::size_t count, float& ox, float& oy)
+    {
+        if (!units || count == 0)
+            return false;
+        for (int i = 0; i < kStandLeashRingPushes && StandLeashInRing(px, py, units, count); ++i)
+            for (std::size_t j = 0; j < count; ++j)
+            {
+                float dx = px - units[j].x, dy = py - units[j].y;
+                float const d = std::sqrt(dx * dx + dy * dy);
+                float const want = StandLeashRingClearRadius(units[j].keepout) + 0.01f;
+                if (d >= want)
+                    continue;
+                if (d < 0.01f)
+                {
+                    dx = 1.0f;
+                    dy = 0.0f;
+                }
+                else
+                {
+                    dx /= d;
+                    dy /= d;
+                }
+                px = units[j].x + dx * want;
+                py = units[j].y + dy * want;
+            }
+        if (StandLeashInRing(px, py, units, count))
+            return false;
+        ox = px;
+        oy = py;
+        return true;
+    }
+
     // Every movement source of a member. The glue names the source of the walk it is about to make; there is no unnamed one.
     enum class StandLeashSource : std::uint8_t
     {
@@ -345,11 +439,15 @@ namespace ai
         bool routeStated = true;              // the move can state the route it walks (a lone point cannot)
         bool routeCrossesIdlePack = false;    // the guard (StandPullSupportWalkEntersIdlePack) over that route
         bool idlePackInRead = false;          // an idle pack is in the member's read at all (an unstated route is then no walk)
-        bool endPointRinged = false;          // the creature keep-out ring wins over the stand (#1088 r3, StandPullWalkRefusedByRing)
+        bool endPointRinged = false;          // the end point lies in a creature keep-out ring (the glue's read)
+        StandLeashRingUnit const* rings = nullptr; // the member's ringed units (the glue's read): the clamp reads them for a ringed end
+                                                   // point, and the stand's projected edge point is asked against them for any destination
+        std::size_t ringCount = 0;
     };
 
     // Allow: the move goes as it is. Hold: it is not made (a reach ends only its own chase of that target; other movement goes on).
-    // ToEdge: it is made to (x, y, z), kStandPullEdgeMarginYd inside the edge on the stand's line to where it was going.
+    // ToEdge: it is made to (x, y, z) instead: kStandPullEdgeMarginYd inside the edge on the stand's line to where it was going, or
+    // where it was going clamped out of a keep-out ring (a ringed end point within the leash).
     enum class StandLeashMove : std::uint8_t { Allow, Hold, ToEdge };
 
     struct StandLeashMoveVerdict
@@ -409,23 +507,51 @@ namespace ai
             default:
                 break;
         }
-        if (f.endPointRinged)
-            return v;
+        // 2b. A ringed end point (Codex r19): the ring wins only as far as its own edge. The end point is clamped out of every
+        // ring (StandLeashRingClampPoint: the ring's edge + kStandLeashRingClearYd), and the stand's edge bounds that point like any
+        // other. Freeing the move instead (the r3 rule) let a member walk INTO a ring past the edge, and one whose end point stands
+        // in a ring the read cannot place is held: a ring is never a destination the leash lets through.
+        float tx = f.dx, ty = f.dy;
+        if (f.endPointRinged && !StandLeashRingClampPoint(f.dx, f.dy, f.rings, f.ringCount, tx, ty))
+            return hold();
         float const limit = StandPullLeashLimitYd(l, f.melee);
-        float const dest = StandPullLeashDistance(f.dx, f.dy, f.dz, l.x, l.y, l.z);
+        float const dest = StandPullLeashDistance(tx, ty, f.dz, l.x, l.y, l.z);
         if (dest <= limit)
+        {
+            if (!f.endPointRinged)
+                return v;
+            v.x = tx;
+            v.y = ty;
+            v.z = f.dz;
+            if (StandPullLeashDistance(f.bx, f.by, f.bz, v.x, v.y, v.z) <= kStandPullEdgeMarginYd)
+                return hold(); // already on the clear point
+            v.move = StandLeashMove::ToEdge; // the clamped destination, inside the edge
             return v;
+        }
         // A flee or a Blink lands where it lands: past the edge it is not made (the flee tries its next spot, the mage stays).
         if (f.source == StandLeashSource::Flee || f.source == StandLeashSource::Blink)
             return hold();
         float const k = (limit - kStandPullEdgeMarginYd) / dest;
-        v.x = l.x + (f.dx - l.x) * k;
-        v.y = l.y + (f.dy - l.y) * k;
+        v.x = l.x + (tx - l.x) * k;
+        v.y = l.y + (ty - l.y) * k;
         v.z = l.z + (f.dz - l.z) * k;
+        if (StandLeashInRing(v.x, v.y, f.rings, f.ringCount))
+            return hold(); // the stand's edge point itself lies in a ring: no walk into it, ringed end point or not
         if (StandPullLeashDistance(f.bx, f.by, f.bz, v.x, v.y, v.z) <= kStandPullEdgeMarginYd)
             return hold(); // already on its edge point
         v.move = StandLeashMove::ToEdge;
         return v;
+    }
+
+    // The same judge for a caller that holds the rings in a vector: the list is bound for the whole call, so no pointer into it outlives
+    // the vector (the raw-list facts are for static tables). The vector is read here and nowhere after.
+    inline StandLeashMoveVerdict StandLeashJudgeMove(StandPullLeash const& l, StandLeashMoveFacts const& f,
+        std::vector<StandLeashRingUnit> const& rings)
+    {
+        StandLeashMoveFacts withRings = f;
+        withRings.rings = rings.data();
+        withRings.ringCount = rings.size();
+        return StandLeashJudgeMove(l, withRings);
     }
 
     // The one guarded route object (MovementActions.cpp: dispatched unchanged): the spline a guarded move launched is recorded with its
@@ -636,46 +762,14 @@ namespace ai
         return StandPullReach::Hold;
     }
 
-    // Maraudon orange step 286 (12-12, run maro-sl4a-0956): four Creeping Sludges (Poison Shock, ~200 nature every 2 s within 5 yd, a
-    // keep-out row in CreatureAuraKeepoutPolicy.h) walked onto the tank on the stand while every member was held within kStandPullHoldYd
-    // of it: the members stood in overlapping rings and a rogue died 2.8 yd from one. Two rules, both only where a keep-out row exists:
-    // 1. A member keeps keep-out + kStandLeashRingClearYd from every ringed unit while it is leashed (the leash gives way to the clear
-    //    point: StandLeashRingStepOutPoint, and no leash walk ends inside that ring: StandLeashInRing).
-    // 2. The tank meets such a pack kStandHoldInterceptYd in front of the stand, toward the pack, instead of walking back onto it
-    //    (StandHoldInterceptPoint), so the pack stops at the tank and the members on the stand stay out of the rings.
-    constexpr float kStandLeashRingClearYd = 2.0f;    // past the row's keep-out radius
+    // Maraudon orange step 286, rule 2 (rule 1 and the ring helpers it uses sit above, next to the movement policy): the tank meets such a
+    // pack kStandHoldInterceptYd in front of the stand, toward the pack, instead of walking back onto it (StandHoldInterceptPoint), so the
+    // pack stops at the tank and the members on the stand stay out of the rings.
     constexpr float kStandHoldInterceptYd = 10.0f;    // the tank meets a ringed pack this far in front of the stand
-
-    struct StandLeashRingUnit
-    {
-        float x = 0.0f, y = 0.0f, z = 0.0f;
-        float keepout = 0.0f; // the row's keep-out radius (yd)
-    };
-
-    // clearYd 0 is the row's own keep-out (the ordinary ring every keep-out check refuses); kStandLeashRingClearYd adds the
-    // leashed member's margin, and only a stand pull holding the member applies it.
-    inline float StandLeashRingClearRadius(float keepout, float clearYd = kStandLeashRingClearYd)
-    {
-        return keepout + clearYd;
-    }
-
-    // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius.
-    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units,
-        float clearYd = kStandLeashRingClearYd)
-    {
-        for (StandLeashRingUnit const& u : units)
-        {
-            float const dx = u.x - px, dy = u.y - py;
-            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(u.keepout, clearYd))
-                return true;
-        }
-        return false;
-    }
 
     // Where a member standing at (bx, by) inside a ring steps to: pushed out along the ray from the unit to the member to the clear
     // radius plus kStandPullEdgeMarginYd, unit by unit, repeated while another ring holds the point (the rings overlap). False: the
     // member is clear (or no clear point was found in kStandLeashRingPushes pushes: the caller then leaves it to its own step-out).
-    constexpr int kStandLeashRingPushes = 6;
     inline bool StandLeashRingStepOutPoint(float bx, float by, std::vector<StandLeashRingUnit> const& units, float& ox, float& oy)
     {
         if (!StandLeashInRing(bx, by, units))

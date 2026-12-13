@@ -1656,7 +1656,9 @@ void StandPullFillChecks(std::vector<std::string>& failures)
     struct Seen { bool patrols; bool los; std::uint32_t cycleMs = 0; };
     std::map<std::uint64_t, Seen> world;
     std::size_t asked = 0;
-    auto read = [&world](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
+    // #1057: where the scripted world's first point with a line of sight lies (set per plan below, a few yards off its stand).
+    float offX = 0.0f, offY = 0.0f, offZ = 0.0f;
+    auto read = [&world, &offX, &offY, &offZ](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
     {
         auto const it = world.find(handle);
         if (it == world.end())
@@ -1667,6 +1669,12 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         o.losStandRead = wantLos; // #1016: the stand's own sight, asked with the tank's
         o.losStand = wantLos && it->second.los;
         o.cycleMs = it->second.cycleMs;
+        // #1057: the point the tank steps off the stand to, looked for when the stand cannot see the unit.
+        o.stepOffRead = o.losStandRead && !o.losStand;
+        o.stepOffKnown = o.stepOffRead;
+        o.stepOffX = offX;
+        o.stepOffY = offY;
+        o.stepOffZ = offZ;
     };
     auto facts = [&](float leadX, float leadY, float leadZ, std::uint32_t entry, float dist, float unitZ, bool fill)
     {
@@ -1715,6 +1723,9 @@ void StandPullFillChecks(std::vector<std::string>& failures)
     after.leg = 1;
     pullPlan.steps = {stand, pull, after};
     auto pullFacts = [&](float dist, bool fill) { return facts(stand.x, stand.y, stand.z, 14750, dist, pull.z, fill); };
+    offX = stand.x + 6.0f; // the tank's few steps off the stand for its sight
+    offY = stand.y;
+    offZ = stand.z;
 
     // 1. A patroller out of shot: the row holds at the stand; in shot with sight it fires from the stand.
     world = {{9, Seen{true, true}}};
@@ -1756,6 +1767,18 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         if (!f.packNearestLeft.losStandKnown || f.packNearestLeft.losStand || f.packNearestLeft.losLead || far.packNearestLeft.losStandKnown)
             failures.push_back("#1016: the nearest unit left must be asked for the stand's sight within the shot only (and no tank sight)");
     }
+    // 1c. #1057: the step-off point is set only when the stand cannot see the unit (an in-sight one keeps it unset: the tank opens
+    // from the stand), the point the run's clearance is read from as well.
+    world = {{9, Seen{false, false}}};
+    Facts blocked = pullFacts(20.0f, true);
+    world = {{9, Seen{false, true}}};
+    Facts inSight = pullFacts(20.0f, true);
+    if (!blocked.units.front().losStandKnown || blocked.units.front().losStand || !blocked.units.front().stepOffKnown ||
+        blocked.units.front().stepOffX != offX || blocked.units.front().stepOffY != offY || blocked.units.front().stepOffZ != offZ)
+        failures.push_back("#1057: the step-off point must be filled when the stand cannot see the unit");
+    if (!inSight.units.front().losStand || inSight.units.front().stepOffKnown)
+        failures.push_back("#1057: an in-sight unit must keep the step-off point unset");
+
     // 2. A static unit in shot with sight: fires at once (the unfilled read names it static first).
     world = {{9, Seen{false, true}}};
     {
@@ -1766,7 +1789,9 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             failures.push_back("#942 r2: a static unit in shot and sight must be pulled from the stand at once; got '" + order +
                 "' (" + r.note + ")");
     }
-    // 3. No sight: a static unit falls back to the plain pull after the one-tick note; a patroller keeps waiting.
+    // 3. No sight: a static unit falls back to the plain pull after the one-tick note, and the plain pull's way to the sight is the
+    // run's own walk to the step-off point (the pull order alone would walk the tank at the unit); the pull goes out once the tank's
+    // own sight holds from there. A patroller in range is not waited for either (#1057): the gate starts the same walk at once.
     world = {{9, Seen{false, false}}};
     {
         Run r = Start(&pullPlan, 1);
@@ -1776,18 +1801,27 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         std::string order;
         for (int i = 0; i < 4 && order.empty(); ++i)
             order = Tick(r, f, kTickMs);
-        if (!noted || order != "pullback 9")
-            failures.push_back("#942 r2: a static unit out of sight must fall back to the plain pull; got '" + first + "' then '" +
-                order + "' (" + r.note + ")");
+        bool const walk = order == "move -12244.0 -1497.5 132.8"; // offX/offY/offZ: the few steps off the stand
+        Facts at = facts(offX, offY, offZ, 14750, 20.0f, pull.z, true);
+        at.units.front().losLead = true; // the glue's read from the point: the tank sees it there
+        std::string const shot = Tick(r, at, kTickMs);
+        if (!noted || !walk || shot != "pullback 9")
+            failures.push_back("#942 r2: a static unit out of sight must fall back to the plain pull from its step-off point; got '" +
+                first + "' then '" + order + "' then '" + shot + "' (" + r.note + ")");
     }
     world = {{9, Seen{true, false}}};
     {
         Run r = Start(&pullPlan, 1);
         Facts f = pullFacts(20.0f, true);
-        std::string const order = Tick(r, f, kTickMs);
-        if (!order.empty() || r.note.find("out of sight") == std::string::npos)
-            failures.push_back("#942 r2: a patroller in range but out of sight must keep the row waiting; got '" + order + "' (" +
-                r.note + ")");
+        std::string walk;
+        for (int i = 0; i < 4 && walk.empty() && r.state == State::Running; ++i)
+            walk = Tick(r, f, kTickMs);
+        Facts at = facts(offX, offY, offZ, 14750, 20.0f, pull.z, true);
+        at.units.front().losLead = true; // the glue's read from the point: the tank sees it there
+        std::string const shot = Tick(r, at, kTickMs);
+        if (walk != "move -12244.0 -1497.5 132.8" || shot != "pullback 9")
+            failures.push_back("#1057: a patroller in range but out of sight must walk the tank to its step-off point and fire from it; "
+                "got '" + walk + "' then '" + shot + "' (" + r.note + ")");
     }
     // 4. A boss stand-pull row: holds out of shot, fires in shot with sight. Unfilled, he is never in sight and the row
     // waits (600 s, then the pause).
@@ -1813,6 +1847,9 @@ void StandPullFillChecks(std::vector<std::string>& failures)
     bossAfter.leg = 1;
     bossPlan.steps = {bossStand, boss, bossAfter};
     auto bossFacts = [&](float dist, bool fill) { return facts(bossStand.x, bossStand.y, bossStand.z, 3976, dist, boss.z, fill); };
+    offX = bossStand.x + 6.0f;
+    offY = bossStand.y;
+    offZ = bossStand.z;
     world = {{9, Seen{true, true}}};
     {
         Run r = Start(&bossPlan, 1);
