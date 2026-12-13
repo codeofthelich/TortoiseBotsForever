@@ -209,7 +209,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     std::uint32_t& skippedSteps = counts.skippedSteps;
     if (auto result = WorldQueryCompat(
         "SELECT `plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
-        "`timeout_s`, `entries`, `comment`, `door` FROM `ai_dungeon_step`"))
+        "`timeout_s`, `entries`, `comment`, `door`, `vendor`, `vendor_item`, `vendor_count`, `object_state` FROM `ai_dungeon_step`"))
     {
         do
         {
@@ -231,6 +231,10 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
             step.timeoutS = fields[12].GetUInt16();
             step.label = fields[14].GetString();
             step.door = fields[15].GetUInt32();
+            step.vendor = fields[16].GetUInt32();
+            step.vendorItem = fields[17].GetUInt32();
+            step.vendorCount = fields[18].GetUInt32();
+            step.objectState = fields[19].GetUInt32();
             PlanStepRefusal refusal = ParsePlanEntries(fields[13].GetString(), step.entries)
                 ? table.AddStep(plan, step) : PlanStepRefusal::BadEntries;
             if (refusal != PlanStepRefusal::None)
@@ -381,7 +385,7 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
         {"ai_dungeon_plan", planColumns},
         {"ai_dungeon_leg", "`plan`, `leg`, `name`"},
         {"ai_dungeon_step", "`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
-            "`timeout_s`, `entries`, `comment`, `door`"},
+            "`timeout_s`, `entries`, `comment`, `door`, `vendor`, `vendor_item`, `vendor_count`, `object_state`"},
         {"ai_dungeon_leg_need", "`plan`, `leg`, `item`, `mode`, `pick`, `object`, `name`, `how`"},
         {"ai_dungeon_boss", "`map`, `entry`"},
         {"ai_boss_tactic", "`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `burn_order`, "

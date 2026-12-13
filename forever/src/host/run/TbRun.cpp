@@ -1563,6 +1563,13 @@ void SnapshotStepFacts(RunRec& rec, DungeonRun::Facts const& f)
             rec.preObjState = f.objectState;
             rec.objKey = std::to_string(step.entry) + ":" + ObjectWord(f.objectState);
             break;
+        case ai::PlanStepKind::Quest:
+            if (step.door)
+            {
+                rec.preObjState = f.objectState;
+                rec.objKey = std::to_string(step.door) + ":" + ObjectWord(f.objectState);
+            }
+            break;
         case ai::PlanStepKind::WaitClear:
             rec.preClearNear = DungeonRun::WaitClearCount(step, f);
             break;
@@ -1598,6 +1605,10 @@ void NoteStepEnd(RunRec& rec, uint32 nowMs, size_t stepIndex)
         case ai::PlanStepKind::WaitObject:
             if (rec.preObjState >= 0 && uint32(rec.preObjState) == step.param)
                 NoteStepEvent(rec, nowMs, "object", stepIndex, int32(step.entry), std::to_string(step.entry) + ":" + ObjectWord(rec.preObjState));
+            break;
+        case ai::PlanStepKind::Quest:
+            if (step.door && rec.preObjState >= 0 && uint32(rec.preObjState) == step.objectState)
+                NoteStepEvent(rec, nowMs, "object", stepIndex, int32(step.door), std::to_string(step.door) + ":" + ObjectWord(rec.preObjState));
             break;
         case ai::PlanStepKind::WaitClear:
             if (rec.preClearNear == 0)
