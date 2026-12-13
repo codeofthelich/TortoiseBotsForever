@@ -9087,9 +9087,10 @@ def test_dire_maul_west_hall_ring_sweep():
             errors.append(f'old leg {q[0]} seq {q[1]} is not leg {mq[0]} seq {mq[1]} with its own values')
         if ukey(old_u.get(q, ())) != ukey(new_u.get(mq, ())):
             errors.append(f'old leg {q[0]} seq {q[1]} lost or changed its unit rows at leg {mq[0]} seq {mq[1]}')
-    if set(new) != set(old) | {(1, s) for s in range(13, 29)}:
-        errors.append(f'the new plan has rows {sorted(set(new) - set(old) - {(1, s) for s in range(13, 29)})} no brief row '
-                      f'names and lacks {sorted(set(old) - set(new))}')
+    expected = {((1, q[1] + 16) if q[0] == 1 and q[1] in (13, 14, 15) else q) for q in old} | {(1, s) for s in range(13, 29)}
+    if set(new) != expected:
+        errors.append(f'the new plan has rows {sorted(set(new) - expected)} no brief row names and lacks '
+                      f'{sorted(expected - set(new))}')
 
     # 3. The rows 13-28 exactly as the table, and a move at the camp right before every stand pull.
     spawns, paths = P.read_spawns(429)
