@@ -48726,20 +48726,22 @@ static void TestStragglerPullLeavesTheInShotWaitAlone()
 
 static void TestStragglerPullNeverTakesABossKillFirstOrLinkedDeathUnit()
 {
-    // The plan's kill_first rider: the 600 s wait and the pause stay exactly as they were with the key off.
+    // The plan's kill_first rider: no straggler try, and a hold on it in shot keeps the pause (now at the hard ceiling,
+    // naming the unit that held the pass, as for any target the row can see).
     DungeonPlan plan = PatrolPullPlan();
     Run r = Start(&plan, 1);
     Facts f = PatrolPullFacts(22.0f);
     f.stragglerPull = true;
     f.leadIsTank = true;
     f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
-    for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
         CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.step == 1 && r.stragglerGuid == 0);
     Tick(r, f);
     CHECK(r.state == State::Paused);
-    CHECK(r.note == "patrol pull: 14750 0x0000000000000009 did not come within 24.0 yd of the stand with no other patrol "
-        "within 40.0 yd in 600 s: pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
+    CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 11368 0x0000000000000014 at 30.0 yd (clearance) "
+        "for 1800 s: the stand's shot never cleared; pull it, then .bot run resume (the step then pulls as a plain pull), "
+        "or .bot run skip");
 }
 
 static void TestStragglerPullWaitsOnePatrolCycleThenPullsAtItsLoopPoint()
@@ -50165,6 +50167,105 @@ static void TestDecideStandPullTable()
         f.noWalk = true;
         CHECK(DecideStandPull(f).verdict == V::Pause);
     }
+    // r10: a target in the row's shot held by another unit's clearance: that time is no part of the target's wait and the
+    // row waits the clearance to the hard ceiling instead of the gate's 600 s.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InShot;
+        f.kind = StandPullKind::Gate;
+        f.blocked = true;
+        f.blockerBounded = false; // an unbounded hold (straggler pull on, a plan boss)
+        f.visibleHeld = true;
+        f.rowMs = kStandPullWaitMs;
+        f.otherMs = kStandPullWaitMs;
+        StandPullDecision d = DecideStandPull(f);
+        CHECK(d.verdict == V::Wait && d.capMs == hard); // the gate's 600 s is no ceiling for a held pass
+        f.rowMs = hard - 1;
+        f.otherMs = hard - 1;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = hard;
+        f.otherMs = hard;
+        d = DecideStandPull(f);
+        CHECK(d.verdict == V::Pause && d.why == StandPullWhy::BlockerStayed);
+        f.resumed = true; // answered: the ceiling is frozen and the resume goes on as before
+        f.capMs = hard;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+        f.resumed = false;
+        // The same clock out of shot (not held): the target's own wait is what ends it.
+        f.sight = S::InSight;
+        f.kind = StandPullKind::Lap;
+        f.visibleHeld = false;
+        f.blocked = false;
+        f.otherMs = 0;
+        f.rowMs = PatrolLapWaitMs(2 * 248000);
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+        CHECK(DecideStandPull(f).why == StandPullWhy::OwnWait);
+    }
+    // r11: the time a held pass spent stays out of the target's own wait after the target leaves the shot: the row does not
+    // charge it back on the first tick the shot is gone (the blocker still there), and its own clock still ends the wait.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InSight; // out of shot now, the blocker holding it still
+        f.kind = StandPullKind::Gate;
+        f.blocked = true;
+        f.blockerBounded = false;
+        f.capMs = hard;  // raised while the pass was held, never lowered
+        f.heldMs = 400000;
+        f.otherMs = 400000;
+        f.rowMs = 700000; // 700 s on the row clock: 300 s of its own wait, 400 held
+        StandPullDecision d = DecideStandPull(f);
+        CHECK(d.verdict == V::Wait);
+        CHECK(d.waitedMs == 300000); // the held 400 s are no part of its wait
+        f.rowMs = 999999;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = 1000000; // 600 s of its own wait
+        d = DecideStandPull(f);
+        CHECK(d.verdict == V::Pause && d.why == StandPullWhy::BlockerStayed);
+        // The row's own clock without the held time is what a lap wait spends too: the same 400 s held, out of shot and
+        // unblocked, is not charged against its laps.
+        f.sight = S::InSight;
+        f.kind = StandPullKind::Lap;
+        f.blocked = false;
+        f.otherMs = 400000;
+        f.rowMs = 700000;
+        d = DecideStandPull(f);
+        CHECK(d.verdict == V::Wait && d.waitedMs == 300000);
+    }
+    // r12: a held pass never pushes a BOUNDED blocker's deadline out: with the hold the row's ceiling is the one it has
+    // without it (the blocker's first sighting + its bound + the gather time), never the hard ceiling, and the hold still
+    // ends in the stand shot at that blocker's own bound, whichever blocker holds it.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InShot;
+        f.kind = StandPullKind::Gate;
+        f.blocked = true;
+        f.blockerBounded = true;
+        f.blockerWaitMs = 180000;
+        f.rowMs = 100000;
+        f.blockerMs = 100000;
+        f.otherMs = 100000;
+        f.heldMs = 100000;
+        f.capMs = kStandPullWaitMs;
+        f.visibleHeld = true;
+        StandPullDecision const held = DecideStandPull(f);
+        CHECK(held.verdict == V::Wait);
+        CHECK(held.capMs == kStandPullWaitMs); // 600 s, never the 1,800 s hard ceiling
+        StandPullWaitFacts unheld = f;
+        unheld.visibleHeld = false;
+        CHECK(DecideStandPull(unheld).capMs == held.capMs); // the same deadline as a hold the row never saw
+        // Another blocker takes the hold just before the first one's bound: its own fresh bound still ends the hold in the
+        // stand shot, never a pause on the held pass.
+        f.rowMs = 179000;
+        f.blockerMs = 1000;
+        f.otherMs = 179000;
+        f.heldMs = 179000;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = 358000;
+        f.blockerMs = 180000;
+        f.otherMs = 358000;
+        f.heldMs = 358000;
+        CHECK(DecideStandPull(f).verdict == V::Pull);
+    }
 }
 
 // #1028 (review): the ceiling of a pause row's wait ends it on its own tick. Two laps of a 750 s lap are 1,800 s (the hard
@@ -50859,18 +50960,27 @@ static void TestPatrolStandPullLanePatrollerHoldsInShotOnForever()
         CHECK(r.state == State::Running);
     }
     {
-        // Straggler pull on: the in-shot hold keeps the 600 s and the pause.
+        // Straggler pull on: a hold on the target the tank has IN SHOT is a pass the row cannot use, so it waits the
+        // clearance out to the hard ceiling (the gate's 600 s paused a pass the target never got), then pauses naming it.
         Run r = Start(&plan, 1);
         Facts f = forever(true);
         for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
             CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1); // no pause at the gate's 600 s
+        CHECK(StandPullCapMs(r) == kPatrolLapMaxWaitMs);
+        for (std::uint32_t i = kStandPullWaitMs / kTickMs - 1; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Running && r.step == 1);
         Tick(r, f);
         CHECK(r.state == State::Paused);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 10471 0x000000000000001e at 18.0 yd "
+            "(clearance) for 1800 s: the stand's shot never cleared; pull it, then .bot run resume (the step then pulls as "
+            "a plain pull), or .bot run skip");
     }
 }
 
-// 600 s blocked: the run pauses once; after a resume the row pulls as a plain pull (the gate is spent for the step).
+// Blocked in shot with an unbounded hold: the row waits the clearance to the hard ceiling (1,800 s), pauses once naming
+// the unit that held every pass, and after a resume pulls as a plain pull (the gate is spent for the step).
 static void TestPatrolStandPullCeilingPauses()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -50880,14 +50990,259 @@ static void TestPatrolStandPullCeilingPauses()
     f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
     for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
         CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1); // a pass the row cannot use: no pause at the gate's 600 s
+    for (std::uint32_t i = kStandPullWaitMs / kTickMs - 1; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.step == 1);
     Tick(r, f);
     CHECK(r.state == State::Paused);
-    CHECK(r.note == "patrol pull: 14750 0x0000000000000009 did not come within 24.0 yd of the stand with no other patrol within 40.0 yd "
-        "in 600 s: pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
+    CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 11368 0x0000000000000014 at 30.0 yd "
+        "(clearance) for 1800 s: the stand's shot never cleared; pull it, then .bot run resume (the step then pulls as a "
+        "plain pull), or .bot run skip");
     CHECK(Resume(r));
     Tick(r, f); // the plain pull: with the pull stand key on, its firing stand read (HoldForShot), no patrol wait
     CHECK(r.state == State::Running && r.shotStandFor == 9 && r.note.find("patrol pull") == std::string::npos);
+}
+
+// Dire Maul North seq 91 (live run 12-12): the target came into the stand's shot three times at 14.6 yd and another
+// patrol's clearance held it each time; the row's clock ran on, its two laps (401 s) "ran out" on a pass it never got, and
+// the run paused at the gate's 600 s. A held pass is no pass: the time another unit holds a target the tank can see does
+// not spend the target's wait, the row waits the clearance out to the hard ceiling (kPatrolLapMaxWaitMs), and the pause
+// names the unit that held it.
+static void TestStandPullHeldPassKeepsTheClearanceWait()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    auto facts = []()
+    {
+        Facts f = PatrolPullFacts(22.0f); // in shot (24.0 yd), in sight, on the row's floor
+        f.stragglerPull = true;           // an unbounded hold: #943's 600 s and the pause
+        f.leadIsTank = true;
+        f.units.front().cycleMs = 250000; // three of its laps 750 s, past the gate's 600 s
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200)); // inside the 40 yd clearance
+        return f;
+    };
+    {
+        // Three laps held: still waiting past the gate's 600 s, and the blocker walking off opens the pull.
+        Run r = Start(&plan, 1);
+        Facts f = facts();
+        for (std::uint32_t i = 0; i < 3 * 250000 / kTickMs && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.standPullMs == 750000);
+        CHECK(r.standPullHeldMs == 750000); // every tick of it a held pass
+        CHECK(r.standPullHeldGuid == 20 && r.standPullHeldEntry == 11368);
+        CHECK(StandPullCapMs(r) == kPatrolLapMaxWaitMs); // the clearance is waited for to the hard ceiling
+        CHECK(r.note.find("is in shot (22.0 yd), waiting for 11368 0x0000000000000014 of another patrol, 30.0 yd from "
+            "the lead bot") != std::string::npos);
+        f.standPatrols.clear(); // the blocker walks off
+        CHECK(Tick(r, f) == "pullback 9");
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+    {
+        // The clearance never comes: the hard ceiling ends it once, and the pause names the unit that held every pass.
+        Run r = Start(&plan, 1);
+        Facts f = facts();
+        for (std::uint32_t i = 0; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 11368 0x0000000000000014 at 30.0 yd "
+            "(clearance) for 1800 s: the stand's shot never cleared; pull it, then .bot run resume (the step then pulls as "
+            "a plain pull), or .bot run skip");
+    }
+}
+
+// Dire Maul North seq 91: the pause names what really blocked the pull. A target another unit's clearance held in the
+// stand's shot pauses with "held by <entry> <guid> at <dist> yd (clearance)"; "never came into shot or sight" is kept for
+// a target that truly never came into shot (or sight).
+static void TestStandPullPauseNamesTheUnitThatHeldIt()
+{
+    DungeonPlan noWalk = PatrolPullPlan();
+    noWalk.steps[1].flags |= ai::kPlanFlagStandPullNoWalk; // the live row's line
+    std::string const unit = "14750 0x0000000000000009";
+    auto heldThenAway = [](Facts& f)
+    {
+        f.units.front().cycleMs = 163000; // its two laps: 401 s
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+    };
+    {
+        // A held pass, then out of shot for its laps: the pause names the unit and how long it held the pass.
+        Run r = Start(&noWalk, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        heldThenAway(f);
+        for (int i = 0; i < 30; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.standPullHeldMs == 30000);
+        f.standPatrols.clear();
+        f.units.front().distLead = 40.0f; // out of shot (24.0 yd) for its laps, in sight
+        for (std::uint32_t i = 30; i < 1000 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (held by 11368 0x0000000000000014 at "
+            "30.0 yd (clearance) for 30 s); .bot run resume pulls it as a plain pull");
+    }
+    {
+        // The same on a row without the flag (the plain-pull key off): the line names the holding unit too.
+        DungeonPlan plain = PatrolPullPlan();
+        Run r = Start(&plain, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        heldThenAway(f);
+        for (int i = 0; i < 30; ++i)
+            CHECK(Tick(r, f).empty());
+        f.standPatrols.clear();
+        f.units.front().distLead = 40.0f;
+        for (std::uint32_t i = 30; i < 1000 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "stand pull: patroller " + unit + " was held by 11368 0x0000000000000014 at 30.0 yd "
+            "(clearance) for 30 s: the stand's shot never cleared; .bot run resume pulls it as a plain pull, or .bot run skip");
+    }
+    {
+        // Nothing held it and it never came into shot: the old line, unchanged.
+        Run r = Start(&noWalk, 1);
+        Facts f = PatrolPullFacts(40.0f); // out of shot (24.0 yd), in sight, no other patrol
+        f.units.front().cycleMs = 163000;
+        for (std::uint32_t i = 0; i < 1000 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (it never came into shot (24.0 yd) or "
+            "sight in 401 s [patrol wait 401 s (2 x lap 163 s)]); .bot run resume pulls it as a plain pull");
+    }
+}
+
+// A pass another unit held in the row's shot stays out of the target's wait once the shot is gone: the row does not charge
+// that time back on the first tick the target leaves it with the blocker still there, and ends the wait on its own 600 s.
+static void TestStandPullHeldPassStaysOutOfTheWaitAfterItLeavesTheShot()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.stragglerPull = true; // an unbounded hold: the gate's 600 s and the pause
+    f.leadIsTank = true;
+    f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+    for (std::uint32_t i = 0; i < 400 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullMs == 400000 && r.standPullHeldMs == 400000);
+    f.units.front().distLead = 40.0f; // out of shot (24.0 yd), in sight, the blocker still holding
+    for (std::uint32_t i = 0; i < 599 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1); // 599 s of its own wait: the held 400 s are no part of it
+    CHECK(r.standPullMs == 999000 && r.standPullHeldMs == 400000);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Paused && r.step == 1); // its own 600 s, not the held time counted twice
+    CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 11368 0x0000000000000014 at 30.0 yd "
+        "(clearance) for 400 s: the stand's shot never cleared; pull it, then .bot run resume (the step then pulls as a "
+        "plain pull), or .bot run skip");
+}
+
+// A held pass is the pair's (target and holder): the pause credits the unit that held it when the wait ended with that
+// unit's own time, and names the row's whole held time when another unit held the pass before it.
+static void TestStandPullHeldPauseCreditsThePairThatHeldIt()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    auto heldThenOutOfShot = [](Facts& f)
+    {
+        f.stragglerPull = true; // an unbounded hold: the gate's 600 s and the pause
+        f.leadIsTank = true;
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+    };
+    {
+        // Another unit takes over the hold: its own second is what the pause credits it, and the row's minutes are named
+        // as the row's (a pause that credited it with the other unit's five minutes sent the player at the wrong patrol).
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        heldThenOutOfShot(f);
+        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.standPullHeldMs == 60000 && r.standPullHeldPairMs == 60000);
+        f.standPatrols.back() = PatrolUnit(21, 11369, 30.0f, 200);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.standPullHeldMs == 61000 && r.standPullHeldPairMs == 1000);
+        f.units.front().distLead = 40.0f;
+        for (std::uint32_t i = 0; i < 599 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 was held by 11369 0x0000000000000015 at 30.0 yd "
+            "(clearance) for 1 s (61 s held in all): the stand's shot never cleared; pull it, then .bot run resume (the "
+            "step then pulls as a plain pull), or .bot run skip");
+    }
+    {
+        // The row's next target was never held: the hold recorded on the first one is no reason for the pause on this one.
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        heldThenOutOfShot(f);
+        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.standPullHeldMs == 60000 && r.standPullHeldTarget == 9);
+        f.units.front() = PatrolUnit(10, 14750, 40.0f, 100); // the first is gone (dead, or out of the read): out of shot
+        for (std::uint32_t i = 0; i < 700 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x000000000000000a did not come within 24.0 yd of the stand with no other "
+            "patrol within 40.0 yd in 600 s: pull it, then .bot run resume (the step then pulls as a plain pull), or .bot "
+            "run skip");
+    }
+}
+
+// A held pass never lifts a BOUNDED blocker's deadline to the hard ceiling: a bounded hold ends in the stand shot at the
+// blocker's own bound. Two bounded blockers take the hold in turn, each with a fresh allowance (#1028), so neither reaches
+// its own bound: the row's ceiling stays the blocker deadline it would have had without the hold, not the held pass's
+// 30 min, and the row's own end still sends the stand shot, never a pause.
+static void TestStandPullHeldPassKeepsABoundedBlockersDeadline()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f); // in shot (24.0 yd)
+    f.pullStand = false;
+    f.standClearance = false;
+    f.standDiscipline = false;
+    f.stragglerPull = false; // the bounded hold: two of the blocker's laps
+    f.leadShotYd = 30.0f;
+    f.standPullPlainFallback = true;
+    f.units.front().formation = 0;
+    f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+    f.standPatrols.push_back(PatrolUnit(21, 11369, 31.0f, 201));
+    auto setHolder = [&](std::uint64_t guid)
+    {
+        f.standPatrols[1].distLead = guid == 20 ? 30.0f : 32.0f;
+        f.standPatrols[2].distLead = guid == 21 ? 30.0f : 32.0f;
+    };
+    for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullHeldMs == 60000);    // every tick a held pass
+    CHECK(r.standPullBlockerMs == 60000); // the first blocker held it throughout
+    CHECK(StandPullCapMs(r) == kStandPullWaitMs); // the blocker deadline, never the 1,800 s hard ceiling
+    // The other blocker takes the hold, then they alternate every minute: each starts afresh, neither reaches its bound.
+    std::uint64_t holder = 21;
+    auto alternate = [&](std::uint32_t i)
+    {
+        if (i % 60 != 0)
+            return;
+        setHolder(holder);
+        holder = holder == 21 ? 20 : 21;
+    };
+    for (std::uint32_t i = 60; i < 600 && r.state == State::Running; ++i)
+    {
+        alternate(i);
+        CHECK(Tick(r, f).empty());
+    }
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullMs == 600000);
+    CHECK(StandPullCapMs(r) < kPatrolLapMaxWaitMs); // still the blocker deadline, not 30 min
+    for (std::uint32_t i = 600; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+    {
+        alternate(i);
+        CHECK(Tick(r, f).empty());
+    }
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullMs == kPatrolLapMaxWaitMs - kTickMs);
+    CHECK(Tick(r, f) == "pullback 9"); // the row's end: the stand shot, never a pause on the held pass
+    CHECK(r.state == State::Running && r.step == 1);
 }
 
 // ZG walk 19 step 33: the pack's only unit left walks no patrol (a static Bat Rider 6.6 yd inside the radius) and stands
@@ -77646,6 +78001,11 @@ int main()
     TestNoWalkRowPausesWhereAPlainRowSkips();
     TestPatrolStandPullLanePatrollerHoldsInShotOnForever();
     TestPatrolStandPullCeilingPauses();
+    TestStandPullHeldPassKeepsTheClearanceWait();
+    TestStandPullPauseNamesTheUnitThatHeldIt();
+    TestStandPullHeldPassStaysOutOfTheWaitAfterItLeavesTheShot();
+    TestStandPullHeldPauseCreditsThePairThatHeldIt();
+    TestStandPullHeldPassKeepsABoundedBlockersDeadline();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
     TestPatrolStandPullStandingWaypointSpawnPullsPlain();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();
