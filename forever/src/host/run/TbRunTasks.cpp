@@ -766,14 +766,23 @@ ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
     uint32_t choice = 0;
     if (quest->GetRewChoiceItemsCount() > 0)
     {
+        bool hasItemChoice = false;
         bool found = false;
         for (uint32_t i = 0; i < quest->GetRewChoiceItemsCount(); ++i)
+        {
+            if (quest->RewardChoiceItemType[i] != LootItemType::Item)
+                continue;
+            hasItemChoice = true;
             if (tbhost::quest::CanStoreReward(bot, quest, i, false))
             {
                 choice = i;
                 found = true;
                 break;
             }
+        }
+        if (!hasItemChoice)
+            return ActFailed("currency-reward", "Quest " + std::to_string(questId) +
+                " only offers non-item reward choices (skipped instead of handing out as an item).");
         if (!found)
             return ActFailed("bags-full", "The bot cannot store any of quest " + std::to_string(questId) +
                 "'s reward choices (a full bag or a unique-item limit).");
@@ -781,7 +790,9 @@ ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
     else if (!tbhost::quest::CanStoreReward(bot, quest, 0, false))
         return ActFailed("bags-full", "The bot cannot store quest " + std::to_string(questId) +
             "'s reward (a full bag or a unique-item limit).");
-    tbhost::quest::RewardDirect(bot, quest, choice, npc, true);
+    if (!tbhost::quest::RewardDirect(bot, quest, choice, npc, true))
+        return ActFailed("currency-reward", "Quest " + std::to_string(questId) +
+            "'s reward choice is not an item reward (skipped instead of handing out as an item).");
     QuestStatus const after = bot->GetQuestStatus(questId);
     bool const rewarded = after == QUEST_STATUS_REWARDED || (quest->IsRepeatable() && after == QUEST_STATUS_NONE);
     if (!rewarded)

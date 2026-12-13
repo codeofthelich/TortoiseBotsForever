@@ -66,6 +66,16 @@ class QuestTurnInWiring(unittest.TestCase):
         self.assertIn("RewardChoiceItemId[rewardIndex]", helper)
         self.assertNotIn("CanRewardQuest(quest, msg)", helper)
 
+    def test_currency_choice_reward_is_skipped(self):
+        store = body(HELPERS, "inline bool CanStoreReward(")
+        reward = body(HELPERS, "inline bool RewardDirect(")
+        for fn in (store, reward):
+            self.assertIn("RewardChoiceItemType[rewardIndex] != LootItemType::Item", fn)
+        act = body(RUN_TASKS, "ActResult BeginQuestAct(")
+        self.assertIn("RewardChoiceItemType[i] != LootItemType::Item", act)
+        self.assertIn('"currency-reward"', act)
+        self.assertLess(act.index("RewardChoiceItemType[i] != LootItemType::Item"), act.index("RewardDirect"))
+
 
 if __name__ == "__main__":
     unittest.main()

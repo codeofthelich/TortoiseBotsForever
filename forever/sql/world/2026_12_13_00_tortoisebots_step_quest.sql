@@ -5,7 +5,7 @@
 -- one. The four columns below carry the optional vendor and the object the turn-ins open:
 --   `vendor`       the vendor creature entry to buy from (0: nothing to buy)
 --   `vendor_item`  the item to buy (0: nothing to buy)
---   `vendor_count` the items one turn-in needs, bought again for every repeat
+--   `vendor_count` total items the row needs across its repeats (0: nothing to buy), shared over the turn-ins
 --   `object_state` the state `door` must read after the last turn-in (0-2, the wait_object states); only with `door`
 -- A row without a vendor leaves all three vendor columns 0. `door` is the gossip row's column (2026_11_23_01).
 --

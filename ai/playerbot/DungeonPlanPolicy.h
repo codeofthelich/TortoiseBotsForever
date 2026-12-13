@@ -47,7 +47,7 @@ namespace ai
         Gossip,      // talk to creature `entry` (searched within kGossipSearchYd of x,y,z) and pick option `param` (1-15)
         UseOn,       // use item `item` ON game object `entry` at x,y,z (a key item whose spell opens the object's lock)
         Quest,       // accept quest `item` from creature `entry` and turn it in `param` times, buying `vendor_item` from
-                     // `vendor` (`vendor_count` per turn-in) first; then wait for object `door` to read `object_state`
+                     // `vendor` (`vendor_count` total, shared over the repeats) first; then wait for object `door` to read `object_state`
     };
 
     inline PlanStepKind ParsePlanStepKind(const std::string& text)
