@@ -39196,6 +39196,7 @@ inline bool GuardChaseSuppressed(const Run& r, const Facts& f, std::uint64_t gui
 inline void GuardChaseStarts(Run& r, const Facts& f, std::uint64_t guid)
 {
     r.guardChaseGuid = guid;
+    r.waitUnreadMs = 0; // a chase of the wait's guard: the steady-unread run starts over
     if (r.guardChaseFromKnown)
         return;
     r.guardChaseFromKnown = true;
