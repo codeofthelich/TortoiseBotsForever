@@ -26,6 +26,8 @@
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
 #include "host/TbAutogear.h"
+#include "host/TbAutoFood.h"
+#include "host/TbAutoFoodPure.h"
 #include "host/TbTalents.h"   // #927: a spec word re-spends the talents (talents::RespecForSpec)
 #include "host/TbOrdersApi.h"
 #include "host/TbLuaBotsOrdersPure.h"
@@ -93,6 +95,9 @@
 
 // #945 r5: ReachTargetActions.cpp (the stand-pull leash's per-tick supervision, SuperviseStandLeash below).
 namespace ai { bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); }
+// dmn-r10: the one stand-leash policy's per-tick supervision (ReachTargetActions.cpp, GenericActions.cpp).
+namespace ai { bool StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z); bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
+              bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z); bool StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot); }
 // #1088 r4: ReachTargetActions.cpp (the party walks' live-mine-ring check, asked by PartyWalkAllowed below).
 namespace ai { bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z); }
 
@@ -606,7 +611,7 @@ bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)
     Player* const bot = ai ? ai->GetBot() : nullptr;
     if (!bot || !sPlayerbotAIConfig.avoidCreatureAuras)
         return true;
-    return !PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false) &&
+    return !ai::StandLeashEndRinged(ai, bot, wx, wy, wz) &&
         !ai::StandPullWalkEntersMineRing(bot, wx, wy, wz);
 }
 
@@ -693,6 +698,19 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     // Nobody is walked mid-cast (a walk cancels it): a caster is moved in the gap between two casts.
     if (bot->IsNonMeleeSpellCast(false, false, true))
         return false;
+    // Maraudon 286: a leashed member inside a ringed unit's clear radius (keep-out + 2 yd) steps out first, healer included (a ring's
+    // damage outweighs the heal-reach walk below), through the same walk checks as the walk back.
+    if (ai::StandLeashRingStepOut(ai, bot, wx, wy, wz))
+    {
+        if (!PartyWalkAllowed(ai, wx, wy, wz) || ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz))
+            return false;
+        MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+        if (!ai::StandLeashWalkBackRemember(ai, bot)) // Codex r18: the core's launched route is read first; a failing one is stopped (hold in place)
+            return false;
+        RecordGuardedPartyWalk(bot, wx, wy, wz);
+        sLog.outString("TortoiseBots: the stand-pull leash steps %s out of a keep-out ring (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
+        return true;
+    }
     if (!ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
         return false;
     // A healer is not sent where it could not reach or see the tank (the heal reach walks it to the tank; a walk back and a
@@ -712,7 +730,12 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     }
     if (!PartyWalkAllowed(ai, wx, wy, wz))
         return false;
+    // Codex r15: the walk back takes the idle-pack route guard like every other walk of a member under the leash.
+    if (ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz))
+        return false;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    if (!ai::StandLeashWalkBackRemember(ai, bot))
+        return false;
     RecordGuardedPartyWalk(bot, wx, wy, wz);
     sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
     return true;
@@ -728,7 +751,11 @@ void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)
         return;
     if (!PartyWalkAllowed(ai, wx, wy, wz))
         return;
+    if (ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz)) // Codex r15: the same idle-pack route guard
+        return;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    if (!ai::StandLeashWalkBackRemember(ai, bot))
+        return;
     RecordGuardedPartyWalk(bot, wx, wy, wz);
     sLog.outString("TortoiseBots: the fight tether walks %s back inside the bound (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
@@ -1185,6 +1212,12 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
     {
         if (!o.arg.empty() && !act("follow target", Event("tb order", o.arg, owner)))
             return "fail:follow-target";
+        // The run withdrawing its wait's walker pull (`stand`) at the wait's deadline: the pull still queued or active on the
+        // tank ends here, so its opener cannot fire after the run paused. Orders reach the bot in sequence, so this one
+        // follows the pullback it withdraws.
+        if (ai::PullStrategy* standPull = ai::PullStrategy::Get(ai))
+            if (standPull->IsCommandStationary())
+                standPull->CancelStationaryPull();
         return act("follow chat shortcut", Event("tb order", std::string(), owner)) ? "ok" : "fail:follow";
     }
     if (o.verb == "stay")
@@ -1192,6 +1225,11 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         // The sight pull's own stay on a straggler (PlaceLosStragglerHold), the pull's hold by its serial, released with it (ReleaseLosPullHold).
         if (o.losSerial != 0)
             return PlaceLosStragglerHold(bot, ai, o) ? "ok" : "fail:strategy-not-registered:stay";
+        // A bot-led run withdraws its wait's walker pull on the tank with `stay` (the run's `follow` of the lead is a `stay` there,
+        // TbRunOrders.cpp): the stand pull still queued or active ends here, as it does on `follow`.
+        if (ai::PullStrategy* standPull = ai::PullStrategy::Get(ai))
+            if (standPull->IsCommandStationary())
+                standPull->CancelStationaryPull();
         bool const stayed = act("stay chat shortcut", Event("tb order", std::string(), owner));
         if (stayed)
             NoteRunHold(bot, ai, o);
@@ -1317,9 +1355,15 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         // request refuses.
         ai::PullOrderOption option;
         ai::ParsePullOrderOption(o.arg, option);
+        // `stand` is a pullback's word: a plain pull walks in, so it is refused here and never inherits a stand command.
+        if (option.stationary)
+            return "fail:pull-stand-needs-pullback";
         uint32 const delay = PullJoinDelay(false, option);
         bool const command = option.ranged || option.body;
         ai::PullStrategy* const pullStrategy = ai::PullStrategy::Get(ai);
+        // A plain pull (no BeginCommand) must not inherit the stand flag of a pullback command still active.
+        if (!command && pullStrategy)
+            pullStrategy->SetCommandStationary(false);
         // A plain pull order is not a pullback: the tank attacks at the pack even when its kit carries "pull back" for
         // automatic pulls. Recorded for this request only; the pull end clears it.
         if (!command && pullStrategy)
@@ -1660,6 +1704,15 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "pullback")
     {
+        // A wait's walker pull (`stand`) fires at its exact queued unit or not at all: the walker may have unloaded, moved, joined a
+        // fight or gained a neighbor since the run vetted it, and `pull my target` would fall back to the requester's selection. Dropped
+        // as an invalid target, which the run reads as "read the walker again", never as a pause.
+        {
+            ai::PullOrderOption standOption;
+            ai::ParsePullOrderOption(o.arg, standOption);
+            if (standOption.stationary && !run::WaitWalkerStillVetted(bot, ObjectAccessor::GetUnit(*bot, o.unit)))
+                return "fail:invalid-target";
+        }
         // The chat action `pullback my target` (PullbackMyTargetAction, PullActions.cpp:278) is not in the slice's action context, so its steps are done here
         // with the same public calls: the tank's "pull back" strategy on for this pull, the per-command mode recorded on the PullStrategy (the return leg and
         // the ranged opening read it), then `pull my target` (the same request action), and everything rolled back when the request refuses. The pull
@@ -1680,7 +1733,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         }
         ai->ChangeStrategy("+pull back", BotState::BOT_STATE_ALL);
         if (ai::PullStrategy* strategy = ai::PullStrategy::Get(ai))
+        {
             strategy->BeginCommand(true, hadPullBack, delay, option.ranged, option.body);
+            strategy->SetCommandStationary(option.stationary); // `stand`: the shot from this spot, never a walk to a firing position
+        }
         if (!act("pull my target", Event("tb order", o.unit, owner)))
         {
             if (ai::PullStrategy* strategy = ai::PullStrategy::Get(ai))
@@ -1748,6 +1804,17 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
             return "ok";
         if (!bot->IsAlive())
             return "fail:rest-dead";
+        // maro-restcap-1209: a run member is stocked from the vendor ration ladder (food, and water for mana users) when it runs low,
+        // so the run's rest drinks instead of regenerating (TortoiseBots.AutoFood; the pool, free and hire paths are unchanged).
+        // Only while the run is live: an ended record stays in the table for `status` and `events`, and a manual rest after it is
+        // no run rest.
+        run::RunRec* const restRec = RunOf(bot);
+        bool const inActiveRun = restRec && !run::Ended(*restRec);
+        if (autofood::RunRestStocksRations(autofood::Enabled(), inActiveRun, needMana, needHealth))
+        {
+            autofood::RunRestRations const rations = autofood::RunRestWants(needMana, needHealth);
+            autofood::StockRations(bot, true, "dungeon-run rest", rations.food, rations.drink, false);
+        }
         ai::Value<bool>* restToFull = ai->GetAiObjectContext()->GetValue<bool>("rest to full");
         if (restToFull)
             restToFull->Set(true);
@@ -2022,6 +2089,10 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // #1116 f2: a leash or tether walk under way is checked again for a ring that appeared on it, and stopped before the member
     // enters one. It runs before the two supervise calls, so a walk they send this tick is the record they make below.
     RecheckGuardedPartyWalk(bot, ai);
+    // dmn-r10: the guarded support route is the spline the guard read; a spline that took its place (a generator's re-path, a later move) is
+    // read by the same guard before it walks on, and a pet on a unit the leash holds it from is recalled.
+    ai::StandLeashRouteSupervise(ai, bot);
+    ai::StandLeashPetSupervise(ai, bot);
     // #945: a member past the stand-pull leash's edge is walked back inside it.
     bool const leashWalked = SuperviseStandLeash(bot, ai);
     // #1049: ... and one past the fight tether's bound (the tank's, or the stand's) when the leash left it alone this tick.
@@ -3094,8 +3165,9 @@ bool HandleOrder(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             optionText = rest.substr(space + 1);
         }
         ai::PullOrderOption option;
-        if (!ai::ParsePullOrderOption(optionText, option))
-            return Fail(handler, args, "order", "bad-argument", "pull <target> [seconds 0-60] [ranged|body]");
+        // `stand` is a pullback's word: a plain pull walks in, so it refuses it.
+        if (!ai::ParsePullOrderOption(optionText, option) || option.stationary)
+            return Fail(handler, args, "order", "bad-argument", "pull <target> [seconds 0-60] [ranged|body] (stand is a pullback word)");
         pullOption = run::orders::PullOptionText(option);
     }
 

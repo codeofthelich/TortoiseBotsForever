@@ -43,6 +43,10 @@ namespace ai
     // the leash's edge in the stand-pull fight and a point move to (wx, wy, wz) inside the edge is due, at most once per
     // kStandPullWalkBackMs a member. Called from the host's engine tick (TbOrders.cpp SuperviseStandLeash).
     bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
+    // dmn-r9c: the stand-pull leash's read of the party's pull window (StandPullSafeDistanceWalkOff / StandPullHealerPassesWait):
+    // false with no running run, no leash, or the leash not holding.
+    bool StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot);
+    bool StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot);
     // #1080/#1088 r4: whether the walk the party's leash or the fight tether is about to make goes into the ring of a live
     // hostile proximity mine (AvoidAoePolicy.h's table). The host's one walk-allowed point (TbOrders.cpp PartyWalkAllowed)
     // asks it for both party walks, so a leash point re-picked by its own sight fallback is checked before the move too.
@@ -164,6 +168,9 @@ namespace ai
                 float chaseDist = range;
                 const bool inLos = bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
                 const bool isFriend = sServerFacade.IsFriendlyTo(bot, target);
+                // dmn-r10: the moves below are a support walk (a friendly target) or a hostile reach, whatever they call: the stand-leash
+                // policy's row for them. A hostile reach's destination is StandPullLeashReach's; its route is the policy's.
+                LeashSourceScope const leashScope(*this, isFriend ? StandLeashSource::SupportWalk : StandLeashSource::HostileReach);
 
                 // Stand-still clock: counts time in which neither the bot nor its target made
                 // headway, and is re-anchored on everything that makes "not moving" mean nothing -
@@ -474,6 +481,8 @@ namespace ai
 
                 if (inLos && isFriend && (range <= ai->GetRange("follow")))
                 {
+                    // dmn-r10: the near point is the core's; each candidate is a point move of the support walk, judged (destination and
+                    // route) by the stand-leash policy in MoveTo2 and its dispatch.
                     return MoveNear(target, chaseDist);
                 }
                 else
@@ -520,6 +529,20 @@ namespace ai
                         !bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
                     if (handOff)
                         return false;
+                }
+            }
+
+            // dmn-r10: a friendly walk (a healer's reach to its patient) under the stand pull's leash is no core chase: a chase generator
+            // follows its patient wherever the patient goes (Maraudon orange step 286: 33 walks after out-of-range patients). It is a point
+            // move to the patient's own place or to the edge toward it, judged and routed by the policy; no leash: the chase as before.
+            if (sServerFacade.IsFriendlyTo(bot, target))
+            {
+                float leashX = 0.0f, leashY = 0.0f, leashZ = 0.0f;
+                switch (StandLeashFriendlyChase(ai, bot, target, leashX, leashY, leashZ))
+                {
+                    case StandLeashChase::Held: return false;
+                    case StandLeashChase::Point: return MoveTo(target->GetMapId(), leashX, leashY, leashZ);
+                    case StandLeashChase::Free: break;
                 }
             }
 
@@ -720,6 +743,8 @@ namespace ai
                 return true;
             }
 
+            // dmn-r10: the walk's own route - not the point picked here, whose way there can bend around a corner through an idle
+            // pack - is checked in its dispatch by the stand-leash policy (MoveTo2), for a friendly walk and a hostile reach alike.
             return MoveTo(destination.getMapId(), destination.getX(), destination.getY(), destination.getZ(),
                 false, false, false, false, "move_reach");
         }
@@ -1052,7 +1077,11 @@ namespace ai
             switch (StandPullLeashVerdict(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance, wx, wy, wz))
             {
                 case 1: return false;
-                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                case 2:
+                {
+                    LeashSourceScope const leashScope(*this, StandLeashSource::HostileReach); // the leash's own edge point: the reach's rule
+                    return MoveTo(bot->GetMapId(), wx, wy, wz);
+                }
                 default: break;
             }
             // #1049: a runner past the fight tether's bound is not chased (a melee member is tethered only then).
@@ -1105,7 +1134,11 @@ namespace ai
             switch (StandPullLeashVerdict(ai, bot, GetTarget(), range, wx, wy, wz))
             {
                 case 1: return false;
-                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                case 2:
+                {
+                    LeashSourceScope const leashScope(*this, StandLeashSource::HostileReach); // the leash's own edge point: the reach's rule
+                    return MoveTo(bot->GetMapId(), wx, wy, wz);
+                }
                 default: break;
             }
             // #1049: no walk to a unit the member would have to leave the fight tether's bound for.
@@ -1194,10 +1227,25 @@ namespace ai
             // prerequisite without touching PullAction, so sample the
             // approach headway here too: a progressing walk keeps the pull's
             // target past the flat pull window (issue #910).
+            // A `stand` pull never moves for its shot: out of range, or inside the dead zone (a melee reach), it ends
+            // here, before NotePullApproach and every MoveTo or chase below.
             if (Unit* target = GetTarget())
             {
                 if (PullStrategy* strategy = PullStrategy::Get(ai))
+                {
+                    if (strategy->IsCommandStationary())
+                    {
+                        if (strategy->StationaryShotBlocked(target))
+                        {
+                            strategy->CancelStationaryPull();
+                            return false;
+                        }
+                        // In the shot from here: the prerequisite is met. This action's own range is the pull's less a margin
+                        // (Qualify), and a target in that gap would send the base action walking: a `stand` pull never takes it.
+                        return true;
+                    }
                     strategy->NotePullApproach(target->GetDistance(bot), sServerFacade.isMoving(bot));
+                }
             }
             // The order's start check reads this: an airborne target's launch waits for the next
             // tick only after the reach really ran (commands/Action.cpp, PullWalkStarted).

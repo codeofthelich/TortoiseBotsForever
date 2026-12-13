@@ -62,6 +62,8 @@
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/BotManager.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
 #include <chrono>
@@ -3950,6 +3952,25 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
         Unit* const victim = lead ? lead->GetVictim() : nullptr;
         tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
         return true;
+    }
+    return false;
+}
+
+bool StandLeashLeadOfMember(Player* member)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        if (!DungeonRun::StandLeashFor(rec->run).on)
+            return false;
+        return rec->leader == guid;
     }
     return false;
 }

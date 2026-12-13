@@ -1312,6 +1312,9 @@ inline void ReadLeadGround(Facts& f, float leadZ, LeadGround const& g)
     f.leadOffFloor = DungeonRun::LeadOffFloorRead(leadZ, g.mmapLoaded, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater,
         g.onTransport, g.surfaceFound, g.surfaceZ);
     f.leadOnTransport = g.onTransport;
+    // No navmesh, or no height at all (the floor fell back to the lead's own Z): leadOffFloor false is then "not judged", not "on its floor".
+    // Water and a transport are judged states (the lead bot is not hovering), so they stay valid readings.
+    f.leadFloorUnread = !g.mmapLoaded || (!g.surfaceFound && !g.probeFound && !g.inWater && !g.onTransport);
 }
 
 // ---- the lead and the guard reads ----
@@ -1393,12 +1396,14 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
 constexpr float kLeadShotMinYd = 20.0f;
 
 // Facts::leadShotYd: the lead bot's ranged opening range (PullStrategy::GetRangedOpeningRange), read on an authored
-// stand-pull step only (DungeonRun::AuthoredStandStep: a pull or boss row with kPlanFlagStandPull and its stand). Every
+// stand-pull step (DungeonRun::AuthoredStandStep: a pull or boss row with kPlanFlagStandPull and its stand). Every
 // other row keeps 0, so the pull stand rule, the stand discipline and the hop rule (PullStandOn / PullStandRuleOn /
-// HoldForShot) change nothing on a plain pull, whatever their keys say. 0 too under kLeadShotMinYd.
-inline float LeadShotYd(bool standStep, float openingRange)
+// HoldForShot) change nothing on a plain pull, whatever their keys say. 0 too under kLeadShotMinYd. The wait_clear
+// step's returning-walker pull (DungeonRun::WaitWalkerToPull) reads the same shot into its own fact,
+// Facts::waitWalkerShotYd, so those rules never see it.
+inline float LeadShotYd(bool wanted, float openingRange)
 {
-    return standStep && openingRange >= kLeadShotMinYd ? openingRange : 0.0f;
+    return wanted && openingRange >= kLeadShotMinYd ? openingRange : 0.0f;
 }
 
 // The firing-stand read (Run::shotStandFor) has no ForeverCore reader: the request is answered as read and not found
@@ -1589,6 +1594,18 @@ struct StandPullOwnObs
 {
     std::uint64_t formation = 0;
     bool alive = false;
+    // The spawn's own body (the map holds it): alive, carrying a stealth or invisibility aura (IsStealthed), in combat. A
+    // formation of stealthed bodies is unpullable (Pullable), so StandPullStealthedPass passes the row instead of waiting.
+    bool bodyAlive = false;
+    bool stealthed = false;
+    bool inCombat = false;
+    // The whole formation, read by the host over every loaded member of the creature's group (not only the row's own
+    // spawns): at least one alive, every alive one stealthed or invisible, none in combat. False is "not so, or not known":
+    // an escort the row does not list that stands visible keeps the formation out of Facts::standPullOwnStealthed.
+    bool formationStealthed = false;
+    // An own spawn with no body on the map and no respawn pending (its grid is not loaded): not read. No formation of the
+    // row is listed stealthed while one is, since its members may be visible (FillStandPullOwn).
+    bool unread = false;
 };
 
 // One indexed spawn near a stand-pull pull row (SpawnsAroundOnMap): its id, entry and spawn point.
@@ -1649,9 +1666,30 @@ inline bool UnseenStandPullRead(const DungeonRun::Run& r, ai::PlanStep const* st
 
 // Facts::standPullOwnRead (every formation of the row's spawns, alive or dead) and Facts::standPullOwnAlive (those with
 // a member alive), each once; 0 (not read) is skipped. ScopeStandPullFacts keeps the pack's formations by the first, and
-// StandPullAwayWait holds the row (never "pack cleared") while one of the second is alive out of the read.
+// StandPullAwayWait holds the row (never "pack cleared") while one of the second is alive out of the read. Facts::
+// standPullOwnStealthed: the alive formations whose every alive body of the row's own spawns carries a stealth or
+// invisibility aura and none is in combat, and so does every other alive member of its group (StandPullOwnObs::
+// formationStealthed; a member the row does not list counts: unknown is not stealthed; nor does an own spawn with no body read, StandPullOwnObs::unread) (Dire Maul West's gallery Spectres, Greater Invisibility 16380): the row cannot
+// pull them, and StandPullStealthedPass passes it. A formation with no alive body read is never in it.
 inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
 {
+    bool anyUnread = false;
+    for (StandPullOwnObs const& o : seen)
+        anyUnread = anyUnread || o.unread;
+    for (StandPullOwnObs const& o : seen)
+    {
+        // The formation's own read (formationStealthed: every configured member accounted for, the living ones stealthed and out
+        // of combat) is the evidence, whether the observed body lives, is a loaded corpse or stands in for a despawned one.
+        if (anyUnread || !o.formation || !o.alive)
+            continue;
+        bool all = true;
+        for (StandPullOwnObs const& m : seen)
+            if (m.formation == o.formation && !m.formationStealthed)
+                all = false;
+        if (all && std::find(f.standPullOwnStealthed.begin(), f.standPullOwnStealthed.end(), o.formation) ==
+                f.standPullOwnStealthed.end())
+            f.standPullOwnStealthed.push_back(o.formation);
+    }
     for (StandPullOwnObs const& o : seen)
     {
         if (!o.formation)
@@ -1674,6 +1712,15 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
 constexpr std::uint32_t kHurtPartyWindowMs = 5000;
 constexpr std::uint32_t kHurtWatchMs = 10000;
 constexpr std::uint32_t kHurtPruneEveryMs = 1000;
+
+// The configured-formation member index (TbRunFacts.cpp FormationMemberIndex) is a snapshot of the core's formation data, which a
+// GM edit (`.npc add formation`) changes at run time and no counter announces. It is rebuilt when it is older than this, or when
+// the spawn data changed size since it was built, so a visible escort added later is read within the bound.
+constexpr std::uint64_t kFormationIndexMaxAgeMs = 15000;
+inline bool FormationIndexStale(bool built, std::uint64_t nowMs, std::uint64_t builtMs, std::size_t nowSpawns, std::size_t builtSpawns)
+{
+    return !built || nowSpawns != builtSpawns || nowMs - builtMs >= kFormationIndexMaxAgeMs;
+}
 constexpr std::size_t kHurtLogKeep = 512;
 
 // The hook's lock-free first gate: true while some instance is armed. A hit is noted only through a true Active (the hook does
@@ -1787,6 +1834,7 @@ struct EngagedObs
     bool summon = false;            // a summoned creature (UnitFact::summon)
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
+    std::vector<std::uint64_t> partyHitters; // ... which ones (handles; UnitFact::partyHitters)
     bool hitsParty = false;         // its victim is a party bot or pet
     bool victimPet = false;         // ... and that victim is a pet (UnitFact::victimPet)
     std::string victimBot;          // ... and that victim is a bot: its name (UnitFact::victimBot)
@@ -1819,6 +1867,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.health = e.health;
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
+    u.partyHitters = e.partyHitters;
     u.hitsParty = e.hitsParty;
     u.victimPet = e.victimPet;
     u.victimBot = e.victimBot;
@@ -2273,6 +2322,15 @@ public:
     virtual bool OwnBoss(ai::PlanStep const& step, OwnBossObs& out) = 0;
     // The matched spawns of the boss entry on the map; false = none known.
     virtual bool BossSpawns(ai::PlanStep const& step, std::vector<BossSpawnObs>& out) = 0;
+    // The loot step's candidate corpses (DungeonRun::LootCandFact): the corpses of the step's entry within kEntrySearchYd of its
+    // point (planPoint), then the step's own unit read by its plan spawn when it lies dead anywhere (a trash unit that joined
+    // another group's fight died away from its spawn), each with what the party's loot views say of it and the party members whose
+    // own navmesh path (LootPathReaches) does not reach it (unreachableFor). Nearest-first, each corpse once. False = the world cannot read them (the plan check is
+    // not loaded, the entry is no creature): the step's entry@point order stands.
+    virtual bool LootCorpses(ai::PlanStep const& /*step*/, std::vector<DungeonRun::LootCandFact>& /*out*/) { return false; }
+    // A spawned GAME OBJECT of the loot row's entry stands at its point (a chest sharing the entry number with a creature): the host's
+    // by-entry search takes the object before any corpse, so the row's order stays the entry@point order and names no corpse.
+    virtual bool LootObjectAtPoint(ai::PlanStep const& /*step*/) { return false; }
     // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
     virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
     // The current pull row's own spawns, exactly matched to its unit rows by the plan check, each resolved with its
@@ -2448,6 +2506,27 @@ inline void ReadEscortAttackers(Facts& f, StepWorld& w)
         u.victimNpc = true;
         f.escortAttackers.push_back(u);
     }
+}
+
+// A loot candidate's reading of one party member's navmesh path toward it: no path at all, or a partial path that ends more than
+// kLootPathEndYd short of the body, is no way there (a corpse across a wall or on another floor). An unread path (the lead is
+// not in the world) is no verdict: reachable. The host's own walk still answers `unreachable` for what a straight read misses.
+constexpr float kLootPathEndYd = 8.0f;
+inline bool LootPathReaches(PathObs const& p, float x, float y, float z)
+{
+    if (!p.valid)
+        return true;
+    if (p.noPath)
+        return false;
+    return !p.incomplete || ai::PlanDistance(p.endX, p.endY, p.endZ, x, y, z) <= kLootPathEndYd;
+}
+
+// One member's reach of a loot candidate: a member already within the loot task's own range of the body (tasks::kCorpseRangeYd) can
+// loot it from where it stands whatever a path to the body's centre reads (a body just off the navmesh); otherwise the path toward
+// the task's stand point (the point the task's walk is sent to, short of the body on the member's side) must read as a way there.
+inline bool LootMemberReaches(bool withinRange, PathObs const& toStand, float standX, float standY, float standZ)
+{
+    return withinRange || LootPathReaches(toStand, standX, standY, standZ);
 }
 
 inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& lead, DungeonRun::MoveProbeCache& probe, StepWorld& w)
@@ -2686,6 +2765,17 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // An open_proof's success sign (the statue's light): read every tick, before the order and after the use's answer.
             if (step->kind == ai::PlanStepKind::Open && step->openProof)
                 ReadOpenProof(f, w.ProofAt(*step));
+            // The corpses this row can loot (the entry's at the plan's point, the row's own unit wherever it fell), read while no order
+            // is out and never over a corpse the run already remembers for the entry. Each lists the members whose own path does not reach it.
+            if (step->kind == ai::PlanStepKind::Loot && ownStep && !run.orderSent && !run.corpses.count(step->entry))
+            {
+                std::vector<LootCandFact> cands;
+                if (!w.LootObjectAtPoint(*step) && w.LootCorpses(*step, cands))
+                {
+                    f.lootCandsRead = true;
+                    f.lootCands = cands;
+                }
+            }
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;

@@ -14,8 +14,8 @@
 #include "host/run/TbRunHooks.h"
 #include "ai/playerbot/policy/dungeon/TankStillPolicy.h"
 #include "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h"
-#include "runtime/DungeonRunPolicy.h"
-#include "runtime/PlayerLedPolicy.h"
+#include "runtime/DungeonRunTypes.h"
+#include "runtime/PlayerLedTypes.h"
 
 #include "ObjectGuid.h"
 

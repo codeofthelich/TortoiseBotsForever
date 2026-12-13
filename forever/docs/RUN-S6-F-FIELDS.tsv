@@ -37,6 +37,7 @@ leadY	1637	A	filled	128	the lead Player (Player::IsAlive, position, GetName, Get
 leadZ	1637	A	filled	131	the lead Player (Player::IsAlive, position, GetName, GetTeam)
 leadOffFloor	1641	A	filled	4	Map height read (GetHeightCompat, Map.h:330) and the navmesh presence (WorldPosition::isMmapLoaded); no feet probe: leadFloorZ is the height read
 leadFloorZ	1642	check	filled	1	Map height read (GetHeightCompat, Map.h:330) and the navmesh presence (WorldPosition::isMmapLoaded); no feet probe: leadFloorZ is the height read
+leadFloorUnread	1642	check	filled	1	The same height read and navmesh presence: no navmesh, or no height read at all, is an unread floor (leadOffFloor false then is "not judged", not "on its floor")
 leadMoving	1643	check	filled	5	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadResting	1646	A	filled	3	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
 leadCasting	1647	check	filled	1	PlayerbotAI seated meal, Unit::GetStandState, IsNonMeleeSpellCast, isMoving, IsInWater; 'last movement' value
@@ -120,6 +121,7 @@ patrollers	1790	A	filled	11	grid search of the step's entries, classified by the
 standPatrols	1794	no	filled	1	on a stand-pull pull row with a shot, out of combat (fx::StandPatrolsWanted, #943): one grid scan of unfriendly units (AnyUnfriendlyUnitInObjectRangeCheck) out to max(kStandPullClearMaxYd, shot + kStandPullPathClearYd); hostile, alive, out of combat, WAYPOINT or a living WAYPOINT leader's follower, on the row's floor (lead/row z band +-kPackResidueZYd), not the row's own, the 16 nearest (fx::FillStandPatrols)
 standPullOwnRead	1798	no	filled	1	on a stand-pull pull row, the lead alive (fx::StandPullOwnWanted, #942): the formations (FormationOf) of the row's own spawns (fx::StandPullOwnSpawnIds: its matched spawns; of an entry no unit row names, the spawns in radius + kSpawnOwnTolYd no later step owns), resolved by spawn id (Map::GetCreatureBySpawnId), each once (fx::FillStandPullOwn)
 standPullOwnAlive	1799	no	filled	1	the standPullOwnRead formations with a member alive (CreatureGroup::HasAliveMembers; no group: the creature), each once (fx::FillStandPullOwn, #942)
+standPullOwnStealthed	2447	no	filled	1	the standPullOwnAlive formations whose every alive body of the row's own spawns and every other alive loaded member of the group (Map::GetCreatureBySpawnIdStore, Creature::GetFormation) carries a stealth or invisibility aura (IsStealthed) and none is in combat (Creature::IsInCombat), each once (fx::FillStandPullOwn); DungeonRun::StandPullStealthedPass passes the row
 standPullOwnSpawns	2172	check	filled	1	the stand-pull read's own units and their formations (ScopeStandPullFacts / FillStandPullUnits, forever/src/host/run/TbRunFactsPure.h), read by the map threads' chase veto (DungeonRun::StandChaseVetoOwnUnit, runtime/DungeonRunPolicy.h)
 standPullOwnFormations	2173	check	filled	1	the stand-pull read's own units and their formations (ScopeStandPullFacts / FillStandPullUnits, forever/src/host/run/TbRunFactsPure.h), read by the map threads' chase veto (DungeonRun::StandChaseVetoOwnUnit, runtime/DungeonRunPolicy.h)
 packResidue	1802	A	filled	13	grid search of the step's entries, classified by the policy's own ClassifyPullRead; Creature::GetCreatureData spawnPoint, GetDefaultMovementType, GetFormation; on a stand-pull row with a shot, losLead (IsWithinLOSInMap) and patrols (fx::FillStandPullUnits, #942) and cycleMs (one lap of the patrol's waypoint path, #1028)
@@ -162,6 +164,8 @@ bossSearchCorpseGuid	1871	yes	filled	2	the matched spawns of the boss entry (S5 
 bossSearchCorpseX	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseY	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseZ	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
+lootCandsRead	2544	yes	filled	2	the loot row's candidate corpses: StepWorld::LootCorpses -> WorldObject::GetCreatureListWithEntryInGrid Object.h:500 and Map::GetCreatureBySpawnId; read while the row has no order out and no boss corpse is remembered
+lootCands	2545	yes	filled	3	one entry per dead body of the row's entry at the plan's point and of its own unit by the plan's spawn: handle, place, Creature::GetLootForPlayer of every party member (lootable, still holding the item), and the party members whose own PathGenerator path does not reach it (unreachableFor)
 bossPatrolRead	1959	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon.PathId): one full round at the path speed
 bossPatrolCycleMs	1960	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon or creature_template_addon PathId): one full round at the path speed, its node delays and a script's waypoint pause included
 bossGateStacks	1878	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
@@ -249,6 +253,8 @@ walkBackAfterWonFight	1999	A	config	2	PlayerbotAIConfig (aiplayerbot.conf keys D
 retreatAt2Dead	2002	A	config	1	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
 losPull	2562	A	config	1	PlayerbotAIConfig DungeonRunLosPull (default 0), copied once per read
 leadShotYd	2007	A	filled	10	PullStrategy::GetRangedOpeningRange of the lead bot, on an authored stand-pull step only (fx::LeadShotYd, #942); 0 elsewhere and under 20 yd
+waitWalkerShotYd	2008	A	filled	1	PullStrategy::GetRangedOpeningRange of the lead bot, on a wait_clear step only (its returning-walker pull; fx::LeadShotYd); 0 elsewhere and under 20 yd
+waitWalkerShotMinYd	2009	A	filled	1	PullStrategy::GetRangedOpeningMinRange of the lead bot (a shoot pull's dead zone, 8 yd; 0 for a spell pull), on a wait_clear step only (the walker pull stays outside it); 0 elsewhere
 shotStandGuid	2013	no	filled	1	no firing-stand reader: a stand request reads as none found (fx::AnswerShotStandUnread, #942)
 shotStandKnown	2014	no	skipped	5	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
 shotStandX	2015	no	skipped	1	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
