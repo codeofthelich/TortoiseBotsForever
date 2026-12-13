@@ -113,16 +113,19 @@ class ReviveReturnWiring(unittest.TestCase):
         policy = text("runtime/DungeonRunPolicy.h")
         self.assertIn("if (standRowReturn && !r.wipeReturnDue)\n            r.standArrivalOwed = true;", policy)
         self.assertIn("!WipeReturnDecided(r) && !WipeReturnApplies(f) && PullOffStandAtRow(r, f)", policy)
-        # no move order onto a stand nobody read
+        # no move order onto a stand nobody read (the resume gate's filtered read is no read: StandRefusedStandTick)
         gate = policy[policy.index("inline bool StandArrivalGate("):]
         gate = gate[:gate.index("inline bool StandPullGuard(")]
-        self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
+        self.assertLess(gate.index("RescueLiveReachFull(f, stand.x, stand.y, stand.z) == nullptr"),
                         gate.index("order = MoveOrder(stand.x, stand.y, stand.z, false);"))
 
     def test_the_recovery_rest_waits_for_the_stand_arrival(self):
         policy = text("runtime/DungeonRunPolicy.h")
-        # the rest gates sit behind wipeReturnComing, which includes a stand arrival still owed off the stand
-        self.assertIn("bool const wipeReturnComing = (r.strandDue && r.strandWipe) || StandArrivalPending(r, f);", policy)
+        # the rest gates sit behind wipeReturnComing: a stand arrival still owed off the stand, and a return that
+        # settled on an earlier safe point the party has not reached yet
+        self.assertIn(
+            "bool const wipeReturnComing = (r.strandDue && r.strandWipe) || StandArrivalPending(r, f) || wipeReturnSettling;",
+            policy)
         self.assertEqual(policy.count("inline bool StandArrivalPending("), 1)
         self.assertEqual(policy.count("StandArrivalPending(r, f)"), 1)
 
