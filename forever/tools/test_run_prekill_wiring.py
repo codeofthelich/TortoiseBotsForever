@@ -238,6 +238,7 @@ class RunPrekillWiring(unittest.TestCase):
 
     def test_the_doors_of_the_earlier_rows_are_opened(self):
         body = prekill_body()
+        cpp = text("forever/src/host/run/TbRunCommands.cpp")
         # The rows that open an object before the start (gossip: `door`, open/use_on: `entry`), read before the grids so an
         # unloaded door is not counted missing.
         self.assertIn("PrekillDoors const doors = PrekillDoorsToOpen(*plan, beforeStep);", body)
@@ -275,17 +276,19 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("go->GetGoState() == wantedState", body)
         # The object's own lock row gates it: a key item or a lock skill is the plan's to satisfy, not the GM path's.
         self.assertIn("ObjectLockGate(go)", body)
-        self.assertIn("sLockStore.LookupEntry(info->GetLockId())", body)
-        self.assertIn("LOCK_KEY_ITEM", body)
-        self.assertIn("LOCK_KEY_SKILL", body)
+        # The lock read lives in the file's own helper, next to the object search.
+        self.assertIn("std::string ObjectLockGate(GameObject* go)", cpp)
+        self.assertIn("sLockStore.LookupEntry(info->GetLockId())", cpp)
+        self.assertIn("LOCK_KEY_ITEM", cpp)
+        self.assertIn("LOCK_KEY_SKILL", cpp)
         # The report names the skipped rows and counts the doors and the skipped rows.
         self.assertIn('"prekill: door rows skipped: %s"', body)
         self.assertIn("doors opened %u, door rows skipped %u", body)
         self.assertIn("doorsOpened, doorRowsSkipped", body)
         # Null-safe: no object, no template and no lock row are all answered, never dereferenced.
-        self.assertIn("if (!go || !go->isSpawned() || go->GetEntry() != entry)", text("forever/src/host/run/TbRunCommands.cpp"))
-        self.assertIn("GameObjectTemplate const* const info = go ? go->GetGOInfo() : nullptr;", text("forever/src/host/run/TbRunCommands.cpp"))
-        self.assertIn("if (!lock)", text("forever/src/host/run/TbRunCommands.cpp"))
+        self.assertIn("if (!go || !go->isSpawned() || go->GetEntry() != entry)", cpp)
+        self.assertIn("GameObjectTemplate const* const info = go ? go->GetGOInfo() : nullptr;", cpp)
+        self.assertIn("if (!lock)", cpp)
         # The doors are set after the kills (the reply carries both counts), and the pure selection runs standalone.
         self.assertLess(body.index("Unit::Kill(creature, creature, false)"), body.index("go->SetGoState(wantedState)"))
         self.assertIn("PrekillPicksTheDoorRowsBeforeTheStart", text("tools/test_forever_plan_match.cpp"))
