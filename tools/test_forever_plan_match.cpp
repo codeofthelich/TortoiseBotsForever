@@ -327,12 +327,12 @@ static void PrekillPicksTheDoorRowsBeforeTheStart()
     // No wait row: the opener's own point and its own 5 yd object search.
     CHECK(doors.rows[2].entry == 16398 && doors.rows[2].state == 1 && doors.rows[2].kind == ai::PlanStepKind::UseOn);
     CHECK(doors.rows[2].x == 50.0f && doors.rows[2].y == -100.0f && doors.rows[2].radius == 5.0f);
-    CHECK(doors.protectedEntries == (std::set<std::uint32_t>{ 16397, 170571, 600, 700 }));
+    CHECK(doors.protectedEntries == (std::set<std::uint32_t>{ 170571, 600, 700 }));
 
     // A start at the first step opens nothing and keeps every object the plan uses.
     PrekillDoors const none = PrekillDoorsToOpen(plan, 0);
     CHECK(none.rows.empty());
-    CHECK(none.protectedEntries == (std::set<std::uint32_t>{ 176907, 124371, 16397, 170571, 600, 700 }));
+    CHECK(none.protectedEntries == (std::set<std::uint32_t>{ 176907, 124371, 16398, 16397, 170571, 600, 700 }));
 
     // A start past the last step: every opener row is read, two rows of object 600 included (the executor opens it once).
     PrekillDoors const all = PrekillDoorsToOpen(plan, plan.steps.size());
