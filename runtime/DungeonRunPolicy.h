@@ -24326,7 +24326,8 @@ inline std::uint32_t StandPullRowTimeoutMs(const PlanStep* s)
 //     ends or the row's ceiling does, then Pull: the ceiling never turns that hold into a pause (the resume would then send
 //     a plain pull with the blocker still near).
 //   * A target in shot while another patrol's clearance holds it (visibleHeld) spends no part of its own wait on that
-//     time and waits the clearance out to the hard ceiling: a held pass is no pass (Dire Maul North seq 91, 12-12). A
+//     time and waits an unbounded hold out to the hard ceiling: a held pass is no pass (Dire Maul North seq 91, 12-12). A
+//     bounded hold keeps the blocker's own deadline and ends in the stand shot as before, the held time recorded apart. A
 //     pass held earlier stays out of the wait after the target leaves the shot, so the row does not charge it back; the
 //     caller names that patrol in the pause (StandPullHeldReason), never "never came into shot".
 //   * A target out of shot waits its laps (two when the wait ends in a pause, one when the plain-pull key sends the row on;
@@ -24391,8 +24392,9 @@ struct StandPullWaitFacts
     bool blockerBounded = false;
     std::uint32_t blockerWaitMs = 0;
     // The target stands in the stand's shot while that other unit's clearance holds it: its pass cannot be used, so the
-    // tick is no part of the target's wait and the row waits the clearance to the hard ceiling. `heldMs` is the row's whole
-    // held time (every pair, and after the target left the shot): it stays out of the target's wait too.
+    // tick is no part of the target's wait and an unbounded hold is waited out to the hard ceiling (a bounded one keeps the
+    // blocker's own deadline). `heldMs` is the row's whole held time (every pair, and after the target left the shot): it
+    // stays out of the target's wait too.
     bool visibleHeld = false;
     std::uint32_t heldMs = 0;
     bool plainFallback = false; // Facts::standPullPlainFallback
@@ -24434,19 +24436,21 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
     // The ceiling: raised by this wait while the step is unanswered (a lap wait past 600 s plus the time other patrols held
     // the row; a blocker's own deadline plus the gather time), and frozen once answered: a read after the resume that finds
     // a longer lap raises nothing, so the deadline the pause ran out stays the deadline. A target the tank has in shot while
-    // another unit's clearance holds it waits that clearance out to the hard ceiling: its passes are no use before it
-    // clears, and the gate's 600 s would pause the row on time it never had.
+    // an unbounded hold keeps it off the stand (straggler pull on, or a plan boss) waits that clearance out to the hard
+    // ceiling: its passes are no use before it clears, and the gate's 600 s would pause the row on time it never had. A
+    // bounded blocker keeps its own deadline: the held ticks are recorded apart (heldMs) and never lift the row past the
+    // bound that ends its hold.
     d.capMs = std::max(f.capMs, kStandPullWaitMs);
     if (!f.resumed)
     {
-        if (f.visibleHeld)
-            d.capMs = std::max(d.capMs, f.hardCeilingMs);
-        else if (blockerHolds)
+        if (blockerHolds)
         {
             std::uint32_t const left = d.waitMs > f.blockerMs ? d.waitMs - f.blockerMs : 0u;
             std::uint32_t const deadline = f.rowMs + left + static_cast<std::uint32_t>(ai::kStandPullGatherMs);
             d.capMs = std::max(d.capMs, std::min(deadline, std::max(f.hardCeilingMs, d.capMs)));
         }
+        else if (f.visibleHeld)
+            d.capMs = std::max(d.capMs, f.hardCeilingMs);
         else if (lapWait)
             d.capMs = std::max(d.capMs, std::min(d.waitMs + f.otherMs, std::max(f.hardCeilingMs, d.waitMs)));
     }
