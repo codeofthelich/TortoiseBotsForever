@@ -8501,8 +8501,8 @@ def test_dire_maul_north_entrance():
     if not os.path.exists(path):
         return [f'{DMN_ENTRANCE_FIX} is missing: step 0 is still pull group 0\'s spawn, so the party lands in the pack']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('dire_maul_north_entrance', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('dire_maul_north_entrance', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_stands_sight', 'kromcrush_split', 'kromcrush_formation'))
     first = rows.get((0, 0))
     if first is None:
         problems.append('the plan has no leg 0 seq 0 row')
@@ -8566,11 +8566,11 @@ def test_dire_maul_north_stands():
         return [f'{DMN_STANDS_FIX} is missing: step 11 still stands 12 yd above the Mastiff loop and steps 89, 119 and 132 walk '
                 'into their packs']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('north_stands', 'loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('north_stands', 'loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
     # a later file swaps leg 0 seq 11 and 17 (pull group 16 before the Mastiff loop): the assertions about those two rows read the
     # plan without that file, the steps this file writes
-    pre_rows, pre_units = final_plan('dire_maul_north', skip=('loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    pre_rows, pre_units = final_plan('dire_maul_north', skip=('loop_floor', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -8678,7 +8678,7 @@ def test_dire_maul_north_stands():
                             f'earlier pull owns: {sorted(woke)[:8]}')
 
     # (4) the header counts are the plan this file produces (the later Slip'kik and group 7 files drop pulls and unit rows)
-    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
     counts = header_counts(path, 'dire_maul_north')
     want = (len({k[0] for k in pre_slipkick_rows}), len(pre_slipkick_rows),
             sum(1 for r in pre_slipkick_rows.values() if r['kind'] == 'pull'), len(pre_slipkick_units))
@@ -8721,10 +8721,10 @@ def test_dire_maul_north_loop_floor():
     text = open(path, encoding='utf-8').read()
     # a later file (patrols_first) rotates leg 0 seq 11, 14 and 17, the three rows this test pins: its row, unit and
     # idempotency assertions read the plan as this migration produced it, before that rotation
-    rows, units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('loop_floor', 'patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('loop_floor', 'patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
     # the plan this file produces: the later Slip'kik and group 7 files drop pulls and unit rows
-    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
     if (0, 10) not in rows:
         return ['leg 0 seq 10 is missing']
     stand = dmn_xyz(rows[(0, 10)])
@@ -8844,8 +8844,8 @@ def test_dire_maul_north_slipkik_moves():
     if not os.path.exists(path):
         return [f'{DMN_SLIPKIK_FIX} is missing: leg 2 still pulls and fights Guard Slip\'kik 14323, who cannot be attacked here']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -8898,7 +8898,7 @@ def test_dire_maul_north_slipkik_moves():
 
     # (3) the header counts are the plan this file produces (the later group 7 file drops one pull and three unit rows), and
     # the fix adds and drops no step
-    pre_group7_rows, pre_group7_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    pre_group7_rows, pre_group7_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
     counts = header_counts(path, 'dire_maul_north')
     want_counts = (len({k[0] for k in pre_group7_rows}), len(pre_group7_rows),
                    sum(1 for r in pre_group7_rows.values() if r['kind'] == 'pull'), len(pre_group7_units))
@@ -8947,8 +8947,8 @@ def test_dire_maul_north_group7_detour():
     if not os.path.exists(path):
         return [f'{DMN_GROUP7_FIX} is missing: the plan still walks west into group 7\'s dead-end room and back']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('group7_detour', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -9068,8 +9068,8 @@ def test_dire_maul_north_patrols_first():
     if not os.path.exists(path):
         return [f'{DMN_PATROLS_FIRST_FIX} is missing: both Mastiff patrols are still pulled after pull group 16']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_first', 'ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -9178,8 +9178,8 @@ def test_dire_maul_north_ramp_foot_stand():
         return [f'{DMN_RAMP_FOOT_FIX} is missing: the patrol stands still sit 25.7 yd from pull group 16 (a fleeing Mastiff '
                 'calls it in)']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('ramp_foot_stand', 'courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -9321,8 +9321,8 @@ def test_dire_maul_north_courtyard_stands():
     if not os.path.exists(path):
         return [f'{DMN_COURTYARD_FIX} is missing: group 8 still stands 7.9 yd off a patrol lane and group 16 is a plain pull']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('courtyard_stands', 'patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -9534,8 +9534,8 @@ def test_dire_maul_north_patrols_before_group8():
     if not os.path.exists(path):
         return [f'{DMN_PATROLS_BEFORE_G8_FIX} is missing: the courtyard lane Brutes still join group 8\'s stand pull']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    was_rows, was_units = final_plan('dire_maul_north', skip=('patrols_before_group8', 'kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -9915,8 +9915,8 @@ def test_dire_maul_north_kromcrush_rests():
     if not os.path.exists(path):
         return [f'{DMN_KROMCRUSH_RESTS_FIX} is missing: both three-elite pulls on Kromcrush\'s floor start with no rest']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    before_rows, before_units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    before_rows, before_units = final_plan('dire_maul_north', skip=('kromcrush_rests', 'ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -10185,8 +10185,8 @@ def test_dire_maul_north_ramp_patrols_first():
     if not os.path.exists(path):
         return [f'{DMN_RAMP_PATROLS_FIRST_FIX} is missing: the walk to group 8\'s ledge stand crosses the ramp patrols']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
-    before_rows, before_units = final_plan('dire_maul_north', skip=('ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    before_rows, before_units = final_plan('dire_maul_north', skip=('ramp_patrols_first', 'ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -10576,8 +10576,8 @@ def test_dire_maul_north_ramp_stands_sight():
     if not os.path.exists(path):
         return [f'{DMN_RAMP_STANDS_SIGHT_FIX} is missing: the ramp stands cannot see the ledge edge']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('ramp_rests', 'edge_fight_back', 'kromcrush_split'))
-    before_rows, before_units = final_plan('dire_maul_north', skip=('ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('ramp_rests', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    before_rows, before_units = final_plan('dire_maul_north', skip=('ramp_rests', 'ramp_stands_sight', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -10785,8 +10785,8 @@ def test_dire_maul_north_ramp_rests():
     if not os.path.exists(path):
         return [f'{DMN_RAMP_RESTS_FIX} is missing: the ledge-edge Brute stand pulls start half-healed']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip=('edge_fight_back', 'kromcrush_split'))
-    before_rows, before_units = final_plan('dire_maul_north', skip=('ramp_rests', 'edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
+    before_rows, before_units = final_plan('dire_maul_north', skip=('ramp_rests', 'edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -11049,8 +11049,8 @@ def test_dire_maul_north_edge_fight_back():
     if not os.path.exists(path):
         return [f'{DMN_EDGE_FIGHT_BACK_FIX} is missing: the ledge-edge stand pulls still fight at the stand']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north', skip='kromcrush_split')
-    before_rows, before_units = final_plan('dire_maul_north', skip=('edge_fight_back', 'kromcrush_split'))
+    rows, units = final_plan('dire_maul_north', skip=('kromcrush_split', 'kromcrush_formation'))
+    before_rows, before_units = final_plan('dire_maul_north', skip=('edge_fight_back', 'kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -11122,6 +11122,15 @@ DMN_KROM_9B_PULL = (565.687, 483.918, 29.505)   # the Warlock 20134900 and the n
 DMN_KROM_REST_9B = (500.0, 485.867, 29.638)     # the seq 18 rest point: 9b's fight point
 DMN_KROM_REST_ALIVE_YD = 59.0                   # the rest stays this far (3D) from every unit still alive at it
 
+DMN_KROMCRUSH_FORMATION_FIX = '2026_12_13_35_tortoisebots_plan_dire_maul_north_kromcrush_formation.sql'
+DMN_KROM_FORMATION_STAND = (537.61, 483.58, 29.73)   # the seq 19 stand B (the split plan's seq 22 move row)
+DMN_KROM_FORMATION_PULL = (563.23, 480.03, 29.49)    # the pre-split (3,20) pull point
+DMN_KROM_FORMATION_RADIUS = 10.21
+DMN_KROM_GROUP9_REST_MIN_YD = 59.0                   # the rest stays this far (3D) from the three units
+# world.creature_formations: leader 20302376 (the south Reaver), groupAI 3, members 20134900 (the Warlock, dist 30.258)
+# and 20302375 (the north Reaver, 22.256), so one pulled brings all three.
+DMN_GROUP9_FORMATION = (20302376, (20134900, 20302375))
+
 
 def test_dire_maul_north_kromcrush_split():
     """dmn-fb60-2001 global 175 (leg 3 seq 20): the party stood on the group 9 stand (533.36 482.79) and fought all three
@@ -11146,8 +11155,8 @@ def test_dire_maul_north_kromcrush_split():
     if not os.path.exists(path):
         return [f'{DMN_KROMCRUSH_SPLIT_FIX} is missing: group 9 is still one three-elite stand pull']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('dire_maul_north')
-    old_rows, old_units = final_plan('dire_maul_north', skip='kromcrush_split')
+    rows, units = final_plan('dire_maul_north', skip='kromcrush_formation')
+    old_rows, old_units = final_plan('dire_maul_north', skip=('kromcrush_split', 'kromcrush_formation'))
 
     def close(a, b):
         try:
@@ -11368,6 +11377,244 @@ def test_dire_maul_north_kromcrush_split():
                 print(f'   leg 3 seq {seq} pull: no unit rows')
         else:
             print(f'   leg 3 seq {seq} {r["kind"]} {dmn_xyz(r)}')
+    return problems
+
+
+def test_dire_maul_north_kromcrush_formation():
+    """dmn-krom1-2249 global 175 (leg 3 seq 20): the split's 9a stand pull of the south Reaver 20302376 alone brought the
+    Warlock 20134900, its Doomguard Minion 14385 and the north Reaver 20302375 at once and the party wiped, 0 kills.
+    world.creature_formations makes the three one formation: leader 20302376, members 20134900 (dist 30.258) and 20302375
+    (22.256), groupAI 3, so pulling any one of them brings all three; the 9a row held only '11450', so the run's cc
+    ('11448,11444,11445') had no Warlock to aim at.
+
+    * group 9 is one plain stand pull again, shaped like groups 6+7 (3,14): flags 8192 (no fight-back bit), param 30,
+      entries '11448,11450' (the Warlock first), shot from the seq 19 stand B 537.61 483.58 29.73: 23.6 / 26.0 / 30.9 yd
+      to the three units (the old seq 19 stand was 27.1 / 30.3 / 35.0, the Warlock out of the 30 yd shot);
+    * the seq 18 full rest stays and is 59.9 / 63.2 / 68.5 yd from the three units;
+    * the pull row is the pre-split (3,20) (only its comment is new), the boss is the split's (3,24), the stand B is the
+      split's (3,22), every other row and unit row is the split's;
+    * 186 steps / 73 pulls / 235 unit rows; plan_clearance leg 3 seq 17-21 reports no new finding;
+    * the migration applies twice to the same rows."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', DMN_KROMCRUSH_FORMATION_FIX)
+    if not os.path.exists(path):
+        return [f'{DMN_KROMCRUSH_FORMATION_FIX} is missing: group 9 is still split into two pulls']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('dire_maul_north')
+    old_rows, old_units = final_plan('dire_maul_north', skip='kromcrush_formation')
+    pre_rows, pre_units = final_plan('dire_maul_north', skip=('kromcrush_split', 'kromcrush_formation'))
+
+    def close(a, b):
+        try:
+            return abs(float(a) - float(b)) <= 0.0015
+        except (TypeError, ValueError):
+            return str(a) == str(b)
+
+    def unit_tuple(u):
+        return tuple((c, str(u[c])) for c in sorted(u))
+
+    def unit_no_seq(u):
+        return tuple((c, str(u[c])) for c in sorted(u) if c != 'seq')
+
+    def units_by(us):
+        out = {}
+        for u in us:
+            out.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+        for k in out:
+            out[k].sort(key=lambda u: int(u['idx']))
+        return out
+
+    after_by, old_by, pre_by = units_by(units), units_by(old_units), units_by(pre_units)
+
+    # (1) the file and the totals its header counts
+    legs = len({k[0] for k in rows})
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    counts = header_counts(path, 'dire_maul_north')
+    if (legs, len(rows), pulls, len(units)) != (5, 186, 73, 235):
+        problems.append(f'the final plan is {legs} legs / {len(rows)} steps / {pulls} pulls / {len(units)} unit rows, '
+                        'not 5 / 186 / 73 / 235')
+    if counts != (legs, len(rows), pulls, len(units)):
+        problems.append(f'the migration header counts {counts}, the replayed plan is ({legs}, {len(rows)}, {pulls}, '
+                        f'{len(units)})')
+
+    # (2) the rows and their unit rows as the migration writes them
+    want_rows = {
+        19: ('move', 0, DMN_KROM_FORMATION_STAND, 0, 0, 0, '',
+             'pull group 9 stand B: 23.6 / 26.0 / 30.9 yd to the Reaver 20302376, the Reaver 20302375 and the Warlock '
+             "20134900 (the Warlock inside the mage's Polymorph)"),
+        20: ('pull', 0, DMN_KROM_FORMATION_PULL, DMN_KROM_FORMATION_RADIUS, 30, DMN_STAND_PULL, '11448,11450',
+             'pull group 9: one creature formation (the Reaver 20302376 leads the Warlock 20134900 and the Reaver '
+             '20302375, groupAI 3: one pulled brings all three); stand pull from seq 19, after the seq 18 full rest '
+             '(dmn-krom1-2249 step 175)'),
+    }
+    for seq, (kind, entry, point, radius, param, flags, entries, comment) in sorted(want_rows.items()):
+        r = rows.get((3, seq))
+        if r is None:
+            problems.append(f'leg 3 seq {seq} is missing')
+            continue
+        if r['kind'] != kind:
+            problems.append(f'leg 3 seq {seq} is a {r["kind"]}, not a {kind}')
+        if int(r['entry']) != entry:
+            problems.append(f'leg 3 seq {seq} entry is {r["entry"]}, not {entry}')
+        for col, want in (('x', point[0]), ('y', point[1]), ('z', point[2]), ('radius', radius), ('item', 0),
+                          ('param', param), ('flags', flags), ('timeout_s', 0), ('door', 0)):
+            if not close(r.get(col), want):
+                problems.append(f'leg 3 seq {seq} {col} is {r.get(col)!r}, not {want!r}')
+        if str(r.get('entries')) != entries:
+            problems.append(f'leg 3 seq {seq} entries are {r.get("entries")!r}, not {entries!r}')
+        if str(r.get('comment')) != comment:
+            problems.append(f'leg 3 seq {seq} comment is {r.get("comment")!r}, not {comment!r}')
+    boss, was_boss = rows.get((3, 21)), old_rows.get((3, 24))
+    if boss is None or was_boss is None:
+        problems.append('leg 3 seq 21 (the old seq 24 boss row) is missing')
+    else:
+        for col in sorted(set(boss) | set(was_boss)):
+            if col != 'seq' and not close(boss.get(col), was_boss.get(col)):
+                problems.append(f'leg 3 seq 21 {col} is {boss.get(col)!r}, the old seq 24 has {was_boss.get(col)!r}')
+    want_units = {
+        20: [(11448, 568.204, 479.525, 29.547, 'pack'), (11450, 563.17, 488.312, 29.463, 'pack'),
+             (11450, 558.31, 472.244, 29.464, 'pack')],
+        21: [(14325, 627.59, 481.721, 29.463, 'boss')],
+    }
+    for seq, want in sorted(want_units.items()):
+        got = [(int(u['entry']), float(u['x']), float(u['y']), float(u['z']), u['role'])
+               for u in after_by.get((3, seq), [])]
+        if len(got) != len(want) or any(g[0] != w[0] or g[4] != w[4] or not all(close(a, b) for a, b in zip(g[1:4], w[1:4]))
+                                        for g, w in zip(got, want)):
+            problems.append(f'leg 3 seq {seq} unit rows are {got}, not {want}')
+    if [unit_no_seq(u) for u in after_by.get((3, 21), [])] != [unit_no_seq(u) for u in old_by.get((3, 24), [])]:
+        problems.append('leg 3 seq 21 unit rows are not the old seq 24\'s (seq aside)')
+    if rows.get((3, 19)) is not None and old_rows.get((3, 22)) is not None:
+        for col in ('x', 'y', 'z'):
+            if not close(rows[(3, 19)].get(col), old_rows[(3, 22)].get(col)):
+                problems.append(f'leg 3 seq 19 {col} is {rows[(3, 19)].get(col)}, the split stand (3,22) has '
+                                f'{old_rows[(3, 22)].get(col)}')
+    got20, pre20 = rows.get((3, 20)), pre_rows.get((3, 20))
+    if got20 is None or pre20 is None:
+        problems.append('leg 3 seq 20 is missing from the plan or from the pre-split plan')
+    else:
+        for col in sorted(set(got20) | set(pre20)):
+            if col == 'comment':
+                continue
+            if not close(got20.get(col), pre20.get(col)):
+                problems.append(f'leg 3 seq 20 {col} is {got20.get(col)!r}, the pre-split seq 20 has {pre20.get(col)!r}')
+    if [unit_tuple(u) for u in after_by.get((3, 20), [])] != [unit_tuple(u) for u in pre_by.get((3, 20), [])]:
+        problems.append('leg 3 seq 20 unit rows are not the pre-split seq 20\'s three')
+
+    # preservation: every row and unit row outside leg 3 seq >= 19 is the split plan's
+    for k, old in sorted(old_rows.items()):
+        if k[0] == 3 and k[1] >= 19:
+            continue
+        if rows.get(k) != old:
+            problems.append(f'leg {k[0]} seq {k[1]} changed, though it is outside the rows this migration writes')
+    kept_old = sorted(unit_tuple(u) for u in old_units if not (int(u['leg']) == 3 and int(u['seq']) >= 19))
+    kept_new = sorted(unit_tuple(u) for u in units if not (int(u['leg']) == 3 and int(u['seq']) >= 19))
+    if kept_old != kept_new:
+        problems.append('a unit row outside leg 3 seq >= 19 changed')
+
+    # (3) the three spawns are one formation and this pull owns all three
+    spawns, paths = P.read_spawns(429)
+    owner, per_row = PC.owners_of(units, spawns, paths, 15.0)
+    leader, members = DMN_GROUP9_FORMATION
+    for g in (leader, *members):
+        if owner.get(g) != (3, 20):
+            problems.append(f'the formation spawn {g} is owned by {owner.get(g)}, not (3, 20)')
+        holders = sorted(k for k, gs in per_row.items() if g in gs)
+        if holders != [(3, 20)]:
+            problems.append(f'the formation spawn {g} is held by {holders}, not only by (3, 20)')
+
+    # (4) the row is a plain stand pull after a move stand and the full rest, with the Warlock in its entries
+    r = rows.get((3, 20))
+    if r is not None:
+        if int(r['flags']) != DMN_STAND_PULL:
+            problems.append(f'leg 3 seq 20 flags are {r["flags"]}, not the plain stand pull {DMN_STAND_PULL}')
+        if int(r['flags']) & DMN_STAND_PULL_FIGHT_BACK:
+            problems.append('leg 3 seq 20 carries the fight-back bit (67108864)')
+        if int(r['param']) != 30:
+            problems.append(f'leg 3 seq 20 param is {r["param"]}, not 30')
+        if '11448' not in str(r['entries']).split(','):
+            problems.append(f'leg 3 seq 20 entries are {r.get("entries")!r}: the Warlock is not in the cc row')
+    stand, rest = rows.get((3, 19)), rows.get((3, 18))
+    if stand is None or stand['kind'] != 'move':
+        problems.append('leg 3 seq 19 is not the move row of the group 9 stand')
+    if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != DMN_REST_FULL:
+        problems.append(f'leg 3 seq 18 is not the full rest with flags {DMN_REST_FULL}')
+
+    # (5) geometry (3D, the spawns' own points)
+    by_guid = {s['guid']: s for s in spawns}
+
+    def p3(g):
+        s = by_guid[g]
+        return (s['x'], s['y'], s['z'])
+
+    stand19, rest18 = dmn_xyz(rows[(3, 19)]), dmn_xyz(rows[(3, 18)])
+    print(f'   leg 3 seq 19 stand B -> 20302376 {math.dist(stand19, p3(20302376)):.1f} yd, 20302375 '
+          f'{math.dist(stand19, p3(20302375)):.1f}, Warlock 20134900 {math.dist(stand19, p3(20134900)):.1f}')
+    print(f'   leg 3 seq 18 rest -> 20302376 {math.dist(rest18, p3(20302376)):.1f} yd, 20302375 '
+          f'{math.dist(rest18, p3(20302375)):.1f}, Warlock 20134900 {math.dist(rest18, p3(20134900)):.1f}')
+    for g in (20302376, 20302375):
+        d = math.dist(stand19, p3(g))
+        if not DMN_STAND_MIN_YD <= d <= DMN_STAND_MAX_YD:
+            problems.append(f'leg 3 seq 19 stands {d:.1f} yd from {g} (want {DMN_STAND_MIN_YD:.0f}-{DMN_STAND_MAX_YD:.0f})')
+    d = math.dist(stand19, p3(20134900))
+    if d > 31.0:
+        problems.append(f'leg 3 seq 19 stands {d:.1f} yd from the Warlock 20134900 (over 31: out of the 30 yd Polymorph)')
+    for g in (20302376, 20302375, 20134900):
+        d = math.dist(rest18, p3(g))
+        if d < DMN_KROM_GROUP9_REST_MIN_YD:
+            problems.append(f'leg 3 seq 18 rests {d:.1f} yd from {g} (under {DMN_KROM_GROUP9_REST_MIN_YD:.0f})')
+
+    # (6) the stand is a line of the probed mesh list, off by a yard or less
+    probe = dmn_mesh_probe()
+    hit = [e for e in (probe or ()) if e[0] == 'move' and all(abs(a - b) <= 0.0015 for a, b in zip(e[1], DMN_KROM_FORMATION_STAND))]
+    if not hit:
+        problems.append(f'the seq 19 stand {DMN_KROM_FORMATION_STAND} is not a line of the mesh points list')
+    elif max(e[2] for e in hit) > 1.0:
+        problems.append(f'the seq 19 stand is {max(e[2] for e in hit):.2f} yd off the mesh (over 1.0)')
+
+    # (7) plan_clearance over leg 3 seq 17-21: the same findings as before this file, and no new error
+    scope = PC.scope_rows((3, 17, 21))
+    after_f = PC.clearance_findings(rows, units, 429, scope=scope)
+    before_f = PC.clearance_findings(pre_rows, pre_units, 429, scope=scope)
+    after_e = [f for f in after_f if f.level == 'error']
+    before_e = [f for f in before_f if f.level == 'error']
+    print(f'   plan_clearance leg 3:17-21: {len(after_e)} errors / {len(after_f) - len(after_e)} warnings after, '
+          f'{len(before_e)} errors / {len(before_f) - len(before_e)} warnings before')
+    old_keys = {(f.leg, f.seq, f.what, f.kind, f.ident) for f in before_f}
+    for f in after_f:
+        if (f.leg, f.seq, f.what, f.kind, f.ident) in old_keys:
+            continue
+        print(f'    new {f.level}: leg {f.leg} seq {f.seq} {f.what} {f.kind} {f.ident} {f.yd:.1f} yd | {f.text}')
+        if f.level == 'error':
+            problems.append(f'plan_clearance reports a new error on leg 3 seq {f.seq}: {f.text}')
+
+    # (8) the migration applied twice is the final plan
+    def plan_sig(rs, us):
+        sig = [tuple((c, u[c]) for c in sorted(u)) for u in us]
+        return ({k: tuple(sorted(v.items())) for k, v in rs.items()}, sorted(sig, key=str))
+
+    once = apply_migration(old_rows, old_units, text, 'dire_maul_north', source=DMN_KROMCRUSH_FORMATION_FIX)
+    twice = apply_migration(once[0], once[1], text, 'dire_maul_north', source=DMN_KROMCRUSH_FORMATION_FIX)
+    if plan_sig(*once) != plan_sig(rows, units):
+        problems.append('applying the migration to the split plan does not give the final plan')
+    if plan_sig(*twice) != plan_sig(*once):
+        problems.append('the migration is not idempotent')
+
+    for seq in range(17, 22):
+        row = rows.get((3, seq))
+        if row is None:
+            continue
+        if row['kind'] == 'pull':
+            own = [(float(u['x']), float(u['y']), float(u['z'])) for u in after_by.get((3, seq), [])]
+            if own:
+                print(f'   leg 3 seq {seq} pull: own units {min(math.dist(dmn_xyz(row), p) for p in own):.1f}-'
+                      f'{max(math.dist(dmn_xyz(row), p) for p in own):.1f} yd, stand '
+                      f'{min(math.dist(dmn_xyz(rows[(3, seq - 1)]), p) for p in own):.1f}-'
+                      f'{max(math.dist(dmn_xyz(rows[(3, seq - 1)]), p) for p in own):.1f} yd')
+            else:
+                print(f'   leg 3 seq {seq} pull: no unit rows')
+        else:
+            print(f'   leg 3 seq {seq} {row["kind"]} {dmn_xyz(row)}')
     return problems
 
 
@@ -11722,6 +11969,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_north_kromcrush_split()
     print('dire_maul_north Kromcrush split:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_north_kromcrush_formation()
+    print('dire_maul_north Kromcrush formation:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
