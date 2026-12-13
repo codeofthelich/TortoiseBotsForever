@@ -25,6 +25,19 @@ namespace ai
         return distance2d >= 2 * rpgDistance;
     }
 
+    // Grace window before a member of a bot-led bot-only party leaves over a
+    // map split, giving follow or host catch-up time to reunite them.
+    constexpr std::int64_t kBotPartyCrossMapLeaveSeconds = 300;
+
+    // Members of a bot-led bot-only party stay together across same-map travel
+    // and leader pauses; they only leave via far-away after a sustained map split.
+    inline bool BotPartyFarAwayLeave(bool isLeader, bool sameMap, std::int64_t crossMapElapsedSec)
+    {
+        if (isLeader || sameMap)
+            return false;
+        return crossMapElapsedSec >= kBotPartyCrossMapLeaveSeconds;
+    }
+
     // Issue #1014: a hired companion, a bot in a group a commander has
     // bound, or a bot of a dungeon crew (the Dungeon activity lease) never
     // leaves its group on its own (the same guard the "master left the party"
@@ -43,12 +56,10 @@ namespace ai
     }
 
     // A repop (the graveyard teleport after a long stuck, a fall or too many
-    // deaths) takes a bot without a real player master out of its group. A bot
-    // of a dungeon crew (the Dungeon activity lease) keeps its group: the crew
-    // ends through its owner (bot LFG live 2026-10-27: two crew bots were
-    // repopped out of their groups and replaced).
-    inline bool RepopLeavesGroup(bool realPlayerMaster, bool dungeonCrew)
+    // deaths) takes a bot without a real player master out of its group, unless
+    // it belongs to a dungeon crew or a bot-led bot-only party.
+    inline bool RepopLeavesGroup(bool realPlayerMaster, bool dungeonCrew, bool botLedBotParty = false)
     {
-        return !realPlayerMaster && !dungeonCrew;
+        return !realPlayerMaster && !dungeonCrew && !botLedBotParty;
     }
 }

@@ -659,39 +659,11 @@ namespace ai
         CastFlashOfLightOnPartyAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "flash of light", 15, HealManaEfficiency::HIGH) {}
     };
 
-    // Daybreak heals name the buffed member directly: the "party member to
-    // heal" pick can be somebody else, wasting the boosted heal.
-    class CastHolyLightOnDaybreakAction : public HealPartyMemberAction
-    {
-    public:
-        CastHolyLightOnDaybreakAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "holy light", 50, HealManaEfficiency::MEDIUM) {}
-        std::string getName() override { return "holy light on daybreak"; }
-    protected:
-        std::string GetTargetName() override { return "party member with daybreak"; }
-    };
-
-    class CastFlashOfLightOnDaybreakAction : public HealPartyMemberAction
-    {
-    public:
-        CastFlashOfLightOnDaybreakAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "flash of light", 15, HealManaEfficiency::HIGH) {}
-        std::string getName() override { return "flash of light on daybreak"; }
-    protected:
-        std::string GetTargetName() override { return "party member with daybreak"; }
-    };
-
-    class CastHolyShockOnDaybreakAction : public HealPartyMemberAction
-    {
-    public:
-        CastHolyShockOnDaybreakAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "holy shock", 25, HealManaEfficiency::LOW) {}
-        std::string getName() override { return "holy shock on daybreak"; }
-    protected:
-        std::string GetTargetName() override { return "party member with daybreak"; }
-    };
-
     class CastLayOnHandsAction : public CastHealingSpellAction
     {
     public:
         CastLayOnHandsAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "lay on hands") {}
+        bool isUseful() override;
     };
 
     // Lay on Hands drains all of the caster's mana (1 h cooldown), so one
@@ -723,6 +695,7 @@ namespace ai
 	{
 	public:
 		CastDivineProtectionAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "divine protection") {}
+		bool isUseful() override;
 	};
 
     class CastDivineProtectionOnPartyAction : public HealPartyMemberAction
@@ -736,6 +709,7 @@ namespace ai
 	{
 	public:
 		CastDivineShieldAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "divine shield") {}
+		bool isUseful() override;
 	};
 
     class CastHolyWrathAction : public CastMeleeSpellAction

@@ -321,19 +321,13 @@ namespace ai
                 creators["swift judgement"] = [](PlayerbotAI* ai) { return new SwiftJudgementTrigger(ai); };
                 creators["light's vigil on tank"] = [](PlayerbotAI* ai) { return new LightsVigilTrigger(ai); };
                 creators["oath of light on tank"] = [](PlayerbotAI* ai) { return new OathOfLightTrigger(ai); };
-                // Tortoise Holy Paladin Daybreak target-prioritization:
-                creators["party member has daybreak"] = [](PlayerbotAI* ai) { return new PartyMemberHasDaybreakTrigger(ai); };
             }
         };
 
         class ValueFactoryInternal : public NamedObjectContext<UntypedValue>
         {
         public:
-            ValueFactoryInternal()
-            {
-                // Tortoise Holy Paladin Daybreak target-prioritization:
-                creators["party member with daybreak"] = [](PlayerbotAI* ai) { return new PartyMemberWithDaybreakValue(ai); };
-            }
+            ValueFactoryInternal() = default;
         };
 
         class AiObjectContextInternal : public NamedObjectContext<Action>
@@ -450,9 +444,6 @@ namespace ai
                 creators["holy shock"] = [](PlayerbotAI* ai) { return new CastHolyShockAction(ai); };
                 creators["holy shock on party"] = [](PlayerbotAI* ai) { return new CastHolyShockOnPartyAction(ai); };
                 creators["holy shock on self"] = [](PlayerbotAI* ai) { return new CastHolyShockOnSelfAction(ai); };
-                creators["holy shock on daybreak"] = [](PlayerbotAI* ai) { return new CastHolyShockOnDaybreakAction(ai); };
-                creators["holy light on daybreak"] = [](PlayerbotAI* ai) { return new CastHolyLightOnDaybreakAction(ai); };
-                creators["flash of light on daybreak"] = [](PlayerbotAI* ai) { return new CastFlashOfLightOnDaybreakAction(ai); };
                 creators["blessing of freedom"] = [](PlayerbotAI* ai) { return new CastBlessingOfFreedomAction(ai); };
                 creators["blessing of sacrifice"] = [](PlayerbotAI* ai) { return new CastBlessingOfSacrificeAction(ai); };
                 creators["hand of reckoning"] = [](PlayerbotAI* ai) { return new CastHandOfReckoningAction(ai); };

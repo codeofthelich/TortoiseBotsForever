@@ -146,6 +146,9 @@ bool RpgTrigger::IsActive()
 
 bool RpgTaxiTrigger::IsActive()
 {
+    if (ai->IsInBotLedBotParty())
+        return false;
+
     GuidPosition guidP(getGuidP());
 
     if (!guidP.HasNpcFlag(UNIT_NPC_FLAG_FLIGHTMASTER))

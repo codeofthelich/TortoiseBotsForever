@@ -351,7 +351,8 @@ namespace ai
 
             if (ai::RepopLeavesGroup(ai->HasRealPlayerMaster(),
                     TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUID().GetCounter()) ==
-                        TortoiseBots::BotActivity::Dungeon))
+                        TortoiseBots::BotActivity::Dungeon,
+                    ai->IsInBotLedBotParty()))
             {
                 if (Group* group = bot->GetGroup())
                 {

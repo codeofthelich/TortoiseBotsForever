@@ -87,29 +87,29 @@ feral	spell	tiger's fury	yes	trainer level 24	ai/playerbot/strategy/druid/DpsFer
 feral	spell	travel form	yes	trainer level 30	ai/playerbot/strategy/druid/DruidStrategy.cpp:151
 feral	spell	wrath	yes	trainer level 6	ai/playerbot/strategy/druid/DruidStrategy.cpp:583
 restoration	spell	abolish poison	yes	trainer level 26	ai/playerbot/strategy/druid/DruidStrategy.cpp:270
-restoration	spell	barkskin	yes	trainer level 44	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:83
+restoration	spell	barkskin	yes	trainer level 44	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:84
 restoration	spell	bear form	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/druid/DruidStrategy.cpp:60
 restoration	spell	caster form	allow	allow.csv: pseudo-action: its Execute picks the ordered or best spell; the name itself is never cast (audited PSEUDO before #1066)	ai/playerbot/strategy/druid/DruidStrategy.cpp:43
 restoration	spell	cure poison	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/druid/DruidStrategy.cpp:44
-restoration	spell	entangling roots	yes	trainer level 8	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:395
-restoration	spell	faerie fire	yes	trainer level 18	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:212
+restoration	spell	entangling roots	yes	trainer level 8	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:396
+restoration	spell	faerie fire	yes	trainer level 18	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:213
 restoration	spell	healing touch	yes	trainer level 8	ai/playerbot/strategy/druid/DruidStrategy.cpp:514
 restoration	spell	hibernate	yes	trainer level 18	ai/playerbot/strategy/druid/DruidStrategy.cpp:342
-restoration	spell	innervate	yes	trainer level 40	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:291
+restoration	spell	innervate	yes	trainer level 40	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:292
 restoration	spell	mark of the wild	yes	trainer level 1	ai/playerbot/strategy/druid/DruidStrategy.cpp:426
 restoration	spell	moonfire	yes	trainer level 4	ai/playerbot/strategy/druid/DruidStrategy.cpp:582
-restoration	spell	nature's grasp	yes	trainer level 10	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:403
+restoration	spell	nature's grasp	yes	trainer level 10	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:404
 restoration	spell	nature's swiftness	yes-talent	talent node is in the build	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:49
 restoration	spell	rebirth	yes	trainer level 20	ai/playerbot/strategy/druid/DruidStrategy.cpp:132
 restoration	spell	regrowth	yes	trainer level 12	ai/playerbot/strategy/druid/DruidStrategy.cpp:513
-restoration	spell	rejuvenation	yes	trainer level 4	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:89
+restoration	spell	rejuvenation	yes	trainer level 4	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:90
 restoration	spell	remove curse	yes	trainer level 24	ai/playerbot/strategy/druid/DruidStrategy.cpp:262
 restoration	spell	starfire	yes	trainer level 20	ai/playerbot/strategy/druid/DruidStrategy.cpp:584
 restoration	spell	swiftmend	yes-talent	talent node is in the build	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:57
 restoration	spell	thorns	yes	trainer level 6	ai/playerbot/strategy/druid/DruidStrategy.cpp:412
-restoration	spell	tranquility	yes	trainer level 30	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:241
+restoration	spell	tranquility	yes	trainer level 30	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:242
 restoration	spell	travel form	yes	trainer level 30	ai/playerbot/strategy/druid/DruidStrategy.cpp:151
-restoration	spell	wild growth	yes-talent	talent node is in the build	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:72
+restoration	spell	wild growth	yes-talent	talent node is in the build	ai/playerbot/strategy/druid/RestorationDruidStrategy.cpp:73
 restoration	spell	wrath	yes	trainer level 6	ai/playerbot/strategy/druid/DruidStrategy.cpp:583
 balance	build	tb 301	kept	rank 5; forever 762; matched_by spell	forever/data/waterys/talents-detail.csv:448
 balance	build	tb 306	kept	rank 2; forever 763; matched_by spell	forever/data/waterys/talents-detail.csv:449
