@@ -9805,7 +9805,7 @@ TB_RUN_FN GossipOrder::RunGossipStep RunGossipStepOf(const Run* r)
 // The quest step of a run-bound bot's run: the current step when it is a `quest` row (a running or paused run binds its
 // bots, HoldsItsDead). The order module lets a `buy` or `quest` order act only on this row's own vendor and NPC, so a
 // player's `.tb cmd` cannot make a bot buy or hand in anything the plan did not name. Null for no run or another step.
-inline PlanStep const* RunQuestStepOf(const Run* r)
+TB_RUN_FN PlanStep const* RunQuestStepOf(const Run* r)
 {
     if (!r || !HoldsItsDead(*r))
         return nullptr;

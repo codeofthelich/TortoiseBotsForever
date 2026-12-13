@@ -68,6 +68,8 @@ std::string LowerCopy(std::string v);
 
 GossipOrder::RunGossipStep RunGossipStepOf(const Run* r);
 
+PlanStep const* RunQuestStepOf(const Run* r);
+
 void NoteTriggerFired(Run& r, std::uint32_t id);
 
 bool RunTimeLimitReached(std::uint64_t elapsedMs, std::uint32_t maxMinutes);

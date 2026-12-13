@@ -343,26 +343,29 @@ namespace ai
         float keepout = 0.0f; // the row's keep-out radius (yd)
     };
 
-    inline float StandLeashRingClearRadius(float keepout)
+    inline float StandLeashRingClearRadius(float keepout, float clearYd = kStandLeashRingClearYd)
     {
-        return keepout + kStandLeashRingClearYd;
+        return keepout + clearYd;
     }
 
-    // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius.
-    inline bool StandLeashInRing(float px, float py, StandLeashRingUnit const* units, std::size_t count)
+    // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius. clearYd 0 is the row's own
+    // keep-out (every check a plain walk reads); the default adds the leashed member's margin.
+    inline bool StandLeashInRing(float px, float py, StandLeashRingUnit const* units, std::size_t count,
+        float clearYd = kStandLeashRingClearYd)
     {
         for (std::size_t i = 0; i < count; ++i)
         {
             float const dx = units[i].x - px, dy = units[i].y - py;
-            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(units[i].keepout))
+            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(units[i].keepout, clearYd))
                 return true;
         }
         return false;
     }
 
-    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units)
+    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units,
+        float clearYd = kStandLeashRingClearYd)
     {
-        return StandLeashInRing(px, py, units.data(), units.size());
+        return StandLeashInRing(px, py, units.data(), units.size(), clearYd);
     }
 
     // The pushes that get a point out of overlapping rings (the rings overlap; the step out and the ring clamp share it).
