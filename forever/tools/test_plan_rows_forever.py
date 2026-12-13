@@ -59,6 +59,8 @@ EXPECTED_MAPS = {
     'ruins_of_ahnqiraj': 509, 'temple_of_ahnqiraj': 531, 'zul_gurub': 309,
     # TBF #279: the first plan for a new WoW Forever instance.
     'ruins_of_lordaeron': 2999,
+    # Krol'dok plan round (2026-12-13): the Forever-only 5-man on map 3039.
+    'kroldok_stronghold': 3039,
 }
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.

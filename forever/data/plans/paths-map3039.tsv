@@ -1,0 +1,3 @@
+# map 3039: waypoint_path_node rows of the patrollers in spawns-map3039.tsv (same pin and box world DB 2026-12-13).
+# The export has no waypoint patroller, so this table is empty.
+# Columns: path node x y z
