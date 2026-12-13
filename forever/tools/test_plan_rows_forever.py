@@ -6071,7 +6071,7 @@ def test_blackfathom_group4_lane_stand():
 # (runtime/DungeonRunPolicy.h StandPullStand). Leg 5 seq 4 becomes the plain walk row it pulled at; every other step and unit row
 # keeps its values and moves up two steps (383 steps, 142 pulls, 196 unit rows).
 BFD_GROUP4_PROBE_STAND_FIX = os.path.join(ROOT, 'sql', 'world',
-                                          '2026_12_13_22_tortoisebots_plan_blackfathom_deeps_group4_probe_stand.sql')
+                                          '2026_12_13_19_tortoisebots_plan_blackfathom_deeps_group4_probe_stand.sql')
 BFD_GROUP4_PROBE_POINT = (-743.5, -52.0, -29.9)          # leg 4 seq 13 and seq 15: the probe's picked stand
 BFD_GROUP4_PROBE_COMMENT = ('stand for group 0 and group 4 on the probed point that sees the corridor: the r13 stand sat in a '
                             'dip at z -33 with no sight of the lane (bfd-s14-1456 step 287)')
