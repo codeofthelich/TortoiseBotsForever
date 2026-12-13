@@ -71776,6 +71776,10 @@ static void TestASecondSkirmishKeepsTheFirstWatch()
     for (int i = 0; i < 8; ++i)
         f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
     CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // The pack leashes home (evades) after its pull: no second pull is picked, so the idle ticks under the skirmishes
+    // cannot make the row out of reach after its 3 pulls that killed nothing and skip the step the watch belongs to.
+    for (UnitFact& u : f.units)
+        u.evading = true;
     // A foreign unit that stands through a fight: one fruitless round, the streak the skirmishes' kills reset.
     f.anyInCombat = true;
     f.engagedRead = true;
