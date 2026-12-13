@@ -2232,6 +2232,25 @@ static void TestRestCapExtend()
         CHECK(r.phase != Phase::Rest);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("rest cap, the party still short") == 0);
+        CHECK(r.note.find("ended at 60 s") != std::string::npos);
+        CHECK(r.note.find("no reading the party was short of rose over a 10 s window") != std::string::npos);
+    }
+    // A full 10 s window, tick by tick, with no rise at all: the window completes, finds the party stalled and the
+    // old cap pauses it (the short row above samples on the cap's own tick; this one fills the window first).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        shortParty(f);
+        CHECK(Tick(r, f) == "rest");
+        for (int i = 0; i < 11; ++i) // the first rest tick is the entry one: ten more fill the 10 s window
+            Tick(r, f, 1000);
+        CHECK(r.phase == Phase::Rest);
+        CHECK(!r.restRising);
+        Tick(r, f, kRestCapMs - 11 * 1000);
+        CHECK(r.phase != Phase::Rest);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("ended at 60 s") != std::string::npos);
+        CHECK(r.note.find("no reading the party was short of rose over a 10 s window") != std::string::npos);
     }
     // A hostile near: no extension, the old cap and pause.
     {
@@ -2241,6 +2260,7 @@ static void TestRestCapExtend()
         f.restHostileNear = true;
         risingAtCap(r, f, kRestCapMs);
         CHECK(r.state == State::Paused);
+        CHECK(r.note.find("a living hostile held a party member within its aggro reach") != std::string::npos);
     }
     // The party not read for hostiles: no extension (never on an unread party).
     {
@@ -2250,8 +2270,9 @@ static void TestRestCapExtend()
         f.restHostileRead = false;
         risingAtCap(r, f, kRestCapMs);
         CHECK(r.state == State::Paused);
+        CHECK(r.note.find("the hostiles near the party were not read") != std::string::npos);
     }
-    // The key off: today's behaviour, rising or not.
+    // The key off: today's behaviour, rising or not, and the pause says so.
     {
         Run r = Start(&plan);
         Facts f = Party(0);
@@ -2259,6 +2280,7 @@ static void TestRestCapExtend()
         f.restCapExtend = false;
         risingAtCap(r, f, kRestCapMs);
         CHECK(r.state == State::Paused);
+        CHECK(r.note.find("the extension is off, TortoiseBots.Run.RestCapExtend = 0") != std::string::npos);
     }
     // The hard cap of 3 x kRestCapMs: a party still rising waits on to it, then pauses as before.
     {
@@ -2278,6 +2300,7 @@ static void TestRestCapExtend()
         CHECK(r.phase != Phase::Rest);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("rest cap, the party still short") == 0);
+        CHECK(r.note.find("it waited on to its 180 s hard cap while the party kept recovering") != std::string::npos);
     }
 }
 
