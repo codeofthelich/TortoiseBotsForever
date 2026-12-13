@@ -24,6 +24,7 @@
 #include "InstanceScript.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "WorldSession.h"
 
@@ -32,6 +33,7 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace TortoiseBots
@@ -468,6 +470,36 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 Creature const* const creature = spawnId ? map->GetCreatureBySpawnId(spawnId) : nullptr;
                 return creature && (creature->IsDungeonBoss() || creature->isWorldBoss());
             };
+        // The grids of every row the command reads are loaded before the selection: the rows before the start it may kill
+        // and the rows at or after it that protect them. A creature's encounter is the instance's own boss AI, known only
+        // while the map holds the creature, so selecting first would record an unloaded target without the encounter a
+        // later row protects it by and then kill it through the single-creature path; loading last would leave a pack in
+        // a grid nobody loaded for the run to walk into.
+        std::set<std::uint32_t> const readSpawns = PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep);
+        std::vector<PrekillMissingSpawn> missing;
+        for (std::uint32_t const spawnId : readSpawns)
+        {
+            if (map->GetCreatureBySpawnId(spawnId))
+                continue;
+            CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId);
+            if (!data)
+                continue;   // no spawn point to load: its row still reads `not loaded`
+            missing.push_back(PrekillMissingSpawn{ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(),
+                map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime() });
+        }
+        PrekillGridCellOf const cellOf = [](float x, float y)
+        {
+            GridCoord const cell = Trinity::ComputeGridCoord(x, y);
+            return PrekillGridCell{ cell.x_coord, cell.y_coord };
+        };
+        std::vector<PrekillGridLoad> const grids = PrekillGridsToLoad(missing, cellOf);
+        uint32 gridsLoaded = 0;
+        for (PrekillGridLoad const& grid : grids)
+            if (!map->IsGridLoaded(grid.x, grid.y))
+            {
+                map->LoadGrid(grid.x, grid.y);
+                ++gridsLoaded;
+            }
         // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
         // the start step, minus a spawn a later row also lists, and minus every creature of an encounter a later row lists
         // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
@@ -531,8 +563,17 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 for (Creature* member : members)
                     if (member->IsAlive() && member->IsInCombat())
                         fight = true;
+                // The encounter key alone cannot say it: a plan-named boss reads its plan step's key there and an unlisted
+                // member of the same core encounter reads the instance's own key, so the two never meet. A member a row
+                // at or after the start lists is the run's, and killing the group would take it.
+                bool held = false;
+                for (Creature* member : members)
+                    if (selection.later.count(uint32(member->GetSpawnId())))
+                        held = true;
                 if (fight)
                     ++skippedCombat;
+                else if (held)
+                    ++encounterLater;
                 else
                 {
                     std::vector<Creature*> alive;
@@ -554,10 +595,10 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             // Every path that reaches here decided the encounter: killed or skipped whole.
             claims.Claim(target.encounter);
         }
-        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u)",
+        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, already dead %u, kept for the run %u)",
             plan->name.c_str(), beforeStep, killed,
             killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun,
-            skippedCombat, encounterLater, raidBoss, notLoaded, alreadyDead, keptForRun);
+            skippedCombat, encounterLater, raidBoss, notLoaded, gridsLoaded, alreadyDead, keptForRun);
         return true;
     }
 

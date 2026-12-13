@@ -10,13 +10,18 @@ start's own preflight resolves to, so a scripted event's move-back is followed),
 it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
 and nothing is expanded from the pack data, (6) a boss encounter goes whole or not at all: a plan boss step's own
 entry and its entries are one encounter, keyed by the step (else by the instance through InstanceScript), and a
-later row of it skips every creature of it (`encounter later`); an encounter is claimed only after a row decided it
+later row of it skips every creature of it (`encounter later`), also when the later boss reads its plan step's key and
+an unlisted member of the same core encounter reads the instance's key: an expanded group is checked against the later
+rows' spawns before any of it dies; an encounter is claimed only after a row decided it
 whole, so a row whose creature is dead or not loaded decides nothing and a later row of the encounter (the living
 twin) still acts, (7) a creature in combat is skipped and counted as
 `skipped: in combat`, (8) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot,
 XP, reputation or honor), (9) on a raid map no boss is killed (`raid boss`), because its linked bosses sit in
 different rows, while a 5-man keeps the per-encounter rule, and (10) both manuals carry the entry, marked test setup
-and administrator only. The pure selection runs here too, from tools/test_forever_plan_match.cpp.
+and administrator only, (11) the grids of every row it reads (the rows before the start it may kill and the rows after it
+that protect them) are loaded before the selection, so a creature's encounter is read from the loaded creature and a pack
+the instance never loaded is killed instead of left for the run; the reply counts the grids. The pure selection runs
+here too, from tools/test_forever_plan_match.cpp.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -160,8 +165,50 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillPlanRowEncounterKey(plan, row.entry)", later)
         # The linked death counts with the kill that ran it, and the reply names the encounter skip.
         self.assertIn("encounter later %u", body)
-        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u", body)
+        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, already dead %u", body)
         self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
+
+    def test_it_loads_the_grids_of_its_missing_targets(self):
+        body = prekill_body()
+        # A spawn the map has no creature for and no pending respawn for is read from its spawn row and its grid is
+        # loaded before the selection, so the encounter of every creature it decides is read from the loaded creature; a
+        # spawn with no creature row stays `not loaded`.
+        self.assertIn("PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep)", body)
+        self.assertIn("sObjectMgr->GetCreatureData(spawnId)", body)
+        self.assertIn("map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime()", body)
+        self.assertIn("PrekillGridsToLoad(missing, cellOf)", body)
+        self.assertIn("map->LoadGrid(grid.x, grid.y)", body)
+        self.assertIn("grids loaded %u", body)
+        # The selection runs after the loads: an unloaded earlier target would otherwise be recorded without the
+        # encounter a later row protects it by and then killed on its own.
+        self.assertLess(body.index("map->LoadGrid(grid.x, grid.y)"), body.index("SelectPrekillTargets(*plan, units"))
+        # The distinct cells are the core's own grid maths, and the pure decisions run in the standalone test.
+        self.assertIn("Trinity::ComputeGridCoord(x, y)", body)
+        self.assertIn("PrekillLoadsTheGridsOfItsMissingTargets", text("tools/test_forever_plan_match.cpp"))
+        self.assertIn("PrekillReadsTheSpawnsOfBothSides", text("tools/test_forever_plan_match.cpp"))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline std::set<std::uint32_t> PrekillSpawnsToRead(")
+        fn = match[start:match.index("\n}\n", start)]
+        # Both sides: the earlier rows' exact targets and the later rows' own spawns at their positions.
+        self.assertIn("PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", fn)
+        self.assertIn("PrekillUnitRows(plan, units, beforeStep)", fn)
+        self.assertIn("unit->result == UnitResult::Matched", fn)
+        self.assertIn("out.insert(unit->spawnId)", fn)
+
+    def test_the_whole_encounter_is_checked_against_the_later_spawns(self):
+        body = prekill_body()
+        # The encounter key alone cannot protect a later boss: a plan-named boss reads its plan step's key there and an
+        # unlisted member of the same core encounter reads the instance's own key, so the keys never meet. The expanded
+        # group itself is checked against the spawns of the rows at or after the start before any creature of it dies.
+        check = "if (selection.later.count(uint32(member->GetSpawnId())))"
+        self.assertIn(check, body)
+        self.assertIn("++encounterLater;", body[body.index(check):])
+        self.assertLess(body.index(check), body.index("Unit::Kill(member, member, false)"))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        self.assertIn("std::set<std::uint32_t> later;", match)
+        self.assertIn("out.later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", match)
+        # The pure selection carries the set, and the standalone test checks it.
+        self.assertIn("sel.later.count(20)", text("tools/test_forever_plan_match.cpp"))
 
     def test_a_row_that_read_nothing_does_not_claim_its_encounter(self):
         # A row whose creature is not loaded or already dead decides nothing: it must not claim the encounter, or the
