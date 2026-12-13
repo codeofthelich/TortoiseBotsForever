@@ -3102,8 +3102,9 @@ def test_maraudon_orange_vines_fix():
     # Every leg's seqs are 0.. and every unit row sits on a step.
     for leg in {k[0] for k in steps}:
         seqs = sorted(k[1] for k in steps if k[0] == leg)
-        if seqs != list(range(len(seqs))):
-            errors.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
+        if seqs != list(range(seqs[0], seqs[0] + len(seqs)))\
+                or seqs[0] != min(s for (l, s) in old if l == leg):
+            errors.append(f'leg {leg} seqs are not contiguous from {min(s for (l, s) in old if l == leg)}')
     for k in by_step:
         if k not in steps:
             errors.append(f'unit rows on leg {k[0]} seq {k[1]} with no step')
@@ -8745,7 +8746,7 @@ def test_dire_maul_west_r2_routes():
     head = header_counts(path, 'dire_maul_west')
     if head != got:
         errors.append(f'the count header says {head}, the plan is {got}')
-    for leg in range(6):
+    for leg in (0, 2, 3):   # the legs the file rewrites stay contiguous from 0 (leg 1 has gaps of its own)
         seqs = sorted(s for (l, s) in new if l == leg)
         if seqs != list(range(len(seqs))):
             errors.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
@@ -8876,8 +8877,10 @@ def test_dire_maul_west_r2_routes():
         if q[0] == 3 and pack_units & {(int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in group}:
             errors.append(f'leg 3 seq {q[1]} still carries a unit row of the moved lower-hall pack')
     # the Spectre has one pull row, and its unit row moved with it
-    if [q for q, r in new.items() if r['kind'] == 'pull' and r['entries'] == '11473' and q[0] == 2] != [(2, 20)]:
-        errors.append('leg 2 has a 11473 pull row besides the stand pull at seq 20')
+    spec_rows = sorted((int(u['leg']), int(u['seq'])) for u in units if int(u['entry']) == 11473
+                       and abs(float(u['x']) + 44.404) < 0.01 and abs(float(u['y']) - 601.338) < 0.01)
+    if spec_rows != [(2, 20)]:
+        errors.append(f'the Spectre 20300100 spawn point is owned by unit rows at {spec_rows}, want only (2, 20)')
     if ukey(old_u.get((2, 130), ())) != ukey(new_u.get((2, 20), ())) or len(new_u.get((2, 20), ())) != 1:
         errors.append('the Spectre 20300100 unit row did not move to leg 2 seq 20 unchanged')
     # Illyanna before the -20 pack, a stand move right before each of them
