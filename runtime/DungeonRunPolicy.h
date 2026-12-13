@@ -3066,6 +3066,10 @@ struct Run
     std::uint32_t playerHoldMs = 0;   // a hold for a player (PlayerHoldNote) or a regroup's wait for a dead one, kPlayerHoldCapMs
     bool restDue = true;     // check the rest lines before the step
     std::size_t floorRestStep = static_cast<std::size_t>(-1); // the step whose walk-floor rest ran (once a step)
+    // The walk floor's rest (a member under kWalkFloorHealthPct never starts a walk): the step's skirmish sum must
+    // never end it, so a skirmish that hurt a member cannot leave the party walking on under the floor. Its own phase
+    // clock still caps it. Set where that rest starts; EnterPhase clears it whenever the phase leaves Rest.
+    bool restFloor = false;
     int regroupDead = -1;    // the dead when the regroup was first read (-1 not yet): more than that is a new wipe
     std::uint32_t eatWaitMs = 0; // meal wait used since the last fight (kRestCapMs per fight: it cannot loop)
     // The current `rest` row's own clock, every Rest stint on it counted (the meal hold's too): its 60 s cap is the
@@ -3338,6 +3342,10 @@ struct Run
     // (kFleeFinishHealthPct or less) holds its round for the death the fight-end tick cannot see; a whole-health one
     // that left the read will not die in the window. Cleared with the fight.
     std::unordered_map<std::uint64_t, std::int32_t> fightEngagedHpPct;
+    // The engaged units that ever read running (fleeing or seeking help): a joiner skirmish is a fight whose engaged
+    // units all ran off (Run::fightJoinerOnly), so this set tells it from a fight against a pack that stood and took
+    // it. Cleared with the fight.
+    std::set<std::uint64_t> fightEngagedFled;
     // The fight-end kill grace: the step's round whose fight ended with its engaged units still alive or unproven
     // (a unit at 0-5 %, a runner), so the round waits kFightKillGraceMs for their deaths instead of counting at once.
     // A corpse among fightGraceGuids is that round's kill (kills, the #813 count reset); past the wait a runner that
@@ -3353,6 +3361,29 @@ struct Run
     // fight.
     std::set<std::uint64_t> fightFled;
     bool fightOwnEngaged = false;
+    // Whether the fight engaged a unit of the row's entries at all, wherever it stood (fightOwnEngaged reads the
+    // row's own lists and the pack its pull took; a unit of the row's entry outside its radius is the row's too).
+    // Set while the fight runs, cleared with fightJoinerOnly.
+    bool fightRowEntryEngaged = false;
+    // A joiner skirmish (fightJoinerOnly): the fight engaged none of the step's own units, all its engaged units ran
+    // off, and it ended with no wipe and no kill, so it is no round of the row. Maraudon 12-12 (maro-full11, row 42
+    // pull group 16, and row 44 after four of them): a Spewed Larva 13533 walked into the party about every 16 s, a
+    // new guid each fight, and ran off at 1-23 %. Every fight-end opened the kill grace or the flee round, so the
+    // row's pull never went out while a fresh larva kept arriving, and every settle counted a round until the step
+    // paused (33 fight ends in 550 s) for a pack the party never touched. The skirmish opens no grace and leaves no
+    // flee round to settle, and it counts no fruitless fight; the #946 chase of its runner still goes out. A fight
+    // against a unit that stood (another pack's, a pet's target) still counts as today: a pack that keeps a fight on
+    // the party is the loop the count exists for. Set at the fight-end, cleared at every fight open and in ResetStep,
+    // so the grace, the settle and the count all read this one answer.
+    bool fightJoinerOnly = false;
+    // The rest a step spends after its first joiner skirmish, summed over the stints a fresh joiner ends, and how many
+    // skirmishes it had. Every fight-end enters the phase again with the stint clock at zero, so a larva that walks in
+    // every ~16 s never lets one stint reach kRestCapMs and the pull never goes out; the sum is what caps them. A
+    // fight-end that is not a joiner skirmish clears the sum: the rest after the row's own fight is the party's own.
+    // lastSkirmishEntry is the runner the step's idle-ceiling pause names.
+    std::uint32_t skirmishRestMs = 0;
+    std::uint32_t joinerSkirmishes = 0;
+    std::uint32_t lastSkirmishEntry = 0;
     bool fightWipe = false;
     std::uint32_t fruitlessFights = 0;
     // What the fight itself was, latched over its ticks (the facts of the fight-end tick read nothing engaged):
@@ -5166,13 +5197,14 @@ inline std::string FightShapeText(const Run::FightShape& shape)
 // unit at 0-5 %, a runner) waits kFightKillGraceMs for their deaths before its round is settled. The death loop counts
 // them (Run::fightGraceGuids); a kill is progress and clears the #813 round count, and a runner that stayed alive past
 // the wait makes the round a fruitless one. countRound false: the kill's own settle, or a step that is done with it.
+// A grace a joiner skirmish left counts nothing (Run::fightJoinerOnly): that fight is no round of the row.
 // The watched units stay in Run::ownFightGuids: the opening tick re-adds them before this settles, and erasing them
 // here would drop own units the fight already read for a tick.
 inline void EndFightKillGrace(Run& r, bool countRound)
 {
     if (!r.fightGraceOn)
         return;
-    if (countRound && !r.fightGraceKilled && r.fightGraceStep == r.step)
+    if (countRound && !r.fightJoinerOnly && !r.fightGraceKilled && r.fightGraceStep == r.step)
         ++r.fruitlessFights;
     r.fightGraceGuids.clear();
     r.fightGraceOn = false;
@@ -5585,6 +5617,8 @@ inline std::string AheadNoteText(const Facts& f)
 
 inline void EnterPhase(Run& r, Phase p)
 {
+    if (p != Phase::Rest)
+        r.restFloor = false; // the walk-floor rest is over: only the rest that starts now can arm it again
     r.phase = p;
     r.phaseMs = 0;
 }
@@ -6046,6 +6080,7 @@ inline void ResetStep(Run& r)
     r.fightPackGuids.clear();
     r.fightEngagedGuids.clear();
     r.fightEngagedHpPct.clear();
+    r.fightEngagedFled.clear();
     for (std::uint64_t guid : r.fightGraceGuids)
         r.ownFightGuids.erase(guid);
     r.fightGraceGuids.clear();
@@ -6055,6 +6090,11 @@ inline void ResetStep(Run& r)
     r.fightGraceKilled = false;
     r.fightFled.clear();
     r.fightOwnEngaged = false;
+    r.fightRowEntryEngaged = false;
+    r.fightJoinerOnly = false;
+    r.skirmishRestMs = 0;
+    r.joinerSkirmishes = 0;
+    r.lastSkirmishEntry = 0;
     r.fightWipe = false;
     r.fightFought = false;
     r.fightFullRead = false;
@@ -39501,6 +39541,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 EndFightKillGrace(r, true);
                 r.fightEngagedGuids.clear();
                 r.fightEngagedHpPct.clear();
+                r.fightEngagedFled.clear();
                 // The pull/rest/fight-end loop's baseline (FruitlessFightsTick): the row's units open now. A row
                 // the step moved on from starts the count over.
                 if (r.fightRoundStep != r.step)
@@ -39570,6 +39611,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.linkedEvents.clear();
                 DropHopWaiver(r);
             }
+            // The fight's own answer starts from nothing: a skirmish the previous fight was does not carry into this one.
+            r.fightJoinerOnly = false;
+            r.fightRowEntryEngaged = false;
         }
         if (!r.fightOwnEngaged && FightEngagedOwnPack(r, f))
             r.fightOwnEngaged = true;
@@ -39641,6 +39685,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (r.fightEngagedGuids.size() >= kFightEngagedKillGuids)
                 return;
             r.fightEngagedGuids.insert(u.guid);
+            if (u.fleeing)
+                r.fightEngagedFled.insert(u.guid);
             r.fightEngagedHpPct[u.guid] = u.maxHealth
                 ? static_cast<std::int32_t>(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) : -1;
         };
@@ -39651,6 +39697,23 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         for (const MemberFact& m : f.members)
             for (const UnitFact& u : m.engaged)
                 noteEngaged(u);
+        // A fight that engaged a unit of the row's entries is the row's fight, wherever that unit stood: the own-pack
+        // read above only knows the row's radius, and a stray of the row's entry outside it is still no joiner.
+        if (!r.fightRowEntryEngaged && (s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss))
+        {
+            auto rowEntry = [&r, s](const UnitFact& u)
+            {
+                if (u.guid && IsStepTarget(*s, u.entry))
+                    r.fightRowEntryEngaged = true;
+            };
+            for (const UnitFact& u : f.engagedUnits)
+                rowEntry(u);
+            for (const UnitFact& u : f.partyAttackers)
+                rowEntry(u);
+            for (const MemberFact& m : f.members)
+                for (const UnitFact& u : m.engaged)
+                    rowEntry(u);
+        }
         // The fight-end event's shape (FightShapeText): the units the fight engaged, the party's lowest hp and the
         // fight's units proven dead (the kill count above, whatever tick proved the death).
         NoteFightShapeFacts(r.fightShape, f);
@@ -40094,8 +40157,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // whether or not the party was hurt. Only a fight that hit nothing is the phantom a threat list holds (#830
         // lets it go): nobody fought it, so it is no round, and the stall's idle count takes it. A wiping fight (wiped
         // or near-wiped) or a unit of the row's open set gone resets the count, so a pack is never paused for after
-        // wiping fights or a kill.
+        // wiping fights or a kill. A joiner skirmish that engaged none of the row's units is no round either
+        // (joinerOnly below): a larva that walks in and runs off, again and again, is not the row's fight.
         bool fleeLive = false;
+        bool skirmishEnd = false;
+        bool joinerOnly = false;
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -40115,6 +40181,31 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             else
                 for (std::uint64_t guid : r.fightOpen)
                     lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid) && !r.fightFled.count(guid));
+            // A joiner skirmish is no round of the row: the fight engaged none of the step's own units (no own-pack
+            // unit, no unit of the row's entries), every engaged unit ran off, and it ended with no wipe and no kill.
+            // Maraudon 12-12 (maro-full11, rows 42 and 44): a Spewed Larva 13533 walked into the party every ~16 s, a
+            // new guid each fight, and ran off at 1-23 %; the grace and the flee round it opened held the row's pull,
+            // and every settle counted, until the row paused (33 fight ends in 550 s) for a pack the party never
+            // engaged. So it opens neither, counts no fruitless fight, and resets nothing; the #946 chase of its
+            // runner still goes out. A foreign fight that stood and took it (another pack's, a pet's target) still
+            // counts: that loop is what the count is for.
+            bool allRan = !r.fightEngagedGuids.empty();
+            for (std::uint64_t guid : r.fightEngagedGuids)
+                allRan = allRan && r.fightEngagedFled.count(guid) > 0;
+            joinerOnly = !r.fightOwnEngaged && !r.fightRowEntryEngaged && !r.fightWipe && !wipeNow && !lost &&
+                r.fightShape.kills == 0 && allRan;
+            r.fightJoinerOnly = joinerOnly;
+            skirmishEnd = joinerOnly;
+            if (joinerOnly)
+            {
+                ++r.joinerSkirmishes;
+                for (const Run::FightShape::Unit& u : r.fightShape.units)
+                    if (u.entry)
+                    {
+                        r.lastSkirmishEntry = u.entry;
+                        break;
+                    }
+            }
             // A unit of the step that runs at low health within the leash keeps the fight open while the glue's pack
             // read is pending: the party goes after it (FleeChaseTick) and the round is not spent on a fight that is
             // not over (a 1 % mob the party leaves heals to whole out of combat). Once the read answers, a live
@@ -40128,8 +40219,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             fleeLive = fleeUp;
             if (fleeUp)
             {
-                // A fight that hit nothing is no round of its own (a phantom): it keeps no pending one either.
-                if (r.fightFought && (!r.fleeRoundPending || r.fleeRoundStep != r.step))
+                // A fight that hit nothing is no round of its own (a phantom), and a joiner skirmish leaves none to
+                // settle: neither keeps a pending one.
+                if (!joinerOnly && r.fightFought && (!r.fleeRoundPending || r.fleeRoundStep != r.step))
                 {
                     r.fleeRoundPending = true;
                     r.fleeRoundStep = r.step;
@@ -40139,13 +40231,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             }
             else if (r.fleeRoundPending && r.fleeRoundStep == r.step)
             {
-                // The chase that kept the last round open is over: settle it before this round counts.
+                // The chase that kept the last round open is over: settle it before this round counts. The round is
+                // always the one its own fight opened (a skirmish opens none), so the settle counts what it counted.
                 SettleFleeRound(r, f);
             }
             // The kill grace: the tick that ends a fight reads nothing engaged, and an enemy read at 0-5 % a tick
             // earlier dies a second or two later. The round waits kFightKillGraceMs for a death of any unit the fight
             // engaged (whatever killed it) before it counts as a fight that killed nothing; a runner that stayed
-            // alive is named `fled` in the shape and makes it fruitless when the wait ends.
+            // alive is named `fled` in the shape and makes it fruitless when the wait ends. A joiner skirmish holds
+            // no round and opens none.
             {
                 // The fight's engaged units still alive or unproven at its end (the next reads either prove them dead
                 // — a corpse, the count above — or leave them running; a guid only missing from the map is no death).
@@ -40173,8 +40267,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                         hp->second <= static_cast<std::int32_t>(kFleeFinishHealthPct))
                         low = true;
                 }
-                if (!fleeUp && !r.fightWipe && !wipeNow && !lost && r.fightShape.kills == 0 && f.ownFightRead &&
-                    !pending.empty() && low)
+                if (!joinerOnly && !fleeUp && !r.fightWipe && !wipeNow && !lost && r.fightShape.kills == 0 &&
+                    f.ownFightRead && !pending.empty() && low)
                 {
                     r.fightGraceOn = true;
                     r.fightGraceStep = r.step;
@@ -40185,6 +40279,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             }
             r.fightEngagedGuids.clear();
             r.fightEngagedHpPct.clear();
+            r.fightEngagedFled.clear();
             if (!fleeUp && (r.fightWipe || wipeNow || lost || r.fightShape.kills))
             {
                 // A kill or a wipe of this fight ends any grace the fight carried in (a re-entered fight's): its
@@ -40192,7 +40287,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 EndFightKillGrace(r, false);
                 r.fruitlessFights = 0;
             }
-            else if (!fleeUp && r.fightFought && !r.fightGraceOn)
+            else if (!joinerOnly && !fleeUp && r.fightFought && !r.fightGraceOn)
                 ++r.fruitlessFights;
         }
         else
@@ -40209,7 +40304,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fightWipe = false;
         r.fightFought = false;
         r.fightFullRead = false;
-        r.restDue = !fleeLive;
+        // The skirmish sum is the step's rest for passing larvae only: a fight that was not a joiner skirmish (the
+        // row's pack, a boss, a wipe) spends it, so the rest due after it gets its own full kRestCapMs instead of the
+        // larvae's spent budget ending it on its first tick. The count stays for the pause text.
+        if (!joinerOnly)
+            r.skirmishRestMs = 0;
+        // A joiner skirmish that leaves a member under the walk floor still owes the rest: a pull, boss or hold step
+        // has no walk-floor gate of its own, and the spent sum alone would let the pull go out at that health.
+        r.restDue = !fleeLive && (!skirmishEnd || r.skirmishRestMs < kRestCapMs || f.minHealthPct < kWalkFloorHealthPct);
         r.eatWaitMs = 0;
         r.restForPullMana = false; // a fight ended the hold's rest: the rest due now is an ordinary rest, not the mana line's
         r.pullGuid = 0;
@@ -40339,10 +40441,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A hold still active at the ceiling names what it waits for: without it the pause says only the step and the
         // time, and the unit or spawn that never went down is what a human needs (.bot run resume / skip).
         std::string const hold = StepFightHolds(r, f) ? StepFightHoldNote(r, f) : std::string();
-        Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s->kind) + ") took more than " +
+        std::string reason = "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s->kind) + ") took more than " +
             std::to_string(StepIdleCapMs(*s) / 1000) + " s out of combat" +
             (unattackable.empty() ? std::string() : "; " + unattackable) +
-            (hold.empty() ? std::string() : "; " + hold));
+            (hold.empty() ? std::string() : "; " + hold);
+        if (r.joinerSkirmishes > 0)
+            reason += "; joiner skirmishes " + std::to_string(r.joinerSkirmishes) + " (last: " +
+                std::to_string(r.lastSkirmishEntry) + " ran off)";
+        Pause(r, reason);
         return order;
     }
 
@@ -40422,10 +40528,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         if (restRow)
             r.restRowMs += dt; // the row's own clock: a meal hold it starts counts into the same 60 s
+        if (r.joinerSkirmishes > 0)
+            r.skirmishRestMs += dt; // the step's summed skirmish rest: the stint clock starts over at every fight-end
         if (r.restForEating)
             r.eatWaitMs += dt;
         // The row's cap, not the stint's: a rest row that spent its 60 s and then saw someone eat does not rest again.
-        bool const capHit = restRow ? r.restRowMs >= kRestCapMs : r.phaseMs >= kRestCapMs;
+        // Off a rest row the skirmish sum caps the ordinary rest, so a larva that ends each stint early cannot hold the
+        // step. Three rests take their own clock only, never the sum: the walk-floor rest (it exists because a member
+        // is under the health floor, so a spent budget must not end it at 20 %), a rest that starts with a member under
+        // the floor on any step (a pull waits for the health, and the sum would end it on its first tick), and the
+        // pull's healer mana hold (the sum would flip it Rest/Begin every tick and resend `rest`).
+        bool const capHit = restRow ? r.restRowMs >= kRestCapMs
+                                    : (r.restFloor || f.minHealthPct < kWalkFloorHealthPct || r.restForPullMana
+                                           ? r.phaseMs
+                                           : std::max(r.phaseMs, r.skirmishRestMs)) >= kRestCapMs;
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
@@ -40519,6 +40635,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.floorRestStep = r.step;
         r.restDue = false;
         EnterPhase(r, Phase::Rest);
+        r.restFloor = true; // its own clock only: the step's skirmish sum never ends this rest
         r.restForEating = false;
         r.restLight = false;
         r.restForJoiners = false;
