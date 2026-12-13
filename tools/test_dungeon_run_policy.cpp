@@ -52408,7 +52408,7 @@ static void TestStandPullPauseNamesTheUnitThatHeldIt()
             CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Paused && r.step == 1);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (held by 11368 0x0000000000000014 at "
-            "30.0 yd (clearance) for 30 s); .bot run resume pulls it as a plain pull");
+            "30.0 yd (clearance) for 30 s); .bot run resume waits another lap at the stand for it, or .bot run skip");
     }
     {
         // The same on a row without the flag (the plain-pull key off): the line names the holding unit too.
@@ -52435,7 +52435,7 @@ static void TestStandPullPauseNamesTheUnitThatHeldIt()
             CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Paused && r.step == 1);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (it never came into shot (24.0 yd) or "
-            "sight in 401 s [patrol wait 401 s (2 x lap 163 s)]); .bot run resume pulls it as a plain pull");
+            "sight in 401 s [patrol wait 401 s (2 x lap 163 s)]); .bot run resume waits another lap at the stand for it, or .bot run skip");
     }
 }
 
