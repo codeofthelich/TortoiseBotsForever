@@ -11164,7 +11164,7 @@ def test_dire_maul_north_kromcrush_split():
         return out
 
     def unit_sig(u, skip=('seq', 'idx')):
-        return tuple((c, u[c]) for c in sorted(u) if c not in skip)
+        return tuple((c, str(u[c])) for c in sorted(u) if c not in skip)
 
     after_by, before_by = units_by(units), units_by(old_units)
 
