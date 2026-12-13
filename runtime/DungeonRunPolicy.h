@@ -28748,12 +28748,16 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
         r.note = what + ": the party holds (no attack, no AoE, no pull) during the errand";
         return;
     }
-    // A vendor out of stock: wait for its restock, then buy again, and pause when the cap runs out. An order in flight
-    // is answered below: its reply is read (an ACK ends the wait) before any further wait.
-    if (q.stockMs && !r.orderSent)
+    // A vendor out of stock: wait for its restock, then buy again, and pause when the cap runs out. The wait's clock
+    // runs every tick, the retried buy's own flight included (the vendor is out of stock either way). The pause is
+    // judged only with no order out anyway: an order in flight is answered below first, its ACK ending the wait.
+    if (q.stockMs)
     {
         q.stockMs += dt;
         q.stockRetryMs += dt;
+    }
+    if (q.stockMs && !r.orderSent)
+    {
         if (q.stockMs >= kQuestStockCapMs)
         {
             Pause(r, what + ": vendor " + std::to_string(s.vendor) + " had no item " + std::to_string(s.vendorItem) +
@@ -28815,7 +28819,7 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
         if (q.buying && f.taskText.compare(0, 12, "out-of-stock") == 0)
         {
             if (!q.stockMs)
-                q.stockMs = dt ? dt : 1; // the wait starts once; a retried buy's answer adds no new wait
+                q.stockMs = 1; // the wait's start marker: each later tick adds its own time, a retried buy's flight too
             q.stockRetryMs = 0;
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);
