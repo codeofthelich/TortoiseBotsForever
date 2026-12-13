@@ -66405,16 +66405,14 @@ static void TestASkirmishWatchOutlivesTheNextFightOpening()
 static void TestASkirmishUnderAChaseStillWatchesItsKill()
 {
     DungeonPlan plan;
-    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
     Run r = Start(&plan);
     r.restDue = false;
     Facts f = Party(0);
-    for (int i = 0; i < 8; ++i)
-        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
-    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmish's kill resets.
     f.anyInCombat = true;
     f.engagedRead = true;
-    f.engagedUnits = {StandingJoiner(0x6a, 13533, 6, 40)};
+    f.engagedUnits = {StandingJoiner(0x6a, 4519, 10, 40)};
     f.ownFightRead = true;
     f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
     Tick(r, f);
@@ -66423,20 +66421,17 @@ static void TestASkirmishUnderAChaseStillWatchesItsKill()
     f.engagedUnits.clear();
     Tick(r, f);
     CHECK(r.fruitlessFights == 1);
-    r.pulls = 0;
-    r.fruitlessPulls = 0;
-    r.pullTries.clear();
-    // The larva runs off at 5 %: a joiner skirmish, and its low health inside the leash makes it the chase's target.
-    UnitFact const larva = RunningJoiner(0x6b, 13533, 6, 5);
+    // A runner at 3 % inside the leash: a joiner skirmish, and the chase's target.
+    UnitFact const runner = RunningJoiner(0x6b, 4442, 20, 3);
     f.anyInCombat = true;
     f.engagedRead = true;
-    f.engagedUnits = {larva};
+    f.engagedUnits = {runner};
     f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
     Tick(r, f);
     Tick(r, f);
     f.anyInCombat = false;
     f.engagedUnits.clear();
-    f.units.push_back(larva); // the fight-end tick still reads it running
+    f.units.push_back(runner); // the fight-end tick still reads it running
     Tick(r, f);
     CHECK(r.fightJoinerOnly);
     CHECK(!r.fightGraceOn);
