@@ -6312,7 +6312,7 @@ def test_blackfathom_group4_probe_stand():
     now_keys = collections.Counter(fkey5(f) for f in errors)
     accepted = {(4, 13, 'stand', 'lane', BFD_GROUP4_PROBE_LANE),
                 (4, 14, 'walk into pull', 'lane', BFD_GROUP4_PROBE_LANE),
-                (4, 14, 'pull', 'lane', BFD_GROUP4_PROBE_LANE),
+                (4, 14, 'pull', 'join', BFD_GROUP4_PROBE_LANE),
                 (4, 15, 'walk', 'lane', BFD_GROUP4_PROBE_LANE)}
     lost = {(4, 13, 'stand', 'pack', 20026317),
             (4, 16, 'pull', 'join', 20026327),
@@ -6336,7 +6336,7 @@ def test_blackfathom_group4_probe_stand():
     if not stand_lane or abs(stand_lane[0].yd - 12.446) > 0.01:
         problems.append(f'the stand finding at leg 4 seq 13 reads {stand_lane[0].yd if stand_lane else None} yd from the '
                         f'patroller lane, not 12.446')
-    join_lane = [f for f in errors if fkey5(f) == (4, 14, 'pull', 'lane', BFD_GROUP4_PROBE_LANE)]
+    join_lane = [f for f in errors if fkey5(f) == (4, 14, 'pull', 'join', BFD_GROUP4_PROBE_LANE)]
     if not join_lane or not 2.0 < join_lane[0].yd < 4.0:
         problems.append(f'the group 0 pull reads {join_lane[0].yd if join_lane else None} yd from the patroller lane, '
                         f'not 2.5')
