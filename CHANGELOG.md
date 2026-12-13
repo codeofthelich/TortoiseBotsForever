@@ -32,6 +32,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- Run leader: a step's rest time after its first joiner skirmish is summed to one 60 s cap, so a passing enemy that walks in every few seconds no longer restarts the rest each time and holds the step's pull or walk (Maraudon's Spewed Larva held a pull step 665 s until the idle pause).
 - Run leader: a fight with only a passing enemy that runs off no longer holds the step's pull or counts toward the "fight ends kill nothing" pause (Maraudon's Spewed Larva).
 - Run leader: a bot that stays in combat while it fights nothing (no target, full health, no member or engaged unit losing hp, and the party's engagement read showing no live unit of the step's pack and nothing engaged anywhere) drops that flag after 30 s on a step that is not a boss step and outside an event, so the 180 s fight ceiling no longer pauses the run on it; a flag that comes back after three such drops still pauses the run naming the bot.
 - Proximity mines: a tank in combat now steps out of a Dark Iron Land Mine before it can fire, starting early enough before the mine finishes arming for the walk out (about 2.5 seconds at normal run speed) and dragging its target along instead of taking the blast; the keep-out ring now follows the core's real detonation range (its 10-yard trigger plus both combat reaches) and follow and chase stop outside it (Gnomeregan, [#1133](https://github.com/TortoiseBots/TortoiseBotsForever/issues/1133)).

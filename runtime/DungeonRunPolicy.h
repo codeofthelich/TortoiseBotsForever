@@ -3372,6 +3372,13 @@ struct Run
     // the party is the loop the count exists for. Set at the fight-end, cleared at every fight open and in ResetStep,
     // so the grace, the settle and the count all read this one answer.
     bool fightJoinerOnly = false;
+    // The rest a step spends after its first joiner skirmish, summed over the stints a fresh joiner ends, and how many
+    // skirmishes it had. Every fight-end enters the phase again with the stint clock at zero, so a larva that walks in
+    // every ~16 s never lets one stint reach kRestCapMs and the pull never goes out; the sum is what caps them.
+    // lastSkirmishEntry is the runner the step's idle-ceiling pause names.
+    std::uint32_t skirmishRestMs = 0;
+    std::uint32_t joinerSkirmishes = 0;
+    std::uint32_t lastSkirmishEntry = 0;
     bool fightWipe = false;
     std::uint32_t fruitlessFights = 0;
     // What the fight itself was, latched over its ticks (the facts of the fight-end tick read nothing engaged):
@@ -6078,6 +6085,9 @@ inline void ResetStep(Run& r)
     r.fightOwnEngaged = false;
     r.fightRowEntryEngaged = false;
     r.fightJoinerOnly = false;
+    r.skirmishRestMs = 0;
+    r.joinerSkirmishes = 0;
+    r.lastSkirmishEntry = 0;
     r.fightWipe = false;
     r.fightFought = false;
     r.fightFullRead = false;
@@ -40143,6 +40153,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // wiping fights or a kill. A joiner skirmish that engaged none of the row's units is no round either
         // (joinerOnly below): a larva that walks in and runs off, again and again, is not the row's fight.
         bool fleeLive = false;
+        bool skirmishEnd = false;
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -40176,6 +40187,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             bool const joinerOnly = !r.fightOwnEngaged && !r.fightRowEntryEngaged && !r.fightWipe && !wipeNow && !lost &&
                 r.fightShape.kills == 0 && allRan;
             r.fightJoinerOnly = joinerOnly;
+            skirmishEnd = joinerOnly;
+            if (joinerOnly)
+            {
+                ++r.joinerSkirmishes;
+                for (const Run::FightShape::Unit& u : r.fightShape.units)
+                    if (u.entry)
+                    {
+                        r.lastSkirmishEntry = u.entry;
+                        break;
+                    }
+            }
             // A unit of the step that runs at low health within the leash keeps the fight open while the glue's pack
             // read is pending: the party goes after it (FleeChaseTick) and the round is not spent on a fight that is
             // not over (a 1 % mob the party leaves heals to whole out of combat). Once the read answers, a live
@@ -40274,7 +40296,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fightWipe = false;
         r.fightFought = false;
         r.fightFullRead = false;
-        r.restDue = !fleeLive;
+        r.restDue = !fleeLive && (!skirmishEnd || r.skirmishRestMs < kRestCapMs);
         r.eatWaitMs = 0;
         r.restForPullMana = false; // a fight ended the hold's rest: the rest due now is an ordinary rest, not the mana line's
         r.pullGuid = 0;
@@ -40404,10 +40426,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A hold still active at the ceiling names what it waits for: without it the pause says only the step and the
         // time, and the unit or spawn that never went down is what a human needs (.bot run resume / skip).
         std::string const hold = StepFightHolds(r, f) ? StepFightHoldNote(r, f) : std::string();
-        Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s->kind) + ") took more than " +
+        std::string reason = "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s->kind) + ") took more than " +
             std::to_string(StepIdleCapMs(*s) / 1000) + " s out of combat" +
             (unattackable.empty() ? std::string() : "; " + unattackable) +
-            (hold.empty() ? std::string() : "; " + hold));
+            (hold.empty() ? std::string() : "; " + hold);
+        if (r.joinerSkirmishes > 0)
+            reason += "; joiner skirmishes " + std::to_string(r.joinerSkirmishes) + " (last: " +
+                std::to_string(r.lastSkirmishEntry) + " ran off)";
+        Pause(r, reason);
         return order;
     }
 
@@ -40487,10 +40513,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         if (restRow)
             r.restRowMs += dt; // the row's own clock: a meal hold it starts counts into the same 60 s
+        if (r.joinerSkirmishes > 0)
+            r.skirmishRestMs += dt; // the step's summed skirmish rest: the stint clock starts over at every fight-end
         if (r.restForEating)
             r.eatWaitMs += dt;
         // The row's cap, not the stint's: a rest row that spent its 60 s and then saw someone eat does not rest again.
-        bool const capHit = restRow ? r.restRowMs >= kRestCapMs : r.phaseMs >= kRestCapMs;
+        // Off a rest row the skirmish sum caps it too, so a larva that ends each stint early cannot hold the step.
+        bool const capHit = restRow ? r.restRowMs >= kRestCapMs
+                                    : std::max(r.phaseMs, r.skirmishRestMs) >= kRestCapMs;
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
