@@ -1356,6 +1356,7 @@ constexpr std::uint32_t kReviveBringTries = 2;
 // teleport), and otherwise waits for the pack, then pauses naming it.
 constexpr float kRezBodyClearYd = 22.0f;
 constexpr std::size_t kRezBodyScanMax = 5; // ... the dead bodies one read covers (a party's; a bigger list is a wipe's)
+constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a body outside the lead's map object
 constexpr float kRegroupWalkYdPerS = 3.0f;        // the regroup's gather ceiling allows this pace (fights on the way)
 constexpr std::uint32_t kRegroupGatherMaxMs = 180000; // ... from the farthest walker, up to this long
 
@@ -22907,7 +22908,6 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 //   would revive the body on the spot, and the nearby dead are still released; once the tries are spent the old revive goes on
 //   (a death loop there ends in its pause).
 // Returns true when a rescue was named this tick.
-constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a body outside the lead's map object
 
 // The dead members the far-body rescue owns right now (FarGhostRaise names them, and the party's own revive stays off
 // them until the rescue's tries are spent): a bot-only party (a member slot the run could not read counts as a possible
