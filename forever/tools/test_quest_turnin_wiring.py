@@ -56,13 +56,14 @@ class QuestTurnInWiring(unittest.TestCase):
         # the no-choice path of CanRewardWithChoice is the status check, which has no inventory check in it
         self.assertNotIn("CanRewardWithChoice", act)
 
-    def test_store_helper_runs_the_cores_inventory_check(self):
+    def test_store_helper_runs_one_combined_inventory_check(self):
         helper = body(HELPERS, "inline bool CanStoreReward(")
-        # both paths go through the overload that checks the fixed items (the plain CanRewardQuest(quest, msg) is the
-        # status check, with no inventory check in it)
-        self.assertIn("if (quest->GetRewChoiceItemsCount() == 0)", helper)
-        self.assertIn("CanRewardQuest(quest, LootItemType::Item, 0, msg)", helper)
-        self.assertIn("CanRewardQuest(quest, LootItemType::Item, quest->RewardChoiceItemId[rewardIndex], msg)", helper)
+        # ONE call over the chosen choice and every fixed reward: the core carries one destination set across both, so
+        # two rewards cannot each pass against the same last free slot. The plain CanRewardQuest(quest, msg) is the
+        # status check, with no inventory check in it, and a check per reward would let them compete for one slot.
+        self.assertEqual(helper.count("CanRewardQuest("), 1)
+        self.assertIn("CanRewardQuest(quest, LootItemType::Item, rewardItemId, msg)", helper)
+        self.assertIn("RewardChoiceItemId[rewardIndex]", helper)
         self.assertNotIn("CanRewardQuest(quest, msg)", helper)
 
 

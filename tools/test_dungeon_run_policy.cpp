@@ -70371,11 +70371,15 @@ static void TestQuestNpcMissingPauses()
 }
 
 // A quest every living bot has rewarded already is not handed in again: a resume after a hand-in (which zeroes the
-// row's own count) or a player who did the quest leaves nothing to turn in, so the row goes on instead of pausing.
-static void TestQuestRewardedForEveryBotSkips()
+// row's own count) or a player who did the quest leaves nothing to turn in. A row without a door then goes on at once.
+static void TestQuestRewardedForEveryBotSkipsWithoutDoor()
 {
     DungeonPlan plan;
-    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    PlanStep row = QuestRow(1);
+    row.door = 0;
+    row.objectState = 0;
+    CHECK(ai::NormalizePlanStep(row) == ai::PlanStepRefusal::None);
+    plan.steps = {row, Step(PlanStepKind::Rest)};
     Run r = Start(&plan);
     Facts f = QuestParty();
     CHECK(Tick(r, f) == "hold");
@@ -70384,6 +70388,50 @@ static void TestQuestRewardedForEveryBotSkips()
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.step == 1);
     CHECK(r.note.find("rewarded for every living party bot already") != std::string::npos);
+}
+
+// The same log fact on a row that gates a door does not cut its wait: the hand-in may have landed with the door's read
+// wrong (shut here), so a resumed row still proves the door open before the next step walks through it.
+static void TestQuestRewardedForEveryBotStillWaitsForDoor()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    f.carrier.clear();
+    f.questAllRewarded = true;
+    f.objectState = 0; // read, still shut
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 0 && r.phase == Phase::Wait);
+    CHECK(r.note.find("waiting for object 170571") != std::string::npos);
+    CHECK(r.note.find("(state 0)") != std::string::npos);
+    CHECK(r.note.find("4295") != std::string::npos);
+    f.objectState = 1;
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.note.find("reads state 1") != std::string::npos);
+}
+
+// An all-rewarded party whose door is never read waits out the row's timeout and pauses naming the missing read; the
+// next step is not walked into a door nobody proved open.
+static void TestQuestRewardedForEveryBotUnreadDoorPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    f.carrier.clear();
+    f.questAllRewarded = true; // objectState stays -1: no read
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 0 && r.phase == Phase::Wait);
+    for (std::uint32_t ms = 0; ms < 180000 && r.state == State::Running; ms += 1000)
+        Tick(r, f, 1000);
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+    CHECK(r.note.find("not found near its point") != std::string::npos);
+    CHECK(r.note.find("did not open") != std::string::npos);
 }
 
 // The same log fact after this run's own turn-ins does not cut a closed door's wait short: the door is still the row's work.
@@ -72056,7 +72104,9 @@ int main()
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();
     TestQuestNpcMissingPauses();
-    TestQuestRewardedForEveryBotSkips();
+    TestQuestRewardedForEveryBotSkipsWithoutDoor();
+    TestQuestRewardedForEveryBotStillWaitsForDoor();
+    TestQuestRewardedForEveryBotUnreadDoorPauses();
     TestQuestRewardedAfterTurnInsStillWaitsForDoor();
     TestQuestDoorNeverOpensPauses();
     std::cout << "test_dungeon_run_policy: ok\n";

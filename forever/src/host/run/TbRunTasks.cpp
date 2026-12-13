@@ -748,8 +748,9 @@ ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
         return ActFailed("not-ready", "Quest " + std::to_string(questId) + " is not ready to turn in" +
             (needs.empty() ? std::string(" (its objectives are not complete)") : ": it needs " + needs) + ".");
     }
-    // The bag room the hand-in needs, checked before the quest is completed: the fixed rewards always (the core's
-    // RewardQuest skips one it cannot store), and the first choice the bot can store when the quest offers choices.
+    // The bag room the hand-in needs, checked before the quest is completed and for the chosen choice AND every fixed
+    // reward together (the core's RewardQuest stores the fixed items one by one and skips any it cannot store, so a
+    // check per reward would let two rewards each pass against the same last free slot). No choice fits: refused.
     uint32_t choice = 0;
     if (quest->GetRewChoiceItemsCount() > 0)
     {

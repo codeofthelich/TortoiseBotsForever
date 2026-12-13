@@ -28681,6 +28681,30 @@ inline std::uint32_t QuestVendorShare(const PlanStep& s, std::uint32_t cycle)
     return s.vendorCount / s.param + (cycle < s.vendorCount % s.param ? 1u : 0u);
 }
 
+// The door a quest row gates: the row is done only once the door reads the wanted state, whatever its turn-ins did
+// (`after` names them in the notes). A door read that never comes pauses naming what was read, so the next step never
+// walks into a door nobody proved open.
+inline void QuestDoorWait(Run& r, const Facts& f, const PlanStep& s, const std::string& what, const std::string& after)
+{
+    if (r.phase != Phase::Wait)
+        EnterPhase(r, Phase::Wait);
+    if (f.objectState >= 0 && std::uint32_t(f.objectState) == s.objectState)
+    {
+        NextStep(r, what + ": door " + std::to_string(s.door) + " reads state " + std::to_string(s.objectState) + " " + after);
+        return;
+    }
+    if (r.phaseMs >= s.timeoutS * 1000)
+    {
+        Pause(r, what + ": waited " + std::to_string(s.timeoutS) + " s for object " + std::to_string(s.door) +
+            (f.objectState < 0 ? " (not found near its point)" : " (state " + std::to_string(f.objectState) + ")") +
+            " " + after + ": it did not open");
+        return;
+    }
+    r.note = "waiting for object " + std::to_string(s.door) + " " + after + " (state " +
+        (f.objectState < 0 ? std::string("not found") : std::to_string(f.objectState)) + ", wants " +
+        std::to_string(s.objectState) + ")";
+}
+
 // quest: the run's own quest hand-in (the Blackrock Depths bar door: Rocknot's Ale 4295, three turn-ins). The lead
 // bot's party is held passive once (no auto-attack, no AoE, no pull: the vendor and the bar's patrons are never
 // attacked), then for each of the row's `param` turn-ins: the bot that can still take or hand in the quest (the lead
@@ -28690,7 +28714,8 @@ inline std::uint32_t QuestVendorShare(const PlanStep& s, std::uint32_t cycle)
 // pauses naming the state it read when it never does. A vendor out of stock is retried every kQuestStockRetryMs and
 // pauses past kQuestStockCapMs; an NPC nobody finds pauses with the order's own refusal. The party's quest log is the
 // done check: a row whose turn-ins are not reached again after a resume skips the quest when every living bot already
-// has it rewarded.
+// has it rewarded - and still waits on its door, since a hand-in that already went through says nothing about the door
+// the next step has to pass.
 inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
     std::string const what = "quest " + std::to_string(s.item) + " at " + std::to_string(s.entry);
@@ -28719,26 +28744,8 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
             NextStep(r, what + ": " + std::to_string(q.cycle) + (q.cycle == 1 ? " turn-in" : " turn-ins") + " done");
             return;
         }
-        if (r.phase != Phase::Wait)
-            EnterPhase(r, Phase::Wait);
-        if (f.objectState >= 0 && std::uint32_t(f.objectState) == s.objectState)
-        {
-            NextStep(r, what + ": door " + std::to_string(s.door) + " reads state " + std::to_string(s.objectState) +
-                " after " + std::to_string(q.cycle) + (q.cycle == 1 ? " turn-in" : " turn-ins"));
-            return;
-        }
-        if (r.phaseMs >= s.timeoutS * 1000)
-        {
-            Pause(r, "waited " + std::to_string(s.timeoutS) + " s for object " + std::to_string(s.door) +
-                (f.objectState < 0 ? " (not found near its point)" : " (state " + std::to_string(f.objectState) + ")") +
-                " after " + std::to_string(q.cycle) + (q.cycle == 1 ? " turn-in" : " turn-ins") + " of quest " +
-                std::to_string(s.item) + ": it did not open");
-            return;
-        }
-        r.note = "waiting for object " + std::to_string(s.door) + " after " + std::to_string(q.cycle) +
-            (q.cycle == 1 ? " turn-in" : " turn-ins") + " (state " +
-            (f.objectState < 0 ? std::string("not found") : std::to_string(f.objectState)) + ", wants " +
-            std::to_string(s.objectState) + ")";
+        QuestDoorWait(r, f, s, what,
+            "after " + std::to_string(q.cycle) + (q.cycle == 1 ? " turn-in" : " turn-ins"));
         return;
     }
     // The party is held passive for the row: no bot starts an attack, casts an AoE or pulls anything while the errand
@@ -28783,10 +28790,17 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
     {
         // The party's own quest log says the errand is over: every living bot has the quest rewarded. The turn-in count
         // above is only this run's; a resume (ResetStep zeroes it) or a player who did the quest leaves the row with
-        // nothing to hand in, so it goes on instead of pausing.
+        // nothing to hand in, so it goes on instead of pausing. Its door still gates it: the last hand-in may have gone
+        // through with the door's read failed or wrong, and the step after must not walk into a door shut on it.
         if (f.questAllRewarded)
         {
-            NextStep(r, what + ": quest " + std::to_string(s.item) + " is rewarded for every living party bot already: nothing to turn in");
+            if (!s.door)
+            {
+                NextStep(r, what + ": quest " + std::to_string(s.item) +
+                    " is rewarded for every living party bot already: nothing to turn in");
+                return;
+            }
+            QuestDoorWait(r, f, s, what, "after every living party bot already had quest " + std::to_string(s.item) + " rewarded");
             return;
         }
         r.note = what + ": waiting for a party bot that can take the quest";

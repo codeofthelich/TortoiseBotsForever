@@ -236,18 +236,21 @@ inline bool CanRewardWithChoice(Player* bot, Quest const* quest, uint32 rewardIn
     return bot->CanRewardQuest(quest, LootItemType::Item, quest->RewardChoiceItemId[rewardIndex], msg);
 }
 
-// The bag room the hand-in's rewards need (the core's own inventory check): every fixed reward, and the picked choice
-// when the quest offers choices. RewardQuest skips a fixed item it cannot store, so this runs before the quest is
-// completed, not after.
+// The bag room the hand-in's rewards need together (the core's own inventory check, one destination set across every
+// reward, so two rewards cannot each fit the same last slot): every fixed reward, and the picked choice when the quest
+// offers choices. RewardQuest skips a fixed item it cannot store, so this runs before the quest is completed, not after.
 inline bool CanStoreReward(Player* bot, Quest const* quest, uint32 rewardIndex, bool msg)
 {
     if (!bot || !quest)
         return false;
-    if (quest->GetRewChoiceItemsCount() == 0)
-        return bot->CanRewardQuest(quest, LootItemType::Item, 0, msg);
-    if (rewardIndex >= quest->GetRewChoiceItemsCount())
-        return false;
-    return bot->CanRewardQuest(quest, LootItemType::Item, quest->RewardChoiceItemId[rewardIndex], msg);
+    uint32 rewardItemId = 0;
+    if (quest->GetRewChoiceItemsCount() > 0)
+    {
+        if (rewardIndex >= quest->GetRewChoiceItemsCount())
+            return false;
+        rewardItemId = quest->RewardChoiceItemId[rewardIndex];
+    }
+    return bot->CanRewardQuest(quest, LootItemType::Item, rewardItemId, msg);
 }
 
 inline void RewardDirect(Player* bot, Quest const* quest, uint32 rewardIndex, WorldObject* questGiver, bool announce)
