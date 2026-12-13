@@ -46,7 +46,7 @@ class CastEventWiringTest(unittest.TestCase):
         self.assertIn("castEvents", self.spells[self.spells.rindex("if (", 0, note):note])
 
     def test_no_other_count_site_in_the_cast_overloads(self):
-        self.assertEqual(self.spells.count("NoteCastEvent(pSpellInfo,"), 2)
+        self.assertEqual(self.spells.count("NoteCastEvent(pSpellInfo,"), 3)  # the unit, game object and x,y,z overloads
 
     def test_target_kind_is_decided_from_the_spell_and_interactions_are_skipped(self):
         body = self.spells[self.spells.index("void PlayerbotAI::NoteCastEvent"):self.spells.index("void PlayerbotAI::TickCastEvents")]

@@ -4,6 +4,7 @@
 #include "Value.h"
 #include "AiObject.h"
 #include "AiObject.h"
+#include "QueueProvenance.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/playerbotDefs.h"
@@ -13,6 +14,7 @@ class Unit;
 namespace ai
 {
     class NextAction;
+    class Trigger;
     template<class T> class Value;
 }
 
@@ -97,6 +99,12 @@ namespace ai
         virtual NextAction** getPrerequisites() { return NULL; }
         virtual NextAction** getAlternatives() { return NULL; }
         virtual NextAction** getContinuers() { return NULL; }
+        // The engine queues a node's alternatives after an impossible or failed
+        // action, and execution can refuse a cast that passed the probe (a
+        // moving bot without a real player master needs a turn first). An
+        // action whose fallback would break a rule in that state stands it down
+        // here (the raid Howl never walks the Hamstring alternative).
+        virtual bool isAlternativeAllowed() { return true; }
         virtual ActionThreatType getThreatType() { return ActionThreatType::ACTION_THREAT_NONE; }
         virtual ActionThreatType GetThreatType() { return getThreatType(); }
         void Update() {}  //Nonfunctional see AiObjectContext::Update() to enable.
@@ -224,14 +232,16 @@ namespace ai
 	class ActionBasket
 	{
 	public:
-        ActionBasket(ActionNode* action, float relevance, bool skipPrerequisites, const Event& event) :
-          action(action), relevance(relevance), skipPrerequisites(skipPrerequisites), event(event) {
-            created = time(0);
-        }
+        ActionBasket(ActionNode* action, float relevance, bool skipPrerequisites, const Event& event,
+                     Origin origin, uint32_t createdMs, uint32_t createdTick, Trigger* source = nullptr) :
+          action(action), relevance(relevance), skipPrerequisites(skipPrerequisites), event(event),
+          origin(origin), source(source), createdMs(createdMs), createdTick(createdTick), lastSeenTick(createdTick) {}
         virtual ~ActionBasket(void) {}
 	public:
 		float getRelevance() {return relevance;}
 		ActionNode* getAction() {return action;}
+        // The entry's identity for a push record (Queue::MarkLoan): stable across a fold's freed address.
+        uint64_t getEntryId() const { return entryId; }
         Event getEvent() { return event; }
         bool isSkipPrerequisites() { return skipPrerequisites; }
         void clearSkipPrerequisites() { skipPrerequisites = false; }
@@ -241,13 +251,70 @@ namespace ai
         void AmendRelevance(float k) {relevance *= k; }
         void setRelevance(float relevance) { this->relevance = relevance; }
         void setEvent(Event event) { this->event = event; }
-        bool isExpired(time_t secs) { return time(0) - created >= secs; }
+        Origin getOrigin() const { return origin; }
+        Trigger* getSource() const { return source; }
+        uint32_t getCreatedTick() const { return createdTick; }
+        uint32_t getCreatedMs() const { return createdMs; }
+        // A chain request that takes over a trigger/default entry starts the expiry clock from its own request time.
+        void setCreatedMs(uint32_t ms) { createdMs = ms; }
+        uint32_t getLastSeenTick() const { return lastSeenTick; }
+        // A trigger/default request that outranks a chain-owned entry lends its relevance and event only while it keeps
+        // re-pushing; the chain's own are kept aside and put back by restoreLent() (Engine::RevalidateQueue).
+        // A loan is good for the tick that lent it (lentTick): a later tick's first push or the revalidation sweep ends it.
+        void lend(float lentRelevance, const Event& lentEvent, uint32_t tick)
+        {
+            if (!lent) { ownRelevance = relevance; ownEvent = event; lent = true; }
+            relevance = lentRelevance;
+            event = lentEvent;
+            lentTick = tick;
+        }
+        // A request that does not lend (chain, command, explicit) merging into a lent entry updates what it falls back to.
+        void noteOwnRequest(float ownRel, const Event& ownEv)
+        {
+            if (lent && ownRelevance < ownRel) { ownRelevance = ownRel; ownEvent = ownEv; }
+        }
+        // A request pushed from a lent entry is borrowed: it carries the fallback (the chain's own rank and event) it
+        // stands for, and only that may update a destination entry's saved state, never the borrowed rank and event.
+        void setBorrowed(float fallbackRel, const Event& fallbackEv) { borrowed = true; fallbackRelevance = fallbackRel; fallbackEvent = fallbackEv; }
+        bool isBorrowed() const { return borrowed; }
+        float getFallbackRelevance() const { return fallbackRelevance; }
+        Event getFallbackEvent() const { return fallbackEvent; }
+        bool isLent() const { return lent; }
+        float getOwnRelevance() const { return ownRelevance; }
+        Event getOwnEvent() const { return ownEvent; }
+        // The requeue of a lent entry (a prerequisite retry) carries the same loan: the chain's own state comes back
+        // with the lender's tick, so a retry never turns the loan into the entry's own rank and event.
+        void markLoan(float own, const Event& ownEv, uint32_t tick)
+        {
+            lent = true; ownRelevance = own; ownEvent = ownEv; lentTick = tick;
+        }
+        uint32_t getLentTick() const { return lentTick; }
+        void restoreLent() { if (lent) { relevance = ownRelevance; event = ownEvent; lent = false; } }
+        // The entry's owner replaced the loan: keep the owner's relevance and event, drop the snapshot.
+        void clearLent() { lent = false; }
+        // A higher-relevance request owns the entry's provenance, as if it had been pushed first.
+        void setOrigin(Origin origin, Trigger* source) { this->origin = origin; this->source = source; }
+        // A fresh request re-observes the entry, but expiry stays the original entry's hard cap.
+        void setLastSeenTick(uint32_t tick) { if (tick > lastSeenTick) lastSeenTick = tick; }
+        bool isExpired(uint32_t nowMs, uint32_t msecs) const { return BasketExpired(createdMs, nowMs, msecs); }
 	private:
 		ActionNode* action;
 		float relevance;
         bool skipPrerequisites;
         Event event;
-        time_t created;
+        Origin origin;
+        Trigger* source;              // Trigger origin only; NULL otherwise
+        uint32_t createdMs;           // expiry clock (WorldTimer::getMSTime())
+        uint32_t createdTick;         // engine tick when first queued
+        uint32_t lastSeenTick;        // last tick a fresh request re-observed it
+        bool lent = false;            // relevance/event are borrowed from a trigger/default refresh of a chain-owned entry
+        bool borrowed = false;        // pushed from a lent entry; fallbackRelevance/fallbackEvent are the chain's own
+        float fallbackRelevance = 0.0f;
+        Event fallbackEvent;
+        uint32_t lentTick = 0;        // the engine tick that lent them
+        float ownRelevance = 0.0f;    // the chain's own, restored when the lender stops re-pushing
+        Event ownEvent;
+        uint64_t entryId = NextEntryId();  // identity for a push record, which must survive a fold freeing the entry
 	};
 }
 

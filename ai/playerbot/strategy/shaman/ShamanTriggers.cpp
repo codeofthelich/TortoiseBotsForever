@@ -86,7 +86,8 @@ namespace
             if (ai->HasStrategy(manual, BotState::BOT_STATE_COMBAT))
                 return false;
         }
-        std::string stored = ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", TotemOrderKey(1))->Get();
+        std::string const stored = NormalizeSavedTotemOrder(1,
+            ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", TotemOrderKey(1))->Get());
         return stored.empty() || stored == "auto";
     }
 }
@@ -157,8 +158,8 @@ bool TankStrengthOfEarthTrigger::IsActive()
         ai->HasStrategy("totem earth tremor", BotState::BOT_STATE_COMBAT))
         return false;
 
-    std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0));
-    std::string ordered = OrderedTotemForSlot(stored);
+    std::string const stored = NormalizeSavedTotemOrder(0, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0)));
+    std::string const ordered = OrderedTotemForSlot(0, stored);
     if (!ordered.empty())
     {
         if (ordered != "strength of earth totem")
@@ -304,15 +305,13 @@ bool TotemicSlamTrigger::IsActive()
     Unit* target = AI_VALUE(Unit*, "current target");
     if (!target || AI_VALUE2(float, "distance", "current target") > ATTACK_DISTANCE)
         return false;
-    // Damage-and-slow filler: fire only while both strikes cool down, so it
-    // never steals the GCD from Stormstrike or Lightning Strike.
-    if (!ai->HasSpell("stormstrike") || !ai->HasSpell("lightning strike"))
+    // Damage-and-slow filler: fire only while Stormstrike cools down, so it
+    // never steals the GCD from the strike. Lightning Strike has no Forever
+    // spell, so only Stormstrike gates the row.
+    if (!ai->HasSpell("stormstrike"))
         return true;
     uint32 stormstrike = AI_VALUE2(uint32, "spell id", "stormstrike");
-    uint32 strike = AI_VALUE2(uint32, "spell id", "lightning strike");
-    bool strikesReady = (!stormstrike || sServerFacade.IsSpellReady(bot, stormstrike)) ||
-        (!strike || sServerFacade.IsSpellReady(bot, strike));
-    return !strikesReady;
+    return stormstrike && !sServerFacade.IsSpellReady(bot, stormstrike);
 }
 
 bool TankMagmaTrigger::IsActive()

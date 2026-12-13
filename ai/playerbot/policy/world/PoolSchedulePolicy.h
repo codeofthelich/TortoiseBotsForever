@@ -573,13 +573,14 @@ inline bool PoolDueOffline(PoolBotState const& bot, std::int64_t nowMs, std::vec
 }
 
 // Whether the pool scheduler should start on its own once the world is up: the module and pool must be enabled, no
-// startup reset may be blocking it, a positive online target must be configured, and the operator must not have
-// stopped it during this run.
+// startup reset may be blocking it, a purge must not have retired the pool (`purgePaused`), a positive online target
+// must be configured, and the operator must not have stopped it during this run.
 struct PoolAutoStartInput
 {
     bool moduleEnabled = false;
     bool poolEnabled = false;
     bool poolAvailable = false;
+    bool purgePaused = false;
     std::uint32_t targetOnline = 0;
     bool operatorStopped = false;
     bool running = false;
@@ -588,7 +589,7 @@ struct PoolAutoStartInput
 
 inline bool PoolShouldAutoStart(PoolAutoStartInput const& in)
 {
-    return in.moduleEnabled && in.poolEnabled && in.poolAvailable && in.targetOnline > 0
+    return in.moduleEnabled && in.poolEnabled && in.poolAvailable && !in.purgePaused && in.targetOnline > 0
         && !in.operatorStopped && !in.running && !in.stopping;
 }
 

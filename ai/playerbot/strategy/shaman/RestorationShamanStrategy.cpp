@@ -67,6 +67,17 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
     // in the base ShamanStrategy stay: stopping a cast saves more than it
     // costs.
 
+    // Nature's Swiftness emergency chain: pop it on a critically wounded
+    // ally, then spend the aura on the instant Healing Wave. When NS is
+    // spent or on cooldown the cast is refused, so the queue falls through
+    // to the ordinary critical heal rows below.
+    triggers.push_back(new TriggerNode(
+        "party member critical health",
+        NextAction::array(0, new NextAction("nature's swiftness", ACTION_CRITICAL_HEAL + 4), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "nature's swiftness active",
+        NextAction::array(0, new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 3), NULL)));
 
     triggers.push_back(new TriggerNode(
         "critical health",
@@ -75,10 +86,6 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
     triggers.push_back(new TriggerNode(
         "party member critical health",
         NextAction::array(0, new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "spirit link on party tank",
-        NextAction::array(0, new NextAction("spirit link on party tank", ACTION_CRITICAL_HEAL + 2), NULL)));
 
     triggers.push_back(new TriggerNode(
         "low health",
@@ -381,17 +388,13 @@ void RestorationShamanTotemsStrategy::InitCombatTriggers(std::list<TriggerNode*>
         NextAction::array(0, new NextAction("grounding totem", ACTION_HIGH + 2), NULL)));
 
     // Air/water by subgroup (the "air totem"/"water totem" triggers pick by
-    // census: melee -> windfury, casters -> tranquil/grace air; mana users
-    // -> mana spring). Both rows queued: the wrong one goes USELESS on its
+    // census: melee -> windfury, casters -> grace of air; mana users ->
+    // mana spring). Both rows queued: the wrong one goes USELESS on its
     // trigger and the engine falls through to the right one. Reactive rows
     // below keep their slots' priority.
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",
@@ -453,10 +456,6 @@ void RestorationShamanTotemsStrategy::InitNonCombatTriggers(std::list<TriggerNod
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",

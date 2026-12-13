@@ -256,6 +256,153 @@ namespace ai
         return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= standingYd + std::max(0.0f, reachYd);
     }
 
+    // The walk back's bookkeeping per member (one table per map thread): the unit it was walked back from (no pick and no reach
+    // toward it for kFightTetherTargetHoldMs: a unit it could only shoot from outside the bound would send it out again, and back),
+    // and the headway of its walks (a walk that brings it no closer heads straight for the reference's spot, then gives the member
+    // to its own movement a while).
+    struct FightTetherWalkState
+    {
+        std::uint64_t targetKey = 0;
+        bool holdOn = false;           // explicit flags with a start time, so an unset deadline never reads as active on a high clock
+        std::uint32_t holdStartMs = 0;
+        bool backoffOn = false;
+        std::uint32_t backoffStartMs = 0;
+        bool walkedOn = false;
+        std::uint32_t lastWalkMs = 0;
+        float lastDist = 0.0f;
+        unsigned noHeadway = 0;
+    };
+
+    enum class FightTetherGate : std::uint8_t { Inside, BackedOff, Throttled, Go };
+
+    // Whether a walk back may be made this tick: not while the member is inside the bound (the headway count starts over), not
+    // during a backoff, and not within kFightTetherWalkBackMs of its last walk (one walk per member per that time, no count: it
+    // fires every time the member is past the bound).
+    inline FightTetherGate FightTetherSuperviseGate(FightTetherWalkState& s, bool outside, std::uint32_t now)
+    {
+        if (!outside)
+        {
+            s.noHeadway = 0;
+            s.lastDist = 0.0f;
+            return FightTetherGate::Inside;
+        }
+        if (s.backoffOn)
+        {
+            if (now - s.backoffStartMs < kFightTetherBackoffMs)
+                return FightTetherGate::BackedOff;
+            s.backoffOn = false;
+        }
+        if (s.walkedOn && now - s.lastWalkMs < kFightTetherWalkBackMs)
+            return FightTetherGate::Throttled;
+        return FightTetherGate::Go;
+    }
+
+    // Walks with no headway (a wall or another floor between) go straight to the reference's own spot, a point the navmesh knows.
+    inline bool FightTetherWalkDirect(FightTetherWalkState const& s)
+    {
+        return s.noHeadway >= kFightTetherDirectAfterWalks;
+    }
+
+    // The distance a walk back's headway is measured on: from the member to the spot the walk heads for (FightTetherReference).
+    inline float FightTetherHeadwayDist(FightTether const& t, FightTetherMember const& m)
+    {
+        float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+        FightTetherReference(t, m, rx, ry, rz);
+        return FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
+    }
+
+    // The headway of one walk: true with the walk made (the throttle stamped for it), false when the member made no headway for
+    // kFightTetherNoHeadwayWalks walks and is given to its own movement for a while (the count cleared, the backoff armed).
+    inline bool FightTetherNoteWalkHeadway(FightTetherWalkState& s, float dist, std::uint32_t now)
+    {
+        if (s.lastDist > 0.0f && dist > s.lastDist - kFightTetherHeadwayYd)
+            ++s.noHeadway;
+        else
+            s.noHeadway = 0;
+        s.lastDist = dist;
+        if (s.noHeadway >= kFightTetherNoHeadwayWalks)
+        {
+            s.noHeadway = 0;
+            s.lastDist = 0.0f;
+            s.backoffOn = true;
+            s.backoffStartMs = now;
+            return false;
+        }
+        s.walkedOn = true;
+        s.lastWalkMs = now;
+        return true;
+    }
+
+    // The unit the member fights or was just walked back from: no pick and no reach toward it for kFightTetherTargetHoldMs.
+    inline void FightTetherHoldTarget(FightTetherWalkState& s, std::uint64_t key, std::uint32_t now)
+    {
+        s.targetKey = key;
+        s.holdOn = true;
+        s.holdStartMs = now;
+    }
+
+    // Whether the member is still held off the unit `key`: not for another unit, not once the hold ran its kFightTetherTargetHoldMs
+    // (cleared here), and not when it can shoot (or hit) the unit where it stands: then it is no reason to move, and the unit it
+    // shares with the tank is its pick again. `shootableHere` is asked only once the hold is live for the unit: a hold that is over
+    // costs no sight ray.
+    template <class ShootableHere>
+    inline bool FightTetherTargetHeld(FightTetherWalkState& s, std::uint64_t key, std::uint32_t now, ShootableHere const& shootableHere)
+    {
+        if (!s.holdOn || s.targetKey != key)
+            return false;
+        if (now - s.holdStartMs >= kFightTetherTargetHoldMs)
+        {
+            s.holdOn = false;
+            return false;
+        }
+        return !shootableHere();
+    }
+
+    // The same for a value computed up front.
+    inline bool FightTetherTargetHeld(FightTetherWalkState& s, std::uint64_t key, std::uint32_t now, bool shootableHere)
+    {
+        return FightTetherTargetHeld(s, key, now, [shootableHere] { return shootableHere; });
+    }
+
+    // The facts of the run read (TbRun.cpp FightTetherOfMember), each read by the glue where its lookup lives.
+    struct FightTetherRunFacts
+    {
+        bool isLead = false;        // the tank (the lead bot) is the anchor, never tethered
+        bool playerLed = false;     // a player-led run is not the bot-only run the tether is for
+        bool reviveBring = false;   // the run is bringing the member back: it is on the run's own walk
+        bool runningBack = false;
+        bool losKeepsHold = false;
+        bool tacticsOwnMove = false; // a boss tactic's movement owns the member's moves
+        bool surfacing = false;      // a breath surfacing owns them too
+        bool hasGroup = false;
+        bool allBots = false;        // a party with a real player in it is no bot-only run
+        bool leadOnMap = false;      // the lead, in the world on the member's map
+        bool memberInCombat = false;
+        bool leadAlive = false;
+        bool leadInCombat = false;
+    };
+
+    // Whether the tether holds this member at all: a running bot-only dungeon party with its lead on the member's map, and a fight
+    // under way (the lead bot or the member in combat; the run's own tick is a second old). A member whose moves the run or a
+    // tactic already owns is left alone.
+    inline bool FightTetherRunApplies(FightTetherRunFacts const& f)
+    {
+        if (f.isLead || f.playerLed || f.reviveBring || f.runningBack || f.losKeepsHold)
+            return false;
+        if (f.tacticsOwnMove || f.surfacing)
+            return false;
+        if (!f.hasGroup || !f.allBots || !f.leadOnMap)
+            return false;
+        return f.memberInCombat || (f.leadAlive && f.leadInCombat);
+    }
+
+    // The anchor of a stand pull: the stand while the leash holds the stand's fight, not once the tank's hold on it was released (no
+    // unit came to the stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run keeps it.
+    inline bool FightTetherAnchorIsStand(bool leashOn, bool tankReleased)
+    {
+        return leashOn && !tankReleased;
+    }
+
     // The flat distance from a point move's destination to the point the leash or the tether sent. Only x and y are compared: the
     // core snaps the final destination's height to the ground while a leash point's height is a blend of the member's and the edge's
     // (StandPullLeashWalkBack), so on a ramp the two heights differ by more than the tolerance and say nothing about the walk.

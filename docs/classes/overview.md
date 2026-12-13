@@ -118,7 +118,7 @@ Per bot, use [`.bot behavior <bot|party|raid> offheal|offdps <on|off>`](../play/
 
 ### Spell Downranking
 
-Healing bots pick the lowest spell rank that covers the target's missing health, to save mana. Full ranks are used at or below critical health (`CriticalHealth`, 20% default). Some lines never downrank: heal-over-time spells, shields, area heals, and cooldown heals.
+Healing bots pick the lowest spell rank that covers the target's missing health, to save mana, and never a rank the healer cannot pay: when the top rank is unaffordable, the line is cast at the most expensive rank the mana covers instead of being skipped for a lower-level spell. A priest therefore keeps casting *Heal* at its affordable rank (party or self) rather than switching to *Lesser Heal* while any *Heal* rank is payable; *Lesser Heal* is only the fallback below the cheapest *Heal* rank. Full ranks are used at or below critical health (`CriticalHealth`, 20% default). Some lines never downrank: heal-over-time spells, shields, area heals, and cooldown heals.
 
 ### Healer Positioning
 

@@ -7,7 +7,11 @@
 #include "Player.h"
 #include "WorldSession.h"
 
-#include "host/run/TbRunTasks.h"
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+namespace TortoiseBots { namespace run { namespace tasks {
+bool SendGameObjectUse(Player* bot, GameObject* go);   // host/run/TbRunTasks.h (kept out of this header: it reached ~556 TUs)
+} } }
+#endif
 
 namespace tbhost
 {

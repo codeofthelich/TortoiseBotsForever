@@ -64,7 +64,7 @@ class ReviveTeleportWiring(unittest.TestCase):
         # the refusal is looked at.
         body = function_body(
             self.run, r"void TeleportRevivedRefused\(RunRec& rec, Player\* lead, std::string const& order, std::string const& answer, uint32 nowMs\)")
-        self.assertIn("ai::revwater::MayReviveTeleport(sPlayerbotAIConfig.dungeonRunSwim, IsPlayerLed(rec))", body)
+        self.assertIn("ai::revwater::MayReviveTeleport(ai::DungeonRunSwimOn(lead ? lead->GetMapId() : 0u), IsPlayerLed(rec))", body)
         # The held-back note shares the rescue's throttle; an inline comparison here is a second rule to drift.
         self.assertIn("ai::revwater::NoteDue(last, nowMs)", body)
         self.assertNotIn("kBlockedNoteMs", body)
@@ -84,7 +84,7 @@ class ReviveTeleportWiring(unittest.TestCase):
 
     def test_the_gate_reads_every_condition(self):
         # The swim mode the rescue exists for, switched off by default.
-        self.assertIn("gate.swimOn = sPlayerbotAIConfig.dungeonRunSwim", self.body)
+        self.assertIn("gate.swimOn = ai::DungeonRunSwimOn(member->GetMapId())", self.body)
         # (a) post-revive run-back, on the lead's map, still in the water.
         self.assertIn("gate.runningBack = BotMgr::Instance().RunningBack(slot.guid)", self.body)
         self.assertIn("gate.sameMap = member->GetMap() == lead->GetMap()", self.body)

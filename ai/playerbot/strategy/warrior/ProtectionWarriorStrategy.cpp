@@ -175,11 +175,6 @@ void ProtectionWarriorStrategy::InitCombatTriggers(std::list<TriggerNode*>& trig
         "revenge",
         NextAction::array(0, new NextAction("revenge", ACTION_HIGH + 3), NULL)));
 
-    // The proc stays below taunt and ties Sunder; stack building is listed first.
-    triggers.push_back(new TriggerNode(
-        "improved shield slam proc",
-        NextAction::array(0, new NextAction("shield slam", ACTION_HIGH + 5), NULL)));
-
     // An assigned Patchwerk tank builds its threat lead with Shield Slam
     // whenever it can cast it, next to the generic affordable-rage row.
     triggers.push_back(new TriggerNode("patchwerk shield slam",

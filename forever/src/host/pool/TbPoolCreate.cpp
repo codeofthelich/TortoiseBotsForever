@@ -814,6 +814,11 @@ CreateStart StartJob(std::uint32_t count, LineageCreate const* lineage)
         start.message = "a pool reset is in progress or failed: nothing is created until it finishes";
         return start;
     }
+    if (Reset::PurgePaused())
+    {
+        start.message = "the pool was retired by a purge: `.tb pool start` clears the pause first";
+        return start;
+    }
     if (!Enabled())
     {
         start.message = "the pool is off: TortoiseBots.Pool.Enable = 0, or its tables are missing (see the error line)";
@@ -901,8 +906,8 @@ CreateStart RefillAtStartup(std::uint32_t targetOnline)
 {
     CreateStart start;
     // A running reset owns the pool and starts its own rebuild; one that failed leaves the pool paused until the next
-    // restart, so neither is a moment to add characters.
-    if (Reset::Active() || !Reset::PoolAvailable())
+    // restart, so neither is a moment to add characters. A purged pool stays retired (and empty) until `.tb pool start`.
+    if (Reset::Active() || !Reset::PoolAvailable() || Reset::PurgePaused())
         return start;
     if (!Enabled() || !CreatePerMinute())
         return start;
@@ -1237,6 +1242,8 @@ bool ConfirmPending(State& s, std::uint32_t diff)
 void CreateUpdate(std::uint32_t diff)
 {
     State& s = Get();
+    if (Reset::PurgePaused())
+        return;                       // a purge retired the pool: the job's claim rows wait for `.tb pool start`
     if (!s.remaining)
         return;
     if (!Reset::PoolAvailable())

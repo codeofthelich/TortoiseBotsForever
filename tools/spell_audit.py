@@ -157,7 +157,12 @@ def line_of(text, index):
 def action_names(path, rel):
     """([(spell name, 'file:line')], [(problem kind, detail)]) for one source file."""
     with open(path, encoding='utf-8', errors='replace') as handle:
-        text = strip_comments(handle.read())
+        return action_names_from_text(handle.read(), rel)
+
+
+def action_names_from_text(text, rel):
+    """action_names over source text already in memory (forever/tools/spec_audit.py reuses it)."""
+    text = strip_comments(text)
     helpers = {name: value for name, value in HELPER_DEF.findall(text)}
     found, problems = [], []
 
@@ -223,7 +228,12 @@ def strategy_sources(directory):
 
 def direct_cast_names(path, rel):
     with open(path, encoding='utf-8', errors='replace') as handle:
-        text = strip_comments(handle.read())
+        return direct_cast_names_from_text(handle.read(), rel)
+
+
+def direct_cast_names_from_text(text, rel):
+    """direct_cast_names over source text already in memory (forever/tools/spec_audit.py reuses it)."""
+    text = strip_comments(text)
     return [(m.group(1)[1:-1].lower(), '%s:%d' % (rel, line_of(text, m.start()))) for m in DIRECT_CAST.finditer(text)]
 
 

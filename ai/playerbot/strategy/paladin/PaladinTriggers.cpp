@@ -75,7 +75,7 @@ bool ProtPaladinSealTrigger::IsActive()
     Unit* const target = AI_VALUE(Unit*, "current target");
     Creature* const creature = target && target->IsCreature() ? static_cast<Creature*>(target) : nullptr;
     bool const targetIsBoss = creature &&
-        (creature->isWorldBoss() || ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+        (creature->isWorldBoss() || ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
     bool const inFiveMan = bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid();
     bool const lowMana = AI_VALUE2(uint8, "mana", "self target") < sPlayerbotAIConfig.mediumMana;
     bool const knowsWisdom = ai->HasSpell("seal of wisdom");

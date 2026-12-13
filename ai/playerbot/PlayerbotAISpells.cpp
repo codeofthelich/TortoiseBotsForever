@@ -1646,6 +1646,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
     if (spellSuccess != SPELL_CAST_OK)
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
+    if (sPlayerbotAIConfig.castEvents)
+        NoteCastEvent(pSpellInfo, nullptr);
 
     PlayAttackEmote(6);
 
@@ -1989,7 +1991,7 @@ bool PlayerbotAI::IsInterruptableSpellCasting(Unit* target, std::string spell, u
                         mechanicMask |= 1u << (mechanic - 1);
             stunImmunity.stunMechanicImmune = ai::StunMechanicImmune(mechanicMask);
             stunImmunity.boss = creature->isWorldBoss() ||
-                ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry());
+                ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry());
         }
     }
     for (size_t i = 0; i < std::min<size_t>(MAX_EFFECT_INDEX, spellInfo->GetEffects().size()) && i < ai::InterruptSpellInfo::MAX_EFFECTS; ++i)

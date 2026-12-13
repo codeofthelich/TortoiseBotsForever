@@ -52,9 +52,16 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertLess(POLICY.index("order = TickBody(r, f, dt, lines, combatForRounds);"), after)
         pull = body(POLICY, "inline void PullUnit(", "\n}\n\n// The step's pull is out")
         self.assertLess(pull.index("ArmStandLeash(r, f,"), pull.index("ArmStandTankHold(r, f,"))
-        self.assertIn("StandPullNoLosCheck(r, f, u, hop, body)", pull)
+        self.assertIn("StandPullNoLosCheck(r, f, u, hop, body, dt, order)", pull)
         self.assertLess(pull.index("StandPullNoLosCheck("), pull.index("HoldForShot(r, f, u, dt, order, hop)"))
         self.assertLess(pull.index("StandPullNoLosCheck("), pull.index('order = body ? "pull "'))
+        # #1057: the run walks the tank to the point the stand's sight needs itself, and only the pause is remembered: the sight is
+        # read on every attempt, never skipped from an earlier one's answer (a deferred pull judged on the read that goes out).
+        check = body(POLICY, "inline bool StandPullNoLosCheck(", "\n}\n\ninline ai::StandPullLeash StandLeashFor(")
+        self.assertIn("WalkTo(r, f, u.stepOffX, u.stepOffY, u.stepOffZ, false, dt, order, kStandPullStepOffArriveYd)", check)
+        self.assertIn("if (r.standNoLosPaused.count(u.guid))", check)
+        self.assertNotIn("standNoLosSeen.insert(u.guid).second)\n        return false", check)
+        self.assertIn("bool const sighted = u.losLead && fromStand <= kStandPullStepOffYd;", check)
 
     def test_the_host_lift_keeps_the_stand_hold(self):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
@@ -75,7 +82,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("order == ctx.runRec->run.standHoldSentWalk", walk)
         self.assertIn("batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);", walk)
         # ... and the host drops it at execution when the hold is no longer the run's live one, before it resets anything
-        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        run = body(ORDERS, "std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)")
         self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
         self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
         self.assertLess(run.index("StandHoldWalkLiveFor(bot, o)"), run.index("ai->Reset();"))
@@ -110,8 +117,8 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
             self.assertIn("!staleHoldWalk", loop[loop.index(errand) - 120:loop.index(errand)])
         # it runs nothing and keeps the word the run's answer relies on
         self.assertIn('staleHoldWalk ? "fail:cancelled"', loop)
-        # Run() itself still answers a stale walk through the same check
-        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        # the verb dispatch itself still answers a stale walk through the same check
+        run = body(ORDERS, "std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)")
         self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
         self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
 

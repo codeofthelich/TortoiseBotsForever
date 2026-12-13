@@ -98,6 +98,40 @@ namespace ai
             CcOwnerSparesMark(ownReadyMarkInBlast, onlyCcMarksLeft);
     }
 
+    // A CC mark standing inside an enemy area. `markProtected` is the mark's
+    // own hold state (IsCcTarget: a CC mark the party leaves alone), `inCombat`
+    // whether it has joined a fight. An untouched mark stays protected even
+    // while only CC marks are left fighting: that release ends re-CC for the
+    // fight in progress (the party kills those marks last), while a burst over
+    // an unpulled pack starts a second fight the party meant to open with its
+    // crowd control.
+    inline bool CcMarkBlocksArea(bool markProtected, bool inCombat, bool onlyCcMarksLeft)
+    {
+        return markProtected && (!inCombat || !onlyCcMarksLeft);
+    }
+
+    // A raid mark inside an enemy area: it only counts when the icon sits on a
+    // crowd-control mark the caster's own area can hit. `casterCanHit` is the
+    // caster's attack validity with that spell (WorldObject::IsValidAttackTarget),
+    // the test the core's enemy-area selector applies: a mark on an ally fails
+    // it, while an attackable neutral creature passes it, so the pack the party
+    // marks before the pull is spared even though it never turned hostile.
+    inline bool CcMarkIconHoldsArea(bool ccMark, bool casterCanHit)
+    {
+        return ccMark && casterCanHit;
+    }
+
+    // The core's enemy-area selector tests a unit as a cylinder: horizontal
+    // reach inside the radius and a height difference no bigger than the
+    // radius (WorldObjectSpellAreaTargetCheck). A marked mob on another floor
+    // stands horizontally close but can never be hit, so it must not hold a
+    // burst the whole fight while its pack stays untouched.
+    inline bool CcMarkInAreaCylinder(bool horizontallyInside, float radius, float heightDifference)
+    {
+        return horizontallyInside && radius > 0.0f &&
+            heightDifference >= -radius && heightDifference <= radius;
+    }
+
     // Single-target picks outside the target tournaments (interrupts on an
     // enemy healer: Kick, Shield Bash, Pummel, Counterspell, Hammer of
     // Justice, ...) skip a held mark like the tournaments do. They read the

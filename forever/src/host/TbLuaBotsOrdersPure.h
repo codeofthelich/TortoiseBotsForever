@@ -228,7 +228,8 @@ inline OrderPlan PlanOrder(std::string const& verb, std::string const& arg, std:
         else if (verb == "pull")
         {
             ai::PullOrderOption option;
-            if (!ai::ParsePullOrderOption(JoinWords(words), option))
+            // `stand` is a pullback's word: a plain pull walks in, so it refuses it.
+            if (!ai::ParsePullOrderOption(JoinWords(words), option) || option.stationary)
                 return Refuse(out, "bad-argument", "pull <target> [seconds 0-60] [ranged|body]");
             out.arg = run::orders::PullOptionText(option);
         }

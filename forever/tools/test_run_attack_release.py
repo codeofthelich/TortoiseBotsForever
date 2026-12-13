@@ -26,7 +26,8 @@ class AttackRelease(unittest.TestCase):
         movement = (ROOT / 'ai/playerbot/strategy/actions/MovementActions.cpp').read_text()
         pure = (ROOT / 'forever/src/host/TbOrderQueuePure.h').read_text()
         dispatch = block(orders, 'if (o.verb == "attack" || o.verb == "assist")')
-        ownership = orders[orders.index('bool const holdOrder ='):orders.index('    if (o.verb == "follow")', orders.index('bool const holdOrder ='))]
+        # The Run wrapper clears an ordinary order's hold before the verb runs (RunVerb).
+        ownership = orders[orders.index('bool const holdOrder ='):orders.index('std::string const result = RunVerb(', orders.index('bool const holdOrder ='))]
         release = block(player, 'void PlayerbotAI::EndStayForOrder()')
         active = block(player, 'bool PlayerbotAI::HasActiveMovementStrategy()')
         park = 'if (RunLeads().count(bot->GetGUID())) ' + block(orders, 'if (RunLeads().count(guid))')
@@ -89,6 +90,7 @@ bool PlayerbotAI::HasActiveMovementStrategy() ACTIVE
 void PlayerbotAI::EndStayForOrder() RELEASE
 bool CanReach(PlayerbotAI* ai) USEFUL
 std::string Dispatch(Player* bot,PlayerbotAI* ai,Player* owner,Order const& o) {
+ bool const sightOwned = false; // the doubles carry no sight hold
  OWNERSHIP
  DISPATCH
 }

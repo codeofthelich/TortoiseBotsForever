@@ -118,7 +118,7 @@ A refused `.bot` line answers `TortoiseBots: <verb>: refused <code>: <text>`.
 | Group | Examples |
 | :--- | :--- |
 | Bots and groups | `.tb login <character> [master\|free]`, `.tb logout`, `.tb group` / `.tb ungroup`, `.tb layout <leader>`, `.tb free <bot> on\|off`, `.tb status`, `.tb where <bot>` |
-| Pool and population | `.tb pool create\|start\|stop\|status\|population\|prune` |
+| Pool and population | `.tb pool create\|start\|stop\|status\|population\|prune\|purge` |
 | Auction house seller | `.tb ahbot status\|reload\|empty\|update` |
 | Dungeon plans and runs | `.tb plan list`, `.tb plan <plan> info`, `.tb plan <plan> check <character>`, `.tb plan reload`, `.tb run start\|stop\|pause\|resume\|skip\|status\|events\|list\|mode\|here` |
 | Commander bonds | `.tb commander status [<commander>]`, `.tb cmd ...`, `.tb master ...`, `.tb party ...` |
