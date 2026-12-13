@@ -14,10 +14,14 @@
 //   Rebuilding - record the generation last, clear lineage rows if that table is there, then normal creation refills.
 // A refusal before maintenance leaves the pool fully available; a failure after it keeps the pool paused and the
 // generation unrecorded, so the next start plans again from the remaining rows.
+//
+// `.tb pool purge` reuses this file: the same target facts, the same DeleteOne, but it records no generation, refills
+// nothing and leaves the pool paused across restarts until `.tb pool start`.
 #pragma once
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace TortoiseBots
 {
@@ -45,6 +49,37 @@ bool Active();
 
 // `.tb pool status`: `reset=once:<token> phase=<phase> targets=<n> applied=<generation>`.
 std::string StatusLine();
+
+// `.tb pool purge`: retiring the managed pool from a live realm. It reuses the reset's target facts and its deletion path
+// (one character per world tick, every fact re-read), never deletes an account or a character that is not a ready pool row,
+// records no generation and refills nothing. The preview reads and changes nothing; only the confirm deletes, and only after
+// the same preflight passed again.
+struct PurgeReport
+{
+    bool poolOn = false;             // false: the pool is off, and `lines` says why
+    bool clear = false;              // nothing blocks the purge (a confirm with `started` deletes from the next tick)
+    bool started = false;            // true only for a confirm that scheduled the purge
+    std::uint32_t targets = 0;       // ready pool characters that would be (or are being) deleted
+    std::uint32_t claimed = 0;       // of those, guild-claimed: a player's guild obligation, so the purge is blocked
+    std::uint32_t kept = 0;          // characters on pool accounts that are not pool rows: never touched
+    std::vector<std::string> lines;  // one per blocking fact, or the preview's summary
+};
+
+// `.tb pool purge`: the preview. It deletes nothing and stores no row (the registry's own missing-table schema guard
+// excepted); only the confirm deletes.
+PurgeReport PreviewPurge();
+
+// `.tb pool purge confirm`: the same preflight, then the pause latch is stored and the deletion is scheduled; no character is
+// deleted in this call.
+PurgeReport StartPurge();
+
+// The persisted pause: stored before a purge deletes anything, cleared only by `.tb pool start`. The startup reset, the startup
+// refill, explicit creation and the scheduler's auto-start all stay off while it is set (and while it cannot be read: fails
+// closed). A `tb_pool_state` without the pause column reads as clear, since no purge could have stored a pause there.
+bool PurgePaused();
+
+// `.tb pool start`: clears the latch; false and `why` when it could not be written.
+bool ClearPurgePause(std::string& why);
 
 } // namespace Reset
 } // namespace pool

@@ -12,7 +12,144 @@
 using namespace ai;
 
 
-void Queue::Push(ActionBasket *action)
+// Merges one request into the queue entry of the same spell: the one rule for a push and for the fold of two baskets
+// already queued (a reload that turned the school switch off leaves a spell's plain and filler baskets side by side).
+// Consumes `action` (the request basket and its node). `name` is the request's action name.
+static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
+{
+    std::string const name = action->getAction()->getName();
+    bool const lender = action->getOrigin() == Origin::Trigger || action->getOrigin() == Origin::Default;
+    // A loan lasts the tick that lent it: a request of a later tick ranks against the chain's own relevance and event,
+    // not against a stale trigger's (the trigger that is still active lends again below, with its fresh event).
+    if (basket->isLent() && basket->getLentTick() < action->getCreatedTick())
+        basket->restoreLent();
+    // A command, explicit order or chain request takes the entry against the chain's own relevance, not the transient
+    // loan's, and only when it outranks it: a request that loses leaves this tick's loan standing. A loan set below the
+    // owner (the requeue a relevance multiplier downranked) must not let a weaker request take the entry on the loan's
+    // low rank, nor a stronger one wait behind it, so owners rank against the entry's own request below. A borrowed push
+    // only lends its rank for the tick, so it keeps ranking against the visible one.
+    bool const order = IsOrderOrigin(action->getOrigin());
+    if (basket->isLent() && order && basket->getOwnRelevance() < action->getRelevance())
+        basket->restoreLent();
+    bool const owner = !lender && !action->isBorrowed();
+    float const entryRelevance = (owner && basket->isLent()) ? basket->getOwnRelevance() : basket->getRelevance();
+    bool const entryWasOrder = IsOrderOrigin(basket->getOrigin());
+    // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
+    // A borrowed request (pushed from a lent entry) records its own chain's fallback, never the borrowed rank and event.
+    if (!lender)
+    {
+        if (action->isBorrowed())
+            basket->noteOwnRequest(action->getFallbackRelevance(), action->getFallbackEvent());
+        else
+            basket->noteOwnRequest(action->getRelevance(), action->getEvent());
+    }
+    // A borrowed push reaches the entry on the lending entry's rank. That rank is no claim on an order: when the
+    // request behind the loan ranks no higher than the order, the order keeps the entry, its event and its origin.
+    bool const orderKeepsEntry = action->isBorrowed() && IsOrderOrigin(basket->getOrigin()) &&
+                                 action->getFallbackRelevance() <= basket->getRelevance();
+    if (!orderKeepsEntry && entryRelevance < action->getRelevance())
+    {
+        // A trigger or default request lends its relevance and event to a chain-owned entry only while it keeps
+        // re-pushing (a tick without the refresh puts the chain's own back, Engine::RevalidateQueue).
+        if (EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
+            basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());
+        else
+        {
+            // A request borrowed from another lent entry only lends its rank and event for this tick: taken as the
+            // entry's own they would drop the destination's saved state for the rest of its expiry.
+            if (action->isBorrowed() && basket->isLent())
+                basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());
+            else
+            {
+                basket->setRelevance(action->getRelevance());
+                basket->setEvent(action->getEvent());
+                basket->clearLent();  // a non-lending owner (chain, order) replaced the loan: its payload and rank stay
+            }
+        }
+        // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
+        // action either way). A leftover filler basket must not run its switch where the plain row asked this tick.
+        if (name != basket->getAction()->getName())
+        {
+            delete basket->getAction();
+            basket->setAction(action->getAction());
+            basket->setSkipPrerequisites(action->isSkipPrerequisites());
+        }
+        // A chain request that outranks a trigger/default entry also starts the entry's expiry clock afresh.
+        if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
+            basket->setCreatedMs(action->getCreatedMs());
+        // A chain-owned entry stays the chain's when a trigger or default request outranks it: the trigger lends
+        // its relevance while it is active, and the entry still outlives it once it goes quiet.
+        if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
+            basket->setOrigin(action->getOrigin(), action->getSource());
+    }
+    // A chain request (continuer, prerequisite, again, alternative) merging into a trigger or default entry
+    // takes the entry over whatever the relevance: a lower-relevance continuer that lost above would leave
+    // the entry on its trigger origin, and the next tick's revalidation drops it once that trigger is quiet
+    // (stand pull: "pull start" clears its own condition, the chained "pull action" was dropped unrun). The
+    // action a chain asked for stays until its normal expiry. The entry also takes the chain's relevance and
+    // event: it is the chain's request now, so it must not keep the quiet trigger's higher rank and run ahead
+    // of the work that ended it (a pull-end cleanup queued at that rank would lose a tie to the older entry).
+    else if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
+    {
+        basket->setRelevance(action->getRelevance());
+        basket->setEvent(action->getEvent());
+        // The chain's own request time starts the expiry clock: kept at the trigger entry's creation time, a
+        // chain asked for at the end of its five seconds expires in the sweep before its first run (a delayed
+        // "pull start" merges "pull action" into the old entry, then ends the turn). Only a chain takeover
+        // resets it; a trigger or default observation that merges keeps the original cap.
+        basket->setCreatedMs(action->getCreatedMs());
+        basket->setOrigin(action->getOrigin(), action->getSource());
+        basket->setLastSeenTick(action->getCreatedTick());
+    }
+    // A borrowed push is its chain's own request behind this tick's rank. When that request outranks the entry's own,
+    // the entry keeps it, however low the borrowed rank was, so the loan ending never drops the stronger request. A
+    // chain entry takes it as its own fallback and resumes it once the loan ends; an order's entry is handed to the
+    // chain now, rank, event and origin together, so the expiry never leaves the order running the chain's payload.
+    if (action->isBorrowed() &&
+        action->getFallbackRelevance() > (basket->isLent() ? basket->getOwnRelevance() : basket->getRelevance()))
+    {
+        if (entryWasOrder)
+        {
+            basket->setRelevance(action->getFallbackRelevance());
+            basket->setEvent(action->getFallbackEvent());
+            basket->setCreatedMs(action->getCreatedMs());
+            basket->setOrigin(action->getOrigin(), action->getSource());
+            basket->clearLent();
+            if (name != basket->getAction()->getName())
+            {
+                delete basket->getAction();
+                basket->setAction(action->getAction());
+                basket->setSkipPrerequisites(action->isSkipPrerequisites());
+            }
+        }
+        else
+        {
+            basket->setOrigin(action->getOrigin(), action->getSource());
+            basket->markLoan(action->getFallbackRelevance(), action->getFallbackEvent(), action->getCreatedTick());
+        }
+    }
+    // A fresh request (trigger, default, alternative, continuer)
+    // re-arms the prerequisites. The skip mark only belongs to the
+    // PushAgain after a prerequisite: kept across ticks, every other
+    // tick ran the action without its walk-up (out of reach, so
+    // impossible) and a lower action such as follow ran instead.
+    if (!action->isSkipPrerequisites())
+        basket->clearSkipPrerequisites();
+    // A trigger or default request that merges proves its condition is
+    // current even when it loses on relevance; it does not extend the
+    // entry's ms expiry, which stays the original request's cap.
+    if (OriginObservesWorld(action->getOrigin()))
+        basket->setLastSeenTick(action->getCreatedTick());
+    if (basket->getAction() != action->getAction())
+    {
+        ActionNode *actionNode = action->getAction();
+        if (actionNode)
+            delete actionNode;
+    }
+    delete action;
+}
+
+ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
 {
 	if (action)
     {
@@ -26,7 +163,7 @@ void Queue::Push(ActionBasket *action)
 
         // One basket per entry, also right after a reload flipped the switch: the same spell then sits under both "<spell>
         // filler" and "<spell>", and the extra basket would let the cast be tried twice a tick for its lifetime. The later
-        // basket folds into the first with the same rule the merge below applies (the higher-relevance request owns the node).
+        // basket folds into the first with the same merge rule a push uses (ownership, relevance, payload and expiry).
         ActionBasket* basket = nullptr;
         for (std::list<ActionBasket*>::iterator iter = actions.begin(); iter != actions.end();)
         {
@@ -43,62 +180,71 @@ void Queue::Push(ActionBasket *action)
                 continue;
             }
             iter = actions.erase(iter);
-            if (basket->getRelevance() < queued->getRelevance())
-            {
-                basket->setRelevance(queued->getRelevance());
-                basket->setEvent(queued->getEvent());
-                if (basket->getAction()->getName() != queued->getAction()->getName())
-                {
-                    delete basket->getAction();
-                    basket->setAction(queued->getAction());
-                    basket->setSkipPrerequisites(queued->isSkipPrerequisites());
-                    queued->setAction(nullptr);
-                }
-                basket->setOrigin(queued->getOrigin(), queued->getSource());
-                basket->setLastSeenTick(queued->getLastSeenTick());
-            }
-            delete queued->getAction();
-            delete queued;
+            // A folded basket's loan ends with the fold: it ranks by its own relevance and event like any other request.
+            queued->restoreLent();
+            uint32_t const queuedSeen = queued->getLastSeenTick();
+            MergeIntoEntry(basket, queued);
+            basket->setLastSeenTick(std::max(basket->getLastSeenTick(), queuedSeen));
         }
 
         if (basket)
         {
-            if (basket->getRelevance() < action->getRelevance())
+            if (info)
             {
-                basket->setRelevance(action->getRelevance());
-                basket->setEvent(action->getEvent());
-                // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
-                // action either way). A leftover filler basket must not run its switch where the plain row asked this tick.
-                if (name != basket->getAction()->getName())
-                {
-                    delete basket->getAction();
-                    basket->setAction(action->getAction());
-                    basket->setSkipPrerequisites(action->isSkipPrerequisites());
-                }
-                basket->setOrigin(action->getOrigin(), action->getSource());
+                // The entry's own state before this request: the chain's own when it is on loan.
+                bool const loanNow = basket->isLent() && basket->getLentTick() >= action->getCreatedTick();
+                info->entryId = basket->getEntryId();
+                info->onLoan = loanNow;
+                info->priorChain = IsChainOrigin(basket->getOrigin());
+                info->priorRelevance = basket->isLent() ? basket->getOwnRelevance() : basket->getRelevance();
+                info->priorEvent = basket->isLent() ? basket->getOwnEvent() : basket->getEvent();
             }
-            // A fresh request (trigger, default, alternative, continuer)
-            // re-arms the prerequisites. The skip mark only belongs to the
-            // PushAgain after a prerequisite: kept across ticks, every other
-            // tick ran the action without its walk-up (out of reach, so
-            // impossible) and a lower action such as follow ran instead.
-            if (!action->isSkipPrerequisites())
-                basket->clearSkipPrerequisites();
-            // A trigger or default request that merges proves its condition is
-            // current even when it loses on relevance; it does not extend the
-            // entry's ms expiry, which stays the original request's cap.
-            if (OriginObservesWorld(action->getOrigin()))
-                basket->setLastSeenTick(action->getCreatedTick());
-            if (basket->getAction() != action->getAction())
-            {
-                ActionNode *actionNode = action->getAction();
-                if (actionNode)
-                    delete actionNode;
-            }
-            delete action;
-            return;
+            MergeIntoEntry(basket, action);
+            if (info)
+                info->raised = basket->getRelevance() > info->priorRelevance;
+            return basket;
         }
 		actions.push_back(action);
+        if (info)
+        {
+            info->entryId = action->getEntryId();
+            info->created = true;
+        }
+        return action;
+    }
+    return nullptr;
+}
+
+void Queue::MarkLoan(QueuePushInfo const& info, float pushedRelevance, float ownRelevance, const Event& ownEvent, uint32_t tick)
+{
+    if (info.onLoan)
+        return;
+    // The entry a push named must still be queued: a fold can free it mid-batch (the school switch flipped) and a
+    // later basket of that batch can be handed its address, so the record names it by id, never by address.
+    std::list<ActionBasket*>::iterator const queued = std::find_if(actions.begin(), actions.end(),
+        [&info](ActionBasket* basket) { return basket->getEntryId() == info.entryId; });
+    if (queued == actions.end())
+        return;
+    ActionBasket* const entry = *queued;
+    // Only the chain-owned entry the push set to the pushed rank holds a loan; one that kept a higher rank is another
+    // chain's or trigger's and is not ours to put on loan.
+    if (entry->isLent() || !IsChainOrigin(entry->getOrigin()) || entry->getRelevance() != pushedRelevance)
+        return;
+    if (info.created || !info.priorChain)
+    {
+        // Every push made from a lent entry is borrowed, so its entry falls back to the lending chain's own request
+        // whatever rank the push used: a requeue below that rank (a relevance multiplier, a retry) would otherwise
+        // keep the lender's rank and event as the entry's own for the rest of its expiry.
+        entry->markLoan(ownRelevance, ownEvent, tick);
+    }
+    else if (info.raised)
+    {
+        // The entry falls back to the stronger of its prior own request and the borrowed push's: a chain that asked
+        // for this action at a higher rank than the pushing chain keeps its rank and event past the loan.
+        if (info.priorRelevance < ownRelevance)
+            entry->markLoan(ownRelevance, ownEvent, tick);
+        else
+            entry->markLoan(info.priorRelevance, info.priorEvent, tick);
     }
 }
 

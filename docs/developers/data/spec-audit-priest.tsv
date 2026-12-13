@@ -185,9 +185,10 @@ shadow	build	105849 Twin Disciplines	forever-only	aotc 60: 98.6%	forever/data/wa
 shadow	build	1201 Mental Strength	forever-only	aotc 60: 85.9%	forever/data/waterys/talent-builds.csv:276
 discipline	condition	HasAura("shadowform", bot)	dead	talent node the build does not take	ai/playerbot/strategy/priest/PriestActions.cpp:13
 discipline	condition	HasAura("shadowform", ai->GetBot())	dead	talent node the build does not take	ai/playerbot/strategy/priest/PriestActions.cpp:46
-discipline	condition	HasAura("shadowguard", bot)	live	trainer level 28	ai/playerbot/strategy/priest/PriestActions.h:321
-discipline	condition	HasAura("touch of weakness", bot)	live	trainer level 20	ai/playerbot/strategy/priest/PriestActions.h:328
-discipline	condition	HasSpell(spellId)	unread	the regex cannot read spellId	ai/playerbot/strategy/priest/PriestMultipliers.cpp:22
+discipline	condition	HasAura("shadowguard", bot)	live	trainer level 28	ai/playerbot/strategy/priest/PriestActions.h:338
+discipline	condition	HasAura("touch of weakness", bot)	live	trainer level 20	ai/playerbot/strategy/priest/PriestActions.h:345
+discipline	condition	HasSpell(id)	unread	the regex cannot read id	ai/playerbot/strategy/priest/PriestMultipliers.cpp:31
+discipline	condition	HasSpell(spellId)	unread	the regex cannot read spellId	ai/playerbot/strategy/priest/PriestMultipliers.cpp:58
 discipline	condition	HasSpell("renew")	live	trainer level 8	ai/playerbot/strategy/priest/PriestTriggers.cpp:14
 discipline	condition	HasAura("drink", bot)	dead-all	not in class-spells for priest (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.cpp:46
 discipline	condition	HasAura("food", bot)	dead-all	not in class-spells for priest (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.cpp:46
@@ -208,9 +209,10 @@ discipline	condition	HasSpell(15334)	dead	spell id 15334 is in no row the spec k
 discipline	condition	HasAura(15258)	dead-all	spell id 15258 is in no row the spec knows (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.h:338
 holy	condition	HasAura("shadowform", bot)	dead	talent node the build does not take	ai/playerbot/strategy/priest/PriestActions.cpp:13
 holy	condition	HasAura("shadowform", ai->GetBot())	dead	talent node the build does not take	ai/playerbot/strategy/priest/PriestActions.cpp:46
-holy	condition	HasAura("shadowguard", bot)	live	trainer level 28	ai/playerbot/strategy/priest/PriestActions.h:321
-holy	condition	HasAura("touch of weakness", bot)	live	trainer level 20	ai/playerbot/strategy/priest/PriestActions.h:328
-holy	condition	HasSpell(spellId)	unread	the regex cannot read spellId	ai/playerbot/strategy/priest/PriestMultipliers.cpp:22
+holy	condition	HasAura("shadowguard", bot)	live	trainer level 28	ai/playerbot/strategy/priest/PriestActions.h:338
+holy	condition	HasAura("touch of weakness", bot)	live	trainer level 20	ai/playerbot/strategy/priest/PriestActions.h:345
+holy	condition	HasSpell(id)	unread	the regex cannot read id	ai/playerbot/strategy/priest/PriestMultipliers.cpp:31
+holy	condition	HasSpell(spellId)	unread	the regex cannot read spellId	ai/playerbot/strategy/priest/PriestMultipliers.cpp:58
 holy	condition	HasSpell("renew")	live	trainer level 8	ai/playerbot/strategy/priest/PriestTriggers.cpp:14
 holy	condition	HasAura("drink", bot)	dead-all	not in class-spells for priest (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.cpp:46
 holy	condition	HasAura("food", bot)	dead-all	not in class-spells for priest (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.cpp:46
@@ -231,9 +233,10 @@ holy	condition	HasSpell(15334)	dead	spell id 15334 is in no row the spec knows	a
 holy	condition	HasAura(15258)	dead-all	spell id 15258 is in no row the spec knows (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.h:338
 shadow	condition	HasAura("shadowform", bot)	live	talent node is in the build	ai/playerbot/strategy/priest/PriestActions.cpp:13
 shadow	condition	HasAura("shadowform", ai->GetBot())	live	talent node is in the build	ai/playerbot/strategy/priest/PriestActions.cpp:46
-shadow	condition	HasAura("shadowguard", bot)	live	trainer level 28	ai/playerbot/strategy/priest/PriestActions.h:321
-shadow	condition	HasAura("touch of weakness", bot)	live	trainer level 20	ai/playerbot/strategy/priest/PriestActions.h:328
-shadow	condition	HasSpell(spellId)	unread	the regex cannot read spellId	ai/playerbot/strategy/priest/PriestMultipliers.cpp:22
+shadow	condition	HasAura("shadowguard", bot)	live	trainer level 28	ai/playerbot/strategy/priest/PriestActions.h:338
+shadow	condition	HasAura("touch of weakness", bot)	live	trainer level 20	ai/playerbot/strategy/priest/PriestActions.h:345
+shadow	condition	HasSpell(id)	unread	the regex cannot read id	ai/playerbot/strategy/priest/PriestMultipliers.cpp:31
+shadow	condition	HasSpell(spellId)	unread	the regex cannot read spellId	ai/playerbot/strategy/priest/PriestMultipliers.cpp:58
 shadow	condition	HasSpell("renew")	live	trainer level 8	ai/playerbot/strategy/priest/PriestTriggers.cpp:14
 shadow	condition	HasAura("drink", bot)	dead-all	not in class-spells for priest (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.cpp:46
 shadow	condition	HasAura("food", bot)	dead-all	not in class-spells for priest (no priest spec knows it)	ai/playerbot/strategy/priest/PriestTriggers.cpp:46

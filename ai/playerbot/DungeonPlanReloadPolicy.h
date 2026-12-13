@@ -22,15 +22,20 @@
 // its address, and the reload reconciles them against the new row set before the old table is retired), so the replaced
 // tactic table is freed at once.
 //
-// World thread only: chat commands run there (a player's `.bot` is queued and drained by the world tick, a console or
-// SOAP command runs in the world's CLI pass), and every reader of the tables (run ticks, bot AI, the dashboard snapshot)
-// runs there or on a map thread while the world thread waits for it. No lock is taken.
+// Readers: the plan table is read through a snapshot (ReloadableTable::Snapshot, ai::DungeonPlanSnapshot) by every reader a map
+// thread may run while a reload commits, so a table freed by the reload cannot be read: the snapshot owns it. The reload itself
+// (Install, Prune) is world thread only. The swim mode reads no table at all (SwimPlanMapNoted, a lock-free append-only list).
+//
+// Chat commands run on the world thread (a player's `.bot` is queued and drained by the world tick, a console or
+// SOAP command runs in the world's CLI pass); the readers that stay on GetDungeonPlans() (run ticks, commands, the dashboard
+// snapshot) run there or on a map thread while the world thread waits for it. No lock is taken.
 //
 // No core includes: tested in tools/test_dungeon_plan_reload_policy.cpp.
 
 #include "BossTacticsPolicy.h"
 #include "DungeonPlanPolicy.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -47,14 +52,21 @@ namespace ai
     public:
         ReloadableTable() : current_(std::make_shared<Table>()) {}
 
-        Table& Current() { return *current_; }
-        const Table& Current() const { return *current_; }
+        // World thread only: a reference into the current table, good until the next reload's Prune frees it.
+        Table& Current() { return *std::atomic_load(&current_); }
+        const Table& Current() const { return *std::atomic_load(&current_); }
 
-        // `next` becomes the current table; the old one is retired until Prune lets it go.
+        // Any thread: a stable view of the current table. The pointer owns the table, so a reload that replaces and prunes it
+        // meanwhile cannot free it under the reader. Take it once per read or tick, use it, drop it; keep no raw pointer or
+        // reference into the table past it (a run's plan pointer is the one exception, kept alive by Prune's `inUse`).
+        std::shared_ptr<const Table> Snapshot() const { return std::atomic_load(&current_); }
+
+        // World thread only. `next` becomes the current table (one atomic publish: a Snapshot sees the old table or the new
+        // one, never a half-moved pointer); the old one is retired until Prune lets it go.
         void Install(std::shared_ptr<Table> next)
         {
-            retired_.push_back(std::move(current_));
-            current_ = std::move(next);
+            retired_.push_back(std::atomic_load(&current_));
+            std::atomic_store(&current_, std::move(next));
         }
 
         // Frees every retired table `inUse` does not keep. Returns how many stay.

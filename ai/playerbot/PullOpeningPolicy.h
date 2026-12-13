@@ -123,7 +123,8 @@ namespace ai
     // The words of a pull order after the verb: the join delay (digits, 0-60),
     // the word `ranged` and the word `body`, each at most once, in any order.
     // `body` walks in whatever the mob does (and wins over the automatic
-    // far/unreachable rule); it and `ranged` exclude each other. A sign or any
+    // far/unreachable rule); it and `ranged` exclude each other, and `stand` (the
+    // shot from the puller's own spot, never a walk) excludes `body` too. A sign or any
     // other word is refused. Returns false for anything else.
     struct PullOrderOption
     {
@@ -131,6 +132,10 @@ namespace ai
         unsigned seconds = 0;
         bool ranged = false;
         bool body = false;
+        // `stand`: fire the ranged opener from where the puller stands now, never move for it (a pullback only). A shot that
+        // is out of range, or inside the weapon's dead zone, cancels the pull instead of walking to a firing position or
+        // turning into a melee `reach pull`. The run's wait pulling its returning walker sends it.
+        bool stationary = false;
     };
 
     inline bool ParsePullOrderOption(std::string const& text, PullOrderOption& out)
@@ -142,7 +147,7 @@ namespace ai
             while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t'))
                 ++pos;
             if (pos >= text.size())
-                return !(out.ranged && out.body);
+                return !(out.ranged && out.body) && !(out.stationary && out.body);
             size_t const start = pos;
             while (pos < text.size() && text[pos] != ' ' && text[pos] != '\t')
                 ++pos;
@@ -162,6 +167,12 @@ namespace ai
                 if (out.body)
                     return false;
                 out.body = true;
+            }
+            else if (word == "stand")
+            {
+                if (out.stationary)
+                    return false;
+                out.stationary = true;
             }
             else if (word.find_first_not_of("0123456789") == std::string::npos)
             {

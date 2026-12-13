@@ -65,7 +65,7 @@ bool IsBossCreature(Unit* unit)
 {
     Creature* const creature = unit ? unit->ToCreature() : nullptr;
     return creature && (creature->isWorldBoss() ||
-                        GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+                        DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
 }
 
 // The core's own cast check on its own (Spell::CheckCast: stun, silence, pacify, reagents, cooldowns, range and sight)

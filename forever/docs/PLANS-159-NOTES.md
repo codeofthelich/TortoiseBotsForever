@@ -367,40 +367,6 @@ one barrier check**, with no duplicated combat or companion rows. See the
 The test run loaded all nine plans but did not reach their new event sequences;
 end-to-end completion, reverse-path walkability and recovery remain unproven.
 
-Dire Maul (north)'s `2026_12_09_00` migration (issue #1001, the first live run on 2026-12-07: 5 bots at level 60, furthest run step 45
-of 151, 16 of 71 pulls, one full wipe) replaces leg 0's rows (51 steps became 65, 71 pulls and 244 unit rows unchanged) and moves
-one point of leg 4. The run's step numbers in a pause line are the 1-based index, so "the pack of step 20" is leg 0 seq 19, pull
-group 6: the Gordok Brute 11441 (guid 20134802) that walks the patrol loop 801348020 down the entrance corridor (x 293-311, y -64
-to -13, z -3.9). It stood at the loop's end, 24-25 yd from the walk's first hop, joined the opening fights (the hunter and the
-rogue fought it on arrival) and held every point the full-wipe return could land on, so the return was refused. It is now the
-fourth pull (after group 0, the corridor Brute and group 1), a stand pull (flag 8192) from 303.5 11.5 -3.7 after a rest to full: 25.5 yd from the loop's end, inside a ranged pull's
-shot and outside the aggro ring, before anything leaves the entrance. The deaths of steps 4 and 5 came from the opening walk
-itself: it went down the north ramp and along the hall floor (z -25) to the east ramp, 6.5 yd from pull group 16's Mage-Lord, 6.9
-yd from pull group 18's Mastiff, 19.5 yd from Guard Mol'dar and across the loops of the two Mastiff packs of pull groups 3 and 10
-(paths 801890540 and 801894480, 13036 formations 20189054 and 20189448; every loop point inside x 340-433, y -57 to 63, both loops
-pass 343-352 16-37 at the ramp's foot). The hall is now cleared from stands before the walk crosses it, patrols first: both
-Mastiff packs from the ramp at 326.5 9.5 -13.1 (25.3-26.0 yd flat from every segment of both loops, 3D 27.9-28.7 from the loop nodes 351.7 16.3 and 352.0 19.0; their pull
-rows keep the old radius but sit on those two loop nodes, within the 55 yd the run reads, and their unit rows stay on the spawns,
-like Dire Maul East's tangler), pull group 16 from the ramp foot at 337.0 10.93 -19.4 (25.7 yd from its nearest unit) and pull group
-18 from 384.0 22.0 -25.83 (26.8 yd from its nearest unit, 33 yd from Guard Mol'dar), each after a rest to full; the lane east then runs
-30 yd or more from Guard Mol'dar. Their old pull rows (old seq 11, 32, 46, 49) are gone. The hop beyond (up the east ramp to pull group
-2 and back along the old rows) is unchanged. Step 45 (343.7 13.1 -15.4, now the foot of the north ramp for pull group 17) was 6.1 yd above
-the mesh and is now 341.33 13.05 -21.03; leg 0 seq 13 (361.6 -18.7 -19.8, 5.2 yd off) and leg 4 seq 7 (z 33.4, 4.1 yd off) are snapped
-too, and the probe's list of every move point is forever/data/dire-maul-north-mesh-points.tsv (largest offset 1.3 yd, every hop between
-two consecutive move rows a complete walk). Considered and not done: the upper floor route to pull group 2 (a complete mesh walk along
-the entrance corridor north and east along y 107-121) runs through leg 1's packs (two Mastiffs 0.1-1.9 yd from the walk at 348 119,
-three at 390-396 103-109). The entrance corridor's long-loop Brute 20197229 (loop 801972290, 32 nodes: the whole corridor, over the stand and the rests) is
-not left to wander: its formation (it and the Mastiffs 20199600 and 20199602, leg 1's old pull group 18, leg 1 renumbered) is the
-second pull of leg 0 (after the arrival group 0, before group 1), a stand pull from the entrance stand before the first rest (the stand cannot leave a loop that is the only lane;
-param 22, since the default 40 yd clearance would hold it while pull group 6's Brute stands 25.6 yd away at its loop's end), and pull
-group 6 is the fourth. Known limit: the two Mastiff stand pulls (leg 0 seq 11 and 14) shoot from the ramp 326.5 9.5 -13.1, 28.0 and 28.7 yd (3D) from the
-closest points of their lanes, and the run's in-shot range is the lead's ranged opener less 1.5 yd; a lead with no ranged opener, a shorter one or
-no sight to the lane falls back to the plain pull's walk into the hall. No plan row can forbid that walk yet (a per-row stand-pull
-no-walk flag is proposed on #1010). Not changed: pull group 17 at the end is still a plain pull (the run did not reach it) and legs 1-4 are unrun. Pull group 16 stays after the Mastiff packs: it stands 4-9 yd off their lane, and every stand within its shot is under 20 yd from a loop,
-so its stand (337.0 10.93 -19.4) is used once both loops have no patroller. The plan test is
-`test_dire_maul_north_live_fix`, which also runs forever/tools/plan_clearance.py (the shared walk/stand clearance check) over leg 0
-with no waiver (the 16 alternate spawns on group 0's positions left out as twins).
-
 ### Historical November export evidence
 
 The following table and not-exported list describe the original November snapshot,
@@ -417,7 +383,7 @@ warnings about long ways round to a pull spot, not failures).
 | blackfathom_deeps | `2026_11_23_11` | 7 | 322 | 205 | 202 / 3 / 0 | 27 / 9 / 1 | 43 of 244 points fail (2 root, 41 re-anchored after an earlier failure) |
 | blackrock_depths | `2026_11_23_12` | 10 | 909 | 935 | 935 / 0 / 0 | 5 / 0 / 0 | 39 of 1000 points fail (1 root, 38 re-anchored after an earlier failure) |
 | dire_maul_east | `2026_11_23_13` | 4 | 306 | 278 | 273 / 5 / 0 | 56 / 1 / 0 | ok, 275 points on the map 429 navmesh |
-| dire_maul_north | `2026_11_23_14` + `2026_12_09_00` live 1 fix (TBF #1001) | 5 | 166 | 244 | 239 / 5 / 0 | 29 / 0 / 0 | ok, 243 points on the map 429 navmesh; after the live fix every move point is within 5 yd of it (forever/data/dire-maul-north-mesh-points.tsv) |
+| dire_maul_north | `2026_11_23_14` | 5 | 151 | 244 | 239 / 5 / 0 | 29 / 0 / 0 | ok, 243 points on the map 429 navmesh |
 | gnomeregan | `2026_11_23_15` | 5 | 176 | 165 | 165 / 0 / 0 | 3 / 3 / 0 | 1 of 186 points fail (0 root, 1 re-anchored after an earlier failure); the patrol row's two points are waypoint 5 of the patrol's own path and were not re-run through the navmesh check |
 | lower_blackrock_spire | `2026_11_23_16` | 7 | 437 | 358 | 357 / 1 / 0 | 55 / 1 / 0 | 10 of 385 points fail (1 root, 9 re-anchored after an earlier failure) |
 | maraudon_orange | `2026_11_23_17` | 6 | 781 | 348 | 348 / 0 / 0 | 79 / 0 / 0 | 1 of 349 points fail (1 root, 0 re-anchored after an earlier failure) |

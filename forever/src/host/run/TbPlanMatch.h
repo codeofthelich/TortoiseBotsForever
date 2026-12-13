@@ -534,6 +534,22 @@ private:
     std::set<std::uint64_t> claimed_;
 };
 
+// `.tb run prekill` refuses only while a run is active in the same instance: a prekill changes only its own instance, so a
+// run in another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start
+// even after its leader steps out (a paused run resumes there), and the instance its leader stands in now. A run whose
+// leader is out of the world cannot say where it stands, so it blocks.
+inline bool PrekillBlockedByRun(bool ended, bool leaderInWorld, std::uint32_t boundInstance, std::uint32_t leaderMap,
+    std::uint32_t leaderInstance, std::uint32_t map, std::uint32_t instance)
+{
+    if (ended)
+        return false;
+    if (!leaderInWorld)
+        return true;
+    if (boundInstance && boundInstance == instance)
+        return true;
+    return leaderMap == map && leaderInstance == instance;
+}
+
 // ---- the cache ----
 struct PlanCheckKey
 {

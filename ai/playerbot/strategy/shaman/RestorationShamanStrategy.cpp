@@ -67,6 +67,17 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
     // in the base ShamanStrategy stay: stopping a cast saves more than it
     // costs.
 
+    // Nature's Swiftness emergency chain: pop it on a critically wounded
+    // ally, then spend the aura on the instant Healing Wave. When NS is
+    // spent or on cooldown the cast is refused, so the queue falls through
+    // to the ordinary critical heal rows below.
+    triggers.push_back(new TriggerNode(
+        "party member critical health",
+        NextAction::array(0, new NextAction("nature's swiftness", ACTION_CRITICAL_HEAL + 4), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "nature's swiftness active",
+        NextAction::array(0, new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 3), NULL)));
 
     triggers.push_back(new TriggerNode(
         "critical health",

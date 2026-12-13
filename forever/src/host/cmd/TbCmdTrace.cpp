@@ -25,6 +25,7 @@
 #include "Group.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace TortoiseBots
 {

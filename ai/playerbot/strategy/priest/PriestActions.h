@@ -1,4 +1,5 @@
 #pragma once
+#include <utility>
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/policy/heal/ShieldTargetPolicy.h"
 #include "playerbot/policy/heal/ShadowformHealPolicy.h"
@@ -7,6 +8,22 @@
 namespace ai
 {
     bool PriestShadowformHealGateOpen(PlayerbotAI* ai, std::string const& spell, Unit* target);
+
+    // Self-target direct heals share the party downrank swap: the party
+    // action owns ShouldStartHeal + DownrankSpellId + Execute, so a self
+    // "heal" is no longer refused for the top rank's price and left to
+    // Lesser Heal. Override the target back to self and the name back to the
+    // plain spell (the party base reports "<spell> on party").
+    class CastSelfDownrankHealAction : public HealPartyMemberAction
+    {
+    public:
+        CastSelfDownrankHealAction(PlayerbotAI* ai, std::string spell)
+            : HealPartyMemberAction(ai, spell, 15, HealManaEfficiency::MEDIUM), spell(std::move(spell)) {}
+        std::string getName() override { return spell; }
+        std::string GetTargetName() override { return "self target"; }
+    private:
+        std::string spell;
+    };
 
     template <class Base>
     class PriestFormGatedHeal : public Base
@@ -95,10 +112,10 @@ namespace ai
     BUFF_ACTION(CastInnerFocusAction, "inner focus");
 
     // holy
-    class CastLesserHealActionBase : public CastHealingSpellAction
+    class CastLesserHealActionBase : public CastSelfDownrankHealAction
     {
     public:
-        CastLesserHealActionBase(PlayerbotAI* ai) : CastHealingSpellAction(ai, "lesser heal") {}
+        CastLesserHealActionBase(PlayerbotAI* ai) : CastSelfDownrankHealAction(ai, "lesser heal") {}
     };
     class CastLesserHealAction : public PriestFormGatedHeal<CastLesserHealActionBase>
     {
@@ -115,10 +132,10 @@ namespace ai
     public:
         using PriestFormGatedHeal<CastLesserHealOnPartyActionBase>::PriestFormGatedHeal;
     };
-    class CastHealActionBase : public CastHealingSpellAction
+    class CastHealActionBase : public CastSelfDownrankHealAction
     {
     public:
-        CastHealActionBase(PlayerbotAI* ai) : CastHealingSpellAction(ai, "heal") {}
+        CastHealActionBase(PlayerbotAI* ai) : CastSelfDownrankHealAction(ai, "heal") {}
     };
     class CastHealAction : public PriestFormGatedHeal<CastHealActionBase>
     {
@@ -135,10 +152,10 @@ namespace ai
     public:
         using PriestFormGatedHeal<CastHealOnPartyActionBase>::PriestFormGatedHeal;
     };
-    class CastGreaterHealActionBase : public CastHealingSpellAction
+    class CastGreaterHealActionBase : public CastSelfDownrankHealAction
     {
     public:
-        CastGreaterHealActionBase(PlayerbotAI* ai) : CastHealingSpellAction(ai, "greater heal") {}
+        CastGreaterHealActionBase(PlayerbotAI* ai) : CastSelfDownrankHealAction(ai, "greater heal") {}
     };
     class CastGreaterHealAction : public PriestFormGatedHeal<CastGreaterHealActionBase>
     {
@@ -155,10 +172,10 @@ namespace ai
     public:
         using PriestFormGatedHeal<CastGreaterHealOnPartyActionBase>::PriestFormGatedHeal;
     };
-    class CastFlashHealActionBase : public CastHealingSpellAction
+    class CastFlashHealActionBase : public CastSelfDownrankHealAction
     {
     public:
-        CastFlashHealActionBase(PlayerbotAI* ai) : CastHealingSpellAction(ai, "flash heal") {}
+        CastFlashHealActionBase(PlayerbotAI* ai) : CastSelfDownrankHealAction(ai, "flash heal") {}
     };
     class CastFlashHealAction : public PriestFormGatedHeal<CastFlashHealActionBase>
     {
