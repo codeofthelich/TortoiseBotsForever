@@ -262,6 +262,17 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertIn("armed, armingLeftMs, leadMs))", sensor)
         self.assertIn("InsideAoeHazard(circle,", sensor)
 
+    def test_the_avoid_trigger_scan_passes_an_owned_ring_and_keeps_looking(self):
+        # Codex r2: a creature keep-out ring a stand pull's leash owns is passed over, not returned as the hazard, so a mine or a
+        # spin further down the list still moves the member. The order rule is the pure predicate the plan tests pin in both orders.
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        sensor = body(move, "bool AvoidAoeAction::AvoidTriggerNpc(", "\n}\n")
+        owned = sensor.index("CreatureAuraRingOwnedByLeash(bot->IsInCombat(), PlayerbotAI::IsTank(bot, true), ai::StandLeashHoldsMember(ai, bot))")
+        self.assertIn("continue;", sensor[owned:sensor.index("keepoutSource = guid;", owned)])
+        self.assertLess(owned, sensor.index("keepoutSource = guid;"))  # passed over, never returned as the hazard
+        policy = (ROOT / "ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h").read_text()
+        self.assertIn("return inCombat && !isTank && leashed;", body(policy, "inline bool CreatureAuraRingOwnedByLeash(", "\n    }\n"))
+
     def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):
         # Codex review of #1083: a melee bot that stepped out must not be chased back into the ring.
         trig = (ROOT / "ai/playerbot/strategy/triggers/GenericTriggers.cpp").read_text()
@@ -957,15 +968,23 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertNotIn("ai::StandLeashEndRinged(ai, wx, wy, wz)", tether)
 
     def test_the_ring_step_out_point_needs_the_mesh_and_sight(self):
-        # The step-out pushes answer a 2D point; the member walks to it, so it must stand on the loaded mesh, on a floor near its own
-        # height, and in its sight. None: it holds where it stands (no step clock slot is used).
+        # The step-out pushes answer a 2D point; the member walks to it, so every candidate the search would take must stand on the
+        # loaded mesh, on a floor near its own height, and in its sight. The search is handed the member's read and asks it of each
+        # heading, so a point that fails is passed over for another instead of leaving the member in the aura. None: it holds where
+        # it stands (no step clock slot is used).
         step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
         self.assertIn("point.isMmapLoaded(bot->GetInstanceId())", step)
         self.assertIn("std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd", step)
         self.assertIn("IsInLineOfSightCompat(bot->GetMap()", step)
-        self.assertIn("wz = groundZ;", step)                            # the walk goes to the floor the check found
+        self.assertIn("z = groundZ;", step)                              # the read reports the floor it found
+        self.assertIn("units, idle, walkable, ox, oy, outZ)", step)
+        self.assertIn("wz = outZ;", step)                                # the walk goes to the floor the read found
         self.assertLess(step.index("groundZ"), step.index("lastStep[key] = now;"))
         self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 3)
+        take = body(POLICY, "inline bool StandLeashRingStepOutPoint(", "\n    }\n")
+        self.assertIn("return walk(px, py, pz);", take)                  # the read is the last test of every candidate
+        self.assertIn("if (!takeable(qx, qy, qz))", take)                # ... and it is asked on every heading
+        self.assertIn("takeable(px, py, pz)", take)                      # ... not only on the pushed-out point
 
     def test_guarded_follow_walks_to_the_formation_slot(self):
         # The native follow is refused while a pack sits on its line; the walk that takes its place went to the point on the member's

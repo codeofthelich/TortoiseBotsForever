@@ -5739,7 +5739,7 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
             // A stand pull's leash owns this ring for a member in the fight: its own step-out stays within the stand's bound and clear
             // of idle packs (and holds the member when no such point exists). The scan passes the ring over and keeps looking, so a
             // ground cloud, a trap, a mine or a spin further down the list still moves the member whatever the order.
-            if (bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot))
+            if (CreatureAuraRingOwnedByLeash(bot->IsInCombat(), PlayerbotAI::IsTank(bot, true), ai::StandLeashHoldsMember(ai, bot)))
                 continue;
             keepoutSource = guid;
             keepoutRow = row;

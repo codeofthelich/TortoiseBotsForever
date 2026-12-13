@@ -307,6 +307,15 @@ namespace ai
         return isTank && inCombat && row.tankExempt;
     }
 
+    // The avoid-trigger scan passes a keep-out ring over when a stand pull's leash owns it for this member: in combat,
+    // not the tank, and held by the leash (its own step-out handles the ring inside the stand's bound). The scan keeps
+    // looking after the pass, so a mine, a ground cloud or a spin further down the trigger list still moves the member,
+    // whatever the order.
+    inline bool CreatureAuraRingOwnedByLeash(bool inCombat, bool isTank, bool leashed)
+    {
+        return inCombat && !isTank && leashed;
+    }
+
     // ---- No landing spot (Codex review of #1038) --------------------------
     //
     // A step-out that finds no landing spot backs off for a moment so the
