@@ -14420,6 +14420,182 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
     CHECK(!stayed.strandOn && stayed.strandStep != stayed.step && stayed.strandTries == 1);
 }
 
+// A full wipe at the run's pull row, the party revived, gathered at `startX`, and the wipe return's teleports sent
+// (the members first, the lead bot last). Returns the facts the sends were made on.
+static Facts WipeReturnSent(Run& r, float startX)
+{
+    Facts dead = Party(r.plan->steps[r.step].x);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    Tick(r, dead);
+    Tick(r, dead); // revive party
+    for (int i = 0; i < 30; ++i)
+        Tick(r, dead);
+    Facts gather = Party(startX);
+    gather.maxMemberYd = 5;
+    for (const char* name : {"Ann", "Bo", "Cy", "Di"})
+    {
+        MemberFact m;
+        m.name = name;
+        m.yd = 5.0f;
+        gather.members.push_back(m);
+    }
+    gather.pointLiquid = [](float, float, float) { return false; };
+    gather.pointFloorZ = [](float, float, float z) { return z; };
+    Tick(r, gather);
+    CHECK(r.strandDue && r.strandWipe);
+    r.approachSkips = kMaxApproachSkips;
+    RescueReadClear(gather, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 8 && sent.size() < 5; ++i)
+    {
+        std::string const o = Tick(r, gather);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5 && r.strandOn);
+    return gather;
+}
+
+// The teleport's settle (kStrandSettleMs) and the tick that judges the landing, on the given facts.
+static void WipeReturnSettle(Run& r, const Facts& f)
+{
+    for (std::uint32_t ms = kTickMs; ms < kStrandSettleMs; ms += kTickMs)
+        Tick(r, f);
+    Tick(r, f);
+}
+
+// The wipe return's plan of the live case (dmn-krom1-2249 step 175): two moves, a full-rest stand row, then its pull.
+static DungeonPlan WipeReturnRestStandPlan()
+{
+    DungeonPlan plan;
+    PlanStep rest;
+    rest.kind = PlanStepKind::Rest;
+    rest.x = 100.0f;
+    rest.flags = ai::kPlanFlagRestFull;
+    CHECK(ai::NormalizePlanStep(rest) == ai::PlanStepRefusal::None);
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), rest, PullStep(130.0f, {1})};
+    return plan;
+}
+
+// dmn-krom1-2249 step 175: the wipe return's teleport to the rest stand landed, and 2 s later the revived party's fight
+// had the lead bot 12.7 yd off it. No failed try: the return teleports again once the party is out of combat, and the
+// in-combat ticks send no rescue order.
+static void TestWipeReturnLandingInAFightTeleportsAgain_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    Facts fight = base;
+    fight.leadX = 100.0f - 12.7f;
+    fight.anyInCombat = true;
+    WipeReturnSettle(r, fight);
+    CHECK(r.state == State::Running);
+    CHECK(!r.strandOn && r.strandDue);
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 1);
+    CHECK(r.note.find("the wipe return's landing met a fight") == 0);
+    CHECK(r.note.find("12.7 yd from the point") != std::string::npos);
+    CHECK(r.note.find("(1 of 3)") != std::string::npos);
+    // In the fight the walk back holds: no teleport goes out.
+    for (int i = 0; i < 3; ++i)
+        CHECK(Tick(r, fight).empty());
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 1);
+    // Out of combat the return teleports again.
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    RescueReadClear(calm, r);
+    CHECK(Tick(r, calm).compare(0, 12, "rescue from ") == 0);
+    // It lands on the point: the step's return is used, and the next step's counters start over.
+    Facts there = calm;
+    there.leadX = 100.0f;
+    WipeReturnSettle(r, there);
+    CHECK(!r.strandOn && r.strandStep == r.step && r.state == State::Running);
+    CHECK(r.strandCombatSettles == 1);
+    StrandCountsForStep(r); // the run is on the stand row now: its counters, not the pull's
+    CHECK(r.strandCombatSettles == 0);
+}
+
+// The cap: kStrandCombatSettles landings judged in the fight are no tries; the next one is counted, and the
+// out-of-combat retries then run out into today's pause.
+static void TestWipeReturnCombatSettlesAreCapped_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    float const off = 100.0f - 12.7f;
+    Facts fight = base;
+    fight.leadX = off;
+    fight.anyInCombat = true;
+    WipeReturnSettle(r, fight);
+    CHECK(r.strandCombatSettles == 1 && r.strandTries == 0 && r.state == State::Running);
+    for (int i = 0; i < 2; ++i) // the second and third landings in the fight are combat settles too
+    {
+        Facts calm = base;
+        calm.leadX = off;
+        RescueReadClear(calm, r);
+        CHECK(Tick(r, calm).compare(0, 12, "rescue from ") == 0);
+        WipeReturnSettle(r, fight);
+        CHECK(r.strandCombatSettles == static_cast<std::uint32_t>(2 + i) && r.strandTries == 0);
+    }
+    // The fourth landing in the fight is past the cap: today's counted try.
+    Facts calm = base;
+    calm.leadX = off;
+    RescueReadClear(calm, r);
+    CHECK(Tick(r, calm).compare(0, 12, "rescue from ") == 0);
+    WipeReturnSettle(r, fight);
+    CHECK(r.strandCombatSettles == 3 && r.strandTries == 1 && r.strandDue && r.state == State::Running);
+    CHECK(r.note.find("trying again (2 of 3)") != std::string::npos);
+    // Out of combat the same landing is a counted try each time: two more and the step pauses as today.
+    for (std::uint32_t const tries : {2u, 3u})
+    {
+        Facts out = base;
+        out.leadX = off;
+        RescueReadClear(out, r);
+        CHECK(Tick(r, out).compare(0, 12, "rescue from ") == 0);
+        WipeReturnSettle(r, out);
+        CHECK(r.strandTries == tries);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the wipe return's teleport to the point of step 4 failed 3 times (the lead bot stands 12.7 yd from "
+        "the point after it)") == 0);
+}
+
+// #1248 stays: the same 12.7 yd landing out of combat is a failed try as today, not a combat settle.
+static void TestWipeReturnLandingOutOfCombatStillFails_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    Facts calm = base;
+    calm.leadX = 100.0f - 12.7f;
+    WipeReturnSettle(r, calm);
+    CHECK(r.strandTries == 1 && r.strandCombatSettles == 0 && r.strandDue && r.state == State::Running);
+    CHECK(r.note.find("the lead bot stands 12.7 yd from the point after it") != std::string::npos);
+}
+
+// The entrance fight a wipe return may leave behind (WipeGraveyardFight) keeps today's counted try: its send goes out
+// with the fight on, so the new out-of-combat retry would not wait for anything.
+static void TestWipeReturnGraveyardFightLandingIsCounted_krom1()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    r.wipeDeadSeen = true;
+    r.wipeFightAfterUp = true;
+    r.wipeFightBeforeUp = false;
+    Facts fight = base;
+    fight.leadX = 90.0f - 25.0f;
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {Unit(501, 9999, 5)};
+    WipeReturnSettle(r, fight);
+    CHECK(r.strandTries == 1 && r.strandCombatSettles == 0 && r.strandDue && r.state == State::Running);
+    CHECK(r.note.find("trying again (2 of 3)") != std::string::npos);
+}
+
 // Issue #828: a member's landing the host refuses stops the wipe return with its reason, and nothing is given back from the
 // run's approach skips (the return was never counted): a refusal of the first member moved nobody; one after a member moved
 // says how many moved.
@@ -77286,6 +77462,10 @@ int main()
     TestWipeRegroupsAndWalksBack();
     TestFullPartyWipeReturnsByTheRescue();
     TestWipeReturnLandingFoughtOffThePointIsLanded();
+    TestWipeReturnLandingInAFightTeleportsAgain_krom1();
+    TestWipeReturnCombatSettlesAreCapped_krom1();
+    TestWipeReturnLandingOutOfCombatStillFails_krom1();
+    TestWipeReturnGraveyardFightLandingIsCounted_krom1();
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();

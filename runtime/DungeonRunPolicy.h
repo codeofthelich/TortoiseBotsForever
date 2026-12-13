@@ -631,6 +631,8 @@ constexpr std::uint32_t kRescueScanBudget = 16;
 constexpr std::uint32_t kOffFloorConfirmMs = 2000;
 constexpr float kOffFloorConfirmYd = 1.0f;
 constexpr std::uint32_t kStrandTries = 3;         // ... failed teleports (refused, or the lead bot not there after it) a step
+constexpr std::uint32_t kStrandCombatSettles = 3; // ... a wipe return's landings judged while its party fights (no failed
+                                                  //     try: it teleports again out of combat) a step
 constexpr std::uint32_t kStrandWaits = 10;        // ... "wait" answers a step, then a pause
 constexpr std::uint32_t kStrandSummonWaitMs = 120000; // ... a bot left behind in a fight is waited for this long, then a pause
 constexpr float kStrandRearmYd = 100.0f;          // ... a lead bot moved this far from the point it was teleported to
@@ -4730,6 +4732,9 @@ struct Run
     std::size_t strandCountStep = static_cast<std::size_t>(-1);
     std::uint32_t strandTries = 0;
     std::uint32_t strandWaits = 0;
+    // A wipe return's landings this step judged while its party fought (StrandedTeleportTick): no failed try, the
+    // teleport is due again out of combat (kStrandCombatSettles a step).
+    std::uint32_t strandCombatSettles = 0;
     // The latch re-arms a lead bot moved away again (RearmStrandIfLeadMovedAway) at most kStrandRearmsPerStep times a
     // step (strandRearmStep: the step they count for, as strandCountStep; ResetStep leaves them).
     std::size_t strandRearmStep = static_cast<std::size_t>(-1);
@@ -12476,6 +12481,7 @@ inline void StrandCountsForStep(Run& r)
     r.strandCountStep = r.step;
     r.strandTries = 0;
     r.strandWaits = 0;
+    r.strandCombatSettles = 0;
 }
 
 // A regroup the run started by itself after a death (the wipe regroup, LeadRevivedAway): the lead bot came back at a
@@ -12521,6 +12527,28 @@ inline void RearmStrandIfLeadMovedAway(Run& r, const Facts& f)
     r.strandStep = static_cast<std::size_t>(-1);
 }
 
+// A failed teleport's bookkeeping (StrandFailed's, and a wipe return's landing judged while its party fights): the
+// step's counters, the party join and the hold dropped, and the rescue's one clock stepped past the scan gap when it
+// is armed (the retry is a new attempt; its budget stays).
+inline void StrandTryFailed(Run& r)
+{
+    StrandCountsForStep(r);
+    r.strandParty = false;
+    r.rescueHoldMs = 0;
+    r.rescueScanWanted = false; // a re-arm asks again
+    if (r.rescueArmed)
+        r.rescueClockMs += kRescueScanGapMs;
+}
+
+// The retry of a failed teleport under kStrandTries: due again, and its point read again (StrandedTeleportTick never
+// sends the lead bot onto a point with no read: the retry of ZG walk 32's teleport went onto the 573 pack).
+inline void StrandTryDue(Run& r)
+{
+    r.strandDue = true;
+    r.rescueScanMs = 0;
+    RequestRescueScan(r, r.strandIdx);
+}
+
 // A failed teleport of the stranded lead bot (refused, or the lead bot not at the
 // point after it): due again on the next tick, kStrandTries times a step; then the
 // walk back goes on as before (the point is passed when refused again) — or as the replay when the failed teleport
@@ -12528,12 +12556,7 @@ inline void RearmStrandIfLeadMovedAway(Run& r, const Facts& f)
 // plan's points (spec 2B) starts. The note keeps the teleport's "failed 3 times" text; the replay's own note says so.
 inline void StrandFailed(Run& r, const std::string& why)
 {
-    StrandCountsForStep(r);
-    r.strandParty = false;
-    r.rescueHoldMs = 0;
-    r.rescueScanWanted = false; // a re-arm asks again
-    if (r.rescueArmed)
-        r.rescueClockMs += kRescueScanGapMs; // ... and the retry is a new attempt: the one clock steps past the gap (the budget stays)
+    StrandTryFailed(r);
     // An approach skip with its three spent is not tried again (a retry would be a fourth teleport): the step pauses with the
     // cap's note, and no hostile scan of the point is asked for.
     if (r.strandApproach && !WipeSkip(r) && r.approachSkips >= kMaxApproachSkips)
@@ -12547,11 +12570,7 @@ inline void StrandFailed(Run& r, const std::string& why)
     ++r.strandTries;
     if (r.strandTries < kStrandTries)
     {
-        r.strandDue = true;
-        // The retry reads its point again: StrandedTeleportTick never sends the lead bot onto a point with no read
-        // (the retry of ZG walk 32's teleport went onto the 573 pack: fail closed).
-        r.rescueScanMs = 0;
-        RequestRescueScan(r, r.strandIdx);
+        StrandTryDue(r);
         r.note = "the teleport of the stranded lead bot failed (" + why + "): trying again (" +
             std::to_string(r.strandTries + 1) + " of " + std::to_string(kStrandTries) + ")";
         return;
@@ -23865,6 +23884,21 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             ai::PlanDistance(r.strandX, r.strandY, r.strandZ, destX, destY, destZ) > kGatherYd; // a long teleport only
         if (away > (r.strandParty ? kGatherYd : kArriveYd) && !leftOrigin)
         {
+            // A wipe return's landing judged while the party fights again (the pack that wiped it, revived beside it) is no
+            // failed try: the teleport landed, and the fight moved the lead bot. The teleport is due again out of combat, up
+            // to kStrandCombatSettles a step. The entrance fight a wipe return may leave behind (WipeGraveyardFight) keeps
+            // today's counted try: that send itself goes out with the fight on, so the retry would not wait for its end.
+            if (WipeSkip(r) && !r.strandParty && (f.leadInCombat || f.anyInCombat) && !WipeGraveyardFight(r, f) &&
+                r.strandCombatSettles < kStrandCombatSettles)
+            {
+                StrandTryFailed(r);
+                StrandTryDue(r);
+                ++r.strandCombatSettles;
+                r.note = "the wipe return's landing met a fight (the lead bot " + Num(away) +
+                    " yd from the point): it teleports again once the party is out of combat (" +
+                    std::to_string(r.strandCombatSettles) + " of " + std::to_string(kStrandCombatSettles) + ")";
+                return true;
+            }
             StrandFailed(r, "the lead bot stands " + Num(away) + " yd from " + (r.strandParty ? "the party" : "the point") +
                 " after it");
             return true;
