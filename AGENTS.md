@@ -69,6 +69,20 @@ Lookup order: gameplay/class AI/CC/movement → mod-playerbots; sessions/lifecyc
 - **Comments:** write the fix, and a comment only where the code cannot explain itself (a non-obvious *why*: a core quirk, a timing trap, a deliberate trade-off). No comments that narrate the change, restate the code, or point at where it came from (issue/PR numbers, "fixes X", "ported from mod-playerbots", "per review", dates, audit numbers). That history belongs in the commit message and the pull request description.
 - **Git:** check `git status --short` before and after; never stage, reset or discard changes you did not make.
 
+## Proposing a change to GitLab
+
+`gitlab` is the owner's repository (`tortoisebots/TortoiseBotsForever`, target `dev`); `gitlab-fork` is our fork on
+GitLab. `disco-murloc` is the ForeverCore integration line and is never pushed there: it carries history the owner's
+`dev` does not have, so a branch cut from it cannot be a merge request.
+
+1. Cut the branch from the fork's `dev`, without tracking (`gitlab-fork/dev` is an ancestor of the owner's `dev`):
+   `git switch --no-track -c fix/<topic> gitlab-fork/dev`.
+2. Bring the change over as its own commit, never as a merge of `disco-murloc`: `git cherry-pick <the local commit>`
+   (the message is kept, the hash changes).
+3. Check the branch is that one change on top of `dev`: `git log --oneline gitlab-fork/dev` lists one commit, and
+   `git diff --stat gitlab-fork/dev` lists only the files of the change.
+4. The maintainer pushes it and opens the merge request into `dev`: `git push -u gitlab-fork fix/<topic>`.
+
 ## Validation
 
 Use the smallest check that proves the change, and never report runtime behaviour you only read in code.
