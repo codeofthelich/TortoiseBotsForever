@@ -709,11 +709,11 @@ constexpr std::uint32_t kRestCapMs = 60000;
 static_assert(RunTuning{}.restCapMs == kRestCapMs, "TortoiseBots.Run.RestCapSec default is kRestCapMs");
 // The rest cap extension (TortoiseBots.Run.RestCapExtend): a full-flag rest row's cap waits on while nobody fights
 // the party, no hostile holds a member within its aggro reach and every short reading rose since one window ago, to
-// a hard cap of 3 x kRestCapMs. The window is the age of the readings a still-recovering party is judged against.
+// a hard cap of 3 x the rest cap (TortoiseBots.Run.RestCapSec). The window is the age of the readings a still-recovering
+// party is judged against.
 constexpr std::uint32_t kRestCapExtendWindowMs = 10000;
-constexpr std::uint32_t kRestCapExtendHardCapMs = 3u * kRestCapMs;
-// Why a full-flag rest row's 60 s cap ended (Run::restCapStops): the pause names what applied, so a run never reads
-// a 60 s cap or a 180 s one that did not.
+// Why a full-flag rest row's cap ended (Run::restCapStops): the pause names what applied, so a run never reads
+// the cap or its hard cap that did not.
 constexpr std::uint8_t kRestCapStopKeyOff = 1u;
 constexpr std::uint8_t kRestCapStopHardCap = 2u;
 constexpr std::uint8_t kRestCapStopUnread = 4u;
@@ -13776,7 +13776,8 @@ inline std::string RestCapWhyNote(const Run& r)
     if (r.restCapStops & kRestCapStopKeyOff)
         return "; the extension is off, TortoiseBots.Run.RestCapExtend = 0";
     if (r.restCapStops & kRestCapStopHardCap)
-        return "; it waited on to its 180 s hard cap while the party kept recovering";
+        return "; it waited on to its " + std::to_string(3u * Tuning().restCapMs / 1000) +
+            " s hard cap while the party kept recovering";
     std::string why;
     auto add = [&why](char const* item)
     {
@@ -43470,7 +43471,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.restCapStops = 0;
             if (!f.restCapExtend)
                 r.restCapStops |= kRestCapStopKeyOff;
-            else if (r.restRowMs >= kRestCapExtendHardCapMs)
+            else if (r.restRowMs >= 3u * Tuning().restCapMs)
                 r.restCapStops |= kRestCapStopHardCap;
             else
             {
