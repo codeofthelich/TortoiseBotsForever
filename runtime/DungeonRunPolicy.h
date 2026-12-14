@@ -26461,11 +26461,11 @@ inline bool StandPullPullRow(const Run& r)
 }
 
 // The stand-pull gate's ceiling for the step (#1028): the gate's 600 s, or the longer lap wait of a patrol it waits for
-// (Run::standPullCapMs). Spent: Run::standPullMs at or past it; a resume then pulls the row as a plain pull.
+// (Run::standPullCapMs), never past the live TortoiseBots.Run.PatrolWaitCapSec. Spent: Run::standPullMs at or past it; a
+// resume then pulls the row as a plain pull.
 inline std::uint32_t StandPullCapMs(const Run& r)
 {
-    std::uint32_t const liveCeiling = std::max(kStandPullWaitMs, Tuning().patrolLapMaxWaitMs);
-    return std::max(kStandPullWaitMs, std::min(r.standPullCapMs, liveCeiling));
+    return std::min(std::max(kStandPullWaitMs, r.standPullCapMs), Tuning().patrolLapMaxWaitMs);
 }
 inline void MarkStandPullSpent(Run& r)
 {
@@ -27263,7 +27263,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
             if (!hold.bounded)
                 Pause(r, "patrol pull: the units that walk no patrol could not be pulled with no other patrol within " +
-                    Num(clearYd) + " yd in " + std::to_string(kStandPullWaitMs / 1000) +
+                    Num(clearYd) + " yd in " + std::to_string(StandPullCapMs(r) / 1000) +
                     " s: pull them, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
             else if (StandPullNoWalk(s))
                 Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
@@ -28426,10 +28426,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 else
                 {
                     r.standPullMs += dt;
-                    if (r.standPullMs >= kStandPullWaitMs)
+                    if (r.standPullMs >= StandPullCapMs(r))
                     {
                         StandPullGiveUp(r, s, "boss " + std::to_string(s.entry) + " did not come within " + Num(inShot) +
-                            " yd of the stand in 600 s");
+                            " yd of the stand in " + std::to_string(StandPullCapMs(r) / 1000) + " s");
                         return;
                     }
                     r.standPullShotGuid = 0; // the pull never went out: a later pull of another unit pulls as before

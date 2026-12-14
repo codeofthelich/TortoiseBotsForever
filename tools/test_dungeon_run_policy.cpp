@@ -76961,8 +76961,8 @@ static void TestRunTuningReachesDecisions()
     }
     SetTuning(RunTuning{});
 
-    // PatrolWaitCapSec mid-wait: a stand pull already holding on a 1,800 s lap pauses on the next tick after the ceiling
-    // is reloaded down to its floor.
+    // PatrolWaitCapSec mid-wait: a stand pull already holding for a 1,800 s lap pauses on the next tick after the ceiling
+    // is reloaded down to the key's 60 s floor (the example: the ceiling reaches a wait already running).
     {
         DungeonPlan p = PatrolPullPlan();
         Run r = Start(&p, 1);
@@ -76980,11 +76980,11 @@ static void TestRunTuningReachesDecisions()
         f.packNearestLeft.cycleMs = 750000; // two laps 1,810 s: capped at the hard limit
         f.standPullOwnAlive = {100};
         std::string order;
-        for (std::uint32_t ms = 0; ms < 610000 && order.empty() && r.state == State::Running; ms += kTickMs)
+        for (std::uint32_t ms = 0; ms < 70000 && order.empty() && r.state == State::Running; ms += kTickMs)
             order = Tick(r, f);
         CHECK(order.empty() && r.state == State::Running); // still inside the 1,800 s ceiling
         RunTuning tuned;
-        tuned.patrolLapMaxWaitMs = 600000;
+        tuned.patrolLapMaxWaitMs = 60000;
         SetTuning(tuned);
         CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Paused);

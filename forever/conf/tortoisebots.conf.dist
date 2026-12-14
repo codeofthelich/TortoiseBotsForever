@@ -1154,8 +1154,8 @@ TortoiseBots.Run.RestCapSec = 60
 #
 #    TortoiseBots.Run.RestCapExtend
 #        Description: Reserved. The full-rest row's cap extension is not implemented: no code reads this key, and a full
-#                     rest row still pauses at its 60 s cap with the party under the ordinary lines (TBF #941). Keep it 0;
-#                     a 1 here changes nothing.
+#                     rest row still pauses at its 60 s cap with the party under the ordinary lines. Keep it 0; a 1 here
+#                     changes nothing.
 #        Default:     0
 #
 
