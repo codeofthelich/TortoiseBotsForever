@@ -94,6 +94,8 @@ bool ResolveServerAtEntry(uint32 mapId, uint32& spawnId, uint32& safeLocId);
 bool HandleInstance(ChatHandler* handler, Trinity::ChatCommands::Tail args);   // .tb instance <leader> info [map <id>] | reset | leave [#token]
 // .tb tele <character> to <character> [revive]   |   .tb tele <bot|party [leader]> <map> <x> <y> <z> [o] [revive]   [#token]
 bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail args);
+// .tb travel <bot|party [leader]> <map> <x> <y> <z> [#token]   |   .tb travel <bot|party [leader]> stop [#token]
+bool HandleTravel(ChatHandler* handler, Trinity::ChatCommands::Tail args);
 bool HandleRevive(ChatHandler* handler, Trinity::ChatCommands::Tail args);     // .tb revive <bot|party [leader]> [#token]   (PRACTICE)
 bool HandleKill(ChatHandler* handler, Trinity::ChatCommands::Tail args);       // .tb kill <bot|party [leader]> [#token]
 bool HandleGm(ChatHandler* handler, Trinity::ChatCommands::Tail args);         // .tb gm <character> on|off [#token]

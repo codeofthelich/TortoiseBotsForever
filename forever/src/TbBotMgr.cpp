@@ -3119,6 +3119,8 @@ void BotMgr::Think(Bot& bot, Player* me)
 #endif
         else if (master->GetTransport())
             reason = "master aboard";      // #577: a plain teleport would land on the deck (or in the shaft)
+        else if (master->IsInFlight())
+            reason = "master in flight";
         else if (sameMap && inInstance)
         {
             // D4 (slice 4): inside an instance the 100-yd distance catch-up is off. A bot that fell behind WALKS (the engine's own follow); nothing is put in `stuck`.
@@ -3145,6 +3147,11 @@ void BotMgr::Think(Bot& bot, Player* me)
 #endif
         {
             wanted = false;                     // an open order owns the walk: the catch-up would undo the trip
+            bot.followBlocked = false;
+        }
+        else if (engine::HasPinnedTravelTarget(me))
+        {
+            wanted = false;
             bot.followBlocked = false;
         }
         else if (bot.catchUpCooldownMs > 0)

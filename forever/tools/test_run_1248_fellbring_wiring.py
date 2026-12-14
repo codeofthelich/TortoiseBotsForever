@@ -1,8 +1,14 @@
 """Wiring pins for TBF #1248 item 2: a member fallen through the floor is brought by the far bring.
 
-The run leader hands a summon-turned walk that made no way to the far bring (`bring`) outside a regroup only for a
-member more than `kFellThroughDzYd` below the lead bot whose own way back was read fresh and PROVED a fall. Height alone
-is no fall, and neither is a long path: the glue reads the member's own way back at most once per `kFellWayReadMs` (again
+The run leader hands a summon-turned walk that made no way to the far bring (`bring`) outside a regroup for a member
+more than `kFellThroughDzYd` below the lead bot whose own way back was read fresh and PROVED a fall, and for a member more
+than `kFellDeepDzYd` below it that is dry, out of combat, on a fresh read that found it standing on the walkable ground
+with no route back (`FellDeepBelow`): the floor under a dungeon's road is meshed, so no proof ever comes from there, and
+that read and depth, observed over `kFellWayGraceMs` of ticks that saw the member down there, decide the bring. A read
+that answered nothing (a member aboard a transport, in water, a failed query or probe, a missing tile) is no evidence and
+never authorizes one, the member's falling state is read on every tick (a member in the air is brought only once it has
+landed), and time the member spent blocked never counts toward the window. Height
+alone is otherwise no fall, and neither is a long path: the glue reads the member's own way back at most once per `kFellWayReadMs` (again
 at once when either end moved `kFellWayMoveYd`, or the map or copy changed) and stores WHICH KIND of answer it was
 (`DungeonRun::NavWay`): the core's PathGenerator decides only whether a route reaches the lead bot (`reaches`), and
 everything it does not reach is put to the host's own Detour probe (`navprobe::ProbeRoute`, TbRunNavProbe.cpp), which asks
@@ -22,11 +28,13 @@ good), and keeps it while the member or its read is temporarily unreadable (`Fel
 `FarBringPending` waits for it too.
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every core answer kind times every
-probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellThroughOnlyAProofIsBrought`
-(every kind through the real handoff and dispatch), `TestWayCacheTable` (a transport drops the cached read), `TestMemberWayWaterAndFallingAreNoProof` (in water or falling), `TestConfirmOffMeshTable` (the two-read rule), `TestUnreachableRequeueClearsTheFallTag`, `TestFellThroughTruncatedWayBackIsNoFall`,
+probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellDeepBelowHandoffAndDispatchTable`
+(every kind through the real handoff and dispatch), `TestWayCacheTable` (a transport drops the cached read), `TestMemberWayWaterAndFallingAreNoProof` (in water or falling), `TestConfirmOffMeshTable` (the two-read rule), `TestUnreachableRequeueClearsTheFallTag`, `TestFellDeepBelowMeshedFloorIsBroughtAfterTheWindow` (the live meshed-floor fall: the window, then the bring, no pause),
 `TestFellThroughMemberIsBroughtOutsideARegroup`, `TestFellThroughHandoffRevalidatedBeforeTheBring`,
 `TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending route check: unknown at expiry, then a proof or a
-walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
+walk, and the grace's end), `TestFellDeepBelowNeverBringsAFallingMember` (a cached conclusive read is no evidence while the
+member falls, and the window starts after the landing) and `TestFellDeepUnreadClockCountsOnlyInconclusiveReads` (a valid
+read clears the pause's clock), and `TestFellThroughUnreadWayBackIsBounded`.
 
 Run: python3 -m unittest forever/tools/test_run_1248_fellbring_wiring.py
 """
@@ -51,7 +59,7 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         facts = text("forever/src/host/run/TbRunFacts.cpp")
         call = block(facts, "// A member this far below the lead bot may have fallen through the floor",
             "m.inCombat = e.inCombat;")
-        self.assertIn("sameMap && !e.isLead && m.dz < -DungeonRun::kFellThroughDzYd", call)
+        self.assertIn("sameMap && !e.isLead && m.dz < -DungeonRun::kFellDeepDzYd", call)
         self.assertIn("ReadMemberWayBack(c, bot, lead, m);", call)
         read = block(facts, "void ReadMemberWayBack(", "// ---- creature -> plain observation ----")
         # One read a member, cached: the same cadence the other per-bot reads use ...
@@ -144,7 +152,7 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         policy = text("runtime/DungeonRunPolicy.h")
         handoff = block(policy, "// dispatch gate holds it while a slot is unread.",
             "it = r.summonWalks.erase(it);")
-        self.assertIn("bool const fell = FellProven(*m) && !OnPlannedWalk(r, it->first);", handoff)
+        self.assertIn("bool const fell = (FellProven(*m) || FellDeepBelow(*m)) && !OnPlannedWalk(r, it->first);", handoff)
         self.assertIn("r.regroup || fell", handoff)
         for gate in ("f.players.empty()", "!f.raid.on", "f.reviveRouteReturn"):
             self.assertIn(gate, handoff)
@@ -184,6 +192,50 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("if (r.farBringFell.count(m.name) && !FellProven(m))", tick)
         run = block(policy, "std::unordered_set<std::string> farBringDue;", "std::unordered_set<std::string> farBringUnreachable;")
         self.assertIn("std::unordered_set<std::string> farBringFell;", run)
+
+    def test_a_deep_dry_member_is_brought_on_depth_after_the_window(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertIn("constexpr float kFellDeepDzYd = 15.0f;", policy)
+        deep = block(policy, "inline bool FellDeepBelow(", "// The member is still one of the party's bots")
+        # The depth rescue's own facts: on the lead bot's map and copy, this far below, dry, out of combat, free to move,
+        # and a fresh read. Only the read that answered "on the mesh, no route back" is evidence: every other kind refuses,
+        # so an unavailable query (a transport, a failed probe), a missing tile, a fallback or a stale read can never
+        # authorize the teleport.
+        self.assertIn("FellOnLeadCopy(m)", deep)
+        self.assertIn("m.dz < -kFellDeepDzYd", deep)
+        for gate in ("m.inCombat", "m.attackers != 0", "m.inWater", "m.airborne", "m.frozen", "m.held",
+                     "m.pathLeadAgeMs > kFellWayFreshMs"):
+            self.assertIn(gate, deep)
+        self.assertIn("case NavWay::Truncated:", deep)
+        self.assertEqual(deep.count("return true;"), 1)
+        for kind in ("Reaches", "CompleteNoPath", "Unread", "NoQuery", "CalcFailed", "Fallback", "ProbeUnavailable",
+                     "TileMissing", "LeadOffMesh", "ProbeFailed", "MemberOffMesh"):
+            self.assertIn("case NavWay::%s:" % kind, deep)
+        # The bring goes out on that observation only after the window, and the window counts observation ticks only: a
+        # blocked tick (a fight, a hold, an unread slot, a read that answered nothing) restarts it.
+        tick = block(policy, "inline bool FarBringTick(", "// The owner's wait rule:")
+        self.assertIn("bool const deep = FellDeepBelow(m);", tick)
+        self.assertIn("watched = watching ? watched + dt : 0;", tick)
+        self.assertIn("r.farBringDeepMs[m.name] < kFellWayGraceMs", tick)
+        # The pause's own clock measures inconclusive reads alone: a conclusive one clears it, and a query that fails
+        # starts it afresh instead of inheriting the seconds the valid reads were watched.
+        self.assertIn("auto const started = r.farBringUnreadMs.emplace(m.name, r.runMs).first->second;", tick)
+        self.assertIn("if (r.runMs - started >= kFellWayGraceMs)", tick)
+        self.assertIn("r.farBringUnreadMs.erase(m.name);\n            if (r.farBringDeepMs[m.name] < kFellWayGraceMs)", tick)
+        # The window goes with the entry everywhere the entry does.
+        run = block(policy, "std::unordered_map<std::string, std::uint32_t> farBringDeepMs;",
+            "std::unordered_set<std::string> farBringUnreachable;")
+        self.assertIn("farBringDeepMs", run)
+        self.assertIn("r.farBringDeepMs.clear();", policy)
+        self.assertIn("r.farBringDeepMs.erase(*it);", tick)
+        # The glue reads the way back at that same depth and fills the water and airborne facts the rescue reads, fresh on
+        # every read: the cached route is of where the member stood, and a member that took to the air since is no fall yet.
+        facts = text("forever/src/host/run/TbRunFacts.cpp")
+        self.assertIn("m.dz < -DungeonRun::kFellDeepDzYd", facts)
+        self.assertIn("m.inWater = inWater;", facts)
+        self.assertIn("m.airborne = bot->IsFalling();", facts)
+        read = block(facts, "void ReadMemberWayBack(", "// ---- creature -> plain observation ----")
+        self.assertLess(read.index("m.airborne = bot->IsFalling();"), read.index("switch (fx::DecideWayCache(cache))"))
 
 
 if __name__ == "__main__":

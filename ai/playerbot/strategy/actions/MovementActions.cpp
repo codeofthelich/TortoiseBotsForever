@@ -677,15 +677,6 @@ static bool DryNavmeshPoint(Player* bot, float x, float y, float zRef, WorldPosi
 // MovementAction::Follow also widens the follow distance for mounted bots).
 static constexpr float kMountedFollowSpacing = 3.0f;
 
-// "Move to loot" give-up watchdog: when navmesh pathing degrades to a direct spline
-// (MovementAction::ResolveMovePath appends the end position), MoveTo reports success while the
-// bot runs into the geometry, so a corpse behind a rock or on a ledge would be approached
-// forever and the failure counter (which only sees !moved) would never fill. Anchor the bot's
-// position per target; standing inside the radius for the whole timeout counts as a failed
-// approach (three of those abandon the corpse, see LootObjectStack::NoteApproachFailure).
-static constexpr float kLootApproachStuckRadius = 2.0f;  // yards
-static constexpr time_t kLootApproachStuckTimeout = 5;   // seconds
-
 void MovementAction::CreateWp(Player* wpOwner, float x, float y, float z, float o, uint32 entry, bool important)
 {
     float dist = wpOwner->GetDistance(x, y, z);
@@ -786,7 +777,7 @@ bool MovementAction::WalkChecked(const WorldPosition& endPos, bool walk)
 }
 
 
-bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto)
+bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto, bool supportWalkRouteGuard)
 {
     if (!target)
         return false;
@@ -815,7 +806,7 @@ bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto c
         // #947: the flee to a member lands only on a point that wakes no unpulled pack.
         if (veto && veto->Wakes(x, y))
             continue;
-        bool moved = MoveTo(target->GetMapId(), x, y, z);
+        bool moved = MoveTo(target->GetMapId(), x, y, z, false, false, false, false, nullptr, supportWalkRouteGuard);
         if (moved)
             return true;
     }
@@ -1282,7 +1273,7 @@ void MovementAction::UpdateFlyingState(
 {
 }
 
-bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute)
+bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute, bool supportWalkRouteGuard)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
@@ -1338,6 +1329,13 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
 
     if (singlePointMove)
     {
+        // A support walk that cannot state its route (a lone point ahead, no segment where it walks) is no walk under the guard:
+        // the route is what the guard reads, so a move without one waits.
+        if (supportWalkRouteGuard && ai::StandLeashRouteUnstated(ai, bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource))
+        {
+            dispatchMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+            return false;
+        }
         // A single point ahead cannot seed a spline (path[0] is the current
         // position). A leg the pathfinder owns (generatePath) walks as a
         // checked launch; a noPath/fly/swim leg keeps its plain MovePoint.
@@ -1379,6 +1377,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 (moveOptions & MOVE_PATHFINDING) != 0, {}, {},
                 (moveOptions & MOVE_WALK_MODE) ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun);
             WaitForReach(botPos.distance(movePosition));
+            // Codex r16: a single-point walk is a guarded route too: recorded, so the supervision reads it against the live idle packs
+            // (a patrol entering its route after the launch) and judges the spline the point generator launches again after an interruption.
+            if (supportWalkRouteGuard)
+                ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
             return true;
         }
         if (!WalkChecked(movePosition, moveMode == FORCED_MOVEMENT_WALK))
@@ -1386,6 +1388,8 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             dispatchMove.setPath(TravelPath());
             return false;
         }
+        if (supportWalkRouteGuard)
+            ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
         return true;
     }
 
@@ -1441,6 +1445,25 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             airSurface = surface;
         return airborne;
     });
+    // A stored stretch down (or up) a lift shaft is no walk: stop at its edge, the lift
+    // logic (MoveToTravelTargetAction::TryMesaLift) or a re-route takes it from there.
+    bool const shaftCheck = !bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() && !bot->IsInWater() &&
+        !bot->IsUnderWater() && !bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+    std::size_t const shaftAt = !shaftCheck ? path.size() : ai::FirstShaftIndex(path.size(), [&](std::size_t i, float& x, float& y, float& z)
+        { x = path[i].getX(); y = path[i].getY(); z = path[i].getZ(); });
+    if (shaftAt < path.size())
+    {
+        TB_LOG_DETAIL("TortoiseBots: %s: move dispatch stops at a shaft (%.1f %.1f %.1f -> %.1f; walking %u of %u)",
+            bot->GetName().c_str(), path[shaftAt - 1].getX(), path[shaftAt - 1].getY(), path[shaftAt - 1].getZ(),
+            path[shaftAt].getZ(), static_cast<uint32>(shaftAt), static_cast<uint32>(path.size()));
+        path.resize(shaftAt);
+        if (path.size() < 2)
+        {
+            replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
+            dispatchMove.setPath(TravelPath());
+            return false;
+        }
+    }
     if (airAt < path.size())
     {
         TB_LOG_DETAIL("TortoiseBots: %s: move dispatch bypasses a point in the air (%.1f %.1f "
@@ -1637,6 +1660,29 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
     }
 
+    // dmn-r9c: a support walk's guard reads the route this spline walks, not the point the reach aimed at: on a switchback an
+    // earlier waypoint is as close to the patient as the chosen casting point, so a route checked up to that waypoint and then
+    // dispatched as a fresh path to the point can still bend through an idle pack. It reads the points the launch gets, after
+    // every rewrite (resolved, hazard-rewritten, air-trimmed and height-clamped: a clamp that lowers a waypoint can bring it
+    // into an idle unit's reach its unclamped height cleared), behind the bot's own 3D start, whose floor can differ from the
+    // first waypoint's. A route too short to read is no walk either (the start alone states where the member stands, nothing
+    // about where it goes).
+    if (supportWalkRouteGuard)
+    {
+        std::vector<WorldPosition> walkedRoute;
+        walkedRoute.reserve(pointPath.size() + 1);
+        walkedRoute.push_back(botPos);
+        for (G3D::Vector3 const& p : pointPath)
+            walkedRoute.push_back(WorldPosition(bot->GetMapId(), p.x, p.y, p.z));
+        if (walkedRoute.size() < 2 ||
+            ai::StandLeashRouteVetoed(ai, bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource, walkedRoute))
+        {
+            dispatchMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+            dispatchMove.setPath(TravelPath());
+            return false;
+        }
+    }
+
     // The spline below is what moves the bot. The point generator stays under
     // it, aimed at the last CHECKED point: code that asks "is a walk in
     // flight" reads POINT_MOTION_TYPE (the ghost corpse run), and it re-paths
@@ -1650,6 +1696,14 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     init.MovebyPath(pointPath);
     init.SetWalk(moveMode == FORCED_MOVEMENT_WALK);
     init.Launch();
+    // dmn-r10: the guarded route is the spline just launched, dispatched unchanged. The point generator left under it re-paths in the core
+    // after a speed change or a root; the supervision (StandLeashRouteSupervise, every engine tick) judges any other spline that takes its
+    // place with the same guard and stops one that fails it.
+    // A hazard step-out is recorded too, with its source: it replaces the guarded walk it interrupts, and the supervision must end the
+    // record at once, not judge the escape (Codex r9).
+    if (supportWalkRouteGuard ||
+        ((exactRoute ? ai::StandLeashSource::Hazard : leashSource) == ai::StandLeashSource::Hazard && ai::StandLeashHoldsMember(ai, bot)))
+        ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
     // The spline keeps walking server-side; wake the next turn a margin
     // BEFORE this leg ends so the travel action can chain the next leg in
     // the same Execute instead of standing still until a fresh turn.
@@ -1897,6 +1951,26 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
     return true;
 }
 
+// The support walk's idle-pack guard for a hand-off line: the same one DispatchMovement runs on a finished route (the member
+// first, then the line). A guarded hand-off that cannot name the route it will swim never launches it.
+static bool SwimHandoffSupportWalkVetoed(PlayerbotAI* ai, Player* bot, bool supportWalkRouteGuard,
+    std::vector<WorldPosition> const& line, ai::StandLeashSource source)
+{
+    if (!supportWalkRouteGuard)
+        return false;
+    // The core replaces the launched spline's first vertex with the swimmer's actual position, so the route read starts at that 3D
+    // position and a first waypoint on the same ground spot is that vertex, not a second one: its own height (the swimmer can be
+    // above or below it) is never what the first leg walks.
+    std::vector<WorldPosition> walkedRoute;
+    walkedRoute.reserve(line.size() + 1);
+    WorldPosition const botPos(bot);
+    walkedRoute.push_back(botPos);
+    for (size_t i = 0; i < line.size(); ++i)
+        if (i > 0 || !ai::StandLeashHandoffFirstIsStart(botPos.getX(), botPos.getY(), line[i].getX(), line[i].getY()))
+            walkedRoute.push_back(line[i]);
+    return walkedRoute.size() < 2 || ai::StandLeashRouteVetoed(ai, bot, source, walkedRoute);
+}
+
 // SwimPathPolicy.h ChooseSwimHandoff: a bot in water whose own route makes no progress hands the move to the
 // core's own swim (0x81 or the mid-water 0x11 shortcut via MovePoint with pathfinding, 0x1 by walking the
 // module's spline over the core's clipped points) or swims up and out to a shore point at the waterline.
@@ -1904,7 +1978,8 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
 // guards the walked 0x1 path (not the chord) against magma, and refuses slime and groundless swim-out ends. The
 // cheap gates come first: a route that walks never costs a path query.
 MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPosition& startPos, const WorldPosition& endPos,
-    TravelPath& movePath, LastMovement& lastMove, PackHoldResult* packHold, bool ignoreEnemyTargets)
+    TravelPath& movePath, LastMovement& lastMove, PackHoldResult* packHold, bool ignoreEnemyTargets,
+    bool supportWalkRouteGuard)
 {
     if (!(bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING)))
         return SwimHandoffResult::NotTaken;
@@ -2039,12 +2114,22 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
                     else
                     {
                         std::vector<WorldPosition> const leadLine{ startPos, leadPos };
+                        if (SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, leadLine, leashSource))
+                        {
+                            lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+                            lastMove.setPath(TravelPath());
+                            LogSwimHandoffRefused(bot, lastMove, "lead route", "support walk pack", endPos,
+                                f.coreType, route.size(), f.routeEndFromBot);
+                            return SwimHandoffResult::Refused;
+                        }
                         std::vector<G3D::Vector3> const pointPath = WorldPosition().toPointsArray(leadLine);
                         bot->GetMotionMaster()->Clear();
                         Movement::MoveSplineInit init(bot);
                         init.MovebyPath(pointPath);
                         init.SetWalk(false);
                         init.Launch();
+                        if (supportWalkRouteGuard)
+                            ai::StandLeashRouteRemember(bot, leashSource);
                         lastMove.setPath(TravelPath());
                         lastMove.movePathType = f.coreType;
                         lastMove.moveFailReason = MOVE_FAIL_NONE;
@@ -2145,6 +2230,31 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return SwimHandoffResult::Refused;
     }
 
+    // dmn-r9c: every route a support walk's hand-off launches passes the same idle-pack guard as a dispatch: the module spline
+    // over the validated points and the swim-out line are the routes it swims. The core's own re-path (0x81/0x11 MovePoint) has
+    // no route to check, so it takes the unstated-route rule every unstated move takes: refused only while an idle pack stands
+    // in the member's read. An empty read is nothing to wake, and refusing it would strand a leashed healer in the water for the
+    // rest of the fight; the spline the core launches is recorded below and supervised like any other.
+    if (kind == ai::SwimHandoff::CoreLine && f.coreType != ai::kPathTypeNormal)
+    {
+        if (supportWalkRouteGuard && ai::StandLeashRouteUnstated(ai, bot, leashSource))
+        {
+            lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+            lastMove.setPath(TravelPath());
+            LogSwimHandoffRefused(bot, lastMove, "core line", "support walk route not checked", endPos, f.coreType,
+                route.size(), f.routeEndFromBot);
+            return SwimHandoffResult::Refused;
+        }
+    }
+    else if (SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, linePoints, leashSource))
+    {
+        lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+        lastMove.setPath(TravelPath());
+        LogSwimHandoffRefused(bot, lastMove, kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out",
+            "support walk pack", endPos, f.coreType, route.size(), f.routeEndFromBot);
+        return SwimHandoffResult::Refused;
+    }
+
     // The taken line only: a 0x11 that fell to SwimOut logs the swim-out line, never the refused shortcut.
     std::string const why = kind == ai::SwimHandoff::CoreLine && swimShortcut
         ? WorldPosition::SwimLineWhy({ startPos, linePoints.back() }, bot) : std::string("-");
@@ -2180,6 +2290,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         init.SetWalk(false);
         init.Launch();
     }
+    if (supportWalkRouteGuard)
+        ai::StandLeashRouteRemember(bot, leashSource); // the guarded hand-off's spline is its checked route (a core re-path with an idle pack in the read was refused above)
     lastMove.setPath(TravelPath()); // not reused: the next try asks again
     lastMove.movePathType = f.coreType;
     lastMove.moveFailReason = MOVE_FAIL_NONE;
@@ -2190,7 +2302,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 }
 
  
- bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite, std::vector<WorldPosition> const* exactRoute)
+ bool MovementAction::MoveTo2(const WorldPosition& endPosRequested, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite, std::vector<WorldPosition> const* exactRoute, bool supportWalkRouteGuard)
 {
     LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
     // A new try: its own fail reason and path type only (the FAILED line's note).
@@ -2198,11 +2310,30 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     lastMove.moveFailReason = MOVE_FAIL_NONE;
     lastMove.movePathType = 0;
 
+    WorldPosition endPos(endPosRequested);
     if (!endPos.isValid())
     {
         lastMove.moveFailReason = MOVE_FAIL_INVALID_DEST;
         return false;
     }
+
+    // dmn-r10: the ONE stand-leash policy (StandPullLeashPolicy.h StandLeashJudgeMove) is asked here, the funnel every point move, flee,
+    // follow and support walk goes through, with the source the action named (leashSource). A mine step-out's scored route is a hazard
+    // step: the hazard wins. Held: the move is not made. ToEdge: it is made to the point inside the stand's edge. The route guard then
+    // rides this move's own dispatch whatever its caller asked for (the policy reads every member, not only the healer).
+    ai::StandLeashSource const leashRow = exactRoute ? ai::StandLeashSource::Hazard : leashSource;
+    if (leashRow != ai::StandLeashSource::Hazard && endPos.GetMapId() == bot->GetMapId())
+    {
+        ai::StandLeashMoveVerdict const leashVerdict = ai::StandLeashJudgeDestination(ai, bot, leashRow, endPos.getX(), endPos.getY(), endPos.getZ());
+        if (leashVerdict.move == ai::StandLeashMove::Hold)
+        {
+            lastMove.moveFailReason = MOVE_FAIL_STAND_LEASH;
+            return false;
+        }
+        if (leashVerdict.move == ai::StandLeashMove::ToEdge)
+            endPos = WorldPosition(endPos.GetMapId(), leashVerdict.x, leashVerdict.y, leashVerdict.z);
+    }
+    supportWalkRouteGuard = supportWalkRouteGuard || ai::StandLeashRouteGuardOn(ai, bot, leashRow);
 
     // A bound run's bot never leaves the plan's map by its own move (pip S2
     // Deadmines 2026-10-26: a player's ghost outside made the follow ping-pong
@@ -2332,7 +2463,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     // hand-off would replace the scored path.
     if (!exactPath)
     {
-        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets, supportWalkRouteGuard))
         {
             case SwimHandoffResult::Moving: return true;
             case SwimHandoffResult::Refused: return false;
@@ -2354,7 +2485,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     {
         lastMove.setPath(movePath);
         // The collapsed route goes nowhere: in water the core's swim may (SwimHandoff).
-        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets, supportWalkRouteGuard))
         {
             case SwimHandoffResult::Moving: return true;
             case SwimHandoffResult::Refused: return false;
@@ -2448,7 +2579,9 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         if (bot->GetStandState() != UNIT_STAND_STATE_STAND)
             bot->SetStandState(UNIT_STAND_STATE_STAND);
 
-        if (bot->IsNonMeleeSpellCast(true, false, true))
+        // dmn-r10 (Codex r10): a guarded walk may still be refused (the idle-pack route rule in the dispatch), and a refused walk leaves the
+        // cast it found alone: the guarded walk's interrupt waits for its launch (below, after DispatchMovement).
+        if (!supportWalkRouteGuard && bot->IsNonMeleeSpellCast(true, false, true))
         {
             // An unnamed walk still names itself: the choke point's `ai` label is left for interrupts that come from
             // outside a walk, so a caller that passes no site is not an anonymous row.
@@ -2457,7 +2590,10 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         }
     }
 
-    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove)
+    // A guarded support walk never stands in for itself with a hop: the naive teleport skips every segment the guard read.
+    TravelTarget* tbTarget = AI_VALUE(TravelTarget*, "travel target");
+    bool const suppressShortcutTeleport = tbTarget && ai::TbTravelSuppressesShortcutTeleport(tbTarget->IsTbPinned());
+    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove && !supportWalkRouteGuard && !suppressShortcutTeleport)
     {
         WorldPosition teleportPosition = movePath.GetBack();
         // Only skip the walk animation via a hard teleport if nobody is
@@ -2584,13 +2720,19 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
-    if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath))
+    if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
         lastMove.setPath(TravelPath());
         // A dispatch-short with a NOPATH route feeds the navmesh-island clock (flag-gated inside).
         TryPlaceUnstick(lastMove);
         return false; // nowhere to go: let the caller retry later or drop the target
+    }
+
+    if (supportWalkRouteGuard && bot == mover && bot->IsNonMeleeSpellCast(true, false, true))
+    {
+        char const* const site = castCancelSite ? castCancelSite : "move_to";
+        ai->InterruptSpell(false, site, castCancelSite ? std::sqrt(startPos.sqDistance2d(endPos)) : 0.0f);
     }
 
     lastMove.moveFailReason = MOVE_FAIL_NONE;
@@ -2895,7 +3037,7 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
     return moved;
 }
 
-bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, const char* castCancelSite)
+bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, const char* castCancelSite, bool supportWalkRouteGuard)
 {
     TortoiseBots::perfguard::ScopedStep perfWork("movement");
     WorldPosition endPos(mapId, x, y, z);
@@ -2918,7 +3060,7 @@ bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, 
             }
         }
     }
-    return MoveTo2(endPos, idle, react, noPath, ignoreEnemyTargets, nullptr, castCancelSite);
+    return MoveTo2(endPos, idle, react, noPath, ignoreEnemyTargets, nullptr, castCancelSite, nullptr, supportWalkRouteGuard);
 }
 
 
@@ -3048,8 +3190,26 @@ void MovementAction::UpdateMovementState()
 
 }
 
+// Where the core's follow generator paths to (FollowMovementGenerator::Update): the member's current bearing when it already stands
+// within the requested angle's tolerance, else the nearer bound, at the target's near point (both combat reaches + `distance`). The
+// leash's idle-pack gate asks the route to THIS point: a follow's destination is a formation slot, not the target's own position.
+static void StandLeashFollowDestination(WorldObject* target, Player* bot, float distance, float angle, float& x, float& y, float& z)
+{
+    ChaseAngle const chaseAngle(angle);
+    float const curAngle = target->GetRelativeAngle(bot);
+    float tAngle = curAngle;
+    if (!chaseAngle.IsAngleOkay(curAngle))
+    {
+        float const diffUpper = Position::NormalizeOrientation(curAngle - chaseAngle.UpperBound());
+        float const diffLower = Position::NormalizeOrientation(chaseAngle.LowerBound() - curAngle);
+        tAngle = diffUpper < diffLower ? chaseAngle.UpperBound() : chaseAngle.LowerBound();
+    }
+    target->GetNearPoint(bot, x, y, z, distance, target->ToAbsoluteAngle(tAngle));
+}
+
 bool MovementAction::Follow(Unit* target, float distance, float angle)
 {
+    LeashSourceScope const leashScope(*this, ai::StandLeashSource::Follow);
     if (!ai->IsSafe(target))
         return MoveTo2(target, false, false, false, false, nullptr, "move_follow");
 
@@ -3195,6 +3355,28 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     // running is re-checked too.
     if (HoldFollowOutOfMagma(target, distance, angle))
         return true;
+
+    // dmn-r11 (Codex r11 high 1, Opus F4): the native follow plans its own route like the core chase: under the stand pull's leash, with an
+    // idle pack near its line to the target, no native follow starts or goes on: the guarded walk to the follow slot takes its place.
+    // The follow's own edge rule sits here, not only in FollowAction::Execute: every caller of Follow() (the flee to the master among them)
+    // meets it, so the supervision does not end a follow its caller starts again every tick.
+    // r21: the walk is to the formation slot, not to the followed unit, so the edge rule asks the slot: a leader standing inside the stand
+    // used to pass its follower a slot past the edge with both checks clear.
+    // The slot costs a GetNearPoint probe on every follow: only a member the leash holds can have the judge answer anything but
+    // Allow, so an ordinary follower never computes it.
+    bool const leashHolds = target->IsInWorld() && target->GetMapId() == bot->GetMapId() && ai::StandLeashHoldsMember(ai, bot);
+    float slotX = 0.0f, slotY = 0.0f, slotZ = 0.0f;
+    if (leashHolds)
+    {
+        StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ);
+        StandLeashMoveVerdict const followVerdict = ai::StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, slotX, slotY, slotZ);
+        if (followVerdict.move == StandLeashMove::Hold)
+            return false;
+        if (followVerdict.move == StandLeashMove::ToEdge)
+            return MoveTo(bot->GetMapId(), followVerdict.x, followVerdict.y, followVerdict.z);
+        if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))
+            return StandLeashGuardedFollow(slotX, slotY, slotZ);
+    }
 
     if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
     {
@@ -3893,6 +4075,93 @@ WorldPosition CalculatePerpendicularPoint(const WorldPosition& A, const WorldPos
     return B + (perpendicularDirection * offset);
 }
 
+// dmn-r10 (Codex r10): ChaseTo (or Follow, `source`) while the leash holds the member with an idle pack near its line to the target: the
+// walk is a guarded route to the goal (`distance` from the target toward the bot; the target's reach for a melee chase), never a core
+// chase or follow. A generator that runs ends here (only that one); a refused walk (the destination or the route rule) is the caller's
+// retry later. dmn-r11 (Opus F2): the reach is measured in 3D with both bounding radii (a target on a ledge, a big mob), and the goal
+// is not sent again while a walk to it runs and the target has not moved 2 yd.
+bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance, StandLeashSource source)
+{
+    MotionMaster& mm = *bot->GetMotionMaster();
+    auto const generator = mm.GetCurrentMovementGeneratorType();
+    if (generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle(); // only the generator ends; the guarded walk below starts its own spline
+    }
+    // dmn-r11 (Opus N1): the core's GetDistance already subtracts both combat reaches (it is an edge distance): no radius is added again.
+    // A melee chase is in reach when the core says so (IsWithinMeleeRange); a ranged one at its distance, in 3D.
+    Unit* const chasedUnit = dynamic_cast<Unit*>(obj);
+    bool const inReach = distance > 0.0f ? bot->GetDistance(obj) <= distance
+                                         : (chasedUnit ? bot->IsWithinMeleeRange(chasedUnit) : bot->GetDistance(obj) <= sPlayerbotAIConfig.meleeDistance);
+    if (inReach)
+    {
+        leashChaseGoalOn = false;
+        return true; // in reach (3D): nothing to walk, and nothing to start
+    }
+    // The goal stands `standoff` from the target's centre toward the bot (the direction from the centres, not from the edge distance).
+    float const centreDx = bot->GetPositionX() - obj->GetPositionX();
+    float const centreDy = bot->GetPositionY() - obj->GetPositionY();
+    float const centre2d = std::sqrt(centreDx * centreDx + centreDy * centreDy);
+    float const standoff = (distance > 0.0f ? distance : sPlayerbotAIConfig.meleeDistance) * 0.8f + BoundingRadius(obj) + BoundingRadius(bot);
+    float goalX = obj->GetPositionX(), goalY = obj->GetPositionY();
+    if (centre2d > 0.5f)
+    {
+        goalX += centreDx / centre2d * standoff;
+        goalY += centreDy / centre2d * standoff;
+    }
+    float const goalZ = obj->GetPositionZ();
+    if (leashChaseGoalOn && !bot->IsStopped())
+    {
+        float const mx = goalX - leashChaseGoalX, my = goalY - leashChaseGoalY, mz = goalZ - leashChaseGoalZ;
+        if (mx * mx + my * my + mz * mz < 4.0f)
+            return true; // the guarded walk to this goal is running and its route is supervised
+    }
+    LeashSourceScope const leashScope(*this, source);
+    bool const moved = MoveTo(obj->GetMapId(), goalX, goalY, goalZ, false, false, false, false, nullptr, true);
+    leashChaseGoalOn = moved;
+    leashChaseGoalX = goalX;
+    leashChaseGoalY = goalY;
+    leashChaseGoalZ = goalZ;
+    return moved;
+}
+
+// dmn-r10 follow: the native follow plans its own route, so a pack on its line refuses it; the walk that takes its place goes to the
+// formation slot the follow aimed for, never to the point on the member's side of the target (that dropped the slot, and a member
+// already within the follow distance on the wrong side reported arrival on every retry). Arrival is measured at the slot; a refused
+// route holds the member (true: no native follow starts, and the guarded walk is asked again on the next tick).
+bool MovementAction::StandLeashGuardedFollow(float slotX, float slotY, float slotZ)
+{
+    MotionMaster& mm = *bot->GetMotionMaster();
+    auto const generator = mm.GetCurrentMovementGeneratorType();
+    if (generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle(); // only the generator ends; the guarded walk below starts its own spline
+    }
+    float const dx = bot->GetPositionX() - slotX, dy = bot->GetPositionY() - slotY, dz = bot->GetPositionZ() - slotZ;
+    if (dx * dx + dy * dy + dz * dz <= ai::kStandLeashFollowSlotYd * ai::kStandLeashFollowSlotYd)
+    {
+        leashFollowGoalOn = false;
+        return true; // at its slot: nothing to walk
+    }
+    if (leashFollowGoalOn && !bot->IsStopped())
+    {
+        float const mx = slotX - leashFollowGoalX, my = slotY - leashFollowGoalY, mz = slotZ - leashFollowGoalZ;
+        if (mx * mx + my * my + mz * mz < 4.0f)
+            return true; // the walk to this slot is running and its route is supervised
+    }
+    LeashSourceScope const leashScope(*this, StandLeashSource::Follow);
+    bool const moved = MoveTo(bot->GetMapId(), slotX, slotY, slotZ, false, false, false, false, nullptr, true);
+    leashFollowGoalOn = moved;
+    leashFollowGoalX = slotX;
+    leashFollowGoalY = slotY;
+    leashFollowGoalZ = slotZ;
+    return true; // the slot is this member's goal: a refused route holds it here
+}
+
 bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
 {
     if (!ai->CanMove())
@@ -3969,6 +4238,22 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
         if (anchored && !ClampMoveToBossAnchor(ai, bot, farX, farY, farZ))
             return false;
         return MoveTo(targetPosition.GetMapId(), farX, farY, farZ);
+    }
+
+    // dmn-r10 (Codex r10): THE gate of the core chase under a stand pull's leash. Every branch below that starts or keeps a chase
+    // generator (the magma ring chase, the hazard path, the running-chase early return, the jump shortcut, the final MoveChase) is
+    // behind it: a chase plans and re-plans its own route, which no idle-pack guard reads, so while the leash holds this member with an
+    // idle unit in its read no core chase exists here. The goal is walked by the guarded route instead (StandLeashGuardedChase: the
+    // same MoveTo2 judge and route object as the hostile reach), and StandLeashRouteSupervise ends any chase started elsewhere.
+    // Codex r19: the route checked is the one the generator walks: its offset near point (distance at the final angle), not the
+    // target's own position.
+    if (ai::StandLeashHoldsMember(ai, bot))
+    {
+        float chaseX = obj->GetPositionX(), chaseY = obj->GetPositionY(), chaseZ = obj->GetPositionZ();
+        if (distance > 0.0f)
+            obj->GetNearPoint(bot, chaseX, chaseY, chaseZ, distance, obj->ToAbsoluteAngle(angle));
+        if (ai::StandLeashCoreChaseHeld(ai, bot, chaseX, chaseY, chaseZ))
+            return StandLeashGuardedChase(obj, distance);
     }
 
     // Magma hold (MagmaHazardPolicy.h, RFC first-bridge deaths 2026-11-13):
@@ -4369,6 +4654,8 @@ void MovementAction::WaitForReach(const Movement::PointsArray& path)
 
 bool MovementAction::Flee(Unit *target)
 {
+    // dmn-r10: every flee walk (the lead trail, the step away, the manager's spot, the walk to a member) is the Flee source.
+    LeashSourceScope const leashScope(*this, ai::StandLeashSource::Flee);
     Player* master = GetMaster();
     if (!target)
         target = master;
@@ -4990,12 +5277,28 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     };
 
     LedgeStepDownChoice const choice = SelectLedgeStepDownPoint(from, goal, groundAt, landingSafe, clearLine, pathFromLanding);
-    ledgeStepDown.Probed(nowMs, choice.valid ? LedgeProbeResult::Stepped : LedgeProbeResult::NoFloor);
     if (!choice.valid)
     {
+        ledgeStepDown.Probed(nowMs, LedgeProbeResult::NoFloor);
         ai->TellDebug(GetMaster(), "Stuck on a ledge above " + std::string(target->GetName()) + " - no floor to step down to", "debug move");
         return false;
     }
+    // dmn-r9c: a healer's support walk under the pull window's hold does not step down into an idle pack's aggro range; the raw
+    // spline's own legs are the route, so they are checked before the launch. A refused step only stamps the probe clock.
+    {
+        std::vector<WorldPosition> route;
+        route.emplace_back(bot->GetMapId(), from.x, from.y, from.z);
+        route.emplace_back(bot->GetMapId(), choice.edge.x, choice.edge.y, choice.edge.z);
+        route.emplace_back(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
+        if (ai::StandLeashRouteVetoed(ai, bot, leashSource, route))
+        {
+            ledgeStepDown.Probed(nowMs, LedgeProbeResult::NotStuck);
+            ai->TellDebug(GetMaster(), "Staying on the ledge above " + std::string(target->GetName()) +
+                " - the step down crosses an idle pack", "debug move");
+            return false;
+        }
+    }
+    ledgeStepDown.Probed(nowMs, LedgeProbeResult::Stepped);
 
     bot->SetEmoteState(EMOTE_ONESHOT_NONE);
     if (bot->GetStandState() != UNIT_STAND_STATE_STAND)
@@ -5029,6 +5332,10 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     init.MovebyPath(legs);
     init.SetWalk(false);
     init.Launch();
+    // Codex r14: the step's spline is a guarded route like any other: recorded, the supervision reads it again against the live idle packs
+    // (a patrol that walks into a leg after the launch check).
+    if (ai::StandLeashRouteGuardOn(ai, bot, leashSource))
+        ai::StandLeashRouteRemember(bot, leashSource);
 
     WaitForReach(std::sqrt(ex * ex + ey * ey) + std::sqrt(lx * lx + ly * ly + lz * lz));
 
@@ -5274,6 +5581,7 @@ bool AvoidAoeAction::isUseful()
 bool AvoidAoeAction::Execute(Event& event)
 {
     (void)event;
+    LeashSourceScope const leashScope(*this, ai::StandLeashSource::Hazard); // a hazard step wins over the stand (the keep-out ring's rule)
     float radius = 0.0f;
     WorldPosition center;
     keepoutSource = ObjectGuid();
@@ -5438,6 +5746,11 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
                 continue;
             // Centre to centre, the same measure as the movement hazard.
             if (!InsideCreatureAuraKeepout(*row, WorldPosition(bot).distance(WorldPosition(unit))))
+                continue;
+            // A stand pull's leash owns this ring for a member in the fight: its own step-out stays within the stand's bound and clear
+            // of idle packs (and holds the member when no such point exists). The scan passes the ring over and keeps looking, so a
+            // ground cloud, a trap, a mine or a spin further down the list still moves the member whatever the order.
+            if (bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot))
                 continue;
             keepoutSource = guid;
             keepoutRow = row;
@@ -5949,31 +6262,9 @@ bool RunAwayAction::isUseful()
     return MovementAction::isUseful() && !ai->HasStrategy("hold position", BotState::BOT_STATE_COMBAT);
 }
 
-bool MoveToLootAction::StuckOnApproach(ObjectGuid guid)
+bool MoveToLootAction::StuckOnApproach(ObjectGuid guid, float dist3d)
 {
-    time_t now = time(0);
-    float x = bot->GetPositionX();
-    float y = bot->GetPositionY();
-
-    float dx = x - approachX;
-    float dy = y - approachY;
-    bool anchored = guid == approachGuid && dx * dx + dy * dy <= kLootApproachStuckRadius * kLootApproachStuckRadius;
-    if (!anchored)
-    {
-        approachGuid = guid;
-        approachX = x;
-        approachY = y;
-        approachSince = now;
-        return false;
-    }
-
-    if (now - approachSince < kLootApproachStuckTimeout)
-        return false;
-
-    // Same spot for the whole window while still out of loot range: count it, start a new
-    // window, and let the shared failure counter decide when to abandon the corpse.
-    approachSince = now;
-    return true;
+    return ai::LootApproachStuck(approachWatchdog, tbhost::GuidKey(guid), dist3d, time(0));
 }
 
 bool MoveToLootAction::Execute(Event& event)
@@ -6001,6 +6292,20 @@ bool MoveToLootAction::Execute(Event& event)
     }
 
     WorldObject *wo = loot.GetWorldObject(bot);
+    if (!wo)
+        return false;
+
+    float const dist3d = bot->GetDistance(wo);
+    float const absDz = std::fabs(wo->GetPositionZ() - bot->GetPositionZ());
+    if (ai::LootTargetOutOfReach(dist3d, absDz, sPlayerbotAIConfig.lootDistance, loot.playerOrder))
+    {
+        sLog.outDebug("[BOT LOOT] %s: dropping out-of-reach loot guid=%llu (dist3d=%.1f dz=%.1f max=%.1f)",
+            (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist3d, absDz, sPlayerbotAIConfig.lootDistance);
+        if (LootObjectStack* lootStack = AI_VALUE(LootObjectStack*, "available loot"))
+            lootStack->Remove(loot.guid);
+        context->GetValue<LootObject>("loot target")->Set(LootObject());
+        return false;
+    }
 
     if (ai->HasStrategy("debug move", BotState::BOT_STATE_NON_COMBAT) || ai->HasStrategy("debug loot", BotState::BOT_STATE_NON_COMBAT))
     {
@@ -6011,16 +6316,17 @@ bool MoveToLootAction::Execute(Event& event)
 
     bool los = sServerFacade.IsWithinLOSInMap(bot, wo);
     float dist = sServerFacade.GetDistance2d(bot, wo);
-    bool moved = los ? MoveNear(wo, sPlayerbotAIConfig.contactDistance) : MoveTo(WorldPosition(wo));
+    bool const sameFloorLos = los && absDz <= INTERACTION_DISTANCE;
+    bool moved = sameFloorLos ? MoveNear(wo, sPlayerbotAIConfig.contactDistance) : MoveTo(WorldPosition(wo));
 
-    // Bounded give-up: a corpse the bot cannot path to must not pin the loot
+    // Bounded give-up: a corpse or object the bot cannot path to must not pin the loot
     // chain (and with it the next pull) indefinitely. Count failed approaches
-    // per corpse -- a move that failed to launch and a move that launched but
-    // made no progress (see StuckOnApproach); once one is abandoned, drop it
+    // per target -- a move that failed to launch and a move that launched without
+    // closing 3D distance (see StuckOnApproach); once one is abandoned, drop it
     // and clear the target so "loot" selects the next corpse. The memory lives
-    // in the loot stack and ages out, so a corpse that becomes reachable later
+    // in the loot stack and ages out, so a target that becomes reachable later
     // is retried.
-    if (!moved || StuckOnApproach(loot.guid))
+    if (!moved || StuckOnApproach(loot.guid, dist3d))
     {
         LootObjectStack* lootStack = AI_VALUE(LootObjectStack*, "available loot");
         if (lootStack)
@@ -6036,8 +6342,8 @@ bool MoveToLootAction::Execute(Event& event)
         }
     }
 
-    sLog.outDebug("[BOT LOOT] %s: MoveToLoot guid=%llu dist=%.1f los=%d via=%s result=%d",
-        (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist, los ? 1 : 0, los ? "MoveNear" : "MoveTo", moved ? 1 : 0);
+    sLog.outDebug("[BOT LOOT] %s: MoveToLoot guid=%llu dist=%.1f dz=%.1f los=%d via=%s result=%d",
+        (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist, absDz, los ? 1 : 0, sameFloorLos ? "MoveNear" : "MoveTo", moved ? 1 : 0);
     return moved;
 }
 

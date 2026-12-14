@@ -434,9 +434,16 @@ bool CastSpellAction::isPossible()
     }
 
     // Check if the spell can be casted; log the core verdict so a bare
-    // IMPOSSIBLE in the action log names its cause.
+    // IMPOSSIBLE in the action log names its cause. A downrank override
+    // (SetSpellId) is probed by id, so it is priced and has-spell-checked as
+    // the rank Execute will cast, not as the line's top rank. Every other
+    // action keeps the name probe: it resolves the current top rank on each
+    // call and applies the CC-permission check.
     SpellCastResult result = SPELL_CAST_OK;
-    if (!ai->CanCastSpell(spellName, spellTarget, 0, nullptr, true, false, false, &result))
+    bool const castable = spellIdOverride
+        ? ai->CanCastSpell(spellId, spellTarget, 0, true, nullptr, true, false, false, &result)
+        : ai->CanCastSpell(spellName, spellTarget, 0, nullptr, true, false, false, &result);
+    if (!castable)
     {
         // NOT_READY (GCD / cast in flight) is every tick's normal answer
         // between casts; logging it would bury the real refusals.
@@ -1039,6 +1046,15 @@ bool HealPartyMemberAction::isUseful()
     heal.lowHealth = sPlayerbotAIConfig.lowHealth;
     heal.mediumHealth = sPlayerbotAIConfig.mediumHealth;
     heal.mediumMana = sPlayerbotAIConfig.mediumMana;
+    // The cast probe prices the rank this action is pointed at (the line's
+    // top rank until the swap below). Left alone, a healer short of the top
+    // rank's price has the whole line refused and falls through to a
+    // lower-level line (the priest's Lesser Heal) while a cheaper rank of
+    // this line was payable at once.
+    uint32 rankId = 0;
+    SpellInfo const* topInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
+    if (topInfo && TbSpellHelpers::PowerCost(topInfo, bot) > bot->GetPower(POWER_MANA))
+        rankId = DownrankSpellId(target);
     if (!ShouldStartHeal(heal))
     {
         // A downrankable line still gets its cast when a cheaper rank fits
@@ -1046,10 +1062,15 @@ bool HealPartyMemberAction::isUseful()
         // small wound would never reach Execute to pick the small rank. A
         // cheaper fitting rank means this is a waste-of-mana veto, not a
         // no-wound one — a full-health target must stay vetoed.
-        if (target->GetMaxHealth() && target->GetHealth() < target->GetMaxHealth() && DownrankSpellId(target))
-            return CastHealingSpellAction::isUseful();
-        return false;
+        if (!rankId)
+            rankId = DownrankSpellId(target);
+        if (!rankId || !target->GetMaxHealth() || target->GetHealth() >= target->GetMaxHealth())
+            return false;
+        SetSpellId(rankId);
+        return CastHealingSpellAction::isUseful();
     }
+    if (rankId)
+        SetSpellId(rankId);
     return CastHealingSpellAction::isUseful();
 }
 
@@ -1144,10 +1165,16 @@ uint32 HealPartyMemberAction::DownrankSpellId(Unit* target)
         }
         if (!heal)
             continue;
-        uint32 const manaCost = TbSpellHelpers::ManaCost(info);
-        uint32 mana = manaCost
-            ? manaCost
-            : TbSpellHelpers::ManaCostPct(info) * bot->GetCreateMana() / 100;
+        // Price the rank the cast probe will charge (CalcPowerCost), so the
+        // affordable cut below matches what CanCastSpell accepts.
+        uint32 mana = TbSpellHelpers::PowerCost(info, bot);
+        if (!mana)
+        {
+            uint32 const manaCost = TbSpellHelpers::ManaCost(info);
+            mana = manaCost
+                ? manaCost
+                : TbSpellHelpers::ManaCostPct(info) * bot->GetCreateMana() / 100;
+        }
         ranks.push_back({itr->first, heal, mana});
     }
     if (ranks.size() < 2)
@@ -1174,7 +1201,7 @@ uint32 HealPartyMemberAction::DownrankSpellId(Unit* target)
         (std::uint8_t)sPlayerbotAIConfig.lowHealth,
         (std::uint8_t)sPlayerbotAIConfig.criticalHealth,
         incomingPct > 100.0f ? 100 : (std::uint8_t)incomingPct};
-    return PickHealRank(ranks, state);
+    return PickHealRank(ranks, state, bot->GetPower(POWER_MANA));
 }
 
 bool HealPartyMemberAction::Execute(Event& event)

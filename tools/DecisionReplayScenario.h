@@ -6,6 +6,7 @@
 // `replay_decisions synth` share it, so the committed fixture is the same run.
 
 #include "../runtime/DecisionCaptureRecorder.h"
+#include "../runtime/DungeonRunPolicy.h" // DungeonRun::Start and Tick (the recorder header takes the run leader's types only)
 
 #include <cstdint>
 #include <string>

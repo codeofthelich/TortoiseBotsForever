@@ -595,7 +595,7 @@ bool FillMob(Player* lead, Unit* unit, CT::MobInfo& mob)
     mob.kind = unit->IsCritter() ? 'k' : creature && creature->IsCivilian() ? 'v' : creature && creature->IsGuard() ? 'g'
         : (unit->HasUnitFlag(UNIT_FLAG_UNINTERACTIBLE) ? 'u' : 0);
     mob.level = unit->GetLevel();
-    mob.rank = CT::RankKind(rank, binds, ai::GetDungeonPlans().IsBossEntry(unit->GetMapId(), mob.entry));
+    mob.rank = CT::RankKind(rank, binds, ai::DungeonPlanSnapshot()->IsBossEntry(unit->GetMapId(), mob.entry));
     mob.cc = CT::CcKind(unit->HasUnitState(UNIT_STATE_STUNNED), unit->HasUnitState(UNIT_STATE_CONFUSED),
         unit->HasUnitState(UNIT_STATE_FLEEING), unit->HasUnitState(UNIT_STATE_ROOT));
     if (Spell* spell = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL))

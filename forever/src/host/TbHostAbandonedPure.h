@@ -4,6 +4,8 @@
 // exercises it standalone; the live sweep and the map-change hook are host/TbHostAbandoned.cpp.
 #pragma once
 
+#include "../../../ai/playerbot/policy/group/ExplicitPartyPolicy.h"
+
 #include <cstdint>
 
 namespace tbhost
@@ -65,6 +67,7 @@ struct GroupFacts
     bool pinned = false;
     bool dungeonCrew = false;
     bool commandedGroup = false;
+    bool explicitParty = false;
     bool inGroup = false;
     bool groupHasRealPlayer = false;
     // Never read: a dead bot is judged like a living one.
@@ -80,6 +83,8 @@ inline bool IsOrphanedInBotGroup(GroupFacts const& f)
     if (f.hired || f.pinned || f.dungeonCrew || f.commandedGroup)
         return false;
     if (!f.inGroup || f.groupHasRealPlayer)
+        return false;
+    if (ai::ShouldKeepExplicitParty(f.explicitParty))
         return false;
     return true;
 }

@@ -34,11 +34,16 @@ void DisciplinePriestStrategy::InitCombatTriggers(std::list<TriggerNode*>& trigg
 
     // Shields sit above Inner Focus (MEDIUM+3) so the order is shield,
     // then Inner Focus, then the direct heal the buff applies to.
+    // Fallback ranks for the levels before Greater Heal: the engine tries
+    // the alternatives only when the named spell is not possible, so the
+    // band would idle without Heal/Lesser Heal behind it.
     triggers.push_back(new TriggerNode(
         "party member low health",
         NextAction::array(0, new NextAction("power word: shield on party", ACTION_MEDIUM_HEAL + 4),
                              new NextAction("penance on party", ACTION_MEDIUM_HEAL + 2),
-                             new NextAction("greater heal on party", ACTION_MEDIUM_HEAL + 1), NULL)));
+                             new NextAction("greater heal on party", ACTION_MEDIUM_HEAL + 1),
+                             new NextAction("heal on party", ACTION_MEDIUM_HEAL),
+                             new NextAction("lesser heal on party", ACTION_MEDIUM_HEAL - 1), NULL)));
 
     // Fast damage with enough healer mana: flash heal lands before the bar
     // runs into the critical band. Both band rows sit below, so the pick
@@ -55,7 +60,9 @@ void DisciplinePriestStrategy::InitCombatTriggers(std::list<TriggerNode*>& trigg
     triggers.push_back(new TriggerNode(
         "party member medium health",
         NextAction::array(0, new NextAction("power word: shield on party", ACTION_MEDIUM_HEAL + 4),
-                             new NextAction("greater heal on party", ACTION_MEDIUM_HEAL), NULL)));
+                             new NextAction("greater heal on party", ACTION_MEDIUM_HEAL),
+                             new NextAction("heal on party", ACTION_MEDIUM_HEAL - 1),
+                             new NextAction("lesser heal on party", ACTION_MEDIUM_HEAL - 2), NULL)));
 
     // Owner-approved (2026-10-14): Flash Heal just above Greater Heal while
     // the tank does not hold the pack (see HolyPriestStrategy).

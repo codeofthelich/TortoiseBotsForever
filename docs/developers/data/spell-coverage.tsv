@@ -60,6 +60,7 @@ Shaman	Enhancement	Stormstrike	in preset	forever/data/waterys/talent-builds.csv	
 Shaman	Elemental	Water Shield	in preset	forever/data/waterys/talent-builds.csv	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:437	mana regeneration
 Shaman	Restoration	Chain Heal, Healing Wave	available	forever/data/waterys/class-review/shaman.md:23-30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:72-118	heal kit
 Shaman	Restoration	Riptide	in preset	forever/data/waterys/talent-builds.csv	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp	instant heal/HoT in the low and medium bands
+Shaman	Restoration	Nature's Swiftness	in preset	forever/data/waterys/talent-builds.csv:377	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:74	restoration talent; a critical ally pops it, the aura is spent on an instant Healing Wave
 Shaman	all	Searing, Magma, Mana Spring, Healing Stream, Windfury, Grace of Air, Grounding, Tremor, Earthbind, Stoneclaw, Strength of Earth totems	available	forever/data/waterys/class-review/shaman.md:23-30	ai/playerbot/strategy/shaman/ShamanAiObjectContext.cpp	totem kit
 Shaman	all	Earth Shield	not learnable	client DB2 (SpellName.db2 379; no SkillLineAbility row)	none (no Forever row)	379 exists but no class line teaches it, so no bot can learn it
 Shaman	all	Totemic Recall	available	client DB2 (SkillLineAbility 36936, Elemental line 375, acquire 0)	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:83	class-line taught; refunds the standing set

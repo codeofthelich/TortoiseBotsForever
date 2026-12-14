@@ -430,7 +430,7 @@ SetTargetOutcome SetTarget(Player* bot, Trip& trip)
         return SetTargetOutcome::Unavailable;
     ai::Value<ai::TravelTarget*>* value = context->GetValue<ai::TravelTarget*>("travel target");
     ai::TravelTarget* target = value ? value->Get() : nullptr;
-    if (!target)
+    if (!target || target->IsTbPinned())
         return SetTargetOutcome::Unavailable;
 
     Candidate const& candidate = trip.candidates[trip.index];

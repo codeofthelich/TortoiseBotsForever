@@ -10,10 +10,12 @@
     } \
 } while (0)
 
+using ai::BotPartyFarAwayLeave;
 using ai::FarAwayLeaveAllowed;
 using ai::GroupFarAwayLeave;
 using ai::RandomGroupInviteAllowed;
 using ai::RepopLeavesGroup;
+using ai::kBotPartyCrossMapLeaveSeconds;
 
 static void TestHireNeverLeaves()
 {
@@ -38,7 +40,26 @@ static void TestCrewKeepsGroupOnRepop()
     CHECK(!RepopLeavesGroup(true, false));
     CHECK(!RepopLeavesGroup(false, true));
     CHECK(!RepopLeavesGroup(true, true));
-    std::cout << "  [PASS] a repop never takes a dungeon crew bot out of its group\n";
+    CHECK(!RepopLeavesGroup(false, false, true));
+    std::cout << "  [PASS] a repop never takes a dungeon crew or bot-led party bot out of its group\n";
+}
+
+static void TestBotPartyFarAwayRule()
+{
+    // Leader never leaves far away from its own party.
+    CHECK(!BotPartyFarAwayLeave(true, true, 0));
+    CHECK(!BotPartyFarAwayLeave(true, false, kBotPartyCrossMapLeaveSeconds + 60));
+
+    // Same-map members prefer following/catching up regardless of elapsed time.
+    CHECK(!BotPartyFarAwayLeave(false, true, 0));
+    CHECK(!BotPartyFarAwayLeave(false, true, kBotPartyCrossMapLeaveSeconds + 60));
+
+    // Cross-map members stay during the grace window and only leave after a sustained split.
+    CHECK(!BotPartyFarAwayLeave(false, false, 0));
+    CHECK(!BotPartyFarAwayLeave(false, false, kBotPartyCrossMapLeaveSeconds - 1));
+    CHECK(BotPartyFarAwayLeave(false, false, kBotPartyCrossMapLeaveSeconds));
+    CHECK(BotPartyFarAwayLeave(false, false, kBotPartyCrossMapLeaveSeconds + 120));
+    std::cout << "  [PASS] bot-led party members stay on same map and only leave after sustained cross-map split\n";
 }
 
 int main()
@@ -65,6 +86,7 @@ int main()
     TestHireNeverLeaves();
     TestCrewNeverLeavesOrInvites();
     TestCrewKeepsGroupOnRepop();
+    TestBotPartyFarAwayRule();
 
     std::cout << "All TortoiseBots group-hygiene gate tests passed.\n";
     return 0;
