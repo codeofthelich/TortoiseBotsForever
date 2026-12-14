@@ -80,7 +80,7 @@ The switch `AiPlayerbot.AhBot.Enabled = 0` stops new work: existing listings sta
 | Command | What it does |
 | :--- | :--- |
 | `.tb order <bot\|party [leader]> <verb> [arg]` | Queue one party order: `follow`, `stay`, `come`, `attack`, `pull`, `pullback`, `endpull`, `hold`, `free`, `assist`, `co`, `nc`, `release`, `sell`, `buy`, `repair`, `train`, `mail`, `gather`, `craft`, `fly`, `ride`, `ah`, `rest`, `focus`, `role`, and the run-leader verbs. |
-| `.tb party <leader> <members...>` | Form a party from named bots. |
+| `.tb party <leader> <members...>` | Form a party from named bots. A bot-only party formed here stays together without `.tb master` (skipped by the orphaned-party sweep until disbanded or a real player joins or leaves); a free bot leader keeps leading it. |
 | `.tb cmd <verb> ...` | The bound commander's order surface: tactical orders, tasks (`loot`, `open`, `use`, `gossip`, `state`, `lootmethod`), and `place`/`rally`/`fall back`. It answers `not-bound` until a `.tb master` binding stands. |
 | `.tb commander status [<commander>]` | Show the bound commander cards, their bots and their state. |
 | `.tb cc <bot> <mark> <unit guid\|target> [family]` | Give one bot a crowd-control mark. `.tb cc <bot> clear` removes it. |

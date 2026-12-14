@@ -8,6 +8,8 @@
 #include "host/TbHostAbandoned.h"
 #include "host/TbHostAbandonedPure.h"
 
+#include "ai/playerbot/policy/group/ExplicitPartyPolicy.h"
+
 #include "TbBotMgr.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbHostBotLfg.h"
@@ -34,6 +36,7 @@
 #include <cstdint>
 #include <ctime>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -52,6 +55,7 @@ struct State
     std::unordered_map<ObjectGuid, std::time_t> instanceSince;
     std::uint32_t groupMs = 0;
     std::unordered_map<ObjectGuid, std::time_t> groupSince;
+    std::unordered_set<ObjectGuid> explicitParties;
 };
 
 State& S()
@@ -82,6 +86,27 @@ bool DungeonCrew(ObjectGuid guid)
         return true;
     return TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(guid.GetCounter()) ==
         TortoiseBots::BotActivity::Dungeon;
+}
+
+bool MemberIsBot(ObjectGuid guid)
+{
+    if (TortoiseBots::BotMgr::Instance().IsBot(guid))
+        return true;
+    if (Player* const player = ObjectAccessor::FindPlayer(guid))
+        return player->GetSession() && player->GetSession()->IsBot();
+    return false;
+}
+
+bool GroupHasAnyRealPlayer(Group const* group)
+{
+    if (!group)
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        if (!MemberIsBot(slot.guid))
+            return true;
+    }
+    return false;
 }
 
 // A live real player in the bot's party: a bot-only party is nobody's business.
@@ -248,8 +273,10 @@ void SweepOrphanedBotGroups(std::uint32_t diff)
             facts.hired = TortoiseBots::HireLifecycle::Instance().IsHired(guid);
             facts.pinned = false;
             facts.dungeonCrew = DungeonCrew(guid);
+            Group* const group = bot->GetGroup();
             facts.commandedGroup = TortoiseBots::BotCommands::IsInCommandedGroup(bot);
-            facts.inGroup = bot->GetGroup() != nullptr;
+            facts.explicitParty = group != nullptr && state.explicitParties.count(group->GetGUID()) != 0;
+            facts.inGroup = group != nullptr;
             facts.groupHasRealPlayer = GroupHasRealPlayer(bot);
             facts.alive = bot->IsAlive();
         }
@@ -321,6 +348,40 @@ void OnPlayerMapChanged(Player* player)
             continue;
         manager.AllowInstanceExit(bot->GetGUID(), player->GetGUID());
     }
+}
+
+void NoteExplicitParty(Group* group, bool anyJoined)
+{
+    if (!group)
+        return;
+    bool const hasRealPlayer = GroupHasAnyRealPlayer(group);
+    if (ai::ShouldMarkExplicitParty(true, anyJoined, hasRealPlayer))
+        S().explicitParties.insert(group->GetGUID());
+    else if (hasRealPlayer)
+        S().explicitParties.erase(group->GetGUID());
+}
+
+void NoteGroupAdd(Group* group, ObjectGuid guid)
+{
+    if (!group)
+        return;
+    if (ai::ShouldClearExplicitPartyOnMemberAdd(MemberIsBot(guid)))
+        S().explicitParties.erase(group->GetGUID());
+}
+
+void NoteGroupRemove(Group* group, ObjectGuid guid)
+{
+    if (!group)
+        return;
+    if (ai::ShouldClearExplicitPartyOnMemberRemove(MemberIsBot(guid)))
+        S().explicitParties.erase(group->GetGUID());
+}
+
+void NoteGroupDisband(Group* group)
+{
+    if (!group)
+        return;
+    S().explicitParties.erase(group->GetGUID());
 }
 
 void AddScripts()

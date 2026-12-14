@@ -734,13 +734,20 @@ class tortoisebots_group : public GroupScript
 public:
     tortoisebots_group() : GroupScript("tortoisebots_group") { }
 
-    void OnAddMember(Group* group, ObjectGuid guid) override { TortoiseBots::cmd::NoteGroupAdd(group, guid); }
+    void OnAddMember(Group* group, ObjectGuid guid) override
+    {
+#ifdef TORTOISEBOTS_SLICE1
+        tbhost::abandoned::NoteGroupAdd(group, guid);
+#endif
+        TortoiseBots::cmd::NoteGroupAdd(group, guid);
+    }
     void OnRemoveMember(Group* group, ObjectGuid guid, RemoveMethod /*method*/, ObjectGuid /*kicker*/, char const* /*reason*/) override
     {
 #ifdef TORTOISEBOTS_SLICE1
         TortoiseBots::HireLifecycle::Instance().OnGroupMemberRemoved(group, guid);
         // An owned alt that just left its owner's party plays on its own (deferred: this hook runs before the member is out).
         tbhost::altbots::QueueGroupLeave(guid);
+        tbhost::abandoned::NoteGroupRemove(group, guid);
 #endif
         TortoiseBots::cmd::NoteGroupRemove(group, guid);
         TortoiseBots::h3::NoteLayoutMemberLeft(group, guid);
@@ -751,6 +758,7 @@ public:
 #ifdef TORTOISEBOTS_SLICE1
         TortoiseBots::HireLifecycle::Instance().OnGroupDisband(group);
         tbhost::altbots::QueueGroupDisband(group);
+        tbhost::abandoned::NoteGroupDisband(group);
 #endif
         TortoiseBots::cmd::NoteGroupDisband(group);
         TortoiseBots::h3::ForgetLayout(group);

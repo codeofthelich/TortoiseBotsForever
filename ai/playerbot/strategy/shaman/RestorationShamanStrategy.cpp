@@ -91,13 +91,25 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
 
     triggers.push_back(new TriggerNode(
         "low health",
-        NextAction::array(0, new NextAction("riptide", ACTION_CRITICAL_HEAL + 1),
-                             new NextAction("healing wave", ACTION_CRITICAL_HEAL), NULL)));
+        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("healing wave", ACTION_MEDIUM_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member low health",
-        NextAction::array(0, new NextAction("riptide on party", ACTION_CRITICAL_HEAL + 1),
-                             new NextAction("healing wave on party", ACTION_CRITICAL_HEAL), NULL)));
+        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("healing wave on party", ACTION_MEDIUM_HEAL + 1), NULL)));
+
+    // Fast damage with comfortable mana (or predicted critical): Lesser
+    // Healing Wave lands before the bar drops out of its band.
+    triggers.push_back(new TriggerNode(
+        "fast damage",
+        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("lesser healing wave", ACTION_MEDIUM_HEAL + 2), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "party member fast damage",
+        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("lesser healing wave on party", ACTION_MEDIUM_HEAL + 2), NULL)));
 
     // Chain Heal jumps from the primary target within the core jump radius
     // and, cast on a party member, only to that party: count hurt allies in
@@ -108,12 +120,12 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
 
     triggers.push_back(new TriggerNode(
         "medium health",
-        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 1),
+        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 4),
                              new NextAction("healing wave", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member medium health",
-        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 1),
+        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 4),
                              new NextAction("healing wave on party", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
