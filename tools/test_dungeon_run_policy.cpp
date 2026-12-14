@@ -42457,9 +42457,9 @@ static void TestLandMineNeverHoldsTheRowAndTheAgentStillDoes()
 // then `step=149 pack cleared` with no survivor named. The Dark Iron Agent 6212, the row's own pulled unit, ran for help at
 // 8 % and the record's lookup did not find it (Gone) or could not read it (Unknown) on a tick: the record dropped it for good
 // and the row cleared. Leaving the lookup is no death: the run holds the row on the unit's last alive read, does not chase it
-// past the flee finish, and pauses naming it when it does not come back. A unit that did not run and left the map does not
-// hold, but the clear names it; a death clears.
-static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
+// past the flee finish, and lets it go by itself after kFledUnreadLetGoMs out of combat (Stratholme 10418 paused three runs on
+// the human resume). A unit that did not run and left the map does not hold, but the clear names it; a death clears.
+static void TestFledAgentOutOfTheLookupHoldsTheRowThenLetsItGo()
 {
     DungeonPlan plan;
     PlanStep pull = PullStep(50.0f, {6212, 6234});
@@ -42503,19 +42503,36 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         CHECK(Has(FightShapeText(r.fightShape), "; record 6212"));
         CHECK(Has(StepHoldText(r, after), "fight-units 6212 0x0000000000000101"));
         for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+        {
             Tick(r, after);
-        CHECK(r.step == 0);
-        CHECK(r.state == State::Paused);
-        CHECK(Has(r.note, "pack left alive: 6212 8% 0x0000000000000101"));
-        // Round 10: the player resumes past the named runner: no second pause for the same guid, the row clears.
-        CHECK(Resume(r));
-        for (int i = 0; i < 40 && r.step == 0 && r.state == State::Running; ++i)
+            CHECK(r.state != State::Paused);
+        }
+        CHECK(r.step == 0 && r.state == State::Running);
+        CHECK(Has(r.note, "6212 8%") && Has(r.note, "let go after 60 s"));
+        std::string letGoNote;
+        for (std::uint32_t ms = kFledHoldWaitMs; ms <= kFledUnreadLetGoMs && letGoNote.empty(); ms += kTickMs)
+        {
             Tick(r, after);
+            CHECK(r.state != State::Paused);
+            if (Has(r.note, "let go: "))
+                letGoNote = r.note;
+        }
+        CHECK(!letGoNote.empty());
+        CHECK(Has(letGoNote, "let go: 6212 8% 0x0000000000000101"));
+        CHECK(r.step == 0 && r.state == State::Running);
+        for (int i = 0; i < 40 && r.step == 0; ++i)
+        {
+            Tick(r, after);
+            CHECK(r.state != State::Paused);
+        }
         CHECK(r.step == 1 && r.state == State::Running);
-        // It comes back into the lookup alive within the flee finish's reach: the hold pulls it as before.
+        CHECK(Has(r.note, "6212 0x0000000000000101 last 8% (fled; let go after 60 s: the map does not find it)"));
+        // It comes back into the lookup alive within the flee finish's reach before the let-go: the hold pulls it.
         Run back = Start(&plan);
         fought(back, 8, true);
         Tick(back, after);
+        for (std::uint32_t ms = kTickMs; ms < 20000; ms += kTickMs)
+            Tick(back, after);
         Facts seen = after;
         seen.stepFightUnits = {Held(0x101, 6212, 8)};
         seen.stepFightUnits[0].x = 10.0f;
@@ -42597,9 +42614,17 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         Tick(r, next);
         Tick(r, next);
         CHECK(r.state == State::Running && r.step == 0);
+        // Its own clock: the 30 s 0x101 waited do not carry over, so 0x202 is not let go at the 30 s mark.
         for (std::uint32_t ms = 2 * kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
             Tick(r, next);
-        CHECK(r.state == State::Paused && Has(r.note, "6234 9% 0x0000000000000202") && !Has(r.note, "6212"));
+        CHECK(r.state == State::Running && r.step == 0 && !r.fledLetGo.count(0x202) && !r.fledLetGo.count(0x101));
+        for (std::uint32_t ms = kFledHoldWaitMs; ms <= kFledUnreadLetGoMs && !r.fledLetGo.count(0x202); ms += kTickMs)
+            Tick(r, next);
+        CHECK(r.fledLetGo.count(0x202) && !r.fledLetGo.count(0x101));
+        Tick(r, next);
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(Has(r.note, "6234 0x0000000000000202 last 9% (fled; let go after 60 s: the map does not find it)") &&
+            !Has(r.note, "6212"));
     }
     // Round 10: Gone holds only a unit seen fleeing. Engaged at 20 %, never fleeing, then not found: it died and its corpse
     // left at once; the row clears and the note names it.
@@ -42795,6 +42820,175 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         Tick(d, after);
         CHECK(d.step == 1 && d.state == State::Running);
     }
+}
+
+// Stratholme 10418 (three live runs 12-12..12-14): the Crimson Guardsman fled at 3 % for help, the record's lookup then
+// answered Gone for every tick and it never came back. The party stood full and out of combat: the run lets it go by
+// itself after kFledUnreadLetGoMs and goes on, never pausing for the human.
+static void TestFledRunnerLetGoStratholmeGuardsman()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {10418}), Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.units = {Unit(0x101, 10418, 50.0f)};
+    Tick(r, f);
+    UnitFact guardsman = Unit(0x101, 10418, 3.0f);
+    guardsman.x = 3.0f;
+    guardsman.health = 3;
+    guardsman.maxHealth = 100;
+    guardsman.fleeing = true;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {guardsman};
+    Tick(r, fight);
+    CHECK(r.stepOwnFought.count(0x101));
+    Facts gone = Party(0);
+    gone.packClearRepulls = 3;
+    gone.stepFightRead = true;
+    OwnUnitFact unread;
+    unread.guid = 0x101;
+    unread.state = OwnUnitState::Gone;
+    gone.stepFightUnits = {unread};
+    for (std::uint32_t ms = kTickMs; ms <= kFledUnreadLetGoMs + kTickMs && r.step == 0; ms += kTickMs)
+    {
+        Tick(r, gone);
+        CHECK(r.state != State::Paused);
+    }
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(Has(r.note, "10418 0x0000000000000101 last 3% (fled; let go after 60 s"));
+}
+
+// The let-go belongs to out-of-combat time: 90 s of fight ticks with an unread runner never let it go and never pause the
+// row; the hold's clock then runs out of combat and the let-go takes its kFledUnreadLetGoMs from there.
+static void TestFledRunnerLetGoWaitsForCombatToEnd()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {agent};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101));
+    };
+    auto const held = [](Facts& f)
+    {
+        f.packClearRepulls = 3;
+        f.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        f.stepFightUnits = {gone};
+    };
+    for (bool lead : {true, false})
+    {
+        Run r = Start(&plan);
+        fought(r);
+        Facts after = Party(0);
+        held(after);
+        after.anyInCombat = true;
+        after.leadInCombat = lead;
+        Tick(r, after);
+        for (std::uint32_t ms = kTickMs; ms <= 90000; ms += kTickMs)
+        {
+            Tick(r, after);
+            CHECK(r.state != State::Paused && r.step == 0);
+        }
+        CHECK(!r.fledLetGo.count(0x101));
+        // In combat TickBody's combat branch returns before the step's own rules, so no tick of the fight counts: out of
+        // combat the hold's clock runs from there, and the let-go needs its full kFledUnreadLetGoMs, never a paused row.
+        after.anyInCombat = false;
+        after.leadInCombat = false;
+        Tick(r, after);
+        CHECK(!r.fledLetGo.count(0x101) && r.step == 0);
+        std::string letGoNote;
+        for (std::uint32_t ms = kTickMs; ms <= 90000 && r.step == 0; ms += kTickMs)
+        {
+            Tick(r, after);
+            CHECK(r.state != State::Paused);
+            if (ms == 30000)
+                CHECK(!Has(r.note, "let go: ")); // its own 60 s, not the fight's
+            if (Has(r.note, "let go: "))
+                letGoNote = r.note;
+        }
+        CHECK(!letGoNote.empty());
+        CHECK(Has(letGoNote, "let go: 6212 8% 0x0000000000000101"));
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(Has(r.note, "6212 0x0000000000000101 last 8% (fled; let go after 60 s: the map does not find it)"));
+    }
+}
+
+// A read-alive runner still pauses the row at kFledHoldWaitMs, and the pause names only what it is taken on: an unread
+// runner of the same record is not named there, and after the resume it is let go at its own clock.
+static void TestFledMixedRunnersPauseNamesOnlyTheReadOne()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.units = {Unit(0x101, 6212, 50.0f)};
+    Tick(r, f);
+    UnitFact first = Unit(0x101, 6212, 3.0f);
+    first.x = 3.0f;
+    first.health = 8;
+    first.maxHealth = 100;
+    first.fleeing = true;
+    UnitFact second = Unit(0x202, 6234, 3.0f);
+    second.x = 3.0f;
+    second.health = 8;
+    second.maxHealth = 100;
+    second.fleeing = true;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {first, second};
+    Tick(r, fight);
+    CHECK(r.stepOwnFought.count(0x101) && r.stepOwnFought.count(0x202));
+    Facts after = Party(0);
+    after.packClearRepulls = 3;
+    after.stepFightRead = true;
+    OwnUnitFact gone;
+    gone.guid = 0x101;
+    gone.state = OwnUnitState::Gone;
+    OwnUnitFact read = Held(0x202, 6234, 8);
+    read.x = 120.0f;
+    read.fleeing = true;
+    after.stepFightUnits = {gone, read};
+    Tick(r, after);
+    CHECK(r.step == 0 && r.state == State::Running);
+    for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+        Tick(r, after);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(Has(r.note, "6234 8% 0x0000000000000202") && Has(r.note, "yd from the fight"));
+    CHECK(!Has(r.note, "0x0000000000000101"));
+    CHECK(Resume(r));
+    for (std::uint32_t ms = kTickMs; ms <= kFledUnreadLetGoMs + 20000 && r.step == 0; ms += kTickMs)
+    {
+        Tick(r, after);
+        CHECK(r.state != State::Paused);
+    }
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(Has(r.note, "6234 0x0000000000000202 8% (a runner the resume went on past)"));
+    CHECK(Has(r.note, "6212 0x0000000000000101 last 8% (fled; let go after 60 s: the map does not find it)"));
 }
 
 // Round 8: a row that clears while a unit of its fight record stands alive and unheld says so in its note (the unit and the
@@ -76953,7 +77147,10 @@ int main()
     TestHoldTextOnlyWhenTheReadListsNothingOpen();
     TestPackMemberFirstSeenAtTheStandIsTheRowsAndHoldsWhenItFlees();
     TestLandMineNeverHoldsTheRowAndTheAgentStillDoes();
-    TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt();
+    TestFledAgentOutOfTheLookupHoldsTheRowThenLetsItGo();
+    TestFledRunnerLetGoStratholmeGuardsman();
+    TestFledRunnerLetGoWaitsForCombatToEnd();
+    TestFledMixedRunnersPauseNamesOnlyTheReadOne();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();
     TestWalkFloorRestsBeforeAMoveStep();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();
