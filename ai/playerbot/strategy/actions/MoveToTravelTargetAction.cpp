@@ -1177,6 +1177,10 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     }
 
     ai->StopMoving();
+    // A follower's core follow generator would walk it off the car a tick later (the ride then
+    // aborts): drop every generator, the ride moves the bot from here.
+    bot->GetMotionMaster()->Clear();
+    bot->GetMotionMaster()->MoveIdle();
     bot->m_movementInfo.transport.guid = carObject->GetGUID();
     bot->m_movementInfo.transport.pos.Relocate(0.0f, 0.0f, 0.0f, bot->GetOrientation());
     bot->m_movementInfo.transport.time = now;
