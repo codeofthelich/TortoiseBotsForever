@@ -51346,17 +51346,12 @@ static void TestAwayResumeKeepsTheEvadeHold()
     CHECK(held >= kStandPullEvadeWaitMs && held <= kStandPullEvadeWaitMs + kTickMs);
     CHECK(r.standPullEvadeMs >= kStandPullEvadeWaitMs);
     CHECK(!Has(r.note, "running home (evade mode)"));
-    // The clear rules decide: the unseen row starts approaching the pack's point.
+    // The clear rules decide: the unseen row starts approaching the pack's point (with no approach path read here, it
+    // asks for a stand near it).
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.step == 1);
-    if (!Has(r.note, "approaching the pack"))
-        std::cerr << "DEBUG note=[" << r.note << "] state=" << static_cast<int>(r.state)
-                  << " step=" << r.step << " evade=" << r.standPullEvadeMs
-                  << " standPullMs=" << r.standPullMs << " cap=" << StandPullCapMs(r)
-                  << " asked=" << r.standPullNoWalkAsked << " armed=" << r.standPullPlainArmed
-                  << " seen=" << f.seen << " phase=" << static_cast<int>(r.phase)
-                  << " walkBack=" << r.walkBack << " regroup=" << r.regroup << "\n";
-    CHECK(Has(r.note, "approaching the pack"));
+    CHECK(r.approachStandWanted);
+    CHECK(Has(r.note, "looking for a stand"));
 }
 
 // #1028 (review): the ceiling of a pause row's wait ends it on its own tick. Two laps of a 750 s lap are 1,800 s (the hard
