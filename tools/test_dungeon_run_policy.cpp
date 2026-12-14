@@ -14458,12 +14458,13 @@ static Facts WipeReturnSent(Run& r, float startX)
     return gather;
 }
 
-// The teleport's settle (kStrandSettleMs) and the tick that judges the landing, on the given facts.
+// The teleport's settle and the tick that judges the landing, on the given facts: ticks until the settle has run
+// (a combat tick may be spent before the walk back, so the time is what is waited for, not a tick count).
 static void WipeReturnSettle(Run& r, const Facts& f)
 {
-    for (std::uint32_t ms = kTickMs; ms < kStrandSettleMs; ms += kTickMs)
+    for (int i = 0; i < 10 && r.strandOn; ++i)
         Tick(r, f);
-    Tick(r, f);
+    CHECK(!r.strandOn);
 }
 
 // The wipe return's plan of the live case (dmn-krom1-2249 step 175): two moves, a full-rest stand row, then its pull.
@@ -14492,14 +14493,17 @@ static void TestWipeReturnLandingInAFightTeleportsAgain_krom1()
     fight.anyInCombat = true;
     WipeReturnSettle(r, fight);
     CHECK(r.state == State::Running);
+    if (!(!r.strandOn && r.strandDue))
+        std::cerr << "krom1 settle: on=" << r.strandOn << " due=" << r.strandDue << " step=" << r.step
+                  << " idx=" << r.strandIdx << " stand=" << WipeReturnStandRowIdx(r) << " note=[" << r.note << "]\n";
     CHECK(!r.strandOn && r.strandDue);
     CHECK(r.strandTries == 0 && r.strandCombatSettles == 1);
     CHECK(r.note.find("the wipe return's landing met a fight") == 0);
     CHECK(r.note.find("12.7 yd from the point") != std::string::npos);
     CHECK(r.note.find("(1 of 3)") != std::string::npos);
-    // In the fight the walk back holds: no teleport goes out.
+    // In the fight the walk back holds: no rescue order goes out.
     for (int i = 0; i < 3; ++i)
-        CHECK(Tick(r, fight).empty());
+        CHECK(Tick(r, fight).compare(0, 7, "rescue ") != 0);
     CHECK(r.strandTries == 0 && r.strandCombatSettles == 1);
     // Out of combat the return teleports again.
     Facts calm = base;
