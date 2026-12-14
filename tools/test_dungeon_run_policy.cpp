@@ -5173,6 +5173,7 @@ static void TestStalledReachFightIsLetGo()
     Facts dropped = DeepFightFacts(-29.95f);
     dropped.leadInWater = true; // the joined unit's pool: the depth rules are off there
     UnitFact dive = DeepUnit(7, 4827, -34.0f); // 2.2 yd under the surface, 4 yd under the lead bot
+    dive.health = dive.maxHealth = 100;
     dropped.engagedUnits = {dive};
     DungeonPlan wetPlan;
     wetPlan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
