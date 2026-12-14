@@ -9064,10 +9064,13 @@ def test_sunken_temple_jammalan_group8_stand():
     if at_old_approach != [1137]:
         problems.append(f'the old group 8 approach appears at leg 3 seq {at_old_approach}, not only seq 1137')
     dropped = (float(old[(3, 1141)]['x']), float(old[(3, 1141)]['y']))
+    old_at_dropped = sorted(seq for (leg, seq), r in old.items()
+                            if leg == 3 and _yd((float(r['x']), float(r['y'])), dropped) <= 0.001)
     at_dropped = sorted(seq for (leg, seq), r in rows.items()
                         if leg == 3 and _yd((float(r['x']), float(r['y'])), dropped) <= 0.001)
-    if at_dropped:
-        problems.append(f'the dropped waypoint appears at leg 3 seq {at_dropped}')
+    # the plan's other approach rows share the point (seq 1116, 1272), so only old seq 1141 itself must be gone
+    if at_dropped != [seq for seq in old_at_dropped if seq != 1141]:
+        problems.append(f'the dropped waypoint is left at leg 3 seq {at_dropped} (it was at {old_at_dropped})')
     drop = _yd(dropped, (float(old[(3, 1140)]['x']), float(old[(3, 1140)]['y'])))
     print(f'   the dropped waypoint is {drop:.2f} yd (2D) from the waypoint before it')
     if drop > 1.0:
