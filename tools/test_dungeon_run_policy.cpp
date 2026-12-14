@@ -54426,7 +54426,7 @@ static void TestStandPullAwayRegroupAfterCombatInterruptedStepOff()
     DungeonPlan plan = PatrolPullPlan();
     Run r = Start(&plan, 1);
     Facts f = StepOffStandFacts(false, 6.0f);
-    CHECK(Tick(r, f) == "move -12244.0 -1497.5 132.8");
+    CHECK(TickUntilOrderOrPause(r, f) == "move -12244.0 -1497.5 132.8");
     CHECK(r.standStepOffGuid == 9 && r.phase == Phase::Walk);
     // Combat starts mid-walk (the route bowed 12 yd off the stand) before the pull goes out.
     Facts fight = f;
