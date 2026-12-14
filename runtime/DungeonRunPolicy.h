@@ -26183,7 +26183,8 @@ inline void NoteStandPullLane(Run& r, bool nearPath, std::uint32_t dt)
 // starts afresh when another patrol takes over as the blocker) and never read as a bound. `nearPath`: a patrol stands
 // within kStandPullPathClearYd of the pull's way (or by the step-off point) this tick, which runs the standing clock the
 // pause reads. That clock is the LANE's, not the named patrol's: two patrols that keep the way blocked and take turns as
-// the nearest must not restart it, or the wait would never end (NoteStandPullLane, called when none does too).
+// the nearest must not restart it, or the wait would never end (NoteStandPullLane keeps the one clock and resets it when
+// `nearPath` is false; the callers reset it when no patrol holds the row).
 inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt, bool nearPath = false)
 {
     r.standPullOtherMs += dt;
@@ -26195,7 +26196,6 @@ inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt
     r.standPullBlockerMs += dt;
     NoteStandPullLane(r, nearPath, dt);
 }
-
 
 // The pause line of a bounded blocker whose hold ended with the patrol still on the pull's way (StandPullWhy::PathNeverClear):
 // the shot is never sent into it, and the player decides. `onPath` names where it stood: on the way, or by the point the
@@ -26880,11 +26880,32 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
         // refusal would mark a living creature unreachable). The row holds at the stand on this hold's own short clock: the
         // row's whole clock belongs to the gate's wait for the unit to come to the stand, and a resume sets it to the
         // ceiling, so reading it here paused the row on its first evading read after every resume. A step the player
-        // already answered never pauses again from this hold; the unit coming back pulls as before. A pause the wait owes
-        // is still its answer (above).
+        // already answered never pauses again from this hold: it holds at most kStandPullEvadeWaitMs, then hands back to
+        // the clear rules (the unit coming back pulls as before). A pause the wait owes is still its answer (above).
         if (known && !pullableNow)
         {
             r.standPullEvadeMs += dt;
+            if (r.standPullEvadeMs >= kStandPullEvadeWaitMs)
+            {
+                std::string const state = known->evading ? "is running home (evade mode)"
+                    : known->stealthed ? "is stealthed"
+                    : "is not attackable yet";
+                std::string const waiting = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight; its unit " +
+                    std::to_string(known->entry) + " " + GuidArg(known->guid) + " " + state;
+                if (!r.standPullNoWalkAsked)
+                {
+                    r.standPullAwayWhy = why + ": waiting for it to come back";
+                    r.note = waiting + ": waiting for it to come back, " + std::to_string(r.standPullEvadeMs / 1000) +
+                        " of " + std::to_string(kStandPullEvadeWaitMs / 1000) + " s";
+                    MarkStandPullSpent(r);
+                    Pause(r, waiting + " never came back in " +
+                        std::to_string(r.standPullEvadeMs / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
+                    return true;
+                }
+                // The step was answered: after one evade hold the clear rules decide (a plain pull on resume).
+                r.standPullAwayWhy = why + spentWhy;
+                return false;
+            }
             r.standPullAwayWhy = why + ": waiting for it to come back";
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
             std::string const state = known->evading ? "is running home (evade mode)"
@@ -26894,13 +26915,6 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
                 std::to_string(known->entry) + " " + GuidArg(known->guid) + " " + state +
                 ": waiting for it to come back, " + std::to_string(r.standPullEvadeMs / 1000) + " of " +
                 std::to_string(kStandPullEvadeWaitMs / 1000) + " s";
-            if (r.standPullEvadeMs >= kStandPullEvadeWaitMs && !r.standPullNoWalkAsked)
-            {
-                MarkStandPullSpent(r);
-                Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight; its unit " +
-                    std::to_string(known->entry) + " " + GuidArg(known->guid) + " never came back in " +
-                    std::to_string(r.standPullEvadeMs / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
-            }
             return true;
         }
         // The step answered (or the extra wait ran out): the row's clear rules decide as before.

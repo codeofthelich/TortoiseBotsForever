@@ -51330,19 +51330,26 @@ static void TestAwayResumeKeepsTheEvadeHold()
     CHECK(order.empty() && r.state == State::Paused && r.step == 1); // the gate's pause ends its wait
     CHECK(r.note.find("did not come within sight of the stand") != std::string::npos);
     // The resume: the spent gate (the clock at its ceiling) and the unit still running home. The row holds on the evade
-    // hold's own clock; the spent clock is no pause, and neither is a later one.
+    // hold's own clock for one bound; the spent clock is no pause, and neither is a later one.
     CHECK(Resume(r));
     CHECK(r.standPullMs == StandPullCapMs(r));
-    for (std::uint32_t i = 0; i < 3 * kStandPullEvadeWaitMs / kTickMs; ++i)
+    std::uint32_t held = 0;
+    while (held < 3 * kStandPullEvadeWaitMs)
     {
         CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Running && r.step == 1);
+        held += kTickMs;
+        if (!Has(r.note, "waiting for it to come back"))
+            break;
+        CHECK(Has(r.note, "running home (evade mode)"));
     }
-    CHECK(r.standPullEvadeMs >= 3 * kStandPullEvadeWaitMs);
-    CHECK(Has(r.note, "running home (evade mode)") && Has(r.note, "waiting for it to come back"));
-    // It comes back: the resumed row pulls it where it walks, as the pause promised.
-    f.packNearestLeft.evading = false;
-    CHECK(Tick(r, f) == "pullback 68");
+    CHECK(held >= kStandPullEvadeWaitMs && held <= kStandPullEvadeWaitMs + kTickMs);
+    CHECK(r.standPullEvadeMs >= kStandPullEvadeWaitMs);
+    CHECK(!Has(r.note, "running home (evade mode)"));
+    // The clear rules decide: the unseen row starts approaching the pack's point.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(Has(r.note, "approaching the pack"));
 }
 
 // #1028 (review): the ceiling of a pause row's wait ends it on its own tick. Two laps of a 750 s lap are 1,800 s (the hard
