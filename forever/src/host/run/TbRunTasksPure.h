@@ -15,6 +15,7 @@
 #include "runtime/RemoteCommanderPolicy.h"
 #include "forever/src/host/TbRollMethodsPure.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -435,15 +436,24 @@ inline char const* ItemCastNotStartedText() { return "The item's cast did not st
 inline char const* ItemCastInterruptedText() { return "The item's cast was interrupted before it finished."; }
 
 // One unit's price at a vendor, with the core's Player::BuyItemFromVendorSlot arithmetic: ceil(buyPrice / buyCount),
-// multiplied by the reputation discount in float, floored, and at least one copper when the item costs anything.
-inline uint64_t VendorUnitPrice(uint64_t buyPrice, uint32_t buyCount, float discount)
+// multiplied by the reputation discount in float, floored, at least one copper when the item costs anything, then
+// the vendor-price aura percentage and the classic legacy (Bartering) percentage (each at least one copper).
+inline uint64_t VendorUnitPrice(uint64_t buyPrice, uint32_t buyCount, float discount, float priceMod = 0.0f, int32_t legacyPct = 0)
 {
     if (!buyPrice)
         return 0;
     uint64_t const count = buyCount ? buyCount : 1;
     uint64_t const unit = (buyPrice + count - 1) / count;
     float const scaled = float(unit) * discount;
-    uint64_t const price = scaled > 0.0f ? static_cast<uint64_t>(std::floor(double(scaled))) : 0;
+    uint64_t price = scaled > 0.0f ? static_cast<uint64_t>(std::floor(double(scaled))) : 0;
+    price = price ? price : 1;
+    if (priceMod != 0.0f)
+        price -= static_cast<uint64_t>(float(price) * priceMod / 100.0f);
+    if (legacyPct && price)
+    {
+        int64_t const changed = int64_t(price) + int64_t(price) * legacyPct / 100;
+        price = static_cast<uint64_t>(std::max<int64_t>(1, changed));
+    }
     return price ? price : 1;
 }
 
@@ -628,7 +638,9 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
     // A refused attempt that may pass the next look.
     if (RC::MayRetryAct(r.state, facts) && !r.actStarted && r.actTries > 0)
     {
-        if (!o.inRange && r.state.walks &&
+        if (r.actTries >= RC::kActTries)
+            return Failed(r.lastCode.empty() ? RC::kCodeFailed : r.lastCode.c_str(), r.lastMessage);
+        if (!o.inRange && r.state.walks && r.lastCode == RC::kCodeUnreachable &&
             (r.kind == Kind::Buy || r.kind == Kind::Quest || r.kind == Kind::Gossip))
         {
             if (r.rewalks < kActRewalks)
@@ -643,8 +655,6 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
             }
             return Failed(r.lastCode.empty() ? RC::kCodeFailed : r.lastCode.c_str(), r.lastMessage);
         }
-        if (r.actTries >= RC::kActTries)
-            return Failed(r.lastCode.empty() ? RC::kCodeFailed : r.lastCode.c_str(), r.lastMessage);
         Step s;
         s.what = Do::BeginAct;
         return s;

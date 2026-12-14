@@ -680,7 +680,11 @@ ActResult BeginBuyAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
     if (bot->IsMounted())
         ai->Unmount();
     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(task.rec.itemId);
-    uint64_t const unitPrice = proto ? VendorUnitPrice(proto->GetBuyPrice(), proto->GetBuyCount(), bot->GetReputationPriceDiscount(npc)) : 0;
+    uint64_t const unitPrice = proto
+        ? VendorUnitPrice(proto->GetBuyPrice(), proto->GetBuyCount(), bot->GetReputationPriceDiscount(npc),
+            bot->GetTotalAuraModifier(SPELL_AURA_MOD_VENDOR_ITEMS_PRICES),
+            int32_t(bot->GetTotalAuraModifierByMiscValue(SPELL_AURA_620, 0)))
+        : 0;
     uint32_t const before = bot->GetItemCount(task.rec.itemId, false);
     uint32_t bought = 0;
     if (unitPrice && bot->GetMoney() < unitPrice * uint64_t(task.count))
