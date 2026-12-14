@@ -104,10 +104,15 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("rec->run.standHoldReleased", fn)
         self.assertIn("sPlayerbotAIConfig.dungeonRunStandPullLeash && rec->run.standHoldStep == rec->run.standLeashStep", fn)
         self.assertIn("DungeonRun::StandLeashTankOnStandSide(rec->run,", fn)
-        # kPlanFlagStandPullFightBack: the member retreat keeps combat state in the fight (placement come: no AI reset)
+        # kPlanFlagStandPullFightBack: the member retreat keeps combat state in the fight (placement come: no AI reset) and
+        # keeps combat `stay` so the stay trigger executes the walk mid-fight; the run's hold lift leaves it in the fight.
         walk = body(RUN_ORDERS, "OrderAnswer DoWalk(")
         self.assertIn("DungeonRun::StandFightBackRetreatWalk(", walk)
-        self.assertIn("batch.Back().placed =", walk)
+        self.assertIn("batch.Back().placed = retreat;", walk)
+        self.assertIn("batch.Back().keepCombatStay = retreat;", walk)
+        lift = body(ORDERS, "void LiftRunHoldInFight(")
+        self.assertIn("DungeonRun::StandFightBackRetreatKeepsHold(", lift)
+        self.assertIn("hold.spec.keepCombatStay = o.keepCombatStay;", ORDERS)
 
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")

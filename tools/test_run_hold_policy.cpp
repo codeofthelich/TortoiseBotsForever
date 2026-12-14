@@ -45,6 +45,10 @@ int main()
     CHECK(RunHoldLiftedInFight(true, true, true, false));
     CHECK(!RunHoldLiftedInFight(true, false, true, false));
     CHECK(!RunHoldLiftedInFight(false, true, true, false));
+    // A fight-back member retreat still owing the fight point keeps its combat `stay` through the lift as well.
+    CHECK(!RunHoldLiftedInFight(true, true, true, false, true));
+    CHECK(RunHoldLiftedInFight(true, true, true, false, false));
+    CHECK(!RunHoldLiftedInFight(true, false, true, false, true));
 
     // The lift never puts the default movement back while a run is still going: `follow` lives in the reaction engine,
     // which runs in a fight, and would walk the lead to its commander mid-pull.

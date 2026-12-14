@@ -54974,6 +54974,103 @@ static void TestStandPullFightBackReturnsToTheFiringStandForTheNextPull()
     CHECK(Tick(r, f) == "pullback 9");
 }
 
+// kPlanFlagStandPullFightBack: a tank between the firing stand and the fight point (inside kArriveYd of the stand but
+// past the midpoint) was called arrived by the default walk while the return gate still held for the stand, so no move
+// ever went out. The return arrives inside the midpoint (below the executor's deadband), and a stationary tank gets a
+// retry or the pause, never an endless held tick with no move.
+static void TestStandPullFightBackReturnDoesNotStallBetweenPoints()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    f.leadX = kDmnTX + (kDmnS2bX - kDmnTX) * 2.5f / 4.0f;
+    f.leadY = kDmnTY + (kDmnS2bY - kDmnTY) * 2.5f / 4.0f;
+    f.leadZ = kDmnTZ + (kDmnS2bZ - kDmnTZ) * 2.5f / 4.0f;
+    f.members = {DmnMember("Tanky", f.leadX, f.leadY), DmnMember("Prist", f.leadX - 2.0f, f.leadY)};
+    CHECK(!StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, plan.steps[1], plan.steps[0]));
+    CHECK(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, kDmnTX, kDmnTY, kDmnTZ) < kArriveYd);
+    CHECK(Tick(r, f) == "move 393.3 320.0 9.9");
+    CHECK(r.state == State::Running);
+    bool progressed = false;
+    for (int i = 0; i < 45 && !progressed; ++i)
+    {
+        std::string const out = Tick(r, f);
+        progressed = !out.empty() || r.state == State::Paused;
+    }
+    CHECK(progressed);
+}
+
+// kPlanFlagStandPullFightBack: a permitted sight step-off whose point lies on the fight-point side of the firing stand is
+// still the selected unit's walk: the firing-stand return must not clear it or walk the tank back while it is owed. Once
+// the tank sees the unit from the point, the pull goes out there.
+static void TestStandPullFightBackReturnPreservesTheSightStepOff()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    UnitFact& u = f.units[0];
+    u.patrols = true;
+    u.losLead = false;
+    u.losStandKnown = true;
+    u.losStand = false;
+    u.stepOffKnown = true;
+    u.stepOffX = kDmnTX;
+    u.stepOffY = kDmnTY + 6.0f; // six yards toward the fight point, on its side of the stand
+    u.stepOffZ = kDmnS2bZ;
+    f.standPatrols = {u};
+    std::string const start = Tick(r, f);
+    CHECK(start.compare(0, 5, "move ") == 0);
+    CHECK(r.standStepOffGuid == 9 && r.state == State::Running);
+    // Partway to the point, past the midpoint and still inside kArriveYd of the stand: the authorized step-off stands.
+    Facts mid = f;
+    mid.leadX = kDmnTX + (u.stepOffX - kDmnTX) * 0.4f;
+    mid.leadY = kDmnTY + (u.stepOffY - kDmnTY) * 0.4f;
+    mid.leadZ = kDmnTZ + (u.stepOffZ - kDmnTZ) * 0.4f;
+    CHECK(!StandFightBackAtStand(mid.leadX, mid.leadY, mid.leadZ, plan.steps[1], plan.steps[0]));
+    std::string const walking = Tick(r, mid);
+    CHECK(walking != "move 393.3 320.0 9.9");
+    CHECK(r.standStepOffGuid == 9 && r.state == State::Running);
+    // At the point with its own sight the pull goes out from there and the walk is over.
+    Facts seen = f;
+    seen.leadX = u.stepOffX;
+    seen.leadY = u.stepOffY;
+    seen.leadZ = u.stepOffZ;
+    seen.units[0].losLead = true;
+    CHECK(Tick(r, seen) == "pullback 9");
+    CHECK(r.standStepOffGuid == 0);
+}
+
+// kPlanFlagStandPullFightBack: a cleared pack with the party still at the fight point completes the row; the firing-stand
+// return must not walk the party back into the dangerous stand first.
+static void TestStandPullFightBackClearedPackIsNotReturned()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts cleared = DmnEdgeFacts();
+    cleared.units.clear();
+    cleared.leadX = kDmnS2bX;
+    cleared.leadY = kDmnS2bY;
+    cleared.leadZ = kDmnS2bZ;
+    cleared.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+    CHECK(Tick(r, cleared).empty());
+    CHECK(r.state == State::Done);
+    CHECK(Has(r.stepEndNote, "pack cleared"));
+}
+
+// kPlanFlagStandPullFightBack: the member retreat's run hold keeps combat `stay` through ordinary run-hold lifting while
+// the member still owes the fight point, and lets it lift once the member is there.
+static void TestStandPullFightBackRetreatHoldKeepsCombatWalk()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(r.standFightBackStep == r.step && r.pullGuid == 9);
+    CHECK(StandFightBackRetreatKeepsHold(r, kDmnTX, kDmnTY, kDmnTZ));
+    CHECK(StandFightBackRetreatKeepsHold(r, kDmnS2bX, kDmnS2bY + 10.0f, kDmnS2bZ));
+    CHECK(!StandFightBackRetreatKeepsHold(r, kDmnS2bX, kDmnS2bY, kDmnS2bZ));
+}
+
 // kPlanFlagStandPullFightBack: a pack that engages before the member retreat finished still walks the party to the fight
 // point through the fight, keeping combat state (the placement's combat-time behaviour: no AI reset), and a recent gather
 // walk to the firing stand does not suppress the new destination's retry.
@@ -78807,6 +78904,10 @@ int main()
     TestStandPullFightBackHealerFreedWhenTheHoldIsReleased();
     TestStandPullFightBackHealerWalksForSightWhenTankIsThrownOffTheStand();
     TestStandPullFightBackReturnsToTheFiringStandForTheNextPull();
+    TestStandPullFightBackReturnDoesNotStallBetweenPoints();
+    TestStandPullFightBackReturnPreservesTheSightStepOff();
+    TestStandPullFightBackClearedPackIsNotReturned();
+    TestStandPullFightBackRetreatHoldKeepsCombatWalk();
     TestStandPullFightBackRetreatContinuesInCombat();
     TestStandPullFightBackTimeoutRetryArmsFreshHoldAndLeash();
     TestStandPullFightBackCoordinateFreeRestIsNoFightPoint();

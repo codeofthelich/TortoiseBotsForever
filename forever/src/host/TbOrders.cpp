@@ -142,6 +142,7 @@ struct Order
     uint32 losSerial = 0;       // the line-of-sight pull's move number: the hold this order places carries it (LosPullHoldIs)
     bool disengage = false;     // come: the fall back (stop the attack/cast/pet and hold passive on the way)
     bool placed = false;        // come: the placement's own order (only it keeps the combat-time behaviour)
+    bool keepCombatStay = false; // come: keep `stay` in the combat state (a combat-time walk that still needs the stay trigger)
     uint32 passiveToken = 0;    // come: the row's passive owner a walk back carries; 0 = the fall back's own come
     uint32 standHoldToken = 0;  // come: the run's stand-pull tank walk back (DungeonRun::StandHoldWalkToken); 0 = any other come
 };
@@ -926,6 +927,7 @@ void RememberRunHold(Player* bot, Order const& o)
     hold.spec.launchZ = o.launchZ;
     hold.spec.fromRun = true;
     hold.spec.placeMaintenance = true;
+    hold.spec.keepCombatStay = o.keepCombatStay;
     hold.losSerial = o.losSerial;
     if (run::RunRec* runRec = RunOf(bot))
     {
@@ -974,8 +976,12 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     // it is for has a mob on a party member by definition, so the lift would send the tank off the stand again. Kept until the run's own
     // release (the tank hurt, a member hit or hurt, a healer hit out of range, the fight's timeout), the lead bot's only. Asked only here, once
     // the fight and the mob on a member are known (the run lookup is not paid on every tick of every held bot).
+    auto const runHold = RunHolds().find(bot->GetGUID());
+    bool const retreatKept = runHold != RunHolds().end() && runHold->second.spec.keepCombatStay && runRec &&
+        runRec->leader != bot->GetGUID() &&
+        DungeonRun::StandFightBackRetreatKeepsHold(runRec->run, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
     if (!run::RunHoldLiftedInFight(true, inCombat, mobOnPartyMember,
-            runRec && runRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(runRec->run)))
+            runRec && runRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(runRec->run), retreatKept))
         return;
     if (runRec && runRec->leader == bot->GetGUID() && runRec->run.state == DungeonRun::State::Running && DungeonRun::LosPullKeepsHold(runRec->run))
         return;
@@ -1254,7 +1260,7 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         // combat state so reach/LOS micro-movement still works. Every other `come` (a run's walk, a rally, a plain order) resets first,
         // exactly as it always has: a run's pull depends on "return to stay position" answering. A fall back additionally disengages: the
         // swing, the cast and the pet's attack stop, and the bot is held passive on the way, so it leaves instead of re-engaging.
-        place::ComePlan const come = place::PlanCome(o.placed, o.disengage, bot->IsInCombat());
+        place::ComePlan const come = place::PlanCome(o.placed, o.disengage, bot->IsInCombat(), o.keepCombatStay);
         if (come.stopFight)
         {
             bot->AttackStop();
@@ -2667,6 +2673,7 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.fromRun = spec.fromRun;
     order.disengage = spec.disengage;
     order.placed = spec.placed;
+    order.keepCombatStay = spec.keepCombatStay;
     order.passiveToken = spec.passiveToken;
     order.standHoldToken = spec.standHoldToken;
     order.losSerial = spec.losSerial;

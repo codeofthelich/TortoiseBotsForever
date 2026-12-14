@@ -17440,6 +17440,21 @@ inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& o
     return true;
 }
 
+// Whether the fight-back member retreat is still owing its fight point: the pull's retreat is live on this row and the
+// member has not reached the fight point yet. The run's hold keeps combat `stay` through ordinary run-hold lifting until then.
+inline bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z)
+{
+    const PlanStep* const s = Current(r);
+    if (!s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
+        return false;
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    const PlanStep* const stand = StandPullRowStand(r);
+    if (!fight || !stand)
+        return false;
+    return StandFightBackAtStand(x, y, z, *stand, *fight) ||
+        ai::PlanDistance(x, y, z, fight->x, fight->y, fight->z) > ai::kStandPullHoldYd;
+}
+
 // Whether a walk order is the fight-back retreat of a member still on the firing stand's side of the fight point.
 // The host runs such a walk with the placement's combat-time behaviour so a member keeps its target in the fight.
 inline bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z)
@@ -27151,19 +27166,69 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // kPlanFlagStandPullFightBack: the row shoots from its firing stand. A party at the row's fight point (the
     // recovery return, or where it just fought) is within kHoldReturnYd of the stand but not on it; the stand's sight
     // can differ from the point's, so walk back to the firing stand before judging the next pull (the ceiling included).
-    if (st && !r.stragglerGuid && !(f.standPullPreCc &&
-            ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kArriveYd))
+    // A row already cleared (FightStepEnd not NotYet) hands back to the fight's own completion, and a valid sight step-off
+    // is left to the gate below: returning here would walk the party back into the dangerous stand or cancel the step.
+    auto sightStepOwed = [&]() -> bool
+    {
+        if (!r.standStepOffGuid || r.standNoLosStep != r.step)
+            return false;
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& u : *list)
+            {
+                if (u.guid != r.standStepOffGuid)
+                    continue;
+                if (!Pullable(r, u) || !u.losStandKnown || u.losStand || !u.stepOffKnown ||
+                    u.distLead > f.leadShotYd - kShotMarginYd || r.standNoLosPaused.count(u.guid))
+                    return false;
+                float const pointYd = ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z);
+                if (pointYd <= 0.0f || pointYd > kStandPullStepOffYd)
+                    return false;
+                float const clearYd = StandPullClearYd(s);
+                for (const UnitFact& p : f.standPatrols)
+                {
+                    if (!p.hostile || p.guid == u.guid || r.passed.count(p.guid) ||
+                        (u.formation && p.formation == u.formation))
+                        continue;
+                    if (std::hypot(p.x - u.stepOffX, p.y - u.stepOffY) <= clearYd &&
+                        std::fabs(p.z - u.stepOffZ) <= kPackResidueZYd)
+                        return false;
+                }
+                return true;
+            }
+        return false;
+    };
+    if (st && !r.stragglerGuid && FightStepEnd(r, f, s, true) == FightEnd::NotYet && !sightStepOwed() &&
+        !(f.standPullPreCc && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kArriveYd))
         if (const PlanStep* const fight = StandPullFightPoint(r, s))
             if (!StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight))
             {
-                held = true;
-                r.standPullShotGuid = 0;
-                r.standStepOffGuid = 0;
-                if (!WalkTo(r, f, st->x, st->y, st->z, false, dt, order) && r.state == State::Running)
+                // Arrive well inside the midpoint between the stand and the fight point (also inside the walk's stalled
+                // deadband): an "arrived" tank is then guaranteed to be on the firing side, not stuck between the two.
+                float const sep = ai::PlanDistance(st->x, st->y, st->z, fight->x, fight->y, fight->z);
+                if (sep <= 0.01f)
+                    return nullptr;
+                float const arriveYd = std::min(kArriveYd, sep * 0.25f);
+                std::string move;
+                bool const arrivedStand = WalkTo(r, f, st->x, st->y, st->z, false, dt, move, arriveYd);
+                if (arrivedStand && StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight))
+                {
+                    // At the firing stand: the gate below judges the pull this tick.
+                }
+                else if (!arrivedStand && r.state == State::Running)
+                {
+                    if (!move.empty())
+                        order = move;
+                    r.standPullShotGuid = 0;
+                    r.standStepOffGuid = 0;
+                    held = true;
                     r.note = "back to the firing stand for the " +
                         std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " pull of " +
                         std::to_string(s.entry);
-                return nullptr;
+                    return nullptr;
+                }
+                else if (!arrivedStand)
+                    return nullptr;
+                // An arrived state short of the stand's side (or no walk to send): hand back to the gate below.
             }
     // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
     if (r.standPullMs >= StandPullCapMs(r) && !r.stragglerGuid)
