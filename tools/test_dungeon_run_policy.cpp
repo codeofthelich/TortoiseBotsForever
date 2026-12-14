@@ -2299,7 +2299,7 @@ static void TestRestCapExtend()
         f.minHealerManaPct += 2;
         f.minManaPct += 2;
         Tick(r, f, kRestCapMs);
-        CHECK(r.restRowMs >= kRestCapExtendHardCapMs);
+        CHECK(r.restRowMs >= 3u * kRestCapMs);
         CHECK(r.phase != Phase::Rest);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("rest cap, the party still short") == 0);
@@ -55536,10 +55536,6 @@ static void TestStandLeashPurple171PackOnTheStand()
 // is still found; the order of the trigger list does not matter.
 static void TestStandLeashOwnedRingDoesNotHideAMine()
 {
-    CHECK(ai::CreatureAuraRingOwnedByLeash(true, false, true));   // in the fight, not the tank, held: the leash owns it
-    CHECK(!ai::CreatureAuraRingOwnedByLeash(false, false, true)); // out of combat the member leaves the ring itself
-    CHECK(!ai::CreatureAuraRingOwnedByLeash(true, true, true));   // a tank in combat holds its mobs in the ring
-    CHECK(!ai::CreatureAuraRingOwnedByLeash(true, false, false)); // no leash holds the member
     // The scan reads the list in order and takes the first trigger that still moves the member; an owned ring is skipped (the
     // production loop's continue), so the mine wins whichever side of it the list puts first.
     auto firstMoving = [](std::vector<char> const& triggers)

@@ -577,12 +577,10 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     StandLeashRingUnitsOf(ai, units);
     if (units.empty())
         return false;
-    std::vector<ai::StandPullIdlePack> idle;
-    if (!StandLeashIdlePacksOf(ai, bot, idle))
-        return false;
-    // The step clock is read and stamped before the search: the search takes up to 16 headings x 40 steps of mmap height and
-    // line of sight, and a member with no walkable landing would otherwise repeat it every tick. One attempt per
-    // kStandPullWalkBackMs, found or not; a found landing is walked at that pace.
+    // The step clock is read and stamped before the idle-pack read and the search: the read walks the whole idle-pack list,
+    // the search takes up to 16 headings x 40 steps of mmap height and line of sight, and a member with no walkable landing
+    // would otherwise repeat both every tick. One attempt per kStandPullWalkBackMs, found or not; a found landing is walked
+    // at that pace.
     thread_local std::unordered_map<uint64, uint32> lastStep;
     uint32 const now = WorldTimer::getMSTime();
     uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
@@ -592,6 +590,9 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     if (lastStep.size() > 4096)
         lastStep.clear();
     lastStep[key] = now;
+    std::vector<ai::StandPullIdlePack> idle;
+    if (!StandLeashIdlePacksOf(ai, bot, idle))
+        return false;
     float ox = 0.0f, oy = 0.0f;
     // The pushes place the point in 2D; the member walks to it, so every candidate the search would take needs the walkable mesh
     // under it (a tile the map holds), a floor within step-out reach of its own height, and its own sight of it. The search asks
