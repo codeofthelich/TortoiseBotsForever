@@ -21,6 +21,8 @@
 #include "host/TbUnitHelpers.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 namespace TortoiseBots
 {

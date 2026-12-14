@@ -16,6 +16,10 @@ using ai::OriginFromPushType;
 using ai::OriginObservesWorld;
 using ai::BasketSurvivesRevalidation;
 using ai::BasketExpired;
+using ai::IsChainOrigin;
+using ai::IsOrderOrigin;
+using ai::ChainTakesEntry;
+using ai::EntryKeepsChainOwnership;
 
 int main()
 {
@@ -69,6 +73,60 @@ int main()
             CHECK(BasketSurvivesRevalidation(origin, false, true));
             CHECK(BasketSurvivesRevalidation(origin, true, false));
         }
+    }
+
+    // 3b. A chain request that merges into a trigger/default entry takes it over, so a trigger that went quiet
+    //     does not drop what a chain asked for. Trigger T pushes A(30)+B(30); A runs and its follow-on B(10)
+    //     merges (it loses on relevance); next tick T is inactive: B must be kept and run.
+    {
+        CHECK(IsChainOrigin(Origin::Continuer));
+        CHECK(IsChainOrigin(Origin::Prerequisite));
+        CHECK(IsChainOrigin(Origin::Again));
+        CHECK(IsChainOrigin(Origin::Alternative));
+        CHECK(!IsChainOrigin(Origin::Trigger));
+        CHECK(!IsChainOrigin(Origin::Default));
+        CHECK(!IsChainOrigin(Origin::Command));
+        CHECK(!IsChainOrigin(Origin::Explicit));
+        CHECK(!IsChainOrigin(Origin::TotemRerun));
+
+        // Queue::Push merge: entry B queued by trigger T, the continuer merges in.
+        Origin entry = Origin::Trigger;
+        if (ChainTakesEntry(entry, Origin::Continuer)) entry = Origin::Continuer;
+        CHECK(entry == Origin::Continuer);
+        // Next tick: T inactive, entry carried from an earlier tick.
+        CHECK(BasketSurvivesRevalidation(entry, false, false));
+        // Before the fix the entry kept its trigger origin and was dropped.
+        CHECK(!BasketSurvivesRevalidation(Origin::Trigger, false, false));
+
+        // Ownership never moves back: a trigger/default merge into a chain-owned entry keeps the chain's origin.
+        CHECK(EntryKeepsChainOwnership(Origin::Continuer, Origin::Trigger));
+        CHECK(EntryKeepsChainOwnership(Origin::Again, Origin::Default));
+        CHECK(!EntryKeepsChainOwnership(Origin::Trigger, Origin::Trigger));
+        CHECK(!EntryKeepsChainOwnership(Origin::Continuer, Origin::Command));
+        CHECK(!EntryKeepsChainOwnership(Origin::Continuer, Origin::Explicit));
+
+        // A default entry is taken over too; chain and order entries are left alone.
+        CHECK(ChainTakesEntry(Origin::Default, Origin::Again));
+        CHECK(!ChainTakesEntry(Origin::Command, Origin::Continuer));
+        CHECK(!ChainTakesEntry(Origin::Continuer, Origin::Continuer));
+        // A trigger or default request never takes the entry as a chain: a stale trigger is still dropped.
+        CHECK(!ChainTakesEntry(Origin::Trigger, Origin::Trigger));
+        CHECK(!ChainTakesEntry(Origin::Trigger, Origin::Default));
+        CHECK(!ChainTakesEntry(Origin::Default, Origin::Trigger));
+        CHECK(!BasketSurvivesRevalidation(Origin::Trigger, false, false));
+    }
+
+    // 3c. An order is a command or an explicit order, and nothing else: a borrowed boost must not displace it.
+    {
+        CHECK(IsOrderOrigin(Origin::Command));
+        CHECK(IsOrderOrigin(Origin::Explicit));
+        CHECK(!IsOrderOrigin(Origin::Trigger));
+        CHECK(!IsOrderOrigin(Origin::Default));
+        CHECK(!IsOrderOrigin(Origin::Prerequisite));
+        CHECK(!IsOrderOrigin(Origin::Alternative));
+        CHECK(!IsOrderOrigin(Origin::Continuer));
+        CHECK(!IsOrderOrigin(Origin::Again));
+        CHECK(!IsOrderOrigin(Origin::TotemRerun));
     }
 
     // 4. Expiry is precise to the millisecond and wrap-safe.

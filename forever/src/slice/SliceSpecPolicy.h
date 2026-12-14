@@ -184,6 +184,12 @@ inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
         if (tabRole != order.role)
             order.specTab = -1;
     }
+    // A lasting role release (`none` / `clear`) is the newer order too: the bot goes back to its own spec and talents, so a tab an
+    // earlier role or spec order pinned goes with the role. The kit and the group role read a forced tab before the talents, so a
+    // protection pin alone would keep the bot the tank the release took away. A release names no tree (its tab is cleared, not
+    // written, so the talents pick it); a temporary release (lasting false) leaves the owner's spec alone.
+    if (order.roleSet && order.lasting && order.role == 0 && order.specTab == -2)
+        order.specTab = -1;
     return order;
 }
 

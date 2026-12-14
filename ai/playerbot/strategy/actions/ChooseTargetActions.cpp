@@ -151,6 +151,9 @@ bool AttackAnythingAction::isUseful()
         ai::AllowPreemptiveStrike((int)target->GetLevel(), bot->GetLevel(), ai->HasRealPlayerMaster(), AI_VALUE(bool, "possible adds")))
         return true;
 
+    if (travelTarget && ai::TbTravelBlocksOtherTravel(travelTarget->IsTbPinned()))
+        return refuse("tb travel");
+
     if (AI_VALUE(bool, "travel target traveling") && CanFreeMoveValue::CanFreeMoveTo(ai, *travelTarget->getPosition())) //Bot is traveling
         return refuse("travelling");
 

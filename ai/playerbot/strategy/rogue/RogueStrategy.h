@@ -275,6 +275,7 @@ namespace ai
         RogueStealthedStrategy(PlayerbotAI* ai) : StealthedStrategy(ai) {}
 
     private:
+        void InitCombatTriggers(std::list<TriggerNode*>& triggers) override;
         void InitCombatMultipliers(std::list<Multiplier*>& multipliers) override;
         void InitNonCombatMultipliers(std::list<Multiplier*>& multipliers) override;
     };

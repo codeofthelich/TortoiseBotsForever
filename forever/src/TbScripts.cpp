@@ -13,6 +13,7 @@
 #include "host/pool/TbPoolLineage.h"
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
+#include "ai/playerbot/policy/world/PoolPurgePolicy.h"
 #include "host/pool/TbPoolScheduler.h"
 #include "host/pool/TbPoolScatter.h"
 #include "host/pool/TbPoolSpawn.h"
@@ -27,6 +28,7 @@
 #include "host/run/TbRunCommands.h"
 #include "host/hire/TbHireWorldBuffs.h"
 #include "host/TbPet.h"
+#include "host/TbPetHelpers.h"
 #include "host/TbHostTravelPurposes.h"
 #include "host/TbHostTaxi.h"
 #include "host/TbAddonAi.h"
@@ -55,6 +57,7 @@
 #include "host/run/TbRunGiveItems.h"
 #include "host/run/TbRunHooks.h"
 #include "host/run/TbRunLiquid.h"
+#include "host/run/TbRunTuning.h"
 #include "host/gear/TbGearGen.h"
 #include "host/TbSpecEnchant.h"
 #include "host/gear/TbGearSourceTier.h"
@@ -306,6 +309,9 @@ public:
 #endif
         TortoiseBots::Dashboard::LoadConfig();
         TortoiseBots::DashRuns::LoadConfig();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        TortoiseBots::run::tuning::LoadConfig();   // the run's live tuning (TortoiseBots.Run.*), re-read at every config load
+#endif
         TortoiseBots::pool::LoadConfig();      // W0: the pool key, its rate and the registry rows (re-read on a reload)
         TortoiseBots::pool::PoolScheduler::LoadConfig();   // W0-B: the scheduler's target, window, session and offline times
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -415,6 +421,9 @@ public:
 #endif
         TortoiseBots::Dashboard::LoadConfig();
         TortoiseBots::DashRuns::LoadConfig();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        TortoiseBots::run::tuning::LoadConfig();   // the run's live tuning (TortoiseBots.Run.*), re-read at every config load
+#endif
         TortoiseBots::pool::LoadConfig();      // W0
         TortoiseBots::pool::PoolScheduler::LoadConfig();   // W0-B
         // The core's hire brokers stand on our recruiters' spots (host/TbCoreHireBrokers.h). The database update ran
@@ -692,13 +701,18 @@ class tortoisebots_unit : public UnitScript
 {
 public:
     tortoisebots_unit() : UnitScript("tortoisebots_unit") { }
-    void OnDamageSpell(Unit* attacker, Unit* victim, uint32 damage, SpellInfo const* spellInfo) override { TortoiseBots::Dashboard::OnDamage(attacker, victim, damage, spellInfo); }
+    void OnDamageSpell(Unit* attacker, Unit* victim, uint32 damage, SpellInfo const* spellInfo) override
+    {
+        TortoiseBots::Dashboard::OnDamage(attacker, victim, damage, spellInfo);
+        TortoiseBots::arena::OnDamageSpell(attacker, victim, damage, spellInfo);
+    }
     void OnHealOutcome(Unit* healer, Unit* /*target*/, uint32 /*spellId*/, uint32 raw, uint32 effective) override { TortoiseBots::Dashboard::OnHealOutcome(healer, raw, effective); }
     // The bot AI's death handling reads the killer it recorded (the deaths-by-cause panel, deaths.csv, the lethal-killer
     // rule) and falls back to the last attacker when the death hook names no killer; the slice host feeds both, so a death
     // is classified from the blow that caused it.
-    void OnDamage(Unit* attacker, Unit* victim, uint32& /*damage*/) override
+    void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
     {
+        TortoiseBots::arena::OnDamage(attacker, victim, damage);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         tbhost::botai::NoteDamager(victim, attacker);
 #endif
@@ -708,12 +722,15 @@ public:
     {
         if (victim && victim->GetTypeId() == TYPEID_PLAYER)
         {
+            Player* player = victim->ToPlayer();
+            if (dynamic_cast<TortoiseBots::BotSession*>(player->GetSession()))
+                tbhost::pet::CancelPetLoadBeforeDeath(player);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
             tbhost::botai::NoteKiller(victim, killer);
 #endif
-            TortoiseBots::cmd::NoteDeath(victim->ToPlayer());
+            TortoiseBots::cmd::NoteDeath(player);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-            tbhost::altbots::OnDeath(victim->ToPlayer());
+            tbhost::altbots::OnDeath(player);
 #endif
         }
     }
@@ -726,13 +743,20 @@ class tortoisebots_group : public GroupScript
 public:
     tortoisebots_group() : GroupScript("tortoisebots_group") { }
 
-    void OnAddMember(Group* group, ObjectGuid guid) override { TortoiseBots::cmd::NoteGroupAdd(group, guid); }
+    void OnAddMember(Group* group, ObjectGuid guid) override
+    {
+#ifdef TORTOISEBOTS_SLICE1
+        tbhost::abandoned::NoteGroupAdd(group, guid);
+#endif
+        TortoiseBots::cmd::NoteGroupAdd(group, guid);
+    }
     void OnRemoveMember(Group* group, ObjectGuid guid, RemoveMethod /*method*/, ObjectGuid /*kicker*/, char const* /*reason*/) override
     {
 #ifdef TORTOISEBOTS_SLICE1
         TortoiseBots::HireLifecycle::Instance().OnGroupMemberRemoved(group, guid);
         // An owned alt that just left its owner's party plays on its own (deferred: this hook runs before the member is out).
         tbhost::altbots::QueueGroupLeave(guid);
+        tbhost::abandoned::NoteGroupRemove(group, guid);
 #endif
         TortoiseBots::cmd::NoteGroupRemove(group, guid);
         TortoiseBots::h3::NoteLayoutMemberLeft(group, guid);
@@ -743,6 +767,7 @@ public:
 #ifdef TORTOISEBOTS_SLICE1
         TortoiseBots::HireLifecycle::Instance().OnGroupDisband(group);
         tbhost::altbots::QueueGroupDisband(group);
+        tbhost::abandoned::NoteGroupDisband(group);
 #endif
         TortoiseBots::cmd::NoteGroupDisband(group);
         TortoiseBots::h3::ForgetLayout(group);
@@ -784,6 +809,10 @@ public:
     {
         TortoiseBots::Dashboard::OnSpellCast(player, spell && !spell->IsTriggered() ? spell->GetSpellInfo() : nullptr);
         TortoiseBots::arena::OnSpellCast(player, spell && !spell->IsTriggered() ? spell->GetSpellInfo() : nullptr);
+        // A stance or form the core casts for the bot itself (Player::LearnSpell's Cast-When-Learned cast) never passes
+        // PlayerbotAI::CastSpell, so count it here. A non-triggered cast is the engine's own and is counted there.
+        if (player && spell && spell->IsTriggered())
+            TortoiseBots::engine::NoteCoreShapeShiftCast(player, spell->GetSpellInfo());
         // A shot that executed, for the run leader's participation clock (runtime/RangedShotLedger.h): the hook is past
         // the spell's target checks, so a shot CheckCast refused is not counted. Auto Shot and a wand's Shoot are both
         // auto-repeat spells; the repeating Spell object that fires each shot passes here.
@@ -1059,6 +1088,7 @@ public:
         {
             { "create", HandlePoolCreate, rbac::RBAC_PERM_COMMAND_ACCOUNT_CREATE, Console::Yes },
             { "prune",  HandlePoolPrune,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "purge",  HandlePoolPurge,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // retire the pool; `confirm` needs the account-delete permission too
             { "start",  HandlePoolStart,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // W0-B: the scheduler
             { "stop",   HandlePoolStop,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "status", HandlePoolStatus, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -1124,6 +1154,7 @@ public:
             { "trigger", TortoiseBots::h4::HandleTrigger, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "instance", TortoiseBots::h4::HandleInstance, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "tele",   TortoiseBots::h4::HandleTele,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "travel", TortoiseBots::h4::HandleTravel, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "revive", TortoiseBots::h4::HandleRevive, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "kill",   TortoiseBots::h4::HandleKill,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "gm",     TortoiseBots::h4::HandleGm,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -1322,6 +1353,35 @@ public:
         if (!report.applied)
             handler->PSendSysMessage("TortoiseBots: prune dry run: %u account(s), %u character(s) and %u row(s) would be removed; run `.tb pool prune confirm` to remove them.",
                 report.accounts, report.characters, report.rows);
+        return true;
+    }
+
+    // `.tb pool purge [confirm]` (retiring the pool): `purge` alone previews and changes nothing; `confirm` runs the reset's
+    // preflight again, stores the pause latch and deletes every ready pool character one per world tick. Accounts, hired
+    // companions, auction-house sellers and anything that is not a ready pool row are never touched, and the pool stays paused
+    // until `.tb pool start`. Both need GM; the deletion needs the permission of `.account delete`.
+    static bool HandlePoolPurge(ChatHandler* handler, Tail args)
+    {
+        std::vector<std::string> const words = WordsOf(args);
+        TortoiseBots::world::PoolPurgeCommand const command = TortoiseBots::world::ParsePoolPurgeCommand(words);
+        if (command == TortoiseBots::world::PoolPurgeCommand::Invalid)
+            return Fail(handler, "usage: `.tb pool purge` (a read-only preview) or `.tb pool purge confirm`.");
+        bool const confirm = command == TortoiseBots::world::PoolPurgeCommand::Confirm;
+        if (confirm && !handler->HasPermission(rbac::RBAC_PERM_COMMAND_ACCOUNT_DELETE))
+            return Fail(handler, "`.tb pool purge confirm` deletes characters: it needs the permission of `.account delete`. `.tb pool purge` alone is the preview.");
+        TortoiseBots::pool::Reset::PurgeReport const report = confirm
+            ? TortoiseBots::pool::Reset::StartPurge()
+            : TortoiseBots::pool::Reset::PreviewPurge();
+        for (std::string const& line : TortoiseBots::world::CappedPoolPurgeLines(report.lines))
+            handler->PSendSysMessage("TortoiseBots: %s", line.c_str());
+        if (!report.poolOn || !report.clear)
+        {
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        if (confirm)
+            handler->PSendSysMessage("TortoiseBots: purge started: %u pool character(s) will be deleted, one per world tick; accounts and player characters are kept. The pool stays paused until `.tb pool start`.",
+                report.targets);
         return true;
     }
 

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,11 @@ namespace ai
     // with a new sealed table (ReloadDungeonPlans): a reference or plan pointer taken from it is good for the world tick
     // it was taken in, except a run's plan pointer, which the reload keeps alive (DungeonPlanReloadPolicy.h).
     DungeonPlanTable& GetDungeonPlans();
+
+    // The current table as a snapshot, for a reader that may run on a map thread while a `.bot run reloadplans` commits: the
+    // pointer owns the table, so the reload cannot free it under the reader. Take it once per read or tick, use it, drop it; keep
+    // no reference or raw pointer into the table past it. (GetDungeonPlans() is the world-thread view.)
+    std::shared_ptr<DungeonPlanTable const> DungeonPlanSnapshot();
 
     // Reads `ai_dungeon_plan`, `ai_dungeon_leg`, `ai_dungeon_step` and `ai_dungeon_boss` once at
     // startup (one pass over each) and seals the table. A second call does nothing.

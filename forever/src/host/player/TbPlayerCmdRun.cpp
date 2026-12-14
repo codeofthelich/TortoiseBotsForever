@@ -19,6 +19,8 @@
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
 #include <cctype>

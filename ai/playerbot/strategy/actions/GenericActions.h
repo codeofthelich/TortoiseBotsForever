@@ -219,4 +219,12 @@ namespace ai
         bool Execute(Event& event) override;
         bool isUseful() override;
     };
+
+    // Shared by the druid (17116) and shaman (16188) kits: both talents are
+    // called Nature's Swiftness.
+    class CastNaturesSwiftnessAction : public CastBuffSpellAction
+    {
+    public:
+        CastNaturesSwiftnessAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "nature's swiftness") {}
+    };
 }

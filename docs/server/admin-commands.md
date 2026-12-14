@@ -24,6 +24,7 @@ All `.tb` commands are registered by the module and are available while it is en
 | Most `.tb` commands | GameMaster, or the server console. |
 | `.tb create`, `.tb pool create` | The account-create permission (the same right `.account create` needs). |
 | `.tb pool prune confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool prune` alone is a dry run and needs only GM. |
+| `.tb pool purge confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool purge` alone is a read-only preview and needs only GM. |
 | `.tb pool` | GameMaster or server console. |
 
 Answers are one line per result, prefixed `TortoiseBots:`. A refusal carries a short code, for example `TortoiseBots: run: refused no-bot: ...`.
@@ -37,7 +38,9 @@ The pool owns its own accounts (`TBPOOL0001` ...) and characters. See [Managing 
 | `.tb pool create <n>` | Create up to `n` new pool characters, one at a time at `TortoiseBots.Pool.CreatePerMinute` and never past `TortoiseBots.Pool.MaxCharacters`. Needs `TortoiseBots.Pool.Enable = 1`. |
 | `.tb pool prune` | Dry run: show failed pool rows and the accounts/characters they would remove. |
 | `.tb pool prune confirm` | Remove them after re-checking the database. Requires the account-delete permission. |
-| `.tb pool start` | Start the login scheduler (also restarts one that is draining). |
+| `.tb pool purge` | Read-only preview of retiring the pool: how many pool characters a purge would delete, how many characters on the pool's accounts it would keep, and every fact that blocks it (a guild-claimed bot, an auction listing, guild gold, a player session, a `.tb pool create` job still running, a database read that did not answer). |
+| `.tb pool purge confirm` | Delete every ready pool character, one per world tick, after checking the same facts again. Accounts, hired companions, auction-house sellers, player characters and every character that is not a pool character stay. Records no new pool generation and refills nothing; the pool stays paused across restarts until `.tb pool start`. Requires the account-delete permission. |
+| `.tb pool start` | Start the login scheduler (also restarts one that is draining, and clears the pause a purge left). |
 | `.tb pool stop` | Drain every pool bot, at five logouts per second. A bot in a running battleground is held until its match ends or `TortoiseBots.Bg.MaxMinutes`. |
 | `.tb pool status` | One status block: scheduler state and target, online bots and factions, pool size, returns due, battleground holds, logins in the last minute, the drain queue, the last pass cost, and the reset line `reset=... phase=... targets=... applied=...`. With the day rhythm on it adds `rhythm=on hour=03 pct=30 goal=12 effective=12 walking=0`: the server-local hour (or the pinned one), the curve's percent, the curve's goal, the effective target the pass plans with, and the bots walking out. |
 | `.tb pool population <n\|low\|high>` | Change the online target for this run. `low`/`high` use `TortoiseBots.Pool.PopulationLow` (10) and `PopulationHigh` (50). `.reload config` restores `TargetOnline`. With the day rhythm on this is the day's peak; the effective target follows the curve. |
@@ -77,7 +80,7 @@ The switch `AiPlayerbot.AhBot.Enabled = 0` stops new work: existing listings sta
 | Command | What it does |
 | :--- | :--- |
 | `.tb order <bot\|party [leader]> <verb> [arg]` | Queue one party order: `follow`, `stay`, `come`, `attack`, `pull`, `pullback`, `endpull`, `hold`, `free`, `assist`, `co`, `nc`, `release`, `sell`, `buy`, `repair`, `train`, `mail`, `gather`, `craft`, `fly`, `ride`, `ah`, `rest`, `focus`, `role`, and the run-leader verbs. |
-| `.tb party <leader> <members...>` | Form a party from named bots. |
+| `.tb party <leader> <members...>` | Form a party from named bots. A bot-only party formed here stays together without `.tb master` (skipped by the orphaned-party sweep until disbanded or a real player joins or leaves); a free bot leader keeps leading it. |
 | `.tb cmd <verb> ...` | The bound commander's order surface: tactical orders, tasks (`loot`, `open`, `use`, `gossip`, `state`, `lootmethod`), and `place`/`rally`/`fall back`. It answers `not-bound` until a `.tb master` binding stands. |
 | `.tb commander status [<commander>]` | Show the bound commander cards, their bots and their state. |
 | `.tb cc <bot> <mark> <unit guid\|target> [family]` | Give one bot a crowd-control mark. `.tb cc <bot> clear` removes it. |
@@ -87,6 +90,7 @@ The switch `AiPlayerbot.AhBot.Enabled = 0` stops new work: existing listings sta
 | `.tb ignore <bot\|party> [add\|remove\|list] ...` | Keep the commander's bots off named mobs or entries. |
 | `.tb revive <bot>` | Revive a dead bot. |
 | `.tb tele <bot> ...`, `.tb enter <bot\|party> ...` | Teleport a bot, or send it into an instance through its client area trigger or, with `TortoiseBots.Run.EnterServerAreaTriggers = 1`, through its server area trigger (the trigger's own conditions and flags are checked per bot on its map and phase, the bot walks into the spawn's real shape and the core's trigger moves it; the leader goes first, and a party member waits outside the shape and is released only into the instance the core would select for it when that is its leader's). |
+| `.tb travel <bot\|party [leader]> <map> <x> <y> <z> \| stop` | Walk/ride a bot or party to a real world coordinate using the travel system (including lifts, transports and cross-map routes) until within 5 yd off any transport, or stop an active `.tb travel` trip; logs `TbTravel` events (`started`, `arrived`, `given-up`) in `bot_events.csv`. |
 
 ## Dungeon fill and battlegrounds
 
@@ -143,7 +147,7 @@ Decision capture is not a command: it starts with a run when `AiPlayerbot.Decisi
 | `.tb item <item id>`, `.tb itemscan`, `.tb gear <bot>`, `.tb equip <bot> <item id> [replace]`, `.tb equip <bot> guid <guid>`, `.tb additem <bot> <item id>`, `.tb removeitem <bot> <item id>`, `.tb removeitem <bot> guid <guid>`, `.tb bags <bot>`, `.tb unequip <bot> guid <guid>` | Item templates, bot gear and bags. |
 | `.tb gearup <character> [level] [role] [replace]`, `.tb gearup party` | Fill the character's equipment slots (or every host bot of a party) with the best rare, else uncommon, item it can wear at the level. The role may be `tank`, `healer`, `melee`, `caster`, `ranged` or `dps` (`dps` means the class's own damage role: spell damage for a mage or warlock, melee for a warrior or rogue, ranged for a hunter); without it the stored forced role (a hired bot's role, else the `.tb` role order), then the spec the character plays (an ordered spec, else its talent tree), then its class decide. A slot whose best piece cannot be equipped is filled from the next piece in preference order, and a slot the class's top armour type has no blue or green piece for takes the lower armour type the class can still wear. Only empty or worse slots change, `replace` or not (a worse fallback never displaces a better worn piece); with `replace` (only on a bot whose account is a pool or configured test account; any other account keeps the piece, `why=account-not-allowed`) the piece the swap displaces is destroyed on a test or run bot (a real player's bot keeps it). A dead character is refused before anything changes (`code=dead`: revive it first). |
 | `.tb level <bot> <level>`, `.tb train <bot>`, `.tb mount <bot>`, `.tb hurt <bot> <damage>`, `.tb power <bot> <type> <amount>` | Test-kit state changes. |
-| `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]` | Test arena: the bot fights temporary creatures on GM Island, away from other mobs and players, then goes back where it stood. The started and finished fights are logged as `[ARENA]` lines in the server log. |
+| `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]`, `.tb arena <bot> dummy [seconds=60] [level=63] [fightback=0\|1]` | Test arena: the bot fights temporary creatures on GM Island, away from other mobs and players, then goes back where it stood (`[ARENA]` lines in the server log). With `dummy`, runs a timed damage-parity bench against an unkillable dummy with raid-boss armour for its level (default `seconds=60`, `level=63`, passive unless `fightback=1`), logging `[BENCH] result` and per-spell `[BENCH] spell` lines and printing a short summary to GM chat. |
 | `.tb onyxia <bot> observe <boss-guid>\|ground <boss-guid> <tank>\|status\|off` | The Onyxia ground/observer test kit. |
 | `.tb los <a> <b> [map=<id>]` | The server's own line of sight between two units, a unit and a position, or two positions, with the distance. Read-only; see [Line of Sight Query](../play/commands/los-query.md). |
 | `.tb snapshot <bot\|party [leader]> [limit=<1-10>] [page=<n>]` | What a bot has, as data: class, spec, level, spent talents, and worn items with level, stats, enchant and source. Read-only; see [Bot Snapshot](../play/commands/bot-snapshot.md). |

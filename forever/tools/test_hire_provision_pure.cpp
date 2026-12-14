@@ -218,7 +218,7 @@ int main()
         HireCommandParse const mage = ParseHireCommand("mage", 40, true);
         CHECK(mage.ok && mage.classId == kHireClassMage);
         CHECK(mage.role == kHireRoleDps);
-        CHECK(mage.race == 0 && mage.gender == 0);
+        CHECK(mage.race == 0 && mage.gender == 0 && !mage.genderGiven);
         CHECK(mage.specIndex == -1 && mage.specTab == -1);
 
         HireCommandParse const frost = ParseHireCommand("frost mage", 40, true);
@@ -230,7 +230,9 @@ int main()
         CHECK(prot.specTab == -1 && prot.specIndex == -1);   // role-driven, as TortoiseBots leaves it
 
         HireCommandParse const protByName = ParseHireCommand("human female protection warrior", 40, true);
-        CHECK(protByName.ok && protByName.race == 1 && protByName.gender == 1);
+        CHECK(protByName.ok && protByName.race == 1 && protByName.gender == 1 && protByName.genderGiven);
+        HireCommandParse const male = ParseHireCommand("human male protection warrior", 40, true);
+        CHECK(male.ok && male.race == 1 && male.gender == 0 && male.genderGiven);
         CHECK(protByName.role == kHireRoleTank && protByName.specTab == 2);
 
         HireCommandParse const bear = ParseHireCommand("druid bear", 40, true);
