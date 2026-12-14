@@ -23538,9 +23538,9 @@ inline WipeReturnCheck WipeReturnWhy(Run& r, const Facts& f)
 }
 
 // A wipe return restarts a stand-pull row's whole wait: the hold, the other patrols' time, the ceiling a lap wait raised,
-// the release's mark and the away wait's extra bound all belonged to the attempt the wipe ended. They are cumulative
-// across a pause and its resume (the step's answer), not across a return: a row that had waited 170 s of its 180 s before
-// the wipe would otherwise pause on its first tick back at the stand.
+// the release's mark, the step's answer and the away wait's extra bound all belonged to the attempt the wipe ended. They
+// are cumulative across a pause and its resume (the step's answer), not across a return: a row that had waited 170 s of
+// its 180 s before the wipe would otherwise pause on its first tick back at the stand.
 inline void ResetStandPullHold(Run& r)
 {
     r.standPullMs = 0;
@@ -23550,6 +23550,7 @@ inline void ResetStandPullHold(Run& r)
     r.standPullPathMs = 0;
     r.standPullEvadeMs = 0;
     r.standPullCapMs = 0;
+    r.standPullNoWalkAsked = false;
     r.standPullPlainArmed = false;
     r.standPullShotGuid = 0;
     r.standPullAwayExtraMs = 0;
@@ -27620,6 +27621,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     const UnitFact* const other = StandPullOtherPatrol(r, f, *pick, clearYd, otherPathYd, otherNearPath);
     if (inShotOf(*pick) && !other)
     {
+        r.standPullPathMs = 0; // the way is clear: the lane clock starts over with the next obstruction
         // In shot with nothing holding it: the decision is a Pull whatever the clocks say (DecideStandPull).
         StandPullWaitFacts clear;
         clear.sight = StandPullSight::InShot;
@@ -27642,6 +27644,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     if (!other && !inShotOf(*pick) && !pick->losLead && pick->distLead <= f.leadShotYd - kShotMarginYd && stepOffYd > 0.0f &&
         stepOffYd <= kStandPullStepOffYd && !f.standPullLosPause && !r.standNoLosPaused.count(pick->guid))
     {
+        r.standPullPathMs = 0; // the way is clear: the lane clock starts over with the next obstruction
         held = true;
         r.standPullShotGuid = 0;
         if (StandPullNoLosCheck(r, f, *pick, false, false, dt, order))

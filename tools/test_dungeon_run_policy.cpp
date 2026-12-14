@@ -51139,6 +51139,25 @@ static void TestPatrolCrossingAtTheBoundDoesNotPause()
     CHECK(Tick(r, f) == "pullback 9");
 }
 
+// A clear tick with the pack in shot starts the lane clock over at once, before a deferred shot can leave the old
+// obstruction time behind for the next patrol to inherit.
+static void TestClearShotResetsTheLaneClockBeforeADeferredShot()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.front().x = -12228.0f; // 22 yd east of the lead bot: the pull's way is read
+    f.units.front().y = -1497.5f;
+    f.standPatrols.clear(); // no blocker: the way is clear
+    r.standPullPathMs = 179000; // the lane had stood blocked for 179 s before this clear read
+    std::string order;
+    bool held = true;
+    const PlanStep* const s = Current(r);
+    const UnitFact* const pick = PatrolStandPullGate(r, f, *s, kTickMs, order, held);
+    CHECK(pick != nullptr && !held);
+    CHECK(r.standPullPathMs == 0);
+}
+
 // Two patrols that keep the pull's way blocked and take turns as the nearest are ONE lane: the standing clock belongs to
 // the lane, never to the named patrol, so it must not restart when the name changes (the row would otherwise wait past its
 // own deadline on a patrol merely crossing the way).
@@ -51194,9 +51213,10 @@ static void TestStandPullWipeReturnRestartsTheHold()
     for (std::uint32_t i = 0; i < 170000 / kTickMs; ++i)
         CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.standPullMs == 170000 && r.standPullOtherMs == 170000);
+    r.standPullNoWalkAsked = true; // a spent gate (an answered row) must not survive the wipe return
     WipeReturnLanded(r, 1, "the full wipe's return: the party already stands at the point of step 2 and the run goes on from there");
     CHECK(r.step == 1 && r.standPullMs == 0 && r.standPullOtherMs == 0 && r.standPullCapMs == 0);
-    CHECK(!r.standPullPlainArmed && r.standPullBlockerMs == 0 && r.standPullBlockerGuid == 0);
+    CHECK(!r.standPullNoWalkAsked && !r.standPullPlainArmed && r.standPullBlockerMs == 0 && r.standPullBlockerGuid == 0);
     for (std::uint32_t i = 0; i < 170000 / kTickMs; ++i)
         CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.standPullMs == 170000);
@@ -51222,6 +51242,7 @@ static void TestStandPullRegroupStartRestartsTheHold()
     r.standPullBlockerMs = 170000;
     r.standPullCapMs = kStandPullWaitMs;
     r.standPullEvadeMs = 20000;
+    r.standPullNoWalkAsked = true; // a spent gate (an answered row) must not survive the wipe regroup
     Facts f = Party(130);
     f.dead = 5;
     f.alive = 0;
@@ -51230,6 +51251,7 @@ static void TestStandPullRegroupStartRestartsTheHold()
     CHECK(r.regroup && r.autoRegroups == 1);
     CHECK(r.standPullMs == 0 && r.standPullOtherMs == 0 && r.standPullCapMs == 0);
     CHECK(r.standPullPathMs == 0 && r.standPullEvadeMs == 0);
+    CHECK(!r.standPullNoWalkAsked);
     CHECK(r.standPullBlockerGuid == 0 && r.standPullBlockerMs == 0);
 }
 
@@ -78976,6 +78998,7 @@ int main()
     TestStandPullReleaseWaitsForClearPath();
     TestPatrolStandPullWaitsForTheClearPath();
     TestPatrolCrossingAtTheBoundDoesNotPause();
+    TestClearShotResetsTheLaneClockBeforeADeferredShot();
     TestStandPullAlternatingPatrolsKeepTheLaneClock();
     TestPatrolPauseNamesThePatrolOnTheWay();
     TestPatrolPauseNamesThePathOverAStepOffBlocker();
