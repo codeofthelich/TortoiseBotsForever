@@ -182,7 +182,7 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillPlanRowEncounterKey(plan, row.entry)", later)
         # The linked death counts with the kill that ran it, and the reply names the encounter skip.
         self.assertIn("encounter later %u", body)
-        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, already dead %u", body)
+        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u, grids loaded %u", body)
         self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
 
     def test_it_loads_the_grids_of_its_missing_targets(self):
