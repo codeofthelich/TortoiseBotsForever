@@ -32,7 +32,9 @@ class LegChainTravelWiringTest(unittest.TestCase):
     def test_tail_check_runs_before_the_moving_gate(self):
         fn = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::isUseful()"):]
         tail = fn.index("TravelLegChainDue(ai, bot)")
-        self.assertLess(tail, fn.index("LastChangeDelay() < 10"))
+        self.assertLess(tail, fn.index("if (bot->isMoving() && !legChainDue)"))
+        # The old position-timestamp gate stopped protecting after 10 s (the value updates once a minute).
+        self.assertNotIn("LastChangeDelay() < 10", fn)
 
     def test_chains_only_while_moving(self):
         fn = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::isUseful()"):]
@@ -54,15 +56,26 @@ class LegChainTravelWiringTest(unittest.TestCase):
         self.assertIn("GetPath().size() < 2", helper)
         self.assertIn("IsWalkable()", helper)
 
-    # BEHAVIOUR GONE, PR #364 (commit b60b3321d): the core keeps no spline name, so MoveToTravelTargetAction no
-    # longer marks a leg as its own (it passes false to TravelLegChainDecide and a leg can no longer chain).
-    @unittest.skip("PR #364 (commit b60b3321d): the core keeps no spline name, so no leg is recognised as the "
-                   "action's own and TravelLegChainDue never chains")
     def test_own_spline_only(self):
         helper = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::TravelLegChainDue("):]
         helper = helper[:helper.index("bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()")]
-        self.assertIn('"DispatchMovement"', helper)
+        self.assertIn("lastMove.splineId", helper)
+        self.assertIn("spline.GetId() == lastMove.splineId", helper)
+        self.assertIn("spline.timeRemaining()", helper)
         self.assertIn("TravelLegChainDecide", helper)
+        movement = MOVEMENT[MOVEMENT.index("bool MovementAction::DispatchMovement("):]
+        movement = movement[:movement.index("Unit* MovementAction::GetMover(")]
+        self.assertIn("dispatchMove.splineId = bot->movespline->GetId()", movement)
+    def test_short_leg_never_chains(self):
+        helper = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::TravelLegChainDue("):]
+        helper = helper[:helper.index("bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()")]
+        self.assertIn("spline.Duration() <= 2 * TRAVEL_LEG_CHAIN_REMAIN_MS", helper)
+
+    def test_short_leg_waits_for_its_walk(self):
+        fn = MOVEMENT[MOVEMENT.index("bool MovementAction::DispatchMovement("):]
+        fn = fn[:fn.index("Unit* MovementAction::GetMover(")]
+        self.assertIn("size > chainMarginDist ? size - chainMarginDist : size", fn)
+
     def test_helper_declared(self):
         self.assertIn("bool TravelLegChainDue(PlayerbotAI* ai, Player* bot);", HEADER)
 

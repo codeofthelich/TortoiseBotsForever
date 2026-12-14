@@ -93,6 +93,7 @@ namespace ai
             memberFleeRefusedKey = other.memberFleeRefusedKey;
             moveFailReason = other.moveFailReason;
             movePathType = other.movePathType;
+            splineId = other.splineId;
             positionMoveFailMs = other.positionMoveFailMs;
             moveTries = other.moveTries;
             magmaLogAt = other.magmaLogAt;
@@ -133,6 +134,7 @@ namespace ai
             nextTeleport = 0;
             moveFailReason = 0;
             movePathType = 0;
+            splineId = 0;
             positionMoveFailMs = 0;
             moveEvent = Event();
         }
@@ -198,6 +200,9 @@ namespace ai
         // (WorldPosition::LastPathStepType; 0 = no pathfinding on that try, the
         // route was reused). The FAILED action-log line shows it (MoveFailNotePolicy.h).
         uint32 movePathType = 0;
+        // Spline id launched by DispatchMovement's own MovebyPath, so a travel leg still in flight can be told
+        // from another movement owning the spline (TravelLegChainDue). 0 = none / not our leg.
+        uint32 splineId = 0;
         // WorldTimer ms of the last "move to position" (a stay, guard or pull
         // anchor) that failed; 0 = the last one did not. The run leader reads it
         // for the lead bot (DungeonRun::Facts::leadMoveFailed, PositionMoveFailing).
