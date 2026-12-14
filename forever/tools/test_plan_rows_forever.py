@@ -5195,10 +5195,10 @@ def test_maraudon_purple_lane_patrols(mig=None):
         errors.append('the migration deletes other rows than maraudon_purple leg 0 (four unit keys and three step rows)')
     steps, units = final_plan('maraudon_purple',
                               skip=('rests_ambush_stand', 'floor_stand_lake', 'lone_lurkers', 'camps_first_rotgrip',
-                                    'group55_stand'))
+                                    'group55_stand', 'group55_sight_stand'))
     old_steps, old_units = final_plan('maraudon_purple',
                                        skip=('lane_patrols', 'rests_ambush_stand', 'floor_stand_lake', 'lone_lurkers',
-                                             'camps_first_rotgrip', 'group55_stand'))
+                                             'camps_first_rotgrip', 'group55_stand', 'group55_sight_stand'))
     for key, want in MP_LANE_STEPS.items():
         row = steps.get(key)
         got = None if row is None else _mp_lane_step(row)
@@ -5313,10 +5313,10 @@ def test_maraudon_purple_rests_ambush_stand(mig=None):
             set(re.findall(r"^\('(\w+)', (\d+), ", code, re.M)) != {('maraudon_purple', '0')}:
         errors.append('the migration writes rows of another plan or leg than maraudon_purple leg 0')
     steps, units = final_plan('maraudon_purple', skip=('floor_stand_lake', 'lone_lurkers', 'camps_first_rotgrip',
-                                                       'group55_stand'))
+                                                       'group55_stand', 'group55_sight_stand'))
     base, base_units = final_plan('maraudon_purple',
                                   skip=('rests_ambush_stand', 'floor_stand_lake', 'lone_lurkers', 'camps_first_rotgrip',
-                                        'group55_stand'))
+                                        'group55_stand', 'group55_sight_stand'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -5510,9 +5510,10 @@ def test_maraudon_purple_floor_stand_lake(mig=None):
         errors.append('the migration writes rows of another plan or leg than maraudon_purple legs 0, 3 and 4')
     if set(re.findall(r"(?:INSERT INTO|DELETE FROM) `(\w+)`", code)) != {'ai_dungeon_step', 'ai_dungeon_step_unit'}:
         errors.append('the migration writes another table than the step and unit rows')
-    steps, units = final_plan('maraudon_purple', skip=('lone_lurkers', 'camps_first_rotgrip', 'group55_stand'))
+    steps, units = final_plan('maraudon_purple', skip=('lone_lurkers', 'camps_first_rotgrip', 'group55_stand',
+                                                       'group55_sight_stand'))
     base, base_units = final_plan('maraudon_purple', skip=('floor_stand_lake', 'lone_lurkers', 'camps_first_rotgrip',
-                                                           'group55_stand'))
+                                                           'group55_stand', 'group55_sight_stand'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -5627,8 +5628,9 @@ def test_maraudon_purple_lone_lurkers(mig=None):
     dels = re.findall(r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'maraudon_purple' AND `leg` = 0 AND `seq` = (\d+);", code)
     if dels != ['158', '166', '180']:
         errors.append(f'the migration deletes {dels}, not leg 0 seq 158, 166 and 180')
-    steps, units = final_plan('maraudon_purple', skip=('camps_first_rotgrip', 'group55_stand'))
-    base, base_units = final_plan('maraudon_purple', skip=('lone_lurkers', 'camps_first_rotgrip', 'group55_stand'))
+    steps, units = final_plan('maraudon_purple', skip=('camps_first_rotgrip', 'group55_stand', 'group55_sight_stand'))
+    base, base_units = final_plan('maraudon_purple', skip=('lone_lurkers', 'camps_first_rotgrip', 'group55_stand',
+                                                           'group55_sight_stand'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -5781,6 +5783,14 @@ MP_GROUP55_PINS = {(0, 162, 'pack', 20054662): 23.0, (0, 193, 'join', 800545800)
 # leg 0's seq in this file's numbering -> the seq of the plan before it: 150/151 are new, 152/153 replace
 # 150/151, and 154-571 are the old 152-569.
 MP_GROUP55_REMAP = {seq: seq - 2 for seq in range(152, 572)}
+MP_GROUP55_SIGHT = '2026_12_14_90_tortoisebots_plan_maraudon_purple_group55_sight_stand.sql'
+MP_GROUP55_SIGHT_POINT = (622.667, -141.867, -54.261)
+MP_GROUP55_SIGHT_COMMENT = ('pull stand for group 55: walk point 622.667 -141.867 (seq 157, mesh 0.00 yd), in sight of both '
+                            'sludges (marap-full4-1718 step 153: none from 629.0 -147.9); 42.2 yd from lurker 20054662, 45.5 '
+                            'yd from lane 800546520')
+MP_GROUP55_SIGHT_FLOOR_YD = 25.0
+MP_GROUP55_SIGHT_MIN_GUID = 20054668
+MP_GROUP55_SIGHT_MIN_YD = 25.7
 
 
 def _mp_pins_before_group55(path=None):
@@ -5823,8 +5833,9 @@ def test_maraudon_purple_camps_first_rotgrip(mig=None):
                         ('ai_dungeon_step_unit', '4', '=', '106'), ('ai_dungeon_step', '4', '=', '106')])
     if dels != want_dels:
         errors.append(f'the migration deletes {dels}, not leg 0 from seq 135 and leg 4 seq 106 of both tables')
-    steps, units = final_plan('maraudon_purple', skip='group55_stand')
-    before, before_units = final_plan('maraudon_purple', skip=('camps_first_rotgrip', 'group55_stand'))
+    steps, units = final_plan('maraudon_purple', skip=('group55_stand', 'group55_sight_stand'))
+    before, before_units = final_plan('maraudon_purple', skip=('camps_first_rotgrip', 'group55_stand',
+                                                               'group55_sight_stand'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -6033,8 +6044,8 @@ def test_maraudon_purple_group55_stand(mig=None):
     want_dels = sorted([('ai_dungeon_step_unit', '0', '>=', '150'), ('ai_dungeon_step', '0', '>=', '150')])
     if dels != want_dels:
         errors.append(f'the migration deletes {dels}, not leg 0 from seq 150 of both tables')
-    steps, units = final_plan('maraudon_purple')
-    before, before_units = final_plan('maraudon_purple', skip='group55_stand')
+    steps, units = final_plan('maraudon_purple', skip='group55_sight_stand')
+    before, before_units = final_plan('maraudon_purple', skip=('group55_stand', 'group55_sight_stand'))
 
     def sig(r):
         return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
@@ -6215,6 +6226,153 @@ def test_maraudon_purple_group55_stand(mig=None):
         errors.append(f'the plan adds clearance findings the file does not account for: {sorted(fin - want_clear - critter)}')
     if want_clear - fin:
         errors.append(f'the file drops clearance findings the plan without it has: {sorted(want_clear - fin)}')
+    return errors
+
+
+def test_maraudon_purple_group55_sight_stand(mig=None):
+    """TBF #1043, live run marap-full4-1718 (2026-12-14, level 48, AutoCc=0, StandPullPreCc=0, StallGuards=1, LosPull=1,
+    from step 0, plan 1513 steps, all bosses dead, 0 wipes): step 153 paused, verbatim "stand 629.0 -147.9 -52.9 has no line
+    of sight to 12222 0x000000000000008d (15.7 yd): the tank's first point with a line of sight is 12.1 yd off the stand, more
+    than 8.0 yd". After the resume the shot went out with "stand pull opened: the tank stands at 622.5 -141.4 -53.8, 9.3 yd
+    from the stand", and the rogue died at 623.6 -129.7 (party min 37 %). marap-s11-1324 logged the same no-sight line (15.6
+    yd). The stand moves to the plan's own walk point 622.667 -141.867 -54.261 (old seq 157, mesh 0.00 yd), 0.5 yd from where
+    the tank opened the pull, 10.7/15.2 yd from the two sludges, 25.7/30.7 yd from group 54, 12.3 yd from the Snake critter,
+    42.2 yd from the lurker and 45.5 yd from lane 800546520. Kind, flags 0 and every other column stay; 6 legs, 1513 steps,
+    135 pull groups, 392 unit rows; idempotent."""
+    errors = []
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_GROUP55_SIGHT)
+    if not os.path.exists(mig):
+        return [f'{os.path.basename(mig)} is missing']
+    text = open(mig, encoding='utf-8').read()
+    code = '\n'.join(l for l in text.splitlines() if not l.startswith('--'))
+    if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_purple'} or \
+            set(re.findall(r"`leg` = (\d+)", code)) != {'0'} or \
+            set(re.findall(r"`seq` = (\d+)", code)) != {'152'} or \
+            set(re.findall(r"`kind` = '(\w+)'", code)) != {'move'}:
+        errors.append('the migration does not write only maraudon_purple leg 0 seq 152 (kind move)')
+    if re.findall(r"\b(?:INSERT|DELETE)\b", code) or \
+            re.findall(r"^UPDATE\s+`(\w+)`", code, re.M) != ['ai_dungeon_step']:
+        errors.append('the migration is not one UPDATE of ai_dungeon_step')
+    steps, units = final_plan('maraudon_purple')
+    before, before_units = final_plan('maraudon_purple', skip='group55_sight_stand')
+
+    def sig(r):
+        return (r['kind'], int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3),
+                round(float(r['radius']), 3), int(r['item']), int(r['param']), int(r['flags']), int(r['timeout_s']),
+                str(r['entries']), str(r['comment']))
+
+    def usig(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                round(float(u['y']), 3), round(float(u['z']), 3), u['role'], u['comment'])
+
+    row, old = steps.get((0, 152)), before.get((0, 152))
+    if row is None or old is None:
+        errors.append('leg 0 seq 152 is missing')
+    else:
+        old_sig = sig(old)
+        want = (old_sig[:2] + MP_GROUP55_SIGHT_POINT + old_sig[5:11] + (MP_GROUP55_SIGHT_COMMENT,))
+        if row['kind'] != 'move' or int(row['flags']) != 0:
+            errors.append(f"leg 0 seq 152 is {row['kind']!r} with flags {row['flags']!r}, not a move with flags 0")
+        if sig(row) != want:
+            errors.append(f'leg 0 seq 152 is {sig(row)}, not {want}')
+    for key in sorted(set(steps) | set(before)):
+        if key == (0, 152):
+            continue
+        if steps.get(key) != before.get(key):
+            errors.append(f'leg {key[0]} seq {key[1]} changed although the migration writes only leg 0 seq 152')
+            break
+    if sorted(map(str, units)) != sorted(map(str, before_units)):
+        errors.append('the migration changes unit rows')
+    legs = len({k[0] for k in steps})
+    pulls = sum(1 for r in steps.values() if r['kind'] == 'pull')
+    counts = (legs, len(steps), pulls, len(units))
+    if counts != (6, 1513, 135, 392):
+        errors.append(f'the plan has {counts} (legs, steps, pulls, units), not (6, 1513, 135, 392)')
+    head = header_counts(mig, 'maraudon_purple')
+    if head != counts:
+        errors.append(f'the header counts {head} are not the rows {counts}')
+
+    # the stand keeps the 25 yd floor from every living spawn (the Snake critter and group 55's own units excepted) and lane
+    spawns, paths = P.read_spawns(349)
+    used = {int(u['entry']) for u in units}
+    for r in steps.values():
+        if int(r['entry']):
+            used.add(int(r['entry']))
+        if r['entries']:
+            used.update(int(e) for e in str(r['entries']).split(',') if e)
+    used.discard(MP_GROUP55_CRITTER)
+    owner, per_row = PC.owners_of(units, spawns, paths, 15.0)
+    lane_segs = {pid: PC._segments(nodes, closed=True) for pid, nodes in paths.items() if len(nodes) > 1}
+
+    def alive(s, q):
+        o = owner.get(s['guid'])
+        return o >= q if o is not None else s['entry'] in used
+
+    def alive_lane(pid, q):
+        return any(alive(s, q) for s in spawns if s['path'] == pid and s['entry'] in used)
+
+    def nearest_spawn(pt, q, skip):
+        best = None
+        for s in spawns:
+            if s['guid'] in skip or s['entry'] == MP_GROUP55_CRITTER or abs(s['z'] - pt[2]) > 8.0 or not alive(s, q):
+                continue
+            d = math.hypot(s['x'] - pt[0], s['y'] - pt[1])
+            if best is None or d < best[0]:
+                best = (d, s['guid'], s['entry'])
+        return best
+
+    def nearest_lane(pt, q):
+        best = None
+        for pid, segs in lane_segs.items():
+            if not alive_lane(pid, q):
+                continue
+            d = min(PC._seg_point_z(pt, a, b, 8.0) for a, b in segs)
+            if best is None or d < best[0]:
+                best = (d, pid)
+        return best
+
+    own153 = set(per_row.get((0, 153), ()))
+    sp, ln = nearest_spawn(MP_GROUP55_SIGHT_POINT, (0, 152), own153), \
+        nearest_lane(MP_GROUP55_SIGHT_POINT, (0, 152))
+    if sp is None or ln is None:
+        errors.append('leg 0 seq 152: no living spawn or lane found to measure')
+    else:
+        print(f'leg 0 seq 152 stand at {MP_GROUP55_SIGHT_POINT[0]:.3f} {MP_GROUP55_SIGHT_POINT[1]:.3f} '
+              f'{MP_GROUP55_SIGHT_POINT[2]:.2f}: nearest living spawn {sp[2]} {sp[1]} at {sp[0]:.1f} yd, living lane '
+              f'{ln[1]} at {ln[0]:.1f} yd')
+        if sp[0] < MP_GROUP55_SIGHT_FLOOR_YD:
+            errors.append(f'leg 0 seq 152: the living {sp[2]} {sp[1]} is {sp[0]:.1f} yd from the stand (want '
+                          f'{MP_GROUP55_SIGHT_FLOOR_YD:.0f} or more)')
+        if ln[0] < MP_GROUP55_SIGHT_FLOOR_YD:
+            errors.append(f'leg 0 seq 152: the living lane {ln[1]} is {ln[0]:.1f} yd from the stand (want '
+                          f'{MP_GROUP55_SIGHT_FLOOR_YD:.0f} or more)')
+        if sp[1] != MP_GROUP55_SIGHT_MIN_GUID:
+            errors.append(f'the nearest living spawn is {sp[2]} {sp[1]}, not group 54\'s 11791 {MP_GROUP55_SIGHT_MIN_GUID}')
+        elif abs(sp[0] - MP_GROUP55_SIGHT_MIN_YD) > 0.1:
+            errors.append(f'group 54\'s {sp[1]} is {sp[0]:.1f} yd from the stand, not the recorded '
+                          f'{MP_GROUP55_SIGHT_MIN_YD} yd')
+
+    probe = []
+    for line in open(MP_MESH, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
+        probe.append((kind, float(x), float(y), float(z), float(off)))
+    px, py, pz = MP_GROUP55_SIGHT_POINT
+    hit = [p for p in probe if p[0] == 'move' and abs(p[1] - px) < 0.01 and abs(p[2] - py) < 0.01
+           and abs(p[3] - pz) < 0.01]
+    if not hit:
+        errors.append(f'the stand point {px:.3f} {py:.3f} {pz:.3f} is not in {os.path.basename(MP_MESH)}')
+    elif min(p[4] for p in hit) > 0.5:
+        errors.append(f'the stand point in {os.path.basename(MP_MESH)} has off_yd {min(p[4] for p in hit):g} '
+                      f'(want 0.5 or less)')
+
+    rows1, units1 = apply_migration(before, before_units, text, 'maraudon_purple', source=os.path.basename(mig))
+    rows2, units2 = apply_migration(rows1, units1, text, 'maraudon_purple', source=os.path.basename(mig))
+    if rows2 != rows1 or units2 != units1:
+        errors.append('the migration is not idempotent')
+    if rows1 != steps or sorted(map(str, units1)) != sorted(map(str, units)):
+        errors.append('the migration on the plan without it is not the final plan')
     return errors
 
 
@@ -7683,6 +7841,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_purple_group55_stand()
     print('maraudon purple group 55 stand:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_purple_group55_sight_stand()
+    print('maraudon purple group 55 sight stand:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
