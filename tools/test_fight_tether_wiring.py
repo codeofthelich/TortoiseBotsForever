@@ -96,9 +96,13 @@ class FightTetherWiringTest(unittest.TestCase):
         fn = body(RUN, "bool FightTetherOfMember(Player* member, ai::FightTether& out)")
         # a released hold: the tank goes to the pack, the ranged follow it (the rule and its cases: FightTetherAnchorIsStand).
         self.assertIn("ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased)", fn)
-        # a fight-back stand pull holds the healer to the fight point, not the tank (the rule and its cases: FightTetherHealerToAnchor).
+        # a fight-back stand pull holds the healer to the fight point only while its hold is live on the leash's step and the
+        # tank is still on the stand's side (the rule and its cases: FightTetherHealerToAnchor).
         self.assertIn("DungeonRun::StandLeashFightBack(rec->run)", fn)
-        self.assertIn("ai::FightTetherHealerToAnchor(leash.on, leash.tankReleased,", fn)
+        self.assertIn("ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,", fn)
+        self.assertIn("rec->run.standHoldReleased", fn)
+        self.assertIn("rec->run.standHoldStep == rec->run.standLeashStep", fn)
+        self.assertIn("DungeonRun::StandLeashTankOnStandSide(rec->run,", fn)
 
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")

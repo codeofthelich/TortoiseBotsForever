@@ -94,10 +94,14 @@ namespace ai
     }
 
     // A fight-back stand pull holds the healer to the fight point (the anchor), not the tank: the tank waits for the party on
-    // the firing stand while the healer would otherwise be walked back to it.
-    inline bool FightTetherHealerToAnchor(bool leashOn, bool tankReleased, bool fightBack)
+    // the firing stand while the healer would otherwise be walked back to it. It holds only while the leash is on and not
+    // suspended, the tank's hold on the leash's step is live (not released) and the tank still stands on the firing stand's
+    // side of the fight point: a tank freed by the hold's release or thrown off the stand gets its healer back on heal reach
+    // and sight.
+    inline bool FightTetherHealerToAnchor(bool leashOn, bool leashSuspended, bool tankReleased, bool fightBack,
+        bool holdReleased, bool holdOnLeashStep, bool tankOnStandSide)
     {
-        return leashOn && !tankReleased && fightBack;
+        return leashOn && !leashSuspended && !tankReleased && fightBack && !holdReleased && holdOnLeashStep && tankOnStandSide;
     }
 
     // How far from the anchor the member may stand: the bound.

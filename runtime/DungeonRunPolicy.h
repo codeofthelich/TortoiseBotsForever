@@ -17583,6 +17583,23 @@ inline bool StandLeashFightBack(const Run& r)
     return r.standLeashX == fight->x && r.standLeashY == fight->y && r.standLeashZ == fight->z;
 }
 
+// kPlanFlagStandPullFightBack: whether the tank still stands on the firing stand's side of the row's fight point (nearer the
+// stand than the point). A tank thrown off the stand (out of the healer's sight) leaves that side, so the fight tether frees
+// the healer to its heal reach and sight of the tank instead of pinning it to the fight point.
+inline bool StandLeashTankOnStandSide(const Run& r, float x, float y, float z)
+{
+    if (!StandLeashFightBack(r))
+        return false;
+    const PlanStep* const s = Current(r);
+    if (!s)
+        return false;
+    const PlanStep* const stand = StandPullStand(r, *s);
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    if (!stand || !fight)
+        return false;
+    return StandFightBackAtStand(x, y, z, *stand, *fight);
+}
+
 // gnome-full-1517: the stand chase veto of a stand-pull PULL row (ai::StandChaseVeto), read by the tank's own reach
 // (TortoiseBots::run::StandChaseVetoOfMember). Off unless the row's pullback went out from the stand this step (ArmStandLeash sets
 // Run::standLeashStep; ResetStep clears it; a pull that did not go out from the stand leaves it): the veto then outlives the leash

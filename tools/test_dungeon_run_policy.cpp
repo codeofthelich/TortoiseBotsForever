@@ -4,6 +4,7 @@
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
 #include "../ai/playerbot/PullAggroEstimatePolicy.h"   // AggroWakeRangeYd: an idle pack's waking range (the route guards)
+#include "../ai/playerbot/policy/combat/FightTetherPolicy.h"
 #include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h"   // #1088 r3: the ring the leash gives way to
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
@@ -54815,6 +54816,99 @@ static void TestStandLeashFightBackOnlyOnAFightBackRow()
     CHECK(StandLeashFightBack(back));
 }
 
+// fu round 2: the fight-back healer-to-anchor flag is live only while the stand hold is live on the leash's step and the tank
+// stands on the firing stand's side of the fight point. A released hold (the emergency tank-hp release; the routine walks
+// spent) frees the healer to its heal reach and sight of the tank, never holding it 30 yd to the fight point while the tank
+// roams; a hold on another step is no hold for this leash.
+static void TestStandPullFightBackHealerFreedWhenTheHoldIsReleased()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    auto healerToAnchor = [](const Run& run, float tx, float ty, float tz)
+    {
+        ai::StandPullLeash const leash = StandLeashFor(run);
+        return ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased, StandLeashFightBack(run),
+            run.standHoldReleased, run.standHoldStep == run.standLeashStep, StandLeashTankOnStandSide(run, tx, ty, tz));
+    };
+    Facts f = DmnEdgeFacts();
+    {
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, f) == "pullback 9");
+        CHECK(r.standHoldStep == r.standLeashStep);
+        CHECK(healerToAnchor(r, kDmnTX, kDmnTY, kDmnTZ));
+        // Emergency release: the tank under its hp threshold lets the hold go while the leash still stands.
+        Facts hurt = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+        hurt.engagedUnits[0].x = kDmnS2bX;
+        hurt.engagedUnits[0].y = kDmnS2bY;
+        hurt.engagedUnits[0].z = kDmnS2bZ;
+        hurt.members[0].healthPct = 49;
+        Tick(r, hurt);
+        CHECK(r.standHoldReleased && r.standHoldEmergency);
+        CHECK(r.standHoldStep == r.standLeashStep);
+        CHECK(!healerToAnchor(r, kDmnTX, kDmnTY, kDmnTZ));
+        // The hold on another step is not this leash's hold.
+        Run otherStep = r;
+        otherStep.standHoldReleased = false;
+        otherStep.standHoldStep = r.step + 1;
+        CHECK(!healerToAnchor(otherStep, kDmnTX, kDmnTY, kDmnTZ));
+    }
+    {
+        // Routine release: the tank still on the stand's side, the hold's walk-backs spent.
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, f) == "pullback 9");
+        Facts fight = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+        fight.engagedUnits[0].x = kDmnS2bX;
+        fight.engagedUnits[0].y = kDmnS2bY;
+        fight.engagedUnits[0].z = kDmnS2bZ;
+        fight.members[1].x = kDmnS2bX; // the party placed at the fight point, the tank still on the stand's side
+        fight.members[1].y = kDmnS2bY;
+        bool released = false;
+        for (std::uint32_t ms = 0; ms < kStandHoldFightMaxMs && !released; ms += kTickMs)
+        {
+            Tick(r, fight);
+            released = r.standHoldReleased;
+            if (!released)
+                CHECK(healerToAnchor(r, kDmnTX, kDmnTY, kDmnTZ));
+        }
+        CHECK(released && !r.standHoldEmergency);
+        CHECK(r.standHoldStep == r.standLeashStep);
+        CHECK(!healerToAnchor(r, kDmnTX, kDmnTY, kDmnTZ));
+    }
+}
+
+// fu round 2: a tank thrown off the firing stand (Uppercut) out of the healer's sight leaves the stand's side of the fight
+// point: the fight-back flag ends there and the healer walks for sight of the tank, instead of staying pinned to the fight
+// point until the hold lets go.
+static void TestStandPullFightBackHealerWalksForSightWhenTankIsThrownOffTheStand()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(StandLeashTankOnStandSide(r, kDmnTX, kDmnTY, kDmnTZ));
+    // Thrown past the fight point, away from the stand and out of the healer's sight.
+    float const thrownX = kDmnS2bX, thrownY = kDmnS2bY + 12.0f, thrownZ = kDmnS2bZ;
+    CHECK(!StandLeashTankOnStandSide(r, thrownX, thrownY, thrownZ));
+    ai::StandPullLeash const leash = StandLeashFor(r);
+    bool const healerToAnchor = ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,
+        StandLeashFightBack(r), r.standHoldReleased, r.standHoldStep == r.standLeashStep,
+        StandLeashTankOnStandSide(r, thrownX, thrownY, thrownZ));
+    CHECK(!healerToAnchor);
+    ai::FightTether t;
+    t.on = true;
+    t.limitYd = ai::kFightTetherYd;
+    ai::FightTetherAnchor(t, true, leash.x, leash.y, leash.z, true, thrownX, thrownY, thrownZ);
+    t.healerToAnchor = healerToAnchor;
+    ai::FightTetherMember healer;
+    healer.role = ai::FightTetherRole::Healer;
+    healer.x = kDmnS2bX; healer.y = kDmnS2bY; healer.z = kDmnS2bZ;
+    healer.seesTank = false;
+    CHECK(ai::FightTetherOutside(t, healer));
+    float wx = 0, wy = 0, wz = 0;
+    CHECK(ai::FightTetherWalkBack(t, healer, wx, wy, wz));
+    CHECK(ai::FightTetherDist(wx, wy, wz, thrownX, thrownY, thrownZ) <
+        ai::FightTetherDist(healer.x, healer.y, healer.z, thrownX, thrownY, thrownZ));
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -78503,6 +78597,8 @@ int main()
     TestStandPullFightBackTankWaitsWhilePartyStands();
     TestStandPullFightBackTankWaitIsBounded();
     TestStandLeashFightBackOnlyOnAFightBackRow();
+    TestStandPullFightBackHealerFreedWhenTheHoldIsReleased();
+    TestStandPullFightBackHealerWalksForSightWhenTankIsThrownOffTheStand();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();
