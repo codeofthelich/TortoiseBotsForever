@@ -24,11 +24,14 @@ Paladins provide resilient group utility, customizable auras, coordinated blessi
 
 ## What the bot does in combat
 
+All specs: *Divine Shield*, *Divine Protection* and a self-cast *Lay on Hands* share *Forbearance*, and the core refuses another one while it is up. Every emergency self-cast stands down then, so the row falls through to its heal instead of retrying a refused cast.
+
 ### Holy (Healer)
 - Casts *Lay on Hands* on party members at critical health (20% default), claiming the target to prevent duplicate casts.
 - Uses *Flash of Light* for efficient maintenance and *Holy Light* for heavy damage spikes.
 - Downranks direct heals (*Holy Light*, *Flash of Light*) to match wounds per [shared downranking rules](overview.md#shared-bot-behaviors).
-- Casts *Holy Shock* on allies below 50% health (`LowHealth` default).
+- Casts *Holy Shock* on allies below 50% health (`LowHealth` default), and on itself through its own low-health band.
+- When a party member has the *Daybreak* buff from a critical heal, heals that member first (*Holy Light*, then *Flash of Light*, then *Holy Shock*) so the boosted heal lands on the buffed ally.
 - On Forever, keeps *Oath of Light* on the group's main tank: while the oath holds, the paladin's *Holy Light* and *Flash of Light* heal that ally harder. It is kept up outside combat too (normal-priority band), so the tank has it before the pull.
 - On Forever, also keeps *Light's Vigil* on the main tank while the tank is in combat, below every real heal: the next *Holy Shock* on that ally costs no cooldown. It only fires when the paladin knows *Holy Shock*.
 - Weaves *Holy Strike* only when already in melee reach, without moving out of healing position.
@@ -45,7 +48,7 @@ Paladins provide resilient group utility, customizable auras, coordinated blessi
 - On Forever, presses *Hammer of the Righteous* on cooldown while the target is in melee and mana is at or above the low-mana floor: a class-line holy-damage hit on the target and the enemies around it, the tank's threat button. It shares its client cooldown category with *Holy Strike*: the hammer row is the only one offered once the bot knows it, so the cheap strike can never spend the category cooldown in the hammer's face. *Holy Strike* covers a bot without the hammer (below level 40, or before the class line teaches it).
 - On Forever, adds *Swift Judgement* beside *Judgement* in the same 10-yard band, listed first so it wins the tie: a second judgement on its own cooldown that needs a Seal up but neither shares Judgement's cooldown nor spends the Seal.
 - On Forever, *Templar's Bulwark* replaces *Bulwark of the Righteous*: below the low-health line in combat it casts the self absorb (a share of max health) and stands down while *Forbearance* is up, so the paladin never queues a cast the core will refuse. *Bulwark of the Righteous* is not on Forever.
-- Heals itself in the emergency bands the way Retribution does: *Lay on Hands* first at critical health (the base row), then *Divine Shield* with *Holy Light* behind it, and *Holy Light* through the low band (20–50%). *Divine Shield* gives *Forbearance*, so when *Templar's Bulwark* has just applied it the bubble is refused and the row falls through to the heal. *Templar's Bulwark* keeps its absorb slot above the low-band *Holy Light*, so the absorb still lands before the slow cast.
+- Heals itself in the emergency bands the way Retribution does: *Lay on Hands* first at critical health (the base row), then *Divine Shield* with *Holy Light* behind it, and *Holy Light* through the low band (20–50%). *Divine Shield* gives *Forbearance*, so when *Templar's Bulwark* has just applied it the bubble stands down and the row falls through to the heal. *Templar's Bulwark* keeps its absorb slot above the low-band *Holy Light*, so the absorb still lands before the slow cast.
 - The automated `.tb train` pass does not apply *Templar's Bulwark*, *Hammer of the Righteous* or *Oath of Light*: the class-line pass keys the line by spell family and spell level, and these rows have one or the other missing (*Templar's Bulwark* and *Hammer of the Righteous* carry no paladin spell family, *Templar's Bulwark* and *Oath of Light* no spell level), so a paladin bot needs `.tb learn <bot> 1311015 1328548 407632` (the same way a warrior needs it for *Victory Rush*) before those rows can fire. The class spell lists are not the module's to change.
 - Judges *Seal of Righteousness* on the primary target for sustained threat.
 

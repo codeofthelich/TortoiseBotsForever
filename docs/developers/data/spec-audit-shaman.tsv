@@ -58,34 +58,35 @@ enhancement	spell	water breathing	yes	trainer level 22	ai/playerbot/strategy/sha
 enhancement	spell	water walking	yes	trainer level 28	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:490
 enhancement	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:323
 restoration	spell	ancestral spirit	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:79
-restoration	spell	chain heal	yes	trainer level 40	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:91
+restoration	spell	chain heal	yes	trainer level 40	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:102
 restoration	spell	chain lightning	yes	trainer level 32	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:390
 restoration	spell	cure disease	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:253
 restoration	spell	cure poison	yes	trainer level 16	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:261
-restoration	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:410
+restoration	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:421
 restoration	spell	earth shock	yes	trainer level 4	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:63
-restoration	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:418
+restoration	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:429
 restoration	spell	flame shock	yes	trainer level 10	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:385
 restoration	spell	ghost wolf	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:105
-restoration	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:390
-restoration	spell	grounding totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:377
-restoration	spell	healing stream totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:398
-restoration	spell	healing wave	yes	trainer level 6	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:73
-restoration	spell	lesser healing wave	yes	trainer level 20	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:105
+restoration	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:401
+restoration	spell	grounding totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:388
+restoration	spell	healing stream totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:409
+restoration	spell	healing wave	yes	trainer level 6	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:80
+restoration	spell	lesser healing wave	yes	trainer level 20	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:116
 restoration	spell	lightning bolt	yes	trainer level 8	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:386
-restoration	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:394
+restoration	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:405
 restoration	spell	mana tide totem	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:54
-restoration	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:406
+restoration	spell	nature's swiftness	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:76
+restoration	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:417
 restoration	spell	purge	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:55
-restoration	spell	riptide	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:81
-restoration	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:402
-restoration	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:422
+restoration	spell	riptide	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:92
+restoration	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:413
+restoration	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:433
 restoration	spell	totemic recall	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:86
-restoration	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:414
+restoration	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:425
 restoration	spell	water breathing	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:486
-restoration	spell	water shield	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:507
+restoration	spell	water shield	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:518
 restoration	spell	water walking	yes	trainer level 28	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:490
-restoration	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:386
+restoration	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:397
 tank	spell	ancestral spirit	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:79
 tank	spell	chain lightning	yes	trainer level 32	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:390
 tank	spell	cure disease	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:253
@@ -390,7 +391,6 @@ tank	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/st
 -	forever-only	molten blast	not-cast	sources line; ids 425339	forever/data/spell-audit/class-spells.csv:1099
 -	forever-only	natural grace	not-cast	sources line,talent; ids 29187	forever/data/spell-audit/class-spells.csv:1100
 -	forever-only	nature's guidance	not-cast	sources line; ids 16180;16196;16198	forever/data/spell-audit/class-spells.csv:1102
--	forever-only	nature's swiftness	not-cast	sources line,talent; ids 16188	forever/data/spell-audit/class-spells.csv:1103
 -	forever-only	parry	not-cast	sources line; ids 18848	forever/data/spell-audit/class-spells.csv:1104
 -	forever-only	purification	not-cast	sources line,talent; ids 16178;16210;16211;16212;16213	forever/data/spell-audit/class-spells.csv:1107
 -	forever-only	rage of the farseer	not-cast	sources line,talent; ids 425336	forever/data/spell-audit/class-spells.csv:1108

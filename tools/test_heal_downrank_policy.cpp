@@ -68,6 +68,17 @@ int main()
     CHECK(PickHealRank(ranks, State(0, 90)) == 2060);
     // Empty list: 0, caller falls back to the old top-rank selection.
     CHECK(PickHealRank({}, State(600, 90)) == 0);
+    // Mana cut (Ladder mana: 180, 370, 540, 710): a rank the healer cannot
+    // pay is never picked, so the cast probe (which prices the picked rank)
+    // does not refuse the line and send the healer down to a lower-level
+    // spell. The best rank the mana covers is the last payable one.
+    CHECK(PickHealRank(ranks, State(1500, 70), 2000) == 10964); // all payable: unchanged
+    CHECK(PickHealRank(ranks, State(1500, 70), 540) == 10964);  // exact price pays it
+    CHECK(PickHealRank(ranks, State(1500, 70), 500) == 10963);  // rank 3 unpayable
+    CHECK(PickHealRank(ranks, State(3000, 60), 200) == 2060);   // only rank 1 payable
+    CHECK(PickHealRank(ranks, State(200, 95), 179) == 0);       // nothing payable
+    CHECK(PickHealRank(ranks, State(200, 20), 200) == 2060);    // emergency: best payable, never an unpayable top rank
+    CHECK(PickHealRank(ranks, State(200, 20), 1000) == 25314);  // emergency with mana for the top rank
     // Single rank known: always that rank outside emergency.
     CHECK(PickHealRank({{25314, 2000, 710}}, State(100, 90)) == 25314);
     // Exact boundary: need 480, rank healing exactly 480 covers.

@@ -29,6 +29,7 @@ The shaman tank spec is Not on ForeverCore yet.
 ### Restoration (Healer)
 - Casts *Chain Heal* when several nearby allies are injured.
 - Opens the low and medium wound bands with an instant *Riptide* (heal plus HoT) before the *Healing Wave* cast, and keeps *Riptide* on a wounded ally so its *Chain Heal* gets the bonus.
+- On a critically wounded ally, pops *Nature's Swiftness* and follows with an instant *Healing Wave*.
 - Deals off-spec damage (*Flame Shock*, *Lightning Bolt*, *Chain Lightning* into packs) per [healer off-DPS rules](overview.md#shared-bot-behaviors) (the `offdps` default kit, `AiPlayerbot.EnableOffSpecStrategies`).
 
 ### Enhancement (Melee DPS)
@@ -75,7 +76,7 @@ Shamans maintain 4-element totem sets tailored to group composition:
 - **Lightning Strike:** Not on ForeverCore yet; no class can learn it there, so the Enhancement and tank kits have no row.
 - **Elemental Mastery:** Not on ForeverCore yet; no shaman ability carries the name, so the kit has no row.
 - **Totemic Slam:** Not on ForeverCore yet; the name is absent, so there is no row or action node.
-- **Ancestral Swiftness:** Not on ForeverCore yet; the name is absent, so the Restoration kit has no row.
+- **Nature's Swiftness:** a Restoration talent: the next nature spell with a cast time under 10 s is instant. The kit pops it on a critically wounded ally and spends the aura on an instant *Healing Wave*. TBC's *Ancestral Swiftness* is not on ForeverCore and has no row.
 - **Bloodlust:** Not on ForeverCore yet.
 - **Earthshaker Slam:** Not on ForeverCore yet; the shaman tank kit has no taunt, so its lost-aggro answer is *Earth Shock*.
 

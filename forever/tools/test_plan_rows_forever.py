@@ -4263,6 +4263,7 @@ DME_WHIP_STANDS_FIX = '2026_12_10_53_tortoisebots_plan_dire_maul_east_whip_stand
 DME_GROUP47_FIX = '2026_12_11_52_tortoisebots_plan_dire_maul_east_group47_stand_group26_in_shot.sql'
 DME_GROUP28_FIX = '2026_12_11_65_tortoisebots_plan_dire_maul_east_group28_stand_off_satyrs.sql'
 DME_STALKER_FIX = '2026_12_11_70_tortoisebots_plan_dire_maul_east_stalker_ambush_off_group26.sql'
+DME_GROUP46_FIX = '2026_12_13_13_tortoisebots_plan_dire_maul_east_group46_stand_lasher_reach.sql'
 # The tank's shot on the live box is 28.5 yd less a margin: a pull's nearest unit is inside this.
 DME_IN_SHOT_NEAREST_YD = 26.0
 DME_DOOR_POINT = (131.286, -278.89)       # object 176907, the door the leg 3 wait_object reads
@@ -6057,10 +6058,12 @@ def test_dire_maul_east_live_groups():
     # plan without the fix, where it must flag both old -60 -380 points: otherwise it cannot catch this issue.
     final_steps, final_units = final_plan('dire_maul_east', skip=('whips_first_ironbark_floor',
                                                                    'whip_stands_stalker_stand',
-                                                                   'group47_stand_group26_in_shot'))
+                                                                   'group47_stand_group26_in_shot',
+                                                                   'group46_stand_lasher_reach'))
     errors += _dme_stand_54_errors(final_steps, final_units, spawns)
     unfixed = _dme_stand_54_errors(*final_plan('dire_maul_east', skip=(DME_STAND_FIX, 'whips_first_ironbark_floor', 'whip_stands_stalker_stand',
-                                                             'group47_stand_group26_in_shot')), spawns)
+                                                             'group47_stand_group26_in_shot',
+                                                             'group46_stand_lasher_reach')), spawns)
     if sum('no upper-floor spawn' in e for e in unfixed) != 2:
         errors.append('the stand rule does not flag both -60 -380 stands on the plan without its fix: it cannot catch this issue')
     return errors
@@ -6085,12 +6088,14 @@ def test_dire_maul_east_lasher_ironbark():
                                                                    'whip_stands_stalker_stand',
                                                                    'group47_stand_group26_in_shot',
                                                                    'group28_stand_off_satyrs',
-                                                                   'stalker_ambush_off_group26'))
+                                                                   'stalker_ambush_off_group26',
+                                                                   'group46_stand_lasher_reach'))
     cur_steps, cur_units = final_plan('dire_maul_east', skip=('lasher_ironbark', 'stand_46_29',
                                                               'whips_first_ironbark_floor', 'whip_stands_stalker_stand',
                                                               'group47_stand_group26_in_shot',
                                                               'group28_stand_off_satyrs',
-                                                              'stalker_ambush_off_group26'))
+                                                              'stalker_ambush_off_group26',
+                                                              'group46_stand_lasher_reach'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -6252,10 +6257,12 @@ def test_dire_maul_east_stand_46_29():
     errors = []
     final_steps, final_units = final_plan('dire_maul_east', skip=('whips_first_ironbark_floor',
                                                                    'whip_stands_stalker_stand',
-                                                                   'group47_stand_group26_in_shot'))
+                                                                   'group47_stand_group26_in_shot',
+                                                                   'group46_stand_lasher_reach'))
     cur_steps, cur_units = final_plan('dire_maul_east', skip=('stand_46_29', 'whips_first_ironbark_floor',
                                                               'whip_stands_stalker_stand',
-                                                              'group47_stand_group26_in_shot'))
+                                                              'group47_stand_group26_in_shot',
+                                                              'group46_stand_lasher_reach'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -6363,10 +6370,12 @@ def test_dire_maul_east_whips_first_ironbark_floor():
         return [f'{DME_WHIPS_FIRST_FIX} is missing']
     errors = []
     final_steps, final_units = final_plan('dire_maul_east', skip=('whip_stands_stalker_stand',
-                                                                  'group47_stand_group26_in_shot'))
+                                                                  'group47_stand_group26_in_shot',
+                                                                  'group46_stand_lasher_reach'))
     cur_steps, cur_units = final_plan('dire_maul_east', skip=('whips_first_ironbark_floor',
                                                               'whip_stands_stalker_stand',
-                                                              'group47_stand_group26_in_shot'))
+                                                              'group47_stand_group26_in_shot',
+                                                              'group46_stand_lasher_reach'))
 
     def pos(r):
         return (float(r['x']), float(r['y']), float(r['z']))
@@ -6507,9 +6516,11 @@ def test_dire_maul_east_whip_stands_stalker_stand():
     if not os.path.exists(path):
         return [f'{DME_WHIP_STANDS_FIX} is missing']
     errors = []
-    final_steps, final_units = final_plan('dire_maul_east', skip='group47_stand_group26_in_shot')
+    final_steps, final_units = final_plan('dire_maul_east', skip=('group47_stand_group26_in_shot',
+                                                                  'group46_stand_lasher_reach'))
     cur_steps, cur_units = final_plan('dire_maul_east', skip=('whip_stands_stalker_stand',
-                                                              'group47_stand_group26_in_shot'))
+                                                              'group47_stand_group26_in_shot',
+                                                              'group46_stand_lasher_reach'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -6686,8 +6697,9 @@ def test_dire_maul_east_group47_stand_group26_in_shot():
     if not os.path.exists(path):
         return [f'{DME_GROUP47_FIX} is missing']
     errors = []
-    final_steps, final_units = final_plan('dire_maul_east')
-    cur_steps, cur_units = final_plan('dire_maul_east', skip='group47_stand_group26_in_shot')
+    final_steps, final_units = final_plan('dire_maul_east', skip='group46_stand_lasher_reach')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip=('group47_stand_group26_in_shot',
+                                                              'group46_stand_lasher_reach'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -6808,8 +6820,9 @@ def test_dire_maul_east_group28_stand_off_satyrs():
     if not os.path.exists(path):
         return [f'{DME_GROUP28_FIX} is missing']
     errors = []
-    final_steps, final_units = final_plan('dire_maul_east')
-    cur_steps, cur_units = final_plan('dire_maul_east', skip='group28_stand_off_satyrs')
+    final_steps, final_units = final_plan('dire_maul_east', skip='group46_stand_lasher_reach')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip=('group28_stand_off_satyrs',
+                                                              'group46_stand_lasher_reach'))
     spawns, _paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -6888,8 +6901,9 @@ def test_dire_maul_east_stalker_ambush_off_group26():
     if not os.path.exists(path):
         return [f'{DME_STALKER_FIX} is missing']
     errors = []
-    final_steps, final_units = final_plan('dire_maul_east')
-    cur_steps, cur_units = final_plan('dire_maul_east', skip='stalker_ambush_off_group26')
+    final_steps, final_units = final_plan('dire_maul_east', skip='group46_stand_lasher_reach')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip=('stalker_ambush_off_group26',
+                                                              'group46_stand_lasher_reach'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -7005,6 +7019,174 @@ def test_dire_maul_east_stalker_ambush_off_group26():
         errors.append('the migration is not idempotent: a second run writes other rows')
     if rows != final_steps:
         errors.append('applied to the plan before it, the migration does not give the final plan')
+    return errors
+
+
+def test_dire_maul_east_group46_stand_lasher_reach():
+    """dme-w2-0251 and dme-full6-0845 (level 58, AutoCc=0 StandPullPreCc=0 StallGuards=1): group 46's stand inside the
+    Phase Lasher's kill_first reach.
+
+    Step 176 is the stand pull of group 46 (Phase Lasher 13196 spawn 20081628 at -36.07 -466.93 and Fel Lash 13197 spawn
+    20081627 at -26.03 -467.01, 10.0 yd apart) from the seq 175 stand -60 -455. From there the Phase Lasher was 26.7 yd
+    off, out of kKillFirstMaxYd (15), so the fallback focus took the party to the Fel Lash 36.1 yd east, past the lasher,
+    and the priest followed and died (dme-w2-0251); standing still, the whole party took the lasher's volleys and the
+    priest died (dme-full6-0845). The stand moves to the midpoint of the old stand and the seq 177 point (the Phase
+    Lasher's spawn): 13.4 yd from 13196 (inside the kill_first reach), 22.7 yd from 13197, 34+ yd from group 47 and
+    29.6 yd from Hydrospawn's lane 800843820. Every other step and every unit row is unchanged."""
+    path = os.path.join(ROOT, 'sql', 'world', DME_GROUP46_FIX)
+    if not os.path.exists(path):
+        return [f'{DME_GROUP46_FIX} is missing']
+    errors = []
+    final_steps, final_units = final_plan('dire_maul_east')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip='group46_stand_lasher_reach')
+    spawns, paths_429 = P.read_spawns(429)
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    def norm(r):
+        return {c: round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+                for c, v in r.items()}
+
+    want = (-48.035, -460.965, -58.420)
+
+    # 1. Exactly one step row changes, in x, y, z and comment; every other step row and every unit row equals the plan
+    # before it, and the file's count line says 379 steps, 94 pull groups and 304 unit rows.
+    changed = {}
+    for key in set(final_steps) | set(cur_steps):
+        a, b = final_steps.get(key), cur_steps.get(key)
+        if a is None or b is None:
+            errors.append(f'step {key} is added or dropped')
+            continue
+        na, nb = norm(a), norm(b)
+        diff = {c for c in set(na) | set(nb) if na.get(c) != nb.get(c)}
+        if diff:
+            changed[key] = diff
+    if set(changed) != {(0, 175)}:
+        errors.append(f'the changed step rows are {sorted(changed)}, not [(0, 175)]')
+    if changed.get((0, 175), set()) - {'x', 'y', 'z', 'comment'}:
+        errors.append(f'step (0, 175) changes {sorted(changed[(0, 175)] - {"x", "y", "z", "comment"})}')
+    row = final_steps.get((0, 175))
+    if row is None or row['kind'] != 'move' or math.dist(pos(row), want) > 1e-9:
+        errors.append(f'leg 0 seq 175 is not the move {want}: {None if row is None else pos(row)}')
+    elif not str(row['comment']).startswith('pull group 46 stand'):
+        errors.append(f'leg 0 seq 175\'s comment is not the group 46 stand note: {row["comment"][:60]}')
+    stand = pos(row) if row is not None else want   # the geometry below is measured from the row, not the constant
+    if [norm(u) for u in final_units] != [norm(u) for u in cur_units]:
+        errors.append('the migration changes a unit row')
+    steps = len(final_steps)
+    pulls = sum(1 for r in final_steps.values() if r['kind'] == 'pull')
+    if (steps, pulls, len(final_units)) != (379, 94, 304) or len(cur_steps) != 379:
+        errors.append(f'the plan has {len(cur_steps)} rows before and {steps} after, {pulls} pulls, '
+                      f'{len(final_units)} unit rows (want 379/94/304)')
+    if header_counts(path, 'dire_maul_east') != (4, 379, 94, 304):
+        errors.append(f'the count line is {header_counts(path, "dire_maul_east")}, not (4, 379, 94, 304)')
+
+    # 2. The stand lies on the floor line the party walks from the old stand (seq 175) to the seq 177 point.
+    before, after = cur_steps.get((0, 175)), cur_steps.get((0, 177))
+    if before is None or after is None:
+        errors.append('the plan before the migration has no (0, 175) or (0, 177) row')
+    else:
+        off = seg_dist(stand[:2], pos(before)[:2], pos(after)[:2])
+        print(f'the new stand is {off:.3f} yd (2D) off the walk {pos(before)[:2]} -> {pos(after)[:2]} (want <= 0.5)')
+        print(f"its z {stand[2]:.3f} is {abs(stand[2] - pos(before)[2]):.3f} and {abs(stand[2] - pos(after)[2]):.3f} "
+              f"off the ends' z (want <= 0.2)")
+        if off > 0.5:
+            errors.append(f'the new stand is {off:.2f} yd (2D) off the walked line (max 0.5)')
+        if abs(stand[2] - pos(before)[2]) > 0.2 or abs(stand[2] - pos(after)[2]) > 0.2:
+            errors.append('the new stand is not at the walked floor line\'s z')
+
+    # 3. The Phase Lasher is inside the kill_first reach, the Fel Lash inside the shot, and everything the party meets
+    # later stays 22+ yd off (the owner rule of dme_stand_pull_distances).
+    own176 = {}
+    for u in final_units:
+        if (int(u['leg']), int(u['seq'])) == (0, 176):
+            own176[int(u['entry'])] = (float(u['x']), float(u['y']))
+    for entry, low, high, why in ((13196, 12.0, 15.0, 'kKillFirstMaxYd 15'), (13197, 20.0, 26.0, f'the {DME_SHOT_YD:.0f} yd shot')):
+        if entry not in own176:
+            errors.append(f'the seq 176 row has no unit row for {entry}')
+            continue
+        d = math.dist(stand[:2], own176[entry])
+        print(f'the stand is {d:.2f} yd (2D) from the {entry} unit row (want {low:.1f}-{high:.1f}: {why})')
+        if not low <= d <= high:
+            errors.append(f'the stand is {d:.2f} yd (2D) from {entry} (want {low:.1f}-{high:.1f})')
+    for u in final_units:
+        if (int(u['leg']), int(u['seq'])) == (0, 178):
+            d = math.dist(stand[:2], (float(u['x']), float(u['y'])))
+            print(f'the stand is {d:.2f} yd (2D) from the seq 178 unit row of {u["entry"]} (want >= 30.0)')
+            if d < 30.0:
+                errors.append(f'the stand is {d:.2f} yd (2D) from the seq 178 unit row of {u["entry"]} (min 30)')
+    nodes = paths_429.get(800843820)
+    if nodes is None:
+        errors.append('spawns-map429.tsv has no lane 800843820')
+    else:
+        d = min(seg_dist(stand, nodes[i], nodes[(i + 1) % len(nodes)]) for i in range(len(nodes)))
+        print(f'the stand is {d:.2f} yd (2D) from Hydrospawn\'s lane 800843820 (want >= 25.0)')
+        if d < 25.0:
+            errors.append(f"the stand is {d:.2f} yd (2D) from Hydrospawn's lane 800843820 (min 25)")
+
+    def owner(spawn):
+        best = None
+        for u in final_units:
+            if int(u['entry']) != spawn['entry']:
+                continue
+            d = math.dist(pos(u), (spawn['x'], spawn['y'], spawn['z']))
+            if d <= 15.0 and (best is None or d < best[0]):
+                best = (d, (int(u['leg']), int(u['seq'])))
+        return None if best is None else best[1]
+
+    living = []
+    for s in spawns:
+        own = owner(s)
+        if own is not None and own <= (0, 176):
+            continue
+        living.append((math.dist(stand, (s['x'], s['y'], s['z'])), math.dist(stand[:2], (s['x'], s['y'])), s['entry'],
+                       s['guid']))
+    living.sort()
+    for d3, d2, entry, guid in living[:3]:
+        print(f'the stand is {d3:.2f} yd (3D; {d2:.2f} yd 2D) from the living {entry} {guid} (want >= 22.0: the '
+              f'distance dme_stand_pull_distances uses)')
+    if living and living[0][0] < 22.0:
+        errors.append(f'the stand is {living[0][0]:.2f} yd from the living {living[0][2]} {living[0][3]} (min 22)')
+
+    # 4. The stand-pull rule finds nothing new at (0, 176) and no more findings on the whole plan than before.
+    before_findings = dme_stand_pull_distances(cur_steps, {}, cur_units, spawns, paths_429)
+    after_findings = dme_stand_pull_distances(final_steps, {}, final_units, spawns, paths_429)
+    cur176 = [e for e in before_findings if e.startswith('stand (0, 176)')]
+    fin176 = [e for e in after_findings if e.startswith('stand (0, 176)')]
+    print('stand-pull findings for (0, 176) before:', cur176)
+    print('stand-pull findings for (0, 176) after: ', fin176)
+    if [e for e in fin176 if e not in cur176]:
+        errors.append(f'the new stand adds stand-pull findings: {[e for e in fin176 if e not in cur176]}')
+    print(f'stand-pull findings on the whole plan: {len(before_findings)} before, {len(after_findings)} after')
+    if len(after_findings) > len(before_findings):
+        errors.append(f'the plan has {len(after_findings)} stand-pull findings after the move, {len(before_findings)} before')
+
+    # 5. The file writes one step row, chosen by plan, leg, seq and kind only (no float), and nothing on legs 1-3 or the
+    # plan and leg tables; a second run and a run on the plan before it write the same rows.
+    text = open(path, encoding='utf-8').read()
+    if text.count('UPDATE `ai_dungeon_step`') != 1:
+        return errors + [f'{DME_GROUP46_FIX} is not one UPDATE of ai_dungeon_step']
+    if re.search(r'\b(?:INSERT|DELETE)\b', text, re.I) or 'ai_dungeon_plan' in text or 'ai_dungeon_leg' in text:
+        errors.append(f'{DME_GROUP46_FIX} writes more than the one step row')
+    m_where = re.search(r'WHERE\s+(.+?);', text, re.S | re.I)
+    clauses = [c.strip() for c in re.split(r'\s+AND\s+', m_where.group(1))] if m_where else []
+    if m_where is None:
+        errors.append(f'{DME_GROUP46_FIX} has no WHERE clause')
+    else:
+        named = [re.match(r'`?(\w+)`?\s*=', c) for c in clauses]
+        if [g.group(1).lower() for g in named if g] != ['plan', 'leg', 'seq', 'kind'] or len(clauses) != 4:
+            errors.append(f'{DME_GROUP46_FIX} chooses its row by {clauses}, not plan/leg/seq/kind only')
+        if re.search(r'`?leg`?\s*=\s*[123]\b|\bABS\s*\(', m_where.group(1), re.I):
+            errors.append(f'{DME_GROUP46_FIX} writes a leg 1-3 row or guards on a float')
+    rows, units = apply_migration(cur_steps, list(cur_units), text, 'dire_maul_east')
+    again_steps, again_units = apply_migration(rows, list(units), text, 'dire_maul_east')
+    if again_steps != rows or [dict(u) for u in again_units] != [dict(u) for u in units]:
+        errors.append('the migration is not idempotent: a second run writes other rows')
+    if rows != final_steps:
+        errors.append('applied to the plan before it, the migration does not give the final plan')
+    if [dict(u) for u in units] != [dict(u) for u in cur_units]:
+        errors.append('the migration changes a unit row')
     return errors
 
 # TBF #970: the deep-water flag (524288) on dev's Blackfathom Deeps plan.
@@ -19789,6 +19971,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_stalker_ambush_off_group26()
     print('dire_maul_east stalker ambush:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_east_group46_stand_lasher_reach()
+    print('dire_maul_east group 46 stand, lasher reach:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

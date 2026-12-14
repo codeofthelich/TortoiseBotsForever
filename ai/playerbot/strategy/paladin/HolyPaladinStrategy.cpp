@@ -29,7 +29,7 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 
     triggers.push_back(new TriggerNode(
         "low health",
-        NextAction::array(0, new NextAction("holy shock", ACTION_MEDIUM_HEAL + 2),
+        NextAction::array(0, new NextAction("holy shock on self", ACTION_MEDIUM_HEAL + 2),
                              new NextAction("holy light", ACTION_MEDIUM_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
@@ -108,9 +108,9 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
     // and benefits more from the Daybreak +healing-received bonus.
     triggers.push_back(new TriggerNode(
         "party member has daybreak",
-        NextAction::array(0, new NextAction("holy light on party", ACTION_HIGH + 5),
-                             new NextAction("flash of light on party", ACTION_HIGH + 4),
-                             new NextAction("holy shock on party", ACTION_HIGH + 3), NULL)));
+        NextAction::array(0, new NextAction("holy light on daybreak", ACTION_HIGH + 5),
+                             new NextAction("flash of light on daybreak", ACTION_HIGH + 4),
+                             new NextAction("holy shock on daybreak", ACTION_HIGH + 3), NULL)));
 
     // Holy setup casts on the group's tank: Light's Vigil (the next Holy Shock
     // on that ally costs no cooldown) sits below every real heal and below the

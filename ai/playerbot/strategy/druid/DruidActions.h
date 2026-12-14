@@ -143,6 +143,7 @@ namespace ai
 	BUFF_ACTION(CastMarkOfTheWildAction, "mark of the wild");
 	BUFF_PARTY_ACTION(CastMarkOfTheWildOnPartyAction, "mark of the wild");
 	GREATER_BUFF_PARTY_ACTION(CastGiftOfTheWildOnPartyAction, "gift of the wild", "mark of the wild");
+	BUFF_ACTION(CastNaturesSwiftnessAction, "nature's swiftness");
 
 	class CastThornsAction : public CastBuffSpellAction
 	{
@@ -374,12 +375,6 @@ namespace ai
         // of the target, i.e. under the boss next to the tank (live Alliance
         // raid: resto druids shuttled in up to 32 times a fight).
         virtual std::string GetTargetName() override { return "self target"; }
-    };
-
-    class CastNaturesSwiftnessAction : public CastBuffSpellAction
-    {
-    public:
-        CastNaturesSwiftnessAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "nature's swiftness") {}
     };
 
 	class CastBearFormAction : public CastBuffSpellAction
