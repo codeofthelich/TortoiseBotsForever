@@ -1153,16 +1153,13 @@ TortoiseBots.Run.RestCapSec = 60
 
 #
 #    TortoiseBots.Run.RestCapExtend
-#        Description: A plan `rest` row with the full flag (1048576) that reaches its 60 s cap with the party still under
-#                     the ordinary rest lines does not pause while the party is out of combat, no living hostile holds a
-#                     member within its own aggro reach, and every reading the party is short of is higher than one rest
-#                     window (10 s) ago: the party is still drinking or regenerating, so the rest waits on, to a hard cap
-#                     of 180 s. A stalled party (no rise, e.g. drinking blocked) or a hostile near pauses at the 60 s cap
-#                     as before. 0 restores the 60 s cap and pause everywhere.
-#        Default:     1
+#        Description: Reserved. The full-rest row's cap extension is not implemented: no code reads this key, and a full
+#                     rest row still pauses at its 60 s cap with the party under the ordinary lines (TBF #941). Keep it 0;
+#                     a 1 here changes nothing.
+#        Default:     0
 #
 
-TortoiseBots.Run.RestCapExtend = 1
+TortoiseBots.Run.RestCapExtend = 0
 
 #
 #    TortoiseBots.Run.PatrolWaitSec

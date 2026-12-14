@@ -266,6 +266,7 @@ constexpr float kWalkProgressYd = 2.0f;
 // pauses "the lead bot is stuck 82.8 / 87.5 / 104.9 yd from -760 552 -290.7 (... path type 0x1; its own move not
 // failing)" while the lead bot walked up the long spiral ramp, its straight distance growing; each resume went on).
 constexpr std::uint32_t kWalkMovingCapMs = 120000;
+static_assert(RunTuning{}.walkMovingCapMs == kWalkMovingCapMs, "TortoiseBots.Run.WalkMovingCapSec default is kWalkMovingCapMs");
 constexpr std::uint32_t kRestWalkResendMs = 3000; // the first walk after a rest not started this long: sent again, once (Run::restWalkDue)
 // An exact waypoint (ai::kPlanFlagExact on a move row: the point a direct step
 // after it is launched from; ExactWalkTo). The Wailing Caverns hop to Lord
@@ -312,6 +313,7 @@ constexpr float kPackFloorDz = 6.0f;
 // proof restarted, and the out-of-combat time after one.
 constexpr std::uint32_t kPullStallFightEnds = kFruitlessFights + 2;
 constexpr std::uint32_t kPullStallMs = 180000; // ... or this long out of combat after one such cycle
+static_assert(RunTuning{}.pullStallMs == kPullStallMs, "TortoiseBots.Run.PullStallSec default is kPullStallMs");
 // A pull row's fight-end cycles nobody fought: the party's combat flag wakes and ends beside a pack the run never
 // touches (a stale flag, a full read with no engaged unit, or a unit that only holds a bot on its threat list, #830),
 // so both counts above stay at zero while the run stands (Razorfen Kraul 4442: five minutes of fight-ends with the row
@@ -319,6 +321,7 @@ constexpr std::uint32_t kPullStallMs = 180000; // ... or this long out of combat
 // the step and its unit instead of a loop, never a skip: the pack was never tried.
 constexpr std::uint32_t kIdleFightEnds = 3;
 constexpr std::uint32_t kIdleStallMs = 90000;
+static_assert(RunTuning{}.idleStallMs == kIdleStallMs, "TortoiseBots.Run.IdleStallSec default is kIdleStallMs");
 // The pull stand (AiPlayerbot.DungeonRunPullStand, HoldForShot): `pullback`
 // goes out only when the tank can shoot from where it stands, else it walks to
 // a firing stand first. The margin is the module's own ReachPullAction margin
@@ -703,6 +706,7 @@ constexpr std::uint32_t kStaleCombatGraceMs = 20000; // a combat flag with nothi
 constexpr std::uint32_t kDeadFightDropMs = 30000;  // a bot in combat that fights nothing (no hp lost on either side) this long drops the flag (DeadFightTick)
 constexpr std::uint32_t kStaleConfirmMs = 3000;      // ... and it must stand this long without a break before a wait_object is finished over it
 constexpr std::uint32_t kRestCapMs = 60000;
+static_assert(RunTuning{}.restCapMs == kRestCapMs, "TortoiseBots.Run.RestCapSec default is kRestCapMs");
 constexpr std::uint32_t kRestRepeatMs = 20000;
 // #947 (mara-9): a rest refused because a bot is still in combat (the flags linger some seconds after the last enemy dies) is sent again after this
 // long, not after the full kRestRepeatMs: a 20 s resend left the party standing out of combat for up to 20 s before the first drink.
@@ -883,6 +887,7 @@ constexpr std::uint32_t kEventPartnerWaitMs = 60000;
 // radius, so the step said "pack cleared" in 0 s in r8, r9 and r10, and where
 // the patrol was decided whether it came alone or into the Keeper's fight.
 constexpr std::uint32_t kPatrolWaitMs = 60000;    // ... waited for this long at most (a shorter timeout_s of the step caps it)
+static_assert(RunTuning{}.patrolWaitMs == kPatrolWaitMs, "TortoiseBots.Run.PatrolWaitSec default is kPatrolWaitMs");
 constexpr float kPatrolSeeYd = 30.0f;             // the glue reads patrollers of the step's entries this far outside its radius
 // A pull row also holds on an exact-matched spawn of its unit rows that its fight never engaged (a pack standing behind
 // geometry the read never lists, Gnomeregan's wall). That is no fight and no promise the row can clear it, so the hold is
@@ -914,6 +919,7 @@ constexpr std::uint32_t kStragglerRecheckMs = 2000;
 constexpr float kStragglerPatrolReachYd = 8.0f;
 // A stand-pull pull row's patrol is waited for one full loop at most when the glue could not read the loop's time.
 constexpr std::uint32_t kPatrolPullCycleMs = 90000;
+static_assert(RunTuning{}.patrolPullCycleMs == kPatrolPullCycleMs, "TortoiseBots.Run.PatrolLapSec default is kPatrolPullCycleMs");
 // The pack-cleared gate (AiPlayerbot.DungeonRunPackClearMarginYd): a pull step
 // is done only when no unit of its entries is left in the band around its
 // radius, and a unit that spawned inside the radius belongs to the step
@@ -13632,23 +13638,27 @@ inline bool Rested(const Facts& f, const RestLines& l)
 // holds the next order only while the lead bot itself is seated or eating (the pull would find the tank seated:
 // Uldaman pulls 17 and 61) or the party is under the light end lines.
 constexpr std::size_t kRestLookaheadSteps = 8;
+static_assert(RunTuning{}.restLines == RestLines{}, "TortoiseBots.Run.RestLines default is RestLines{}");
 constexpr RestLines kLightRestLines{60, 35, 25, 75, 60, 45};
+static_assert(RunTuning{}.lightRestLines == kLightRestLines, "TortoiseBots.Run.LightRestLines default is kLightRestLines");
 // A `rest` row with ai::kPlanFlagRestFull: the gate runs to 95 % health and 95 % mana for every member (the healer's
 // mana and the other mana users' too), never the ordinary lines. It starts at once (the row is forced) and the phase
 // cap kRestCapMs bounds it like any rest.
 constexpr RestLines kFullRestLines{95, 95, 95, 95, 95, 95};
 // A member under this health never starts a walk step: it rests first (see the walk floor in TickBody).
 constexpr std::uint32_t kWalkFloorHealthPct = 50;
+static_assert(RunTuning{}.walkFloorHealthPct == kWalkFloorHealthPct, "TortoiseBots.Run.WalkFloorHealthPct default is kWalkFloorHealthPct");
 
 inline RestLines LightLines(const RestLines& full)
 {
+    RestLines const& light = Tuning().lightRestLines;
     RestLines l;
-    l.startHealth = std::min(full.startHealth, kLightRestLines.startHealth);
-    l.startHealerMana = std::min(full.startHealerMana, kLightRestLines.startHealerMana);
-    l.startMana = std::min(full.startMana, kLightRestLines.startMana);
-    l.endHealth = std::min(full.endHealth, kLightRestLines.endHealth);
-    l.endHealerMana = std::min(full.endHealerMana, kLightRestLines.endHealerMana);
-    l.endMana = std::min(full.endMana, kLightRestLines.endMana);
+    l.startHealth = std::min(full.startHealth, light.startHealth);
+    l.startHealerMana = std::min(full.startHealerMana, light.startHealerMana);
+    l.startMana = std::min(full.startMana, light.startMana);
+    l.endHealth = std::min(full.endHealth, light.endHealth);
+    l.endHealerMana = std::min(full.endHealerMana, light.endHealerMana);
+    l.endMana = std::min(full.endMana, light.endMana);
     return l;
 }
 
@@ -14883,7 +14893,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.restWalkDue = false; // the lead bot took the walk
         r.noMotionDue = false; // it moved: the guard's drop was not a standstill
     }
-    else if (moved && r.walkMovingMs < kWalkMovingCapMs)
+    else if (moved && r.walkMovingMs < Tuning().walkMovingCapMs)
     {
         // Moving on a way that leads away first (a spiral ramp): progress, within the cap.
         r.walkMovingMs += r.walkStillMs;
@@ -15172,12 +15182,14 @@ inline bool ExactWalkTo(Run& r, const Facts& f, std::size_t idx, std::uint32_t d
 // or pet from where it stands (UnitFact::reachesTarget: in melee reach of its victim, or casting at a party member; not merely targeting one it cannot
 // reach, which is true of every engaged unit) is a real fight whatever its depth (the Aquamancers of step 308 killed two members from the water).
 constexpr float kDeepUnitYd = 5.0f;
+static_assert(RunTuning{}.deepUnitYd == kDeepUnitYd, "TortoiseBots.Run.DeepUnitYd default is kDeepUnitYd");
 inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
 {
     if (u.reachesTarget || !f.pointLiquidSurfaceZ)
         return false;
     float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
-    return surface == surface && u.z < surface - kDeepUnitYd && u.z < f.leadZ - kDeepUnitYd;
+    float const deepYd = Tuning().deepUnitYd;
+    return surface == surface && u.z < surface - deepYd && u.z < f.leadZ - deepYd;
 }
 
 // Where a unit in liquid is under the party's reach: nothing of it while a party member is in the water there, which swims down
@@ -15211,7 +15223,7 @@ inline bool BelowPartyReach(const Facts& f, const UnitFact& u, float surface)
 {
     if (PartyInTheWater(f))
         return false;
-    return u.z < f.leadZ - kDeepUnitYd || UnderTheShallowMargin(f, u, surface);
+    return u.z < f.leadZ - Tuning().deepUnitYd || UnderTheShallowMargin(f, u, surface);
 }
 
 // A unit out of the party's reach in the water: under the surface at its own spot (a surface read there, whatever its depth
@@ -19383,9 +19395,9 @@ inline bool PullRoundStalled(std::uint32_t ownEnds, std::uint32_t idleEnds, std:
         return false;
     if (ownEnds >= kPullStallFightEnds || idleEnds >= kIdleFightEnds)
         return true;
-    if (idleEnds > 0 && idleMs >= kIdleStallMs)
+    if (idleEnds > 0 && idleMs >= Tuning().idleStallMs)
         return true;
-    return ownEnds > 0 && outMs >= kPullStallMs;
+    return ownEnds > 0 && outMs >= Tuning().pullStallMs;
 }
 
 // The stalled pull round's answer (FightStep, after FruitlessFightsTick): the run's fight state clears, the first stall
@@ -19443,7 +19455,7 @@ inline bool StalledPullRoundTick(Run& r, const Facts& f, const PlanStep& s)
         return true;
     }
     std::string const why = "the pull round stalled (" + std::to_string(kPullStallFightEnds) + " fight-ends, or " +
-        std::to_string(kPullStallMs / 1000) + " s out of combat after one, with the pull counter at " +
+        std::to_string(Tuning().pullStallMs / 1000) + " s out of combat after one, with the pull counter at " +
         std::to_string(r.pulls) + " and no unit of the pack engaged)";
     if (s.kind == PlanStepKind::Boss && !(s.flags & ai::kPlanFlagSkipUnreachable))
     {
@@ -25804,10 +25816,12 @@ inline bool StragglerTankAt(const Facts& f, const std::string& tank, float x, fl
 // kPatrolLapMaxWaitMs: the gate's ceiling for the step then is that wait (StandPullCapMs).
 constexpr std::uint32_t kPatrolLapMarginMs = 10000;
 constexpr std::uint32_t kPatrolLapMaxWaitMs = 1800000;
+static_assert(RunTuning{}.patrolLapMaxWaitMs == kPatrolLapMaxWaitMs, "TortoiseBots.Run.PatrolWaitCapSec default is kPatrolLapMaxWaitMs");
 inline std::uint32_t PatrolLapWaitMs(std::uint32_t lapMs)
 {
+    std::uint32_t const capMs = Tuning().patrolLapMaxWaitMs;
     std::uint64_t const ms = static_cast<std::uint64_t>(lapMs) * 6u / 5u + kPatrolLapMarginMs;
-    return static_cast<std::uint32_t>(std::min<std::uint64_t>(ms, kPatrolLapMaxWaitMs));
+    return static_cast<std::uint32_t>(std::min<std::uint64_t>(ms, capMs));
 }
 
 // A wait on a patrol whose lap is known never runs past the timeout_s the row authored (a row without one carries the
@@ -25816,7 +25830,7 @@ inline std::uint32_t StandPullLapCapMs(const PlanStep* s, std::uint32_t ms)
 {
     if (s && s->timeoutS && !s->timeoutDefaulted)
         ms = std::min(ms, s->timeoutS * 1000u);
-    return std::min(ms, kPatrolLapMaxWaitMs);
+    return std::min(ms, Tuning().patrolLapMaxWaitMs);
 }
 
 // One full loop's time a stand-pull row waits for its patrol: its lap from the waypoint path (UnitFact::cycleMs) plus a
@@ -25824,7 +25838,7 @@ inline std::uint32_t StandPullLapCapMs(const PlanStep* s, std::uint32_t ms)
 inline std::uint32_t PatrolCycleWaitMs(const UnitFact& u, const PlanStep* s = nullptr)
 {
     if (!u.cycleMs)
-        return std::min(kPatrolPullCycleMs, kStandPullWaitMs);
+        return std::min(Tuning().patrolPullCycleMs, kStandPullWaitMs);
     return StandPullLapCapMs(s, PatrolLapWaitMs(u.cycleMs));
 }
 
@@ -25935,6 +25949,7 @@ struct StandPullDecision
 inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
 {
     StandPullDecision d;
+    std::uint32_t const hardCeilingMs = std::min(f.hardCeilingMs, Tuning().patrolLapMaxWaitMs);
     bool const pauses = f.noWalk || (!f.plainFallback && !f.walksNoPatrol);
     bool const blockerHolds = f.blocked && f.blockerBounded;
     bool const lapWait = f.kind != StandPullKind::Gate;
@@ -25943,11 +25958,11 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
         d.waitMs = f.blockerWaitMs;
     else if (lapWait && f.lapMs)
     {
-        std::uint64_t const ms = std::min<std::uint64_t>(static_cast<std::uint64_t>(f.laps ? f.laps : 1u) * f.lapMs, kPatrolLapMaxWaitMs);
+        std::uint64_t const ms = std::min<std::uint64_t>(static_cast<std::uint64_t>(f.laps ? f.laps : 1u) * f.lapMs, hardCeilingMs);
         std::uint32_t w = PatrolLapWaitMs(static_cast<std::uint32_t>(ms));
         if (f.rowTimeoutMs)
             w = std::min(w, f.rowTimeoutMs);
-        d.waitMs = std::min(w, kPatrolLapMaxWaitMs);
+        d.waitMs = std::min(w, hardCeilingMs);
     }
     else
         d.waitMs = lapWait ? f.unreadWaitMs : kStandPullWaitMs;
@@ -25961,17 +25976,17 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
         {
             std::uint32_t const left = d.waitMs > f.blockerMs ? d.waitMs - f.blockerMs : 0u;
             std::uint32_t const deadline = f.rowMs + left + static_cast<std::uint32_t>(ai::kStandPullGatherMs);
-            d.capMs = std::max(d.capMs, std::min(deadline, std::max(f.hardCeilingMs, d.capMs)));
+            d.capMs = std::max(d.capMs, std::min(deadline, std::max(hardCeilingMs, d.capMs)));
         }
         else if (lapWait)
-            d.capMs = std::max(d.capMs, std::min(d.waitMs + f.otherMs, std::max(f.hardCeilingMs, d.waitMs)));
+            d.capMs = std::max(d.capMs, std::min(d.waitMs + f.otherMs, std::max(hardCeilingMs, d.waitMs)));
     }
     // What counts against the wait: the blocker's own hold, the target's own clock (the row's less the time another patrol
     // held it) while the ceiling is not reached, else the row's whole clock.
     d.waitedMs = blockerHolds                                     ? f.blockerMs
         : !f.blocked && lapWait && f.rowMs < d.capMs              ? f.rowMs - std::min(f.rowMs, f.otherMs)
                                                                   : f.rowMs;
-    bool const ceiling = f.rowMs >= d.capMs || f.rowMs >= f.hardCeilingMs;
+    bool const ceiling = f.rowMs >= d.capMs || f.rowMs >= hardCeilingMs;
     bool const ownDone = d.waitedMs >= d.waitMs;
     bool const blockerDone = f.blockerMs >= f.blockerWaitMs;
     auto done = [&](StandPullVerdict v, StandPullWhy why)
@@ -26336,7 +26351,8 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
     }
     if (!p)
         return false;
-    std::uint32_t const capMs = s.timeoutS && s.timeoutS * 1000u < kPatrolWaitMs ? s.timeoutS * 1000u : kPatrolWaitMs;
+    std::uint32_t const capMs = s.timeoutS && s.timeoutS * 1000u < Tuning().patrolWaitMs ? s.timeoutS * 1000u
+                                                                                          : Tuning().patrolWaitMs;
     std::string const what = std::to_string(p->entry) + " " + GuidArg(p->guid);
     if (r.patrolWaitMs >= capMs)
     {
@@ -26448,7 +26464,8 @@ inline bool StandPullPullRow(const Run& r)
 // (Run::standPullCapMs). Spent: Run::standPullMs at or past it; a resume then pulls the row as a plain pull.
 inline std::uint32_t StandPullCapMs(const Run& r)
 {
-    return std::max(kStandPullWaitMs, r.standPullCapMs);
+    std::uint32_t const liveCeiling = std::max(kStandPullWaitMs, Tuning().patrolLapMaxWaitMs);
+    return std::max(kStandPullWaitMs, std::min(r.standPullCapMs, liveCeiling));
 }
 inline void MarkStandPullSpent(Run& r)
 {
@@ -26664,7 +26681,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
         sf.kind = bounded ? StandPullKind::Lap : StandPullKind::Gate;
         sf.lapMs = known ? known->cycleMs : 0u;
         sf.laps = StandPullWaitEndsInPause(f, s) && !StandPullResumedLap(r) ? 2u : 1u;
-        sf.unreadWaitMs = std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs);
+        sf.unreadWaitMs = std::min(2 * Tuning().patrolPullCycleMs, kStandPullWaitMs);
         sf.rowTimeoutMs = StandPullRowTimeoutMs(s);
         sf.rowMs = r.standPullMs;
         sf.otherMs = r.standPullOtherMs;
@@ -27366,7 +27383,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     sf.kind = canPull ? StandPullKind::Straggler : plainAfterLoop ? StandPullKind::Lap : StandPullKind::Gate;
     sf.lapMs = pick->cycleMs;
     sf.laps = sf.kind == StandPullKind::Lap && StandPullWaitEndsInPause(f, &s) && !StandPullResumedLap(r) ? 2u : 1u;
-    sf.unreadWaitMs = std::min(kPatrolPullCycleMs, kStandPullWaitMs);
+    sf.unreadWaitMs = std::min(Tuning().patrolPullCycleMs, kStandPullWaitMs);
     sf.rowTimeoutMs = StandPullRowTimeoutMs(&s);
     sf.rowMs = r.standPullMs;
     sf.otherMs = r.standPullOtherMs;
@@ -36469,7 +36486,7 @@ inline WaterUnitNow WaterUnitNowOf(const Facts& f, const UnitFact& u)
 {
     WaterUnitNow n;
     n.reachesTarget = u.reachesTarget;
-    n.belowLead = u.z < f.leadZ - kDeepUnitYd;
+    n.belowLead = u.z < f.leadZ - Tuning().deepUnitYd;
     if (f.pointLiquidSurfaceZ)
     {
         float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
@@ -39610,7 +39627,7 @@ inline void ForgetLosMoveOnOrdinarySend(Run& r, const std::string& order)
         r.losMoveOrder.clear();
 }
 
-inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, const RestLines& lines = RestLines())
+inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, const RestLines& lines = Tuning().restLines)
 {
     // The reason a `bring` order goes out belongs to that order only (the revive bring's; the glue names it): every tick
     // starts without one, so a refused or superseded bring never labels another.
@@ -42945,7 +42962,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // Once a step, to the ordinary end lines, bounded by the rest cap like any rest.
     if (r.phase == Phase::Begin && !wipeReturnComing &&
         (s->kind == PlanStepKind::Move || s->kind == PlanStepKind::MoveDirect) && f.seen &&
-        !f.anyInCombat && !InEvent(r) && !combatLetGo && f.minHealthPct < kWalkFloorHealthPct &&
+        !f.anyInCombat && !InEvent(r) && !combatLetGo && f.minHealthPct < Tuning().walkFloorHealthPct &&
         r.floorRestStep != r.step && !EventRestHolds(r, f))
     {
         r.floorRestStep = r.step;
@@ -42957,7 +42974,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.restForPullMana = false;
         r.restRepeatMs = 0;
         r.note = "resting: the party is at " + std::to_string(f.minHealthPct) + " % health, under the walk floor of " +
-            std::to_string(kWalkFloorHealthPct) + " %";
+            std::to_string(Tuning().walkFloorHealthPct) + " %";
         order = "rest";
         return order;
     }

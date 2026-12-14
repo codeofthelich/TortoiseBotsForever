@@ -76796,6 +76796,202 @@ static void TestOtherPartUsesTheLastStandRow_1248()
     CHECK(OtherPartSafePoint(r, wet) == 0);
 }
 
+// TortoiseBots.Run.* (TbRunTuning.cpp) must reach the decision that owns each key: every key the loader accepts is read
+// where it decides, on the next tick, and a reload changes a wait that is already running. The defaults are the constants
+// (the static_asserts beside them); the tables below change one key and check the decision moves.
+static void TestRunTuningReachesDecisions()
+{
+    SetTuning(RunTuning{});
+    CHECK(IsDefault(Tuning()));
+
+    // RestLines: the bot-led Tick's own default lines are the live tuning, not RestLines().
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 20.0f)};
+        Facts f = Party(0);
+        f.minHealthPct = 85;
+        f.minHealerManaPct = 60;
+        f.minManaPct = 50;
+        f.lightRest = false; // the full lines, not the light ones
+        Run byDefault = Start(&plan);
+        CHECK(Tick(byDefault, f) != "rest");
+        RunTuning tuned;
+        tuned.restLines = {90, 60, 50, 95, 80, 70};
+        SetTuning(tuned);
+        Run r = Start(&plan);
+        CHECK(Tick(r, f) == "rest");
+        // A reload mid-rest: lines the party already meets end the rest on the next tick.
+        tuned.restLines = {70, 50, 35, 70, 60, 45};
+        SetTuning(tuned);
+        CHECK(Tick(r, f) != "rest");
+        CHECK(r.phase != Phase::Rest);
+    }
+    SetTuning(RunTuning{});
+
+    // LightRestLines: the gate before a small pull reads the tuned light lines.
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 20.0f)};
+        Facts f = Party(0);
+        f.minHealthPct = 65;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        f.lightRest = true;
+        Run byDefault = Start(&plan);
+        CHECK(Tick(byDefault, f) != "rest");
+        RunTuning tuned;
+        tuned.lightRestLines = {70, 40, 30, 80, 55, 40};
+        SetTuning(tuned);
+        Run r = Start(&plan);
+        CHECK(Tick(r, f) == "rest");
+    }
+    SetTuning(RunTuning{});
+
+    // WalkFloorHealthPct: under the floor a move rests first; a lower floor walks on.
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 20.0f)};
+        Facts f = Party(0);
+        f.minHealthPct = 45;
+        Run byDefault = Start(&plan);
+        byDefault.restDue = false;
+        CHECK(Tick(byDefault, f) == "rest");
+        RunTuning tuned;
+        tuned.walkFloorHealthPct = 40;
+        SetTuning(tuned);
+        Run r = Start(&plan);
+        r.restDue = false;
+        CHECK(Tick(r, f).rfind("move", 0) == 0);
+    }
+    SetTuning(RunTuning{});
+
+    // RestCapSec: a running rest ends at a cap reloaded below its clock.
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Rest)};
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        Run r = Start(&plan);
+        CHECK(Tick(r, f) == "rest");
+        Tick(r, f, 20000);
+        CHECK(r.phase == Phase::Rest);
+        RunTuning tuned;
+        tuned.restCapMs = 10000;
+        SetTuning(tuned);
+        Tick(r, f);
+        CHECK(r.phase != Phase::Rest);
+    }
+    SetTuning(RunTuning{});
+
+    // PatrolWaitSec: the patroller wait's cap is the tuned value.
+    {
+        DungeonPlan plan;
+        plan.steps = {PullStep(20.0f, {11368})};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        UnitFact p = Unit(68, 11368, 5.0f);
+        p.hostile = true;
+        f.patrollers = {p};
+        PlanStep const& s = *Current(r);
+        std::string order;
+        std::string timedOut;
+        r.patrolWaitMs = 12000;
+        CHECK(WaitForPatroller(r, f, s, kTickMs, order, timedOut));
+        CHECK(timedOut.empty() && r.note.find("up to 60 s") != std::string::npos);
+        RunTuning tuned;
+        tuned.patrolWaitMs = 10000;
+        SetTuning(tuned);
+        r.patrolWaitMs = 12000;
+        r.patrolGaveUp.clear();
+        timedOut.clear();
+        CHECK(!WaitForPatroller(r, f, s, kTickMs, order, timedOut));
+        CHECK(!timedOut.empty());
+    }
+    SetTuning(RunTuning{});
+
+    // PatrolLapSec: a lap the glue could not read is the tuned loop.
+    {
+        UnitFact unread = Unit(1, 11368, 5.0f);
+        CHECK(PatrolCycleWaitMs(unread) == kPatrolPullCycleMs);
+        RunTuning tuned;
+        tuned.patrolPullCycleMs = 30000;
+        SetTuning(tuned);
+        CHECK(PatrolCycleWaitMs(unread) == 30000);
+    }
+    SetTuning(RunTuning{});
+
+    // PatrolWaitCapSec: the hard lap ceiling, and a running stand-pull wait lowered by a reload.
+    {
+        CHECK(PatrolLapWaitMs(1900000) == kPatrolLapMaxWaitMs);
+        RunTuning tuned;
+        tuned.patrolLapMaxWaitMs = 900000;
+        SetTuning(tuned);
+        CHECK(PatrolLapWaitMs(1900000) == 900000);
+    }
+    SetTuning(RunTuning{});
+
+    // PullStallSec and IdleStallSec: the two out-of-combat clocks.
+    {
+        CHECK(!PullRoundStalled(1, 0, 0, 100000, false, false));
+        CHECK(!PullRoundStalled(0, 1, 50000, 0, false, false));
+        RunTuning tuned;
+        tuned.pullStallMs = 60000;
+        SetTuning(tuned);
+        CHECK(PullRoundStalled(1, 0, 0, 100000, false, false));
+        tuned.pullStallMs = 180000;
+        tuned.idleStallMs = 40000;
+        SetTuning(tuned);
+        CHECK(PullRoundStalled(0, 1, 50000, 0, false, false));
+    }
+    SetTuning(RunTuning{});
+
+    // DeepUnitYd: how far under the lead bot a unit stops being reachable.
+    {
+        Facts f = Party(0);
+        f.leadZ = 0.0f;
+        UnitFact u = Unit(2, 4827, 10.0f);
+        u.z = -4.0f;
+        CHECK(!BelowPartyReach(f, u, 10.0f));
+        RunTuning tuned;
+        tuned.deepUnitYd = 3.0f;
+        SetTuning(tuned);
+        CHECK(BelowPartyReach(f, u, 10.0f));
+    }
+    SetTuning(RunTuning{});
+
+    // PatrolWaitCapSec mid-wait: a stand pull already holding on a 1,800 s lap pauses on the next tick after the ceiling
+    // is reloaded down to its floor.
+    {
+        DungeonPlan p = PatrolPullPlan();
+        Run r = Start(&p, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.units.clear();
+        f.standPatrols.clear();
+        f.packResidue.clear();
+        f.patrollers.clear();
+        f.seen = false;
+        f.standPullPlainFallback = false;
+        f.packClearRepulls = 3;
+        f.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+        f.packNearestLeft.x = -12236.3f;
+        f.packNearestLeft.y = -1487.0f;
+        f.packNearestLeft.cycleMs = 750000; // two laps 1,810 s: capped at the hard limit
+        f.standPullOwnAlive = {100};
+        std::string order;
+        for (std::uint32_t ms = 0; ms < 610000 && order.empty() && r.state == State::Running; ms += kTickMs)
+            order = Tick(r, f);
+        CHECK(order.empty() && r.state == State::Running); // still inside the 1,800 s ceiling
+        RunTuning tuned;
+        tuned.patrolLapMaxWaitMs = 600000;
+        SetTuning(tuned);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+    }
+    SetTuning(RunTuning{});
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -78518,6 +78714,7 @@ int main()
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
     TestLootTargetDecisionTable();
+    TestRunTuningReachesDecisions();
     TestLootTargetDecisionNamedRows();
     TestLootCandidatesOfTheFacts();
     TestLootRowDecisionThroughTheRun();
