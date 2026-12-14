@@ -471,7 +471,7 @@ void Fill(Entry& entry, Player* player, std::uint32_t& budget)
             continue;
         bool const owned = BotMgr::Instance().MasterOf(guid) == entry.player;
         pool.push_back(guid);
-        facts.push_back(BotFacts(bot, playerTeam, ClaimedByAnother(guid, entry), owned));
+        facts.push_back(BotFacts(bot, ClaimedByAnother(guid, entry), owned));
     }
 
     while (budget)
@@ -655,7 +655,7 @@ public:
 };
 } // namespace
 
-lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool claimed, bool owned)
+lfgfill::CandidateFacts BotFacts(Player* bot, bool claimed, bool owned)
 {
     lfgfill::CandidateFacts facts;
     ObjectGuid const guid = bot->GetGUID();
@@ -676,7 +676,7 @@ lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool cla
     facts.inCombat = bot->IsInCombat();
     facts.alive = bot->IsAlive();
     facts.level = bot->GetLevel();
-    facts.team = playerTeam ? playerTeam : std::uint32_t(bot->GetTeam());
+    facts.team = std::uint32_t(bot->GetTeam());
     facts.naturalRoles = h3::BotNaturalRoles(bot);
     facts.classId = unsigned(bot->GetClass());
     facts.claimed = claimed;
