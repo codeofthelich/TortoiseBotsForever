@@ -3580,7 +3580,7 @@ struct Run
     std::uint32_t standLeashFightMs = 0;
     bool standLeashFought = false;
     std::uint32_t standLeashWaitMs = 0;
-    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp
+    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp, capped at the give-up; it runs past the release too, so damage since it answers the give-up (the leash's giveUpMs)
     bool standLeashReleased = false;      // the tank's hold is released (ai::kStandPullTankGiveUpMs of that)
     bool standLeashArrived = false;       // dmn-r10: a unit of the pulled pack came within ai::kStandPullChaseYd of the stand (StandLeashAwayTick); ends the leash's pull window
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
@@ -16847,14 +16847,17 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
     // when every engaged unit is settled, so the join delay and the tank's reach do not wait out the 20 s cap for units that will not come.
     if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)
         r.standLeashArrived = true; // the tank's own give-up below (20 s) is a separate clock and still runs
-    if (r.standLeashReleased)
-        return;
+    // The clock does not stop at the release: damage since it answers the release (the tank walked out to a unit it now hits, a ranged
+    // member's casts), so a stalled hold is only reported while nothing has been hurt for the give-up's own time
+    // (ai::StandPullHoldStallsPull, the leash's giveUpMs).
     if (hurt)
     {
         r.standLeashAwayMs = 0;
         return;
     }
-    r.standLeashAwayMs += dt;
+    r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);
+    if (r.standLeashReleased)
+        return;
     if (r.standLeashAwayMs >= ai::kStandPullTankGiveUpMs)
     {
         r.standLeashReleased = true;
@@ -17375,7 +17378,10 @@ inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool 
 inline ai::StandPullLeash StandLeashFor(const Run& r)
 {
     ai::StandPullLeash l;
-    if (!r.standLeashOn || r.standLeashStep != r.step || r.state != State::Running)
+    // A paused run keeps the stand fight's leash: the run's own walks stop, the party's fight does not, so the guards that keep it off
+    // the idle packs stay until that fight ends (the run's own tick drops the leash) or the run leaves the step. The pause the tank's
+    // stalled hold asks for is exactly one of these: it must not free the party it paused.
+    if (!r.standLeashOn || r.standLeashStep != r.step || (r.state != State::Running && r.state != State::Paused))
         return l;
     l.on = true;
     l.x = r.standLeashX;
@@ -17384,6 +17390,7 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     l.fightMs = r.standLeashFightMs;
     l.tankReleased = r.standLeashReleased;
     l.packArrived = r.standLeashArrived;
+    l.giveUpMs = r.standLeashAwayMs;
     // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
     // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
     // ... and while a sight pull has the party out of the stand's line of sight: the leash would walk the ranged members back toward the shooters.
@@ -17397,6 +17404,9 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     // stand: the members' leash goes with the hold in the same tick, so they follow and fight with the tank.
     bool const routineRelease = holdReleased && !r.standHoldEmergency;
     l.membersSuspended = routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r);
+    // Which suspension it is: a release lets the members follow the tank off the stand, except a melee member whose target an idle pack
+    // still wakes (StandPullLeashReach). The lead bot's roam and a sight pull are deliberate: every member is free.
+    l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);
     return l;
 }
 

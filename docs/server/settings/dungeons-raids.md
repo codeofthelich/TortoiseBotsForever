@@ -651,7 +651,10 @@ pack come to the stand, whatever the unit does, and its taunt, its target switch
 stand's edge, and a melee member fights a unit that already stands in its reach. The tank's hold outlasts its 20 s give-up here (the give-up frees it only where
 the hold is not the idle pack's), and a melee member stays with the tank then instead of following the unit out alone. When the give-up has fired and
 the hold still stands the run pauses instead of standing silent under fire: `held: target stands by an idle pack (N yd off the stand). Pull it away from the pack,
-then .bot run resume`, N the unit's distance from the stand. Sunken Temple step 2930: the pulled High Priest held at range and ran for help, 12.6 yd from the
+then .bot run resume`, N the unit's distance from the stand. Only a stalled hold pauses: a unit inside the tank's own reach is fought where it stands, and a pack
+the party has hurt since the give-up is a fight that is going on (a patrol wandering near it included), never a stall. The pause stops the run, not the fight:
+the party keeps the stand's leash until that fight ends, so nobody walks to the unit or wakes the pack while the operator resumes. Sunken Temple step 2930: the
+pulled High Priest held at range and ran for help, 12.6 yd from the
 next pack, and the tank and the rogue walked the whole way to it; the same rows with the unit met 20.9 yd from that pack played out without a death.
 
 The tank's reach also has a step-long outer bound. From the row's pullback from the stand, once the row's fight has begun, until the step ends, the tank

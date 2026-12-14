@@ -59,8 +59,10 @@ namespace ai
         float x = 0.0f, y = 0.0f, z = 0.0f;   // the stand
         std::uint32_t fightMs = 0;
         bool membersSuspended = false; // the lead bot is past kStandPullTankRoamYd of the anchor (the roam grace): no member is held or walked back
+        bool suspendedByRelease = false; // the suspension is a release (the stand hold's routine one, the tank's give-up), never the lead bot's roam or a sight pull: a melee member stays with a tank an idle pack still holds
         bool tankReleased = false; // no unit came to the stand for kStandPullTankGiveUpMs (DungeonRun::StandLeashTick): the tank goes to it
         bool packArrived = false;  // dmn-r10: a unit of the pulled pack stands within kStandPullChaseYd of the stand (DungeonRun::StandLeashAwayTick), latched for the fight
+        std::uint32_t giveUpMs = 0; // the give-up's clock (Run::standLeashAwayMs, DungeonRun::StandLeashAwayTick): how long no engaged unit came to the chase edge and none lost hp, kStandPullTankGiveUpMs at most
     };
 
     // One walk the member's reach would make toward a hostile.
@@ -603,7 +605,7 @@ namespace ai
 
     // The member's reach toward a hostile under the leash.
     // Free: the reach moves as before (the core's chase, unbounded). Only for: no leash, the tank dead or out of the
-    // fight, the members suspended (a release, the lead bot's roam, a sight pull: only a give-up release's melee member
+    // fight, the members suspended (a release, the lead bot's roam, a sight pull: only a release's melee member
     // stays with a tank the idle pack still holds), a target attacking the party, melee on the tank's own target, and a
     // target standing inside the leash.
     // EdgeMove: a member inside the leash whose target stands past its edge, and that it may go for (a ranged member or
@@ -613,9 +615,9 @@ namespace ai
     // Hold: the reach issues no walk, and the caller ends a chase of THIS target under way (nothing else is stopped:
     // other movement goes on). A member inside whose target it may not go for, or one standing on its edge point
     // (within kStandPullEdgeMarginYd of it); a melee member's target standing inside an idle pack's waking range
-    // (r.targetNearIdlePack), whatever the defence, and during a routine give-up release too (membersSuspended with the
-    // tank still held: the tank does not go, so neither does the melee member); a member on the far side of the ring is
-    // moved across, not held.
+    // (r.targetNearIdlePack), whatever the defence, and during a release's suspension too (membersSuspended by the stand hold's
+    // routine release or the tank's give-up, with the tank still held by the pack: the tank does not go, so neither does the melee
+    // member); a member on the far side of the ring is moved across, not held.
     // WalkBack: a member more than kStandPullEdgeMarginYd past the edge (its chase of this target ended first) is walked
     // back to (wx, wy, wz), kStandPullEdgeMarginYd inside the edge on its line to the stand.
     inline StandPullReach StandPullLeashReach(StandPullLeash const& l, StandPullReachFacts const& r, float& wx, float& wy,
@@ -627,10 +629,10 @@ namespace ai
             return StandPullReach::Free;
         if (l.membersSuspended)
         {
-            // A routine give-up release suspends the members so they follow the tank off the stand. Where the idle pack still holds
-            // the tank there (its own reach is no free), a melee member that followed alone would wake the same pack, so it stays
-            // with the tank; every other suspension (the lead bot's roam, a sight pull) leaves the members free as before.
-            if (l.tankReleased && r.melee && r.targetNearIdlePack)
+            // A release suspends the members so they follow the tank off the stand. Where an idle pack still holds that walk (the tank's
+            // own reach is no free), a melee member that followed alone would wake the same pack, so it stays with the tank. Every
+            // deliberate suspension (the lead bot's roam, a sight pull) leaves the members free as before.
+            if (l.suspendedByRelease && r.melee && r.targetNearIdlePack)
                 return StandPullReach::Hold;
             return StandPullReach::Free;
         }
@@ -719,12 +721,20 @@ namespace ai
     // (TortoiseBots::run::NoteStandPullHold): it pauses with `yd`, the unit's distance from the stand, in the note. False: no leash,
     // no give-up yet (a unit that has not come for kStandPullTankGiveUpMs is the give-up's own release), the unit inside the chase
     // edge (the party fights it from the stand, so the tank's own hold there is no stall), or no idle pack by it.
+    // The release is a latch, so the evidence has to be current: a unit the tank already stands in reach of is no prevented walk
+    // (the core's reach is not even asked for it), and damage since the give-up (l.giveUpMs) says the fight moves although the tank
+    // is held (a ranged member's casts, the pack on another member), never a stall. A patrol that walks into an active fight's
+    // pack does not pause the run for it.
     inline bool StandPullHoldStallsPull(StandPullLeash const& l, StandPullReachFacts const& r, float& yd)
     {
         if (!l.on || !l.tankReleased || !r.targetNearIdlePack)
             return false;
         float const target = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);
         if (target <= kStandPullChaseYd)
+            return false;
+        if (StandPullLeashDistance(r.bx, r.by, r.bz, r.tx, r.ty, r.tz) <= r.reachYd)
+            return false;
+        if (l.giveUpMs < kStandPullTankGiveUpMs)
             return false;
         yd = target;
         return true;
