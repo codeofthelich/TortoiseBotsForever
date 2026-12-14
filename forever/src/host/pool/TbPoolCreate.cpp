@@ -23,6 +23,7 @@
 #include "host/pool/TbPoolLineageStore.h"
 #include "TbBotMgr.h"
 
+#include "ai/playerbot/policy/world/PoolClientPairsPolicy.h"
 #include "ai/playerbot/policy/world/PoolCompositionPolicy.h"
 #include "ai/playerbot/policy/world/PoolRegistryPolicy.h"
 #include "host/pool/TbPoolDb.h"
@@ -414,6 +415,11 @@ Step MakeOne(State& s)
         composition = world::CompositionAt(s.serial, urand(0, 0xffff), s.retiredRaces);
         gender = world::GenderAt(urand(0, 1));
     }
+    // The owner's setting (tortoisebots.conf, TortoiseBots.Pool.ClientPairs): keep the pair to the ones the client's
+    // character creation offers. On by default; 0 keeps the composition above as it is.
+    if (composition.race && sConfigMgr->GetBoolDefault("TortoiseBots.Pool.ClientPairs", true))
+        composition = world::ClientPair(composition, urand(0, 0xffff));
+
     if (!composition.race)
     {
         // The core refused every race this class could roll in its faction: say so once per pair, skip the composition and
