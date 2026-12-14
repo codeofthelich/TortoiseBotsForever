@@ -7,6 +7,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 PURE = (ROOT / "forever/src/host/run/TbRunHoldPure.h").read_text()
+REACH = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -47,22 +48,25 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         self.assertIn("leadEngageDone = engaged || hadVictim", lift)
         self.assertIn("leadEngageNextMs = NowMs() + kLeadEngageRetryMs", lift)
         attempt = body(ORDERS, "bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai)")
-        self.assertIn("for (PartyAttacker const& pick : PickPartyAttackersForLead(bot))", attempt)
+        self.assertIn("for (PartyAttacker const& pick : PickPartyAttackersForLead(bot, ai))", attempt)
         self.assertIn("RunAttackTarget(bot, ai, bot, pick.unit->GetGUID(), true, true)", attempt)
         self.assertIn("GetEntry()", attempt)
         self.assertIn("pick.victim->GetName()", attempt)
         self.assertIn('engaged ? "" : " (refused)"', attempt)
         self.assertIn("if (engaged)\n            return true;", attempt)
-        pick = body(ORDERS, "std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot)")
+        pick = body(ORDERS, "std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai)")
         self.assertIn("PlayerbotAI::IsHeal(member, true)", pick)
         self.assertIn("bot->GetDistance(attacker)", pick)
-        self.assertIn("PartyAttackerOnMember(bot, member, attacker) || !LeadAttackerEligible(bot, attacker)", pick)
+        self.assertIn("PartyAttackerOnMember(bot, member, attacker) || !LeadAttackerEligible(bot, ai, attacker) ||", pick)
+        self.assertIn("LeadAttackerReachBlocked(bot, ai, attacker)", pick)
         self.assertIn("std::sort(picks.begin(), picks.end()", pick)
         self.assertIn("a.healer != b.healer", pick)
         self.assertIn("a.yd < b.yd", pick)
-        eligible = body(ORDERS, "bool LeadAttackerEligible(Player* bot, Unit* attacker)")
+        eligible = body(ORDERS, "bool LeadAttackerEligible(Player* bot, PlayerbotAI* ai, Unit* attacker)")
         self.assertIn("attacker->IsCreature() && static_cast<Creature*>(attacker)->IsInEvadeMode()", eligible)
         self.assertIn("ai::AttackersValue::CharmedAllyOffLimits(attacker, bot)", eligible)
+        self.assertIn("ai::CcGuard ccGuard(ai);", eligible)
+        self.assertIn("if (ccGuard.IsHeldCcMark(attacker))", eligible)
         self.assertIn("TortoiseBots::i13::IsIgnored(bot, attacker->GetGUID())", eligible)
         self.assertIn("ai::PossibleAttackTargetsValue::IgnoredMobAttacksParty(attacker, bot)", eligible)
         self.assertIn("ai::PossibleAttackTargetsValue::IsPossibleTarget(attacker, bot, sPlayerbotAIConfig.sightDistance, false)", eligible)
@@ -74,8 +78,11 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         for part in ("hold.lifted", "hold.leadEngageDone", "bot->IsInCombat()", "GroupMemberInCombat(bot)",
                      "ai->HasActiveMovementStrategy() || hold.epoch != ai->MovementEpoch()",
                      "run::Ended(*runRec)", "runRec->stopped", "DungeonRun::State::Done",
-                     "runRec->runId == hold.runId", "runRec->run.step == hold.step",
-                     "run::RunLeadEngageRetryAllowed(hold.leadOutOfFight, leadInCombat, anyInCombat, leadIdle, runLive, takenOver,",
+                     "run::RunLeadEngageLiftMatches(hold.engageRunId, runRec->runId, hold.engageStep, runRec->run.step)",
+                     "bool const retreatOn = runRec && runRec->run.retreatOn;",
+                     "bool const combatLetGo = hold.leadOutOfFight && anyInCombat && run::CombatLetGoFor(bot->GetGUID());",
+                     "run::RunLeadEngageRetryAllowed(hold.leadOutOfFight, leadInCombat, anyInCombat, leadIdle, runLive, retreatOn,",
+                     "combatLetGo, takenOver, hold.leadEngageTries, kLeadEngageMaxTries",
                      "hold.leadEngageTries, kLeadEngageMaxTries", "NowMs()", "hold.leadEngageNextMs",
                      "++hold.leadEngageTries", "EngagePartyAttackerForLead(bot, ai)", "hold.leadEngageDone = true"):
             self.assertIn(part, retry)
@@ -91,6 +98,8 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         self.assertIn("return runHold && inCombat && mobOnPartyMember;", PURE)
         self.assertIn("return runHold && mobOnPartyMember && (inCombat || (isRunLead && runLive));", PURE)
         self.assertIn("inline bool RunHoldLiftedInFightForLead(bool runHold, bool isRunLead, bool runLive, bool inCombat, bool mobOnPartyMember, bool standHoldKept)", PURE)
+        self.assertIn("inline bool RunHoldKeptForRetreat(bool leadOutOfFight, bool retreatOn)", PURE)
+        self.assertIn("inline bool RunLeadEngageLiftMatches(std::uint32_t liftRunId, std::uint32_t runId, std::size_t liftStep, std::size_t step)", PURE)
         self.assertIn("inline bool RunLeadEngageRetryAllowed(", PURE)
         self.assertIn("inline bool PartyMemberOnSameInstance(", PURE)
 
@@ -144,6 +153,9 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         self.assertIn("(leadInCombat || leadOutOfFight) && run::CombatLetGoFor(bot->GetGUID())", lift)
         self.assertLess(lift.index("CombatLetGoFor"), lift.index("RunHoldLiftedForLead(true"))
         self.assertLess(lift.index("CombatLetGoFor"), lift.index("EngagePartyAttackerForLead"))
+        attempt = body(ORDERS, "bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("if (!bot || run::CombatLetGoFor(bot->GetGUID()))", attempt)
+        self.assertLess(attempt.index("run::CombatLetGoFor"), attempt.index("RunAttackTarget"))
 
     def test_a_direct_move_checks_its_stay_before_the_lift_can_take_it(self):
         marker = "bot->GetMotionMaster()->MovePoint(0, o.x, o.y, o.z, false);"
@@ -160,14 +172,90 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         self.assertIn("bot->GetMap() && member->GetMap() == bot->GetMap()", same)
         self.assertIn("member->GetInstanceId() == bot->GetInstanceId()", same)
         for start in ("bool GroupMemberInCombat(Player* bot)", "bool MobsOnPartyMemberOf(Player* bot)",
-                      "std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot)"):
+                      "std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai)"):
             fn = body(ORDERS, start)
             self.assertIn("SameMapInstance(bot, member)", fn)
             self.assertNotIn("GetMapId()", fn)
         self.assertIn("attacker->GetMap() == member->GetMap()",
                       body(ORDERS, "bool PartyAttackerOnMember(Player* bot, Player* member, Unit* attacker)"))
         self.assertIn("attacker->GetMap() != bot->GetMap()",
-                      body(ORDERS, "bool LeadAttackerEligible(Player* bot, Unit* attacker)"))
+                      body(ORDERS, "bool LeadAttackerEligible(Player* bot, PlayerbotAI* ai, Unit* attacker)"))
+
+    def test_the_retreat_in_progress_keeps_the_out_of_fight_lead_hold_and_stops_retries(self):
+        lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
+        guard = "if (run::RunHoldKeptForRetreat(leadOutOfFight, runRec && runRec->run.retreatOn))"
+        self.assertIn(guard, lift)
+        self.assertLess(lift.index(guard), lift.index("RunHoldLiftedInFightForLead"))
+        self.assertLess(lift.index(guard), lift.index("ai->LiftRunHold("))
+        self.assertLess(lift.index(guard), lift.index("EngagePartyAttackerForLead"))
+        # Both the retreat's first order and its resend place the hold through NoteRunHold, which re-runs the same guarded lift.
+        note = body(ORDERS, "void NoteRunHold(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertIn("RememberRunHold(bot, o);", note)
+        self.assertIn("LiftRunHoldInFight(bot, ai);", note)
+        retry = body(ORDERS, "void RetryLiftedLeadEngagement(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("bool const retreatOn = runRec && runRec->run.retreatOn;", retry)
+        self.assertIn("run::RunLeadEngageRetryAllowed(hold.leadOutOfFight, leadInCombat, anyInCombat, leadIdle, runLive, retreatOn,", retry)
+
+    def test_a_held_crowd_control_mark_is_not_ranked_or_dispatched(self):
+        self.assertIn('#include "playerbot/strategy/values/TargetValue.h"', ORDERS)
+        eligible = body(ORDERS, "bool LeadAttackerEligible(Player* bot, PlayerbotAI* ai, Unit* attacker)")
+        self.assertIn("ai::CcGuard ccGuard(ai);", eligible)
+        self.assertIn("if (ccGuard.IsHeldCcMark(attacker))", eligible)
+        self.assertLess(eligible.index("IsHeldCcMark"), eligible.index("IsPossibleTarget"))
+        pick = body(ORDERS, "std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("LeadAttackerEligible(bot, ai, attacker)", pick)
+        attempt = body(ORDERS, "bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(ORDERS.index("if (ccGuard.IsHeldCcMark(attacker))"), ORDERS.index("bool LeadAttackerReachBlocked("))
+        self.assertLess(ORDERS.index("bool LeadAttackerReachBlocked("), ORDERS.index("bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai)"))
+        self.assertIn("PickPartyAttackersForLead(bot, ai)", attempt)
+
+    def test_a_leash_held_attacker_out_of_reach_does_not_consume_the_engagement(self):
+        pick = body(ORDERS, "std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("LeadAttackerEligible(bot, ai, attacker) ||", pick)
+        self.assertIn("LeadAttackerReachBlocked(bot, ai, attacker)", pick)
+        blocked = body(ORDERS, "bool LeadAttackerReachBlocked(Player* bot, PlayerbotAI* ai, Unit* attacker)")
+        self.assertIn('ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT)', blocked)
+        self.assertIn('!ai->HasStrategy("close", BotState::BOT_STATE_COMBAT)', blocked)
+        self.assertIn("bool const inReach = rangedKit ? bot->GetDistance(attacker) <= reachYd : bot->IsWithinMeleeRange(attacker);", blocked)
+        self.assertLess(blocked.index("if (inReach)"), blocked.index("StandPullLeashHoldsTarget"))
+        self.assertIn("run::StandLeashOfMember(bot, leash, tankFighting, tankTarget)", blocked)
+        self.assertIn("StandPullLeashHoldsTarget(ai, bot, attacker, reachYd, standLeash, leash, tankFighting, tankTarget)", blocked)
+        # The ranking read mirrors the reach's own policy without ending a chase or taking the walk throttle.
+        helper = body(REACH, "bool ai::StandPullLeashHoldsTarget(", "\n}\n")
+        self.assertIn("TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto)", helper)
+        self.assertIn("TortoiseBots::run::HoldLeashOfTank(bot, hold)", helper)
+        self.assertIn("ai::HoldTankReach(hold,", helper)
+        self.assertIn("StandPullTankReach(leash, facts)", helper)
+        self.assertIn("StandPullLeashReach(leash, facts, wx, wy, wz)", helper)
+        self.assertIn("StandPullPointSees(bot, target,", helper)
+        self.assertIn("StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged)", helper)
+        self.assertNotIn("lastMove", helper)
+        self.assertNotIn("mm.Clear", helper)
+        self.assertNotIn("StandChaseVetoHeld", helper)
+        self.assertNotIn("StandPullTankHeld", helper)
+        self.assertNotIn("HoldTankHeld", helper)
+
+    def test_the_engagement_matches_the_lift_run_and_step_not_the_hold_s_placement_step(self):
+        self.assertIn("uint32 engageRunId = 0;", ORDERS)
+        self.assertIn("size_t engageStep = size_t(-1);", ORDERS)
+        lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("hold->second.engageRunId = runRec->runId;", lift)
+        self.assertIn("hold->second.engageStep = runRec->run.step;", lift)
+        self.assertIn("none.engageRunId = runRec->runId;", lift)
+        self.assertIn("none.engageStep = runRec->run.step;", lift)
+        retry = body(ORDERS, "void RetryLiftedLeadEngagement(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("run::RunLeadEngageLiftMatches(hold.engageRunId, runRec->runId, hold.engageStep, runRec->run.step)", retry)
+        self.assertNotIn("runRec->run.step == hold.step", retry)
+        resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("hold.step, sameRun ? runRec->run.step : size_t(-1))", resume)
+
+    def test_retries_recheck_a_fight_the_run_let_go(self):
+        retry = body(ORDERS, "void RetryLiftedLeadEngagement(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("bool const combatLetGo = hold.leadOutOfFight && anyInCombat && run::CombatLetGoFor(bot->GetGUID());", retry)
+        self.assertIn("RunLeadEngageRetryAllowed(hold.leadOutOfFight, leadInCombat, anyInCombat, leadIdle, runLive, retreatOn,\n            combatLetGo, takenOver,", retry)
+        self.assertLess(retry.index("CombatLetGoFor"), retry.index("EngagePartyAttackerForLead"))
+        attempt = body(ORDERS, "bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(attempt.index("CombatLetGoFor"), attempt.index("PickPartyAttackersForLead"))
 
 
 if __name__ == "__main__":

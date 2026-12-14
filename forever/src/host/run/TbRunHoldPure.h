@@ -38,14 +38,31 @@ inline bool RunHoldLiftedInFightForLead(bool runHold, bool isRunLead, bool runLi
     return RunHoldLiftedForLead(runHold, isRunLead, runLive, inCombat, mobOnPartyMember) && !standHoldKept;
 }
 
+// The retreat at two dead moves the lead, out of the fight, back to the last stand with a run-owned order: that hold is the
+// retreat's own walk and must not lift mid-way. Its first order and its resend both leave the hold alone until the retreat ends.
+inline bool RunHoldKeptForRetreat(bool leadOutOfFight, bool retreatOn)
+{
+    return leadOutOfFight && retreatOn;
+}
+
+// Whether the run record is still the one, on the step, the lead was lifted out of the fight on: a hold placed on an earlier
+// step stays that step's order to restore, while the engagement belongs to the fight the lead lifted for (the plan can advance
+// a step on arrival while the hold stands).
+inline bool RunLeadEngageLiftMatches(std::uint32_t liftRunId, std::uint32_t runId, std::size_t liftStep, std::size_t step)
+{
+    return liftRunId == runId && liftStep == step;
+}
+
 // Whether the lead's autonomous engagement may run or retry: the lead is out of the fight and idle, the party is still in a
-// live run's fight, no newer movement order owns the bot and the retry budget is left. Facts shape: leadInCombat implies anyInCombat.
+// live run's fight, no retreat or let-go fight holds it, no newer movement order owns the bot and the retry budget is left.
+// Facts shape: leadInCombat implies anyInCombat.
 inline bool RunLeadEngageRetryAllowed(bool leadOutOfFight, bool leadInCombat, bool anyInCombat, bool leadIdle, bool runLive,
-    bool takenOver, std::uint8_t tries, std::uint8_t maxTries)
+    bool retreatOn, bool combatLetGo, bool takenOver, std::uint8_t tries, std::uint8_t maxTries)
 {
     if (leadInCombat && !anyInCombat)
         return false;
-    return leadOutOfFight && !leadInCombat && anyInCombat && leadIdle && runLive && !takenOver && tries < maxTries;
+    return leadOutOfFight && !leadInCombat && anyInCombat && leadIdle && runLive && !retreatOn && !combatLetGo && !takenOver &&
+        tries < maxTries;
 }
 
 // A party member counts in the lead's fight scans only alive, in the world, on the same Map object (a second copy of the dungeon
