@@ -152,7 +152,7 @@ first, and a `set` is validated for every target before the first value changes.
 | `.tb where <character>` | position, health, money, brain, strategies, target, cast-result counters |
 | `.tb go <bot> <dx> <dy>` / `.tb hop <bot> <dx> <dy>` | a bot without a master walks / is teleported that many yards east and north |
 | `.tb attack <bot>` | the spike's attack of the nearest hostile within 40 yd |
-| `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]` | test arena: moves a host bot to a free slot on GM Island, dismounts it, refills health and power, resets cooldowns and summons one to five temporary creatures in front of it (optionally at `level=`). The bot is resurrected, returned to where it stood and the slot freed when the fight ends; `[ARENA]` start and result lines go to the server log (`diag/arena/common.md`). Refuses `unknown-bot`, `no-creature`, `dead`, `in-combat`, `instance`, `busy` and `no-slot` |
+| `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]` / `.tb arena <bot> dummy [seconds=60] [level=63] [fightback=0\|1]` | test arena: moves a host bot to a free slot on GM Island, dismounts it, refills health and power, resets cooldowns and summons one to five temporary creatures in front of it (optionally at `level=`). With `dummy`, summons an unkillable training dummy at raid-boss armour for its level (default `seconds=60`, `level=63`, passive unless `fightback=1`), orders the bot onto it for the duration, logs `[BENCH] result` and per-spell `[BENCH] spell` lines (`dmg`, `dps`, `share`, `casts`, `hits`, `crits`, `misses`, `mana_spent`, `mana_regen`), and sends a short summary to the GM's chat. The bot is resurrected, returned to where it stood and the slot freed when the fight ends; `[ARENA]` start and result lines go to the server log (`diag/arena/common.md`). Refuses `unknown-bot`, `no-creature`, `dead`, `in-combat`, `instance`, `busy` and `no-slot` |
 | `.tb lootnear <bot>` | test helper: the bot takes every item it may take from dead creatures within 10 yd through the core's `Player::StoreLootItem` (the item-loot path and its hooks, without the engine) |
 | `.tb enter <character> <map id>` | what `Map::PlayerCannotEnter` says; a free bot is also refused (`map-cap`) once its map holds its kind's `TortoiseBots.Free.MaxPerMap` cap (dungeon 5, raids 10/20/40) |
 | `.tb cast <bot> <spell id>` | the core's own cast on the sender's target |
@@ -1039,7 +1039,7 @@ The config line, the loaded maps, one line per instance holding bots, one line p
 node it answers (`-` for WSG and for a start or garrison step), next to `move_age` so a live run can see whether the node a bot
 walks after keeps changing.
 ```
-bg: enabled=1 maps=wsg,ab,av,random fill=1 autonomous=0 min_per_team=5 av_min_per_team=10 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
+bg: enabled=1 maps=wsg,ab,av,random fill=1 autonomous=0 make_room=1 min_per_team=5 av_min_per_team=10 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
 bg maps: wsg map=489 list=2 enabled=1 stands=2 ab map=529 list=3 enabled=1 nodes=5 av map=30 list=1 enabled=1 nodes=15 random list=32 map=529 enabled=1 maps=489,529,30
 bg instance=3 list=2 map=wsg status=wait-join score=0-0 alliance=1h+5b horde=0h+6b
 bg bot=Mwarrior role=- objective=- map=wsg instance=3 team=alliance alive=1 move_age=2s why=- node=-
@@ -1059,7 +1059,7 @@ new arrived); a `since` below `oldest=` means the ring dropped events instead of
 `why=`: `match-over`, `max-minutes`, `master-gone`, `declined`, `ineligible` (`bound`/`run`/`left-pool`), `no-human`, `queue-timeout`,
 `unfillable` (the pool cannot reach the map's minimum per side), `max-bots` (the whole shortfall does not fit under
 `TortoiseBots.Bg.MaxBots`), `map-off` (the map was removed from the config and its queue slots
-drained), `logout`, `out`, `queue-end`, `port-failed:N`),
+drained), `make-room` (a free bot left or declined to make room for waiting real players), `logout`, `out`, `queue-end`, `port-failed:N`),
 and the later rounds' `role`, `objective`, `flag-pick|drop|return|capture`, `node assault|defend|occupied`, `fallback`.
 ```
 bg event seq=15 t=214 kind=queue bot=Mwarrior map=wsg team=alliance instance=0 flag=- node=- why=
@@ -1263,6 +1263,7 @@ Server-side diagnostics:
   `AiPlayerbot.CastEventWindowSeconds` (default 60), holding the number of casts the core accepted. A stance or form
   the bot already wears when its engine starts, or one the core casts for it, is counted too, so forms show in the
   report; removing a form is not a cast and is not counted. `tools/cast_coverage.py` counts them per class and spec.
+* `[REACTION] gcd` lines — with `AiPlayerbot.ReactionMetrics = 1`, logs one line per minute per active role (`tank`, `healer`, `dps`) to `tortoisebots` with `n`, `mean`, `max` and latency buckets (`b50`, `b100`, `b150`, `b250`, `b500`, `gt500` ms), counting out-of-combat and nothing-castable turns apart (`nocast`, `ooc`, `long`).
 
 ## Add-on hint (#46)
 

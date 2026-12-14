@@ -1410,6 +1410,20 @@ TortoiseBots.Bg.MaxBots = 50
 
 TortoiseBots.Bg.MaxMinutes = 45
 
+#
+#    TortoiseBots.Bg.MakeRoomForPlayers
+#        Description: Real players first in battlegrounds: when a real player (or a player-led group) waits uninvited in a
+#                     battleground queue and a running or waiting instance of that map and bracket has no physical room left on
+#                     their faction while free pool bots hold seats there, remove enough free bots (without Deserter) so the
+#                     player or group enters that match instead of waiting for a new instance. Pending invitations not yet
+#                     inside leave first, then the lowest score (honorable kills plus objectives), then the most recent joiner;
+#                     flag carriers, bots in combat and bots bound to or grouped with a player are never removed. A group
+#                     frees all of its seats or none. 0 = never evict a bot for a waiting player.
+#        Default:     1
+#
+
+TortoiseBots.Bg.MakeRoomForPlayers = 1
+
 #    --- Player commands: `.bot` ---
 #
 #    TortoiseBots.Player.Commands

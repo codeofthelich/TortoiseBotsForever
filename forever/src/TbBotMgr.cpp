@@ -2823,6 +2823,15 @@ void BotMgr::Update(uint32 diff)
         _actionCountsElapsedMs = 0;
         engine::DumpActionCounts();
     }
+
+    // Per-role GCD gap metrics every minute when AiPlayerbot.ReactionMetrics is enabled.
+    _reactionMetricsElapsedMs += diff;
+    if (_reactionMetricsElapsedMs >= 60u * 1000u)
+    {
+        _reactionMetricsElapsedMs = 0;
+        for (std::string const& line : engine::TakeReactionMetricLines())
+            TC_LOG_INFO("tortoisebots", "{}", line);
+    }
 }
 
 void BotMgr::TickQuestGroups(uint32 diff)

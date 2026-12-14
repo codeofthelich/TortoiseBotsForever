@@ -251,6 +251,9 @@ bool RaiseTrigger(Player* bot, char const* trigger, WorldPacket const& packet);
 // this writes the cumulative action_counts.csv rows. No-op without the engine or with the key off.
 void DumpActionCounts();
 
+// Per-role GCD gap lines (AiPlayerbot.ReactionMetrics) once a minute. Empty without the engine or with the key off.
+std::vector<std::string> TakeReactionMetricLines();
+
 struct BrainDeleter
 {
     void operator()(Brain* brain) const { Destroy(brain); }
