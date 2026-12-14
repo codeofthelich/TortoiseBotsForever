@@ -1643,8 +1643,8 @@ public:
     static bool HandleFlood(ChatHandler* handler, Optional<uint32> countArg, Tail args)
     {
         uint32 const count = countArg ? *countArg : 10;
-        if (!count || count > 50)
-            return Fail(handler, "usage: .tb flood [1-50] [destination].");
+        if (!count || count > 300)
+            return Fail(handler, "usage: .tb flood [1-300] [destination].");
 
         std::string destination;
         for (std::string const& word : WordsOf(args))
