@@ -5330,8 +5330,9 @@ static void TestReleasedSurfaceSwimmerIsNoRepullTarget()
     Run liquid = r;
     liquid.waterReleased[fish.guid].byReach = false;
     CHECK(!StalledReleaseHolds(liquid, f, fish));
-    // Full ticks: the ceiling releases the fish with no pause, and the grace's last tick runs the row on the quiet read
-    // with the host's record populated: it clears instead of pulling the fish again.
+    // The real release: the ceiling's own tick makes it (byReach) with no pause, and the row's end rule on the let-go
+    // read (the quiet view the grace passes to the step) clears the row with the host's record populated instead of
+    // pulling the fish again.
     Run row = Start(&plan);
     row.fighting = true;
     row.fightMs = kFightCapMs + 5000;
@@ -5344,14 +5345,19 @@ static void TestReleasedSurfaceSwimmerIsNoRepullTarget()
     mark.lastHealth = 1000;
     mark.reachOut = true; // its reach clock is the whole window old
     row.fightHp[fish.guid] = mark;
-    f.packClearRepulls = 3; // a hold left on the fish would pull it (pack left alive only with none)
-    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
-    for (std::uint32_t i = 0; i < graceTicks; ++i)
-        Tick(row, f);
-    CHECK(row.state == State::Running && row.step == 1);
+    Tick(row, f);
+    CHECK(row.state == State::Running && !row.ceilingPaused);
     CHECK(row.waterReleased.count(fish.guid) == 1 && row.waterReleased.at(fish.guid).byReach);
-    CHECK(row.note.find("pack cleared") != std::string::npos);
-    CHECK(row.note.find("out of the party's reach at the water's surface (released)") != std::string::npos);
+    Facts quiet = f;
+    quiet.anyInCombat = false;
+    quiet.leadInCombat = false;
+    quiet.packClearRepulls = 3; // a hold left on the fish would pull it (pack left alive only with none)
+    CHECK(FightStepEnd(row, quiet, plan.steps[0]) == FightEnd::Cleared);
+    CHECK(FightRecordNote(row, quiet).find("out of the party's reach at the water's surface (released)") != std::string::npos);
+    std::string order;
+    CHECK(!StepFightHoldTick(row, quiet, kTickMs, order));
+    CHECK(order.empty());
+    CHECK(row.step == 0); // the end rule is the caller's NextStep: this tick only proves it clears
 }
 
 static void TestHopPullLeavesTheDeepUnitsAlone()
