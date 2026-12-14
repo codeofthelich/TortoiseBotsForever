@@ -14490,7 +14490,9 @@ static void TestWipeReturnLandingInAFightTeleportsAgain_krom1()
     Facts base = WipeReturnSent(r, 0.0f);
     Facts fight = base;
     fight.leadX = 100.0f - 12.7f;
-    fight.anyInCombat = true;
+    // The lead bot's own fight: the run's whole-party fight block returns before the walk back, so a lead-only flag is
+    // what reaches the teleport's settle with a fight on (the party's anyInCombat would hold the tick earlier).
+    fight.leadInCombat = true;
     WipeReturnSettle(r, fight);
     CHECK(r.state == State::Running);
     if (!(!r.strandOn && r.strandDue))
@@ -14530,7 +14532,7 @@ static void TestWipeReturnCombatSettlesAreCapped_krom1()
     float const off = 100.0f - 12.7f;
     Facts fight = base;
     fight.leadX = off;
-    fight.anyInCombat = true;
+    fight.leadInCombat = true;
     WipeReturnSettle(r, fight);
     CHECK(r.strandCombatSettles == 1 && r.strandTries == 0 && r.state == State::Running);
     for (int i = 0; i < 2; ++i) // the second and third landings in the fight are combat settles too
@@ -14592,7 +14594,7 @@ static void TestWipeReturnGraveyardFightLandingIsCounted_krom1()
     r.wipeFightBeforeUp = false;
     Facts fight = base;
     fight.leadX = 90.0f - 25.0f;
-    fight.anyInCombat = true;
+    fight.leadInCombat = true;
     fight.engagedRead = true;
     fight.engagedUnits = {Unit(501, 9999, 5)};
     WipeReturnSettle(r, fight);
