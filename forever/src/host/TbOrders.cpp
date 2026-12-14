@@ -869,6 +869,7 @@ struct LiftedRunHold
     size_t step = size_t(-1);           // the run's step when the hold was placed
     uint32 losSerial = 0;               // the sight pull's move number that placed it (0: no sight-pull hold)
     bool lifted = false;                // a fight lifted it; ResumeLiftedRunHold puts it back or drops it
+    bool leadOutOfFight = false;        // the lift came from the run lead out of the fight; Resume waits for the party's fight too
     uint32 epoch = 0;                   // the bot's movement epoch right after the lift (PlayerbotAI::MovementEpoch): a newer movement edit changes it
 };
 
@@ -1063,7 +1064,8 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     bool const isRunLead = runRec && runRec->leader == bot->GetGUID();
     bool const mobOnPartyMember = inCombat ? MobsOnPartyMember(bot, ai) : isRunLead && MobsOnPartyMemberOf(bot);
     // #858: a fight the party lets go (units it cannot attack only) is no reason to move the held bot; it holds until the flags drop.
-    bool const combatLetGo = inCombat && run::CombatLetGoFor(bot->GetGUID());
+    // The lead out of the fight is held by the same rule: a let-go fight must not send it at units the party cannot attack.
+    bool const combatLetGo = (inCombat || isRunLead) && run::CombatLetGoFor(bot->GetGUID());
     if (!run::RunHoldLiftedForLead(true, isRunLead, inCombat, mobOnPartyMember) || combatLetGo)
         return;
     // The sight pull's move and hold (AiPlayerbot.DungeonRunLosPull): the tank stays at the point it hid at until the run's own release
@@ -1097,14 +1099,19 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     // fight, and would walk the lead toward its commander mid-pull. Out of the fight ResumeLiftedRunHold puts the run's hold back.
     // A run that has ended (its final stay) hands the bot back to its own movement at once, as the release always has.
     bool const restoreDefault = run::RunHoldRestoresDefault(runActive, inCombat);
+    bool const leadOutOfFight = !inCombat && isRunLead;
     if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
+    {
         hold->second.lifted = true;
+        hold->second.leadOutOfFight = leadOutOfFight;
+    }
     else if (!restoreDefault)
     {
         // A hold with no order behind it (a rescue before its queued stay ran): remember the lift itself, so the bot gets a
         // movement mode back once the fight is over.
         LiftedRunHold none;
         none.lifted = true;
+        none.leadOutOfFight = leadOutOfFight;
         if (runRec)
         {
             none.runId = runRec->runId;
@@ -1116,7 +1123,6 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     // The generation the lift left: only a movement edit after this one takes the deferred restore away from the run (ReleaseSightHold).
     if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
         hold->second.epoch = ai->MovementEpoch();
-    bool const leadOutOfFight = !inCombat && isRunLead;
     if (leadOutOfFight)
         sLog.outString("TortoiseBots: %s's run hold lifts (a mob is on a party member; the lead was out of the fight)", bot->GetName().c_str());
     else
@@ -1145,6 +1151,10 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
         return;
     // The fight decides when the hold comes back; a dead or teleporting bot gets it when it is back.
     if (!bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInCombat())
+        return;
+    // A lead lifted out of the fight waits for its party's fight too: re-issuing the hold while LiftRunHoldInFight's own
+    // GroupMemberInCombat gate still holds would lift and resume it every tick.
+    if (found->second.lifted && found->second.leadOutOfFight && GroupMemberInCombat(bot))
         return;
     if (!found->second.lifted)
     {

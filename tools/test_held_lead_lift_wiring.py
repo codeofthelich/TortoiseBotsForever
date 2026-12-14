@@ -59,6 +59,27 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         self.assertIn("return runHold && mobOnPartyMember && (inCombat || isRunLead);", PURE)
         self.assertIn("inline bool RunHoldLiftedInFightForLead(bool runHold, bool isRunLead, bool inCombat, bool mobOnPartyMember, bool standHoldKept)", PURE)
 
+    def test_a_lead_lifted_out_of_the_fight_waits_for_the_party_s_fight_to_end(self):
+        self.assertIn("bool leadOutOfFight = false;", ORDERS)
+        lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("bool const leadOutOfFight = !inCombat && isRunLead;", lift)
+        self.assertIn("hold->second.lifted = true;", lift)
+        self.assertIn("hold->second.leadOutOfFight = leadOutOfFight;", lift)
+        self.assertIn("none.leadOutOfFight = leadOutOfFight;", lift)
+        # The resume waits on the same party-fight read the lift used, before it drops or re-issues the hold.
+        resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
+        gate = "found->second.lifted && found->second.leadOutOfFight && GroupMemberInCombat(bot)"
+        self.assertIn(gate, resume)
+        self.assertLess(resume.index(gate), resume.index("RunHolds().erase(found)"))
+        self.assertLess(resume.index(gate), resume.index("h3::QueueOrder"))
+
+    def test_a_let_go_fight_keeps_the_lead_held_off_the_stand(self):
+        lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
+        self.assertNotIn("inCombat && run::CombatLetGoFor", lift)
+        self.assertIn("(inCombat || isRunLead) && run::CombatLetGoFor(bot->GetGUID())", lift)
+        self.assertLess(lift.index("CombatLetGoFor"), lift.index("RunHoldLiftedForLead(true"))
+        self.assertLess(lift.index("CombatLetGoFor"), lift.index("PickPartyAttackerForLead"))
+
 
 if __name__ == "__main__":
     unittest.main()
