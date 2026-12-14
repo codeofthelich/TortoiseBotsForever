@@ -26990,7 +26990,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         }
         // A Pull falls through to the gate below (an unanswered row's unit in shot is shot, never paused); a plain pull or
         // a resumed row's spent gate is off, as its answer promised: the next pull is the plain pull.
-        if (verdict.verdict == StandPullVerdict::PlainPull && !r.standPullNoWalkAsked)
+        // An own formation still alive out of sight owns the rest of the wait (StandPullAwayWait): its pause or known
+        // unit must not become the plain pull this gate decision would answer.
+        if (verdict.verdict == StandPullVerdict::PlainPull && !r.standPullNoWalkAsked && f.standPullOwnAlive.empty())
             MarkStandPullSpent(r);
         if (verdict.verdict != StandPullVerdict::Pull || r.standPullNoWalkAsked)
             return nullptr;
