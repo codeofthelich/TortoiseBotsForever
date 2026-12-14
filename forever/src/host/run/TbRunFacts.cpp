@@ -2246,9 +2246,16 @@ public:
     {
         for (StepPackSpawn const& row : _packSpawnRows)
         {
+            // The spawn's own creature_addon path, as the core reads it for the spawn (the template's addon is no
+            // spawn's own path): the row's pack walker is named as on its path in the cleared note, and a later
+            // wait_clear names it, not its spawn.
+            CreatureAddon const* const addon = sObjectMgr->GetCreatureAddon(row.spawnId);
             DungeonRun::PackSpawnFact fact;
             if (ReadSpawnFact(row, fact))
+            {
+                fact.walksPath = addon && addon->PathId;
                 out.push_back(fact);
+            }
         }
         return !out.empty();
     }
@@ -2370,9 +2377,12 @@ public:
     }
 
     // wait_clear: its guard spawns by spawn id (the constructor listed them). A spawn that walks its own waypoint path
-    // (the spawn's own creature_addon PathId != 0) leaves the row as it walks and guards nothing (walksPath: the policy's
-    // WaitClearSpawnHolds leaves it out), but it is still listed: the wait finishes it when it runs (#946,
-    // GuardFleeFinishable). Every other movement type, a follower of a waypoint leader included, stays bound to its spawn.
+    // (the spawn's own creature_addon PathId != 0) is flagged walksPath: as the pull row's own pack unit (role "pack") it
+    // holds the wait until it dies, or the wait's timeout pauses the run (WaitClearSpawnHolds); one found only by the
+    // radius scan (role "") holds nothing. Either way it is listed, so the wait may finish it when it runs (#946,
+    // GuardFleeFinishable). A pack walker the map cannot read (out on its path in a grid the map has unloaded) is listed
+    // unread: not read is not cleared, so it holds too (#1043). Every other movement type, a follower of a waypoint
+    // leader included, stays bound to its spawn.
     bool WaitClearSpawns(ai::PlanStep const& /*step*/, std::vector<DungeonRun::PackSpawnFact>& out) override
     {
         for (StepPackSpawn const& row : _waitRows)
@@ -2413,6 +2423,11 @@ public:
                                         ++fact.othersNear;
                             }
                         }
+                out.push_back(fact);
+            }
+            else if (row.role == "pack" && addon && addon->PathId)
+            {
+                fact.unread = fact.walksPath = true;
                 out.push_back(fact);
             }
         }

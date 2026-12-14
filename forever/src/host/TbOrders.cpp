@@ -26,6 +26,8 @@
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
 #include "host/TbAutogear.h"
+#include "host/TbAutoFood.h"
+#include "host/TbAutoFoodPure.h"
 #include "host/TbTalents.h"   // #927: a spec word re-spends the talents (talents::RespecForSpec)
 #include "host/TbOrdersApi.h"
 #include "host/TbLuaBotsOrdersPure.h"
@@ -1805,6 +1807,17 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
             return "ok";
         if (!bot->IsAlive())
             return "fail:rest-dead";
+        // maro-restcap-1209: a run member is stocked from the vendor ration ladder (food, and water for mana users) when it runs low,
+        // so the run's rest drinks instead of regenerating (TortoiseBots.AutoFood; the pool, free and hire paths are unchanged).
+        // Only while the run is live: an ended record stays in the table for `status` and `events`, and a manual rest after it is
+        // no run rest.
+        run::RunRec* const restRec = RunOf(bot);
+        bool const inActiveRun = restRec && !run::Ended(*restRec);
+        if (autofood::RunRestStocksRations(autofood::Enabled(), inActiveRun, needMana, needHealth))
+        {
+            autofood::RunRestRations const rations = autofood::RunRestWants(needMana, needHealth);
+            autofood::StockRations(bot, true, "dungeon-run rest", rations.food, rations.drink, false);
+        }
         ai::Value<bool>* restToFull = ai->GetAiObjectContext()->GetValue<bool>("rest to full");
         if (restToFull)
             restToFull->Set(true);
