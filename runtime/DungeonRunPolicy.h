@@ -13690,6 +13690,7 @@ inline std::size_t OpenUnits(const Run& r, const Facts& f);
 // The runner leash's rules, read by the pull guards too (their definitions sit with the step's fight record).
 inline float StepFightLeashYd(const Run& r, const Facts& f, float x, float y, float z);
 inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u);
+inline bool RunnerOutOfThisFightsReach(const Run& r, const Facts& f, const UnitFact& u);
 inline bool BossDownEvidence(const Run& r, const Facts& f);
 inline bool PlanBossEntry(const Run& r, std::uint32_t entry);
 inline bool LinkedDeathMemberEntry(const Run& r, const Facts& f, std::uint32_t entry); // below (the straggler pull's rule)
@@ -15307,8 +15308,9 @@ inline const UnitFact* PickPull(const Run& r, const Facts& f, const std::vector<
 // but a boss step a unit the group cannot attack (UnitFact::attackable) does
 // not: it is never pulled, so the step would wait on it to its idle ceiling. A
 // boss step keeps waiting on its boss while it cannot be attacked yet. A runner
-// past the leash counts no more: it is no pull and no wait
-// (UnitRunnerBeyondLeash).
+// past this fight's leash counts no more: it is no pull and no wait
+// (RunnerOutOfThisFightsReach: a released runner only while it is that far from
+// this fight too).
 inline std::size_t OpenUnits(const Run& r, const Facts& f)
 {
     const PlanStep* const s = Current(r);
@@ -15316,7 +15318,7 @@ inline std::size_t OpenUnits(const Run& r, const Facts& f)
     std::size_t n = 0;
     for (const UnitFact& u : f.units)
         if (u.hostile && (u.attackable || boss) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid) &&
-            !UnitRunnerBeyondLeash(r, f, u))
+            !RunnerOutOfThisFightsReach(r, f, u))
             ++n;
     return n;
 }
@@ -15373,6 +15375,16 @@ inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& 
     if (r.fledPaused.count(u.guid))
         return true;
     return r.stepFightFled.count(u.guid) && u.hostile && u.attackable && UnitAtFleeHealth(u);
+}
+
+// OpenUnits' runner rule: a runner counts no more while it stands beyond the leash of the fight being run here. A
+// released runner (Run::fledReleased) is out of the count only while it is that far from this fight too: read back
+// inside it, it can be fought from here (the release still keeps it off every pull, ReleasedRunnerBeyondLeash).
+inline bool RunnerOutOfThisFightsReach(const Run& r, const Facts& f, const UnitFact& u)
+{
+    if (!ReleasedRunnerBeyondLeash(r, f, u))
+        return UnitRunnerBeyondLeash(r, f, u);
+    return StepFightLeashYd(r, f, u.x, u.y, u.z) > kFleeFinishLeashYd;
 }
 
 // Whether a unit may be pulled or crowd-controlled now (PickPull's rules).
@@ -15521,9 +15533,25 @@ inline void DropRunnerCc(Run& r, std::uint64_t guid)
 
 // The released runners' crowd-control clears, one order a tick (the glue runs one): a bot's assigned mark would pick
 // the runner up again at any range when it comes back into sight (CcTargetValue takes an assigned mark at any range).
+// A bot the run marked again after the release keeps its new hold: the host's clear resets the bot's `rti cc` whatever
+// unit it holds now (DoCcClear), so a queued clear for its released runner would wipe the hold the run believes in.
+// Such a clear goes without an order.
 inline void RunnerCcClearTick(Run& r, std::string& order)
 {
     if (!order.empty() || r.ccClearDue.empty())
+        return;
+    for (auto it = r.ccClearDue.begin(); it != r.ccClearDue.end();)
+    {
+        bool held = false;
+        for (auto const& h : r.ccHolds)
+            if (h.second.bot == it->second.bot)
+            {
+                held = true;
+                break;
+            }
+        it = held ? r.ccClearDue.erase(it) : std::next(it);
+    }
+    if (r.ccClearDue.empty())
         return;
     auto const it = std::min_element(r.ccClearDue.begin(), r.ccClearDue.end(),
         [](std::pair<std::uint64_t const, Run::CcHold> const& a, std::pair<std::uint64_t const, Run::CcHold> const& b)

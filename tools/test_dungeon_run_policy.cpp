@@ -43482,6 +43482,62 @@ static void TestReleasedRunnerDropsItsCrowdControlHold()
     }
 }
 
+// A bot the run marks again after its runner was released keeps that new hold: the host's `cc clear` resets the bot's
+// own `rti cc` whatever target it holds now (DoCcClear), so the queued clear for the released runner must not go out.
+static void TestReleasedRunnerClearLeavesANewHoldAlone()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    r.ccHolds[0x101] = Run::CcHold{"Magey", "moon", CcFamily::Polymorph, true};
+    DropRunnerCc(r, 0x101);
+    CHECK(!r.ccHolds.count(0x101) && r.ccClearDue.count(0x101));
+    // The same bot marked again on the drop's tick: the clear for its released runner is no order, and the new hold stays.
+    CcPick pick;
+    pick.bot = "Magey";
+    pick.mark = "circle";
+    pick.family = CcFamily::Polymorph;
+    pick.autoOrder = true;
+    RegisterCcOrder(r, pick, 0x303);
+    std::string order;
+    RunnerCcClearTick(r, order);
+    CHECK(order.empty());
+    CHECK(!r.ccClearDue.count(0x101) && r.ccHolds.count(0x303) && r.ccHolds[0x303].bot == "Magey");
+    // A released runner's clear for a bot the run has not marked again still goes out: the rule is the bot's, not the queue's.
+    r.ccClearDue[0x404] = Run::CcHold{"Roguey", "star", CcFamily::Sap, true};
+    RunnerCcClearTick(r, order);
+    CHECK(order == "cc clear Roguey star " + std::to_string(static_cast<std::uint64_t>(0x404)));
+    CHECK(r.ccClearDue.empty() && r.ccHolds.count(0x303));
+}
+
+// A released runner read back inside this fight's leash still holds the row open: OpenUnits' runner exclusion takes it
+// out only while it also stands beyond this fight's leash, so a row is never called clear with the runner near the
+// party, where it can join the fight (the release keeps it off the pulls either way).
+static void TestReleasedRunnerInsideTheFightLeashStillHoldsTheRowOpen()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    r.fledReleased[0x101] = Run::FledRelease{150.0f, 0.0f, 0.0f};
+    Facts f = Party(0);
+    UnitFact near = Unit(0x101, 6212, 20.0f);
+    near.x = 20.0f;
+    f.units = {near};
+    CHECK(ReleasedRunnerBeyondLeash(r, f, near)); // still far from where it ran
+    CHECK(OpenUnits(r, f) == 1);                  // ... but inside this fight's leash: the row still has it
+    CHECK(!Pullable(r, f, near));                 // the release keeps it off the pulls at any distance
+    UnitFact far = Unit(0x101, 6212, 60.0f);
+    far.x = 60.0f;
+    f.units = {far};
+    CHECK(ReleasedRunnerBeyondLeash(r, f, far));
+    CHECK(OpenUnits(r, f) == 0); // beyond this fight's leash as well: no open unit
+    CHECK(!Pullable(r, f, far));
+}
+
 // A combat tick that reads the runner alive is a sighting like any other: it resets the unread clock (Run::fledUnreadMs)
 // before the combat branch returns. Coming into that fight 59 s short of the let-go, the party leaves it with the full
 // 60 s still to run, never releasing a survivor the fight just confirmed.
@@ -78274,6 +78330,8 @@ int main()
     TestReturningRunnerAtLowHealthDrawsNoPull();
     TestReleasedRunnerIsNoUnitOfTheNextRow();
     TestReleasedRunnerDropsItsCrowdControlHold();
+    TestReleasedRunnerClearLeavesANewHoldAlone();
+    TestReleasedRunnerInsideTheFightLeashStillHoldsTheRowOpen();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();
     TestWalkFloorRestsBeforeAMoveStep();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();
