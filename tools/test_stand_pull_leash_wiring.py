@@ -557,7 +557,7 @@ class PullWindowWiringTest(unittest.TestCase):
         point_path = dispatch.index("std::vector<G3D::Vector3> pointPath =")
         self.assertGreater(guard, point_path)
         self.assertGreater(guard, dispatch.index("bot->UpdateAllowedPositionZ(p.x, p.y, p.z);"))
-        launch = dispatch.index("mm.MovePoint(path.back().GetMapId(), pointPath.back().x")
+        launch = dispatch.index("mm.Add(new DispatchedPathPointGenerator(path.back().GetMapId(), pointPath.back().x")
         self.assertLess(guard, launch)
         self.assertLess(guard, dispatch.index("init.MovebyPath(pointPath);"))
         block = dispatch[guard:launch]

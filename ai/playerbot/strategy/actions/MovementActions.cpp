@@ -23,6 +23,7 @@
 #include "playerbot/strategy/values/Stances.h"
 #include "ChaseMovementGenerator.h"
 #include "FollowMovementGenerator.h"
+#include "PointMovementGenerator.h"
 #include "MoveSplineInit.h"
 #include "MoveSpline.h"
 #include "playerbot/TravelMgr.h"
@@ -714,6 +715,53 @@ void MovementAction::CreateWp(Player* wpOwner, float x, float y, float z, float 
         wpCreature->SetObjectScale(0.5f);
 }
 
+// The module launches its checked path spline itself; the point generator under it is only the
+// "walk in flight" marker (POINT_MOTION_TYPE, speed-change re-path on Update). The core
+// PointMovementGenerator launches its own path from Initialize() on the next MotionMaster::Update,
+// which stops the live player spline (PlayerSideUnit Stop) and replaces the module's checked route
+// with the core pathfinder's. Reuse the spline already flying to the same destination; anything
+// else (a reset after an interruption, a different spline) falls back to the core behaviour.
+class DispatchedPathPointGenerator : public PointMovementGenerator
+{
+public:
+    DispatchedPathPointGenerator(uint32 id, float x, float y, float z, MovementWalkRunSpeedSelectionMode mode)
+        : PointMovementGenerator(id, x, y, z, true, {}, {}, nullptr, nullptr, mode), _x(x), _y(y), _z(z) { }
+
+    bool Initialize(Unit* owner) override
+    {
+        if (!owner->movespline->Finalized())
+        {
+            G3D::Vector3 const& dest = owner->movespline->FinalDestination();
+            float const dx = dest.x - _x;
+            float const dy = dest.y - _y;
+            float const dz = dest.z - _z;
+            if (dx * dx + dy * dy + dz * dz < 0.01f)
+            {
+                RemoveFlag(MOVEMENTGENERATOR_FLAG_INITIALIZATION_PENDING | MOVEMENTGENERATOR_FLAG_TRANSITORY | MOVEMENTGENERATOR_FLAG_DEACTIVATED);
+                AddFlag(MOVEMENTGENERATOR_FLAG_INITIALIZED);
+                if (owner->HasUnitState(UNIT_STATE_NOT_MOVE) || owner->IsMovementPreventedByCasting())
+                {
+                    AddFlag(MOVEMENTGENERATOR_FLAG_INTERRUPTED);
+                    owner->StopMoving();
+                    return true;
+                }
+                owner->AddUnitState(UNIT_STATE_ROAMING_MOVE);
+                return true;
+            }
+            // Debug: another spline is still flying to a different destination, so the core point generator will
+            // stop it and launch its own path (the override this helper exists to avoid). The gap says how far off.
+            if (Player* bot = owner->ToPlayer())
+                if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot))
+                    sPlayerbotAIConfig.logEvent(botAi, "WalkSplineRelaunch", std::to_string((int)std::sqrt(dx * dx + dy * dy + dz * dz)),
+                        std::to_string((int)(bot->movespline->timeRemaining())));
+        }
+        return PointMovementGenerator::Initialize(owner);
+    }
+
+private:
+    float _x, _y, _z;
+};
+
 bool MovementAction::isPossible()
 {
     return ai->CanMove();
@@ -803,8 +851,8 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
             p.z = navZ;
     }
 
-    bot->GetMotionMaster()->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ, true, {}, {},
-        walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun);
+    bot->GetMotionMaster()->Add(new DispatchedPathPointGenerator(endPos.GetMapId(), reachedX, reachedY, reachedZ,
+        walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun));
     Movement::MoveSplineInit init(bot);
     init.MovebyPath(pointPath);
     init.SetWalk(walk);
@@ -1802,8 +1850,9 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // in the core when the speed changes. Created only here, after the magma
     // verdict, so a refused endpoint never reaches a generator and the one
     // created keeps any dry navmesh z the check restored.
-    mm.MovePoint(path.back().GetMapId(), pointPath.back().x, pointPath.back().y, pointPath.back().z, true, {}, {},
-        (moveMode == FORCED_MOVEMENT_WALK) ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun);
+    mm.Add(new DispatchedPathPointGenerator(path.back().GetMapId(), pointPath.back().x, pointPath.back().y,
+        pointPath.back().z,
+        (moveMode == FORCED_MOVEMENT_WALK) ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun));
 
     Movement::MoveSplineInit init(bot);
     init.MovebyPath(pointPath);
@@ -1819,11 +1868,13 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
     if (ai::StandPullPlayerOrdered(ai, leashOrderedTarget))
         ai::StandLeashRouteForget(bot);
+    dispatchMove.splineId = bot->movespline->GetId();
     // The spline keeps walking server-side; wake the next turn a margin
     // BEFORE this leg ends so the travel action can chain the next leg in
     // the same Execute instead of standing still until a fresh turn.
     float const chainMarginDist = static_cast<float>(TRAVEL_LEG_CHAIN_REMAIN_MS) / 1000.0f * bot->GetSpeed(MOVE_RUN);
-    float const chainWait = size > chainMarginDist ? size - chainMarginDist : 0.0f;
+    // A leg shorter than the margin waits for its whole walk instead of waking at once in the tail window.
+    float const chainWait = size > chainMarginDist ? size - chainMarginDist : size;
     WaitForReach(chainWait);
     return true;
 }

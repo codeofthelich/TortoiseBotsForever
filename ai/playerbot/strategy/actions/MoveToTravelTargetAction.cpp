@@ -599,8 +599,14 @@ bool MoveToTravelTargetAction::TravelLegChainDue(PlayerbotAI* ai, Player* bot)
             return false;
 
     Movement::MoveSpline const& spline = *bot->movespline;
-    // The core does not keep the spline's name, so no leg is recognised as the action's own.
-    return TravelLegChainDecide(false, spline.timePassed(), spline.Initialized(), spline.Finalized())
+    if (!spline.Initialized() || spline.Finalized())
+        return false;
+    // A short leg cannot chain: every new dispatch to the same destination would still have <= 1.5 s left, so the
+    // action would chain again next turn (every ~100 ms) and replace the spline non-stop until arrival.
+    if (spline.Duration() <= 2 * TRAVEL_LEG_CHAIN_REMAIN_MS)
+        return false;
+    bool const ownLeg = lastMove.splineId != 0 && spline.GetId() == lastMove.splineId;
+    return TravelLegChainDecide(ownLeg, spline.timeRemaining(), spline.Initialized(), spline.Finalized())
         == TravelLegChainVerdict::Chain;
 }
 
@@ -1620,7 +1626,15 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         return true;
 
     TravelNodeMap::LastRouteFail().clear();
+    bool const wasMoving = bot->isMoving();
+    int32 const remainBefore = (bot->movespline && bot->movespline->Initialized() && !bot->movespline->Finalized())
+        ? bot->movespline->timeRemaining() : -1;
     bool canMove = MoveTo(mapId, x, y, z, false, false, false, false, "move_travel");
+    // Debug for the walk stutter: a travel move dispatched while the previous spline was still walking. Remaining
+    // <= 1500 ms is the intended tail chain; anything larger is the old mid-walk re-dispatch that made a mini-step.
+    if (canMove && wasMoving)
+        sPlayerbotAIConfig.logEvent(ai, "TravelMidWalk", purpose,
+            "remain=" + std::to_string(remainBefore) + " dist=" + std::to_string((int)botLocation.distance(location)));
 
     // A move that reports success while the bot does not displace (a spline
     // launched into geometry, a collapsed shortcut) fills the failure budget
@@ -1871,9 +1885,11 @@ bool MoveToTravelTargetAction::isUseful()
     // realm). Pure walk legs only: the helper refuses combat, flight paths,
     // mounts, swimming, transports, dungeon and group-wait moves.
     bool const legChainDue = bot->isMoving() && TravelLegChainDue(ai, bot);
-    if (MEM_AI_VALUE(WorldPosition, "current position")->LastChangeDelay() < 10)
-        if (bot->isMoving() && !legChainDue)
-            return false;
+    // Never re-dispatch a travel leg mid-walk: a new dispatch makes the core stop the live player spline and
+    // relaunch, which read as a little step every MaxWaitForMove. The previous guard checked a position timestamp
+    // that only moves once a minute (CurrentPositionValue.minChangeInterval = 60), so it stopped protecting after 10 s.
+    if (bot->isMoving() && !legChainDue)
+        return false;
 
     if (!AI_VALUE(bool, "can move around"))
         return false;
