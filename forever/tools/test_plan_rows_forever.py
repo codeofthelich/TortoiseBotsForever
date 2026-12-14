@@ -8049,8 +8049,8 @@ def test_hall_of_thanes_magmatus_stands_r2():
     if not os.path.exists(path):
         return [f'{HOT_MAGMATUS_R2} is missing']
     text = open(path, encoding='utf-8').read()
-    rows, units = final_plan('hall_of_thanes')
-    old, old_units = final_plan('hall_of_thanes', skip='magmatus_stands_r2')
+    rows, units = final_plan('hall_of_thanes', skip='north_room_r3')
+    old, old_units = final_plan('hall_of_thanes', skip=('magmatus_stands_r2', 'north_room_r3'))
 
     counts = header_counts(path, 'hall_of_thanes')
     pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
@@ -8252,6 +8252,149 @@ def test_hall_of_thanes_magmatus_stands_r2():
         for p in problems:
             print('   ', p)
         for k in sorted(k for k in rows if k[0] == 1 and 12 <= k[1] <= 33):
+            r = rows[k]
+            print('   ', k, r['kind'], r['entry'], r['x'], r['y'], r['z'], r['radius'],
+                  r['flags'], r['param'], repr(r['entries']))
+    return problems
+
+
+HOT_NORTH_R3 = '2026_12_14_91_tortoisebots_plan_hall_of_thanes_north_room_r3.sql'
+HOT_NORTH_R3_A = (26.500, 33.000)
+HOT_NORTH_R3_B = (22.000, 64.000)
+
+
+def test_hall_of_thanes_north_room_r3():
+    """The Hall of Thanes leg 0 before pull group 14 after the full run hall-full1-2115: the party was held on the z 500
+    hall while the tank pulled the north room below, and the fight tether walked the healer, mage and hunter off the
+    hall's north edge into the off-mesh pit. Two move rows (M_A at the west ramp's head, M_B on the north-room floor)
+    put the whole party on the north-room floor before pull groups 14-17; leg 0 seq 15-21 move to seq 17-23."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', HOT_NORTH_R3)
+    if not os.path.exists(path):
+        return [f'{HOT_NORTH_R3} is missing']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('hall_of_thanes')
+    old, old_units = final_plan('hall_of_thanes', skip='north_room_r3')
+
+    counts = header_counts(path, 'hall_of_thanes')
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    if counts != (5, 78, 59, 117):
+        problems.append(f'the header count line reads {counts}, want (5, 78, 59, 117)')
+    if (len(rows), pulls, len(units)) != (78, 59, 117):
+        problems.append(f'the plan has {len(rows)} steps, {pulls} pulls, {len(units)} units, want 78/59/117')
+
+    for k in sorted(set(old) | set(rows)):
+        if k[0] == 0 and 15 <= k[1] <= 23:
+            continue
+        if old.get(k) != rows.get(k):
+            problems.append(f'row {k} changed outside leg 0 seq 15-23')
+    if sorted(k[1] for k in rows if k[0] == 0) != list(range(24)):
+        problems.append('leg 0 is not seq 0-23')
+    if sorted(k[1] for k in old if k[0] == 0) != list(range(22)):
+        problems.append('the plan without the migration is not leg 0 seq 0-21')
+
+    for old_seq in range(15, 22):
+        new_seq = old_seq + 2
+        o, nk = (0, old_seq), (0, new_seq)
+        if o not in old or nk not in rows:
+            problems.append(f'leg 0 seq {old_seq} -> {new_seq} is missing')
+            continue
+        a, b = old[o], rows[nk]
+        for col in ('kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment'):
+            if a.get(col) != b.get(col):
+                problems.append(f'leg 0 seq {old_seq} -> {new_seq} changed {col}: {a.get(col)!r} -> {b.get(col)!r}')
+
+    for seq, want, label in ((15, HOT_NORTH_R3_A, 'M_A'), (16, HOT_NORTH_R3_B, 'M_B')):
+        r = rows.get((0, seq))
+        if r is None:
+            problems.append(f'new row (0,{seq}) is missing')
+            continue
+        if r['kind'] != 'move' or (float(r['x']), float(r['y'])) != want:
+            problems.append(f'new row (0,{seq}) is {r["kind"]} {r["x"]} {r["y"]}, want move at {label} {want[0]} {want[1]}')
+        if (int(r['flags']), int(r['param']), float(r['radius']), r['entries']) != (0, 0, 0.0, ''):
+            problems.append(f'new row (0,{seq}) is flags {r["flags"]} param {r["param"]} radius {r["radius"]} '
+                            f'entries {r["entries"]!r}, want 0/0/0/empty')
+        if any(int(u['leg']) == 0 and int(u['seq']) == seq for u in units):
+            problems.append(f'new row (0,{seq}) has unit rows')
+
+    ukey = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    expected_units = []
+    for u in old_units:
+        d = dict(u)
+        if int(d['leg']) == 0 and 15 <= int(d['seq']) <= 21:
+            d['seq'] = int(d['seq']) + 2
+        expected_units.append(d)
+
+    def unit_tuple(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), float(u['x']), float(u['y']),
+                float(u['z']), str(u['role']))
+
+    if sorted(map(unit_tuple, expected_units)) != sorted(map(unit_tuple, units)):
+        problems.append('the unit rows do not follow their steps unchanged (9 leg 0 unit rows)')
+
+    a_row, b_row = rows.get((0, 15)), rows.get((0, 16))
+    if a_row is not None and b_row is not None:
+        ax, ay = float(a_row['x']), float(a_row['y'])
+        bx, by = float(b_row['x']), float(b_row['y'])
+        d_a = math.dist((ax, ay), (25.3, 52.0))
+        d_b = math.dist((bx, by), (24.8, 60.3))
+        print(f'  M_A {ax:.3f} {ay:.3f} -> ramp point (25.3, 52.0): {d_a:.2f} yd (want <= 20.0)')
+        print(f'  M_B {bx:.3f} {by:.3f} -> ramp foot (24.8, 60.3): {d_b:.2f} yd (want <= 6.0)')
+        if ax > 31.0 or ay > 40.0:
+            problems.append(f'M_A is at {ax:.3f} {ay:.3f}, want x <= 31.0 and y <= 40.0')
+        if bx > 31.0 or by < 60.0:
+            problems.append(f'M_B is at {bx:.3f} {by:.3f}, want x <= 31.0 and y >= 60.0')
+        if d_a > 20.0:
+            problems.append(f'M_A is {d_a:.2f} yd from the ramp point (25.3, 52.0), want <= 20.0')
+        if d_b > 6.0:
+            problems.append(f'M_B is {d_b:.2f} yd from the ramp foot (24.8, 60.3), want <= 6.0')
+
+    old_errors = PC.clearance_errors(old, old_units, 3065, scope=PC.scope_rows((0, 0, 21)))
+    new_errors = PC.clearance_errors(rows, units, 3065, scope=PC.scope_rows((0, 0, 23)))
+    print(f'  plan_clearance: old {len(old_errors)} errors, new {len(new_errors)} errors (want 31 / 32)')
+    if len(old_errors) != 31 or len(new_errors) != 32:
+        problems.append(f'plan_clearance errors are {len(old_errors)} / {len(new_errors)}, want 31 / 32')
+
+    def remap_old(e):
+        m = re.match(r'^leg 0 seq (\d+) ', e)
+        if m and int(m.group(1)) >= 15:
+            return f'leg 0 seq {int(m.group(1)) + 2} ' + e[m.end():]
+        return e
+
+    old_mapped = {remap_old(e) for e in old_errors}
+    accepted = (
+        re.compile(r'^leg 0 seq 15 walk: .* from the living 4075 21400004 \('),
+        re.compile(r'^leg 0 seq 16 walk: .* from the living 4075 21400004 \('),
+    )
+    for e in sorted(set(new_errors) - old_mapped):
+        ok = any(rx.search(e) for rx in accepted)
+        print(f'  new plan_clearance error ({"accepted" if ok else "OTHER"}): {e}')
+        if not ok:
+            problems.append(f'new plan_clearance error: {e}')
+
+    applied_rows, applied_units = apply_migration(old, old_units, text, 'hall_of_thanes')
+    if applied_rows != rows or sorted(applied_units, key=ukey) != sorted(units, key=ukey):
+        problems.append('the migration on top of old does not give the final plan rows')
+    again_rows, again_units = apply_migration(applied_rows, applied_units, text, 'hall_of_thanes')
+    if again_rows != applied_rows or sorted(again_units, key=ukey) != sorted(applied_units, key=ukey):
+        problems.append('a second run of the migration changes the step/unit rows')
+
+    for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*|ai_boss\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)",
+                         text, re.S):
+        table = m.group(1)
+        cols = [c.strip(' `') for c in m.group(2).split(',')]
+        for line in m.group(3).split('\n'):
+            line = line.strip().rstrip(',')
+            if not line.startswith('('):
+                continue
+            for col, val in zip(cols, sql_row_strings(line[1:-1])):
+                if val is not None and len(val) > 255:
+                    problems.append(f'{HOT_NORTH_R3}: {table}.{col} is {len(val)} characters, want <= 255: {line[:60]}')
+
+    if problems:
+        for p in problems:
+            print('   ', p)
+        for k in sorted(k for k in rows if k[0] == 0 and 13 <= k[1] <= 23):
             r = rows[k]
             print('   ', k, r['kind'], r['entry'], r['x'], r['y'], r['z'], r['radius'],
                   r['flags'], r['param'], repr(r['entries']))
@@ -8536,6 +8679,11 @@ def main():
     bad += bool(problems)
     problems = test_hall_of_thanes_magmatus_stands_r2()
     print('hall_of_thanes Magmatus stands r2:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_hall_of_thanes_north_room_r3()
+    print('hall_of_thanes north room r3:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
