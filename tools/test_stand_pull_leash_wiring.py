@@ -916,9 +916,15 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertLess(single.index("WalkChecked(movePosition"), single.rindex("StandLeashRouteRemember"))
 
     def test_run_code_branch_carries_no_plan_sql(self):
-        # Codex r16 high: dungeon plan rows belong to the dungeon branches (dungeon/dire_maul_north owns the Dire Maul North plan SQL).
+        # Codex r16 high: dungeon plan rows belong to the dungeon branches (dungeon/dire_maul_north owns the Dire Maul North plan
+        # SQL). The plan branch ships the plan's own migrations test next to those rows; a run-code branch has neither, so any
+        # 2026-12 Dire Maul North SQL there is plan data that leaked out of the plan PR.
         import glob
-        self.assertEqual(glob.glob(str(ROOT / "forever/sql/world/2026_12_*dire_maul_north*")), [])
+        files = glob.glob(str(ROOT / "forever/sql/world/2026_12_*dire_maul_north*"))
+        plan_test = (ROOT / "forever/tools/test_plan_rows_forever.py").read_text()
+        if files and "def test_dire_maul_north_" in plan_test:
+            return   # the Dire Maul North plan branch: it owns these rows and its plan test replays them
+        self.assertEqual(files, [])
 
     def test_only_emergency_releases_keep_the_members_and_a_partial_read_never_latches(self):
         # Codex r17: the hold's cause is recorded; the timeout and the distance are routine.
