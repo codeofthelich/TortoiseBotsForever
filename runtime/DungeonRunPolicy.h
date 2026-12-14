@@ -631,8 +631,8 @@ constexpr std::uint32_t kRescueScanBudget = 16;
 constexpr std::uint32_t kOffFloorConfirmMs = 2000;
 constexpr float kOffFloorConfirmYd = 1.0f;
 constexpr std::uint32_t kStrandTries = 3;         // ... failed teleports (refused, or the lead bot not there after it) a step
-constexpr std::uint32_t kStrandCombatSettles = 3; // ... a wipe return's landings judged while its party fights (no failed
-                                                  //     try: it teleports again out of combat) a step
+constexpr std::uint32_t kStrandCombatSettles = 3; // ... a wipe return's landings a fight held (no failed try: it
+                                                  //     teleports again out of combat) a return
 constexpr std::uint32_t kStrandWaits = 10;        // ... "wait" answers a step, then a pause
 constexpr std::uint32_t kStrandSummonWaitMs = 120000; // ... a bot left behind in a fight is waited for this long, then a pause
 constexpr float kStrandRearmYd = 100.0f;          // ... a lead bot moved this far from the point it was teleported to
@@ -4732,9 +4732,13 @@ struct Run
     std::size_t strandCountStep = static_cast<std::size_t>(-1);
     std::uint32_t strandTries = 0;
     std::uint32_t strandWaits = 0;
-    // A wipe return's landings this step judged while its party fought (StrandedTeleportTick): no failed try, the
-    // teleport is due again out of combat (kStrandCombatSettles a step).
+    // A wipe return's landings a fight held this return (StrandedTeleportTick): no failed try, the teleport is due
+    // again out of combat (kStrandCombatSettles a return; reset when a return is armed).
     std::uint32_t strandCombatSettles = 0;
+    // A wipe return's teleport whose settle ran into the party's fight (StrandedTeleportTick freezes its clock and
+    // judges it on the first out-of-combat tick): the landing the fight held is no failed try. Cleared by the
+    // judgement, a new arming (RescueDue) and ResetStep.
+    bool strandLandFightHeld = false;
     // The latch re-arms a lead bot moved away again (RearmStrandIfLeadMovedAway) at most kStrandRearmsPerStep times a
     // step (strandRearmStep: the step they count for, as strandCountStep; ResetStep leaves them).
     std::size_t strandRearmStep = static_cast<std::size_t>(-1);
@@ -6488,6 +6492,7 @@ inline void ResetStep(Run& r)
     r.strandBotOnly = false;
     r.strandFromOtherPart = false;
     r.strandMs = 0;
+    r.strandLandFightHeld = false; // the step's rescue ends with it
     r.strandSummon = false;
     r.strandParty = false;
     RescueLifeDisarm(r); // the step's rescue ends with it: the ask, the counters, the clock and the off-floor flag
@@ -13032,6 +13037,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             r.rescueHoldMs = 0;
             r.strandOn = false;
             r.strandMs = 0;
+            r.strandLandFightHeld = false;
             EnterPhase(r, Phase::Begin);
             Pause(r, "the teleport of " + name + " was refused (" + answer + "): " +
                 (first ? std::string(wipe ? "no wipe return, nobody was moved" : "no skip, nobody was moved")
@@ -13053,6 +13059,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             return;
         r.strandOn = false;
         r.strandMs = 0;
+        r.strandLandFightHeld = false; // the refused teleport is over: its fight-held landing is judged no more
         EnterPhase(r, Phase::Begin);
         // The executor re-read the lead bot and does not find it off its floor (on it, in water, falling, aboard a
         // transport): the off-floor rescue is called off, never retried as a teleport (the same refusal the fall rescue gives).
@@ -14293,6 +14300,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target, bool offFloor 
     // alone onto a point they hold.
     RequestRescueScan(r, target);
     r.strandParty = false;
+    r.strandLandFightHeld = false; // a new arming: the last teleport's fight-held landing is judged or gone
     r.strandX = f.leadX;
     r.strandY = f.leadY;
     r.strandZ = f.leadZ;
@@ -23587,6 +23595,9 @@ inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
     r.holdDue = false;
     r.strandApproach = true; // the whole-party rescue: members first, the lead bot last (StrandedTeleportTick), ...
     r.strandWipe = true;     // ... a wipe return: not counted, never a summon, a walk back when nothing has moved
+    // The fight-held landings are this return's own count: a return armed here (a second wipe at the same step) starts
+    // its three retries again.
+    r.strandCombatSettles = 0;
     // The walk back that follows starts over, as StartWalkBack's does.
     r.straightBackoffs = 0;
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
@@ -23833,7 +23844,9 @@ inline bool OwnNextPullsHoldPoint(const Run& r, const Facts& f, std::size_t idx,
 // (kArriveYd) is the success: the step's teleport is used (Run::strandStep) and
 // the bots left behind (on another floor, kStragglerDzYd, or beyond kGatherYd)
 // are summoned to it, one a tick, out of combat; else a failed try (StrandFailed).
-// True while it holds the walk back.
+// A settle the party's fight holds is judged on the first out-of-combat tick: a
+// wipe return's landing the fight moved is no failed try, and teleports again
+// (kStrandCombatSettles retries a return). True while it holds the walk back.
 inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     if (!r.plan || r.strandIdx >= r.plan->steps.size())
@@ -23855,6 +23868,12 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     std::string const spot = Num(r.strandX) + " " + Num(r.strandY) + " " + Num(r.strandZ);
     if (r.strandOn)
     {
+        // A wipe return's landing is judged out of combat only: the ticks of a fight return from the fight block before
+        // this walk back, and one that reaches it here (the entrance fight a return may leave behind, WipeGraveyardFight)
+        // keeps its own path. The settle's clock stands still meanwhile, and the landing is judged on the first
+        // out-of-combat tick (the fight that held it is Run::strandLandFightHeld).
+        if (PartyInFight(f) && !(WipeSkip(r) && !r.strandParty && WipeGraveyardFight(r, f)))
+            return true;
         r.strandMs += dt;
         if (r.strandMs < kStrandSettleMs)
             return true;
@@ -23882,21 +23901,29 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             std::fabs(f.leadZ - destZ) <= kStragglerDzYd && // the point's own floor, not 12 yd above or below it
             ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandX, r.strandY, r.strandZ) > kGatherYd &&
             ai::PlanDistance(r.strandX, r.strandY, r.strandZ, destX, destY, destZ) > kGatherYd; // a long teleport only
-        if (away > (r.strandParty ? kGatherYd : kArriveYd) && !leftOrigin)
+        // The landing a fight held is judged now, out of combat: within the stand's arrival radius (kHoldReturnYd), or
+        // the #1037 drift, it is a landing only when the teleport moved the lead bot clear of the spot it was sent from
+        // (a refused or skipped teleport leaves it there). A settle with no fight keeps the strict kArriveYd judgement.
+        bool const fightHeld = r.strandLandFightHeld;
+        r.strandLandFightHeld = false;
+        bool const movedFromSpot =
+            ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandX, r.strandY, r.strandZ) > kGatherYd;
+        bool const landed = (away <= (fightHeld ? kHoldReturnYd : (r.strandParty ? kGatherYd : kArriveYd)) || leftOrigin) &&
+            (!fightHeld || movedFromSpot);
+        if (!landed)
         {
-            // A wipe return's landing judged while the party fights again (the pack that wiped it, revived beside it) is no
-            // failed try: the teleport landed, and the fight moved the lead bot. The teleport is due again out of combat, up
-            // to kStrandCombatSettles a step. The entrance fight a wipe return may leave behind (WipeGraveyardFight) keeps
-            // today's counted try: that send itself goes out with the fight on, so the retry would not wait for its end.
-            if (WipeSkip(r) && !r.strandParty && (f.leadInCombat || f.anyInCombat) && !WipeGraveyardFight(r, f) &&
-                r.strandCombatSettles < kStrandCombatSettles)
+            // A wipe return's landing that a fight held is no failed try: the teleport landed, and the fight moved the
+            // lead bot. It is due again on the next out-of-combat tick, up to kStrandCombatSettles retries a return. The
+            // entrance fight a wipe return may leave behind (WipeGraveyardFight) keeps today's counted try: that send
+            // itself goes out with the fight on, so the retry would not wait for its end.
+            if (fightHeld && WipeSkip(r) && !r.strandParty && r.strandCombatSettles < kStrandCombatSettles)
             {
                 StrandTryFailed(r);
                 StrandTryDue(r);
                 ++r.strandCombatSettles;
-                r.note = "the wipe return's landing met a fight (the lead bot " + Num(away) +
-                    " yd from the point): it teleports again once the party is out of combat (" +
-                    std::to_string(r.strandCombatSettles) + " of " + std::to_string(kStrandCombatSettles) + ")";
+                r.note = "the wipe return's landing was held by a fight (the lead bot " + Num(away) +
+                    " yd from the point): it teleports again (" + std::to_string(r.strandCombatSettles) + " of " +
+                    std::to_string(kStrandCombatSettles) + ")";
                 return true;
             }
             StrandFailed(r, "the lead bot stands " + Num(away) + " yd from " + (r.strandParty ? "the party" : "the point") +
@@ -23910,8 +23937,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.strandStep = r.step;
         r.strandApproach = false; // the skip went through: nothing to pause for after it
         r.strandWipe = false;
-        // The lead bot stands on that point (kArriveYd): past every hole before it. The checkpoint stays a route move
-        // point (a stand-row target may be a rest or hold row), so a non-move landing takes the last one before it.
+        // The lead bot stands on that point (kArriveYd, or kHoldReturnYd when a fight held the settle): past every hole
+        // before it. The checkpoint stays a route move point (a stand-row target may be a rest or hold row), so a
+        // non-move landing takes the last one before it.
         if (!r.strandParty && !skipPoint)
         {
             if (IsMovePoint(r.plan->steps[r.strandIdx]))
@@ -41110,6 +41138,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         else
             r.wipeFightBeforeUp = true;
     }
+    // A wipe return's teleport whose settle is still on is judged out of combat only (StrandedTeleportTick): the ticks
+    // of a fight return before the walk back below, so the fight that held the landing is remembered here (its judgement
+    // counts no failed try). The entrance fight a return may leave behind shows its own walk back in the fight and keeps
+    // today's counted judgement.
+    if (r.strandOn && WipeSkip(r) && !r.strandParty && PartyInFight(f))
+        r.strandLandFightHeld = !WipeGraveyardFight(r, f);
     // A full wipe's return with the entrance's fight on: its teleports go out before the step's own fight handling
     // (the bots' fight is their AI's), so the run leaves the graveyard pack behind instead of feeding the fight orders
     // (WipeGraveyardFight). WalkBack holds or sends, as the walk back after the return does.
