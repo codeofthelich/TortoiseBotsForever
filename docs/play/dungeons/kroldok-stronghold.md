@@ -48,10 +48,11 @@ The plan is six legs, one per boss, and the run plays them in order. Steps and p
 | 4 | `bossman_toof` | 36 | 11 | The walk back up to Bossman Toof's floor, its packs and Toof. |
 | 5 | `overlord_mugg` | 6 | 4 | The last four pulls on that floor and Overlord Mugg. |
 
-Leg 2 and leg 4 each open with a long authored walk instead of a straight line to the next floor: 31 move rows for
-leg 2 and 19 for leg 4, every hop a complete path-check on map 3039's tiles. The route clears the packs that stand on
-it before walking past them: leg 2 pulls groups 10 and 8 on the climb, leg 4 pulls its group 9 and leg 5's group 0 on
-the way back up. Every route row stands at least 25 yards from a pack the run has not cleared yet.
+Leg 2 and leg 4 each carry a long authored walk instead of a straight line to the next floor: 31 move rows after
+leg 2's first four pulls, and 19 move rows from leg 3's boss to Bossman Toof's floor. Every hop is a complete
+path-check on map 3039's tiles. The route clears the packs that stand on it before walking past them: leg 2 pulls
+groups 10 and 8 on the climb, leg 4 pulls its group 9 and leg 5's group 0 on the way up. Every route row stands at
+least 25 yards from a pack the run has not cleared yet.
 
 ## Bosses
 
@@ -84,16 +85,16 @@ left to the run's own stand search.
   yards from the pack's nearest unit and 33.1 yards from Toof's row. The route is 584.4 yards and clears leg 4's group
   9 and leg 5's group 0 on the way, again with their pulls, radii and unit rows moved onto the route.
 
-Every hop of both walks was checked as a complete path on the map's tiles before the plan was written, and every row
-stands clear of a pack the run has not cleared. A run that stops on one of these rows names the point it could not
-walk to; that is a plan row to fix, not a party problem.
+A run that stops on one of these rows names the point it could not walk to; that is a plan row to fix, not a party
+problem.
 
 ## Known spots
 
-- **Authored floor points before a pull.** Ten pulls carry a move row before them because the run's own derived stand
-  had no walk to it: leg 0 groups 4 and 12, leg 2 groups 4 and 11, leg 3 group 3, and leg 4 groups 0, 1, 3, 7 and 8.
-  Some derived stands stood under the floor, some above it, one sat inside a pack's reach. The floor point the party
-  can actually walk to is the one in the plan, and the party pulls from there.
+- **Authored floor points before a pull.** Ten pulls carry a move row before them because the stand the run's own
+  search derived had no walk to it or stood inside a pack: leg 0 groups 4 and 12, leg 2 groups 4 and 11, leg 3 group 3,
+  and leg 4 groups 0, 1, 3, 7 and 8. Some derived stands stood under the floor, some above it; two older points stood
+  inside a pack's reach, one of them on the pack itself. The floor point the party can actually walk to is the one in
+  the plan, and the party pulls from there.
 - **Pulls named by group, not by spawn.** A pull row names its pack by creature entry and position; the unit rows under
   it are the bodies the run expects in that group. A patroller that joins a pull is ordinary class-AI business.
 - **Nothing scripted.** The stronghold has no object row and no event hold, so there is no door wait and no gossip to
