@@ -184,7 +184,8 @@ class StandPullLeashWiringTest(unittest.TestCase):
                         helper.index("ai::StandPullHoldStallsPull(leash, facts, stalledYd)"))
         self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, target, blocker);", helper)
         stall = body(POLICY, "inline bool StandPullHoldStallsPull(", "\n    }\n")
-        self.assertIn("!l.on || !l.tankReleased || !r.targetNearIdlePack", stall)
+        self.assertIn("!l.on || !r.targetNearIdlePack", stall)  # the give-up clock, not the release latch, is the evidence
+        self.assertNotIn("l.tankReleased", stall)
         self.assertIn("if (r.tankReaches)", stall)
         self.assertNotIn("kStandPullChaseYd", stall)  # the distance from the stand is no condition
         self.assertIn("l.giveUpMs < kStandPullTankGiveUpMs", stall)
@@ -199,7 +200,11 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # The clock runs for a unit at the stand that nothing hurts: the tank can be held off it by an idle pack too.
         self.assertIn("bool const atEdge = nearest <= ai::kStandPullChaseYd;", away)
         self.assertIn("if (atEdge)\n    {\n        // A unit at the stand is no give-up while the party hurts it", away)
-        self.assertLess(away.index("if (hurt)"), away.index("if (r.standLeashReleased)"))
+        self.assertIn("if (r.standLeashReleased || atEdge)", away)  # at the stand only the clock runs, never the release
+        self.assertLess(away.index("if (hurt || r.standLeashReleased)"),
+                        away.index("if (r.standLeashReleased || atEdge)"))
+        self.assertLess(away.index("if (hurt)", away.index("else if")),
+                        away.index("if (r.standLeashReleased || atEdge)"))
         self.assertIn("r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);", away)
         self.assertIn("l.giveUpMs = r.standLeashAwayMs;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n"))
         # The note only appends to its queue (the map thread never writes the run table); the world tick puts it on the run and the
@@ -889,7 +894,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 200])
         self.assertNotIn("return;", fn[stop:hurt])   # the tank give-up clock below still runs
         # ... and damage answers the give-up there, before its release check: the clock is reset by it (the stall's giveUpMs).
-        self.assertLess(hurt, fn.index("if (r.standLeashReleased)", hurt))
+        self.assertLess(hurt, fn.index("if (r.standLeashReleased || atEdge)", hurt))
 
     def test_guarded_chase_reach_is_not_counted_twice(self):
         # Opus N1: GetDistance is an edge distance already.
@@ -1218,6 +1223,13 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("explicitTarget == target && explicitTarget != automatedTarget", rule)
         # The run's own attack orders carry its mark (the command commit clears it first), so only a player's/GM's order is exempt.
         self.assertIn("MarkRunAttackTarget(ai, o.fromRun, unit);", ORDERS)
+        # The run's kill_first focus orders commit the same explicit target through `attack rti target`; they mark it too, or a
+        # focused bot counts as a player order and escapes the tank hold, walk-back and chase veto.
+        focusStart = ORDERS.index('if (o.verb == "focus")')
+        focus = ORDERS[focusStart:ORDERS.index('if (o.verb == "rest")', focusStart)]
+        self.assertIn("MarkRunAttackTarget(ai, o.fromRun, o.unit);", focus)
+        self.assertLess(focus.index('act("attack rti target"'),
+                        focus.index("MarkRunAttackTarget(ai, o.fromRun, o.unit);"))
         mark = body(ORDERS, "void MarkRunAttackTarget(")
         self.assertIn('GetValue<ObjectGuid>("automated attack target")', mark)
         self.assertIn("mark->Set(unit);", mark)

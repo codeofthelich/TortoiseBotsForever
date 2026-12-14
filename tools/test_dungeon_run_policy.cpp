@@ -52620,9 +52620,12 @@ static void TestStandPullQueuedStallIsReadOnTheTicksEvidence()
     l.giveUpMs = ai::kStandPullTankGiveUpMs - kTickMs;
     CHECK(!ai::StandPullHoldStallStill(l, true, false, true));
     l.giveUpMs = ai::kStandPullTankGiveUpMs;
-    // The hold ended: no give-up release, or the leash itself went.
+    // The clock is the give-up: an at-stand give-up keeps the release latch off yet is still a stall.
     l.tankReleased = false;
+    CHECK(ai::StandPullHoldStallStill(l, true, false, true));
+    l.giveUpMs = 0;
     CHECK(!ai::StandPullHoldStallStill(l, true, false, true));
+    l.giveUpMs = ai::kStandPullTankGiveUpMs;
     l.tankReleased = true;
     l.on = false;
     CHECK(!ai::StandPullHoldStallStill(l, true, false, true));
@@ -53150,6 +53153,7 @@ static void TestStandPullIdlePackHoldsTheWalk()
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
     CHECK(!ai::StandPullHoldStallsPull(l, r, stalledYd));
     l.tankReleased = false;
+    l.giveUpMs = 0;
     // st-r11a, the same rows: the unit was met 8.9 yd off its spawn, 20.9 yd from group 7, outside every waking range: Free.
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
     // The chase edge is no safe approach by itself. An idle unit 18 yd from the stand with a 16.5 yd waking
@@ -53302,7 +53306,10 @@ static void TestStandPullHoldStallsOnlyOnCurrentEvidence()
     l.on = false;
     CHECK(!ai::StandPullHoldStallsPull(l, r, yd));
     l.on = true;
+    // The clock is the give-up, not the release latch: an at-stand give-up keeps the release off yet is still a stall.
     l.tankReleased = false;
+    CHECK(ai::StandPullHoldStallsPull(l, r, yd));
+    l.giveUpMs = 0;
     CHECK(!ai::StandPullHoldStallsPull(l, r, yd));
 
     // The clock behind the fact (Run::standLeashAwayMs, DungeonRun::StandLeashAwayTick): damage resets it even after the release, so a
@@ -53339,7 +53346,8 @@ static void TestStandPullHoldStallsOnlyOnCurrentEvidence()
 }
 
 // The give-up's clock runs for a unit at the stand too when nothing hurts it: an idle pack can hold the tank off a caster 9 yd out
-// as it does one farther out, and the stall read needs the release. Damage at the stand is the progress that ends it.
+// as it does one farther out, and the stall read needs the clock. The release stays off for a unit inside the edge (a pack at the
+// stand never releases or suspends the members' leash). Damage at the stand is the progress that ends it.
 static void TestStandPullHoldClockRunsInsideTheChaseEdge()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -53360,13 +53368,15 @@ static void TestStandPullHoldClockRunsInsideTheChaseEdge()
     fight.leadInCombat = true; // leadInCombat implies anyInCombat, as the fact builder's
     fight.engagedRead = true;
     fight.engagedUnits = {unitAt(100)};
-    // Nothing hurts the unit for the give-up's time: the release fires although it stands 9 yd from the stand.
+    // Nothing hurts the unit for the give-up's time: the clock runs out although it stands 9 yd from the stand, but the release
+    // (and the members' suspension) stays off there.
     for (std::uint32_t ms = 0; ms <= ai::kStandPullTankGiveUpMs; ms += kTickMs)
         StandLeashTick(run, fight, kTickMs);
-    CHECK(StandLeashFor(run).tankReleased && StandLeashFor(run).giveUpMs == ai::kStandPullTankGiveUpMs);
+    CHECK(!StandLeashFor(run).tankReleased && StandLeashFor(run).giveUpMs == ai::kStandPullTankGiveUpMs);
+    CHECK(!StandLeashFor(run).membersSuspended && CountEvents(run, "stand-pull-hold-released") == 0);
     // The stall read: the tank on the stand, the unit 9 yd out and outside its melee reach, the idle pack by it.
     ai::StandPullLeash const leash = StandLeashFor(run);
-    CHECK(leash.on && leash.tankReleased);
+    CHECK(leash.on && !leash.tankReleased);
     ai::StandPullReachFacts facts;
     facts.tankFighting = true;
     facts.bx = leash.x;
@@ -54386,10 +54396,11 @@ static void TestHoldTankReachHoldsPastTheEdge()
     CHECK(ai::HoldTankReach(l, 200.0f, 0.0f, 0.0f) == StandPullReach::Free);
 }
 
-// #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit is not hurt for
-// kStandPullTankGiveUpMs in a row. The run logs `stand-pull hold released after 20 s without damage (nearest <entry>)` once;
-// an unhurt unit at the stand is no progress either (an idle pack can hold the tank off it), so only hp lost ends the release
-// and starts the count over. Fail-before (the commit before): the hold lasted the whole fight, however long nothing came.
+// #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away and is not hurt
+// for kStandPullTankGiveUpMs in a row. The run logs `stand-pull hold released after 20 s without damage (nearest <entry>)` once.
+// A unit coming within the chase edge ends any release and starts the count over; a hurt unit at the stand is progress too. A unit
+// at the stand that nobody hurts keeps the give-up clock running for the stall read, but never releases. Fail-before (the commit
+// before): the hold lasted the whole fight, however long nothing came.
 static void TestStandPullTankHoldIsReleasedWhenNothingComes()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -54441,12 +54452,8 @@ static void TestStandPullTankHoldIsReleasedWhenNothingComes()
     for (int i = 0; i < 20; ++i)
         StandLeashTick(r, fight, kTickMs); // once only
     CHECK(CountEvents(r, "stand-pull-hold-released") == 1 && StandLeashFor(r).tankReleased);
-    // An unhurt unit at the chase edge is still no progress: the release stands and the count stays at the give-up.
+    // The unit comes within the chase edge: the release ends and the count starts over.
     fight.engagedUnits = {unitAt(ai::kStandPullChaseYd, 100)};
-    StandLeashTick(r, fight, kTickMs);
-    CHECK(StandLeashFor(r).tankReleased);
-    // Damage to the unit at the stand ends the release and starts the count over.
-    fight.engagedUnits = {unitAt(ai::kStandPullChaseYd, 90)};
     StandLeashTick(r, fight, kTickMs);
     CHECK(!StandLeashFor(r).tankReleased);
     CHECK(ai::StandPullTankReach(StandLeashFor(r), rf) == ai::StandPullReach::Hold);

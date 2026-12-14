@@ -372,7 +372,7 @@ bool AttackThroughMark(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid u
     return ok;
 }
 
-// A run-issued attack order marks its target as the run's own, after the command commit cleared the mark (AttackAction).
+// A run-issued attack or focus order marks its target as the run's own, after the command commit cleared the mark (AttackAction).
 // A player's or a GM's order leaves it cleared, so the stand-pull leash can tell the run's order from the player's and
 // exempt only the player's.
 void MarkRunAttackTarget(PlayerbotAI* ai, bool runIssued, ObjectGuid unit)
@@ -1796,7 +1796,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         if (ai::Value<Unit*>* value = ai->GetAiObjectContext()->GetValue<Unit*>("rti target"))
             value->Reset();
         if (act("attack rti target", Event("focus skull", std::string(), owner)))
+        {
+            MarkRunAttackTarget(ai, o.fromRun, o.unit);
             return "ok";
+        }
         // N6: "attack rti target" refuses when the marked unit is not in the bot's sight yet: the value `rti target` (RtiTargetValue.h CalculateMark) needs the unit
         // within AiPlayerbot.SightDistance AND in line of sight, and a pack is marked before the pull, usually out of both. The order is the MARK, and it is
         // set (group icon + `rti` value above): the tank's and the damage bots' own target picks read it every tick (CalculateFocus) as soon as the unit is

@@ -62,7 +62,7 @@ namespace ai
         bool suspendedByRelease = false; // the suspension is a release (the stand hold's routine one, the tank's give-up), never the lead bot's roam or a sight pull: a melee member stays with a tank an idle pack still holds
         bool tankReleased = false; // no unit came to the stand for kStandPullTankGiveUpMs (DungeonRun::StandLeashTick): the tank goes to it
         bool packArrived = false;  // dmn-r10: a unit of the pulled pack stands within kStandPullChaseYd of the stand (DungeonRun::StandLeashAwayTick), latched for the fight
-        std::uint32_t giveUpMs = 0; // the give-up's clock (Run::standLeashAwayMs, DungeonRun::StandLeashAwayTick): how long no engaged unit came to the chase edge and none lost hp, kStandPullTankGiveUpMs at most
+        std::uint32_t giveUpMs = 0; // the give-up's clock (Run::standLeashAwayMs, DungeonRun::StandLeashAwayTick): how long no engaged unit lost hp (running at the stand too, for the stall read), capped at kStandPullTankGiveUpMs
     };
 
     // One walk the member's reach would make toward a hostile.
@@ -749,18 +749,18 @@ namespace ai
     // The give-up does not free the tank's reach while its unit stands by an idle pack (StandPullTankReach keeps that hold over
     // l.tankReleased: the walk would wake the pack). Nothing moves then until the unit comes or the pack wakes, and a unit that
     // stands out of the party's own reach (a caster shooting the healer from past the pack, or one a few yards out that melee cannot
-    // touch) is never answered: the party sits under its fire for good. A run that gave up and still holds is stalled, and the tank's
-    // reach tells the run (TortoiseBots::run::NoteStandPullHold): it pauses with `yd`, the unit's distance from the stand, in the
-    // note. False: no leash, no give-up yet (a unit that has not come for kStandPullTankGiveUpMs is the give-up's own release), no
-    // idle pack by it, or a unit the tank already stands in reach of (the core's reach is not even asked for it, so there is no
-    // walk to prevent: that is the core's melee reach, not the distance a walk stops short by).
-    // The release is a latch, so the evidence has to be current: damage since the give-up (l.giveUpMs) says the fight moves although
-    // the tank is held (a ranged member's casts, the pack on another member), never a stall. A patrol that walks into an active
-    // fight's pack does not pause the run for it. The distance from the stand is no guard by itself: a unit inside the chase edge
-    // that the tank cannot hit and the party cannot hurt is the same stall as one farther out.
+    // touch) is never answered: the party sits under its fire for good. A run whose give-up clock is spent (l.giveUpMs) and still holds is
+    // stalled, and the tank's reach tells the run (TortoiseBots::run::NoteStandPullHold): it pauses with `yd`, the unit's distance from the
+    // stand, in the note. False: no leash, no give-up yet (the clock has not reached kStandPullTankGiveUpMs), no idle pack by it, or a
+    // unit the tank already stands in reach of (the core's reach is not even asked for it, so there is no walk to prevent: that is the
+    // core's melee reach, not the distance a walk stops short by).
+    // The clock is the give-up's evidence: damage since the give-up (l.giveUpMs reset) says the fight moves although the tank is held
+    // (a ranged member's casts, the pack on another member), never a stall. A patrol that walks into an active fight's pack does not
+    // pause the run for it. The distance from the stand is no guard by itself: a unit inside the chase edge that the tank cannot hit
+    // and the party cannot hurt is the same stall as one farther out, and there the give-up clock runs while the release stays off.
     inline bool StandPullHoldStallsPull(StandPullLeash const& l, StandPullReachFacts const& r, float& yd)
     {
-        if (!l.on || !l.tankReleased || !r.targetNearIdlePack)
+        if (!l.on || !r.targetNearIdlePack)
             return false;
         if (r.tankReaches)
             return false;
@@ -772,14 +772,14 @@ namespace ai
 
     // The same stall read again on the run's own tick, for a report the tank's reach queued between ticks (the host's queue): the
     // report carries the fight it saw, and the tick has just refreshed the leash's clocks with its own damage and engaged reads
-    // (DungeonRun::StandLeashTick). The hold has to stand and be released (damage since resets l.giveUpMs, and a release that ended
-    // clears l.tankReleased), the unit has to be alive and still outside the tank's reach (the core's own melee range: not asked for a
-    // unit the tank fights where it stands), and the idle unit that held the walk has to still stand by it (StandPullHoldPackStill:
-    // read again, because a patrol walks off between the report and the tick). False: the fight moved since the report and it
-    // describes nothing now, never a pause.
+    // (DungeonRun::StandLeashTick). The give-up clock has to stand spent (l.giveUpMs at kStandPullTankGiveUpMs: damage since resets it,
+    // and at the stand it runs while the release stays off), the unit has to be alive and still outside the tank's reach (the core's own
+    // melee range: not asked for a unit the tank fights where it stands), and the idle unit that held the walk has to still stand by it
+    // (StandPullHoldPackStill: read again, because a patrol walks off between the report and the tick). False: the fight moved since the
+    // report and it describes nothing now, never a pause.
     inline bool StandPullHoldStallStill(StandPullLeash const& l, bool targetAlive, bool tankReaches, bool packStill)
     {
-        if (!l.on || !l.tankReleased || l.giveUpMs < kStandPullTankGiveUpMs)
+        if (!l.on || l.giveUpMs < kStandPullTankGiveUpMs)
             return false;
         if (!targetAlive || tankReaches || !packStill)
             return false;

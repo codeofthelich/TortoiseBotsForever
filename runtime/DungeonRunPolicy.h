@@ -3580,7 +3580,7 @@ struct Run
     std::uint32_t standLeashFightMs = 0;
     bool standLeashFought = false;
     std::uint32_t standLeashWaitMs = 0;
-    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp, capped at the give-up; it runs past the release too, so damage since it answers the give-up (the leash's giveUpMs)
+    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit lost hp, capped at the give-up; it runs at the stand too and past the release, answering the stall read and the give-up (the leash's giveUpMs)
     bool standLeashReleased = false;      // the tank's hold is released (ai::kStandPullTankGiveUpMs of that)
     bool standLeashArrived = false;       // dmn-r10: a unit of the pulled pack came within ai::kStandPullChaseYd of the stand (StandLeashAwayTick); ends the leash's pull window
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
@@ -16772,10 +16772,11 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
 }
 
 // The tank's give-up (lead 12-06, after dme-10b): its hold at the stand (ai::StandPullTankReach) waits for the pulled units to
-// come. When no engaged hostile came within ai::kStandPullChaseYd of the stand for ai::kStandPullTankGiveUpMs in a row, and the
-// engaged units lost no hp in that time (the party hit nothing), the hold is released and the tank goes to the unit; a unit
-// the party hurts at the stand ends the release and starts the count over. A unit at the stand that nobody hurts is no progress
-// either (the tank can be held off it by an idle pack), so the clock keeps running there. The counter never runs with nothing engaged.
+// come. Once the engaged units lost no hp for ai::kStandPullTankGiveUpMs in a row (the party hit nothing), a unit outside the chase
+// edge releases the hold and the tank goes to it. A unit coming within the edge ends the release and starts the count over, and a
+// hurt unit there is progress. A unit at the stand that nobody hurts is no progress either (an idle pack can hold the tank off it),
+// so the clock keeps running there, but the release stays off for units inside the edge: only its clock answers the stall read and
+// the members' leash is not suspended. The counter never runs with nothing engaged.
 inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     float nearest = -1.0f;
@@ -16839,10 +16840,11 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
     {
         // A unit at the stand is no give-up while the party hurts it: that fight is progressing where the party stands, so it ends
         // the release and starts the count over. With nothing hurt it is no progress either: an idle pack can hold the tank off a
-        // unit inside the edge as it does one farther out, and the give-up's clock has to keep running for the stall read
-        // (ai::StandPullHoldStallsPull). It ends the party's window only with the whole pack settled (or, with no engaged unit
-        // listed, as before: the nearest hostile of any list).
-        if (hurt)
+        // unit inside the edge as it does one farther out, so the give-up's clock keeps running for the stall read
+        // (ai::StandPullHoldStallsPull), but the release stays off for a unit inside the edge (any release from the count before it
+        // ends here and the count starts over, and the release never fires the members' suspension). It ends the party's window only
+        // with the whole pack settled (or, with no engaged unit listed, as before: the nearest hostile of any list).
+        if (hurt || r.standLeashReleased)
         {
             r.standLeashAwayMs = 0;
             r.standLeashReleased = false;
@@ -16863,7 +16865,7 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
         return;
     }
     r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);
-    if (r.standLeashReleased)
+    if (r.standLeashReleased || atEdge)
         return;
     if (r.standLeashAwayMs >= ai::kStandPullTankGiveUpMs)
     {
