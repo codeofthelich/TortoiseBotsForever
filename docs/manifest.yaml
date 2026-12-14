@@ -156,6 +156,10 @@ nodes:
     path: play/dungeons/dire-maul-east.md
     category: play
     summary: The proven Dire Maul East route for the run leader, with its four legs, 94 pulls, four bosses, the Conservatory Door and Pusillin, the level-58 full-run proof, its keys, its known spots and its limits.
+  - id: play-dungeons-hall-of-thanes
+    path: play/dungeons/hall-of-thanes.md
+    category: play
+    summary: The proven Hall of Thanes route for the run leader, with its five legs, 59 pulls, four bosses, the Magmatus Summoner stands, the north-room ramp walk, the level-16 full-run proof, its keys and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play
