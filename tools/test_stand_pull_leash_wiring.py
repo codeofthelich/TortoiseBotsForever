@@ -869,9 +869,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("if (f.engagedRead && (!haveEngaged || allSettled))", fn)
         stop = fn.index("if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)")
         self.assertGreater(stop, fn.index("if (nearest <= ai::kStandPullChaseYd)"))
-        self.assertLess(stop, fn.index("if (r.standLeashReleased)"))
+        self.assertLess(stop, fn.index("if (hurt)"))
         self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 200])
-        self.assertNotIn("return;", fn[stop:fn.index("if (r.standLeashReleased)")])   # the tank give-up clock below still runs
+        self.assertNotIn("return;", fn[stop:fn.index("if (hurt)")])   # the tank give-up clock below still runs
+        # ... and damage answers the give-up there, before its release check: the clock is reset by it (the stall's giveUpMs).
+        self.assertLess(fn.index("if (hurt)"), fn.index("if (r.standLeashReleased)"))
 
     def test_guarded_chase_reach_is_not_counted_twice(self):
         # Opus N1: GetDistance is an edge distance already.
