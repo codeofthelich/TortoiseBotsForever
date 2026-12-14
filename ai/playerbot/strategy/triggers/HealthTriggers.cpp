@@ -131,7 +131,7 @@ bool ai::HealerRestDefersTopUp(PlayerbotAI* ai)
     if (state.anyoneBelowLowHealth)
         return false;
     state.canDrinkNow = !mealBlocked && context->GetValue<bool>("should drink")->Get();
-    state.hasDrink = ai->HasCheat(BotCheatMask::item) ||
+    state.hasDrink = state.drinkingNow || ai->HasCheat(BotCheatMask::item) ||
         !context->GetValue<std::list<Item*>>("inventory items", "drink")->Get().empty();
     return HealerShouldRestBeforeTopUp(state);
 }
