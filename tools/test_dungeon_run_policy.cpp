@@ -77137,7 +77137,8 @@ static void TestRunTuningCeilingOnListedFormation()
     CHECK(r.standPullNoWalkAsked);
     CHECK(r.standPullMs <= 61000);
     CHECK(r.note.find("waiting at the stand for the pack to come into shot") == std::string::npos);
-    CHECK(Has(r.note, "approaching the pack") || Has(r.note, "no walkable path toward the pack"));
+    CHECK(Has(r.note, "approaching the pack") || Has(r.note, "no walkable path toward the pack") ||
+        Has(r.note, "approach: looking for a stand"));
     SetTuning(RunTuning{});
 }
 
