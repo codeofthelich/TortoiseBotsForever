@@ -663,12 +663,15 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_the_run_latches_the_arrival_and_resets_it_with_the_leash(self):
         self.assertIn("r.standLeashArrived = true;", RUN_POLICY)
-        self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 4)  # ResetStep, ArmStandLeash x2, StandLeashTick drop
+        self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 4)  # ResetStep, ArmStandLeash x2, StandLeashDrop
         fn = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("l.packArrived = r.standLeashArrived;", fn)
         away = body(RUN_POLICY, "inline void StandLeashAwayTick(")
-        self.assertIn("if (nearest <= ai::kStandPullChaseYd)", away)
-        self.assertLess(away.index("if (nearest <= ai::kStandPullChaseYd)"), away.index("r.standLeashArrived = true;"))
+        # The chase-edge read feeds both the arrival latch and the damage-gated reset (an unhurt unit at the stand is no
+        # progress), so it is hoisted into atEdge; the arrival latch still follows it.
+        self.assertIn("bool const atEdge = nearest <= ai::kStandPullChaseYd;", away)
+        self.assertLess(away.index("bool const atEdge = nearest <= ai::kStandPullChaseYd;"),
+                        away.index("r.standLeashArrived = true;"))
 
     def test_move_funnel_asks_the_policy_for_destination_and_route(self):
         fn = body(self.MOVE, "bool MovementAction::MoveTo2(const WorldPosition& endPosRequested,", "\n}\n")
@@ -878,13 +881,15 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("if (!ai::StandLeashUnitSettled(d, stopped))\n                allSettled = false;", fn)
         # Codex r13: the first arrival does not end the window while another engaged unit is not settled
         self.assertIn("if (f.engagedRead && (!haveEngaged || allSettled))", fn)
-        stop = fn.index("if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)")
-        self.assertGreater(stop, fn.index("if (nearest <= ai::kStandPullChaseYd)"))
-        self.assertLess(stop, fn.index("if (hurt)"))
+        # The stop-short branch sits behind the hoisted chase-edge read; an unhurt unit at the stand keeps the give-up clock.
+        stop = fn.index("else if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)")
+        self.assertGreater(stop, fn.index("bool const atEdge = nearest <= ai::kStandPullChaseYd;"))
+        hurt = fn.index("if (hurt)", stop)
+        self.assertLess(stop, hurt)
         self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 200])
-        self.assertNotIn("return;", fn[stop:fn.index("if (hurt)")])   # the tank give-up clock below still runs
+        self.assertNotIn("return;", fn[stop:hurt])   # the tank give-up clock below still runs
         # ... and damage answers the give-up there, before its release check: the clock is reset by it (the stall's giveUpMs).
-        self.assertLess(fn.index("if (hurt)"), fn.index("if (r.standLeashReleased)"))
+        self.assertLess(hurt, fn.index("if (r.standLeashReleased)", hurt))
 
     def test_guarded_chase_reach_is_not_counted_twice(self):
         # Opus N1: GetDistance is an edge distance already.

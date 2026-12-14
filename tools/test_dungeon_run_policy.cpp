@@ -54386,10 +54386,10 @@ static void TestHoldTankReachHoldsPastTheEdge()
     CHECK(ai::HoldTankReach(l, 200.0f, 0.0f, 0.0f) == StandPullReach::Free);
 }
 
-// #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
-// within the chase edge of the stand and none losing hp for kStandPullTankGiveUpMs in a row: the tank goes to it, and the run
-// logs `stand-pull hold released: <entry> stayed away 20 s` once. A unit within the chase edge, or hp lost before the give-up,
-// starts the count over. Fail-before (the commit before): the hold lasted the whole fight, however long nothing came.
+// #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit is not hurt for
+// kStandPullTankGiveUpMs in a row. The run logs `stand-pull hold released after 20 s without damage (nearest <entry>)` once;
+// an unhurt unit at the stand is no progress either (an idle pack can hold the tank off it), so only hp lost ends the release
+// and starts the count over. Fail-before (the commit before): the hold lasted the whole fight, however long nothing came.
 static void TestStandPullTankHoldIsReleasedWhenNothingComes()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -54420,7 +54420,7 @@ static void TestStandPullTankHoldIsReleasedWhenNothingComes()
     CHECK(CountEvents(r, "stand-pull-hold-released") == 1);
     for (const Run::EventNote& e : r.runEvents)
         if (e.name == "stand-pull-hold-released")
-            CHECK(e.why == "stand-pull hold released: 4511 stayed away 20 s");
+            CHECK(e.why == "stand-pull hold released after 20 s without damage (nearest 4511)");
     ai::StandPullReachFacts rf;
     rf.melee = true; rf.tankFighting = true; rf.reachYd = 5.0f; rf.tx = 18.0f;
     CHECK(ai::StandPullTankReach(StandLeashFor(r), rf) == ai::StandPullReach::Free);
@@ -54441,8 +54441,12 @@ static void TestStandPullTankHoldIsReleasedWhenNothingComes()
     for (int i = 0; i < 20; ++i)
         StandLeashTick(r, fight, kTickMs); // once only
     CHECK(CountEvents(r, "stand-pull-hold-released") == 1 && StandLeashFor(r).tankReleased);
-    // The unit comes within the chase edge: the release ends and the count starts over.
+    // An unhurt unit at the chase edge is still no progress: the release stands and the count stays at the give-up.
     fight.engagedUnits = {unitAt(ai::kStandPullChaseYd, 100)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).tankReleased);
+    // Damage to the unit at the stand ends the release and starts the count over.
+    fight.engagedUnits = {unitAt(ai::kStandPullChaseYd, 90)};
     StandLeashTick(r, fight, kTickMs);
     CHECK(!StandLeashFor(r).tankReleased);
     CHECK(ai::StandPullTankReach(StandLeashFor(r), rf) == ai::StandPullReach::Hold);
