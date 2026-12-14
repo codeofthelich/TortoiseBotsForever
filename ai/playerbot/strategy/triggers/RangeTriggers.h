@@ -19,6 +19,9 @@
 
 namespace ai
 {
+    // dmn-r9c: defined in ReachTargetActions.cpp (the stand-pull leash glue).
+    bool StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot);
+
     class EnemyTooCloseForSpellTrigger : public Trigger
     {
     public:
@@ -710,8 +713,12 @@ namespace ai
                             const float safeDistance = WaitForAttackStrategy::GetSafeDistance();
                             const float safeDistanceThreshold = WaitForAttackStrategy::GetSafeDistanceThreshold();
                             const float distanceToTarget = sServerFacade.GetDistance2d(bot, target);
-                            return (distanceToTarget > (safeDistance + safeDistanceThreshold)) ||
-                                   (distanceToTarget < (safeDistance - safeDistanceThreshold));
+                            if ((distanceToTarget <= (safeDistance + safeDistanceThreshold)) &&
+                                (distanceToTarget >= (safeDistance - safeDistanceThreshold)))
+                                return false;
+                            // dmn-r9c: under a stand pull's leash the member stays at the stand (the pack comes to it); read last,
+                            // only when the walk would go out.
+                            return !StandPullSafeDistanceWalkOffFor(ai, bot);
                         }
                     }
                 }

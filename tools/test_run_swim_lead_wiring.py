@@ -36,8 +36,8 @@ class LeadRouteWiringTest(unittest.TestCase):
     def test_the_swim_knob_gates_the_fallback(self):
         # The D2 fallback is behind AiPlayerbot.DungeonRunSwim: with the knob off a clipped core route keeps
         # the old refusal and the member never gets a new line.
-        self.assertIn("if (sPlayerbotAIConfig.dungeonRunSwim && lead && lead->IsAlive()", self.lead)
-        self.assertLess(self.lead.index("sPlayerbotAIConfig.dungeonRunSwim && lead"), self.launch)
+        self.assertIn("if (ai::DungeonRunSwimOn(bot->GetMapId()) && lead && lead->IsAlive()", self.lead)
+        self.assertLess(self.lead.index("ai::DungeonRunSwimOn(bot->GetMapId()) && lead"), self.launch)
         self.assertIn('char const* refusal = "clipped";', self.lead)
         self.assertIn('LogSwimHandoffRefused(bot, lastMove, "core path", refusal', self.lead)
         # The refusal is the one the old code logged, and it is logged once, after the branch.

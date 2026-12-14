@@ -109,6 +109,51 @@ int main()
     CHECK(!CcAreaSpellBlocked(false, CcMarkHeld(Free(CcMarkHoldSeconds + 1, true)), false, false));
     CHECK(CcAreaSpellBlocked(false, CcMarkHeld(Free(5, true)), false, false));
 
+    // A mark the party has not pulled yet, found by the group's CC icons (an
+    // order gives the mark to one bot and clears it from the others, so a
+    // burst's caster cannot read it from its own assignment). The hit is only
+    // on what the blast can touch (a friendly Moon is no enemy), and the mark
+    // stays held even while only CC marks fight elsewhere: the party ending
+    // one pull on its marks must not let a burst open a second pack.
+    CHECK(CcMarkBlocksArea(true, false, true));    // unpulled, another fight's marks left
+    CHECK(CcMarkBlocksArea(true, false, false));
+    CHECK(CcMarkBlocksArea(true, true, false));    // fighting, other enemies left: held
+    CHECK(!CcMarkBlocksArea(true, true, true));    // only marks left: kill them
+    CHECK(!CcMarkBlocksArea(false, false, false)); // not a CC mark: nothing to spare
+
+    // Which icons hold a burst at all: the caster's attack validity with the
+    // area spell, the test the core's enemy-area selector applies. It rejects
+    // a friendly mark and accepts an attackable neutral creature, the untouched
+    // pack mob the party marks before the pull: a hostility test would let the
+    // burst hit it and start the fight the crowd control was meant to open.
+    {
+        auto const casterCanHit = [](bool friendly, bool attackableNeutral, bool hostile)
+        { return !friendly && (attackableNeutral || hostile); };
+        CHECK(CcMarkIconHoldsArea(true, casterCanHit(false, false, true)));   // hostile mark
+        CHECK(CcMarkIconHoldsArea(true, casterCanHit(false, true, false)));   // untouched, still neutral
+        CHECK(!CcMarkIconHoldsArea(true, casterCanHit(true, false, false)));  // Moon on an ally
+        CHECK(!CcMarkIconHoldsArea(false, casterCanHit(false, true, false))); // unmarked neutral mob
+    }
+
+    // The core's enemy-area selector spans a cylinder, not a column: the height
+    // difference is bounded by the radius too. A marked mob on the floor below
+    // (or above) stands horizontally close but can never be hit, so it must not
+    // hold the burst for the whole fight while its pack stays untouched.
+    CHECK(CcMarkInAreaCylinder(true, 10.0f, 9.5f));    // same floor: inside
+    CHECK(CcMarkInAreaCylinder(true, 10.0f, -10.0f));  // the core allows |dz| == radius
+    CHECK(!CcMarkInAreaCylinder(true, 10.0f, 10.5f));  // just above the cylinder
+    CHECK(!CcMarkInAreaCylinder(true, 10.0f, -40.0f)); // one floor below
+    CHECK(!CcMarkInAreaCylinder(false, 10.0f, 0.0f));  // horizontally outside anyway
+    CHECK(!CcMarkInAreaCylinder(true, 0.0f, 0.0f));    // no area
+    {
+        // The reported veto: an otherwise eligible mark on another floor. The
+        // burst goes; the same mark at the same height still holds it.
+        auto const markHoldsBurst = [](bool horizontal, float radius, float dz)
+        { return CcMarkIconHoldsArea(true, true) && CcMarkInAreaCylinder(horizontal, radius, dz); };
+        CHECK(markHoldsBurst(true, 10.0f, 2.0f));
+        CHECK(!markHoldsBurst(true, 10.0f, 40.0f));
+    }
+
     // Interrupts on an enemy healer (Kick, Shield Bash, ...) skip a held
     // mark: a Moon Oracle casting Healing Wave in its hold window is the CC
     // bot's, and Kick / Shield Bash deal damage.

@@ -57,7 +57,7 @@ class FarGhostWiring(unittest.TestCase):
         self.assertNotIn("GetDistance", owns)  # one rule: the policy's, on the tick's facts (no second geometry here)
         body = orders[orders.index("OrderAnswer DoReviveParty("):]
         body = body[:body.index("batch.Add(bot, \"release\", true, false);")]
-        self.assertIn("        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot))\n        {\n            ++ghosts;\n            continue;\n        }", body)
+        self.assertIn("        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot) || RezBodyHeldByRun(ctx, bot))\n        {\n            ++ghosts;\n            continue;\n        }", body)
         # the glue gives the order the policy's own decision each tick
         glue = text("forever/src/host/run/TbRun.cpp")
         self.assertIn("rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);", glue)

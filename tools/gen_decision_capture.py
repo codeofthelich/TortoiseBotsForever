@@ -49,6 +49,7 @@ ROOTS = (
 # The headers scanned, in the order the compiler sees them. Only repository
 # headers; the standard library is never parsed.
 HEADERS = (
+    "runtime/RunCcTable.h",
     "runtime/DungeonRunPolicy.h",
     "runtime/GossipOrderPolicy.h",
     "runtime/RemoteCommanderTasks.h",

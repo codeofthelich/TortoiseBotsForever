@@ -246,6 +246,9 @@ void SaveAll(PlayerbotAI* ai, uint32_t guid, std::string const& preset)
         out.reserve(strategies.size());
         for (std::string_view s : strategies)
             out.emplace_back(s);
+        // A run's temporary sight-pull hold is an overlay on the live engines, never part of the saved settings: its stay is left out and the mode it
+        // replaced is written in its place (#1248).
+        ai->SightHoldSnapshot(state, out);
         return FormatStrategies(out);
     };
 

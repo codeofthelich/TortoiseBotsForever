@@ -162,6 +162,30 @@ namespace ai
         std::string type;
     };
 
+    // Fires when enough hurt allies stand inside the spell's own reach of its
+    // own centre: the primary heal target for a chain or area heal-over-time
+    // spell, the caster for a caster-centred one. The hurt line is the shared
+    // medium band; the centre/party flags match the spell (Chain Heal jumps
+    // only inside the target's party, Wild Growth takes the whole raid).
+    class AoeHealInReachTrigger : public Trigger
+    {
+    public:
+        AoeHealInReachTrigger(PlayerbotAI* ai, std::string name, float radiusYd, uint8 minHurt,
+            bool aroundSelf = false, bool sameSubGroupAsCentre = false) :
+            Trigger(ai, name), radiusYd(radiusYd), minHurt(minHurt),
+            maxHealthPct(float(sPlayerbotAIConfig.mediumHealth)),
+            aroundSelf(aroundSelf), sameSubGroupAsCentre(sameSubGroupAsCentre) {}
+
+        virtual bool IsActive() override;
+
+    protected:
+        float radiusYd;
+        uint8 minHurt;
+        float maxHealthPct;
+        bool aroundSelf;
+        bool sameSubGroupAsCentre;
+    };
+
     class HealTargetFullHealthTrigger : public Trigger
     {
     public:

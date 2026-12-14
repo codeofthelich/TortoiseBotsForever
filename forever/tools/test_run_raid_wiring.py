@@ -241,7 +241,13 @@ def check_boundaries():
     # policy field changes it too. The runner finish is the bot AI's own policy: a
     # runner's chase is bounded where its movement is decided, so it changes with
     # its policy, its value glue and the fight anchor.
-    settled = {"ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
+    # The swim mode of a map (TBF #1032): the plan loader's one query, ai::DungeonRunSwimOn, beside the plan table it reads.
+    # The breath watch's order has to reach a bot the stealth, prowl and wait-for-attack multipliers hold back, so their
+    # three allow-lists change with it (one action name each); nothing else in those files belongs to the run.
+    settled = {"ai/playerbot/DungeonPlanMgr.cpp", "ai/playerbot/DungeonPlanMgr.h",
+               "ai/playerbot/strategy/rogue/RogueStrategy.cpp", "ai/playerbot/strategy/druid/DpsFeralDruidStrategy.cpp",
+               "ai/playerbot/strategy/generic/CombatStrategy.cpp",
+               "ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "ai/playerbot/DungeonPlanPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
@@ -309,6 +315,11 @@ def check_boundaries():
                "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
                "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
                "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h",
+               # The pull window's queued safe-distance walk rechecks the hold inside the wait action that would dispatch it,
+               # so that action changes with the window.
+               "ai/playerbot/strategy/actions/WaitForAttackAction.cpp",
+               # The window's exemption is the wait multiplier, which lives in the combat strategy beside ShouldWait.
+               "ai/playerbot/strategy/generic/CombatStrategy.cpp",
                # The stand-pull leash and the fight tether (#945/#1049) are that feature's own engine code: its leash and tether
                # policies, the run-to-AI bridge, the reach that asks them, the ranged approach whose firing point the bound
                # constrains, and the hunter's kite landing behind the bound.
@@ -354,7 +365,19 @@ def check_boundaries():
                # #1119: the reflect guard's enemy test and the mage wand row's immune probe (the pure
                # WandForUnusableNuke rule and its tools test) hold no run path.
                "ai/playerbot/PlayerbotAISpells.cpp", "ai/playerbot/WandPolicy.h",
-               "ai/playerbot/strategy/mage/MageTriggers.cpp"}
+               "ai/playerbot/strategy/mage/MageTriggers.cpp",
+               # #210: the warlock kit's own rows, its curse-order helper, the shared class choice
+               # policy that names the curses, and the curse slot rule: a class port changes these
+               # with its rows, and no run path reads them.
+               "ai/playerbot/strategy/generic/ClassChoicePolicy.h",
+               "ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp",
+               "ai/playerbot/strategy/warlock/WarlockActions.h",
+               "ai/playerbot/strategy/warlock/WarlockAiObjectContext.cpp",
+               "ai/playerbot/strategy/warlock/WarlockCurseOrder.h",
+               "ai/playerbot/strategy/warlock/WarlockStrategy.cpp",
+               "ai/playerbot/strategy/warlock/WarlockTriggers.cpp",
+               "ai/playerbot/strategy/warlock/WarlockTriggers.h",
+               "runtime/policy/class/WarlockCurseSlotPolicy.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.

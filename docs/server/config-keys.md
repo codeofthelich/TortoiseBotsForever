@@ -145,7 +145,7 @@ relates_to:
 | `AiPlayerbot.DungeonRunStallGuards` | `0` | bool | yes | `forever/src/host/run/TbRun.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunResumeLiveGate` | `1` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.DungeonRunDryWalk` | `0` | bool | no | **not wired** — nothing in the Forever build reads it |
-| `AiPlayerbot.DungeonRunSwim` | `0` | bool | yes | `ai/playerbot/WorldPosition.cpp`, `ai/playerbot/strategy/actions/MovementActions.cpp`, `forever/src/host/run/TbRun.cpp` +4 more |
+| `AiPlayerbot.DungeonRunSwim` | `0` | bool | yes | `ai/playerbot/DungeonPlanMgr.cpp`, `forever/src/host/run/TbRunFacts.cpp` |
 | `AiPlayerbot.RunTeleportReturnYd` | `0.0` | float | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.DungeonReviveHoldYd` | `0.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.DungeonRunFightForward` | `1` | bool | yes | `forever/src/host/run/TbRunFacts.cpp` |
@@ -361,7 +361,7 @@ relates_to:
 | `AiPlayerbot.GroupMemberGatheringDistanceWithActiveMaster` | `5.0` | float | yes | `ai/playerbot/strategy/actions/AddLootAction.cpp` |
 | `AiPlayerbot.FleeDistance` | `8.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +2 more |
 | `AiPlayerbot.TooCloseDistance` | `5.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/FleeManager.cpp`, `ai/playerbot/TravelNode.cpp` +9 more |
-| `AiPlayerbot.MeleeDistance` | `1.5` | float | yes | `ai/playerbot/strategy/actions/ReachTargetActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.h`, `ai/playerbot/strategy/triggers/RangeTriggers.h` +2 more |
+| `AiPlayerbot.MeleeDistance` | `1.5` | float | yes | `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.h` +3 more |
 | `AiPlayerbot.FollowDistance` | `1.5` | float | yes | `ai/playerbot/FleeManager.cpp`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/MovementActions.cpp` +2 more |
 | `AiPlayerbot.RaidFollowDistance` | `4.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/values/Formations.cpp`, `ai/playerbot/strategy/values/MaintenanceValues.h` +1 more |
 | `AiPlayerbot.WanderMinDistance` | `5.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |

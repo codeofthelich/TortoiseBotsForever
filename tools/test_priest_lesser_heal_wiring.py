@@ -2,10 +2,12 @@
 
 The suppression is a multiplier, not an action gate: it only shapes
 automatic selection while the bot knows Heal rank 2+ (level 22: 2055, 6063,
-6064) and has the mana for the rank the "heal" action probes (the top known
-rank; a busy Heal does not let Lesser Heal through). Explicit `do lesser heal` orders
-and low-mana fallbacks still use Lesser Heal. The wand probe picks the same
-spell the multiplier would allow through a shared helper.
+6064) and has the mana for the cheapest Heal rank it knows (the heal action
+cuts the rank ladder at the mana on hand before the cast check, on the party
+and self rows alike; a busy Heal does not let Lesser Heal through). Explicit
+`do lesser heal` orders and the below-the-cheapest-rank fallback still use
+Lesser Heal. The wand probe picks the same spell the multiplier would allow
+through a shared helper.
 
 Run: python3 -m unittest tools/test_priest_lesser_heal_wiring.py
 """
@@ -42,29 +44,45 @@ class PriestLesserHealWiringTest(unittest.TestCase):
             self.assertIn("new PriestLesserHealMultiplier(ai)", section, function)
         self.assertIn("PriestLesserHealMultiplier", (PRIEST / "PriestMultipliers.h").read_text())
 
-    def test_multiplier_prices_the_rank_the_heal_action_probes(self):
+    def test_multiplier_prices_the_cheapest_heal_rank(self):
         source = (PRIEST / "PriestMultipliers.cpp").read_text()
         fn = source[source.index("bool ai::PriestShouldSuppressLesserHeal"):source.index("float PriestLesserHealMultiplier")]
         for rank in ("2055", "6063", "6064"):
             self.assertIn(rank, source)
-        self.assertNotIn("2054", source)
-        # Mana against the cost of the spell "heal" resolves to (the top known rank), never CanCastSpell("heal"), which
-        # also fails on a cast in progress or a cooldown (walk 55: Durgrim cast Lesser Heal with Heal known).
+        # The cheap rank is priced even though only rank 2+ arms the suppression: pricing the top rank let Lesser Heal
+        # win the whole band between the cheapest and the top Heal rank (live 5-man: Lesser Heal rank 3 at 75 mana while
+        # Heal rank 1 at 155 was payable).
+        self.assertIn("CheapestKnownHealRankCost", source)
+        self.assertIn("TortoiseBots::spells::FirstRank", source)
+        self.assertIn("TortoiseBots::spells::NextRank", source)
+        self.assertIn("bot->HasSpell(id)", source)
+        # Mana against a rank's price, never CanCastSpell("heal"), which also fails on a cast in progress or a cooldown
+        # (walk 55: Durgrim cast Lesser Heal with Heal known).
         self.assertNotIn("->CanCastSpell(", source)
         self.assertIn('GetValue<uint32>("spell id", "heal")', fn)
         self.assertIn("sSpellMgr->GetSpellInfo(probedId, DIFFICULTY_NONE)", fn)
         # The price goes through the core's own power-cost calculation without a cast in flight.
+        self.assertIn("TbSpellHelpers::PowerCost(info, bot)", source)
         self.assertIn("TbSpellHelpers::PowerCost(spellInfo, bot)", fn)
         self.assertIn("PriestSuppressLesserHeal(true, PriestProbedHealAffordable(cost, bot->GetPower(POWER_MANA)))", fn)
-        # The priced spell is the probed one: no per-rank loop prices a cheaper rank (review H1).
-        self.assertNotIn("PriestAnyHealRankAffordable", source)
-        self.assertNotIn("costs[", source)
         self.assertIn('"lesser heal"', source)
         self.assertIn('"lesser heal on party"', source)
 
-    def test_the_heal_action_probes_the_spell_id_the_multiplier_prices(self):
-        # "heal on party" clears the rank override and probes CanCastSpell(spell name), which resolves
-        # "spell id" + "heal": the same value the multiplier reads.
+    def test_self_direct_heals_share_the_party_downrank(self):
+        # Without this the self "heal" probes only the top rank, is refused at short mana, and the action-node chain
+        # falls to the self Lesser Heal; the multiplier may then suppress that Lesser Heal while a cheaper Heal rank
+        # is payable, leaving no self heal. The shaman self heals already use this shape (ShamanActions.h).
+        actions = (PRIEST / "PriestActions.h").read_text()
+        self.assertIn("class CastSelfDownrankHealAction : public HealPartyMemberAction", actions)
+        for name in ("CastLesserHealActionBase", "CastHealActionBase",
+                     "CastGreaterHealActionBase", "CastFlashHealActionBase"):
+            start = "class %s : public CastSelfDownrankHealAction" % name
+            self.assertIn(start, actions, name)
+        self.assertIn('std::string GetTargetName() override { return "self target"; }', actions)
+
+    def test_the_heal_action_can_probe_a_downranked_id(self):
+        # "heal on party" clears a stale rank override first, then isUseful points it at a payable rank and isPossible
+        # probes that id; without the override it keeps the name probe. The multiplier prices a rank of the same line.
         actions = (ROOT / "ai/playerbot/strategy/actions/GenericSpellActions.cpp").read_text()
         self.assertIn("ClearSpellIdOverride()", actions)
         spells = (ROOT / "ai/playerbot/PlayerbotAISpells.cpp").read_text()

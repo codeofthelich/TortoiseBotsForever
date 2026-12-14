@@ -73,6 +73,7 @@ namespace ai
         //transport the allowlist does not name is still the way out for a bot
         //that is already inside, but never a way in.
         bool leavingExcludedZone = false;
+        bool freeBotPartyLeader = false;
         float speed = 8.0f;     //run speed
         float swimSpeed = 4.0f; //swim speed, with the druid aquatic form bonus
 

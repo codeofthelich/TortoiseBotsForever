@@ -62,6 +62,8 @@
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/BotManager.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
 #include <chrono>
@@ -965,6 +967,10 @@ void ReleaseMember(RunRec& rec, ObjectGuid guid)
     auto const it = rec.bound.find(guid);
     if (it == rec.bound.end())
         return;
+    // The sight-pull hold this run placed on the member goes with the binding, while the roster still names it: once the entry is gone, RunOf can no
+    // longer find the run, and the pull's own end would leave the bot parked where it was told to stand.
+    if (Player* bot = InWorld(guid))
+        h3::ReleaseLosStragglerHoldOfRun(bot, rec.runId);
     RunRec::Binding const previous = it->second;
     rec.bound.erase(it);
     rec.orderSeen.erase(guid);
@@ -1116,7 +1122,11 @@ void SyncPlayerLedRoster(RunRec& rec, Group* group, uint32 nowMs)
         RetireStartRole(rec, guid, why);
         h3::CancelRunOrders(guid);         // what the run queued for it before the change dies with the roster entry (CancelRunWork cannot reach it after)
         if (bot)
+        {
+            // Before the roster entry goes: the sight-pull hold this run placed on it cannot be found through RunOf afterwards.
+            h3::ReleaseLosStragglerHoldOfRun(bot, rec.runId);
             h3::EndRunPull(bot);
+        }
         rec.bound.erase(guid);
         rec.orderSeen.erase(guid);
         Note(rec, nowMs, "roster", -1, name + " " + why + ": the run no longer orders it");
@@ -1442,7 +1452,7 @@ uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, b
     // fight defers the party release, and an ended run never ticks again to release it).
     if (rec.run.losPhase != DungeonRun::LosPullPhase::Watch)
         DungeonRun::EndLosPull(rec.run);
-    h3::ReleaseLosPullHold(rec.leader);
+    h3::ReleaseLosPullHold(rec.runId);
     ClearRunMarks(rec);
     // #879: the drop runs while the record still has its party: ReleaseParty gives every binding back (`rec.bound` empties), and a late end pass
     // would then only see the leader.
@@ -1783,7 +1793,7 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         inParty.insert(slot.guid);
         PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
         ai::revwater::Gate gate;
-        gate.swimOn = sPlayerbotAIConfig.dungeonRunSwim;
+        gate.swimOn = ai::DungeonRunSwimOn(member->GetMapId());
         gate.runningBack = BotMgr::Instance().RunningBack(slot.guid);
         gate.sameMap = member->GetMap() == lead->GetMap();
         gate.inWater = member->IsInWater() || member->IsUnderWater();
@@ -1843,7 +1853,7 @@ constexpr uint32 kReviveTeleportPendingMs = 15000;
 // never the lead, never a bot under a boss tactic's movement or a breath surfacing, never a member on another map.
 void TeleportRevivedRefused(RunRec& rec, Player* lead, std::string const& order, std::string const& answer, uint32 nowMs)
 {
-    if (!ai::revwater::MayReviveTeleport(sPlayerbotAIConfig.dungeonRunSwim, IsPlayerLed(rec)))
+    if (!ai::revwater::MayReviveTeleport(ai::DungeonRunSwimOn(lead ? lead->GetMapId() : 0u), IsPlayerLed(rec)))
         return;
     if (!lead || !lead->IsAlive() || !lead->IsInWorld() || answer.compare(0, 11, "unreachable") != 0)
         return;
@@ -2129,7 +2139,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
         // (a unit on a pet alone would keep the ordinary fight lift away until combat drops).
         if (run.losPhase != DungeonRun::LosPullPhase::Watch)
             DungeonRun::EndLosPull(run);
-        h3::ReleaseLosPullHold(rec.leader);
+        h3::ReleaseLosPullHold(rec.runId);
         // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
         // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
         rec.reviveStuck.clear();
@@ -2321,6 +2331,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     PublishChaseRowOwn(rec);
     // The far-body rescue's owned dead (the glue's party revive reads them, TbRunOrders.cpp): the policy's own rule on this tick's facts.
     rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);
+    // The dead whose bodies a live, unpulled pack holds (DungeonRunPolicy.h SyncRezBodyHeld): the glue's `revive party`
+    // leaves them down (TbRunOrders.cpp) and a resurrection offered to one is declined (TbOrders.cpp), until the pack
+    // is cleared; the far-body rescue raises them at the lead bot meanwhile.
+    rec.rezBodyHeld = run.rezBodyHeld;
     // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
     // cannot finish (an unfought flag, a unit the watch proved held, far units, another floor), and every party bot
     // when the held fight's bound is due. Both drivers carry them out at once, bots only (a player-led run's real
@@ -2426,7 +2440,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // The sight pull's hold goes with the pull, in a fight too, whatever ended it (its own ending, a guard, an ineligible fight): the tank's
     // stay is lifted now, never left until the fight ends. A record on another step is the ordinary hold rules' own.
     if (run.losMoveSet && !DungeonRun::LosPullKeepsHold(run))
-        h3::ReleaseLosPullHold(rec.leader);
+        h3::ReleaseLosPullHold(rec.runId);
     // An approach skip the run refused (its guard, the spent count): into the event ring, so a live run shows why a
     // skip did not go even when the step defers instead of pausing.
     for (std::string const& refused : DungeonRun::TakeSkipRefusals(run))
@@ -3942,6 +3956,25 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
         Unit* const victim = lead ? lead->GetVictim() : nullptr;
         tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
         return true;
+    }
+    return false;
+}
+
+bool StandLeashLeadOfMember(Player* member)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        if (!DungeonRun::StandLeashFor(rec->run).on)
+            return false;
+        return rec->leader == guid;
     }
     return false;
 }

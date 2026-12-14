@@ -53,6 +53,21 @@ bool FollowAction::Execute(Event& event)
         bot->GetStandState() != UNIT_STAND_STATE_STAND)
         bot->SetStandState(UNIT_STAND_STATE_STAND);
 
+    // dmn-r10: the follow family (the core follow, the trail walk, both stall rescues) is the stand-leash policy's Follow source: a
+    // member holds the stand while the pack comes to it and does not follow its target out of the edge (the policy decides which).
+    if (followTarget && followTarget != bot && followTarget->IsInWorld() && followTarget->GetMapId() == bot->GetMapId())
+    {
+        StandLeashMoveVerdict const leashVerdict = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow,
+            followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ());
+        if (leashVerdict.move == StandLeashMove::Hold)
+            return false;
+        if (leashVerdict.move == StandLeashMove::ToEdge)
+        {
+            LeashSourceScope const leashScope(*this, StandLeashSource::Follow);
+            return MoveTo(bot->GetMapId(), leashVerdict.x, leashVerdict.y, leashVerdict.z);
+        }
+    }
+
     // BoostFollow: match the mount state instead of speed-hacking. A mounted
     // master outruns an unmounted bot at any speed multiplier, and UpdateSpeed
     // cheats leak into combat. The mount action already owns mounting rules;

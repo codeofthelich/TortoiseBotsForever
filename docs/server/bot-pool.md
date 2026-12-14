@@ -24,7 +24,7 @@ Three character-database tables hold the pool:
 | :--- | :--- |
 | `tb_pool_account` | The accounts the module made (`TBPOOL0001` ...). `username`, a random creation stamp (written as the account's e-mail, the one field the core's account lookup reads back) and a state. |
 | `tb_pool_character` | The characters on those accounts: name, guid (empty until the character exists), race, class, gender, state, last login and last logout. |
-| `tb_pool_state` | One row: the last completed reset generation and when it finished. |
+| `tb_pool_state` | One row: the last completed reset generation and when it finished, and the pause a purge leaves. |
 
 - **Ownership is the row, not the name.** Only a registered row is used. A character on a pool account without a ready row is kept and counted, never deleted. A real player's account has no row, so it can never enter the pool.
 - **States.** `creating` is written before the account or character exists; only `ready` rows are used. A row whose account id, name or stamp no longer agree (a restored auth database, a reused id, a manual repair) becomes `stale` and is never acted on. A creation that cannot be finished becomes `failed`; only `.tb pool prune` removes it.
@@ -196,3 +196,26 @@ Login accounts are **not** deleted by a reset; the refill creates new characters
 5. Set `TortoiseBots.Pool.Reset = "once:<token>"` (and keep `Pool.Enable = 1`, `CreatePerMinute > 0`).
 6. Start the world and watch the server log and `.tb pool status`. The status line ends with `reset=<mode> phase=<phase> targets=<n> applied=<generation>`.
 7. Leave the token in place; a later start with the same token does nothing.
+
+## Retiring the pool
+
+`.tb pool purge` previews retiring the pool from a live realm; only `.tb pool purge confirm` deletes:
+
+```text
+.tb pool purge            # preview: what would be deleted, what is kept, and anything that blocks it
+.tb pool purge confirm    # delete it (needs the account-delete permission)
+```
+
+It deletes every **ready** pool character through the same path and with the same checks as the startup reset, one per world tick, and keeps the login accounts. Player characters, characters on the pool's accounts that are not pool characters, hired companions and auction-house sellers are never touched. It records no generation and refills nothing.
+
+The pool is paused before the first deletion and stays paused across restarts until an admin runs `.tb pool start`; until then the startup reset, the startup refill, explicit creation and the scheduler do nothing. The pause lives in `tb_pool_state.pool_paused`; an existing install applies `forever/sql/characters/2026_12_10_00_tb_pool_pause.sql` once (a confirm refuses until the column is there), while the module's own `CREATE TABLE` includes it on a fresh install.
+
+Both the preview and the confirm block on anything that cannot be verified, or that belongs to somebody else, and then delete nothing:
+
+- a database read that did not answer (the registry, the accounts, the characters table, auctions, guild gold or guild membership);
+- a `.tb pool create` job that is still running: it would resume after `.tb pool start` and refill the pool, so let it finish first;
+- a pool character that is a guild bot (`tortoise_bots_claimed`): release the claim first;
+- an auction listing a pool character owns;
+- guild gold a pool character still holds or owes;
+- a player session on a pool account;
+- a guild led by a pool character that holds a member outside the pool.

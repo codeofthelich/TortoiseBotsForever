@@ -38,9 +38,12 @@ apply, and joining is a normal group invite. There is no queue, role check or te
   damage bots, with the fifth seat for you.
 - Search a dungeon activity of your level and the matching bot group appears. Apply to it, or invite one of its members,
   and you join it: you become the leader and the bots follow and fight for you into the instance. A bot you remove from that
-  group is released at once: its listing role ends, so its spec can be changed again.
-- A bot-led listing disappears when the group fills, the group enters the instance, a member is lost, the group breaks
-  up, or the fill is switched off. The number listed per faction never exceeds the bound above.
+  group is released at once: its listing role ends, so its spec can be changed again. The rest of your party stays together,
+  even when the bot you removed is the one that listed it; the listing ends when you leave the group or log out, not when
+  you teleport, change map, enter an instance or a battleground. A bot you remove while
+  it is in a battleground or battlefield raid stays in that match and is handed back to the free pool when it ends.
+- While bots still lead it, a bot-led listing disappears when the group fills, the group enters the instance, a member is
+  lost, the group breaks up, or the fill is switched off. The number listed per faction never exceeds the bound above.
 
 ### Manual shortcut: `.bot lfg`
 The chat command starts the same fill without posting a board listing. Use it when you know the group you want and do

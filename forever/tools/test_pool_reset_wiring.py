@@ -27,6 +27,9 @@ CONF = (ROOT / "forever/conf/tortoisebots.conf.dist").read_text()
 SQL = (ROOT / "forever/sql/characters/2026_11_23_03_tb_pool_state.sql").read_text()
 DOCS_CONF = (ROOT / "docs/server/configuration.md").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/world/PoolResetSafetyPolicy.h").read_text()
+PURGE_POLICY = (ROOT / "ai/playerbot/policy/world/PoolPurgePolicy.h").read_text()
+PURGE_TEST = (ROOT / "tools/test_pool_purge_policy.cpp").read_text()
+SCHEDULE = (ROOT / "ai/playerbot/policy/world/PoolSchedulePolicy.h").read_text()
 POLICY_TEST = (ROOT / "tools/test_pool_reset_safety_policy.cpp").read_text()
 CHECK = (ROOT / "forever/tools/pool_reset_check.cpp").read_text()
 
@@ -195,6 +198,92 @@ class Wiring(unittest.TestCase):
         self.assertIn("A real player's character on a normal account blocks it", POLICY_TEST)
 
 
+class PurgeWiring(unittest.TestCase):
+    """`.tb pool purge`: a read-only preview, a confirm that reuses the reset's deletion path, and the stored pause."""
+
+    def test_the_preview_and_the_confirm_are_separate_words(self):
+        purge = func(SCRIPTS, "bool HandlePoolPurge(")
+        self.assertIn('"purge",  HandlePoolPurge,  rbac::RBAC_PERM_COMMAND_GM', SCRIPTS)
+        self.assertIn("ParsePoolPurgeCommand(words)", purge)
+        self.assertIn("RBAC_PERM_COMMAND_ACCOUNT_DELETE", purge)   # the deleting form asks what `.account delete` asks
+        self.assertIn("PreviewPurge()", purge)
+        self.assertIn("StartPurge()", purge)
+        self.assertIn("PoolPurgeCommand::Confirm", purge)
+
+    def test_the_policy_holds_the_decisions(self):
+        for name in ("ParsePoolPurgeCommand", "DecidePoolPurge", "PoolPurgeFacts", "PoolPurgeVerdict",
+                     "PoolPauseLatchFromRead", "PoolPurgeBlocksStart", "CappedPoolPurgeLines"):
+            self.assertIn(name, PURGE_POLICY)
+        # Each blocking class is in the pure policy and has a standalone case.
+        for fact in ("resetRunning", "createRunning",
+                     "registryAnswered", "accountsAnswered", "charactersAnswered", "auctionsAnswered",
+                     "debtsAnswered", "guildsAnswered", "pauseWritable", "unprovenOwnership", "humanSession",
+                     "claimed", "auctions", "guildDebts", "guildOutsider"):
+            self.assertIn(fact, PURGE_POLICY)
+            self.assertIn(fact, PURGE_TEST)
+        self.assertIn("PoolPauseLatch::Unreadable", PURGE_TEST)
+
+    def test_a_running_creation_blocks_the_preview_and_the_confirm(self):
+        # Both words run BuildPurgePlan: a `.tb pool create` job still filling the pool refuses them, like prune does.
+        build = func(RESET, "bool BuildPurgePlan(")
+        self.assertIn("if (Creating())", build)
+        self.assertIn("facts.createRunning = true;", build)
+
+    def test_the_pause_latch_is_the_policys(self):
+        # The host maps the read through PoolPurgePolicy.h, so the tested latch rules are the running ones.
+        read = func(RESET, "world::PoolPauseLatch ReadPauseLatch(")
+        self.assertIn("PoolPauseLatchFromRead(", read)
+        paused = func(RESET, "bool PurgePaused(")
+        self.assertIn("PoolPurgeBlocksStart(", paused)
+        self.assertNotIn("PauseLatchState", RESET)
+
+    def test_the_chat_reply_is_capped(self):
+        # A broken read on a big pool would otherwise send one chat line per target.
+        purge = func(SCRIPTS, "bool HandlePoolPurge(")
+        self.assertIn("CappedPoolPurgeLines(report.lines)", purge)
+        self.assertNotIn("line : report.lines", purge)
+
+    def test_the_purge_reuses_the_resets_facts_and_deletion(self):
+        # The purge is the reset's phase machine in its own mode: the same target facts, the same DeleteOne, no rebuild.
+        self.assertIn("State::Mode::Purge", RESET)
+        self.assertIn("DeleteOne(s, ScopeOfPool(), why)", RESET)
+        start = func(RESET, "PurgeReport StartPurge(")
+        self.assertIn("BuildPurgePlan(", start)
+        self.assertIn("WritePauseLatch(true, why)", start)
+        self.assertIn("s.maintenance = true;", start)
+        update = func(RESET, "void Update(")
+        purge_branch = update[update.index("if (s.mode == State::Mode::Purge)"):update.index("if (!ApplyGeneration(s.setting))")]
+        self.assertNotIn("StartCreate(", purge_branch)
+        self.assertNotIn("ApplyGeneration(", purge_branch)
+        self.assertIn("lineage::store::Reset();", purge_branch)
+
+    def test_a_guild_claim_is_shown_and_refuses(self):
+        build = func(RESET, "bool BuildPurgePlan(")
+        self.assertIn("ClaimLifecycle::Instance().IsClaimed(", build)
+        self.assertIn("guild-claimed", build)
+        delete_one = func(RESET, "Step DeleteOne(")
+        self.assertIn("State::Mode::Purge", delete_one)
+        self.assertIn("was guild-claimed after the preview", delete_one)
+
+    def test_nothing_starts_while_the_pause_is_stored(self):
+        self.assertIn("Reset::PurgePaused()", func(SCHED, "SwitchResult Start("))
+        self.assertIn("Reset::ClearPurgePause(pauseWhy)", func(SCHED, "SwitchResult Start("))
+        self.assertIn("Reset::PurgePaused()", func(SCHED, "void StartAtStartup("))
+        self.assertIn("Reset::PurgePaused()", func(SCHED, "bool Update("))
+        self.assertIn("!in.purgePaused", SCHEDULE)
+        self.assertIn("Reset::PurgePaused()", func(CREATE, "CreateStart StartJob("))
+        self.assertIn("Reset::PurgePaused()", func(CREATE, "CreateStart RefillAtStartup("))
+        self.assertIn("PurgePaused()", func(RESET, "void PlanAtStartup("))
+        self.assertIn("if (PurgePaused())", func(RESET, "void PlanAtStartup("))
+
+    def test_the_pause_column_has_an_idempotent_migration(self):
+        sql = (ROOT / "forever/sql/characters/2026_12_10_00_tb_pool_pause.sql").read_text()
+        self.assertIn("`pool_paused`", sql)
+        self.assertIn("information_schema.COLUMNS", sql)
+        self.assertNotIn("ADD COLUMN IF NOT EXISTS", sql)
+        self.assertIn("`pool_paused` tinyint(1) NOT NULL DEFAULT 0", RESET)   # the module's own CREATE
+
+
 class Behaviour(unittest.TestCase):
     """The reset's own translation units against the fake core: g++ and a run, no build tree."""
 
@@ -206,6 +295,19 @@ class Behaviour(unittest.TestCase):
             exe = pathlib.Path(tmp) / "policy"
             subprocess.run([gxx, "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT),
                             str(ROOT / "tools/test_pool_reset_safety_policy.cpp"), "-o", str(exe)],
+                           check=True, capture_output=True, text=True)
+            out = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("OK:", out.stdout)
+
+    def test_the_purge_policy_test_passes(self):
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("no g++")
+        with tempfile.TemporaryDirectory(prefix="pool-purge-policy-") as tmp:
+            exe = pathlib.Path(tmp) / "policy"
+            subprocess.run([gxx, "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT),
+                            str(ROOT / "tools/test_pool_purge_policy.cpp"), "-o", str(exe)],
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(exe)], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
@@ -228,6 +330,7 @@ class Behaviour(unittest.TestCase):
                         "runtime/policy/gear/GearRefitPolicy.h",
                         "ai/playerbot/policy/world/PoolRegistryPolicy.h",
                         "ai/playerbot/policy/world/PoolCompositionPolicy.h",
+                        "ai/playerbot/policy/world/PoolPurgePolicy.h",
                         "ai/playerbot/policy/world/PoolResetSafetyPolicy.h",
                         "runtime/policy/infra/PoolResetPolicy.h"):
                 (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)

@@ -12,41 +12,6 @@
 
 using namespace ai;
 
-// Tortoise Holy Paladin: Daybreak target finder predicate.
-// Match a party member who has the Daybreak buff (spell 51322 specifically;
-// other "Daybreak" entries 50931 / 51323 are different mechanics — talent
-// passive and old vanilla effect respectively) AND HP < 95% (so the heal
-// has somewhere to land).
-class PlayerWithDaybreakPredicate : public FindPlayerPredicate, public PlayerbotAIAware
-{
-public:
-    PlayerWithDaybreakPredicate(PlayerbotAI* ai)
-        : PlayerbotAIAware(ai), FindPlayerPredicate() {}
-
-    virtual bool Check(Unit* unit) override
-    {
-        if (!unit || !sServerFacade.IsAlive(unit))
-            return false;
-        // 51322 is the Daybreak buff applied on crit-heals (boost healing
-        // taken + max HP). Distinct from 50931 (old) and 51323 (talent).
-        if (!ai->HasAura(51322, unit))
-            return false;
-        // Only return targets that actually need healing — top off allies
-        // already at full HP would waste the buff window.
-        uint32 hp = unit->GetHealth();
-        uint32 maxHp = unit->GetMaxHealth();
-        if (maxHp == 0)
-            return false;
-        return (hp * 100 / maxHp) < 95;
-    }
-};
-
-Unit* PartyMemberWithDaybreakValue::Calculate()
-{
-    PlayerWithDaybreakPredicate predicate(ai);
-    return FindPartyMember(predicate);
-}
-
 bool SealTrigger::IsActive()
 {
 	Unit* target = GetTarget();
@@ -75,7 +40,7 @@ bool ProtPaladinSealTrigger::IsActive()
     Unit* const target = AI_VALUE(Unit*, "current target");
     Creature* const creature = target && target->IsCreature() ? static_cast<Creature*>(target) : nullptr;
     bool const targetIsBoss = creature &&
-        (creature->isWorldBoss() || ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+        (creature->isWorldBoss() || ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
     bool const inFiveMan = bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid();
     bool const lowMana = AI_VALUE2(uint8, "mana", "self target") < sPlayerbotAIConfig.mediumMana;
     bool const knowsWisdom = ai->HasSpell("seal of wisdom");

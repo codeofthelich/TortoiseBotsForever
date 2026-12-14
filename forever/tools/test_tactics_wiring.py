@@ -172,7 +172,7 @@ def check_dopull_arg(src):
 
 
 def check_pull_run_options(src):
-    body = function_body(strip_comments(src), "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+    body = function_body(strip_comments(src), "std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)")
     for pin in ("ParsePullOrderOption(", "BeginCommand("):
         if pin not in body:
             raise AssertionError(f"the h3 pull run does not call {pin}")
@@ -259,7 +259,7 @@ def check_interrupt_probe_in_range(src):
 
 
 def check_pullback_default_hold(src):
-    body = function_body(strip_comments(src), "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+    body = function_body(strip_comments(src), "std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)")
     start = body.find('if (o.verb == "pullback")')
     if start < 0:
         raise AssertionError("TbOrders.cpp lost the pullback verb")

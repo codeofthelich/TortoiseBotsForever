@@ -25,7 +25,7 @@ constexpr uint8_t kArmor = 4;
 constexpr uint8_t kCloth = 1, kLeather = 2, kMail = 3, kPlate = 4, kShield = 6;
 constexpr uint8_t kChest = 5, kMainHand = 15, kOffhand = 16;
 constexpr uint8_t kInvShield = 14, kInvHoldable = 23, kInvOneHand = 13, kInvTwoHand = 17;
-constexpr uint8_t kWeapon = 2, kSword = 7;
+constexpr uint8_t kWeapon = 2, kSword = 7, kFist = 13, kDagger = 15;
 
 g::Candidate Make(uint32_t id, uint8_t quality, uint16_t ilvl, uint8_t required, uint8_t invType,
                   uint8_t itemClass, uint8_t subClass, int32_t score = 0)
@@ -42,11 +42,13 @@ g::Candidate Make(uint32_t id, uint8_t quality, uint16_t ilvl, uint8_t required,
     return c;
 }
 
-g::Context Slot(uint8_t playerClass, g::Role role, uint32_t level, uint8_t slot, bool dual = false, bool twoHand = false)
+g::Context Slot(uint8_t playerClass, g::Role role, uint32_t level, uint8_t slot, bool dual = false, bool twoHand = false,
+                int specTab = -1)
 {
     g::Context c;
     c.playerClass = playerClass;
     c.role = role;
+    c.specTab = specTab;
     c.level = level;
     c.slot = slot;
     c.canDualWield = dual;
@@ -157,6 +159,29 @@ void TestWeaponChoice()
             Make(1101, g::kQualityRare, 40, 38, kInvOneHand, kWeapon, kSword),
         };
         CHECK(g::ChooseBest(pool, Slot(1, g::Role::Melee, 38, kMainHand)) == 1101);
+    }
+}
+
+// Assassination and Subtlety need a dagger in each hand (Mutilate, Backstab, Ambush); a higher-scoring fist or sword is not a candidate
+// for them. Combat keeps the one-handers its proficiency allows.
+void TestRogueDaggerSpecs()
+{
+    for (int tab : { 0, 2 })
+    {
+        std::vector<g::Candidate> pool = {
+            Make(1700, g::kQualityRare, 60, 55, kInvOneHand, kWeapon, kFist, 500),
+            Make(1701, g::kQualityRare, 60, 55, kInvOneHand, kWeapon, kDagger, 100),
+        };
+        CHECK(g::ChooseBest(pool, Slot(4, g::Role::Melee, 60, kMainHand, true, false, tab)) == 1701);
+        CHECK(g::ChooseBest(pool, Slot(4, g::Role::Melee, 60, kOffhand, true, false, tab)) == 1701);
+    }
+    {
+        std::vector<g::Candidate> pool = {
+            Make(1702, g::kQualityRare, 60, 55, kInvOneHand, kWeapon, kFist, 500),
+            Make(1703, g::kQualityRare, 60, 55, kInvOneHand, kWeapon, kDagger, 100),
+        };
+        CHECK(g::ChooseBest(pool, Slot(4, g::Role::Melee, 60, kMainHand, true, false, 1)) == 1702);
+        CHECK(g::ChooseBest(pool, Slot(4, g::Role::Melee, 60, kOffhand, true, false, 1)) == 1702);
     }
 }
 
@@ -388,6 +413,10 @@ void TestWords()
     CHECK(g::SpecForRole(5, g::Role::Caster) == "shadow");
     CHECK(g::SpecForRole(11, g::Role::Tank) == "feraltank");
     CHECK(g::SpecForRole(7, g::Role::Tank) == "shamantank");
+    CHECK(g::SpecForRole(4, g::Role::Melee) == "combat");          // no talents: the class reading
+    CHECK(g::SpecForRole(4, g::Role::Melee, 0) == "assas");
+    CHECK(g::SpecForRole(4, g::Role::Melee, 1) == "combat");
+    CHECK(g::SpecForRole(4, g::Role::Melee, 2) == "subtle");
     CHECK(std::string(g::RoleName(g::Role::Healer)) == "healer");
 }
 
@@ -764,6 +793,7 @@ int main()
     TestRoleWeights();
     TestQualityAndDeterminism();
     TestWeaponChoice();
+    TestRogueDaggerSpecs();
     TestOffhandRoom();
     TestSlotReservation();
     TestPairedSlots();

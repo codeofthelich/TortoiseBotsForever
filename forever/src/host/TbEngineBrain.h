@@ -14,6 +14,7 @@
 #include <vector>
 
 class Player;
+class SpellInfo;
 class WorldPacket;
 
 namespace TortoiseBots
@@ -104,6 +105,10 @@ float JumpHeightLimit();
 // are held the same way (Unit::StopMoving and MotionMaster::Clear cut the spline and leave the bot hovering). False
 // without a brain.
 bool InFlight(Brain* brain);
+
+// A stance or form the core cast for a bot itself (a Cast-When-Learned spell) never passes the engine's own cast path; this
+// counts it in the bot's Cast rows. A player without an engine is ignored.
+void NoteCoreShapeShiftCast(Player* bot, SpellInfo const* info);
 
 // `.tb castfail <bot> <spell> <reason> [interrupt]`: sends the bot's session a real SMSG_CAST_FAILED (or, with `interrupt`, an
 // SMSG_SPELL_FAILURE of its own cast) through Player::SendDirectMessage, so it travels the path of a core failure: the session's
