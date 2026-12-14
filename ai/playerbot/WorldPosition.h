@@ -537,6 +537,9 @@ namespace ai
         static void EnsurePointDangerIndex();
         static std::once_flag s_pointDangerOnceFlag;
         static std::unordered_map<PointDangerCellKey, std::vector<PointDangerSpawn>, PointDangerCellKeyHash> s_pointDangerCells;
+    public:
+        // Floor at the caller's own level (FloorLevelPolicy.h): used by actions that hold a raw Map.
+        static bool ResolveSameLevelFloorHeight(Map* map, float x, float y, float refZ, float& outZ, float maxStepYd = ai::kFloorMaxStepYd);
     private:
         //The core reads behind the position helpers. Bodies: WorldPosition.cpp.
         static TerrainInfo const* TerrainOf(Map const* map, uint32 mapId);
@@ -545,7 +548,6 @@ namespace ai
         static float TerrainWaterOrGroundLevel(TerrainInfo const* terrain, float x, float y, float z, float* ground = nullptr);
         static float TerrainHeight(Map* map, float x, float y, float z, float maxSearchDist);
         static float BoundedTerrainHeight(Map* map, float x, float y, float z, float maxSearchDist);
-        static bool ResolveSameLevelFloorHeight(Map* map, float x, float y, float refZ, float& outZ, float maxStepYd = ai::kFloorMaxStepYd);
         static bool MapLineOfSight(Map const* map, float x1, float y1, float z1, float x2, float y2, float z2);
         static bool MapLineOfSightHit(Map* map, float x1, float y1, float z1, float& x2, float& y2, float& z2);
         static uint32 FirstInstanceId(uint32 mapId);
