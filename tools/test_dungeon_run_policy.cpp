@@ -39454,6 +39454,7 @@ static DungeonPlan StewardPlan(std::uint32_t timeoutS = 60)
     pull.y = 272.8f;
     pull.radius = 10.0f;
     pull.timeoutS = timeoutS;
+    pull.timeoutDefaulted = timeoutS == 0;
     plan.steps = {pull, Step(PlanStepKind::Move, 100, 0, 0)};
     return plan;
 }
