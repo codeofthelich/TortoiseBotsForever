@@ -16,6 +16,9 @@ namespace ai
         // True while this bot stands on a lift car (the ride owns the bot until it steps off).
         bool IsRidingLift() const { return rideLift != nullptr; }
         static bool RidingLift(PlayerbotAI* ai);
+        // A follower on another level of a lift place than its leader rides there: walks to the
+        // stop, waits, boards. True when the lift handled this tick.
+        static bool FollowViaLift(PlayerbotAI* ai, Unit* leader);
         MoveToTravelTargetAction(PlayerbotAI* ai) : MovementAction(ai, "move to travel target") {}
 
         virtual bool Execute(Event& event) override;

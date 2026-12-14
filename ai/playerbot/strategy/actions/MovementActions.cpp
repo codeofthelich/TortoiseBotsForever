@@ -60,6 +60,7 @@
 // The stored route only says where to go: the dispatch replays the leg over
 // the live navmesh and walks the mesh's answer (RouteReplayPolicy.h).
 #include "playerbot/RouteReplayPolicy.h"
+#include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
 #include "playerbot/MagmaHazardPolicy.h"
 // The shared checked step's verdict (WalkChecked below).
 #include "playerbot/LandWalkPolicy.h"
@@ -3210,6 +3211,10 @@ static void StandLeashFollowDestination(WorldObject* target, Player* bot, float 
 bool MovementAction::Follow(Unit* target, float distance, float angle)
 {
     LeashSourceScope const leashScope(*this, ai::StandLeashSource::Follow);
+    // A leader on the other level of a lift place (the Undercity floor under the Ruins, a mesa
+    // top): ride the lift to him. The core's follow path otherwise walks down the shaft.
+    if (target && !bot->GetTransport() && MoveToTravelTargetAction::FollowViaLift(ai, target))
+        return true;
     if (!ai->IsSafe(target))
         return MoveTo2(target, false, false, false, false, nullptr, "move_follow");
 
