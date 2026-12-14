@@ -3993,6 +3993,12 @@ def test_maraudon_orange_sludges_plain_pull():
     if rest is not None and old_rest is not None and row_key(rest) != row_key(old_rest):
         problems.append('leg 2 seq 198 (the full rest) differs from the plan without the migration')
 
+    # The rows the migration changes through the plan clearance check: the pull is a walk into the pack now, so the hop from the
+    # waiting point and the joiners of the pack are checked as a plain pull's (the stand pull's stand rules no longer apply).
+    clearance = PC.clearance_errors(rows, units, 349, scope=PC.scope_rows((2, 198, 200)))
+    if clearance:
+        problems.append(f'plan_clearance on leg 2 seq 198-200: {clearance[:3]}')
+
     # Every other step row and every unit row is the plan without the migration.
     changed = set(want)
     if set(rows) != set(old_rows):
