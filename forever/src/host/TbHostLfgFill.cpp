@@ -10,6 +10,7 @@
 #include "host/TbGroupFinderPure.h"
 #include "host/TbH3.h"
 #include "host/TbHostBotLfg.h"
+#include "behavior/PlayerConvenience.h"
 #include "host/TbHostGroupFinder.h"
 #include "host/TbLfgFillPure.h"
 #include "host/TbOrdersApi.h"
@@ -51,6 +52,7 @@ struct Claim
     ObjectGuid bot;
     std::uint8_t role = 0;
     bool owned = false;   // the player's own bot: release keeps its master, it does not become a free pool bot
+    std::string bringRefusal;   // last instance-bring refusal code logged for this claim (throttles the log line)
 };
 
 // The queue of one player. A player has one entry: joining again is refused (`already-queued`).
@@ -398,6 +400,51 @@ void DropLostClaims(Entry& entry, Player* player)
     }
 }
 
+// A claim bot still outside while its player is inside a dungeon copy is brought in beside the player, through the
+// group-summon service (which claims an unowned copy for the party and refuses, with its reason logged once per
+// code, a locked/full/other-party copy or a fight). The engine's own catch-up never crosses maps (PlayerbotAI.cpp:
+// the dungeon entry and the run's summons own that), so the fill brings its own claims in.
+void BringClaimsIntoPlayerInstance(Entry& entry, Player* player)
+{
+    if (!player || !player->IsAlive() || player->IsBeingTeleported() || player->IsInFlight())
+        return;
+    Map* const playerMap = player->FindMap();
+    if (!playerMap || !playerMap->IsDungeon())
+        return;
+    Group* const group = player->GetGroup();
+    if (!group)
+        return;
+
+    for (Claim& claim : entry.claims)
+    {
+        Player* const bot = ObjectAccessor::FindConnectedPlayer(claim.bot);
+        if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsInFlight() || !bot->IsAlive() ||
+            bot->GetGroup() != group)
+            continue;
+        if (bot->GetMapId() == player->GetMapId() && bot->GetInstanceId() == player->GetInstanceId())
+            continue;
+
+        TortoiseBots::SummonConditions conditions;
+        conditions.cooldown = 20;
+        TortoiseBots::PlayerConvenience::SummonOutcome const outcome =
+            TortoiseBots::PlayerConvenience::Instance().RequestGroupSummon(player, bot, conditions,
+                /*requireMaster*/ false, /*joinDestParty*/ true);
+        if (outcome.started)
+        {
+            claim.bringRefusal.clear();
+            LogLine(bot->GetName() + " brought into " + entry.playerName + "'s instance");
+        }
+        else if (outcome.code != claim.bringRefusal)
+        {
+            claim.bringRefusal = outcome.code;
+            // The pass right after a started summon finds its cooldown: the bot is on its way, not refused.
+            if (outcome.code != "on-cooldown")
+                LogLine(bot->GetName() + " cannot enter " + entry.playerName + "'s instance yet: " +
+                    (outcome.text.empty() ? outcome.code : outcome.text));
+        }
+    }
+}
+
 // The party's own level for the cap: the lowest among its online real players. A bot member never lowers it (the fill's
 // own bots are the side the cap holds back), and an offline member is skipped: their level is not current.
 std::uint32_t XpJudgeLevel(Player* player)
@@ -471,7 +518,7 @@ void Fill(Entry& entry, Player* player, std::uint32_t& budget)
             continue;
         bool const owned = BotMgr::Instance().MasterOf(guid) == entry.player;
         pool.push_back(guid);
-        facts.push_back(BotFacts(bot, playerTeam, ClaimedByAnother(guid, entry), owned));
+        facts.push_back(BotFacts(bot, ClaimedByAnother(guid, entry), owned));
     }
 
     while (budget)
@@ -607,6 +654,7 @@ void Update(std::uint32_t diff)
         // A posted listing waits its timer out, so a real player who applies meanwhile takes the seat first.
         if (budget && groupfinder::TimerDue(entry.timer))
             Fill(entry, player, budget);
+        BringClaimsIntoPlayerInstance(entry, player);
         ++itr;
     }
 }
@@ -655,7 +703,7 @@ public:
 };
 } // namespace
 
-lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool claimed, bool owned)
+lfgfill::CandidateFacts BotFacts(Player* bot, bool claimed, bool owned)
 {
     lfgfill::CandidateFacts facts;
     ObjectGuid const guid = bot->GetGUID();
@@ -676,7 +724,7 @@ lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool cla
     facts.inCombat = bot->IsInCombat();
     facts.alive = bot->IsAlive();
     facts.level = bot->GetLevel();
-    facts.team = playerTeam ? playerTeam : std::uint32_t(bot->GetTeam());
+    facts.team = std::uint32_t(bot->GetTeam());
     facts.naturalRoles = h3::BotNaturalRoles(bot);
     facts.classId = unsigned(bot->GetClass());
     facts.claimed = claimed;

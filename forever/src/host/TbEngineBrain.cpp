@@ -40,6 +40,7 @@
 #include <sstream>
 #include "ByteBuffer.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "Unit.h"
@@ -51,10 +52,12 @@
 #include "playerbot/MagePortalPolicy.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/ReactionMetricsPolicy.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/WorldPosition.h"
 #include "runtime/policy/movement/TeleportLandingPolicy.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/TravelNode.h"
 #include "playerbot/strategy/values/TravelValues.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
@@ -422,11 +425,134 @@ void NoteBotLevelChanged(Player* bot)
     if (!ai || !ai->GetAiObjectContext())
         return;
     TravelTarget* travelTarget = ai->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
-    if (!travelTarget)
+    if (!travelTarget || travelTarget->IsTbPinned())
         return;
     sTravelMgr.SetNullTravelTarget(travelTarget);
     travelTarget->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
     travelTarget->SetExpireIn(1000);
+}
+
+bool HasPinnedTravelTarget(Player* bot)
+{
+    if (!bot)
+        return false;
+    PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!pai || !pai->GetAiObjectContext())
+        return false;
+    ai::Value<ai::TravelTarget*>* value = pai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target");
+    ai::TravelTarget* target = value ? value->Get() : nullptr;
+    return target && target->IsTbPinned();
+}
+
+TbTravelOutcome StartPinnedTravel(Player* bot, uint32 mapId, float x, float y, float z)
+{
+    ai::TbTravelStartInputs in;
+    BotSession* session = BotSessionOf(bot);
+    in.isBot = session != nullptr;
+    PlayerbotAI* pai = (bot && bot->IsInWorld()) ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    ai::AiObjectContext* context = pai ? pai->GetAiObjectContext() : nullptr;
+    in.hasEngine = pai != nullptr && context != nullptr && pai->GetCurrentEngine() != nullptr;
+    in.alive = bot && bot->IsAlive();
+    in.beingTeleported = bot && bot->IsBeingTeleported();
+    in.inFlight = bot && bot->IsInFlight();
+    in.validCoords = sMapStore.LookupEntry(mapId) != nullptr &&
+        std::isfinite(x) && std::isfinite(y) && std::isfinite(z) &&
+        Trinity::IsValidMapCoord(x, y, z);
+    in.sameMap = bot && bot->GetMapId() == mapId;
+
+    ai::WorldPosition const botPos = bot ? ai::WorldPosition(bot) : ai::WorldPosition();
+    ai::WorldPosition const targetPos(mapId, x, y, z);
+
+    if (in.isBot && in.hasEngine && in.alive && !in.beingTeleported && !in.inFlight && in.validCoords)
+    {
+        if (!in.sameMap)
+        {
+            std::vector<ai::WorldPosition> startPath, endPath;
+            ai::TravelNodeRoute route = sTravelNodeMap.getRoute(botPos, targetPos, startPath, endPath, bot);
+            in.hasCrossMapRoute = !route.isEmpty();
+            route.cleanTempNodes();
+        }
+        Map* targetMap = in.sameMap ? bot->FindMap() : targetPos.getMap(0);
+        if (targetMap)
+        {
+            float const groundZ = targetMap->GetHeight(bot->GetPhaseShift(), x, y,
+                z + ai::kTbTravelGroundProbeAboveYd, true, ai::kTbTravelGroundSearchYd);
+            in.hasGround = std::isfinite(groundZ) && groundZ > INVALID_HEIGHT;
+        }
+    }
+
+    ai::TbTravelStartDecision const decision = ai::DecideTbTravelStart(in);
+    if (!decision.accepted)
+        return { false, decision.codeText, decision.detail, -1 };
+
+    ai::Value<ai::TravelTarget*>* value = context->GetValue<ai::TravelTarget*>("travel target");
+    ai::TravelTarget* target = value ? value->Get() : nullptr;
+    if (!target)
+        return { false, "no-engine", "the bot has no travel target slot", -1 };
+
+    if (target->IsTbPinned())
+        target->FinishTbTravel("given-up", "replaced");
+
+    if (!pai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT))
+    {
+        pai->ChangeStrategy("+travel", BotState::BOT_STATE_NON_COMBAT);
+        if (ai::Value<bool>* lent = context->GetValue<bool>("manual bool", ai::kTbTravelLentStrategyKey))
+            lent->Set(true);
+    }
+
+    if (bot->isMoving())
+        pai->StopMoving();
+
+    ai::TbTravelDestination* dest = new ai::TbTravelDestination(targetPos);
+    target->SetTarget(dest, dest->getPosition());
+    target->SetTbPinned(true);
+    target->SetForced(true);
+    target->SetConditions({});
+    target->SetGroupCopy(ai::GuidPosition());
+    target->SetRetry(true, 0);
+    target->SetRetry(false, 0);
+
+    if (ai::Value<std::string>* purpose = context->GetValue<std::string>("manual string", "future travel purpose"))
+        purpose->Set("");
+    if (ai::Value<bool>* activeVal = context->GetValue<bool>("travel target active"))
+        activeVal->Reset();
+
+    int32 distYd = -1;
+    if (in.sameMap)
+        distYd = ai::TbTravelRoundedDistanceYd(botPos.distance(targetPos));
+    else
+    {
+        float const transDist = sTravelMgr.MapTransDistance(botPos, targetPos, true);
+        if (std::isfinite(transDist) && transDist >= 0.0f && transDist < 1000000.0f)
+            distYd = ai::TbTravelRoundedDistanceYd(transDist);
+    }
+
+    sPlayerbotAIConfig.logEvent(pai, ai::kTbTravelEventName, "started", std::to_string(distYd));
+    return { true, "", "", distYd };
+}
+
+TbTravelOutcome StopPinnedTravel(Player* bot)
+{
+    if (!BotSessionOf(bot))
+        return { false, "not-a-bot", "the character is not a host bot", -1 };
+    PlayerbotAI* pai = (bot && bot->IsInWorld()) ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    ai::AiObjectContext* context = pai ? pai->GetAiObjectContext() : nullptr;
+    if (!pai || !context || !pai->GetCurrentEngine())
+        return { false, "no-engine", "the bot has no engine running", -1 };
+    ai::Value<ai::TravelTarget*>* value = context->GetValue<ai::TravelTarget*>("travel target");
+    ai::TravelTarget* target = value ? value->Get() : nullptr;
+    if (!target || !target->IsTbPinned())
+        return { false, "not-traveling", "the bot has no active .tb travel target", -1 };
+
+    int32 distYd = -1;
+    ai::WorldPosition const* wPos = target->getPosition();
+    if (wPos && wPos->GetMapId() == bot->GetMapId())
+        distYd = ai::TbTravelRoundedDistanceYd(wPos->distance(ai::WorldPosition(bot)));
+
+    target->FinishTbTravel("given-up", "stop");
+    if (bot->isMoving())
+        pai->StopMoving();
+    return { true, "", "", distYd };
 }
 
 AuctionHouseTrip ReadAuctionHouseTrip(Player* bot)
@@ -679,12 +805,34 @@ void Tick(Brain* brain, uint32 diff)
         TortoiseBots::h3::BeforeEngineTick(brain->bot, brain->ai);   // H3: the bot's queued orders, before its tick
         tbhost::taxi::TickLandingWatch(brain->bot);
         onyxia::Tick(brain->bot, brain->ai, diff);
+        if (ai::Value<ai::TravelTarget*>* tv = brain->ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target"))
+        {
+            if (ai::TravelTarget* t = tv->Get(); t && t->IsTbPinned() && !brain->bot->IsAlive())
+                t->FinishTbTravel("given-up", "dead");
+        }
         // #215: during a ride (waiting at the dock, stepping onto the deck, aboard) the ride alone moves the bot: the
         // engine's follow walked it off the dock and out of the deck in world space. A fight still gets the engine.
         TortoiseBots::perfguard::Work("engine", "ai", "");
         if (!tbhost::ride::HoldsMovement(brain->bot) || brain->bot->IsInCombat())
             brain->ai->UpdateAI(diff, false);
         NoteCastStart(brain);
+        if (ai::Value<ai::TravelTarget*>* tv = brain->ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target"))
+        {
+            if (ai::TravelTarget* t = tv->Get(); t && t->IsTbPinned())
+            {
+                if (!brain->bot->IsAlive())
+                    t->FinishTbTravel("given-up", "dead");
+                else
+                {
+                    ai::WorldPosition const* wPos = t->getPosition();
+                    bool const onTransport = brain->bot->GetTransport() != nullptr;
+                    bool const sameMap = wPos && wPos->GetMapId() == brain->bot->GetMapId();
+                    float const dist = sameMap ? wPos->distance(ai::WorldPosition(brain->bot)) : 0.0f;
+                    if (ai::TbTravelArrived(sameMap, onTransport, dist))
+                        t->FinishTbTravel("arrived", "");
+                }
+            }
+        }
     }
     catch (ByteBufferException const&)
     {
@@ -710,6 +858,19 @@ void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start)
     // plain stamp compare would wrap (non-advancing for 24.8 days of uptime): kb::RaisesDeadline answers both.
     if (kb::RaisesDeadline(pai->GetJumpTime(), jumpUntilMs))
         pai->SetJumpTime(jumpUntilMs);
+}
+
+void RunOnAfterJump(Brain* brain, Player* bot)
+{
+    if (!Usable(brain) || !bot)
+        return;
+    WorldPosition const to = brain->ai->TakeRunOnAfterJump();
+    if (!to || to.GetMapId() != bot->GetMapId() || !bot->movespline->Finalized())
+        return;
+    MotionMaster* mm = bot->GetMotionMaster();
+    mm->MovePoint(0, to.getX(), to.getY(), to.getZ(), true);
+    // The point generator would launch its spline at the next motion update: launch it in this one.
+    mm->Update(0);
 }
 
 // How far the navmesh polygon found by NavFloorUnder may lie from the bot's own x/y (yd).
@@ -752,6 +913,11 @@ bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& p
 float JumpHeightLimit()
 {
     return sPlayerbotAIConfig.jumpHeightLimit;
+}
+
+float PoolNearPlayerYd()
+{
+    return sPlayerbotAIConfig.poolNearPlayerYd;
 }
 
 bool InFlight(Brain* brain)
@@ -863,6 +1029,14 @@ void HandleTeleportAck(Brain* brain)
 
 void Destroy(Brain* brain)
 {
+    if (brain && brain->bot && brain->ai && brain->ai->GetAiObjectContext())
+    {
+        if (ai::Value<ai::TravelTarget*>* tv = brain->ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target"))
+        {
+            if (ai::TravelTarget* t = tv->Get(); t && t->IsTbPinned())
+                t->FinishTbTravel("given-up", "logout");
+        }
+    }
     if (brain)
         Dispose(brain);
 }
@@ -1078,6 +1252,13 @@ void DumpActionCounts()
 {
     ai::botdiag::DumpActionCounts();
 }
+
+std::vector<std::string> TakeReactionMetricLines()
+{
+    if (!g_configReady || !sPlayerbotAIConfig.reactionMetrics)
+        return {};
+    return ai::reaction::FormatWindowLines(ai::reaction::GlobalReactionAggregator().TakeSnapshot());
+}
 }
 }
 
@@ -1104,9 +1285,11 @@ void Tick(Brain*, uint32) {}
 void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
 void NoteThrown(Brain*, uint32, bool) {}
+void RunOnAfterJump(Brain*, Player*) {}
 bool NavFloorUnder(Player*, float&) { return false; }
 bool NavPolyAround(Player*, float, float, float, float&, float&) { return false; }
 float JumpHeightLimit() { return 60.0f; }
+float PoolNearPlayerYd() { return 0.0f; }
 bool InFlight(Brain*) { return false; }
 void NoteCoreShapeShiftCast(Player*, SpellInfo const*) {}
 uint32 NextThinkMs(Brain const*) { return 0; }
@@ -1124,6 +1307,15 @@ void NoteBotSelfKill(Player*) {}
 void ApplyBotXpRate(Player*, uint32&) {}
 void NoteBotLevelChanged(Player*) {}
 bool HasActiveTravelTarget(Player*) { return false; }
+bool HasPinnedTravelTarget(Player*) { return false; }
+TbTravelOutcome StartPinnedTravel(Player*, uint32, float, float, float)
+{
+    return { false, "engine-not-built", "the engine is not built in (TORTOISEBOTS_SLICE1 is off)", -1 };
+}
+TbTravelOutcome StopPinnedTravel(Player*)
+{
+    return { false, "engine-not-built", "the engine is not built in (TORTOISEBOTS_SLICE1 is off)", -1 };
+}
 AuctionHouseTrip ReadAuctionHouseTrip(Player*) { return {}; }
 uint32 DuelMinimumLevel() { return 10; }
 bool TryGetValidatedAreaLevel(uint32, int32&) { return false; }
@@ -1132,6 +1324,7 @@ bool IsGuardedHostileTownFor(Player const*, uint32, float, float, float, float) 
 bool RunAction(Player*, char const*, char const*) { return false; }
 bool RaiseTrigger(Player*, char const*, WorldPacket const&) { return false; }
 void DumpActionCounts() {}
+std::vector<std::string> TakeReactionMetricLines() { return {}; }
 }
 }
 

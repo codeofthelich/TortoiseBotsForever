@@ -51,21 +51,45 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "party member low health",
         NextAction::array(0, new NextAction("holy light on party", ACTION_MEDIUM_HEAL), NULL)));
 
+    // Medium band (50-70%): symmetric self and party — slow damage casts
+    // downranked Holy Light, fast damage switches to Flash of Light.
+    triggers.push_back(new TriggerNode(
+        "medium fast damage",
+        NextAction::array(0, new NextAction("flash of light", ACTION_MEDIUM_HEAL + 0.5f), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "party member medium fast damage",
+        NextAction::array(0, new NextAction("flash of light on party", ACTION_MEDIUM_HEAL + 2), NULL)));
+
     triggers.push_back(new TriggerNode(
         "medium health",
-        NextAction::array(0, new NextAction("flash of light", ACTION_MEDIUM_HEAL), NULL)));
+        NextAction::array(0, new NextAction("holy light", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member medium health",
         NextAction::array(0, new NextAction("holy light on party", ACTION_MEDIUM_HEAL), NULL)));
 
+    // Top-up band (70-90%): cheap fitting Holy Light rank on slow damage,
+    // Flash of Light when fast. Flash sits as fallback below Holy Light so
+    // ShouldStartHeal vetoing an un-downrankable Holy Light above
+    // mediumHealth never lets the band idle.
+    triggers.push_back(new TriggerNode(
+        "almost full fast damage",
+        NextAction::array(0, new NextAction("flash of light", ACTION_LIGHT_HEAL + 1), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "party member almost full fast damage",
+        NextAction::array(0, new NextAction("flash of light on party", ACTION_LIGHT_HEAL + 2), NULL)));
+
     triggers.push_back(new TriggerNode(
         "almost full health",
-        NextAction::array(0, new NextAction("flash of light", ACTION_LIGHT_HEAL), NULL)));
+        NextAction::array(0, new NextAction("holy light", ACTION_LIGHT_HEAL),
+                             new NextAction("flash of light", ACTION_LIGHT_HEAL - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member almost full health",
-        NextAction::array(0, new NextAction("flash of light on party", ACTION_LIGHT_HEAL), NULL)));
+        NextAction::array(0, new NextAction("holy light on party", ACTION_LIGHT_HEAL),
+                             new NextAction("flash of light on party", ACTION_LIGHT_HEAL - 1), NULL)));
 
     // Tortoise build override: Seal of Wisdom over Seal of Light
     // (party mana-regen utility via Judgement of Wisdom; Seal of Light's

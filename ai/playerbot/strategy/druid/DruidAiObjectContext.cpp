@@ -9,6 +9,7 @@
 #include "LevelingDruidStrategy.h"
 #include "playerbot/strategy/NamedObjectContext.h"
 #include "DruidTriggers.h"
+#include "playerbot/strategy/triggers/HealthTriggers.h"
 #include "BalanceDruidMana.h"
 #include "RestorationDruidStrategy.h"
 #include "playerbot/strategy/generic/PullStrategy.h"
@@ -284,6 +285,8 @@ namespace ai
                 creators["primal bite"] = [](PlayerbotAI* ai) { return new PrimalBiteTrigger(ai); };
                 creators["lacerate"] = [](PlayerbotAI* ai) { return new LacerateTrigger(ai); };
                 creators["maul rage available"] = [](PlayerbotAI* ai) { return new RageAvailable(ai, kBearMaulMinRage); };
+                creators["medium fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "medium fast damage", "self target", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.lowHealth, 3.5f); };
+                creators["party member medium fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "party member medium fast damage", "party member to heal", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.lowHealth, 3.5f); };
             }
         };
 

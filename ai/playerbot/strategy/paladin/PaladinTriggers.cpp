@@ -194,6 +194,8 @@ bool JudgementUpkeepTrigger::IsActive()
 
 bool BlessingTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     Unit* target = GetTarget();
     if (target)
     {
@@ -242,6 +244,8 @@ bool BlessingTrigger::IsActive()
 
 bool GreaterBlessingTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     Unit* target = GetTarget();
     if (target)
     {
@@ -412,11 +416,15 @@ Unit* FindBlessingCandidate(PlayerbotAI* ai, Player* bot, bool greaterOnly)
 
 bool BlessingOnPartyTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     return FindBlessingCandidate(ai, bot, false) != nullptr;
 }
 
 bool GreaterBlessingOnPartyTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     if (!bot->GetMap()->IsDungeon() && !bot->GetMap()->IsBattleground())
         return false;
 

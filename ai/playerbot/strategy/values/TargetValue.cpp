@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/TravelMgr.h"
 #include "playerbot/FankrissGauntletPolicy.h"
 #include "TargetValue.h"
 #include "ObjectAccessor.h"
@@ -621,6 +622,8 @@ void FindTargetStrategy::GetPlayerCount(Unit* creature, int* tankCount, int* dps
 TravelTarget* LeaderTravelTargetValue::Calculate()
 {
     TravelTarget* target = AI_VALUE(TravelTarget*, "travel target");
+    if (target && ai::TbTravelSuppressesGroupMovement(target->IsTbPinned()))
+        return target;
 
     Player* player = ai->GetGroupMaster();
     if (!player || player == bot || !PlayerbotAIStorage::Instance().GetAI(player) || !ai->IsSafe(player))
