@@ -416,7 +416,9 @@ bool SpawnAndEngage(Player* bot, Fight& fight)
         if (fight.dummy)
         {
             uint32 const targetArmor = bench::BossArmorForLevel(mobLevel);
-            creature->SetArmor(int32(targetArmor));
+            // The core's own way (Creature::SelectLevel): the flat base armour, then the stat recalculation writes the field.
+            creature->SetStatFlatModifier(UNIT_MOD_ARMOR, BASE_VALUE, float(targetArmor));
+            creature->UpdateArmor();
             if (creature->GetMaxHealth() < bench::kDummyMinMaxHealth)
                 creature->SetMaxHealth(bench::kDummyMinMaxHealth);
             creature->SetHealth(std::max<uint64>(1, (creature->GetMaxHealth() * 9ull) / 10ull));
