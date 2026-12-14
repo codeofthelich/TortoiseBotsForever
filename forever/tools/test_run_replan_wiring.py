@@ -140,6 +140,11 @@ class RunReplanWiring(unittest.TestCase):
         self.assertIn('B("swapped", true).N("changes", int64(swap.changes)).B("restarted", false).S("code", startCode).T("why", why)', body)
         # swapped=yes restarted=yes
         self.assertIn('end.S("verb", "replan").B("swapped", true).N("changes", int64(swap.changes)).B("restarted", true)', body)
+        # A refused start may remove the old record before it replies (Create refuses after the removal), so the reply reads a
+        # copy taken before StartRun, never `rec` after it.
+        self.assertLess(body.index("RunRec const replyRec = *rec;"), body.index("StartRun("))
+        self.assertIn("notRestarted(started.code.c_str(), started.detail, replyRec)", body)
+        self.assertNotIn("ReplyRun(handler, args, *rec, nowMs, end);", body[body.index("auto const notRestarted"):body.index("ai::DungeonPlan const* plan = FindPlan")])
 
     def test_the_new_record_gets_the_replan_event(self):
         body = replan_path()

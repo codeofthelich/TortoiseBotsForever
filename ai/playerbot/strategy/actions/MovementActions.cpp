@@ -3341,9 +3341,11 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     // meets it, so the supervision does not end a follow its caller starts again every tick.
     // r21: the walk is to the formation slot, not to the followed unit, so the edge rule asks the slot: a leader standing inside the stand
     // used to pass its follower a slot past the edge with both checks clear.
-    bool const slotKnown = target->IsInWorld() && target->GetMapId() == bot->GetMapId();
+    // The slot costs a GetNearPoint probe on every follow: only a member the leash holds can have the judge answer anything but
+    // Allow, so an ordinary follower never computes it.
+    bool const leashHolds = target->IsInWorld() && target->GetMapId() == bot->GetMapId() && ai::StandLeashHoldsMember(ai, bot);
     float slotX = 0.0f, slotY = 0.0f, slotZ = 0.0f;
-    if (slotKnown)
+    if (leashHolds)
     {
         StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ);
         StandLeashMoveVerdict const followVerdict = ai::StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, slotX, slotY, slotZ);
@@ -3351,9 +3353,6 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
             return false;
         if (followVerdict.move == StandLeashMove::ToEdge)
             return MoveTo(bot->GetMapId(), followVerdict.x, followVerdict.y, followVerdict.z);
-    }
-    if (slotKnown && ai::StandLeashHoldsMember(ai, bot))
-    {
         if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))
             return StandLeashGuardedFollow(slotX, slotY, slotZ);
     }

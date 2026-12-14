@@ -77,15 +77,11 @@ rescueRead	2169	A	filled	2	the rescue's own point read, only while the run asks 
 rescueReadX	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
 rescueReadY	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
 rescueReadZ	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
-rescueReadGate	2413	A	filled	1	the read is the resume gate's own (Run::rescueScanGate, fx::DropLoneTrash): the stand guards refuse it and ask for a full read of the stand (RescueLiveReachFull)
 rescueReach	2171	A	filled	2	the hostile units the rescue read found, each with its handle, entry, position and aggro reach (ReadRescueFacts)
 fetchReach	1715	no	skipped	2	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 fetchSpots	1716	no	skipped	8	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 fightForward	1718	A	config	1	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
 lightRest	1721	A	config	2	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
-restCapExtend	2438	A	config	1	TortoiseBots.Run.RestCapExtend (tortoisebots.conf, default 1), copied once per read (TbRunFacts.cpp ReadConfig); the full rest row's cap extension
-restHostileRead	2439	no	skipped	1	the host's rest read only (TbRunFacts.cpp ReadFacts), a full rest row within a window of its cap: ReadStepFacts reads none, the Facts() default stands
-restHostileNear	2440	no	skipped	1	the host's rest read only (TbRunFacts.cpp ReadFacts): a living hostile holds a party member within its aggro reach; the Facts() default stands
 pullHealerMana	1900	A	config	2	PlayerbotAIConfig DungeonRunPullHealerMana (default 40), copied once per read
 pullHealerManaAfterDeath	1901	A	config	2	PlayerbotAIConfig DungeonRunPullHealerManaAfterDeath (default 70), copied once per read
 pullHealerWaitMs	1904	A	config	2	PlayerbotAIConfig DungeonRunPullHealerWaitSec (default 90), copied once per read
