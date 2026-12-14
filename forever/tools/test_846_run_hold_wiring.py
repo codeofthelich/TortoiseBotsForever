@@ -42,7 +42,7 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
 
     def test_the_plain_pullback_window_releases_on_a_party_add(self):
         triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
-        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (ai->PullWindowExpired")
+        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (!standKeeps && ai->PullWindowExpired")
         self.assertIn('SetPullReleaseReason("party-add")', plain)
         self.assertIn("return true;", plain)
 
@@ -50,7 +50,7 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
         # A pull opened by a non-tank (hunter, rogue) must not end at once on the mob that landed on the puller: the
         # window carries the bot whose pull opened it.
         triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
-        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (ai->PullWindowExpired")
+        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (!standKeeps && ai->PullWindowExpired")
         self.assertIn("PartyMemberAddHit(ai, bot, PartyTank(bot), ai->PullWindowPullerGuid())", plain)
         ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.h").read_text()
         self.assertIn("uint64_t PullWindowPullerGuid() const", ai)
@@ -66,7 +66,7 @@ class TheRunMarksItsOwnHolds(unittest.TestCase):
         orders = text("host/TbOrders.cpp")
         spec = block(orders, 'if (o.verb == "follow")\n    {\n        if (!o.arg.empty()', 'if (o.verb == "come")')
         self.assertIn('bool const holdOrder = o.verb == "stay" || o.verb == "come" || o.verb == "move-direct";', orders)
-        self.assertIn("if (!holdOrder)", orders)
+        self.assertIn("if (!holdOrder && !sightOwned)", orders)
         self.assertIn("NoteRunHold(bot, ai, o);", spec)
 
     def test_a_strategy_command_naming_a_movement_mode_ends_the_claim(self):
@@ -153,8 +153,10 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
             self.assertIn(engine, lift)
         self.assertIn('ChangeStrategy("-stay"', lift)
         self.assertIn('positions.find("pull hold")', lift)
-        self.assertIn("restoreDefault && !HasActiveMovementStrategy()", lift)
-        self.assertIn('"+" + GetDefaultMovementStrategy()', lift)
+        self.assertIn("if (restoreDefault)\n        RestoreRunHoldMovement(std::string());", lift)
+        restored = block(ai, "void PlayerbotAI::RestoreRunHoldMovement(std::string const& replaced)", "void PlayerbotAI::LiftRunHold(")
+        self.assertIn("if (HasActiveMovementStrategy())", restored)
+        self.assertIn("SetMovementStrategy(replaced.empty() ? GetDefaultMovementStrategy() : replaced);", restored)
 
     def test_a_movement_mode_change_ends_the_claim(self):
         # A chat `stay` the player gives the bot never goes through an order, so the claim must end where the movement

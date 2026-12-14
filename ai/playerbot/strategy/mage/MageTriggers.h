@@ -156,15 +156,6 @@ namespace ai
         PresenceOfMindTrigger(PlayerbotAI* ai) : BuffTrigger(ai, "presence of mind") {}
     };
 
-    // MAG-5: rupture self buff (52502/52588) absent — cast rupture so the
-    // missiles that follow hit +19%. See ArcaneRupturePolicy.h.
-    class ArcaneRuptureTrigger : public Trigger
-    {
-    public:
-        ArcaneRuptureTrigger(PlayerbotAI* ai) : Trigger(ai, "arcane rupture") {}
-        bool IsActive() override;
-    };
-
     HAS_AURA_TRIGGER(PresenceOfMindAuraTrigger, "presence of mind");
 
     // Turtle fire talent Hot Streak (51927/51928): crits stack a cast-time
@@ -313,7 +304,7 @@ namespace ai
         }
     };
 
-    // Turtle names the talent ranks (11095/12872/12873/12874/12875) and the target
+    // Forever names the talent ranks (11095/12872/12873) and the target
     // debuff (22959) "Fire Vulnerability"; no spell is called "Improved
     // Scorch", so a name-based DebuffTrigger never matched. Id-based instead.
     class NoImprovedScorchDebuffTrigger : public Trigger
@@ -335,8 +326,8 @@ namespace ai
             Unit* target = GetTarget();
             if (target && !target->IsPlayer())
             {
-                // Required Improved Scorch talent
-                if (bot->HasSpell(11095) || bot->HasSpell(12872) || bot->HasSpell(12873) || bot->HasSpell(12874) || bot->HasSpell(12875))
+                // Required Improved Scorch talent (Forever ranks 1-3)
+                if (bot->HasSpell(11095) || bot->HasSpell(12872) || bot->HasSpell(12873))
                 {
                     // Check if have max stacks of fire vulnerability expiring in less than 7 seconds
                     Aura* aura = ai->GetAura(22959, target);

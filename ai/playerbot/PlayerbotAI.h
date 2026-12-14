@@ -19,6 +19,7 @@
 #include "playerbot/GatherSpotPolicy.h"
 #include "playerbot/policy/heal/DispelTargetPolicy.h"
 #include "playerbot/policy/travel/OrderFocusPolicy.h"
+#include "playerbot/policy/travel/BotPartyLeaderTravelPolicy.h"
 #include "playerbot/PullJoinWindowPolicy.h"
 #include "playerbot/SurvivePolicy.h"
 #include "playerbot/ThreatCapPolicy.h"
@@ -26,6 +27,7 @@
 #include "playerbot/FollowTrailPolicy.h"
 #include "../../runtime/PublicNotePolicy.h"
 #include "playerbot/CastEventPolicy.h"
+#include "playerbot/ReactionMetricsPolicy.h"
 #include "../../runtime/BotManager.h"
 
 class Player;
@@ -448,12 +450,46 @@ public:
     // included, chat or `.tb order`).
     bool RunHoldActive() const { return runHoldActive_; }
     void SetRunHoldActive(bool on) { runHoldActive_ = on; }
-    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves
-    // none; a lift in a fight of a run that is still going passes false, because the default (`follow` of a real player master)
-    // runs in the reaction engine in combat and would walk the lead toward its commander mid-pull. The hold's position entry
-    // stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
+    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves none. A lift in a fight of a run that is still going passes false,
+    // because the default (`follow` of a real player master) runs in the reaction engine in combat and would walk the lead toward its commander mid-pull.
+    // The hold's position entry stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
     // ("pull hold") is not the run's and is left to its own release.
     void LiftRunHold(bool restoreDefault);
+    // Put a movement mode back after a lifted run hold leaves none: the one the hold replaced (a follower follows its lead again), else the bot's own
+    // default. A mode the bot gained meanwhile is someone else's order and is left alone.
+    void RestoreRunHoldMovement(std::string const& replaced);
+    // A run's sight-pull straggler hold writes "stay" into the engines without the generic stop-on-add: StayStrategy::OnStrategyAdded stops any
+    // motion the bot has, which would cancel a point move the hold must leave alone. The hold stops the follow walk itself.
+    void ChangeStrategyWithoutStayStop(std::string const& names, BotState type);
+    // Whether adding "stay" to an engine stops the bot's motion; false only while ChangeStrategyWithoutStayStop writes it.
+    bool StayStopOnAddActive() const { return stayStopOnAdd_; }
+    // #1248: a run's temporary sight-pull hold on a straggler is an OVERLAY on the live engines, owned here and nowhere else: one install, one release,
+    // never part of the bot's saved AI settings (neither its strategies nor its anchor point). Installed: its stay stands in the reaction and non-combat
+    // engines and the modes it took out of them are owed, engine by engine. Owed: the stay is gone (the pull ended in a fight) and those modes go back
+    // when the fight ends. The host's record only says which
+    // pull placed it (TbOrders.cpp). Every strategy edit that names a movement mode releases an installed hold first (ChangeStrategy), so a player's
+    // edit - a combat-only one included - never leaves the stay behind; a settings snapshot leaves the hold out (SightHoldSnapshot).
+    bool SightHoldInstalled() const { return sightHold_ == SightHoldState::Installed; }
+    bool SightHoldOwed() const { return sightHold_ == SightHoldState::Owed; }
+    bool SightHoldActive() const { return sightHold_ != SightHoldState::None; }
+    // The movement generation: one more with every edit of a movement mode (chat shortcut, `co`/`nc`, order, the hold's own writes). A deferred cleanup
+    // owed by an earlier hold compares the epoch it noted with this one and runs only while nothing newer set the bot's movement.
+    uint32 MovementEpoch() const { return movementEpoch_; }
+    // Installs the hold at this point (or refreshes an installed one: the modes it took stay the ones it took). The point is the hold's own anchor,
+    // kept in no position entry: the bot's stay point (saved with its settings) is never touched. False: the engines would not take the stay; nothing
+    // is left installed and the modes are back.
+    bool InstallSightHold(float x, float y, float z, uint32 map);
+    // The hold's anchor while its stay stands: the stay walk reads it instead of the stay point (ai::EffectiveStayPoint).
+    bool SightHoldAnchor(float& x, float& y, float& z, uint32& map) const;
+    // Releases the hold: the stay goes. restoreNow gives back what the hold took, in the engine it took it from (the combat engine is never written, so a
+    // player's combat-only stay survives); otherwise it is owed until the fight ends (ResolveOwedSightHold). Nothing here stops a motion generator.
+    void ReleaseSightHold(bool restoreNow);
+    // Out of combat, the owed movement goes back (a mode the bot has meanwhile is someone else's order and is left alone). True: it was owed.
+    bool ResolveOwedSightHold();
+    // The engines are being wiped (a settings reload, a strategy reset): the hold's stay goes with them and nothing is owed afterwards.
+    void DropSightHold();
+    // The list a settings snapshot may store for an engine while the hold is on the bot (ai::SightHoldPersistable).
+    void SightHoldSnapshot(BotState type, std::vector<std::string>& names) const;
     // An explicit `.bot` movement order supersedes the movement orders still
     // waiting from chat ("stay", "follow", ...): drops them from the queued
     // chat commands and clears their triggers, so an older `/p stay` cannot
@@ -473,6 +509,10 @@ public:
     static bool HandlesMasterIncomingOpcode(uint16 opcode);
     static bool HandlesMasterOutgoingOpcode(uint16 opcode);
 	void HandleTeleportAck();
+    // Any teleport moves the bot off the route it planned from its old position. Drops the stored leg and its rebuild
+    // cache (LastMovementValue.h ClearRoute) without a reset, so a Blink or a GM/command teleport is not followed by
+    // replaying that leg. HandleTeleportAck calls it for every acknowledged teleport, near or far.
+    void ForgetStoredRoute();
     void ChangeEngine(BotState type);
     // Run one engine decision. Module-owned human commands can force this
     // single decision to use the full activity path without changing the
@@ -548,7 +588,7 @@ public:
     void SpellInterrupted(uint32 spellid);
     // A pushback the core reported on the bot's own cast bar (SMSG_SPELL_DELAYED): the engine waits that much longer before it plans again,
     // so it does not act while the bar is still running. A delay of 0 adds nothing (the caller clamps what it does not trust).
-    void NoteSpellDelayed(uint32 delayMs) { if (delayMs) IncreaseAIInternalUpdateDelay(delayMs); }
+    void NoteSpellDelayed(uint32 delayMs);
     // The ForeverCore host's re-arm after a cast of the bot ended badly: the engine's wait becomes `waitMs` (SetAIInternalUpdateDelay is protected in
     // PlayerbotAIBase). Unused on Turtle, so no Turtle behaviour changes.
     void NoteCastFailureWait(uint32 waitMs) { SetAIInternalUpdateDelay(waitMs); }
@@ -626,6 +666,13 @@ public:
     bool CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarget = nullptr, bool waitForSpell = true, uint32* outSpellDuration = nullptr);
     bool CastSpell(uint32 spellId, float x, float y, float z, Item* itemTarget = nullptr, bool waitForSpell = true, uint32* outSpellDuration = nullptr);
     bool CastPetSpell(uint32 spellId, Unit* target);
+    // "Cast" rows for a stance or form the core applied to this bot itself, outside PlayerbotAI::CastSpell: the form a
+    // bot already wears when its engine starts (the core applies Battle Stance when the spell is learned and the aura
+    // persists through login), and a triggered shapeshift cast the core makes for it (a Cast-When-Learned spell). Both
+    // are counted like an accepted cast so spell coverage sees the form the bot runs in; removing a form is not a cast
+    // and is never counted. Defined in PlayerbotAISpells.cpp.
+    void NoteCurrentShapeShift();
+    void NoteCoreShapeShiftCast(SpellInfo const* info);
     uint32 GetEquipGearScore(Player* player, bool withBags, bool withBank);
     uint32 GetEquipStatsValue(Player* player);
     bool HasSkill(SkillType skill);
@@ -794,6 +841,9 @@ public:
     Player* GetGroupMaster();
 
     bool IsGroupLeader() { return bot->GetGroup() && bot->GetGroup()->GetLeaderGUID() == bot->GetGUID(); }
+    ai::BotPartyFacts BuildBotPartyFacts();
+    bool IsFreeBotLeadingBotParty();
+    bool IsInBotLedBotParty();
 
     //Check if player is safe to use.
     static bool IsSafe(Player* player, WorldObject* obj) {return obj && obj->GetMapId() == player->GetMapId() && obj->GetInstanceId() == player->GetInstanceId() && (!obj->IsPlayer() || !((Player*)obj)->IsBeingTeleported() || !((Player*)obj)->GetSession()->GetPlayer()); }
@@ -860,6 +910,13 @@ public:
     void SetFallAfterJump() { fallAfterJump = true; }
     void SetJumpTime(uint32 time) { jumpTime = time; }
     uint32 GetJumpTime() const { return jumpTime; }
+    // Where a bot running when it jumped was heading: it runs on there from its landing (taken once).
+    void SetRunOnAfterJump(WorldPosition const& pos) { runOnAfterJump = pos; }
+    bool HasRunOnAfterJump() const { return bool(runOnAfterJump); }
+    WorldPosition TakeRunOnAfterJump() { WorldPosition const pos = runOnAfterJump; runOnAfterJump = WorldPosition(); return pos; }
+    // A series of random running jumps, like a player's: the jumps still to come after this one's landing.
+    void SetJumpChainLeft(uint8 left) { jumpChainLeft = left; }
+    uint8 GetJumpChainLeft() const { return jumpChainLeft; }
     // ignoreReturnHold: the body's own state only (facing an attacker is no move).
     bool CanMove(bool ignoreReturnHold = false);
     // The UpdateAI call this is (a scan cache's key): one bot updates at a time on a thread.
@@ -1261,6 +1318,8 @@ protected:
     BotCheatMask cheatMask = BotCheatMask::none;
     WorldPosition jumpDestination;
     uint32 jumpTime;
+    WorldPosition runOnAfterJump;
+    uint8 jumpChainLeft = 0;
     bool fallAfterJump;
     // Last SpeedChange diagnostic row, in milliseconds (RaidBossDiagnostics).
     uint32 speedChangeAckLogMs = 0;
@@ -1345,6 +1404,19 @@ protected:
     ai::PullJoinWindow pullWindow_; // see StartPullWindow
     bool runHealOnly_ = false;      // see RunHealOnly
     bool runHoldActive_ = false;    // see RunHoldActive/LiftRunHold
+    bool stayStopOnAdd_ = true;     // false while a sight pull's straggler hold writes "stay" (ChangeStrategyWithoutStayStop)
+    enum class SightHoldState : uint8 { None, Installed, Owed };
+    SightHoldState sightHold_ = SightHoldState::None;   // see SightHoldInstalled
+    std::vector<std::string> sightHoldTaken_[2];        // the movement modes the hold took out of the reaction [0] and non-combat [1] engines
+    float sightHoldX_ = 0.0f, sightHoldY_ = 0.0f, sightHoldZ_ = 0.0f;   // the hold's own anchor (no position entry: nothing saves it)
+    uint32 sightHoldMap_ = 0;
+    uint32 sightHoldOwedEpoch_ = 0;                     // sightHoldEdits_ when the hold turned Owed
+    uint32 sightHoldEdits_ = 0;                         // movement edits of the non-combat or reaction engine (or all): they take an owed hold's debt
+    uint32 movementEpoch_ = 0;                          // one more with every strategy edit that names a movement mode: see MovementEpoch
+    bool sightHoldWriting_ = false;                     // the overlay's own engine writes: they are not an edit that yields the hold
+    void StripSightHoldStay();
+    void RestoreSightHoldModes(bool force = false);   // gives back what the hold took (force: unconditionally, ahead of an edit), then forgets it
+    void ForgetSightHold();
     std::string pullReleaseReason_; // PullHoldExpiredTrigger's reason, logged by EndPullWindow
     // Pet stance the pull hold parked passive (PausePartyPullHold): the
     // stance from before the hold, restored by EndPullWindow on this same
@@ -1395,6 +1467,11 @@ protected:
     void CloseCastEvents();
     uint32 CastEventWindow() const;
     void WriteCastRows(std::vector<ai::castevent::CastRow> const& rows);
+
+    // Per-role GCD gap reaction metrics (AiPlayerbot.ReactionMetrics): tracks time from GCD/cast end to next accepted on-GCD cast.
+    ai::reaction::BotGcdState m_reactionGcd;
+    void NoteReactionMetricCast(SpellInfo const* info, int32 castOrChannelMs);
+    void TickReactionMetrics();
 
 public:
     enum class CampPhase : uint8

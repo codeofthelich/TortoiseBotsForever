@@ -14,6 +14,7 @@
 #include <vector>
 
 class Player;
+class SpellInfo;
 class WorldPacket;
 
 namespace TortoiseBots
@@ -88,6 +89,8 @@ void Destroy(Brain* brain);
 // its cast and its old jump target; both calls raise (never lower) the bot's jump time to `jumpUntilMs` (WorldTimer ms), so
 // PlayerbotAI::IsJumping holds its own StopMoving and its casts off the flight. No-op without a brain.
 void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start);
+// A bot that jumped while running runs on to where it was heading once it stands on its landing.
+void RunOnAfterJump(Brain* brain, Player* bot);
 
 // #1027: a walkable navmesh polygon at or under the bot's feet (z = its height), the floor a knocked-back bot is grounded to.
 // False when there is none, no mmap tile is loaded, or this build has no engine.
@@ -100,10 +103,17 @@ bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& p
 // #1027: AiPlayerbot.JumpHeightLimit, the deepest drop a map-only floor may be taken for (a deck over deeper terrain is no landing).
 float JumpHeightLimit();
 
+// AiPlayerbot.PoolNearPlayerYd: pool bots this close to a real player get their turn first (0 = off).
+float PoolNearPlayerYd();
+
 // S3: a core-started flight is still in the air, so the engine holds its own moves and casts off it. The host's stops
 // are held the same way (Unit::StopMoving and MotionMaster::Clear cut the spline and leave the bot hovering). False
 // without a brain.
 bool InFlight(Brain* brain);
+
+// A stance or form the core cast for a bot itself (a Cast-When-Learned spell) never passes the engine's own cast path; this
+// counts it in the bot's Cast rows. A player without an engine is ignored.
+void NoteCoreShapeShiftCast(Player* bot, SpellInfo const* info);
 
 // `.tb castfail <bot> <spell> <reason> [interrupt]`: sends the bot's session a real SMSG_CAST_FAILED (or, with `interrupt`, an
 // SMSG_SPELL_FAILURE of its own cast) through Player::SendDirectMessage, so it travels the path of a core failure: the session's
@@ -185,6 +195,23 @@ void NoteBotLevelChanged(Player* bot);
 // services then). False without a brain, or when the target is null, expired or cooling down.
 bool HasActiveTravelTarget(Player* bot);
 
+// True while `.tb travel` holds a pinned travel destination on `bot`.
+bool HasPinnedTravelTarget(Player* bot);
+
+struct TbTravelOutcome
+{
+    bool ok = false;
+    char const* code = "";
+    char const* detail = "";
+    int32 distanceYd = -1;
+};
+
+// Validates preconditions and starts a pinned `.tb travel` journey to `(mapId, x, y, z)`.
+TbTravelOutcome StartPinnedTravel(Player* bot, uint32 mapId, float x, float y, float z);
+
+// Cancels an active `.tb travel` journey on `bot` (`given-up` / `stop`).
+TbTravelOutcome StopPinnedTravel(Player* bot);
+
 // The bot's active auction-house trip and the house it is heading for. `active` is false without a brain, an
 // inactive travel target, a non-auction-house purpose, or a destination without a valid map position.
 struct AuctionHouseTrip
@@ -223,6 +250,9 @@ bool RaiseTrigger(Player* bot, char const* trigger, WorldPacket const& packet);
 // The periodic action-count snapshot (AiPlayerbot.ActionCountsLog): the engine counts every executed action and
 // this writes the cumulative action_counts.csv rows. No-op without the engine or with the key off.
 void DumpActionCounts();
+
+// Per-role GCD gap lines (AiPlayerbot.ReactionMetrics) once a minute. Empty without the engine or with the key off.
+std::vector<std::string> TakeReactionMetricLines();
 
 struct BrainDeleter
 {

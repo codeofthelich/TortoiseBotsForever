@@ -3,6 +3,7 @@
 #include "PriestActions.h"
 #include "PriestMultipliers.h"
 #include "playerbot/policy/heal/ShadowformHealPolicy.h"
+#include "playerbot/strategy/values/AoeHealReach.h"
 #include "playerbot/strategy/values/HealerCoverage.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "../../../runtime/policy/class/PriestFadePolicy.h"
@@ -60,23 +61,15 @@ bool PrayerOfMendingTrigger::IsActive()
 
 bool PrayerOfHealingPartyTrigger::IsActive()
 {
-    Group* group = bot->GetGroup();
-    if (!group)
+    // Forever's Prayer of Healing heals the target's party within 40 yd of
+    // the target. Count around the target, not the priest: the spell's area
+    // stays on the ally the action will cast at.
+    Unit* target = AI_VALUE(Unit*, "party member to heal");
+    if (!target || !target->IsPlayer())
         return false;
 
-    unsigned hurt = 0;
-    for (Player* member : LiveGroupMembers(group))
-    {
-        if (!member || !member->IsInWorld() || !group->SameSubGroup(bot, member))
-            continue;
-        if (!sServerFacade.IsAlive(member) || sServerFacade.GetDistance2d(bot, member) > 30.0f)
-            continue;
-        float percent = member->GetMaxHealth()
-            ? static_cast<float>(member->GetHealth()) / static_cast<float>(member->GetMaxHealth()) * 100.0f
-            : 100.0f;
-        if (percent <= sPlayerbotAIConfig.mediumHealth)
-            ++hurt;
-    }
+    unsigned hurt = CountHurtGroupMembersInReach(ai, target, 40.0f,
+        float(sPlayerbotAIConfig.mediumHealth), true);
     return PrayerOfHealingWorth(hurt);
 }
 

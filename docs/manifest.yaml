@@ -152,6 +152,10 @@ nodes:
     path: play/dungeons/zulfarrak.md
     category: play
     summary: The proven Zul'Farrak route for the run leader, with its ten route areas, seven bosses, the pyramid event and its crew defence, the level-48 full-run proof, its keys and its limits.
+  - id: play-dungeons-dire-maul-east
+    path: play/dungeons/dire-maul-east.md
+    category: play
+    summary: The proven Dire Maul East route for the run leader, with its four legs, 94 pulls, four bosses, the Conservatory Door and Pusillin, the level-58 full-run proof, its keys, its known spots and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play

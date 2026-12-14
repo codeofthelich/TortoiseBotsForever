@@ -469,6 +469,7 @@ private:
     std::vector<QuestGroupEntry> _questGroups;
     uint32 _questGroupTimerMs = 0;
     uint32 _actionCountsElapsedMs = 0;   // tick time since the last action_counts.csv snapshot (5 min)
+    uint32 _reactionMetricsElapsedMs = 0; // tick time since the last [REACTION] gcd dump (1 min)
 
     std::unordered_map<ObjectGuid, Bot> _bots;
     std::unordered_set<ObjectGuid> _knownBots;

@@ -1253,8 +1253,9 @@ public:
     // HoldForShot, StandDisciplineOutOfPlace; default off).
     bool dungeonRunStandDiscipline;
     // 1: a stand-pull row's pull whose unit the stand cannot see pauses the run with "stand <point> has no line of sight to <unit>"
-    // instead of the tank walking off the stand to shoot it (DungeonRunPolicy.h StandPullNoLosCheck). 0 (default): the line is only
-    // logged and the pull goes out as before (a corner stand's pullback can be the plan's design).
+    // instead of the tank stepping off the stand to shoot it (DungeonRunPolicy.h StandPullNoLosCheck). 0 (default): the run walks the
+    // tank to the first point up to kStandPullStepOffYd (8) off the stand that sees it and the pull goes out from there; farther, or no
+    // point on the way seeing it, the pull pauses anyway.
     bool dungeonRunStandPullLosPause;
     // 1 (default): once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, until it is under 50% hp,
     // a healer is hit out of range or the fight times out (DungeonRunPolicy.h StandTankHoldTick). 0: no walk back, no hold.
@@ -1286,6 +1287,7 @@ public:
     // 0 (default): the run's moves keep the liquid rule (deep water pauses). 1: a run-issued move, pull or boss point over
     // deep water swims at the surface (DungeonRunPolicy.h MoveMaySwim, BotSwimPolicy.h SwimGoalZ), and the route is judged
     // by the swim rule (TbRunLiquid.h): water and ocean pass, lava, dark water or a damaging liquid still refuse.
+    // TBF #1032: read through ai::DungeonRunSwimOn(mapId), which is also on for a map whose plan flags a row as deep water.
     bool dungeonRunSwim;
     // A member a run brings back from farther than this is teleported with its combat dropped (0: the old summon).
     float runTeleportReturnYd;
@@ -1631,6 +1633,8 @@ public:
     // path counts nothing (CastEventPolicy.h). Needs bot_events.csv in AllowedLogFiles.
     bool castEvents = false;
     uint32 castEventWindowSeconds = 60;
+    // Opt-in per-role GCD gap reaction metrics (ReactionMetricsPolicy.h), logged once per minute.
+    bool reactionMetrics = false;
     std::list<std::string> allowedLogFiles;
     std::list<std::string> debugFilter;
 

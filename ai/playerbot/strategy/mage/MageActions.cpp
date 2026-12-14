@@ -2,6 +2,7 @@
 #include "playerbot/playerbot.h"
 #include "Object.h"
 #include "MageActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 
 using namespace ai;
 
@@ -9,6 +10,14 @@ bool CastBlinkAction::isUseful()
 {
     Map* map = bot->GetMap();
     if (map && map->IsDungeon() && ai->HasStrategy("no blink instance", BotState::BOT_STATE_COMBAT))
+        return false;
+    // dmn-r10: Blink is a fixed 20 yd jump ahead (away from the threat for the kite's "blink back"): under a stand pull's leash it is not
+    // cast where it lands past the stand's edge (the mage at Maraudon orange step 286 blinked down the approach).
+    float heading = bot->GetOrientation();
+    Unit* const threat = dynamic_cast<CastBlinkBackAction*>(this) ? AI_VALUE(Unit*, "current target") : nullptr;
+    if (threat && threat->IsAlive())
+        heading = bot->GetAbsoluteAngle(threat) + M_PI_F;
+    if (StandLeashBlinkHeld(ai, bot, heading, 20.0f))
         return false;
     return CastBuffSpellAction::isUseful();
 }

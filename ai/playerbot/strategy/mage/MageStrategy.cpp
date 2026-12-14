@@ -14,8 +14,6 @@ public:
         creators["frost nova"] = &frost_nova;
         creators["evocation"] = &evocation;
         creators["mana gem"] = &mana_gem;
-        creators["remove curse"] = &remove_curse;
-        creators["remove curse on party"] = &remove_curse_on_party;
         creators["blast wave"] = &blast_wave;
         creators["mage armor"] = &mage_armor;
         creators["ice armor"] = &ice_armor;
@@ -43,10 +41,6 @@ private:
     // nothing until Evocation cools down. Live H8: the gem row without a
     // fallback left mages wanding below 5% once gem + evo were spent.
     ACTION_NODE_A(mana_gem, "mana gem", "mana potion");
-
-    ACTION_NODE_A(remove_curse, "remove curse", "remove lesser curse");
-
-    ACTION_NODE_A(remove_curse_on_party, "remove curse on party", "remove lesser curse on party");
 
     static ActionNode* blast_wave(PlayerbotAI* ai)
     {

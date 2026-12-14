@@ -35,6 +35,8 @@ namespace ai
         MOVE_FAIL_MAGMA = 13,         // MoveTo2: end point in magma, or magma right ahead (MagmaHazardPolicy.h)
         MOVE_FAIL_BOUND_RUN_MAP = 14, // MoveTo2: a bound run's bot never leaves the plan's map (BoundRunMapGuard.h)
         MOVE_FAIL_NO_LAND_PATH = 15,  // WalkChecked: no real navmesh path (NOPATH/shortcut/no progress)
+        MOVE_FAIL_SUPPORT_WALK_PACK = 16, // DispatchMovement: the member's route crosses an idle pack during a stand pull (StandPullLeashPolicy.h)
+        MOVE_FAIL_STAND_LEASH = 17,   // MoveTo2: the stand-leash policy holds this move (StandLeashJudgeMove)
     };
 
     inline const char* MoveFailReasonName(uint32 reason)
@@ -56,6 +58,8 @@ namespace ai
             case MOVE_FAIL_MAGMA: return "magma";
             case MOVE_FAIL_BOUND_RUN_MAP: return "bound-run-map";
             case MOVE_FAIL_NO_LAND_PATH: return "no-land-path";
+            case MOVE_FAIL_SUPPORT_WALK_PACK: return "support-walk-pack";
+            case MOVE_FAIL_STAND_LEASH: return "stand-leash";
             default: return "none";
         }
     }
@@ -140,6 +144,16 @@ namespace ai
         }
 
         void setPath(TravelPath path) { lastPath = path; }
+
+        // The bot was moved somewhere its route was not planned from (a teleport): the stored leg and the cache that
+        // seeds a rebuild are geometry from the old position, and ResolveMovePath keeps a leg whose END still matches
+        // the same destination, so the next travel turn would replay it and walk the bot back along it. The rest of the
+        // movement memory (flee failures, timers, follow, the transport leg) is not stale and stays.
+        void ClearRoute()
+        {
+            lastPath.clear();
+            routeCache = TravelRouteCacheEntry();
+        }
     public:
         std::vector<uint32> taxiNodes;
         ObjectGuid taxiMaster;

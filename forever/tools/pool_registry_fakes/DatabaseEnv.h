@@ -170,6 +170,7 @@ public:
         std::string poolName;
         std::string appliedGeneration;
         std::string completedAt;
+        bool paused = false;   // `.tb pool purge`'s pause latch
     };
     std::vector<GuildRow> guilds;
     std::vector<GuildMemberRow> guildMembers;
@@ -362,6 +363,15 @@ public:
             uint64 const owner = std::strtoull(sql.substr(std::string("SELECT COUNT(*) FROM `auctionhouse` WHERE `owner` = ").size()).c_str(), nullptr, 10);
             return MakeResult({ { Num(auctionOwners.count(owner) ? 1 : 0) } });
         }
+        if (sql.rfind("SELECT COUNT(*) FROM `tb_pool_state` WHERE `pool_name` = ", 0) == 0
+            && sql.find("`pool_paused` = 1") != std::string::npos && HasExtraTable("tb_pool_state"))
+        {
+            std::string const pool = WhereValue(sql, "pool_name");
+            for (StateRow const& row : stateRows)
+                if (row.poolName == pool && row.paused)
+                    return MakeResult({ { Num(1) } });
+            return MakeResult({ { Num(0) } });
+        }
         if (sql.rfind("SELECT COUNT(*) FROM `tb_pool_state` WHERE `pool_name` = ", 0) == 0 && HasExtraTable("tb_pool_state"))
         {
             std::string const pool = WhereValue(sql, "pool_name");
@@ -513,7 +523,7 @@ public:
             ++creates;
             fakePoolEvents.push_back("CREATE tb_pool_state");
             if (!HasExtraTable("tb_pool_state"))
-                extraTables["tb_pool_state"] = { "pool_name", "applied_generation", "completed_at" };
+                extraTables["tb_pool_state"] = { "pool_name", "applied_generation", "completed_at", "pool_paused" };
             return true;
         }
         if (sql.rfind("INSERT INTO `tb_pool_state`", 0) == 0)
@@ -533,9 +543,15 @@ public:
             auto const found = std::find_if(stateRows.begin(), stateRows.end(), [&](StateRow const& row) { return row.poolName == pool; });
             std::string const completed = "now";
             if (found == stateRows.end())
-                stateRows.push_back(StateRow{ pool, generation, completed });
+                stateRows.push_back(StateRow{ pool, generation, completed,
+                    parts.size() >= 4 && ParseValue(parts[3]).text != "0" && !ParseValue(parts[3]).text.empty() });
             else if (sql.find("`applied_generation` = VALUES") != std::string::npos)
                 found->appliedGeneration = generation;
+            else if (sql.find("`pool_paused` = ") != std::string::npos)
+            {
+                std::string const tail = sql.substr(sql.find("`pool_paused` = ") + std::string("`pool_paused` = ").size());
+                found->paused = ParseValue(tail).text != "0" && !ParseValue(tail).text.empty();
+            }
             else if (found->completedAt.empty())
                 found->completedAt = completed;
             return true;

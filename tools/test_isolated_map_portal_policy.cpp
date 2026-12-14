@@ -50,6 +50,10 @@ void TestGates()
     CHECK(!PortalExitApplies(facts));
 
     facts = Baseline();
+    facts.inGroup = true;               // a free bot plays alone: never a party or raid member
+    CHECK(!PortalExitApplies(facts));
+
+    facts = Baseline();
     facts.alive = false;
     CHECK(!PortalExitApplies(facts));
 
@@ -156,6 +160,11 @@ void TestOrderMailBlockedExit()
     PortalExitFacts facts = Baseline();
     facts.leavingZone = PortalExitLeaving(false, true);
     CHECK(PortalExitApplies(facts));   // the order mail leg's own route out
+
+    facts = Baseline();
+    facts.leavingZone = PortalExitLeaving(false, true);
+    facts.inGroup = true;
+    CHECK(!PortalExitApplies(facts));  // a grouped bot is still out, whatever starts the trip
 
     // Only the stuck signature sets the signal: the map must be isolated, own no mailbox at all, the order must be
     // allowed to drive the bot, and no route started (the caller reaches this after its mailbox search came back

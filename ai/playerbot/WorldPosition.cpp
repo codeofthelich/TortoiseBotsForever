@@ -8,6 +8,7 @@
 #include "TravelNode.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/SwimPathPolicy.h"
+#include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/policy/travel/TownGuardNamePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 
@@ -17,6 +18,7 @@
 #include "CellImpl.h"
 #include "ObjectAccessor.h"
 #include "playerbot/policy/death/SafeRevivePolicy.h"
+#include "playerbot/PullAggroEstimatePolicy.h"
 #include "Transport.h"
 
 #include "MMapManager.h"
@@ -225,7 +227,7 @@ namespace
     // off keeps today's routes.
     void LowerSwimRouteFor(Unit const* bot, std::vector<WorldPosition>& path)
     {
-        if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())
+        if (!bot || !ai::DungeonRunSwimOn(bot->GetMapId()) || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())
             return;
         Map* const map = bot->FindMap();
         TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
@@ -2081,16 +2083,17 @@ uint32 WorldPosition::getUnitsAggro(const std::list<ObjectGuid>& units, const Pl
 
         if (!unit) continue;
 
-        // A hostile, aggressive creature pulls from its aggro radius, not from
-        // melee range: counting only melee range let a ghost revive inside the
-        // camp that killed it and die again within seconds.
-        // The core measures aggro edge to edge, so both bodies are added, plus the revive slack for a mob
-        // that wanders in while the fresh bot stands at half health (SafeRevivePolicy.h).
+        // A hostile, aggressive creature pulls from the range it wakes on, not from melee range: counting only melee range let a
+        // ghost revive inside the camp that killed it and die again within seconds. The waking range is the core's own
+        // (PullAggroEstimatePolicy.h AggroWakeRangeYd: GetAttackDistance, the creature's combat distance and both bodies'
+        // combat reaches, in every direction), plus the revive slack for a mob that wanders in while the fresh bot stands at
+        // half health (SafeRevivePolicy.h).
         float attackDistance = unit->GetMeleeRange(bot);
         if (Creature const* creature = unit->ToCreature())
             if (creature->HasReactState(REACT_AGGRESSIVE) && creature->IsHostileTo(bot))
-                attackDistance = std::max(attackDistance, creature->GetAttackDistance(bot) + creature->GetCombatReach() +
-                    bot->GetCombatReach() + TortoiseBots::kReviveAggroMarginYd);
+                attackDistance = std::max(attackDistance, ai::AggroWakeRangeYd(creature->GetAttackDistance(bot),
+                    creature->m_CombatDistance, creature->GetCombatReach(), bot->GetCombatReach()) +
+                    TortoiseBots::kReviveAggroMarginYd);
         if (this->sqDistance(unit) > attackDistance * attackDistance)
             continue;
 

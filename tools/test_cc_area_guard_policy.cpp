@@ -54,10 +54,10 @@ bool Scan(World const& world, float radius, float x = 0.0f, float y = 0.0f, floa
         [&world](Guid guid) { return Lookup(world.slots, guid); },
         [](Unit const* unit) { return unit->alive; },
         [](Unit const* unit, std::uint32_t map) { return unit->mapId == map; },
-        [](Unit const* unit, float px, float py, float pz)
+        [](Unit const* unit, float px, float py, float pz, float radius)
         {
-            float const dx = unit->x - px, dy = unit->y - py, dz = unit->z - pz;
-            return std::sqrt(dx * dx + dy * dy + dz * dz);
+            float const dx = unit->x - px, dy = unit->y - py;
+            return ai::CcAreaCylinderContains(std::sqrt(dx * dx + dy * dy), unit->z - pz, radius);
         },
         [](Unit const* unit) { return unit->breakableCc; },
         mapId, x, y, z, radius);
@@ -104,6 +104,66 @@ int main()
         CHECK(Scan(world, 8.0f));
         CHECK(!Scan(world, 4.0f));
     }
+
+    // Blast Wave's forced burst (CastBlastWaveAction): the mage's own 10-yard
+    // circle, read with the same scan. A sheep or a sap inside it holds the
+    // cast; an area with no protected enemy in it still casts.
+    {
+        Unit const sheep{ 6.0f, 0.0f, 0.0f, 1, true, true };
+        Unit const sap{ 0.0f, -9.0f, 0.0f, 1, true, true };
+        World world;
+        world.slots[0] = &sheep;
+        world.slots[1] = &sap;
+
+        world.possible = { 0 };
+        CHECK(Scan(world, 10.0f));   // sheeped mob in the burst: blocked
+        world.possible = { 1 };
+        CHECK(Scan(world, 10.0f));   // sapped mob in the burst: blocked
+
+        // Both stand outside the 10 yards: the burst is clear.
+        world.possible = { 0, 1 };
+        CHECK(!Scan(world, 5.0f));
+
+        // Clear area: no candidate at all.
+        world.possible.clear();
+        CHECK(!Scan(world, 10.0f));
+
+        // Unbreakable control survives the damage, so a stunned mob inside
+        // the burst does not veto it.
+        Unit const stunned{ 3.0f, 3.0f, 0.0f, 1, true, false };
+        world.slots[2] = &stunned;
+        world.possible = { 2 };
+        CHECK(!Scan(world, 10.0f));
+    }
+
+    // The core's area is a cylinder, not a sphere: horizontal reach and height
+    // are tested apart (WorldObjectSpellAreaTargetCheck). An unmarked sheep on
+    // the stairs, 7 yd out and 8 yd up, is inside both limits, so the spell
+    // hits it; its straight-line distance is 10.6 yd, so a 3D reach test misses
+    // it. It has no threat on this bot and no raid icon, so this scan is the
+    // only thing that can keep the burst off it.
+    {
+        Unit const sheepOnSlope{ 7.0f, 0.0f, 8.0f, 1, true, true };
+        World world;
+        world.slots[0] = &sheepOnSlope;
+        world.possible = { 0 };
+        CHECK(std::sqrt(7.0f * 7.0f + 8.0f * 8.0f) > 10.0f); // the 3D test missed it
+        CHECK(Scan(world, 10.0f));                            // the core's cylinder hits it
+        CHECK(!Scan(world, 6.0f));                            // out of horizontal reach
+        Unit const tooHigh{ 1.0f, 0.0f, 11.0f, 1, true, true };
+        world.slots[1] = &tooHigh;
+        world.possible = { 1 };
+        CHECK(!Scan(world, 10.0f));                           // above the cylinder
+    }
+
+    // The cylinder's own bounds, including the unit's combat reach on the
+    // horizontal side (WorldObject::IsInRange2d adds it; the height does not).
+    CHECK(ai::CcAreaCylinderContains(7.0f, 8.0f, 10.0f));
+    CHECK(ai::CcAreaCylinderContains(0.0f, -10.0f, 10.0f));
+    CHECK(!ai::CcAreaCylinderContains(0.0f, 10.5f, 10.0f));
+    CHECK(!ai::CcAreaCylinderContains(11.0f, 0.0f, 10.0f));
+    CHECK(ai::CcAreaCylinderContains(11.0f, 0.0f, 10.0f, 2.0f));  // 2 yd reach
+    CHECK(!ai::CcAreaCylinderContains(0.0f, 0.0f, 0.0f));         // no area
 
     // A stale guid (the unit left the map since the list was built) is skipped.
     {

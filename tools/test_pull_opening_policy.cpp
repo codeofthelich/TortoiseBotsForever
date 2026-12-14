@@ -182,6 +182,14 @@ int main()
         CHECK(!ParsePullOrderOption("ranged body", o));
         CHECK(!ParsePullOrderOption("body 5 ranged", o));
         CHECK(!ParsePullOrderOption("bodyx", o));
+        // `stand`: the shot from the puller's own spot, never a walk; it excludes `body`, each once.
+        CHECK(ParsePullOrderOption("stand", o) && o.stationary && !o.body && !o.ranged && !o.hasSeconds);
+        CHECK(ParsePullOrderOption("0 STAND", o) && o.stationary && o.hasSeconds && o.seconds == 0);
+        CHECK(ParsePullOrderOption("ranged stand", o) && o.stationary && o.ranged);
+        CHECK(!ParsePullOrderOption("stand body", o));
+        CHECK(!ParsePullOrderOption("stand stand", o));
+        CHECK(!ParsePullOrderOption("standx", o));
+        CHECK(ParsePullOrderOption("", o) && !o.stationary);
         CHECK(ParsePullOrderOption("  0   RANGED ", o) && o.hasSeconds && o.seconds == 0 && o.ranged);
         CHECK(ParsePullOrderOption("60 ranged", o) && o.seconds == 60 && o.ranged);
         CHECK(ParsePullOrderOption("007", o) && o.seconds == 7);
