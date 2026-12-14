@@ -112,10 +112,24 @@ namespace ai
         bool rideToTop = false;
         ObjectGuid rideCarGuid;
         WorldPosition rideGoal;
+        // A native ride (the core carries the passenger): the platform's height when the bot boarded, so a stop more
+        // than a few yards away is the other level, when it boarded, and how long it has not been attached.
+        float rideBoardZ = 0.0f;
+        uint32 rideBoardMs = 0;
+        uint32 rideLostMs = 0;
         // The lift and car this bot waits for at its level.
         ai::MesaLift const* waitLift = nullptr;
         bool waitFromTop = false;
         int waitCar = 0;
+        // A player waits near the shaft rather than on one tile: the offset of this wait, picked once.
+        float waitOffsetX = 0.0f;
+        float waitOffsetY = 0.0f;
+        // The platform's height, sampled each pass: a type-11 lift's server object has no stop flag to trust, so a
+        // height that has not changed for a moment is the stop.
+        float platformZ = 0.0f;
+        bool platformSampled = false;
+        uint32 platformStableMs = 0;
+        uint32 platformSampleMs = 0;
     };
 
 }
