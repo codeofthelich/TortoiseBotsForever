@@ -260,6 +260,25 @@ the release filter and the creation hook's seed check.
 
 There was no live run in this round.
 
+## R5: real players first in running battlegrounds (issue #17)
+
+When `TortoiseBots.Bg.MakeRoomForPlayers` (default `1`) is on and an uninvited real player or human-led group queues for a map and
+bracket whose running or waiting instances have no physical room left on their faction, `MakeRoomForPlayers` (`TbBgQueue.cpp`)
+checks the pure rules in `ai/playerbot/policy/bg/BgMakeRoomPolicy.h`:
+
+- Any instance that already has enough physical room wins with zero evictions (`BgSeatsToFree` returns `0`).
+- Otherwise an instance with enough evictable free bots on that faction (preferring instances with more real players) frees
+  `BgSeatsToFree` seats all-or-nothing (`BgPickVictims`): pending invitations not yet inside decline via `SendPort(false)` first,
+  then inside bots leave via `LeaveBattleground(true, true)` (no Deserter), sorted by lowest score (`GetHonorableKills()` +
+  objective stats `GetAttr(0..4)`), then most recent joiner. Flag carriers, bots in combat, bound bots and bots grouped with a
+  human (checked via `GetOriginalGroup()` / non-BG `GetGroup()`) are never evicted.
+- `ScheduleQueueUpdate` is scheduled for the bucket, and `FillHumanQueues` skips queuing a second instance for buckets
+  accommodated in the existing match (including waiting briefly when bots exist on the team but are temporarily in combat or
+  carrying a flag). Each swap logs one `TC_LOG_INFO` line and one `kind=leave why=make-room` event; `.tb bg status` prints
+  `make_room=`.
+
+Tests: `forever/tools/test_bg_make_room_policy.cpp` and `forever/tools/test_bg_make_room_wiring.py`.
+
 ## Open item: D4.2 short pool
 
 D4.2 says offline in-bracket pool characters are logged in for a short pool. This round uses only bots the pool already has online:
