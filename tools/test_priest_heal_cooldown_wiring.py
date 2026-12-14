@@ -1,5 +1,5 @@
 """Priest heal cooldown fixes (combat-t3): shield gate on rage tanks (P1),
-Prayer of Healing on the priest's own subgroup only (P2).
+Prayer of Healing on the target's party within the spell's own reach (P2).
 
 Run: python3 -m unittest tools/test_priest_heal_cooldown_wiring.py
 """
@@ -60,14 +60,23 @@ class PrayerOfHealingWiringTest(unittest.TestCase):
                 self.assertNotIn("prayer of healing", actions, path)
                 self.assertIn("power word: shield on party", actions, path)
 
-    def test_trigger_counts_own_subgroup(self):
-        # P2: the trigger counts the priest's own subgroup, in 30 yd 2D at
-        # or below medium health, through the pure policy.
+    def test_trigger_counts_target_party_in_reach(self):
+        # P2: the trigger counts the target's party around the target, in
+        # 40 yd 2D at or below medium health, through the reach helper and
+        # the pure policy (Forever: 40 yd range, party within 40 yd of the
+        # target).
         trig = (PRIEST / "PriestTriggers.cpp").read_text()
         fn = trig[trig.index("PrayerOfHealingPartyTrigger::IsActive"):]
         fn = fn[:fn.index("\n}\n")]
-        self.assertIn("SameSubGroup", fn)
+        self.assertIn('"party member to heal"', fn)
+        self.assertIn("CountHurtGroupMembersInReach", fn)
+        self.assertIn("40.0f", fn)
         self.assertIn("PrayerOfHealingWorth", fn)
+        # The helper applies the subgroup filter (SameSubGroup) and the
+        # same-map check once for every area-heal gate.
+        helper = (ROOT / "ai/playerbot/strategy/values/AoeHealValues.cpp").read_text()
+        self.assertIn("SameSubGroup", helper)
+        self.assertIn("AoeHealReachPolicy.h", helper)
         ctx = (PRIEST / "PriestAiObjectContext.cpp").read_text()
         self.assertIn('creators["prayer of healing party"]', ctx)
 

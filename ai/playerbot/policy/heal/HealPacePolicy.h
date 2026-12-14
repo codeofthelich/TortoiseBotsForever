@@ -1,10 +1,10 @@
 #pragma once
 
-// Pure decision rule for the direct-heal pick across the low and medium
-// health bands (critical line to almost-full): pick by the pace of the
-// damage, then by the healer's own mana. No core or module includes:
-// callers in strategy/priest translate game state into plain inputs, so the
-// rule stays testable in tools/test_heal_pace_policy.cpp.
+// Pure decision rule for the direct-heal pick across the low, medium, and
+// almost-full health bands (critical line to almost-full): pick by the pace
+// of the damage, then by the healer's own mana. No core or module includes:
+// callers in strategy/ translate game state into plain inputs, so the rule
+// stays testable in tools/test_heal_pace_policy.cpp.
 //
 // The pace signal is the "incoming damage" value the preheal gate reads:
 // ONE melee swing of every attacker currently in melee reach of the target,
@@ -32,6 +32,7 @@ namespace ai
         float mediumManaPercent;      // comfort line below which mana is saved
         float lowHealthPercent;       // band line between low and medium
         float criticalHealthPercent;  // danger line
+        float mediumHealthPercent = 100.0f; // band line between medium and almost-full
     };
 
     // Flash heal when the target would land in the critical band before a
@@ -54,11 +55,14 @@ namespace ai
             return HealPaceChoice::Efficient;
 
         // The damage outruns the slow cast: the bar would leave the target's
-        // band before the heal lands (out of the medium band below the low
-        // line; out of the low band only into the critical one).
-        float const bandFloor = state.healthPercent >= state.lowHealthPercent
-            ? state.lowHealthPercent
-            : state.criticalHealthPercent;
+        // band before the heal lands (out of the almost-full band below the
+        // medium line; out of the medium band below the low line; out of the
+        // low band only into the critical one).
+        float const bandFloor = state.healthPercent >= state.mediumHealthPercent
+            ? state.mediumHealthPercent
+            : (state.healthPercent >= state.lowHealthPercent
+                ? state.lowHealthPercent
+                : state.criticalHealthPercent);
         return slowPredicted < bandFloor ? HealPaceChoice::Flash : HealPaceChoice::Efficient;
     }
 }

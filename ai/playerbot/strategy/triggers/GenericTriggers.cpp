@@ -16,6 +16,7 @@
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/policy/combat/LoseAggroPolicy.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/policy/travel/MountFollowPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/ReadyRebuffPolicy.h"
 #include "playerbot/SurvivePolicy.h"
@@ -434,6 +435,12 @@ bool PanicTrigger::IsActive()
     if (AI_VALUE2(bool, "has mana", "self target") &&
         AI_VALUE2(uint8, "mana", "self target") >= sPlayerbotAIConfig.lowMana)
         return false;
+    // A run's tank holds its ground; the flee would walk it off the pack.
+    // The run answers for its own tank (a stored tank role on a class that
+    // cannot tank is no tank) and only inside the run's instance; outside it
+    // the bot fights alone and keeps the flee.
+    if (TortoiseBots::BotCommands::IsRunTankInInstance(bot))
+        return false;
     return !ai->IsInPvp();
 }
 
@@ -443,9 +450,13 @@ bool CriticalHealthNoMasterTrigger::IsActive()
     // groups) decides movement itself. Never in PvP either, like Panic.
     if (!ShouldFleeAtCriticalHealth(ai->HasRealPlayerMaster()))
         return false;
-    if (ai->IsInPvp())
+    if (AI_VALUE2(uint8, "health", "self target") >= sPlayerbotAIConfig.criticalHealth)
         return false;
-    return AI_VALUE2(uint8, "health", "self target") < sPlayerbotAIConfig.criticalHealth;
+    // Same hold as PanicTrigger, before the PvP grid scan: the run's own tank
+    // does not run at critical health either, and only inside its instance.
+    if (TortoiseBots::BotCommands::IsRunTankInInstance(bot))
+        return false;
+    return !ai->IsInPvp();
 }
 
 bool OutNumberedTrigger::IsActive()
@@ -601,13 +612,35 @@ bool ai::BuffTriggerMountGated(Player* bot, PlayerbotAI* ai)
     // one pair every ~4-5 s for whole trips). Combat casts keep firing
     // (the combat engine owns that decision); travel forms and the other
     // ride-safe lines keep theirs (cast gate still decides ride-safety,
-    // this only stops the trigger queueing a doomed attempt).
+    // this only stops the trigger queueing a doomed attempt). Also defer
+    // routine buffs while following a mounted, moving leader so followers
+    // do not dismount mid-ride.
     if (!bot || bot->IsInCombat())
         return false;
-    if (!bot->IsMounted() && !bot->GetMountDisplayId())
+    bool const botMounted = bot->IsMounted() || bot->GetMountDisplayId() != 0;
+    if (!botMounted)
         return false;
     AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
-    return context && context->GetValue<bool>("travel target traveling")->Get();
+    if (!context)
+        return false;
+    bool const traveling = context->GetValue<bool>("travel target traveling")->Get();
+    bool const followsLeader = ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+        ai->HasStrategy("wander", BotState::BOT_STATE_NON_COMBAT);
+    Unit* leader = nullptr;
+    Unit* masterUnit = nullptr;
+    if (followsLeader)
+    {
+        masterUnit = context->GetValue<Unit*>("master target")->Get();
+        leader = (masterUnit && masterUnit != bot) ? masterUnit : ai->GetGroupMaster();
+    }
+    bool const hasOtherLeader = leader && leader != bot;
+    bool const leaderMounted = hasOtherLeader &&
+        (leader->IsMounted() || (leader == masterUnit &&
+            context->GetValue<uint32>("current mount speed", "master target")->Get() > 0));
+    bool const leaderOrBotMoving = hasOtherLeader &&
+        (sServerFacade.isMoving(leader) || sServerFacade.isMoving(bot));
+    return ai::DeferBuffWhileMounted(bot->IsInCombat(), botMounted, traveling,
+        hasOtherLeader && followsLeader, leaderMounted, leaderOrBotMoving);
 }
 
 bool BuffTrigger::IsActive()

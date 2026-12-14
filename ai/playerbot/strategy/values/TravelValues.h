@@ -152,6 +152,15 @@ namespace ai
         virtual bool Calculate() override;
     };
 
+    // True while the bot rides a lift car (MoveToTravelTargetAction owns the ride); read fresh, never cached.
+    class RidingLiftValue : public BoolCalculatedValue
+    {
+    public:
+        RidingLiftValue(PlayerbotAI* ai, std::string name = "riding lift", int checkInterval = 1) : BoolCalculatedValue(ai, name, checkInterval) {};
+        virtual void Refresh() override { lastCheckTime = time(0); value = Calculate(); }
+        virtual bool Calculate() override;
+    };
+
     class TravelTargetTravelingValue : public BoolCalculatedValue
     {
     public:

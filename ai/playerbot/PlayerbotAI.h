@@ -19,6 +19,7 @@
 #include "playerbot/GatherSpotPolicy.h"
 #include "playerbot/policy/heal/DispelTargetPolicy.h"
 #include "playerbot/policy/travel/OrderFocusPolicy.h"
+#include "playerbot/policy/travel/BotPartyLeaderTravelPolicy.h"
 #include "playerbot/PullJoinWindowPolicy.h"
 #include "playerbot/SurvivePolicy.h"
 #include "playerbot/ThreatCapPolicy.h"
@@ -26,6 +27,7 @@
 #include "playerbot/FollowTrailPolicy.h"
 #include "../../runtime/PublicNotePolicy.h"
 #include "playerbot/CastEventPolicy.h"
+#include "playerbot/ReactionMetricsPolicy.h"
 #include "../../runtime/BotManager.h"
 
 class Player;
@@ -586,7 +588,7 @@ public:
     void SpellInterrupted(uint32 spellid);
     // A pushback the core reported on the bot's own cast bar (SMSG_SPELL_DELAYED): the engine waits that much longer before it plans again,
     // so it does not act while the bar is still running. A delay of 0 adds nothing (the caller clamps what it does not trust).
-    void NoteSpellDelayed(uint32 delayMs) { if (delayMs) IncreaseAIInternalUpdateDelay(delayMs); }
+    void NoteSpellDelayed(uint32 delayMs);
     // The ForeverCore host's re-arm after a cast of the bot ended badly: the engine's wait becomes `waitMs` (SetAIInternalUpdateDelay is protected in
     // PlayerbotAIBase). Unused on Turtle, so no Turtle behaviour changes.
     void NoteCastFailureWait(uint32 waitMs) { SetAIInternalUpdateDelay(waitMs); }
@@ -664,6 +666,13 @@ public:
     bool CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarget = nullptr, bool waitForSpell = true, uint32* outSpellDuration = nullptr);
     bool CastSpell(uint32 spellId, float x, float y, float z, Item* itemTarget = nullptr, bool waitForSpell = true, uint32* outSpellDuration = nullptr);
     bool CastPetSpell(uint32 spellId, Unit* target);
+    // "Cast" rows for a stance or form the core applied to this bot itself, outside PlayerbotAI::CastSpell: the form a
+    // bot already wears when its engine starts (the core applies Battle Stance when the spell is learned and the aura
+    // persists through login), and a triggered shapeshift cast the core makes for it (a Cast-When-Learned spell). Both
+    // are counted like an accepted cast so spell coverage sees the form the bot runs in; removing a form is not a cast
+    // and is never counted. Defined in PlayerbotAISpells.cpp.
+    void NoteCurrentShapeShift();
+    void NoteCoreShapeShiftCast(SpellInfo const* info);
     uint32 GetEquipGearScore(Player* player, bool withBags, bool withBank);
     uint32 GetEquipStatsValue(Player* player);
     bool HasSkill(SkillType skill);
@@ -832,6 +841,9 @@ public:
     Player* GetGroupMaster();
 
     bool IsGroupLeader() { return bot->GetGroup() && bot->GetGroup()->GetLeaderGUID() == bot->GetGUID(); }
+    ai::BotPartyFacts BuildBotPartyFacts();
+    bool IsFreeBotLeadingBotParty();
+    bool IsInBotLedBotParty();
 
     //Check if player is safe to use.
     static bool IsSafe(Player* player, WorldObject* obj) {return obj && obj->GetMapId() == player->GetMapId() && obj->GetInstanceId() == player->GetInstanceId() && (!obj->IsPlayer() || !((Player*)obj)->IsBeingTeleported() || !((Player*)obj)->GetSession()->GetPlayer()); }
@@ -898,6 +910,13 @@ public:
     void SetFallAfterJump() { fallAfterJump = true; }
     void SetJumpTime(uint32 time) { jumpTime = time; }
     uint32 GetJumpTime() const { return jumpTime; }
+    // Where a bot running when it jumped was heading: it runs on there from its landing (taken once).
+    void SetRunOnAfterJump(WorldPosition const& pos) { runOnAfterJump = pos; }
+    bool HasRunOnAfterJump() const { return bool(runOnAfterJump); }
+    WorldPosition TakeRunOnAfterJump() { WorldPosition const pos = runOnAfterJump; runOnAfterJump = WorldPosition(); return pos; }
+    // A series of random running jumps, like a player's: the jumps still to come after this one's landing.
+    void SetJumpChainLeft(uint8 left) { jumpChainLeft = left; }
+    uint8 GetJumpChainLeft() const { return jumpChainLeft; }
     // ignoreReturnHold: the body's own state only (facing an attacker is no move).
     bool CanMove(bool ignoreReturnHold = false);
     // The UpdateAI call this is (a scan cache's key): one bot updates at a time on a thread.
@@ -1299,6 +1318,8 @@ protected:
     BotCheatMask cheatMask = BotCheatMask::none;
     WorldPosition jumpDestination;
     uint32 jumpTime;
+    WorldPosition runOnAfterJump;
+    uint8 jumpChainLeft = 0;
     bool fallAfterJump;
     // Last SpeedChange diagnostic row, in milliseconds (RaidBossDiagnostics).
     uint32 speedChangeAckLogMs = 0;
@@ -1446,6 +1467,11 @@ protected:
     void CloseCastEvents();
     uint32 CastEventWindow() const;
     void WriteCastRows(std::vector<ai::castevent::CastRow> const& rows);
+
+    // Per-role GCD gap reaction metrics (AiPlayerbot.ReactionMetrics): tracks time from GCD/cast end to next accepted on-GCD cast.
+    ai::reaction::BotGcdState m_reactionGcd;
+    void NoteReactionMetricCast(SpellInfo const* info, int32 castOrChannelMs);
+    void TickReactionMetrics();
 
 public:
     enum class CampPhase : uint8

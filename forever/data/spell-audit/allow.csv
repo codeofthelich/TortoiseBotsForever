@@ -56,3 +56,4 @@ warlock,dark pact,first found by the #1066 audit: no spell of this name is learn
 warlock,power overwhelming,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
 warrior,intervene,first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up
 warrior,master strike,Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066)
+common,nature's swiftness,shared action: the druid (17116) and shaman (16188) talents share the name; the per-class snapshot has no common entry

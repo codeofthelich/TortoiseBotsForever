@@ -9,6 +9,7 @@ namespace ai
         FollowMasterStrategy(PlayerbotAI* ai) : Strategy(ai) {}
         int GetType() override { return STRATEGY_TYPE_NONCOMBAT; }
         std::string getName() override { return "follow"; }
+        void InitNonCombatMultipliers(std::list<Multiplier*>& multipliers) override;
 #ifdef GenerateBotHelp
         virtual std::string GetHelpName() { return "follow"; } //Must equal iternal name
         virtual std::string GetHelpDescription() {

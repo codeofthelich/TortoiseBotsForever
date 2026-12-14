@@ -14,6 +14,7 @@
 
 using ai::BopCandidate;
 using ai::PickBopTarget;
+using ai::BopTargetAllowed;
 
 static BopCandidate Make(float hp, float dist = 5.0f, bool tank = false, bool forb = false)
 {
@@ -119,6 +120,24 @@ int main()
         edgeZ.zDelta = 8.5f;
         CHECK(!ai::BopCastableNow(edgeZ));
     }
+    // The cast-time recheck reads the same eligibility: a cached target that gained Forbearance, became a protected
+    // tank, already carries the blessing, is in an encounter veto, or was topped up is no longer allowed. Reach is
+    // the selector's own concern, so a distant candidate stays allowed here.
+    {
+        CHECK(BopTargetAllowed(Make(20.0f)));
+        CHECK(BopTargetAllowed(Make(30.0f)));
+        CHECK(BopTargetAllowed(Make(20.0f, 30.5f)));   // reach is not part of the cast-time rule
+        CHECK(!BopTargetAllowed(Make(31.0f)));
+        CHECK(!BopTargetAllowed(Make(20.0f, 5.0f, true)));
+        CHECK(!BopTargetAllowed(Make(20.0f, 5.0f, false, true)));
+        BopCandidate blessed = Make(20.0f);
+        blessed.alreadyProtected = true;
+        CHECK(!BopTargetAllowed(blessed));
+        BopCandidate vetoed = Make(20.0f);
+        vetoed.encounterVeto = true;
+        CHECK(!BopTargetAllowed(vetoed));
+    }
+
     // Round 4: the shared protected-tank predicate (both paths) refuses a marked main tank or assist whose role is dps.
     {
         CHECK(ai::IsProtectedTank(true, false, false, false));

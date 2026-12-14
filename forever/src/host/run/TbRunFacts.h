@@ -17,6 +17,7 @@
 #include <vector>
 
 class Player;
+class Unit;
 
 namespace ai
 {
@@ -104,6 +105,12 @@ struct RunnerPackFact
 // The living, hostile creatures within DungeonRun::kFleeScanYd of a point, the runner (`skip`, itself) left out (the
 // same read the run's flee scan uses). False when the map is gone, a grid around the point is not loaded, or the list
 // was cut: no read, never a guess.
+// The execution-time vetting of a wait's walker pull (`pullback <guid> stand`, TbOrders.cpp): the queued order's exact walker is still the one
+// the policy approved (WaitWalkerToPull): alive, hostile, not in combat, not evading or fleeing, in the lead bot's sight, past the opener's
+// dead zone and inside its shot, within the walker pull's reach, with its neighbor scan read (loaded grids) and no other living hostile beside
+// it. False: the order is dropped (`fail:invalid-target`), never fired at another target.
+bool WaitWalkerStillVetted(Player* lead, Unit* walker);
+
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out);
 
 // The nearest living, not evading, hostile creature within DungeonRun::kRescueScanYd of a point and able to hold it

@@ -393,6 +393,32 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
             float relevance = basket->getRelevance(), oldRelevance = relevance; // just for reference
             bool skipPrerequisites = basket->isSkipPrerequisites();
             Event event = basket->getEvent();
+            // A lent entry ran at the lender's rank and event this tick. When it is requeued below (a prerequisite
+            // retry), the requeue carries the same one-tick loan, so next tick it ranks as the chain asked.
+            bool const wasLent = basket->isLent();
+            float const ownRelevance = wasLent ? basket->getOwnRelevance() : 0.0f;
+            Event ownEvent;
+            if (wasLent)
+                ownEvent = basket->getOwnEvent();
+            // One helper for every push made from this entry (retry, prerequisites, alternatives): from a lent entry
+            // they are queued at the lent rank for this tick only. Each carries the loan, with the chain's own rank
+            // (fallbackRel) and event as its fallback, so one left queued past the tick never keeps the lender's
+            // priority or payload; a destination entry that is not ours is left alone (Queue::MarkLoan).
+            auto pushWithLoan = [&](float pushRel, float fallbackRel, auto&& push)
+            {
+                std::vector<QueuePushInfo> pushed;
+                if (wasLent)
+                {
+                    pushedEntries = &pushed;
+                    pushedFallbackRelevance = fallbackRel;
+                    pushedFallbackEvent = &ownEvent;
+                }
+                push();
+                pushedEntries = nullptr;
+                pushedFallbackEvent = nullptr;
+                for (QueuePushInfo const& pushInfo : pushed)
+                    queue.MarkLoan(pushInfo, pushRel, fallbackRel, ownEvent, tick);
+            };
             if (minimal && (relevance < 100))
             {
                 // Queue::Peek returns the highest relevance basket, so every
@@ -509,7 +535,7 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     if (relevance < oldRelevance && peekAction && peekAction->getRelevance() > relevance) //Relevance changed. Try again.
                     {
                         modifiedActions.push_back(action);
-                        PushAgain(actionNode, relevance, event);
+                        pushWithLoan(relevance, ownRelevance, [&] { PushAgain(actionNode, relevance, event); });
                         continue;
                     }
 
@@ -522,11 +548,18 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     if (!skipPrerequisites)
                     {
                         LogAction("A:%s - PREREQ src=%s base=%.3f eff=%.3f", action->getName().c_str(), event.getSource().c_str(), oldRelevance, relevance);
-                        if (MultiplyAndPush(actionNode->getPrerequisites(), relevance + 0.02, false, event, "prereq"))
+                        NextAction** prerequisites = actionNode->getPrerequisites();
+                        bool prerequisitesPushed = false;
+                        pushWithLoan(static_cast<float>(relevance + 0.02), ownRelevance + 0.02f, [&]
+                        {
+                            prerequisitesPushed = MultiplyAndPush(prerequisites, relevance + 0.02, false, event, "prereq");
+                        });
+                        if (prerequisitesPushed)
                         {
                             NoteOutcome(action, 'P');
                             actionExecutionListeners.Outcome(action, ActionOutcome::Prereq, event, oldRelevance, relevance);
-                            PushAgain(actionNode, relevance + 0.01, event);
+                            pushWithLoan(static_cast<float>(relevance + 0.01), ownRelevance,
+                                         [&] { PushAgain(actionNode, relevance + 0.01, event); });
                             continue;
                         }
                     }
@@ -573,7 +606,10 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                             botdiag::CountAction(ai->GetBot() ? ai->GetBot()->GetClass() : 0, action->getName().c_str(), false);
                             RecordFailure(action, event, ACTION_RESULT_FAILED);
                             if (action->isAlternativeAllowed())
-                                MultiplyAndPush(actionNode->getAlternatives(), relevance + 0.03, false, event, "alt");
+                                pushWithLoan(static_cast<float>(relevance + 0.03), ownRelevance + 0.03f, [&]
+                                {
+                                    MultiplyAndPush(actionNode->getAlternatives(), relevance + 0.03, false, event, "alt");
+                                });
                         }
                     }
                     else
@@ -607,7 +643,10 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                         botdiag::CountAction(ai->GetBot() ? ai->GetBot()->GetClass() : 0, action->getName().c_str(), false);
                         RecordFailure(action, event, ACTION_RESULT_IMPOSSIBLE);
                         if (action->isAlternativeAllowed())
-                            MultiplyAndPush(actionNode->getAlternatives(), relevance + 0.03, false, event, "alt");
+                            pushWithLoan(static_cast<float>(relevance + 0.03), ownRelevance + 0.03f, [&]
+                            {
+                                MultiplyAndPush(actionNode->getAlternatives(), relevance + 0.03, false, event, "alt");
+                            });
                     }
                 }
                 else
@@ -802,7 +841,13 @@ bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool sk
                 if (shouldPush)
                 {
                     LogAction("PUSH:%s - %f (%s) src=%s", actionNode->getName().c_str(), k, pushType, event.getSource().c_str());
-                    queue.Push(new ActionBasket(actionNode, k, skipPrerequisites, event, origin, nowMs, tick, source));
+                    QueuePushInfo pushInfo;
+                    ActionBasket* const pushBasket = new ActionBasket(actionNode, k, skipPrerequisites, event, origin, nowMs, tick, source);
+                    if (pushedEntries && pushedFallbackEvent)
+                        pushBasket->setBorrowed(pushedFallbackRelevance, *pushedFallbackEvent);
+                    queue.Push(pushBasket, pushedEntries ? &pushInfo : nullptr);
+                    if (pushedEntries)
+                        pushedEntries->push_back(pushInfo);
                     pushed = true;
                 }
                 else
@@ -1108,6 +1153,10 @@ void Engine::RevalidateQueue()
     queue.RemoveIf([&](ActionBasket* basket)
     {
         bool const seenThisTick = basket->getLastSeenTick() >= tick;
+        // A lent boost lasts only the tick its trigger/default lent it (any other refresh does not extend it): the
+        // chain's own relevance and event come back.
+        if (basket->isLent() && basket->getLentTick() < tick)
+            basket->restoreLent();
         bool sourceActive = false;
         if (!seenThisTick && basket->getOrigin() == Origin::Trigger)
         {

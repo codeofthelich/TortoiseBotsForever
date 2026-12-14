@@ -42,7 +42,7 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
 
     def test_the_plain_pullback_window_releases_on_a_party_add(self):
         triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
-        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (ai->PullWindowExpired")
+        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (!standKeeps && ai->PullWindowExpired")
         self.assertIn('SetPullReleaseReason("party-add")', plain)
         self.assertIn("return true;", plain)
 
@@ -50,7 +50,7 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
         # A pull opened by a non-tank (hunter, rogue) must not end at once on the mob that landed on the puller: the
         # window carries the bot whose pull opened it.
         triggers = (ROOT / "ai" / "playerbot" / "strategy" / "triggers" / "PullTriggers.cpp").read_text()
-        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (ai->PullWindowExpired")
+        plain = block(triggers, "if (!ai->PullWindowLeadKeyed() && PartyMemberAddHit", "if (!standKeeps && ai->PullWindowExpired")
         self.assertIn("PartyMemberAddHit(ai, bot, PartyTank(bot), ai->PullWindowPullerGuid())", plain)
         ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.h").read_text()
         self.assertIn("uint64_t PullWindowPullerGuid() const", ai)
