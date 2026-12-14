@@ -40,6 +40,7 @@ The live dashboard in this build uses the Go observability daemon (`tools/observ
 | [`AiPlayerbot.RaidBossDiagnostics`](#aiplayerbotraidbossdiagnostics) | `0` | Writes boss threat samples, boss spell hits and cast cancels to `bot_events.csv`. |
 | [`AiPlayerbot.CastEvents`](#aiplayerbotcastevents) | `0` | Writes how often each bot cast each spell, per window, to `bot_events.csv`. |
 | [`AiPlayerbot.CastEventWindowSeconds`](#aiplayerbotcasteventwindowseconds) | `60` | Length of the window one `Cast` row counts. |
+| [`AiPlayerbot.ReactionMetrics`](#aiplayerbotreactionmetrics) | `0` | Logs per-role GCD reaction latency buckets once a minute. |
 | [`AiPlayerbot.RunTrace.Enabled`](#aiplayerbotruntraceenabled) | `0` | Allows a GM to record a party's run as a trace file. |
 | [`AiPlayerbot.RunTrace.IntervalMs`](#aiplayerbotruntraceintervalms) | `500` | Milliseconds between two frames of a trace. |
 | [`AiPlayerbot.RunTrace.Dir`](#aiplayerbotruntracedir) | `traces` | Folder for trace files, relative to `LogsDir`. |
@@ -251,6 +252,23 @@ Length of the window that one `Cast` row counts. Each bot's window runs from thi
 **Default:** `60` · **Values:** `10` to `3600` seconds (a value of `0` or less means `60`) · **Restart:** needed
 
 A longer window gives fewer rows and a coarser time resolution.
+
+### `AiPlayerbot.ReactionMetrics`
+Logs per-role GCD gap latency buckets (`[REACTION] gcd`) once a minute to the `tortoisebots` server log.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Measures the elapsed time from when a bot's GCD (or longer cast/channel bar) finishes in combat until its next on-GCD cast is accepted by the core. Out-of-combat transitions, combat AI turns where nothing on-GCD was castable after the GCD ended, and stale gaps past 5000 ms are excluded from the latency stats and counted separately (`nocast`, `ooc`, `long`).
+
+Once a minute, each active role (`tank`, `healer`, `dps`) with at least one measured sample writes one line:
+
+`[REACTION] gcd role=<role> n=<samples> mean=<ms> max=<ms> b50=<n> b100=<n> b150=<n> b250=<n> b500=<n> gt500=<n> nocast=<n> ooc=<n> long=<n>`
+
+Cost: when off (`0`), adds a single boolean check on accepted casts and AI turn ends with no aggregation or logging.
+
+</details>
 
 ## Run traces
 
