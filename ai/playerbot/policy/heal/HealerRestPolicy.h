@@ -70,7 +70,9 @@ namespace ai
             return false;
         if (state.anyoneInCombat || state.anyoneBelowLowHealth)
             return false;
-        if (!state.hasDrink)
+        // Drinking the last ration empties the bag list while the seated aura
+        // is still running: an active drink is itself proof of a drink.
+        if (!state.hasDrink && !state.drinkingNow)
             return false;
         if (!HealerRestWanted(state.manaPct, state.drinkStartPct, state.drinkStopPct,
                 state.drinkingNow, state.drinkUnfinished))

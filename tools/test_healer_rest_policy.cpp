@@ -70,6 +70,26 @@ int main()
         CHECK(!HealerShouldRestBeforeTopUp(s));
     }
     {
+        // Drinking the last water: the bag list is empty, but the running
+        // drink still defers medium/almost-full top-ups to the stop line.
+        HealerRestState s = Ready();
+        s.hasDrink = false;
+        s.drinkingNow = true;
+        s.manaPct = 20;
+        CHECK(HealerShouldRestBeforeTopUp(s));
+        s.manaPct = 70;
+        CHECK(HealerShouldRestBeforeTopUp(s));
+        s.manaPct = 84;
+        CHECK(HealerShouldRestBeforeTopUp(s));
+        s.manaPct = 85;
+        CHECK(!HealerShouldRestBeforeTopUp(s));
+        // Still a danger heal even with empty bags while seated? The danger
+        // veto is checked before the drink check.
+        s.anyoneBelowLowHealth = true;
+        s.manaPct = 20;
+        CHECK(!HealerShouldRestBeforeTopUp(s));
+    }
+    {
         // The follow-first / meal gate would refuse the drink: heal instead
         // of idling.
         HealerRestState s = Ready();

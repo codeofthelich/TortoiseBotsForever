@@ -49,6 +49,7 @@ class HealerRestWiringTest(unittest.TestCase):
         self.assertIn("HealerShouldRestBeforeTopUp", policy)
         self.assertIn("HealerRestWanted", policy)
         self.assertIn("HealerRestStartManaPct", policy)
+        self.assertIn("!state.hasDrink && !state.drinkingNow", policy)
 
         header = read("ai/playerbot/strategy/triggers/HealthTriggers.h")
         self.assertIn("bool HealerRestDefersTopUp(PlayerbotAI* ai);", header)
@@ -76,6 +77,7 @@ class HealerRestWiringTest(unittest.TestCase):
             "PartyMemberBelowLowHealth(bot)",
             'GetValue<bool>("should drink")',
             'GetValue<std::list<Item*>>("inventory items", "drink")',
+            "state.hasDrink = state.drinkingNow || ai->HasCheat(BotCheatMask::item) ||",
             "return HealerShouldRestBeforeTopUp(state);",
         ):
             self.assertIn(needle, wire)

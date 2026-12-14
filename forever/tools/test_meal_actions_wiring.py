@@ -43,6 +43,9 @@ class MealActionWiring(unittest.TestCase):
             body = function_body(block, "bool isUseful() override")
             self.assertIn("!ai->HasCheat(BotCheatMask::item)", body, cls)
             self.assertIn('AI_VALUE2(std::list<Item*>, "inventory items", name).empty()', body, cls)
+            seated = ("HasSeatedMeal(true)" if cls == "class DrinkAction" else "HasSeatedMeal(false)")
+            self.assertIn("bot->IsSitState() && ai->" + seated, body, cls)
+            self.assertLess(body.index(seated), body.index("inventory items"), cls)
 
     def test_execute_still_checks_the_same_inventory_list(self):
         text = SOURCE.read_text(encoding="utf-8")
@@ -51,7 +54,10 @@ class MealActionWiring(unittest.TestCase):
             block = text[text.index(cls):]
             if next_cls:
                 block = block[:block.index(next_cls)]
-            self.assertIn('AI_VALUE2(std::list<Item*>, "inventory items", name).empty()', block, cls)
+            body = function_body(block, "bool Execute(Event& event) override")
+            seated = ("HasSeatedMeal(true)" if cls == "class DrinkAction" else "HasSeatedMeal(false)")
+            self.assertIn("bot->IsSitState() && ai->" + seated, body, cls)
+            self.assertIn('AI_VALUE2(std::list<Item*>, "inventory items", name).empty()', body, cls)
 
 
 if __name__ == "__main__":
