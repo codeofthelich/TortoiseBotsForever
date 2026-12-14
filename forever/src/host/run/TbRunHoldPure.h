@@ -25,15 +25,34 @@ inline bool RunHoldLiftedInFight(bool runHold, bool inCombat, bool mobOnPartyMem
 }
 
 // A run lead answers a pack on its party whether or not a mob has put it on that pack's threat list: its hold lifts out of the fight too.
-inline bool RunHoldLiftedForLead(bool runHold, bool isRunLead, bool inCombat, bool mobOnPartyMember)
+// Out of the fight only a live run (not ended or stopped; paused still counts) owns that engagement, so a stopped run's final stay never
+// sends its former leader at a mob.
+inline bool RunHoldLiftedForLead(bool runHold, bool isRunLead, bool runLive, bool inCombat, bool mobOnPartyMember)
 {
-    return runHold && mobOnPartyMember && (inCombat || isRunLead);
+    return runHold && mobOnPartyMember && (inCombat || (isRunLead && runLive));
 }
 
 // The same hold-kept exception as RunHoldLiftedInFight, for the lead rule.
-inline bool RunHoldLiftedInFightForLead(bool runHold, bool isRunLead, bool inCombat, bool mobOnPartyMember, bool standHoldKept)
+inline bool RunHoldLiftedInFightForLead(bool runHold, bool isRunLead, bool runLive, bool inCombat, bool mobOnPartyMember, bool standHoldKept)
 {
-    return RunHoldLiftedForLead(runHold, isRunLead, inCombat, mobOnPartyMember) && !standHoldKept;
+    return RunHoldLiftedForLead(runHold, isRunLead, runLive, inCombat, mobOnPartyMember) && !standHoldKept;
+}
+
+// Whether the lead's autonomous engagement may run or retry: the lead is out of the fight and idle, the party is still in a
+// live run's fight, no newer movement order owns the bot and the retry budget is left. Facts shape: leadInCombat implies anyInCombat.
+inline bool RunLeadEngageRetryAllowed(bool leadOutOfFight, bool leadInCombat, bool anyInCombat, bool leadIdle, bool runLive,
+    bool takenOver, std::uint8_t tries, std::uint8_t maxTries)
+{
+    if (leadInCombat && !anyInCombat)
+        return false;
+    return leadOutOfFight && !leadInCombat && anyInCombat && leadIdle && runLive && !takenOver && tries < maxTries;
+}
+
+// A party member counts in the lead's fight scans only alive, in the world, on the same Map object (a second copy of the dungeon
+// shares the map id) and in the same instance.
+inline bool PartyMemberOnSameInstance(bool alive, bool inWorld, bool sameMapObject, bool sameInstance)
+{
+    return alive && inWorld && sameMapObject && sameInstance;
 }
 
 // Whether lifting the hold may put the bot's default movement back. A run that is still going keeps it off: the default is

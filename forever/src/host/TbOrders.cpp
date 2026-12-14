@@ -373,17 +373,21 @@ bool AttackThroughMark(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid u
 }
 
 // The run's `attack` order path: an explicit target over stale movement and stay/follow, then the engine's mark-based action. The lead's
-// own out-of-fight engagement goes through it too.
-bool RunAttackTarget(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid unit, bool fromRun)
+// own out-of-fight engagement goes through it too, but as autonomous defence: it must not erase a same-tick player movement order, the
+// commander's ignore list (IgnoredMobAttacksParty already lets the defence pick through), or the active run's default movement.
+bool RunAttackTarget(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid unit, bool fromRun, bool autonomous = false)
 {
     if (!bot || !ai || !bot->GetGroup())
         return false;
-    TortoiseBots::i13::NoteExplicitTarget(bot, unit);
-    ai->DropQueuedMovementOrders();
-    ai->EndStayForOrder();
+    if (!autonomous)
+    {
+        TortoiseBots::i13::NoteExplicitTarget(bot, unit);
+        ai->DropQueuedMovementOrders();
+        ai->EndStayForOrder();
+    }
     // The next event wave may be awake before the tank enters combat.
     // Restoring follow here would let the run leader park again that tick.
-    if (fromRun && RunLeads().count(bot->GetGUID()))
+    if (!autonomous && fromRun && RunLeads().count(bot->GetGUID()))
     {
         ai->ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT);
         ai->ChangeStrategy("-follow", BotState::BOT_STATE_REACTION);
@@ -593,6 +597,14 @@ bool MobsOnPartyMember(Player* bot, PlayerbotAI* ai)
     return false;
 }
 
+// A group member the lead's fight scans can act on: the same Map object (a second copy of the dungeon shares the map id) and
+// instance as the bot, alive and in the world.
+bool SameMapInstance(Player* bot, Player* member)
+{
+    return bot && member && run::PartyMemberOnSameInstance(member->IsAlive(), member->IsInWorld(),
+        bot->GetMap() && member->GetMap() == bot->GetMap(), member->GetInstanceId() == bot->GetInstanceId());
+}
+
 // Whether any living member of the bot's group on its map is in a fight. Cheap enough to sit before the run lookup on every tick
 // of a held bot out of combat; nothing else is scanned until a member's combat flag says there is a fight.
 bool GroupMemberInCombat(Player* bot)
@@ -603,7 +615,7 @@ bool GroupMemberInCombat(Player* bot)
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
-        if (member && member->IsAlive() && member->IsInWorld() && member->GetMapId() == bot->GetMapId() && member->IsInCombat())
+        if (member && SameMapInstance(bot, member) && member->IsInCombat())
             return true;
     }
     return false;
@@ -611,7 +623,8 @@ bool GroupMemberInCombat(Player* bot)
 
 bool PartyAttackerOnMember(Player* bot, Player* member, Unit* attacker)
 {
-    return attacker && attacker->IsAlive() && attacker->IsInCombat() && attacker->GetVictim() == member && bot->IsHostileTo(attacker);
+    return bot && member && attacker && attacker->IsAlive() && attacker->IsInCombat() && attacker->GetVictim() == member &&
+        bot->IsHostileTo(attacker) && attacker->GetMap() == member->GetMap();
 }
 
 // Out of the fight a run lead is not on the pack's threat list, so its own attackers value is empty. The fight is the party's: a
@@ -624,7 +637,7 @@ bool MobsOnPartyMemberOf(Player* bot)
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
-        if (!member || !member->IsAlive() || !member->IsInWorld() || member->GetMapId() != bot->GetMapId() || !member->IsInCombat())
+        if (!member || !SameMapInstance(bot, member) || !member->IsInCombat())
             continue;
         for (Unit* attacker : member->getAttackers())
             if (PartyAttackerOnMember(bot, member, attacker))
@@ -641,34 +654,66 @@ struct PartyAttacker
     float yd = 0.0f;
 };
 
-// The lead's target out of the fight: an attacker of a healer first, else the attacker nearest to the lead.
-PartyAttacker PickPartyAttackerForLead(Player* bot)
+// The attack path's own target gates (RtiTargetValue::CalculateMark and AttackAction::IsTargetValid) asked before an
+// attacker is ranked: a healer's attacker behind a wall must not hide an accessible one.
+bool LeadAttackerEligible(Player* bot, Unit* attacker)
 {
-    PartyAttacker best;
+    if (!bot || !attacker || !attacker->IsAlive() || !attacker->IsInWorld() || !bot->GetMap() || attacker->GetMap() != bot->GetMap())
+        return false;
+    if (attacker->IsCreature() && static_cast<Creature*>(attacker)->IsInEvadeMode())
+        return false;
+    if (ai::AttackersValue::CharmedAllyOffLimits(attacker, bot))
+        return false;
+    if (TortoiseBots::i13::IsIgnored(bot, attacker->GetGUID()) &&
+        !ai::PossibleAttackTargetsValue::IgnoredMobAttacksParty(attacker, bot))
+        return false;
+    if (!ai::PossibleAttackTargetsValue::IsPossibleTarget(attacker, bot, sPlayerbotAIConfig.sightDistance, false))
+        return false;
+    return bot->IsWithinLOSInMap(attacker);
+}
+
+// The lead's eligible targets out of the fight: an attacker of a healer first, else the attacker nearest to the lead.
+std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot)
+{
+    std::vector<PartyAttacker> picks;
     Group* group = bot ? bot->GetGroup() : nullptr;
     if (!group)
-        return best;
+        return picks;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
-        if (!member || !member->IsAlive() || !member->IsInWorld() || member->GetMapId() != bot->GetMapId() || !member->IsInCombat())
+        if (!member || !SameMapInstance(bot, member) || !member->IsInCombat())
             continue;
         bool const healer = PlayerbotAI::IsHeal(member, true);
         for (Unit* attacker : member->getAttackers())
         {
-            if (!PartyAttackerOnMember(bot, member, attacker))
+            if (!PartyAttackerOnMember(bot, member, attacker) || !LeadAttackerEligible(bot, attacker))
                 continue;
-            float const yd = bot->GetDistance(attacker);
-            bool const better = !best.unit || (healer && !best.healer) || (healer == best.healer && yd < best.yd);
-            if (!better)
-                continue;
-            best.unit = attacker;
-            best.victim = member;
-            best.healer = healer;
-            best.yd = yd;
+            picks.push_back({ attacker, member, healer, bot->GetDistance(attacker) });
         }
     }
-    return best;
+    std::sort(picks.begin(), picks.end(), [](PartyAttacker const& a, PartyAttacker const& b)
+    {
+        if (a.healer != b.healer)
+            return a.healer;
+        return a.yd < b.yd;
+    });
+    return picks;
+}
+
+// One engagement attempt across the ranked eligible attackers: a refused pick falls through to the next instead of leaving the
+// lead idle for the whole fight.
+bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai)
+{
+    for (PartyAttacker const& pick : PickPartyAttackersForLead(bot))
+    {
+        bool const engaged = RunAttackTarget(bot, ai, bot, pick.unit->GetGUID(), true, true);
+        sLog.outString("TortoiseBots: %s engages %s (entry %u) on %s%s", bot->GetName().c_str(), pick.unit->GetName().c_str(),
+            pick.unit->GetEntry(), pick.victim->GetName().c_str(), engaged ? "" : " (refused)");
+        if (engaged)
+            return true;
+    }
+    return false;
 }
 
 // #846: the run record that holds this bot: the run's leader itself or one of its bound members. A dance over the table (a
@@ -860,6 +905,9 @@ void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)
     sLog.outString("TortoiseBots: the fight tether walks %s back inside the bound (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
 
+constexpr uint32 kLeadEngageRetryMs = 1000;   // a refused or unseen party attacker is looked for again once a second
+constexpr uint8 kLeadEngageMaxTries = 60;     // ... bounded, while the lead stays idle and the party fights
+
 // A run hold a fight lifted, kept until the bot leaves the fight: the order that placed it (re-issued on the same run step), and
 // the run id and step it belonged to. One per bot, bounded with the bot's order record.
 struct LiftedRunHold
@@ -870,6 +918,9 @@ struct LiftedRunHold
     uint32 losSerial = 0;               // the sight pull's move number that placed it (0: no sight-pull hold)
     bool lifted = false;                // a fight lifted it; ResumeLiftedRunHold puts it back or drops it
     bool leadOutOfFight = false;        // the lift came from the run lead out of the fight; Resume waits for the party's fight too
+    bool leadEngageDone = true;         // the out-of-fight lead's engagement landed or was not needed
+    uint8 leadEngageTries = 0;          // bounded retries while the lead stays idle in the party fight
+    uint32 leadEngageNextMs = 0;
     uint32 epoch = 0;                   // the bot's movement epoch right after the lift (PlayerbotAI::MovementEpoch): a newer movement edit changes it
 };
 
@@ -1056,17 +1107,20 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !ai || !ai->RunHoldActive())
         return;
-    bool const inCombat = bot->IsInCombat();
+    bool const leadInCombat = bot->IsInCombat();
+    bool const memberInCombat = GroupMemberInCombat(bot);
+    bool const anyInCombat = leadInCombat || memberInCombat;
     // The run lookup and the party attacker read wait for a fight: a run lead stands held out of combat for most of a run.
-    run::RunRec* runRec = nullptr;
-    if (inCombat || GroupMemberInCombat(bot))
-        runRec = RunOf(bot);
+    run::RunRec* runRec = anyInCombat ? RunOf(bot) : nullptr;
     bool const isRunLead = runRec && runRec->leader == bot->GetGUID();
-    bool const mobOnPartyMember = inCombat ? MobsOnPartyMember(bot, ai) : isRunLead && MobsOnPartyMemberOf(bot);
+    // A stopped or finished record stays for status and events; it owns no new out-of-fight lead engagement.
+    bool const runLive = runRec && !run::Ended(*runRec) && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
+    bool const leadOutOfFight = !leadInCombat && isRunLead && runLive;
+    bool const mobOnPartyMember = leadInCombat ? MobsOnPartyMember(bot, ai) : leadOutOfFight && MobsOnPartyMemberOf(bot);
     // #858: a fight the party lets go (units it cannot attack only) is no reason to move the held bot; it holds until the flags drop.
     // The lead out of the fight is held by the same rule: a let-go fight must not send it at units the party cannot attack.
-    bool const combatLetGo = (inCombat || isRunLead) && run::CombatLetGoFor(bot->GetGUID());
-    if (!run::RunHoldLiftedForLead(true, isRunLead, inCombat, mobOnPartyMember) || combatLetGo)
+    bool const combatLetGo = (leadInCombat || leadOutOfFight) && run::CombatLetGoFor(bot->GetGUID());
+    if (!run::RunHoldLiftedForLead(true, isRunLead, runLive, leadInCombat, mobOnPartyMember) || combatLetGo)
         return;
     // The sight pull's move and hold (AiPlayerbot.DungeonRunLosPull): the tank stays at the point it hid at until the run's own release
     // (a shooter in, a unit on the tank, the time), else this lift would let it walk back into their sight. Asked only once the lift is
@@ -1075,7 +1129,7 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     // it is for has a mob on a party member by definition, so the lift would send the tank off the stand again. Kept until the run's own
     // release (the tank hurt, a member hit or hurt, a healer hit out of range, the fight's timeout), the lead bot's only. Asked only here, once
     // the fight and the mob on a member are known.
-    if (!run::RunHoldLiftedInFightForLead(true, isRunLead, inCombat, mobOnPartyMember,
+    if (!run::RunHoldLiftedInFightForLead(true, isRunLead, runLive, leadInCombat, mobOnPartyMember,
             isRunLead && DungeonRun::StandTankHoldKeeps(runRec->run)))
         return;
     if (isRunLead && runRec->run.state == DungeonRun::State::Running && DungeonRun::LosPullKeepsHold(runRec->run))
@@ -1094,16 +1148,19 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         ReleaseSightHold(bot, ai, DungeonRun::SightHoldExit::PullEnd);
         return;
     }
-    bool const runActive = runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
+    bool const runActive = runLive;
     // A run that is still active keeps the bot off its default movement: `follow` lives in the reaction engine, which runs in a
     // fight, and would walk the lead toward its commander mid-pull. Out of the fight ResumeLiftedRunHold puts the run's hold back.
-    // A run that has ended (its final stay) hands the bot back to its own movement at once, as the release always has.
-    bool const restoreDefault = run::RunHoldRestoresDefault(runActive, inCombat);
-    bool const leadOutOfFight = !inCombat && isRunLead;
+    // A run that has ended (its final stay) hands the bot back to its own movement at once, as the release always has. A lead out of
+    // the fight in a party fight is still in that run's fight: it keeps the default off too.
+    bool const restoreDefault = run::RunHoldRestoresDefault(runActive, leadInCombat || leadOutOfFight);
     if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
     {
         hold->second.lifted = true;
         hold->second.leadOutOfFight = leadOutOfFight;
+        hold->second.leadEngageDone = !leadOutOfFight;
+        hold->second.leadEngageTries = 0;
+        hold->second.leadEngageNextMs = 0;
     }
     else if (!restoreDefault)
     {
@@ -1112,6 +1169,7 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         LiftedRunHold none;
         none.lifted = true;
         none.leadOutOfFight = leadOutOfFight;
+        none.leadEngageDone = !leadOutOfFight;
         if (runRec)
         {
             none.runId = runRec->runId;
@@ -1120,23 +1178,56 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         RunHolds()[bot->GetGUID()] = none;
     }
     ai->LiftRunHold(restoreDefault);
-    // The generation the lift left: only a movement edit after this one takes the deferred restore away from the run (ReleaseSightHold).
-    if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
-        hold->second.epoch = ai->MovementEpoch();
     if (leadOutOfFight)
         sLog.outString("TortoiseBots: %s's run hold lifts (a mob is on a party member; the lead was out of the fight)", bot->GetName().c_str());
     else
         sLog.outString("TortoiseBots: %s's run hold lifts (a mob is on a party member)", bot->GetName().c_str());
-    if (leadOutOfFight && !bot->GetVictim())
+    if (leadOutOfFight)
     {
-        PartyAttacker const pick = PickPartyAttackerForLead(bot);
-        if (pick.unit)
+        bool const hadVictim = bot->GetVictim() != nullptr;
+        bool const engaged = !hadVictim && EngagePartyAttackerForLead(bot, ai);
+        if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
         {
-            bool const engaged = RunAttackTarget(bot, ai, bot, pick.unit->GetGUID(), true);
-            sLog.outString("TortoiseBots: %s engages %s (entry %u) on %s%s", bot->GetName().c_str(), pick.unit->GetName().c_str(),
-                pick.unit->GetEntry(), pick.victim->GetName().c_str(), engaged ? "" : " (refused)");
+            hold->second.leadEngageDone = engaged || hadVictim;
+            hold->second.leadEngageTries = hold->second.leadEngageDone ? kLeadEngageMaxTries : 1;
+            hold->second.leadEngageNextMs = NowMs() + kLeadEngageRetryMs;
         }
     }
+    // The generation the lift left, after every engagement edit this tick: only a newer movement edit takes the hold away.
+    if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
+        hold->second.epoch = ai->MovementEpoch();
+}
+
+// A refused or unseen pick must not leave the out-of-fight lead idle for the whole party fight: retry the ranked eligible
+// attackers once a second, bounded, while the lead stays idle and the live run's party still fights. A newer movement order
+// or the run's end/replacement stops it; ResumeLiftedRunHold then puts the hold back or drops it.
+void RetryLiftedLeadEngagement(Player* bot, PlayerbotAI* ai)
+{
+    if (!bot || !ai || !bot->IsAlive() || bot->IsBeingTeleported())
+        return;
+    auto const found = RunHolds().find(bot->GetGUID());
+    if (found == RunHolds().end())
+        return;
+    LiftedRunHold& hold = found->second;
+    if (!hold.lifted || hold.leadEngageDone)
+        return;
+    uint32 const now = NowMs();
+    if (hold.leadEngageNextMs && now < hold.leadEngageNextMs)
+        return;
+    bool const leadInCombat = bot->IsInCombat();
+    bool const anyInCombat = leadInCombat || GroupMemberInCombat(bot);
+    bool const leadIdle = !bot->GetVictim();
+    bool const takenOver = ai->HasActiveMovementStrategy() || hold.epoch != ai->MovementEpoch();
+    run::RunRec* const runRec = (hold.leadOutOfFight && anyInCombat) ? RunOf(bot) : nullptr;
+    bool const runLive = runRec && !run::Ended(*runRec) && !runRec->stopped && runRec->run.state != DungeonRun::State::Done &&
+        runRec->leader == bot->GetGUID() && runRec->runId == hold.runId && runRec->run.step == hold.step;
+    if (!run::RunLeadEngageRetryAllowed(hold.leadOutOfFight, leadInCombat, anyInCombat, leadIdle, runLive, takenOver,
+            hold.leadEngageTries, kLeadEngageMaxTries))
+        return;
+    hold.leadEngageNextMs = now + kLeadEngageRetryMs;
+    ++hold.leadEngageTries;
+    if (EngagePartyAttackerForLead(bot, ai))
+        hold.leadEngageDone = true;
 }
 
 // #846: the other half of the lift. Out of the fight the run's own order goes back when the run still wants it: the same run (not
@@ -1815,8 +1906,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
             float const speed = bot->GetSpeed(MOVE_RUN) > 1.0f ? bot->GetSpeed(MOVE_RUN) : 7.0f;
             ai->SetActionDuration(std::min<uint32>(uint32(length / speed * 1000.0f) + sPlayerbotAIConfig.reactDelay, 4000u));
         }
-        NoteRunHold(bot, ai, o);
-        return ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT) ? "ok" : "fail:strategy-not-registered:stay";
+        bool const staying = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
+        if (staying)
+            NoteRunHold(bot, ai, o);
+        return staying ? "ok" : "fail:strategy-not-registered:stay";
     }
     if (o.verb == "pullback")
     {
@@ -2197,6 +2290,7 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // lifted (the tank has to move and taunt); out of the fight the run's own order goes back, or is dropped when the run
     // no longer wants it.
     LiftRunHoldInFight(bot, ai);
+    RetryLiftedLeadEngagement(bot, ai);
     ResumeLiftedRunHold(bot, ai);
 
     // #313 (b): a healer the run's pull holds on its own spot is let go the moment the tank leaves its reach or its sight.

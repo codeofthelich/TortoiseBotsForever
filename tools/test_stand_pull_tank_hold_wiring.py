@@ -67,7 +67,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
         # asked through the pure lift rule (behaviour tested in tools/test_dungeon_run_policy.cpp), only for the lead bot of a run, and only
         # once the fight and the mob on a party member are known (the run lookup is not paid by every held bot on every tick)
-        self.assertIn("run::RunHoldLiftedInFightForLead(true, isRunLead, inCombat, mobOnPartyMember,", lift)
+        self.assertIn("run::RunHoldLiftedInFightForLead(true, isRunLead, runLive, leadInCombat, mobOnPartyMember,", lift)
         self.assertIn("isRunLead && DungeonRun::StandTankHoldKeeps(runRec->run)", lift)
         self.assertLess(lift.index("GroupMemberInCombat(bot)"), lift.index("RunOf(bot)"))
 

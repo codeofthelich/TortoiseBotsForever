@@ -17,6 +17,8 @@ using TortoiseBots::run::RunHoldLiftedForLead;
 using TortoiseBots::run::RunHoldLiftedInFight;
 using TortoiseBots::run::RunHoldLiftedInFightForLead;
 using TortoiseBots::run::RunHoldRestoresDefault;
+using TortoiseBots::run::RunLeadEngageRetryAllowed;
+using TortoiseBots::run::PartyMemberOnSameInstance;
 
 static int checks = 0;
 #define CHECK(cond) do { \
@@ -48,18 +50,42 @@ int main()
     CHECK(!RunHoldLiftedInFight(true, false, true, false));
     CHECK(!RunHoldLiftedInFight(false, true, true, false));
 
-    // A run lead answers a pack on its party even while a mob has not put it on its threat list yet: its hold lifts out of the fight.
-    CHECK(RunHoldLiftedForLead(true, true, false, true));
+    // A run lead answers a pack on its party even while a mob has not put it on its threat list yet: its hold lifts out of the fight
+    // (a paused run counts as live for this rule).
+    CHECK(RunHoldLiftedForLead(true, true, true, false, true));
     // A plain member out of the fight still holds, as RunHoldLifted says.
-    CHECK(!RunHoldLiftedForLead(true, false, false, true));
+    CHECK(!RunHoldLiftedForLead(true, false, true, false, true));
     // No mob on a party member, or not the run's hold: no lift.
-    CHECK(!RunHoldLiftedForLead(true, true, false, false));
-    CHECK(!RunHoldLiftedForLead(false, true, false, true));
+    CHECK(!RunHoldLiftedForLead(true, true, true, false, false));
+    CHECK(!RunHoldLiftedForLead(false, true, true, false, true));
+    // A stopped or ended run's former lead out of the fight is not sent at a mob; its in-combat release is as before.
+    CHECK(!RunHoldLiftedForLead(true, true, false, false, true));
+    CHECK(RunHoldLiftedForLead(true, true, false, true, true));
     // The stand-pull tank hold still outranks the lead's lift, and the in-fight lift is unchanged for the lead.
-    CHECK(!RunHoldLiftedInFightForLead(true, true, false, true, true));
-    CHECK(RunHoldLiftedInFightForLead(true, true, false, true, false));
-    CHECK(!RunHoldLiftedInFightForLead(true, false, false, true, false));
-    CHECK(!RunHoldLiftedInFightForLead(false, true, true, true, false));
+    CHECK(!RunHoldLiftedInFightForLead(true, true, true, false, true, true));
+    CHECK(RunHoldLiftedInFightForLead(true, true, true, false, true, false));
+    CHECK(!RunHoldLiftedInFightForLead(true, false, true, false, true, false));
+    CHECK(!RunHoldLiftedInFightForLead(false, true, true, true, true, false));
+
+    // The lead's autonomous engagement retries while its live run's party fights and the lead stays idle. Fact shapes:
+    // leadInCombat implies anyInCombat (never true/false).
+    CHECK(RunLeadEngageRetryAllowed(true, false, true, true, true, false, 0, 60));
+    CHECK(!RunLeadEngageRetryAllowed(true, true, true, true, true, false, 0, 60));
+    CHECK(!RunLeadEngageRetryAllowed(true, false, false, true, true, false, 0, 60));
+    CHECK(!RunLeadEngageRetryAllowed(true, false, true, false, true, false, 0, 60));
+    CHECK(!RunLeadEngageRetryAllowed(true, false, true, true, false, false, 0, 60));
+    CHECK(!RunLeadEngageRetryAllowed(true, false, true, true, true, true, 0, 60));
+    CHECK(!RunLeadEngageRetryAllowed(true, false, true, true, true, false, 60, 60));
+    CHECK(!RunLeadEngageRetryAllowed(false, false, true, true, true, false, 0, 60));
+    // An impossible fact shape (lead in combat with no one in combat) is refused even with the other inputs set.
+    CHECK(!RunLeadEngageRetryAllowed(true, true, false, true, true, false, 0, 60));
+
+    // The lead's fight scans count only a living, in-world member on the same Map object and instance (not another dungeon copy).
+    CHECK(PartyMemberOnSameInstance(true, true, true, true));
+    CHECK(!PartyMemberOnSameInstance(true, true, false, true));
+    CHECK(!PartyMemberOnSameInstance(true, true, true, false));
+    CHECK(!PartyMemberOnSameInstance(false, true, true, true));
+    CHECK(!PartyMemberOnSameInstance(true, false, true, true));
 
     // The lift never puts the default movement back while a run is still going: `follow` lives in the reaction engine,
     // which runs in a fight, and would walk the lead to its commander mid-pull.
