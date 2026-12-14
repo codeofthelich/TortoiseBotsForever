@@ -43512,6 +43512,41 @@ static void TestReleasedRunnerClearLeavesANewHoldAlone()
     CHECK(r.ccClearDue.empty() && r.ccHolds.count(0x303));
 }
 
+// A stale hold record for a unit that disappeared from both reads does not suppress the clear of the runner its caster
+// holds now: the host's mark on the runner would stay and CcTargetValue would pick it up at any range.
+static void TestReleasedRunnerClearIgnoresAStaleHoldOfItsCaster()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    CcPick first;
+    first.bot = "Magey";
+    first.mark = "moon";
+    first.family = CcFamily::Polymorph;
+    first.autoOrder = true;
+    RegisterCcOrder(r, first, 0x101);
+    // The first target disappears from the step and fight reads: the caster is free for a new target, but the old
+    // record stays in ccHolds.
+    Facts gone = Party(0);
+    CHECK(!StepUnit(gone, 0x101) && !FightUnit(gone, 0x101));
+    CHECK(RunCcHolders(r, gone).count("Magey") == 0);
+    CcPick second;
+    second.bot = "Magey";
+    second.mark = "circle";
+    second.family = CcFamily::Polymorph;
+    second.autoOrder = true;
+    RegisterCcOrder(r, second, 0x303);
+    CHECK(r.ccHolds.count(0x101) && r.ccHolds.count(0x303));
+    DropRunnerCc(r, 0x303);
+    CHECK(!r.ccHolds.count(0x303) && r.ccClearDue.count(0x303));
+    std::string order;
+    RunnerCcClearTick(r, order);
+    CHECK(order == "cc clear Magey circle " + std::to_string(static_cast<std::uint64_t>(0x303)));
+    CHECK(r.ccClearDue.empty() && r.ccHolds.count(0x101));
+}
+
 // Two runners released in the same tick queue two host clears. The run pauses only once both are out (a paused run is
 // not ticked, so a clear left in the queue would never go out and its caster would keep the released runner marked).
 static void TestSimultaneousRunnerReleasesClearEveryHold()
@@ -78567,6 +78602,7 @@ int main()
     TestReleasedRunnerIsNoUnitOfTheNextRow();
     TestReleasedRunnerDropsItsCrowdControlHold();
     TestReleasedRunnerClearLeavesANewHoldAlone();
+    TestReleasedRunnerClearIgnoresAStaleHoldOfItsCaster();
     TestSimultaneousRunnerReleasesClearEveryHold();
     TestReleasedRunnerInsideTheFightLeashStillHoldsTheRowOpen();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();

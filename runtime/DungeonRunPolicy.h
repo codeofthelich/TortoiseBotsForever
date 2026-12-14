@@ -4337,8 +4337,13 @@ struct Run
         // An automatic cc pick: its re-sends carry the family token, so only
         // that spell fires on the mark (a plan order stays the class's own).
         bool autoOrder = false;
+        std::uint64_t assignSeq = 0; // order of this assignment (Run::ccAssignSeq)
     };
     std::unordered_map<std::uint64_t, CcHold> ccHolds;
+    // The latest accepted assignment per caster bot: a release clear goes out
+    // only when no later assignment replaced it (a stale hold record does not).
+    std::unordered_map<std::string, std::uint64_t> ccLatestAssign;
+    std::uint64_t ccAssignSeq = 0;
     // The runners whose crowd-control clear the host still owes (DropRunnerCc): the bot's own `rti cc` assignment is
     // host state, so it outlives the policy's record until its `cc clear` goes out (RunnerCcClearTick, one a tick).
     std::unordered_map<std::uint64_t, CcHold> ccClearDue;
@@ -15537,21 +15542,17 @@ inline void DropRunnerCc(Run& r, std::uint64_t guid)
 // A release that pauses the run waits for this queue to drain first (a paused run is not ticked).
 // A bot the run marked again after the release keeps its new hold: the host's clear resets the bot's `rti cc` whatever
 // unit it holds now (DoCcClear), so a queued clear for its released runner would wipe the hold the run believes in.
-// Such a clear goes without an order.
+// Such a clear goes without an order. Only a later accepted assignment supersedes the release: a stale record of an
+// earlier unit the bot held (gone from both reads) does not.
 inline void RunnerCcClearTick(Run& r, std::string& order)
 {
     if (!order.empty() || r.ccClearDue.empty())
         return;
     for (auto it = r.ccClearDue.begin(); it != r.ccClearDue.end();)
     {
-        bool held = false;
-        for (auto const& h : r.ccHolds)
-            if (h.second.bot == it->second.bot)
-            {
-                held = true;
-                break;
-            }
-        it = held ? r.ccClearDue.erase(it) : std::next(it);
+        auto const latest = r.ccLatestAssign.find(it->second.bot);
+        bool const superseded = latest != r.ccLatestAssign.end() && latest->second > it->second.assignSeq;
+        it = superseded ? r.ccClearDue.erase(it) : std::next(it);
     }
     if (r.ccClearDue.empty())
         return;
@@ -16096,7 +16097,9 @@ inline std::string CcOrderText(const CcPick& pick, std::uint64_t guid)
 inline void RegisterCcOrder(Run& r, const CcPick& pick, std::uint64_t guid)
 {
     r.ccSent.insert(guid);
-    r.ccHolds[guid] = Run::CcHold{pick.bot, pick.mark, pick.family, pick.autoOrder};
+    Run::CcHold hold{pick.bot, pick.mark, pick.family, pick.autoOrder, ++r.ccAssignSeq};
+    r.ccHolds[guid] = hold;
+    r.ccLatestAssign[pick.bot] = hold.assignSeq;
     r.ccIcons[CcMarkIcon(pick.mark)] = guid;
     // One watch a unit: a re-send while the first watch is still pending starts that watch over, so CheckCc cannot
     // re-send the same hold twice by itself.
