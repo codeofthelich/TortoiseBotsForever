@@ -453,9 +453,17 @@ bool IsProtectedTankMember(PlayerbotAI* ai, Player* member)
 bool ProtectionTargetStillAllowed(PlayerbotAI* ai, Unit* target)
 {
     Player* const player = target ? target->ToPlayer() : nullptr;
-    // The emergency must still hold: another healer may have topped the ally up since the target value was cached.
-    return player && player->GetHealthPct() <= kBopProtectHealthPct && !IsProtectedTankMember(ai, player) &&
-        !ProtectionVetoedByEncounter(ai, player);
+    if (!player)
+        return false;
+    // The emergency must still hold: another healer may have topped the ally up, a Forbearance self-buff landed, or
+    // the boss's threat moved since the target value was cached. The same eligibility rule as the selector.
+    BopCandidate candidate;
+    candidate.healthPct = player->GetHealthPct();
+    candidate.isTank = IsProtectedTankMember(ai, player);
+    candidate.forbearance = ai->HasAura("forbearance", player);
+    candidate.alreadyProtected = ai->HasAura("blessing of protection", player);
+    candidate.encounterVeto = ProtectionVetoedByEncounter(ai, player);
+    return BopTargetAllowed(candidate);
 }
 
 bool ProtectionVetoedByEncounter(PlayerbotAI* ai, Player* victim)

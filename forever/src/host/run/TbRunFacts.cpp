@@ -2239,6 +2239,7 @@ public:
             fact.alive = creature->IsAlive();
             fact.hostile = !sServerFacade.IsFriendlyTo(creature, _c.lead);
             fact.attackable = !_c.judge || _c.judge->IsValidAttackTarget(creature);
+            fact.evading = creature->IsInEvadeMode();
             return true;
         }
         if (_c.map->GetCreatureRespawnTime(row.spawnId) > GameTime::GetGameTime())
@@ -3116,6 +3117,7 @@ void ReadStep(Ctx& c, Facts& f)
                         fact.health = std::uint32_t(unit->GetHealthPct());
                         fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
                         fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
+                        fact.evading = unit->IsCreature() && static_cast<Creature*>(unit)->IsInEvadeMode();
                         fact.fleeing = IsFleeingMob(unit);
                         fact.summon = unit->IsSummon();
                     }
@@ -3528,7 +3530,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ai::PlanStep const* const row = DungeonRun::Current(rec.run);
         if (row && fx::StandPatrolsWanted(f, rec.run))
         {
-            float const range = fx::StandPatrolScanYd(f);
+            float const range = fx::StandPatrolScanYd(f, rec.run);
             std::list<Unit*> around;
             Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, range);
             Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);

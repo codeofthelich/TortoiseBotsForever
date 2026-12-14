@@ -375,6 +375,62 @@ Player* PlayerbotAI::GetGroupMaster()
     return master;
 }
 
+ai::BotPartyFacts PlayerbotAI::BuildBotPartyFacts()
+{
+    ai::BotPartyFacts facts;
+    if (!bot)
+        return facts;
+
+    Group* group = bot->GetGroup();
+    facts.inGroup = group != nullptr;
+    facts.isLeader = group && group->IsLeader(bot->GetGUID());
+    facts.freeBot = sRandomBotFacade.IsFreeBot(bot);
+    facts.hasRealPlayerMaster = HasRealPlayerMaster();
+    facts.inBattleground = bot->InBattleground();
+    facts.dungeonCrew =
+        TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUID().GetCounter()) ==
+        TortoiseBots::BotActivity::Dungeon;
+    facts.inCommandedGroup = TortoiseBots::BotCommands::IsInCommandedGroup(bot);
+
+    if (group)
+    {
+        ObjectGuid const leaderGuid = group->GetLeaderGUID();
+        if (Player* leader = ObjectAccessor::FindPlayer(leaderGuid))
+            facts.leaderIsBot = !IsRealPlayer(leader);
+        else
+            facts.leaderIsBot = TortoiseBots::BotManager::Instance().IsBot(leaderGuid);
+
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+            {
+                if (IsRealPlayer(member))
+                {
+                    facts.groupHasRealPlayer = true;
+                    break;
+                }
+            }
+            else if (!TortoiseBots::BotManager::Instance().IsBot(slot.guid))
+            {
+                facts.groupHasRealPlayer = true;
+                break;
+            }
+        }
+    }
+
+    return facts;
+}
+
+bool PlayerbotAI::IsFreeBotLeadingBotParty()
+{
+    return ai::IsFreeBotLeadingBotParty(BuildBotPartyFacts());
+}
+
+bool PlayerbotAI::IsInBotLedBotParty()
+{
+    return ai::IsInBotLedBotParty(BuildBotPartyFacts());
+}
+
 // A food or drink aura, by the core's own test (SpellEntry food/drink
 // specific): the aura's spell is removed by standing up. That covers the
 // cheat meal spells (24005/24355, aura types 20/21) and real food and drink

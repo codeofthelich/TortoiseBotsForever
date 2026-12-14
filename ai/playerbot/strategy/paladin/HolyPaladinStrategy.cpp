@@ -14,28 +14,34 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "party member to heal out of spell range",
         NextAction::array(0, new NextAction("reach party member to heal", ACTION_CRITICAL_HEAL + 1), NULL)));
 
+    // Lay on Hands is the emergency; once it is spent the fast Flash of
+    // Light lands before the slow Holy Light. The critical band is not
+    // covered by the low-band row, so it needs the direct fallbacks here.
     triggers.push_back(new TriggerNode(
         "party member critical health",
-        NextAction::array(0, new NextAction("lay on hands on party", ACTION_CRITICAL_HEAL), NULL)));
+        NextAction::array(0, new NextAction("lay on hands on party", ACTION_CRITICAL_HEAL),
+                             new NextAction("flash of light on party", ACTION_CRITICAL_HEAL - 1),
+                             new NextAction("holy light on party", ACTION_CRITICAL_HEAL - 2), NULL)));
 
-    triggers.push_back(new TriggerNode(
-        "blessing of protection target",
-        NextAction::array(0, new NextAction("blessing of protection on party", ACTION_CRITICAL_HEAL), NULL)));
-
+    // Holy Shock is the instant opener; Flash of Light is the fast fallback
+    // while it is on cooldown, and Holy Light the efficient slow heal.
     triggers.push_back(new TriggerNode(
         "party member low health",
         NextAction::array(0, new NextAction("holy shock on party", ACTION_MEDIUM_HEAL + 5),
-                             new NextAction("holy light on party", ACTION_MEDIUM_HEAL + 4), NULL)));
+                             new NextAction("flash of light on party", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("holy light on party", ACTION_MEDIUM_HEAL + 3), NULL)));
 
     triggers.push_back(new TriggerNode(
         "low health",
         NextAction::array(0, new NextAction("holy shock on self", ACTION_MEDIUM_HEAL + 2),
-                             new NextAction("holy light", ACTION_MEDIUM_HEAL + 1), NULL)));
+                             new NextAction("flash of light", ACTION_MEDIUM_HEAL + 1),
+                             new NextAction("holy light", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
         "critical health",
         NextAction::array(0, new NextAction("divine shield", ACTION_EMERGENCY + 1),
-                             new NextAction("holy light", ACTION_EMERGENCY), NULL)));
+                             new NextAction("flash of light", ACTION_EMERGENCY),
+                             new NextAction("holy light", ACTION_EMERGENCY - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "low health",
@@ -96,21 +102,6 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode(
         "hammer of justice interrupt",
         NextAction::array(0, new NextAction("hammer of justice", ACTION_INTERRUPT), NULL)));
-
-    // Daybreak target-prioritization (Holy 6/1, capstone): when a party
-    // member has the Daybreak buff (51322, applied via crit-heal procs),
-    // their next FoL/HL/HS heals for boosted effect AND they have +max-HP
-    // headroom. Bot prioritizes healing them over default health-band
-    // triage to consume the Daybreak window efficiently.
-    //
-    // Priority HIGH+5: above default health-band triage (MEDIUM_HEAL+0..+5)
-    // but below CRITICAL_HEAL emergencies. Holy Light is the bigger heal
-    // and benefits more from the Daybreak +healing-received bonus.
-    triggers.push_back(new TriggerNode(
-        "party member has daybreak",
-        NextAction::array(0, new NextAction("holy light on daybreak", ACTION_HIGH + 5),
-                             new NextAction("flash of light on daybreak", ACTION_HIGH + 4),
-                             new NextAction("holy shock on daybreak", ACTION_HIGH + 3), NULL)));
 
     // Holy setup casts on the group's tank: Light's Vigil (the next Holy Shock
     // on that ally costs no cooldown) sits below every real heal and below the
@@ -248,12 +239,6 @@ void HolyPaladinRaidStrategy::InitDeadTriggers(std::list<TriggerNode*>& triggers
 void HolyPaladinAoeStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     PaladinAoeStrategy::InitCombatTriggers(triggers);
-
-    // Group-size-scaled gate (mod-playerbots parity, HEAL-1): heavy Holy
-    // Light when enough of the group is hurt at once.
-    triggers.push_back(new TriggerNode(
-        "medium group heal setting",
-        NextAction::array(0, new NextAction("holy light on party", ACTION_CRITICAL_HEAL + 5), NULL)));
 }
 
 void HolyPaladinAoeStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)

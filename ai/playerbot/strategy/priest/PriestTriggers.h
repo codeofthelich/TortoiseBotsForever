@@ -128,10 +128,11 @@ namespace ai
         }
     };
 
-    // Prayer of Healing targets 37 (the caster's party) while the shared
-    // "medium aoe heal" value counts the whole raid. Count the priest's own
-    // subgroup (SameSubGroup, the ImbueAction pattern), alive and in world,
-    // within 30 yd 2D at or below medium health, through the pure policy.
+    // Prayer of Healing heals the target's party within 40 yd of the target,
+    // while the shared "medium aoe heal" value counts around the bot. Count
+    // the target's subgroup (SameSubGroup, the ImbueAction pattern), alive
+    // and on the same map, in that reach at or below medium health, through
+    // the pure policy.
     class PrayerOfHealingPartyTrigger : public Trigger
     {
     public:

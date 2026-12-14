@@ -20,6 +20,7 @@
 #include "playerbot/policy/rpg/ZoneMigratePolicy.h"
 #include "playerbot/policy/travel/TravelInstancePolicy.h"
 #include "playerbot/policy/travel/IsolatedMapPortalPolicy.h"
+#include "playerbot/policy/travel/BotPartyLeaderTravelPolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "playerbot/policy/rpg/WorkIdlePolicy.h"
@@ -2675,6 +2676,7 @@ bool RequestTravelTargetAction::Execute(Event& event)
         requestMaxDistance = GrindRequestMaxDistance(leavingOutgrown, masterless, bot->GetLevel(), requestMaxDistance);
     else if (actionPurpose == TravelDestinationPurpose::GenericRpg)
         requestMaxDistance = CampRequestMaxDistance(masterless, bot->GetLevel(), requestMaxDistance);
+    requestMaxDistance = ai::PartyLeaderCapTravelDistance(ai->IsFreeBotLeadingBotParty(), leavingOutgrown, requestMaxDistance);
 
     // #302: a herb or ore node trip walks from the gather need's own collected result (GatherCandidates): no search here,
     // deferred or not, so nothing of it runs on this thread; the need was raised from exactly these candidates.
@@ -3891,6 +3893,7 @@ bool RequestQuestTravelTargetAction::Execute(Event& event)
                 questRange = std::max(5000.f, questRange);
             else
                 questRange = std::min(1500.f, questRange);
+            questRange = ai::PartyLeaderCapTravelDistance(ai->IsFreeBotLeadingBotParty(), false, questRange);
             destinationFetches.push_back({ flag, questId, questRange });
 
             if (onlyClassQuest && destinationFetches.size() > 1) //Only do class quests if we have any.

@@ -49,7 +49,7 @@ Druids fulfill Tank, Healer, Melee DPS, or Ranged Caster roles using flexible sh
 
 ### Restoration (Healer)
 - Maintains *Rejuvenation* and *Regrowth* HoTs (Heal-over-Time spells) on injured allies.
-- Casts *Wild Growth* when two or more members are hurt together: an instant group HoT on the most wounded member that also heals their party.
+- Casts *Wild Growth* when two or more hurt members stand within 15 yards of the most wounded member: an instant group HoT on that member that also heals allies around it.
 - Between 20% and 70% health, casts *Regrowth* first and falls through to *Healing Touch* while Regrowth's heal-over-time is still running on the target, or when the druid has not learned Regrowth yet.
 - While that target still needs no direct heal, keeps *Rejuvenation* on it; idles by blanketing *Rejuvenation* on hurt allies missing it (outbidding grenades), and saves raid *Faerie Fire* for bosses while holding 80% mana.
 - Casts direct heals (*Healing Touch*) downranked to match target wounds per [shared downranking rules](overview.md#shared-bot-behaviors). Heal-over-time spells never downrank.
@@ -88,7 +88,7 @@ Movement slows like daze or chill do not break form. Physical roots break form o
 - **Swiftmend:** consumes a running *Rejuvenation* or *Regrowth* heal-over-time for an instant heal, and only casts when one is running.
 - **Lacerate:** the bear's stacking bleed (five stacks, 15 s) and steady threat; refreshed only near expiry.
 - **Primal Bite:** the bear's high-threat rage dump on a 6 s cooldown, from 20 rage.
-- **Wild Growth:** an instant group heal-over-time on a 6 s cooldown, aimed at the most wounded member.
+- **Wild Growth:** an instant group heal-over-time on a 6 s cooldown, aimed at the most wounded member and reaching allies within 15 yards of that member.
 - **Tree of Life Form:** not on ForeverCore; no class can learn it there, so the form row is compiled out of the Forever build and the Restoration druid heals from caster form.
 - **Savage Bite:** Not on ForeverCore yet; *Primal Bite* is the bear's rage dump on this data.
 

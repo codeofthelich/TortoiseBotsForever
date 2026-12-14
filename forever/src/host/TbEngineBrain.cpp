@@ -615,6 +615,9 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
     ai::botdiag::BotActionLog::NoteLogin(brain->guidLow);
     PlayerbotAIStorage::Instance().SetAI(bot, pai);
     tbhost::worldpvp::ApplyGrantedRole(bot);
+    // The stance or form the bot already wears is a Cast row of this engine session: the core applied it when the spell
+    // was learned (Battle Stance) or it persisted through login, so neither passed PlayerbotAI::CastSpell.
+    pai->NoteCurrentShapeShift();
 
     if (!Usable(brain.get()))
     {
@@ -754,6 +757,12 @@ float JumpHeightLimit()
 bool InFlight(Brain* brain)
 {
     return Usable(brain) && brain->ai->IsJumping();
+}
+
+void NoteCoreShapeShiftCast(Player* bot, SpellInfo const* info)
+{
+    if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+        ai->NoteCoreShapeShiftCast(info);
 }
 
 uint32 NextThinkMs(Brain const* brain)
@@ -1099,6 +1108,7 @@ bool NavFloorUnder(Player*, float&) { return false; }
 bool NavPolyAround(Player*, float, float, float, float&, float&) { return false; }
 float JumpHeightLimit() { return 60.0f; }
 bool InFlight(Brain*) { return false; }
+void NoteCoreShapeShiftCast(Player*, SpellInfo const*) {}
 uint32 NextThinkMs(Brain const*) { return 0; }
 bool InCombatEngine(Brain const*) { return false; }
 std::string InjectCastResult(Player*, uint32, uint32, bool) { return "this build has no engine (TORTOISEBOTS_SLICE1 is off)"; }

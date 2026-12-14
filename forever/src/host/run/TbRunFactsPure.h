@@ -1541,12 +1541,37 @@ inline bool StandPatrolsWanted(const Facts& f, const DungeonRun::Run& r)
 
 // The scan's range: kStandPullClearMaxYd (the largest clearance a row may author), or the shot + kStandPullPathClearYd
 // when that is farther (a patrol 30 yd off the way of a pull at the shot's edge).
-inline float StandPatrolScanYd(const Facts& f)
+inline float StandPatrolScanYd(const Facts& f, const DungeonRun::Run& r)
 {
     // ... plus the step off the stand a tank the stand cannot see its pack from takes (StandPullNoLosCheck): the clearance is read
     // from that point too, so the list must reach it.
-    return std::max(DungeonRun::kStandPullClearMaxYd, f.leadShotYd + DungeonRun::kStandPullPathClearYd) +
+    float range = std::max(DungeonRun::kStandPullClearMaxYd, f.leadShotYd + DungeonRun::kStandPullPathClearYd) +
         DungeonRun::kStandPullStepOffYd;
+    // And the plain pull's own targets: the gate's release pulls a unit out of shot where it stands, so the way to its
+    // target runs from that unit all the way to the lead bot, and the patrol that stands on it (30 yd clear of it) can
+    // stand that far out too (a 25 yd shot released a unit 58 yd off and pulled into a patrol 74 yd off the lead bot,
+    // 16 yd off its way, that the shot-sized scan never listed).
+    for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+        for (const UnitFact& u : *list)
+            if (u.guid && u.distLead + DungeonRun::kStandPullPathClearYd > range)
+                range = u.distLead + DungeonRun::kStandPullPathClearYd;
+    // The release's other targets are in none of those lists: the away formation's known unit (Facts::packNearestLeft,
+    // StandPullAwayWait pulls it where it walks) and a survivor the step's fight record holds out of every scan
+    // (Facts::stepFightUnits, StepFightHoldTick re-pulls it where it stands). Each way runs from its own place too, so a
+    // patrol on it stands as far out as the target does: the survivor 80 yd off and the patrol 75 yd out on its way were
+    // never listed by a scan sized from the empty unit lists alone.
+    auto widen = [&range, &f](float x, float y, float z)
+    {
+        float const yd = Dist3(f.leadX, f.leadY, f.leadZ, x, y, z);
+        if (yd + DungeonRun::kStandPullPathClearYd > range)
+            range = yd + DungeonRun::kStandPullPathClearYd;
+    };
+    if (f.packNearestLeft.guid && f.packNearestLeft.formation)
+        widen(f.packNearestLeft.x, f.packNearestLeft.y, f.packNearestLeft.z);
+    for (const DungeonRun::OwnUnitFact& u : f.stepFightUnits)
+        if (DungeonRun::StepFightUnitHolds(r, u) && !DungeonRun::StepFightUnitOutOfReach(r, f, u))
+            widen(u.x, u.y, u.z);
+    return range;
 }
 
 // Fills Facts::standPatrols from the scan (StandPatrolsWanted only; otherwise it stays empty): hostile, alive, out of
@@ -1562,7 +1587,7 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
     f.standPatrols.clear();
     if (!StandPatrolsWanted(f, r))
         return 0;
-    float const range = StandPatrolScanYd(f);
+    float const range = StandPatrolScanYd(f, r);
     float const lowZ = std::min(f.leadZ, rowZ) - DungeonRun::kPackResidueZYd;
     float const highZ = std::max(f.leadZ, rowZ) + DungeonRun::kPackResidueZYd;
     // The row's own: one of its units, or a creature walking in a formation of theirs or of the pack's spawns

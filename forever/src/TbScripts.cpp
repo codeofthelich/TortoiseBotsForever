@@ -792,6 +792,10 @@ public:
     {
         TortoiseBots::Dashboard::OnSpellCast(player, spell && !spell->IsTriggered() ? spell->GetSpellInfo() : nullptr);
         TortoiseBots::arena::OnSpellCast(player, spell && !spell->IsTriggered() ? spell->GetSpellInfo() : nullptr);
+        // A stance or form the core casts for the bot itself (Player::LearnSpell's Cast-When-Learned cast) never passes
+        // PlayerbotAI::CastSpell, so count it here. A non-triggered cast is the engine's own and is counted there.
+        if (player && spell && spell->IsTriggered())
+            TortoiseBots::engine::NoteCoreShapeShiftCast(player, spell->GetSpellInfo());
         // A shot that executed, for the run leader's participation clock (runtime/RangedShotLedger.h): the hook is past
         // the spell's target checks, so a shot CheckCast refused is not counted. Auto Shot and a wand's Shoot are both
         // auto-repeat spells; the repeating Spell object that fires each shot passes here.

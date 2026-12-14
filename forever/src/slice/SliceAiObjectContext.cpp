@@ -814,7 +814,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (223 of its keys)
+    // the registry of TriggerContext (225 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -914,6 +914,8 @@ namespace slice
             creators["enough mana"] = [](PlayerbotAI* ai) { return new EnoughManaTrigger(ai); };
             creators["healer low mana"] = [](PlayerbotAI* ai) { return new HealerLowManaTrigger(ai); };
             creators["medium aoe heal"] = [](PlayerbotAI* ai) { return new AoeHealTrigger(ai, "medium aoe heal", "medium", 2); };
+            creators["chain heal in reach"] = [](PlayerbotAI* ai) { return new AoeHealInReachTrigger(ai, "chain heal in reach", 12.5f, 2, false, true); };
+            creators["wild growth in reach"] = [](PlayerbotAI* ai) { return new AoeHealInReachTrigger(ai, "wild growth in reach", 15.0f, 2); };
             creators["ranged medium aoe and healer should attack"] = [](PlayerbotAI* ai) { return new TwoTriggers(ai, "ranged medium aoe", "healer should attack"); };
             creators["target of attacker close"] = [](PlayerbotAI* ai) { return new TargetOfAttackerClose(ai); };
             creators["loose adds near"] = [](PlayerbotAI* ai) { return new LooseAddsNearTrigger(ai); };
@@ -1506,7 +1508,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 111, kActions = 330, kTriggers = 358, kValues = 297;
+    constexpr unsigned kStrategies = 111, kActions = 330, kTriggers = 360, kValues = 297;
 }
 }
 

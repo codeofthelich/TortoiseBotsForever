@@ -121,6 +121,7 @@ SLICE10_KEYS = {
     "strategy": "",
     "action": "move out of enemy contact",
     "trigger": "enemy too close for melee, not facing target, rooted, party member rooted, tank rooted, enough mana, healer low mana, medium aoe heal, "
+               "chain heal in reach, wild growth in reach, "
                "ranged medium aoe and healer should attack, target of attacker close, loose adds near, low mana, enemy is close",
     "value": "has own totem, have any own totem, possible attack targets count, revive targets, boost targets, healer low mana",
 }

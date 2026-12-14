@@ -70,7 +70,7 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
     // Nature's Swiftness emergency chain: pop it on a critically wounded
     // ally, then spend the aura on the instant Healing Wave. When NS is
     // spent or on cooldown the cast is refused, so the queue falls through
-    // to the ordinary critical heal rows below.
+    // to the fast Lesser Healing Wave and only then the slow Healing Wave.
     triggers.push_back(new TriggerNode(
         "party member critical health",
         NextAction::array(0, new NextAction("nature's swiftness", ACTION_CRITICAL_HEAL + 4), NULL)));
@@ -81,11 +81,13 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
 
     triggers.push_back(new TriggerNode(
         "critical health",
-        NextAction::array(0, new NextAction("healing wave", ACTION_CRITICAL_HEAL + 1), NULL)));
+        NextAction::array(0, new NextAction("lesser healing wave", ACTION_CRITICAL_HEAL + 2),
+                             new NextAction("healing wave", ACTION_CRITICAL_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member critical health",
-        NextAction::array(0, new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 1), NULL)));
+        NextAction::array(0, new NextAction("lesser healing wave on party", ACTION_CRITICAL_HEAL + 2),
+                             new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "low health",
@@ -97,8 +99,11 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
         NextAction::array(0, new NextAction("riptide on party", ACTION_CRITICAL_HEAL + 1),
                              new NextAction("healing wave on party", ACTION_CRITICAL_HEAL), NULL)));
 
+    // Chain Heal jumps from the primary target within the core jump radius
+    // and, cast on a party member, only to that party: count hurt allies in
+    // that reach, not the bot's 30-yard scan.
     triggers.push_back(new TriggerNode(
-        "medium aoe heal",
+        "chain heal in reach",
         NextAction::array(0, new NextAction("chain heal", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
@@ -238,12 +243,6 @@ void RestorationShamanRaidStrategy::InitDeadTriggers(std::list<TriggerNode*>& tr
 void RestorationShamanAoeStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     ShamanAoeStrategy::InitCombatTriggers(triggers);
-
-    // Group-size-scaled gate (mod-playerbots parity, HEAL-1): Chain Heal
-    // when enough of the group is hurt at once.
-    triggers.push_back(new TriggerNode(
-        "group heal setting",
-        NextAction::array(0, new NextAction("chain heal", ACTION_MEDIUM_HEAL), NULL)));
 }
 
 void RestorationShamanAoeStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)

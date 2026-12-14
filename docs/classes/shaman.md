@@ -27,9 +27,9 @@ The shaman tank spec is Not on ForeverCore yet.
 ## What the bot does in combat
 
 ### Restoration (Healer)
-- Casts *Chain Heal* when several nearby allies are injured.
+- Casts *Chain Heal* when at least two hurt allies stand within the chain's 12.5-yard jump reach of the primary target; cast on a party member it only jumps to that party.
 - Opens the low and medium wound bands with an instant *Riptide* (heal plus HoT) before the *Healing Wave* cast, and keeps *Riptide* on a wounded ally so its *Chain Heal* gets the bonus.
-- On a critically wounded ally, pops *Nature's Swiftness* and follows with an instant *Healing Wave*.
+- On a critically wounded ally, pops *Nature's Swiftness* and follows with an instant *Healing Wave*; when it is spent or on cooldown the fast *Lesser Healing Wave* lands before the slow *Healing Wave*.
 - Deals off-spec damage (*Flame Shock*, *Lightning Bolt*, *Chain Lightning* into packs) per [healer off-DPS rules](overview.md#shared-bot-behaviors) (the `offdps` default kit, `AiPlayerbot.EnableOffSpecStrategies`).
 
 ### Enhancement (Melee DPS)

@@ -7,6 +7,7 @@
 #include "playerbot/policy/heal/HealingCastPolicy.h"
 #include "playerbot/policy/heal/GroupHealPolicy.h"
 #include "playerbot/GroupMembers.h"
+#include "playerbot/strategy/values/AoeHealReach.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 
 using namespace ai;
@@ -108,6 +109,14 @@ bool DeadTrigger::IsActive()
 bool AoeHealTrigger::IsActive()
 {
     return AI_VALUE2(uint8, "aoe heal", type) >= count;
+}
+
+bool AoeHealInReachTrigger::IsActive()
+{
+    Unit* centre = aroundSelf ? (Unit*)bot : AI_VALUE(Unit*, "party member to heal");
+    if (!centre)
+        return false;
+    return CountHurtGroupMembersInReach(ai, centre, radiusYd, maxHealthPct, sameSubGroupAsCentre) >= minHurt;
 }
 
 bool AoeInGroupTrigger::IsActive()
