@@ -1080,12 +1080,11 @@ static bool MayRideLift(PlayerbotAI* ai, Player* bot)
     if (ai::TbTravelAllowsLift(travelTarget && travelTarget->IsTbPinned(),
             bot->IsAlive(), bot->IsInCombat(), bot->IsInFlight(), bot->IsBeingTeleported(), bot->GetTransport() != nullptr))
         return true;
-    if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->GetTransport())
-        return false;
-    // Any bot travelling on its own rides: a free-logged bot limited to pool and alt bots walked
-    // off the Ruins toward its next Undercity errand and slid or hopped down the hub instead.
-    return !ai->HasRealPlayerMaster() &&
-        !TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
+    // Every bot that walks a travel leg rides: pool, alt, free, hired and player-led bots alike.
+    // Limited to some kinds of bot, the rest walked off the Ruins toward an Undercity errand and
+    // slid or hopped down the hub instead (a bot following its master boards with him instead,
+    // MovementAction::FollowOnTransport).
+    return !(!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->GetTransport());
 }
 
 static std::string LiftLogPos(WorldPosition const& pos)
@@ -1178,6 +1177,10 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     }
 
     ai->StopMoving();
+    // A follower's core follow generator would walk it off the car a tick later (the ride then
+    // aborts): drop every generator, the ride moves the bot from here.
+    bot->GetMotionMaster()->Clear();
+    bot->GetMotionMaster()->MoveIdle();
     bot->m_movementInfo.transport.guid = carObject->GetGUID();
     bot->m_movementInfo.transport.pos.Relocate(0.0f, 0.0f, 0.0f, bot->GetOrientation());
     bot->m_movementInfo.transport.time = now;
@@ -1288,6 +1291,35 @@ bool MoveToTravelTargetAction::RidingLift(PlayerbotAI* ai)
         return false;
     MoveToTravelTargetAction* move = dynamic_cast<MoveToTravelTargetAction*>(context->GetAction("move to travel target"));
     return move && move->IsRidingLift();
+}
+
+bool MoveToTravelTargetAction::FollowViaLift(PlayerbotAI* ai, Unit* leader)
+{
+    AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context || !leader || leader->GetMapId() != ai->GetBot()->GetMapId())
+        return false;
+    // A leader aboard is boarded with by the transport follow (MovementAction::FollowOnTransport).
+    if (leader->GetTransport() || !leader->m_movementInfo.transport.guid.IsEmpty())
+        return false;
+    return RideLiftToward(ai, WorldPosition(leader));
+}
+
+bool MoveToTravelTargetAction::RideLiftToward(PlayerbotAI* ai, WorldPosition const& goal)
+{
+    AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context || !ai->GetBot() || goal.GetMapId() != ai->GetBot()->GetMapId())
+        return false;
+    MoveToTravelTargetAction* move = dynamic_cast<MoveToTravelTargetAction*>(context->GetAction("move to travel target"));
+    if (!move || move->IsRidingLift())
+        return false;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool staged = false;
+    if (move->TryMesaLift(goal, x, y, z, staged))
+        return true;
+    if (!staged)
+        return false;
+    Player* bot = ai->GetBot();
+    return move->MoveTo(bot->GetMapId(), x, y, z);
 }
 
 bool MoveToTravelTargetAction::Execute(Event& event)
