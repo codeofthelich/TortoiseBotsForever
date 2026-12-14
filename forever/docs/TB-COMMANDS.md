@@ -476,6 +476,19 @@ tele bot=Mcmd to=Mtank status=refused code=already-on-map msg=Mcmd%20stands%20in
 tele-end count=1 records=1 target=Mcmd bots=1 started=0 refused=1 #tx
 ```
 
+### `.tb travel <bot|party [leader]> <map> <x> <y> <z> [#token]` and `.tb travel <bot|party [leader]> stop [#token]`
+GM/console command that pins a real `TravelTarget` at `(map, x, y, z)` using the travel engine (`MoveToTravelTargetAction`, lifts, boats/zeppelins, and `TravelNodeMap` cross-map routes) instead of teleporting. The destination remains pinned until arrival within 5.0 yd in 3D off any transport, or until `stop`, death, unreachable drop, AI reset, or logout. While pinned, autonomous travel picks, RPG errands, follow/stay/guard/formation moves, guild orders, rescue teleports, walk shortcut teleports, and host catch-up teleports stand down; if `"travel"` was not active on the bot, it is lent for the trip and removed when the trip ends. Each lifecycle transition logs a `TbTravel` row in `bot_events.csv` (`started`, `arrived`, `given-up` with rounded distance in `info2` and reason in `info3`).
+
+Refused per bot (`status=refused`): `not-a-bot`, `no-engine`, `dead`, `teleporting`, `in-flight`, `no-route` (different map with no `TravelNodeMap` route), `no-ground` (no ground within 50 yd below `z + 3`), `not-traveling` (for `stop`); or command-level `error` for `bad-id` (unknown map), `bad-argument` (invalid coordinates), `missing-target`, `missing-argument`, `unexpected-argument`, or `not-a-bot` / `no-such-player`.
+```
+travel-begin #tr1
+travel bot=Mtank status=started map=0 pos=-8833.00,628.00,94.00 distance=120 #tr1
+travel-end count=1 records=1 target=Mtank bots=1 started=1 refused=0 #tr1
+travel-begin #tr2
+travel bot=Mtank status=stopped distance=45 #tr2
+travel-end count=1 records=1 target=Mtank bots=1 stopped=1 refused=0 #tr2
+```
+
 ### `.tb revive <bot|party [leader]> [#token]`   (PRACTICE)
 
 The driver's shortcut: a dead bot is raised in place with full health (`ResurrectPlayer(1.0f)`, corpse bones removed). Every line carries `tag=PRACTICE`, a log line says PRACTICE, and the bot's `state` says `practice=yes` until the next combat ends. A bot that is alive is refused (`not-dead`). Players use `.bot revive <bot|all> [here]` (section 1a); this row is unchanged.
