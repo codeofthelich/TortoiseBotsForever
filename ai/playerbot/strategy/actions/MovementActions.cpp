@@ -3041,6 +3041,18 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
 bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, const char* castCancelSite, bool supportWalkRouteGuard)
 {
     TortoiseBots::perfguard::ScopedStep perfWork("movement");
+    // A point on the other level of a lift place (the Undercity floor under the Ruins, a mesa
+    // top) is reached by lift, whatever moves the bot there (rpg, grind, loot, travel): a plain
+    // walk followed the mesh down the shaft. The lift's own walk to its stop stays on one level.
+    static thread_local bool inLiftDetour = false;
+    if (!inLiftDetour && !bot->GetTransport() && mapId == bot->GetMapId())
+    {
+        inLiftDetour = true;
+        bool const lifted = MoveToTravelTargetAction::RideLiftToward(ai, WorldPosition(mapId, x, y, z));
+        inLiftDetour = false;
+        if (lifted)
+            return true;
+    }
     WorldPosition endPos(mapId, x, y, z);
     if (endPos.isValid() && mapId == bot->GetMapId())
     {

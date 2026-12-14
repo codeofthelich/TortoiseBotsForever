@@ -1297,12 +1297,20 @@ bool MoveToTravelTargetAction::FollowViaLift(PlayerbotAI* ai, Unit* leader)
     // A leader aboard is boarded with by the transport follow (MovementAction::FollowOnTransport).
     if (leader->GetTransport() || !leader->m_movementInfo.transport.guid.IsEmpty())
         return false;
+    return RideLiftToward(ai, WorldPosition(leader));
+}
+
+bool MoveToTravelTargetAction::RideLiftToward(PlayerbotAI* ai, WorldPosition const& goal)
+{
+    AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context || !ai->GetBot() || goal.GetMapId() != ai->GetBot()->GetMapId())
+        return false;
     MoveToTravelTargetAction* move = dynamic_cast<MoveToTravelTargetAction*>(context->GetAction("move to travel target"));
     if (!move || move->IsRidingLift())
         return false;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     bool staged = false;
-    if (move->TryMesaLift(WorldPosition(leader), x, y, z, staged))
+    if (move->TryMesaLift(goal, x, y, z, staged))
         return true;
     if (!staged)
         return false;
