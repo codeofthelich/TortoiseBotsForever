@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "ObjectAccessor.h"
 #include "playerbot/policy/heal/HealingCastPolicy.h"
+#include "playerbot/policy/heal/HealPacePolicy.h"
 #include "playerbot/policy/heal/GroupHealPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/strategy/values/AoeHealReach.h"
@@ -94,6 +95,31 @@ bool PartyMemberAlmostFullHealthTrigger::IsActive()
         return false;
 
     return PartyMemberLowHealthTrigger::IsActive();
+}
+
+bool FastDamageHealTrigger::IsActive()
+{
+    Unit* target = GetTarget();
+    if (!target || AI_VALUE2(bool, "dead", GetTargetName()))
+        return false;
+    if (checkTopUp && !HealTopUpAllowedFor(ai, bot, target))
+        return false;
+    float const healthPercent = GetValue();
+    if (healthPercent >= maxValue || healthPercent < minValue)
+        return false;
+    if (!target->GetMaxHealth())
+        return false;
+    uint32 const incDmg = AI_VALUE2(uint32, "incoming damage", GetTargetName());
+    HealPaceState const state{
+        healthPercent,
+        float(incDmg) / float(target->GetMaxHealth()) * 100.0f,
+        slowCastSeconds,
+        float(AI_VALUE2(uint8, "mana", "self target")),
+        float(sPlayerbotAIConfig.mediumMana),
+        float(sPlayerbotAIConfig.lowHealth),
+        float(sPlayerbotAIConfig.criticalHealth),
+        float(sPlayerbotAIConfig.mediumHealth)};
+    return PickPacedHeal(state) == HealPaceChoice::Flash;
 }
 
 bool PartyMemberDeadTrigger::IsActive()

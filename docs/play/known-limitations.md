@@ -43,7 +43,7 @@ The `not ported yet` list also covers internals with no player-visible switch: t
 | Situation | What happens | What to do |
 | :--- | :--- | :--- |
 | Your master character logs out | A bot waits `TortoiseBots.Slice.MasterGraceSeconds` (300 s) for you to come back, then logs out. `0` logs it out at once. | Log back in within the grace, or use `.bot logout`. |
-| A pool or autonomous bot is left alone in a dungeon or raid | After `AiPlayerbot.AbandonedInstanceGraceSec` (90 s; `0` disables) it leaves its bot-only party, is revived if dead, and returns to its home bind. A party with no real player is disbanded over the same grace. | Nothing; the instance copy is freed. |
+| A pool or autonomous bot is left alone in a dungeon or raid | After `AiPlayerbot.AbandonedInstanceGraceSec` (90 s; `0` disables) it leaves its bot-only party, is revived if dead, and returns to its home bind. A party with no real player is disbanded over the same grace, except bot-only parties formed explicitly with `.tb party` (kept until disbanded or a real player joins or leaves). | Nothing; the instance copy is freed. |
 | You walk out of a dungeon with bots still inside | Your owned bots follow you out on their own. A bot you command remotely stays with your commander, and a run's party stays with the run. | `.bot summon <bot>` remains the manual fallback. |
 | A commanded bot dies in a dungeon | Its body waits `TortoiseBots.Slice.DeadBackstopSeconds` (180 s); if nothing raises it, it releases and returns at the entrance. | Raise it with `.bot revive <bot>` while you are alive and out of combat. |
 | You summon the same bot twice | The second summon waits out `AiPlayerbot.OwnedBotSummonCooldown` (300 s). A GameMaster is not held by the wait. | Wait, or walk to the bot. |

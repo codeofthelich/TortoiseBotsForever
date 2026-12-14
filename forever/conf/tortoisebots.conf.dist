@@ -1110,6 +1110,141 @@ TortoiseBots.Run.GmObserver = 1
 TortoiseBots.Run.SelfRecover = 1
 
 #
+#    TortoiseBots.Run.RestLines
+#        Description: The run's rest gate lines, as six percentages "<start health> <start healer mana> <start other mana>
+#                     <end health> <end healer mana> <end other mana>" (each 1-100, an end at least its start): the gate
+#                     starts under a start line after a fight or before a boss, a hold or a big pull, and ends at the end
+#                     lines or the rest cap. A line that is not exactly six numbers keeps the default; out-of-range
+#                     values (negative ones too) are clamped. Re-read by .reload config; a running run uses the new
+#                     value on its next tick.
+#        Default:     "80 50 35 90 80 60"
+#
+
+TortoiseBots.Run.RestLines = "80 50 35 90 80 60"
+
+#
+#    TortoiseBots.Run.LightRestLines
+#        Description: The rest gate's light lines, in the same six-value form: the gate before a small pull, and the line a
+#                     rest lets go at. Never above RestLines (each line is the lower of the two). Re-read by .reload config;
+#                     a running run uses the new value on its next tick.
+#        Default:     "60 35 25 75 60 45"
+#
+
+TortoiseBots.Run.LightRestLines = "60 35 25 75 60 45"
+
+#
+#    TortoiseBots.Run.WalkFloorHealthPct
+#        Description: A member under this health never starts a walk step; the run rests it first, once a step, on the
+#                     ordinary end lines. Range 1-100. Re-read by .reload config; a running run uses the new value on its next tick.
+#        Default:     50
+#
+
+TortoiseBots.Run.WalkFloorHealthPct = 50
+
+#
+#    TortoiseBots.Run.RestCapSec
+#        Description: The longest one rest holds the party, in seconds (10-600), the rest row's own cap included. The cap
+#                     ends a rest, it never pauses the run by itself. Re-read by .reload config; a running run uses the new
+#                     value on its next tick.
+#        Default:     60
+#
+
+TortoiseBots.Run.RestCapSec = 60
+
+#
+#    TortoiseBots.Run.RestCapExtend
+#        Description: A plan `rest` row with the full flag (1048576) that reaches its 60 s cap with the party still under
+#                     the ordinary rest lines does not pause while the party is out of combat, no living hostile holds a
+#                     member within its own aggro reach, and every reading the party is short of is higher than one rest
+#                     window (10 s) ago: the party is still drinking or regenerating, so the rest waits on, to a hard cap
+#                     of 180 s. A stalled party (no rise, e.g. drinking blocked) or a hostile near pauses at the 60 s cap
+#                     as before. 0 restores the 60 s cap and pause everywhere.
+#        Default:     1
+#
+
+TortoiseBots.Run.RestCapExtend = 1
+
+#
+#    TortoiseBots.Run.PatrolWaitSec
+#        Description: How long a pull step waits for a hostile patrol of its entries that stands outside its radius, in
+#                     seconds (5-600). A shorter timeout_s on the row still caps it, and so does the PatrolWaitCapSec
+#                     ceiling. Re-read by .reload config; a running run uses the new value on its next tick.
+#        Default:     60
+#
+
+TortoiseBots.Run.PatrolWaitSec = 60
+
+#
+#    TortoiseBots.Run.PatrolLapSec
+#        Description: One full loop a patrol needs, in seconds (10-600), used when the glue could not read the loop from
+#                     the waypoint path: a stand pull then waits one loop (two when it may pause) for the patrol. Re-read
+#                     by .reload config; a running run uses the new value on its next tick.
+#        Default:     90
+#
+
+TortoiseBots.Run.PatrolLapSec = 90
+
+#
+#    TortoiseBots.Run.PatrolWaitCapSec
+#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait or stand pull holds past it,
+#                     and at it every wait there is expired. Re-read by .reload config; a running run uses the new value on
+#                     its next tick.
+#        Default:     1800
+#
+
+TortoiseBots.Run.PatrolWaitCapSec = 1800
+
+#
+#    TortoiseBots.Run.PullStallSec
+#        Description: Out-of-combat seconds (30-1800) after one fight-end cycle with the pull counter frozen before the
+#                     pull round is declared stalled; two fight-end cycles past the fruitless count stall it at once.
+#                     Re-read by .reload config; a running run uses the new value on its next tick.
+#        Default:     180
+#
+
+TortoiseBots.Run.PullStallSec = 180
+
+#
+#    TortoiseBots.Run.IdleStallSec
+#        Description: Seconds (30-1800) after a fight-end cycle nobody fought before the step is declared stalled, with the
+#                     two other such cycles. Re-read by .reload config; a running run uses the new value on its next tick.
+#        Default:     90
+#
+
+TortoiseBots.Run.IdleStallSec = 90
+
+#
+#    TortoiseBots.Run.WalkMovingCapSec
+#        Description: How long (30-1800 seconds) a walk may go on making progress that is not toward its point (a spiral
+#                     ramp) before the walk is stalled. Re-read by .reload config; a running run uses the new value on its
+#                     next tick.
+#        Default:     120
+#
+
+TortoiseBots.Run.WalkMovingCapSec = 120
+
+#
+#    TortoiseBots.Run.DeepUnitYd
+#        Description: How far under the liquid surface (1-20 yd), and under the lead bot, a unit must stand to be counted
+#                     as too deep to fight: the run never dives, so such a unit is out of the party's reach unless it
+#                     hurts a party bot or pet from where it stands. Re-read by .reload config; a running run uses the new
+#                     value on its next tick.
+#        Default:     5.0
+#
+
+TortoiseBots.Run.DeepUnitYd = 5.0
+
+#
+#    TortoiseBots.Run.WadeDepthYd
+#        Description: The deepest water (0.5-5 yd) a run-issued move may wade; deeper water would make the bot swim and
+#                     refuses the move. Lava, slime and dark water are refused at any depth. Re-read by .reload config; a
+#                     running run uses the new value on its next tick.
+#        Default:     2.03128
+#
+
+TortoiseBots.Run.WadeDepthYd = 2.03128
+
+#
 #    TortoiseBots.Run.EnterServerAreaTriggers
 #        Description: `.tb enter ... map <id>` for an instance whose way in is a server-side area trigger: an `areatrigger`
 #                     spawn whose action teleports the player to a `world_safe_locs` row on the instance map (Ruins of

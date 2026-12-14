@@ -104,6 +104,29 @@ namespace ai
         bool IsActive() override;
     };
 
+    // Direct-heal pick by damage pace (HealPacePolicy.h): active when the
+    // target's CURRENT health is in [minValue, maxValue) and incoming melee
+    // damage would push it out of its band (or into critical) before the
+    // class's slow direct heal lands.
+    class FastDamageHealTrigger : public HealthInRangeTrigger
+    {
+    public:
+        FastDamageHealTrigger(PlayerbotAI* ai, std::string const& name, std::string const& targetName,
+            float maxValue, float minValue, float slowCastSeconds, bool checkTopUp = false)
+            : HealthInRangeTrigger(ai, name, maxValue, minValue),
+              targetName(targetName),
+              slowCastSeconds(slowCastSeconds),
+              checkTopUp(checkTopUp) {}
+
+        std::string GetTargetName() override { return targetName; }
+        bool IsActive() override;
+
+    private:
+        std::string targetName;
+        float slowCastSeconds;
+        bool checkTopUp;
+    };
+
     class TargetLowHealthTrigger : public HealthInRangeTrigger
     {
     public:

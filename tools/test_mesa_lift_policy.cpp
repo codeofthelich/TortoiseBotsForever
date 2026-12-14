@@ -161,6 +161,27 @@ int main()
     // Cross-map goal from the Freewind top: down (leave the mesa first).
     CHECK(MesaLiftFor(1, -5441.9f, -2432.0f, 89.6f, 0, 0, 1600.0f, 200.0f, -50.0f, 0).dir == MesaLiftDir::Down);
 
+    // Boarding and stepping off when the shaft centre lacks static navmesh.
+    CHECK(ai::DecideLiftBoard(1200, 500, true, 0.0f) == ai::LiftBoardAction::Wait);
+    CHECK(ai::DecideLiftBoard(2000, 0, false, 9.0f) == ai::LiftBoardAction::Board);
+    CHECK(ai::DecideLiftBoard(2000, 600, true, 9.0f) == ai::LiftBoardAction::WalkOntoCar);
+    CHECK(ai::DecideLiftBoard(2000, 600, false, 6.0f) == ai::LiftBoardAction::WalkToStop);
+    CHECK(ai::DecideLiftBoard(2000, 600, false, 1.0f) == ai::LiftBoardAction::Board);
+
+    CHECK(ai::DecideLiftStepOff(false, false) == ai::LiftStepOffAction::None);
+    CHECK(ai::DecideLiftStepOff(true, true) == ai::LiftStepOffAction::WalkOff);
+    CHECK(ai::DecideLiftStepOff(true, false) == ai::LiftStepOffAction::PlaceOnOff);
+
+    // A ride owns the bot: other actions are vetoed only while riding, never the ride itself.
+    CHECK(ai::LiftRideVetoesAction(true, false));
+    CHECK(!ai::LiftRideVetoesAction(true, true));
+    CHECK(!ai::LiftRideVetoesAction(false, false));
+    CHECK(!ai::LiftRideVetoesAction(false, true));
+    // A bot kept on the car's centre has not drifted; one that walked off has.
+    CHECK(!ai::LiftRideDrifted(1544.2f, 240.8f, 1544.24f, 240.77f));
+    CHECK(!ai::LiftRideDrifted(1547.0f, 241.0f, 1544.24f, 240.77f));
+    CHECK(ai::LiftRideDrifted(1529.3f, 237.0f, 1544.24f, 240.77f));
+
     if (failures)
     {
         std::cerr << failures << " check(s) failed\n";
