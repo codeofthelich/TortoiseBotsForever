@@ -51349,6 +51349,13 @@ static void TestAwayResumeKeepsTheEvadeHold()
     // The clear rules decide: the unseen row starts approaching the pack's point.
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.step == 1);
+    if (!Has(r.note, "approaching the pack"))
+        std::cerr << "DEBUG note=[" << r.note << "] state=" << static_cast<int>(r.state)
+                  << " step=" << r.step << " evade=" << r.standPullEvadeMs
+                  << " standPullMs=" << r.standPullMs << " cap=" << StandPullCapMs(r)
+                  << " asked=" << r.standPullNoWalkAsked << " armed=" << r.standPullPlainArmed
+                  << " seen=" << f.seen << " phase=" << static_cast<int>(r.phase)
+                  << " walkBack=" << r.walkBack << " regroup=" << r.regroup << "\n";
     CHECK(Has(r.note, "approaching the pack"));
 }
 
