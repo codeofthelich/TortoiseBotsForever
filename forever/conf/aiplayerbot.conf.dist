@@ -3,8 +3,8 @@
 # do not edit by hand, run the tool. Every uncommented line is a key with the default the code has; a commented line is a
 # key whose default the code computes, so it is left to the code until it is set here.
 # Install as aiplayerbot.conf in the directory that holds worldserver.conf (see forever/docs/SLICE1-R4C-NOTES.md).
-# 664 keys, 654 with a literal default, 10 computed; 18 reads with a non-literal key are not listed except the generated gear progression table at the end.
-# 82 key(s) the loader reads are consumed by no compiled file and are not listed here; docs/server/config-keys.md names them.
+# 663 keys, 653 with a literal default, 10 computed; 18 reads with a non-literal key are not listed except the generated gear progression table at the end.
+# 83 key(s) the loader reads are consumed by no compiled file and are not listed here; docs/server/config-keys.md names them.
 
 [AiPlayerbotConf]
 
@@ -997,12 +997,6 @@ AiPlayerbot.JumpMeleeInCombatChance = 0.5
 # AiPlayerbot.JumpRandomChance  (float, PlayerbotAIConfig.cpp:820)
 AiPlayerbot.JumpRandomChance = 0.20
 
-# AiPlayerbot.JumpInPlaceChance  (float, PlayerbotAIConfig.cpp:821)
-AiPlayerbot.JumpInPlaceChance = 0.50
-
-# AiPlayerbot.JumpBackwardChance  (float, PlayerbotAIConfig.cpp:822)
-AiPlayerbot.JumpBackwardChance = 0.10
-
 # AiPlayerbot.JumpHeightLimit  (float, PlayerbotAIConfig.cpp:823)
 AiPlayerbot.JumpHeightLimit = 60.
 
@@ -1038,6 +1032,9 @@ AiPlayerbot.IterationsPerTick = 100
 
 # AiPlayerbot.PoolTickBudgetUs  (int, PlayerbotAIConfig.cpp:840)
 AiPlayerbot.PoolTickBudgetUs = 22000
+
+# AiPlayerbot.PoolNearPlayerYd  (float, PlayerbotAIConfig.cpp:843)
+AiPlayerbot.PoolNearPlayerYd = 0.0
 
 # AiPlayerbot.PoolBudgetWhenTickOverMs  (int, PlayerbotAIConfig.cpp:844)
 AiPlayerbot.PoolBudgetWhenTickOverMs = 0
