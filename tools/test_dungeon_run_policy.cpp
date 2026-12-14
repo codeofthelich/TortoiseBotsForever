@@ -9007,7 +9007,7 @@ static void TestHopNeverPullsAnEventUnit()
         r.step = 1;
         Facts f = Party(0);
         f.hopUnits = {Unit(9, 3849, 5), Unit(10, 3851, 8)};
-        const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true);
+        const UnitFact* hopUnit = PickPull(r, f, f.hopUnits, 0, true);
         CHECK(hopUnit && hopUnit->guid == 10);
     }
     {
@@ -9041,8 +9041,8 @@ static void TestHopNeverPullsAnEventUnit()
         Run r = Start(&plan);
         Facts f = Party(0);
         f.hopUnits = {Unit(9, 3849, 5)};
-        CHECK(!PickPull(r, f.hopUnits, 0, true));
-        CHECK(PickPull(r, f.hopUnits, 0, false) && PickPull(r, f.hopUnits, 0, false)->guid == 9);
+        CHECK(!PickPull(r, f, f.hopUnits, 0, true));
+        CHECK(PickPull(r, f, f.hopUnits, 0, false) && PickPull(r, f, f.hopUnits, 0, false)->guid == 9);
     }
     {
         // (c) An engaged event NPC is still fought: the guard is hop-only, so a non-hop pick takes him, and the
@@ -9054,9 +9054,9 @@ static void TestHopNeverPullsAnEventUnit()
         adamant.engaged = true;
         f.units = {adamant};
         f.hopUnits = {adamant};
-        CHECK(PickPull(r, f.units, 0, false) && PickPull(r, f.units, 0, false)->guid == 9);
-        CHECK(PickPull(r, f.units, 3849, false) && PickPull(r, f.units, 3849, false)->guid == 9);
-        CHECK(!PickPull(r, f.hopUnits, 0, true));
+        CHECK(PickPull(r, f, f.units, 0, false) && PickPull(r, f, f.units, 0, false)->guid == 9);
+        CHECK(PickPull(r, f, f.units, 3849, false) && PickPull(r, f, f.units, 3849, false)->guid == 9);
+        CHECK(!PickPull(r, f, f.hopUnits, 0, true));
         // The fight path sees him: an engaged hostile of the event entry in the party's attackers is a guard target.
         Facts g = Party(0);
         g.anyInCombat = true;
@@ -9075,7 +9075,7 @@ static void TestHopNeverPullsAnEventUnit()
         Run r = Start(&plan);
         Facts f = Party(0);
         f.units = {Unit(9, 3849, 5)};
-        CHECK(PickPull(r, f.units, 3849) && PickPull(r, f.units, 3849)->guid == 9);
+        CHECK(PickPull(r, f, f.units, 3849) && PickPull(r, f, f.units, 3849)->guid == 9);
     }
 }
 
@@ -43216,6 +43216,260 @@ static void TestLetGoRunnerInsideThePullRadiusDrawsNoPull()
     }
 }
 
+// A runner the step's fight record saw flee that comes back at low health past the leash is no pull while the row's own
+// hold waits for it: the host's step read classifies a creature inside the pull radius as a plain unit
+// (ReadStepCreatures), the path that could send the party at the pack the runner fled to before its 30 s wait ran out. The
+// record's hold still keeps the row, and pauses naming the runner.
+static void TestReturningRunnerAtLowHealthDrawsNoPull()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.units = {Unit(0x101, 6212, 50.0f)};
+    Tick(r, f);
+    UnitFact agent = Unit(0x101, 6212, 3.0f);
+    agent.x = 3.0f;
+    agent.health = 8;
+    agent.maxHealth = 100;
+    agent.fleeing = true;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {agent};
+    Tick(r, fight);
+    CHECK(r.stepFightFled.count(0x101));
+    // Lost for 45 s: the record holds it and the run has not let it go (its own clock is 60 s).
+    Facts lost = Party(0);
+    lost.packClearRepulls = 3;
+    lost.stepFightRead = true;
+    OwnUnitFact unread;
+    unread.guid = 0x101;
+    unread.state = OwnUnitState::Gone;
+    lost.stepFightUnits = {unread};
+    for (int i = 0; i < 45; ++i)
+        Tick(r, lost);
+    CHECK(r.step == 0 && r.state == State::Running && !r.fledPaused.count(0x101) && !r.fledLetGo.count(0x101));
+    // Back at 8 %, not fleeing, 45 yd from the fight and inside the row's radius (its point 50 yd from the fight).
+    Facts back = Party(0);
+    back.packClearRepulls = 3;
+    back.stepFightRead = true;
+    OwnUnitFact alive = Held(0x101, 6212, 8);
+    alive.x = 45.0f;
+    back.stepFightUnits = {alive};
+    {
+        namespace fx = TortoiseBots::run::facts;
+        fx::CreatureObs c;
+        c.handle = 0x101;
+        c.entry = 6212;
+        c.x = 45.0f;
+        c.distLead = 45.0f;
+        c.healthPct = 8.0f;
+        fx::OwnBossObs own;
+        ai::PlanStep const& step = *Current(r);
+        fx::ReadStepCreatures(back, r, step, ai::PlanDistance(back.leadX, back.leadY, back.leadZ, step.x, step.y, step.z),
+            {c}, own, fx::GroundFn());
+    }
+    CHECK(back.units.size() == 1 && back.packResidue.empty());
+    CHECK(!Pullable(r, back, back.units[0]));
+    CHECK(PickPackPull(r, back) == nullptr);
+    CHECK(OpenUnits(r, back) == 0);
+    std::size_t const pulls = r.pulls;
+    for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+    {
+        CHECK(Tick(r, back).compare(0, 4, "pull") != 0);
+        CHECK(r.pulls == pulls && r.state == State::Running);
+    }
+    Tick(r, back);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(Has(r.note, "6212 8% 0x0000000000000101") && Has(r.note, "45.0 yd from the fight"));
+}
+
+// A runner the run let go stays in the step's fight record after the map loses it. On the first tick of the next row the
+// host has already resolved that record: read without the step it belongs to, it names the old row's units as the new
+// row's, and the hold pulls the runner again even where the new row names other enemies. The record is only ever the
+// current step's.
+static void TestReleasedRunnerIsNoUnitOfTheNextRow()
+{
+    namespace fx = TortoiseBots::run::facts;
+    DungeonPlan plan;
+    PlanStep first = PullStep(50.0f, {6212});
+    first.radius = 13.7f;
+    PlanStep second = PullStep(50.0f, {6234});
+    second.radius = 13.7f;
+    plan.steps = {first, second, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.units = {Unit(0x101, 6212, 50.0f)};
+    Tick(r, f);
+    UnitFact agent = Unit(0x101, 6212, 3.0f);
+    agent.x = 3.0f;
+    agent.health = 8;
+    agent.maxHealth = 100;
+    agent.fleeing = true;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {agent};
+    Tick(r, fight);
+    CHECK(r.stepOwnFought.count(0x101));
+    Facts after = Party(0);
+    after.packClearRepulls = 3;
+    after.stepFightRead = true;
+    OwnUnitFact gone;
+    gone.guid = 0x101;
+    gone.state = OwnUnitState::Gone;
+    after.stepFightUnits = {gone};
+    after.stepPackSpawns = {Spawn(0x101, 6212)};
+    std::string note;
+    for (std::uint32_t ms = kTickMs; ms <= kFledUnreadLetGoMs + kTickMs && note.empty(); ms += kTickMs)
+    {
+        Tick(r, after);
+        CHECK(r.state != State::Paused);
+        if (Has(r.note, "let go: "))
+            note = r.note;
+    }
+    CHECK(!note.empty() && r.fledPaused.count(0x101) && r.stepOwnFought.count(0x101));
+    for (int i = 0; i < 3 && r.step == 0; ++i)
+        Tick(r, after);
+    CHECK(r.step == 1 && r.state == State::Running);
+    // The next tick's read: the host resolves the step's own record before the policy drops it (TickBody), so a record
+    // that is not this step's reads as none. Here the record still is the previous row's.
+    CHECK(!fx::StepFightRecordOfStep(r));
+    std::vector<OwnUnitFact> resolved;
+    {
+        OwnUnitFact const healed = Held(0x101, 6212, 100);
+        if (fx::StepFightRecordOfStep(r) && r.stepOwnFought.count(healed.guid))
+            resolved.push_back(healed);
+    }
+    CHECK(resolved.empty());
+    // The next row's own read: its pack. The released runner is back inside the same radius, healed, and no entry of this
+    // row names it: the record was its only way into the row.
+    Facts next = Party(0);
+    next.packClearRepulls = 3;
+    {
+        fx::CreatureObs pack;
+        pack.handle = 0x202;
+        pack.entry = 6234;
+        pack.x = 50.0f;
+        pack.distLead = 50.0f;
+        pack.healthPct = 100.0f;
+        fx::OwnBossObs own;
+        ai::PlanStep const& step = *Current(r);
+        fx::ReadStepCreatures(next, r, step, ai::PlanDistance(next.leadX, next.leadY, next.leadZ, step.x, step.y, step.z),
+            {pack}, own, fx::GroundFn());
+    }
+    CHECK(next.units.size() == 1 && next.units[0].guid == 0x202);
+    next.stepFightRead = !resolved.empty();
+    next.stepFightUnits = resolved;
+    std::string order;
+    for (int i = 0; i < 15 && order.empty(); ++i)
+    {
+        std::string const tick = Tick(r, next);
+        if (tick.compare(0, 9, "pullback ") == 0)
+            order = tick;
+    }
+    CHECK(!order.empty() && Has(order, std::to_string(static_cast<std::uint64_t>(0x202))));
+    CHECK(r.step == 1 && r.state == State::Running && r.stepOwnFought.empty());
+}
+
+// A runner the run lets go takes its crowd-control order with it: the re-apply and pre-pull-open ticks find a held unit
+// by its step or fight read, never by Pullable, so a stored hold would send its caster at the pack the runner fled to.
+// The pause the runner's own wait ends in drops it the same way, so a resume cannot re-send it either.
+static void TestReleasedRunnerDropsItsCrowdControlHold()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {agent};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101));
+    };
+    auto const hold = [](Run& r)
+    {
+        r.ccHolds[0x101] = Run::CcHold{"Magey", "moon", CcFamily::Polymorph, true};
+        r.ccSent.insert(0x101);
+        r.ccLandedSeen.insert(0x101);
+        r.ccOpenPrepull.insert(0x101);
+        Run::CcWatch w;
+        w.guid = 0x101;
+        r.ccWatch = {w};
+        SyncCcWatch(r);
+    };
+    // Let go by itself: the hold, its watch and its pre-pull mark go, and the re-apply tick has nothing to send.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        CHECK(r.ccHolds.count(0x101) && !r.ccWatch.empty() && r.ccOpenPrepull.count(0x101));
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        after.stepFightUnits = {gone};
+        after.stepPackSpawns = {Spawn(0x101, 6212)};
+        std::string letGoNote;
+        for (std::uint32_t ms = kTickMs; ms <= kFledUnreadLetGoMs + kTickMs && letGoNote.empty(); ms += kTickMs)
+        {
+            Tick(r, after);
+            if (Has(r.note, "let go: "))
+                letGoNote = r.note;
+        }
+        CHECK(!letGoNote.empty() && r.fledPaused.count(0x101));
+        CHECK(!r.ccHolds.count(0x101) && r.ccWatch.empty() && !r.ccOpenPrepull.count(0x101));
+        // The released runner back in the read far from the party: a stored hold would be found here by its fight read.
+        Facts far = Party(0);
+        far.autoCc = true;
+        MemberFact mage;
+        mage.name = "Magey";
+        mage.polymorph = true;
+        far.members = {mage};
+        far.anyInCombat = true;
+        far.units = {Unit(0x101, 6212, 120.0f)};
+        std::string order;
+        CHECK(!RunCcReapplyTick(r, far, kTickMs, order) && order.empty());
+    }
+    // The row's runner pause names the runner: its hold goes too, so the resume cannot re-send it.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        Facts seen = Party(0);
+        seen.packClearRepulls = 3;
+        seen.stepFightRead = true;
+        OwnUnitFact alive = Held(0x101, 6212, 8);
+        alive.x = 120.0f;
+        seen.stepFightUnits = {alive};
+        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            Tick(r, seen);
+        CHECK(r.state == State::Running && r.step == 0);
+        Tick(r, seen);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fledPaused.count(0x101) && !r.ccHolds.count(0x101) && r.ccWatch.empty());
+    }
+}
+
 // A combat tick that reads the runner alive is a sighting like any other: it resets the unread clock (Run::fledUnreadMs)
 // before the combat branch returns. Coming into that fight 59 s short of the let-go, the party leaves it with the full
 // 60 s still to run, never releasing a survivor the fight just confirmed.
@@ -47230,8 +47484,8 @@ static void TestUnattackableUnitIsNeverPulledOrPickedUp()
     // The pull picks: the far attackable mob, never the near bomb.
     f.units = {bomb, mob};
     CHECK(!Pullable(r, f, bomb) && Pullable(r, f, mob));
-    CHECK(PickPull(r, f.units, 0) == &f.units[1]);
-    CHECK(PickPull(r, f.units, 7897) == nullptr);
+    CHECK(PickPull(r, f, f.units, 0) == &f.units[1]);
+    CHECK(PickPull(r, f, f.units, 7897) == nullptr);
     CHECK(PickPackPull(r, f) == &f.units[1]);
     CHECK(OpenUnits(r, f) == 1);
     // Only the bomb left on the pull step: nothing to pull and nothing open, the step is done (no pullback on it).
@@ -77627,6 +77881,9 @@ int main()
     TestLetGoRunnerKeepsItsRecordSoItsSpawnDoesNotHold();
     TestFledRunnerClocksCountTheirOwnTime();
     TestResumeResetKeepsTheRunnerRecords();
+    TestReturningRunnerAtLowHealthDrawsNoPull();
+    TestReleasedRunnerIsNoUnitOfTheNextRow();
+    TestReleasedRunnerDropsItsCrowdControlHold();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();
     TestWalkFloorRestsBeforeAMoveStep();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();

@@ -13677,7 +13677,7 @@ inline bool EscortFollowWanted(const Run& r, const Facts& f);
 inline std::size_t OpenUnits(const Run& r, const Facts& f);
 // The runner leash's rules, read by the pull guards too (their definitions sit with the step's fight record).
 inline float StepFightLeashYd(const Run& r, const Facts& f, float x, float y, float z);
-inline bool UnitLetGoBeyondLeash(const Run& r, const Facts& f, const UnitFact& u);
+inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u);
 inline bool BossDownEvidence(const Run& r, const Facts& f);
 inline bool PlanBossEntry(const Run& r, std::uint32_t entry);
 inline bool LinkedDeathMemberEntry(const Run& r, const Facts& f, std::uint32_t entry); // below (the straggler pull's rule)
@@ -15267,15 +15267,16 @@ inline std::vector<UnitFact> HopUnitsAtReach(const Facts& f)
 // any unit whose entry a gossip step of the plan names (r36 shadowfang_keep slotI:
 // Deathstalker Adamant 3849, the friendly gossip NPC that opens the courtyard door,
 // was pulled as a hop unit and killed). Only gossip steps: other kinds name objects,
-// items or encounter data, not creatures.
-inline const UnitFact* PickPull(const Run& r, const std::vector<UnitFact>& units, std::uint32_t entry,
+// items or encounter data, not creatures. A runner of this step past the leash is no pick of any list
+// (UnitRunnerBeyondLeash): a pull there drags the pack it ran to.
+inline const UnitFact* PickPull(const Run& r, const Facts& f, const std::vector<UnitFact>& units, std::uint32_t entry,
     bool hop = false)
 {
     const UnitFact* best = nullptr;
     for (const UnitFact& u : units)
     {
         if (!u.hostile || !u.attackable || u.evading || u.stealthed || r.passed.count(u.guid) ||
-            r.unreachable.count(u.guid))
+            r.unreachable.count(u.guid) || UnitRunnerBeyondLeash(r, f, u))
             continue;
         if (hop && r.neverCame.count(u.guid))
             continue;
@@ -15294,8 +15295,8 @@ inline const UnitFact* PickPull(const Run& r, const std::vector<UnitFact>& units
 // but a boss step a unit the group cannot attack (UnitFact::attackable) does
 // not: it is never pulled, so the step would wait on it to its idle ceiling. A
 // boss step keeps waiting on its boss while it cannot be attacked yet. A runner
-// the run let go past the leash counts no more: it is no pull and no wait
-// (UnitLetGoBeyondLeash).
+// past the leash counts no more: it is no pull and no wait
+// (UnitRunnerBeyondLeash).
 inline std::size_t OpenUnits(const Run& r, const Facts& f)
 {
     const PlanStep* const s = Current(r);
@@ -15303,24 +15304,38 @@ inline std::size_t OpenUnits(const Run& r, const Facts& f)
     std::size_t n = 0;
     for (const UnitFact& u : f.units)
         if (u.hostile && (u.attackable || boss) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid) &&
-            !UnitLetGoBeyondLeash(r, f, u))
+            !UnitRunnerBeyondLeash(r, f, u))
             ++n;
     return n;
 }
 
-// A runner the run let go (Run::fledPaused: it paused a row, the player resumed past it, or the run let it go
-// by itself) standing beyond the flee finish's leash is no pull and no wait: a pull there drags the pack it ran to.
-// Inside the leash it is fought as any survivor (StepFightLetGo reads the same rule for the row's hold).
-inline bool UnitLetGoBeyondLeash(const Run& r, const Facts& f, const UnitFact& u)
+// A read unit's health at kFleeFinishHealthPct or under, raw or percentage points alike (FleeFinishable reads a unit's
+// health the same way). Unread: false.
+inline bool UnitAtFleeHealth(const UnitFact& u)
 {
-    return r.fledPaused.count(u.guid) && StepFightLeashYd(r, f, u.x, u.y, u.z) > kFleeFinishLeashYd;
+    return u.health && u.maxHealth && static_cast<std::uint64_t>(u.health) * 100u <=
+        static_cast<std::uint64_t>(u.maxHealth) * static_cast<std::uint64_t>(kFleeFinishHealthPct);
+}
+
+// A runner of this step beyond the flee finish's leash is no pull and no wait: one the run let go (Run::fledPaused: it
+// paused a row, the player resumed past it, or the run let it go by itself), and one the step's fight record saw flee
+// (Run::stepFightFled) that is read back there still at low health and not let go of yet. A pull from there drags the
+// pack it ran to; the record's own hold waits kFledHoldWaitMs for the second one to come back or die. Inside the leash
+// either is fought as any survivor (StepFightLetGo reads the same rule for the row's hold).
+inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u)
+{
+    if (!u.guid || StepFightLeashYd(r, f, u.x, u.y, u.z) <= kFleeFinishLeashYd)
+        return false;
+    if (r.fledPaused.count(u.guid))
+        return true;
+    return r.stepFightFled.count(u.guid) && u.hostile && u.attackable && UnitAtFleeHealth(u);
 }
 
 // Whether a unit may be pulled or crowd-controlled now (PickPull's rules).
 inline bool Pullable(const Run& r, const Facts& f, const UnitFact& u)
 {
     return u.hostile && u.attackable && !u.evading && !u.stealthed && !r.passed.count(u.guid) &&
-        !r.unreachable.count(u.guid) && !UnitLetGoBeyondLeash(r, f, u);
+        !r.unreachable.count(u.guid) && !UnitRunnerBeyondLeash(r, f, u);
 }
 
 // The unit of `guid` among the step's units, null when it is gone (dead, or out of the read).
@@ -25009,7 +25024,7 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             return true;
     }
     std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
-    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
+    if (const UnitFact* hopUnit = PickPull(r, f, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, true, dt);
         if (r.state == State::Running)
@@ -25530,13 +25545,13 @@ inline PullRead ClassifyPullRead(const PullReadIn& in, float radius, float margi
     return PullRowLeft(in, radius) ? PullRead::Residue : PullRead::Left;
 }
 
-// A runner the run let go (Run::fledPaused) is no residue pull while it stands beyond the flee finish's leash: a pull
-// there drags the pack it ran to. Inside the leash it is fought as any survivor (StepFightLetGo reads the same rule for
-// the row's hold; UnitLetGoBeyondLeash gates every pull).
+// A runner of this step past the leash (UnitRunnerBeyondLeash) is no residue pull: a pull there drags the pack it ran
+// to. Inside the leash it is fought as any survivor (StepFightLetGo reads the same rule for the row's hold; the leash
+// gates every pull).
 inline bool PackResidueOpenUnit(const Run& r, const Facts& f, const UnitFact& u)
 {
     if (!u.hostile || !u.attackable || FightRecordIgnoresEntry(u.entry) || r.passed.count(u.guid) ||
-        r.unreachable.count(u.guid) || r.residueOutOfReach.count(u.guid) || UnitLetGoBeyondLeash(r, f, u))
+        r.unreachable.count(u.guid) || r.residueOutOfReach.count(u.guid) || UnitRunnerBeyondLeash(r, f, u))
         return false;
     if (!r.plan)
         return true;
@@ -27982,6 +27997,19 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
     return pick;
 }
 
+// A runner the run lets go takes its stored crowd-control order with it: the re-apply and pre-pull-open ticks find a
+// held unit by its step or fight read alone (never by Pullable), so a hold left on it would send its caster at the pack
+// it ran to. The hold, its watch and its pre-pull mark go; the icon record stays for SyncCcIcons and the run's end, as a
+// hold the run gave up on leaves it.
+inline void DropRunnerCc(Run& r, std::uint64_t guid)
+{
+    r.ccHolds.erase(guid);
+    for (auto it = r.ccWatch.begin(); it != r.ccWatch.end();)
+        it = it->guid == guid ? r.ccWatch.erase(it) : it + 1;
+    SyncCcWatch(r);
+    r.ccOpenPrepull.erase(guid);
+}
+
 // The hold acts, bounded by AiPlayerbot.DungeonRunPackClearRepulls: a unit the step's own fight engaged and the glue
 // still sees alive out of every scan (a survivor that leashed home) is pulled again from its own place, as a residue
 // pull is, and at the cap the row pauses naming each survivor's entry, handle and health. A hold on the row's own
@@ -28047,7 +28075,10 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
             r.fledLetGo.insert(letGo.begin(), letGo.end());
             r.fledPaused.insert(letGo.begin(), letGo.end());
             for (std::uint64_t guid : letGo)
+            {
                 unreadClocks.erase(guid);
+                DropRunnerCc(r, guid);
+            }
             r.fledHoldMs = std::move(clocks);
             r.fledUnreadMs = std::move(unreadClocks);
             r.note = "let go: " + letGoText + " (fled; the map has not found it for " +
@@ -28068,6 +28099,8 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
                 return true;
             }
             // A resume goes on past the units named here (Run::fledPaused): no second pause for the same runner.
+            for (std::uint64_t guid : named)
+                DropRunnerCc(r, guid);
             r.fledPaused.insert(named.begin(), named.end());
             Pause(r, "pack left alive: " + fled + " (" + std::to_string(fledN) + (fledN == 1 ? " unit" : " units") +
                 " ran out of the run's reach and did not come back in " + std::to_string(kFledHoldWaitMs / 1000) +
@@ -28442,7 +28475,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         pick = PickPackPull(r, f);
     for (std::uint32_t entry : killOrder)
         if (!pick)
-            pick = PickPull(r, f.units, entry);
+            pick = PickPull(r, f, f.units, entry);
     if (unseenAtStand && !pick)
     {
         // Nothing of the pack to pull from the stand, its point out of sight: hold (never 'pack cleared' unseen).
@@ -29183,7 +29216,7 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     if (EscortClearAheadTick(r, f))
         return;
     std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
-    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
+    if (const UnitFact* hopUnit = PickPull(r, f, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);
         return;
@@ -31756,9 +31789,9 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : crew)
             if (KeyNpcAttacker(s, u))
                 onKey.push_back(u);
-        const UnitFact* onCrew = PickPull(r, onKey, 0);
+        const UnitFact* onCrew = PickPull(r, f, onKey, 0);
         if (!onCrew)
-            onCrew = PickPull(r, crew, 0);
+            onCrew = PickPull(r, f, crew, 0);
         if (onCrew)
         {
             idle = StepUnit(f, onCrew->guid); // the pick is of a copy: the pull takes the fact list's own unit
@@ -31792,7 +31825,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : f.units)
             if (HoldUnitInside(s, u))
                 inside.push_back(u);
-        const UnitFact* const nearest = PickPull(r, inside, 0);
+        const UnitFact* const nearest = PickPull(r, f, inside, 0);
         if (nearest)
             idle = StepUnit(f, nearest->guid);
         else if (r.holdSweepMs >= kHoldSweepMs)
@@ -31827,11 +31860,11 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             for (const UnitFact& u : f.units)
                 if (inBound(u))
                     boundAll.push_back(u);
-            const UnitFact* swept = PickPull(r, boundReach, 0);
+            const UnitFact* swept = PickPull(r, f, boundReach, 0);
             if (!swept)
-                swept = PickPull(r, boundShot, 0);
+                swept = PickPull(r, f, boundShot, 0);
             if (!swept && r.holdSweepMs >= 2 * kHoldSweepMs)
-                swept = PickPull(r, boundAll, 0);
+                swept = PickPull(r, f, boundAll, 0);
             if (swept)
             {
                 idle = StepUnit(f, swept->guid); // the pick is of a copy: the pull takes the fact list's own unit
@@ -31850,7 +31883,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : f.units)
             if (!crewRow || HoldUnitInside(s, u))
                 inside.push_back(u);
-        const UnitFact* const nearest = crewRow ? PickPull(r, inside, 0) : PickPull(r, f.units, 0);
+        const UnitFact* const nearest = crewRow ? PickPull(r, f, inside, 0) : PickPull(r, f, f.units, 0);
         if (nearest)
             idle = StepUnit(f, nearest->guid);
     }
