@@ -287,7 +287,7 @@ The random pause, in seconds, before a free bot releases its spirit.
 How long a pool or autonomous bot may stay in a dungeon or raid that no real player is in before the server brings it home.
 **Default:** `90` · **Values:** seconds, `0` disables · **Restart:** needed
 
-The server sweeps these instances every 15 seconds. After the grace the bot leaves its bot-only party, is revived if dead, and teleports to its home bind with its travel target cleared, so the instance copy can close. A party with no real player is disbanded over the same grace. When a real player walks out of an instance, the owned bots still inside follow through the ordinary catch-up; a remotely commanded bot stays with its commander, and a bot in a running dungeon party stays with the run.
+The server sweeps these instances every 15 seconds. After the grace the bot leaves its bot-only party, is revived if dead, and teleports to its home bind with its travel target cleared, so the instance copy can close. A party with no real player is disbanded over the same grace, except bot-only parties formed explicitly with `.tb party` (kept until disbanded or a real player joins or leaves). When a real player walks out of an instance, the owned bots still inside follow through the ordinary catch-up; a remotely commanded bot stays with its commander, and a bot in a running dungeon party stays with the run.
 
 ## Questing
 

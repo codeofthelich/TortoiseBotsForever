@@ -189,6 +189,8 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 2);
     CHECK(sel.targets.size() == 2 && sel.targets[0].spawnId == 10 && sel.targets[1].spawnId == 12);
     CHECK(sel.targets[0].entry == 11 && sel.notLoaded == 0 && sel.kept.empty() && sel.encounterLater == 0);
+    // The selection carries the spawns the later rows list: the kill loop checks an encounter's whole group against them.
+    CHECK(sel.later.count(20) == 1 && sel.later.count(30) == 1 && sel.later.count(10) == 0);
     // a start at step 0 kills nothing; past the last step every pull and boss row is killed
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 0).targets.empty());
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, plan.steps.size()).targets.size() == 4);
@@ -212,6 +214,48 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     CHECK(PrekillProtectedSpawns(plan, far, farLookup, 2).empty());
     PrekillSelection const farSel = SelectPrekillTargets(plan, far, farCheck, farLookup, encounterOf, 4);
     CHECK(farSel.targets.size() == 1 && farSel.targets[0].spawnId == 10 && farSel.notLoaded == 1);
+}
+
+// The grids a prekill loads: one per distinct cell of the targets the map has no creature for, at the first missing
+// spawn's own point, and none for a spawn whose respawn is pending (its grid already holds the spawn, so a load cannot
+// bring the creature back).
+static void PrekillLoadsTheGridsOfItsMissingTargets()
+{
+    PrekillGridCellOf const cellOf = [](float x, float y)
+    {
+        return PrekillGridCell{ x < 100.0f ? 0u : 1u, y < 0.0f ? 0u : 1u };
+    };
+    std::vector<PrekillMissingSpawn> const missing{
+        { 10.0f, 5.0f, false },     // cell (0, 1)
+        { 20.0f, -5.0f, false },    // cell (0, 0)
+        { 150.0f, 5.0f, true },     // a pending respawn: its cell is not loaded
+        { 30.0f, -5.0f, false } };  // cell (0, 0) again: one load for both
+    std::vector<PrekillGridLoad> const loads = PrekillGridsToLoad(missing, cellOf);
+    CHECK(loads.size() == 2);
+    CHECK(loads[0].cell.x == 0 && loads[0].cell.y == 1 && loads[0].x == 10.0f && loads[0].y == 5.0f);
+    CHECK(loads[1].cell.x == 0 && loads[1].cell.y == 0 && loads[1].x == 20.0f && loads[1].y == -5.0f);
+    // The pending respawn alone loads nothing, and no missing spawn loads nothing.
+    std::vector<PrekillMissingSpawn> const pendingOnly{ { 10.0f, 5.0f, true } };
+    CHECK(PrekillGridsToLoad(pendingOnly, cellOf).empty());
+    CHECK(PrekillGridsToLoad({}, cellOf).empty());
+}
+
+// The spawns a prekill has to read before it selects: the rows before N it may kill (only the ones the check bound
+// exactly) and the rows at or after N that protect them, read from the raw rows and their positions.
+static void PrekillReadsTheSpawnsOfBothSides()
+{
+    ai::DungeonPlan const plan = PrekillLayout();
+    std::vector<StepUnit> const rows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 1, 1, 11, 5, 0, 0, "pack"),
+        Row(1, 1, 2, 44, 520, 0, 0, "pack"), Row(1, 3, 0, 22, 0, 0, 0, "pack"), Row(1, 4, 0, 33, 0, 0, 0, "boss") };
+    Spawns const spawns{ { 11, { { 10, 0, 0, 0 }, { 12, 5, 0, 0 } } }, { 44, { { 40, 510, 0, 0 } } },
+        { 22, { { 20, 0, 0, 0 } } }, { 33, { { 30, 0, 0, 0 } } } };
+    SpawnLookup const lookup = Lookup(spawns);
+    PlanCheck const check = MatchPlanUnits(rows, lookup);
+    CHECK(At(check, 1, 1, 2).result == UnitResult::Near);   // 10 yd from the row: no target, so not read for a kill
+    // The two earlier targets and the spawns of every later row; the row the check could only read as near is left out.
+    CHECK(PrekillSpawnsToRead(plan, rows, check, lookup, 2) == (std::set<std::uint32_t>{ 10, 12, 20, 30 }));
+    // With the start at the first step every row protects: the row list comes from the raw rows, not the check.
+    CHECK(PrekillSpawnsToRead(plan, rows, check, lookup, 0) == (std::set<std::uint32_t>{ 10, 12, 20, 30 }));
 }
 
 // A plan boss step names its whole encounter (the step's own entry and its `entries`): a prekill kills it whole or not at
@@ -438,6 +482,35 @@ static void StageRefusesBadRows()
     CHECK(staged.load.refused == 30 && staged.refusals.size() == kMaxLoggedRefusals);
 }
 
+static void UnitRowsCompare()
+{
+    // A reload that changes nothing installs the rows already in place: `.tb run replan` compares the staged table with the installed one row
+    // for row, so an empty answer is only for exactly these rows, in the store's (leg, seq, idx) order.
+    std::vector<StepUnit> rows{ Row(0, 1, 0, 11318, 1, 2, 3, "pack"), Row(0, 1, 1, 11318, 4, 5, 6, "patrol") };
+    CHECK(SameUnitRows(rows, rows));
+    std::vector<StepUnit> same = rows;
+    CHECK(SameUnitRows(rows, same));
+    // one row dropped or added
+    std::vector<StepUnit> shorter{ rows[0] };
+    CHECK(!SameUnitRows(rows, shorter));
+    CHECK(!SameUnitRows(shorter, rows));
+    // one field of one row moved: the pack would be matched elsewhere
+    std::vector<StepUnit> moved = rows;
+    moved[0].x = 1.5f;
+    CHECK(!SameUnitRows(rows, moved));
+    moved = rows;
+    moved[1].role = "pack";
+    CHECK(!SameUnitRows(rows, moved));
+    moved = rows;
+    moved[1].entry = 11317;
+    CHECK(!SameUnitRows(rows, moved));
+    // the order is the store's: a swap of two rows is a different table read
+    std::vector<StepUnit> swapped{ rows[1], rows[0] };
+    CHECK(!SameUnitRows(rows, swapped));
+    // two empty lists are the same (a plan with no unit rows)
+    CHECK(SameUnitRows(std::vector<StepUnit>(), std::vector<StepUnit>()));
+}
+
 static void SqlNames()
 {
     std::string table;
@@ -468,12 +541,15 @@ int main()
     MatchedSpawnsOfAStep();
     CacheHoldsAcrossReloadAndEviction();
     PrekillSelectsOnlyTheListedEarlierRows();
+    PrekillLoadsTheGridsOfItsMissingTargets();
+    PrekillReadsTheSpawnsOfBothSides();
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();
     PrekillStopsAtTheStartStep();
     PrekillClaimsAnEncounterOnlyAfterARowDecidedIt();
     PrekillBlocksOnlyARunInTheSameInstance();
     StageRefusesBadRows();
+    UnitRowsCompare();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";
     return 0;

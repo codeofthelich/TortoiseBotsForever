@@ -677,15 +677,6 @@ static bool DryNavmeshPoint(Player* bot, float x, float y, float zRef, WorldPosi
 // MovementAction::Follow also widens the follow distance for mounted bots).
 static constexpr float kMountedFollowSpacing = 3.0f;
 
-// "Move to loot" give-up watchdog: when navmesh pathing degrades to a direct spline
-// (MovementAction::ResolveMovePath appends the end position), MoveTo reports success while the
-// bot runs into the geometry, so a corpse behind a rock or on a ledge would be approached
-// forever and the failure counter (which only sees !moved) would never fill. Anchor the bot's
-// position per target; standing inside the radius for the whole timeout counts as a failed
-// approach (three of those abandon the corpse, see LootObjectStack::NoteApproachFailure).
-static constexpr float kLootApproachStuckRadius = 2.0f;  // yards
-static constexpr time_t kLootApproachStuckTimeout = 5;   // seconds
-
 void MovementAction::CreateWp(Player* wpOwner, float x, float y, float z, float o, uint32 entry, bool important)
 {
     float dist = wpOwner->GetDistance(x, y, z);
@@ -1454,6 +1445,25 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             airSurface = surface;
         return airborne;
     });
+    // A stored stretch down (or up) a lift shaft is no walk: stop at its edge, the lift
+    // logic (MoveToTravelTargetAction::TryMesaLift) or a re-route takes it from there.
+    bool const shaftCheck = !bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() && !bot->IsInWater() &&
+        !bot->IsUnderWater() && !bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+    std::size_t const shaftAt = !shaftCheck ? path.size() : ai::FirstShaftIndex(path.size(), [&](std::size_t i, float& x, float& y, float& z)
+        { x = path[i].getX(); y = path[i].getY(); z = path[i].getZ(); });
+    if (shaftAt < path.size())
+    {
+        TB_LOG_DETAIL("TortoiseBots: %s: move dispatch stops at a shaft (%.1f %.1f %.1f -> %.1f; walking %u of %u)",
+            bot->GetName().c_str(), path[shaftAt - 1].getX(), path[shaftAt - 1].getY(), path[shaftAt - 1].getZ(),
+            path[shaftAt].getZ(), static_cast<uint32>(shaftAt), static_cast<uint32>(path.size()));
+        path.resize(shaftAt);
+        if (path.size() < 2)
+        {
+            replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
+            dispatchMove.setPath(TravelPath());
+            return false;
+        }
+    }
     if (airAt < path.size())
     {
         TB_LOG_DETAIL("TortoiseBots: %s: move dispatch bypasses a point in the air (%.1f %.1f "
@@ -2581,7 +2591,9 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     }
 
     // A guarded support walk never stands in for itself with a hop: the naive teleport skips every segment the guard read.
-    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove && !supportWalkRouteGuard)
+    TravelTarget* tbTarget = AI_VALUE(TravelTarget*, "travel target");
+    bool const suppressShortcutTeleport = tbTarget && ai::TbTravelSuppressesShortcutTeleport(tbTarget->IsTbPinned());
+    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove && !supportWalkRouteGuard && !suppressShortcutTeleport)
     {
         WorldPosition teleportPosition = movePath.GetBack();
         // Only skip the walk animation via a hard teleport if nobody is
@@ -3350,9 +3362,11 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     // meets it, so the supervision does not end a follow its caller starts again every tick.
     // r21: the walk is to the formation slot, not to the followed unit, so the edge rule asks the slot: a leader standing inside the stand
     // used to pass its follower a slot past the edge with both checks clear.
-    bool const slotKnown = target->IsInWorld() && target->GetMapId() == bot->GetMapId();
+    // The slot costs a GetNearPoint probe on every follow: only a member the leash holds can have the judge answer anything but
+    // Allow, so an ordinary follower never computes it.
+    bool const leashHolds = target->IsInWorld() && target->GetMapId() == bot->GetMapId() && ai::StandLeashHoldsMember(ai, bot);
     float slotX = 0.0f, slotY = 0.0f, slotZ = 0.0f;
-    if (slotKnown)
+    if (leashHolds)
     {
         StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ);
         StandLeashMoveVerdict const followVerdict = ai::StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, slotX, slotY, slotZ);
@@ -3360,9 +3374,6 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
             return false;
         if (followVerdict.move == StandLeashMove::ToEdge)
             return MoveTo(bot->GetMapId(), followVerdict.x, followVerdict.y, followVerdict.z);
-    }
-    if (slotKnown && ai::StandLeashHoldsMember(ai, bot))
-    {
         if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))
             return StandLeashGuardedFollow(slotX, slotY, slotZ);
     }
@@ -5736,6 +5747,11 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
             // Centre to centre, the same measure as the movement hazard.
             if (!InsideCreatureAuraKeepout(*row, WorldPosition(bot).distance(WorldPosition(unit))))
                 continue;
+            // A stand pull's leash owns this ring for a member in the fight: its own step-out stays within the stand's bound and clear
+            // of idle packs (and holds the member when no such point exists). The scan passes the ring over and keeps looking, so a
+            // ground cloud, a trap, a mine or a spin further down the list still moves the member whatever the order.
+            if (bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot))
+                continue;
             keepoutSource = guid;
             keepoutRow = row;
             outRadius = row->keepoutRadius;
@@ -6246,31 +6262,9 @@ bool RunAwayAction::isUseful()
     return MovementAction::isUseful() && !ai->HasStrategy("hold position", BotState::BOT_STATE_COMBAT);
 }
 
-bool MoveToLootAction::StuckOnApproach(ObjectGuid guid)
+bool MoveToLootAction::StuckOnApproach(ObjectGuid guid, float dist3d)
 {
-    time_t now = time(0);
-    float x = bot->GetPositionX();
-    float y = bot->GetPositionY();
-
-    float dx = x - approachX;
-    float dy = y - approachY;
-    bool anchored = guid == approachGuid && dx * dx + dy * dy <= kLootApproachStuckRadius * kLootApproachStuckRadius;
-    if (!anchored)
-    {
-        approachGuid = guid;
-        approachX = x;
-        approachY = y;
-        approachSince = now;
-        return false;
-    }
-
-    if (now - approachSince < kLootApproachStuckTimeout)
-        return false;
-
-    // Same spot for the whole window while still out of loot range: count it, start a new
-    // window, and let the shared failure counter decide when to abandon the corpse.
-    approachSince = now;
-    return true;
+    return ai::LootApproachStuck(approachWatchdog, tbhost::GuidKey(guid), dist3d, time(0));
 }
 
 bool MoveToLootAction::Execute(Event& event)
@@ -6298,6 +6292,20 @@ bool MoveToLootAction::Execute(Event& event)
     }
 
     WorldObject *wo = loot.GetWorldObject(bot);
+    if (!wo)
+        return false;
+
+    float const dist3d = bot->GetDistance(wo);
+    float const absDz = std::fabs(wo->GetPositionZ() - bot->GetPositionZ());
+    if (ai::LootTargetOutOfReach(dist3d, absDz, sPlayerbotAIConfig.lootDistance, loot.playerOrder))
+    {
+        sLog.outDebug("[BOT LOOT] %s: dropping out-of-reach loot guid=%llu (dist3d=%.1f dz=%.1f max=%.1f)",
+            (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist3d, absDz, sPlayerbotAIConfig.lootDistance);
+        if (LootObjectStack* lootStack = AI_VALUE(LootObjectStack*, "available loot"))
+            lootStack->Remove(loot.guid);
+        context->GetValue<LootObject>("loot target")->Set(LootObject());
+        return false;
+    }
 
     if (ai->HasStrategy("debug move", BotState::BOT_STATE_NON_COMBAT) || ai->HasStrategy("debug loot", BotState::BOT_STATE_NON_COMBAT))
     {
@@ -6308,16 +6316,17 @@ bool MoveToLootAction::Execute(Event& event)
 
     bool los = sServerFacade.IsWithinLOSInMap(bot, wo);
     float dist = sServerFacade.GetDistance2d(bot, wo);
-    bool moved = los ? MoveNear(wo, sPlayerbotAIConfig.contactDistance) : MoveTo(WorldPosition(wo));
+    bool const sameFloorLos = los && absDz <= INTERACTION_DISTANCE;
+    bool moved = sameFloorLos ? MoveNear(wo, sPlayerbotAIConfig.contactDistance) : MoveTo(WorldPosition(wo));
 
-    // Bounded give-up: a corpse the bot cannot path to must not pin the loot
+    // Bounded give-up: a corpse or object the bot cannot path to must not pin the loot
     // chain (and with it the next pull) indefinitely. Count failed approaches
-    // per corpse -- a move that failed to launch and a move that launched but
-    // made no progress (see StuckOnApproach); once one is abandoned, drop it
+    // per target -- a move that failed to launch and a move that launched without
+    // closing 3D distance (see StuckOnApproach); once one is abandoned, drop it
     // and clear the target so "loot" selects the next corpse. The memory lives
-    // in the loot stack and ages out, so a corpse that becomes reachable later
+    // in the loot stack and ages out, so a target that becomes reachable later
     // is retried.
-    if (!moved || StuckOnApproach(loot.guid))
+    if (!moved || StuckOnApproach(loot.guid, dist3d))
     {
         LootObjectStack* lootStack = AI_VALUE(LootObjectStack*, "available loot");
         if (lootStack)
@@ -6333,8 +6342,8 @@ bool MoveToLootAction::Execute(Event& event)
         }
     }
 
-    sLog.outDebug("[BOT LOOT] %s: MoveToLoot guid=%llu dist=%.1f los=%d via=%s result=%d",
-        (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist, los ? 1 : 0, los ? "MoveNear" : "MoveTo", moved ? 1 : 0);
+    sLog.outDebug("[BOT LOOT] %s: MoveToLoot guid=%llu dist=%.1f dz=%.1f los=%d via=%s result=%d",
+        (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist, absDz, los ? 1 : 0, sameFloorLos ? "MoveNear" : "MoveTo", moved ? 1 : 0);
     return moved;
 }
 

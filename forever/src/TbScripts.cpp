@@ -56,6 +56,7 @@
 #include "host/run/TbRunGiveItems.h"
 #include "host/run/TbRunHooks.h"
 #include "host/run/TbRunLiquid.h"
+#include "host/run/TbRunTuning.h"
 #include "host/gear/TbGearGen.h"
 #include "host/TbSpecEnchant.h"
 #include "host/gear/TbGearSourceTier.h"
@@ -307,6 +308,9 @@ public:
 #endif
         TortoiseBots::Dashboard::LoadConfig();
         TortoiseBots::DashRuns::LoadConfig();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        TortoiseBots::run::tuning::LoadConfig();   // the run's live tuning (TortoiseBots.Run.*), re-read at every config load
+#endif
         TortoiseBots::pool::LoadConfig();      // W0: the pool key, its rate and the registry rows (re-read on a reload)
         TortoiseBots::pool::PoolScheduler::LoadConfig();   // W0-B: the scheduler's target, window, session and offline times
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -416,6 +420,9 @@ public:
 #endif
         TortoiseBots::Dashboard::LoadConfig();
         TortoiseBots::DashRuns::LoadConfig();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        TortoiseBots::run::tuning::LoadConfig();   // the run's live tuning (TortoiseBots.Run.*), re-read at every config load
+#endif
         TortoiseBots::pool::LoadConfig();      // W0
         TortoiseBots::pool::PoolScheduler::LoadConfig();   // W0-B
         // The core's hire brokers stand on our recruiters' spots (host/TbCoreHireBrokers.h). The database update ran
@@ -727,13 +734,20 @@ class tortoisebots_group : public GroupScript
 public:
     tortoisebots_group() : GroupScript("tortoisebots_group") { }
 
-    void OnAddMember(Group* group, ObjectGuid guid) override { TortoiseBots::cmd::NoteGroupAdd(group, guid); }
+    void OnAddMember(Group* group, ObjectGuid guid) override
+    {
+#ifdef TORTOISEBOTS_SLICE1
+        tbhost::abandoned::NoteGroupAdd(group, guid);
+#endif
+        TortoiseBots::cmd::NoteGroupAdd(group, guid);
+    }
     void OnRemoveMember(Group* group, ObjectGuid guid, RemoveMethod /*method*/, ObjectGuid /*kicker*/, char const* /*reason*/) override
     {
 #ifdef TORTOISEBOTS_SLICE1
         TortoiseBots::HireLifecycle::Instance().OnGroupMemberRemoved(group, guid);
         // An owned alt that just left its owner's party plays on its own (deferred: this hook runs before the member is out).
         tbhost::altbots::QueueGroupLeave(guid);
+        tbhost::abandoned::NoteGroupRemove(group, guid);
 #endif
         TortoiseBots::cmd::NoteGroupRemove(group, guid);
         TortoiseBots::h3::NoteLayoutMemberLeft(group, guid);
@@ -744,6 +758,7 @@ public:
 #ifdef TORTOISEBOTS_SLICE1
         TortoiseBots::HireLifecycle::Instance().OnGroupDisband(group);
         tbhost::altbots::QueueGroupDisband(group);
+        tbhost::abandoned::NoteGroupDisband(group);
 #endif
         TortoiseBots::cmd::NoteGroupDisband(group);
         TortoiseBots::h3::ForgetLayout(group);
@@ -1130,6 +1145,7 @@ public:
             { "trigger", TortoiseBots::h4::HandleTrigger, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "instance", TortoiseBots::h4::HandleInstance, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "tele",   TortoiseBots::h4::HandleTele,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "travel", TortoiseBots::h4::HandleTravel, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "revive", TortoiseBots::h4::HandleRevive, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "kill",   TortoiseBots::h4::HandleKill,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "gm",     TortoiseBots::h4::HandleGm,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },

@@ -635,10 +635,10 @@ namespace ai
         }
     };
 
-    class CastHolyLightAction : public CastHealingSpellAction
+    class CastHolyLightAction : public CastSelfHealAction
     {
     public:
-        CastHolyLightAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "holy light") {}
+        CastHolyLightAction(PlayerbotAI* ai) : CastSelfHealAction(ai, "holy light", 50, HealManaEfficiency::MEDIUM) {}
     };
 
     class CastHolyLightOnPartyAction : public HealPartyMemberAction
@@ -647,10 +647,10 @@ namespace ai
         CastHolyLightOnPartyAction(PlayerbotAI* ai) : HealPartyMemberAction(ai, "holy light", 50, HealManaEfficiency::MEDIUM) {}
     };
 
-    class CastFlashOfLightAction : public CastHealingSpellAction
+    class CastFlashOfLightAction : public CastSelfHealAction
     {
     public:
-        CastFlashOfLightAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "flash of light") {}
+        CastFlashOfLightAction(PlayerbotAI* ai) : CastSelfHealAction(ai, "flash of light", 15, HealManaEfficiency::HIGH) {}
     };
 
     class CastFlashOfLightOnPartyAction : public HealPartyMemberAction

@@ -5,6 +5,8 @@
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/travel/IsolatedMapPortalPolicy.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
+#include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
+#include "playerbot/policy/travel/MesaLiftPolicy.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
 
 using namespace ai;
@@ -13,10 +15,18 @@ float TravelActionMultiplier::GetValue(Action* action)
 {
     if (action == NULL) return 1.0f;
 
+    // A lift ride owns the bot until it steps off: nothing else may act meanwhile.
+    if (ai::LiftRideVetoesAction(MoveToTravelTargetAction::RidingLift(ai),
+            dynamic_cast<MoveToTravelTargetAction*>(action) != nullptr))
+        return 0.0f;
+
     std::string name = action->GetName();
     // Only travel requests are vetoed here; every other action leaves at once.
     if (name.compare(0, 7, "request") != 0)
         return 1.0f;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelBlocksOtherTravel(travelTarget->IsTbPinned()))
+        return 0.0f;
     bool hasTarget = AI_VALUE(bool, "travel target active");
 
     // Orders and meetings pass both vetoes below (a held trip, a starved
@@ -209,6 +219,11 @@ void TravelStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode(
         "val::not::travel target active",
         NextAction::array(0, new NextAction("reset travel target", 6.0f), NULL)));
+
+    // A bot on a lift car keeps riding whatever its travel target says meanwhile.
+    triggers.push_back(new TriggerNode(
+        "val::riding lift",
+        NextAction::array(0, new NextAction("move to travel target", 10.0f), NULL)));
 
     triggers.push_back(new TriggerNode(
         "val::travel target ready",
