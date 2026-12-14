@@ -1039,7 +1039,7 @@ The config line, the loaded maps, one line per instance holding bots, one line p
 node it answers (`-` for WSG and for a start or garrison step), next to `move_age` so a live run can see whether the node a bot
 walks after keeps changing.
 ```
-bg: enabled=1 maps=wsg,ab,av,random fill=1 autonomous=0 min_per_team=5 av_min_per_team=10 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
+bg: enabled=1 maps=wsg,ab,av,random fill=1 autonomous=0 make_room=1 min_per_team=5 av_min_per_team=10 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
 bg maps: wsg map=489 list=2 enabled=1 stands=2 ab map=529 list=3 enabled=1 nodes=5 av map=30 list=1 enabled=1 nodes=15 random list=32 map=529 enabled=1 maps=489,529,30
 bg instance=3 list=2 map=wsg status=wait-join score=0-0 alliance=1h+5b horde=0h+6b
 bg bot=Mwarrior role=- objective=- map=wsg instance=3 team=alliance alive=1 move_age=2s why=- node=-
@@ -1059,7 +1059,7 @@ new arrived); a `since` below `oldest=` means the ring dropped events instead of
 `why=`: `match-over`, `max-minutes`, `master-gone`, `declined`, `ineligible` (`bound`/`run`/`left-pool`), `no-human`, `queue-timeout`,
 `unfillable` (the pool cannot reach the map's minimum per side), `max-bots` (the whole shortfall does not fit under
 `TortoiseBots.Bg.MaxBots`), `map-off` (the map was removed from the config and its queue slots
-drained), `logout`, `out`, `queue-end`, `port-failed:N`),
+drained), `make-room` (a free bot left or declined to make room for waiting real players), `logout`, `out`, `queue-end`, `port-failed:N`),
 and the later rounds' `role`, `objective`, `flag-pick|drop|return|capture`, `node assault|defend|occupied`, `fallback`.
 ```
 bg event seq=15 t=214 kind=queue bot=Mwarrior map=wsg team=alliance instance=0 flag=- node=- why=
