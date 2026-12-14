@@ -466,7 +466,7 @@ TbTravelOutcome StartPinnedTravel(Player* bot, uint32 mapId, float x, float y, f
         if (!in.sameMap)
         {
             std::vector<ai::WorldPosition> startPath, endPath;
-            ai::TravelNodeRoute route = ai::sTravelNodeMap.getRoute(botPos, targetPos, startPath, endPath, bot);
+            ai::TravelNodeRoute route = sTravelNodeMap.getRoute(botPos, targetPos, startPath, endPath, bot);
             in.hasCrossMapRoute = !route.isEmpty();
             route.cleanTempNodes();
         }
@@ -520,7 +520,7 @@ TbTravelOutcome StartPinnedTravel(Player* bot, uint32 mapId, float x, float y, f
         distYd = ai::TbTravelRoundedDistanceYd(botPos.distance(targetPos));
     else
     {
-        float const transDist = ai::sTravelMgr.MapTransDistance(botPos, targetPos, true);
+        float const transDist = sTravelMgr.MapTransDistance(botPos, targetPos, true);
         if (std::isfinite(transDist) && transDist >= 0.0f && transDist < 1000000.0f)
             distYd = ai::TbTravelRoundedDistanceYd(transDist);
     }
