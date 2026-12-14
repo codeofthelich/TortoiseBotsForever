@@ -385,6 +385,39 @@ static void PrekillPicksTheDoorRowsBeforeTheStart()
     PrekillDoors const state = PrekillDoorsToOpen(sequence, 3);
     CHECK(state.rows.size() == 1 && state.rows[0].entry == 600 && state.rows[0].state == 2);
     CHECK(state.rows[0].x == 20.0f && state.rows[0].radius == ai::kPlanDoorSearchYd);
+
+    // A quest row's hand-in opens its own `door` to the state `object_state` names: a start past it opens the door there,
+    // and a start before it keeps an earlier opener's row off the door the hand-in has to set.
+    ai::DungeonPlan quests;
+    quests.name = "prekill-doors-quest";
+    ai::PlanStep questGossip;
+    questGossip.kind = ai::PlanStepKind::Gossip;
+    questGossip.entry = 3849;
+    questGossip.door = 176000;
+    ai::PlanStep turnIn;
+    turnIn.kind = ai::PlanStepKind::Quest;
+    turnIn.entry = 8880;
+    turnIn.item = 4295;
+    turnIn.param = 3;
+    turnIn.door = 176001;
+    turnIn.objectState = 2;
+    turnIn.x = 30.0f;
+    turnIn.y = -60.0f;
+    turnIn.z = 5.0f;
+    quests.steps = { questGossip, turnIn };
+    PrekillDoors const afterQuest = PrekillDoorsToOpen(quests, 2);
+    CHECK(afterQuest.rows.size() == 2 && afterQuest.protectedEntries.empty());
+    CHECK(afterQuest.rows[1].entry == 176001 && afterQuest.rows[1].kind == ai::PlanStepKind::Quest);
+    CHECK(afterQuest.rows[1].state == 2 && afterQuest.rows[1].x == 30.0f && afterQuest.rows[1].y == -60.0f);
+    CHECK(afterQuest.rows[1].radius == ai::kQuestDoorSearchYd);
+    // Before the start the quest row still uses its door: the earlier gossip row is kept off it.
+    PrekillDoors const beforeQuest = PrekillDoorsToOpen(quests, 1);
+    CHECK(beforeQuest.rows.size() == 1 && beforeQuest.rows[0].kind == ai::PlanStepKind::Gossip);
+    CHECK(beforeQuest.protectedEntries == (std::set<std::uint32_t>{ 176001 }));
+    // A quest row that wants the door closed opens nothing (the executor skips a state 0 row).
+    quests.steps[1].objectState = 0;
+    PrekillDoors const closedQuest = PrekillDoorsToOpen(quests, 2);
+    CHECK(closedQuest.rows.size() == 2 && closedQuest.rows[1].state == 0);
 }
 
 // The spawns a prekill has to read before it selects: the rows before N it may kill (only the ones the check bound

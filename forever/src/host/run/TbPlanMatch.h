@@ -422,19 +422,20 @@ inline std::set<std::uint32_t> PrekillSpawnsToRead(ai::DungeonPlan const& plan, 
     return out;
 }
 
-// A row before a placed start that opens a door or an object: `gossip` opens the game object of its own `door` column, and
-// `open` and `use_on` use the game object of their `entry`. The wanted state is the plan's own: the first `wait_object` row
-// after the opener that reads the same object decides it (`param`: 0 ready, 1 active, 2 active_alt), and a row without one
-// wants it active, which is what the object's own use does. That wait row also names where the object stands (the gossip
-// row's point is the NPC, which can be far from the door it opens), so `x`, `y`, `z` and the search radius are the wait
-// row's own when there is one.
+// A row before a placed start that opens a door or an object: `gossip` opens the game object of its own `door` column, a
+// `quest` row's hand-in opens its `door` to the state `object_state` names, and `open` and `use_on` use the game object of
+// their `entry`. The wanted state of the other rows is the plan's own: the first `wait_object` row after the opener that
+// reads the same object decides it (`param`: 0 ready, 1 active, 2 active_alt), and a row without one wants it active, which
+// is what the object's own use does. That wait row also names where the object stands (the gossip or quest row's point is
+// the NPC, which can be far from the door it opens), so `x`, `y`, `z` and the search radius are the wait row's own when
+// there is one.
 struct PrekillDoorRow
 {
     std::uint8_t leg = 0;
     std::uint16_t seq = 0;
     ai::PlanStepKind kind = ai::PlanStepKind::None;
     std::uint32_t entry = 0;          // the game object the row opens
-    std::uint32_t state = 1;          // the plan's wanted state: 1 active (open), 2 active_alt
+    std::uint32_t state = 1;          // the plan's wanted state: 1 active (open), 2 active_alt (a quest row's object_state)
     float x = 0.0f, y = 0.0f, z = 0.0f;  // where the object is searched for
     float radius = 5.0f;              // the row's own object search (tasks::kEntrySearchYd)
     std::string label;
@@ -442,12 +443,13 @@ struct PrekillDoorRow
 
 // The game object a row USES (0 = none): every kind that reads, orders or holds an object, so a prekill never opens an
 // object a row at or after the start still uses (a wait_object would pass at once, a hold's event would start early, a chest
-// would be emptied, a ritual would find its altar lit).
+// would be emptied, a ritual would find its altar lit, a quest row would find its door open and skip its hand-in).
 inline std::uint32_t PlanStepObjectUse(ai::PlanStep const& step)
 {
     switch (step.kind)
     {
-        case ai::PlanStepKind::Gossip: return step.door;
+        case ai::PlanStepKind::Gossip:
+        case ai::PlanStepKind::Quest: return step.door;
         case ai::PlanStepKind::Open:
         case ai::PlanStepKind::UseOn:
         case ai::PlanStepKind::WaitObject:
@@ -472,7 +474,8 @@ inline PrekillDoors PrekillDoorsToOpen(ai::DungeonPlan const& plan, std::size_t 
     {
         switch (step.kind)
         {
-            case ai::PlanStepKind::Gossip: return step.door;
+            case ai::PlanStepKind::Gossip:
+            case ai::PlanStepKind::Quest: return step.door;
             // An open_proof row uses a statue or a shrine whose use changes no state: there is no door to set.
             case ai::PlanStepKind::Open: return step.openProof ? 0 : step.entry;
             case ai::PlanStepKind::UseOn: return step.entry;
@@ -520,8 +523,13 @@ inline PrekillDoors PrekillDoorsToOpen(ai::DungeonPlan const& plan, std::size_t 
         row.x = step.x;
         row.y = step.y;
         row.z = step.z;
-        row.radius = step.kind == ai::PlanStepKind::Gossip ? ai::kPlanDoorSearchYd : 5.0f;
+        // Both gossip and quest rows point at the NPC, not the door it opens.
+        row.radius = step.kind == ai::PlanStepKind::Gossip ? ai::kPlanDoorSearchYd
+            : step.kind == ai::PlanStepKind::Quest ? ai::kQuestDoorSearchYd : 5.0f;
         row.label = step.label;
+        // The quest row's own `object_state` is what the door must read after its hand-ins.
+        if (step.kind == ai::PlanStepKind::Quest)
+            row.state = step.objectState;
         if (auto const hit = readAt.find(entry); hit != readAt.end())
         {
             row.state = hit->second.state;
