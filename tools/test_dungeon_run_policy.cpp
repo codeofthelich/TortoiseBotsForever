@@ -4697,6 +4697,75 @@ static void TestJoinedFishOutOfReachIsNoRepullTarget()
     CHECK(StepFightHoldPick(r, hurts) != nullptr);
 }
 
+// bfd-s18 step 339: the stalled release lets a fight on a swimmer at the pool's surface go, and on the let-go read the
+// host's lookup still finds that fish alive in the row's own fight record (Facts::stepFightUnits). It must be no
+// re-pull's target and hold no row while its release stands (StalledReleaseHolds), as a joined fish under the shallow
+// margin already is: otherwise the hold pulls the fish the release just let go, and the row never clears.
+static void TestReleasedSurfaceSwimmerIsNoRepullTarget()
+{
+    DungeonPlan plan;
+    PlanStep pull = Step(PlanStepKind::Pull, 40);
+    pull.entry = 4810;
+    pull.radius = 7;
+    plan.steps = {pull};
+    Facts f = PoolJoinFacts();
+    UnitFact fish = PoolThreshfin();
+    f.engagedUnits = {fish};
+    OwnUnitFact record; // the host's lookup of the row's own fight record: the fish, alive at the pool's surface
+    record.guid = fish.guid;
+    record.state = OwnUnitState::Alive;
+    record.entry = fish.entry;
+    record.x = fish.x;
+    record.y = fish.y;
+    record.z = fish.z;
+    record.hostile = true;
+    record.attackable = true;
+    record.health = 100;
+    f.stepFightUnits = {record};
+    Run r = Start(&plan);
+    CHECK(UnitStalledOutOfReach(f, fish) && !JoinedUnitUnderWater(r, f, fish));
+    r.waterReleased[fish.guid] = WaterRecOf(fish);
+    r.waterReleased[fish.guid].byReach = true;
+    CHECK(StalledReleaseHolds(r, f, fish) && StalledReleaseHolds(r, f, record));
+    CHECK(!StepFightRecordHolds(r, f, record));
+    CHECK(StepFightHoldPick(r, f) == nullptr);
+    CHECK(!StepFightHolds(r, f));
+    // A release that no longer stands (the unit hurts a party bot from where it stands) is the row's again.
+    Facts reaches = f;
+    UnitFact hitter = fish;
+    hitter.reachesTarget = true;
+    reaches.engagedUnits = {hitter};
+    CHECK(!StalledReleaseHolds(r, reaches, hitter));
+    CHECK(StepFightRecordHolds(r, reaches, record));
+    CHECK(StepFightHoldPick(r, reaches) != nullptr);
+    // The exclusion is the stalled way's: the same facts with a liquid record (byReach false) are not this rule's.
+    Run liquid = r;
+    liquid.waterReleased[fish.guid].byReach = false;
+    CHECK(!StalledReleaseHolds(liquid, f, fish));
+    // Full ticks: the ceiling releases the fish with no pause, and the grace's last tick runs the row on the quiet read
+    // with the host's record populated: it clears instead of pulling the fish again.
+    Run row = Start(&plan);
+    row.fighting = true;
+    row.fightMs = kFightCapMs + 5000;
+    row.fightHpMs = kFightProgressWindowMs + 1000;
+    Run::HpLow mark;
+    mark.entry = fish.entry;
+    mark.low = 1000;
+    mark.hittable = true;
+    mark.inRead = true;
+    mark.lastHealth = 1000;
+    mark.reachOut = true; // its reach clock is the whole window old
+    row.fightHp[fish.guid] = mark;
+    f.packClearRepulls = 3; // a hold left on the fish would pull it (pack left alive only with none)
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    for (std::uint32_t i = 0; i < graceTicks; ++i)
+        Tick(row, f);
+    CHECK(row.state == State::Running && row.step == 1);
+    CHECK(row.waterReleased.count(fish.guid) == 1 && row.waterReleased.at(fish.guid).byReach);
+    CHECK(Has(row.note, "pack cleared"));
+    CHECK(Has(row.note, "out of the party's reach at the water's surface (released)"));
+}
+
 static void TestWaterReleaseTicksAndCarries()
 {
     DungeonPlan plan;
@@ -77525,6 +77594,7 @@ int main()
     TestWaterReleaseShallowSwimmerAtTheEdge();
     TestStalledReachFightIsLetGo();
     TestJoinedFishOutOfReachIsNoRepullTarget();
+    TestReleasedSurfaceSwimmerIsNoRepullTarget();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();

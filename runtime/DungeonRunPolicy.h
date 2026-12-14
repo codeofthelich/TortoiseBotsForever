@@ -27660,14 +27660,17 @@ inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
     return !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
 }
 
-// Whether a record unit holds the row: read alive and still the row's, or out of the lookup after it ran. A joined unit
-// out of the party's reach under the water holds nothing (JoinedUnitUnderWater): the run walks out on it as on a deep
-// one instead of pausing a fight nobody can win.
+inline bool StalledReleaseHolds(const Run& r, const Facts& f, const OwnUnitFact& u); // defined below (the release's stalled way)
+
+// Whether a record unit holds the row: read alive and still the row's, or out of the lookup after it ran. A unit out of
+// the party's reach holds nothing while the release that let it go stands (JoinedUnitUnderWater for the joined fish under
+// the shallow margin, StalledReleaseHolds for the one at the surface): the run walks out on it as on a deep one instead of
+// pausing a fight nobody can win, and instead of pulling again the unit its own release just let go.
 inline bool StepFightRecordHolds(Run const& r, Facts const& f, OwnUnitFact const& u)
 {
     if (StepFightUnitHolds(r, u))
     {
-        if (JoinedUnitUnderWater(r, f, u))
+        if (JoinedUnitUnderWater(r, f, u) || StalledReleaseHolds(r, f, u))
             return false;
         return !StepFightLetGo(r, f, u);
     }
@@ -27876,6 +27879,7 @@ inline std::string FightRecordNote(Run const& r, Facts const& f)
             : r.passed.count(u.guid) ? "passed"
             : r.unreachable.count(u.guid) ? "unreachable"
             : JoinedUnitUnderWater(r, f, u) ? "a joined unit out of reach under the water"
+            : StalledReleaseHolds(r, f, u) ? "out of the party's reach at the water's surface (released)"
             : "left for the step";
         if (list.size() < 200)
             list += (list.empty() ? "" : ", ") + std::to_string(u.entry) + " " + GuidArg(u.guid) + " " +
@@ -28006,8 +28010,9 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
         if (!StepFightUnitHolds(r, u) || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
             continue;
         // A joined unit out of reach under the water is no re-pull's target (#1265): the pull would send the tank
-        // swimming at a fish nobody can hit.
-        if (JoinedUnitUnderWater(r, f, u))
+        // swimming at a fish nobody can hit. A unit the release let go at the surface is the same (#1248: the stalled
+        // way's record): pulling it again is the fight the release just ended.
+        if (JoinedUnitUnderWater(r, f, u) || StalledReleaseHolds(r, f, u))
             continue;
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
         if (!pick || yd < best)
@@ -36611,6 +36616,27 @@ inline bool WaterReleasedUnit(const Run& r, const Facts& f, const UnitFact& u)
         return false;
     auto const it = r.waterReleased.find(u.guid);
     return it != r.waterReleased.end() && !WaterReleaseRevoked(it->second, WaterUnitNowOf(f, u, &r));
+}
+
+// A unit the water release let go the stalled way (Run::WaterRelease::byReach) whose release still stands: a swimmer inside
+// the surface band of the pool under the lead bot, where JoinedUnitUnderWater's depth margin says nothing (the band is
+// where the release accepts one). Such a unit holds no row as one of its own survivors and is no re-pull's target while the
+// release stands: the let-go grace runs the row on the quiet read with the host's lookup still listing the fish alive
+// (Facts::stepFightUnits), and without this the row pulls it again, the fight the release just ended.
+inline bool StalledReleaseHolds(const Run& r, const Facts& f, const UnitFact& u)
+{
+    auto const it = r.waterReleased.find(u.guid);
+    return it != r.waterReleased.end() && it->second.byReach && WaterReleasedUnit(r, f, u);
+}
+
+// The same rule for a unit the glue resolved from the step's fight record. Only its engaged read can say whether the
+// release still stands (its reach, hp and attackers); with the combat flags over, the record itself is over too
+// (WaterReleaseTick ends every release).
+inline bool StalledReleaseHolds(const Run& r, const Facts& f, const OwnUnitFact& u)
+{
+    if (const UnitFact* const engaged = EngagedHostile(f, u.guid))
+        return StalledReleaseHolds(r, f, *engaged);
+    return false;
 }
 
 // Keeps the records true to this tick's read, before anything reads them: the combat over ends them all (a new combat with
