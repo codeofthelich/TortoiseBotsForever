@@ -4591,26 +4591,24 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
         Tick(released, shallowFight);
     CHECK(released.state == State::Running && released.unattackableFight && !released.fighting &&
           released.waterReleased.count(fish.guid) == 1);
-    // The same fish with a member in the water: no release and no grace, and the ceiling pauses naming the depth.
+    // The same fish with a member in the water: a joined fish under the shallow margin is now out of reach there too
+    // (#1265), so the release goes ahead instead of refusing, and the fight is let go.
     Facts wetFight = f;
     wetFight.engagedUnits = {fish};
     wetFight.members[0].engaged = {fish};
     wetFight.members[0].inWater = true;
     Run wet = atCeiling(fish);
-    for (int i = 0; i < 20 && wet.state != State::Paused; ++i)
+    for (int i = 0; i < 20 && !wet.unattackableFight; ++i)
         Tick(wet, wetFight);
-    CHECK(wet.state == State::Paused && wet.waterReleased.empty());
-    CHECK(wet.note.find("[water release refused: a party member is in the water") != std::string::npos);
-    // The ledge lead bot with the same swimming member: the deep rule alone would have released the fish 10 yd under it, and
-    // the member beside the fish keeps the fight on.
+    CHECK(wet.state == State::Running && wet.unattackableFight && wet.waterReleased.count(fish.guid) == 1);
+    // The ledge lead bot with the same swimming member: the joined fish is out of reach there too.
     Facts ledgeFight = ledge;
     ledgeFight.engagedUnits = {fish};
     ledgeFight.members[0].engaged = {fish};
     Run ledged = atCeiling(fish);
-    for (int i = 0; i < 20 && ledged.state != State::Paused; ++i)
+    for (int i = 0; i < 20 && !ledged.unattackableFight; ++i)
         Tick(ledged, ledgeFight);
-    CHECK(ledged.state == State::Paused && ledged.waterReleased.empty());
-    CHECK(ledged.note.find("[water release refused: a party member is in the water") != std::string::npos);
+    CHECK(ledged.state == State::Running && ledged.unattackableFight && ledged.waterReleased.count(fish.guid) == 1);
     // The unit at the surface is held as before, and the pause names why the release was refused.
     Facts surfaceFight = f; // the same party read, the unit at the surface
     surfaceFight.engagedUnits = {atSurface};
@@ -4634,6 +4632,69 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     for (int i = 0; i < 20 && dryRun.state != State::Paused; ++i)
         Tick(dryRun, dryFight);
     CHECK(dryRun.state == State::Paused && dryRun.note.find("water release refused") == std::string::npos);
+}
+
+// Blackfathom Deeps step 285 (bfd-s12, 12-13; #1265): a pack's fight woke a Deep Pool Threshfin 4827 that joined, and the
+// place rule adopted it into the row's own fight record (StepFightRecordsOwn), so StepFightHoldPick re-pulled it and the row
+// waited on it. A joined unit more than kShallowSwimmerYd under the surface, with the lead bot above it, is no re-pull's
+// target, holds no row, and is dropped from the ceiling's "kept on by" while nothing engaged reaches the party.
+static void TestJoinedFishOutOfReachIsNoRepullTarget()
+{
+    DungeonPlan plan;
+    PlanStep pull = Step(PlanStepKind::Pull, 40);
+    pull.entry = 4810;
+    pull.radius = 7;
+    plan.steps = {pull, Step(PlanStepKind::Move, 80)};
+    Facts f = DeepFightFacts(-29.9f);
+    MemberFact war = Mem("Tanky", 0);
+    war.inCombat = true;
+    war.engagedRead = true;
+    f.members = {war};
+    // The row's own unit is not in any of its reads: the fish joined the fight from the pool.
+    UnitFact fish = DeepUnit(7, 4827, -36.0f); // 4.2 yd under the surface
+    fish.hitsParty = true;
+    f.engagedUnits = {fish};
+    OwnUnitFact rec;
+    rec.guid = fish.guid;
+    rec.state = OwnUnitState::Alive;
+    rec.entry = fish.entry;
+    rec.x = fish.x;
+    rec.y = fish.y;
+    rec.z = fish.z;
+    rec.hostile = true;
+    rec.attackable = true;
+    rec.health = 95;
+    f.stepFightUnits = {rec};
+    Run r = Start(&plan);
+    CHECK(JoinedUnitUnderWater(r, f, fish));
+    CHECK(!StepFightRecordHolds(r, f, f.stepFightUnits[0]));
+    CHECK(StepFightHoldPick(r, f) == nullptr);
+    CHECK(!StepFightHolds(r, f));
+    // The row's own fish (one of its units) is re-pulled as before, whatever its depth.
+    Facts own = f;
+    UnitFact ownFish = fish;
+    ownFish.guid = 8;
+    own.units = {ownFish};
+    own.engagedUnits = {ownFish};
+    OwnUnitFact ownRec = rec;
+    ownRec.guid = ownFish.guid;
+    own.stepFightUnits = {ownRec};
+    CHECK(!JoinedUnitUnderWater(r, own, ownFish));
+    CHECK(StepFightRecordHolds(r, own, own.stepFightUnits[0]));
+    CHECK(StepFightHoldPick(r, own) != nullptr);
+    // A joined unit near the surface, or one that hurts the party from where it stands, is a fight as before.
+    Facts near = f;
+    UnitFact shallow = fish;
+    shallow.z = -33.0f; // 1.2 yd under
+    near.engagedUnits = {shallow};
+    CHECK(!JoinedUnitUnderWater(r, near, shallow));
+    CHECK(StepFightHoldPick(r, near) != nullptr);
+    Facts hurts = f;
+    UnitFact hitter = fish;
+    hitter.reachesTarget = true;
+    hurts.engagedUnits = {hitter};
+    CHECK(!JoinedUnitUnderWater(r, hurts, hitter));
+    CHECK(StepFightHoldPick(r, hurts) != nullptr);
 }
 
 static void TestWaterReleaseTicksAndCarries()
@@ -5075,13 +5136,37 @@ static void TestStalledReachFightIsLetGo()
     Run r10 = PoolJoinCeilingRun(&plan, flees);
     CHECK(r10.state == State::Running && r10.waterReleased.size() == 2 && r10.waterReleased.at(1).byReach);
     CHECK(r10.note.find("): out of the party's reach, letting it go") != std::string::npos);
-    // Under the surface with a member in the water the old #1248 refusal keeps its precedence: that member can swim down
-    // to it, so the stalled path is the surface band's alone.
+    // R11: a member in the water keeps the fight on a unit under the surface beyond the surface band (that member can swim
+    // down to it), so the stalled path is the surface band's alone.
     Facts under = PoolJoinFacts();
-    under.engagedUnits[1].z = -39.0f; // under the surface at -38.4, 9 yd under the lead bot
+    under.engagedUnits[1].z = -40.0f; // 1.6 yd under the surface at -38.4, 10 yd under the lead bot
     Run r11 = PoolJoinCeilingRun(&plan, under);
     CHECK(r11.state == State::Paused && r11.waterReleased.empty());
     CHECK(r11.note.find("[water release refused: a party member is in the water") != std::string::npos);
+    // R12: the surface read jitters by a few tenths: a unit within the surface band is at the surface, not under it, so the
+    // member in the water refuses nothing and the stall window proves that one out of the party's reach.
+    Facts band = PoolJoinFacts();
+    band.engagedUnits[1].z = -38.6f; // 0.2 yd under the surface at -38.4
+    Run r12 = PoolJoinCeilingRun(&plan, band);
+    CHECK(r12.state == State::Running && r12.waterReleased.size() == 2);
+    CHECK(r12.note.find("): out of the party's reach, letting it go") != std::string::npos);
+    // R13: the stalled clock starts over when a unit comes back within reach: 50 s out of reach, one tick within it, out
+    // again, and the whole window is owed again.
+    Run clock = Start(&plan);
+    Facts away = PoolJoinFacts();
+    Facts near = PoolJoinFacts();
+    near.engagedUnits[0].cannotReach = false; // dry again, within the party's reach
+    std::uint32_t const halfWindow = 50000 / kTickMs;
+    for (std::uint32_t i = 0; i < halfWindow; ++i)
+        FightProgressTick(clock, away, kTickMs);
+    CHECK(clock.fightHp.at(1).reachOut);
+    std::uint32_t const reachFrom = clock.fightHp.at(1).reachOutAt;
+    FightProgressTick(clock, near, kTickMs);
+    CHECK(!clock.fightHp.at(1).reachOut);
+    for (std::uint32_t i = 0; i < halfWindow; ++i)
+        FightProgressTick(clock, away, kTickMs);
+    CHECK(clock.fightHp.at(1).reachOut && clock.fightHp.at(1).reachOutAt > reachFrom);
+    CHECK(clock.fightHpMs - clock.fightHp.at(1).reachOutAt < kFightProgressWindowMs);
 }
 
 static void TestHopPullLeavesTheDeepUnitsAlone()
@@ -77323,6 +77408,7 @@ int main()
     TestWaterReleaseTicksAndCarries();
     TestWaterReleaseShallowSwimmerAtTheEdge();
     TestStalledReachFightIsLetGo();
+    TestJoinedFishOutOfReachIsNoRepullTarget();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();
