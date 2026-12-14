@@ -6450,9 +6450,9 @@ def test_blackfathom_group8_plain_pull():
             elif float(a.get(c) or 0) != float(b.get(c) or 0):
                 return False
         return True
-    # The later corridor file makes seq 6 and 8 stand pulls and moves seq 7 to the new group 3 stand: its own test judges them.
+    # The later corridor file makes seq 5, 6 and 8 stand pulls and moves seq 7 to the new group 3 stand: its test judges them.
     for key in sorted(before_rows):
-        if key in ((5, 6), (5, 7), (5, 8), (5, 14), (5, 15)):
+        if key in ((5, 5), (5, 6), (5, 7), (5, 8), (5, 14), (5, 15)):
             continue
         new = bfd_group8_plain_shift(key)
         if not same_row(rows.get(new), before_rows[key], ('kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags',
