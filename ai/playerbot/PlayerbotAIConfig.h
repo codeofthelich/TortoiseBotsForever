@@ -1633,6 +1633,8 @@ public:
     // path counts nothing (CastEventPolicy.h). Needs bot_events.csv in AllowedLogFiles.
     bool castEvents = false;
     uint32 castEventWindowSeconds = 60;
+    // Opt-in per-role GCD gap reaction metrics (ReactionMetricsPolicy.h), logged once per minute.
+    bool reactionMetrics = false;
     std::list<std::string> allowedLogFiles;
     std::list<std::string> debugFilter;
 

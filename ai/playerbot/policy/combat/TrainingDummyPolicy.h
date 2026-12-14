@@ -138,4 +138,11 @@ namespace ai
     {
         return isDummy && !orderedTarget;
     }
+
+    // True when an ordered training dummy must not be abandoned by combat-stuck / no-damage / reach give-up rules
+    // (a dummy is unkillable on purpose during a GM attack order or `.tb arena ... dummy` bench trial).
+    inline bool ExemptOrderedTrainingDummyFromGiveUp(bool isDummy, bool orderedTarget)
+    {
+        return isDummy && orderedTarget;
+    }
 }
