@@ -5039,6 +5039,50 @@ static Run PoolJoinCeilingRun(const DungeonPlan* plan, const Facts& f, std::uint
     return r;
 }
 
+// The host's own step read of one pool creature: the pull-list copy carries a health percentage and none of the engaged
+// read's flags, the shape the policy filter must handle.
+static void ReadPoolPullFish(Facts& f, const Run& r, const PlanStep& step, const UnitFact& fish, float healthPct)
+{
+    using namespace TortoiseBots::run::facts;
+    CreatureObs c;
+    c.handle = fish.guid;
+    c.entry = fish.entry;
+    c.alive = true;
+    c.x = fish.x;
+    c.y = fish.y;
+    c.z = fish.z;
+    c.distLead = fish.distLead;
+    c.hostile = true;
+    c.attackable = true;
+    c.healthPct = healthPct;
+    OwnBossObs own;
+    GroundFn ground;
+    ReadStepCreatures(f, r, step, 0.0f, {c}, own, ground);
+}
+
+static PlanStep PoolPullRow()
+{
+    PlanStep pull = Step(PlanStepKind::Pull, -819.39f, -56.72f, -29.63f);
+    pull.entries = {4827};
+    pull.radius = 20.0f;
+    ai::NormalizePlanStep(pull);
+    return pull;
+}
+
+static void SeedPoolFishMark(Run& r, const UnitFact& fish, bool reachOut = false)
+{
+    Run::HpLow mark;
+    mark.entry = fish.entry;
+    mark.low = 400;
+    mark.hittable = true;
+    mark.inRead = true;
+    mark.lastHealth = fish.health;
+    mark.seenAt = 0;
+    mark.reachOut = reachOut;
+    mark.reachOutAt = 0;
+    r.fightHp[fish.guid] = mark;
+}
+
 static void TestStalledReachFightIsLetGo()
 {
     DungeonPlan plan;
@@ -5676,6 +5720,260 @@ static void TestSurfaceJitterKeepsTheCompletedReachWindow()
         Tick(r, above);
         CHECK(r.state == State::Running && !r.ceilingPaused);
         CHECK(r.waterReleased.size() == 1 && r.waterReleased.at(0x19).byReach);
+    }
+}
+
+// A released swimmer whose pull row lists it with the host's own fact shape (percentage hp, no engaged flags): the
+// active release must be resolved against the engaged read by guid, so neither a depth change nor the next pull row
+// reacquires it.
+static void TestReleasedPullFactsUseEngagedRead()
+{
+    PlanStep const pull = PoolPullRow();
+    DungeonPlan plan;
+    plan.steps = {pull, Step(PlanStepKind::Move, 80.0f)};
+    auto pullFacts = [&](const Run& run, const PlanStep& step, float fishZ, bool cannotReach, float healthPct)
+    {
+        Facts f = PoolJoinFacts(-35.0f);
+        UnitFact fish = PoolThreshfin();
+        fish.z = fishZ;
+        fish.health = 400;
+        fish.maxHealth = 1000;
+        fish.cannotReach = cannotReach;
+        f.engagedUnits = {fish};
+        f.members[0].engaged = {fish};
+        ReadPoolPullFish(f, run, step, fish, healthPct);
+        return f;
+    };
+    // Released as a joined unit at -41.0, then rose to -38.6 and acquired cannotReach: its engaged release stays valid.
+    Facts deep = PoolJoinFacts(-35.0f);
+    UnitFact fish = PoolThreshfin();
+    fish.z = -41.0f;
+    fish.health = 400;
+    fish.maxHealth = 1000;
+    deep.engagedUnits = {fish};
+    deep.members[0].engaged = {fish};
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedPoolFishMark(r, fish);
+    Tick(r, deep);
+    CHECK(r.waterReleased.count(fish.guid) == 1 && !r.waterReleased.at(fish.guid).byReach);
+    CHECK(r.stepReleased.count(fish.guid) == 1);
+    std::string bad;
+    for (int i = 0; i < 20 && r.state == State::Running && r.step == 0; ++i)
+    {
+        Facts f = pullFacts(r, plan.steps[0], -38.6f, true, 40.0f);
+        std::string const order = Tick(r, f);
+        if (order.compare(0, 9, "pullback ") == 0 || order.compare(0, 5, "pull ") == 0)
+            bad = order;
+    }
+    CHECK(bad.empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    // A release carried across a step change (stepReleased cleared by NextStep) still protects the pulled unit.
+    DungeonPlan carried;
+    carried.steps = {Step(PlanStepKind::Move, 40.0f), pull, Step(PlanStepKind::Move, 80.0f)};
+    Facts deepCarried = PoolJoinFacts(-35.0f);
+    UnitFact carriedFish = PoolThreshfin();
+    carriedFish.z = -41.0f;
+    carriedFish.health = 400;
+    carriedFish.maxHealth = 1000;
+    deepCarried.engagedUnits = {carriedFish};
+    deepCarried.members[0].engaged = {carriedFish};
+    Run next = Start(&carried);
+    next.fighting = true;
+    next.fightMs = kFightCapMs + 5000;
+    next.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedPoolFishMark(next, carriedFish);
+    Tick(next, deepCarried);
+    CHECK(next.waterReleased.count(carriedFish.guid) == 1 && next.step == 0);
+    NextStep(next, "step done");
+    CHECK(next.step == 1 && next.stepReleased.empty() && next.waterReleased.count(carriedFish.guid) == 1);
+    Facts after = pullFacts(next, carried.steps[1], -38.6f, true, 40.0f);
+    after.anyInCombat = false;
+    after.leadInCombat = false;
+    Facts view;
+    CHECK(WaterReleaseView(next, after, view));
+    CHECK(!view.units.empty() && !view.units[0].attackable);
+    CHECK(PickPull(next, view.units, 0) == nullptr);
+}
+
+// A pull row's own swimmer is not the joined-unit exception: once a member enters the water during rest it is back in
+// the party's reach, leaves the step's released set and keeps the row open.
+static void TestOwnedWetSwimmerIsReachableDuringRest()
+{
+    DungeonPlan plan;
+    plan.steps = {PoolPullRow(), Step(PlanStepKind::Move, 80.0f)};
+    Facts dry = PoolJoinFacts();
+    dry.members[0].inWater = false;
+    dry.members[1].inWater = false;
+    dry.leadInWater = false;
+    UnitFact fish = PoolThreshfin();
+    fish.z = -41.0f;
+    fish.health = 400;
+    fish.maxHealth = 1000;
+    dry.engagedUnits = {fish};
+    dry.members[0].engaged = {fish};
+    Run r = Start(&plan);
+    ReadPoolPullFish(dry, r, plan.steps[0], fish, 40.0f);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedPoolFishMark(r, fish);
+    Tick(r, dry);
+    CHECK(r.waterReleased.count(fish.guid) == 1 && r.stepReleased.count(fish.guid) == 1);
+    Facts rest = PoolJoinFacts();
+    rest.anyInCombat = false;
+    rest.leadInCombat = false;
+    rest.staleCombat = false;
+    rest.engagedUnits.clear();
+    rest.members[0].inCombat = false;
+    rest.members[0].engaged.clear();
+    rest.members[1].inCombat = false;
+    rest.members[1].inWater = true;
+    rest.leadInWater = false;
+    rest.minHealerManaPct = 10;
+    UnitFact restingFish = PoolThreshfin();
+    restingFish.z = -41.0f;
+    restingFish.health = 400;
+    restingFish.maxHealth = 1000;
+    ReadPoolPullFish(rest, r, plan.steps[0], restingFish, 40.0f);
+    CHECK(rest.units.size() == 1);
+    Run probe = r;
+    WaterReleaseStepTick(probe, rest);
+    CHECK(probe.stepReleased.empty());
+    Tick(r, rest);
+    CHECK(r.waterReleased.empty() && r.stepReleased.empty());
+    Facts done = rest;
+    done.minHealerManaPct = 100;
+    done.minHealthPct = 100;
+    done.minManaPct = 100;
+    for (int i = 0; i < 6 && r.state == State::Running && r.step == 0; ++i)
+        Tick(r, done);
+    CHECK(r.step == 0); // the alive reachable swimmer still holds the row
+}
+
+// An unknown lookup on an absent swimmer is not a death: the released survivor keeps its exclusion through that tick
+// and protects the unchanged swimmer when the next read finds it again.
+static void TestUnreadSurvivorKeepsProtectionDuringRest()
+{
+    DungeonPlan plan;
+    plan.steps = {PoolPullRow(), Step(PlanStepKind::Move, 80.0f)};
+    Facts f = PoolJoinFacts();
+    UnitFact fish = PoolThreshfin();
+    fish.health = 400;
+    fish.maxHealth = 1000;
+    f.engagedUnits = {fish};
+    f.members[0].engaged = {fish};
+    Run r = Start(&plan);
+    ReadPoolPullFish(f, r, plan.steps[0], fish, 40.0f);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedPoolFishMark(r, fish, true);
+    Tick(r, f);
+    CHECK(r.waterReleased.count(fish.guid) == 1 && r.stepReleased.count(fish.guid) == 1);
+    Facts unknown = PoolJoinFacts();
+    unknown.anyInCombat = false;
+    unknown.leadInCombat = false;
+    unknown.staleCombat = false;
+    unknown.engagedUnits.clear();
+    unknown.members[0].inCombat = false;
+    unknown.members[0].engaged.clear();
+    unknown.minHealerManaPct = 10;
+    OwnUnitFact record;
+    record.guid = fish.guid;
+    record.state = OwnUnitState::Unknown;
+    record.entry = fish.entry;
+    record.x = fish.x;
+    record.y = fish.y;
+    record.z = fish.z;
+    record.hostile = true;
+    record.attackable = true;
+    unknown.stepFightRead = true;
+    unknown.stepFightUnits = {record};
+    WaterReleaseStepTick(r, unknown);
+    CHECK(r.stepReleased.count(fish.guid) == 1);
+    Facts done = unknown;
+    done.stepFightRead = false;
+    done.stepFightUnits.clear();
+    done.minHealerManaPct = 100;
+    done.minHealthPct = 100;
+    done.minManaPct = 100;
+    UnitFact returned = fish;
+    ReadPoolPullFish(done, r, plan.steps[0], returned, 40.0f);
+    std::string bad;
+    for (int i = 0; i < 20 && r.state == State::Running && r.step == 0; ++i)
+    {
+        std::string const order = Tick(r, done);
+        if (order.compare(0, 9, "pullback ") == 0 || order.compare(0, 5, "pull ") == 0)
+            bad = order;
+    }
+    CHECK(bad.empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+}
+
+// A hop scan carries no health: the unchanged surface swimmer already released must still count as out of reach and
+// stay out of the hop pull through the pending rest.
+static void TestHopReadKeepsReleasedSurfaceSwimmerProtected()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    Facts f = PoolJoinFacts();
+    UnitFact fish = PoolThreshfin();
+    fish.health = 400;
+    fish.maxHealth = 1000;
+    f.engagedUnits = {fish};
+    f.members[0].engaged = {fish};
+    SeedPoolFishMark(r, fish, true);
+    Tick(r, f);
+    CHECK(r.waterReleased.count(fish.guid) == 1 && r.stepReleased.count(fish.guid) == 1);
+    Facts calm = PoolJoinFacts();
+    calm.anyInCombat = false;
+    calm.leadInCombat = false;
+    calm.staleCombat = false;
+    calm.engagedUnits.clear();
+    calm.members[0].inCombat = false;
+    calm.members[0].engaged.clear();
+    calm.minHealerManaPct = 10;
+    Tick(r, calm);
+    CHECK(r.waterReleased.empty() && r.stepReleased.count(fish.guid) == 1);
+    Facts hop = calm;
+    hop.minHealerManaPct = 100;
+    hop.minHealthPct = 100;
+    hop.minManaPct = 100;
+    TortoiseBots::run::facts::HopObs h;
+    h.handle = fish.guid;
+    h.entry = fish.entry;
+    h.x = fish.x;
+    h.y = fish.y;
+    h.z = -38.3f;
+    h.distLead = 8.0f;
+    h.attackable = true;
+    h.los = true;
+    h.pathRead = true;
+    h.endX = h.x;
+    h.endY = h.y;
+    h.endZ = h.z;
+    h.pathYd = 10.0f;
+    h.straightYd = 10.0f;
+    TortoiseBots::run::facts::ReadHopUnits(hop, r, h.x, h.y, h.z, {h}, h.x, h.y, h.z);
+    CHECK(hop.hopUnits.size() == 1 && hop.hopUnits[0].maxHealth == 0);
+    Run probe = r;
+    WaterReleaseStepTick(probe, hop);
+    CHECK(probe.stepReleased.count(fish.guid) == 1);
+    Facts view;
+    CHECK(WaterReleaseView(probe, hop, view));
+    CHECK(!view.hopUnits.empty() && !view.hopUnits[0].attackable);
+    CHECK(PickPull(probe, HopUnitsAtReach(view), 0, true) == nullptr);
+    for (int i = 0; i < 6 && r.state == State::Running && r.step == 0; ++i)
+    {
+        std::string const order = Tick(r, hop);
+        CHECK(order.compare(0, 9, "pullback ") != 0 && order.compare(0, 5, "pull ") != 0);
     }
 }
 
@@ -77925,6 +78223,10 @@ int main()
     TestJoinedReleaseChangingDepthKeepsRepullProtection();
     TestReleasedSurvivorStaysOutThroughDropAndRest();
     TestSurfaceJitterKeepsTheCompletedReachWindow();
+    TestReleasedPullFactsUseEngagedRead();
+    TestOwnedWetSwimmerIsReachableDuringRest();
+    TestUnreadSurvivorKeepsProtectionDuringRest();
+    TestHopReadKeepsReleasedSurfaceSwimmerProtected();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();

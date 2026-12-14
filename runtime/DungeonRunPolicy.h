@@ -15253,9 +15253,11 @@ constexpr float kSurfaceBandYd = 1.5f; // a swimmer at the surface reads up to t
 // and the core's own "cannot reach" or evading, or AT the surface of a liquid kDeepUnitYd or more under the lead bot (in the
 // surface band on both sides of it: a unit under the surface beyond the band is the liquid path's, and with a member in the
 // water it can be swum down to). No PartyInTheWater test here: the caller proves the reach by a full window with no hp lost.
-inline bool UnitStalledOutOfReach(const Facts& f, const UnitFact& u)
+// The stalled way's place alone, without asking for an hp read: for a survivor already released, whose tick's read may
+// carry a position (a hop scan) and no health.
+inline bool UnitStalledPositionOutOfReach(const Facts& f, const UnitFact& u)
 {
-    if (u.reachesTarget || !u.maxHealth)
+    if (u.reachesTarget)
         return false;
     if (u.cannotReach || u.evading)
         return true;
@@ -15263,6 +15265,13 @@ inline bool UnitStalledOutOfReach(const Facts& f, const UnitFact& u)
         return false;
     float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
     return surface == surface && u.z >= surface - kSurfaceBandYd && u.z <= surface + kSurfaceBandYd;
+}
+
+inline bool UnitStalledOutOfReach(const Facts& f, const UnitFact& u)
+{
+    if (!u.maxHealth)
+        return false;
+    return UnitStalledPositionOutOfReach(f, u);
 }
 
 // Facts::hopUnits without the units deep under the water (UnitDeepUnderWater): a walk's hop pull never pulls them.
@@ -36634,18 +36643,19 @@ inline bool WaterReleasedUnit(const Run& r, const Facts& f, const UnitFact& u)
 }
 
 // A unit's current read stands out of the party's reach in one of the release's ways, whatever path its release took.
-inline bool WaterOutOfReachGeometry(const Facts& f, const UnitFact& u)
+// The shallow-margin way is JoinedUnitUnderWater's: a pull row's own swimmer is not the joined-unit exception.
+inline bool WaterOutOfReachGeometry(const Run& r, const Facts& f, const UnitFact& u)
 {
     if (u.reachesTarget)
         return false;
-    if (UnitStalledOutOfReach(f, u))
+    if (UnitStalledPositionOutOfReach(f, u))
         return true;
     if (!f.pointLiquidSurfaceZ)
         return false;
     float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
     if (surface != surface)
         return false;
-    return (u.z < surface && BelowPartyReach(f, u, surface)) || UnderTheShallowMargin(f, u, surface);
+    return (u.z < surface && BelowPartyReach(f, u, surface)) || JoinedUnitUnderWater(r, f, u);
 }
 
 inline UnitFact WaterReleaseFactOf(const OwnUnitFact& u)
@@ -36667,20 +36677,28 @@ inline UnitFact WaterReleaseFactOf(const OwnUnitFact& u)
 // party's reach after the combat drop ended the record. It holds no row as a survivor and is no re-pull's target.
 inline bool WaterReleasedOutOfReach(const Run& r, const Facts& f, const UnitFact& u)
 {
-    if (WaterReleasedUnit(r, f, u))
+    // A pull-list copy carries percentage hp and lacks the engaged read's flags: validate an active release against the
+    // engaged read by guid first, wherever the unit came from.
+    const UnitFact* const engaged = EngagedHostile(f, u.guid);
+    const UnitFact& now = engaged ? *engaged : u;
+    if (WaterReleasedUnit(r, f, now))
         return true;
     if (f.anyInCombat || !r.stepReleased.count(u.guid))
         return false;
-    return WaterOutOfReachGeometry(f, u);
+    return WaterOutOfReachGeometry(r, f, now);
 }
 
 inline bool WaterReleasedOutOfReach(const Run& r, const Facts& f, const OwnUnitFact& u)
 {
     if (const UnitFact* const engaged = EngagedHostile(f, u.guid))
         return WaterReleasedOutOfReach(r, f, *engaged);
-    if (f.anyInCombat || !r.stepReleased.count(u.guid) || u.state != OwnUnitState::Alive)
+    if (f.anyInCombat || !r.stepReleased.count(u.guid))
         return false;
-    return WaterOutOfReachGeometry(f, WaterReleaseFactOf(u));
+    if (u.state == OwnUnitState::Dead)
+        return false;
+    if (u.state != OwnUnitState::Alive)
+        return true; // unread: only a positive death, renewed engagement, a reachable read or a step change ends it
+    return WaterOutOfReachGeometry(r, f, WaterReleaseFactOf(u));
 }
 
 // Keeps the step's released survivors true to this tick's read: the step change clears them; a unit that re-engages
@@ -36716,7 +36734,7 @@ inline void WaterReleaseStepTick(Run& r, const Facts& f)
         }
         if (const UnitFact* const engaged = EngagedHostile(f, guid))
         {
-            if (WaterOutOfReachGeometry(f, *engaged))
+            if (WaterOutOfReachGeometry(r, f, *engaged))
             {
                 ++it;
                 continue;
@@ -36724,14 +36742,14 @@ inline void WaterReleaseStepTick(Run& r, const Facts& f)
             it = r.stepReleased.erase(it);
             continue;
         }
-        bool found = false, dead = false, outOfReach = false;
+        bool found = false, dead = false, outOfReach = false, unread = false;
         for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers, &f.hopUnits, &f.killFirst})
         {
             for (const UnitFact& u : *list)
                 if (u.guid == guid)
                 {
                     found = true;
-                    outOfReach = WaterOutOfReachGeometry(f, u);
+                    outOfReach = WaterOutOfReachGeometry(r, f, u);
                     break;
                 }
             if (found)
@@ -36742,13 +36760,15 @@ inline void WaterReleaseStepTick(Run& r, const Facts& f)
                 if (u.guid == guid)
                 {
                     found = true;
-                    if (u.state != OwnUnitState::Alive)
+                    if (u.state == OwnUnitState::Dead)
                         dead = true;
+                    else if (u.state != OwnUnitState::Alive)
+                        unread = true; // Unknown/Gone judge nothing; the survivor keeps its protection
                     else
-                        outOfReach = WaterOutOfReachGeometry(f, WaterReleaseFactOf(u));
+                        outOfReach = WaterOutOfReachGeometry(r, f, WaterReleaseFactOf(u));
                     break;
                 }
-        if (found && (dead || !outOfReach))
+        if (found && (dead || (!unread && !outOfReach)))
             it = r.stepReleased.erase(it);
         else
             ++it;
