@@ -8,6 +8,8 @@
 #include "TbBotMgr.h"
 
 #include "playerbot/LootObjectStack.h"
+#include "playerbot/GatherSpotPolicy.h"
+#include "playerbot/TravelMgr.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/policy/travel/TravelInstancePolicy.h"
@@ -325,7 +327,12 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
     // Hostile units after the distance tests, to avoid unnecessary calculations.
     if (facts.withinReach)
     {
-        std::list<Unit*> hostiles = ai->GetAllHostileNPCNonPetUnitsAroundWO(wo, 30.0f);
+        TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+        bool const arrivedGatherTrip = travelTarget &&
+            travelTarget->GetStatus() == TravelStatus::TRAVEL_STATUS_WORK &&
+            GatherTravelDestination::AsNode(travelTarget->GetDestination()) != nullptr;
+        float const hostileRadius = ai::GatherHostileCheckRadius(arrivedGatherTrip, companion);
+        std::list<Unit*> hostiles = ai->GetAllHostileNPCNonPetUnitsAroundWO(wo, hostileRadius);
         Unit* blocker = nullptr;
         if (companion)
         {

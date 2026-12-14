@@ -573,6 +573,48 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("for (std::size_t i = 0; i < count; ++i)", fp)
         self.assertNotIn("std::min(", fp)
 
+    def test_gather_trips_finish_arrival_and_gather(self):
+        # Issue #1261: gather trips keep a 5-min travel floor, flush the 1 s object cache in sight,
+        # tolerate pooled same-purpose nodes, queue the arrived node on WORK, hold RPG on WORK,
+        # and expire cleanly after WORK instead of sitting in 60 s cooldown.
+        set_status = function(MGR, "void TravelTarget::SetStatus(TravelStatus status)")
+        self.assertIn("ai::GatherTravelStatusMs(", set_status)
+        self.assertIn("GatherTravelDestination::AsNode(tDestination) != nullptr", set_status)
+
+        dest = function(MGR, "bool TravelTarget::IsDestinationActive()")
+        self.assertIn('playerContext->ClearValues("nearest game objects no los")', dest)
+        self.assertLess(dest.index('ClearValues("nearest game objects no los")'), dest.index("node->IsActiveAt("))
+
+        stands = function(HOST, "bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn)")
+        self.assertIn("PurposeMap()", stands)
+        self.assertIn("kGatherMiningPurpose | kGatherHerbalismPurpose", stands)
+
+        check = function(MGR, "void TravelTarget::CheckStatus()")
+        self.assertIn('ClearValues("travel target working")', check)
+        self.assertIn("ai::ShouldExpireGatherNodeOnInactive(", check)
+        self.assertIn("ai::GatherWorkHasActiveWork(", check)
+        self.assertIn("if (isGatherWork && wPosition && wPosition->GetMapId() == bot->GetMapId())", check)
+
+        move = (ROOT / "ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp").read_text()
+        move_exec = function(move, "bool MoveToTravelTargetAction::Execute(Event& event)")
+        self.assertIn('ai->DoSpecificAction("add gathering loot", Event("travel"), true);', move_exec)
+
+        travel = (ROOT / "ai/playerbot/strategy/actions/TravelAction.cpp").read_text()
+        travel_exec = function(travel, "bool TravelAction::Execute(Event& event)")
+        self.assertIn('return ai->DoSpecificAction("add gathering loot", Event("travel"), true);', travel_exec)
+
+        rpg = (ROOT / "ai/playerbot/strategy/actions/ChooseRpgTargetAction.cpp").read_text()
+        rpg_flight = function(rpg, "bool ChooseRpgTargetAction::TravelJourneyInFlight(PlayerbotAI* ai)")
+        self.assertIn("GatherTravelDestination::AsNode(travelTarget->GetDestination()) != nullptr", rpg_flight)
+
+        add_loot = (ROOT / "ai/playerbot/strategy/actions/AddLootAction.cpp").read_text()
+        add_gather = function(add_loot, "bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)")
+        self.assertIn("ai::GatherHostileCheckRadius(arrivedGatherTrip, companion)", add_gather)
+
+        loot = (ROOT / "ai/playerbot/strategy/actions/LootAction.cpp").read_text()
+        do_loot = function(loot, "bool OpenLootAction::DoLoot(LootObject& lootObject)")
+        self.assertIn("if (lootObject.skillId != SKILL_NONE)\n        ai->RemoveShapeshift();", do_loot)
+
 
 if __name__ == "__main__":
     unittest.main()

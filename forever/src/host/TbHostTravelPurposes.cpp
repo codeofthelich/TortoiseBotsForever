@@ -1108,10 +1108,25 @@ bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition con
 {
     if (!ai)
         return false;
+    // Pooled ores and herbs share spawn points, so a same-purpose alternate
+    // standing at `spawn` keeps the trip alive alongside the picked entry.
+    auto const& purposes = PurposeMap();
+    auto const targetIt = purposes.find(-int32(goEntry));
+    uint32_t const targetPurpose = (targetIt != purposes.end())
+        ? (targetIt->second & (kGatherMiningPurpose | kGatherHerbalismPurpose))
+        : 0;
     for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get())
     {
-        if (!guid.IsGameObject() || guid.GetEntry() != goEntry)
+        if (!guid.IsGameObject())
             continue;
+        if (guid.GetEntry() != goEntry)
+        {
+            if (!targetPurpose)
+                continue;
+            auto const otherIt = purposes.find(-int32(guid.GetEntry()));
+            if (otherIt == purposes.end() || !(otherIt->second & targetPurpose))
+                continue;
+        }
         GameObject* go = ai->GetGameObject(guid);
         if (go && NodeStandsAtSpawn(true, ai::WorldPosition(go).sqDistance2d(spawn), ai::kEmptyGatherSpotRadiusYd))
             return true;
