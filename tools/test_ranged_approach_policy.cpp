@@ -401,6 +401,70 @@ int main()
     }
 
 
+    // Out-of-LOS reach: waiting for a moving target only applies while already
+    // in sight; dead-zone floor rejects points inside minimum range; rate-limited
+    // LOS search retries up to kRangedLosMaxFailedTries (or 1 when close) before
+    // falling back to melee for hunters (never for pure casters).
+    {
+        CHECK(ai::RangedReachWaitsForTarget(true, true, true));
+        CHECK(!ai::RangedReachWaitsForTarget(true, true, false));
+
+        CHECK(ai::RangedApproachPointOutsideMinRange(P(10, 0), P(0, 0), 8.0f));
+        CHECK(!ai::RangedApproachPointOutsideMinRange(P(7.9f, 0), P(0, 0), 8.0f));
+        CHECK(ai::RangedApproachPointOutsideMinRange(P(1, 0), P(0, 0), 0.0f));
+
+        CHECK(ai::RangedLosCandidateInRange(15.0f, 8.0f, 26.0f));
+        CHECK(ai::RangedLosCandidateInRange(8.0f, 8.0f, 26.0f));
+        CHECK(!ai::RangedLosCandidateInRange(7.9f, 8.0f, 26.0f));
+        CHECK(!ai::RangedLosCandidateInRange(26.1f, 8.0f, 26.0f));
+        CHECK(ai::RangedLosCandidateInRange(2.0f, 0.0f, 26.0f));
+
+        auto const ring = ai::BuildRangedLosRingOffsets(0.0f, 4.0f);
+        // Lateral offsets (+/-pi/2) come first so peeking sideways wins ties.
+        CHECK(std::fabs(ring[0].first) < 0.01f && std::fabs(ring[0].second - 4.0f) < 0.01f);
+        CHECK(std::fabs(ring[1].first) < 0.01f && std::fabs(ring[1].second + 4.0f) < 0.01f);
+
+        ai::RangedLosSearchState state;
+        std::uint64_t const mobA = 0x1001ull;
+        std::uint64_t const mobB = 0x1002ull;
+        std::uint32_t t = 50000u;
+
+        // In LOS resets state and does nothing.
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, true, false, true, false) == ai::RangedLosStep::None);
+        // Out of LOS while already moving: hold.
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, false, true, true, false) == ai::RangedLosStep::HoldMoving);
+        // Stationary and out of LOS: search #1, then rate-limited for 1 s.
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, true, false) == ai::RangedLosStep::Search);
+        ai::NoteRangedLosSearchResult(state, mobA, t, false);
+        CHECK(state.failedTries == 1);
+        CHECK(ai::DecideRangedLosStep(state, mobA, t + 500u, false, false, true, false) == ai::RangedLosStep::HoldCooldown);
+        // Try #2 and #3 after cooldown; after 3 failed tries, hunter falls back to melee.
+        t += ai::kRangedLosSearchCooldownMs;
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, true, false) == ai::RangedLosStep::Search);
+        ai::NoteRangedLosSearchResult(state, mobA, t, false);
+        t += ai::kRangedLosSearchCooldownMs;
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, true, false) == ai::RangedLosStep::Search);
+        ai::NoteRangedLosSearchResult(state, mobA, t, false);
+        CHECK(state.failedTries == ai::kRangedLosMaxFailedTries);
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, true, false) == ai::RangedLosStep::FallbackMelee);
+
+        // Pure caster (canFallbackMelee = false) never falls back to melee; keeps rate-limited searches.
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, false, false) == ai::RangedLosStep::HoldCooldown);
+        CHECK(ai::DecideRangedLosStep(state, mobA, t + ai::kRangedLosSearchCooldownMs, false, false, false, false) == ai::RangedLosStep::Search);
+
+        // Target switch resets retry counter; close hunter target falls back after 1 failed try.
+        CHECK(ai::DecideRangedLosStep(state, mobB, t, false, false, true, true) == ai::RangedLosStep::Search);
+        CHECK(state.failedTries == 0);
+        ai::NoteRangedLosSearchResult(state, mobB, t, false);
+        CHECK(ai::DecideRangedLosStep(state, mobB, t, false, false, true, true) == ai::RangedLosStep::FallbackMelee);
+
+        // Regaining LOS clears the retry state.
+        CHECK(ai::DecideRangedLosStep(state, mobB, t + 100u, true, false, true, true) == ai::RangedLosStep::None);
+        CHECK(state.failedTries == 0 && state.targetGuid == 0);
+        std::cout << "  [PASS] out-of-LOS spot search: rate-limited, dead-zone floor, melee fallback\n";
+    }
+
+
     std::cout << "Ranged approach policy tests: OK\n";
     return 0;
 }
