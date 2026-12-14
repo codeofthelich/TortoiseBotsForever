@@ -55262,11 +55262,10 @@ static void TestStandPullOwnGroupAwayHoldsOnForever()
                            : "stand pull: patroller 11464 0x0000000000000044 never came into shot after 180 s (its formation "
                              "0x000000000000003e stayed out of sight of the stand); .bot run resume pulls it as a plain pull, or "
                              ".bot run skip"));
-        std::string const why = r.note;
         CHECK(Resume(r));
         if (k)
         {
-            // #1248: a no-walk row's resume gives the gate back: the stand waits its lap again and pauses the same way.
+            // #1248: a no-walk row's resume gives the gate back: the stand waits one lap again and pauses the same way.
             ms = 0;
             order.clear();
             while (order.empty() && r.state == State::Running && ms < kStandPullWaitMs)
@@ -55275,7 +55274,10 @@ static void TestStandPullOwnGroupAwayHoldsOnForever()
                 order = Tick(r, g);
                 ms += kTickMs;
             }
-            CHECK(order.empty() && r.state == State::Paused && r.note == why && r.pulls == 0);
+            CHECK(order.empty() && r.state == State::Paused && r.pulls == 0);
+            CHECK(r.note == "stand pull: 11464 0x0000000000000044 cannot be shot from the stand (its formation "
+                "0x000000000000003e stayed out of sight of the stand for 90 s); .bot run resume waits another lap at the stand "
+                "for it, or .bot run skip");
             continue;
         }
         for (int i = 0; i < 5 && order.empty() && r.state == State::Running; ++i)
