@@ -49959,12 +49959,12 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         DungeonPlan plan = PatrolPullPlan();
         Run r = Start(&plan, 1);
         Facts f = forever(false);
-        for (std::uint32_t i = 0; i < 89 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 179 && r.state == State::Running; ++i)
             CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Running);
         CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Paused);
-        CHECK(r.note == "stand pull: patroller " + unit + " never came into shot (29.0 yd) after 90 s; .bot run resume pulls it "
+        CHECK(r.note == "stand pull: patroller " + unit + " never came into shot (29.0 yd) after 180 s; .bot run resume pulls it "
             "as a plain pull, or .bot run skip");
         CHECK(Resume(r));
         std::uint32_t waited = 0;
@@ -50001,11 +50001,11 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         DungeonPlan plan = noWalkPlan();
         Run r = Start(&plan, 1);
         Facts f = forever(true);
-        for (std::uint32_t i = 0; i < 90 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 180 && r.state == State::Running; ++i)
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (it never came into shot (29.0 yd) or sight in "
-            "90 s); .bot run resume waits another lap at the stand for it, or .bot run skip");
+            "180 s); .bot run resume waits another lap at the stand for it, or .bot run skip");
         std::string const why = r.note;
         CHECK(Resume(r));
         CHECK(!r.standPullNoWalkAsked && r.standPullMs == 0); // #1248: the gate is back, not spent
@@ -50027,7 +50027,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         DungeonPlan plan = noWalkPlan();
         Run r = Start(&plan, 1);
         Facts f = forever(true);
-        for (std::uint32_t i = 0; i < 90 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 180 && r.state == State::Running; ++i)
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(Resume(r));
@@ -51179,7 +51179,7 @@ static void TestLongLapReviewCases()
         CHECK(order == "pullback 68" && r.state == State::Running);
         CHECK(ms >= 850000 && ms <= 850000 + 2 * kTickMs); // the lap wait, not 180 s
         CHECK(StandPullCapMs(r) == 850000);
-        // The same unit with no lap read: the fixed 180 s, as before.
+        // The same unit with no lap read: one loop with the plain-pull key on.
         Run q = Start(&plan, 1);
         Facts g = f;
         g.packNearestLeft.cycleMs = 0;
@@ -51190,7 +51190,7 @@ static void TestLongLapReviewCases()
             order = Tick(q, g);
             ms += kTickMs;
         }
-        CHECK(order == "pullback 68" && ms == 2 * kPatrolPullCycleMs + kTickMs);
+        CHECK(order == "pullback 68" && ms == kPatrolPullCycleMs + kTickMs);
     }
     // (b) A blocker whose two laps are 600 s (its lap read 500 s) holds an in-shot unit: the stand shot goes out on the tick the
     // blocker's wait and the gate's ceiling end together (an unflagged row, and a no-walk row: neither pauses nor falls back).
@@ -51291,7 +51291,7 @@ static void TestLongLapReviewCases()
             CHECK(r.state != State::Paused);
     }
     // (f) The target's allowance leaves out the time a blocker held the row: 150 s held by another patrol, then the own formation
-    // alive out of sight with its known unit (lap not read: two loops, 180 s): the pull goes out 180 s after the blocker let go.
+    // alive out of sight with its known unit (lap not read, plain-pull key on: one loop, 90 s): the pull goes out 90 s after the blocker let go.
     {
         Run r = Start(&plan, 1);
         Facts f = PatrolPullFacts(22.0f);
@@ -51314,7 +51314,7 @@ static void TestLongLapReviewCases()
             ms += kTickMs;
         }
         CHECK(order == "pullback 68" && r.state == State::Running);
-        CHECK(ms >= 2 * kPatrolPullCycleMs && ms <= 2 * kPatrolPullCycleMs + 2 * kTickMs);
+        CHECK(ms >= kPatrolPullCycleMs && ms <= kPatrolPullCycleMs + 2 * kTickMs);
     }
     // (g) A no-walk row with no stand (the move row before it is in another leg: the flag would act as off) pauses once instead of
     // pulling a visible pack plain; a resume pulls it.
@@ -55063,7 +55063,7 @@ static void TestStandPullOnTheStandIsTheStandPoint()
 // out past the band (11464 22.7 yd from the centre, outside 4 + 14.5 yd): nothing in units/residue/patrollers, the
 // read's nearest Left unit is 11464, its pack-role spawn alive. The glue's fills (Facts::standPullOwnRead/OwnAlive,
 // UnitFact::formation) make the row hold at the stand (never "pack cleared"), fire from the stand when the group comes
-// into shot with sight, and after 180 s pull 11464 where it walks; unfilled (7ba26e0f9's glue) the 60 s pack-spawns
+// into shot with sight, and after 90 s pull 11464 where it walks; unfilled (7ba26e0f9's glue) the 60 s pack-spawns
 // hold ran out and the row said "pack cleared" with the group alive.
 static Facts DmeSeq22Facts(bool filled)
 {
@@ -55214,7 +55214,8 @@ static void TestStandPullOwnGroupAwayHoldsOnForever()
         }
         CHECK(r.step == 2 && ms <= kSpawnHoldMs + 2 * kTickMs);
     }
-    // Filled: holds at the stand; never "pack cleared"; at 180 s the row's pull goes out on 11464 where it walks.
+    // Filled: holds at the stand; never "pack cleared"; at 90 s (one unread loop with the plain-pull key on) the row's pull
+    // goes out on 11464 where it walks.
     {
         Run r = Start(&plan, 1);
         Facts f = DmeSeq22Facts(true);
@@ -55233,9 +55234,9 @@ static void TestStandPullOwnGroupAwayHoldsOnForever()
         }
         CHECK(r.step == 1 && r.state == State::Running);
         CHECK(order == "pullback 68");
-        CHECK(ms == 2 * kPatrolPullCycleMs + kTickMs);
+        CHECK(ms == kPatrolPullCycleMs + kTickMs);
         CHECK(r.packRepulls == 1 && r.pulls == 1);
-        CHECK(r.note.find("did not come within sight of the stand in 180 s: pulling 11464 0x0000000000000044") != std::string::npos);
+        CHECK(r.note.find("did not come within sight of the stand in 90 s: pulling 11464 0x0000000000000044") != std::string::npos);
     }
     // #1028: with the plain-pull key off (the default) the row pauses at that point instead, naming the patroller, once; a
     // resume pulls it where it walks. A kPlanFlagStandPullNoWalk row pauses whatever the key says.
@@ -55395,8 +55396,8 @@ static void TestStandPullUnseenPointHoldsAtTheStand()
         CHECK(Tick(r, inShot) == "pullback 9");
     }
     // Nothing of the pack in shot, a unit of the own formation known out of shot (the glue's unseen read fills
-    // packNearestLeft with its formation): the bounded wait (two loops, 180 s), then the row's pull goes out on it where
-    // it walks; no pause.
+    // packNearestLeft with its formation): the bounded wait (one unread loop, 90 s, with the plain-pull key on), then
+    // the row's pull goes out on it where it walks; no pause.
     {
         Facts known = f;
         known.standPullPlainFallback = true; // the old plain pull (off: the pause, TestStandPullPausesInsteadOfAPlainPull's sibling)
@@ -55413,7 +55414,7 @@ static void TestStandPullUnseenPointHoldsAtTheStand()
             ms += kTickMs;
         }
         CHECK(r.state == State::Running && r.step == 1 && order == "pullback 68");
-        CHECK(ms == 2 * kPatrolPullCycleMs + kTickMs);
+        CHECK(ms == kPatrolPullCycleMs + kTickMs);
         CHECK(Has(r.note, "pulling 11368 0x0000000000000044 where it walks"));
     }
     // #942 r10 L1/L2 (settled: the lead's rule is that static units go to the plain pull): a static unit of the pack out of
@@ -77108,6 +77109,326 @@ static void TestRunTuningReachesDecisions()
     SetTuning(RunTuning{});
 }
 
+// A listed patroller keeps a live own formation in the read, so no away formation exists: at the ceiling the gate is spent
+// and the row goes on to its approach instead of holding at the stand for ever.
+static void TestRunTuningCeilingOnListedFormation()
+{
+    SetTuning(RunTuning{});
+    DungeonPlan p = PatrolPullPlan();
+    Run r = Start(&p, 1);
+    Facts f = PatrolPullFacts(60.0f, false);
+    f.seen = false;
+    f.units.clear();
+    f.standPatrols.clear();
+    f.packResidue.clear();
+    f.standPullPlainFallback = true;
+    f.packClearRepulls = 3;
+    f.patrollers = {PatrolUnit(68, 11368, 60.0f, 100, false)};
+    f.standPullOwnAlive = {100};
+    RunTuning tuned;
+    tuned.patrolLapMaxWaitMs = 60000;
+    SetTuning(tuned);
+    for (int i = 0; i < 70 && r.state == State::Running && r.step == 1; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullNoWalkAsked);
+    CHECK(r.standPullMs <= 61000);
+    CHECK(r.note.find("waiting at the stand for the pack to come into shot") == std::string::npos);
+    CHECK(Has(r.note, "approaching the pack") || Has(r.note, "no walkable path toward the pack"));
+    SetTuning(RunTuning{});
+}
+
+// A long wait before the first fight is no out-of-combat time after a fight-end cycle: the configured pull stall grace
+// starts at the cycle's end.
+static void TestRunTuningPullStallStartsAtFightEnd()
+{
+    SetTuning(RunTuning{});
+    RunTuning tuned;
+    tuned.pullStallMs = 30000;
+    SetTuning(tuned);
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4442}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.pulls = 10;
+    Facts f = Party(0);
+    f.seen = true;
+    UnitFact pack = Unit(42, 4442, 10);
+    pack.hostile = true;
+    pack.attackable = true;
+    pack.evading = true;
+    f.units = {pack};
+    for (int i = 0; i < 35; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0 && r.stallFightEnds == 0);
+    }
+    f.engagedRead = true;
+    f.engagedUnits = {pack};
+    f.anyInCombat = true;
+    Tick(r, f);
+    Tick(r, f);
+    f.engagedUnits.clear();
+    f.anyInCombat = false;
+    Tick(r, f);
+    CHECK(r.stallFightEnds == 1 && r.state == State::Running && r.step == 0);
+    int after = 0;
+    for (; after < 100 && r.state == State::Running && r.step == 0; ++after)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(after >= 27 && after <= 33);
+    SetTuning(RunTuning{});
+}
+
+// Bounded patrol waits and the moving walk (WalkMovingCapSec) are the step's work: the 300 s step idle cap must not
+// pause them before their own configured limits.
+static void TestRunTuningLongWaitsOutlastStepIdle()
+{
+    SetTuning(RunTuning{});
+    {
+        RunTuning tuned;
+        tuned.patrolWaitMs = 600000;
+        SetTuning(tuned);
+        DungeonPlan plan = StewardPlan(0);
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.patrollers = {Patroller(0x6b51, 4860, 34.0f, 22.0f)};
+        for (std::uint32_t i = 0; i < 601 && r.state == State::Running && r.step == 0; ++i)
+        {
+            Tick(r, f);
+            CHECK(r.state == State::Running);
+        }
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(Has(r.note, "did not come within 600 s"));
+    }
+    {
+        SetTuning(RunTuning{});
+        RunTuning tuned;
+        tuned.walkMovingCapMs = 600000;
+        SetTuning(tuned);
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 50, 0, 0), Step(PlanStepKind::Move, 100, 0, 0)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        CHECK(Tick(r, f) == "move 50.0 0.0 0.0");
+        int ticks = 0;
+        for (; ticks < 305; ++ticks)
+        {
+            f.leadY = static_cast<float>(ticks + 1) * 3.0f;
+            CHECK(Tick(r, f).empty());
+            CHECK(r.state == State::Running && r.step == 0);
+        }
+        CHECK(ticks * kTickMs > kStepIdleCapMs);
+        CHECK(r.walkMovingMs > kStepIdleCapMs);
+    }
+    SetTuning(RunTuning{});
+}
+
+// A resumed unlocated formation wait is bounded by the live hard ceiling: lowering PatrolWaitCapSec below its elapsed
+// extra wait ends it on the next tick.
+static void TestRunTuningResumedAwayWaitHonoursCeiling()
+{
+    SetTuning(RunTuning{});
+    DungeonPlan p = PatrolPullPlan();
+    Run r = Start(&p, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.clear();
+    f.standPatrols.clear();
+    f.packResidue.clear();
+    f.patrollers.clear();
+    f.seen = false;
+    f.standPullPlainFallback = false;
+    f.packClearRepulls = 3;
+    f.packNearestLeft = PatrolUnit(9, 14750, 30.0f, 300);
+    f.standPullOwnAlive = {100};
+    for (int i = 0; i < 650 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 1);
+    CHECK(Resume(r));
+    for (int i = 0; i < 70; ++i)
+    {
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+    CHECK(r.standPullAwayExtraMs == 70000);
+    RunTuning tuned;
+    tuned.patrolLapMaxWaitMs = 60000;
+    SetTuning(tuned);
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullAwayExtraMs == 70000);
+    CHECK(r.note.find("waiting at the stand for it to come round") == std::string::npos);
+    SetTuning(RunTuning{});
+}
+
+// PatrolWaitCapSec above its 1800 s default reaches the decision: a known lap's wait runs to its own 2410 s.
+static void TestRunTuningPatrolCeilingAboveDefault()
+{
+    SetTuning(RunTuning{});
+    RunTuning tuned;
+    tuned.patrolLapMaxWaitMs = 3600000;
+    SetTuning(tuned);
+    DungeonPlan p = PatrolPullPlan();
+    Run r = Start(&p, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.clear();
+    f.standPatrols.clear();
+    f.packResidue.clear();
+    f.patrollers.clear();
+    f.seen = false;
+    f.standPullPlainFallback = false;
+    f.packClearRepulls = 3;
+    f.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+    f.packNearestLeft.x = -12236.3f;
+    f.packNearestLeft.y = -1487.0f;
+    f.packNearestLeft.cycleMs = 1000000;
+    f.standPullOwnAlive = {100};
+    std::string order;
+    std::uint32_t ms = 0;
+    while (order.empty() && r.state == State::Running && r.step == 1 && ms < 2600000)
+    {
+        order = Tick(r, f);
+        ms += kTickMs;
+        if (ms == 1801000)
+            CHECK(r.state == State::Running && r.step == 1);
+    }
+    CHECK(order.empty() && r.state == State::Paused && r.step == 1);
+    CHECK(ms >= 2410000 && ms <= 2410000 + 2 * kTickMs);
+    CHECK(r.note.find("did not come within sight of the stand in 2410 s") != std::string::npos);
+    SetTuning(RunTuning{});
+}
+
+// An unread patrol lap's wait follows the selected lap count in both stand-pull gates: one loop when the plain-pull key
+// sends the row on, two when the wait ends in a pause (and one on a no-walk resume); an unlocated formation keeps two.
+static void TestRunTuningUnreadPatrolLapsFollowLaps()
+{
+    SetTuning(RunTuning{});
+    RunTuning tuned;
+    tuned.patrolPullCycleMs = 30000;
+    SetTuning(tuned);
+    DungeonPlan plan = PatrolPullPlan();
+    auto visible = [](bool fallback)
+    {
+        Facts f = PatrolPullFacts(60.0f, false);
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.stragglerPull = false;
+        f.leadShotYd = 30.0f;
+        f.standPullPlainFallback = fallback;
+        f.standPatrols.clear();
+        f.units.front().formation = 0;
+        return f;
+    };
+    // Listed patrol, the key off: two loops (60 s), then the pause.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = visible(false);
+        int ticks = 0;
+        for (; ticks < 200 && r.state == State::Running; ++ticks)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(ticks * kTickMs >= 60000 && ticks * kTickMs <= 61000);
+        CHECK(Has(r.note, "after 60 s"));
+    }
+    // Listed patrol, the key on: one loop (30 s), then the plain pull.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = visible(true);
+        for (int i = 0; i < 30; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 30 s: plain pull");
+    }
+    // A no-walk row pauses at two loops; its resume waits one loop.
+    {
+        DungeonPlan nw = PatrolPullPlan();
+        nw.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&nw, 1);
+        Facts f = visible(true);
+        for (int i = 0; i < 61 && r.state == State::Running; ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(Resume(r));
+        CHECK(StandPullResumedLap(r));
+        int ticks = 0;
+        for (; ticks < 200 && r.state == State::Running; ++ticks)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(ticks * kTickMs >= 30000 && ticks * kTickMs <= 31000);
+        CHECK(Has(r.note, "in 30 s"));
+    }
+    auto away = [](bool fallback)
+    {
+        Facts f = PatrolPullFacts(22.0f);
+        f.units.clear();
+        f.standPatrols.clear();
+        f.packResidue.clear();
+        f.patrollers.clear();
+        f.seen = false;
+        f.standPullPlainFallback = fallback;
+        f.packClearRepulls = 3;
+        f.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+        f.packNearestLeft.x = -12236.3f;
+        f.packNearestLeft.y = -1487.0f;
+        f.standPullOwnAlive = {100};
+        return f;
+    };
+    // Known away unit, the key on: one loop (30 s), then the pull of its known unit.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = away(true);
+        std::string order;
+        int ticks = 0;
+        for (; ticks < 200 && order.empty() && r.state == State::Running; ++ticks)
+            order = Tick(r, f);
+        CHECK(order == "pullback 68" && r.state == State::Running && r.step == 1);
+        CHECK(ticks * kTickMs >= 30000 && ticks * kTickMs <= 32000);
+    }
+    // Known away unit, the key off: two loops (60 s), then the pause.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = away(false);
+        int ticks = 0;
+        for (; ticks < 200 && r.state == State::Running; ++ticks)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(ticks * kTickMs >= 60000 && ticks * kTickMs <= 61000);
+        CHECK(Has(r.note, "after 60 s"));
+    }
+    // A no-walk away row waits two loops and its resume one loop again.
+    {
+        DungeonPlan nw = PatrolPullPlan();
+        nw.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&nw, 1);
+        Facts f = away(true);
+        for (int i = 0; i < 61 && r.state == State::Running; ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(Resume(r));
+        CHECK(StandPullResumedLap(r));
+        int ticks = 0;
+        for (; ticks < 200 && r.state == State::Running; ++ticks)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(ticks * kTickMs >= 30000 && ticks * kTickMs <= 31000);
+        CHECK(Has(r.note, "for 30 s"));
+    }
+    // An unlocated formation keeps its two loops even with the plain-pull key on (its resumed extra wait).
+    {
+        Run r = Start(&plan, 1);
+        Facts f = away(true);
+        f.packNearestLeft.formation = 300;
+        r.standPullMs = kStandPullWaitMs;
+        r.standPullNoWalkAsked = true;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.standPullAwayExtraMs == kTickMs);
+        CHECK(Has(r.note, "at most 60 s more"));
+    }
+    SetTuning(RunTuning{});
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -78831,6 +79152,12 @@ int main()
     TestSummonTooFarFallsBackToRouteWalk();
     TestLootTargetDecisionTable();
     TestRunTuningReachesDecisions();
+    TestRunTuningCeilingOnListedFormation();
+    TestRunTuningPullStallStartsAtFightEnd();
+    TestRunTuningLongWaitsOutlastStepIdle();
+    TestRunTuningResumedAwayWaitHonoursCeiling();
+    TestRunTuningPatrolCeilingAboveDefault();
+    TestRunTuningUnreadPatrolLapsFollowLaps();
     TestLootTargetDecisionNamedRows();
     TestLootCandidatesOfTheFacts();
     TestLootRowDecisionThroughTheRun();

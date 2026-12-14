@@ -14897,6 +14897,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     {
         // Moving on a way that leads away first (a spiral ramp): progress, within the cap.
         r.walkMovingMs += r.walkStillMs;
+        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the moving walk is the step's work, not idling
         r.walkStillMs = 0;
         r.restWalkDue = false;
         r.noMotionDue = false;
@@ -19362,6 +19363,7 @@ inline void PullStallTick(Run& r, const Facts& f, bool wiping, std::uint32_t dt)
     // A cycle is a fight that ended without a wipe: one the step's own pack engaged, or (kIdleFightEnds) one nobody
     // fought at all (an empty engaged list, or the phantom a unit's threat list holds, which #830 lets go after its
     // retry): the loop neither pack count can see.
+    bool ownEnd = false;
     if (r.stallInCombat && !f.anyInCombat && !wiping)
     {
         // A full read that found nothing fought takes the idle count even when a unit of the row's stood on the
@@ -19374,13 +19376,19 @@ inline void PullStallTick(Run& r, const Facts& f, bool wiping, std::uint32_t dt)
             ++r.stallIdleEnds;
         }
         else if (r.fightOwnEngaged)
+        {
             ++r.stallFightEnds;
+            ownEnd = true;
+        }
     }
     r.stallInCombat = f.anyInCombat;
     if (!f.anyInCombat)
     {
         r.stallIdleFight = false;
-        r.stallOutMs += dt;
+        if (ownEnd)
+            r.stallOutMs = 0;
+        if (r.stallFightEnds > 0)
+            r.stallOutMs += dt;
     }
 }
 
@@ -25924,8 +25932,7 @@ struct StandPullWaitFacts
     std::uint32_t blockerMs = 0;
     std::uint32_t capMs = kStandPullWaitMs;
     std::uint32_t extraMs = 0;
-    std::uint32_t hardCeilingMs = kPatrolLapMaxWaitMs;
-    // Another patrol holding the pull; bounded (OtherPatrolHold: straggler pull off, no plan boss) with its own wait.
+    // Another patrol holding the pull; bounded (OtherPatrolHoldFor: straggler pull off, no plan boss) with its own wait.
     bool blocked = false;
     bool blockerBounded = false;
     std::uint32_t blockerWaitMs = 0;
@@ -25949,7 +25956,7 @@ struct StandPullDecision
 inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
 {
     StandPullDecision d;
-    std::uint32_t const hardCeilingMs = std::min(f.hardCeilingMs, Tuning().patrolLapMaxWaitMs);
+    std::uint32_t const hardCeilingMs = Tuning().patrolLapMaxWaitMs;
     bool const pauses = f.noWalk || (!f.plainFallback && !f.walksNoPatrol);
     bool const blockerHolds = f.blocked && f.blockerBounded;
     bool const lapWait = f.kind != StandPullKind::Gate;
@@ -26005,8 +26012,8 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
             if (!f.resumed)
                 return ceiling ? done(StandPullVerdict::Pause, StandPullWhy::NotLocated)
                                : done(StandPullVerdict::Wait, StandPullWhy::None);
-            return f.extraMs >= d.waitMs ? done(StandPullVerdict::PlainPull, StandPullWhy::Resumed)
-                                         : done(StandPullVerdict::Wait, StandPullWhy::None);
+            return f.extraMs >= std::min(d.waitMs, hardCeilingMs) ? done(StandPullVerdict::PlainPull, StandPullWhy::Resumed)
+                                                                 : done(StandPullVerdict::Wait, StandPullWhy::None);
         case StandPullSight::InShot:
             if (!f.blocked)
                 return done(StandPullVerdict::Pull, StandPullWhy::None);
@@ -26387,6 +26394,7 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
         return false;
     }
     r.patrolWaitMs += dt;
+    r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the bounded wait is the step's work, not idling
     r.note = "waiting for the patroller " + what + (f.packClearMarginYd > 0.0f && p->spawnOwned
         ? " (outside the " + Num(s.radius) + " yd radius, spawned " + Num(p->spawnYd) + " yd from the centre; up to " +
             std::to_string(capMs / 1000) + " s)"
@@ -26601,12 +26609,33 @@ inline void ScopeStandPullFacts(Run& r, Facts& f)
     drop(f.patrollers);
 }
 
+// The read list that stands for a formation: a member listed but passed (a pull that drew no fight, #942) is no sign its
+// formation is here. Null: nothing in the read lists the formation (it is away).
+inline const char* StandPullFormationListedIn(const Run& r, const Facts& f, std::uint64_t formation)
+{
+    for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+        for (const UnitFact& u : *list)
+            if (u.formation == formation && !r.passed.count(u.guid))
+                return list == &f.units ? "units" : list == &f.packResidue ? "residue" : "patrollers";
+    return nullptr;
+}
+
+// Whether an own formation is alive out of the read (an away formation StandPullAwayWait has something to wait for).
+inline bool StandPullHasAwayFormation(const Run& r, const Facts& f)
+{
+    for (std::uint64_t formation : f.standPullOwnAlive)
+        if (formation && !StandPullFormationListedIn(r, f, formation))
+            return true;
+    return false;
+}
+
 // A stand-pull pull row whose pack has a formation alive on the map (Facts::standPullOwnAlive) that nothing in the read
 // lists (out on the far side of its loop, or walked out past the band: DME seq 22, 12-07, read 11464 22.7 yd from the
 // centre outside the 18.5 yd band and the row said "pack cleared" with the group alive): the row is not cleared, it
 // waits at the stand for the formation to come round. The wait is bounded as every hold on a stand pull's patrol is
 // (OtherPatrolHoldFor's terms, #942): with AiPlayerbot.DungeonRunStragglerPull off and no plan boss among the row's
-// entries, two patrol loops (kPatrolPullCycleMs x2, 180 s), then the row's pull goes out on the formation's unit the
+// entries, the formation's lap (one loop with the plain-pull key on, two when the wait ends in a pause; two unread when
+// no unit of it is known and none is located), then the row's pull goes out on the formation's unit the
 // read knows (Facts::packNearestLeft of that formation, pulled where it walks as StepFightHoldTick re-pulls a survivor,
 // bounded by AiPlayerbot.DungeonRunPackClearRepulls, then a pause naming it). No unit of it known, a boss row, or
 // straggler pull on: the stand pull's own 600 s, then a pause once. A row never counts its pack cleared while the wait
@@ -26625,7 +26654,6 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     // A member listed but passed (a pull that drew no fight, #942) is no sign its formation is here: it does not count as
     // listed. Every other member in the read counts, closed or not (out of reach, given up on as residue, not hostile or
     // not attackable): it stands in the read, so its formation is no away formation to wait for.
-    auto openIn = [&](const UnitFact& u) { return !r.passed.count(u.guid); };
     // The formation to wait for: the first alive one nothing in the read lists, the one the read knows a unit of first.
     std::uint64_t away = 0;
     std::string why = "own alive " + std::to_string(f.standPullOwnAlive.size());
@@ -26633,11 +26661,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     {
         if (!formation)
             continue;
-        const char* listedIn = nullptr;
-        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
-            for (const UnitFact& u : *list)
-                if (!listedIn && u.formation == formation && openIn(u))
-                    listedIn = list == &f.units ? "units" : list == &f.packResidue ? "residue" : "patrollers";
+        const char* listedIn = StandPullFormationListedIn(r, f, formation);
         if (listedIn)
         {
             why += "; " + GuidArg(formation) + " listed (" + listedIn + ")";
@@ -26682,8 +26706,8 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
         sf.sight = known ? StandPullSight::Located : StandPullSight::Unlocated;
         sf.kind = bounded ? StandPullKind::Lap : StandPullKind::Gate;
         sf.lapMs = known ? known->cycleMs : 0u;
-        sf.laps = StandPullWaitEndsInPause(f, s) && !StandPullResumedLap(r) ? 2u : 1u;
-        sf.unreadWaitMs = std::min(2 * Tuning().patrolPullCycleMs, kStandPullWaitMs);
+        sf.laps = (!known || StandPullWaitEndsInPause(f, s)) && !StandPullResumedLap(r) ? 2u : 1u;
+        sf.unreadWaitMs = std::min(sf.laps * Tuning().patrolPullCycleMs, kStandPullWaitMs);
         sf.rowTimeoutMs = StandPullRowTimeoutMs(s);
         sf.rowMs = r.standPullMs;
         sf.otherMs = r.standPullOtherMs;
@@ -26991,8 +27015,10 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         // A Pull falls through to the gate below (an unanswered row's unit in shot is shot, never paused); a plain pull or
         // a resumed row's spent gate is off, as its answer promised: the next pull is the plain pull.
         // An own formation still alive out of sight owns the rest of the wait (StandPullAwayWait): its pause or known
-        // unit must not become the plain pull this gate decision would answer.
-        if (verdict.verdict == StandPullVerdict::PlainPull && !r.standPullNoWalkAsked && f.standPullOwnAlive.empty())
+        // unit must not become the plain pull this gate decision would answer. A formation the read lists is no away
+        // formation: the gate is spent and the row goes on to its plain pull or approach.
+        if (verdict.verdict == StandPullVerdict::PlainPull && !r.standPullNoWalkAsked &&
+            !StandPullHasAwayFormation(r, f))
             MarkStandPullSpent(r);
         if (verdict.verdict != StandPullVerdict::Pull || r.standPullNoWalkAsked)
             return nullptr;
@@ -27389,7 +27415,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     sf.kind = canPull ? StandPullKind::Straggler : plainAfterLoop ? StandPullKind::Lap : StandPullKind::Gate;
     sf.lapMs = pick->cycleMs;
     sf.laps = sf.kind == StandPullKind::Lap && StandPullWaitEndsInPause(f, &s) && !StandPullResumedLap(r) ? 2u : 1u;
-    sf.unreadWaitMs = std::min(Tuning().patrolPullCycleMs, kStandPullWaitMs);
+    sf.unreadWaitMs = std::min(sf.laps * Tuning().patrolPullCycleMs, kStandPullWaitMs);
     sf.rowTimeoutMs = StandPullRowTimeoutMs(&s);
     sf.rowMs = r.standPullMs;
     sf.otherMs = r.standPullOtherMs;
