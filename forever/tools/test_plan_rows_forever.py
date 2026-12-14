@@ -6364,6 +6364,7 @@ BFD_GROUP8_PLAIN_POINT = (-838.000, -106.800, -25.790)     # leg 5 seq 14 (rest)
 BFD_GROUP8_PLAIN_PULL = (-846.980, -124.270, -25.790)      # leg 5 seq 16: group 8's row, the old stand pull's point
 BFD_GROUP8_PLAIN_UNIT = (4813, -846.982, -124.266, -25.787)
 BFD_GROUP8_PLAIN_SHIFT = 1
+BFD_LEG5_CORRIDOR_SHIFT = 2
 BFD_GROUP8_PLAIN_REST_COMMENT = ('full rest at the group 8 waiting point before its plain pull: the stand sees no Shadowmage '
                                  '(GM probe; bfd-s15-1755 step 344), so the tank opens from where it has sight')
 BFD_GROUP8_PLAIN_STAND_COMMENT = ('waiting point for pull group 8: 1.5 yd north of the group 7 spot, 25.4 yd from the wandering '
@@ -6377,8 +6378,15 @@ BFD_GROUP8_PLAIN_LANE_YD = 41.0
 
 
 def bfd_group8_plain_shift(key):
-    """Where a row of the plan WITHOUT the file sits with it: leg 5 seq 14 and up move one up."""
-    return (key[0], key[1] + BFD_GROUP8_PLAIN_SHIFT if key[0] == 5 and key[1] >= 14 else key[1]) + tuple(key[2:])
+    """Where a row of the plan WITHOUT the file sits with it and the later leg 5 corridor file: leg 5 seq 14 and up move one up
+    here, then seq 6 and up move two more there (the rest and the corridor stand are inserted at 6 and 7)."""
+    leg, seq = key[0], key[1]
+    if leg == 5:
+        if seq >= 14:
+            seq += BFD_GROUP8_PLAIN_SHIFT
+        if seq >= 6:
+            seq += BFD_LEG5_CORRIDOR_SHIFT
+    return (leg, seq) + tuple(key[2:])
 
 
 def test_blackfathom_group8_plain_pull():
