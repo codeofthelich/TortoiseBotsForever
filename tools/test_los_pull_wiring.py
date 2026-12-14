@@ -67,7 +67,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run)", lift)
         self.assertIn("runRec->leader == bot->GetGUID()", lift)
         # ... but only once the lift is due (a fight with a mob on a party member): not on every tick of a held bot
-        self.assertGreater(lift.index("LosPullKeepsHold"), lift.index("run::RunHoldLifted("))
+        self.assertGreater(lift.index("LosPullKeepsHold"), lift.index("run::RunHoldLifted"))
         self.assertEqual(lift.count("RunOf(bot)"), 1)
         resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
         deferred = resume.index("if (found->second.losSerial != 0)")
