@@ -52172,10 +52172,9 @@ static void TestPlainPullClearedByTheGateHoldsWhenTheWayRefills()
     CHECK(Has(r.note, "waits: patrol 11368 0x0000000000000014 of another patrol stands"));
     CHECK(Has(r.note, "again"));
     held.standPatrols.clear();
-    std::uint32_t waited = 0;
-    order = TickUntilOrder(r, held, 20 * kTickMs, waited);
-    CHECK(!order.empty());
+    CHECK(Tick(r, held).empty()); // the way clear: the plain pull's firing stand is read for it
     CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.shotStandFor == 9 && r.note.find("patrol pull") == std::string::npos);
 }
 
 // The row's param sets the clearance (25 yd): another patrol 30 yd off no longer holds the pull; past the 60 yd
