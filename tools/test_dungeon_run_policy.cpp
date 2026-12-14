@@ -51057,7 +51057,7 @@ static void TestPatrolPauseNamesThePathOverAStepOffBlocker()
     CHECK(r.state == State::Running && r.step == 1);
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Paused && r.step == 1);
-    CHECK(r.note == "patrol pull: patrol 11368 0x0000000000000014 stayed within 30.0 yd of the pull's way for 180 s: pull it, "
+    CHECK(r.note == "patrol pull: patrol 11368 0x0000000000000015 stayed within 30.0 yd of the pull's way for 180 s: pull it, "
         "then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
 }
 
@@ -51084,6 +51084,9 @@ static void TestStandPullWipeReturnRestartsTheHold()
     for (std::uint32_t i = 0; i < 170000 / kTickMs; ++i)
         CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Running && r.standPullMs == 170000);
+    for (std::uint32_t i = 0; i < (180000 - 170000) / kTickMs - 1; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.standPullMs == 179000);
     CHECK(Tick(r, f).empty()); // 180 s of the new wait: the hold is spent, the way is not clear: the pause
     CHECK(r.state == State::Paused && r.step == 1);
     CHECK(r.note.find("stayed within 30.0 yd of the pull's way for 180 s") != std::string::npos);

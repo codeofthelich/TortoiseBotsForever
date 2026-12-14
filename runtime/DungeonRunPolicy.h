@@ -27477,6 +27477,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         }
         if (decision.verdict == StandPullVerdict::Pause)
         {
+            // The wait the row ran out on, read before MarkStandPullSpent moves the clock to the step's cap: the pause line
+            // says the hold it waited, never the cap the spend sets.
+            std::uint32_t const rowMs = r.standPullMs;
             MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
             if (!hold.bounded)
                 Pause(r, "patrol pull: the units that walk no patrol could not be pulled with no other patrol within " +
@@ -27490,9 +27493,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                         "the units that walk no patrol cannot be pulled while it " +
                             (onPath ? "stayed within " + Num(kStandPullPathClearYd) + " yd of the pull's way for "
                                     : "stayed by the step-off point for ") +
-                            std::to_string(r.standPullMs / 1000) + " s"));
+                            std::to_string(rowMs / 1000) + " s"));
                 else
-                    Pause(r, StandPullPathNeverClearLine(*other, r.standPullMs, otherPathYd >= 0.0f));
+                    Pause(r, StandPullPathNeverClearLine(*other, rowMs, otherPathYd >= 0.0f));
             }
             else if (StandPullNoWalk(s))
                 Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
@@ -27707,6 +27710,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                         break;
                 }
             }
+            // The wait the row ran out on, read before MarkStandPullSpent moves the clock to the step's cap: the pause line
+            // says the hold it waited, never the cap the spend sets.
+            std::uint32_t const rowMs = r.standPullMs;
             MarkStandPullSpent(r);
             if (decision.why == StandPullWhy::PathNeverClear)
             {
@@ -27718,9 +27724,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     Pause(r, StandPullCannotShootLine(what, "patrol " + std::to_string(other->entry) + " " +
                         GuidArg(other->guid) + (onPath ? " stayed within " + Num(kStandPullPathClearYd) + " yd of the pull's way for "
                                                        : " stayed by the step-off point for ") +
-                        std::to_string(r.standPullMs / 1000) + " s"));
+                        std::to_string(rowMs / 1000) + " s"));
                 else
-                    Pause(r, StandPullPathNeverClearLine(*other, r.standPullMs, otherPathYd >= 0.0f));
+                    Pause(r, StandPullPathNeverClearLine(*other, rowMs, otherPathYd >= 0.0f));
             }
             else if (decision.why == StandPullWhy::Ceiling)
             {

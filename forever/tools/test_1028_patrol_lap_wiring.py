@@ -110,11 +110,12 @@ class PlainFallbackKey(unittest.TestCase):
         held = block(policy, "StandPullWaitFacts sf;\n        sf.sight = StandPullSight::InSight", "StandPullDecision const decision")
         self.assertIn("sf.blockerNearPath = otherNearPath;", held)
         # The blocker scan reports ANY patrol on the pull's way or by the step-off point, not only the one it returns,
-        # and the one it returns is a patrol on the way when one stands there (the wait and the pause name it).
+        # and the one it returns is ranked: the pull's way first, then the step-off point, then the nearest (the wait and
+        # the pause name the patrol on the way).
         scan = block(policy, "inline const UnitFact* StandPullOtherPatrol(", "// The gate's automatic plain release read the pull's way")
         self.assertIn("if (nearPath || nearStepOff)", scan)
         self.assertIn("anyNearPath = true;", scan)
-        self.assertLess(scan.index("anyNearPath = true;"), scan.index("// On the way first"))
+        self.assertLess(scan.index("anyNearPath = true;"), scan.index("int const rank = nearPath ? 3"))
         # The gate's own plain release is read again at the dispatch, never a pull into another patrol.
         self.assertIn("if (StandPullPlainHoldTick(r, f, *pick))", policy)
         # A bounded blocker's hold is one obstacle, one clock (the row's other-patrol time), and the release waits for the
