@@ -11,14 +11,18 @@
 
 using namespace ai;
 
+float LiftRideMultiplier::GetValue(Action* action)
+{
+    // A lift ride owns the bot until it steps off: nothing else may act meanwhile.
+    if (action && ai::LiftRideVetoesAction(MoveToTravelTargetAction::RidingLift(ai),
+            dynamic_cast<MoveToTravelTargetAction*>(action) != nullptr))
+        return 0.0f;
+    return 1.0f;
+}
+
 float TravelActionMultiplier::GetValue(Action* action)
 {
     if (action == NULL) return 1.0f;
-
-    // A lift ride owns the bot until it steps off: nothing else may act meanwhile.
-    if (ai::LiftRideVetoesAction(MoveToTravelTargetAction::RidingLift(ai),
-            dynamic_cast<MoveToTravelTargetAction*>(action) != nullptr))
-        return 0.0f;
 
     std::string name = action->GetName();
     // Only travel requests are vetoed here; every other action leaves at once.
@@ -104,6 +108,7 @@ float TravelActionMultiplier::GetValue(Action* action)
 
 void TravelStrategy::InitNonCombatMultipliers(std::list<Multiplier*>& multipliers)
 {
+    multipliers.push_back(new LiftRideMultiplier(ai));
     multipliers.push_back(new TravelActionMultiplier(ai));
 }
 
