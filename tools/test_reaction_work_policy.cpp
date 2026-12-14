@@ -1,6 +1,7 @@
 // Standalone regression test for the reaction pass gate
 // (runtime/ReactionWorkPolicy.h): a queued chat command forces the pass even
-// for a masterless, idle bot.
+// for a masterless, idle bot; a bot out of combat itself runs it when a party
+// member near it is fighting (the group fight rule).
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_reaction_work_policy.cpp -o /tmp/test_reaction_work
@@ -40,6 +41,16 @@ int main()
     CHECK(BossTacticsReactionPass(false, true));
     CHECK(BossTacticsReactionPass(true, true));
     CHECK(!BossTacticsReactionPass(false, false));
+
+    // A bot out of combat itself runs the reaction pass when a party member near it is in a real fight, even at full health
+    // and mana with no follow motion and nobody on it (the Dire Maul mage idle 4 yd from the fighting healer; the Dire Maul
+    // West tank on a body pull). A bot in combat or dead is left to the other clauses, and an idle party with nobody fighting
+    // may still skip.
+    CHECK(GroupFightReactionPass(false, true, true));
+    CHECK(!GroupFightReactionPass(false, true, false));
+    CHECK(!GroupFightReactionPass(true, true, true));
+    CHECK(!GroupFightReactionPass(true, true, false));
+    CHECK(!GroupFightReactionPass(false, false, true));
 
     std::printf("test_reaction_work_policy: %d checks passed\n", checks);
     return 0;

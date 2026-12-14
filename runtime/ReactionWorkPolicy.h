@@ -31,4 +31,13 @@ inline bool BossTacticsReactionPass(bool inCombat, bool groupAttackers)
     return inCombat || groupAttackers;
 }
 
+// True when a bot that is out of combat itself must run the reaction pass because a party member near it is in a real fight:
+// "combat start" (the group-wide "has attackers") is a reaction trigger only, so a member at full health and mana, with no
+// follow motion and nobody on it, never joined its party's fight (Dire Maul North 2026-12-14: a mage idle 132 s, 4 yd from the
+// fighting healer; Dire Maul West: the tank on a body pull). A bot in combat, or dead, is left to the other clauses.
+inline bool GroupFightReactionPass(bool inCombatState, bool alive, bool memberNearFighting)
+{
+    return !inCombatState && alive && memberNearFighting;
+}
+
 } // namespace TortoiseBots

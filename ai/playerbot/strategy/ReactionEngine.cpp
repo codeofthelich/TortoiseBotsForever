@@ -52,7 +52,8 @@ bool ReactionEngine::FindReaction(bool isStunned)
     // Steady-state fast path: with no live master, no transition, full
     // health/mana, no aura, no victim and no follow motion, the only
     // triggers that can still fire are the chat/packet commands (which need
-    // a queued ExternalEvent, drained below) and the cell-grid hazard scan.
+    // a queued ExternalEvent, drained below), the cell-grid hazard scan, or a
+    // party member near the bot fighting (GroupFightReactionPass).
     // Skip the fan-out there; the delay bookkeeping in Update still runs.
     if (!HasReactionWork())
         return false;
@@ -374,6 +375,11 @@ bool ReactionEngine::HasReactionWork() const
     // Group attackers arrive before the core combat flag flips: a member
     // under attack must still run "combat start" this tick.
     if (!bot->getAttackers().empty())
+        return true;
+    // A party member near the bot is fighting: run the pass so "combat start" can read the group's attackers (the clause above
+    // only sees the bot's own). Cheap: a walk over the live group members, no grid scan.
+    if (TortoiseBots::GroupFightReactionPass(ai->IsStateActive(BotState::BOT_STATE_COMBAT), bot->IsAlive(),
+            ai->IsGroupMemberNearInCombat()))
         return true;
     if (!ai->IsStateActive(BotState::BOT_STATE_DEAD) != bot->IsAlive())
         return true;
