@@ -1080,12 +1080,11 @@ static bool MayRideLift(PlayerbotAI* ai, Player* bot)
     if (ai::TbTravelAllowsLift(travelTarget && travelTarget->IsTbPinned(),
             bot->IsAlive(), bot->IsInCombat(), bot->IsInFlight(), bot->IsBeingTeleported(), bot->GetTransport() != nullptr))
         return true;
-    if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->GetTransport())
-        return false;
-    // Any bot travelling on its own rides: a free-logged bot limited to pool and alt bots walked
-    // off the Ruins toward its next Undercity errand and slid or hopped down the hub instead.
-    return !ai->HasRealPlayerMaster() &&
-        !TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
+    // Every bot that walks a travel leg rides: pool, alt, free, hired and player-led bots alike.
+    // Limited to some kinds of bot, the rest walked off the Ruins toward an Undercity errand and
+    // slid or hopped down the hub instead (a bot following its master boards with him instead,
+    // MovementAction::FollowOnTransport).
+    return !(!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->GetTransport());
 }
 
 static std::string LiftLogPos(WorldPosition const& pos)
