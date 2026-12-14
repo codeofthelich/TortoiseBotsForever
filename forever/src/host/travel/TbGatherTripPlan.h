@@ -260,6 +260,13 @@ inline bool ReaskAfterAreaFill(bool answer, std::size_t areaKeysRead)
     return !answer && areaKeysRead > 0;
 }
 
+// Only a held result that does not re-ask is kept for kGatherProbeTtlMs. A result dropped because the bot moved off
+// the origin, and a held result that re-asks after area keys were read, both start the search backoff.
+inline bool CollectedResultKept(bool held, bool reaskAfterAreaFill)
+{
+    return held && !reaskAfterAreaFill;
+}
+
 // The `limit` nearest of `items` (by `distanceOf`), nearest first, ties in their given order. The worker prepares the
 // collection's walk with it (review of 64145bd1f, medium 3: the bot's thread no longer flattens the whole result).
 template <typename T, typename Distance>

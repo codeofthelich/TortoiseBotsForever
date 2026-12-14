@@ -1418,11 +1418,11 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
             slot.answer = answer;
             // A result from here stands kGatherProbeTtlMs, nodes or none (no search every tick for a bot with no node);
             // one asked from elsewhere is dropped and the next ask searches again, and so is one whose collection read
-            // area keys its search lacked (ReaskAfterAreaFill). A dropped result starts the search backoff rather than
-            // re-launching on the next 5 s ask.
-            long long const backoffUntilMs = held ? 0 : nowMs + kGatherSearchBackoffMs;
-            slot.answeredMs = held && !ReaskAfterAreaFill(answer, areaKeysRead) ? nowMs : 0;
-            slot.retryAfterMs = backoffUntilMs;
+            // area keys its search lacked (ReaskAfterAreaFill). Either dropped result starts the search backoff rather
+            // than re-launching on the next 5 s ask.
+            bool const answerKept = CollectedResultKept(held, ReaskAfterAreaFill(answer, areaKeysRead));
+            slot.answeredMs = answerKept ? nowMs : 0;
+            slot.retryAfterMs = answerKept ? 0 : nowMs + kGatherSearchBackoffMs;
             std::size_t found = 0;
             for (auto const& [partition, points] : result.found)
                 found += points.size();

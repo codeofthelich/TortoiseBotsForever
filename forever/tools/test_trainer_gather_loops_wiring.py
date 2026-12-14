@@ -17,6 +17,7 @@ TRAVEL = (ROOT / "forever/src/host/TbHostTravelPurposes.cpp").read_text()
 PLAN = (ROOT / "forever/src/host/travel/TbGatherTripPlan.h").read_text()
 RPG_TRIGGERS = (ROOT / "ai/playerbot/strategy/triggers/RpgTriggers.cpp").read_text()
 TRAINER_ACTION = (ROOT / "ai/playerbot/strategy/actions/TrainerAction.cpp").read_text()
+DOWNTIME = (ROOT / "forever/src/host/TbHostDowntime.cpp").read_text()
 
 
 def function(text, signature):
@@ -75,10 +76,18 @@ class TrainerGatherLoopsWiring(unittest.TestCase):
         self.assertIn("bool const backoffActive = slot.retryAfterMs > nowMs;", need)
         self.assertIn("collectAllowed, backoffActive))", need)
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
-        self.assertIn("long long const backoffUntilMs = held ? 0 : nowMs + kGatherSearchBackoffMs;", collect)
-        self.assertIn("slot.retryAfterMs = backoffUntilMs;", collect)
+        self.assertIn("bool const answerKept = CollectedResultKept(held, ReaskAfterAreaFill(answer, areaKeysRead));", collect)
+        self.assertIn("slot.retryAfterMs = answerKept ? 0 : nowMs + kGatherSearchBackoffMs;", collect)
+        kept = function(PLAN, "inline bool CollectedResultKept(")
+        self.assertIn("return held && !reaskAfterAreaFill;", kept)
         launch = need[need.index("case ProbeStep::Launch:"):need.index("case ProbeStep::UseAnswer:")]
         self.assertIn("slot.retryAfterMs = 0;", launch)
+
+    def test_downtime_trainer_need_skips_remembered_refusals(self):
+        need = function(DOWNTIME, "bool TrainerNeeded(Player* bot)")
+        self.assertIn("if (town::TrainerSpellRefusalRemembered(bot, spawn.entry, spell.SpellId))", need)
+        self.assertLess(need.index("TrainerSpellRefusalRemembered"), need.index("CanTeachTrainerSpellFor"))
+        self.assertIn("town::CanTeachTrainerSpell(bot, trainer, spell, discount)", DOWNTIME)
 
     def test_follower_in_a_dungeon_runs_no_trainer_errand(self):
         # Automatic trainer errands are blocked for a bot with a real player master inside a dungeon or raid, matching
