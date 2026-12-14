@@ -36,22 +36,42 @@ bool PointSeesPoint(Player* bot, float x, float y, float z, float px, float py, 
     return bot->GetMap() && IsInLineOfSightCompat(bot->GetMap(), x, y, z + h, px, py, pz + h);
 }
 
-static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid);
+// dmn-r9c: one idle unit of the support walk's read: a live hostile nobody has pulled (no victim), with the range it wakes on the
+// member; 0 when the unit is not one. Same read as the path walk's own idle-pack step-back (possible targets no los: around a
+// corner the next pack has no sight line to the member yet).
+static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid)
+{
+    Unit* const unit = ai->GetUnit(guid);
+    if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit))
+        return 0.0f;
+    Creature* const creature = unit->ToCreature();
+    if (!creature)
+        return 0.0f;
+    // Only a creature the core wakes on a walk has a waking range: MoveInLineOfSight starts it for REACT_AGGRESSIVE alone, and
+    // CanStartAttack never starts a neutral-to-all one (a defensive guard or a critter beside the road is no pack to keep clear of).
+    if (!creature->HasReactState(REACT_AGGRESSIVE) || creature->IsNeutralToAll())
+        return 0.0f;
+    // dmn-r11 (Opus F1): idle is no victim, not in combat, not crowd-controlled by us (the pull's sheep / sap beside the stand), not
+    // evading. The cheap reads come first; the aura lookups of the crowd-control read only for a unit that passed them.
+    if (!ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(), false, creature->IsInEvadeMode()) ||
+        !ai::StandLeashUnitIsIdle(false, false, ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), false))
+        return 0.0f;
+    // The core's own waking range against this member, never GetAttackDistance alone: CanStartAttack measures edge to edge
+    // (PullAggroEstimatePolicy.h AggroWakeRangeYd), so a guard that stops at the attack distance approves a walk the pack wakes on.
+    return ai::AggroWakeRangeYd(creature->GetAttackDistance(bot), creature->m_CombatDistance, creature->GetCombatReach(),
+        bot->GetCombatReach());
+}
 
 // Whether `target` stands inside an idle unit's waking range plus kStandPullIdlePackMarginYd (StandPullTargetNearIdlePack): a walk
 // toward it wakes the pack beside it. The read is the support walk's own (possible targets no los), every idle unit of it but the
-// target itself; the pack list lives on the stack, so no bot carries it between ticks.
+// target itself, asked one by one until one covers it: no fixed number of units is read (the dangerous one need not come first).
 bool StandPullTargetNearIdlePackRead(PlayerbotAI* ai, Player* bot, Unit* target)
 {
     if (!ai || !ai->GetAiObjectContext() || !target || !target->IsInWorld())
         return false;
-    constexpr std::size_t kRead = 32;
-    ai::StandPullIdlePack packs[kRead];
-    std::size_t count = 0;
+    float const tx = target->GetPositionX(), ty = target->GetPositionY(), tz = target->GetPositionZ();
     for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
     {
-        if (count >= kRead)
-            break;
         if (guid == target->GetGUID())
             continue;
         float const radius = StandPullIdlePackRadius(ai, bot, guid);
@@ -60,9 +80,11 @@ bool StandPullTargetNearIdlePackRead(PlayerbotAI* ai, Player* bot, Unit* target)
         Unit* const unit = ai->GetUnit(guid);
         if (!unit)
             continue;
-        packs[count++] = ai::StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius, unit->GetPositionZ()};
+        ai::StandPullIdlePack const pack{unit->GetPositionX(), unit->GetPositionY(), radius, unit->GetPositionZ()};
+        if (ai::StandPullTargetNearIdlePack(tx, ty, tz, &pack, 1))
+            return true;
     }
-    return ai::StandPullTargetNearIdlePack(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), packs, count);
+    return false;
 }
 
 // The tank's reach toward `target` under the leash (StandPullTankReach: a unit past the chase edge that is on nobody else, for
@@ -411,28 +433,6 @@ bool ai::StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot)
         return false;
     return StandPullHealerPassesWait(leash, tankFighting, PlayerbotAI::IsHeal(bot, true),
         StandPullHealerAct::Support);
-}
-
-// dmn-r9c: one idle unit of the support walk's read: a live hostile nobody has pulled (no victim), with the range it wakes on the
-// member; 0 when the unit is not one. Same read as the path walk's own idle-pack step-back (possible targets no los: around a
-// corner the next pack has no sight line to the member yet).
-static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid)
-{
-    Unit* const unit = ai->GetUnit(guid);
-    if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit))
-        return 0.0f;
-    Creature* const creature = unit->ToCreature();
-    if (!creature)
-        return 0.0f;
-    // dmn-r11 (Opus F1): idle is no victim, not in combat, not crowd-controlled by us (the pull's sheep / sap beside the stand), not
-    // evading. The cheap reads come first; the aura lookups of the crowd-control read only for a unit that passed them.
-    if (!ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(), false, creature->IsInEvadeMode()) ||
-        !ai::StandLeashUnitIsIdle(false, false, ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), false))
-        return 0.0f;
-    // The core's own waking range against this member, never GetAttackDistance alone: CanStartAttack measures edge to edge
-    // (PullAggroEstimatePolicy.h AggroWakeRangeYd), so a guard that stops at the attack distance approves a walk the pack wakes on.
-    return ai::AggroWakeRangeYd(creature->GetAttackDistance(bot), creature->m_CombatDistance, creature->GetCombatReach(),
-        bot->GetCombatReach());
 }
 
 // ---- dmn-r10: the ONE stand-leash movement policy's glue (StandPullLeashPolicy.h StandLeashJudgeMove) ----------------------------------

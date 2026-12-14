@@ -118,6 +118,13 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
                       body(REACH, "bool StandPullTargetNearIdlePackRead("))
         self.assertIn("if (guid == target->GetGUID())", body(REACH, "bool StandPullTargetNearIdlePackRead("))
+        # No fixed number of units is read: the one covering the target need not come first (the same rule the route scan keeps).
+        scan = body(REACH, "bool StandPullTargetNearIdlePackRead(")
+        self.assertNotIn("count >=", scan)
+        self.assertNotIn("packs[", scan)
+        # Only a creature the core wakes by proximity has a waking range: a passive or neutral one cannot start the fight.
+        radius = body(REACH, "static float StandPullIdlePackRadius(", "\n}\n")
+        self.assertIn("!creature->HasReactState(REACT_AGGRESSIVE) || creature->IsNeutralToAll()", radius)
 
     def test_party_attackers_carry_their_real_health(self):
         # #949 review L1: the give-up's hp sum reads them.
