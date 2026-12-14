@@ -54,7 +54,7 @@ class MeleeFacingWiringTest(unittest.TestCase):
             init,
             re.compile(
                 r'"not facing target"\s*,\s*'
-                r'NextAction::array\(0,\s*new NextAction\("set facing", ACTION_NORMAL \+ 7\), NULL\)',
+                r'NextAction::array\(0,\s*new NextAction\("set facing", ACTION_NORMAL - 2\), NULL\)',
                 re.DOTALL,
             ),
         )
@@ -117,6 +117,10 @@ class MeleeFacingWiringTest(unittest.TestCase):
         self.assertIn("bot->IsWithinMeleeRange(target)", active)
         self.assertIn("bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING)", active)
         self.assertIn("bot->GetVictim() == target", active)
+        self.assertIn("bot->IsNonMeleeSpellCast(false)", active)
+        self.assertIn("bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL)", active)
+        self.assertIn("bot->IsStopped()", active)
+        self.assertIn("bot->movespline && !bot->movespline->Finalized()", active)
         self.assertIn("melee_facing::NeedsTurn(", active)
         self.assertIn('AI_VALUE2(bool, "facing", "current target")', active)
 
@@ -128,9 +132,17 @@ class MeleeFacingWiringTest(unittest.TestCase):
         self.assertIn("bot->IsWithinMeleeRange(target)", useful)
         self.assertIn("bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING)", useful)
         self.assertIn("bot->GetVictim() == target", useful)
+        self.assertIn("bot->IsNonMeleeSpellCast(false)", useful)
+        self.assertIn("bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL)", useful)
+        self.assertIn("bot->IsStopped()", useful)
+        self.assertIn("bot->movespline && !bot->movespline->Finalized()", useful)
         self.assertIn("melee_facing::NeedsTurn(", useful)
         execute = body(MOVEMENT_CPP, "bool SetFacingTargetAction::Execute(Event& event)")
-        self.assertIn("sServerFacade.SetFacingTo(bot, target);", execute)
+        self.assertIn("sServerFacade.SetFacingTo(bot, target, true);", execute)
+        self.assertIn("bot->IsNonMeleeSpellCast(false)", execute)
+        self.assertIn("bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL)", execute)
+        self.assertIn("!bot->IsStopped()", execute)
+        self.assertIn("bot->movespline && !bot->movespline->Finalized()", execute)
         for movement in ("MoveTo(", "MoveChase(", "MoveFollow(", "MovePoint("):
             self.assertNotIn(movement, execute)
 
@@ -147,6 +159,8 @@ class MeleeFacingWiringTest(unittest.TestCase):
         self.assertIn("set facing", DOCS)
         self.assertIn("ClassStrategy", DOCS)
         self.assertIn("hunter in its `close` mode", DOCS)
+        self.assertIn("not casting or channeling", DOCS)
+        self.assertIn("forced instant orientation", DOCS)
         self.assertIn("tank face away", DOCS)
         self.assertNotIn("does not itself rotate the tank", DOCS)
 

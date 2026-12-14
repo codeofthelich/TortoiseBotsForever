@@ -6386,8 +6386,13 @@ bool SetFacingTargetAction::Execute(Event& event)
 
     if (bot->IsInFlight())
         return true;
+    if (bot->IsNonMeleeSpellCast(false) ||
+        bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr ||
+        !bot->IsStopped() ||
+        (bot->movespline && !bot->movespline->Finalized()))
+        return false;
 
-    sServerFacade.SetFacingTo(bot, target);
+    sServerFacade.SetFacingTo(bot, target, true);
     //SetDuration(sPlayerbotAIConfig.globalCoolDown);
     return true;
 }
@@ -6398,8 +6403,12 @@ bool SetFacingTargetAction::isUseful()
     if (!target)
         return false;
     bool const autoAttacking = bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING) && bot->GetVictim() == target;
+    bool const casting = bot->IsNonMeleeSpellCast(false) ||
+        bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
+    bool const turnInProgress = bot->movespline && !bot->movespline->Finalized();
     return melee_facing::NeedsTurn(sServerFacade.IsAlive(target),
-        bot->IsWithinMeleeRange(target), AI_VALUE2(bool, "facing", "current target"), autoAttacking);
+        bot->IsWithinMeleeRange(target), AI_VALUE2(bool, "facing", "current target"), autoAttacking,
+        casting, bot->IsStopped(), turnInProgress);
 }
 
 bool SetFacingTargetAction::isPossible()

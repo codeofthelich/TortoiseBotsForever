@@ -20,14 +20,21 @@ int main()
     std::cout << "Starting TortoiseBots melee facing policy tests...\n";
 
     // Only a live target that is the bot's armed melee swing victim, already in
-    // melee reach and outside the front arc gets a turn; approaching targets,
-    // targets already in front and bots not auto-attacking stay untouched.
-    CHECK(NeedsTurn(true, true, false, true));
-    CHECK(!NeedsTurn(true, true, true, true));
-    CHECK(!NeedsTurn(true, false, false, true));
-    CHECK(!NeedsTurn(false, true, false, true));
-    CHECK(!NeedsTurn(true, true, false, false));
-    CHECK(!NeedsTurn(false, false, false, false));
+    // melee reach, outside the front arc, while the bot is stationary, not
+    // casting or channeling and not already turning, gets a turn; approaching
+    // targets, targets already in front and bots not auto-attacking stay
+    // untouched.
+    CHECK(NeedsTurn(true, true, false, true, false, true, false));
+    CHECK(!NeedsTurn(true, true, true, true, false, true, false));
+    CHECK(!NeedsTurn(true, false, false, true, false, true, false));
+    CHECK(!NeedsTurn(false, true, false, true, false, true, false));
+    CHECK(!NeedsTurn(true, true, false, false, false, true, false));
+    CHECK(!NeedsTurn(false, false, false, false, false, true, false));
+    // Never while casting/channeling, moving, or with a facing turn in flight.
+    CHECK(!NeedsTurn(true, true, false, true, true, true, false));
+    CHECK(!NeedsTurn(true, true, false, true, false, false, false));
+    CHECK(!NeedsTurn(true, true, false, true, false, true, true));
+    CHECK(!NeedsTurn(true, true, false, true, true, false, true));
 
     // A fresh throttle is ready; the first turn arms the cooldown and the next
     // turn is refused until the interval elapses.
