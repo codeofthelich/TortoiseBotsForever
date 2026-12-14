@@ -6662,8 +6662,9 @@ bool SetFacingTargetAction::isUseful()
     Unit* target = AI_VALUE(Unit*, "current target");
     if (!target)
         return false;
+    bool const autoAttacking = bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING) && bot->GetVictim() == target;
     return melee_facing::NeedsTurn(sServerFacade.IsAlive(target),
-        bot->IsWithinMeleeRange(target), AI_VALUE2(bool, "facing", "current target"));
+        bot->IsWithinMeleeRange(target), AI_VALUE2(bool, "facing", "current target"), autoAttacking);
 }
 
 bool SetFacingTargetAction::isPossible()

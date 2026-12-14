@@ -19,13 +19,15 @@ int main()
 {
     std::cout << "Starting TortoiseBots melee facing policy tests...\n";
 
-    // Only a live target already in melee reach and outside the front arc gets
-    // a turn; approaching targets and targets already in front stay untouched.
-    CHECK(NeedsTurn(true, true, false));
-    CHECK(!NeedsTurn(true, true, true));
-    CHECK(!NeedsTurn(true, false, false));
-    CHECK(!NeedsTurn(false, true, false));
-    CHECK(!NeedsTurn(false, false, false));
+    // Only a live target that is the bot's armed melee swing victim, already in
+    // melee reach and outside the front arc gets a turn; approaching targets,
+    // targets already in front and bots not auto-attacking stay untouched.
+    CHECK(NeedsTurn(true, true, false, true));
+    CHECK(!NeedsTurn(true, true, true, true));
+    CHECK(!NeedsTurn(true, false, false, true));
+    CHECK(!NeedsTurn(false, true, false, true));
+    CHECK(!NeedsTurn(true, true, false, false));
+    CHECK(!NeedsTurn(false, false, false, false));
 
     // A fresh throttle is ready; the first turn arms the cooldown and the next
     // turn is refused until the interval elapses.

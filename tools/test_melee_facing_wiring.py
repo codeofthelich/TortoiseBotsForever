@@ -1,9 +1,10 @@
-"""Melee facing wiring: the generic close strategy turns melee bots in place at an in-melee target behind them.
+"""Melee facing wiring: any bot auto-attacking in melee turns in place at a target behind it.
 
 Root cause it pins: only TankPaladinStrategy had "not facing target" -> "set facing", so warrior/druid tanks and
-melee DPS kept their back to a mob after a sidestep or rear move. The row now lives in MeleeCombatStrategy (the
-"close" strategy every melee kit adds), the trigger gates on a live target in melee reach and throttles turns,
-and tank face away turns the tank toward its target when the sidestep launches.
+melee DPS kept their back to a mob after a sidestep or rear move. The row now lives in ClassStrategy (the base
+of every class rotation, so hunter close mode and casters swinging out of mana get it too, not only melee kits),
+the trigger gates on an armed melee swing on a live current target in melee reach and throttles turns, and tank
+face away turns the tank toward its target when the sidestep launches.
 
 The pure rules are in ai/playerbot/policy/combat/MeleeFacingPolicy.h and tools/test_melee_facing_policy.cpp
 (compiled and run here when g++ is available).
@@ -18,6 +19,7 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+CLASS = (ROOT / "ai/playerbot/strategy/generic/ClassStrategy.cpp").read_text()
 MELEE = (ROOT / "ai/playerbot/strategy/generic/MeleeCombatStrategy.cpp").read_text()
 PALADIN = (ROOT / "ai/playerbot/strategy/paladin/TankPaladinStrategy.cpp").read_text()
 TRIGGERS_H = (ROOT / "ai/playerbot/strategy/triggers/GenericTriggers.h").read_text()
@@ -46,8 +48,8 @@ def body(text, signature):
 
 class MeleeFacingWiringTest(unittest.TestCase):
 
-    def test_close_strategy_carries_the_facing_row(self):
-        init = body(MELEE, "void MeleeCombatStrategy::InitCombatTriggers(")
+    def test_class_strategy_carries_the_facing_row(self):
+        init = body(CLASS, "void ClassStrategy::InitCombatTriggers(")
         self.assertRegex(
             init,
             re.compile(
@@ -56,15 +58,34 @@ class MeleeFacingWiringTest(unittest.TestCase):
                 re.DOTALL,
             ),
         )
-        # The per-class paladin row moved into the generic strategy; a second
-        # row would queue the same action twice when both strategies are active.
+        # The row lives in the base class rotation only: close and paladin rows
+        # would queue the same action twice when those strategies are active.
+        self.assertNotIn("not facing target", MELEE)
+        self.assertNotIn("set facing", MELEE)
         self.assertNotIn("not facing target", PALADIN)
         self.assertNotIn("set facing", PALADIN)
+
+    def test_class_rotations_call_the_base_triggers(self):
+        # Hunter close mode, rogue and casters OOM keep this row through their
+        # spec's class strategy, not through "close" or "ranged".
+        for name, rel in (
+            ("HunterStrategy", "ai/playerbot/strategy/hunter/HunterStrategy.cpp"),
+            ("RogueStrategy", "ai/playerbot/strategy/rogue/RogueStrategy.cpp"),
+            ("MageStrategy", "ai/playerbot/strategy/mage/MageStrategy.cpp"),
+            ("PriestStrategy", "ai/playerbot/strategy/priest/PriestStrategy.cpp"),
+            ("WarlockStrategy", "ai/playerbot/strategy/warlock/WarlockStrategy.cpp"),
+            ("DruidStrategy", "ai/playerbot/strategy/druid/DruidStrategy.cpp"),
+            ("PaladinStrategy", "ai/playerbot/strategy/paladin/PaladinStrategy.cpp"),
+            ("ShamanStrategy", "ai/playerbot/strategy/shaman/ShamanStrategy.cpp"),
+        ):
+            text = (ROOT / rel).read_text()
+            init = body(text, "void %s::InitCombatTriggers(" % name)
+            self.assertIn("ClassStrategy::InitCombatTriggers(triggers);", init)
 
     def test_every_melee_kit_adds_close(self):
         # Every melee kit (warrior arms/fury/protection, druid bear/cat, paladin
         # protection/retribution, enhancement shaman, all rogue specs) must add
-        # the generic "close" strategy, since that is where the row lives.
+        # the generic "close" strategy for reach melee and the rest of close kit.
         add = body(FACTORY, "void AiFactory::AddDefaultCombatStrategies(")
         for kit in (
             '"protection", "tank assist", "pull", "pull back", "close", "tank face", "buff", "cc", "aoe", "boost"',
@@ -94,6 +115,8 @@ class MeleeFacingWiringTest(unittest.TestCase):
         self.assertIn('Unit* target = AI_VALUE(Unit*, "current target");', active)
         self.assertIn("sServerFacade.IsAlive(target)", active)
         self.assertIn("bot->IsWithinMeleeRange(target)", active)
+        self.assertIn("bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING)", active)
+        self.assertIn("bot->GetVictim() == target", active)
         self.assertIn("melee_facing::NeedsTurn(", active)
         self.assertIn('AI_VALUE2(bool, "facing", "current target")', active)
 
@@ -103,6 +126,8 @@ class MeleeFacingWiringTest(unittest.TestCase):
         self.assertIn('Unit* target = AI_VALUE(Unit*, "current target");', useful)
         self.assertIn("sServerFacade.IsAlive(target)", useful)
         self.assertIn("bot->IsWithinMeleeRange(target)", useful)
+        self.assertIn("bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING)", useful)
+        self.assertIn("bot->GetVictim() == target", useful)
         self.assertIn("melee_facing::NeedsTurn(", useful)
         execute = body(MOVEMENT_CPP, "bool SetFacingTargetAction::Execute(Event& event)")
         self.assertIn("sServerFacade.SetFacingTo(bot, target);", execute)
@@ -120,6 +145,8 @@ class MeleeFacingWiringTest(unittest.TestCase):
     def test_docs_say_the_tank_turns_to_face(self):
         self.assertIn("not facing target", DOCS)
         self.assertIn("set facing", DOCS)
+        self.assertIn("ClassStrategy", DOCS)
+        self.assertIn("hunter in its `close` mode", DOCS)
         self.assertIn("tank face away", DOCS)
         self.assertNotIn("does not itself rotate the tank", DOCS)
 
