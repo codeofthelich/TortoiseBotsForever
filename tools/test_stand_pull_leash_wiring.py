@@ -152,9 +152,11 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("packs[p].radius + margin", fn)
         read = body(REACH, "bool StandPullTargetNearIdlePackRead(")
         self.assertIn("ai::StandPullTargetNearIdlePack(tx, ty, tz, &pack, 1, reachYd)", read)
-        # The tank walks at the module's melee reach; a member at the reach its own walk ends at.
+        # The tank walks at the core's own melee range (not the config's walk spacing); a member at the reach its own walk ends at.
         tank = body(REACH, "bool StandPullTankHeld(", "\n}\n")
-        self.assertIn("StandPullTargetNearIdlePackRead(ai, bot, target, sPlayerbotAIConfig.meleeDistance)", tank)
+        self.assertIn("float const meleeRange = bot->GetMeleeRange(target);", tank)
+        self.assertIn("StandPullTargetNearIdlePackRead(ai, bot, target, meleeRange, &blocker)", tank)
+        self.assertIn("facts.tankReaches = bot->IsWithinMeleeRange(target);", tank)
         member = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
         self.assertIn("StandPullTargetNearIdlePackRead(ai, bot, target, reachYd)", member)
 
@@ -180,33 +182,39 @@ class StandPullLeashWiringTest(unittest.TestCase):
         helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
         self.assertLess(helper.index("ai::StandPullTankReach(leash, facts)"),
                         helper.index("ai::StandPullHoldStallsPull(leash, facts, stalledYd)"))
-        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, target);", helper)
+        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, target, blocker);", helper)
         stall = body(POLICY, "inline bool StandPullHoldStallsPull(", "\n    }\n")
         self.assertIn("!l.on || !l.tankReleased || !r.targetNearIdlePack", stall)
-        self.assertIn("target <= kStandPullChaseYd", stall)
-        self.assertIn("StandPullLeashDistance(r.bx, r.by, r.bz, r.tx, r.ty, r.tz) <= r.reachYd", stall)
+        self.assertIn("if (r.tankReaches)", stall)
+        self.assertNotIn("kStandPullChaseYd", stall)  # the distance from the stand is no condition
         self.assertIn("l.giveUpMs < kStandPullTankGiveUpMs", stall)
-        self.assertIn("yd = target;", stall)
+        self.assertIn("yd = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);", stall)
         # The evidence is current: the tank's reach is not asked for a unit it already stands in reach of, so the glue hands the
-        # distance over (and the tank's own melee reach), and the give-up's clock is reset by damage even after its release.
+        # core's own melee read over, and the give-up's clock is reset by damage even after its release.
         tank_held = body(REACH, "bool StandPullTankHeld(", "\n}\n")
-        self.assertIn("facts.reachYd = sPlayerbotAIConfig.meleeDistance;", tank_held)
+        self.assertIn("float const meleeRange = bot->GetMeleeRange(target);", tank_held)
+        self.assertIn("facts.tankReaches = bot->IsWithinMeleeRange(target);", tank_held)
         self.assertIn("facts.bx = bot->GetPositionX();", tank_held)
         away = body(RUN_POLICY, "inline void StandLeashAwayTick(", "\n}\n")
+        # The clock runs for a unit at the stand that nothing hurts: the tank can be held off it by an idle pack too.
+        self.assertIn("bool const atEdge = nearest <= ai::kStandPullChaseYd;", away)
+        self.assertIn("if (atEdge)\n    {\n        // A unit at the stand is no give-up while the party hurts it", away)
         self.assertLess(away.index("if (hurt)"), away.index("if (r.standLeashReleased)"))
         self.assertIn("r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);", away)
         self.assertIn("l.giveUpMs = r.standLeashAwayMs;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n"))
         # The note only appends to its queue (the map thread never writes the run table); the world tick puts it on the run and the
         # run's own tick decides it after refreshing the fight's evidence (test_a_queued_stall_is_decided_on_the_ticks_refreshed_evidence).
-        self.assertIn("void NoteStandPullHold(Player* tank, Unit* target);", PLAN_H)
-        queue = body(RUN, "void NoteStandPullHold(Player* tank, Unit* target)")
+        self.assertIn("void NoteStandPullHold(Player* tank, Unit* target, ObjectGuid const& blocker);", PLAN_H)
+        queue = body(RUN, "void NoteStandPullHold(Player* tank, Unit* target, ObjectGuid const& blocker)")
         self.assertIn("StandPullHoldNoteMutex()", queue)
         self.assertIn("note.target = target->GetGUID();", queue)
+        self.assertIn("note.blocker = blocker;", queue)
         self.assertIn("notes.push_back(note);", queue)
         drain = body(RUN, "void DrainStandPullHoldNotes()")
         self.assertIn("rec->run.state != DungeonRun::State::Running || !rec->run.standLeashOn", drain)
         self.assertIn("rec->leader != note.tank && !rec->bound.count(note.tank)", drain)
         self.assertIn("rec->standHoldStall.target = note.target;", drain)
+        self.assertIn("rec->standHoldStall.blocker = note.blocker;", drain)
         act = body(RUN, "bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)")
         self.assertIn('"held: target stands by an idle pack ("', act)
         self.assertIn('" yd off the stand). Pull it away from the pack, then .bot run resume"', act)
@@ -1161,16 +1169,53 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         act = body(RUN, "bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)")
         self.assertLess(act.index("!facts.anyInCombat"), act.index("DungeonRun::StandLeashFor(run)"))
         self.assertIn("report.step != run.step || report.stepPass != run.stepPass", act)
-        self.assertIn("ai::StandPullHoldStallStill(leash, true, fromStand, fromTank, sPlayerbotAIConfig.meleeDistance)", act)
+        self.assertIn("ai::StandPullHoldStallStill(leash, true, tank->IsWithinMeleeRange(target), true)", act)
         self.assertLess(act.index("ObjectAccessor::GetUnit("), act.index("StandPullHoldStallStill("))
         self.assertIn("DungeonRun::Pause(run,", act)
         # The report names the unit the reach held, and the policy's re-read is the stall's own conditions on the tick's numbers.
         tank = body(REACH, "bool StandPullTankHeld(", "\n}\n")
-        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, target);", tank)
+        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, target, blocker);", tank)
         still = body(POLICY, "inline bool StandPullHoldStallStill(", "\n    }\n")
         self.assertIn("l.giveUpMs < kStandPullTankGiveUpMs", still)
-        self.assertIn("targetFromStandYd <= kStandPullChaseYd", still)
-        self.assertIn("tankToTargetYd <= reachYd", still)
+        self.assertIn("if (!targetAlive || tankReaches || !packStill)", still)
+
+    def test_a_departing_patrol_leaves_no_stale_pause(self):
+        # The report carries the idle unit that held the walk, and the deciding tick reads it again: its own state and the unit's
+        # coverage are current, so a patrol that walked off pauses nothing.
+        act = body(RUN, "bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)")
+        self.assertIn("StandPullBlockerStill(tank, report.blocker, target)", act)
+        blocker = body(RUN, "bool StandPullBlockerStill(")
+        self.assertIn("ObjectAccessor::GetUnit(*tank, blockerGuid)", blocker)
+        self.assertIn("HasReactState(REACT_AGGRESSIVE)", blocker)
+        self.assertIn("StandLeashUnitIsIdle(", blocker)
+        self.assertIn("AggroWakeRangeYd(", blocker)
+        self.assertIn("StandPullHoldPackStill(qualifies, fromBlocker, wake, tank->GetMeleeRange(target))", blocker)
+        still = body(POLICY, "inline bool StandPullHoldPackStill(", "\n    }\n")
+        self.assertIn("packQualifies", still)
+        self.assertIn("targetFromPackYd <= wakeYd + margin", still)
+        self.assertIn("void NoteStandPullHold(Player* tank, Unit* target, ObjectGuid const& blocker);", PLAN_H)
+
+    def test_a_player_order_executes_under_the_leash(self):
+        # Player control first: the reach read and the chase supervision let an explicit player/GM order through, while the party's
+        # own reaches keep the leash. The run's own orders carry its automated mark, so they do not win.
+        verdict = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
+        self.assertIn("if (StandPullPlayerOrdered(ai, target))", verdict)
+        self.assertLess(verdict.index("StandPullPlayerOrdered(ai, target)"), verdict.index("StandChaseVetoHeld"))
+        sup = body(REACH, "bool ai::StandPullLeashSupervise(")
+        self.assertIn("if (StandPullPlayerOrdered(ai, chased))", sup)
+        self.assertIn("!StandPullPlayerOrdered(ai, chased)", sup)
+        self.assertIn("if (target && StandPullPlayerOrdered(ai, target))", sup)
+        order = body(REACH, "bool StandPullPlayerOrdered(")
+        self.assertIn('GetValue<ObjectGuid>("explicit attack target")', order)
+        self.assertIn('GetValue<ObjectGuid>("automated attack target")', order)
+        self.assertIn("ai::StandPullPlayerOrder(", order)
+        rule = body(POLICY, "inline bool StandPullPlayerOrder(", "\n    }\n")
+        self.assertIn("explicitTarget == target && explicitTarget != automatedTarget", rule)
+        # The run's own attack orders carry its mark (the command commit clears it first), so only a player's/GM's order is exempt.
+        self.assertIn("MarkRunAttackTarget(ai, o.fromRun, unit);", ORDERS)
+        mark = body(ORDERS, "void MarkRunAttackTarget(")
+        self.assertIn('GetValue<ObjectGuid>("automated attack target")', mark)
+        self.assertIn("mark->Set(unit);", mark)
 
     def test_a_release_ends_the_melee_chase_already_under_way(self):
         # r4 review high 2: the release's hold is asked for a new reach only. The supervision reads the chase itself, before any

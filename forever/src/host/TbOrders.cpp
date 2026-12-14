@@ -372,6 +372,17 @@ bool AttackThroughMark(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid u
     return ok;
 }
 
+// A run-issued attack order marks its target as the run's own, after the command commit cleared the mark (AttackAction).
+// A player's or a GM's order leaves it cleared, so the stand-pull leash can tell the run's order from the player's and
+// exempt only the player's.
+void MarkRunAttackTarget(PlayerbotAI* ai, bool runIssued, ObjectGuid unit)
+{
+    if (!runIssued || !ai || unit.IsEmpty())
+        return;
+    if (ai::Value<ObjectGuid>* mark = ai->GetAiObjectContext()->GetValue<ObjectGuid>("automated attack target"))
+        mark->Set(unit);
+}
+
 // O6: the stay position written the way `come` writes it (below): the entry "stay" of the position value. The facts' leadStayKnown reads this entry.
 void WriteStay(PlayerbotAI* ai, float x, float y, float z, uint32 map)
 {
@@ -1349,7 +1360,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
             ai->ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT);
             ai->ChangeStrategy("-follow", BotState::BOT_STATE_REACTION);
         }
-        return AttackThroughMark(bot, ai, owner, unit, "attack rti target") ? "ok" : "fail:attack";
+        if (!AttackThroughMark(bot, ai, owner, unit, "attack rti target"))
+            return "fail:attack";
+        MarkRunAttackTarget(ai, o.fromRun, unit);
+        return "ok";
     }
     if (o.verb == "pull")
     {

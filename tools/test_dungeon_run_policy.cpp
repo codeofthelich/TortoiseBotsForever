@@ -52604,33 +52604,63 @@ static void TestStandLeashPausedTickEndsTheLeashWithItsFight()
     CHECK(!StandLeashFor(moved).on);
 }
 
-// FU/snare-target round 5 (r4 review high 3): the stall report was acted on by the world-tick queue, before the run's tick refreshed
-// the combat evidence (damage, engaged units). Read again on the tick that refreshed the leash's clocks, the report decides nothing
-// once the fight has moved: a unit that came, damage since, a dead unit, a tank in reach, or a hold that ended.
+// The stall report was acted on by the world-tick queue, before the run's tick refreshed the combat evidence (damage, engaged
+// units). Read again on the tick that refreshed the leash's clocks, the report decides nothing once the fight has moved: damage
+// since, a dead unit, a tank in reach, a blocker that walked off, or a hold that ended. The distance from the stand is no
+// condition: inside the chase edge a unit the tank cannot hit is the same stall as one farther out.
 static void TestStandPullQueuedStallIsReadOnTheTicksEvidence()
 {
     ai::StandPullLeash l;
     l.on = true;
     l.tankReleased = true;
     l.giveUpMs = ai::kStandPullTankGiveUpMs;
-    // 25 yd off the stand, the tank 25 yd from it, its melee reach 1.5 yd (AiPlayerbot.MeleeDistance): the stall the reach reported.
-    CHECK(ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    // The tank outside its melee range, the idle unit still by the unit: the stall the reach reported, at any distance from the stand.
+    CHECK(ai::StandPullHoldStallStill(l, true, false, true));
     // Damage since the tick's refresh reset the give-up's clock: the fight moves although the tank is held.
     l.giveUpMs = ai::kStandPullTankGiveUpMs - kTickMs;
-    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    CHECK(!ai::StandPullHoldStallStill(l, true, false, true));
     l.giveUpMs = ai::kStandPullTankGiveUpMs;
     // The hold ended: no give-up release, or the leash itself went.
     l.tankReleased = false;
-    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    CHECK(!ai::StandPullHoldStallStill(l, true, false, true));
     l.tankReleased = true;
     l.on = false;
-    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    CHECK(!ai::StandPullHoldStallStill(l, true, false, true));
     l.on = true;
-    // The unit died or left, came to the stand, or the tank now fights it where it stands: the held walk is gone with it.
-    CHECK(!ai::StandPullHoldStallStill(l, false, 25.0f, 25.0f, 1.5f));
-    CHECK(!ai::StandPullHoldStallStill(l, true, ai::kStandPullChaseYd, 25.0f, 1.5f));
-    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 1.4f, 1.5f));
-    CHECK(ai::StandPullHoldStallStill(l, true, 25.0f, 3.0f, 1.5f));
+    // The unit died or left, the tank now fights it where it stands, or the patrol walked off its spot: the held walk is gone.
+    CHECK(!ai::StandPullHoldStallStill(l, false, false, true));
+    CHECK(!ai::StandPullHoldStallStill(l, true, true, true));
+    CHECK(!ai::StandPullHoldStallStill(l, true, false, false));
+}
+
+// A departing patrol leaves no stale pause: the report names the idle unit that held the walk, and the run's tick reads it again.
+// Its own state and the coverage are the bot read's conditions: alive, hostile, aggressive and idle, and the unit inside its
+// waking range plus the tank's reach. A unit 9 yd from an idle unit with a 16.5 yd waking range and a 5 yd tank reach: covered.
+// The same patrol 22 yd further away (31 yd from the unit): not covered, and the tank is free to reach the unit.
+static void TestStandPullQueuedHoldPackRevalidation()
+{
+    float const wake = 16.5f;
+    float const reach = 5.0f;
+    CHECK(ai::StandPullHoldPackStill(true, 9.0f, wake, reach)); // the pulled unit stands 9 yd from the idle unit
+    CHECK(ai::StandPullHoldPackStill(true, wake + reach, wake, reach)); // the coverage's own edge counts
+    CHECK(!ai::StandPullHoldPackStill(true, wake + reach + 0.1f, wake, reach));
+    CHECK(!ai::StandPullHoldPackStill(true, 31.0f, wake, reach)); // the patrol walked off: 22 yd away, outside its waking range
+    CHECK(!ai::StandPullHoldPackStill(false, 9.0f, wake, reach)); // pulled into the fight, passive, hostile no more, or evading
+    CHECK(!ai::StandPullHoldPackStill(true, 9.0f, 0.0f, reach)); // no waking range: it never aggros by proximity
+}
+
+// Player control first: a player's or GM's explicit attack order walks and chases as it would without the leash. The order's mark
+// is the bot's explicit attack target, and the run's own orders are the ones it marked as the automated target: an order the run
+// issued does not win, and neither does an explicit target that is not this unit.
+static void TestStandPullPlayerOrderBeatsTheLeash()
+{
+    std::uint64_t const target = 0x1234, other = 0x5678;
+    CHECK(ai::StandPullPlayerOrder(target, 0, target));      // a player's attack: no run mark on it
+    CHECK(ai::StandPullPlayerOrder(target, other, target));  // the run's last mark is another unit
+    CHECK(!ai::StandPullPlayerOrder(target, target, target)); // the run issued this order: the leash governs it
+    CHECK(!ai::StandPullPlayerOrder(target, 0, other));      // not this unit
+    CHECK(!ai::StandPullPlayerOrder(0, 0, target));          // no explicit order
+    CHECK(!ai::StandPullPlayerOrder(0, target, 0));          // no unit
 }
 
 // #945: the member's reach under the leash (StandPullLeashReach), the stand at the origin, the room east (+x).
@@ -53251,21 +53281,20 @@ static void TestStandPullHoldStallsOnlyOnCurrentEvidence()
     float yd = 0.0f;
     CHECK(ai::StandPullHoldStallsPull(l, r, yd)); // 25 yd out, out of every reach, nothing hurt
     CHECK(yd > 24.9f && yd < 25.1f);
-    // The tank stands inside its own reach of the unit: it fights where it stands, no walk is prevented.
-    r.bx = 21.0f;
-    r.by = 0.0f;
-    r.bz = 0.0f;
+    // The tank stands inside the core's own melee reach of the unit: it fights where it stands, no walk is prevented.
+    r.tankReaches = true;
     CHECK(!ai::StandPullHoldStallsPull(l, r, yd));
-    r.bx = r.by = r.bz = 0.0f;
+    r.tankReaches = false;
     CHECK(ai::StandPullHoldStallsPull(l, r, yd));
     // Damage since the give-up (the give-up's clock reset): the fight moves, no stall to report.
     l.giveUpMs = ai::kStandPullTankGiveUpMs - kTickMs;
     CHECK(!ai::StandPullHoldStallsPull(l, r, yd));
     l.giveUpMs = ai::kStandPullTankGiveUpMs;
     CHECK(ai::StandPullHoldStallsPull(l, r, yd));
-    // The older conditions still stand: the chase edge, no idle pack, no leash, no give-up yet.
+    // The distance from the stand is no condition: a unit a few yards out that melee cannot touch is the same stall.
     r.tx = ai::kStandPullChaseYd;
-    CHECK(!ai::StandPullHoldStallsPull(l, r, yd));
+    CHECK(ai::StandPullHoldStallsPull(l, r, yd));
+    CHECK(yd < ai::kStandPullChaseYd + 0.1f && yd > ai::kStandPullChaseYd - 0.1f);
     r.tx = 25.0f;
     r.targetNearIdlePack = false;
     CHECK(!ai::StandPullHoldStallsPull(l, r, yd));
@@ -53307,6 +53336,57 @@ static void TestStandPullHoldStallsOnlyOnCurrentEvidence()
     CHECK(StandLeashFor(run).giveUpMs < ai::kStandPullTankGiveUpMs);
     StandLeashTick(run, fight, kTickMs);
     CHECK(StandLeashFor(run).giveUpMs == ai::kStandPullTankGiveUpMs);
+}
+
+// The give-up's clock runs for a unit at the stand too when nothing hurts it: an idle pack can hold the tank off a caster 9 yd out
+// as it does one farther out, and the stall read needs the release. Damage at the stand is the progress that ends it.
+static void TestStandPullHoldClockRunsInsideTheChaseEdge()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run run = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(run, f) == "pullback 9");
+    float const sx = run.standLeashX, sy = run.standLeashY, sz = run.standLeashZ;
+    auto unitAt = [&](std::uint32_t health)
+    {
+        UnitFact u = Unit(0x600, 4511, 9.0f);
+        u.x = sx + 9.0f; u.y = sy; u.z = sz;
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = health;
+        return u;
+    };
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.leadInCombat = true; // leadInCombat implies anyInCombat, as the fact builder's
+    fight.engagedRead = true;
+    fight.engagedUnits = {unitAt(100)};
+    // Nothing hurts the unit for the give-up's time: the release fires although it stands 9 yd from the stand.
+    for (std::uint32_t ms = 0; ms <= ai::kStandPullTankGiveUpMs; ms += kTickMs)
+        StandLeashTick(run, fight, kTickMs);
+    CHECK(StandLeashFor(run).tankReleased && StandLeashFor(run).giveUpMs == ai::kStandPullTankGiveUpMs);
+    // The stall read: the tank on the stand, the unit 9 yd out and outside its melee reach, the idle pack by it.
+    ai::StandPullLeash const leash = StandLeashFor(run);
+    CHECK(leash.on && leash.tankReleased);
+    ai::StandPullReachFacts facts;
+    facts.tankFighting = true;
+    facts.bx = leash.x;
+    facts.by = leash.y;
+    facts.bz = leash.z;
+    facts.tx = sx + 9.0f;
+    facts.ty = sy;
+    facts.tz = sz;
+    facts.targetNearIdlePack = true;
+    float stalledYd = 0.0f;
+    CHECK(ai::StandPullHoldStallsPull(leash, facts, stalledYd));
+    CHECK(std::fabs(stalledYd - 9.0f) < 0.1f);
+    // The core's own melee reach covers the unit: it is fought where the tank stands, no walk is prevented.
+    facts.tankReaches = true;
+    CHECK(!ai::StandPullHoldStallsPull(leash, facts, stalledYd));
+    facts.tankReaches = false;
+    // A hurt unit is progress at the stand: the release ends and the clock starts over.
+    fight.engagedUnits = {unitAt(60)};
+    StandLeashTick(run, fight, kTickMs);
+    CHECK(!StandLeashFor(run).tankReleased && StandLeashFor(run).giveUpMs == 0);
 }
 
 // dmn-r10 (Maraudon orange step 286, 2026-12-11, still wiped with the leash on): ONE stand-leash movement policy that every movement
@@ -78600,6 +78680,8 @@ int main()
     TestStandLeashReleaseEndsTheMeleeChaseUnderWay();
     TestStandLeashPausedTickEndsTheLeashWithItsFight();
     TestStandPullQueuedStallIsReadOnTheTicksEvidence();
+    TestStandPullQueuedHoldPackRevalidation();
+    TestStandPullPlayerOrderBeatsTheLeash();
     TestStandPullLeashReach();
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
@@ -78621,6 +78703,7 @@ int main()
     TestStandPullTankReachHoldsTheStand();
     TestStandPullIdlePackHoldsTheWalk();
     TestStandPullHoldStallsOnlyOnCurrentEvidence();
+    TestStandPullHoldClockRunsInsideTheChaseEdge();
     TestStandChaseVetoGnomeregan170();
     TestStandChaseVetoOutlivesTheLeash();
     TestStandChaseVetoOffCases();

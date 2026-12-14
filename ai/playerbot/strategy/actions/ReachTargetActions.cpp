@@ -66,8 +66,11 @@ static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid co
 // Whether `target` stands inside an idle unit's waking range plus the member's reach (StandPullTargetNearIdlePack): a walk
 // toward it wakes the pack beside it. The read is the support walk's own (possible targets no los), every idle unit of it but the
 // target itself, asked one by one until one covers it: no fixed number of units is read (the dangerous one need not come first).
-bool StandPullTargetNearIdlePackRead(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd)
+bool StandPullTargetNearIdlePackRead(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd,
+    ObjectGuid* packGuid = nullptr)
 {
+    if (packGuid)
+        *packGuid = ObjectGuid();
     if (!ai || !ai->GetAiObjectContext() || !target || !target->IsInWorld())
         return false;
     float const tx = target->GetPositionX(), ty = target->GetPositionY(), tz = target->GetPositionZ();
@@ -83,9 +86,26 @@ bool StandPullTargetNearIdlePackRead(PlayerbotAI* ai, Player* bot, Unit* target,
             continue;
         ai::StandPullIdlePack const pack{unit->GetPositionX(), unit->GetPositionY(), radius, unit->GetPositionZ()};
         if (ai::StandPullTargetNearIdlePack(tx, ty, tz, &pack, 1, reachYd))
+        {
+            if (packGuid)
+                *packGuid = guid; // the run's tick reads this unit again: a patrol that walks off is no blocker
             return true;
+        }
     }
     return false;
+}
+
+// Whether this bot's explicit attack target is the unit and the order was no run's own: a player's or GM's command always executes
+// (the leash is the party's automation, player control comes first). The run marks its own orders as the automated target, and every
+// command commit clears that mark (AttackAction::CommitExplicitAttackTarget).
+bool StandPullPlayerOrdered(PlayerbotAI* ai, Unit* target)
+{
+    if (!ai || !ai->GetAiObjectContext() || !target)
+        return false;
+    ObjectGuid const explicitTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get();
+    ObjectGuid const automatedTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("automated attack target")->Get();
+    return ai::StandPullPlayerOrder(TortoiseBots::guid::Key(explicitTarget), TortoiseBots::guid::Key(automatedTarget),
+        TortoiseBots::guid::Key(target->GetGUID()));
 }
 
 // The tank's reach toward `target` under the leash (StandPullTankReach: a unit past the chase edge that is on nobody else, for
@@ -104,24 +124,29 @@ bool StandPullTankHeld(PlayerbotAI* ai, Player* bot, Unit* target, ai::StandPull
     // Another member of the party: a unit on the tank itself is where the tank stands.
     facts.targetHitsParty = victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner);
     facts.fleeing = TortoiseBots::run::UnitIsFleeing(target); // a runner is the tank's to go after
-    // The tank's own walk ends at its melee reach: a unit already inside it is fought where the tank stands (the core's reach is not
-    // asked for it), so the stall read is told the distance rather than pausing a run for a walk nothing prevents.
+    // The tank's walk ends at the core's own melee range: a unit already inside it is fought where the tank stands (the core's reach is
+    // not asked for it), so a stall is read only for a unit the tank cannot hit. The walk spacing (AiPlayerbot.MeleeDistance, 1.5 yd) is
+    // no attack range: the core's melee range counts both bodies' combat reaches and is never below 5 yd.
     facts.bx = bot->GetPositionX();
     facts.by = bot->GetPositionY();
     facts.bz = bot->GetPositionZ();
-    facts.reachYd = sPlayerbotAIConfig.meleeDistance;
+    float const meleeRange = bot->GetMeleeRange(target);
+    facts.reachYd = meleeRange;
+    facts.tankReaches = bot->IsWithinMeleeRange(target);
     // Every distance: a target inside the chase edge is no safe approach by itself (an idle unit just outside the edge wakes on the
     // few yards to such a target, and the give-up frees the hold only away from the pack), so the read is asked whenever a leash holds
     // the tank. The hold comes before the give-up and the edge in StandPullTankReach.
+    ObjectGuid blocker;
     if (leash.on)
-        facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target, sPlayerbotAIConfig.meleeDistance);
+        facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target, meleeRange, &blocker);
     if (ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free)
         return false;
-    // The report names this unit; the run reads it on its own tick, after refreshing the leash's clocks, and pauses only while the
-    // hold still stands there (a unit that came or was hurt since is no stall).
+    // The report names this unit and the idle unit that held the walk; the run reads both on its own tick, after refreshing the leash's
+    // clocks, and pauses only while the hold still stands there (a unit that came or was hurt since is no stall, and neither is a
+    // patrol that walked off the unit's spot).
     float stalledYd = 0.0f;
     if (ai::StandPullHoldStallsPull(leash, facts, stalledYd))
-        TortoiseBots::run::NoteStandPullHold(bot, target);
+        TortoiseBots::run::NoteStandPullHold(bot, target, blocker);
     MotionMaster& mm = *bot->GetMotionMaster();
     if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
     {
@@ -257,6 +282,10 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (!ai || !bot || !target || !target->IsInWorld() || target->GetMapId() != bot->GetMapId() ||
         sServerFacade.IsFriendlyTo(bot, target))
         return 0;
+    // Player control first: a player's or GM's explicit attack order walks and chases as it would without the leash. The party's own
+    // reaches keep the leash; only this order's unit is exempt, and only while it is the ordered one.
+    if (StandPullPlayerOrdered(ai, target))
+        return 0;
     bool const tank = PlayerbotAI::IsTank(bot, true);
     // gnome-full-1517: the tank's step-long outer bound sits before the leash read: in the evidence the leash was gone, and this must hold then.
     if (tank && StandChaseVetoHeld(bot, target))
@@ -358,6 +387,9 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         Unit* const chased = mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE ? sServerFacade.GetChaseTarget(bot) : nullptr;
         if (chased && chased->IsInWorld() && chased->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, chased))
         {
+            // An explicit player/GM order's chase is the player's: the leash does not end it (the same exemption the reach read makes).
+            if (StandPullPlayerOrdered(ai, chased))
+                return false;
             // gnome-full-1517: the chase the core already runs (an attack order) ends here too, before the leash's own tank read.
             if (StandChaseVetoHeld(bot, chased))
                 return false;
@@ -386,6 +418,9 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
     reach.bz = bot->GetPositionZ();
     facts.underAttack = !bot->getAttackers().empty();
     Unit* const target = ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get() : nullptr;
+    // The member's explicit order walks and chases as it would without the leash: no walk-back, no chase end.
+    if (target && StandPullPlayerOrdered(ai, target))
+        return false;
     if (target && target->IsInWorld() && target->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, target))
     {
         facts.hasTarget = true;
@@ -406,6 +441,7 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         MotionMaster& mm = *bot->GetMotionMaster();
         Unit* const chased = mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE ? sServerFacade.GetChaseTarget(bot) : nullptr;
         if (chased && chased->IsInWorld() && chased->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, chased) &&
+            !StandPullPlayerOrdered(ai, chased) &&
             ai::StandPullReleaseChaseHeld(leash, reach.tankFighting, reach.melee,
                 StandPullTargetNearIdlePackRead(ai, bot, chased, sPlayerbotAIConfig.meleeDistance)))
         {

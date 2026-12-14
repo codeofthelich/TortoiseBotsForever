@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ObjectGuid.h"
 #include "ai/playerbot/FollowTrailPolicy.h"
 #include "ai/playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "ai/playerbot/policy/combat/FightTetherPolicy.h"
@@ -103,10 +104,11 @@ void NoteInterrupt(Player* caster, std::uint32_t spellId, std::uint32_t targetEn
 
 // The stand-pull hold that the tank's give-up cannot free (ai::StandPullHoldStallsPull): the tank's reach found its unit
 // standing by an idle pack, so it will not walk there and nothing will come to the stand. Queued for the next run tick like an
-// interrupt note (safe from a map thread) for the unit the hold was read on: the tank's running run pauses with a note naming the
-// unit's distance from the stand, read on that tick, after the leash's clocks were refreshed with its own damage and engaged
-// units, so a report whose unit came or was hurt since pauses nothing. Does nothing when the tank is in no run, its run is not
-// running, or its leash is not on.
-void NoteStandPullHold(Player* tank, Unit* target);
+// interrupt note (safe from a map thread) for the unit the hold was read on and the idle unit that held the walk: the tank's
+// running run pauses with a note naming the unit's distance from the stand, read on that tick, after the leash's clocks were
+// refreshed with its own damage and engaged units, and only while the named idle unit still stands by the unit (a patrol that
+// walked off is no blocker). A report whose unit came or was hurt since pauses nothing. Does nothing when the tank is in no run,
+// its run is not running, or its leash is not on.
+void NoteStandPullHold(Player* tank, Unit* target, ObjectGuid const& blocker);
 }
 }

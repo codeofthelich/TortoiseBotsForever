@@ -32,6 +32,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- Run leader, stand pulls: a pull's hold no longer pauses the run for a patrol that has since walked away from the unit; a unit at the stand that the tank cannot hit and the party cannot hurt is now the same stall as one farther out; and a player's or a GM's explicit attack order walks and chases as it would without the stand's fight leash.
 - Run leader: a fight with only a passing enemy that runs off no longer holds the step's pull or counts toward the "fight ends kill nothing" pause (Maraudon's Spewed Larva).
 - Run prekill: the test setup loads the grids of every row it reads (the rows before the start and the rows after it that protect them) before it decides what to kill, so the encounter of a creature is read from the loaded creature and a pack the instance never loaded is killed instead of being left alive for the run; the reply counts them as `grids loaded`.
 - Paladins ([#1247](https://github.com/TortoiseBots/TortoiseBotsForever/issues/1247)): *Blessing of Protection* is in every paladin's kit, Protection included, not only the Holy kit and the off-heal kit a damage spec may not run. The target pick and the cast-time recheck both skip a tank, a member already carrying the blessing and one under *Forbearance*, so a *Forbearance* that lands after the pick no longer makes the paladin keep trying a cast the game refuses.

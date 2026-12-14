@@ -154,6 +154,7 @@ struct RunRec
         bool read = false;
         ObjectGuid tank;
         ObjectGuid target;
+        ObjectGuid blocker; // the idle unit the walk was held by: read again on the tick, since a patrol walks off the unit's spot
         size_t step = size_t(-1);
         uint32 stepPass = 0;
     };
