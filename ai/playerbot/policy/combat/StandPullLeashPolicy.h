@@ -767,7 +767,16 @@ namespace ai
     // Maraudon orange step 286, rule 2 (rule 1 and the ring helpers it uses sit above, next to the movement policy): the tank meets such a
     // pack kStandHoldInterceptYd in front of the stand, toward the pack, instead of walking back onto it (StandHoldInterceptPoint), so the
     // pack stops at the tank and the members on the stand stay out of the rings.
+    // Rules 1 and 2 stop at the stand's own leash (marap-full3-1950 step 171: three sludges stood on the stand, the rings pushed the party 11+
+    // yd out, the tank was released by a heal and the fight ran east into the next packs; 8 dead):
+    // 3. A pack already at the stand is no intercept: within kStandHoldInterceptYd + 1 yd of it the tank holds the stand.
+    // 4. A step-out point is taken only within kStandRingStepOutMaxYd of the stand, and not one nearer to a unit nobody has pulled
+    //    than the member's own spot; otherwise the member keeps its place and takes the aura.
     constexpr float kStandHoldInterceptYd = 10.0f;    // the tank meets a ringed pack this far in front of the stand
+    constexpr float kStandRingStepOutMaxYd = 10.0f;   // a step-out point this far from the stand at most, else the member keeps its place
+    constexpr int kStandRingStepOutHeadings = 16;     // the round of headings the fallback search takes
+    constexpr float kStandRingStepOutStepYd = 0.5f;   // ... in steps this long
+    constexpr float kStandRingStepOutSearchYd = 20.0f; // ... out to this far from the member (a point inside the stand's bound is never farther)
 
     // The member's own read of one candidate landing: true when it can walk there, writing the floor's height (the walkable mesh
     // under the point, a floor within kStandLeashStepOutDropYd of the member's feet, its own sight of the point). The geometry
@@ -862,15 +871,15 @@ namespace ai
         return have;
     }
 
-    // The tank's meeting point with a ringed pack: kStandHoldInterceptYd from the stand on the line to the nearest ringed unit (never
-    // past the unit itself: one yard short of it), z interpolated along that line. False: no ringed unit, or it stands within a yard
-    // of the stand (the tank stays on the stand).
+    // The tank's meeting point with a ringed pack that is still out: kStandHoldInterceptYd from the stand on the line to the nearest
+    // ringed unit, z interpolated along that line. False: no ringed unit, or the nearest stands within kStandHoldInterceptYd + 1 yd of
+    // the stand (the pack is already at it: the tank holds the stand, and an intercept a yard short of it would walk the fight off).
     inline bool StandHoldInterceptPoint(float sx, float sy, float sz, std::vector<StandLeashRingUnit> const& units,
         float& ix, float& iy, float& iz)
     {
         bool have = false;
         float best = 0.0f;
-        StandLeashRingUnit closest;
+        StandLeashRingUnit nearest;
         for (StandLeashRingUnit const& u : units)
         {
             float const dx = u.x - sx, dy = u.y - sy;
@@ -879,18 +888,15 @@ namespace ai
             {
                 have = true;
                 best = d;
-                closest = u;
+                nearest = u;
             }
         }
-        if (!have)
+        if (!have || best <= kStandHoldInterceptYd + 1.0f)
             return false;
-        float const reach = best - 1.0f < kStandHoldInterceptYd ? best - 1.0f : kStandHoldInterceptYd;
-        if (reach < 1.0f)
-            return false;
-        float const k = reach / best;
-        ix = sx + (closest.x - sx) * k;
-        iy = sy + (closest.y - sy) * k;
-        iz = sz + (closest.z - sz) * k;
+        float const k = kStandHoldInterceptYd / best;
+        ix = sx + (nearest.x - sx) * k;
+        iy = sy + (nearest.y - sy) * k;
+        iz = sz + (nearest.z - sz) * k;
         return true;
     }
 }

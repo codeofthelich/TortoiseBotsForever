@@ -330,6 +330,48 @@ class RunPrekillWiring(unittest.TestCase):
         # The pure selection carries the set, and the standalone test checks it.
         self.assertIn("sel.later.count(20)", text("tools/test_forever_plan_match.cpp"))
 
+    def test_it_loads_the_grids_of_its_missing_targets(self):
+        body = prekill_body()
+        # A spawn the map has no creature for and no pending respawn for is read from its spawn row and its grid is
+        # loaded before the selection, so the encounter of every creature it decides is read from the loaded creature; a
+        # spawn with no creature row stays `not loaded`.
+        self.assertIn("PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep)", body)
+        self.assertIn("sObjectMgr->GetCreatureData(spawnId)", body)
+        self.assertIn("map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime()", body)
+        self.assertIn("PrekillGridsToLoad(missing, cellOf)", body)
+        self.assertIn("map->LoadGrid(grid.x, grid.y)", body)
+        self.assertIn("grids loaded %u", body)
+        # The selection runs after the loads: an unloaded earlier target would otherwise be recorded without the
+        # encounter a later row protects it by and then killed on its own.
+        self.assertLess(body.index("map->LoadGrid(grid.x, grid.y)"), body.index("SelectPrekillTargets(*plan, units"))
+        # The distinct cells are the core's own grid maths, and the pure decisions run in the standalone test.
+        self.assertIn("Trinity::ComputeGridCoord(x, y)", body)
+        self.assertIn("PrekillLoadsTheGridsOfItsMissingTargets", text("tools/test_forever_plan_match.cpp"))
+        self.assertIn("PrekillReadsTheSpawnsOfBothSides", text("tools/test_forever_plan_match.cpp"))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline std::set<std::uint32_t> PrekillSpawnsToRead(")
+        fn = match[start:match.index("\n}\n", start)]
+        # Both sides: the earlier rows' exact targets and the later rows' own spawns at their positions.
+        self.assertIn("PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", fn)
+        self.assertIn("PrekillUnitRows(plan, units, beforeStep)", fn)
+        self.assertIn("unit->result == UnitResult::Matched", fn)
+        self.assertIn("out.insert(unit->spawnId)", fn)
+
+    def test_the_whole_encounter_is_checked_against_the_later_spawns(self):
+        body = prekill_body()
+        # The encounter key alone cannot protect a later boss: a plan-named boss reads its plan step's key there and an
+        # unlisted member of the same core encounter reads the instance's own key, so the keys never meet. The expanded
+        # group itself is checked against the spawns of the rows at or after the start before any creature of it dies.
+        check = "if (selection.later.count(uint32(member->GetSpawnId())))"
+        self.assertIn(check, body)
+        self.assertIn("++encounterLater;", body[body.index(check):])
+        self.assertLess(body.index(check), body.index("Unit::Kill(member, member, false)"))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        self.assertIn("std::set<std::uint32_t> later;", match)
+        self.assertIn("out.later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", match)
+        # The pure selection carries the set, and the standalone test checks it.
+        self.assertIn("sel.later.count(20)", text("tools/test_forever_plan_match.cpp"))
+
     def test_a_row_that_read_nothing_does_not_claim_its_encounter(self):
         # A row whose creature is not loaded or already dead decides nothing: it must not claim the encounter, or the
         # next row of it (the living twin after the dead one) is skipped and left alive.

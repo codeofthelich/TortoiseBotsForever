@@ -535,6 +535,26 @@ bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::ve
     return StandLeashInRing(x, y, units);
 }
 
+// The living hostiles nobody has pulled in the member's read, with their aggro radius and their spot (the idle-pack read the path
+// walks ask, kept whole here: the ring step-out refuses a point nearer to any of them). False when the read cannot be made: the
+// step-out is then not taken at all (the member keeps its place).
+static bool StandLeashIdlePacksOf(PlayerbotAI* ai, Player* bot, std::vector<ai::StandPullIdlePack>& out)
+{
+    if (!ai || !bot || !ai->GetAiObjectContext())
+        return false;
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
+    {
+        float const radius = StandPullIdlePackRadius(ai, bot, guid);
+        if (radius <= 0.0f)
+            continue;
+        Unit* const unit = ai->GetUnit(guid);
+        if (!unit || !unit->IsInWorld())
+            continue;
+        out.push_back(ai::StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius, unit->GetPositionZ()});
+    }
+    return true;
+}
+
 // The plain keep-out check (no clear radius): the walks of a member no stand pull holds (the fight tether, any party walk outside a
 // pull) keep the row's own radius; the wider clear radius is the stand pull's, where the pack's auras overlap the stand.
 bool ai::StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z)
@@ -547,7 +567,11 @@ bool ai::StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z)
 bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
 {
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat() ||
-        PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot))
+        PlayerbotAI::IsTank(bot, true))
+        return false;
+    StandPullLeash leash;
+    StandLeashMoveFacts facts;
+    if (!StandLeashFacts(ai, bot, ai::StandLeashSource::PointMove, leash, facts))
         return false;
     std::vector<StandLeashRingUnit> units;
     StandLeashRingUnitsOf(ai, units);
