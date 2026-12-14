@@ -52244,6 +52244,41 @@ static void TestResidueRepullIsHeldByTheDispatchClearance()
     CHECK(r.shotStandFor == 9 && r.note.find("waits: patrol") == std::string::npos);
 }
 
+// The body-pull retry is the plain pull's dispatch too: the release cleared the way, its plain pullback was refused
+// unreachable (the tank's firing position), the retry was pending, and the patrol that walked onto the way meanwhile
+// must hold it, exactly as it holds the plain pull. (The retry branch called PullUnit on its own: the tank walked
+// straight in on the unit's ground position with the patrol on its way.)
+static void TestBodyPullRetryIsHeldByTheDispatchClearance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.front().patrols = false; // the release's plain pull: a unit that walks no patrol, in shot
+    f.units.front().attackable = true; // the glue judged it attackable: the retry's Pullable reads it
+    f.units.front().x = -12228.0f; // 22 yd east of the lead bot, its way read from there
+    f.units.front().y = -1497.5f;
+    f.standPatrols.clear();
+    CHECK(Tick(r, f) == "pullback 9"); // the gate's shot at the unit in shot
+    MarkStandPullSpent(r); // ... whose plain release this order was, as its own PlainPull verdict leaves it
+    r.standPullPlainArmed = true;
+    // The refusal text the retry's own test further down uses (kFiringRefusal is declared there).
+    OrderRefused(r, "pullback 9",
+        "unreachable: The tank could not start moving to a firing position for the pull.");
+    CHECK(r.bodyPullGuid == 9 && r.bodyPullStep == r.step); // one body pull retry pending
+    UnitFact blocker = PatrolUnit(20, 11368, 51.5f, 200);
+    blocker.x = -12239.0f; // on the unit's 22 yd way, 12.5 yd off it, past no lead clearance of its own
+    blocker.y = -1510.0f;
+    f.standPatrols = {blocker};
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.bodyPullGuid == 9 && r.bodyPullStep == r.step); // the retry stays pending
+    CHECK(r.pulls == 0 && r.phase == Phase::Begin);
+    CHECK(Has(r.note, "waits: patrol 11368 0x0000000000000014") && Has(r.note, "from its way"));
+    f.standPatrols.clear();
+    CHECK(Tick(r, f) == "pull 9 body"); // the way clear: the retry goes out
+    CHECK(r.bodyPullGuid == 0 && r.bodyPullOrder == "pull 9 body");
+}
+
 // The run's own recovery is no player's answer: a pause no longer disarms the gate's plain release, and an automatic
 // resume (an off-map return, a self-recover) keeps the clear-path check the release armed, so the resumed plain pull
 // reads the way again; a player's resume clears it (the next plain pull is then theirs).
@@ -78501,6 +78536,7 @@ int main()
     TestPlainPullClearedByTheGateHoldsWhenTheWayRefills();
     TestHeldPlainPullDoesNotSpendTheFailedPullBudget();
     TestResidueRepullIsHeldByTheDispatchClearance();
+    TestBodyPullRetryIsHeldByTheDispatchClearance();
     TestAutomaticResumeKeepsThePlainReleaseArmed();
     TestPatrolStandPullParamSetsTheClearance();
     TestPatrolStandPullOffInCombat();

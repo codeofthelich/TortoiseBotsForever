@@ -27014,9 +27014,9 @@ inline const UnitFact* StandPullOtherPatrol(const Run& r, const Facts& f, const 
 // pull's own stand rule, a gather or a walk back can spend ticks before the order goes out, so the target's way is read
 // again here, at the dispatch. A patrol that walked onto it (or by the step-off point) holds the pull, named in the
 // note, and the step's idle ceiling ends the wait: never a pull into another patrol. It is the one dispatch boundary of
-// the release, so every order the plain pull can send reads it: the step's own pick (FightStep), a residue re-pull
-// (PackResidueTick), the away formation's known unit (StandPullAwayWait) and a survivor the fight record holds
-// (StepFightHoldTick). A row the player answered pulls as it always did (a pause clears the mark).
+// the release, so every order the plain pull can send reads it: the step's own pick (FightStep), its body-pull retry,
+// a residue re-pull (PackResidueTick), the away formation's known unit (StandPullAwayWait) and a survivor the fight
+// record holds (StepFightHoldTick). A row the player answered pulls as it always did (a pause clears the mark).
 inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u)
 {
     if (!r.standPullPlainArmed || f.anyInCombat || r.standPullShotGuid == u.guid)
@@ -28392,13 +28392,17 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     // The refused ranged pullback's one body-pull retry (PullbackRefusedUnreachable): the
     // tank walks in on the unit's ground position instead of firing from a stand, before
     // the stand search. Once it was sent, a second refusal takes the approach's way out
-    // (bodyPullStep stays set).
+    // (bodyPullStep stays set). It is the plain pull's dispatch too (StandPullPlainHoldTick):
+    // the release cleared the way on the tick before the refusal, and the patrol that walked
+    // onto the way since holds the retry, which stays pending (bodyPullGuid kept) until it is.
     if (r.bodyPullGuid && r.bodyPullStep == r.step && !f.anyInCombat)
     {
         std::uint64_t const retry = r.bodyPullGuid;
         const UnitFact* unit = StepUnit(f, retry);
         if (unit && Pullable(r, *unit))
         {
+            if (StandPullPlainHoldTick(r, f, *unit))
+                return;
             PullUnit(r, f, *unit, order, nullptr, false, dt, false, true);
             if (order.compare(0, 5, "pull ") == 0)
             {
