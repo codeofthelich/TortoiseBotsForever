@@ -15,6 +15,9 @@
 # new hop 393.067 336.0 2.971 -> S2b 393.3 324.0 8.17 is complete, 13.1 yd (1.09x its 12.0 yd straight line).
 # 2026_12_13_28 (kromcrush_split) adds the group 9b stand B 537.61 483.58 29.73 (off 0.05, mesh 29.73); its hops from the fight
 # point 500.0 485.867 29.638 to B and B back to it are complete, 37.7 yd each (1.00x their 37.7 yd straight line).
+# 2026_12_14_79 (fengus_first) adds the stand F 480.0 322.0 2.97 (off 0.00, mesh 2.97); its four hops are complete, at most 1.00x
+# their straight line: 477.83 340.6 2.85 (group 5's pull point) -> F 18.7 yd (18.7), F -> 444.62 353.23 3.38 (group 6) 47.2 yd
+# (47.2), S2b 393.3 324.0 8.17 -> R 393.6 315.467 11.238 9.1 yd (9.1) and R -> S2b 9.1 yd (9.1).
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
@@ -65,6 +68,7 @@
 1	5	move	439.642	134.562	-2.499	0.40	-2.10
 1	7	move	458.133	152.8	4.038	0.00	4.04
 1	8	move	460.8	156.0	4.038	0.00	4.04
+1	14	move	480.0	322.0	2.97	0.00	2.97
 1	16	move	414.0	336.5	2.97	0.07	2.97
 1	16	move	400.0	336.267	2.971	0.00	2.97
 1	17	move	393.6	336.533	2.971	0.00	2.97
