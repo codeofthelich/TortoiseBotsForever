@@ -213,7 +213,7 @@ class TravelGatherWiring(unittest.TestCase):
         order = order[:order.index("\n}\n")]
         self.assertLess(order.index("parked() || empty()"), order.index("seen()"))
         self.assertIn("bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);", need)
-        self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))", need)
+        self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed, backoffActive))", need)
         self.assertNotIn("kGatherCollectPointBudget", PLAN)   # no fixed prefix (review of a024157fd)
         self.assertIn("constexpr uint32_t kGatherCollectsPerWindow = 4;", PLAN)
 
