@@ -112,8 +112,12 @@ class StandPullLeashWiringTest(unittest.TestCase):
                         helper.index("ai::StandPullTankReach(leash, facts)"))
         member = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
         read = member.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target);")
-        self.assertLess(member.index("if (facts.melee)"), read)
+        self.assertLess(member.index("if (facts.melee &&"), read)
         self.assertLess(read, member.index("StandPullLeashReach(leash, facts, wx, wy, wz)"))
+        # The read scans the idle units, so it is asked only past the chase edge, where the policy's hold can apply at all.
+        for fn in (helper, member):
+            self.assertLess(fn.index("StandPullLeashDistance(facts.tx, facts.ty, facts.tz, leash.x, leash.y, leash.z) > ai::kStandPullChaseYd"),
+                            fn.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target);"))
         # the read is the support walk's own list and asks every unit but the target itself
         self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
                       body(REACH, "bool StandPullTargetNearIdlePackRead("))
@@ -122,8 +126,9 @@ class StandPullLeashWiringTest(unittest.TestCase):
         scan = body(REACH, "bool StandPullTargetNearIdlePackRead(")
         self.assertNotIn("count >=", scan)
         self.assertNotIn("packs[", scan)
-        # Only a creature the core wakes by proximity has a waking range: a passive or neutral one cannot start the fight.
+        # Only a creature the core wakes by proximity has a waking range: hostile to the member, aggressive, not neutral to all.
         radius = body(REACH, "static float StandPullIdlePackRadius(", "\n}\n")
+        self.assertIn("!sServerFacade.IsHostileTo(unit, bot)", radius)
         self.assertIn("!creature->HasReactState(REACT_AGGRESSIVE) || creature->IsNeutralToAll()", radius)
 
     def test_party_attackers_carry_their_real_health(self):

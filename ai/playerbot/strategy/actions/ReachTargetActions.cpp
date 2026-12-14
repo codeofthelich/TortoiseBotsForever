@@ -42,13 +42,14 @@ bool PointSeesPoint(Player* bot, float x, float y, float z, float px, float py, 
 static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid)
 {
     Unit* const unit = ai->GetUnit(guid);
-    if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit))
+    // Only a creature that can start this fight by proximity has a waking range for the member: it must be hostile to it (the
+    // core's _IsTargetAcceptable), aggressive (CreatureAI::MoveInLineOfSight starts nobody else), and never neutral to all
+    // (Creature::CanStartAttack): a defensive guard, a critter beside the road or a faction neutral to this member is no pack.
+    if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || !sServerFacade.IsHostileTo(unit, bot))
         return 0.0f;
     Creature* const creature = unit->ToCreature();
     if (!creature)
         return 0.0f;
-    // Only a creature the core wakes on a walk has a waking range: MoveInLineOfSight starts it for REACT_AGGRESSIVE alone, and
-    // CanStartAttack never starts a neutral-to-all one (a defensive guard or a critter beside the road is no pack to keep clear of).
     if (!creature->HasReactState(REACT_AGGRESSIVE) || creature->IsNeutralToAll())
         return 0.0f;
     // dmn-r11 (Opus F1): idle is no victim, not in combat, not crowd-controlled by us (the pull's sheep / sap beside the stand), not
@@ -101,7 +102,10 @@ bool StandPullTankHeld(PlayerbotAI* ai, Player* bot, Unit* target, ai::StandPull
     // Another member of the party: a unit on the tank itself is where the tank stands.
     facts.targetHitsParty = victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner);
     facts.fleeing = TortoiseBots::run::UnitIsFleeing(target); // a runner is the tank's to go after
-    facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target);
+    // The read scans the idle units, so it is asked only where it can matter: a target inside the chase edge is the stand's own
+    // rule (StandPullTankReach), and its verdict is the same with the fact off.
+    if (leash.on && ai::StandPullLeashDistance(facts.tx, facts.ty, facts.tz, leash.x, leash.y, leash.z) > ai::kStandPullChaseYd)
+        facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target);
     if (ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free)
         return false;
     MotionMaster& mm = *bot->GetMotionMaster();
@@ -262,8 +266,9 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     facts.tx = target->GetPositionX();
     facts.ty = target->GetPositionY();
     facts.tz = target->GetPositionZ();
-    // Only a melee member walks to the unit: a ranged one shoots it from the edge, pack or no pack.
-    if (facts.melee)
+    // Only a melee member walks to the unit (a ranged one shoots it from the edge, pack or no pack), and only past the chase edge:
+    // the policy reads the fact for that half alone.
+    if (facts.melee && ai::StandPullLeashDistance(facts.tx, facts.ty, facts.tz, leash.x, leash.y, leash.z) > ai::kStandPullChaseYd)
         facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target);
     facts.reachYd = reachYd;
     facts.tanksTarget = tankTarget && tankTarget == TortoiseBots::guid::Key(target->GetGUID());
