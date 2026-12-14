@@ -1113,6 +1113,7 @@ public:
             { "cast",   HandleCast,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "go",     HandleGo,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+            { "lifttest", HandleLiftTest, rbac::RBAC_PERM_COMMAND_GM, Console::No },
             { "flood", HandleFlood, rbac::RBAC_PERM_COMMAND_GM, Console::No },
 #endif
             { "hop",    HandleHop,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -1610,6 +1611,32 @@ public:
     }
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // Temporary dev command. Use the same travel order as the bot's go action
+    // without assigning a master, so autonomous elevator boarding still runs.
+    static bool HandleLiftTest(ChatHandler* handler, std::string name, Tail args)
+    {
+        Player* bot = RequireBot(handler, name);
+        if (!bot)
+            return false;
+        if (!bot->IsAlive() || bot->IsInCombat() || bot->GetTransport())
+            return Fail(handler, "Use a living autonomous bot out of combat and off the platform.");
+
+        std::string destination;
+        for (std::string const& word : WordsOf(args))
+        {
+            if (!destination.empty())
+                destination += ' ';
+            destination += word;
+        }
+        if (destination.empty())
+            return Fail(handler, "usage: .tb lifttest <bot> <destination>.");
+
+        if (!StartLiftTestTrip(bot, handler->GetSession()->GetPlayer(), destination))
+            return Fail(handler, "The bot could not start that trip.");
+        handler->PSendSysMessage("TortoiseBots: %s is travelling to %s.", name.c_str(), destination.c_str());
+        return true;
+    }
+
     // Temporary dev command (owner request 2026-12-14): puts a batch of free pool bots where the GM stands and sends
     // them travelling, so the lift (or anything else on the way) can be watched instead of waited for. No count: 10
     // bots; no destination: Thunder Bluff. Console use falls back to Thunder Bluff's lift foot.
