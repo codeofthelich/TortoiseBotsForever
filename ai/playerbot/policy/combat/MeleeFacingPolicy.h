@@ -3,11 +3,14 @@
 
 // Pure decision rules for melee facing.
 //
-// A melee bot whose current target is alive, already in melee reach and
-// outside its front arc turns in place to face it: parry and block need the
-// target in front, and a bot whose back is turned can fail to swing. The turn
-// is cheap (only SetFacingTo, no movement) and only applies to targets the bot
-// can already hit; while approaching, the walk itself faces the target.
+// A bot fighting in melee -- a melee kit, a hunter in its close mode, or a
+// caster swinging when out of mana -- whose current target is alive, is the
+// target of its armed melee swing, is already in melee reach and is outside
+// its front arc turns in place to face it: parry and block need the target in
+// front, and a bot whose back is turned can fail to swing. The turn is cheap
+// (only SetFacingTo, no movement) and only applies to targets the bot is
+// already swinging at in melee reach; while approaching, the walk itself
+// faces the target.
 //
 // The throttle keeps a target skirting the front-arc edge from issuing a turn
 // on every AI tick. Callers translate game state into plain flags so
@@ -18,11 +21,13 @@ namespace ai::melee_facing
     // Minimum spacing between in-place turn orders.
     inline constexpr std::uint32_t kTurnIntervalMs = 500;
 
-    // Whether a melee bot should turn toward its current target now. inFront
-    // uses the same front arc as the "facing" value (CAST_ANGLE_IN_FRONT).
-    inline bool NeedsTurn(bool targetAlive, bool inMeleeRange, bool inFront)
+    // Whether the bot should turn toward its current target now. inFront uses
+    // the same front arc as the "facing" value (CAST_ANGLE_IN_FRONT).
+    // autoAttacking means the bot's melee swing is armed on this target
+    // (UNIT_STATE_MELEE_ATTACKING with the target as the bot's victim).
+    inline bool NeedsTurn(bool targetAlive, bool inMeleeRange, bool inFront, bool autoAttacking)
     {
-        return targetAlive && inMeleeRange && !inFront;
+        return targetAlive && inMeleeRange && !inFront && autoAttacking;
     }
 
     struct Throttle

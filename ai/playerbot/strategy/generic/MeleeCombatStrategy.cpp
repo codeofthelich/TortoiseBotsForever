@@ -10,15 +10,6 @@ void MeleeCombatStrategy::InitCombatTriggers(std::list<TriggerNode*> &triggers)
         "enemy out of melee",
         NextAction::array(0, new NextAction("reach melee", ACTION_MOVE), NULL)));
 
-    // Every melee kit carries this strategy ("close"), so the in-place turn
-    // after a target slips behind the bot belongs here rather than in one
-    // class. The trigger only asks when the target is alive and in melee
-    // reach, and throttles the turn requests against jitter; the action turns
-    // without moving.
-    triggers.push_back(new TriggerNode(
-        "not facing target",
-        NextAction::array(0, new NextAction("set facing", ACTION_NORMAL + 7), NULL)));
-
     // No "enemy too close for melee" -> "move out of enemy contact" row: the
     // donor (mod-playerbots MeleeCombatStrategy) dropped it. Mobs keep walking
     // into the player's hitbox, so it outranked the swings and melee bots
