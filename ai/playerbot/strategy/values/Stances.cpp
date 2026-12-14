@@ -39,16 +39,23 @@ WorldPosition Stance::GetNearLocation(float angle, float distance)
          y = target->GetPositionY()+ sin(angle) * distance,
          z = target->GetPositionZ();
 
-    if (Map* map = target->GetMap())
+    bool const floorExempt = bot->IsFlying() || bot->IsInFlight() || bot->GetTransport() ||
+        bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) ||
+        target->IsFlying() || target->IsInFlight() || target->GetTransport() ||
+        target->IsInWater() || target->IsUnderWater() || target->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+    if (!floorExempt)
     {
-        float floorZ = z;
-        if (!ai::ResolveFloorHeightAtLevel(z, x, y, floorZ,
-                [map](float qx, float qy, float startZ, float maxDist)
-                {
-                    return map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), qx, qy, startZ, true, maxDist);
-                }))
-            return Formation::NullLocation;
-        z = floorZ;
+        if (Map* map = target->GetMap())
+        {
+            float floorZ = z;
+            if (!ai::ResolveFloorHeightAtLevel(z, x, y, floorZ,
+                    [map](float qx, float qy, float startZ, float maxDist)
+                    {
+                        return map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), qx, qy, startZ, true, maxDist);
+                    }))
+                return Formation::NullLocation;
+            z = floorZ;
+        }
     }
 
     if (bot->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS))

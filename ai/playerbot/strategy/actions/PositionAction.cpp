@@ -174,10 +174,20 @@ bool SetReturnPositionAction::Execute(Event& event)
         float dist = ai->GetRange("follow") * urand(0, 1000) / 1000.0f;
         float x = returnPos.x + cos(angle) * dist,
              y = returnPos.y + sin(angle) * dist,
-             z = bot->GetPositionZ();
-        bot->UpdateAllowedPositionZ(x, y, z);
+             z = returnPos.z;
+        bool const floorExempt = bot->IsFlying() || bot->IsInFlight() || bot->GetTransport() ||
+            bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+        if (!floorExempt)
+        {
+            if (!WorldPosition::ResolveSameLevelFloorHeight(bot->GetMap(), x, y, returnPos.z, z))
+            {
+                bot->UpdateAllowedPositionZ(x, y, z);
+                if (!ai::FloorHeightOnSameLevel(returnPos.z, z))
+                    return false;
+            }
+        }
 
-        if (!ai::FloorHeightOnSameLevel(returnPos.z, z) || !bot->IsWithinLOS(x, y, z, LINEOFSIGHT_ALL_CHECKS))
+        if (!bot->IsWithinLOS(x, y, z, LINEOFSIGHT_ALL_CHECKS))
             return false;
 
         randomPos.Set(x, y, z, bot->GetMapId());

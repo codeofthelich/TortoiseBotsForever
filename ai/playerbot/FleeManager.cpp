@@ -141,7 +141,8 @@ void FleeManager::calculatePossibleDestinations(std::list<FleePoint*> &points)
                     z = onMesh.getZ();
                 }
 
-                if (!ai::FloorHeightOnSameLevel(botPosZ, z))
+                float const horizontalDist = std::hypot(x - botPosX, y - botPosY);
+                if (!ai::FloorHeightOnSameLevel(botPosZ, z, ai::FloorMaxStepForDistance(horizontalDist)))
                     continue;
 
                 const TerrainInfo* terrain = startPosition.getTerrain();

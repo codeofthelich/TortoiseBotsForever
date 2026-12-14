@@ -83,6 +83,49 @@ static void TestResolveFloorHeightAtLevel()
         [&](float, float, float, float) { ++calls; return -200000.0f; });
     CHECK(!ok);
     CHECK(calls == 1);
+
+    // Ceiling / upper walkway 1.6 yd above refZ masks the real floor at refZ - 0.1:
+    // the secondary probe from refZ + kFloorCeilingProbeYd finds the lower surface
+    // closest to refZ instead of snapping onto the ceiling.
+    int probeCalls = 0;
+    float ceilingOut = -999.0f;
+    ok = ResolveFloorHeightAtLevel(10.0f, 1.0f, 2.0f, ceilingOut,
+        [&](float, float, float startZ, float)
+        {
+            ++probeCalls;
+            if (startZ > 10.0f + kFloorCeilingProbeYd + 0.01f)
+                return 11.6f; // ceiling / upper lintel
+            return 9.9f;      // actual floor right under refZ
+        });
+    CHECK(ok);
+    CHECK(probeCalls == 2);
+    CHECK(std::fabs(ceilingOut - 9.9f) < 0.001f);
+
+    // Real upward ramp (+1.5 yd) with no floor underneath still resolves to +1.5 yd.
+    float rampOut = -999.0f;
+    ok = ResolveFloorHeightAtLevel(10.0f, 1.0f, 2.0f, rampOut,
+        [](float, float, float startZ, float)
+        {
+            if (startZ > 10.0f + kFloorCeilingProbeYd + 0.01f)
+                return 11.5f;
+            return -200000.0f;
+        });
+    CHECK(ok);
+    CHECK(std::fabs(rampOut - 11.5f) < 0.001f);
+}
+
+static void TestFloorMaxStepForDistance()
+{
+    // Nearby distances stay bounded by kFloorMaxStepYd (5 yd); longer flee and
+    // revive-escape radii scale proportionally to allow walkable hillsides/ramps.
+    CHECK(std::fabs(FloorMaxStepForDistance(0.0f) - kFloorMaxStepYd) < 0.001f);
+    CHECK(std::fabs(FloorMaxStepForDistance(3.0f) - kFloorMaxStepYd) < 0.001f);
+    CHECK(std::fabs(FloorMaxStepForDistance(16.0f) - 16.0f) < 0.001f);
+    CHECK(std::fabs(FloorMaxStepForDistance(60.0f) - 60.0f) < 0.001f);
+    CHECK(FloorHeightOnSameLevel(100.0f, 88.0f, FloorMaxStepForDistance(16.0f)));
+    CHECK(!FloorHeightOnSameLevel(100.0f, 10.0f, FloorMaxStepForDistance(16.0f)));
+    CHECK(FloorHeightOnSameLevel(100.0f, 65.0f, FloorMaxStepForDistance(60.0f)));
+    CHECK(!FloorHeightOnSameLevel(100.0f, -20.0f, FloorMaxStepForDistance(60.0f)));
 }
 
 static void TestFloorClampWithinStep()
@@ -107,6 +150,8 @@ int main()
     std::cout << "  [PASS] resolve floor height at level\n";
     TestFloorClampWithinStep();
     std::cout << "  [PASS] floor clamp within step\n";
+    TestFloorMaxStepForDistance();
+    std::cout << "  [PASS] floor max step scales with distance\n";
     std::cout << "All TortoiseBots floor level policy tests passed.\n";
     return 0;
 }

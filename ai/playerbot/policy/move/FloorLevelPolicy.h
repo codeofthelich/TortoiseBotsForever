@@ -16,15 +16,22 @@
 
 namespace ai
 {
-    // Raycasts start this far above the reference elevation so uphill stair
-    // steps behind or beside the mover are still hit without snapping to an
-    // overhang or roof high overhead.
-    constexpr float kFloorSearchHeadroomYd = 4.0f;
+    // Raycasts start just above the reference elevation so gentle ramps and
+    // stair steps match without catching doorways, lintels or upper walkways.
+    constexpr float kFloorSearchHeadroomYd = 2.0f;
+
+    // Secondary probe just above the reference feet elevation when the first
+    // hit sits above refZ + kFloorCeilingProbeYd and may come from an overhang.
+    constexpr float kFloorCeilingProbeYd = 0.5f;
 
     // Maximum vertical separation between a reference elevation (the bot's or
     // target's feet) and a nearby candidate point's floor. Matches the 5 yd
     // shaft threshold and navmesh nearest-polygon height window.
     constexpr float kFloorMaxStepYd = 5.0f;
+
+    // Maximum vertical-to-horizontal slope ratio (1:1 = 45 deg) allowed when
+    // validating long-radius flee and revive-escape landings on hillsides/ramps.
+    constexpr float kFloorMaxSlopeRatio = 1.0f;
 
     // Total downward raycast length from refZ + kFloorSearchHeadroomYd,
     // covering [refZ - kFloorMaxStepYd, refZ + kFloorSearchHeadroomYd].
@@ -51,6 +58,15 @@ namespace ai
         return std::fabs(candidateZ - refZ) <= maxStepYd;
     }
 
+    // Vertical allowance that scales with horizontal travel distance along a
+    // walkable slope so 16-60 yd flee/revive candidates can land on hillsides.
+    inline float FloorMaxStepForDistance(float horizontalDistYd,
+        float maxSlope = kFloorMaxSlopeRatio, float baseStepYd = kFloorMaxStepYd)
+    {
+        float const sloped = (horizontalDistYd > 0.0f ? horizontalDistYd : 0.0f) * maxSlope;
+        return sloped > baseStepYd ? sloped : baseStepYd;
+    }
+
     inline float FloorSearchStartZ(float refZ, float headroomYd = kFloorSearchHeadroomYd)
     {
         return refZ + headroomYd;
@@ -62,18 +78,31 @@ namespace ai
     }
 
     // Queries the floor at (x, y) on refZ's own level via `heightAt(x, y,
-    // startZ, maxDist)`. Sets `outZ` and returns true only when a valid floor
-    // lies within `maxStepYd` of `refZ`.
+    // startZ, maxDist)`. Because Map::GetHeight returns the highest surface below
+    // startZ, when the first hit lies above refZ + kFloorCeilingProbeYd it also
+    // probes from refZ + kFloorCeilingProbeYd and picks the valid hit closest to refZ.
     template <typename HeightAt>
     inline bool ResolveFloorHeightAtLevel(float refZ, float x, float y, float& outZ, HeightAt&& heightAt,
         float headroomYd = kFloorSearchHeadroomYd, float maxStepYd = kFloorMaxStepYd)
     {
         if (!FloorHeightValid(refZ))
             return false;
-        float const h = heightAt(x, y, FloorSearchStartZ(refZ, headroomYd), FloorSearchMaxDist(headroomYd, maxStepYd));
-        if (!FloorHeightOnSameLevel(refZ, h, maxStepYd))
+        float const h1 = heightAt(x, y, FloorSearchStartZ(refZ, headroomYd), FloorSearchMaxDist(headroomYd, maxStepYd));
+        float best = h1;
+        bool hasBest = FloorHeightOnSameLevel(refZ, h1, maxStepYd);
+        if (FloorHeightValid(h1) && h1 > refZ + kFloorCeilingProbeYd)
+        {
+            float const h2 = heightAt(x, y, refZ + kFloorCeilingProbeYd, kFloorCeilingProbeYd + maxStepYd);
+            if (FloorHeightOnSameLevel(refZ, h2, maxStepYd) &&
+                (!hasBest || std::fabs(h2 - refZ) < std::fabs(best - refZ)))
+            {
+                best = h2;
+                hasBest = true;
+            }
+        }
+        if (!hasBest)
             return false;
-        outZ = h;
+        outZ = best;
         return true;
     }
 
