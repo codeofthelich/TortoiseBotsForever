@@ -3558,8 +3558,8 @@ struct Run
     // The gate released the row to a plain pull on its own (its wait ended, or the way to the units it walks no patrol
     // was clear), not the player's answer to a pause: the plain pull's own stand rule, a gather or a walk back can spend
     // ticks before the order goes out, so the target's way is read again at the dispatch (StandPullPlainHoldTick) and a
-    // patrol that walked onto it holds the pull, never a pull into another patrol. A pause ends it: after it, a plain
-    // pull is the player's own answer.
+    // patrol that walked onto it holds the pull, never a pull into another patrol. It survives the run's own recovery
+    // (an automatic resume is no answer); only the player's resume clears it: the next plain pull is then theirs.
     bool standPullPlainArmed = false;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
@@ -5958,7 +5958,6 @@ inline bool RescueScanOpen(Run& r, float x, float y, float z)
 
 inline void Pause(Run& r, const std::string& why)
 {
-    r.standPullPlainArmed = false; // the answer to a pause is the player's: the next plain pull is not the gate's release
     RescueLifeDisarm(r); // a paused run owes no rescue read: a resume arms its own
     DropFocus(r); // a pause leaves nobody's target skull-marked: a resume picks a focus again as usual
     SuspendRoute(r); // a player may move the lead bot while the run is paused
@@ -10460,8 +10459,16 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     // A stand the return refused keeps its refusal across the resume's step reset and its regroup (both clear it): the
     // step does not change, and the walk back the resume starts must read the stand before passing it (#1104).
     bool const standRefusedKept = r.standRefused;
+    // The run's own recovery is no player's answer, so the gate's plain release keeps its armed clear-path check across
+    // it: an off-map return or a self-recover resumed the row into a plain pull that no one authorized (the player's
+    // resume is the answer: the next plain pull is then theirs, and it clears the mark).
+    bool const plainArmedKept = kind == ResumeKind::Automatic && r.standPullPlainArmed;
     ResetStep(r);
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
+    if (kind == ResumeKind::Player)
+        r.standPullPlainArmed = false;
+    else if (plainArmedKept)
+        r.standPullPlainArmed = true;
     StandPullResumeLap(r);   // a no-walk stand pull row waits one more lap at its stand, never a plain pull (#1248)
     // A step that is never skipped starts its refusals over: the next one may
     // search a stand-in from the lead bot's new spot and hop it off an island.

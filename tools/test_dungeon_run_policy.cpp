@@ -52244,6 +52244,24 @@ static void TestResidueRepullIsHeldByTheDispatchClearance()
     CHECK(r.shotStandFor == 9 && r.note.find("waits: patrol") == std::string::npos);
 }
 
+// The run's own recovery is no player's answer: a pause no longer disarms the gate's plain release, and an automatic
+// resume (an off-map return, a self-recover) keeps the clear-path check the release armed, so the resumed plain pull
+// reads the way again; a player's resume clears it (the next plain pull is then theirs).
+static void TestAutomaticResumeKeepsThePlainReleaseArmed()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    MarkStandPullSpent(r);
+    r.standPullPlainArmed = true;
+    Pause(r, "the lead bot is off the map");
+    CHECK(r.state == State::Paused);
+    CHECK(Resume(r, ResumeKind::Automatic));
+    CHECK(r.state == State::Running && r.standPullPlainArmed);
+    Pause(r, "the lead bot is off the map");
+    CHECK(Resume(r, ResumeKind::Player));
+    CHECK(r.state == State::Running && !r.standPullPlainArmed);
+}
+
 // The row's param sets the clearance (25 yd): another patrol 30 yd off no longer holds the pull; past the 60 yd
 // ceiling the param is capped.
 static void TestPatrolStandPullParamSetsTheClearance()
@@ -78483,6 +78501,7 @@ int main()
     TestPlainPullClearedByTheGateHoldsWhenTheWayRefills();
     TestHeldPlainPullDoesNotSpendTheFailedPullBudget();
     TestResidueRepullIsHeldByTheDispatchClearance();
+    TestAutomaticResumeKeepsThePlainReleaseArmed();
     TestPatrolStandPullParamSetsTheClearance();
     TestPatrolStandPullOffInCombat();
     TestPlainPullIgnoresOtherPatrols();
