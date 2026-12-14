@@ -3080,7 +3080,8 @@ void ReadStep(Ctx& c, Facts& f)
     // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the run's own records
     // (PublishChaseRowOwn), never from these state reads: an unread or dead unit is as much the row's as a live one.
     PublishChaseRowOwn(*c.rec);
-    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
+    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty() &&
+        fx::StepFightRecordOfStep(run))
     {
         f.stepFightRead = true;
         std::size_t lookups = 0;

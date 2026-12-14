@@ -621,6 +621,7 @@ struct Run
   stepFightLast: std::unordered_map<std::uint64_t, OwnUnitFact>
   stepFightFled: std::unordered_set<std::uint64_t>
   fledHoldMs: std::unordered_map<std::uint64_t, std::uint32_t>
+  fledUnreadMs: std::unordered_map<std::uint64_t, std::uint32_t>
   fledPaused: std::unordered_set<std::uint64_t>
   fledLetGo: std::unordered_set<std::uint64_t>
   holdText: std::string
