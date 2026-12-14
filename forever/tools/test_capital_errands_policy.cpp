@@ -174,6 +174,18 @@ int main()
         ++checks;
     }
 
+    // 5b. The bot duel share: a bot takes part when its fixed 0-99 roll is under the configured percent.
+    {
+        assert(DuelBotWilling(0, 25));
+        assert(DuelBotWilling(24, 25));
+        assert(!DuelBotWilling(25, 25));
+        assert(!DuelBotWilling(99, 0));
+        assert(DuelBotWilling(0, 100));
+        assert(DuelBotWilling(99, 100));
+        assert(!DuelBotWilling(0, 0));
+        ++checks;
+    }
+
     // 6. Accepting duels: TB accepts at 90% or more, and always from the bot's real player master.
     {
         assert(ShouldAcceptBotDuel(true, false, false, 20, 10, 95));  // healthy bot challenged by anyone

@@ -12,6 +12,9 @@ namespace errands
 {
 
 void TickCapitalErrands(Player* bot, uint32_t diffMs);
+// The global bot-vs-bot duel scan (TortoiseBots.World.DuelPercent), independent of the capital errands switch.
+// Runs for free pool bots outside guild-order legs.
+void TickBotDuel(Player* bot);
 // Answers a duel challenge from anyone (the core's Player::duel state) and drives the fight while a duel
 // runs. Called for every in-world bot, with or without capital errands.
 void TickDuelResponse(Player* bot);
