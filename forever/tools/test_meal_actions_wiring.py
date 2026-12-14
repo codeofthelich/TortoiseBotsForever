@@ -47,6 +47,17 @@ class MealActionWiring(unittest.TestCase):
             self.assertIn("bot->IsSitState() && ai->" + seated, body, cls)
             self.assertLess(body.index(seated), body.index("inventory items"), cls)
 
+    def test_eat_cc_mark_veto_precedes_seated_continuation(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        eat = text[text.index("class EatAction"):]
+        eat_body = function_body(eat, "bool isUseful() override")
+        self.assertIn('AI_VALUE(Unit*, "rti cc target")', eat_body)
+        self.assertLess(eat_body.index("rti cc target"), eat_body.index("HasSeatedMeal(false)"))
+
+        drink = text[text.index("class DrinkAction"):text.index("class EatAction")]
+        drink_body = function_body(drink, "bool isUseful() override")
+        self.assertNotIn("rti cc target", drink_body)
+
     def test_execute_still_checks_the_same_inventory_list(self):
         text = SOURCE.read_text(encoding="utf-8")
         for cls, next_cls in (("class DrinkAction", "class EatAction"),
