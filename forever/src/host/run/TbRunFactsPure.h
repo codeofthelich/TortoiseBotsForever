@@ -1504,7 +1504,14 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
 // clearance of the lead bot, or within kStandPullPathClearYd of the way the pull runs). Scholomance's first room: the
 // lane patroller 10471 (another entry than the row's) walked 18 yd south of the stand, the list was never filled on
 // ForeverCore, and the in-shot pull went out with it there: it joined the fight.
-constexpr std::size_t kMaxStandPatrols = 16; // the nearest kept; the gate wants the nearest one only
+constexpr std::size_t kMaxStandPatrols = 16; // the nearest kept (the ones on a pull's way first); the gate wants the nearest one only
+
+// A place a pull can run from to the lead bot: a unit the plain pull or the gate's release can send, at the position the
+// read holds it. A patrol within kStandPullPathClearYd of the way from one of these is a blocker.
+struct StandPullWay
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
 
 // One creature of the glue's scan around the lead bot (a grid scan of unfriendly units, the hop and wait_clear search).
 struct StandPatrolObs
@@ -1569,11 +1576,12 @@ inline float StandPatrolScanYd(const Facts& f, const DungeonRun::Run& r)
 
 // Fills Facts::standPatrols from the scan (StandPatrolsWanted only; otherwise it stays empty): hostile, alive, out of
 // combat, walking a patrol (StandPatrolObs::ownWaypoint / followsWaypointLeader), within StandPatrolScanYd of the lead bot,
-// on the row's floor (z within kPackResidueZYd of the band between the lead bot's z and the pull row's `rowZ`: the
-// gate's own two floor tests, the lead bot's floor and the way's, lie inside it), and none of the row's own units (units,
-// residue, patrollers, any creature of their formations or of the pack's spawns' formations: the pack is not its own
-// other patrol), attackable (a waypoint trigger or an unselectable NPC never holds a row). The kMaxStandPatrols nearest,
-// nearest first. Returns how many.
+// on the row's floor (z within kPackResidueZYd of the band between the lead bot's z, the pull row's `rowZ` and the rows of
+// the units the pull runs from: the gate's own floor tests, the lead bot's floor and the way's, lie inside it), and none of
+// the row's own units (units, residue, patrollers, any creature of their formations or of the pack's spawns' formations:
+// the pack is not its own other patrol), attackable (a waypoint trigger or an unselectable NPC never holds a row). The
+// kMaxStandPatrols kept: the ones standing on a way a pull can run (kStandPullPathClearYd of it) first, then the nearest.
+// Returns how many.
 inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen,
     StandPatrolLapFn const& lapOf = StandPatrolLapFn())
 {
@@ -1581,8 +1589,52 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
     if (!StandPatrolsWanted(f, r))
         return 0;
     float const range = StandPatrolScanYd(f, r);
-    float const lowZ = std::min(f.leadZ, rowZ) - DungeonRun::kPackResidueZYd;
-    float const highZ = std::max(f.leadZ, rowZ) + DungeonRun::kPackResidueZYd;
+    // The ways the row can pull along: from every unit of the row's lists and from the release's own targets
+    // (Facts::packNearestLeft, a survivor the fight record holds). A patrol standing on one is a blocker wherever it
+    // stands from the lead bot, so it is ranked before the nearest-first cut.
+    std::vector<StandPullWay> ways;
+    auto addWay = [&ways](float x, float y, float z)
+    {
+        if (x != 0.0f || y != 0.0f)
+            ways.push_back(StandPullWay{x, y, z});
+    };
+    for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+        for (const UnitFact& u : *list)
+            addWay(u.x, u.y, u.z);
+    if (f.packNearestLeft.guid)
+        addWay(f.packNearestLeft.x, f.packNearestLeft.y, f.packNearestLeft.z);
+    for (const DungeonRun::OwnUnitFact& u : f.stepFightUnits)
+        if (DungeonRun::StepFightUnitHolds(r, u) && !DungeonRun::StepFightUnitOutOfReach(r, f, u))
+            addWay(u.x, u.y, u.z);
+    // How far (2D) a patrol stands from the nearest way it is near, its floor read against the way's interpolated z (the
+    // policy's own test, StandPullOtherPatrol): -1 for none.
+    auto wayYd = [&f, &ways](float x, float y, float z) -> float
+    {
+        float best = -1.0f;
+        for (StandPullWay const& w : ways)
+        {
+            float const dx = f.leadX - w.x, dy = f.leadY - w.y;
+            float const len2 = dx * dx + dy * dy;
+            float t = len2 > 0.0f ? ((x - w.x) * dx + (y - w.y) * dy) / len2 : 0.0f;
+            t = std::max(0.0f, std::min(1.0f, t));
+            float const wayZ = w.z + t * (f.leadZ - w.z);
+            if (std::fabs(z - wayZ) > DungeonRun::kPackResidueZYd)
+                continue;
+            float const yd = std::hypot(x - (w.x + t * dx), y - (w.y + t * dy));
+            if (yd <= DungeonRun::kStandPullPathClearYd && (best < 0.0f || yd < best))
+                best = yd;
+        }
+        return best;
+    };
+    float lowZ = std::min(f.leadZ, rowZ) - DungeonRun::kPackResidueZYd;
+    float highZ = std::max(f.leadZ, rowZ) + DungeonRun::kPackResidueZYd;
+    // ... and the targets' own floors: a target above (or below) the stand puts the way and its blocker outside the
+    // band the lead bot and the row alone read.
+    for (StandPullWay const& w : ways)
+    {
+        lowZ = std::min(lowZ, w.z - DungeonRun::kPackResidueZYd);
+        highZ = std::max(highZ, w.z + DungeonRun::kPackResidueZYd);
+    }
     // The row's own: one of its units, or a creature walking in a formation of theirs or of the pack's spawns
     // (Facts::standPullOwnRead): an escort of another entry in the pick's formation comes with the pull, it is no other
     // patrol (a mixed-entry formation held its own row 180 s, a boss row 600 s and a pause).
@@ -1600,12 +1652,29 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
         if (o.handle && o.hostile && o.attackable && o.alive && !o.inCombat && (o.ownWaypoint || o.followsWaypointLeader) &&
             o.distLead <= range && o.z >= lowZ && o.z <= highZ && !own(o))
             kept.push_back(&o);
-    std::stable_sort(kept.begin(), kept.end(),
-        [](StandPatrolObs const* a, StandPatrolObs const* b) { return a->distLead < b->distLead; });
-    if (kept.size() > kMaxStandPatrols)
-        kept.resize(kMaxStandPatrols);
-    for (StandPatrolObs const* o : kept)
+    // A blocker is never dropped for a nearer patrol that stands off every way.
+    struct RankedPatrol
     {
+        StandPatrolObs const* obs;
+        float wayYd;
+    };
+    std::vector<RankedPatrol> ranked;
+    ranked.reserve(kept.size());
+    for (StandPatrolObs const* o : kept)
+        ranked.push_back(RankedPatrol{o, wayYd(o->x, o->y, o->z)});
+    std::stable_sort(ranked.begin(), ranked.end(), [](RankedPatrol const& a, RankedPatrol const& b)
+    {
+        bool const aOnWay = a.wayYd >= 0.0f;
+        bool const bOnWay = b.wayYd >= 0.0f;
+        if (aOnWay != bOnWay)
+            return aOnWay;
+        return aOnWay ? a.wayYd < b.wayYd : a.obs->distLead < b.obs->distLead;
+    });
+    if (ranked.size() > kMaxStandPatrols)
+        ranked.resize(kMaxStandPatrols);
+    for (RankedPatrol const& entry : ranked)
+    {
+        StandPatrolObs const* o = entry.obs;
         UnitFact u;
         u.guid = o->handle;
         u.entry = o->entry;

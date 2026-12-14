@@ -25598,8 +25598,9 @@ inline std::string PassedResidueNote(const Run& r, const Facts& f, const PlanSte
 // and the note named another formation's stomper 92 yd off and a static tangler no row owns, read as the row's own.
 inline bool StandPullPullRow(const Run& r);
 // The gate's automatic plain release, read again at every dispatch that can send its order (defined with the gate
-// below).
-inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u);
+// below). `force`: the caller's send is automatic but no release marked it (the stall timer's body-pull retry after the
+// stand shot cleared Run::standPullPlainArmed): the way is read all the same.
+inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u, bool force = false);
 inline std::string NearestLeftNote(const Run& r, const Facts& f, const PlanStep& s)
 {
     if (f.packClearMarginYd <= 0.0f || r.pulls != 0 || !f.packNearestLeft.guid)
@@ -27010,17 +27011,12 @@ inline const UnitFact* StandPullOtherPatrol(const Run& r, const Facts& f, const 
     return other;
 }
 
-// The gate's automatic plain release read the pull's way on its own tick only (Run::standPullPlainArmed): the plain
-// pull's own stand rule, a gather or a walk back can spend ticks before the order goes out, so the target's way is read
-// again here, at the dispatch. A patrol that walked onto it (or by the step-off point) holds the pull, named in the
-// note, and the step's idle ceiling ends the wait: never a pull into another patrol. It is the one dispatch boundary of
-// the release, so every order the plain pull can send reads it: the step's own pick (FightStep), its body-pull retry,
-// a residue re-pull (PackResidueTick), the away formation's known unit (StandPullAwayWait) and a survivor the fight
-// record holds (StepFightHoldTick). A row the player answered pulls as it always did (a pause clears the mark).
-inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u)
+// The clearance read of a plain pull before its order goes out: another patrol of Facts::standPatrols on the way from
+// `u` to the lead bot (or by the point the tank steps off the stand to). `subject` names what waits in the note. True:
+// a patrol stands on the way, the note says so and the caller holds (never a pull into it; the step's idle ceiling
+// ends the wait).
+inline bool StandPullWayHeld(Run& r, const Facts& f, const UnitFact& u, const std::string& subject)
 {
-    if (!r.standPullPlainArmed || f.anyInCombat || r.standPullShotGuid == u.guid)
-        return false;
     const PlanStep* const s = Current(r);
     if (!s)
         return false;
@@ -27034,11 +27030,45 @@ inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u)
     if (u.stepOffKnown && pathYd < 0.0f)
         where = Num(std::hypot(other->x - u.stepOffX, other->y - u.stepOffY)) + " yd from its step-off point";
     r.standPullShotGuid = 0; // the pull never went out
-    r.note = "patrol pull: " + std::to_string(u.entry) + " " + GuidArg(u.guid) + " waits: patrol " +
+    r.note = "patrol pull: " + subject + " waits: patrol " +
         std::to_string(other->entry) + " " + GuidArg(other->guid) + " of another patrol stands " + where + " again (" +
         Num(kStandPullPathClearYd) + " yd clear, " + Num(clearYd) + " yd from the lead bot): waiting, never a pull into "
         "it; the step's idle ceiling ends the wait";
     return true;
+}
+
+// The gate's automatic plain release read the pull's way on its own tick only (Run::standPullPlainArmed): the plain
+// pull's own stand rule, a gather or a walk back can spend ticks before the order goes out, so the target's way is read
+// again here, at the dispatch. A patrol that walked onto it (or by the step-off point) holds the pull, named in the
+// note, and the step's idle ceiling ends the wait: never a pull into another patrol. It is the one dispatch boundary of
+// the release, so every order the plain pull can send reads it: the step's own pick (FightStep), its body-pull retry,
+// a residue re-pull (PackResidueTick), the away formation's known unit (StandPullAwayWait) and a survivor the fight
+// record holds (StepFightHoldTick). A row the player answered pulls as it always did (a pause clears the mark).
+// `force` skips the mark, not the read: the stall timer's body pull is an automatic pull of a row whose shot cleared
+// the mark, and it reads the way like any other.
+inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u, bool force)
+{
+    if (f.anyInCombat || r.standPullShotGuid == u.guid)
+        return false;
+    if (!force && !r.standPullPlainArmed)
+        return false;
+    return StandPullWayHeld(r, f, u, std::to_string(u.entry) + " " + GuidArg(u.guid));
+}
+
+// The clearance before an unseen row's approach walk: the gate released the row to a plain pull
+// (Run::standPullPlainArmed) while the pack's point is out of the stand's sight, so the pull's way runs from that point
+// to the lead bot. A patrol that walked onto it holds the walk exactly as it holds the dispatch (StandPullPlainHoldTick):
+// the walk is the pull's first half, and the party never starts it into the patrol before the pull is reconsidered.
+inline bool StandPullUnseenApproachHold(Run& r, const Facts& f, const PlanStep& s)
+{
+    if (!r.standPullPlainArmed || f.anyInCombat)
+        return false;
+    UnitFact point;
+    point.entry = s.entry;
+    point.x = s.x;
+    point.y = s.y;
+    point.z = s.z;
+    return StandPullWayHeld(r, f, point, "the row's point");
 }
 
 // A stand-pull PULL row (kPlanFlagStandPull on a pull). A patrolling pack's formations walk long loops, neighbours
@@ -28401,7 +28431,12 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         const UnitFact* unit = StepUnit(f, retry);
         if (unit && Pullable(r, *unit))
         {
-            if (StandPullPlainHoldTick(r, f, *unit))
+            // The stall timer's own body pull (StalledPullRoundTick set the guid) carries no release's mark: the stand
+            // shot cleared Run::standPullPlainArmed before it, so it used to walk in with no way read at all. It reads
+            // the way like every other plain dispatch unless the player answered the row's pause (MarkStandPullSpent:
+            // the answer spends the step's gate, and the pull is then theirs).
+            bool const automatic = !r.standPullPlainArmed && !r.standPullNoWalkAsked;
+            if (StandPullPlainHoldTick(r, f, *unit, automatic))
                 return;
             PullUnit(r, f, *unit, order, nullptr, false, dt, false, true);
             if (order.compare(0, 5, "pull ") == 0)
@@ -28543,6 +28578,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 std::to_string(StandPullCapMs(r) / 1000) + " s"));
             return;
         }
+        // The release armed the plain pull with the pack's point out of sight: the way to it is read before the walk,
+        // never after it (the walk is the pull's first half).
+        if (StandPullUnseenApproachHold(r, f, s))
+            return;
         ApproachHop(r, f, s, dt, order, s.kind == PlanStepKind::Boss ? "boss" : "pack");
         return;
     }

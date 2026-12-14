@@ -2079,6 +2079,58 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             if (fx::FillStandPatrols(fight, r, pull.z, {lane}) != 0 || fx::FillStandPatrols(noShot, r, pull.z, {lane}) != 0 ||
                 fx::FillStandPatrols(bossF, bossRun, boss.z, {lane}) != 0 || !fight.standPatrols.empty())
                 failures.push_back("#943: the fill must read nothing in a fight, without a shot or on a boss row");
+            // The nearest-first cut must not drop the patrol that stands on the way a pull runs. A target 58 yd
+            // east, sixteen closer patrols behind the lead bot (off every way), and the blocker 17.9 yd off the target's
+            // way: the blocker is kept first, and the gate holds with it. (The 16 nearest displaced it, and the release
+            // pulled through it.)
+            {
+                Facts wayF = pullFacts(58.0f, true);
+                wayF.units.front().x = stand.x + 58.0f;
+                wayF.units.front().y = stand.y;
+                Run wayRun = Start(&pullPlan, 1);
+                std::vector<fx::StandPatrolObs> crowd;
+                for (std::uint64_t i = 0; i < 16; ++i)
+                {
+                    fx::StandPatrolObs o = obs(200 + i, 10475, 31.0f + static_cast<float>(i) * 0.2f, stand.z);
+                    o.x = stand.x - 5.0f; // behind the lead bot: off every way
+                    crowd.push_back(o);
+                }
+                fx::StandPatrolObs route = obs(50, 10471, 34.9f, stand.z);
+                route.x = stand.x + 30.0f; // 17.9 yd off the target's way
+                route.y = stand.y - 17.9f;
+                crowd.push_back(route);
+                std::size_t const keptN = fx::FillStandPatrols(wayF, wayRun, pull.z, crowd);
+                if (keptN != fx::kMaxStandPatrols || wayF.standPatrols.front().guid != 50)
+                    failures.push_back("the fill must keep the patrol on the pull's way before the nearer "
+                                       "off-way ones; got " + std::to_string(keptN));
+                std::string const firstOrder = Tick(wayRun, wayF, kTickMs); // the units that walk no patrol wait for the blocker
+                std::string const waitOrder = Tick(wayRun, wayF, kTickMs);
+                if (!firstOrder.empty() || !waitOrder.empty() || wayRun.state != State::Running ||
+                    wayRun.standPullBlockerGuid != 50)
+                    failures.push_back("a patrol 17.9 yd off the way of a distant release target must be the "
+                                       "blocker the gate waits for; blocker " +
+                        std::to_string(wayRun.standPullBlockerGuid) + " ('" + waitOrder + "', " + wayRun.note + ")");
+                // ... and a target's own floor is in the scan's band: a target 8 yd above the stand, its blocker 11 yd
+                // above (3 yd above the target, 2.2 yd off the way) is read, where the lead's and the row's floors alone
+                // dropped it.
+                Facts upF = pullFacts(58.0f, true);
+                upF.units.front().x = stand.x + 58.0f;
+                upF.units.front().y = stand.y;
+                upF.units.front().z = stand.z + 8.0f;
+                Run upRun = Start(&pullPlan, 1);
+                fx::StandPatrolObs above = obs(51, 10471, 34.9f, stand.z + 11.0f);
+                above.x = stand.x + 30.0f;
+                above.y = stand.y - 2.2f;
+                std::size_t const aboveKept = fx::FillStandPatrols(upF, upRun, pull.z, {above});
+                Tick(upRun, upF, kTickMs);
+                std::string const aboveWait = Tick(upRun, upF, kTickMs);
+                if (aboveKept != 1 || upF.standPatrols.front().guid != 51 || !aboveWait.empty() ||
+                    upRun.standPullBlockerGuid != 51)
+                    failures.push_back("a blocker on the way of a target above the stand must be read and hold "
+                                       "(target 8 yd up, blocker 11 yd up, 2.2 yd off the way); kept " +
+                        std::to_string(aboveKept) + ", blocker " + std::to_string(upRun.standPullBlockerGuid) + " (" +
+                        upRun.note + ")");
+            }
         }
         // 2. Through the policy: the lane patroller 18 yd off holds the in-shot pull; the unfilled list (33f86ab3b's glue)
         // pulls at once with it there (the Scholomance fight it joined). Walked off, the pull goes out.
