@@ -6605,6 +6605,255 @@ def test_applied_input_is_limited_to_its_plan():
     return []
 
 
+HOT_MAGMATUS_R2 = '2026_12_14_87_tortoisebots_plan_hall_of_thanes_magmatus_stands_r2.sql'
+HOT_R2_MAP = {14: 16, 15: 14, 16: 17, 17: 25, 18: 26, 19: 27, 20: 28, 21: 29, 22: 30, 23: 31,
+              24: 32, 25: 21, 26: 18, 27: 19, 28: 24}
+
+
+def _hot_r2_tactic_rows(text):
+    """The migration's ai_boss_tactic rows as dicts keyed by column."""
+    out = []
+    for stmt in _split_sql_statements(text):
+        m = re.match(r"^INSERT\s+INTO\s+`ai_boss_tactic`\s*\(([^)]*)\)\s+VALUES\s+(.+)$", stmt, re.I | re.S)
+        if not m:
+            continue
+        cols = [c.strip(' `') for c in m.group(1).split(',')]
+        for tup in _split_values_tuples(m.group(2), HOT_MAGMATUS_R2, stmt):
+            out.append(dict(zip(cols, P.split_vals(tup[1:-1]))))
+    return out
+
+
+def _hot_r2_lane_points(paths, pid):
+    """Every 0.2 yd along the closed lane polyline (the path nodes, then back to the first)."""
+    nodes = paths[pid]
+    pts = []
+    for i in range(len(nodes)):
+        a, b = nodes[i], nodes[(i + 1) % len(nodes)]
+        n = max(1, int(math.ceil(math.dist(a[:2], b[:2]) / 0.2)))
+        pts.extend((a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n) for j in range(n + 1))
+    return pts
+
+
+def test_hall_of_thanes_magmatus_stands_r2():
+    """The Hall of Thanes leg 1 (Magmatus) after the first live run hall-first2-1822: the rogue and the tank died when
+    the patrolling Summoner 21400101 was pulled beside Magmatus. The migration rewrites leg 1 seq 14-32: both patrolling
+    Summoners are no-walk stand pulls (21400101 from S_A, 21400102 from S_B), the corridor pair comes before 21400102,
+    a full rest and Magmatus are pulled from S_MB, the trash around him follows his death, and four boss tactic rows kill
+    his Summoner first and interrupt Combust, Fireball and Summon Fiery Assistant."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', HOT_MAGMATUS_R2)
+    if not os.path.exists(path):
+        return [f'{HOT_MAGMATUS_R2} is missing']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('hall_of_thanes')
+    old, old_units = final_plan('hall_of_thanes', skip='magmatus_stands_r2')
+
+    counts = header_counts(path, 'hall_of_thanes')
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    if counts != (5, 76, 59, 117):
+        problems.append(f'the header count line reads {counts}, want (5, 76, 59, 117)')
+    if (len(rows), pulls, len(units)) != (76, 59, 117):
+        problems.append(f'the plan has {len(rows)} steps, {pulls} pulls, {len(units)} units, want 76/59/117')
+
+    for k in sorted(set(old) | set(rows)):
+        if k[0] == 1 and 14 <= k[1] <= 32:
+            continue
+        if old.get(k) != rows.get(k):
+            problems.append(f'row {k} changed outside leg 1 seq 14-32')
+    if sorted(k[1] for k in rows if k[0] == 1) != list(range(33)):
+        problems.append('leg 1 is not seq 0-32')
+    if sorted(k[1] for k in old if k[0] == 1) != list(range(29)):
+        problems.append('the plan without the migration is not leg 1 seq 0-28')
+
+    allowed_flags_param = {(1, 16): (16785408, 0), (1, 21): (16785408, 25), (1, 24): (8192, 0)}
+    for old_seq, new_seq in HOT_R2_MAP.items():
+        o, nk = (1, old_seq), (1, new_seq)
+        if o not in old or nk not in rows:
+            problems.append(f'leg 1 seq {old_seq} -> {new_seq} is missing')
+            continue
+        a, b = old[o], rows[nk]
+        for col in ('kind', 'entry', 'x', 'y', 'z', 'radius', 'entries', 'timeout_s'):
+            if a[col] != b[col]:
+                problems.append(f'leg 1 seq {old_seq} -> {new_seq} changed {col}: {a[col]!r} -> {b[col]!r}')
+        if nk in allowed_flags_param:
+            want = allowed_flags_param[nk]
+            if (int(b['flags']), int(b['param'])) != want:
+                problems.append(f'row {nk} flags/param are {b["flags"]}/{b["param"]}, want {want[0]}/{want[1]}')
+        elif a['flags'] != b['flags'] or a['param'] != b['param']:
+            problems.append(f'row {nk} flags/param changed: {a["flags"]}/{a["param"]} -> {b["flags"]}/{b["param"]}')
+
+    expected_units = []
+    for u in old_units:
+        d = dict(u)
+        if int(d['leg']) == 1 and 14 <= int(d['seq']) <= 28:
+            d['seq'] = HOT_R2_MAP[int(d['seq'])]
+        expected_units.append(d)
+    ukey = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    if sorted(expected_units, key=ukey) != sorted(units, key=ukey):
+        problems.append('the unit rows do not follow their steps unchanged (22 leg 1 unit rows)')
+
+    for seq, kind, x, y, z, flags in (
+            (15, 'move', 123.186, -158.773, 486.746, 0),
+            (20, 'move', 143.355, -150.946, 486.257, 0),
+            (22, 'rest', 153.970, -170.000, 486.340, 1048576),
+            (23, 'move', 153.970, -170.000, 486.340, 0)):
+        r = rows.get((1, seq))
+        if r is None:
+            problems.append(f'new row (1,{seq}) is missing')
+            continue
+        if (r['kind'] != kind or (float(r['x']), float(r['y']), float(r['z'])) != (x, y, z)
+                or int(r['flags']) != flags):
+            problems.append(f'new row (1,{seq}) is {r["kind"]} {r["x"]} {r["y"]} {r["z"]} flags {r["flags"]}, '
+                            f'want {kind} {x} {y} {z} flags {flags}')
+        if any(int(u['leg']) == 1 and int(u['seq']) == seq for u in units):
+            problems.append(f'new row (1,{seq}) has unit rows')
+    new_seqs = {k[1] for k in rows if k[0] == 1 and 14 <= k[1] <= 32 and k[1] not in HOT_R2_MAP.values()}
+    if new_seqs != {15, 20, 22, 23}:
+        problems.append(f'leg 1 seq 14-32 has new rows {sorted(new_seqs)}, want 15, 20, 22, 23')
+
+    spawns, paths = P.read_spawns(3065)
+    by_guid = {s['guid']: s for s in spawns}
+    mag = by_guid.get(21400025)
+    S_A, S_B, S_MB = (123.186, -158.773), (143.355, -150.946), (153.970, -170.000)
+
+    def d2(a, b):
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+
+    if mag is None or mag['entry'] != 261316:
+        problems.append('the map 3065 spawn list has no Magmatus 21400025 (261316)')
+    else:
+        mag_xy = (mag['x'], mag['y'])
+        for label, stand, pid, want in (('S_A', S_A, 214001010, 27.0), ('S_B', S_B, 214001020, 50.0)):
+            if pid not in paths:
+                problems.append(f'lane {pid} is missing from paths-map3065.tsv')
+                continue
+            pts = _hot_r2_lane_points(paths, pid)
+            shot = [p for p in pts if d2(p, stand) <= 29.0]
+            if not shot:
+                problems.append(f'no point of lane {pid} is within 29.0 yd of {label}')
+                continue
+            near = min(d2(p, mag_xy) for p in shot)
+            print(f'  {label} lane {pid}: {len(shot)} of {len(pts)} points within 29.0 yd, '
+                  f'min {near:.2f} yd from Magmatus (want >= {want:.1f})')
+            if near < want:
+                problems.append(f'lane {pid} comes {near:.2f} yd from Magmatus within 29 yd of {label} (want >= {want:.1f})')
+        sp = by_guid.get(43000415)
+        if sp is None:
+            problems.append('the map 3065 spawn list has no 43000415')
+        else:
+            d = d2(S_A, (sp['x'], sp['y']))
+            print(f'  S_A to 43000415: {d:.2f} yd (want >= 21.0)')
+            if d < 21.0:
+                problems.append(f'S_A is {d:.2f} yd from 43000415 (want >= 21.0)')
+        u17 = [u for u in units if int(u['leg']) == 1 and int(u['seq']) == 17]
+        if not u17:
+            problems.append('leg 1 seq 17 has no unit rows')
+        else:
+            ds = [d2(S_A, (float(u['x']), float(u['y']))) for u in u17]
+            print(f'  S_A to units (1,17): {[round(v, 2) for v in ds]} (want >= 33.0)')
+            if min(ds) < 33.0:
+                problems.append(f'S_A is {min(ds):.2f} yd from a unit of (1,17) (want >= 33.0)')
+        d = d2(S_MB, mag_xy)
+        print(f'  S_MB to Magmatus: {d:.2f} yd (want 26.5-28.5)')
+        if not 26.5 <= d <= 28.5:
+            problems.append(f'S_MB is {d:.2f} yd from Magmatus (want 26.5-28.5)')
+        for guid, want in ((21400104, 25.0), (21400094, 30.0), (21400103, 30.0)):
+            sp = by_guid.get(guid)
+            if sp is None:
+                problems.append(f'the map 3065 spawn list has no {guid}')
+                continue
+            d = d2(S_MB, (sp['x'], sp['y']))
+            print(f'  S_MB to {guid}: {d:.2f} yd (want >= {want:.1f})')
+            if d < want:
+                problems.append(f'S_MB is {d:.2f} yd from {guid} (want >= {want:.1f})')
+        tail = [u for u in units if int(u['leg']) == 1 and 26 <= int(u['seq']) <= 31]
+        if not tail:
+            problems.append('leg 1 seq 26-31 has no unit rows')
+        else:
+            ds = [d2(S_MB, (float(u['x']), float(u['y']))) for u in tail]
+            print(f'  S_MB to units (1,26)-(1,31): {[round(v, 2) for v in ds]} (want >= 30.0)')
+            if min(ds) < 30.0:
+                problems.append(f'S_MB is {min(ds):.2f} yd from a unit of (1,26)-(1,31) (want >= 30.0)')
+
+    old_errors = PC.clearance_errors(old, old_units, 3065, scope=PC.scope_rows((1, 0, 28)))
+    new_errors = PC.clearance_errors(rows, units, 3065, scope=PC.scope_rows((1, 0, 32)))
+    print(f'  plan_clearance: old {len(old_errors)} errors, new {len(new_errors)} errors (want 62 / 53)')
+    if len(old_errors) != 62 or len(new_errors) != 53:
+        problems.append(f'plan_clearance errors are {len(old_errors)} / {len(new_errors)}, want 62 / 53')
+
+    def remap_old(e):
+        m = re.match(r'^leg 1 seq (\d+) ', e)
+        if m and int(m.group(1)) in HOT_R2_MAP:
+            return f'leg 1 seq {HOT_R2_MAP[int(m.group(1))]} ' + e[m.end():]
+        return e
+
+    old_mapped = {remap_old(e) for e in old_errors}
+    accepted = (
+        re.compile(r'^leg 1 seq 18 walk into pull: .* from the living 263396 21400082 \('),
+        re.compile(r'^leg 1 seq 18 walk into pull: .* from the living lane 214001020 \('),
+        re.compile(r'^leg 1 seq 18 walk into pull: .* from the living lane 214000990 \('),
+        re.compile(r'^leg 1 seq 20 walk: .* from the living lane 214000990 \('),
+        re.compile(r'^leg 1 seq 20 walk: .* from the living 14881 21400018 \('),
+        re.compile(r'^leg 1 seq 24 boss: the living 263438 21400104 is .* joins the fight'),
+        re.compile(r'^leg 1 seq 24 walk into boss: .* from the living 263438 21400104 \('),
+        re.compile(r'^leg 2 seq 0 walk: .* from the living 14881 21400018 \('),
+    )
+    for e in sorted(set(new_errors) - old_mapped):
+        ok = any(rx.search(e) for rx in accepted)
+        print(f'  new plan_clearance error ({"accepted" if ok else "OTHER"}): {e}')
+        if not ok:
+            problems.append(f'new plan_clearance error: {e}')
+
+    want_tactics = sorted([
+        (3065, 261316, 'kill_first', 263438, 0, 1),
+        (3065, 261316, 'interrupt', 0, 1293228, 0),
+        (3065, 263438, 'interrupt', 0, 1291218, 0),
+        (3065, 263438, 'interrupt', 0, 20793, 0),
+    ])
+    tactics = _hot_r2_tactic_rows(text)
+    got = sorted((int(r['map']), int(r['boss_entry']), str(r['kind']), int(r['target_entry']),
+                  int(r['spell_id']), int(r['priority'])) for r in tactics)
+    if got != want_tactics:
+        problems.append(f'the ai_boss_tactic rows are {got}, want {want_tactics}')
+
+    applied_rows, applied_units = apply_migration(old, old_units, text, 'hall_of_thanes')
+    if applied_rows != rows or sorted(applied_units, key=ukey) != sorted(units, key=ukey):
+        problems.append('the migration on top of old does not give the final plan rows')
+    again_rows, again_units = apply_migration(applied_rows, applied_units, text, 'hall_of_thanes')
+    if again_rows != applied_rows or sorted(again_units, key=ukey) != sorted(applied_units, key=ukey):
+        problems.append('a second run of the migration changes the step/unit rows')
+
+    tactic_stmts = [s for s in _split_sql_statements(text)
+                    if re.match(r'^(?:DELETE\s+FROM|INSERT\s+INTO)\s+`ai_boss_tactic`', s, re.I)]
+    if not tactic_stmts:
+        problems.append('the migration has no ai_boss_tactic statements')
+    else:
+        db = sqlite3.connect(':memory:')
+        db.execute("CREATE TABLE ai_boss_tactic (map INTEGER, boss_entry INTEGER, kind TEXT, target_entry INTEGER, "
+                   "spell_id INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0, "
+                   "param REAL NOT NULL DEFAULT 0, comment TEXT NOT NULL DEFAULT '')")
+        db.execute("INSERT INTO ai_boss_tactic (map, boss_entry, kind, target_entry, spell_id, priority) "
+                   "VALUES (70, 2748, 'kill_first', 7077, 0, 3)")
+        for _ in range(2):
+            for s in tactic_stmts:
+                db.execute(s)
+        db.commit()
+        got = sorted(db.execute("SELECT map, boss_entry, kind, target_entry, spell_id, priority FROM ai_boss_tactic").fetchall())
+        db.close()
+        want_rows = sorted([(70, 2748, 'kill_first', 7077, 0, 3)] + want_tactics)
+        if got != want_rows:
+            problems.append(f'a re-run of the tactic rows gives {got}, want {want_rows}')
+
+    if problems:
+        for p in problems:
+            print('   ', p)
+        for k in sorted(k for k in rows if k[0] == 1 and 12 <= k[1] <= 33):
+            r = rows[k]
+            print('   ', k, r['kind'], r['entry'], r['x'], r['y'], r['z'], r['radius'],
+                  r['flags'], r['param'], repr(r['entries']))
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -6836,6 +7085,11 @@ def main():
     for problem in deleted_problems:
         print('   ', problem)
     bad += bool(deleted_problems)
+    problems = test_hall_of_thanes_magmatus_stands_r2()
+    print('hall_of_thanes Magmatus stands r2:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
