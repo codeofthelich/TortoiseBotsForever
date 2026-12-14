@@ -52283,43 +52283,47 @@ static void TestPatrolStandPullStaticClearanceSkipsANonPullableUnit()
 
 // The merge of the static units' holds took the longest, so a patrol near the lead bot for one unit brought back the gate's
 // 600 s over another unit whose patrol stands on the way: a patrol on the way bounds the release of the units that walk no
-// patrol too (its own hold at most), and the pause follows at that bound.
+// patrol too (its own hold at most), and the pause follows at that bound. Both fact orders: the near-lead patrol first, then
+// the way's, and the other way round; the laps are unequal (750 s read, the other unread).
 static void TestPatrolStandPullStaticClearancePathHoldBoundsTheMerge()
 {
-    DungeonPlan plan = PatrolPullPlan();
-    Run r = Start(&plan, 1);
-    Facts f = PatrolPullFacts(40.0f);
-    f.units.clear();
-    UnitFact west = PatrolUnit(9, 14750, 40.0f, 100);   // 40 yd west: the first in fact order
-    west.patrols = false;
-    west.x = -12290.0f;
-    west.y = -1497.5f;
-    UnitFact east = PatrolUnit(10, 11368, 40.0f, 100);  // 40 yd east
-    east.patrols = false;
-    east.x = -12210.0f;
-    east.y = -1497.5f;
-    f.units = {west, east};
-    f.standPatrols.clear();
-    CHECK(Tick(r, f).empty()); // one tick names both: the step pulls them as a plain pull
-    CHECK(r.standPullStatic.count(9) == 1 && r.standPullStatic.count(10) == 1);
-    Facts held = f;
     // 35 yd from the lead bot and 35 yd off either way (near the party, clear of both ways) with a 750 s lap: its own hold
     // is the gate's 600 s.
     UnitFact nearLead = PatrolUnit(20, 10471, 35.0f, 201);
     nearLead.x = -12250.0f;
     nearLead.y = -1462.5f;
     nearLead.cycleMs = 750000;
-    // 3 yd off the second unit's way: held kStandPullPathHoldMs (180 s) at most, and the release waits for that path.
+    // 3 yd off the east unit's way: held kStandPullPathHoldMs (180 s) at most, and the release waits for that path.
     UnitFact onWay = PatrolUnit(21, 11368, 43.0f, 200);
     onWay.x = -12207.0f;
     onWay.y = -1497.5f;
-    held.standPatrols = {nearLead, onWay};
-    for (std::uint32_t i = 0; i < 180000 / kTickMs - 1 && r.state == State::Running; ++i)
-        CHECK(Tick(r, held).empty());
-    CHECK(r.state == State::Running && r.step == 1 && r.standPullMs == 179000); // not the first patrol's 600 s
-    CHECK(Tick(r, held).empty()); // 180 s: the way's patrol's own bound: the pause, never the gate's 600 s
-    CHECK(r.state == State::Paused && r.step == 1);
-    CHECK(r.note.find("stayed within 30.0 yd of the pull's way for 180 s") != std::string::npos);
+    for (int swapped = 0; swapped < 2; ++swapped)
+    {
+        DungeonPlan plan = PatrolPullPlan();
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(40.0f);
+        f.units.clear();
+        UnitFact west = PatrolUnit(9, 14750, 40.0f, 100); // 40 yd west
+        west.patrols = false;
+        west.x = -12290.0f;
+        west.y = -1497.5f;
+        UnitFact east = PatrolUnit(10, 11368, 40.0f, 100); // 40 yd east
+        east.patrols = false;
+        east.x = -12210.0f;
+        east.y = -1497.5f;
+        f.units = swapped ? std::vector<UnitFact>{east, west} : std::vector<UnitFact>{west, east};
+        f.standPatrols.clear();
+        CHECK(Tick(r, f).empty()); // one tick names both: the step pulls them as a plain pull
+        CHECK(r.standPullStatic.count(9) == 1 && r.standPullStatic.count(10) == 1);
+        Facts held = f;
+        held.standPatrols = swapped ? std::vector<UnitFact>{onWay, nearLead} : std::vector<UnitFact>{nearLead, onWay};
+        for (std::uint32_t i = 0; i < 180000 / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, held).empty());
+        CHECK(r.state == State::Running && r.step == 1 && r.standPullMs == 179000); // not the first patrol's 600 s
+        CHECK(Tick(r, held).empty()); // 180 s: the way's patrol's own bound: the pause, never the gate's 600 s
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note.find("stayed within 30.0 yd of the pull's way for 180 s") != std::string::npos);
+    }
 }
 
 // The clearance wait of a static unit counts toward the same 600 s: the run pauses once, and after a resume the row
