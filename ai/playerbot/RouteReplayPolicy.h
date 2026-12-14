@@ -10,6 +10,7 @@
 // Tested in tools/test_route_replay_policy.cpp.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -72,6 +73,39 @@ namespace ai
         for (std::size_t i = 1; i < pointCount; ++i)
             if (airborne(i))
                 return i;
+        return pointCount;
+    }
+
+    // A segment no walker can take: a sheer climb or drop (more than 5 yd up or down, at least
+    // twice as steep as it is long). Stored legs recorded along a lift shaft carry them: walked as
+    // a spline, the bot slid straight down the Undercity lift hub from the Ruins (z 61 -> -25)
+    // instead of riding a car. Stairs and walkable ramps stay under the ratio.
+    inline constexpr float kShaftSegmentMinDropYd = 5.0f;
+    inline constexpr float kShaftSegmentSteepness = 2.0f;
+    inline bool SegmentIsShaft(float ax, float ay, float az, float bx, float by, float bz)
+    {
+        float const dz = std::fabs(bz - az);
+        float const horizontal = std::hypot(bx - ax, by - ay);
+        return dz > kShaftSegmentMinDropYd && dz > kShaftSegmentSteepness * horizontal;
+    }
+
+    // Where a multi-point dispatch cuts its path at a shaft: the end point of the first sheer
+    // segment (so the walked prefix stops at its top or bottom), or `pointCount` when none.
+    // `at(i, x, y, z)` reads point i.
+    template <typename At>
+    std::size_t FirstShaftIndex(std::size_t pointCount, At&& at)
+    {
+        float px = 0.0f, py = 0.0f, pz = 0.0f;
+        for (std::size_t i = 0; i < pointCount; ++i)
+        {
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            at(i, x, y, z);
+            if (i && SegmentIsShaft(px, py, pz, x, y, z))
+                return i;
+            px = x;
+            py = y;
+            pz = z;
+        }
         return pointCount;
     }
 
