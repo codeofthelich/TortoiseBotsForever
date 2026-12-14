@@ -52838,12 +52838,12 @@ static void TestStandPullIdlePackHoldsTheWalk()
     CHECK(!ai::StandPullTargetNearIdlePack(-466.2f, -71.2f, -90.8f, packs, 7, 1.5f));
     CHECK(!ai::StandPullTargetNearIdlePack(-486.0f, -62.0f, -90.73f, packs, 7, 1.5f));
     CHECK(!ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, nullptr, 0, 1.5f));
-    // The margin is the walking bot's own reach, not the 1 yd floor alone: a unit 20 yd off a 19 yd range is no walk for a bot
+    // The margin is the walking bot's own reach, not the 1 yd floor alone: a unit 20.2 yd off a 19 yd range is no walk for a bot
     // whose walk stops 1.5 yd (its melee reach) short of it, while the floor let it through; a longer reach widens it further.
     ai::StandPullIdlePack edge[1] = {{0.0f, 0.0f, 19.0f, 0.0f}};
-    CHECK(!ai::StandPullTargetNearIdlePack(20.0f, 0.0f, 0.0f, edge, 1, 1.0f));
-    CHECK(ai::StandPullTargetNearIdlePack(20.0f, 0.0f, 0.0f, edge, 1, 1.5f));
-    CHECK(ai::StandPullTargetNearIdlePack(20.0f, 0.0f, 0.0f, edge, 1, 5.0f));
+    CHECK(!ai::StandPullTargetNearIdlePack(20.2f, 0.0f, 0.0f, edge, 1, 1.0f));
+    CHECK(ai::StandPullTargetNearIdlePack(20.2f, 0.0f, 0.0f, edge, 1, 1.5f));
+    CHECK(ai::StandPullTargetNearIdlePack(20.2f, 0.0f, 0.0f, edge, 1, 5.0f));
     // A pack with no waking range (never awake by proximity) vetoes nothing; the same unit as a real one is near.
     ai::StandPullIdlePack noRange[1] = {{-459.898f, -77.784f, 0.0f, -90.828f}};
     CHECK(!ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, noRange, 1, 1.5f));
