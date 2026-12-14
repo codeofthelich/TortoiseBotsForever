@@ -12,41 +12,6 @@
 
 using namespace ai;
 
-// Tortoise Holy Paladin: Daybreak target finder predicate.
-// Match a party member who has the Daybreak buff (spell 51322 specifically;
-// other "Daybreak" entries 50931 / 51323 are different mechanics — talent
-// passive and old vanilla effect respectively) AND HP < 95% (so the heal
-// has somewhere to land).
-class PlayerWithDaybreakPredicate : public FindPlayerPredicate, public PlayerbotAIAware
-{
-public:
-    PlayerWithDaybreakPredicate(PlayerbotAI* ai)
-        : PlayerbotAIAware(ai), FindPlayerPredicate() {}
-
-    virtual bool Check(Unit* unit) override
-    {
-        if (!unit || !sServerFacade.IsAlive(unit))
-            return false;
-        // 51322 is the Daybreak buff applied on crit-heals (boost healing
-        // taken + max HP). Distinct from 50931 (old) and 51323 (talent).
-        if (!ai->HasAura(51322, unit))
-            return false;
-        // Only return targets that actually need healing — top off allies
-        // already at full HP would waste the buff window.
-        uint32 hp = unit->GetHealth();
-        uint32 maxHp = unit->GetMaxHealth();
-        if (maxHp == 0)
-            return false;
-        return (hp * 100 / maxHp) < 95;
-    }
-};
-
-Unit* PartyMemberWithDaybreakValue::Calculate()
-{
-    PlayerWithDaybreakPredicate predicate(ai);
-    return FindPartyMember(predicate);
-}
-
 bool SealTrigger::IsActive()
 {
 	Unit* target = GetTarget();
@@ -229,6 +194,8 @@ bool JudgementUpkeepTrigger::IsActive()
 
 bool BlessingTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     Unit* target = GetTarget();
     if (target)
     {
@@ -277,6 +244,8 @@ bool BlessingTrigger::IsActive()
 
 bool GreaterBlessingTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     Unit* target = GetTarget();
     if (target)
     {
@@ -447,11 +416,15 @@ Unit* FindBlessingCandidate(PlayerbotAI* ai, Player* bot, bool greaterOnly)
 
 bool BlessingOnPartyTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     return FindBlessingCandidate(ai, bot, false) != nullptr;
 }
 
 bool GreaterBlessingOnPartyTrigger::IsActive()
 {
+    if (ai::BuffTriggerMountGated(bot, ai))
+        return false;
     if (!bot->GetMap()->IsDungeon() && !bot->GetMap()->IsBattleground())
         return false;
 

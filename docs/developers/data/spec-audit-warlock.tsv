@@ -50,7 +50,7 @@ demonology	spell	create firestone	yes	trainer level 28	ai/playerbot/strategy/war
 demonology	spell	create healthstone	yes	trainer level 10	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:90
 demonology	spell	create soul shard	allow	allow.csv: the spell exists on Forever but no trainer teaches it; isPossible() stays false and Drain Soul is the harvest path (WarlockActions.h)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:97
 demonology	spell	create soulstone	yes	trainer level 18	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:107
-demonology	spell	create spellstone	yes	trainer level 36	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:208
+demonology	spell	create spellstone	yes	trainer level 36	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:214
 demonology	spell	curse of agony	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:639
 demonology	spell	death coil	yes	trainer level 42	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:404
 demonology	spell	demon armor	yes	trainer level 20	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:291
@@ -70,7 +70,7 @@ demonology	spell	seduction	yes	common row: pet/racial spell on Forever	ai/player
 demonology	spell	shadow bolt	yes	trainer level 6	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:39
 demonology	spell	shadow ward	yes	trainer level 32	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:282
 demonology	spell	shadowburn	no-talent	talent node the build does not take	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:51
-demonology	spell	soul link	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:202
+demonology	spell	soul link	yes-talent	talent node is in the build	ai/playerbot/strategy/warlock/DemonologyWarlockStrategy.cpp:199
 demonology	spell	spell lock	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:396
 demonology	spell	suffering	yes	common row: pet/racial spell on Forever	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:605
 demonology	spell	summon felhunter	line-only	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/warlock/WarlockStrategy.cpp:495

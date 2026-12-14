@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PALADIN_ACTIONS = (ROOT / "ai/playerbot/strategy/paladin/PaladinActions.h").read_text(encoding="utf-8")
+PALADIN_STRATEGY = (ROOT / "ai/playerbot/strategy/paladin/PaladinStrategy.cpp").read_text(encoding="utf-8")
+HOLY_STRATEGY = (ROOT / "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp").read_text(encoding="utf-8")
 VICTIM_ESCAPE = (ROOT / "ai/playerbot/VictimEscapePolicy.h").read_text(encoding="utf-8")
 SPELL_IDS = ROOT / "forever/data/waterys/forever-spell-ids.csv"
 OLD_NAME = "hand of protection"
@@ -99,13 +101,29 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         bop = PALADIN_ACTIONS[PALADIN_ACTIONS.index("class CastBlessingOfProtectionOnPartyAction"):PALADIN_ACTIONS.index("class UpdatePaladinPveStrategiesAction")]
         self.assertIn("ProtectionTargetStillAllowed(ai, target)", bop)
         escape = (ROOT / "forever/src/slice/SliceVictimEscape.cpp").read_text(encoding="utf-8")
-        self.assertIn("player->GetHealthPct() <= kBopProtectHealthPct", escape)   # a topped-up ally is no longer an emergency
+        recheck = escape[escape.index("bool ProtectionTargetStillAllowed"):escape.index("bool ProtectionVetoedByEncounter")]
+        self.assertIn("BopTargetAllowed(candidate)", recheck)       # the selector's one eligibility rule
+        self.assertIn('ai->HasAura("forbearance", player)', recheck)   # a Forbearance self-buff landed after the pick
+        self.assertNotIn("player->GetHealthPct() <= kBopProtectHealthPct", recheck)  # no second health rule
         self.assertIn('"blessing of protection target")->Reset()', bop)
+
+    def test_every_spec_gets_the_one_row(self):
+        # The base class kit carries the protection row for Holy, Protection and Retribution; the spec kits do not
+        # duplicate it (a duplicate would queue the same cast twice).
+        base = PALADIN_STRATEGY[PALADIN_STRATEGY.index("void PaladinStrategy::InitCombatTriggers"):
+                                PALADIN_STRATEGY.index("void PaladinStrategy::InitNonCombatTriggers")]
+        self.assertIn('"blessing of protection target"', base)
+        self.assertIn('NextAction("blessing of protection on party", ACTION_CRITICAL_HEAL)', base)
+        holy = HOLY_STRATEGY[HOLY_STRATEGY.index("void HolyPaladinStrategy::InitCombatTriggers"):
+                             HOLY_STRATEGY.index("void HolyPaladinStrategy::InitNonCombatTriggers")]
+        self.assertNotIn('"blessing of protection target"', holy)
+        offheal = PALADIN_STRATEGY[PALADIN_STRATEGY.index("void PaladinOffhealStrategy::InitCombatTriggers"):
+                                   PALADIN_STRATEGY.index("void PaladinOffhealStrategy::InitNonCombatTriggers")]
+        self.assertNotIn('"blessing of protection target"', offheal)
 
     def test_paladin_rows_use_the_bop_trigger(self):
         for rel in ("ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
-                    "ai/playerbot/strategy/paladin/PaladinStrategy.cpp",
-                    "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp"):
+                    "ai/playerbot/strategy/paladin/PaladinStrategy.cpp"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn('"blessing of protection target"', text, rel)
             self.assertNotIn('"protect party member"', text, rel)

@@ -2913,6 +2913,16 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     if (eff.specTab >= -1)
         PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, eff.specTab);
 
+    // A lasting release returns the bot to its own role. The ordered tank kit's own stance is a tank read for the automatic
+    // role (HasTankSignal, SliceAiFactory.cpp), so it goes before the kit is rebuilt: otherwise the rebuild reads the stance
+    // the release is undoing and builds the protection kit again. Its own (now tab-free) talents still name the tank, a
+    // protection warrior's kit puts the stance back at once; a paladin's aura is decided below on the rebuilt kit, and a
+    // druid's form is left to the kit (its cat rows shift it).
+    if (eff.roleSet && eff.lasting && eff.role == 0 && hostBot && bot->GetClass() == CLASS_WARRIOR &&
+        TortoiseBots::slice::spec::DefaultSpecRole(unsigned(bot->GetClass()), bot->GetLevel(), AiFactory::GetPlayerSpecTab(bot)) !=
+            TortoiseBots::slice::hybrid::RoleTank)
+        bot->RemoveAurasDueToSpell(71);   // Defensive Stance
+
     if (engine)
     {
         engineNow = true;

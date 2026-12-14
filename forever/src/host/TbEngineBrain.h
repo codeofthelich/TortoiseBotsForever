@@ -14,6 +14,7 @@
 #include <vector>
 
 class Player;
+class SpellInfo;
 class WorldPacket;
 
 namespace TortoiseBots
@@ -105,6 +106,10 @@ float JumpHeightLimit();
 // without a brain.
 bool InFlight(Brain* brain);
 
+// A stance or form the core cast for a bot itself (a Cast-When-Learned spell) never passes the engine's own cast path; this
+// counts it in the bot's Cast rows. A player without an engine is ignored.
+void NoteCoreShapeShiftCast(Player* bot, SpellInfo const* info);
+
 // `.tb castfail <bot> <spell> <reason> [interrupt]`: sends the bot's session a real SMSG_CAST_FAILED (or, with `interrupt`, an
 // SMSG_SPELL_FAILURE of its own cast) through Player::SendDirectMessage, so it travels the path of a core failure: the session's
 // packet reader, the bounded queue, and the drain at the start of the next engine tick. Empty string = sent, else why not.
@@ -184,6 +189,23 @@ void NoteBotLevelChanged(Player* bot);
 // True while the engine holds a travel target the bot is walking or working (the travel chooser owns the capital
 // services then). False without a brain, or when the target is null, expired or cooling down.
 bool HasActiveTravelTarget(Player* bot);
+
+// True while `.tb travel` holds a pinned travel destination on `bot`.
+bool HasPinnedTravelTarget(Player* bot);
+
+struct TbTravelOutcome
+{
+    bool ok = false;
+    char const* code = "";
+    char const* detail = "";
+    int32 distanceYd = -1;
+};
+
+// Validates preconditions and starts a pinned `.tb travel` journey to `(mapId, x, y, z)`.
+TbTravelOutcome StartPinnedTravel(Player* bot, uint32 mapId, float x, float y, float z);
+
+// Cancels an active `.tb travel` journey on `bot` (`given-up` / `stop`).
+TbTravelOutcome StopPinnedTravel(Player* bot);
 
 // The bot's active auction-house trip and the house it is heading for. `active` is false without a brain, an
 // inactive travel target, a non-auction-house purpose, or a destination without a valid map position.

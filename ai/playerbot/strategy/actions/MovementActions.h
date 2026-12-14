@@ -15,6 +15,7 @@
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/policy/combat/TankFacingPolicy.h"
 #include "playerbot/policy/combat/StandPullLeashPolicy.h"
+#include "playerbot/policy/loot/LootApproachPolicy.h"
 #include <atomic>
 #include <cstdint>
 #include <set>
@@ -524,14 +525,11 @@ namespace ai
         virtual bool Execute(Event& event) override;
 
     private:
-        // A launched move can still lead nowhere (navmesh path degraded to a direct spline), so
-        // the bounded give-up also needs a no-progress watchdog. See the implementation.
-        bool StuckOnApproach(ObjectGuid guid);
+        // A launched move can still lead nowhere (navmesh path degraded to a direct spline or
+        // incomplete path below another floor), so the bounded give-up uses a 3D-progress watchdog.
+        bool StuckOnApproach(ObjectGuid guid, float dist3d);
 
-        ObjectGuid approachGuid;
-        float approachX = 0.0f;
-        float approachY = 0.0f;
-        time_t approachSince = 0;
+        ai::LootApproachWatchdog approachWatchdog;
     };
 
     class MoveOutOfEnemyContactAction : public MovementAction

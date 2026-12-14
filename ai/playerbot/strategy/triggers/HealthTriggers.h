@@ -104,6 +104,29 @@ namespace ai
         bool IsActive() override;
     };
 
+    // Direct-heal pick by damage pace (HealPacePolicy.h): active when the
+    // target's CURRENT health is in [minValue, maxValue) and incoming melee
+    // damage would push it out of its band (or into critical) before the
+    // class's slow direct heal lands.
+    class FastDamageHealTrigger : public HealthInRangeTrigger
+    {
+    public:
+        FastDamageHealTrigger(PlayerbotAI* ai, std::string const& name, std::string const& targetName,
+            float maxValue, float minValue, float slowCastSeconds, bool checkTopUp = false)
+            : HealthInRangeTrigger(ai, name, maxValue, minValue),
+              targetName(targetName),
+              slowCastSeconds(slowCastSeconds),
+              checkTopUp(checkTopUp) {}
+
+        std::string GetTargetName() override { return targetName; }
+        bool IsActive() override;
+
+    private:
+        std::string targetName;
+        float slowCastSeconds;
+        bool checkTopUp;
+    };
+
     class TargetLowHealthTrigger : public HealthInRangeTrigger
     {
     public:
@@ -160,6 +183,30 @@ namespace ai
 
     protected:
         std::string type;
+    };
+
+    // Fires when enough hurt allies stand inside the spell's own reach of its
+    // own centre: the primary heal target for a chain or area heal-over-time
+    // spell, the caster for a caster-centred one. The hurt line is the shared
+    // medium band; the centre/party flags match the spell (Chain Heal jumps
+    // only inside the target's party, Wild Growth takes the whole raid).
+    class AoeHealInReachTrigger : public Trigger
+    {
+    public:
+        AoeHealInReachTrigger(PlayerbotAI* ai, std::string name, float radiusYd, uint8 minHurt,
+            bool aroundSelf = false, bool sameSubGroupAsCentre = false) :
+            Trigger(ai, name), radiusYd(radiusYd), minHurt(minHurt),
+            maxHealthPct(float(sPlayerbotAIConfig.mediumHealth)),
+            aroundSelf(aroundSelf), sameSubGroupAsCentre(sameSubGroupAsCentre) {}
+
+        virtual bool IsActive() override;
+
+    protected:
+        float radiusYd;
+        uint8 minHurt;
+        float maxHealthPct;
+        bool aroundSelf;
+        bool sameSubGroupAsCentre;
     };
 
     class HealTargetFullHealthTrigger : public Trigger

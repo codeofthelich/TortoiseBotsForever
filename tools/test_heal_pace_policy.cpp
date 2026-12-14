@@ -13,9 +13,9 @@ using ai::PickPacedHeal;
 // CURRENT health in [criticalHealth, mediumHealth) = [20, 70) by default.
 // Live spell constants and band defaults: Heal/Greater Heal 3 s; bands
 // 20/50/70, mana comfort 40.
-static HealPaceState Make(float health, float incomingPct, float mana)
+static HealPaceState Make(float health, float incomingPct, float mana, float castSec = 3.0f, float mediumHealth = 100.0f)
 {
-    return HealPaceState{health, incomingPct, 3.0f, mana, 40.0f, 50.0f, 20.0f};
+    return HealPaceState{health, incomingPct, castSec, mana, 40.0f, 50.0f, 20.0f, mediumHealth};
 }
 
 int main()
@@ -57,6 +57,24 @@ int main()
 
     // Mana exactly at the comfort line is still comfortable.
     CHECK(PickPacedHeal(Make(60.0f, 10.0f, 40.0f)) == HealPaceChoice::Flash);
+
+    // Almost-full band [70, 90) with mediumHealth = 70 (Paladin Holy Light 2.5 s):
+    // slow damage keeps the target in the band -> efficient downranked heal.
+    CHECK(PickPacedHeal(Make(80.0f, 2.0f, 80.0f, 2.5f, 70.0f)) == HealPaceChoice::Efficient);
+    // Exact band boundary (75 - 2 * 2.5 = 70) stays efficient.
+    CHECK(PickPacedHeal(Make(75.0f, 2.0f, 80.0f, 2.5f, 70.0f)) == HealPaceChoice::Efficient);
+    // Fast damage drops below 70 before Holy Light lands -> Flash of Light.
+    CHECK(PickPacedHeal(Make(75.0f, 4.0f, 80.0f, 2.5f, 70.0f)) == HealPaceChoice::Flash);
+    // Low healer mana keeps efficient Holy Light unless critical is reached.
+    CHECK(PickPacedHeal(Make(75.0f, 4.0f, 30.0f, 2.5f, 70.0f)) == HealPaceChoice::Efficient);
+
+    // Paladin medium band (2.5 s cast): symmetric self & party.
+    CHECK(PickPacedHeal(Make(60.0f, 2.0f, 80.0f, 2.5f, 70.0f)) == HealPaceChoice::Efficient);
+    CHECK(PickPacedHeal(Make(60.0f, 5.0f, 80.0f, 2.5f, 70.0f)) == HealPaceChoice::Flash);
+
+    // Druid medium band (Healing Touch 3.5 s vs Regrowth 2.0 s).
+    CHECK(PickPacedHeal(Make(60.0f, 2.0f, 80.0f, 3.5f, 70.0f)) == HealPaceChoice::Efficient);
+    CHECK(PickPacedHeal(Make(60.0f, 3.0f, 80.0f, 3.5f, 70.0f)) == HealPaceChoice::Flash);
 
     std::cout << "heal pace policy: OK\n";
 }

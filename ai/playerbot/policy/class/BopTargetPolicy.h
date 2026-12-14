@@ -39,6 +39,15 @@ inline bool BopCastableNow(BopCandidate const& c)
     return c.lineOfSight && c.distance <= kBopRangeYd && std::fabs(c.zDelta) <= kBopSameFloorYd;
 }
 
+// The eligibility rules shared by the target selector and the cast-time recheck: never a protected tank, a
+// Forbearance target, an encounter veto or one that already carries the blessing, and only at or below the protect
+// threshold. Whether the caster can reach the target is the selector's separate question (BopCastableNow).
+inline bool BopTargetAllowed(BopCandidate const& c)
+{
+    return !c.isTank && !c.forbearance && !c.encounterVeto && !c.alreadyProtected &&
+        c.healthPct <= kBopProtectHealthPct;
+}
+
 // Index of the chosen candidate, or -1 when no ally is eligible and castable (then the action does not cast).
 inline int PickBopTarget(std::vector<BopCandidate> const& candidates)
 {
@@ -46,9 +55,7 @@ inline int PickBopTarget(std::vector<BopCandidate> const& candidates)
     for (int i = 0; i < static_cast<int>(candidates.size()); ++i)
     {
         BopCandidate const& c = candidates[i];
-        if (c.isTank || c.forbearance || c.encounterVeto || c.alreadyProtected)
-            continue;
-        if (c.healthPct > kBopProtectHealthPct || !BopCastableNow(c))
+        if (!BopTargetAllowed(c) || !BopCastableNow(c))
             continue;
         if (best < 0 || c.healthPct < candidates[best].healthPct)
             best = i;   // strict "<": on a tie the earlier candidate stays

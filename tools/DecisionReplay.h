@@ -176,6 +176,10 @@ struct TickRec
     bool key = false;
     std::string kind; // "tick", or "undecodable" until the next keyframe
     FieldMap facts, preRun, postRun, glueDelta; // glueDelta is the record's "run" delta
+    // The run tuning the tick read (the record's "tune"), absent from captures and fixtures recorded before it: those
+    // replay on the shipped defaults.
+    DungeonRun::RunTuning tuning;
+    bool tuningSet = false;
     TickOut out;
 };
 
@@ -223,6 +227,60 @@ struct LoadState
     bool requireKey = false;
 };
 
+// A tuning number over `fallback`: an absent or non-number member keeps the value the caller passed.
+inline std::uint32_t TuneU32(const MiniJson::Value& object, const char* key, std::uint32_t fallback)
+{
+    const MiniJson::Value* found = FindNum(object, key);
+    return found ? static_cast<std::uint32_t>(std::strtoull(found->text.c_str(), nullptr, 10)) : fallback;
+}
+
+inline float TuneFloat(const MiniJson::Value& object, const char* key, float fallback)
+{
+    const MiniJson::Value* found = FindNum(object, key);
+    return found ? std::strtof(found->text.c_str(), nullptr) : fallback;
+}
+
+inline void TuneLines(const MiniJson::Value& tune, const char* key, DungeonRun::RestLines& lines)
+{
+    const MiniJson::Value* found = tune.Find(key);
+    if (!found || found->kind != MiniJson::Value::Object)
+        return;
+    lines.startHealth = TuneU32(*found, "startHealth", lines.startHealth);
+    lines.startHealerMana = TuneU32(*found, "startHealerMana", lines.startHealerMana);
+    lines.startMana = TuneU32(*found, "startMana", lines.startMana);
+    lines.endHealth = TuneU32(*found, "endHealth", lines.endHealth);
+    lines.endHealerMana = TuneU32(*found, "endHealerMana", lines.endHealerMana);
+    lines.endMana = TuneU32(*found, "endMana", lines.endMana);
+}
+
+// The record's "tune" object over the shipped tuning: a member the capture does not carry keeps its default, so an
+// older record (or a hand-cut fixture) still replays, on the numbers that were current when it was written.
+inline DungeonRun::RunTuning DecodeTuning(const MiniJson::Value& tune)
+{
+    DungeonRun::RunTuning tuning;
+    TuneLines(tune, "restLines", tuning.restLines);
+    TuneLines(tune, "lightRestLines", tuning.lightRestLines);
+    tuning.walkFloorHealthPct = TuneU32(tune, "walkFloorHealthPct", tuning.walkFloorHealthPct);
+    tuning.restCapMs = TuneU32(tune, "restCapMs", tuning.restCapMs);
+    tuning.patrolWaitMs = TuneU32(tune, "patrolWaitMs", tuning.patrolWaitMs);
+    tuning.patrolPullCycleMs = TuneU32(tune, "patrolPullCycleMs", tuning.patrolPullCycleMs);
+    tuning.patrolLapMaxWaitMs = TuneU32(tune, "patrolLapMaxWaitMs", tuning.patrolLapMaxWaitMs);
+    tuning.pullStallMs = TuneU32(tune, "pullStallMs", tuning.pullStallMs);
+    tuning.idleStallMs = TuneU32(tune, "idleStallMs", tuning.idleStallMs);
+    tuning.walkMovingCapMs = TuneU32(tune, "walkMovingCapMs", tuning.walkMovingCapMs);
+    tuning.deepUnitYd = TuneFloat(tune, "deepUnitYd", tuning.deepUnitYd);
+    tuning.wadeDepthYd = TuneFloat(tune, "wadeDepthYd", tuning.wadeDepthYd);
+    return tuning;
+}
+
+// The tuning the policy reads for this tick: the record's, or the shipped defaults when it has none. Every Tick the
+// replay runs for that record follows this call, so a capture taken under custom TortoiseBots.Run.* keys (or across a
+// `.reload config`) decides as it did live.
+inline void ApplyTuning(const TickRec& tick)
+{
+    DungeonRun::SetTuning(tick.tuningSet ? tick.tuning : DungeonRun::RunTuning());
+}
+
 inline bool ParseOut(const MiniJson::Value& value, TickOut& out)
 {
     if (value.kind != MiniJson::Value::Object)
@@ -250,6 +308,11 @@ inline bool ApplyTick(const MiniJson::Value& value, LoadState& state, TickRec& t
     tick.dt = static_cast<std::uint32_t>(NumOr(value, "dt", 0));
     const MiniJson::Value* key = value.Find("key");
     tick.key = key && key->kind == MiniJson::Value::Bool && key->b;
+    if (const MiniJson::Value* tune = value.Find("tune"); tune && tune->kind == MiniJson::Value::Object)
+    {
+        tick.tuning = DecodeTuning(*tune);
+        tick.tuningSet = true;
+    }
     const MiniJson::Value* out = value.Find("out");
     if (out)
         ParseOut(*out, tick.out);
@@ -1224,6 +1287,7 @@ inline Report Replay(const Fixture& fixture, const Options& options = Options())
                 report.pass = false;
                 return report;
             }
+            ApplyTuning(tick);
             order = DungeonRun::Tick(run, facts, tick.dt);
             carried = run;
         }
@@ -1235,6 +1299,7 @@ inline Report Replay(const Fixture& fixture, const Options& options = Options())
                 report.pass = false;
                 return report;
             }
+            ApplyTuning(tick);
             order = DungeonRun::Tick(run, facts, tick.dt);
             carried = run;
             carriedReady = true;
@@ -1321,6 +1386,7 @@ inline bool Why(const Fixture& fixture, std::uint64_t seq, std::vector<std::stri
     DungeonRun::Run run;
     if (!DecodeTickFacts(*tick, facts, err) || !DecodeTickRun(*tick, fixture.cap, run, err))
         return false;
+    ApplyTuning(*tick);
     std::string const order = DungeonRun::Tick(run, facts, tick->dt);
     TickOut const reference = OutOf(run, order);
 
@@ -1354,6 +1420,7 @@ inline bool Why(const Fixture& fixture, std::uint64_t seq, std::vector<std::stri
         }
         if (!DecodeTickRun(*tick, fixture.cap, trialRun, trialError))
             return false;
+        ApplyTuning(*tick);
         std::string const trialOrder = DungeonRun::Tick(trialRun, trialFacts, tick->dt);
         TickOut const trialOut = OutOf(trialRun, trialOrder);
         if (trialOut.order != reference.order || trialOut.phase != reference.phase || trialOut.step != reference.step)
@@ -1411,6 +1478,10 @@ inline MiniJson::Value TickObject(const TickRec& tick, bool first, const FieldMa
     Set(out, "say", VString(tick.out.say));
     Set(object, "out", std::move(out));
     Set(object, "post", ParseText(DeltaObject(tick.preRun, tick.postRun)));
+    // The tuning the tick read, kept when the record has one: a fixture cut from a capture taken under custom
+    // TortoiseBots.Run.* keys replays on those numbers, and one cut from an older record stays without the member.
+    if (tick.tuningSet)
+        Set(object, "tune", ParseText(DecisionCapture::TuningJson(tick.tuning)));
     return object;
 }
 

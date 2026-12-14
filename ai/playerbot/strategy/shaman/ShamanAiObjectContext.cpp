@@ -3,6 +3,7 @@
 #include "ShamanActions.h"
 #include "ShamanAiObjectContext.h"
 #include "ShamanTriggers.h"
+#include "playerbot/strategy/triggers/HealthTriggers.h"
 #include "playerbot/strategy/NamedObjectContext.h"
 #include "ElementalShamanStrategy.h"
 #include "RestorationShamanStrategy.h"
@@ -341,6 +342,8 @@ namespace ai
                 creators["ancestral swiftness heal"] = [](PlayerbotAI* ai) { return new TwoTriggers(ai, "ancestral swiftness active", "party member low health"); };
                 creators["fire totem and healer should attack"] = [](PlayerbotAI* ai) { return new TwoTriggers(ai, "fire totem", "healer should attack"); };
                 creators["earth shock and healer should attack"] = [](PlayerbotAI* ai) { return new TwoTriggers(ai, "shock", "healer should attack"); };
+                creators["fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "fast damage", "self target", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.criticalHealth, 3.0f); };
+                creators["party member fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "party member fast damage", "party member to heal", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.criticalHealth, 3.0f); };
             }
         };
 

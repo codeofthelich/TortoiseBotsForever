@@ -5,8 +5,10 @@ The cast path cannot run here (no server), so these tests pin what the live proo
 1. A cast the core accepted is counted in the unit overload and the ground overload of PlayerbotAI::CastSpell, after the
    prepare() result was checked and behind the config switch, never before it.
 2. The tick closes a window for a bot that stopped casting.
-3. The key is read with the code default the shipped config states, and the row carries the documented columns.
-4. The pure counting checks (tools/test_cast_event_policy.cpp) build and pass.
+3. A stance or form the core applies to the bot itself (the login form, a Cast-When-Learned cast) is counted too, so a
+   form the engine never cast still shows in the report.
+4. The key is read with the code default the shipped config states, and the row carries the documented columns.
+5. The pure counting checks (tools/test_cast_event_policy.cpp) build and pass.
 """
 import re
 import shutil
@@ -47,6 +49,29 @@ class CastEventWiringTest(unittest.TestCase):
 
     def test_no_other_count_site_in_the_cast_overloads(self):
         self.assertEqual(self.spells.count("NoteCastEvent(pSpellInfo,"), 3)  # the unit, game object and x,y,z overloads
+
+    def test_core_applied_shapeshift_is_counted(self):
+        spells = self.spells
+        begin = spells.index("void PlayerbotAI::NoteCoreShapeShiftCast")
+        body = spells[begin:spells.index("\n}\n", begin)]
+        self.assertIn("NoteCastEvent(info, bot);", body)
+        helper = spells[spells.index("bool AppliesShapeShiftForm"):]
+        self.assertIn("SPELL_AURA_MOD_SHAPESHIFT", helper[:helper.index("\n}\n")])
+        # Only a triggered cast is the core's; the engine's own casts pass through CastSpell and are counted there.
+        scripts = text(ROOT / "forever" / "src" / "TbScripts.cpp")
+        begin = scripts.index("void OnSpellCast(Player* player, Spell* spell")
+        body = scripts[begin:scripts.index("\n    }\n", begin)]
+        self.assertIn("spell->IsTriggered()", body)
+        self.assertIn("engine::NoteCoreShapeShiftCast(player, spell->GetSpellInfo());", body)
+
+    def test_worn_shapeshift_is_counted_when_the_engine_starts(self):
+        spells = self.spells
+        begin = spells.index("void PlayerbotAI::NoteCurrentShapeShift")
+        body = spells[begin:spells.index("\n}\n", begin)]
+        self.assertIn("GetAuraEffectsByType(SPELL_AURA_MOD_SHAPESHIFT)", body)
+        self.assertIn("NoteCastEvent(info, bot);", body)
+        brain = text(ROOT / "forever" / "src" / "host" / "TbEngineBrain.cpp")
+        self.assertIn("pai->NoteCurrentShapeShift();", brain)
 
     def test_target_kind_is_decided_from_the_spell_and_interactions_are_skipped(self):
         body = self.spells[self.spells.index("void PlayerbotAI::NoteCastEvent"):self.spells.index("void PlayerbotAI::TickCastEvents")]
