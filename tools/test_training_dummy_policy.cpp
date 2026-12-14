@@ -74,6 +74,12 @@ int main()
     CHECK(BotMayPickOnItsOwn(999010, "Dummy", false, false));  // a walking "Dummy" is an ordinary mob
     CHECK(BotMayPickOnItsOwn(50514, "Demolitions Tester", true, false));
 
+    // Give-up exemption applies only to an explicitly ordered training dummy.
+    CHECK(ExemptOrderedTrainingDummyFromGiveUp(true, true));
+    CHECK(!ExemptOrderedTrainingDummyFromGiveUp(true, false));
+    CHECK(!ExemptOrderedTrainingDummyFromGiveUp(false, true));
+    CHECK(!ExemptOrderedTrainingDummyFromGiveUp(false, false));
+
     // The cached form gives the same answers, scans a name once per entry, and reads movement only after a name hit.
     {
         TrainingDummyNameCache cache;

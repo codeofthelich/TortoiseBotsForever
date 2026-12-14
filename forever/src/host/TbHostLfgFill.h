@@ -67,7 +67,7 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
 void CancelListingFill(Player* player);
 
 // The candidate facts of one host bot, shared with the bot-led listings of host/TbHostGroupFinder.cpp.
-lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool claimed, bool owned);
+lfgfill::CandidateFacts BotFacts(Player* bot, bool claimed, bool owned);
 
 // The queued players, for the two command entries.
 struct JoinResult

@@ -40,6 +40,7 @@
 #include <sstream>
 #include "ByteBuffer.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "Unit.h"
@@ -51,6 +52,7 @@
 #include "playerbot/MagePortalPolicy.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/ReactionMetricsPolicy.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/WorldPosition.h"
 #include "runtime/policy/movement/TeleportLandingPolicy.h"
@@ -858,6 +860,19 @@ void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start)
         pai->SetJumpTime(jumpUntilMs);
 }
 
+void RunOnAfterJump(Brain* brain, Player* bot)
+{
+    if (!Usable(brain) || !bot)
+        return;
+    WorldPosition const to = brain->ai->TakeRunOnAfterJump();
+    if (!to || to.GetMapId() != bot->GetMapId() || !bot->movespline->Finalized())
+        return;
+    MotionMaster* mm = bot->GetMotionMaster();
+    mm->MovePoint(0, to.getX(), to.getY(), to.getZ(), true);
+    // The point generator would launch its spline at the next motion update: launch it in this one.
+    mm->Update(0);
+}
+
 // How far the navmesh polygon found by NavFloorUnder may lie from the bot's own x/y (yd).
 constexpr float kNavFloorXyToleranceYd = 0.25f;
 
@@ -898,6 +913,11 @@ bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& p
 float JumpHeightLimit()
 {
     return sPlayerbotAIConfig.jumpHeightLimit;
+}
+
+float PoolNearPlayerYd()
+{
+    return sPlayerbotAIConfig.poolNearPlayerYd;
 }
 
 bool InFlight(Brain* brain)
@@ -1232,6 +1252,13 @@ void DumpActionCounts()
 {
     ai::botdiag::DumpActionCounts();
 }
+
+std::vector<std::string> TakeReactionMetricLines()
+{
+    if (!g_configReady || !sPlayerbotAIConfig.reactionMetrics)
+        return {};
+    return ai::reaction::FormatWindowLines(ai::reaction::GlobalReactionAggregator().TakeSnapshot());
+}
 }
 }
 
@@ -1258,9 +1285,11 @@ void Tick(Brain*, uint32) {}
 void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
 void NoteThrown(Brain*, uint32, bool) {}
+void RunOnAfterJump(Brain*, Player*) {}
 bool NavFloorUnder(Player*, float&) { return false; }
 bool NavPolyAround(Player*, float, float, float, float&, float&) { return false; }
 float JumpHeightLimit() { return 60.0f; }
+float PoolNearPlayerYd() { return 0.0f; }
 bool InFlight(Brain*) { return false; }
 void NoteCoreShapeShiftCast(Player*, SpellInfo const*) {}
 uint32 NextThinkMs(Brain const*) { return 0; }
@@ -1295,6 +1324,7 @@ bool IsGuardedHostileTownFor(Player const*, uint32, float, float, float, float) 
 bool RunAction(Player*, char const*, char const*) { return false; }
 bool RaiseTrigger(Player*, char const*, WorldPacket const&) { return false; }
 void DumpActionCounts() {}
+std::vector<std::string> TakeReactionMetricLines() { return {}; }
 }
 }
 

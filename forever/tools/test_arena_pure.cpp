@@ -87,6 +87,23 @@ int main()
     CHECK(!ar::ParseArgs({ "Bot", "1234", "level=60", "level=60" }).ok);
     CHECK(!ar::ParseArgs({ "Bot", "12x4" }).ok);
 
+    // Dummy bench command form: `.tb arena <bot> dummy [seconds=60] [level=63] [fightback=0|1]`.
+    {
+        ar::Args d = ar::ParseArgs({ "Bot", "dummy" });
+        CHECK(d.ok && d.dummy && d.seconds == 60 && d.level == 63 && !d.fightBack && d.count == 1);
+
+        d = ar::ParseArgs({ "Bot", "Dummy", "level=60", "seconds=120", "fightback=1" });
+        CHECK(d.ok && d.dummy && d.seconds == 120 && d.level == 60 && d.fightBack);
+
+        d = ar::ParseArgs({ "Bot", "dummy", "seconds=10", "level=63" });
+        CHECK(d.ok && d.dummy && d.seconds == 10 && d.level == 63);
+    }
+    CHECK(!ar::ParseArgs({ "Bot", "dummy", "seconds=9" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "dummy", "seconds=601" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "dummy", "seconds=60", "seconds=60" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "dummy", "fightback=2" }).ok);
+    CHECK(!ar::ParseArgs({ "Bot", "dummy", "bogus" }).ok);
+
     // The result line's strings.
     CHECK(ar::KitText("tank assist, heal, frost") == "tank_assist,heal,frost");
     CHECK(ar::KitText("(none)") == "");
