@@ -76921,6 +76921,71 @@ static void TestRunTuningReachesDecisions()
     }
     SetTuning(RunTuning{});
 
+    // PatrolWaitSec defaults: with no keys changed the ordinary wait keeps the old 60 s bound: a normalized row without
+    // its own timeout_s waits to 60 s, an authored shorter timeout_s caps it, and an authored longer one is still held at 60 s.
+    {
+        SetTuning(RunTuning{});
+        DungeonPlan plan;
+        plan.steps = {PullStep(20.0f, {11368})};
+        Facts f = Party(0);
+        UnitFact p = Unit(68, 11368, 5.0f);
+        p.hostile = true;
+        f.patrollers = {p};
+        PlanStep const row = PullStep(20.0f, {11368});
+        CHECK(row.timeoutS == ai::kPlanDefaultTimeoutS && row.timeoutDefaulted);
+        auto waits = [&](const PlanStep& s, std::uint32_t atMs)
+        {
+            Run r = Start(&plan);
+            std::string order;
+            std::string timedOut;
+            r.patrolWaitMs = atMs;
+            return WaitForPatroller(r, f, s, kTickMs, order, timedOut);
+        };
+        CHECK(waits(row, 59000));
+        CHECK(!waits(row, 60000));
+        PlanStep shorter = row;
+        shorter.timeoutS = 30;
+        shorter.timeoutDefaulted = false;
+        CHECK(waits(shorter, 29000));
+        CHECK(!waits(shorter, 30000));
+        PlanStep longer = row;
+        longer.timeoutS = 120;
+        longer.timeoutDefaulted = false;
+        CHECK(waits(longer, 59000));
+        CHECK(!waits(longer, 60000));
+    }
+    SetTuning(RunTuning{});
+
+    // PatrolWaitSec 120 on a normalized zero-timeout row waits at 70 s; lowering PatrolWaitCapSec to 60 s ends the same wait.
+    {
+        DungeonPlan plan;
+        plan.steps = {PullStep(20.0f, {11368})};
+        Facts f = Party(0);
+        UnitFact p = Unit(68, 11368, 5.0f);
+        p.hostile = true;
+        f.patrollers = {p};
+        Run r = Start(&plan);
+        PlanStep const& row = *Current(r);
+        CHECK(row.timeoutS == ai::kPlanDefaultTimeoutS && row.timeoutDefaulted);
+        RunTuning tuned;
+        tuned.patrolWaitMs = 120000;
+        SetTuning(tuned);
+        std::string order;
+        std::string timedOut;
+        r.patrolWaitMs = 70000;
+        CHECK(WaitForPatroller(r, f, row, kTickMs, order, timedOut));
+        CHECK(timedOut.empty() && r.note.find("up to 120 s") != std::string::npos);
+        RunTuning lower = tuned;
+        lower.patrolLapMaxWaitMs = 60000;
+        SetTuning(lower);
+        Run capped = Start(&plan);
+        capped.patrolWaitMs = 70000;
+        timedOut.clear();
+        CHECK(!WaitForPatroller(capped, f, *Current(capped), kTickMs, order, timedOut));
+        CHECK(!timedOut.empty());
+    }
+    SetTuning(RunTuning{});
+
     // PatrolLapSec: a lap the glue could not read is the tuned loop.
     {
         UnitFact unread = Unit(1, 11368, 5.0f);
@@ -76998,6 +77063,46 @@ static void TestRunTuningReachesDecisions()
         SetTuning(tuned);
         CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Paused);
+    }
+    SetTuning(RunTuning{});
+
+    // PatrolWaitCapSec lowered mid unseen stand-pull wait with a listed pullable patrol: the wait pauses on the next tick
+    // instead of approaching; raising the ceiling after the pause and resuming does not reopen the spent gate.
+    {
+        SetTuning(RunTuning{});
+        DungeonPlan p = PatrolPullPlan();
+        Run r = Start(&p, 1);
+        Facts f = PatrolPullFacts(60.0f, false);
+        f.seen = false;
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.leadShotYd = 30.0f;
+        f.standPullPlainFallback = false;
+        f.standPatrols.clear();
+        f.standPullOwnAlive = {100};
+        for (std::uint32_t i = 0; i < 70 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1 && r.standPullMs == 70000);
+        RunTuning tuned;
+        tuned.patrolLapMaxWaitMs = 60000;
+        SetTuning(tuned);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note.find("stand pull: patroller 14750") != std::string::npos);
+        CHECK(r.standPullNoWalkAsked);
+        CHECK(Resume(r));
+        CHECK(r.standPullNoWalkAsked);
+        std::uint32_t const spentMs = r.standPullMs;
+        RunTuning raised;
+        raised.patrolLapMaxWaitMs = 900000;
+        SetTuning(raised);
+        CHECK(StandPullCapMs(r) == kStandPullWaitMs);
+        std::string const order = Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("waiting at the stand") == std::string::npos);
+        CHECK(r.standPullMs == spentMs);
+        CHECK(order.find("stand pull") == std::string::npos);
     }
     SetTuning(RunTuning{});
 }

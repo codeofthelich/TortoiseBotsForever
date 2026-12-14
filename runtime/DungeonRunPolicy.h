@@ -26352,7 +26352,8 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
     if (!p)
         return false;
     std::uint32_t const limitMs = std::min(Tuning().patrolWaitMs, Tuning().patrolLapMaxWaitMs);
-    std::uint32_t const capMs = s.timeoutS && s.timeoutS * 1000u < limitMs ? s.timeoutS * 1000u : limitMs;
+    std::uint32_t const rowMs = StandPullRowTimeoutMs(&s);
+    std::uint32_t const capMs = rowMs && rowMs < limitMs ? rowMs : limitMs;
     std::string const what = std::to_string(p->entry) + " " + GuidArg(p->guid);
     if (r.patrolWaitMs >= capMs)
     {
@@ -26461,8 +26462,9 @@ inline bool StandPullPullRow(const Run& r)
 }
 
 // The stand-pull gate's ceiling for the step (#1028): the gate's 600 s, or the longer lap wait of a patrol it waits for
-// (Run::standPullCapMs), never past the live TortoiseBots.Run.PatrolWaitCapSec. Spent: Run::standPullMs at or past it; a
-// resume then pulls the row as a plain pull.
+// (Run::standPullCapMs), never past the live TortoiseBots.Run.PatrolWaitCapSec. The step's answer/spent state is the
+// explicit Run::standPullNoWalkAsked (MarkStandPullSpent), never a comparison of the clock against the live cap: a
+// reload that changes the ceiling must not reopen a spent gate. A resume then pulls the row as a plain pull.
 inline std::uint32_t StandPullCapMs(const Run& r)
 {
     return std::min(std::max(kStandPullWaitMs, r.standPullCapMs), Tuning().patrolLapMaxWaitMs);
@@ -26943,7 +26945,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         return nullptr;
     }
     // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
-    if (r.standPullMs >= StandPullCapMs(r) && !r.stragglerGuid)
+    if ((r.standPullNoWalkAsked || r.standPullMs >= StandPullCapMs(r)) && !r.stragglerGuid)
     {
         // The counter reached the ceiling without a fallback of the gate's own (a blocker's hold that ended with the ceiling,
         // a wait that ran out between two ticks, a step answered by a resume): DecideStandPull decides it for the best unit
@@ -26986,8 +26988,10 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     " s: the row's wait ended; .bot run resume pulls it as a plain pull, or .bot run skip");
             return nullptr;
         }
-        // A Pull falls through to the gate below (an unanswered row's unit in shot is shot, never paused); a resumed row's gate
-        // is off, as its pause promised: the next pull is the plain pull.
+        // A Pull falls through to the gate below (an unanswered row's unit in shot is shot, never paused); a plain pull or
+        // a resumed row's spent gate is off, as its answer promised: the next pull is the plain pull.
+        if (verdict.verdict == StandPullVerdict::PlainPull && !r.standPullNoWalkAsked)
+            MarkStandPullSpent(r);
         if (verdict.verdict != StandPullVerdict::Pull || r.standPullNoWalkAsked)
             return nullptr;
     }
@@ -28272,10 +28276,19 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     // A kPlanFlagStandPullNoWalk row at the ceiling with a unit it could pull still goes through the gate first, which pauses
     // once (PatrolStandPullGate) before anything walks off the stand.
     bool noWalkCeilingDue = false;
-    if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && r.standPullMs >= StandPullCapMs(r))
+    bool gateCeilingDue = false;
+    bool const ceilingReached = r.standPullNoWalkAsked || r.standPullMs >= StandPullCapMs(r);
+    if (!r.standPullNoWalkAsked && r.standPullMs >= StandPullCapMs(r))
         for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
             for (const UnitFact& u : *list)
-                noWalkCeilingDue = noWalkCeilingDue || Pullable(r, u);
+            {
+                if (StandPullNoWalk(s))
+                    noWalkCeilingDue = noWalkCeilingDue || Pullable(r, u);
+                else if (Pullable(r, u) && !r.standPullStatic.count(u.guid) &&
+                    (list != &f.patrollers || PatrollerToWaitFor(r, f, u)) && (u.patrols ||
+                        (f.leadShotYd > kShotMarginYd && u.losLead && u.distLead <= f.leadShotYd - kStandPullMarginYd)))
+                    gateCeilingDue = true;
+            }
     if (!f.seen && s.kind == PlanStepKind::Pull && StandPullPullRow(r) && !f.anyInCombat)
     {
         // The pack's own formation is stealthed (unpullable) and out of the read: pass the row, never the 600 s wait and pause.
@@ -28287,7 +28300,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         // ends exactly there): the pull of its known unit, or the no-walk / never-in-shot pause, is StandPullAwayWait's to
         // give on this tick, never an approach walk toward the live patrol. Asked of a copy of the run (no side effects).
         bool awayDue = false;
-        if (!r.stragglerGuid && r.standPullMs >= StandPullCapMs(r) && !f.standPullOwnAlive.empty())
+        if (!r.stragglerGuid && ceilingReached && !f.standPullOwnAlive.empty())
         {
             Run probe = r;
             std::string probeOrder;
@@ -28295,7 +28308,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         if (r.stragglerGuid)
             unseenAtStand = true;
-        else if (r.standPullMs < StandPullCapMs(r) || noWalkCeilingDue || awayDue)
+        else if ((!r.standPullNoWalkAsked && r.standPullMs < StandPullCapMs(r)) || noWalkCeilingDue || awayDue ||
+            gateCeilingDue)
             if (const PlanStep* st = StandPullStand(r, s))
                 unseenAtStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= kHoldReturnYd;
     }
