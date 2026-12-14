@@ -28012,14 +28012,15 @@ inline std::string StepHoldText(const Run& r, const Facts& f)
 }
 
 // The held unit the hold pulls this tick: the nearest one still its row's to kill. Null: none the pull may take (a
-// spawn-only hold, or every held unit passed or out of reach), which the note names.
+// spawn-only hold, or every held unit passed, out of reach or running home), which the note names.
 inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
 {
     OwnUnitFact const* pick = nullptr;
     float best = 0.0f;
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
-        if (!StepFightUnitHolds(r, u) || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
+        // A unit in evade mode is never pulled (Pullable's rule): it comes back by itself, so the hold waits for it.
+        if (!StepFightUnitHolds(r, u) || u.evading || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
             continue;
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
         if (!pick || yd < best)

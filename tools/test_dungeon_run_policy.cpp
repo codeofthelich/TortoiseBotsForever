@@ -50966,6 +50966,11 @@ static void TestPullRowHoldsOnEvadingOwnSpawn()
     f.stepFightUnits.front().evading = true;
     CHECK(StepFightUnitsHold(r, f));
     CHECK(FightStepEnd(r, f, plan.steps[0], false) == FightEnd::NotYet);
+    // ... and the hold orders no pull at it while it runs home (Pullable's rule): it waits for the pack to come back.
+    std::string order;
+    CHECK(StepFightHoldTick(r, f, kTickMs, order));
+    CHECK(order.empty());
+    CHECK(Has(r.note, "still alive"));
     f.stepFightUnits.front().evading = false;
     CHECK(!StepFightUnitsHold(r, f));
     CHECK(FightStepEnd(r, f, plan.steps[0], false) == FightEnd::Cleared);
