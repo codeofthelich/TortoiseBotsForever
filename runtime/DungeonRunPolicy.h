@@ -3244,6 +3244,18 @@ struct Run
     // The unread runners the run let go by itself on this step (kFledUnreadLetGoMs): the clear note names them. A step
     // change clears it; a resume reset keeps it, as it keeps Run::fledPaused (the clear of a resumed row still names it).
     std::unordered_set<std::uint64_t> fledLetGo;
+    // Where the fight a released runner ran from stood, kept past the step that released it: a runner the run let go
+    // (or a resume went on past) is no pull from beyond that leash on the row that released it and on every later one
+    // (Stratholme's rows name the same 10418 one after another), because a pull from there drags the pack it ran to. A
+    // resume clears the step's fight anchor, so the release keeps the anchor it was measured from. Dropped when the
+    // runner is read back inside that leash or read engaged in a fight; never by a step change.
+    struct FledRelease
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+    };
+    std::unordered_map<std::uint64_t, FledRelease> fledReleased;
     // What holds the current step out of combat this tick (StepHoldText, set at the start of the step's tick, empty:
     // nothing holds it) and the step it was computed for: the run's `hold` events start and end on its changes.
     std::string holdText;
@@ -4330,6 +4342,9 @@ struct Run
         bool autoOrder = false;
     };
     std::unordered_map<std::uint64_t, CcHold> ccHolds;
+    // The runners whose crowd-control clear the host still owes (DropRunnerCc): the bot's own `rti cc` assignment is
+    // host state, so it outlives the policy's record until its `cc clear` goes out (RunnerCcClearTick, one a tick).
+    std::unordered_map<std::uint64_t, CcHold> ccClearDue;
     // The cc orders whose aura is not seen yet (CheckCc, and SapWait before
     // the pull), in the order sent.
     struct CcWatch
@@ -15309,6 +15324,24 @@ inline std::size_t OpenUnits(const Run& r, const Facts& f)
     return n;
 }
 
+// A living unit's health as the policy's 0-100 read: a positive share below 1 % reads 1 %, never 0 (0 is "not read",
+// and the flee finish's and a runner's rules require a positive health: a survivor at 0.4 % read 0 and was pulled again
+// from the pack it had fled to). `pct` is a percentage, whole or not; the raw hit-point form reads it the same way.
+inline std::uint32_t LiveHealthPct(float pct)
+{
+    if (!(pct > 0.0f))
+        return 0;
+    std::uint32_t const whole = static_cast<std::uint32_t>(pct);
+    return whole ? whole : 1u;
+}
+
+inline std::uint32_t LiveHealthPctOf(std::uint64_t health, std::uint64_t maxHealth)
+{
+    if (!health || !maxHealth)
+        return 0;
+    return LiveHealthPct(static_cast<float>(health) * 100.0f / static_cast<float>(maxHealth));
+}
+
 // A read unit's health at kFleeFinishHealthPct or under, raw or percentage points alike (FleeFinishable reads a unit's
 // health the same way). Unread: false.
 inline bool UnitAtFleeHealth(const UnitFact& u)
@@ -15317,14 +15350,28 @@ inline bool UnitAtFleeHealth(const UnitFact& u)
         static_cast<std::uint64_t>(u.maxHealth) * static_cast<std::uint64_t>(kFleeFinishHealthPct);
 }
 
+// A runner the run released (Run::fledReleased) read beyond the leash of the fight it ran from: the release is the
+// run's, not its step's (the step's record rules are Run::fledPaused, above), and it holds on the rows after the one that
+// released it too. While it stands there it is no pull from any scan, whatever row names its entry.
+inline bool ReleasedRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u)
+{
+    auto const it = r.fledReleased.find(u.guid);
+    if (it == r.fledReleased.end())
+        return false;
+    return ai::PlanDistance(u.x, u.y, u.z, it->second.x, it->second.y, it->second.z) > kFleeFinishLeashYd;
+}
+
 // A runner of this step beyond the flee finish's leash is no pull and no wait: one the run let go (Run::fledPaused: it
 // paused a row, the player resumed past it, or the run let it go by itself), and one the step's fight record saw flee
 // (Run::stepFightFled) that is read back there still at low health and not let go of yet. A pull from there drags the
 // pack it ran to; the record's own hold waits kFledHoldWaitMs for the second one to come back or die. Inside the leash
-// either is fought as any survivor (StepFightLetGo reads the same rule for the row's hold).
+// either is fought as any survivor (StepFightLetGo reads the same rule for the row's hold). A released runner keeps the
+// exclusion on the rows after its own (ReleasedRunnerBeyondLeash).
 inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u)
 {
-    if (!u.guid || StepFightLeashYd(r, f, u.x, u.y, u.z) <= kFleeFinishLeashYd)
+    if (!u.guid || ReleasedRunnerBeyondLeash(r, f, u))
+        return true;
+    if (StepFightLeashYd(r, f, u.x, u.y, u.z) <= kFleeFinishLeashYd)
         return false;
     if (r.fledPaused.count(u.guid))
         return true;
@@ -15342,6 +15389,16 @@ inline bool Pullable(const Run& r, const Facts& f, const UnitFact& u)
 inline const UnitFact* StepUnit(const Facts& f, std::uint64_t guid)
 {
     for (const UnitFact& u : f.units)
+        if (u.guid == guid)
+            return &u;
+    return nullptr;
+}
+
+// The step's fight-record unit of `guid` as this tick's lookup read it (Facts::stepFightUnits), null when the record
+// does not hold it.
+inline const OwnUnitFact* FightRecordUnit(const Facts& f, std::uint64_t guid)
+{
+    for (const OwnUnitFact& u : f.stepFightUnits)
         if (u.guid == guid)
             return &u;
     return nullptr;
@@ -15436,6 +15493,50 @@ inline std::string CcClearOrder(const Run::CcHold& hold, std::uint64_t guid)
     return "cc clear " + hold.bot + " " + hold.mark + " " + std::to_string(guid);
 }
 
+// Where the fight a released runner ran from stands: this step's fight anchor, else where the lead bot stands now.
+inline void NoteRunnerReleased(Run& r, Facts const& f, std::uint64_t guid)
+{
+    bool const anchored = r.fightAnchorKnown && r.fightAnchorStep == r.step;
+    Run::FledRelease& rel = r.fledReleased[guid];
+    rel.x = anchored ? r.fightAnchorX : f.leadX;
+    rel.y = anchored ? r.fightAnchorY : f.leadY;
+    rel.z = anchored ? r.fightAnchorZ : f.leadZ;
+}
+
+// A runner the run lets go takes its stored crowd-control order with it: the re-apply and pre-pull-open ticks find a
+// held unit by its step or fight read alone (never by Pullable), so a hold left on it would send its caster at the pack
+// it ran to. The hold, its watch, its pre-pull mark and its sent mark go; the bot's own `rti cc` assignment is the
+// host's, so its clear is queued for RunnerCcClearTick (a released target left in Run::ccSent would still count as a
+// hold in flight and understate the next pull's open bodies). The icon record stays for SyncCcIcons and the run's end,
+// as a hold the run gave up on leaves it.
+inline void DropRunnerCc(Run& r, std::uint64_t guid)
+{
+    auto const hold = r.ccHolds.find(guid);
+    if (hold != r.ccHolds.end())
+        r.ccClearDue[guid] = hold->second;
+    r.ccHolds.erase(guid);
+    for (auto it = r.ccWatch.begin(); it != r.ccWatch.end();)
+        it = it->guid == guid ? r.ccWatch.erase(it) : it + 1;
+    SyncCcWatch(r);
+    r.ccOpenPrepull.erase(guid);
+    r.ccSent.erase(guid);
+}
+
+// The released runners' crowd-control clears, one order a tick (the glue runs one): a bot's assigned mark would pick
+// the runner up again at any range when it comes back into sight (CcTargetValue takes an assigned mark at any range).
+inline void RunnerCcClearTick(Run& r, std::string& order)
+{
+    if (!order.empty() || r.ccClearDue.empty())
+        return;
+    auto const it = std::min_element(r.ccClearDue.begin(), r.ccClearDue.end(),
+        [](std::pair<std::uint64_t const, Run::CcHold> const& a, std::pair<std::uint64_t const, Run::CcHold> const& b)
+        {
+            return a.first < b.first;
+        });
+    order = CcClearOrder(it->second, it->first);
+    r.ccClearDue.erase(it);
+}
+
 // Each tick the group's icons were read: a recorded icon no longer on the
 // unit the run put it on (cleared by a confirmed clear, a refused cc order that
 // put it back, or moved by someone else) is no longer the run's.
@@ -15496,6 +15597,14 @@ inline bool CheckCc(Run& r, const Facts& f, std::uint32_t dt, std::string& order
         const UnitFact* held = FightUnit(f, w.guid);
         auto const hold = r.ccHolds.find(w.guid);
         const RunCcSpell* spell = hold == r.ccHolds.end() ? nullptr : RunCcOf(hold->second.family);
+        // A stored hold on a runner beyond the leash (released, or one of the record's that fled) is no hold to re-send:
+        // the caster would walk at the pack the runner ran to, a joiner's fight elsewhere or not. The hold and its watch
+        // go by DropRunnerCc, which takes this watch out of Run::ccWatch (index i holds the next one).
+        if (held && UnitRunnerBeyondLeash(r, f, *held))
+        {
+            DropRunnerCc(r, w.guid);
+            continue;
+        }
         // A fear hold whose room closed (or whose risky key went off) is no hold: its once-more order would only start the
         // fear where another pack stands. The watch and the hold go, as a hold that did not land.
         if (held && hold != r.ccHolds.end() && !RunCcHoldAllowed(f, *held, hold->second.family))
@@ -16199,6 +16308,7 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
         return false;
     std::uint64_t guid = 0;
     bool heldBot = false;
+    std::vector<std::uint64_t> runnersOut;
     Run::CcHold hold;
     for (std::uint64_t prepull : r.ccOpenPrepull)
     {
@@ -16208,6 +16318,13 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
         if (r.ccOpenSent.count(entry->first) || r.ccLandedSeen.count(entry->first))
             continue; // sent once already, or its aura was seen: a break is RunCcReapplyTick's
         const UnitFact* const u = FightUnit(f, entry->first);
+        // A pre-pull mark whose unit ran beyond the leash is no order to open the fight with: the caster would walk at
+        // the pack the runner ran to. Its hold goes below (the set is not erased under this loop).
+        if (u && UnitRunnerBeyondLeash(r, f, *u))
+        {
+            runnersOut.push_back(entry->first);
+            continue;
+        }
         if (!u || u->polymorphed || RunCcSkipsUnit(r, *u) || !u->hostile ||
             !u->attackable || u->evading || !RunCcHoldAllowed(f, *u, entry->second.family))
             continue;
@@ -16236,6 +16353,8 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
             hold = entry->second;
         }
     }
+    for (std::uint64_t runner : runnersOut)
+        DropRunnerCc(r, runner);
     const UnitFact* const unit = guid ? FightUnit(f, guid) : nullptr;
     if (!unit)
     {
@@ -16403,6 +16522,7 @@ inline bool RunCcReapplyTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
     if (r.ccAutoOrders >= kRunCcAutoOrdersPerStep || (r.ccAutoOrders > 0 && r.ccAutoGapMs < kRunCcReapplyGapMs))
         return false;
     std::vector<std::uint64_t> deadBots;
+    std::vector<std::uint64_t> runnersOut;
     std::uint64_t guid = 0;
     Run::CcHold hold;
     const UnitFact* unit = nullptr;
@@ -16429,6 +16549,13 @@ inline bool RunCcReapplyTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
         if (!r.ccLandedSeen.count(entry.first))
             continue;
         const UnitFact* const u = FightUnit(f, entry.first);
+        // A break on a runner that ran beyond the leash is no hold to put back: the caster would walk at the pack it
+        // ran to (its hold goes below, after the loop over the map).
+        if (u && UnitRunnerBeyondLeash(r, f, *u))
+        {
+            runnersOut.push_back(entry.first);
+            continue;
+        }
         if (!u || u->polymorphed || RunCcSkipsUnit(r, *u) || u->partyHits ||
             u->victimTank ||
             u->guid == f.leadTargetGuid || (r.focusGuid && u->guid == r.focusGuid) ||
@@ -16450,6 +16577,8 @@ inline bool RunCcReapplyTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
     }
     for (std::uint64_t dead : deadBots)
         r.ccHolds.erase(dead);
+    for (std::uint64_t runner : runnersOut)
+        DropRunnerCc(r, runner);
     if (!unit)
         return false;
     CcPick pick;
@@ -27997,17 +28126,47 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
     return pick;
 }
 
-// A runner the run lets go takes its stored crowd-control order with it: the re-apply and pre-pull-open ticks find a
-// held unit by its step or fight read alone (never by Pullable), so a hold left on it would send its caster at the pack
-// it ran to. The hold, its watch and its pre-pull mark go; the icon record stays for SyncCcIcons and the run's end, as a
-// hold the run gave up on leaves it.
-inline void DropRunnerCc(Run& r, std::uint64_t guid)
+// The step's runner clocks read this tick's own read before any rule can return: a movement, rest, liquid or combat
+// tick returns before StepFightHoldTick, and its read is no less a sighting. A runner read alive or dead resets the
+// let-go clock (Run::fledUnreadMs), and one not read alive beyond the leash any more resets the pause clock
+// (Run::fledHoldMs), so each counts its own continuous time only.
+inline void RunnerClocksTick(Run& r, Facts const& f)
 {
-    r.ccHolds.erase(guid);
-    for (auto it = r.ccWatch.begin(); it != r.ccWatch.end();)
-        it = it->guid == guid ? r.ccWatch.erase(it) : it + 1;
-    SyncCcWatch(r);
-    r.ccOpenPrepull.erase(guid);
+    if (!f.stepFightRead)
+        return;
+    for (auto it = r.fledUnreadMs.begin(); it != r.fledUnreadMs.end();)
+    {
+        OwnUnitFact const* const read = FightRecordUnit(f, it->first);
+        it = read && (read->state == OwnUnitState::Alive || read->state == OwnUnitState::Dead)
+            ? r.fledUnreadMs.erase(it) : it + 1;
+    }
+    for (auto it = r.fledHoldMs.begin(); it != r.fledHoldMs.end();)
+    {
+        OwnUnitFact const* const read = FightRecordUnit(f, it->first);
+        bool const out = read && read->state == OwnUnitState::Alive && read->hostile && read->attackable &&
+            StepFightLeashYd(r, f, read->x, read->y, read->z) > kFleeFinishLeashYd;
+        it = out ? it + 1 : r.fledHoldMs.erase(it);
+    }
+}
+
+// A released runner's exclusion (Run::fledReleased) is the run's, not its step's, so it is kept until the runner comes
+// back: read back inside the leash of the fight it ran from, or engaged in a fight, it is fought as any again.
+inline void FledReleaseTick(Run& r, Facts const& f)
+{
+    for (auto it = r.fledReleased.begin(); it != r.fledReleased.end();)
+    {
+        Run::FledRelease const& rel = it->second;
+        bool engaged = false;
+        for (UnitFact const& u : f.engagedUnits)
+            if (u.guid == it->first)
+            {
+                engaged = true;
+                break;
+            }
+        UnitFact const* const read = StepUnit(f, it->first);
+        bool const home = read && ai::PlanDistance(read->x, read->y, read->z, rel.x, rel.y, rel.z) <= kFleeFinishLeashYd;
+        it = engaged || home ? r.fledReleased.erase(it) : it + 1;
+    }
 }
 
 // The hold acts, bounded by AiPlayerbot.DungeonRunPackClearRepulls: a unit the step's own fight engaged and the glue
@@ -28077,8 +28236,10 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
             for (std::uint64_t guid : letGo)
             {
                 unreadClocks.erase(guid);
+                NoteRunnerReleased(r, f, guid);
                 DropRunnerCc(r, guid);
             }
+            RunnerCcClearTick(r, order); // the released runners' host clears, one now and the rest a tick each
             r.fledHoldMs = std::move(clocks);
             r.fledUnreadMs = std::move(unreadClocks);
             r.note = "let go: " + letGoText + " (fled; the map has not found it for " +
@@ -28100,7 +28261,11 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
             }
             // A resume goes on past the units named here (Run::fledPaused): no second pause for the same runner.
             for (std::uint64_t guid : named)
+            {
+                NoteRunnerReleased(r, f, guid);
                 DropRunnerCc(r, guid);
+            }
+            RunnerCcClearTick(r, order); // a paused run is no longer ticked: this tick sends the first clear itself
             r.fledPaused.insert(named.begin(), named.end());
             Pause(r, "pack left alive: " + fled + " (" + std::to_string(fledN) + (fledN == 1 ? " unit" : " units") +
                 " ran out of the run's reach and did not come back in " + std::to_string(kFledHoldWaitMs / 1000) +
@@ -41002,8 +41167,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.stepFightFled.clear();
         r.fledPaused.clear();
         r.fledLetGo.clear();
+        r.fledHoldMs.clear();   // the step's clocks are its own; a runner's release (Run::fledReleased) outlives them
+        r.fledUnreadMs.clear();
         r.stepFoughtStep = r.step;
     }
+    // A released runner's host clear and the runner clocks read this tick's own read before any rule can return: a
+    // movement, rest, liquid or combat tick returns before StepFightHoldTick, and its read is a sighting all the same.
+    FledReleaseTick(r, f);
+    RunnerClocksTick(r, f);
+    // ... and a queued host clear is this tick's order alone: another rule setting one would overwrite it and the bot
+    // would keep the released runner's mark. One a tick, so the run skips a tick of its own rules per clear, never an
+    // order.
+    RunnerCcClearTick(r, order);
+    if (!order.empty())
+        return order;
     // What holds this step (the run's `hold` events start and end on its changes).
     r.holdText = StepHoldText(r, f);
     r.holdStep = r.step;
@@ -41935,8 +42112,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             last.x = u.x;
             last.y = u.y;
             last.z = u.z;
+            // A living unit's share reads at least 1 % (LiveHealthPct): one at 0.4 % read 0, and the runner rules
+            // took it for no read at all.
             if (u.maxHealth)
-                last.health = static_cast<std::uint32_t>(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth);
+                last.health = LiveHealthPctOf(u.health, u.maxHealth);
             last.hostile = true;
             last.attackable = true;
             last.fleeing = u.fleeing;

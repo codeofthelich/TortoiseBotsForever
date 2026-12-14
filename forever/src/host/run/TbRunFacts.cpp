@@ -3109,7 +3109,9 @@ void ReadStep(Ctx& c, Facts& f)
                         fact.x = unit->GetPositionX();
                         fact.y = unit->GetPositionY();
                         fact.z = unit->GetPositionZ();
-                        fact.health = std::uint32_t(unit->GetHealthPct());
+                        // A living unit's share reads at least 1 % (LiveHealthPct): 0 is "not read", and a runner at
+                        // 0.4 % read 0 and was pulled again from the pack it had fled to.
+                        fact.health = DungeonRun::LiveHealthPct(unit->GetHealthPct());
                         fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
                         fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
                         fact.fleeing = IsFleeingMob(unit);

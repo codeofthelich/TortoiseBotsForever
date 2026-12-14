@@ -930,10 +930,11 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.evading = c.evading;
         u.fleeing = c.fleeing;
         // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
-        // percentage math exact, and -1 (not read) stays no health at all.
+        // percentage math exact, and -1 (not read) stays no health at all. A living creature's positive share reads at
+        // least 1 % (LiveHealthPct): 0 is "not read", and a runner at 0.4 % read 0 and was pulled again.
         if (c.healthPct >= 0.0f)
         {
-            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.health = DungeonRun::LiveHealthPct(c.healthPct);
             u.maxHealth = 100;
         }
         u.creatureType = c.creatureType;
@@ -2282,10 +2283,11 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.evading = c.evading;
         u.fleeing = c.fleeing;
         // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
-        // percentage math exact, and -1 (not read) stays no health at all.
+        // percentage math exact, and -1 (not read) stays no health at all. A living creature's positive share reads at
+        // least 1 % (LiveHealthPct): 0 is "not read", and a runner at 0.4 % read 0 and was pulled again.
         if (c.healthPct >= 0.0f)
         {
-            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.health = DungeonRun::LiveHealthPct(c.healthPct);
             u.maxHealth = 100;
         }
         u.creatureType = c.creatureType;
