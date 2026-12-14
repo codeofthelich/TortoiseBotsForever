@@ -376,12 +376,6 @@ namespace ai
         virtual std::string GetTargetName() override { return "self target"; }
     };
 
-    class CastNaturesSwiftnessAction : public CastBuffSpellAction
-    {
-    public:
-        CastNaturesSwiftnessAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "nature's swiftness") {}
-    };
-
 	class CastBearFormAction : public CastBuffSpellAction
 	{
 	public:

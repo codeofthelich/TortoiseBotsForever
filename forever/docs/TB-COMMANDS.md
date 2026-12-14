@@ -268,7 +268,7 @@ error code=unknown-verb cmd=order msg=bogus #o12
 `seq` numbers orders over the whole server; the bot's last one is `ord=` in its state line. An order older than 15 s that the engine could not run is dropped with `fail:expired`.
 
 ### `.tb role [<bot|character|party [leader]>] tank|healer|dps|none [#token]`
-Stores the role (`PlayerbotAIStorage::SetPlayerForcedRole`) and in the bot's next engine tick sets the AI's forced role and rebuilds the kit. `role-begin`, `role bot=Mdpsb role=dps seq=7 status=queued` (`status=stored` when it has no engine yet), `role-end count=.. records=.. role=.. target=.. bots=.. queued=..`. The `tank` role is refused (`status=refused code=no-tank-kit`) for a class the slice gives no tank kit (a shaman, priest, mage, rogue: the restoration/healing kit is all it has); a paladin may hold it (the protection kit), a druid gets the bear kit and a warrior the protection kit. A refusal also clears a tank bit the bot already has (`cleared=yes`: the stored role, the AI's own and the kit built from them), so an order from an older build, `.bot role` or the dungeon finder cannot leave a restoration shaman read as a tank.
+Stores the role (`PlayerbotAIStorage::SetPlayerForcedRole`) and in the bot's next engine tick sets the AI's forced role and rebuilds the kit. `none` is a full release: it clears the forced role and a spec tab an earlier role or spec order pinned, and drops a warrior's Defensive Stance before the rebuild (the ordered tank kit's own stance is otherwise read as tank gear and the protection kit comes back); a warrior's shield alone counts as tank gear only below level 10. `role-begin`, `role bot=Mdpsb role=dps seq=7 status=queued` (`status=stored` when it has no engine yet), `role-end count=.. records=.. role=.. target=.. bots=.. queued=..`. The `tank` role is refused (`status=refused code=no-tank-kit`) for a class the slice gives no tank kit (a shaman, priest, mage, rogue: the restoration/healing kit is all it has); a paladin may hold it (the protection kit), a druid gets the bear kit and a warrior the protection kit. A refusal also clears a tank bit the bot already has (`cleared=yes`: the stored role, the AI's own and the kit built from them), so an order from an older build, `.bot role` or the dungeon finder cannot leave a restoration shaman read as a tank.
 The target is a host bot, the sender's own character, or `party [leader]` (host bots only); `.tb role tank` (no name) means the sender's own character, whose role is stored for the live side to read back.
 
 
@@ -1110,7 +1110,7 @@ cmd-end count=1 records=1 verb=engage lead=Mtank bots=5 ok=5 refused=0 #c2
 
 ### Pull options (M2)
 
-`pull|pullback <guid> [seconds 0-60] [ranged|body]` in `.tb cmd`; `pull <target> [seconds] [ranged|body]` in `.tb order`. `ai::ParsePullOrderOption` parses the words (any order, each once; `ranged` and `body` exclude each other) and the canonical text (`5 ranged`, `body`, ...) travels in the queued order. The seconds replace the party hold's join delay (`AiPlayerbot.PullDpsJoinDelay`, 10 s, for `pull`; `AiPlayerbot.PullBackDpsJoinDelay`, 5 s, for `pullback`; a pullback's strategy DPS join delay takes the same value), and the configured delay is also the earliest the party joins when the tank has the pack. `ranged`/`body` call `PullStrategy::BeginCommand` for this command only, before `pull my target`, and are rolled back when the request refuses - for `pull` and `pullback` alike. The run policy's one body-pull retry after a ranged pullback refused as unreachable (`pull <guid> body`) now actually walks in (before M2 `body` was parsed and dropped). The kill switch does not cover these options: they are the judge's grammar.
+`pull|pullback <guid> [seconds 0-60] [ranged|body]` in `.tb cmd`; `pull <target> [seconds] [ranged|body]` in `.tb order`. `ai::ParsePullOrderOption` parses the words (any order, each once; `ranged` and `body` exclude each other; `stand`, sent by a dungeon run's wait for its returning walker, is a `pullback` word: it makes the pull fire from where the tank stands and cancel it when the target is out of range, out of sight or inside the weapon's dead zone, never walking or meleeing in, it excludes `body`, and a plain `pull` refuses it) and the canonical text (`5 ranged`, `body`, ...) travels in the queued order. The seconds replace the party hold's join delay (`AiPlayerbot.PullDpsJoinDelay`, 10 s, for `pull`; `AiPlayerbot.PullBackDpsJoinDelay`, 5 s, for `pullback`; a pullback's strategy DPS join delay takes the same value), and the configured delay is also the earliest the party joins when the tank has the pack. `ranged`/`body` call `PullStrategy::BeginCommand` for this command only, before `pull my target`, and are rolled back when the request refuses - for `pull` and `pullback` alike. The run policy's one body-pull retry after a ranged pullback refused as unreachable (`pull <guid> body`) now actually walks in (before M2 `body` was parsed and dropped). The kill switch does not cover these options: they are the judge's grammar.
 
 ### Toggles and corpse run (M3)
 
@@ -1244,8 +1244,9 @@ Server-side diagnostics:
   percent, target, distance moved).
 * `Cast` rows in `bot_events.csv` — with `AiPlayerbot.CastEvents = 1` and `bot_events.csv` in
   `AiPlayerbot.AllowedLogFiles`, one row per bot, spell, rank, target kind and combat state for each
-  `AiPlayerbot.CastEventWindowSeconds` (default 60), holding the number of casts the core accepted.
-  `tools/cast_coverage.py` counts them per class and spec.
+  `AiPlayerbot.CastEventWindowSeconds` (default 60), holding the number of casts the core accepted. A stance or form
+  the bot already wears when its engine starts, or one the core casts for it, is counted too, so forms show in the
+  report; removing a form is not a cast and is not counted. `tools/cast_coverage.py` counts them per class and spec.
 
 ## Add-on hint (#46)
 

@@ -21,6 +21,7 @@
 #include "playerbot/TravelLegChainPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/FlightErrandPolicy.h"
+#include "playerbot/policy/travel/BotPartyLeaderTravelPolicy.h"
 #include "playerbot/policy/travel/OrderFocusPolicy.h"
 #include "playerbot/policy/travel/MesaLiftPolicy.h"
 #include "playerbot/strategy/values/BudgetValues.h"
@@ -349,7 +350,7 @@ bool MoveToTravelTargetAction::TryRescueServiceTrip(TravelTarget* target, std::s
         return false;
     if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported())
         return false;
-    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot))
+    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || ai->IsFreeBotLeadingBotParty())
         return false;
     WorldPosition const botPos(bot);
     if (ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) || ai->HasPlayerNearby(location, sPlayerbotAIConfig.reactDistance))
@@ -408,7 +409,8 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
     if (ai->HasRealPlayerMaster() ||
         (!TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()) &&
          (ai->IsOwnedBot() || !sRandomBotFacade.IsRandomBot(bot))) ||
-        TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()))
+        TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()) ||
+        ai->IsFreeBotLeadingBotParty())
         return false;
     WorldPosition const botPos(bot);
     bool const watched = ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) ||
@@ -494,7 +496,8 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
 // route node instead, from where every route works.
 bool MoveToTravelTargetAction::TeleportToNearestRouteNode()
 {
-    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || bot->IsBeingTeleported() || bot->IsInFlight())
+    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || ai->IsFreeBotLeadingBotParty() ||
+        bot->IsBeingTeleported() || bot->IsInFlight())
         return false;
     WorldPosition const botPos(bot);
     if (ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance))
@@ -704,7 +707,7 @@ bool ai::EvaluateFlightPlan(Player* bot, WorldPosition const& location, bool ord
     if (!ai)
         return false;
     AiObjectContext* context = ai->GetAiObjectContext();
-    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot))
+    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || ai->IsFreeBotLeadingBotParty())
         return false;
     if (!bot->IsAlive())
         return false;
@@ -885,6 +888,11 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
     AiObjectContext* context = ai->GetAiObjectContext();
     if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot))
         return false;
+    if (ai->IsFreeBotLeadingBotParty())
+    {
+        ClearFlightPlan(ai);
+        return false;
+    }
     if (!bot->IsAlive() || bot->IsInCombat())
         return false;
     if (bot->IsInFlight() || bot->IsBeingTeleported())
@@ -1286,6 +1294,11 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     // Re-read after a possible clear above: a stale plan drops out here
     // and the walk below targets the final destination.
     bool hasFlightPlan = ReadFlightPlan(ai, planFrom, planTo);
+    if (hasFlightPlan && ai->IsFreeBotLeadingBotParty())
+    {
+        ClearFlightPlan(ai);
+        hasFlightPlan = false;
+    }
     if (hasFlightPlan)
     {
         if (TryBoardFlightToTarget(ai, bot, target, botLocation, location))
@@ -1332,7 +1345,44 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         return true;
 
     Group* group = bot->GetGroup();
-    if (ai->IsGroupLeader() && !urand(0, 1) && !bot->IsInCombat())
+    if (ai->IsFreeBotLeadingBotParty() && !bot->IsInCombat())
+    {
+        for (Player* member : LiveGroupMembers(group))
+        {
+            if (member == bot || !member->IsInWorld() || member->IsBeingTeleported())
+                continue;
+
+            PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(member);
+            bool const memberFollows = !memberAi ||
+                memberAi->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+                memberAi->HasStrategy("wander", BotState::BOT_STATE_NON_COMBAT);
+
+            bool const sameMap = member->GetMapId() == bot->GetMapId() &&
+                member->GetInstanceId() == bot->GetInstanceId();
+            float memberDistance = 0.0f;
+            if (sameMap)
+            {
+                WorldPosition const memberPos(member);
+                float const distToLeader = botLocation.distance(memberPos);
+                memberDistance = (location.GetMapId() == memberPos.GetMapId())
+                    ? std::min(distToLeader, location.distance(memberPos))
+                    : distToLeader;
+            }
+
+            if (!ai::LeaderShouldWaitForMember(sameMap, memberFollows, member->IsAlive(), memberDistance))
+                continue;
+
+            if (bot->isMoving())
+                ai->StopMoving();
+
+            uint32 const randomDelay = sPlayerbotAIConfig.maxWaitForMove * (urand(80, 120) / 100.0f);
+            target->SetExpireIn(target->GetTimeLeft() + randomDelay);
+            SetDuration(randomDelay);
+            noProgressArmed = false;
+            return true;
+        }
+    }
+    else if (ai->IsGroupLeader() && !urand(0, 1) && !bot->IsInCombat())
     {
         for (Player* member : LiveGroupMembers(group))
         {
@@ -1771,7 +1821,8 @@ bool MoveToTravelTargetAction::isUseful()
     if (bot->GetGroup() && !bot->GetGroup()->IsLeader(bot->GetGUID()))
         if (ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
             ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT) ||
-            ai->HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT))
+            ai->HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT) ||
+            (ai->IsInBotLedBotParty() && ai->HasStrategy("wander", BotState::BOT_STATE_NON_COMBAT)))
             if (!travelTarget->IsForced())
                 return false;
 

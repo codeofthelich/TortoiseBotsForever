@@ -27,7 +27,7 @@ inline bool WarlockBossTarget(PlayerbotAI* ai, Unit* target)
     return TortoiseBots::WarlockIsBossTarget(
         creature->isWorldBoss(),
         (creature->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_INSTANCE_BIND) != 0,
-        ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+        ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
 }
 
 // Attackers other than the current target that already carry the spread spell.

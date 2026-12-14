@@ -60,34 +60,43 @@ uint32_t StockItem(Player* bot, uint32_t itemId, std::vector<uint32_t> const& st
     if (have >= targetCount)
         return 0;
 
+    uint32_t const needed = targetCount - have;
+    if (!bot->StoreNewItemInBestSlots(itemId, needed, ItemContext::NONE))
+        return 0;
+
+    // After the store, never before: a full pack refuses the new stack, and destroying the old tiers first would then leave
+    // the bot with neither.
     for (uint32_t oldId : staleIds)
     {
         if (uint32_t const oldCount = bot->GetItemCount(oldId, false))
             bot->DestroyItemCount(oldId, oldCount, true, false);
     }
 
-    uint32_t const needed = targetCount - have;
-    if (!bot->StoreNewItemInBestSlots(itemId, needed, ItemContext::NONE))
-        return 0;
-
     return needed;
 }
 
-uint32_t ApplyStock(Player* bot, bool onlyWhenLow, char const* why)
+uint32_t ApplyStock(Player* bot, bool onlyWhenLow, char const* why, bool food, bool drink, bool replaceStale)
 {
     uint8_t const level = bot->GetLevel();
-    uint32_t const foodId = PickFoodItem(level, bot->GetGUID().GetCounter());
+    std::vector<uint32_t> const noStale;
+    uint32_t foodId = 0;
     uint32_t addedFood = 0;
-    if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(foodId, false)))
-        addedFood = StockItem(bot, foodId, StaleLadderFoodItems(level));
-
     uint32_t drinkId = 0;
     uint32_t addedDrink = 0;
-    if (bot->GetMaxPower(POWER_MANA) > 0)
+    bool const manaUser = bot->GetMaxPower(POWER_MANA) > 0;
+    // Water first for a mana user, and its food only once it carries water: the last free slot never goes to food while
+    // water is missing (DrinkStocksFirst, FoodMayStock).
+    if (drink && manaUser)
     {
         drinkId = PickDrinkItem(level);
         if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(drinkId, false)))
-            addedDrink = StockItem(bot, drinkId, StaleLadderDrinkItems(level));
+            addedDrink = StockItem(bot, drinkId, replaceStale ? StaleLadderDrinkItems(level) : noStale);
+    }
+    if (food && FoodMayStock(drink, manaUser, drinkId ? bot->GetItemCount(drinkId, false) : 1))
+    {
+        foodId = PickFoodItem(level, bot->GetGUID().GetCounter());
+        if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(foodId, false)))
+            addedFood = StockItem(bot, foodId, replaceStale ? StaleLadderFoodItems(level) : noStale);
     }
 
     if (addedFood > 0 || addedDrink > 0)
@@ -100,11 +109,11 @@ uint32_t ApplyStock(Player* bot, bool onlyWhenLow, char const* why)
 
 } // namespace
 
-uint32_t StockRations(Player* bot, bool onlyWhenLow, char const* why)
+uint32_t StockRations(Player* bot, bool onlyWhenLow, char const* why, bool food, bool drink, bool replaceStale)
 {
     if (!bot)
         return 0;
-    return ApplyStock(bot, onlyWhenLow, why);
+    return ApplyStock(bot, onlyWhenLow, why, food, drink, replaceStale);
 }
 
 void LoadConfig()
@@ -125,7 +134,7 @@ void Sync(Player* bot, char const* why)
     if (!IsRationBot(bot->GetGUID()))
         return;
 
-    ApplyStock(bot, false, why);
+    ApplyStock(bot, false, why, true, true, true);
 }
 
 void TickTopUp(Player* bot)
@@ -143,7 +152,7 @@ void TickTopUp(Player* bot)
         return;
     lastMs = nowMs;
 
-    ApplyStock(bot, true, "topup");
+    ApplyStock(bot, true, "topup", true, true, true);
 }
 
 } // namespace autofood

@@ -62,6 +62,15 @@ namespace ai
 	SPELL_ACTION(CastHolyShockAction, "holy shock");
 	HEAL_PARTY_ACTION_E(CastHolyShockOnPartyAction, "holy shock", 25, HealManaEfficiency::LOW);
 
+	// Aimed at the bot: Holy Shock heals a friendly target, so this heals
+	// instead of damaging the current enemy target.
+	class CastHolyShockOnSelfAction : public CastHealingSpellAction
+	{
+	public:
+		CastHolyShockOnSelfAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "holy shock") {}
+		std::string getName() override { return "holy shock on self"; }
+	};
+
 	// Holy talent setup casts on the group's tank: Light's Vigil makes the
 	// next Holy Shock on that ally cooldown-free, Oath of Light raises the
 	// paladin's Holy Light and Flash of Light on the sworn ally.
@@ -654,6 +663,7 @@ namespace ai
     {
     public:
         CastLayOnHandsAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "lay on hands") {}
+        bool isUseful() override;
     };
 
     // Lay on Hands drains all of the caster's mana (1 h cooldown), so one
@@ -685,6 +695,7 @@ namespace ai
 	{
 	public:
 		CastDivineProtectionAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "divine protection") {}
+		bool isUseful() override;
 	};
 
     class CastDivineProtectionOnPartyAction : public HealPartyMemberAction
@@ -698,6 +709,7 @@ namespace ai
 	{
 	public:
 		CastDivineShieldAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "divine shield") {}
+		bool isUseful() override;
 	};
 
     class CastHolyWrathAction : public CastMeleeSpellAction

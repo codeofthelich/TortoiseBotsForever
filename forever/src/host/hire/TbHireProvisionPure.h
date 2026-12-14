@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -313,13 +314,13 @@ inline uint8_t ParseRaceWord(std::string const& word)
     return 0;
 }
 
-inline uint8_t ParseGenderWord(std::string const& word)
+inline std::optional<uint8_t> ParseGenderWord(std::string const& word)
 {
     if (word == "male")
         return 0;
     if (word == "female")
         return 1;
-    return 0;
+    return std::nullopt;
 }
 
 inline uint8_t ParseRoleWord(std::string const& word)
@@ -612,9 +613,9 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
         }
         if (!out.genderGiven)
         {
-            if (uint8_t const parsed = ParseGenderWord(token))
+            if (std::optional<uint8_t> const parsed = ParseGenderWord(token))
             {
-                out.gender = parsed;
+                out.gender = *parsed;
                 out.genderGiven = true;
                 continue;
             }

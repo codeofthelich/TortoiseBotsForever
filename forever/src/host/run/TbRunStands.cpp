@@ -39,6 +39,7 @@
 #include "host/TbUnitHelpers.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/WorldPosition.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace TortoiseBots
 {

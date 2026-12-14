@@ -26,6 +26,8 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "WorldSession.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -419,8 +421,18 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // A dungeon run is going anywhere on the server: its tick reads packs and instances, and a kill under it is a
         // change no run made. A test setup waits for it to end (the simplest rule that cannot be wrong).
         for (RunRec const* rec : All())
-            if (!Ended(*rec))
-                return Fail(handler, args, "run", "already-running", "prekill: refused, a run is active");
+        {
+            Player const* const other = ObjectAccessor::FindPlayer(rec->leader);
+            bool const otherInWorld = other && other->IsInWorld();
+            if (!PrekillBlockedByRun(Ended(*rec), otherInWorld, rec->instanceId,
+                    otherInWorld ? other->GetMapId() : 0, otherInWorld ? other->GetInstanceId() : 0,
+                    leader->GetMapId(), leader->GetInstanceId()))
+                continue;
+            return Fail(handler, args, "run", "already-running",
+                rec->leader == leader->GetGUID()
+                    ? "prekill: refused, " + rec->leaderName + " has an active run (.tb run stop " + rec->leaderName + " first)"
+                    : "prekill: refused, " + rec->leaderName + " is running in this instance (.tb run stop " + rec->leaderName + " first)");
+        }
         if (!LastStepUnitLoad().read)
             return Fail(handler, args, "run", "no-units", "ai_dungeon_step_unit was not read at boot (or is missing in the world database): the packs of the plan are not known");
         std::vector<StepUnit> const units = UnitsOfPlan(plan->name);
