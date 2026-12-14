@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/TravelMgr.h"
 #include "StayActions.h"
 
 #include "playerbot/ServerFacade.h"
@@ -54,6 +55,9 @@ bool StayAction::Execute(Event& event)
 
 bool StayAction::isUseful()
 {
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
+        return false;
     // A step-out owns a bot that stands inside a hostile ground ring: stopping
     // here would cancel the escape mid-step, so stay stands down until the bot
     // is clear (the return walk below stays held the same way).

@@ -1138,6 +1138,7 @@ public:
             { "trigger", TortoiseBots::h4::HandleTrigger, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "instance", TortoiseBots::h4::HandleInstance, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "tele",   TortoiseBots::h4::HandleTele,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "travel", TortoiseBots::h4::HandleTravel, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "revive", TortoiseBots::h4::HandleRevive, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "kill",   TortoiseBots::h4::HandleKill,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "gm",     TortoiseBots::h4::HandleGm,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },

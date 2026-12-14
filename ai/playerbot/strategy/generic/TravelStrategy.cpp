@@ -17,6 +17,9 @@ float TravelActionMultiplier::GetValue(Action* action)
     // Only travel requests are vetoed here; every other action leaves at once.
     if (name.compare(0, 7, "request") != 0)
         return 1.0f;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelBlocksOtherTravel(travelTarget->IsTbPinned()))
+        return 0.0f;
     bool hasTarget = AI_VALUE(bool, "travel target active");
 
     // Orders and meetings pass both vetoes below (a held trip, a starved

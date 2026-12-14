@@ -3223,7 +3223,10 @@ void PlayerbotAI::Reset(bool full)
         m_partyFlightMoveMs = 0;
 
         TravelTarget* target = AI_VALUE(TravelTarget*, "travel target");
-        sTravelMgr.SetNullTravelTarget(target);
+        if (target && target->IsTbPinned())
+            target->FinishTbTravel("given-up", "reset");
+        else
+            sTravelMgr.SetNullTravelTarget(target);
         target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
         target->SetExpireIn(1000);
 
