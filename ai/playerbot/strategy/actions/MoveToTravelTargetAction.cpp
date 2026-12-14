@@ -1069,9 +1069,9 @@ static bool MayRideLift(PlayerbotAI* ai, Player* bot)
 {
     if (!bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->IsBeingTeleported() || bot->GetTransport())
         return false;
+    // Any bot travelling on its own rides: a free-logged bot limited to pool and alt bots walked
+    // off the Ruins toward its next Undercity errand and slid or hopped down the hub instead.
     return !ai->HasRealPlayerMaster() &&
-        (TortoiseBots::AltBotService::Instance().IsAutonomous(bot->GetGUID()) ||
-         (!ai->IsOwnedBot() && sRandomBotFacade.IsRandomBot(bot))) &&
         !TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
 }
 
