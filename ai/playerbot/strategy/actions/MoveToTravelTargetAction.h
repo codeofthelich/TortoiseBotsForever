@@ -13,6 +13,9 @@ namespace ai
 
     class MoveToTravelTargetAction : public MovementAction {
     public:
+        // True while this bot stands on a lift car (the ride owns the bot until it steps off).
+        bool IsRidingLift() const { return rideLift != nullptr; }
+        static bool RidingLift(PlayerbotAI* ai);
         MoveToTravelTargetAction(PlayerbotAI* ai) : MovementAction(ai, "move to travel target") {}
 
         virtual bool Execute(Event& event) override;

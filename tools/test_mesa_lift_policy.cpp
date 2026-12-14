@@ -172,6 +172,16 @@ int main()
     CHECK(ai::DecideLiftStepOff(true, true) == ai::LiftStepOffAction::WalkOff);
     CHECK(ai::DecideLiftStepOff(true, false) == ai::LiftStepOffAction::PlaceOnOff);
 
+    // A ride owns the bot: other actions are vetoed only while riding, never the ride itself.
+    CHECK(ai::LiftRideVetoesAction(true, false));
+    CHECK(!ai::LiftRideVetoesAction(true, true));
+    CHECK(!ai::LiftRideVetoesAction(false, false));
+    CHECK(!ai::LiftRideVetoesAction(false, true));
+    // A bot kept on the car's centre has not drifted; one that walked off has.
+    CHECK(!ai::LiftRideDrifted(1544.2f, 240.8f, 1544.24f, 240.77f));
+    CHECK(!ai::LiftRideDrifted(1547.0f, 241.0f, 1544.24f, 240.77f));
+    CHECK(ai::LiftRideDrifted(1529.3f, 237.0f, 1544.24f, 240.77f));
+
     if (failures)
     {
         std::cerr << failures << " check(s) failed\n";
