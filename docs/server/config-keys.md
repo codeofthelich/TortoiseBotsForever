@@ -377,7 +377,7 @@ relates_to:
 | `AiPlayerbot.CriticalHealth` | `20` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/RaidTankHealing.cpp`, `ai/playerbot/policy/heal/HealDownrankPolicy.h` +10 more |
 | `AiPlayerbot.LowHealth` | `50` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/HealingTriagePolicy.h`, `ai/playerbot/PlayerbotAIConfig.cpp` +27 more |
 | `AiPlayerbot.MediumHealth` | `70` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/SurvivePolicy.h` +24 more |
-| `AiPlayerbot.AlmostFullHealth` | `90` | int | yes | `ai/playerbot/HealerDiagnostics.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/RaidTankHealing.cpp` +15 more |
+| `AiPlayerbot.AlmostFullHealth` | `90` | int | yes | `ai/playerbot/HealerDiagnostics.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/RaidTankHealing.cpp` +16 more |
 | `AiPlayerbot.LowMana` | `15` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/GiveItemAction.h`, `ai/playerbot/strategy/druid/DruidActions.h` +8 more |
 | `AiPlayerbot.MediumMana` | `40` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/policy/gear/TrinketUsePolicy.h`, `ai/playerbot/policy/pull/PullRegenPolicy.h` +16 more |
 | `AiPlayerbot.InnervateManaThreshold` | `25` | int | yes | `ai/playerbot/strategy/druid/DruidActions.h`, `ai/playerbot/strategy/druid/DruidInnervateHelper.h`, `ai/playerbot/strategy/druid/DruidTriggers.h` |

@@ -12,9 +12,11 @@
 #include "Config.h"
 #include "ItemTemplate.h"
 #include "Log.h"
+#include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "SharedDefines.h"
+#include "WorldSession.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 #include "runtime/HireLifecycle.h"
@@ -30,17 +32,30 @@ namespace
 std::atomic<bool> g_enabled{ true };
 std::unordered_map<uint64_t, uint64_t> g_lastTopUpMs;
 
-// Pool and free bots feed themselves; a hired companion is a live bot with a master and no pool record, so it needs
-// the same rations or it stops at the no-ration line the moment its hire kit runs out.
+// Pool and free bots feed themselves; a hired companion and an owned companion are live bots with a master and no
+// pool record, so they need the same rations or they stop at the no-ration line. An owned companion counts only
+// while its master is a live real player.
 bool IsRationBot(ObjectGuid guid)
 {
-    if (BotMgr::Instance().IsPoolBot(guid) || BotMgr::Instance().IsFreeBot(guid))
-        return true;
+    BotMgr const& manager = BotMgr::Instance();
+    RationBotFacts facts;
+    facts.pool = manager.IsPoolBot(guid);
+    facts.free = manager.IsFreeBot(guid);
+    facts.owned = manager.IsOwnedBot(guid);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-    return HireLifecycle::Instance().IsHired(guid);
-#else
-    return false;
+    facts.hired = HireLifecycle::Instance().IsHired(guid);
 #endif
+    if (facts.owned && !facts.pool && !facts.free && !facts.hired)
+    {
+        ObjectGuid const masterGuid = manager.MasterOf(guid);
+        if (!masterGuid.IsEmpty())
+        {
+            Player* master = ObjectAccessor::FindPlayer(masterGuid);
+            facts.masterIsRealPlayer = master && master->IsInWorld() && master->GetSession() &&
+                !master->GetSession()->IsBot();
+        }
+    }
+    return RationBot(facts);
 }
 
 uint64_t NowSteadyMs()

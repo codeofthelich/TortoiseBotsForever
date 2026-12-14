@@ -11,6 +11,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/GroupBuffPolicy.h"
 #include "playerbot/HealerManaPolicy.h"
+#include "playerbot/policy/heal/HealerRestPolicy.h"
 #include "playerbot/MainTankPolicy.h"
 #include "playerbot/TankAddPickupPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
@@ -102,8 +103,10 @@ bool HealerLowManaTrigger::IsActive()
 bool HighManaTrigger::IsActive()
 {
     // Refill-wanted line (mana below the high-water mark): same 0-power
-    // trap as LowManaTrigger above, fixed the same way.
-    return HasManaPool(bot) && AI_VALUE2(uint8, "mana", "self target") < 65;
+    // trap as LowManaTrigger above, fixed the same way. Shared with the
+    // healer rest-first rule so the drink trigger and the top-up deferral
+    // read the same line.
+    return HasManaPool(bot) && AI_VALUE2(uint8, "mana", "self target") < HealerRestStartManaPct;
 }
 
 bool ResumeDrinkTrigger::IsActive()
