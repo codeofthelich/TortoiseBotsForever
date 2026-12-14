@@ -95,6 +95,7 @@ namespace ai
             memberFleeRefusedKey = other.memberFleeRefusedKey;
             moveFailReason = other.moveFailReason;
             movePathType = other.movePathType;
+            cachedMovePathType = other.cachedMovePathType;
             positionMoveFailMs = other.positionMoveFailMs;
             moveTries = other.moveTries;
             magmaLogAt = other.magmaLogAt;
@@ -137,6 +138,7 @@ namespace ai
             nextTeleport = 0;
             moveFailReason = 0;
             movePathType = 0;
+            cachedMovePathType = 0;
             positionMoveFailMs = 0;
             moveEvent = Event();
         }
@@ -147,7 +149,12 @@ namespace ai
             this->lastFollow = lastFollow;
         }
 
-        void setPath(TravelPath path) { lastPath = path; }
+        void setPath(TravelPath path)
+        {
+            lastPath = path;
+            if (lastPath.empty())
+                cachedMovePathType = 0;
+        }
 
         // The bot was moved somewhere its route was not planned from (a teleport): the stored leg and the cache that
         // seeds a rebuild are geometry from the old position, and ResolveMovePath keeps a leg whose END still matches
@@ -157,6 +164,7 @@ namespace ai
         {
             lastPath.clear();
             routeCache = TravelRouteCacheEntry();
+            cachedMovePathType = 0;
         }
     public:
         std::vector<uint32> taxiNodes;
@@ -199,9 +207,12 @@ namespace ai
         // navmesh probe bucket; cleared on success paths.
         uint32 moveFailReason;
         // The core PathFinder's type for MoveTo2's own route on its last try
-        // (WorldPosition::LastPathStepType; 0 = no pathfinding on that try, the
-        // route was reused). The FAILED action-log line shows it (MoveFailNotePolicy.h).
+        // (WorldPosition::LastPathStepType; 0 = no pathfinding on that try).
+        // The FAILED action-log line shows it (MoveFailNotePolicy.h).
         uint32 movePathType = 0;
+        // Cached PathType matching lastPath so route-cache hits preserve live-navmesh
+        // classification across subsequent DispatchMovement calls.
+        uint32 cachedMovePathType = 0;
         // WorldTimer ms of the last "move to position" (a stay, guard or pull
         // anchor) that failed; 0 = the last one did not. The run leader reads it
         // for the lead bot (DungeonRun::Facts::leadMoveFailed, PositionMoveFailing).

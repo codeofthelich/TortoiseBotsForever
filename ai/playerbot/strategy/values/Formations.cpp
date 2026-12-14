@@ -80,31 +80,51 @@ bool ai::FinalizeFollowSpot(Player* bot, Map* map, float fromX, float fromY, flo
     if (!map || !bot)
         return false;
 
-    float const ground = TerrainHeight(map, x, y, fromZ + kStairSearchHeadroom);
+    // TerrainHeight already searches from z + 2.0f; adding kStairSearchHeadroom on top
+    // would cast from fromZ + 6.0f and catch ceilings in tight corridors. Start from
+    // fromZ (headroom 2.0f) and, if the hit lies above fromZ + kFloorCeilingProbeYd,
+    // also probe just above fromZ to prefer the actual floor over an overhead arch/bridge.
+    float ground = TerrainHeight(map, x, y, fromZ);
+    if (ground > INVALID_HEIGHT && ground > fromZ + ai::kFloorCeilingProbeYd)
+    {
+        float const lower = map->GetHeight(PhasingHandler::GetEmptyPhaseShift(),
+            x, y, fromZ + ai::kFloorCeilingProbeYd, true, ai::kFloorCeilingProbeYd + kMaxGroundDrop);
+        if (lower > INVALID_HEIGHT && fabs(lower - fromZ) <= kMaxGroundDrop &&
+            (fabs(ground - fromZ) > kMaxGroundDrop || fabs(lower - fromZ) < fabs(ground - fromZ)))
+            ground = lower;
+    }
     // A spot with no floor under it hangs over a void: the formations that always refused one keep refusing it.
     if (refuseVoid && ground <= INVALID_HEIGHT)
         return false;
     if (ai::FollowSpotGroundRejected(fromZ, ground))
         return false;
-    if (ground > INVALID_HEIGHT && fabs(ground - fromZ) <= kMaxGroundDrop)
+    bool const hasValidFloor = ground > INVALID_HEIGHT && fabs(ground - fromZ) <= kMaxGroundDrop;
+    if (hasValidFloor)
         z = ground;
 
     // Prevent going into terrain.
     LosHitPosition(map, fromX, fromY, fromZ + bot->GetCollisionHeight(), x, y, z, -0.5f);
 
-    if (!bot->IsFlying() && !bot->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_SWIMMING))
+    if (!bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() &&
+        !bot->IsInWater() && !bot->IsUnderWater() && !bot->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_SWIMMING))
     {
         z += CONTACT_DISTANCE;
         bot->UpdateAllowedPositionZ(x, y, z);
 
-        // UpdateAllowedPositionZ clamps with the same downward raycast and can
-        // drag the spot into the subterranean fallback. The window must be
-        // symmetric around the center: walking DOWN stairs the follow spot sits
-        // a couple of yards ABOVE the leader, walking UP stairs a couple of
-        // yards BELOW it (issue #217).
+        // UpdateAllowedPositionZ clamps with the downward raycast and can fall
+        // through a thin WMO floor into subterranean terrain. Keep a confirmed
+        // same-level floor rather than clamping into thin air at fromZ - kMaxGroundDrop,
+        // and refuse when UpdateAllowedPositionZ drops below minZ with no confirmed floor.
         float const maxZ = fromZ + kMaxGroundDrop;
         float const minZ = fromZ - kMaxGroundDrop;
-        if (z > maxZ || z < minZ)
+        if (z < minZ)
+        {
+            if (hasValidFloor)
+                z = ground;
+            else
+                return false;
+        }
+        else if (z > maxZ)
             z = std::clamp(z, minZ, maxZ);
     }
 

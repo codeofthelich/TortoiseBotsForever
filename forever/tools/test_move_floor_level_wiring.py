@@ -36,10 +36,17 @@ class MoveFloorLevelWiringTest(unittest.TestCase):
 
         dispatch = body(MOVE, "bool MovementAction::DispatchMovement(")
         single = dispatch[:dispatch.index("bool const hazardRewrote =")]
+        self.assertIn("!generatePath && !bot->IsFlying()", single)
         self.assertIn("ai::SegmentIsShaft(", single)
         self.assertIn("dispatchMove.shaftRefusal = ai::ShaftRefusalFor(", single)
         self.assertIn("navmeshPointCount", dispatch)
+        self.assertIn("dispatchMove.movePathType & (ai::kPathTypeNormal | ai::kPathTypeIncomplete)", dispatch)
         self.assertIn("ai::FirstShaftIndex(path.size(),", dispatch)
+
+        resolve = body(MOVE, "TravelPath MovementAction::ResolveMovePath(")
+        self.assertIn("cachedMovePathType", resolve)
+        self.assertIn("WorldPosition::LastPathStepType() = lastMove.cachedMovePathType;", resolve)
+        self.assertIn("cachedMovePathType", LAST_MOVE)
 
     def test_shaft_refusal_backs_off_in_moveto2_and_persists_across_clear(self):
         self.assertIn("ShaftRefusal shaftRefusal;", LAST_MOVE)
@@ -54,12 +61,18 @@ class MoveFloorLevelWiringTest(unittest.TestCase):
     def test_chase_and_follow_guard_against_floor_sink(self):
         chase = body(MOVE, "bool MovementAction::ChaseTo(")
         self.assertIn("SameLevelFloorHeight(bot->GetMap(), endPoint.x, endPoint.y, endPoint.z,", chase)
+        self.assertIn("chaseFloorExempt", chase)
+        self.assertIn("bool endValid =", chase)
+        self.assertIn("bool holdForHazard =", chase)
         self.assertIn("ai::FirstShaftIndex(path.size(),", chase)
+        self.assertNotIn("ai::FirstAirborneIndex(", chase)
         self.assertIn("obj->GetPositionZ() - clampedTargetZ > kMaxWaypointDrop", chase)
+        self.assertIn("obj->GetNearPoint(bot, destX, destY, destZ, distance, obj->ToAbsoluteAngle(angle));", chase)
 
         follow = body(MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)")
-        self.assertIn("SameLevelFloorHeight(bot->GetMap(), fx, fy, target->GetPositionZ(),", follow)
-        self.assertIn("target->GetPositionZ() - clampedSlotZ > kMaxWaypointDrop", follow)
+        self.assertIn("SameLevelFloorHeight(bot->GetMap(), outFx, outFy, target->GetPositionZ(),", follow)
+        self.assertIn("target->GetPositionZ() - outClampedZ > kMaxWaypointDrop", follow)
+        self.assertIn("altOffsets", follow)
 
     def test_destination_callers_use_same_level_floor_height(self):
         for fn_sig in (
@@ -86,14 +99,20 @@ class MoveFloorLevelWiringTest(unittest.TestCase):
         random_pt = body(WORLD_POS, "bool WorldPosition::GetReachableRandomPointOnGround(")
         self.assertIn("ResolveSameLevelFloorHeight(", random_pt)
         self.assertIn("ai::FloorHeightOnSameLevel(", FLEE)
+        self.assertIn("ai::FloorMaxStepForDistance(", FLEE)
+        flee_step = body(MOVE, "bool MovementAction::FleeStepAway(")
+        self.assertIn("ai::FloorMaxStepForDistance(distance)", flee_step)
         self.assertIn("ResolveFloorHeightAtLevel(", STANCES)
+        self.assertIn("floorExempt", STANCES)
         self.assertIn("ai::FloorClampWithinStep(", FORMATIONS)
         self.assertIn("ResolveFloorHeight(", WAIT_FOR_ATTACK)
         self.assertIn("ResolveFloorHeight(", HUNTER)
         self.assertIn("ResolveFloorHeight(", ROGUE)
         self.assertIn("ResolveFloorHeight(", DRUID)
         self.assertIn("ai::FloorHeightOnSameLevel(", POSITION)
+        self.assertIn("z = returnPos.z;", POSITION)
         self.assertIn("ai::FloorHeightOnSameLevel(", AOE)
+        self.assertIn("return WorldPosition();", AOE[AOE.index("WorldPosition AoePositionValue::Calculate()"):])
         self.assertIn("firingPosition.ResolveFloorHeight(", REACH)
 
 
