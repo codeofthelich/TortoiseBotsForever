@@ -104,9 +104,10 @@ bool StandPullTankHeld(PlayerbotAI* ai, Player* bot, Unit* target, ai::StandPull
     // Another member of the party: a unit on the tank itself is where the tank stands.
     facts.targetHitsParty = victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner);
     facts.fleeing = TortoiseBots::run::UnitIsFleeing(target); // a runner is the tank's to go after
-    // The read scans the idle units, so it is asked only where it can matter: a target inside the chase edge is the stand's own
-    // rule (StandPullTankReach), and its verdict is the same with the fact off.
-    if (leash.on && ai::StandPullLeashDistance(facts.tx, facts.ty, facts.tz, leash.x, leash.y, leash.z) > ai::kStandPullChaseYd)
+    // Every distance: a target inside the chase edge is no safe approach by itself (an idle unit just outside the edge wakes on the
+    // few yards to such a target, and the give-up frees the hold only away from the pack), so the read is asked whenever a leash holds
+    // the tank. The hold comes before the give-up and the edge in StandPullTankReach.
+    if (leash.on)
         facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target, sPlayerbotAIConfig.meleeDistance);
     if (ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free)
         return false;
@@ -271,9 +272,11 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     facts.tx = target->GetPositionX();
     facts.ty = target->GetPositionY();
     facts.tz = target->GetPositionZ();
-    // Only a melee member walks to the unit (a ranged one shoots it from the edge, pack or no pack), and only past the chase edge:
-    // the policy reads the fact for that half alone. The margin is the reach its walk ends at.
-    if (facts.melee && ai::StandPullLeashDistance(facts.tx, facts.ty, facts.tz, leash.x, leash.y, leash.z) > ai::kStandPullChaseYd)
+    // Only a melee member walks to the unit (a ranged one shoots it from the edge, pack or no pack); the policy reads the fact for
+    // that half alone, at any distance: a target inside the chase edge can stand by an idle unit too, and the walk's first yards are
+    // already in its waking range. During a give-up release the same fact keeps the member with a tank the pack still holds. The
+    // margin is the reach its walk ends at.
+    if (facts.melee)
         facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target, reachYd);
     facts.reachYd = reachYd;
     facts.tanksTarget = tankTarget && tankTarget == TortoiseBots::guid::Key(target->GetGUID());

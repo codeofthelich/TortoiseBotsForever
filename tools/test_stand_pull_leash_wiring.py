@@ -112,12 +112,21 @@ class StandPullLeashWiringTest(unittest.TestCase):
                         helper.index("ai::StandPullTankReach(leash, facts)"))
         member = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
         read = member.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target,")
-        self.assertLess(member.index("if (facts.melee &&"), read)
+        self.assertLess(member.index("if (facts.melee)"), read)
         self.assertLess(read, member.index("StandPullLeashReach(leash, facts, wx, wy, wz)"))
-        # The read scans the idle units, so it is asked only past the chase edge, where the policy's hold can apply at all.
-        for fn in (helper, member):
-            self.assertLess(fn.index("StandPullLeashDistance(facts.tx, facts.ty, facts.tz, leash.x, leash.y, leash.z) > ai::kStandPullChaseYd"),
-                            fn.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target,"))
+        # The tank asks the read at every distance: a target inside the chase edge is no safe approach by itself, the idle unit
+        # can stand just outside the edge and the walk's first yards are already in its waking range.
+        self.assertIn("if (leash.on)\n        facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target,", helper)
+        self.assertNotIn("kStandPullChaseYd", helper)
+        # ... and so does a melee member: the same walk, the same waking range.
+        self.assertIn("if (facts.melee)\n        facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target, reachYd);",
+                      member)
+        self.assertNotIn("kStandPullChaseYd", member[member.index("if (facts.melee)"):read])
+        # The give-up release holds it with a tank the pack still holds: the policy's suspended branch says so.
+        reach_rule = body(POLICY, "inline StandPullReach StandPullLeashReach(", "\n    }\n")
+        self.assertIn("if (l.membersSuspended)", reach_rule)
+        self.assertIn("l.tankReleased && r.melee && r.targetNearIdlePack", reach_rule)
+        self.assertLess(reach_rule.index("if (l.membersSuspended)"), reach_rule.index("l.tankReleased && r.melee"))
         # the read is the support walk's own list and asks every unit but the target itself
         self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
                       body(REACH, "bool StandPullTargetNearIdlePackRead("))

@@ -52889,13 +52889,21 @@ static void TestStandPullIdlePackHoldsTheWalk()
     l.tankReleased = false;
     // st-r11a, the same rows: the unit was met 8.9 yd off its spawn, 20.9 yd from group 7, outside every waking range: Free.
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
-    // A unit within the chase edge is the stand's own edge rule, pack or no pack (and no stall: the tank reaches it).
-    r.tx = l.x + 8.0f;
+    // The chase edge is no safe approach by itself. An idle unit 18 yd from the stand with a 16.5 yd waking
+    // radius makes a target 9 yd out on its line a walk into the range: the tank's first 4 yd toward it already stand 14 yd from
+    // the pack, inside the radius. Fail-before: Free (the target inside kStandPullChaseYd).
+    ai::StandPullIdlePack close[1] = {{l.x + 18.0f, l.y, 16.5f, l.z}};
+    CHECK(ai::StandPullTargetNearIdlePack(l.x + 9.0f, l.y, l.z, close, 1, 5.0f));
+    CHECK(ai::StandPullLeashDistance(l.x + 4.0f, l.y, l.z, close[0].x, close[0].y, close[0].z) < close[0].radius);
+    r.tx = l.x + 9.0f;
     r.ty = l.y;
     r.tz = l.z;
     r.targetNearIdlePack = true;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
+    CHECK(!ai::StandPullHoldStallsPull(l, r, stalledYd)); // no give-up yet: its own clock is the answer
+    // Off the pack's line the same 9 yd target is reached: where no idle unit stands near, the edge rule is unchanged.
+    r.targetNearIdlePack = false;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
-    CHECK(!ai::StandPullHoldStallsPull(l, r, stalledYd));
     r.tx = -459.898f;
     r.ty = -77.784f;
     r.tz = -90.828f;
@@ -52930,6 +52938,37 @@ static void TestStandPullIdlePackHoldsTheWalk()
     ai::StandPullReach const nearPack = ai::StandPullLeashReach(l, rogue, wx, wy, wz);
     rogue.targetNearIdlePack = false;
     CHECK(ai::StandPullLeashReach(l, rogue, wx, wy, wz) == nearPack);
+
+    // The routine give-up release suspends the members so they follow the tank off the stand, but the idle-pack
+    // hold is what keeps the tank there (StandPullTankReach over l.tankReleased): the melee member stays with the tank instead of
+    // walking to the unit alone and waking the same pack. Fail-before: Free.
+    l.membersSuspended = true;
+    l.tankReleased = true;
+    rogue.melee = true;
+    rogue.reachYd = 5.0f;
+    rogue.targetNearIdlePack = true;
+    r.targetNearIdlePack = true;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold); // the tank stands on the stand
+    CHECK(ai::StandPullLeashReach(l, rogue, wx, wy, wz) == ai::StandPullReach::Hold);
+    // ... and inside the chase edge too: the read is asked there once the release holds the tank (the unit still stands by the pack).
+    rogue.tx = l.x + 9.0f;
+    rogue.ty = l.y;
+    rogue.tz = l.z;
+    CHECK(ai::StandPullLeashReach(l, rogue, wx, wy, wz) == ai::StandPullReach::Hold);
+    rogue.tx = -459.898f;
+    rogue.ty = -77.784f;
+    rogue.tz = -90.828f;
+    // The same release with no pack by the unit frees the member: it follows the tank as before.
+    rogue.targetNearIdlePack = false;
+    CHECK(ai::StandPullLeashReach(l, rogue, wx, wy, wz) == ai::StandPullReach::Free);
+    // A caster shoots from where it stands: the suspension still frees it.
+    rogue.melee = false;
+    rogue.reachYd = 30.0f;
+    rogue.targetNearIdlePack = true;
+    CHECK(ai::StandPullLeashReach(l, rogue, wx, wy, wz) == ai::StandPullReach::Free);
+    l.membersSuspended = false;
+    l.tankReleased = false;
+    r.targetNearIdlePack = false;
 
     // st-r10a step 2934, group 4's stand: two `taunt on snare target` walks (02:53:53, :56) put the tank at -466.34 -91.2, 3.6 yd
     // from group 7's High Priest at -466.5 -94.773, and the pack woke with it (wipe). The runner's leash holds it now.
@@ -53987,6 +54026,20 @@ static void TestStandPullTankHoldIsReleasedWhenNothingComes()
     ai::StandPullReachFacts rf;
     rf.melee = true; rf.tankFighting = true; rf.reachYd = 5.0f; rf.tx = 18.0f;
     CHECK(ai::StandPullTankReach(StandLeashFor(r), rf) == ai::StandPullReach::Free);
+    // End to end: the give-up suspended the members (a routine release, no emergency), and its unit stands by an
+    // idle pack, so the tank's give-up cannot free its hold: the melee member stays with the tank. Fail-before: the rogue was Free.
+    ai::StandPullLeash const released = StandLeashFor(r);
+    CHECK(released.on && released.tankReleased && released.membersSuspended);
+    ai::StandPullReachFacts pack = rf;
+    pack.tx = sx + 18.0f; pack.ty = sy; pack.tz = sz;
+    pack.targetNearIdlePack = true;
+    CHECK(ai::StandPullTankReach(released, pack) == ai::StandPullReach::Hold);
+    ai::StandPullReachFacts rogue = pack;
+    rogue.bx = sx; rogue.by = sy; rogue.bz = sz;
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    CHECK(ai::StandPullLeashReach(released, rogue, wx, wy, wz) == ai::StandPullReach::Hold);
+    rogue.targetNearIdlePack = false;
+    CHECK(ai::StandPullLeashReach(released, rogue, wx, wy, wz) == ai::StandPullReach::Free);
     for (int i = 0; i < 20; ++i)
         StandLeashTick(r, fight, kTickMs); // once only
     CHECK(CountEvents(r, "stand-pull-hold-released") == 1 && StandLeashFor(r).tankReleased);
