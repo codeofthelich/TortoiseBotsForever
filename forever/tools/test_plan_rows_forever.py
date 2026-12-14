@@ -8387,20 +8387,181 @@ def test_kroldok_leg2_upper_route():
                                      scope=PC.scope_rows((2, 5, last)))
     errors.extend(f'kroldok_stronghold: clearance: {e}' for e in new_errors)
 
-    # 5. The header states the final plan's counts, and applied to the plan before the migration it gives the final plan.
+    # 5. The header states the counts of the plan before the leg 4 upper route (later migrations change the totals), and
+    # applied to the plan before the migration it gives the plan after it.
+    settled_steps, settled_units = final_plan('kroldok_stronghold', skip='leg4_upper_route')
+    want = (len({k[0] for k in settled_steps}), len(settled_steps),
+            sum(1 for s in settled_steps.values() if s['kind'] == 'pull'), len(settled_units))
+    counts = header_counts(path, 'kroldok_stronghold')
+    if counts != want:
+        errors.append(f"the header counts {counts} are not the plan's {want} before the leg 4 upper route")
+    if counts != (6, 115, 63, 146):
+        errors.append(f'the plan before the leg 4 upper route is {counts}, not (6, 115, 63, 146)')
+    text = open(path, encoding='utf-8').read()
+    rows, units = apply_migration(base_steps, list(base_units), text, 'kroldok_stronghold')
+    again, again_units = apply_migration(rows, list(units), text, 'kroldok_stronghold')
+    if again != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        errors.append('the migration is not idempotent: a second run writes other rows')
+    if rows != final_steps or sorted(map(str, units)) != sorted(map(str, final_units)):
+        errors.append('applied to the plan before it, the migration does not give the final plan')
+    return errors
+
+
+KROLDOK_LEG4_UPPER_ROUTE = '2026_12_14_60_tortoisebots_plan_kroldok_stronghold_leg4_upper_route.sql'
+KROLDOK_LEG4_APPROACH = (-7140.78, -4462.35, 243.75)
+
+
+def test_kroldok_leg4_upper_route():
+    """kroldok-r2a-0625 (2026-12-14, level 45, steps 28-end): the walked route up to Bossman Toof's floor.
+
+    Leg 4 seq 0 was the move 'to' at -7171.6 -4451.2 244.6, the plan's own first point and exactly on 257888 of the pack
+    of seq 1, so the run held it, refused the teleport and after one resume refused to walk into the pack: it stopped at
+    global step 92 of 114. The approach is now -7140.8 -4462.4 243.75, 28.3 yd from the pack's nearest unit (outside its
+    reach + 8 yd) and 33.1 yd from Bossman Toof's row, and the walk to it from leg 3's boss is 19 move rows at map
+    3039's mesh route corners (584.4 yd; every hop a complete path-check, each row 25+ yd from every pack not cleared
+    yet). The route passes the camps of leg 4 pull group 9 and leg 5 pull group 0: those pulls go right before the route
+    row nearest their camp with their own stand, radius, entries and unit rows, and leg 5's rows after its 'to' point are
+    written again shifted by -1. Every other row is the plan's before this migration."""
+    path = os.path.join(ROOT, 'sql', 'world', KROLDOK_LEG4_UPPER_ROUTE)
+    if not os.path.exists(path):
+        return [f'{KROLDOK_LEG4_UPPER_ROUTE} is missing']
+    errors = []
+    final_steps, final_units = final_plan('kroldok_stronghold')
+    base_steps, base_units = final_plan('kroldok_stronghold', skip='leg4_upper_route')
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    pulls = {}
+    for k, s in final_steps.items():
+        if s['kind'] != 'pull':
+            continue
+        m = re.match(r'pull group (\d+)(;|$)', str(s['comment']))
+        if m:
+            pulls[(k[0], int(m.group(1)))] = s
+    g0 = pulls.get((4, 0))
+    if g0 is None:
+        return ['kroldok_stronghold: leg 4 pull group 0 is gone']
+    g0_key = (4, g0['seq'])
+
+    # 1. P4: the leg 4 'to' point right before pull group 0, 28-32 yd from its own pack and clear of every later row.
+    approach = final_steps.get((4, g0['seq'] - 1))
+    if approach is None or approach['kind'] != 'move':
+        errors.append('kroldok_stronghold: leg 4 pull group 0 has no approach move right before it')
+    else:
+        at = pos(approach)
+        if math.dist(at, KROLDOK_LEG4_APPROACH) > 0.01:
+            errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach is not the mesh floor point '
+                          f'{KROLDOK_LEG4_APPROACH[0]:.0f} {KROLDOK_LEG4_APPROACH[1]:.0f} {KROLDOK_LEG4_APPROACH[2]:.2f}')
+        own = [pos(u) for u in final_units if (int(u['leg']), int(u['seq'])) == g0_key]
+        if not own:
+            errors.append('kroldok_stronghold: leg 4 pull group 0 has no pack unit rows')
+        else:
+            near = min(math.dist(at, q) for q in own)
+            if not 28.0 <= near <= 32.0:
+                errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach stands {near:.1f} yd from its '
+                              f'nearest unit (28-32 yd: outside its reach + 8 yd, inside the tank\'s shot)')
+        boss = next((pos(s) for k, s in final_steps.items() if k[0] == 4 and s['kind'] == 'boss'), None)
+        if boss is None:
+            errors.append('kroldok_stronghold: leg 4 has no boss row')
+        elif math.dist(at, boss) < 28.0:
+            errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach stands {math.dist(at, boss):.1f} yd '
+                          f'from Bossman Toof\'s row (min 28)')
+        later = [pos(u) for u in final_units if (int(u['leg']), int(u['seq'])) > g0_key]
+        later += [pos(s) for k, s in final_steps.items() if k > g0_key and s['kind'] == 'boss']
+        close = [q for q in later if abs(at[2] - q[2]) <= 12.0 and math.dist(at, q) < 32.0]
+        if close:
+            errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach stands {min(math.dist(at, q) for q in close):.1f} '
+                          f'yd from a later row on its storey (min 32)')
+
+    # 2. The route rows: in order after leg 3's boss and before P4, hops <= 40 yd, each 25+ yd from every later pack.
+    if approach is not None:
+        prev = final_steps[max(k for k in final_steps if k[0] == 3)]
+        route = [(k, s) for k, s in sorted(final_steps.items()) if k[0] == 4 and k[1] < approach['seq']]
+        route = [(k, s) for k, s in route if s['kind'] == 'move']
+        if len(route) < 2:
+            errors.append('kroldok_stronghold: the leg 4 upper route move rows are gone')
+        for k, s in route:
+            hop = math.dist(pos(prev), pos(s))
+            if hop > 40.0:
+                errors.append(f'kroldok_stronghold: the leg 4 upper route hops {hop:.1f} yd into {k} (max 40)')
+            prev = s
+        for k, s in route:
+            at = pos(s)
+            near = min((math.dist(at, pos(u)) for u in final_units if (int(u['leg']), int(u['seq'])) > k
+                        and abs(float(u['z']) - at[2]) <= 12.0), default=None)
+            near_boss = min((math.dist(at, pos(b)) for kk, b in final_steps.items() if kk > k and b['kind'] == 'boss'
+                             and abs(float(b['z']) - at[2]) <= 12.0), default=None)
+            found = [d for d in (near, near_boss) if d is not None]
+            if found and min(found) < 25.0:
+                errors.append(f'kroldok_stronghold: leg 4 upper route row {k} stands {min(found):.1f} yd from a pack '
+                              f'not cleared yet (min 25)')
+
+    # 3. Every other row is the plan's before the migration: legs 0-3 and leg 5's 'to' unchanged, leg 5 after it
+    # shifted by -1, the two pulled packs moved with their own row, and leg 4's other rows carried over once.
+    for k, s in base_steps.items():
+        if k[0] < 4 or k == (5, 0):
+            if final_steps.get(k) != s:
+                errors.append(f'kroldok_stronghold: step {k} is not the plan\'s row')
+    for seq in range(2, 7):
+        if final_steps.get((5, seq - 1)) != dict(base_steps[(5, seq)], seq=seq - 1):
+            errors.append(f'kroldok_stronghold: leg 5 row {seq} is not carried over at {seq - 1}')
+
+    def ident(r, drop=('seq', 'plan')):
+        return tuple((c, str(v)) for c, v in sorted(r.items()) if c not in drop)
+
+    for (leg, seq), comment in (((4, 14), 'cleared on the way up: leg 4 pull group 9'),
+                                ((5, 1), 'cleared on the way up: leg 5 pull group 0')):
+        src = base_steps[(leg, seq)]
+        same = [k for k, s in final_steps.items() if s['comment'] == comment
+                and ident(s, ('seq', 'plan', 'leg', 'comment')) == ident(src, ('seq', 'plan', 'leg', 'comment'))]
+        if len(same) != 1:
+            errors.append(f'kroldok_stronghold: the plan\'s pull row {leg}/{seq} is not moved once with its stand, '
+                          f'radius and entries')
+    if any(s['kind'] == 'move' and math.dist(pos(s), (-7171.59, -4451.16, 244.64)) <= 0.01
+           for s in final_steps.values()):
+        errors.append('kroldok_stronghold: the old leg 4 to point -7171.6 -4451.2 is still a row')
+    for k, s in base_steps.items():
+        if k[0] != 4 or k[1] in (0, 14):
+            continue
+        same = [kk for kk, ss in final_steps.items() if ident(ss) == ident(s)]
+        if len(same) != 1:
+            errors.append(f'kroldok_stronghold: the plan\'s leg 4 row {k} is not carried over once')
+    if sorted(map(str, [u for u in base_units if int(u['leg']) < 4])) != \
+            sorted(map(str, [u for u in final_units if int(u['leg']) < 4])):
+        errors.append('kroldok_stronghold: a unit row outside leg 4 changed')
+
+    def unit_ident(u):
+        return tuple((c, str(v)) for c, v in sorted(u.items()) if c not in ('plan', 'leg', 'seq', 'idx'))
+
+    if sorted(unit_ident(u) for u in base_units if int(u['leg']) in (4, 5)) != \
+            sorted(unit_ident(u) for u in final_units if int(u['leg']) in (4, 5)):
+        errors.append('kroldok_stronghold: a leg 4/5 unit row changed beyond its leg and seq')
+
+    # 4. The changed rows add no clearance error over the plan before the migration.
+    new_errors = PC.clearance_errors(final_steps, final_units, EXPECTED_MAPS['kroldok_stronghold'],
+                                     scope=PC.scope_rows(4, 5))
+    old_errors = PC.clearance_errors(base_steps, base_units, EXPECTED_MAPS['kroldok_stronghold'],
+                                     scope=PC.scope_rows(4, 5))
+    errors.extend(f'kroldok_stronghold: clearance: {e}' for e in new_errors if e not in old_errors)
+
+    # 5. Bossman Toof's boss row stays the leg's last row, and the header states the final plan's counts.
+    last = max(k[1] for k in final_steps if k[0] == 4)
+    if final_steps[(4, last)]['kind'] != 'boss':
+        errors.append(f'kroldok_stronghold: leg 4 seq {last} is not the boss row')
     want = (len({k[0] for k in final_steps}), len(final_steps),
             sum(1 for s in final_steps.values() if s['kind'] == 'pull'), len(final_units))
     counts = header_counts(path, 'kroldok_stronghold')
     if counts != want:
         errors.append(f"the header counts {counts} are not the final plan's {want}")
-    if counts != (6, 115, 63, 146):
-        errors.append(f'the final plan is {counts}, not (6, 115, 63, 146)')
+    if counts != (6, 134, 63, 146):
+        errors.append(f'the final plan is {counts}, not (6, 134, 63, 146)')
     text = open(path, encoding='utf-8').read()
     rows, units = apply_migration(base_steps, list(base_units), text, 'kroldok_stronghold')
     again, again_units = apply_migration(rows, list(units), text, 'kroldok_stronghold')
-    if again != rows or [dict(u) for u in again_units] != [dict(u) for u in units]:
+    if again != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
         errors.append('the migration is not idempotent: a second run writes other rows')
-    if rows != final_steps or [dict(u) for u in units] != [dict(u) for u in final_units]:
+    if rows != final_steps or sorted(map(str, units)) != sorted(map(str, final_units)):
         errors.append('applied to the plan before it, the migration does not give the final plan')
     return errors
 
@@ -8683,6 +8844,11 @@ def main():
     bad += bool(problems)
     problems = test_kroldok_leg2_upper_route()
     print('kroldok_stronghold leg 2 upper route:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_kroldok_leg4_upper_route()
+    print('kroldok_stronghold leg 4 upper route:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
