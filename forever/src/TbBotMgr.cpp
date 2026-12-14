@@ -365,6 +365,7 @@ void BotMgr::LoadConfig()
     _engineByDefault = sConfigMgr->GetBoolDefault("TortoiseBots.Slice.EngineByDefault", false);
     _raidsEnabled = sConfigMgr->GetBoolDefault("TortoiseBots.Raid.Enable", false);
     _capitalErrandsEnabled = sConfigMgr->GetBoolDefault("TortoiseBots.World.CapitalErrands", true);
+    _duelPercent = uint32(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.World.DuelPercent", 25), 0, 100));
     _guildMailEnabled = sConfigMgr->GetBoolDefault("TortoiseBots.World.GuildMail", true);
     _guildMailAllowMixed = sConfigMgr->GetBoolDefault("TortoiseBots.World.GuildMail.AllowMixedGuild", false);
     _guildsEnabled = sConfigMgr->GetBoolDefault("TortoiseBots.World.Guilds", true);
@@ -2607,6 +2608,8 @@ void BotMgr::Update(uint32 diff)
         if (me->IsAlive() && !me->IsInCombat() && !me->isMoving() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL))
             tbhost::guild_orders::TickRelistLedger(me);
         tbhost::guild_orders::TickEnchantOrder(me);
+        if (freePool && !orderOwnsBot)
+            tbhost::errands::TickBotDuel(me);
         if (freePool && _capitalErrandsEnabled && !orderOwnsBot)
             tbhost::errands::TickCapitalErrands(me, diff);
         if (bot.owned && !orderOwnsBot)
