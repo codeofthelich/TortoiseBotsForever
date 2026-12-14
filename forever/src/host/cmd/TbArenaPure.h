@@ -96,22 +96,107 @@ struct Args
     std::string bot;
     std::uint32_t entry = 0;
     int count = 1;
-    std::uint32_t level = 0;    // 0 = the creature's own level
+    std::uint32_t level = 0;    // 0 = the creature's own level (dummy defaults to 63)
+    bool dummy = false;
+    std::uint32_t seconds = 60;
+    bool fightBack = false;
     bool ok = false;
     char const* error = "";
 };
 
-// `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]`: the count and the level may come in either order.
+inline bool EqualsIgnoreCase(std::string_view a, std::string_view b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        char ca = a[i];
+        char cb = b[i];
+        if (ca >= 'A' && ca <= 'Z')
+            ca = char(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z')
+            cb = char(cb - 'A' + 'a');
+        if (ca != cb)
+            return false;
+    }
+    return true;
+}
+
+// `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]` or `.tb arena <bot> dummy [seconds=60] [level=63] [fightback=0|1]`.
 inline Args ParseArgs(std::vector<std::string> const& words)
 {
     Args args;
-    if (words.size() < 2 || words.size() > 4)
+    if (words.size() < 2)
     {
         args.error = "usage";
         return args;
     }
     args.bot = words[0];
-    if (args.bot.empty() || !ParseU32(words[1], args.entry) || args.entry == 0)
+    if (args.bot.empty())
+    {
+        args.error = "usage";
+        return args;
+    }
+    if (EqualsIgnoreCase(words[1], "dummy"))
+    {
+        if (words.size() > 5)
+        {
+            args.error = "usage";
+            return args;
+        }
+        args.dummy = true;
+        args.count = 1;
+        args.level = 63;
+        args.seconds = 60;
+        args.fightBack = false;
+        bool secondsSeen = false, levelSeen = false, fightBackSeen = false;
+        for (std::size_t i = 2; i < words.size(); ++i)
+        {
+            std::string const& word = words[i];
+            if (word.compare(0, 8, "seconds=") == 0)
+            {
+                std::uint32_t sec = 0;
+                if (secondsSeen || !ParseU32(std::string_view(word).substr(8), sec) || sec < 10 || sec > 600)
+                {
+                    args.error = "usage";
+                    return args;
+                }
+                args.seconds = sec;
+                secondsSeen = true;
+            }
+            else if (word.compare(0, 6, "level=") == 0)
+            {
+                std::uint32_t level = 0;
+                if (levelSeen || !ParseU32(std::string_view(word).substr(6), level) || level < 1 || level > 255)
+                {
+                    args.error = "usage";
+                    return args;
+                }
+                args.level = level;
+                levelSeen = true;
+            }
+            else if (word.compare(0, 10, "fightback=") == 0)
+            {
+                std::uint32_t fb = 0;
+                if (fightBackSeen || !ParseU32(std::string_view(word).substr(10), fb) || fb > 1)
+                {
+                    args.error = "usage";
+                    return args;
+                }
+                args.fightBack = fb != 0;
+                fightBackSeen = true;
+            }
+            else
+            {
+                args.error = "usage";
+                return args;
+            }
+        }
+        args.ok = true;
+        return args;
+    }
+
+    if (words.size() > 4 || !ParseU32(words[1], args.entry) || args.entry == 0)
     {
         args.error = "usage";
         return args;

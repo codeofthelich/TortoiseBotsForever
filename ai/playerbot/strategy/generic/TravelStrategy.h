@@ -12,6 +12,16 @@ namespace ai
         virtual float GetValue(Action* action) override;
     };
 
+    // While a bot rides a lift car only the ride acts (MesaLiftPolicy.h LiftRideVetoesAction).
+    class LiftRideMultiplier : public Multiplier
+    {
+    public:
+        LiftRideMultiplier(PlayerbotAI* ai) : Multiplier(ai, "lift ride") {}
+
+    public:
+        virtual float GetValue(Action* action) override;
+    };
+
     class TravelStrategy : public Strategy
     {
     public:

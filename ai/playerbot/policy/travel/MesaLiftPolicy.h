@@ -291,6 +291,23 @@ namespace ai
     }
 
     // The car to wait for: the one whose shaft is nearest the bot.
+    // While a bot rides a lift car only the ride itself may act: eating, drinking, a buff or a
+    // mount cast picked mid-ride left the bot standing at the level it boarded while the car
+    // moved on, and the ride then "arrived" with the bot still below (seen live: a warlock
+    // drinking after Life Tap rode up, stood at the bottom and boarded again).
+    inline bool LiftRideVetoesAction(bool ridingLift, bool isLiftRideAction)
+    {
+        return ridingLift && !isLiftRideAction;
+    }
+
+    // The ride keeps the bot on the car's centre; a bot found further away walked off
+    // (another action moved it), so the ride is over and must not place it at the far level.
+    inline constexpr float kLiftRideDriftYd = 4.0f;
+    inline bool LiftRideDrifted(float botX, float botY, float carX, float carY)
+    {
+        return std::hypot(botX - carX, botY - carY) > kLiftRideDriftYd;
+    }
+
     inline int NearestLiftCar(MesaLift const& lift, float x, float y)
     {
         int best = 0;

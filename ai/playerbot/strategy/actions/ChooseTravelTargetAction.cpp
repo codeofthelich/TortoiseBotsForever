@@ -872,6 +872,10 @@ bool ChooseTravelTargetAction::CanChooseTravel()
     if (!AI_VALUE(bool, "can move around"))
         return false;
 
+    if (TravelTarget* t = AI_VALUE(TravelTarget*, "travel target"))
+        if (ai::TbTravelBlocksOtherTravel(t->IsTbPinned()))
+            return false;
+
     if (AI_VALUE(bool, "travel target active"))
         return false;
 
@@ -2573,7 +2577,9 @@ namespace
 
 bool UseExitPortalAction::isUseful()
 {
-    if (bot->InBattleground() || AI_VALUE(bool, "travel target active"))
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (bot->InBattleground() || AI_VALUE(bool, "travel target active") ||
+        (travelTarget && ai::TbTravelBlocksOtherTravel(travelTarget->IsTbPinned())))
         return false;
 
     std::vector<ai::TravelPortalExit> portals;
@@ -2711,6 +2717,10 @@ bool RequestTravelTargetAction::Execute(Event& event)
 }
 
 bool RequestTravelTargetAction::isUseful() {
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelBlocksOtherTravel(travelTarget->IsTbPinned()))
+        return false;
+
     if (bot->InBattleground())
         return false;
 
