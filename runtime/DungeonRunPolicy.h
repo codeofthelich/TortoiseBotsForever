@@ -26068,8 +26068,10 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
         // bound: the shot or the plain pull never goes out past a patrol still standing on the way, and waiting the gate's
         // 600 s for a lane that stays put only held a live row 610 s. The row pauses; the player clears the patrol.
         // A patrol only crossing the way at the hold's end is no lane that stays put: it gets kStandPullPathStandMs more
-        // to step off (a shot or a plain pull goes out the tick it does), then the pause.
-        if (f.blockerPathMs < kStandPullPathStandMs)
+        // to step off (a shot or a plain pull goes out the tick it does), then the pause. That grace is never the row's
+        // last word: at the hard ceiling the pause falls whatever the lane clock says, so no crossing patrol can wait a
+        // row out past its final deadline.
+        if (f.rowMs < f.hardCeilingMs && f.blockerPathMs < kStandPullPathStandMs)
             return done(StandPullVerdict::Wait, StandPullWhy::None);
         return done(StandPullVerdict::Pause, StandPullWhy::PathNeverClear);
     };
@@ -26166,11 +26168,22 @@ inline OtherPatrolHold StandPullPathHold(OtherPatrolHold h)
     return h;
 }
 
+// The lane clock, kept apart from the blocker's identity: it runs while ANY patrol stands on the pull's way (or by the
+// step-off point) and starts over only once the lane is clear for a tick.
+inline void NoteStandPullLane(Run& r, bool nearPath, std::uint32_t dt)
+{
+    if (nearPath)
+        r.standPullPathMs += dt;
+    else
+        r.standPullPathMs = 0;
+}
+
 // A tick another patrol (`other`) holds a stand-pull row: the row's other-patrol time (the bound of every bounded hold: a
 // pair of patrollers walking side by side is one obstacle), and that patrol's own hold time, kept for the notes only (it
-// starts afresh when another patrol takes over as the blocker) and never read as a bound. `nearPath`: it stands within
-// kStandPullPathClearYd of the pull's way (or by the step-off point) this tick, which runs the standing clock the pause
-// reads (a patrol crossing the way keeps it at a few seconds).
+// starts afresh when another patrol takes over as the blocker) and never read as a bound. `nearPath`: a patrol stands
+// within kStandPullPathClearYd of the pull's way (or by the step-off point) this tick, which runs the standing clock the
+// pause reads. That clock is the LANE's, not the named patrol's: two patrols that keep the way blocked and take turns as
+// the nearest must not restart it, or the wait would never end (NoteStandPullLane, called when none does too).
 inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt, bool nearPath = false)
 {
     r.standPullOtherMs += dt;
@@ -26178,14 +26191,11 @@ inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt
     {
         r.standPullBlockerGuid = other.guid;
         r.standPullBlockerMs = 0;
-        r.standPullPathMs = 0;
     }
     r.standPullBlockerMs += dt;
-    if (nearPath)
-        r.standPullPathMs += dt;
-    else
-        r.standPullPathMs = 0;
+    NoteStandPullLane(r, nearPath, dt);
 }
+
 
 // The pause line of a bounded blocker whose hold ended with the patrol still on the pull's way (StandPullWhy::PathNeverClear):
 // the shot is never sent into it, and the player decides. `onPath` names where it stood: on the way, or by the point the
@@ -27477,6 +27487,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             hold = StandPullPathHold(hold);
         if (!other)
         {
+            r.standPullPathMs = 0; // the way is clear: the lane clock starts over with the next obstruction
             r.standPullPlainArmed = true; // the plain pull goes out past the way just read: re-read again at its dispatch
             return nullptr;
         }
@@ -27632,6 +27643,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     r.standPullMs += dt;
     if (other)
         NoteStandPullBlocked(r, *other, dt, otherNearPath);
+    else
+        r.standPullPathMs = 0; // the way is clear: the lane clock starts over with the next obstruction
     std::string const what = std::to_string(pick->entry) + " " + GuidArg(pick->guid);
     // AiPlayerbot.DungeonRunStragglerPull: a patrol that did not come within one full loop is pulled by the acting tank
     // at the nearest point of its loop on the party's side (StragglerPullTick); a unit the pull never applies to (a

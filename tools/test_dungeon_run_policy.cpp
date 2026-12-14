@@ -50554,8 +50554,9 @@ static void TestDecideStandPullTable()
         bool const blockerDone = f.otherMs >= f.blockerWaitMs;
         bool const ceiling = row >= d.capMs || row >= hard;
         // A patrol crossing the way at the tick a hold ends buys the standing clock: a wait past the ceiling is its, and
-        // nothing else's.
-        bool const pathGrace = f.blockerNearPath && f.blockerPathMs < kStandPullPathStandMs && blockerHolds && !f.resumed;
+        // nothing else's. The hard ceiling is the row's final deadline: no grace runs past it.
+        bool const pathGrace = f.blockerNearPath && f.blockerPathMs < kStandPullPathStandMs && blockerHolds && !f.resumed &&
+            row < hard;
         auto fail = [&](char const* what)
         {
             std::cerr << "DecideStandPull(" << what << "): sight " << static_cast<int>(sight) << " kind " << static_cast<int>(kind)
@@ -50606,9 +50607,9 @@ static void TestDecideStandPullTable()
         }
         if (sight == S::Unlocated && f.resumed && ((extra >= d.waitMs) != (d.verdict == V::PlainPull)))
             fail("unlocated, answered: one more bound, then the clear rules");
-        // No wait outlives the hard ceiling (the unlocated formation's extra wait after its answer and the crossing patrol's
-        // standing clock aside).
-        if (d.verdict == V::Wait && row >= hard && !pathGrace && !(sight == S::Unlocated && f.resumed))
+        // No wait outlives the hard ceiling (the unlocated formation's extra wait after its answer aside): the crossing
+        // patrol's standing clock is no final deadline either.
+        if (d.verdict == V::Wait && row >= hard && !(sight == S::Unlocated && f.resumed))
             fail("no wait past the hard ceiling");
         // A wait is never left at its ceiling: a blocker standing on the way pauses there, any other wait ends or pauses on
         // that tick (the crossing patrol's standing clock is the one more wait).
@@ -50811,6 +50812,11 @@ static void TestDecideStandPullTable()
         f.blockerPathMs = 0;
         f.resumed = true;
         CHECK(DecideStandPull(f).verdict == V::Pull);
+        // ... and the grace is no final deadline: at the hard ceiling the pause falls, whatever the lane clock says.
+        f.resumed = false;
+        f.rowMs = hard;
+        f.otherMs = 260000;
+        CHECK(DecideStandPull(f).verdict == V::Pause && DecideStandPull(f).why == StandPullWhy::PathNeverClear);
     }
     // Units that walk no patrol, held for a bounded blocker (the gate's static-unit hold): the blocker's expiry is the plain pull
     // whatever the key says (no patrol they never saw can walk into the party later); a NoWalk row pauses, a resume is plain.
@@ -51131,6 +51137,44 @@ static void TestPatrolCrossingAtTheBoundDoesNotPause()
     CHECK(r.standPullMs == 180000 && r.standPullPathMs == kTickMs);
     // It walked on: the shot goes out into a clear way.
     CHECK(Tick(r, f) == "pullback 9");
+}
+
+// Two patrols that keep the pull's way blocked and take turns as the nearest are ONE lane: the standing clock belongs to
+// the lane, never to the named patrol, so it must not restart when the name changes (the row would otherwise wait past its
+// own deadline on a patrol merely crossing the way).
+static void TestStandPullAlternatingPatrolsKeepTheLaneClock()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.front().x = -12228.0f; // 22 yd east of the lead bot: the pull's way is read
+    f.units.front().y = -1497.5f;
+    f.standPatrols.clear();
+    // Both on the pull's way; the nearer of the two is the named blocker, and the facts swap them every tick.
+    UnitFact first = PatrolUnit(20, 10471, 43.0f, 201);
+    first.x = -12210.0f;
+    UnitFact second = PatrolUnit(21, 11368, 43.0f, 200);
+    second.x = -12210.0f;
+    auto at = [&](int tick, bool firstNearer)
+    {
+        Facts t = f;
+        UnitFact a = first;
+        a.y = firstNearer ? -1510.0f : -1512.0f;
+        UnitFact b = second;
+        b.y = firstNearer ? -1512.0f : -1510.0f;
+        t.standPatrols = {a, b};
+        return t;
+    };
+    CHECK(Tick(r, at(0, true)).empty());
+    CHECK(Tick(r, at(1, false)).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standPullPathMs == 2 * kTickMs); // the lane's clock: two ticks of the way held, two names
+    for (int i = 2; i < 180000 / kTickMs - 1 && r.state == State::Running; ++i)
+        CHECK(Tick(r, at(i, (i % 2) == 0)).empty());
+    CHECK(r.state == State::Running && r.step == 1 && r.standPullMs == 179000);
+    CHECK(Tick(r, at(179, false)).empty()); // 180 s: the hold is spent and the lane never cleared: the pause
+    CHECK(r.state == State::Paused && r.step == 1);
+    CHECK(r.note.find("stayed within 30.0 yd of the pull's way for 180 s") != std::string::npos);
 }
 
 // A wipe return starts a stand-pull row's wait over: the hold and the blockers' clock belonged to the attempt the wipe
@@ -78923,6 +78967,7 @@ int main()
     TestStandPullReleaseWaitsForClearPath();
     TestPatrolStandPullWaitsForTheClearPath();
     TestPatrolCrossingAtTheBoundDoesNotPause();
+    TestStandPullAlternatingPatrolsKeepTheLaneClock();
     TestPatrolPauseNamesThePatrolOnTheWay();
     TestPatrolPauseNamesThePathOverAStepOffBlocker();
     TestStandPullWipeReturnRestartsTheHold();
