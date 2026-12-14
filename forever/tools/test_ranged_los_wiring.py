@@ -12,6 +12,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 REACH_H = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
 LAST_MOVE_H = (ROOT / "ai/playerbot/strategy/values/LastMovementValue.h").read_text()
+COMBAT_CPP = (ROOT / "ai/playerbot/strategy/actions/CombatActions.cpp").read_text()
 H_TRIG_H = (ROOT / "ai/playerbot/strategy/hunter/HunterTriggers.h").read_text()
 H_ACT_CPP = (ROOT / "ai/playerbot/strategy/hunter/HunterActions.cpp").read_text()
 
@@ -42,6 +43,9 @@ class RangedLosWiringTest(unittest.TestCase):
                        "bool MoveIntoRangeUnderHover(")
         self.assertIn("if (partyHunter && !inDungeonGroup && startInSight)", path_fn)
         self.assertIn("RangedApproachPointOutsideMinRange(", path_fn)
+        self.assertIn("RangedPathApproachFailCooldownActive(", path_fn)
+        self.assertIn("RangedPathApproachOnCooldown(", path_fn)
+        self.assertIn("NoteRangedPathApproachResult(", path_fn)
 
     def test_los_search_probes_navmesh_and_triggers_hunter_melee_fallback(self):
         los_fn = body(REACH_H, "bool MoveIntoRangeToLos(Unit* target, float distance)",
@@ -53,6 +57,17 @@ class RangedLosWiringTest(unittest.TestCase):
         self.assertIn("BeginHunterLosMeleeFallback(", los_fn)
         self.assertIn('"switch to melee"', los_fn)
         self.assertIn('"reach melee"', los_fn)
+        self.assertIn("kRangedLosMaxCandidates", los_fn)
+        self.assertIn("kRangedLosMaxPathChecks", los_fn)
+        self.assertIn("foundSafe = true;", los_fn)
+        self.assertLess(los_fn.index("ApproachPointClearOfPack"), los_fn.index("CanShootAndPathToLosCandidate"))
+        self.assertIn("cand.getPathStepFrom(", body(REACH_H, "bool CanShootAndPathToLosCandidate(", "bool MoveIntoRangeToLos("))
+        self.assertLess(los_fn.index("HunterKitDwellElapsed"), los_fn.index("BeginHunterLosMeleeFallback"))
+
+    def test_switch_to_ranged_clears_los_fallback(self):
+        switch_fn = body(COMBAT_CPP, "bool SwitchToRangedAction::Execute(Event &event)", "\n}\n")
+        self.assertIn("ClearHunterLosMeleeFallback(", switch_fn)
+        self.assertIn("ResetRangedLosSearch(", switch_fn)
 
     def test_hunter_triggers_and_step_out_wire_los_gates(self):
         dead_zone = body(H_TRIG_H, "class HunterDeadZoneStepOutTrigger", "\n    };")

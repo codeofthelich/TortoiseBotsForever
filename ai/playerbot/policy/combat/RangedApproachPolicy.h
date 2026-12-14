@@ -82,18 +82,34 @@ namespace ai
 
     // Out-of-LOS spot search (corners, pillars, doorways) when the single
     // path-based approach cannot land a clear firing spot in range.
-    // Rate-limited so failed searches never probe the navmesh every tick;
-    // hunters close to melee after a few failed tries (or on the first failed
-    // try when the target is already inside minimum shooting range).
+    // Rate-limited per target (preserved across target switching) so failed
+    // searches never probe the navmesh every tick; hunters close to melee
+    // after consecutive failed tries (or on the first failed try when the
+    // target is already inside minimum shooting range).
     inline constexpr std::uint32_t kRangedLosSearchCooldownMs = 1000;
     inline constexpr std::uint8_t kRangedLosMaxFailedTries = 3;
+    inline constexpr std::size_t kRangedLosTrackedTargets = 8;
+    inline constexpr std::size_t kRangedLosMaxCandidates = 18;
+    inline constexpr std::size_t kRangedLosMaxPathChecks = 6;
     inline constexpr std::array<float, 3> kRangedLosRadiiYd = { 4.0f, 8.0f, 12.0f };
+
+    struct RangedLosTargetEntry
+    {
+        std::uint64_t targetGuid = 0;
+        std::uint32_t lastSearchMs = 0;
+        std::uint32_t lastPathSearchMs = 0;
+        std::uint32_t lastTouchedSeq = 0;
+        std::uint8_t failedTries = 0;
+    };
 
     struct RangedLosSearchState
     {
         std::uint64_t targetGuid = 0;
         std::uint32_t lastSearchMs = 0;
+        std::uint32_t lastPathSearchMs = 0;
         std::uint8_t failedTries = 0;
+        std::uint32_t touchSeq = 0;
+        std::array<RangedLosTargetEntry, kRangedLosTrackedTargets> targets{};
     };
 
     enum class RangedLosStep : std::uint8_t
@@ -105,33 +121,103 @@ namespace ai
         FallbackMelee,
     };
 
+    inline RangedLosTargetEntry& FindOrCreateRangedLosTarget(RangedLosSearchState& state,
+        std::uint64_t targetGuid)
+    {
+        std::size_t replaceIdx = 0;
+        bool foundEmpty = false;
+        for (std::size_t i = 0; i < state.targets.size(); ++i)
+        {
+            if (state.targets[i].targetGuid == targetGuid)
+            {
+                state.targets[i].lastTouchedSeq = ++state.touchSeq;
+                return state.targets[i];
+            }
+            if (!foundEmpty && state.targets[i].targetGuid == 0)
+            {
+                replaceIdx = i;
+                foundEmpty = true;
+            }
+            else if (!foundEmpty &&
+                     state.targets[i].lastTouchedSeq < state.targets[replaceIdx].lastTouchedSeq)
+            {
+                replaceIdx = i;
+            }
+        }
+        RangedLosTargetEntry& slot = state.targets[replaceIdx];
+        slot = RangedLosTargetEntry{};
+        slot.targetGuid = targetGuid;
+        slot.lastTouchedSeq = ++state.touchSeq;
+        return slot;
+    }
+
+    inline void SyncActiveRangedLosFields(RangedLosSearchState& state,
+        RangedLosTargetEntry const& entry)
+    {
+        state.targetGuid = entry.targetGuid;
+        state.lastSearchMs = entry.lastSearchMs;
+        state.lastPathSearchMs = entry.lastPathSearchMs;
+        state.failedTries = entry.failedTries;
+    }
+
+    inline void ResetRangedLosTargetTries(RangedLosSearchState& state, std::uint64_t targetGuid)
+    {
+        if (targetGuid == 0)
+            return;
+        for (RangedLosTargetEntry& entry : state.targets)
+        {
+            if (entry.targetGuid == targetGuid)
+            {
+                entry.failedTries = 0;
+                break;
+            }
+        }
+        if (state.targetGuid == targetGuid)
+            state.failedTries = 0;
+    }
+
     inline void ResetRangedLosSearch(RangedLosSearchState& state)
     {
+        if (state.targetGuid != 0)
+        {
+            for (RangedLosTargetEntry& entry : state.targets)
+            {
+                if (entry.targetGuid == state.targetGuid)
+                {
+                    entry.failedTries = 0;
+                    break;
+                }
+            }
+        }
         state.targetGuid = 0;
-        state.lastSearchMs = 0;
         state.failedTries = 0;
     }
 
     inline RangedLosStep DecideRangedLosStep(RangedLosSearchState& state, std::uint64_t targetGuid,
         std::uint32_t nowMs, bool inLos, bool moving, bool canFallbackMelee, bool targetClose)
     {
-        if (targetGuid == 0 || inLos)
+        if (targetGuid == 0)
         {
             ResetRangedLosSearch(state);
             return RangedLosStep::None;
         }
-        if (state.targetGuid != targetGuid)
+        RangedLosTargetEntry& entry = FindOrCreateRangedLosTarget(state, targetGuid);
+        if (inLos)
         {
-            state.targetGuid = targetGuid;
-            state.lastSearchMs = 0;
+            entry.failedTries = 0;
+            state.targetGuid = 0;
+            state.lastSearchMs = entry.lastSearchMs;
+            state.lastPathSearchMs = entry.lastPathSearchMs;
             state.failedTries = 0;
+            return RangedLosStep::None;
         }
+        SyncActiveRangedLosFields(state, entry);
         if (moving)
             return RangedLosStep::HoldMoving;
         std::uint8_t const maxTries = (canFallbackMelee && targetClose) ? 1 : kRangedLosMaxFailedTries;
-        if (canFallbackMelee && state.failedTries >= maxTries)
+        if (canFallbackMelee && entry.failedTries >= maxTries)
             return RangedLosStep::FallbackMelee;
-        if (state.lastSearchMs != 0 && (nowMs - state.lastSearchMs) < kRangedLosSearchCooldownMs)
+        if (entry.lastSearchMs != 0 && (nowMs - entry.lastSearchMs) < kRangedLosSearchCooldownMs)
             return RangedLosStep::HoldCooldown;
         return RangedLosStep::Search;
     }
@@ -139,16 +225,54 @@ namespace ai
     inline void NoteRangedLosSearchResult(RangedLosSearchState& state, std::uint64_t targetGuid,
         std::uint32_t nowMs, bool moved)
     {
+        if (targetGuid == 0)
+            return;
         std::uint32_t const stamp = nowMs ? nowMs : 1;
-        if (state.targetGuid != targetGuid)
-        {
-            state.targetGuid = targetGuid;
-            state.failedTries = 0;
-        }
-        state.lastSearchMs = stamp;
-        if (state.failedTries < 255)
-            ++state.failedTries;
-        (void)moved;
+        RangedLosTargetEntry& entry = FindOrCreateRangedLosTarget(state, targetGuid);
+        entry.lastSearchMs = stamp;
+        if (moved)
+            entry.failedTries = 0;
+        else if (entry.failedTries < 255)
+            ++entry.failedTries;
+        SyncActiveRangedLosFields(state, entry);
+    }
+
+    inline bool RangedPathApproachFailCooldownActive(RangedLosSearchState& state,
+        std::uint64_t targetGuid, std::uint32_t nowMs)
+    {
+        if (targetGuid == 0)
+            return false;
+        RangedLosTargetEntry& entry = FindOrCreateRangedLosTarget(state, targetGuid);
+        SyncActiveRangedLosFields(state, entry);
+        return entry.lastPathSearchMs != 0 &&
+            (nowMs - entry.lastPathSearchMs) < kRangedLosSearchCooldownMs;
+    }
+
+    inline bool RangedPathApproachOnCooldown(RangedLosSearchState& state, std::uint64_t targetGuid,
+        std::uint32_t nowMs, bool inLos)
+    {
+        if (targetGuid == 0)
+            return false;
+        RangedLosTargetEntry& entry = FindOrCreateRangedLosTarget(state, targetGuid);
+        SyncActiveRangedLosFields(state, entry);
+        if (entry.lastPathSearchMs != 0 &&
+            (nowMs - entry.lastPathSearchMs) < kRangedLosSearchCooldownMs)
+            return true;
+        if (!inLos && entry.lastSearchMs != 0 &&
+            (nowMs - entry.lastSearchMs) < kRangedLosSearchCooldownMs)
+            return true;
+        return false;
+    }
+
+    inline void NoteRangedPathApproachResult(RangedLosSearchState& state, std::uint64_t targetGuid,
+        std::uint32_t nowMs, bool moved)
+    {
+        if (targetGuid == 0)
+            return;
+        std::uint32_t const stamp = nowMs ? nowMs : 1;
+        RangedLosTargetEntry& entry = FindOrCreateRangedLosTarget(state, targetGuid);
+        entry.lastPathSearchMs = moved ? 0 : stamp;
+        SyncActiveRangedLosFields(state, entry);
     }
 
     inline bool RangedLosCandidateInRange(float edgeDist, float minRange, float maxRange)

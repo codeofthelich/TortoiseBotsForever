@@ -424,6 +424,10 @@ int main()
         CHECK(std::fabs(ring[0].first) < 0.01f && std::fabs(ring[0].second - 4.0f) < 0.01f);
         CHECK(std::fabs(ring[1].first) < 0.01f && std::fabs(ring[1].second + 4.0f) < 0.01f);
 
+        CHECK(ai::kRangedLosMaxCandidates == 18);
+        CHECK(ai::kRangedLosMaxPathChecks == 6);
+        CHECK(ai::kRangedLosTrackedTargets == 8);
+
         ai::RangedLosSearchState state;
         std::uint64_t const mobA = 0x1001ull;
         std::uint64_t const mobB = 0x1002ull;
@@ -433,12 +437,20 @@ int main()
         CHECK(ai::DecideRangedLosStep(state, mobA, t, true, false, true, false) == ai::RangedLosStep::None);
         // Out of LOS while already moving: hold.
         CHECK(ai::DecideRangedLosStep(state, mobA, t, false, true, true, false) == ai::RangedLosStep::HoldMoving);
-        // Stationary and out of LOS: search #1, then rate-limited for 1 s.
+        // Stationary and out of LOS: search #1. A successful move resets failedTries
+        // (even for a close target) while keeping the per-target cooldown active.
+        CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, true, true) == ai::RangedLosStep::Search);
+        ai::NoteRangedLosSearchResult(state, mobA, t, true);
+        CHECK(state.failedTries == 0);
+        CHECK(ai::DecideRangedLosStep(state, mobA, t + 500u, false, false, true, true) == ai::RangedLosStep::HoldCooldown);
+        CHECK(ai::RangedPathApproachOnCooldown(state, mobA, t + 500u, false));
+
+        // Now three consecutive failed (!moved) searches reach FallbackMelee.
+        t += ai::kRangedLosSearchCooldownMs;
         CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, true, false) == ai::RangedLosStep::Search);
         ai::NoteRangedLosSearchResult(state, mobA, t, false);
         CHECK(state.failedTries == 1);
         CHECK(ai::DecideRangedLosStep(state, mobA, t + 500u, false, false, true, false) == ai::RangedLosStep::HoldCooldown);
-        // Try #2 and #3 after cooldown; after 3 failed tries, hunter falls back to melee.
         t += ai::kRangedLosSearchCooldownMs;
         CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, true, false) == ai::RangedLosStep::Search);
         ai::NoteRangedLosSearchResult(state, mobA, t, false);
@@ -452,16 +464,31 @@ int main()
         CHECK(ai::DecideRangedLosStep(state, mobA, t, false, false, false, false) == ai::RangedLosStep::HoldCooldown);
         CHECK(ai::DecideRangedLosStep(state, mobA, t + ai::kRangedLosSearchCooldownMs, false, false, false, false) == ai::RangedLosStep::Search);
 
-        // Target switch resets retry counter; close hunter target falls back after 1 failed try.
+        // Switching to mobB gives mobB its own slot, AND flipping back to mobA does
+        // NOT reset mobA's failedTries or per-target cooldown.
         CHECK(ai::DecideRangedLosStep(state, mobB, t, false, false, true, true) == ai::RangedLosStep::Search);
         CHECK(state.failedTries == 0);
         ai::NoteRangedLosSearchResult(state, mobB, t, false);
         CHECK(ai::DecideRangedLosStep(state, mobB, t, false, false, true, true) == ai::RangedLosStep::FallbackMelee);
+        // Flipping back to mobA as a caster still enforces mobA's cooldown and keeps mobA's failedTries = 3.
+        CHECK(ai::DecideRangedLosStep(state, mobA, t + 100u, false, false, false, false) == ai::RangedLosStep::HoldCooldown);
+        CHECK(state.failedTries == ai::kRangedLosMaxFailedTries);
 
-        // Regaining LOS clears the retry state.
+        // MoveIntoRangeAlongPath failure cooldown persists across target flipping too.
+        ai::NoteRangedPathApproachResult(state, mobA, t, false);
+        CHECK(ai::RangedPathApproachFailCooldownActive(state, mobA, t + 500u));
+        CHECK(!ai::RangedPathApproachFailCooldownActive(state, mobB, t + 500u));
+        CHECK(ai::RangedPathApproachFailCooldownActive(state, mobA, t + 500u));
+        CHECK(!ai::RangedPathApproachFailCooldownActive(state, mobA, t + ai::kRangedLosSearchCooldownMs));
+
+        // Regaining LOS clears the active retry counter while preserving the per-target cooldown.
         CHECK(ai::DecideRangedLosStep(state, mobB, t + 100u, true, false, true, true) == ai::RangedLosStep::None);
         CHECK(state.failedTries == 0 && state.targetGuid == 0);
-        std::cout << "  [PASS] out-of-LOS spot search: rate-limited, dead-zone floor, melee fallback\n";
+        CHECK(ai::DecideRangedLosStep(state, mobB, t + 200u, false, false, true, true) == ai::RangedLosStep::HoldCooldown);
+        ai::ResetRangedLosTargetTries(state, mobA);
+        CHECK(ai::DecideRangedLosStep(state, mobA, t + 200u, false, false, true, false) == ai::RangedLosStep::HoldCooldown);
+        CHECK(state.failedTries == 0);
+        std::cout << "  [PASS] out-of-LOS spot search: rate-limited, anti-flip, move vs fail tracking\n";
     }
 
 

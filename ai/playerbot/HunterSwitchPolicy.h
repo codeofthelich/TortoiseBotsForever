@@ -182,15 +182,27 @@ namespace ai
         state.losMeleeStartMs = nowMs ? nowMs : 1;
     }
 
+    inline void ClearHunterLosMeleeFallback(HunterKitState& state)
+    {
+        state.losMeleeTarget = 0;
+        state.losMeleeStartMs = 0;
+    }
+
     inline bool HunterLosMeleeFallbackActive(HunterKitState const& state, uint64_t target,
         uint32_t nowMs, bool inLos, float distanceYd, float minRangeYd)
     {
+        (void)nowMs;
         if (state.losMeleeTarget == 0 || state.losMeleeTarget != target)
             return false;
-        if (state.losMeleeStartMs == 0 || nowMs - state.losMeleeStartMs >= kHunterLosMeleeFallbackMs)
+        if (state.losMeleeStartMs == 0)
             return false;
-        if (inLos && distanceYd > kHunterRangedReturnYd &&
-            (minRangeYd <= 0.0f || distanceYd >= minRangeYd + 1.0f))
+        // End the melee fallback only once LOS is restored AND the target sits
+        // clearly outside the dead zone / return margin so the hunter cannot
+        // flip-flop between ranged and melee on a timer.
+        float const clearDistYd = (minRangeYd > 0.0f && minRangeYd + 1.0f > kHunterRangedReturnYd)
+            ? (minRangeYd + 1.0f)
+            : kHunterRangedReturnYd;
+        if (inLos && distanceYd > clearDistYd)
             return false;
         return true;
     }
