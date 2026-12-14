@@ -8,6 +8,7 @@
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/FormationStationPolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
+#include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
 namespace ai
@@ -110,6 +111,7 @@ namespace ai
             placeUnstick = other.placeUnstick;
             stayWalk = other.stayWalk;
             formationStation = other.formationStation;
+            rangedLosSearch = other.rangedLosSearch;
             moveEvent = Event();
         }
 
@@ -249,6 +251,9 @@ namespace ai
         // its trigger, its action and the follow action's yield. clear() leaves
         // it alone: a move's clear must not lose the hysteresis mid-walk.
         FormationStationMemory formationStation;
+        // Out-of-LOS spot search rate limit and retry counter (RangedApproachPolicy.h);
+        // clear() leaves it alone so MoveTo2 arrival clears do not wipe the retry count.
+        RangedLosSearchState rangedLosSearch;
         Event moveEvent;
     };
 

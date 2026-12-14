@@ -20,6 +20,7 @@
 #include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/policy/combat/TrainingDummyPolicy.h"   // ExemptOrderedTrainingDummyFromGiveUp (#18 bench)
 #include "playerbot/HunterSwitchPolicy.h"
+#include "playerbot/strategy/hunter/HunterValues.h"
 #include "host/bg/TbBgObjective.h"
 #include "playerbot/policy/combat/EvadeChasePolicy.h"
 #include "playerbot/FightTetherGlue.h"
@@ -279,12 +280,15 @@ namespace ai
                     chaseDist = std::max(chaseDist - sPlayerbotAIConfig.contactDistance, 0.0f);
                 }
 
+                if (inLos && !isFriend)
+                    ResetRangedLosSearch(AI_VALUE(LastMovement&, "last movement").rangedLosSearch);
+
                 if (range > ATTACK_DISTANCE && !RequiresAttackableTarget() && !isFriend)
                 {
                     Unit* const targetVictim = target->GetVictim();
                     Player* const victimOwner = targetVictim ? targetVictim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
                     bool const onOurGroup = victimOwner && (victimOwner == bot || bot->IsInSameRaidWith(victimOwner));
-                    if (RangedReachWaitsForTarget(target->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_MASK_MOVING), onOurGroup))
+                    if (RangedReachWaitsForTarget(target->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_MASK_MOVING), onOurGroup, inLos))
                         return false;
                 }
 
@@ -514,6 +518,9 @@ namespace ai
             if (MoveIntoRangeAlongPath(target, distance))
                 return true;
 
+            if (MoveIntoRangeToLos(target, distance))
+                return true;
+
             // The core chase is a walk like the others: a hostile unit the member would have to leave the fight tether's bound for is
             // no chase either, and the chase of this target ends where one runs. A friendly reach (a healer's walk to its patient) is
             // not asked: the envelope is the hostile pick's, and reaching the patient outranks it, as in the path walk's own check.
@@ -711,13 +718,41 @@ namespace ai
                     choice.point = inside.point;
             }
 
+            // A hunter's Auto Shot dead zone (< minRange) cannot be fired from:
+            // if the out-of-sight path point landed inside the dead zone, step
+            // back along the path to an earlier in-LOS point outside it, or let
+            // MoveIntoRangeToLos search for a lateral firing spot / close to melee.
+            if (bot->GetClass() == CLASS_HUNTER && !sServerFacade.IsFriendlyTo(bot, target))
+            {
+                float shotMax = 0.0f, shotMin = 0.0f;
+                if (ai->GetSpellRange("auto shot", &shotMax, &shotMin) && shotMin > 0.0f)
+                {
+                    float const minCenterDist = shotMin + bot->GetCombatReach() + target->GetCombatReach();
+                    if (!RangedApproachPointOutsideMinRange(choice.point, goal, minCenterDist))
+                    {
+                        auto const outsideDeadZone = [this, &goal, minCenterDist](ApproachPoint const& point)
+                        {
+                            return RangedApproachPointOutsideMinRange(point, goal, minCenterDist) &&
+                                FightTetherAllowsPoint(ai, bot, point.x, point.y, point.z);
+                        };
+                        RangedApproachChoice const steppedBack = StepBackToAcceptedPoint(points, choice.point, goal, stop,
+                            seesTarget, idlePacks.data(), idlePacks.size(), outsideDeadZone);
+                        if (steppedBack.valid)
+                            choice.point = steppedBack.point;
+                        else if (!startInSight)
+                            return false;
+                    }
+                }
+            }
+
             WorldPosition const destination(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
             if (IsHazardNearPosition(destination))
                 return false;
 
-            // A party hunter holds while its walk would pass an idle pack: the
-            // tank's pull ends the hold, so the bow never drags extra mobs in.
-            if (partyHunter)
+            // Outside dungeons and already in sight, a party hunter holds while its
+            // walk would pass an idle pack. Inside a dungeon group, StepBackToPackSafePoint
+            // above owns pack safety without freezing the hunter out of LOS.
+            if (partyHunter && !inDungeonGroup && startInSight)
             {
                 float const choiceSq = ApproachDistanceSq(choice.point, goal);
                 std::vector<Unit*> idle;
@@ -902,6 +937,189 @@ namespace ai
                 HoverReachDistance(distance, target->GetCombatReach(), bot->GetCombatReach()),
                 static_cast<uint32>(pathPoints));
             sPlayerbotAIConfig.logEvent(ai, "BossReachHover", info1, info2);
+        }
+
+        // Fallback when the path-based approach cannot find or start a valid
+        // clear-LOS firing move (pillars, doorways, dead-zone corners, blocked
+        // paths): probes nearby navmesh points (rate-limited) for the nearest
+        // walkable spot with LOS in range; hunters close to melee after a few
+        // failed tries (or on the first try when already close).
+        bool MoveIntoRangeToLos(Unit* target, float distance)
+        {
+            if (range <= ATTACK_DISTANCE || RequiresAttackableTarget())
+                return false;
+
+            Map* map = bot->GetMap();
+            if (!map || !target || bot->GetTransport() || !ai->CanMove() || !ai->IsSafe(target))
+                return false;
+
+            if (bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS))
+                return false;
+
+            bool const moving = !bot->IsStopped() && !bot->movespline->Finalized();
+            bool const hostile = !sServerFacade.IsFriendlyTo(bot, target);
+            bool const isRangedHunter = hostile && bot->GetClass() == CLASS_HUNTER &&
+                ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT);
+
+            float minRange = 0.0f;
+            if (isRangedHunter)
+            {
+                float shotMax = 0.0f, shotMin = 0.0f;
+                if (ai->GetSpellRange("auto shot", &shotMax, &shotMin) && shotMin > 0.0f)
+                    minRange = shotMin;
+            }
+            float const maxRange = range > 0.0f ? range : distance;
+            bool const targetClose = isRangedHunter && minRange > 0.0f && bot->GetDistance(target) <= minRange;
+
+            uint64 const targetRaw = GuidKeyCompat(target->GetGUID());
+            uint32 const nowMs = WorldTimer::getMSTime();
+            LastMovement& lm = AI_VALUE(LastMovement&, "last movement");
+
+            auto triggerHunterMeleeFallback = [&]() -> bool
+            {
+                HunterKitState* const kitState = isRangedHunter ? GetHunterKitState(ai) : nullptr;
+                if (kitState)
+                    BeginHunterLosMeleeFallback(*kitState, targetRaw, nowMs);
+                if (!kitState || HunterKitDwellElapsed(*kitState, nowMs))
+                {
+                    if (ai->DoSpecificAction("switch to melee", Event("ranged los fallback"), true))
+                        ai->DoSpecificAction("reach melee", Event("ranged los fallback"), true);
+                }
+                return true;
+            };
+
+            RangedLosStep const step = DecideRangedLosStep(lm.rangedLosSearch, targetRaw, nowMs,
+                false, moving, isRangedHunter, targetClose);
+            if (step == RangedLosStep::HoldMoving)
+                return true;
+            if (step == RangedLosStep::FallbackMelee)
+                return triggerHunterMeleeFallback();
+            if (step == RangedLosStep::HoldCooldown)
+                return isRangedHunter || (map->IsDungeon() && bot->GetGroup());
+            if (step != RangedLosStep::Search)
+                return false;
+
+            WorldPosition const botPos(bot);
+            WorldPosition const targetPos(target);
+            float const baseAngle = bot->GetAbsoluteAngle(target);
+            float const botHeight = bot->GetCollisionHeight();
+            float const targetHeight = target->GetCollisionHeight();
+            float const reachSlack = bot->GetCombatReach() + target->GetCombatReach();
+            float const minStepDist = std::max(1.0f, sPlayerbotAIConfig.targetPosRecalcDistance);
+            bool const navMesh = botPos.isMmapLoaded(bot->GetInstanceId());
+
+            std::vector<ApproachIdlePack> idlePacks;
+            if (map->IsDungeon() && bot->GetGroup() && hostile)
+            {
+                for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "possible targets no los"))
+                {
+                    Unit* unit = ai->GetUnit(guid);
+                    if (!unit || unit == target || !sServerFacade.IsAlive(unit) || unit->IsFriendlyTo(bot) || unit->GetVictim())
+                        continue;
+                    Creature* creature = unit->ToCreature();
+                    if (!creature)
+                        continue;
+                    float const wakeRadius = ai::AggroWakeRangeYd(creature->GetAttackDistance(bot),
+                        creature->m_CombatDistance, creature->GetCombatReach(), bot->GetCombatReach());
+                    if (wakeRadius > 0.0f)
+                        idlePacks.push_back({ unit->GetPositionX(), unit->GetPositionY(), wakeRadius });
+                    if (idlePacks.size() >= 16)
+                        break;
+                }
+            }
+
+            bool hasSafe = false;
+            float bestSafeDist = 0.0f;
+            WorldPosition bestSafe(botPos);
+            bool hasAny = false;
+            float bestAnyDist = 0.0f;
+            WorldPosition bestAny(botPos);
+
+            for (float const radius : kRangedLosRadiiYd)
+            {
+                auto const offsets = BuildRangedLosRingOffsets(baseAngle, radius);
+                for (auto const& off : offsets)
+                {
+                    float cx = botPos.getX() + off.first;
+                    float cy = botPos.getY() + off.second;
+                    float cz = botPos.getZ();
+                    WorldPosition cand(bot->GetMapId(), cx, cy, cz);
+                    if (navMesh)
+                    {
+                        if (!cand.ClosestCorrectPoint(2.5f, 4.0f, bot->GetInstanceId()))
+                            continue;
+                    }
+                    else
+                    {
+                        bot->UpdateAllowedPositionZ(cx, cy, cz);
+                        cand = WorldPosition(bot->GetMapId(), cx, cy, cz);
+                    }
+
+                    if (std::fabs(cand.getZ() - botPos.getZ()) > 6.0f)
+                        continue;
+                    float const stepDist = botPos.distance(cand);
+                    if (stepDist < minStepDist)
+                        continue;
+                    float const edgeDist = std::max(0.0f, cand.distance(targetPos) - reachSlack);
+                    if (!RangedLosCandidateInRange(edgeDist, minRange, maxRange))
+                        continue;
+                    if (IsHazardNearPosition(cand))
+                        continue;
+                    if (hostile && !FightTetherAllowsPoint(ai, bot, cand.getX(), cand.getY(), cand.getZ()))
+                        continue;
+                    if (!map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(),
+                            cand.getX(), cand.getY(), cand.getZ() + botHeight,
+                            targetPos.getX(), targetPos.getY(), targetPos.getZ() + targetHeight,
+                            LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
+                        continue;
+                    std::vector<WorldPosition> const candPath = cand.getPathStepFrom(botPos, bot, true);
+                    if (candPath.size() < 2 || !cand.isPathTo(candPath, 2.0f, 3.0f))
+                        continue;
+
+                    bool packSafe = true;
+                    for (ApproachIdlePack const& pack : idlePacks)
+                    {
+                        if (!ApproachPointClearOfPack(cand.getX(), cand.getY(), botPos.getX(), botPos.getY(), pack))
+                        {
+                            packSafe = false;
+                            break;
+                        }
+                    }
+
+                    if (packSafe && (!hasSafe || stepDist < bestSafeDist))
+                    {
+                        hasSafe = true;
+                        bestSafeDist = stepDist;
+                        bestSafe = cand;
+                    }
+                    if (!hasAny || stepDist < bestAnyDist)
+                    {
+                        hasAny = true;
+                        bestAnyDist = stepDist;
+                        bestAny = cand;
+                    }
+                }
+                if (hasSafe)
+                    break;
+            }
+
+            bool moved = false;
+            if (hasSafe || hasAny)
+            {
+                WorldPosition const& chosen = hasSafe ? bestSafe : bestAny;
+                moved = MoveTo(bot->GetMapId(), chosen.getX(), chosen.getY(), chosen.getZ(),
+                    false, false, false, false, "move_reach");
+            }
+
+            NoteRangedLosSearchResult(lm.rangedLosSearch, targetRaw, nowMs, moved);
+            if (moved)
+                return true;
+
+            if (isRangedHunter && DecideRangedLosStep(lm.rangedLosSearch, targetRaw, nowMs,
+                    false, false, true, targetClose) == RangedLosStep::FallbackMelee)
+                return triggerHunterMeleeFallback();
+
+            return isRangedHunter;
         }
 
         // True for reach actions whose target is always meant to be attacked

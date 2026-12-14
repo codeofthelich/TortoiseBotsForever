@@ -252,6 +252,34 @@ int main()
         std::cout << "  [PASS] default combat action per kit\n";
     }
 
+    // No-LOS melee fallback: switches off-bot target into melee after dwell,
+    // and holds the melee kit while out of LOS or inside return range until
+    // the fallback window expires or LOS returns outside dead zone.
+    {
+        HunterKitState state;
+        uint64_t const mob = 0xF130001234000099ull;
+        uint64_t const other = 0xF1300012340000AAull;
+        uint32_t const t0 = 500000u;
+
+        ai::BeginHunterLosMeleeFallback(state, mob, t0);
+        CHECK(ai::HunterLosMeleeFallbackActive(state, mob, t0 + 100u, false, 15.0f, 8.0f));
+        // Still active in LOS when inside return margin (<= 10 yd).
+        CHECK(ai::HunterLosMeleeFallbackActive(state, mob, t0 + 2000u, true, 5.0f, 8.0f));
+        CHECK(ai::HunterLosMeleeFallbackActive(state, mob, t0 + 2000u, true, 10.0f, 8.0f));
+        // Clears once back in LOS outside dead zone / return margin.
+        CHECK(!ai::HunterLosMeleeFallbackActive(state, mob, t0 + 2000u, true, 12.0f, 8.0f));
+        // Expires after kHunterLosMeleeFallbackMs and never affects another mob.
+        CHECK(!ai::HunterLosMeleeFallbackActive(state, mob, t0 + ai::kHunterLosMeleeFallbackMs, false, 15.0f, 8.0f));
+        CHECK(!ai::HunterLosMeleeFallbackActive(state, other, t0 + 100u, false, 15.0f, 8.0f));
+
+        // Switch helpers honor the fallback flag.
+        CHECK(ShouldSwitchToMelee(true, false, false, false, 15.0f, true, false, true, true));
+        CHECK(!ShouldSwitchToMelee(true, false, false, false, 15.0f, true, false, false, true));
+        CHECK(!ShouldSwitchToRanged(true, true, false, false, 5.0f, true, false, true, true));
+        CHECK(ShouldSwitchToRanged(true, true, false, false, 12.0f, true, false, true, false));
+        std::cout << "  [PASS] no-LOS melee fallback: switch and dwell hysteresis\n";
+    }
+
     std::cout << "All hunter-switch checks PASSED!\n";
     return 0;
 }
