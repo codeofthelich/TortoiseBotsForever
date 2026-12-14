@@ -1488,6 +1488,18 @@ void FillCandidateScore(Battleground const* battleground, Player* bot, BgRoomCan
 // When a real player (or human-led group) waits uninvited in a battleground queue and an existing instance of that
 // map/bracket has no physical room for them on their faction while free module bots occupy seats there, remove the lowest-score,
 // most recently joined eligible bot(s) without Deserter and schedule the core's queue update so the human takes their place.
+// Why a waiting human got no seat this pass (no instance seen, no instance to pick, too few eligible bots, waiting for a busy
+// bot): one line per human and reason, written again only when the reason changes, so a live check can read why no bot left.
+void NoteMakeRoomSkip(ObjectGuid human, std::string const& reason)
+{
+    static std::map<ObjectGuid, std::string> last;
+    auto& slot = last[human];
+    if (slot == reason)
+        return;
+    slot = reason;
+    TC_LOG_INFO("tortoisebots", "TortoiseBots bg: make-room skip human={} {}", human.ToString(), reason);
+}
+
 void MakeRoomForPlayers(std::uint32_t /*now*/)
 {
     State& s = S();
@@ -1530,10 +1542,16 @@ void MakeRoomForPlayers(std::uint32_t /*now*/)
                 continue;
             PVPDifficultyEntry const* bracket = DB2Manager::GetBattlegroundBracketByLevel(templ->MapIDs.front(), player->GetLevel());
             if (!bracket)
+            {
+                NoteMakeRoomSkip(player->GetGUID(), "reason=no-bracket level=" + std::to_string(player->GetLevel()));
                 continue;
+            }
             GroupQueueInfo info{};
             if (!sBattlegroundMgr->GetBattlegroundQueue(queueId).GetPlayerGroupInfoData(player->GetGUID(), &info))
+            {
+                NoteMakeRoomSkip(player->GetGUID(), "reason=no-queue-info");
                 continue;
+            }
             if (info.IsInvitedToBGInstanceGUID)
                 continue;
             ObjectGuid const keyGuid = info.Players.empty() ? player->GetGUID() : info.Players.begin()->first;
@@ -1599,6 +1617,8 @@ void MakeRoomForPlayers(std::uint32_t /*now*/)
         auto instItr = instancesByBucket.find(bucket);
         if (instItr == instancesByBucket.end() || instItr->second.empty())
         {
+            NoteMakeRoomSkip(entry.keyGuid, "reason=no-instance list=" + std::to_string(entry.listId) + " bracket=" +
+                std::to_string(entry.bracket) + " instances_seen=" + std::to_string(instancesByBucket.size()));
             bucketHasUnaccommodated[bucket] = true;
             continue;
         }
@@ -1707,8 +1727,15 @@ void MakeRoomForPlayers(std::uint32_t /*now*/)
         }
 
         BgInstancePick const pick = BgPickInstanceForTeam(options, entry.need);
+        std::string optionText;
+        for (BgInstanceRoomOption const& option : options)
+            optionText += " inst=" + std::to_string(option.instanceId) + ":taken=" + std::to_string(option.takenOnTeam) + "/" +
+                std::to_string(option.maxPerTeam) + ",evictable=" + std::to_string(option.evictableBots) + ",bots=" +
+                std::to_string(option.totalBotsOnTeam);
         if (!pick.instanceId)
         {
+            NoteMakeRoomSkip(entry.keyGuid, std::string("reason=") + (pick.waitForBot ? "wait-for-bot" : "no-pick") + " need=" +
+                std::to_string(entry.need) + optionText);
             if (pick.waitForBot)
                 s.makeRoomRetry = true;
             else
@@ -1724,6 +1751,8 @@ void MakeRoomForPlayers(std::uint32_t /*now*/)
         std::vector<std::uint64_t> const victims = BgPickVictims(candidatesByInstance[pick.instanceId], pick.seatsToFree);
         if (victims.size() != pick.seatsToFree)
         {
+            NoteMakeRoomSkip(entry.keyGuid, "reason=victims-short need=" + std::to_string(pick.seatsToFree) + " got=" +
+                std::to_string(victims.size()) + optionText);
             bucketHasUnaccommodated[bucket] = true;
             continue;
         }
