@@ -770,7 +770,7 @@ relates_to:
 | `AiPlayerbot.SelfBotLevel` | `uint32(BotSelfBotLevel::GM_ONLY)` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.ToggleAlwaysOnlineAccounts` | *(empty)* | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.ToggleAlwaysOnlineChars` | *(empty)* | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
-| `AiPlayerbot.TargetPosRecalcDistance` | `0.1` | float | yes | `ai/playerbot/ServerFacade.cpp`, `ai/playerbot/TravelNode.cpp`, `ai/playerbot/WorldPosition.cpp` +2 more |
+| `AiPlayerbot.TargetPosRecalcDistance` | `0.1` | float | yes | `ai/playerbot/ServerFacade.cpp`, `ai/playerbot/TravelNode.cpp`, `ai/playerbot/WorldPosition.cpp` +3 more |
 | `AiPlayerbot.FarTeleportAcksPerPass` | `0` | int | yes | the config accessor (`PlayerbotAIConfig.cpp:1709`) |
 | `AiPlayerbot.DungeonRunFightTetherYd` | `30.0` | float | yes | `ai/playerbot/strategy/actions/ReachTargetActions.cpp`, `forever/src/host/run/TbRun.cpp` |
 
