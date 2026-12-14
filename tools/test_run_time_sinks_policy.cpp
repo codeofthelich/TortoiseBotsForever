@@ -2052,6 +2052,30 @@ static void TestWalkBackNotePrefixOnce()
     CHECK(WalkBackNote("gathering before a pull") == "walk back: gathering before a pull");
     CHECK(WalkBackNote(WalkBackNote("x")) == "walk back: x");
 }
+// TortoiseBots.Run.WalkMovingCapSec: the moving-not-nearer cap is read live, so a tuned cap stalls the same walk sooner.
+static void TestWalkMovingCapFollowsTheTuning()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(0, 0, 40)};
+    Run r = Start(&plan);
+    Facts f = Party(80, 0, 0);
+    f.seen = true;
+    CHECK(Tick(r, f) == "move 0.0 0.0 40.0");
+    RunTuning tuned;
+    tuned.walkMovingCapMs = 30000;
+    SetTuning(tuned);
+    int ticks = 0;
+    for (; ticks < 400 && r.state == State::Running; ++ticks)
+    {
+        f.leadX = (ticks / 4) % 2 ? 110.0f : 80.0f;
+        Tick(r, f);
+    }
+    SetTuning(RunTuning{});
+    CHECK(r.state == State::Paused);
+    CHECK(ticks * kTickMs >= tuned.walkMovingCapMs);
+    CHECK(ticks * kTickMs < kWalkMovingCapMs);
+}
+
 int main()
 {
     TestWipeWalkBackOnAGnomereganShapedPlan();
@@ -2073,6 +2097,7 @@ int main()
     TestMealWaitUnderTheLightLines();
     TestFightForwardPullsFromWhereTheTankStands();
     TestSpiralRampWalkIsNotStuck();
+    TestWalkMovingCapFollowsTheTuning();
     TestPathEndsShortOnlyFarFromThePoint();
     TestStuckRescueGoesToASafePoint();
     TestFightForwardNeedsTheGluesRead();

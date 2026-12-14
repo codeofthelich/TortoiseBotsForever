@@ -158,6 +158,16 @@ int main()
     CHECK(trace.refused && trace.depth == 2.0f && trace.x == 12.0f);
     trace.Keep(L::WadeWay::Refused, 0x04, 1.9f, 13.0f, 0.0f, 0.0f);
     CHECK(trace.refused && trace.depth == 2.0f && trace.x == 12.0f);            // a shallower refusal does not replace it
+    // TortoiseBots.Run.WadeDepthYd is read at the point of use: a reload changes the next hop (1.5 yd is a walk at the
+    // shipped 2.03 yd, swim water at a tuned 1.0).
+    {
+        DR::RunTuning tuned;
+        tuned.wadeDepthYd = 1.0f;
+        DR::SetTuning(tuned);
+        CHECK(L::WadePointOf(0x04, 10.4f, 8.9f, 10.0f, water) == L::WadeWay::Refused); // 1.5 yd deep
+        DR::SetTuning(DR::RunTuning{});
+        CHECK(L::WadePointOf(0x04, 10.4f, 8.9f, 10.0f, water) == L::WadeWay::Shallow);
+    }
 
     // #947 (mara-10): the lead stood in a damaging pool (slime with a damage spell: Refused at every sample of the pool, however
     // shallow) after chasing a fleeing larva into it, and the run's move to the stand on the shore was refused "crosses or ends in
