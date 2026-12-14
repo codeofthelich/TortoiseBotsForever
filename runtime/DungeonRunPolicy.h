@@ -15351,13 +15351,14 @@ inline bool UnitAtFleeHealth(const UnitFact& u)
 
 // A runner the run released (Run::fledReleased) read beyond the leash of the fight it ran from: the release is the
 // run's, not its step's (the step's record rules are Run::fledPaused, above), and it holds on the rows after the one that
-// released it too. While it stands there it is no pull from any scan, whatever row names its entry.
-inline bool ReleasedRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u)
+// released it too. The release's own anchor decides, never the fight being run now: a resume from another position moves
+// that fight's leash, not the release. While it stands there it is no pull from any scan, whatever row names its entry.
+inline bool ReleasedRunnerBeyondLeash(const Run& r, std::uint64_t guid, float x, float y, float z)
 {
-    auto const it = r.fledReleased.find(u.guid);
+    auto const it = r.fledReleased.find(guid);
     if (it == r.fledReleased.end())
         return false;
-    return ai::PlanDistance(u.x, u.y, u.z, it->second.x, it->second.y, it->second.z) > kFleeFinishLeashYd;
+    return ai::PlanDistance(x, y, z, it->second.x, it->second.y, it->second.z) > kFleeFinishLeashYd;
 }
 
 // A runner of this step beyond the flee finish's leash is no pull and no wait: one the run let go (Run::fledPaused: it
@@ -15368,7 +15369,7 @@ inline bool ReleasedRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFa
 // exclusion on the rows after its own (ReleasedRunnerBeyondLeash).
 inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u)
 {
-    if (!u.guid || ReleasedRunnerBeyondLeash(r, f, u))
+    if (!u.guid || ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z))
         return true;
     if (StepFightLeashYd(r, f, u.x, u.y, u.z) <= kFleeFinishLeashYd)
         return false;
@@ -15382,7 +15383,7 @@ inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& 
 // inside it, it can be fought from here (the release still keeps it off every pull, ReleasedRunnerBeyondLeash).
 inline bool RunnerOutOfThisFightsReach(const Run& r, const Facts& f, const UnitFact& u)
 {
-    if (!ReleasedRunnerBeyondLeash(r, f, u))
+    if (!ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z))
         return UnitRunnerBeyondLeash(r, f, u);
     return StepFightLeashYd(r, f, u.x, u.y, u.z) > kFleeFinishLeashYd;
 }
@@ -16414,7 +16415,10 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
 // lead bot's are never candidates (its tank holds them), only counted. A
 // NORMAL-rank (non-elite) unit is neither counted nor a candidate; an entry the
 // plan lists in cc_never is no candidate either but still counts (a unit that
-// cannot be held is dangerous all the same). Returns
+// cannot be held is dangerous all the same). A runner the run released and that still stands beyond the spot it ran from
+// is no candidate either (ReleasedRunnerBeyondLeash): the release takes it out of Run::ccSent, and a fresh order here
+// would send its caster at the pack it ran to in the same tick. A former runner that re-engaged the party has no release
+// any more (FledReleaseTick drops it), so a healed attacker is a candidate as any. Returns
 // true when it sent one.
 inline bool RunAutoCcFightTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
@@ -16490,7 +16494,9 @@ inline bool RunAutoCcFightTick(Run& r, const Facts& f, const PlanStep& s, std::u
         {
             auto const reapplied = r.ccReapplied.find(u.guid);
             if (!u.guid || !u.hostile || !u.attackable || u.evading || u.polymorphed || RunCcSkipsUnit(r, u) ||
-                r.ccSent.count(u.guid) || u.partyHits || u.victimTank || u.guid == f.leadTargetGuid ||
+                r.ccSent.count(u.guid) || ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z) ||
+                u.partyHits || u.victimTank ||
+                u.guid == f.leadTargetGuid ||
                 u.guid == r.ccBreakGuid ||
                 (r.focusGuid && u.guid == r.focusGuid) ||
                 BossStepUnit(&s, u.entry, u.formOf) || PlanBossEntry(r, u.entry) ||
@@ -28132,14 +28138,18 @@ inline std::string StepHoldText(const Run& r, const Facts& f)
 }
 
 // The held unit the hold pulls this tick: the nearest one still its row's to kill. Null: none the pull may take (a
-// spawn-only hold, or every held unit passed or out of reach), which the note names.
+// spawn-only hold, or every held unit passed or out of reach), which the note names. A released runner is no pull from
+// here while it stands beyond the anchor it was released from (ReleasedRunnerBeyondLeash): a resume from another position
+// moves the fight's leash, not the release, and the pull would go at the pack it ran to. It still holds the row while it is
+// inside this fight's leash, so a resumed row does not clear beside it.
 inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
 {
     OwnUnitFact const* pick = nullptr;
     float best = 0.0f;
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
-        if (!StepFightUnitHolds(r, u) || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
+        if (!StepFightUnitHolds(r, u) || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u) ||
+            ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z))
             continue;
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
         if (!pick || yd < best)
