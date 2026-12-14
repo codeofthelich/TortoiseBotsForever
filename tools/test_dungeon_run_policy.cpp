@@ -5042,13 +5042,29 @@ static void TestStalledReachFightIsLetGo()
     CHECK(UnitStalledOutOfReach(f, f.engagedUnits[1])); // at the surface of the pool, under the lead bot
     CHECK(!UnitOutOfReachInLiquid(f, f.engagedUnits[1]));
     CHECK(PartyInTheWater(f));
-    // R1 (s18): both read unchanged for the full window: no pause, both released by the stalled path, the step goes on.
-    Run r = PoolJoinCeilingRun(&plan, f);
+    // R1 (s18): the pinned core cannot hold cannot-reach for a whole fight. A creature that cannot reach its target evades
+    // after CREATURE_NOPATH_EVADE_TIME (5 s, outside a raid), and EnterEvadeMode clears both the flag and the combat
+    // (Creature::Update, CreatureAI::_EnterEvadeMode), so the flag, the run home and the unit's leaving the read are the
+    // shape to tick. The fish stays at the surface the whole window: the fight is let go with no pause, and the fish is the
+    // one the stalled way released.
+    Run r = Start(&plan);
+    Facts shape = PoolJoinFacts();
+    shape.engagedUnits = {Aquamancer(), PoolThreshfin()};
+    shape.engagedUnits[0].cannotReach = true;
+    for (std::uint32_t i = 0; i < 5000 / kTickMs; ++i)
+        Tick(r, shape);
+    shape.engagedUnits[0].evading = true; // no path: it went home, the flag cleared with the combat
+    shape.engagedUnits[0].cannotReach = false;
+    for (std::uint32_t i = 0; i < 10000 / kTickMs; ++i)
+        Tick(r, shape);
+    shape.engagedUnits = {PoolThreshfin()}; // home: the combat is over, the read drops it
+    for (std::uint32_t i = 0; i < kFightCapMs / kTickMs && r.state == State::Running; ++i)
+        Tick(r, shape);
     CHECK(r.state == State::Running && r.ceilingPaused == false);
-    CHECK(r.waterReleased.size() == 2 && r.waterReleased.count(1) == 1 && r.waterReleased.count(0x19) == 1);
-    CHECK(r.waterReleased.at(1).byReach && r.waterReleased.at(0x19).byReach);
+    CHECK(r.waterReleased.size() == 1 && r.waterReleased.count(0x19) == 1);
+    CHECK(r.waterReleased.at(0x19).byReach);
     CHECK(r.note.find("): out of the party's reach, letting it go") != std::string::npos);
-    CHECK(UnattackableFightLetGo(r, f) && WaterReleasedFight(r, f));
+    CHECK(UnattackableFightLetGo(r, shape) && WaterReleasedFight(r, shape));
     // R2: the first unit never lost the core's path, and it stands dry: a pause, the suffix naming where the fish stands.
     Facts dry = PoolJoinFacts();
     dry.engagedUnits[0].cannotReach = false;
@@ -5129,13 +5145,18 @@ static void TestStalledReachFightIsLetGo()
     Run r9 = PoolJoinCeilingRun(&plan, shallowLead);
     CHECK(r9.state == State::Paused && r9.waterReleased.empty());
     CHECK(r9.note.find("kept on by entry 4811") != std::string::npos);
-    // R10: evading home is the same proof as the core's cannot-reach.
-    Facts flees = PoolJoinFacts();
-    flees.engagedUnits[0].cannotReach = false;
-    flees.engagedUnits[0].evading = true;
-    Run r10 = PoolJoinCeilingRun(&plan, flees);
-    CHECK(r10.state == State::Running && r10.waterReleased.size() == 2 && r10.waterReleased.at(1).byReach);
-    CHECK(r10.note.find("): out of the party's reach, letting it go") != std::string::npos);
+    // R10: evading home is the same proof as the core's cannot-reach. The flag lasts the run home (EnterEvadeMode clears it
+    // with the combat), so the row seeds the watch the decision reads instead of ticking a flag for a whole fight.
+    UnitFact runner = DeepUnit(7, 4811, -29.0f); // dry, at the lead bot's feet
+    runner.evading = true;                       // no path: it went home
+    runner.health = runner.maxHealth = 100;
+    Facts flees = DeepFightFacts(-29.9f);
+    flees.engagedUnits = {runner};
+    Run r10 = WaterCeilingRun(&plan);
+    r10.fightHp[7].lastHealth = 100;
+    r10.fightHp[7].reachOut = true;
+    r10.fightHp[7].reachOutAt = r10.fightHpMs - kFightProgressWindowMs;
+    CHECK(WaterReleaseBegin(r10, flees) && r10.waterReleased.at(7).byReach);
     // R11: a member in the water keeps the fight on a unit under the surface beyond the surface band (that member can swim
     // down to it), so the stalled path is the surface band's alone.
     Facts under = PoolJoinFacts();
@@ -5189,6 +5210,76 @@ static void TestStalledReachFightIsLetGo()
     backDry.engagedUnits = {standing};
     CHECK(std::string(WaterReleaseRevoked(diveRec, WaterUnitNowOf(backDry, standing, &wetted))) ==
         "it is in the party's reach again");
+    // R15 (Codex r1 high): the surface band is two-sided. A unit under the surface beyond the band is the liquid way's (and
+    // with a member in the water not out of reach at all), not the stalled way's: a deep stretch never accumulates the
+    // stalled clock, and a byReach record revokes when its unit goes back under the surface beside a swimming member.
+    Facts deepFish = PoolJoinFacts();
+    deepFish.engagedUnits = {PoolThreshfin()};
+    deepFish.engagedUnits[0].z = -40.0f; // 1.6 yd under the surface at -38.4
+    CHECK(!UnitStalledOutOfReach(deepFish, deepFish.engagedUnits[0]));
+    Facts bandFish = PoolJoinFacts();
+    bandFish.engagedUnits = {PoolThreshfin()};
+    bandFish.engagedUnits[0].z = -38.6f; // 0.2 yd under the surface: at it
+    CHECK(UnitStalledOutOfReach(bandFish, bandFish.engagedUnits[0]));
+    Run::WaterRelease fishRec = WaterRecOf(deepFish.engagedUnits[0]);
+    fishRec.byReach = true;
+    Run wetRun = Start(&plan);
+    CHECK(std::string(WaterReleaseRevoked(fishRec, WaterUnitNowOf(deepFish, deepFish.engagedUnits[0], &wetRun))) ==
+        "it is in the party's reach again");
+    // The fish's clock: a long deep stretch (no credit), one surface tick (a clock one tick old), back down: no release.
+    Run surfacing = Start(&plan);
+    surfacing.fighting = true;
+    surfacing.fightMs = kFightCapMs + 1000;
+    surfacing.fightHpMs = kFightProgressWindowMs + 1000;
+    for (int i = 0; i < 10; ++i)
+        FightProgressTick(surfacing, deepFish, kTickMs);
+    CHECK(!surfacing.fightHp.at(0x19).reachOut);
+    FightProgressTick(surfacing, bandFish, kTickMs);
+    CHECK(surfacing.fightHp.at(0x19).reachOut && surfacing.fightHp.at(0x19).reachOutAt == surfacing.fightHpMs);
+    CHECK(!WaterReleaseBegin(surfacing, bandFish));
+    CHECK(std::string(WaterReleaseWhyNot(surfacing, bandFish, nullptr)) ==
+        "a unit has not been out of the party's reach for the whole window");
+    // R16 (Codex r1 medium): the reach clock starts on a unit's first read, not the next one.
+    // (a) A fish first read at 121 s and out of reach ever since is released on the 181 s tick, not paused a second short.
+    Run born = Start(&plan);
+    UnitFact add = PoolThreshfin();
+    add.guid = 0x2a;
+    add.entry = 4809;
+    Facts withAdd = PoolJoinFacts();
+    withAdd.engagedUnits = {add};
+    for (int i = 0; i < 114; ++i)
+        Tick(born, withAdd); // the last add of the fight, killed at 114 s (older than the window at the ceiling)
+    Facts empty = PoolJoinFacts();
+    empty.engagedUnits.clear();
+    for (int i = 0; i < 6; ++i)
+        Tick(born, empty);
+    for (int i = 0; i < 61 && born.state == State::Running; ++i)
+        Tick(born, bandFish); // its first read at 121 s
+    CHECK(born.state == State::Running && !born.ceilingPaused);
+    CHECK(born.waterReleased.size() == 1 && born.waterReleased.at(0x19).byReach);
+    // (b) The exact marks of that clock: the whole window is owed, and a read at exactly the window passes.
+    UnitFact stuck = DeepUnit(7, 4811, -29.0f);
+    stuck.cannotReach = true;
+    stuck.health = stuck.maxHealth = 100;
+    Facts stuckFacts = DeepFightFacts(-29.9f);
+    stuckFacts.engagedUnits = {stuck};
+    for (std::uint32_t elapsed : {kFightProgressWindowMs - 1000, kFightProgressWindowMs, kFightProgressWindowMs + 1000})
+    {
+        Run at = WaterCeilingRun(&plan);
+        at.fightHp[7].lastHealth = 100;
+        at.fightHp[7].reachOut = true;
+        at.fightHp[7].reachOutAt = at.fightHpMs - elapsed;
+        CHECK(WaterReleaseBegin(at, stuckFacts) == (elapsed >= kFightProgressWindowMs));
+    }
+    // (c) A unit's first read that finds it out of reach starts its clock; after a gap, its first read again does.
+    Run bornMark = Start(&plan);
+    bornMark.fightHpMs = 121000;
+    FightProgressTick(bornMark, stuckFacts, kTickMs);
+    CHECK(bornMark.fightHp.at(7).reachOut && bornMark.fightHp.at(7).reachOutAt == bornMark.fightHpMs);
+    FightProgressTick(bornMark, empty, kTickMs);
+    CHECK(!bornMark.fightHp.at(7).inRead);
+    FightProgressTick(bornMark, stuckFacts, kTickMs);
+    CHECK(bornMark.fightHp.at(7).reachOut && bornMark.fightHp.at(7).reachOutAt == bornMark.fightHpMs);
 }
 
 static void TestHopPullLeavesTheDeepUnitsAlone()

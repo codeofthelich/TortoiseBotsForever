@@ -4980,7 +4980,8 @@ struct Run
         std::uint32_t lastHealth = 0;
         // The watch's clock when this unit's current uninterrupted stretch of being read out of the party's reach began
         // (UnitStalledOutOfReach; the stalled-fight release's own window): a unit that reaches, is not out of reach the
-        // same way, lost hp since the last read, or was not in it starts it over.
+        // same way, or lost hp since the last read starts it over at this read, and so does its first read (a join, or the
+        // read after a gap): one already out of reach then is out of reach from that observation on.
         std::uint32_t reachOutAt = 0;
         bool reachOut = false; // ... and it is out of the party's reach on its last read
         bool fell = false;     // it has set a new low in this fight while hittable (at is that time)
@@ -15236,10 +15237,11 @@ inline bool UnitOutOfReachInLiquid(const Facts& f, const UnitFact& u)
     return surface == surface && u.z < surface && BelowPartyReach(f, u, surface);
 }
 
-constexpr float kSurfaceBandYd = 1.5f; // a swimmer at the surface reads up to this far over it
+constexpr float kSurfaceBandYd = 1.5f; // a swimmer at the surface reads up to this far over or under it
 // Out of the party's reach for the stalled-fight release (bfd-s18 step 339): not hurting a party bot from where it stands,
-// and the core's own "cannot reach" or evading, or in or at the surface of a liquid kDeepUnitYd or more under the lead bot.
-// No PartyInTheWater test here: the caller proves the reach by a full window with no hp lost.
+// and the core's own "cannot reach" or evading, or AT the surface of a liquid kDeepUnitYd or more under the lead bot (in the
+// surface band on both sides of it: a unit under the surface beyond the band is the liquid path's, and with a member in the
+// water it can be swum down to). No PartyInTheWater test here: the caller proves the reach by a full window with no hp lost.
 inline bool UnitStalledOutOfReach(const Facts& f, const UnitFact& u)
 {
     if (u.reachesTarget || !u.maxHealth)
@@ -15249,7 +15251,7 @@ inline bool UnitStalledOutOfReach(const Facts& f, const UnitFact& u)
     if (!f.pointLiquidSurfaceZ || !(u.z < f.leadZ - kDeepUnitYd))
         return false;
     float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
-    return surface == surface && u.z <= surface + kSurfaceBandYd;
+    return surface == surface && u.z >= surface - kSurfaceBandYd && u.z <= surface + kSurfaceBandYd;
 }
 
 // Facts::hopUnits without the units deep under the water (UnitDeepUnderWater): a walk's hop pull never pulls them.
@@ -36577,9 +36579,11 @@ inline const char* WaterReleaseRevoked(const Run::WaterRelease& rec, const Water
 {
     if (now.reachesTarget)
         return "it is within reach of the party";
-    // A unit that reached the release one way and now stands out of reach another way (a swimmer at the surface that drops
-    // under it, one whose core path gave up, a joined fish with a member in the water) is no closer to the party, and the
-    // decision accepts that state, so the release holds; only a unit in none of them came back.
+    // A unit that reached the release one way and now stands out of reach another way (a swimmer that sinks a little under
+    // the surface band, one whose core path gave up, a joined fish with a member in the water) is no closer to the party,
+    // and the decision accepts that state, so the release holds; only a unit in none of them came back. One that goes under
+    // the surface beyond the band is not the stalled way's any more: with a member in the water that member can swim down to
+    // it, and the liquid way is off there (BelowPartyReach), so the release revokes.
     if (!now.stalledOut && !now.joinedUnder && !(now.inLiquid && now.belowLead))
         return "it is in the party's reach again";
     if (!now.maxHealth)
@@ -38861,6 +38865,10 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
                 mark.lastHealth = u.health;
                 mark.hittable = hittable;
                 mark.inRead = true;
+                // The unit's first read starts its reach clock when it is already out of reach: a stretch read from its
+                // first observation owes no second tick (the ceiling's own tick is the last one before the pause).
+                mark.reachOut = UnitStalledOutOfReach(f, u);
+                mark.reachOutAt = now;
                 if (!u.health && hittable)
                     newLow(mark); // seen first at 0 hp: a death in this fight
                 r.fightHp[u.guid] = mark;
@@ -38872,8 +38880,10 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
             if (u.health < mark.lastHealth)
                 mark.seenAt = now; // it lost hp since the last read: it is being fought
             // The stalled release's own clock (UnitStalledOutOfReach): a unit read out of the party's reach the same way,
-            // in the last read and at no lower hp, adds to its stretch; anything else starts it over.
-            if (mark.inRead && u.health >= mark.lastHealth && UnitStalledOutOfReach(f, u))
+            // in the last read and at no lower hp, adds to its stretch; anything else starts it over at this read, also the
+            // first read after a gap or a join.
+            bool const stalled = UnitStalledOutOfReach(f, u);
+            if (mark.inRead && stalled && u.health >= mark.lastHealth)
             {
                 if (!mark.reachOut)
                     mark.reachOutAt = now;
@@ -38881,7 +38891,7 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
             }
             else
             {
-                mark.reachOut = false;
+                mark.reachOut = stalled;
                 mark.reachOutAt = now;
             }
             mark.lastHealth = u.health;
