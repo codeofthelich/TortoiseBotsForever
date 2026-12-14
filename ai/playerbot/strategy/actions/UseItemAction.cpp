@@ -1012,6 +1012,9 @@ bool UseHearthStoneAction::isUseful()
     if (!bot->HasItemCount(6948, 1)) // Hearthstone
         return false;
 
+    if (ai->IsInBotLedBotParty())
+        return false;
+
     uint32 spellId = 8690;
 
     if (!ai->HasActivePlayerMaster() && ai->IsGroupLeader()) //Only hearthstone if entire group can use it.

@@ -674,10 +674,9 @@ bool LootObject::IsLootPossible(Player* bot, char const** why)
 
 // Mirrors the range the server itself enforces when a loot window is requested, so the bot
 // keeps approaching until the server will really open the object instead of standing a few
-// yards off it: creatures use the 3D Player::GetMaxLootDistance rule (Player::SendLoot ->
-// Object::_IsWithinDist with SizeFactor::None), game objects the plain INTERACTION_DISTANCE
-// check. A plain 2D "distance" comparison here once let "can loot" fire (2D <= 5) while
-// "open loot" failed the 3D gate on sloped ground, which re-fired every tick.
+// yards off (or directly above/below) it: creatures use the 3D Player::GetMaxLootDistance rule
+// (Player::SendLoot -> Object::_IsWithinDist with SizeFactor::None), game objects the 3D
+// INTERACTION_DISTANCE check.
 bool LootObject::IsInLootRange(Player* bot)
 {
     if (IsEmpty())
@@ -694,7 +693,7 @@ bool LootObject::IsInLootRange(Player* bot)
         return creature->IsWithinDistInMap(bot, std::max(float(INTERACTION_DISTANCE), reach), true, false, false);
     }
 
-    return sServerFacade.IsDistanceLessOrEqualThan(sServerFacade.GetDistance2d(bot, wo), INTERACTION_DISTANCE);
+    return wo->IsWithinDistInMap(bot, INTERACTION_DISTANCE, true);
 }
 
 void LootObjectStack::NoteApproachFailure(ObjectGuid guid)
@@ -841,7 +840,7 @@ bool LootObjectStack::IsWithinMasterLootRange(LootObject& loot)
     if (!creature || sServerFacade.getDeathState(creature) != CORPSE)
         return true;
 
-    return sServerFacade.IsDistanceLessOrEqualThan(sServerFacade.GetDistance2d(master, creature), sPlayerbotAIConfig.lootDistance);
+    return creature->IsWithinDistInMap(master, sPlayerbotAIConfig.lootDistance, true);
 }
 
 std::vector<LootObject> LootObjectStack::OrderByDistance(float maxDistance)

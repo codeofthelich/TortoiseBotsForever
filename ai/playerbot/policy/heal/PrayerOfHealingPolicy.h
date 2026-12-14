@@ -1,14 +1,14 @@
 #pragma once
 
-// Pure gate for Prayer of Healing. The spell (10961/25316) targets 37 - the
-// caster's party - so it heals the priest's own subgroup only, while the
-// shared "medium aoe heal" value counts the whole raid. Queue it only when
-// enough subgroup members are hurt at once.
+// Pure gate for Prayer of Healing. Forever's spell (25316) has a 40 yd range
+// and heals the target's party within 40 yd of the target; cast on an ally in
+// another raid party it heals that party, not the priest's. Queue it only
+// when enough members of the target's party are hurt inside that reach.
 //
-// Callers count members of the bot's own subgroup (Group::SameSubGroup,
-// the ImbueAction pattern), alive, in world, within 30 yd 2D, at or below
-// medium health; the rule stays testable in
-// tools/test_prayer_of_healing_policy.cpp.
+// Callers count members of the target's subgroup (Group::SameSubGroup, the
+// ImbueAction pattern), alive, on the same map, within 40 yd 2D of the
+// target, at or below medium health (AoeHealReachPolicy.h); the rule stays
+// testable in tools/test_prayer_of_healing_policy.cpp.
 
 namespace ai
 {

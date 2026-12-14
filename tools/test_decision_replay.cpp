@@ -367,6 +367,111 @@ void TestChainNeedsTheGlueDelta()
     CHECK(sawLeadWalkReset);
 }
 
+// The capture records the run tuning each tick read, and a replay applies it before that tick: two ticks of a rest
+// that the shipped 60 s cap would end are recorded under a 300 s cap, replayed from their own record and reproduce;
+// with the `tune` member dropped (a capture from before it existed) the replay uses the shipped cap and ends the rest,
+// so the ticks no longer reproduce.
+void RecordRestTicks(DecisionCapture::Sink& sink, std::uint32_t restCapMs)
+{
+    ai::DungeonPlan plan;
+    ai::BossTacticTable tactics;
+    BuildScenarioPlan(plan, tactics);
+    DecisionCapture::Limits limits;
+    limits.segmentBytes = 1ull << 30;
+    DecisionCapture::Recorder recorder(ScenarioHeader(), limits, sink);
+
+    DungeonRun::RunTuning tuned; // the shipped numbers but for the cap this capture ran under
+    tuned.restCapMs = restCapMs;
+    DungeonRun::SetTuning(tuned);
+    DungeonRun::Run run = DungeonRun::Start(&plan);
+    run.phase = DungeonRun::Phase::Rest;
+    run.phaseMs = 70000; // past the shipped 60 s cap
+    for (std::uint64_t seq = 1; seq <= 2; ++seq)
+    {
+        DungeonRun::Facts facts;
+        facts.total = 5;
+        facts.alive = 5;
+        facts.leadAlive = true;
+        facts.carrier = "Tanky";
+        facts.seen = true;
+        facts.minHealthPct = 40; // under the rest lines: the party is still resting
+        recorder.BeforeTick(run, facts, 1000, kScenarioStartUnixMs + seq * 1000ull);
+        std::string const order = DungeonRun::Tick(run, facts, 1000);
+        recorder.AfterTick(run, order);
+    }
+    recorder.End(kScenarioStartUnixMs + 3000ull, "stopped");
+    DungeonRun::SetTuning(DungeonRun::RunTuning());
+}
+
+void TestRecordedTuningIsReplayed()
+{
+    MemSink tunedSink;
+    RecordRestTicks(tunedSink, 300000);
+    MemSink shippedSink;
+    RecordRestTicks(shippedSink, 60000);
+    Capture capture;
+    Capture shipped;
+    std::string err;
+    CHECK(LoadLines(tunedSink.lines, capture, err));
+    CHECK(LoadLines(shippedSink.lines, shipped, err));
+    CHECK(capture.ticks.size() == 2 && shipped.ticks.size() == 2);
+    CHECK(TickAt(capture, 1).tuningSet);
+    CHECK(TickAt(capture, 1).tuning.restCapMs == 300000);
+    CHECK(TickAt(capture, 1).out.phase == static_cast<int>(DungeonRun::Phase::Rest));
+    // The shipped cap ends that rest on the same tick: the tuning is what the recorded decision rests on.
+    CHECK(TickAt(shipped, 1).out.phase != TickAt(capture, 1).out.phase ||
+          TickAt(shipped, 1).out.order != TickAt(capture, 1).out.order ||
+          TickAt(shipped, 1).postRun != TickAt(capture, 1).postRun);
+
+    ExtractOptions options;
+    options.fromSeq = 1;
+    options.toSeq = 2;
+    options.name = "tuned-rest";
+    options.outDir = (gRoot / "base").string();
+    options.segment = "tuned";
+    options.status = "fixed";
+    std::string path;
+    CHECK(Extract(capture, options, path, err));
+
+    Fixture fixture;
+    CHECK(LoadFixture(path, fixture, err));
+    fixture.status = "fixed";
+    fixture.reproduce = "all";
+    Report const report = Replay(fixture);
+    CHECK(report.pass);
+    CHECK(report.failures.empty());
+    for (const TickResult& tick : report.ticks)
+        CHECK(tick.reproduced);
+
+    // The same ticks without the `tune` member: the replay is on the shipped 60 s cap and ends the rest, so neither
+    // tick reproduces.
+    MiniJson::Value root;
+    CHECK(LoadJson(path, root));
+    MiniJson::Value* ticks = nullptr;
+    for (auto& entry : root.obj)
+        if (entry.first == "ticks")
+            ticks = &entry.second;
+    CHECK(ticks && ticks->kind == MiniJson::Value::Array);
+    for (MiniJson::Value& tick : ticks->arr)
+        for (auto entry = tick.obj.begin(); entry != tick.obj.end(); ++entry)
+            if (entry->first == "tune")
+            {
+                tick.obj.erase(entry);
+                break;
+            }
+    CHECK(WriteVariant("tuned-rest-no-tune", root));
+    Fixture bare;
+    CHECK(LoadFixture(Variant("tuned-rest-no-tune").string(), bare, err));
+    bare.status = "fixed";
+    bare.reproduce = "all";
+    Report const untuned = Replay(bare);
+    CHECK(!untuned.pass);
+    bool named = false;
+    for (const std::string& failure : untuned.failures)
+        named = named || failure.find("seq 1 ") != std::string::npos;
+    CHECK(named);
+}
+
 void TestTamperedOrderNamesItsTick()
 {
     MiniJson::Value root;
@@ -727,6 +832,7 @@ int main()
     TestPlanHashMismatch();
     TestUpgrade();
     TestWhy();
+    TestRecordedTuningIsReplayed();
     TestCommittedFixtures();
 
     std::filesystem::remove_all(gRoot);

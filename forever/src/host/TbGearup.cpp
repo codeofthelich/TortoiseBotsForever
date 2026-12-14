@@ -465,6 +465,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         gearup::Context context;
         context.playerClass = target->GetClass();
         context.role = role;
+        context.specTab = specTab;
         context.level = level;
         context.slot = slot;
         context.canDualWield = canDualWield;

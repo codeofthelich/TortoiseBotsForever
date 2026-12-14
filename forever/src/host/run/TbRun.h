@@ -32,7 +32,7 @@ namespace run
 {
 constexpr size_t kEventRing = 1024;   // a 63-minute run overflowed 200 events; `events since=` names the oldest seq kept
 
-// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | hold | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt | skip-refused | too-far-leg | wipe-return-refused | bag-clear | event-hp, and since
+// One entry of a run's event ring (`.tb run events`): kind = start | step | pull | cc | cc-clear | gather-wait | fight-end | hold | rest | death | wipe | revive | pause | resume | done | stop | self-recover | self-recover-stop | off-map | interrupt | skip-refused | too-far-leg | wipe-return-refused | bag-clear | replan | event-hp, and since
 // slice 9 (package C9) open | object | loot | item | clear (a task or a wait step of the plan ended: `unit` = the object's or boss's entry, `why` = what it saw).
 // `step`, `leg` and `unit` are -1 when the event has none (the record then omits the key: an unknown number is never written as a number).
 struct RunEvent
@@ -246,6 +246,10 @@ uint32 AddEvent(RunRec& rec, uint32 nowMs, std::string kind, int32 step = -1, in
 // is written into the ring and the server log like every run event, on the run's current step.
 void NoteTaskEvent(RunRec& rec, uint32 nowMs, char const* kind, int32 unit, std::string const& why);
 
+// `.tb run replan`: the one `replan` event of a run restarted on reloaded plan rows, written on the NEW record at the step it restarted at (its
+// `why` names the change count and the step).
+void NoteReplan(RunRec& rec, uint32 nowMs, int32 step, std::string const& why);
+
 // running | paused | done (the Turtle run's state), or stopped when `stopped` is set.
 std::string StateName(RunRec const& rec);
 
@@ -339,6 +343,18 @@ StartPreflight PreflightStart(ChatHandler* handler, Player* leader, std::string 
 // the command looks it up by the leader's name, the provider by the leader's guid) and the access rule `.tb run` applies to its leader.
 // Null handler = the console, or a script: the player-only rule passes. `code` empty = the verb may act on `rec`.
 bool PreflightRunControl(ChatHandler* handler, RunRec* rec, std::string const& leaderLabel, std::string& code, std::string& detail);
+
+// `.tb run replan` after PreflightRunControl: the run's own reasons not to swap its plan rows and restart it (TbRunReplanPure.h holds the order
+// and the codes: no-run player-led in-combat plan-shared). Empty `code` = may. Nothing is read of the world but the party's fight flags.
+struct ReplanPreflight
+{
+    std::string code;
+    std::string detail;
+    // The leader of another live run (`.tb plan reload`'s unit table is shared): the swap must install the rows already in place, or that run's
+    // packs and wait guards change under it. Empty = no other run is live.
+    std::string unitKeeper;
+};
+ReplanPreflight PreflightReplan(RunRec* rec);
 
 // The `run` record of `.tb run status` (S6) and of the selftest, and the `event` record of `.tb run events`.
 h3::Rec RunRecord(RunRec const& rec, uint32 nowMs);

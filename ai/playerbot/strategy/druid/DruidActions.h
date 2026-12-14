@@ -33,10 +33,10 @@ namespace ai
 		CastRegrowthAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "regrowth") {}
 	};
 
-    class CastHealingTouchAction : public CastHealingSpellAction
+    class CastHealingTouchAction : public CastSelfHealAction
 	{
     public:
-        CastHealingTouchAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "healing touch") {}
+        CastHealingTouchAction(PlayerbotAI* ai) : CastSelfHealAction(ai, "healing touch", 50, HealManaEfficiency::MEDIUM) {}
     };
 
     class CastRejuvenationOnPartyAction : public HealHotPartyMemberAction

@@ -25,6 +25,34 @@ bool CastTemplarsBulwarkAction::isUseful()
     return CastBuffSpellAction::isUseful();
 }
 
+// Divine Shield, Divine Protection and self-cast Lay on Hands apply Forbearance,
+// and the core refuses the next self-cast while it is up (SPELL_FAILED_CASTER_AURASTATE).
+// Stand the row down so the emergency chain falls through to its heal instead of
+// probing a refused cast every tick.
+bool CastLayOnHandsAction::isUseful()
+{
+    if (ai->HasAura("forbearance", bot))
+        return false;
+
+    return CastHealingSpellAction::isUseful();
+}
+
+bool CastDivineShieldAction::isUseful()
+{
+    if (ai->HasAura("forbearance", bot))
+        return false;
+
+    return CastBuffSpellAction::isUseful();
+}
+
+bool CastDivineProtectionAction::isUseful()
+{
+    if (ai->HasAura("forbearance", bot))
+        return false;
+
+    return CastBuffSpellAction::isUseful();
+}
+
 bool CastConsecrationAction::isUseful()
 {
     if (!CastSpellAction::isUseful())

@@ -32,7 +32,7 @@ Warlocks provide sustained Shadow and Fire DPS through curses, damage-over-time 
 - Channels *Drain Life* for self-sustain and *Drain Soul* on dying enemies (at or below 20% health) to harvest shards.
 
 ### Demonology
-- Summons resilient demons, links damage via *Soul Link*, and utilizes *Demonic Sacrifice* in raids.
+- Summons resilient demons, links damage via *Soul Link* (out of combat, and again after a demon is resummoned in a fight), and utilizes *Demonic Sacrifice* in raids.
 - Maintains *Immolate* while casting *Shadow Bolt* fillers. *Corruption* upkeep runs through the shared warlock rotation.
 - Channels *Health Funnel* when the active demon falls below 50% health in combat, provided personal health exceeds 60%.
 - Burns the *Fel Domination* cooldown to summon a replacement demon during combat if the active pet dies (Demonology kit only).

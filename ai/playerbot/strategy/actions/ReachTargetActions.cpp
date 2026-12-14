@@ -553,6 +553,18 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     StandLeashRingUnitsOf(ai, units);
     if (units.empty())
         return false;
+    // The step clock is read and stamped before the point search and its probes: a member whose point is blind or has no landing
+    // under it would otherwise cast the sight ray and read the mmap every engine tick. One attempt per kStandPullWalkBackMs,
+    // found or not.
+    thread_local std::unordered_map<uint64, uint32> lastStep;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    auto const last = lastStep.find(key);
+    if (last != lastStep.end() && now - last->second < kStandPullWalkBackMs)
+        return false;
+    if (lastStep.size() > 4096)
+        lastStep.clear();
+    lastStep[key] = now;
     float ox = 0.0f, oy = 0.0f;
     if (!StandLeashRingStepOutPoint(bot->GetPositionX(), bot->GetPositionY(), units, ox, oy))
         return false;
@@ -568,15 +580,6 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     float const h = 2.0f;   // eye height, the stand checks' own line
     if (!IsInLineOfSightCompat(bot->GetMap(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + h, ox, oy, groundZ + h))
         return false;
-    thread_local std::unordered_map<uint64, uint32> lastStep;
-    uint32 const now = WorldTimer::getMSTime();
-    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
-    auto const last = lastStep.find(key);
-    if (last != lastStep.end() && now - last->second < kStandPullWalkBackMs)
-        return false;
-    if (lastStep.size() > 4096)
-        lastStep.clear();
-    lastStep[key] = now;
     wx = ox;
     wy = oy;
     wz = groundZ;
