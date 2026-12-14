@@ -49436,6 +49436,11 @@ static void TestPatrolStandPullWalksBackToTheStand()
     Facts f = PatrolPullFacts(22.0f);
     f.leadX = -12238.0f;
     CHECK(Tick(r, f) == "move -12250.0 -1497.5 132.8");
+    // A stationary lead bot: the walk advances once a tick, so the 12 s retry comes on the 12th tick after the order,
+    // not twice as fast (the gate's walk and the away regroup must not both advance the same walk).
+    for (int i = 0; i < kWalkRetryMs / kTickMs - 1; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "move -12250.0 -1497.5 132.8");
 }
 
 // The party not formed up while it waits: one gather order at the stand, then the wait goes on without another.
@@ -52336,6 +52341,49 @@ static void TestStandPullAwayRegroupWalksLeadBackToStand()
     CHECK(CountEvents(next, "stand-pull-away-regroup") == 2);
 }
 
+// A spent away wait whose known unit the row pulls while a member is out of gather: PullUnit enters the gather, not a
+// formation wait, so the away regroup must not turn the lead's walk back to the stand into a Phase::Walk that restarts
+// the gather clock every tick (its ceiling and straggler ladder must still progress while the lead stays off the stand).
+static void TestStandPullAwayRegroupLeavesTheKnownUnitsGatherAlone()
+{
+    static constexpr float kStandX = -12250.0f, kStandY = -1497.5f, kStandZ = 132.8f;
+    static constexpr std::uint64_t kAway = 0x3e;
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.leadX = kStandX + 12.0f; // off the stand (more than kHoldReturnYd)
+    f.leadY = kStandY;
+    f.leadZ = kStandZ;
+    f.units.clear();
+    f.standPatrols.clear();
+    f.packClearRepulls = 3;
+    f.standPullPlainFallback = true;
+    f.standPullOwnRead = {kAway};
+    f.standPullOwnAlive = {kAway};
+    f.packNearestLeft = PatrolUnit(68, 11464, 30.0f, kAway);
+    f.packNearestLeft.x = -12236.3f;
+    f.packNearestLeft.y = -1487.0f;
+    f.members = {Mem("Magey", kGatherYd + 5.0f)};
+    f.maxMemberYd = kGatherYd + 5.0f;
+    r.standPullMs = kStandPullWaitMs; // the formation wait is spent: the known unit's pull goes out
+    ScopeStandPullFacts(r, f);
+    std::string order = Tick(r, f);
+    CHECK(order == "move -12238.0 -1497.5 132.8"); // the gather at the lead bot's spot, not a walk back to the stand
+    CHECK(r.phase == Phase::Gather && r.phaseMs == 0);
+    CHECK(CountEvents(r, "stand-pull-away-regroup") == 0);
+    CHECK(r.note.find("pulling 11464") != std::string::npos);
+    order = Tick(r, f);
+    CHECK(order.empty());
+    CHECK(r.phase == Phase::Gather && r.phaseMs == kTickMs);
+    CHECK(CountEvents(r, "stand-pull-away-regroup") == 0);
+    // The gather's clock reaches its ceiling: the still distant member is summoned there, not lost to a reset gather.
+    std::uint32_t ticks = 1;
+    for (; ticks < kGatherCapMs / kTickMs + 2 && r.state == State::Running && order.empty(); ++ticks)
+        order = Tick(r, f);
+    CHECK(order.compare(0, 7, "summon ") == 0);
+    CHECK(r.phase == Phase::Gather);
+}
+
 // #945, Scholomance 897h run A (12-07): the row held at the stand 6 s for another patrol, and the mage walked 14 yd ahead
 // into the room and started the fight. During the hold a member out of the stand is walked back to it (one walk, re-sent
 // only after kRunWalkStallMs); with everyone on the stand the hold sends nothing. Fail-before (8fc0a2565): the hold
@@ -54369,6 +54417,42 @@ static void TestPatrolStandPullStepOffWalkSpendsTheRowsWait()
     CHECK(r.note.find(".bot run resume") != std::string::npos);
 }
 
+// A fight during the step-off walk interrupts it; the original target dies and another own formation stays out of the
+// read. The stale step-off ownership must not suppress the away regroup: the lead walks back to the stand and waits.
+static void TestStandPullAwayRegroupAfterCombatInterruptedStepOff()
+{
+    static constexpr float kStandX = -12250.0f, kStandY = -1497.5f, kStandZ = 132.8f;
+    static constexpr std::uint64_t kAway = 0x200;
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = StepOffStandFacts(false, 6.0f);
+    CHECK(Tick(r, f) == "move -12244.0 -1497.5 132.8");
+    CHECK(r.standStepOffGuid == 9 && r.phase == Phase::Walk);
+    // Combat starts mid-walk (the route bowed 12 yd off the stand) before the pull goes out.
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.leadInCombat = true;
+    fight.leadX = kStandX + 12.0f;
+    fight.leadY = kStandY;
+    fight.leadZ = kStandZ;
+    Tick(r, fight);
+    CHECK(r.fighting);
+    // The fight is over, the original target is dead, another own formation is alive out of the read.
+    Facts away = fight;
+    away.anyInCombat = false;
+    away.leadInCombat = false;
+    away.units.clear();
+    away.standPatrols.clear();
+    away.standPullOwnRead = {100, kAway};
+    away.standPullOwnAlive = {kAway};
+    ScopeStandPullFacts(r, away);
+    CHECK(Tick(r, away) == "move -12250.0 -1497.5 132.8");
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.standStepOffGuid == 0);
+    CHECK(r.note == "patrol pull: back to the stand to wait for " + GuidArg(kAway) + " (12.0 yd off it)");
+    CHECK(CountEvents(r, "stand-pull-away-regroup") == 1);
+}
+
 // #1016 part 3: after the stand pull's pullback the pack is engaged (a unit of it has a party member as its victim) with the tank 25 yd
 // down the ramp: the tank is walked back to the stand and held (the host keeps the hold, StandTankHoldKeeps) until the releases. The
 // walk is not re-sent at once, goes out again after kRunWalkStallMs while the tank is still away, and stops at kStandHoldWalkMax.
@@ -55480,7 +55564,7 @@ static void TestStandPullUnseenPointHoldsAtTheStand()
         // r10: in a fight StandPullAwayWait decides nothing, so the capture keeps no stale reason.
         Facts fight = f;
         fight.anyInCombat = true;
-        CHECK(!StandPullAwayWait(r, fight, kTickMs));
+        CHECK(StandPullAwayWait(r, fight, kTickMs) == StandPullAwayOutcome::None);
         CHECK(r.standPullAwayWhy.empty());
     }
     // Nothing of the pack alive away and nothing listed: the gate's own wait at the stand, never 'pack cleared' unseen;
@@ -78237,6 +78321,7 @@ int main()
     TestPatrolStandPullNeverShootsFromBeyondTheStandBound();
     TestPatrolStandPullWalksBackWhenTheStepOffMovesPastTheBound();
     TestPatrolStandPullStepOffWalkSpendsTheRowsWait();
+    TestStandPullAwayRegroupAfterCombatInterruptedStepOff();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
@@ -78260,6 +78345,7 @@ int main()
     TestStandPullUnseenPointHoldsAtTheStand();
     TestStandPullAwayWaitOwnFormationDecides();
     TestStandPullAwayRegroupWalksLeadBackToStand();
+    TestStandPullAwayRegroupLeavesTheKnownUnitsGatherAlone();
     TestStandPullEscortOfThePicksFormationDoesNotHold();
     TestSkippedBossNamedInDoneNoteAliveElsewhere();
     TestSkippedBossNamedInDoneNotePassedBySpot();

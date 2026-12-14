@@ -16674,9 +16674,27 @@ inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::s
 inline bool StandPullAwayRegroup(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     const PlanStep* const st = StandPullRowStand(r);
-    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !f.leadAlive || r.stragglerGuid ||
-        r.standStepOffGuid)
+    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !f.leadAlive || r.stragglerGuid)
         return false;
+    // A step-off walk is only the row's while it is still the walk under way, for a live unit of this step whose point
+    // the row may still step off to: one a fight interrupted, or whose unit died, leaves nothing to hold this back.
+    if (r.standStepOffGuid && r.standNoLosStep == r.step)
+    {
+        bool currentWalk = r.phase == Phase::Walk;
+        if (currentWalk)
+        {
+            currentWalk = false;
+            for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+                for (const UnitFact& u : *list)
+                    if (u.guid == r.standStepOffGuid && Pullable(r, u) && u.stepOffKnown &&
+                        u.stepOffX == r.walkX && u.stepOffY == r.walkY && u.stepOffZ == r.walkZ &&
+                        ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z) <= kStandPullStepOffYd)
+                        currentWalk = true;
+        }
+        if (currentWalk)
+            return false;
+        r.standStepOffGuid = 0;
+    }
     float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
     if (yd <= kHoldReturnYd)
         return false;
@@ -26657,12 +26675,19 @@ inline void ScopeStandPullFacts(Run& r, Facts& f)
 // spends only a wait that had a unit to pull (DecideStandPull), so the row waits once more on the same bound
 // (Run::standPullAwayExtraMs), a resume included, and only then the clear rules as before (no second pause).
 // Run::standPullAwayWhy keeps what decided, for the decision capture.
-// `order`: the pull's order (null: hold only, as before). True: this tick waits or pulls.
-inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::string* order = nullptr)
+// `order`: the pull's order (null: hold only, as before). Outcome: Wait is the formation wait itself; Other is the row's
+// answer afterwards (a pause or a pull of the known unit, whose gather/way-back/sight rules own the tick).
+enum class StandPullAwayOutcome
+{
+    None,
+    Wait,
+    Other,
+};
+inline StandPullAwayOutcome StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::string* order = nullptr)
 {
     r.standPullAwayWhy.clear(); // what decided this tick only (a fight or another row leaves none)
     if (!StandPullPullRow(r) || f.anyInCombat)
-        return false;
+        return StandPullAwayOutcome::None;
     // A member listed but passed (a pull that drew no fight, #942) is no sign its formation is here: it does not count as
     // listed. Every other member in the read counts, closed or not (out of reach, given up on as residue, not hostile or
     // not attackable): it stands in the read, so its formation is no away formation to wait for.
@@ -26690,7 +26715,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     if (!away)
     {
         r.standPullAwayWhy = why + ": no formation away";
-        return false;
+        return StandPullAwayOutcome::None;
     }
     why += "; " + GuidArg(away) + " away";
     const PlanStep* const s = Current(r);
@@ -26775,11 +26800,11 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
                     (knownOther ? ", is another formation's" : ", has no formation read");
             r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight (" + nearest +
                 "): waiting at the stand for it to come round, at most " + std::to_string(d.waitMs / 1000) + " s more";
-            return true;
+            return StandPullAwayOutcome::Wait;
         }
         r.standPullAwayWhy = why + ": waiting";
         r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";
-        return true;
+        return StandPullAwayOutcome::Wait;
     }
     if (!pullOut)
     {
@@ -26791,15 +26816,15 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             {
                 Pause(r, StandPullCannotShootLine("formation " + GuidArg(away), "it is alive but did not come within sight of the stand in " +
                     std::to_string(StandPullCapMs(r) / 1000) + " s"));
-                return true;
+                return StandPullAwayOutcome::Other;
             }
             Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " is alive but did not come within sight of the stand in " +
                 std::to_string(StandPullCapMs(r) / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
-            return true;
+            return StandPullAwayOutcome::Other;
         }
         // The step answered (or the extra wait ran out): the row's clear rules decide as before.
         r.standPullAwayWhy = why + spentWhy;
-        return false;
+        return StandPullAwayOutcome::None;
     }
     r.standPullAwayWhy = why + (d.verdict == StandPullVerdict::PlainPull ? ": pulling the known unit" : ": waiting");
     // Bounded and spent: the row's pull goes out on the formation's known unit where it walks (no pack cleared with
@@ -26809,7 +26834,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     {
         Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " stayed out of sight of the stand and " +
             std::to_string(f.packClearRepulls) + " pulls of " + what + " did not bring it: pull it, then .bot run resume, or .bot run skip");
-        return true;
+        return StandPullAwayOutcome::Other;
     }
     // A patrol that stayed out of sight for the whole wait is what walks into the party later: unless the plain-pull key is on
     // the run pauses first, once (a resume pulls it where it walks); a kPlanFlagStandPullNoWalk row pauses whatever the key says
@@ -26823,7 +26848,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             ? StandPullCannotShootLine(what, "its formation " + GuidArg(away) + " stayed out of sight of the stand for " + waited + " s")
             : "stand pull: patroller " + what + " never came into shot after " + waited + " s (its formation " + GuidArg(away) +
                 " stayed out of sight of the stand); .bot run resume pulls it as a plain pull, or .bot run skip");
-        return true;
+        return StandPullAwayOutcome::Other;
     }
     UnitFact u = *known;
     u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
@@ -26832,7 +26857,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     auto const before = r.pulls;
     PullUnit(r, f, u, *order, nullptr, false, dt);
     if (r.state != State::Running)
-        return true; // the pull paused the run (the stand cannot see the unit, #1016): its line is the note
+        return StandPullAwayOutcome::Other; // the pull paused the run (the stand cannot see the unit, #1016): its line is the note
     if (r.pulls != before)
     {
         r.residuePullGuid = u.guid;
@@ -26843,7 +26868,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     // never waited on.
     r.note = "patrol pull: the pack's formation " + GuidArg(away) + " did not come within sight of the stand in " +
         std::to_string(r.standPullMs / 1000) + " s: pulling " + what + " where it walks (" + Num(u.distLead) + " yd)";
-    return true;
+    return StandPullAwayOutcome::Other;
 }
 
 // A stand-pull pull row whose own pack is stealthed or invisible is unpullable (Pullable: IsStealthed; Dire Maul West's
@@ -28334,7 +28359,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         {
             Run probe = r;
             std::string probeOrder;
-            awayDue = StandPullAwayWait(probe, f, 0, &probeOrder);
+            awayDue = StandPullAwayWait(probe, f, 0, &probeOrder) != StandPullAwayOutcome::None;
         }
         if (r.stragglerGuid)
             unseenAtStand = true;
@@ -28413,8 +28438,6 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     const UnitFact* pick = PatrolStandPullGate(r, f, s, dt, order, patrolHeld);
     if (patrolHeld)
     {
-        if (StandPullAwayRegroup(r, f, dt, order))
-            return;
         StandPullHoldMembersTick(r, f, order); // #945: the party waits on the stand, nobody ahead in the room
         return;
     }
@@ -28429,9 +28452,11 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     if (unseenAtStand && !pick)
     {
         // Nothing of the pack to pull from the stand, its point out of sight: hold (never 'pack cleared' unseen).
-        if (StandPullAwayWait(r, f, dt, &order))
+        StandPullAwayOutcome const away = StandPullAwayWait(r, f, dt, &order);
+        if (away != StandPullAwayOutcome::None)
         {
-            StandPullAwayRegroup(r, f, dt, order);
+            if (away == StandPullAwayOutcome::Wait)
+                StandPullAwayRegroup(r, f, dt, order);
             return;
         }
         r.standPullMs += dt;
@@ -28690,9 +28715,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             return;
         if (StandPullStealthedPass(r, f))
             return;
-        if (StandPullAwayWait(r, f, dt, &order))
+        StandPullAwayOutcome const away = StandPullAwayWait(r, f, dt, &order);
+        if (away != StandPullAwayOutcome::None)
         {
-            if (StandPullAwayRegroup(r, f, dt, order))
+            if (away == StandPullAwayOutcome::Wait && StandPullAwayRegroup(r, f, dt, order))
                 return;
             StandPullHoldMembersTick(r, f, order); // #945: the wait is at the stand, the party with it
             return;
