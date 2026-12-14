@@ -42991,6 +42991,225 @@ static void TestFledMixedRunnersPauseNamesOnlyTheReadOne()
     CHECK(Has(r.note, "6212 0x0000000000000101 last 8% (fled; let go after 60 s: the map does not find it)"));
 }
 
+// A runner the run let go stays out of the row's pulls while it stands beyond the flee finish's leash: the read lists a
+// unit of the step's own entry that fought here as residue wherever it stands (ClassifyPullRead's foughtThisStep, from
+// Run::stepFoughtGuids), and that pull would drag in the pack it ran to. Inside the leash it is fought as any survivor
+// (the rule StepFightLetGo already holds for the row's own hold). The let-go and the return are the live shape: 10418
+// ran for help, the map did not find it, and it came back with a later pack.
+static void TestLetGoRunnerBeyondTheLeashDrawsNoResiduePull()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {agent};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101));
+    };
+    auto const letGo = [&](Run& r)
+    {
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        after.stepFightUnits = {gone};
+        // A spawn of the row's own unit rows keeps the row open past the let-go (StepPackSpawnHolds, kSpawnHoldMs), so
+        // the runner comes back while the step is still the run's.
+        after.stepPackSpawns = {Spawn(0x201, 6234)};
+        std::string note;
+        for (std::uint32_t ms = kTickMs; ms <= kFledUnreadLetGoMs + kTickMs && note.empty(); ms += kTickMs)
+        {
+            Tick(r, after);
+            CHECK(r.state != State::Paused);
+            if (Has(r.note, "let go: "))
+                note = r.note;
+        }
+        CHECK(!note.empty());
+        CHECK(r.fledLetGo.count(0x101) && r.fledPaused.count(0x101));
+        CHECK(r.step == 0 && r.state == State::Running);
+        after.stepFightUnits.clear(); // the record's lookup no longer resolves the guid: the read lists it only as residue
+        return after;
+    };
+    // Back alive 45 yd from the fight: beyond the leash, no pull and the row is held on its own spawn.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        Facts back = letGo(r);
+        UnitFact runner = Unit(0x101, 6212, 45.0f);
+        runner.x = 45.0f;
+        runner.health = 8;
+        runner.maxHealth = 100;
+        runner.fleeing = true;
+        back.packResidue = {runner};
+        CHECK(!PackResidueOpenUnit(r, back, runner));
+        for (int i = 0; i < 5; ++i)
+        {
+            CHECK(Tick(r, back).compare(0, 9, "pullback ") != 0);
+            CHECK(r.packRepulls == 0);
+        }
+        CHECK(r.step == 0 && r.state == State::Running);
+    }
+    // Back alive 10 yd from the fight: inside the leash it is the row's like any survivor, and the residue pull holds.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        Facts back = letGo(r);
+        UnitFact runner = Unit(0x101, 6212, 10.0f);
+        runner.x = 10.0f;
+        runner.health = 8;
+        runner.maxHealth = 100;
+        runner.fleeing = true;
+        back.packResidue = {runner};
+        CHECK(PackResidueOpenUnit(r, back, runner));
+        std::string order;
+        for (int i = 0; i < 5 && order.empty(); ++i)
+        {
+            std::string const tick = Tick(r, back);
+            if (tick.compare(0, 9, "pullback ") == 0)
+                order = tick;
+        }
+        CHECK(!order.empty() && r.packRepulls == 1);
+        CHECK(r.step == 0 && r.state == State::Running);
+    }
+}
+
+// The let-go clock counts only continuous time the map does not find the runner, and the pause clock only continuous time
+// it is read alive beyond the leash: a runner seen for 29 s and then lost is let go after its own 60 s unread (not at the
+// 31 s that would make 60 with the time it stood in sight), and one lost for 20 s and then seen again pauses after its own
+// 30 s visible (not at the 10 s that would make 30 with the time it was missing).
+static void TestFledRunnerClocksCountTheirOwnTime()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {agent};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101));
+    };
+    auto const seen = [&](float x)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.stepFightRead = true;
+        OwnUnitFact u = Held(0x101, 6212, 8);
+        u.x = x;
+        u.fleeing = true;
+        f.stepFightUnits = {u};
+        return f;
+    };
+    auto const lost = [&]
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        f.stepFightUnits = {gone};
+        return f;
+    };
+    // Sight does not count for the let-go: 29 s visible beyond the leash, then 31 s lost, is 31 s unread, not 60.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        Facts visible = seen(120.0f);
+        for (int i = 0; i < 29; ++i)
+        {
+            Tick(r, visible);
+            CHECK(r.state != State::Paused);
+        }
+        CHECK(r.step == 0 && r.state == State::Running);
+        Facts gone = lost();
+        for (int i = 0; i < 31; ++i)
+        {
+            Tick(r, gone);
+            CHECK(r.state != State::Paused);
+        }
+        CHECK(!r.fledLetGo.count(0x101));
+        CHECK(r.step == 0 && r.state == State::Running);
+        // Its own 60 s unread, out of combat: the row lets it go and clears.
+        std::string note;
+        for (int i = 0; i < 30 && note.empty(); ++i)
+        {
+            Tick(r, gone);
+            if (Has(r.note, "let go: "))
+                note = r.note;
+        }
+        CHECK(Has(note, "6212 8% 0x0000000000000101"));
+        CHECK(r.fledLetGo.count(0x101));
+        for (int i = 0; i < 5 && r.step == 0; ++i)
+            Tick(r, gone);
+        CHECK(r.step == 1 && r.state == State::Running);
+    }
+    // Being lost does not count for the pause: 20 s missing, then the full kFledHoldWaitMs of sight.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        Facts gone = lost();
+        for (int i = 0; i < 20; ++i)
+            Tick(r, gone);
+        CHECK(r.step == 0 && r.state == State::Running && !r.fledLetGo.count(0x101));
+        Facts visible = seen(120.0f);
+        for (int i = 0; i < 29; ++i)
+        {
+            Tick(r, visible);
+            CHECK(r.state != State::Paused);
+        }
+        CHECK(r.step == 0 && r.state == State::Running);
+        Tick(r, visible);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(Has(r.note, "6212 8% 0x0000000000000101") && Has(r.note, "yd from the fight"));
+    }
+}
+
+// A resume reset (ResetStep) keeps the step's runner records: the pause's set (the player went on past the runner, so it
+// must not pause the row again) and the let-go set (the clear note still names a runner let go earlier on the step). Only
+// the wait clocks start over.
+static void TestResumeResetKeepsTheRunnerRecords()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    r.fledPaused.insert(0x101);
+    r.fledLetGo.insert(0x202);
+    r.fledHoldMs[0x101] = 5000;
+    r.fledUnreadMs[0x202] = 5000;
+    ResetStep(r);
+    CHECK(r.fledPaused.count(0x101) && r.fledLetGo.count(0x202));
+    CHECK(r.fledHoldMs.empty() && r.fledUnreadMs.empty());
+}
+
 // Round 8: a row that clears while a unit of its fight record stands alive and unheld says so in its note (the unit and the
 // rule that dropped it), and so does a unit judged not the row's. The 12-06 events said only "pack cleared".
 static void TestClearNoteNamesWhatTheFightRecordLeftAlive()
@@ -77151,6 +77370,9 @@ int main()
     TestFledRunnerLetGoStratholmeGuardsman();
     TestFledRunnerLetGoWaitsForCombatToEnd();
     TestFledMixedRunnersPauseNamesOnlyTheReadOne();
+    TestLetGoRunnerBeyondTheLeashDrawsNoResiduePull();
+    TestFledRunnerClocksCountTheirOwnTime();
+    TestResumeResetKeepsTheRunnerRecords();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();
     TestWalkFloorRestsBeforeAMoveStep();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();
