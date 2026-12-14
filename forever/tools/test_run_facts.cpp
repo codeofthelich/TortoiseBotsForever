@@ -143,6 +143,8 @@ struct Mob
     bool spectator = false; // stands near the pull but never joins the fight: the skipped pack of the same entry
     bool packSpawn = false; // one of the step's own unit rows matched to a spawn: the pack-clear hold reads it
     bool stealthed = false; // carries a stealth or invisibility aura (the gallery Spectres' Greater Invisibility 16380)
+    bool evading = false;   // running home (ObserveCreature: IsInEvadeMode): not attackable, never pulled
+    bool attackable = true; // the party may attack it (IsValidAttackTarget: see UnitFact::attackable)
     bool inCombat = false;  // the creature itself is in combat
     bool spawnLoaded = true; // false: no creature stands on the spawn (its body is gone)
     bool respawnPending = false; // ... and the map says it is waiting to respawn
@@ -307,7 +309,8 @@ public:
             c.ownWaypoint = m.ownWaypoint;
             c.formation = m.formation ? m.formation : m.handle;
             c.fleeing = m.fleeing;
-            c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 17; c.healthPct = m.healthPct;
+            c.evading = m.evading;
+            c.hostile = true; c.attackable = m.attackable; c.normalRank = !m.boss; c.level = 17; c.healthPct = m.healthPct;
             out.push_back(c);
         }
         return out;
@@ -1018,6 +1021,8 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         Mob left;
         left.handle = 5004; left.entry = entry; left.x = w.x + 38.0f; left.y = w.y; left.z = w.z;
         left.packSpawn = true;
+        left.evading = true;      // running home: the away wait must not pull it (StandPullAwayWait holds)
+        left.attackable = false;  // ... and not attackable either
         Mob far;
         far.handle = 5005; far.entry = entry; far.x = w.x + 25.0f; far.y = w.y; far.z = w.z;
         far.ownWaypoint = true; far.packSpawn = true;
@@ -1037,8 +1042,12 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         }
         if (f.stepPackSpawns.size() != 2 || !leftFlag || !patrolRole)
             failures.push_back("pack spawns: a spawn the read lists as Left is flagged, a patrol-role spawn keeps its role");
+        // The read's nearest Left unit (the away wait's own target) keeps the observed eligibility: a unit running home or
+        // not attackable is never pulled (an invalid-target refusal marks a living creature unreachable).
+        else if (f.packNearestLeft.guid != 5004 || !f.packNearestLeft.evading || f.packNearestLeft.attackable)
+            failures.push_back("pack nearest left: the read's evade and attackable flags must carry to StandPullAwayWait");
         else
-            std::printf("pack spawns: Left flag and patrol role read: ok\n");
+            std::printf("pack spawns: Left flag and patrol role read, the nearest left's evade and attackable kept: ok\n");
     }
     // a wait_clear row guards the spawns its radius holds: a guard that walked 20 yd off its spawn (the row's
     // radius is 12) is still read, so the scan reaches past the radius and the row does not advance on a living pack
