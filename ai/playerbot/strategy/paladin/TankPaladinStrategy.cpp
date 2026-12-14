@@ -85,14 +85,7 @@ void TankPaladinStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
             }
         )
     );
-    triggers.push_back(
-        new TriggerNode(
-            "not facing target",
-            {
-                NextAction("set facing", ACTION_NORMAL + 7)
-            }
-        )
-    );
+
     triggers.push_back(
         new TriggerNode(
             "enemy out of melee",
