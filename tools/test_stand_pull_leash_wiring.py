@@ -267,11 +267,10 @@ class ProximityMineWiringTest(unittest.TestCase):
         # spin further down the list still moves the member. The order rule is the pure predicate the plan tests pin in both orders.
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         sensor = body(move, "bool AvoidAoeAction::AvoidTriggerNpc(", "\n}\n")
-        owned = sensor.index("CreatureAuraRingOwnedByLeash(bot->IsInCombat(), PlayerbotAI::IsTank(bot, true), ai::StandLeashHoldsMember(ai, bot))")
+        # The cheap flags come first: the leash read runs only for a member in the fight that is not the tank.
+        owned = sensor.index("bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot)")
         self.assertIn("continue;", sensor[owned:sensor.index("keepoutSource = guid;", owned)])
         self.assertLess(owned, sensor.index("keepoutSource = guid;"))  # passed over, never returned as the hazard
-        policy = (ROOT / "ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h").read_text()
-        self.assertIn("return inCombat && !isTank && leashed;", body(policy, "inline bool CreatureAuraRingOwnedByLeash(", "\n    }\n"))
 
     def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):
         # Codex review of #1083: a melee bot that stepped out must not be chased back into the ring.

@@ -256,8 +256,8 @@ class RunPrekillWiring(unittest.TestCase):
     def test_the_doors_of_the_earlier_rows_are_opened(self):
         body = prekill_body()
         cpp = text("forever/src/host/run/TbRunCommands.cpp")
-        # The rows that open an object before the start (gossip: `door`, open/use_on: `entry`), read before the grids so an
-        # unloaded door is not counted missing.
+        # The rows that open an object before the start (gossip and quest: `door`, open/use_on: `entry`), read before the
+        # grids so an unloaded door is not counted missing.
         self.assertIn("PrekillDoors const doors = PrekillDoorsToOpen(*plan, beforeStep);", body)
         self.assertLess(body.index("PrekillDoorsToOpen(*plan, beforeStep)"), body.index("map->LoadGrid(grid.x, grid.y)"))
         self.assertIn("for (PrekillDoorRow const& door : doors.rows)", body)
@@ -279,9 +279,14 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("row.x = hit->second.x;", fn)
         self.assertIn("row.radius = ai::kPlanDoorSearchYd;", fn)
         self.assertIn("std::uint32_t const entry = openerEntry(step);", fn)
-        self.assertIn("case ai::PlanStepKind::Gossip: return step.door;", fn)
+        self.assertIn("case ai::PlanStepKind::Gossip:\n            case ai::PlanStepKind::Quest: return step.door;", fn)
+        # A quest row's door wants its own `object_state`, and its point is the NPC's (kQuestDoorSearchYd to find the door).
+        self.assertIn("if (step.kind == ai::PlanStepKind::Quest)\n            row.state = step.objectState;", fn)
+        self.assertIn(": step.kind == ai::PlanStepKind::Quest ? ai::kQuestDoorSearchYd : 5.0f;", fn)
         self.assertIn("case ai::PlanStepKind::Open: return step.openProof ? 0 : step.entry;", fn)
         self.assertIn("case ai::PlanStepKind::UseOn: return step.entry;", fn)
+        # A quest row's door is one the run uses: a later row keeps a prekill from opening it.
+        self.assertIn("case ai::PlanStepKind::Gossip:\n        case ai::PlanStepKind::Quest: return step.door;", match)
         # The state is set through the core's GM path on the leader's own instance, and read back.
         self.assertIn("FindGameObjectNear(map, row.entry, row.x, row.y, row.z, row.radius)", body)
         # The wait row's own point is where the object is searched (the gossip row's point is the NPC, far from the door).
