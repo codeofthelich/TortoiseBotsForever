@@ -76,6 +76,18 @@ bool IsTrainer(Creature const* creature);
 bool IsTrainerOf(Creature const* creature, Player const* bot);
 TrainerKind GetTrainerKind(Creature const* creature);
 std::vector<TrainerSpellView> GetTrainerSpells(Creature const* creature);
+// True when the bot already knows what this trainer row gives: the row's spell itself, the player spell a learn-spell
+// row teaches (a skill-step row such as Apprentice First Aid 3279 teaches 3273), or - for a pet ability row - the pet
+// spell its pet knows at that rank or a higher one (the core's "pet knows it or a higher rank" refusal). The trip need,
+// the chooser and the visit all read this one answer.
+bool TrainerRowAlreadyKnown(Player const* bot, uint32_t rowSpellId);
+// A core refusal of one (bot, NPC entry, spell) is remembered for a long while: automatic trips, the passing-trainer
+// services and the visit skip the row instead of replaying the same refusal every time the bot passes the NPC.
+bool TrainerSpellRefusalRemembered(Player const* bot, uint32_t npcEntry, uint32_t spellId);
+// Changes whenever a refusal is remembered, so a per-bot trainer row cache includes it in its state key.
+uint64_t TrainerRefusalRevision();
+// A stable hash of the spells the bot's pet knows (0 without a pet), for the pet trainer row cache state key.
+uint64_t PetSpellKnowledgeStamp(Player const* bot);
 // The bot-side half of the check, without a trainer at hand: may the bot learn this rank now at this
 // discount. CanTeachTrainerSpell adds the creature and calls this, so probe and teach cannot disagree.
 // enforceProfessionPair false only for an explicit player order (a `learn-prof` order, a commanded train): player
