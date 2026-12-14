@@ -571,6 +571,9 @@ bool ChooseRpgTargetAction::TravelJourneyInFlight(PlayerbotAI* ai)
     if (!travelTarget || !travelTarget->IsActive())
         return false;
 
+    if (ai::TbTravelBlocksRpg(travelTarget->IsTbPinned()))
+        return true;
+
     return travelTarget->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK;
 }
 
