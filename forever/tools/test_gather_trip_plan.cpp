@@ -235,6 +235,16 @@ void TestAResultBelongsToWhereItWasAsked()
     CHECK(!T::ResultUsable(true, true, true, 0.0f, -1));        // clock went back
 }
 
+void TestADroppedOrReaskedResultStartsTheBackoff()
+{
+    using T::ProbeStep;
+    CHECK(T::CollectedResultKept(true, false));
+    CHECK(!T::CollectedResultKept(false, false));   // bot left the origin while the search ran
+    CHECK(!T::CollectedResultKept(true, true));     // held, but no point and area keys were read: re-ask
+    CHECK(!T::CollectedResultKept(false, true));
+    CHECK(T::NextProbeStep(false, 0, false, false, 0, T::kGatherProbeBudget, true, true) == ProbeStep::UseAnswer);
+}
+
 void TestASearchBackoffStopsTheTightLoop()
 {
     // A result dropped for walking off the origin (or a stale answer there) waits kGatherSearchBackoffMs before the
@@ -818,6 +828,7 @@ int main()
     TestAnInvalidNearestSpawnDoesNotHideAValidFartherOne();
     TestSpawnPickIsNearestFirstAndBounded();
     TestAResultBelongsToWhereItWasAsked();
+    TestADroppedOrReaskedResultStartsTheBackoff();
     TestASearchBackoffStopsTheTightLoop();
     TestTheReaper();
     TestCollectionIsCheapAndBounded();

@@ -116,7 +116,9 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("if (slot.answeredMs && !OriginStillHolds(bot, slot.origin, slot.requestedMs, nowMs))", need)
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertIn("bool const held = OriginStillHolds(bot, origin, requestedMs, nowMs);", collect)
-        self.assertIn("slot.answeredMs = held && !ReaskAfterAreaFill(answer, areaKeysRead) ? nowMs : 0;", collect)
+        self.assertIn("bool const answerKept = CollectedResultKept(held, ReaskAfterAreaFill(answer, areaKeysRead));", collect)
+        self.assertIn("slot.answeredMs = answerKept ? nowMs : 0;", collect)
+        self.assertIn("slot.retryAfterMs = answerKept ? 0 : nowMs + kGatherSearchBackoffMs;", collect)
         self.assertIn("SweepGatherProbes(nowMs);", need)
         self.assertIn("long long const nowMs = SteadyMs();", need)
         origin = function(HOST, "GatherProbeOrigin OriginOf(Player const* bot)")
