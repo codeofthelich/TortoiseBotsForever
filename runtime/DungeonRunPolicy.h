@@ -4869,6 +4869,11 @@ struct Run
         bool byReach = false;           // it passed by the stalled path of no reach (UnitStalledOutOfReach), not out of reach in the liquid
     };
     std::unordered_map<std::uint64_t, WaterRelease> waterReleased;
+    // The units a water release let go on this step: a released survivor stays out of the row's pulls through the
+    // combat drop and rest after the release record ends, until it returns to the party's reach, genuinely
+    // re-engages, or the step changes.
+    std::unordered_set<std::uint64_t> stepReleased;
+    std::size_t stepReleasedStep = static_cast<std::size_t>(-1);
     // The units whose release was revoked in this combat: none is released again before the combat ends (the revoking
     // read, one hp point lost or a new attacker, would otherwise pass the release's own stall test the same tick).
     std::unordered_set<std::uint64_t> waterRevoked;
@@ -9584,7 +9589,13 @@ inline void NextStep(Run& r, const std::string& note)
     r.unreachableMovePaused = false;
     ClearApproachStand(r);
     std::string full = note;
+    std::size_t const prevStep = r.step;
     r.step = StepAfter(r, full);
+    if (r.step != prevStep)
+    {
+        r.stepReleased.clear();
+        r.stepReleasedStep = r.step;
+    }
     // #1013: the resume's live gate belongs to the first move after it; a run that goes on to a pull, a boss or a hold has used it up.
     // The gate is for the first move that walks: a move the party already stood on (a wipe return's landing) hands it to the next move row;
     // any other step done, or a run that goes on to a pull, a boss or a hold, has used it up.
@@ -27660,17 +27671,21 @@ inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
     return !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
 }
 
-inline bool StalledReleaseHolds(const Run& r, const Facts& f, const OwnUnitFact& u); // defined below (the release's stalled way)
+inline bool WaterReleasedOutOfReach(const Run& r, const Facts& f, const UnitFact& u);
+inline bool WaterReleasedOutOfReach(const Run& r, const Facts& f, const OwnUnitFact& u);
 
-// Whether a record unit holds the row: read alive and still the row's, or out of the lookup after it ran. A unit out of
-// the party's reach holds nothing while the release that let it go stands (JoinedUnitUnderWater for the joined fish under
-// the shallow margin, StalledReleaseHolds for the one at the surface): the run walks out on it as on a deep one instead of
-// pausing a fight nobody can win, and instead of pulling again the unit its own release just let go.
+// Whether a record unit holds the row: read alive and still the row's, or out of the lookup after it ran. A unit whose
+// water release still stands holds nothing while the release does (the active record in combat, or a survivor let go
+// this step through a combat drop and rest); a joined fish under the shallow margin also holds nothing out of combat.
+// In combat a revoked release counts the unit as engaged again, so the row's fight does not walk out on it while it is
+// still being fought.
 inline bool StepFightRecordHolds(Run const& r, Facts const& f, OwnUnitFact const& u)
 {
     if (StepFightUnitHolds(r, u))
     {
-        if (JoinedUnitUnderWater(r, f, u) || StalledReleaseHolds(r, f, u))
+        if (WaterReleasedOutOfReach(r, f, u))
+            return false;
+        if (!f.anyInCombat && JoinedUnitUnderWater(r, f, u))
             return false;
         return !StepFightLetGo(r, f, u);
     }
@@ -27878,8 +27893,8 @@ inline std::string FightRecordNote(Run const& r, Facts const& f)
             : FightRecordIgnoresEntry(u.entry) ? "a summon the row never waits for"
             : r.passed.count(u.guid) ? "passed"
             : r.unreachable.count(u.guid) ? "unreachable"
+            : WaterReleasedOutOfReach(r, f, u) ? "out of the party's reach at the water's surface (released)"
             : JoinedUnitUnderWater(r, f, u) ? "a joined unit out of reach under the water"
-            : StalledReleaseHolds(r, f, u) ? "out of the party's reach at the water's surface (released)"
             : "left for the step";
         if (list.size() < 200)
             list += (list.empty() ? "" : ", ") + std::to_string(u.entry) + " " + GuidArg(u.guid) + " " +
@@ -28010,9 +28025,9 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
         if (!StepFightUnitHolds(r, u) || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
             continue;
         // A joined unit out of reach under the water is no re-pull's target (#1265): the pull would send the tank
-        // swimming at a fish nobody can hit. A unit the release let go at the surface is the same (#1248: the stalled
-        // way's record): pulling it again is the fight the release just ended.
-        if (JoinedUnitUnderWater(r, f, u) || StalledReleaseHolds(r, f, u))
+        // swimming at a fish nobody can hit. A unit whose water release still stands (or a survivor let go this step
+        // through a rest) is the same: pulling it again is the fight the release just ended.
+        if (WaterReleasedOutOfReach(r, f, u) || JoinedUnitUnderWater(r, f, u))
             continue;
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
         if (!pick || yd < best)
@@ -36618,25 +36633,163 @@ inline bool WaterReleasedUnit(const Run& r, const Facts& f, const UnitFact& u)
     return it != r.waterReleased.end() && !WaterReleaseRevoked(it->second, WaterUnitNowOf(f, u, &r));
 }
 
-// A unit the water release let go the stalled way (Run::WaterRelease::byReach) whose release still stands: a swimmer inside
-// the surface band of the pool under the lead bot, where JoinedUnitUnderWater's depth margin says nothing (the band is
-// where the release accepts one). Such a unit holds no row as one of its own survivors and is no re-pull's target while the
-// release stands: the let-go grace runs the row on the quiet read with the host's lookup still listing the fish alive
-// (Facts::stepFightUnits), and without this the row pulls it again, the fight the release just ended.
-inline bool StalledReleaseHolds(const Run& r, const Facts& f, const UnitFact& u)
+// A unit's current read stands out of the party's reach in one of the release's ways, whatever path its release took.
+inline bool WaterOutOfReachGeometry(const Facts& f, const UnitFact& u)
 {
-    auto const it = r.waterReleased.find(u.guid);
-    return it != r.waterReleased.end() && it->second.byReach && WaterReleasedUnit(r, f, u);
+    if (u.reachesTarget)
+        return false;
+    if (UnitStalledOutOfReach(f, u))
+        return true;
+    if (!f.pointLiquidSurfaceZ)
+        return false;
+    float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+    if (surface != surface)
+        return false;
+    return (u.z < surface && BelowPartyReach(f, u, surface)) || UnderTheShallowMargin(f, u, surface);
 }
 
-// The same rule for a unit the glue resolved from the step's fight record. Only its engaged read can say whether the
-// release still stands (its reach, hp and attackers); with the combat flags over, the record itself is over too
-// (WaterReleaseTick ends every release).
-inline bool StalledReleaseHolds(const Run& r, const Facts& f, const OwnUnitFact& u)
+inline UnitFact WaterReleaseFactOf(const OwnUnitFact& u)
+{
+    UnitFact fact;
+    fact.guid = u.guid;
+    fact.entry = u.entry;
+    fact.x = u.x;
+    fact.y = u.y;
+    fact.z = u.z;
+    fact.hostile = u.hostile;
+    fact.attackable = u.attackable;
+    fact.health = 1;
+    fact.maxHealth = 1;
+    return fact;
+}
+
+// A unit whose release still stands, or a survivor the water release let go on this step and that stays out of the
+// party's reach after the combat drop ended the record. It holds no row as a survivor and is no re-pull's target.
+inline bool WaterReleasedOutOfReach(const Run& r, const Facts& f, const UnitFact& u)
+{
+    if (WaterReleasedUnit(r, f, u))
+        return true;
+    if (f.anyInCombat || !r.stepReleased.count(u.guid))
+        return false;
+    return WaterOutOfReachGeometry(f, u);
+}
+
+inline bool WaterReleasedOutOfReach(const Run& r, const Facts& f, const OwnUnitFact& u)
 {
     if (const UnitFact* const engaged = EngagedHostile(f, u.guid))
-        return StalledReleaseHolds(r, f, *engaged);
-    return false;
+        return WaterReleasedOutOfReach(r, f, *engaged);
+    if (f.anyInCombat || !r.stepReleased.count(u.guid) || u.state != OwnUnitState::Alive)
+        return false;
+    return WaterOutOfReachGeometry(f, WaterReleaseFactOf(u));
+}
+
+// Keeps the step's released survivors true to this tick's read: the step change clears them; a unit that re-engages
+// without its release standing (or whose release was revoked) leaves at once; out of combat one that is read back within
+// reach leaves, and one still out of reach (or not read this tick) stays.
+inline void WaterReleaseStepTick(Run& r, const Facts& f)
+{
+    if (r.stepReleasedStep != r.step)
+    {
+        r.stepReleased.clear();
+        r.stepReleasedStep = r.step;
+    }
+    if (r.stepReleased.empty())
+        return;
+    for (auto it = r.stepReleased.begin(); it != r.stepReleased.end();)
+    {
+        std::uint64_t const guid = *it;
+        bool const active = [&]()
+        {
+            if (const UnitFact* const engaged = EngagedHostile(f, guid))
+                return f.anyInCombat && WaterReleasedUnit(r, f, *engaged);
+            return false;
+        }();
+        if (f.anyInCombat && EngagedHostile(f, guid))
+        {
+            if (!active)
+            {
+                it = r.stepReleased.erase(it);
+                continue;
+            }
+            ++it;
+            continue;
+        }
+        if (const UnitFact* const engaged = EngagedHostile(f, guid))
+        {
+            if (WaterOutOfReachGeometry(f, *engaged))
+            {
+                ++it;
+                continue;
+            }
+            it = r.stepReleased.erase(it);
+            continue;
+        }
+        bool found = false, dead = false, outOfReach = false;
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers, &f.hopUnits, &f.killFirst})
+        {
+            for (const UnitFact& u : *list)
+                if (u.guid == guid)
+                {
+                    found = true;
+                    outOfReach = WaterOutOfReachGeometry(f, u);
+                    break;
+                }
+            if (found)
+                break;
+        }
+        if (!found)
+            for (const OwnUnitFact& u : f.stepFightUnits)
+                if (u.guid == guid)
+                {
+                    found = true;
+                    if (u.state != OwnUnitState::Alive)
+                        dead = true;
+                    else
+                        outOfReach = WaterOutOfReachGeometry(f, WaterReleaseFactOf(u));
+                    break;
+                }
+        if (found && (dead || !outOfReach))
+            it = r.stepReleased.erase(it);
+        else
+            ++it;
+    }
+}
+
+// The facts of a tick with units the water release let go: the same facts with them marked as unattackable in the
+// lists the ordinary pull rules read (pull selection, pack residue and open-unit counting), so a released unit the
+// row's own scan still lists is not pulled again while the release stands or its survivor stays let go this step.
+// The engaged list and the step's fight record stay whole for the release decision's own validation.
+inline bool WaterReleaseView(const Run& r, const Facts& f, Facts& out)
+{
+    if (r.waterReleased.empty() && r.stepReleased.empty())
+        return false;
+    bool any = false;
+    for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers, &f.hopUnits, &f.killFirst})
+    {
+        for (const UnitFact& u : *list)
+            if (WaterReleasedOutOfReach(r, f, u))
+            {
+                any = true;
+                break;
+            }
+        if (any)
+            break;
+    }
+    if (!any)
+        return false;
+    out = f;
+    auto const mark = [&](std::vector<UnitFact>& units)
+    {
+        for (UnitFact& u : units)
+            if (WaterReleasedOutOfReach(r, f, u))
+                u.attackable = false;
+    };
+    mark(out.units);
+    mark(out.packResidue);
+    mark(out.patrollers);
+    mark(out.hopUnits);
+    mark(out.killFirst);
+    return true;
 }
 
 // Keeps the records true to this tick's read, before anything reads them: the combat over ends them all (a new combat with
@@ -36672,6 +36825,7 @@ inline void WaterReleaseTick(Run& r, const Facts& f)
         if (WaterReleaseRevoked(it->second, WaterUnitNowOf(f, *unit, &r)))
         {
             r.waterRevoked.insert(it->first);
+            r.stepReleased.erase(it->first);
             it = r.waterReleased.erase(it);
             continue;
         }
@@ -36802,11 +36956,12 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
             return "a unit's hp is not read";
         if (r.waterRevoked.count(u.guid))
             return "its release was revoked in this combat";
-        bool const inLiquid = UnitOutOfReachInLiquid(f, u);
+        bool const liquidOut = UnitOutOfReachInLiquid(f, u);
         // A joined unit under the shallow margin (#1265) is out of reach the same way, with its own state: a member in the
         // water does not keep the fight on it (the party stands at the surface and the run never asks a bot to dive).
-        bool const joined = !inLiquid && JoinedUnitUnderWater(r, f, u);
-        if (!inLiquid && !joined)
+        bool const joinedOut = JoinedUnitUnderWater(r, f, u);
+        bool const stalledOut = UnitStalledOutOfReach(f, u);
+        if (!liquidOut && !joinedOut && !stalledOut)
         {
             if (u.reachesTarget)
                 return "a unit can hurt the party";
@@ -36819,23 +36974,24 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
             // that one is the stall window's to prove, and a member can swim to it either way.
             if (surface == surface && u.z < surface - kSurfaceBandYd && PartyInTheWater(f))
                 return "a party member is in the water";
-        }
-        bool const stalledOut = !inLiquid && !joined && UnitStalledOutOfReach(f, u);
-        if (!inLiquid && !joined && !stalledOut)
             return "a unit is not out of reach in the liquid (depth or surface)";
+        }
         auto const mark = r.fightHp.find(u.guid);
         if (mark == r.fightHp.end())
             return "a unit has no watch mark";
-        // Each way out of reach has its own stall window: the liquid and joined ways read when the unit was last out of reach
-        // that way (the watch starts that clock over for both), the stalled way its own reach clock (a unit that just came
-        // within reach has proven nothing yet).
-        if (stalledOut)
-        {
-            if (!mark->second.reachOut || r.fightHpMs - mark->second.reachOutAt < kFightProgressWindowMs)
-                return "a unit has not been out of the party's reach for the whole window";
-        }
-        else if (r.fightHpMs - mark->second.seenAt < kFightProgressWindowMs)
-            return "a unit has not been out of reach in the liquid for the whole window";
+        // Each way out of reach is judged on its own window: the liquid and joined ways read when the unit was last out
+        // of reach that way (the watch starts that clock over for both), the stalled way its own reach clock. Any way
+        // with a complete window releases it, so a surface read jittering across the band between the two ways does
+        // not discard a window already proven.
+        auto const windowOk = [&](std::uint32_t start)
+        { return r.fightHpMs - start >= kFightProgressWindowMs; };
+        bool const liquidOk = liquidOut && windowOk(mark->second.seenAt);
+        bool const joinedOk = joinedOut && windowOk(mark->second.seenAt);
+        bool const stalledOk = stalledOut && mark->second.reachOut && windowOk(mark->second.reachOutAt);
+        if (!liquidOk && !joinedOk && !stalledOk)
+            return liquidOut || joinedOut
+                ? "a unit has not been out of reach in the liquid for the whole window"
+                : "a unit has not been out of the party's reach for the whole window";
         if (u.health < mark->second.lastHealth)
             return "a unit lost hp on this read";
         std::uint32_t const pm =
@@ -36844,9 +37000,9 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
             return "a unit set a new low on this read";
         any = true;
         if (fresh)
-            fresh->push_back({&u, inLiquid ? WaterReleasePath::Liquid
-                    : joined                 ? WaterReleasePath::Joined
-                                             : WaterReleasePath::Stalled});
+            fresh->push_back({&u, liquidOk ? WaterReleasePath::Liquid
+                    : joinedOk                 ? WaterReleasePath::Joined
+                                               : WaterReleasePath::Stalled});
     }
     return any ? nullptr : "every unit is let go already";
 }
@@ -36870,6 +37026,8 @@ inline bool WaterReleaseBegin(Run& r, const Facts& f)
         rec.depthBelowLead = f.leadZ - u->z;
         rec.byReach = pass.path == WaterReleasePath::Stalled;
         r.waterReleased[u->guid] = rec;
+        r.stepReleased.insert(u->guid);
+        r.stepReleasedStep = r.step;
     }
     ++r.waterReleases;
     return true;
@@ -39883,6 +40041,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // reach in the water alone is released: a release revoked on this read counts the fight again on this tick.
     WaterReleaseTick(r, in);
     WaterReleaseBegin(r, in);
+    WaterReleaseStepTick(r, in);
     bool const unattackable = UnattackableGraceTick(r, in, dt);
     Facts quiet;
     // A combat only a respawn nest holds is no fight, at once: the step runs on the same quiet view (NestOnlyCombat),
@@ -39905,7 +40064,8 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     bool const wasUnengaged = r.unengagedFight;
     bool const unengaged = !unattackable && !nestOnly && UnengagedFightTick(r, in);
     bool const firstUnengaged = unengaged && !wasUnengaged;
-    if (unattackable || nestOnly || returnComing || unengaged)
+    bool const quietFlags = unattackable || nestOnly || returnComing || unengaged;
+    if (quietFlags)
     {
         quiet = src;
         quiet.anyInCombat = false;
@@ -39918,7 +40078,10 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     r.ghostRescues.clear(); // this tick's revive+teleports only (the glue carries them out after Tick)
     std::string const dropNote = CombatDropTick(r, in, dt);
     HeldCombatDropTick(r, in, dt);
-    const Facts& f = (unattackable || nestOnly || returnComing || unengaged) ? quiet : src;
+    const Facts& beforeRelease = quietFlags ? quiet : src;
+    Facts releaseView;
+    bool const releaseFiltered = !beforeRelease.anyInCombat && WaterReleaseView(r, beforeRelease, releaseView);
+    const Facts& f = releaseFiltered ? releaseView : beforeRelease;
     // A round boundary follows the fight the party really had, not the quiet view the step rules run on; a stale
     // combat flag older than the same grace the fight rules use is over.
     bool const combatForRounds = in.anyInCombat && !(in.staleCombat && r.staleMs > kStaleCombatGraceMs);

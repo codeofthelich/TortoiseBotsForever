@@ -4667,9 +4667,15 @@ static void TestJoinedFishOutOfReachIsNoRepullTarget()
     f.stepFightUnits = {rec};
     Run r = Start(&plan);
     CHECK(JoinedUnitUnderWater(r, f, fish));
-    CHECK(!StepFightRecordHolds(r, f, f.stepFightUnits[0]));
+    // In combat, without an active release, the engaged joiner counts again: only its release lets the row exit.
+    CHECK(StepFightRecordHolds(r, f, f.stepFightUnits[0]));
     CHECK(StepFightHoldPick(r, f) == nullptr);
-    CHECK(!StepFightHolds(r, f));
+    // Out of combat, the joined unit under the shallow margin holds no row as one of its own survivors.
+    Facts calm = f;
+    calm.anyInCombat = false;
+    calm.leadInCombat = false;
+    CHECK(!StepFightRecordHolds(r, calm, calm.stepFightUnits[0]));
+    CHECK(!StepFightHolds(r, calm));
     // The row's own fish (one of its units) is re-pulled as before, whatever its depth.
     Facts own = f;
     UnitFact ownFish = fish;
@@ -5287,7 +5293,7 @@ static void TestStalledReachFightIsLetGo()
 
 // bfd-s18 step 339: the stalled release lets a fight on a swimmer at the pool's surface go, and on the let-go read the
 // host's lookup still finds that fish alive in the row's own fight record (Facts::stepFightUnits). It must be no
-// re-pull's target and hold no row while its release stands (StalledReleaseHolds), as a joined fish under the shallow
+// re-pull's target and hold no row while its release stands (WaterReleasedOutOfReach), as a joined fish under the shallow
 // margin already is: otherwise the hold pulls the fish the release just let go, and the row never clears.
 static void TestReleasedSurfaceSwimmerIsNoRepullTarget()
 {
@@ -5314,7 +5320,7 @@ static void TestReleasedSurfaceSwimmerIsNoRepullTarget()
     CHECK(UnitStalledOutOfReach(f, fish) && !JoinedUnitUnderWater(r, f, fish));
     r.waterReleased[fish.guid] = WaterRecOf(fish);
     r.waterReleased[fish.guid].byReach = true;
-    CHECK(StalledReleaseHolds(r, f, fish) && StalledReleaseHolds(r, f, record));
+    CHECK(WaterReleasedOutOfReach(r, f, fish) && WaterReleasedOutOfReach(r, f, record));
     CHECK(!StepFightRecordHolds(r, f, record));
     CHECK(StepFightHoldPick(r, f) == nullptr);
     CHECK(!StepFightHolds(r, f));
@@ -5323,13 +5329,13 @@ static void TestReleasedSurfaceSwimmerIsNoRepullTarget()
     UnitFact hitter = fish;
     hitter.reachesTarget = true;
     reaches.engagedUnits = {hitter};
-    CHECK(!StalledReleaseHolds(r, reaches, hitter));
+    CHECK(!WaterReleasedOutOfReach(r, reaches, hitter));
     CHECK(StepFightRecordHolds(r, reaches, record));
     CHECK(StepFightHoldPick(r, reaches) != nullptr);
-    // The exclusion is the stalled way's: the same facts with a liquid record (byReach false) are not this rule's.
+    // The exclusion is the release record's, not the path it passed by: a valid liquid record suppresses the same.
     Run liquid = r;
     liquid.waterReleased[fish.guid].byReach = false;
-    CHECK(!StalledReleaseHolds(liquid, f, fish));
+    CHECK(WaterReleasedOutOfReach(liquid, f, fish));
     // The real release: the ceiling's own tick makes it (byReach) with no pause, and the row's end rule on the let-go
     // read (the quiet view the grace passes to the step) clears the row with the host's record populated instead of
     // pulling the fish again.
@@ -5358,6 +5364,319 @@ static void TestReleasedSurfaceSwimmerIsNoRepullTarget()
     CHECK(!StepFightHoldTick(row, quiet, kTickMs, order));
     CHECK(order.empty());
     CHECK(row.step == 0); // the end rule is the caller's NextStep: this tick only proves it clears
+}
+
+// A revoked release restored the joined unit as engaged: the in-combat row exit must not clear the row (and walk the
+// party out of combat) on damage, a party death or a new attacker after the release.
+static void TestRevokedReleaseKeepsTheInCombatRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40.0f, {4810}), Step(PlanStepKind::Move, 80.0f)};
+    Facts base = DeepFightFacts(-29.9f);
+    UnitFact const fish = SwimmerFish();
+    OwnUnitFact record;
+    record.guid = fish.guid;
+    record.state = OwnUnitState::Alive;
+    record.entry = fish.entry;
+    record.x = fish.x;
+    record.y = fish.y;
+    record.z = fish.z;
+    record.hostile = true;
+    record.attackable = true;
+    record.health = 95;
+    base.engagedUnits = {fish};
+    base.stepFightRead = true;
+    base.stepFightUnits = {record};
+    base.ownFightRead = true;
+    base.ownFightUnits = {{0x101, OwnUnitState::Dead}};
+    Run::WaterRelease const rec = WaterRecOf(fish);
+    auto makeRun = [&]()
+    {
+        Run r = Start(&plan);
+        r.fighting = true;
+        r.fightMs = kFightCapMs + 5000;
+        r.fightHpMs = kFightProgressWindowMs + 1000;
+        r.ownFightSeen = true;
+        r.ownFightStep = r.step;
+        SeedSwimmerMark(r);
+        r.waterReleased[fish.guid] = rec;
+        r.stepReleased.insert(fish.guid);
+        r.stepReleasedStep = r.step;
+        return r;
+    };
+    // An active valid release still lets the row and the fight go.
+    {
+        Run r = makeRun();
+        CHECK(WaterReleasedOutOfReach(r, base, base.stepFightUnits[0]));
+        CHECK(!StepFightRecordHolds(r, base, base.stepFightUnits[0]));
+    }
+    // A revocation after the release restores the engaged unit: the row does not clear or move out on it.
+    for (int what = 0; what < 3; ++what)
+    {
+        Run r = makeRun();
+        UnitFact u = fish;
+        Facts g = base;
+        if (what == 0)
+            u.health = 80; // damage on the fish
+        else if (what == 1)
+            g.dead = 1; // a party member died since the release
+        else
+        {
+            u.partyHits = true;
+            u.partyHitters = {99}; // a new bot or pet started on it
+        }
+        g.engagedUnits = {u};
+        std::string const order = Tick(r, g);
+        CHECK(r.waterReleased.empty() && r.waterRevoked.count(fish.guid) == 1 && r.stepReleased.count(fish.guid) == 0);
+        CHECK(!r.ownFightCleared && r.step == 0);
+        CHECK(order.compare(0, 9, "pullback ") != 0 && order.compare(0, 5, "move ") != 0);
+        CHECK(StepFightRecordHolds(r, g, g.stepFightUnits[0]));
+    }
+}
+
+// A unit the pull row still lists in its own scan (its own target) is filtered out of the quiet view while its
+// release stands, so the ordinary pull selector does not reacquire it on the tick the combat drop goes out.
+static void TestReleasedUnitInRowListIsNotRepulled()
+{
+    DungeonPlan plan;
+    PlanStep pull = Step(PlanStepKind::Pull, -819.39f, -56.72f, -29.63f);
+    pull.entries = {4827};
+    pull.radius = 20.0f;
+    ai::NormalizePlanStep(pull);
+    plan.steps = {pull, Step(PlanStepKind::Move, 80.0f)};
+    Facts f = PoolJoinFacts();
+    UnitFact const fish = PoolThreshfin();
+    f.engagedUnits = {fish};
+    f.units = {fish}; // the pull row's own target
+    f.packResidue = {fish};
+    f.members[0].engaged = {fish};
+    OwnUnitFact record;
+    record.guid = fish.guid;
+    record.state = OwnUnitState::Alive;
+    record.entry = fish.entry;
+    record.x = fish.x;
+    record.y = fish.y;
+    record.z = fish.z;
+    record.hostile = true;
+    record.attackable = true;
+    record.health = 100;
+    f.stepFightRead = true;
+    f.stepFightUnits = {record};
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    Run::HpLow mark;
+    mark.entry = fish.entry;
+    mark.low = 1000;
+    mark.hittable = true;
+    mark.inRead = true;
+    mark.lastHealth = fish.health;
+    mark.reachOut = true;
+    mark.reachOutAt = 0;
+    r.fightHp[fish.guid] = mark;
+    std::string bad;
+    for (int i = 0; i < 20 && r.state == State::Running && r.step == 0; ++i)
+    {
+        std::string const order = Tick(r, f);
+        if (order.compare(0, 9, "pullback ") == 0 || order.compare(0, 5, "pull ") == 0)
+            bad = order;
+    }
+    CHECK(bad.empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+}
+
+// A joined release keeps its survivor and re-pull exclusion when the swimmer changes depth into the surface band
+// during the let-go grace: the protection is keyed on the unit's valid release, not the path it was released by.
+static void TestJoinedReleaseChangingDepthKeepsRepullProtection()
+{
+    DungeonPlan plan;
+    PlanStep pull = Step(PlanStepKind::Pull, -819.39f, -56.72f, -29.63f);
+    pull.entries = {4827};
+    pull.radius = 20.0f;
+    ai::NormalizePlanStep(pull);
+    plan.steps = {pull, Step(PlanStepKind::Move, 80.0f)};
+    auto makeFacts = [&](float fishZ)
+    {
+        Facts f = PoolJoinFacts();
+        UnitFact fish = PoolThreshfin();
+        fish.z = fishZ;
+        f.engagedUnits = {fish};
+        f.members[0].engaged = {fish};
+        OwnUnitFact record;
+        record.guid = fish.guid;
+        record.state = OwnUnitState::Alive;
+        record.entry = fish.entry;
+        record.x = fish.x;
+        record.y = fish.y;
+        record.z = fish.z;
+        record.hostile = true;
+        record.attackable = true;
+        record.health = 100;
+        f.stepFightRead = true;
+        f.stepFightUnits = {record};
+        return f;
+    };
+    Facts deep = makeFacts(-41.0f); // more than 2 yd under the surface: the joined way
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    Run::HpLow mark;
+    mark.entry = 4827;
+    mark.low = 1000;
+    mark.hittable = true;
+    mark.inRead = true;
+    mark.lastHealth = 1000;
+    mark.seenAt = 0;
+    r.fightHp[0x19] = mark;
+    Tick(r, deep);
+    CHECK(r.waterReleased.count(0x19) == 1 && !r.waterReleased.at(0x19).byReach);
+    Facts band = makeFacts(-38.3f); // at the surface band, joined no longer: the stalled way's geometry
+    CHECK(!UnitOutOfReachInLiquid(band, band.engagedUnits[0]) && !JoinedUnitUnderWater(r, band, band.engagedUnits[0]));
+    CHECK(UnitStalledOutOfReach(band, band.engagedUnits[0]));
+    std::string bad;
+    for (int i = 0; i < 14 && r.state == State::Running && r.step == 0; ++i)
+    {
+        std::string const order = Tick(r, band);
+        if (order.compare(0, 9, "pullback ") == 0 || order.compare(0, 5, "pull ") == 0)
+            bad = order;
+    }
+    CHECK(bad.empty());
+    CHECK(r.waterReleased.count(0x19) == 1 && r.step == 1 && r.state == State::Running);
+}
+
+// The release record ends with the combat drop, but a survivor the run already let go stays out of the row's pulls
+// through the pending rest until it returns to reach, re-engages or the step changes.
+static void TestReleasedSurvivorStaysOutThroughDropAndRest()
+{
+    DungeonPlan plan;
+    PlanStep pull = Step(PlanStepKind::Pull, -819.39f, -56.72f, -29.63f);
+    pull.entries = {4827};
+    pull.radius = 20.0f;
+    ai::NormalizePlanStep(pull);
+    plan.steps = {pull, Step(PlanStepKind::Move, 80.0f)};
+    Facts f = PoolJoinFacts();
+    UnitFact const fish = PoolThreshfin();
+    f.engagedUnits = {fish};
+    f.units = {fish};
+    f.members[0].engaged = {fish};
+    OwnUnitFact record;
+    record.guid = fish.guid;
+    record.state = OwnUnitState::Alive;
+    record.entry = fish.entry;
+    record.x = fish.x;
+    record.y = fish.y;
+    record.z = fish.z;
+    record.hostile = true;
+    record.attackable = true;
+    record.health = 100;
+    f.stepFightRead = true;
+    f.stepFightUnits = {record};
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    Run::HpLow mark;
+    mark.entry = fish.entry;
+    mark.low = 1000;
+    mark.hittable = true;
+    mark.inRead = true;
+    mark.lastHealth = fish.health;
+    mark.reachOut = true;
+    mark.reachOutAt = 0;
+    r.fightHp[fish.guid] = mark;
+    Tick(r, f);
+    CHECK(r.waterReleased.count(fish.guid) == 1 && r.stepReleased.count(fish.guid) == 1);
+    Facts calm = f;
+    calm.anyInCombat = false;
+    calm.leadInCombat = false;
+    calm.staleCombat = false;
+    calm.engagedUnits.clear();
+    calm.members[0].inCombat = false;
+    calm.members[0].engaged.clear();
+    calm.minHealerManaPct = 10;
+    std::string const rest = Tick(r, calm);
+    CHECK(rest == "rest" && r.phase == Phase::Rest && r.step == 0);
+    CHECK(r.waterReleased.empty() && r.stepReleased.count(fish.guid) == 1);
+    for (int i = 0; i < 3; ++i)
+    {
+        std::string const order = Tick(r, calm);
+        CHECK(order.compare(0, 9, "pullback ") != 0 && order.compare(0, 5, "pull ") != 0);
+    }
+    Facts done = calm;
+    done.minHealerManaPct = 100;
+    done.minHealthPct = 100;
+    done.minManaPct = 100;
+    std::string bad;
+    for (int i = 0; i < 10 && r.state == State::Running && r.step == 0; ++i)
+    {
+        std::string const order = Tick(r, done);
+        if (order.compare(0, 9, "pullback ") == 0 || order.compare(0, 5, "pull ") == 0)
+            bad = order;
+    }
+    CHECK(bad.empty());
+    CHECK(r.step == 1 && r.state == State::Running);
+    // A survivor read back within the party's reach leaves the step's exclusion.
+    Facts returned = done;
+    UnitFact const onLand = DeepUnit(fish.guid, fish.entry, -29.5f);
+    returned.units = {onLand};
+    returned.engagedUnits.clear();
+    for (OwnUnitFact& u : returned.stepFightUnits)
+    {
+        u.x = onLand.x;
+        u.y = onLand.y;
+        u.z = onLand.z;
+    }
+    Run r2 = r;
+    r2.step = 0;
+    r2.stepReleased.clear();
+    r2.stepReleased.insert(fish.guid);
+    r2.stepReleasedStep = r2.step;
+    WaterReleaseStepTick(r2, returned);
+    CHECK(r2.stepReleased.empty());
+}
+
+// A surface read jittering across the band on the ceiling tick keeps a completed reach window: the liquid and stalled
+// ways are judged on their own clocks, and either complete window releases the unit.
+static void TestSurfaceJitterKeepsTheCompletedReachWindow()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    auto dryFacts = [&](float fishZ)
+    {
+        Facts f = PoolJoinFacts();
+        f.members[1].inWater = false; // a dry party on the ledge
+        UnitFact fish = PoolThreshfin();
+        fish.z = fishZ;
+        f.engagedUnits = {fish};
+        f.members[0].engaged = {fish};
+        return f;
+    };
+    // Above the surface in the band for the whole window, then 0.2 yd below it on the ceiling tick.
+    {
+        Facts above = dryFacts(-38.3f);
+        Run r = Start(&plan);
+        for (int i = 0; i < kFightCapMs / kTickMs; ++i)
+            Tick(r, above);
+        CHECK(r.state == State::Running && r.waterReleased.empty());
+        Facts below = dryFacts(-38.6f);
+        Tick(r, below);
+        CHECK(r.state == State::Running && !r.ceilingPaused);
+        CHECK(r.waterReleased.size() == 1 && r.waterReleased.at(0x19).byReach);
+    }
+    // Below the surface in the band for the whole window, then 0.1 yd above it on the ceiling tick.
+    {
+        Facts below = dryFacts(-38.6f);
+        Run r = Start(&plan);
+        for (int i = 0; i < kFightCapMs / kTickMs; ++i)
+            Tick(r, below);
+        CHECK(r.state == State::Running && r.waterReleased.empty());
+        Facts above = dryFacts(-38.3f);
+        Tick(r, above);
+        CHECK(r.state == State::Running && !r.ceilingPaused);
+        CHECK(r.waterReleased.size() == 1 && r.waterReleased.at(0x19).byReach);
+    }
 }
 
 static void TestHopPullLeavesTheDeepUnitsAlone()
@@ -77601,6 +77920,11 @@ int main()
     TestStalledReachFightIsLetGo();
     TestJoinedFishOutOfReachIsNoRepullTarget();
     TestReleasedSurfaceSwimmerIsNoRepullTarget();
+    TestRevokedReleaseKeepsTheInCombatRow();
+    TestReleasedUnitInRowListIsNotRepulled();
+    TestJoinedReleaseChangingDepthKeepsRepullProtection();
+    TestReleasedSurvivorStaysOutThroughDropAndRest();
+    TestSurfaceJitterKeepsTheCompletedReachWindow();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();
