@@ -41923,7 +41923,9 @@ static void TestWaitClearWalkerPullIsStationary()
     }
     // (g) CODEX r6 HIGH: the walker unloaded between the facts read and the dispatch, so the module refused the pull as an
     // invalid target. The living walker is not left out for the run: no unreachable entry, the pending mark is cleared, the
-    // pull stays spent, and the walker read again is pulled on the next tick (bounded by the row's kWaitWalkerPulls).
+    // walker read again is pulled on the next tick. CODEX r2 MEDIUM: the tank re-vets the walker before its opener, so a
+    // refusal never opened: the pull is refunded and the refusal spends an attempt instead, and repeated refusals end at
+    // kWaitWalkerAttempts rather than using up the row's pulls without a shot.
     {
         DungeonPlan plan = Plan();
         Run r = Start(&plan);
@@ -41937,9 +41939,19 @@ static void TestWaitClearWalkerPullIsStationary()
         CHECK(!r.unreachable.count(0x77) && !r.passed.count(0x77) && !r.neverCame.count(0x77));
         CHECK(r.waitWalkerOutGuid == 0 && r.pullGuid == 0 && r.phase != Phase::AwaitPull);
         CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.waitWalkerPulls == 0 && r.waitWalkerTries == 1);  // no opener: the pull is refunded, the refusal is an attempt
         CHECK(WaitClearSpawnHolds(r, f.waitClearSpawns[0]));      // the guard still holds the wait
         CHECK(Tick(r, f) == "pullback 119 stand");                // read again: pulled again
-        CHECK(r.waitWalkerPulls == 2);
+        CHECK(r.waitWalkerPulls == 1);
+        for (std::uint32_t tries = 2; tries <= kWaitWalkerAttempts; ++tries)
+        {
+            OrderRefused(r, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+            CHECK(r.waitWalkerPulls == 0 && r.waitWalkerTries == tries);
+            if (tries < kWaitWalkerAttempts)
+                CHECK(Tick(r, f) == "pullback 119 stand");
+        }
+        CHECK(Tick(r, f).empty());                       // the attempts are spent: the wait only waits
+        CHECK(r.state == State::Running && r.step == 1);
         // The step's own plain pullback keeps the generic rule: an invalid target is left out.
         Run other = Start(&plan);
         other.pullGuid = 0x55;
@@ -71941,16 +71953,18 @@ static void ThreeFruitlessRounds(Run& r, Facts& f)
     CHECK(!r.fightGraceOn);
 }
 
-// The fourth fight ends with its engaged unit at 20 %: the round waits for the kill and is not counted yet.
+// The fourth fight ends with its engaged unit at 20 %: the round waits for the kill and is not counted yet. The unit is
+// the row's own: a stranger that ends alive at low health and out of the fight's read is a joiner skirmish now, and this
+// test is the grace path's.
 static void FourthRoundWaitsForItsKill(Run& r, Facts& f)
 {
-    UnitFact low = Unit(0x300, 4519, 10);
+    UnitFact low = Unit(0x100, 4511, 5);
     low.hostile = true; low.attackable = true; low.maxHealth = 100; low.health = 20;
     f.anyInCombat = true;
     f.engagedRead = true;
     f.engagedUnits = {low};
     f.ownFightRead = true;
-    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
     Tick(r, f);
     Tick(r, f);
     f.anyInCombat = false;
@@ -71982,7 +71996,7 @@ static void TestAGraceRoundKillHoldsThePullAndResetsTheStreak()
     CHECK(r.fruitlessFights == kFruitlessFights);
     // The delayed kill lands inside the grace: the round is a kill, no fruitless round, and the streak is reset.
     f.ownFightRead = true;
-    f.ownFightUnits = {{0x300, OwnUnitState::Dead}};
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}};
     Tick(r, f);
     CHECK(!r.fightGraceOn);
     CHECK(r.fruitlessFights == 0);
@@ -72089,6 +72103,236 @@ static void TestAJoinerSkirmishHoldsNoPullAndCountsNoRound()
     CHECK(r.state == State::Running && r.step == 0);
     CHECK(r.fruitlessFights == 0);
     CHECK(r.notCleared.empty() && r.unreachable.empty());
+}
+
+// A joiner of the row's fight that is not read running: another entry, engaged with the party, standing at `hpPct`.
+static UnitFact StandingJoiner(std::uint64_t guid, std::uint32_t entry, float yd, std::uint32_t hpPct)
+{
+    UnitFact u = RowPackUnit(guid, entry, yd);
+    u.engaged = true;
+    u.maxHealth = 100;
+    u.health = hpPct;
+    return u;
+}
+
+// maro-full13 step 42: the 8 unit rows of the pull all stand (pack at 964 -380 z -49.6), and every fight end at the
+// step had engaged one new Spewed Larva 13533 that left the MAP at 2-13 % without ever being read fleeing (a new
+// creature every ~16 s, a new handle each fight). A joiner the glue's lookup no longer finds is one that left the
+// fight alive: the fight is a skirmish, no fruitless round, and the row's pull goes out after it.
+static void TestAJoinerThatDespawnsCountsNoRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    std::uint32_t const healths[] = {3, 13, 12, 2, 3};
+    for (int fight = 0; fight < 5; ++fight)
+    {
+        std::uint64_t const guid = 0x6b + fight;
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {StandingJoiner(guid, 13533, 6, healths[fight])};
+        f.ownFightRead = true;
+        f.ownFightUnits = {{guid, OwnUnitState::Alive}};
+        Tick(r, f);
+        Tick(r, f);
+        // It leaves the map and the glue no longer finds it: gone, never a kill.
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        f.ownFightUnits = {{guid, OwnUnitState::Gone}};
+        std::string const endOrder = Tick(r, f);  // the fight ends (its pull may go out on the same tick)
+        std::string const pullOrder = Tick(r, f); // ... or on the next one
+        CHECK(r.state == State::Running);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(!GraceRoundPending(r));
+        CHECK(!r.fleeRoundPending);
+        CHECK(r.fightJoinerOnly);
+        CHECK(endOrder.compare(0, 4, "pull") == 0 || pullOrder.compare(0, 4, "pull") == 0);
+        r.pulls = 0;
+        r.fruitlessPulls = 0;
+        r.pullTries.clear();
+        f.ownFightRead = false;
+        f.ownFightUnits.clear();
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
+}
+
+// The same joiner still on the map at 8 % but in none of the fight-end read's lists: it left the fight alive, so it is
+// a skirmish too.
+static void TestAJoinerThatLeavesAliveLowCountsNoRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    for (int fight = 0; fight < 3; ++fight)
+    {
+        std::uint64_t const guid = 0x6b + fight;
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {StandingJoiner(guid, 13533, 6, 8)};
+        f.ownFightRead = true;
+        f.ownFightUnits = {{guid, OwnUnitState::Alive}};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear(); // it walked out of the fight's read, still alive at 8 %
+        std::string const endOrder = Tick(r, f);
+        std::string const pullOrder = Tick(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(!GraceRoundPending(r));
+        CHECK(!r.fleeRoundPending);
+        CHECK(r.fightJoinerOnly);
+        CHECK(endOrder.compare(0, 4, "pull") == 0 || pullOrder.compare(0, 4, "pull") == 0);
+        r.pulls = 0;
+        r.fruitlessPulls = 0;
+        r.pullTries.clear();
+        f.ownFightRead = false;
+        f.ownFightUnits.clear();
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(r.fruitlessFights == 0);
+}
+
+// A foreign unit above the flee finish's low line that stands through the fight is the loop the count is for: the
+// round counts, and the fight-end record names it as the unit that held the ran test.
+static void TestAForeignUnitThatStoodStillCounts()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6b, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(FightShapeText(r.fightShape).find("joiner test: 13533") != std::string::npos);
+}
+
+// A joiner read evading (leashing home) at 10 % is no runner: the leash loop is exactly what the round count is for,
+// so its fight counts a round.
+static void TestAnEvadingJoinerStillCounts()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    UnitFact evader = StandingJoiner(0x6b, 13533, 6, 10);
+    evader.evading = true;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {evader};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(r.fightGraceOn && GraceRoundPending(r)); // its low-health round waits for a death as today
+    for (std::uint32_t waited = 0; waited + kTickMs < kFightKillGraceMs; waited += kTickMs)
+        Tick(r, f, kTickMs);
+    Tick(r, f, kTickMs);
+    CHECK(r.fruitlessFights == 1);
+}
+
+// A unit of the row's own rows that leaves the map is the row's fight, never a skirmish: its round counts.
+static void TestARowUnitThatDespawnsStillCounts()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x500, 12218, 54, 80)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x500, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.ownFightUnits = {{0x500, OwnUnitState::Gone}};
+    Tick(r, f);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(!GraceRoundPending(r));
+    CHECK(r.fruitlessFights == 1);
+}
+
+// A joiner the game proves dead is a kill: it resets the step's round count as today.
+static void TestAJoinerThatDiesResetsTheCount()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // A foreign unit that stands through one fight: one fruitless round.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6b, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    r.pulls = 0;
+    r.fruitlessPulls = 0;
+    r.pullTries.clear();
+    // The next joiner dies in the fight: the kill clears the count and the step goes on.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6c, 13533, 6, 5)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6c, OwnUnitState::Alive}};
+    Tick(r, f);
+    f.ownFightUnits = {{0x6c, OwnUnitState::Dead}};
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.state == State::Running);
 }
 
 // The same row, but the fights engage a 12218 of the row itself (running at 15 %, out of the finish leash): the
@@ -72631,6 +72875,181 @@ static void TestTheIdleCeilingNamesJoinerSkirmishes()
     Tick(r, f);
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("joiner skirmishes 1 (last: 13533 ran off)") != std::string::npos);
+}
+
+// A skirmish's kill watch is its own: the pull that goes out after it neither settles nor clears it, so a straggler
+// that dies inside the window, after the next pack's fight opened, still resets the step's count.
+static void TestASkirmishWatchOutlivesTheNextFightOpening()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmish's kill resets.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6a, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    r.pulls = 0;
+    r.fruitlessPulls = 0;
+    r.pullTries.clear();
+    // The passing larva runs off at 6 %: a joiner skirmish, no round, and its own watch over the straggler.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6b, 13533, 6, 6)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightJoinerOnly);
+    CHECK(!r.fightGraceOn && !GraceRoundPending(r));
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
+    CHECK(r.fruitlessFights == 1);
+    // The row's pack is engaged before the straggler dies: the opening settles a fight's grace, never the watch.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x500, 12218, 54, 60)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.skirmishWatchOn);
+    // It dies on the next tick, still inside the window: the step's kill, whatever fight takes the tick.
+    f.ownFightUnits = {{0x6b, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(!r.skirmishWatchOn);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 0); // no kill of the fight that took the tick
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// A skirmish's runner the party chases is watched too: its chase opens no round for the skirmish, and the watch does
+// not wait for the chase to end, so a corpse that lands while the chase is on is the step's kill.
+static void TestASkirmishUnderAChaseStillWatchesItsKill()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmish's kill resets.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6a, 4519, 10, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    // A runner at 3 % inside the leash: a joiner skirmish, and the chase's target.
+    UnitFact const runner = RunningJoiner(0x6b, 4442, 20, 3);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.units.push_back(runner); // the fight-end tick still reads it running
+    Tick(r, f);
+    CHECK(r.fightJoinerOnly);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.fleeRoundGuid == 0x6b); // the chase is eligible: the skirmish opens no round for it
+    // The chase goes out though the watch is on: no round of the skirmish waits on it and no pull holds.
+    f.fleeReadGuid = 0x6b;
+    f.fleeReach.clear();
+    CHECK(Tick(r, f) == "attack " + std::to_string(0x6b));
+    CHECK(!r.fleeRoundPending && r.fruitlessFights == 1);
+    // It dies while the chase is on: the watch credits the step's kill.
+    f.ownFightUnits = {{0x6b, OwnUnitState::Dead}};
+    f.units.clear();
+    Tick(r, f);
+    CHECK(!r.skirmishWatchOn);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// Two joiner skirmishes end inside one kill window: the second one's watch is added beside the first one's instead of
+// replacing it, and each guid keeps its own window, so the first skirmish's straggler dying after the second ends is
+// still the step's kill.
+static void TestASecondSkirmishKeepsTheFirstWatch()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // The pack leashes home (evades) after its pull: no second pull is picked, so the idle ticks under the skirmishes
+    // cannot make the row out of reach after its 3 pulls that killed nothing and skip the step the watch belongs to.
+    for (UnitFact& u : f.units)
+        u.evading = true;
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmishes' kills reset.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6a, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    // The first skirmish: a larva runs off at 6 % and its own watch opens.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6b, 13533, 6, 6)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
+    std::uint32_t const firstWatch = r.skirmishWatchSince[0x6b];
+    // A second skirmish ends a few ticks later, inside the first one's window: its stragglers join the watch.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6d, 13534, 7, 4)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}, {0x6d, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.skirmishWatchSince.count(0x6b) == 1);    // kept, never overwritten by the second skirmish
+    CHECK(r.skirmishWatchSince.count(0x6d) == 1);
+    CHECK(r.skirmishWatchSince[0x6b] == firstWatch); // each guid keeps its own clock
+    // The first straggler dies after the second skirmish ended: still the step's kill.
+    f.ownFightUnits = {{0x6b, OwnUnitState::Dead}, {0x6d, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.skirmishWatchSince.count(0x6b) == 0);
+    CHECK(r.skirmishWatchSince.count(0x6d) == 1);
+    // Its own window runs out (the first's opened ten ticks earlier): the watch ends with it.
+    for (int i = 0; i < static_cast<int>(kFightKillGraceMs / kTickMs); ++i)
+        Tick(r, f);
+    CHECK(!r.skirmishWatchOn && r.skirmishWatchSince.empty());
 }
 
 
@@ -80851,6 +81270,12 @@ int main()
     TestAGraceRoundKillHoldsThePullAndResetsTheStreak();
     TestAGraceRoundPausesOnlyAfterTheGraceExpires();
     TestAJoinerSkirmishHoldsNoPullAndCountsNoRound();
+    TestAJoinerThatDespawnsCountsNoRound();
+    TestAJoinerThatLeavesAliveLowCountsNoRound();
+    TestAForeignUnitThatStoodStillCounts();
+    TestAnEvadingJoinerStillCounts();
+    TestARowUnitThatDespawnsStillCounts();
+    TestAJoinerThatDiesResetsTheCount();
     TestARowFightThatRunsStillCountsAndPauses();
     TestAMixedRowAndJoinerFightCountsAsToday();
     TestJoinerSkirmishRestCapsOnAPull();
@@ -80863,6 +81288,9 @@ int main()
     TestARestRowKeepsItsOwnCapWithSkirmishes();
     TestAFullRestRowStillPausesAtItsCapWithSkirmishes();
     TestTheIdleCeilingNamesJoinerSkirmishes();
+    TestASkirmishWatchOutlivesTheNextFightOpening();
+    TestASkirmishUnderAChaseStillWatchesItsKill();
+    TestASecondSkirmishKeepsTheFirstWatch();
     TestADespawnedAliveRowUnitIsNoKill();
     TestAUnitOverTheLowLineHoldsNoGrace();
     TestAKillAtTheFightEndEndsStaleGrace();
