@@ -117,9 +117,11 @@ bool StandPullTankHeld(PlayerbotAI* ai, Player* bot, Unit* target, ai::StandPull
         facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target, sPlayerbotAIConfig.meleeDistance);
     if (ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free)
         return false;
+    // The report names this unit; the run reads it on its own tick, after refreshing the leash's clocks, and pauses only while the
+    // hold still stands there (a unit that came or was hurt since is no stall).
     float stalledYd = 0.0f;
     if (ai::StandPullHoldStallsPull(leash, facts, stalledYd))
-        TortoiseBots::run::NoteStandPullHold(bot, stalledYd);
+        TortoiseBots::run::NoteStandPullHold(bot, target);
     MotionMaster& mm = *bot->GetMotionMaster();
     if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
     {
@@ -395,6 +397,23 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         Unit* const victim = target->GetVictim();
         Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
         reach.targetHitsParty = victimOwner && (victimOwner == bot || bot->IsInSameRaidWith(victimOwner));
+    }
+    // A chase under way is the same walk a new reach would hold: during a release a melee member whose chased unit stands inside
+    // an idle pack's waking range ends that chase here. Its reach is not asked again once it stands in the unit's range, so the
+    // suspension alone would let it follow the pack in. Every other suspension (the lead bot's roam, a sight pull) frees it.
+    if (leash.membersSuspended && leash.suspendedByRelease && reach.melee)
+    {
+        MotionMaster& mm = *bot->GetMotionMaster();
+        Unit* const chased = mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE ? sServerFacade.GetChaseTarget(bot) : nullptr;
+        if (chased && chased->IsInWorld() && chased->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, chased) &&
+            ai::StandPullReleaseChaseHeld(leash, reach.tankFighting, reach.melee,
+                StandPullTargetNearIdlePackRead(ai, bot, chased, sPlayerbotAIConfig.meleeDistance)))
+        {
+            mm.Clear();
+            mm.Clear(MOTION_SLOT_DEFAULT);
+            mm.MoveIdle();
+            return false;
+        }
     }
     if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
         return false;

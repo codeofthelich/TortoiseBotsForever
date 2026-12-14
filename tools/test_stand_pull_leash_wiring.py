@@ -180,7 +180,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
         self.assertLess(helper.index("ai::StandPullTankReach(leash, facts)"),
                         helper.index("ai::StandPullHoldStallsPull(leash, facts, stalledYd)"))
-        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, stalledYd);", helper)
+        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, target);", helper)
         stall = body(POLICY, "inline bool StandPullHoldStallsPull(", "\n    }\n")
         self.assertIn("!l.on || !l.tankReleased || !r.targetNearIdlePack", stall)
         self.assertIn("target <= kStandPullChaseYd", stall)
@@ -196,17 +196,20 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertLess(away.index("if (hurt)"), away.index("if (r.standLeashReleased)"))
         self.assertIn("r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);", away)
         self.assertIn("l.giveUpMs = r.standLeashAwayMs;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n"))
-        # The note only appends to its queue (the map thread never writes the run table); the world tick pauses the run.
-        self.assertIn("void NoteStandPullHold(Player* tank, float yd);", PLAN_H)
-        queue = body(RUN, "void NoteStandPullHold(Player* tank, float yd)")
+        # The note only appends to its queue (the map thread never writes the run table); the world tick puts it on the run and the
+        # run's own tick decides it after refreshing the fight's evidence (test_a_queued_stall_is_decided_on_the_ticks_refreshed_evidence).
+        self.assertIn("void NoteStandPullHold(Player* tank, Unit* target);", PLAN_H)
+        queue = body(RUN, "void NoteStandPullHold(Player* tank, Unit* target)")
         self.assertIn("StandPullHoldNoteMutex()", queue)
+        self.assertIn("note.target = target->GetGUID();", queue)
         self.assertIn("notes.push_back(note);", queue)
         drain = body(RUN, "void DrainStandPullHoldNotes()")
         self.assertIn("rec->run.state != DungeonRun::State::Running || !rec->run.standLeashOn", drain)
         self.assertIn("rec->leader != note.tank && !rec->bound.count(note.tank)", drain)
-        self.assertIn("DungeonRun::Pause(rec->run,", drain)
-        self.assertIn('"held: target stands by an idle pack ("', drain)
-        self.assertIn('" yd off the stand). Pull it away from the pack, then .bot run resume"', drain)
+        self.assertIn("rec->standHoldStall.target = note.target;", drain)
+        act = body(RUN, "bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)")
+        self.assertIn('"held: target stands by an idle pack ("', act)
+        self.assertIn('" yd off the stand). Pull it away from the pack, then .bot run resume"', act)
         update = body(RUN, "void Update(uint32 diffMs)")
         self.assertLess(update.index("DrainInterruptNotes();"), update.index("DrainStandPullHoldNotes();"))
 
@@ -1126,6 +1129,68 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         units = body(REACH, "static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRingUnit>& out)")
         self.assertIn('GetValue<ObjectGuid>("explicit attack target")', units)
         self.assertIn("unit->GetGUID() == explicitTarget", units)
+
+    def test_a_paused_run_ends_the_stand_leash_with_its_fight(self):
+        # r4 review high 1: the policy tick does not run while paused, so nothing ended the kept leash. The paused branch reads the
+        # lead bot and the party's combat and ends it exactly where the running tick would, before any pause watcher.
+        tick = body(RUN, "void TickRun(RunRec& rec, uint32 nowMs)")
+        paused = tick[tick.index("// ---- paused: only the pauses that end by themselves are watched ----"):]
+        call = paused.index("DungeonRun::StandLeashPausedTick(")
+        self.assertLess(paused.index("h3::ReleaseLosPullHold(rec.runId);"), call)
+        self.assertLess(call, paused.index("run.leadOffMapPaused"))
+        self.assertIn("lead && lead->IsInWorld() && !lead->IsBeingTeleported()", paused[:call])
+        self.assertIn("PartyInCombat(rec), dt);", paused[call:call + 400])
+        end = body(RUN_POLICY, "inline void StandLeashPausedTick(", "\n}\n")
+        self.assertIn("if (r.standLeashStep != r.step || !leadAlive)", end)
+        self.assertIn("if (r.standLeashFought)", end)
+        self.assertIn("drop(); // the fight it was armed for is over", end)
+        self.assertIn("r.standLeashWaitMs > kPullNoFightMs", end)
+        # ... and the paused run itself still reads the leash while it stands (StandLeashFor): that is what the paused tick ends.
+        self.assertIn("(r.state != State::Running && r.state != State::Paused)",
+                      body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
+
+    def test_a_queued_stall_is_decided_on_the_ticks_refreshed_evidence(self):
+        # r4 review high 3: the queue no longer pauses; the run's own tick decides the report after the policy refreshed the leash's
+        # clocks with that tick's damage and engaged units.
+        drain = body(RUN, "void DrainStandPullHoldNotes()")
+        self.assertNotIn("DungeonRun::Pause", drain)
+        self.assertIn("rec->standHoldStall.read = true;", drain)
+        self.assertIn("rec->standHoldStall.step = rec->run.step;", drain)
+        self.assertIn("rec->standHoldStall.stepPass = rec->run.stepPass;", drain)
+        tick = body(RUN, "void TickRun(RunRec& rec, uint32 nowMs)")
+        call = tick.index("if (ActOnStandPullHoldStall(rec, facts))")
+        self.assertLess(tick.index("DungeonRun::Tick(run, facts, dt)"), call)
+        self.assertLess(tick.index("DecisionCaptureService::Instance().AfterTick(captureKey, run, order);"), call)
+        self.assertIn("Observe(rec, nowMs, &facts);", tick[call:call + 200])
+        act = body(RUN, "bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)")
+        self.assertLess(act.index("!facts.anyInCombat"), act.index("DungeonRun::StandLeashFor(run)"))
+        self.assertIn("report.step != run.step || report.stepPass != run.stepPass", act)
+        self.assertIn("ai::StandPullHoldStallStill(leash, true, fromStand, fromTank, sPlayerbotAIConfig.meleeDistance)", act)
+        self.assertLess(act.index("ObjectAccessor::GetUnit("), act.index("StandPullHoldStallStill("))
+        self.assertIn("DungeonRun::Pause(run,", act)
+        # The report names the unit the reach held, and the policy's re-read is the stall's own conditions on the tick's numbers.
+        tank = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, target);", tank)
+        still = body(POLICY, "inline bool StandPullHoldStallStill(", "\n    }\n")
+        self.assertIn("l.giveUpMs < kStandPullTankGiveUpMs", still)
+        self.assertIn("targetFromStandYd <= kStandPullChaseYd", still)
+        self.assertIn("tankToTargetYd <= reachYd", still)
+
+    def test_a_release_ends_the_melee_chase_already_under_way(self):
+        # r4 review high 2: the release's hold is asked for a new reach only. The supervision reads the chase itself, before any
+        # walk-back, and ends it where a new walk would be held; every other suspension frees the member.
+        sup = body(REACH, "bool ai::StandPullLeashSupervise(")
+        call = sup.index("ai::StandPullReleaseChaseHeld(leash, reach.tankFighting, reach.melee,")
+        self.assertLess(sup.index('GetValue<Unit*>("current target")'), call)
+        self.assertLess(call, sup.index("StandPullLeashWalkBack(leash, facts, wx, wy, wz)"))
+        chase = sup[call:sup.index("StandPullLeashWalkBack(leash, facts, wx, wy, wz)")]
+        self.assertIn("mm.Clear();", chase)
+        self.assertIn("mm.MoveIdle();", chase)
+        self.assertIn("return false;", chase)
+        self.assertIn("StandPullTargetNearIdlePackRead(ai, bot, chased, sPlayerbotAIConfig.meleeDistance)", chase)
+        held = body(POLICY, "inline bool StandPullReleaseChaseHeld(", "\n    }\n")
+        self.assertIn("l.membersSuspended && l.suspendedByRelease", held)
+        self.assertIn("melee && targetNearIdlePack", held)
 
 
 if __name__ == "__main__":
