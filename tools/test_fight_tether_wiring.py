@@ -6,6 +6,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 REACH_CPP = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
 REACH_H = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/FightTetherPolicy.h").read_text()
@@ -101,8 +102,12 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("DungeonRun::StandLeashFightBack(rec->run)", fn)
         self.assertIn("ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,", fn)
         self.assertIn("rec->run.standHoldReleased", fn)
-        self.assertIn("rec->run.standHoldStep == rec->run.standLeashStep", fn)
+        self.assertIn("sPlayerbotAIConfig.dungeonRunStandPullLeash && rec->run.standHoldStep == rec->run.standLeashStep", fn)
         self.assertIn("DungeonRun::StandLeashTankOnStandSide(rec->run,", fn)
+        # kPlanFlagStandPullFightBack: the member retreat keeps combat state in the fight (placement come: no AI reset)
+        walk = body(RUN_ORDERS, "OrderAnswer DoWalk(")
+        self.assertIn("DungeonRun::StandFightBackRetreatWalk(", walk)
+        self.assertIn("batch.Back().placed =", walk)
 
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")

@@ -54719,7 +54719,10 @@ static void TestStandPullFightBackTankWaitsWhilePartyStands()
     Facts f = DmnEdgeFacts();
     CHECK(Tick(r, f) == "pullback 9");
     Facts fight = DmnEdgeFightFacts(kDmnS2bX + 25.0f, kDmnS2bY); // the healer stays on the firing stand
-    for (int i = 0; i < 3; ++i)
+    // The member retreat runs through the fight: the healer on the firing stand is walked to the fight point.
+    CHECK(Tick(r, fight) == "walk Prist 393.3 324.0 8.2");
+    CHECK(!StandTankHoldKeeps(r));
+    for (int i = 0; i < 2; ++i)
     {
         CHECK(Tick(r, fight).empty());
         CHECK(!StandTankHoldKeeps(r));
@@ -54776,7 +54779,10 @@ static void TestStandPullFightBackTankWaitIsBounded()
     fight.members[1] = DmnMember("Prist", kRX - 2.0f, kRY);
     fight.members[1].healer = true;
     fight.members[1].inCombat = true;
-    for (int i = 0; i < 3; ++i)
+    // The member retreat runs through the fight and walks the healer off the firing stand first.
+    CHECK(Tick(r, fight) == "walk Prist 393.3 324.0 8.2");
+    CHECK(!StandTankHoldKeeps(r));
+    for (int i = 0; i < 2; ++i)
     {
         CHECK(Tick(r, fight).empty());
         CHECK(!StandTankHoldKeeps(r));
@@ -54823,11 +54829,12 @@ static void TestStandLeashFightBackOnlyOnAFightBackRow()
 static void TestStandPullFightBackHealerFreedWhenTheHoldIsReleased()
 {
     DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
-    auto healerToAnchor = [](const Run& run, float tx, float ty, float tz)
+    auto healerToAnchor = [](const Run& run, float tx, float ty, float tz, bool tankHoldEnabled = true)
     {
         ai::StandPullLeash const leash = StandLeashFor(run);
         return ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased, StandLeashFightBack(run),
-            run.standHoldReleased, run.standHoldStep == run.standLeashStep, StandLeashTankOnStandSide(run, tx, ty, tz));
+            run.standHoldReleased, tankHoldEnabled && run.standHoldStep == run.standLeashStep,
+            StandLeashTankOnStandSide(run, tx, ty, tz));
     };
     Facts f = DmnEdgeFacts();
     {
@@ -54873,6 +54880,36 @@ static void TestStandPullFightBackHealerFreedWhenTheHoldIsReleased()
         CHECK(r.standHoldStep == r.standLeashStep);
         CHECK(!healerToAnchor(r, kDmnTX, kDmnTY, kDmnTZ));
     }
+    {
+        // The tank-hold key is off: ArmStandTankHold still records the step indices, but there is no live hold to keep
+        // the healer on the fight point. An injured, unseen tank gets the healer's sight recovery.
+        Run r = Start(&plan, 2);
+        Facts off = DmnEdgeFacts();
+        off.standPullLeash = false;
+        CHECK(Tick(r, off) == "pullback 9");
+        CHECK(r.standHoldStep == r.standLeashStep);
+        Facts hurt = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+        hurt.standPullLeash = false;
+        hurt.members[0].healthPct = 30;
+        Tick(r, hurt);
+        CHECK(!r.standHoldReleased && !r.standHoldEmergency); // no hold ran its releases while the key is off
+        CHECK(!healerToAnchor(r, kDmnTX, kDmnTY, kDmnTZ, false));
+        ai::StandPullLeash const leash = StandLeashFor(r);
+        ai::FightTether t;
+        t.on = true;
+        t.limitYd = ai::kFightTetherYd;
+        ai::FightTetherAnchor(t, true, leash.x, leash.y, leash.z, true, kDmnTX, kDmnTY, kDmnTZ);
+        t.healerToAnchor = healerToAnchor(r, kDmnTX, kDmnTY, kDmnTZ, false);
+        ai::FightTetherMember healer;
+        healer.role = ai::FightTetherRole::Healer;
+        healer.x = kDmnS2bX; healer.y = kDmnS2bY; healer.z = kDmnS2bZ;
+        healer.seesTank = false;
+        CHECK(ai::FightTetherOutside(t, healer));
+        float wx = 0, wy = 0, wz = 0;
+        CHECK(ai::FightTetherWalkBack(t, healer, wx, wy, wz));
+        CHECK(ai::FightTetherDist(wx, wy, wz, kDmnTX, kDmnTY, kDmnTZ) <
+            ai::FightTetherDist(healer.x, healer.y, healer.z, kDmnTX, kDmnTY, kDmnTZ));
+    }
 }
 
 // fu round 2: a tank thrown off the firing stand (Uppercut) out of the healer's sight leaves the stand's side of the fight
@@ -54907,6 +54944,176 @@ static void TestStandPullFightBackHealerWalksForSightWhenTankIsThrownOffTheStand
     CHECK(ai::FightTetherWalkBack(t, healer, wx, wy, wz));
     CHECK(ai::FightTetherDist(wx, wy, wz, thrownX, thrownY, thrownZ) <
         ai::FightTetherDist(healer.x, healer.y, healer.z, thrownX, thrownY, thrownZ));
+}
+
+// kPlanFlagStandPullFightBack: a party returned to the row's fight point (a recovery return, or the fight it just fought
+// there) is within kHoldReturnYd of the firing stand but not on it. The stand's sight can differ from the point's: the
+// tank walks back to the firing stand before the gate judges an out-of-sight patroller, and the next pull goes out there.
+static void TestStandPullFightBackReturnsToTheFiringStandForTheNextPull()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    r.standArrivalOwed = true; // the recovery return arrived at the row's fight point
+    CHECK(WipeReturnStandRowIdx(r) == 0);
+    Facts f = DmnEdgeFacts();
+    f.leadX = kDmnS2bX;
+    f.leadY = kDmnS2bY;
+    f.leadZ = kDmnS2bZ;
+    f.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX - 2.0f, kDmnS2bY)};
+    f.units[0].losLead = false; // visible from the firing stand, not from the fight point
+    f.units[0].patrols = true;
+    CHECK(Tick(r, f) == "move 393.3 320.0 9.9");
+    CHECK(!r.standArrivalOwed);
+    CHECK(r.state == State::Running);
+    // From the firing stand the patroller is in shot: the row's pull goes out.
+    f.leadX = kDmnTX;
+    f.leadY = kDmnTY;
+    f.leadZ = kDmnTZ;
+    f.units[0].losLead = true;
+    f.members = {DmnMember("Tanky", kDmnTX, kDmnTY), DmnMember("Prist", kDmnTX - 2.0f, kDmnTY)};
+    CHECK(Tick(r, f) == "pullback 9");
+}
+
+// kPlanFlagStandPullFightBack: a pack that engages before the member retreat finished still walks the party to the fight
+// point through the fight, keeping combat state (the placement's combat-time behaviour: no AI reset), and a recent gather
+// walk to the firing stand does not suppress the new destination's retry.
+static void TestStandPullFightBackRetreatContinuesInCombat()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    CHECK(Tick(r, f) == "pullback 9");
+    // A pre-pull gather walk to the firing stand went out for Prist just before the pack engaged.
+    r.standHoldWalks["Prist"] = Run::StandHoldWalkSent{r.runMs, kDmnTX, kDmnTY, kDmnTZ};
+    Facts fight = DmnEdgeFightFacts(kDmnS2bX + 25.0f, kDmnS2bY);
+    fight.members = {
+        DmnMember("Tanky", kDmnS2bX + 25.0f, kDmnS2bY),
+        DmnMember("Prist", kDmnTX - 3.0f, kDmnTY),
+        DmnMember("Mage", kDmnTX, kDmnTY + 1.0f),
+        DmnMember("Rogue", kDmnTX + 1.0f, kDmnTY),
+        DmnMember("Hunter", kDmnTX + 2.0f, kDmnTY)};
+    for (MemberFact& m : fight.members)
+        m.inCombat = m.name != "Tanky";
+    fight.members[1].healer = true;
+    CHECK(Tick(r, fight) == "walk Prist 393.3 324.0 8.2");
+    CHECK(r.standFightBackStep == r.step);
+    CHECK(StandFightBackRetreatWalk(r, kDmnS2bX, kDmnS2bY, kDmnS2bZ));
+    std::string const next = Tick(r, fight);
+    CHECK(next.compare(0, 5, "walk ") == 0 && next.find(" 393.3 324.0 8.2") != std::string::npos);
+    CHECK(next.find("Tanky") == std::string::npos);
+}
+
+// kPlanFlagStandPullFightBack: a ranged pull that draws no fight for 25 s times out and retries in the same tick. The
+// expired attempt's hold and leash are cleared before the retry arms a fresh generation and clocks, so the next tick
+// does not drop the new attempt's hold and the fight it opens still gets the tank's walk.
+static void TestStandPullFightBackTimeoutRetryArmsFreshHoldAndLeash()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    // Members already at the fight point: the member retreat takes no tick while the pull waits.
+    f.members = {DmnMember("Tanky", kDmnTX, kDmnTY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+    CHECK(Tick(r, f) == "pullback 9");
+    std::uint32_t const gen = r.standHoldGen;
+    CHECK(r.standHoldStep == r.step && r.standLeashOn && r.standFightBackStep == r.step);
+    std::string retry;
+    int ticks = 0;
+    for (; ticks < 40 && retry.empty(); ++ticks)
+        retry = Tick(r, f);
+    CHECK(retry == "pullback 9");
+    CHECK(ticks == 25);
+    CHECK(r.standHoldGen == gen + 1);
+    CHECK(r.standHoldStep == r.step && r.standLeashOn && r.standLeashStep == r.step && r.standFightBackStep == r.step);
+    // One more quiet tick: the fresh clocks did not clear the retried attempt's hold and leash.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.standHoldStep == r.step && r.standLeashOn && r.standFightBackStep == r.step);
+    CHECK(r.standLeashWaitMs == kTickMs && r.standHoldWaitMs == kTickMs);
+    // The fight it opens still gets its tank hold and walk.
+    Facts fight = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+    fight.members[1].x = kDmnS2bX;
+    fight.members[1].y = kDmnS2bY;
+    CHECK(Tick(r, fight) == "walk Tanky 393.3 324.0 8.2");
+}
+
+// kPlanFlagStandPullFightBack: a coordinate-free rest row is no stand point (IsStandPointStep): it is not the fight point,
+// and the flag falls back to fighting at the firing stand instead of walking to the map origin.
+static void TestStandPullFightBackCoordinateFreeRestIsNoFightPoint()
+{
+    DungeonPlan plan;
+    plan.killFirst = {20134821};
+    PlanStep rest = Step(PlanStepKind::Rest); // 0 0 0: a plain rest, no point
+    rest.flags = ai::kPlanFlagRestFull;
+    rest.leg = 0;
+    PlanStep stand = Step(PlanStepKind::Move, kDmnTX, kDmnTY, kDmnTZ);
+    stand.leg = 0;
+    PlanStep pull = PullStep(kDmnTX + 3.0f, {20134821},
+        ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    pull.leg = 0;
+    pull.radius = 10.0f;
+    plan.steps = {rest, stand, pull};
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(!StandPullFightPoint(r, *Current(r)));
+    CHECK(CountEvents(r, "stand-pull-fight-back") == 1);
+    bool noteOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-fight-back")
+            noteOk = e.why == "stand pull fight-back: no move or rest row before the stand: fighting at the stand";
+    CHECK(noteOk);
+    ai::StandPullLeash const leash = StandLeashFor(r);
+    CHECK(leash.on && leash.x == kDmnTX && leash.y == kDmnTY && leash.z == kDmnTZ);
+    CHECK(WipeReturnStandRowIdx(r) == 1);
+    Facts fight = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+    fight.members[1].x = kDmnTX;
+    fight.members[1].y = kDmnTY;
+    for (int i = 0; i < 3; ++i)
+        CHECK(Tick(r, fight).empty());
+    CHECK(StandTankHoldKeeps(r));
+    for (const Run::EventNote& e : r.runEvents)
+        CHECK(e.why.find("0.0 0.0 0.0") == std::string::npos);
+}
+
+// kPlanFlagStandPullFightBack: the forced departure from the firing stand's side applies to the fight point, not to a
+// keep-out ring's latched intercept. A tank already at its intercept stays home without spending the walk budget.
+static void TestStandPullFightBackTankAtRingInterceptIsHome()
+{
+    ai::CreatureAuraKeepout const& sludge = *ai::FindCreatureAuraKeepout(349, 12222);
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    plan.map = 349;
+    ai::StandLeashRingUnit ring;
+    ring.x = kDmnS2bX;
+    ring.y = kDmnS2bY - 14.0f; // on the firing stand's side of the fight point
+    ring.z = kDmnS2bZ;
+    ring.keepout = sludge.keepoutRadius;
+    std::vector<ai::StandLeashRingUnit> rings = {ring};
+    float ix = 0.0f, iy = 0.0f, iz = 0.0f;
+    CHECK(ai::StandHoldInterceptPoint(kDmnS2bX, kDmnS2bY, kDmnS2bZ, rings, ix, iy, iz));
+    CHECK(StandFightBackAtStand(ix, iy, iz, plan.steps[1], plan.steps[0]));
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    CHECK(Tick(r, f) == "pullback 9");
+    Facts fight = DmnEdgeFightFacts(ix, iy);
+    fight.leadZ = iz;
+    fight.members[0] = DmnMember("Tanky", ix, iy);
+    fight.members[0].z = iz;
+    fight.members[1] = DmnMember("Prist", kDmnS2bX, kDmnS2bY);
+    fight.members[1].healer = true;
+    fight.members[1].inCombat = true;
+    fight.engagedUnits[0].entry = 12222;
+    fight.engagedUnits[0].x = ring.x;
+    fight.engagedUnits[0].y = ring.y;
+    fight.engagedUnits[0].z = ring.z;
+    CHECK(Tick(r, fight).empty());
+    CHECK(r.standHoldInterceptOn && StandTankHoldKeeps(r));
+    CHECK(r.standHoldWalkCount == 0);
+    for (int i = 0; i < 8; ++i)
+    {
+        CHECK(Tick(r, fight).empty());
+        CHECK(StandTankHoldKeeps(r));
+    }
+    CHECK(r.standHoldWalkCount == 0);
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 0);
 }
 
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
@@ -78599,6 +78806,11 @@ int main()
     TestStandLeashFightBackOnlyOnAFightBackRow();
     TestStandPullFightBackHealerFreedWhenTheHoldIsReleased();
     TestStandPullFightBackHealerWalksForSightWhenTankIsThrownOffTheStand();
+    TestStandPullFightBackReturnsToTheFiringStandForTheNextPull();
+    TestStandPullFightBackRetreatContinuesInCombat();
+    TestStandPullFightBackTimeoutRetryArmsFreshHoldAndLeash();
+    TestStandPullFightBackCoordinateFreeRestIsNoFightPoint();
+    TestStandPullFightBackTankAtRingInterceptIsHome();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();

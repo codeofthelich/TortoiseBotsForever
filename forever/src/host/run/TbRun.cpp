@@ -4179,7 +4179,8 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
         ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased), leash.x, leash.y, leash.z,
             facts.leadAlive, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
         out.healerToAnchor = ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,
-            DungeonRun::StandLeashFightBack(rec->run), rec->run.standHoldReleased, rec->run.standHoldStep == rec->run.standLeashStep,
+            DungeonRun::StandLeashFightBack(rec->run), rec->run.standHoldReleased,
+            sPlayerbotAIConfig.dungeonRunStandPullLeash && rec->run.standHoldStep == rec->run.standLeashStep,
             DungeonRun::StandLeashTankOnStandSide(rec->run, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ()));
         return true;
     }
