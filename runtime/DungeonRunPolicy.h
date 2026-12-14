@@ -861,6 +861,15 @@ constexpr float kStandPullPathClearYd = 30.0f;
 // was read longer, and the row then pauses (StandPullWhy::PathNeverClear) instead of waiting the gate's 600 s for a lane
 // that stays put: a live row held 610 s on a patrol that never stepped off and paused anyway (Stratholme step 162).
 constexpr std::uint32_t kStandPullPathHoldMs = 180000;
+// ... and a patrol standing on that way only pauses the wait once it stands there: one merely crossing the way at the tick
+// a hold ends was read as a lane that never clears and paused a row that could have shot a second later. The hold's end
+// buys this long of unbroken standing on the way (or by the step-off point) before the pause.
+constexpr std::uint32_t kStandPullPathStandMs = 25000;
+// A unit of the row's own formation that is running home (evade), stealthed or not attackable yet is waited for on its own
+// clock: the row's whole clock (Run::standPullMs) belongs to the gate's wait for a unit to come to the stand, a resume sets
+// it to the ceiling and a long lap wait passes it, so reading it here paused the row on its first evading read after
+// every resume. Short: it is a unit healing and walking back, not a lane to be cleared.
+constexpr std::uint32_t kStandPullEvadeWaitMs = 30000;
 // A stand-pull row whose stand cannot see the pulled unit (StandPullNoLosCheck): the tank may step off the stand for the sight only this
 // far. A few steps around a corner are the stand pull's design; farther, the shot and the fight happen wherever the tank walked to, in
 // whatever patrol lane runs there, so the run pauses for a plan fix whatever AiPlayerbot.DungeonRunStandPullLosPause says. The run walks
@@ -3546,6 +3555,12 @@ struct Run
     // never a bound.
     std::uint64_t standPullBlockerGuid = 0;
     std::uint32_t standPullBlockerMs = 0;
+    // ... and how long this blocker has stood within kStandPullPathClearYd of the pull's way (or by the step-off point)
+    // without a break (0: not there): only a patrol standing there ends the wait in a pause, never one merely crossing it.
+    std::uint32_t standPullPathMs = 0;
+    // The wait for the row's own unit that is running home or cannot be pulled yet (kStandPullEvadeWaitMs): its own clock,
+    // so a spent gate (a resume) or a long lap wait is no reason to pause on the first such read.
+    std::uint32_t standPullEvadeMs = 0;
     // The gate's ceiling for this step when a patrol's lap wait runs past kStandPullWaitMs (0: kStandPullWaitMs): the wait
     // of 1.2 laps + 10 s of a long loop (StandPullCapMs). Only ever raised within a step, and never once the step answered:
     // a read after the resume must not move the deadline the pause ran out.
@@ -6311,6 +6326,8 @@ inline void ResetStep(Run& r)
         r.standPullOtherMs = 0;
         r.standPullBlockerGuid = 0;
         r.standPullBlockerMs = 0;
+        r.standPullPathMs = 0;
+        r.standPullEvadeMs = 0;
         r.standPullCapMs = 0;
         r.standPullNoWalkAsked = false;
         r.standPullPlainArmed = false;
@@ -23530,6 +23547,8 @@ inline void ResetStandPullHold(Run& r)
     r.standPullOtherMs = 0;
     r.standPullBlockerGuid = 0;
     r.standPullBlockerMs = 0;
+    r.standPullPathMs = 0;
+    r.standPullEvadeMs = 0;
     r.standPullCapMs = 0;
     r.standPullPlainArmed = false;
     r.standPullShotGuid = 0;
@@ -25969,6 +25988,9 @@ struct StandPullWaitFacts
     // Another patrol holding the pull stands on the pull's way (kStandPullPathClearYd of it) or by the step-off point: the
     // release waits for a clear path there, at most to the gate's own ceiling.
     bool blockerNearPath = false;
+    // ... and how long that patrol has stood there without a break (Run::standPullPathMs): a patrol merely crossing the
+    // way at the tick the hold ends is no lane to pause on (kStandPullPathStandMs).
+    std::uint32_t blockerPathMs = 0;
     bool plainFallback = false; // Facts::standPullPlainFallback
     // The target walks no patrol (a unit left to the plain pull for the step): no patroller it never saw can walk into the
     // party later, so the key's pause does not apply to it; a NoWalk row pauses whatever it is.
@@ -26045,6 +26067,10 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
         // Its own hold (no longer than kStandPullPathHoldMs once it stands on the way, StandPullPathHold) is the whole
         // bound: the shot or the plain pull never goes out past a patrol still standing on the way, and waiting the gate's
         // 600 s for a lane that stays put only held a live row 610 s. The row pauses; the player clears the patrol.
+        // A patrol only crossing the way at the hold's end is no lane that stays put: it gets kStandPullPathStandMs more
+        // to step off (a shot or a plain pull goes out the tick it does), then the pause.
+        if (f.blockerPathMs < kStandPullPathStandMs)
+            return done(StandPullVerdict::Wait, StandPullWhy::None);
         return done(StandPullVerdict::Pause, StandPullWhy::PathNeverClear);
     };
     switch (f.sight)
@@ -26142,16 +26168,23 @@ inline OtherPatrolHold StandPullPathHold(OtherPatrolHold h)
 
 // A tick another patrol (`other`) holds a stand-pull row: the row's other-patrol time (the bound of every bounded hold: a
 // pair of patrollers walking side by side is one obstacle), and that patrol's own hold time, kept for the notes only (it
-// starts afresh when another patrol takes over as the blocker) and never read as a bound.
-inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt)
+// starts afresh when another patrol takes over as the blocker) and never read as a bound. `nearPath`: it stands within
+// kStandPullPathClearYd of the pull's way (or by the step-off point) this tick, which runs the standing clock the pause
+// reads (a patrol crossing the way keeps it at a few seconds).
+inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt, bool nearPath = false)
 {
     r.standPullOtherMs += dt;
     if (r.standPullBlockerGuid != other.guid)
     {
         r.standPullBlockerGuid = other.guid;
         r.standPullBlockerMs = 0;
+        r.standPullPathMs = 0;
     }
     r.standPullBlockerMs += dt;
+    if (nearPath)
+        r.standPullPathMs += dt;
+    else
+        r.standPullPathMs = 0;
 }
 
 // The pause line of a bounded blocker whose hold ended with the patrol still on the pull's way (StandPullWhy::PathNeverClear):
@@ -26832,12 +26865,14 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             return true;
         }
         // The known unit is running home (evade), not attackable yet or stealthed: never a pull at it (an invalid-target
-        // refusal would mark a living creature unreachable). The row holds at the stand and its clock keeps running, so the
-        // gate's ceiling still ends the wait. A pause the wait owes is still its answer (above).
+        // refusal would mark a living creature unreachable). The row holds at the stand on this hold's own short clock: the
+        // row's whole clock belongs to the gate's wait for the unit to come to the stand, and a resume sets it to the
+        // ceiling, so reading it here paused the row on its first evading read after every resume. A step the player
+        // already answered never pauses again from this hold; the unit coming back pulls as before. A pause the wait owes
+        // is still its answer (above).
         if (known && !pullableNow)
         {
-            if (!incremented)
-                r.standPullMs += dt;
+            r.standPullEvadeMs += dt;
             r.standPullAwayWhy = why + ": waiting for it to come back";
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
             std::string const state = known->evading ? "is running home (evade mode)"
@@ -26845,14 +26880,14 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
                 : "is not attackable yet";
             r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight; its unit " +
                 std::to_string(known->entry) + " " + GuidArg(known->guid) + " " + state +
-                ": waiting for it to come back, " + std::to_string(r.standPullMs / 1000) + " of " +
-                std::to_string(kStandPullWaitMs / 1000) + " s";
-            if (r.standPullMs >= kStandPullWaitMs)
+                ": waiting for it to come back, " + std::to_string(r.standPullEvadeMs / 1000) + " of " +
+                std::to_string(kStandPullEvadeWaitMs / 1000) + " s";
+            if (r.standPullEvadeMs >= kStandPullEvadeWaitMs && !r.standPullNoWalkAsked)
             {
                 MarkStandPullSpent(r);
                 Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight; its unit " +
                     std::to_string(known->entry) + " " + GuidArg(known->guid) + " never came back in " +
-                    std::to_string(r.standPullMs / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
+                    std::to_string(r.standPullEvadeMs / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
             }
             return true;
         }
@@ -27432,6 +27467,12 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     namedNear = nearPath;
                 }
             }
+        // The merge took the longest of the units' holds, so a patrol near the lead bot for one unit brought back the
+        // gate's 600 s over another unit whose patrol stands on the way: the release of the units that walk no patrol is
+        // path-bounded by ANY of their blockers standing on the way, as the picked unit's is (the pause follows at the
+        // bound, PathNeverClear).
+        if (other && otherNearPath)
+            hold = StandPullPathHold(hold);
         if (!other)
         {
             r.standPullPlainArmed = true; // the plain pull goes out past the way just read: re-read again at its dispatch
@@ -27440,7 +27481,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         held = true;
         r.standPullShotGuid = 0; // the pull never went out
         r.standPullMs += dt;
-        NoteStandPullBlocked(r, *other, dt);
+        NoteStandPullBlocked(r, *other, dt, otherNearPath);
         // The units that walk no patrol wait for the blocker to walk off, the same decision as every wait (DecideStandPull):
         // the blocker's bounded hold or the row's ceiling ends it, then the plain pull, or the pause the key or a NoWalk row
         // asks for; an unbounded hold pauses at the gate's 600 s, and a bounded one whose patrol still stands on a way (or by
@@ -27456,6 +27497,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         sf.blockerBounded = hold.bounded;
         sf.blockerWaitMs = hold.waitMs;
         sf.blockerNearPath = otherNearPath;
+        sf.blockerPathMs = r.standPullPathMs;
         sf.plainFallback = f.standPullPlainFallback;
         sf.walksNoPatrol = true;
         sf.noWalk = StandPullNoWalk(s);
@@ -27587,7 +27629,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     r.standPullShotGuid = 0; // the pull never went out
     r.standPullMs += dt;
     if (other)
-        NoteStandPullBlocked(r, *other, dt);
+        NoteStandPullBlocked(r, *other, dt, otherNearPath);
     std::string const what = std::to_string(pick->entry) + " " + GuidArg(pick->guid);
     // AiPlayerbot.DungeonRunStragglerPull: a patrol that did not come within one full loop is pulled by the acting tank
     // at the nearest point of its loop on the party's side (StragglerPullTick); a unit the pull never applies to (a
@@ -27633,6 +27675,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     sf.blockerBounded = hold.bounded;
     sf.blockerWaitMs = hold.waitMs;
     sf.blockerNearPath = otherNearPath;
+    sf.blockerPathMs = r.standPullPathMs;
     sf.plainFallback = f.standPullPlainFallback;
     sf.noWalk = StandPullNoWalk(s);
     sf.resumed = r.standPullNoWalkAsked;
@@ -41869,6 +41912,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const wipeReturnDropped = wipeReturn && !r.walkBackDue;
         if (r.walkBackDue)
         {
+            // A wipe's walk back starts the row's stand-pull wait over like a landed return: the clock the wipe ended is
+            // no attempt the row walks back into (a row that had waited 170 s of its 180 s must not pause on its first
+            // tick back at the stand).
+            if (wipeReturn)
+                ResetStandPullHold(r);
             // #1104: a refused stand-row return is given up to the walk back, never paused: nothing stays owed while
             // the party walks to the stand (the refusal is already a run event). The latch names the stand for the
             // walk and goes with it. Round 4: a stand the return refused is no walk's target either; the fallback
@@ -41927,6 +41975,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // row's still, so the restart never turns it into the full wipe's release.
         bool const standOwed = r.wipeReturnStandRow;
         ResetStep(r);
+        // A wipe's regroup is a fresh attempt: the stand row's wait (its hold, the other patrols' time, the ceiling a lap
+        // wait raised) starts over, as it does at a landed return, not on the same step's earlier tick.
+        ResetStandPullHold(r);
         RearmRescueAfterDeath(r);
         BeginRegroup(r);
         r.walkBackDue = true;
