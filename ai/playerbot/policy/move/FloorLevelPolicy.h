@@ -20,9 +20,10 @@ namespace ai
     // stair steps match without catching doorways, lintels or upper walkways.
     constexpr float kFloorSearchHeadroomYd = 2.0f;
 
-    // Secondary probe just above the reference feet elevation when the first
-    // hit sits above refZ + kFloorCeilingProbeYd and may come from an overhang.
-    constexpr float kFloorCeilingProbeYd = 0.5f;
+    // Normal walkable step-up / head clearance above refZ. Hits <= refZ + kFloorStepUpMaxYd
+    // are stepped onto directly; only hits above this threshold are treated as potential
+    // overhead ceilings/walkways when a caller supplies larger headroom.
+    constexpr float kFloorStepUpMaxYd = 2.0f;
 
     // Maximum vertical separation between a reference elevation (the bot's or
     // target's feet) and a nearby candidate point's floor. Matches the 5 yd
@@ -77,10 +78,11 @@ namespace ai
         return headroomYd + maxStepYd;
     }
 
-    // Queries the floor at (x, y) on refZ's own level via `heightAt(x, y,
-    // startZ, maxDist)`. Because Map::GetHeight returns the highest surface below
-    // startZ, when the first hit lies above refZ + kFloorCeilingProbeYd it also
-    // probes from refZ + kFloorCeilingProbeYd and picks the valid hit closest to refZ.
+    // Queries the floor at (x, y) on refZ's own level via `heightAt(x, y, startZ, maxDist)`.
+    // Hits within a normal walkable step (<= refZ + kFloorStepUpMaxYd) are accepted directly
+    // so raised stairs above a lower floor are not pulled down. Only hits clearly above
+    // head height (> refZ + kFloorStepUpMaxYd, possible when headroomYd exceeds it) trigger
+    // a secondary probe from refZ + kFloorStepUpMaxYd, preferring any valid floor beneath.
     template <typename HeightAt>
     inline bool ResolveFloorHeightAtLevel(float refZ, float x, float y, float& outZ, HeightAt&& heightAt,
         float headroomYd = kFloorSearchHeadroomYd, float maxStepYd = kFloorMaxStepYd)
@@ -88,22 +90,25 @@ namespace ai
         if (!FloorHeightValid(refZ))
             return false;
         float const h1 = heightAt(x, y, FloorSearchStartZ(refZ, headroomYd), FloorSearchMaxDist(headroomYd, maxStepYd));
-        float best = h1;
-        bool hasBest = FloorHeightOnSameLevel(refZ, h1, maxStepYd);
-        if (FloorHeightValid(h1) && h1 > refZ + kFloorCeilingProbeYd)
+        if (!FloorHeightValid(h1) || h1 <= refZ + kFloorStepUpMaxYd)
         {
-            float const h2 = heightAt(x, y, refZ + kFloorCeilingProbeYd, kFloorCeilingProbeYd + maxStepYd);
-            if (FloorHeightOnSameLevel(refZ, h2, maxStepYd) &&
-                (!hasBest || std::fabs(h2 - refZ) < std::fabs(best - refZ)))
-            {
-                best = h2;
-                hasBest = true;
-            }
+            if (!FloorHeightOnSameLevel(refZ, h1, maxStepYd))
+                return false;
+            outZ = h1;
+            return true;
         }
-        if (!hasBest)
-            return false;
-        outZ = best;
-        return true;
+        float const h2 = heightAt(x, y, refZ + kFloorStepUpMaxYd, kFloorStepUpMaxYd + maxStepYd);
+        if (FloorHeightOnSameLevel(refZ, h2, maxStepYd))
+        {
+            outZ = h2;
+            return true;
+        }
+        if (FloorHeightOnSameLevel(refZ, h1, maxStepYd))
+        {
+            outZ = h1;
+            return true;
+        }
+        return false;
     }
 
     // Checks whether a core ground clamp kept the point within a walkable step
