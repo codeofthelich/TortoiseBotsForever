@@ -163,6 +163,37 @@ inline std::string EncodeFloating(double value)
     return buf;
 }
 
+// The run tuning as this tick read it (DungeonRunTuning.h, the live TortoiseBots.Run.* numbers): a replay without them
+// could decide differently, and a capture that spans a `.reload config` has no other place to say which numbers a tick
+// saw. Written whole on every tick (twelve numbers) rather than as a delta, so a fixture cut from any window of the file
+// replays on its own. Not part of the schema: a capture or fixture recorded before it replays on the shipped defaults.
+inline std::string TuningJson(const DungeonRun::RunTuning& tuning)
+{
+    auto lines = [](const DungeonRun::RestLines& l)
+    {
+        return "{\"startHealth\":" + std::to_string(l.startHealth) + ",\"startHealerMana\":" +
+            std::to_string(l.startHealerMana) + ",\"startMana\":" + std::to_string(l.startMana) +
+            ",\"endHealth\":" + std::to_string(l.endHealth) + ",\"endHealerMana\":" +
+            std::to_string(l.endHealerMana) + ",\"endMana\":" + std::to_string(l.endMana) + "}";
+    };
+    std::string out = "{\"restLines\":";
+    out += lines(tuning.restLines);
+    out += ",\"lightRestLines\":";
+    out += lines(tuning.lightRestLines);
+    out += ",\"walkFloorHealthPct\":" + std::to_string(tuning.walkFloorHealthPct);
+    out += ",\"restCapMs\":" + std::to_string(tuning.restCapMs);
+    out += ",\"patrolWaitMs\":" + std::to_string(tuning.patrolWaitMs);
+    out += ",\"patrolPullCycleMs\":" + std::to_string(tuning.patrolPullCycleMs);
+    out += ",\"patrolLapMaxWaitMs\":" + std::to_string(tuning.patrolLapMaxWaitMs);
+    out += ",\"pullStallMs\":" + std::to_string(tuning.pullStallMs);
+    out += ",\"idleStallMs\":" + std::to_string(tuning.idleStallMs);
+    out += ",\"walkMovingCapMs\":" + std::to_string(tuning.walkMovingCapMs);
+    out += ",\"deepUnitYd\":" + EncodeFloating(tuning.deepUnitYd);
+    out += ",\"wadeDepthYd\":" + EncodeFloating(tuning.wadeDepthYd);
+    out += "}";
+    return out;
+}
+
 template <typename T>
 struct StructFields;
 

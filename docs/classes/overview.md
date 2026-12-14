@@ -42,7 +42,7 @@ The bot counts spent talent points in each of its three class trees. The tree wi
 
 A player can override the result with `.bot role <self|bot> <tank|healer|dps|clear|spec>`; a GameMaster has the same write in `.tb role <bot> <tank|healer|dps|none>` and `.tb spec <bot> <tab|spec|none>`. The forced role also picks the tree the bot's gear is scored against, so a role change re-targets stat weights and upgrade scoring without a respec; a class-spec word (or a forced spec tab) sets the tab itself and wins when set.
 Without an override, role detection uses:
-- Party composition, stance or form, and tanking gear.
+- Party composition, stance or form, and tanking gear. A warrior's stance is the tank read from level 10 (Defensive Stance); a shield alone is the starter read below that level, so a shield left from a cleared tank order does not keep a warrior a tank.
 - A feral druid plays Bear only when given the tank role; otherwise it plays Cat.
 - The shaman tank spec is Not on ForeverCore yet, so no shaman is detected as a tank from its build.
 

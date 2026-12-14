@@ -60,6 +60,7 @@ namespace ai
             posMap["return"].Reset();
             context->GetValue<ai::GuidPosition>("manual follow target")->Reset();
             context->GetValue<time_t>("stay time")->Set(0);
+            SET_AI_VALUE2(time_t, "manual time", "bot party cross map since", time_t(0));
         }
 
         if(!aiMaster)
@@ -95,6 +96,29 @@ namespace ai
 
         if (ai->HasActivePlayerMaster())
             return false;
+
+        if (ai->IsInBotLedBotParty())
+        {
+            bool const isLeader = bot->GetGroup()->IsLeader(bot->GetGUID()) || groupMaster == bot;
+            bool const sameMap = bot->GetMapId() == groupMaster->GetMapId();
+            time_t const now = time(nullptr);
+            time_t since = AI_VALUE2(time_t, "manual time", "bot party cross map since");
+            if (isLeader || sameMap)
+            {
+                if (since != 0)
+                    SET_AI_VALUE2(time_t, "manual time", "bot party cross map since", time_t(0));
+                return false;
+            }
+            if (since == 0)
+            {
+                since = now;
+                SET_AI_VALUE2(time_t, "manual time", "bot party cross map since", since);
+            }
+            return ai::BotPartyFarAwayLeave(isLeader, sameMap, now - since);
+        }
+
+        if (AI_VALUE2(time_t, "manual time", "bot party cross map since") != 0)
+            SET_AI_VALUE2(time_t, "manual time", "bot party cross map since", time_t(0));
 
         // Far-away leave (SOC-G2): a different map, or more than twice the
         // RPG roam distance away, means the bot cannot contribute to the

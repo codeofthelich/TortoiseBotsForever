@@ -5,8 +5,11 @@
 // Rules: host/TbHostAbandonedPure.h, core-free. Slice build only (the grace key is an engine config).
 #pragma once
 
+#include "ObjectGuid.h"
+
 #include <cstdint>
 
+class Group;
 class Player;
 
 namespace tbhost
@@ -20,6 +23,13 @@ void Update(std::uint32_t diffMs);
 // PlayerScript::OnMapChanged for a real player: grants the catch-up permit for every owned bot still in
 // an instance when the player stands on a non-instance map.
 void OnPlayerMapChanged(Player* player);
+
+// Explicit `.tb party` bot-only groups stay exempt from the orphaned-party sweep until disbanded or a
+// real player joins or leaves.
+void NoteExplicitParty(Group* group, bool anyJoined);
+void NoteGroupAdd(Group* group, ObjectGuid guid);
+void NoteGroupRemove(Group* group, ObjectGuid guid);
+void NoteGroupDisband(Group* group);
 
 void AddScripts();
 

@@ -117,7 +117,7 @@ namespace ai
     public:
         RpgTaxiAction(PlayerbotAI* ai, std::string name = "rpg taxi") : RpgSubAction(ai, name) {}
 
-        virtual bool isUseful() override { return OrderFree() && rpg->InRange() && !ai->HasRealPlayerMaster() && bot->GetGroup(); }
+        virtual bool isUseful() override { return OrderFree() && rpg->InRange() && !ai->HasRealPlayerMaster() && bot->GetGroup() && !ai->IsInBotLedBotParty(); }
 
         virtual std::string GetRpgActionName() const override { return "grabbing a taxi from"; };
 
