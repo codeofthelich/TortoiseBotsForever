@@ -97,6 +97,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <vector>
 
 namespace TortoiseBots
@@ -2663,6 +2664,25 @@ void BotMgr::Update(uint32 diff)
         return TurnSituationFrom(facts);
     };
     uint32 const turnNowMs = getMSTime();
+    struct HumanPosition
+    {
+        Map const* map;
+        float x;
+        float y;
+    };
+
+    float const nearYd = engine::PoolNearPlayerYd();
+    float const nearYdSquared = nearYd * nearYd;
+    std::vector<HumanPosition> humans;
+    if (nearYd > 0.0f)
+    {
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& entry : ObjectAccessor::GetPlayers())
+            if (Player* player = entry.second; player && player->IsInWorld() && player->GetSession()
+                && !player->GetSession()->IsBot())
+                humans.push_back({ player->GetMap(), player->GetPositionX(), player->GetPositionY() });
+    }
+
     _dueTurns.clear();
     for (ObjectGuid const& guid : _turnOrder)
     {
@@ -2680,6 +2700,13 @@ void BotMgr::Update(uint32 diff)
         uint32 const sinceEngineMs = bot.lastPollMs ? getMSTimeDiff(bot.lastPollMs, turnNowMs) : diff;
         DueTurn turn{ static_cast<uint32>(guid.GetCounter()), bot.turnDueMs, situation };
         turn.ready = TurnIsReady(engine::NextThinkMs(bot.brain.get()), sinceEngineMs);
+        if (Player* player = bot.session ? bot.session->GetPlayer() : nullptr; player && player->IsInWorld())
+        {
+            turn.nearPlayer = std::any_of(humans.begin(), humans.end(), [player, nearYdSquared](HumanPosition const& human)
+            {
+                return player->GetMap() == human.map && player->GetExactDist2dSq(human.x, human.y) <= nearYdSquared;
+            });
+        }
         turn.dueAtOnce = dueAtOnce;
         _dueTurns.push_back(turn);
     }
