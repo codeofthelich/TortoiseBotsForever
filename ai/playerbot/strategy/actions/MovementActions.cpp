@@ -73,6 +73,7 @@
 #include "PetPackets.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 
 #include <atomic>
 #include <cstdint>
@@ -216,6 +217,23 @@ namespace
         if (vmap && height <= INVALID_HEIGHT)
             height = map->GetHeight(phaseShift, x, y, z + 2.0f, vmap, 10000.0f);
         return height;
+    }
+
+    // Same-level floor height query (FloorLevelPolicy.h): searches downward from refZ + headroom
+    // with vmaps enabled and no 10000 yd retry, rejecting points whose floor differs by more than
+    // maxStepYd from refZ.
+    bool SameLevelFloorHeight(Map* map, float x, float y, float refZ, float& outZ,
+        float maxStepYd = ai::kFloorMaxStepYd)
+    {
+        if (!map || !MaNGOS::IsValidMapCoord(x, y, refZ))
+            return false;
+        PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
+        return ai::ResolveFloorHeightAtLevel(refZ, x, y, outZ,
+            [map, &phaseShift](float qx, float qy, float startZ, float maxDist)
+            {
+                return map->GetHeight(phaseShift, qx, qy, startZ, true, maxDist);
+            },
+            ai::kFloorSearchHeadroomYd, maxStepYd);
     }
 
     bool MapLineOfSight(Map const* map, float x1, float y1, float z1, float x2, float y2, float z2, bool checkDynLos = true)
@@ -709,7 +727,12 @@ bool MovementAction::isUseful()
 bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float distance)
 {
     float angle = GetFollowAngle();
-    return MoveTo(mapId, x + cos(angle) * distance, y + sin(angle) * distance, z);
+    float const nx = x + cos(angle) * distance;
+    float const ny = y + sin(angle) * distance;
+    float nz = z;
+    if (mapId == bot->GetMapId() && !SameLevelFloorHeight(bot->GetMap(), nx, ny, z, nz))
+        return false;
+    return MoveTo(mapId, nx, ny, nz);
 }
 
 // A short walk that never leaves the navmesh: the path comes from the same
@@ -731,23 +754,56 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
         ai::LandWalkVerdict::Walk)
         return false;
 
-    // `reached` is the point the core generator walks to, and the checked
-    // step can resolve somewhere other than the asked point: it takes the
-    // same magma verdict as every other launch, before the generator exists.
     PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(bot);
     if (!botAi || !botAi->GetAiObjectContext())
         return false;
+    LastMovement& lastMove = botAi->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+
+    // Apply the same shaft and airborne guards as DispatchMovement so single-point
+    // land walks cannot drop down a shaft or walk onto an airborne point.
+    std::size_t const shaftAt = ai::FirstShaftIndex(path.size(), [&](std::size_t i, float& x, float& y, float& z)
+        { x = path[i].getX(); y = path[i].getY(); z = path[i].getZ(); }, path.size());
+    if (shaftAt < path.size())
+    {
+        TB_LOG_DETAIL("TortoiseBots: %s: land walk stops at a shaft (%.1f %.1f %.1f -> %.1f; walking %u of %u)",
+            bot->GetName().c_str(), path[shaftAt - 1].getX(), path[shaftAt - 1].getY(), path[shaftAt - 1].getZ(),
+            path[shaftAt].getZ(), static_cast<uint32>(shaftAt), static_cast<uint32>(path.size()));
+        lastMove.shaftRefusal = ai::ShaftRefusalFor(endPos.GetMapId(), endPos.getX(), endPos.getY(), endPos.getZ(),
+            botPos.getX(), botPos.getY(), botPos.getZ(), WorldTimer::getMSTime());
+        return false;
+    }
+    std::size_t const airAt = ai::FirstAirborneIndex(path.size(), [&](std::size_t i)
+    {
+        float surface = INVALID_HEIGHT;
+        return DispatchPointAirborne(bot, path[i], surface);
+    });
+    if (airAt < path.size())
+        return false;
+
+    // `reached` is the point the core generator walks to, and the checked
+    // step can resolve somewhere other than the asked point: it takes the
+    // same magma verdict as every other launch, before the generator exists.
     float reachedX = reached.getX();
     float reachedY = reached.getY();
     float reachedZ = reached.getZ();
-    LastMovement& lastMove = botAi->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
     if (!DispatchPointMagmaChecked(bot, lastMove, reachedX, reachedY, reachedZ, "land walk"))
         return false;
+
+    // Keep the navmesh floor Z whenever UpdateAllowedPositionZ would pull a
+    // waypoint down below a WMO floor onto subterranean terrain.
+    std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
+    for (G3D::Vector3& p : pointPath)
+    {
+        float const navZ = p.z;
+        bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
+        if (navZ - p.z > kMaxWaypointDrop)
+            p.z = navZ;
+    }
 
     bot->GetMotionMaster()->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ, true, {}, {},
         walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun);
     Movement::MoveSplineInit init(bot);
-    init.MovebyPath(WorldPosition().toPointsArray(path));
+    init.MovebyPath(pointPath);
     init.SetWalk(walk);
     init.Launch();
     return true;
@@ -802,6 +858,8 @@ bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto c
              y = target->GetPositionY()+ sin(angle) * distance,
              z = target->GetPositionZ();
 #endif
+        if (!ai::FloorHeightOnSameLevel(target->GetPositionZ(), z))
+            continue;
         if (!bot->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS))
             continue;
         // #947: the flee to a member lands only on a point that wakes no unpulled pack.
@@ -1355,6 +1413,20 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             dispatchMove.setPath(TravelPath());
             return false;
         }
+        bool const singleShaftCheck = !bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() && !bot->IsInWater() &&
+            !bot->IsUnderWater() && !bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+        if (singleShaftCheck && ai::SegmentIsShaft(botPos.getX(), botPos.getY(), botPos.getZ(),
+                movePosition.getX(), movePosition.getY(), movePosition.getZ(), false))
+        {
+            TB_LOG_DETAIL("TortoiseBots: %s: single-point move dispatch stops at a shaft (%.1f %.1f %.1f -> %.1f)",
+                bot->GetName().c_str(), botPos.getX(), botPos.getY(), botPos.getZ(), movePosition.getZ());
+            dispatchMove.shaftRefusal = ai::ShaftRefusalFor(movePosition.GetMapId(), movePosition.getX(),
+                movePosition.getY(), movePosition.getZ(), botPos.getX(), botPos.getY(), botPos.getZ(),
+                WorldTimer::getMSTime());
+            dispatchMove.moveFailReason = MOVE_FAIL_INVALID_DEST;
+            dispatchMove.setPath(TravelPath());
+            return false;
+        }
         float checkedX = movePosition.getX();
         float checkedY = movePosition.getY();
         float checkedZ = movePosition.getZ();
@@ -1414,6 +1486,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // measure how often it still runs.
     LastMovement& replayLog = AI_VALUE(LastMovement&, "last movement");
     bool usedStoredFallback = false;
+    std::size_t navmeshPointCount = 0;
     if (!exactRoute && !hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
             bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
@@ -1425,12 +1498,16 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             // Walk the mesh's answer to the goal, then the stored tail past
             // it: progress (makeShortCut, leg chaining) still matches the
             // bot's position to stored points within TooCloseDistance.
+            navmeshPointCount = replayPath.size();
             replayPath.insert(replayPath.end(), path.begin() + replayedGoal + 1, path.end());
             path = std::move(replayPath);
         }
         else
             usedStoredFallback = true;
     }
+    if (!navmeshPointCount && !exactRoute && !hazardRewrote && !usedStoredFallback &&
+        (dispatchMove.movePathType == ai::kPathTypeNormal || dispatchMove.movePathType == ai::kPathTypeIncomplete))
+        navmeshPointCount = path.size();
 
     // Refuse or trim any waypoint hanging in the air across every multi-point
     // branch (stored fallback, replayed prefix with stored tail, hazard
@@ -1448,10 +1525,12 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     });
     // A stored stretch down (or up) a lift shaft is no walk: stop at its edge, the lift
     // logic (MoveToTravelTargetAction::TryMesaLift) or a re-route takes it from there.
+    // Live navmesh segments (< navmeshPointCount) allow short spiral-stair steps up to
+    // kNavmeshStairMaxDzYd while sheer floor drops and stored lift shafts still stop.
     bool const shaftCheck = !bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() && !bot->IsInWater() &&
         !bot->IsUnderWater() && !bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
     std::size_t const shaftAt = !shaftCheck ? path.size() : ai::FirstShaftIndex(path.size(), [&](std::size_t i, float& x, float& y, float& z)
-        { x = path[i].getX(); y = path[i].getY(); z = path[i].getZ(); });
+        { x = path[i].getX(); y = path[i].getY(); z = path[i].getZ(); }, navmeshPointCount);
     if (shaftAt < path.size())
     {
         TB_LOG_DETAIL("TortoiseBots: %s: move dispatch stops at a shaft (%.1f %.1f %.1f -> %.1f; walking %u of %u)",
@@ -1460,6 +1539,9 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         path.resize(shaftAt);
         if (path.size() < 2)
         {
+            WorldPosition const& shaftDest = movePath.GetBack();
+            dispatchMove.shaftRefusal = ai::ShaftRefusalFor(shaftDest.GetMapId(), shaftDest.getX(), shaftDest.getY(),
+                shaftDest.getZ(), botPos.getX(), botPos.getY(), botPos.getZ(), WorldTimer::getMSTime());
             replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
             dispatchMove.setPath(TravelPath());
             return false;
@@ -2366,6 +2448,13 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     if (TortoiseBots::bg::BgObjectiveWalkHolds(bot))
         return true;
 
+    if (ai::ShaftRefusalActive(lastMove.shaftRefusal, endPos.GetMapId(), endPos.getX(), endPos.getY(), endPos.getZ(),
+            bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), WorldTimer::getMSTime()))
+    {
+        lastMove.moveFailReason = MOVE_FAIL_INVALID_DEST;
+        return false;
+    }
+
     // Magma guard (MagmaHazardPolicy.h, RFC r3-19z20): on an instance map no
     // move ends in magma and no route walks into it (a bot already in magma
     // may walk out). The refusal memory is checked first: a destination
@@ -2721,9 +2810,18 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
+    bool const prevShaftSet = lastMove.shaftRefusal.set;
+    uint32 const prevShaftSinceMs = lastMove.shaftRefusal.sinceMs;
     if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
+        // If it refused at a shaft, index the refusal by the requested endPos
+        // so MoveTo2 backs off even when ClipPath shortened movePath.
+        if (lastMove.shaftRefusal.set && (!prevShaftSet || lastMove.shaftRefusal.sinceMs != prevShaftSinceMs))
+        {
+            lastMove.shaftRefusal = ai::ShaftRefusalFor(endPos.GetMapId(), endPos.getX(), endPos.getY(), endPos.getZ(),
+                startPos.getX(), startPos.getY(), startPos.getZ(), lastMove.shaftRefusal.sinceMs);
+        }
         lastMove.setPath(TravelPath());
         // A dispatch-short with a NOPATH route feeds the navmesh-island clock (flag-gated inside).
         TryPlaceUnstick(lastMove);
@@ -3425,6 +3523,30 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
         }
     }
 
+    // A floor-sink guard for dungeon follow: ForeverCore's FollowMovementGenerator
+    // recomputes the slot with GetNearPoint + UpdateAllowedPositionZ and can place
+    // the follower off a WMO ledge or clamp it under the floor. When the slot has
+    // no same-level floor or its clamp sinks > kMaxWaypointDrop, walk to the
+    // target through MoveTo (DispatchMovement) instead.
+    if (bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->IsFlying() && !bot->GetTransport() &&
+        !bot->IsInWater() && distance > 0.0f)
+    {
+        float fx = 0.0f, fy = 0.0f, fz = 0.0f;
+        StandLeashFollowDestination(target, bot, distance, angle, fx, fy, fz);
+        float slotFloorZ = target->GetPositionZ();
+        bool const slotSameFloor = SameLevelFloorHeight(bot->GetMap(), fx, fy, target->GetPositionZ(), slotFloorZ);
+        float clampedSlotZ = slotSameFloor ? slotFloorZ : target->GetPositionZ();
+        bot->UpdateAllowedPositionZ(fx, fy, clampedSlotZ);
+        bool const slotSinks = !slotSameFloor || (target->GetPositionZ() - clampedSlotZ > kMaxWaypointDrop);
+        if (slotSinks)
+        {
+            if (tDist > distance + sPlayerbotAIConfig.targetPosRecalcDistance)
+                return MoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                    false, false, false, false, "move_follow");
+            return false;
+        }
+    }
+
     mm.Clear();
     if (target)
         mm.MoveFollow(target, distance, ChaseAngle(angle));
@@ -3652,8 +3774,8 @@ bool MovementAction::HoldChaseOutOfMagma(WorldObject* target, float distance, fl
     if (recheck)
     {
         WorldPosition goal(target->GetMapId(), goalPoint.x, goalPoint.y, target->GetPositionZ());
-        float const ground = goal.GetHeight();
-        if (ground > INVALID_HEIGHT)
+        float ground = 0.0f;
+        if (SameLevelFloorHeight(bot->GetMap(), goalPoint.x, goalPoint.y, target->GetPositionZ(), ground))
             goal.setZ(ground);
         ai::MagmaMoveProbe goalMove;
         held = SlotGoesIntoMagma(bot, goal, magmaAt, &goalMove);
@@ -3771,8 +3893,8 @@ bool MovementAction::HoldMeleeChaseOutOfMagma(WorldObject* target)
         {
             ai::MagmaPoint const samplePoint = ai::MeleeRingPoint(target->GetPositionX(), target->GetPositionY(), radius, i);
             WorldPosition sample(target->GetMapId(), samplePoint.x, samplePoint.y, target->GetPositionZ());
-            float const ground = sample.GetHeight();
-            if (ground > INVALID_HEIGHT)
+            float ground = 0.0f;
+            if (SameLevelFloorHeight(bot->GetMap(), samplePoint.x, samplePoint.y, target->GetPositionZ(), ground))
                 sample.setZ(ground);
             ai::MagmaMoveProbe const move = ai::MagmaAtMoveZ(bot, sample.getX(), sample.getY(), sample.getZ());
             inMagma[i] = move.moveInMagma;
@@ -3857,9 +3979,10 @@ bool MovementAction::HoldMeleeChaseOutOfMagma(WorldObject* target)
         ai::MagmaPoint const dry = ai::MeleeRingPoint(target->GetPositionX(), target->GetPositionY(), radius,
             plan.index);
         WorldPosition dryPoint(target->GetMapId(), dry.x, dry.y, target->GetPositionZ());
-        float const dryGround = dryPoint.GetHeight();
-        if (dryGround > INVALID_HEIGHT)
-            dryPoint.setZ(dryGround);
+        float dryGround = 0.0f;
+        if (!SameLevelFloorHeight(bot->GetMap(), dry.x, dry.y, target->GetPositionZ(), dryGround))
+            return false;
+        dryPoint.setZ(dryGround);
         return MoveTo(dryPoint.GetMapId(), dryPoint.getX(), dryPoint.getY(), dryPoint.getZ());
     }
     magmaRingChaseTarget = target->GetGUID();
@@ -4032,9 +4155,9 @@ bool MovementAction::HoldOutsideKeepout(float gx, float gy, float gz, float ax, 
         engaged = guid;
         if (step == CreatureAuraFollowStep::BackOff || step == CreatureAuraFollowStep::Approach)
         {
-            WorldPosition point(bot->GetMapId(), hx, hy, bot->GetPositionZ());
-            point.setZ(point.GetHeight());
-            if (MoveTo(point.GetMapId(), point.getX(), point.getY(), point.getZ()))
+            float pointZ = bot->GetPositionZ();
+            if (SameLevelFloorHeight(bot->GetMap(), hx, hy, bot->GetPositionZ(), pointZ) &&
+                MoveTo(bot->GetMapId(), hx, hy, pointZ))
                 return true;
         }
         else if (step == CreatureAuraFollowStep::Hold && mm.GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
@@ -4285,7 +4408,13 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
     const G3D::Vector3 directionToTarget = (targetPoint - botPoint).directionOrZero();
     G3D::Vector3 endPoint = botPoint + (directionToTarget * std::min(distance, distanceToTarget));
     WorldPosition endPosition(obj->GetMapId(), endPoint.x, endPoint.y, endPoint.z);
-    endPosition.setZ(endPosition.GetHeight());
+    {
+        float floorZ = endPoint.z;
+        if (SameLevelFloorHeight(bot->GetMap(), endPoint.x, endPoint.y, endPoint.z, floorZ))
+            endPosition.setZ(floorZ);
+        else if (distance > 0.0f)
+            endPosition = WorldPosition();
+    }
     if (anchored)
     {
         float endX = endPosition.getX();
@@ -4299,7 +4428,7 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
 
     // Check if the end position is inside a hazard
     HazardPosition hazardPosition;
-    if (IsHazardNearPosition(endPosition, &hazardPosition))
+    if (endPosition.isValid() && IsHazardNearPosition(endPosition, &hazardPosition))
     {
         // Try to generate a nearby position outside the hazard
         const G3D::Vector3 hazardPoint = hazardPosition.first.GetVector3();
@@ -4339,23 +4468,31 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
             // The original dodge, unchanged without an anchor.
             // Generate point translated to the left
             G3D::Vector3 possibleEndPoint = CalculatePerpendicularPoint(endPoint, hazardPoint, hazardRangeOffset, true).GetVector3();
+            float leftFloorZ = possibleEndPoint.z;
+            bool const leftOnFloor = SameLevelFloorHeight(bot->GetMap(), possibleEndPoint.x, possibleEndPoint.y,
+                botPoint.z, leftFloorZ);
 
             // Check if point is valid
-            WorldPosition possibleEndPosition(bot->GetMapId(), possibleEndPoint.x, possibleEndPoint.y, possibleEndPoint.z);
-            if (IsValidPosition(possibleEndPosition, botPosition))
+            WorldPosition possibleEndPosition(bot->GetMapId(), possibleEndPoint.x, possibleEndPoint.y, leftFloorZ);
+            if (leftOnFloor && IsValidPosition(possibleEndPosition, botPosition))
             {
                 endPosition.x = possibleEndPoint.x;
                 endPosition.y = possibleEndPoint.y;
-                endPosition.z = possibleEndPoint.z;
+                endPosition.z = leftFloorZ;
             }
             else
             {
                 // Generate point translated to the right
                 possibleEndPoint = CalculatePerpendicularPoint(endPoint, hazardPoint, hazardRangeOffset, false).GetVector3();
-
-                endPosition.x = possibleEndPoint.x;
-                endPosition.y = possibleEndPoint.y;
-                endPosition.z = possibleEndPoint.z;
+                float rightFloorZ = possibleEndPoint.z;
+                if (SameLevelFloorHeight(bot->GetMap(), possibleEndPoint.x, possibleEndPoint.y, botPoint.z, rightFloorZ))
+                {
+                    endPosition.x = possibleEndPoint.x;
+                    endPosition.y = possibleEndPoint.y;
+                    endPosition.z = rightFloorZ;
+                }
+                else
+                    endPosition = WorldPosition();
             }
         }
     }
@@ -4363,9 +4500,18 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
     MotionMaster& mm = *bot->GetMotionMaster();
 
     // Prevent moving if requested to move into a hazard
-    if (IsValidPosition(endPosition, botPosition))
+    if (endPosition.isValid() && IsValidPosition(endPosition, botPosition))
     {
         std::vector<WorldPosition> path = botPosition.GetPathTo(endPosition,bot);
+        if (ai::FirstShaftIndex(path.size(), [&](std::size_t i, float& x, float& y, float& z)
+                { x = path[i].getX(); y = path[i].getY(); z = path[i].getZ(); }, path.size()) < path.size() ||
+            ai::FirstAirborneIndex(path.size(), [&](std::size_t i)
+                { float surface = INVALID_HEIGHT; return DispatchPointAirborne(bot, path[i], surface); }) < path.size())
+        {
+            sLog.outDetail("[BOT CHASE] %s -> %s: chase path crosses shaft or airborne point, held",
+                (bot->GetName().c_str()), (obj->GetName().c_str()));
+            return false;
+        }
         bool const hazardPath = GeneratePathAvoidingHazards(path);
         // The hazard-avoiding path inserts sideways points; under a live boss anchor every one must stay inside, or
         // the chase is held this tick.
@@ -4437,6 +4583,20 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
 
     bot->SetSelection(obj->GetGUID()); //Needed to keep chase going in combat.
     bot->Attack((Unit*)obj, false); //Needed to keep chase going in combat.
+
+    // Inside a dungeon on a WMO floor over terrain/water, ForeverCore's MoveChase
+    // clamps destinations with UpdateAllowedPositionZ and can sink bots under the
+    // floor. Route through MoveTo (DispatchMovement + KeepStairNavmeshZ) instead.
+    if (bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->IsFlying() && !bot->GetTransport() && !bot->IsInWater())
+    {
+        float clampedTargetZ = obj->GetPositionZ();
+        bot->UpdateAllowedPositionZ(obj->GetPositionX(), obj->GetPositionY(), clampedTargetZ);
+        if (obj->GetPositionZ() - clampedTargetZ > kMaxWaypointDrop)
+        {
+            if (MoveTo(obj->GetMapId(), obj->GetPositionX(), obj->GetPositionY(), obj->GetPositionZ()))
+                return true;
+        }
+    }
 
     if (distance <= 0.0f) mm.MoveChase((Unit*)obj); else mm.MoveChase((Unit*)obj, distance, angle);
     float dist = sServerFacade.GetDistance2d(bot, obj);
@@ -5106,8 +5266,11 @@ bool MovementAction::FleeStepAway(Unit* target, float distance)
         if (!lm.fleeFailures.IsHeadingFree(heading, nowMs))
             continue;
 
-        WorldPosition cand = botPos + WorldPosition(0, distance * cos(heading), distance * sin(heading), 1.0f);
-        cand.setZ(cand.GetHeight());
+        WorldPosition cand = botPos + WorldPosition(0, distance * cos(heading), distance * sin(heading), 0.0f);
+        float candZ = 0.0f;
+        if (!SameLevelFloorHeight(bot->GetMap(), cand.getX(), cand.getY(), botPos.getZ(), candZ))
+            continue;
+        cand.setZ(candZ);
         if (cand.isInWater())
             continue;
 
@@ -5972,14 +6135,17 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                         unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach()));
         }
     }
-    // Candidate point for a heading: `stepYd` from the bot, on the ground.
-    auto candidateAt = [&](int i, float stepYd)
+    // Candidate point for a heading: `stepYd` from the bot, on the same-level floor.
+    auto candidateAt = [&](int i, float stepYd, WorldPosition& cand)
     {
         bool const hazardAnchored = (i == count - 1) && count > 3;
         float const heading = hazardAnchored ? angleFromHazard : angleToTarget + offsets[i];
-        WorldPosition cand = botPos + WorldPosition(0, stepYd * cos(heading), stepYd * sin(heading), 1.0f);
-        cand.setZ(cand.GetHeight());
-        return cand;
+        cand = botPos + WorldPosition(0, stepYd * cos(heading), stepYd * sin(heading), 0.0f);
+        float candZ = 0.0f;
+        if (!SameLevelFloorHeight(bot->GetMap(), cand.getX(), cand.getY(), botPos.getZ(), candZ))
+            return false;
+        cand.setZ(candZ);
+        return true;
     };
     // The ring a mine's escape is scored against: its route must leave the ring
     // without coming back in, stay out of every other damaging circle (the exact
@@ -6031,7 +6197,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             // wider than the cast band.
             bool strict = melee ? (i == 2)
                 : (offsets[i] == 0.0f || offsets[i] > 3.14f || (i == count - 1 && count > 3));
-            WorldPosition cand = candidateAt(i, stepYd);
+            WorldPosition cand;
+            if (!candidateAt(i, stepYd, cand))
+                continue;
             if (target && strict)
             {
                 // Reach-relative (donor shape: raw target reach, not the
@@ -6161,15 +6329,19 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         float px = 0.0f, py = 0.0f;
         CreatureAuraStepAwayPoint(hazardCenter.getX(), hazardCenter.getY(), botPos.getX(), botPos.getY(),
             keepoutRow->keepoutRadius, angleFromHazard, px, py);
-        WorldPosition away(bot->GetMapId(), px, py, botPos.getZ() + 1.0f, 0.0f);
-        away.setZ(away.GetHeight());
-        if (bot->IsWithinLOS(away.getX(), away.getY(), away.getZ() + bot->GetCollisionHeight()) &&
-            botPos.canPathTo(away, bot) &&
-            MoveTo(bot->GetMapId(), away.getX(), away.getY(), away.getZ(), false, IsReaction(), false, true))
+        WorldPosition away(bot->GetMapId(), px, py, botPos.getZ(), 0.0f);
+        float awayZ = 0.0f;
+        if (SameLevelFloorHeight(bot->GetMap(), away.getX(), away.getY(), botPos.getZ(), awayZ))
         {
-            if (outcome)
-                *outcome = AoeStepOutcome::Moved;
-            return true;
+            away.setZ(awayZ);
+            if (bot->IsWithinLOS(away.getX(), away.getY(), away.getZ() + bot->GetCollisionHeight()) &&
+                botPos.canPathTo(away, bot) &&
+                MoveTo(bot->GetMapId(), away.getX(), away.getY(), away.getZ(), false, IsReaction(), false, true))
+            {
+                if (outcome)
+                    *outcome = AoeStepOutcome::Moved;
+                return true;
+            }
         }
     }
     // Every ordered landing stands in fire: widen the search before giving up.
@@ -6191,8 +6363,11 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             for (int i = 0; i < kAoeFallbackHeadings; ++i)
             {
                 WorldPosition cand = botPos +
-                    WorldPosition(0, stepYd * cos(headings[i]), stepYd * sin(headings[i]), 1.0f);
-                cand.setZ(cand.GetHeight());
+                    WorldPosition(0, stepYd * cos(headings[i]), stepYd * sin(headings[i]), 0.0f);
+                float candZ = 0.0f;
+                if (!SameLevelFloorHeight(bot->GetMap(), cand.getX(), cand.getY(), botPos.getZ(), candZ))
+                    continue;
+                cand.setZ(candZ);
                 if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
                     continue;
                 std::vector<WorldPosition> route;
@@ -6422,25 +6597,26 @@ bool SetBehindTargetAction::Execute(Event& event)
     float x = target->GetPositionX() + cos(target->GetOrientation()) * -1.0f * distance,
         y = target->GetPositionY() + sin(target->GetOrientation()) * -1.0f * distance,
         z = target->GetPositionZ();
-    bot->UpdateGroundPositionZ(x, y, z);
+    bool onFloor = SameLevelFloorHeight(target->GetMap(), x, y, target->GetPositionZ(), z);
 
     // prevent going into terrain
     float ox, oy, oz;
     target->GetPosition(ox, oy, oz);
-    LineHitPosition(target->GetMap(), ox, oy, oz + bot->GetCollisionHeight(), x, y, z, -0.5f);
+    if (onFloor)
+        LineHitPosition(target->GetMap(), ox, oy, oz + bot->GetCollisionHeight(), x, y, z, -0.5f);
 
-    const bool isLos = target->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS);
+    const bool isLos = onFloor && target->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS);
     // Creature aura keep-out: never end behind a mob inside a listed
     // creature's ring (the hazard check only bends the path there).
-    bool moved = !EndPointInCreatureAuraKeepout(x, y, z) && MoveTo(bot->GetMapId(), x, y, z);
+    bool moved = onFloor && !EndPointInCreatureAuraKeepout(x, y, z) && MoveTo(bot->GetMapId(), x, y, z);
     if (!moved && !isLos)
     {
         distance = sPlayerbotAIConfig.contactDistance;
         x = target->GetPositionX() + cos(angle) * distance;
         y = target->GetPositionY() + sin(angle) * distance;
         z = target->GetPositionZ();
-        bot->UpdateGroundPositionZ(x, y, z);
-        moved = !EndPointInCreatureAuraKeepout(x, y, z) && MoveTo(bot->GetMapId(), x, y, z);
+        if (SameLevelFloorHeight(target->GetMap(), x, y, target->GetPositionZ(), z))
+            moved = !EndPointInCreatureAuraKeepout(x, y, z) && MoveTo(bot->GetMapId(), x, y, z);
     }
 
     return moved;
@@ -6549,21 +6725,22 @@ bool RearFlankAction::Execute(Event& event)
     target->GetPosition(ox, oy, oz);
     auto resolve = [&](float& x, float& y, float& z)
     {
-        z = target->GetPositionZ();
-        bot->UpdateGroundPositionZ(x, y, z);
+        if (!SameLevelFloorHeight(target->GetMap(), x, y, oz, z))
+            return false;
         LineHitPosition(target->GetMap(), ox, oy, oz + bot->GetCollisionHeight(), x, y, z, -0.5f);
+        return ai::FloorHeightOnSameLevel(oz, z);
     };
     float leftZ = 0.0f, rightZ = 0.0f;
-    resolve(leftX, leftY, leftZ);
-    resolve(rightX, rightY, rightZ);
+    bool const leftOk = resolve(leftX, leftY, leftZ);
+    bool const rightOk = resolve(rightX, rightY, rightZ);
     // Creature aura keep-out: a flank inside a listed creature's ring is
     // refused; take the other flank, or stay put when both are ringed.
-    bool const leftRinged = EndPointInCreatureAuraKeepout(leftX, leftY, leftZ);
-    bool const rightRinged = EndPointInCreatureAuraKeepout(rightX, rightY, rightZ);
-    if (leftRinged && rightRinged)
+    bool const leftBad = !leftOk || EndPointInCreatureAuraKeepout(leftX, leftY, leftZ);
+    bool const rightBad = !rightOk || EndPointInCreatureAuraKeepout(rightX, rightY, rightZ);
+    if (leftBad && rightBad)
         return false;
-    if (leftRinged || rightRinged)
-        leftFirst = !leftRinged;
+    if (leftBad || rightBad)
+        leftFirst = !leftBad;
     float const destX = leftFirst ? leftX : rightX;
     float const destY = leftFirst ? leftY : rightY;
     float const destZ = leftFirst ? leftZ : rightZ;
@@ -6655,7 +6832,8 @@ bool TankFaceAwayAction::Execute(Event& event)
     for (tankface::Choice const& choice : choices)
     {
         float x = choice.point.x, y = choice.point.y, z = bot->GetPositionZ();
-        bot->UpdateGroundPositionZ(x, y, z);
+        if (!SameLevelFloorHeight(bot->GetMap(), x, y, bot->GetPositionZ(), z))
+            continue;
         LineHitPosition(bot->GetMap(), bot->GetPositionX(), bot->GetPositionY(),
             bot->GetPositionZ() + bot->GetCollisionHeight(), x, y, z, -0.5f);
         if (!ClampMoveToBossAnchor(ai, bot, x, y, z) ||
@@ -6704,9 +6882,12 @@ bool MoveOutOfCollisionAction::Execute(Event& event)
     float distance = ai->GetRange("follow");
     float const oldX = bot->GetPositionX() + cos(angle) * distance;
     float const oldY = bot->GetPositionY() + sin(angle) * distance;
-    if (EndPointInCreatureAuraKeepout(oldX, oldY, bot->GetPositionZ()))
+    float oldZ = bot->GetPositionZ();
+    if (!SameLevelFloorHeight(bot->GetMap(), oldX, oldY, bot->GetPositionZ(), oldZ))
         return false;
-    return MoveTo(bot->GetMapId(), oldX, oldY, bot->GetPositionZ());
+    if (EndPointInCreatureAuraKeepout(oldX, oldY, oldZ))
+        return false;
+    return MoveTo(bot->GetMapId(), oldX, oldY, oldZ);
 }
 
 bool MoveOutOfCollisionAction::isUseful()
@@ -7843,8 +8024,9 @@ bool AvoidEliteAction::Execute(Event& event)
     {
         float const x = from.getX() + stepYd * cos(away + turn);
         float const y = from.getY() + stepYd * sin(away + turn);
-        float const z = MapHeight(bot->GetMap(), x, y, bot->GetPositionZ() + 5.0f);
-        if (MoveTo(bot->GetMapId(), x, y, z, false, false, false, true))
+        float z = bot->GetPositionZ();
+        if (SameLevelFloorHeight(bot->GetMap(), x, y, bot->GetPositionZ(), z) &&
+            MoveTo(bot->GetMapId(), x, y, z, false, false, false, true))
             return true;
     }
     return false;

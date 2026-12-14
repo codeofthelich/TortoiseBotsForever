@@ -348,8 +348,11 @@ bool HunterStepOutAction::Execute(Event& event)
     for (float const offset : offsets)
     {
         float const heading = away + offset;
-        WorldPosition cand = botPos + WorldPosition(0, step * cos(heading), step * sin(heading), 1.0f);
-        cand.setZ(cand.GetHeight());
+        WorldPosition cand = botPos + WorldPosition(0, step * cos(heading), step * sin(heading), 0.0f);
+        float candZ = 0.0f;
+        if (!cand.ResolveFloorHeight(botPos.getZ(), candZ))
+            continue;
+        cand.setZ(candZ);
 
         // A fanned step must still land outside the dead zone.
         float const landingCenter = sqrtf((cand.getX() - target->GetPositionX()) * (cand.getX() - target->GetPositionX()) +

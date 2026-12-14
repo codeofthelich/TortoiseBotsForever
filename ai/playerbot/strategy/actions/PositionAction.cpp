@@ -5,6 +5,7 @@
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "PositionAction.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 #include "BossTacticsActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/strategy/values/NearestGameObjects.h"
@@ -176,7 +177,7 @@ bool SetReturnPositionAction::Execute(Event& event)
              z = bot->GetPositionZ();
         bot->UpdateAllowedPositionZ(x, y, z);
 
-        if (!bot->IsWithinLOS(x, y, z, LINEOFSIGHT_ALL_CHECKS))
+        if (!ai::FloorHeightOnSameLevel(returnPos.z, z) || !bot->IsWithinLOS(x, y, z, LINEOFSIGHT_ALL_CHECKS))
             return false;
 
         randomPos.Set(x, y, z, bot->GetMapId());

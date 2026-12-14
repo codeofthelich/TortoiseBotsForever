@@ -10,6 +10,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/PoolFleePolicy.h"
 #include "playerbot/policy/move/FleeLandingPolicy.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 
 using namespace ai;
 
@@ -139,6 +140,9 @@ void FleeManager::calculatePossibleDestinations(std::list<FleePoint*> &points)
                     y = onMesh.getY();
                     z = onMesh.getZ();
                 }
+
+                if (!ai::FloorHeightOnSameLevel(botPosZ, z))
+                    continue;
 
                 const TerrainInfo* terrain = startPosition.getTerrain();
                 if (TerrainIsInWaterCompat(terrain, x, y, z))

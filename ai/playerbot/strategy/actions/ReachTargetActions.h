@@ -1324,12 +1324,9 @@ namespace ai
             if (firing.valid)
             {
                 WorldPosition firingPosition(target->GetMapId(), firing.x, firing.y, puller.getZ());
-                firingPosition.setZ(firingPosition.GetHeight());
-
-                // GetHeight starts its ray at the puller's Z, so a point over a
-                // chasm or a lower tier snaps to the floor below. Keep only a
-                // point on the puller's own ground.
-                bool const sameFloor = std::fabs(firingPosition.getZ() - puller.getZ()) <= kMaxFiringPositionDrop;
+                float firingZ = puller.getZ();
+                bool const sameFloor = firingPosition.ResolveFloorHeight(puller.getZ(), firingZ, kMaxFiringPositionDrop);
+                firingPosition.setZ(firingZ);
 
                 // IsValidPosition: a navmesh path to the point, valid map
                 // coordinates, line of sight from the point to the mob, and no

@@ -2,6 +2,7 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/AvoidAoePolicy.h"
 #include "AoeValues.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 
 #include <algorithm>
 
@@ -94,6 +95,8 @@ WorldPosition AoePositionValue::Calculate()
     float y = (y1 + y2) / 2;
     float z = bot->GetPositionZ() + CONTACT_DISTANCE;
     bot->UpdateAllowedPositionZ(x, y, z);
+    if (!ai::FloorHeightOnSameLevel(bot->GetPositionZ(), z))
+        z = bot->GetPositionZ();
     return WorldPosition(bot->GetMapId(), x, y, z, 0);
 }
 
