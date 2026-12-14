@@ -3069,6 +3069,8 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName().c_str() : "(null)");
 	DoNextAction(minimal);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        TickReactionMetrics();
     // After the engine has had its tick: a damaged bot that still is not
     // answering gets the throttled `NoAnswer` bot_events row (diagnostics only).
     UpdateSelfDefenceProbe();
@@ -3232,6 +3234,7 @@ void PlayerbotAI::Reset(bool full)
 
     LastSpellCast & lastSpell = AI_VALUE(LastSpellCast&,"last spell cast");
     lastSpell.Reset();
+    m_reactionGcd.Reset();
 
     if (bot->GetTradeData())
         bot->TradeCancel(true);
@@ -3712,6 +3715,8 @@ void PlayerbotAI::PublishChatGate()
 
 void PlayerbotAI::SpellInterrupted(uint32 spellid)
 {
+    if (sPlayerbotAIConfig.reactionMetrics)
+        m_reactionGcd.Reset();
     // Run trace (opt-in): the bot's own cast was cancelled.
     if (TortoiseBots::RunTraceService::Instance().Active())
         TortoiseBots::RunTraceService::Instance().NoteSpellInterrupted(this, spellid);
@@ -3732,6 +3737,23 @@ void PlayerbotAI::SpellInterrupted(uint32 spellid)
         SetAIInternalUpdateDelay(sPlayerbotAIConfig.reactDelay);
 
     lastSpell.id = 0;
+}
+
+void PlayerbotAI::NoteSpellDelayed(uint32 delayMs)
+{
+    if (!delayMs)
+        return;
+    IncreaseAIInternalUpdateDelay(delayMs);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        m_reactionGcd.OnCastDelayed(delayMs);
+}
+
+void PlayerbotAI::TickReactionMetrics()
+{
+    ai::reaction::Role const role = IsTank(bot) ? ai::reaction::Role::Tank
+        : (IsHeal(bot) ? ai::reaction::Role::Healer : ai::reaction::Role::Dps);
+    m_reactionGcd.OnTurnEnd(WorldTimer::getMSTime(), bot->IsInCombat(), bot->IsAlive(),
+        bot->IsNonMeleeSpellCast(true), role, ai::reaction::GlobalReactionAggregator());
 }
 
 void PlayerbotAI::NoteSpellGlobalCooldown(SpellInfo const* spellInfo)

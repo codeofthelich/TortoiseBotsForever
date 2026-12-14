@@ -1494,6 +1494,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
         NoteCastEvent(pSpellInfo, target);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        NoteReactionMetricCast(pSpellInfo, std::max<int32>(int32(pSpellInfo->CalcCastTime(spell)),
+            (pSpellInfo->IsChanneled() && pSpellInfo->GetDuration() > 0) ? pSpellInfo->GetDuration() : 0));
 
     PlayAttackEmote(6);
 
@@ -1648,6 +1651,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
         NoteCastEvent(pSpellInfo, nullptr);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        NoteReactionMetricCast(pSpellInfo, std::max<int32>(int32(pSpellInfo->CalcCastTime(spell)),
+            (pSpellInfo->IsChanneled() && pSpellInfo->GetDuration() > 0) ? pSpellInfo->GetDuration() : 0));
 
     PlayAttackEmote(6);
 
@@ -1799,6 +1805,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
         NoteCastEvent(pSpellInfo, nullptr);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        NoteReactionMetricCast(pSpellInfo, std::max<int32>(int32(pSpellInfo->CalcCastTime(spell)),
+            (pSpellInfo->IsChanneled() && pSpellInfo->GetDuration() > 0) ? pSpellInfo->GetDuration() : 0));
 
     if (!pSpellInfo->GetEffects().empty() &&
         (pSpellInfo->GetEffects()[0].Effect == SPELL_EFFECT_OPEN_LOCK ||
@@ -2536,4 +2545,18 @@ void PlayerbotAI::WriteCastRows(std::vector<castevent::CastRow> const& rows)
     }
     // One lock and one flush for the whole window.
     sPlayerbotAIConfig.logEventRows(this, "Cast", lines);
+}
+
+void PlayerbotAI::NoteReactionMetricCast(SpellInfo const* info, int32 castOrChannelMs)
+{
+    if (!info)
+        return;
+    uint32 const busyMs = ai::reaction::EffectiveBusyMs(
+        info->StartRecoveryCategory, info->StartRecoveryTime, *bot->m_unitData->ModCastingSpeed, castOrChannelMs);
+    if (!busyMs)
+        return;
+    ai::reaction::Role const role = IsTank(bot) ? ai::reaction::Role::Tank
+        : (IsHeal(bot) ? ai::reaction::Role::Healer : ai::reaction::Role::Dps);
+    m_reactionGcd.OnCastAccepted(WorldTimer::getMSTime(), bot->IsInCombat(), busyMs, role,
+        ai::reaction::GlobalReactionAggregator());
 }

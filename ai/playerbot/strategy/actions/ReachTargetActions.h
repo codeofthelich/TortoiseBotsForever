@@ -367,7 +367,10 @@ namespace ai
                     // Group instance targets remain the party's fight even when reach
                     // stalls. Do not blacklist the boss or discard the attack order.
                     bool const groupInstanceFight = bot->GetGroup() && bot->GetMap() && bot->GetMap()->IsDungeon();
-                    if (!groupInstanceFight && (noHeadway || stoodStill))
+                    bool const orderedDummy = ExemptOrderedTrainingDummyFromGiveUp(
+                        AttackersValue::IsTrainingDummyUnit(target),
+                        context->GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID());
+                    if (!groupInstanceFight && !orderedDummy && (noHeadway || stoodStill))
                     {
                         // The attacker exception only holds in sight: a mob that "attacks" the bot
                         // from out of sight for 15 s without closing in is stuck as well (a Wendigo in
