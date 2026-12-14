@@ -30,11 +30,14 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
 
     def test_the_lead_reads_each_member_s_core_attackers(self):
         fn = body(ORDERS, "bool MobsOnPartyMemberOf(Player* bot)")
-        for part in ("member->getAttackers()", "attacker->IsAlive()", "attacker->IsInCombat()",
-                     "attacker->GetVictim() == member", "IsHostileTo(attacker)"):
-            self.assertIn(part, fn)
+        self.assertIn("member->getAttackers()", fn)
+        self.assertIn("PartyAttackerOnMember(bot, member, attacker)", fn)
         self.assertIn("member->GetMapId() != bot->GetMapId()", fn)
         self.assertIn("!member->IsInCombat()", fn)
+        match = body(ORDERS, "bool PartyAttackerOnMember(Player* bot, Player* member, Unit* attacker)")
+        for part in ("attacker && attacker->IsAlive()", "attacker->IsInCombat()", "attacker->GetVictim() == member",
+                     "IsHostileTo(attacker)"):
+            self.assertIn(part, match)
 
     def test_the_lead_engages_when_it_has_no_victim(self):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
