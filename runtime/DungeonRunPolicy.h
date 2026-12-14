@@ -16674,7 +16674,7 @@ inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::s
 inline bool StandPullAwayRegroup(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     const PlanStep* const st = StandPullRowStand(r);
-    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !f.leadAlive)
+    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !f.leadAlive || r.stragglerGuid)
         return false;
     float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
     if (yd <= kHoldReturnYd)
