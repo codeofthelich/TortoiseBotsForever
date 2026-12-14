@@ -67,7 +67,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
         # The direction: held (true) is the hook's 1, free is 0. Flipping either end would hold nothing / everything.
         # fu-holdleash: the stand hold answers first, then a sweeping hold's own leash (HoldTankHeld) in the same direction.
-        self.assertIn("if (StandPullTankHeld(bot, target, leash, facts))", fn)
+        self.assertIn("if (StandPullTankHeld(ai, bot, target, leash, facts))", fn)
         self.assertIn("return HoldTankHeld(bot, target) ? 1 : 0;", fn)
         self.assertLess(fn.index("StandPullTankHeld("), fn.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankHeld("))
@@ -102,6 +102,23 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertLess(helper.index("facts.fleeing ="), helper.index("StandPullTankReach("))
         self.assertIn("return IsFleeingMob(unit);", body(FACTS, "bool UnitIsFleeing(Unit* unit)"))
 
+    def test_the_idle_pack_fact_is_read_before_the_reach_asks(self):
+        # fu/snare-target: a walk that ends inside an idle pack's waking range wakes the pack. The tank and a melee member set
+        # facts.targetNearIdlePack from the same read before either reach is asked; a ranged member is not asked at all (it
+        # shoots from the edge), and the tank's call carries the AI it reads the world through.
+        helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertIn("bool StandPullTankHeld(PlayerbotAI* ai, Player* bot,", helper)
+        self.assertLess(helper.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target);"),
+                        helper.index("ai::StandPullTankReach(leash, facts)"))
+        member = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
+        read = member.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target);")
+        self.assertLess(member.index("if (facts.melee)"), read)
+        self.assertLess(read, member.index("StandPullLeashReach(leash, facts, wx, wy, wz)"))
+        # the read is the support walk's own list and asks every unit but the target itself
+        self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
+                      body(REACH, "bool StandPullTargetNearIdlePackRead("))
+        self.assertIn("if (guid == target->GetGUID())", body(REACH, "bool StandPullTargetNearIdlePackRead("))
+
     def test_party_attackers_carry_their_real_health(self):
         # #949 review L1: the give-up's hp sum reads them.
         self.assertIn("u.health = attacker->GetHealth();", FACTS)
@@ -111,7 +128,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         fn = body(REACH, "bool ai::StandPullLeashSupervise(")
         tank = fn.index("PlayerbotAI::IsTank(bot, true)")
         self.assertLess(tank, fn.index("StandPullLeashWalkBack("))
-        self.assertIn("StandPullTankHeld(bot, chased", fn[tank:fn.index("StandPullLeashWalkBack(")])
+        self.assertIn("StandPullTankHeld(ai, bot, chased", fn[tank:fn.index("StandPullLeashWalkBack(")])
         self.assertIn("return false;", fn[tank:fn.index("StandPullLeashWalkBack(")])  # the tank is still never walked
 
     def test_defence_hold_needs_a_point_that_sees_the_unit(self):
