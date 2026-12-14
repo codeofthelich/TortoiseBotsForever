@@ -15,6 +15,7 @@
 #include "playerbot/TankAddPickupPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/policy/combat/LoseAggroPolicy.h"
+#include "playerbot/policy/combat/MeleeFacingPolicy.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/policy/travel/MountFollowPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
@@ -1470,9 +1471,25 @@ bool RearFlankNeededTrigger::IsActive()
     return target->HasInArc(2.0f * (float)M_PI / 2.0f, bot);
 }
 
+Event IsNotFacingTargetTrigger::Check()
+{
+    std::uint32_t const now = WorldTimer::getMSTime();
+    if (!IsAlreadyTriggered() && !melee_facing::TurnDue(turnThrottle, now))
+        return Event();
+    Event event = Trigger::Check();
+    if (!event)
+        return event;
+    melee_facing::NoteTurn(turnThrottle, now);
+    return event;
+}
+
 bool IsNotFacingTargetTrigger::IsActive()
 {
-    return !AI_VALUE2(bool, "facing", "current target");
+    Unit* target = AI_VALUE(Unit*, "current target");
+    if (!target)
+        return false;
+    return melee_facing::NeedsTurn(sServerFacade.IsAlive(target),
+        bot->IsWithinMeleeRange(target), AI_VALUE2(bool, "facing", "current target"));
 }
 
 bool TankFaceNeededTrigger::IsActive()

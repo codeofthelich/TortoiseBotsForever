@@ -6394,7 +6394,11 @@ bool SetFacingTargetAction::Execute(Event& event)
 
 bool SetFacingTargetAction::isUseful()
 {
-    return !AI_VALUE2(bool, "facing", "current target");
+    Unit* target = AI_VALUE(Unit*, "current target");
+    if (!target)
+        return false;
+    return melee_facing::NeedsTurn(sServerFacade.IsAlive(target),
+        bot->IsWithinMeleeRange(target), AI_VALUE2(bool, "facing", "current target"));
 }
 
 bool SetFacingTargetAction::isPossible()
@@ -6669,6 +6673,10 @@ bool TankFaceAwayAction::Execute(Event& event)
             continue;
         if (MoveTo(bot->GetMapId(), x, y, z))
         {
+            // The sidestep walks the tank along the path; turn its final facing
+            // back toward the mob so the tank does not end the move with its back
+            // turned (the generic melee facing row covers any turn the core drops).
+            sServerFacade.SetFacingTo(bot, snapshot.units[0]);
             tankface::Moved(facingMemory, now, choice.side);
             return true;
         }
