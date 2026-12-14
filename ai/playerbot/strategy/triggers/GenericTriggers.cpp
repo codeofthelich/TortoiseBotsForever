@@ -16,6 +16,7 @@
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/policy/combat/LoseAggroPolicy.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/policy/travel/MountFollowPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/ReadyRebuffPolicy.h"
 #include "playerbot/SurvivePolicy.h"
@@ -611,13 +612,35 @@ bool ai::BuffTriggerMountGated(Player* bot, PlayerbotAI* ai)
     // one pair every ~4-5 s for whole trips). Combat casts keep firing
     // (the combat engine owns that decision); travel forms and the other
     // ride-safe lines keep theirs (cast gate still decides ride-safety,
-    // this only stops the trigger queueing a doomed attempt).
+    // this only stops the trigger queueing a doomed attempt). Also defer
+    // routine buffs while following a mounted, moving leader so followers
+    // do not dismount mid-ride.
     if (!bot || bot->IsInCombat())
         return false;
-    if (!bot->IsMounted() && !bot->GetMountDisplayId())
+    bool const botMounted = bot->IsMounted() || bot->GetMountDisplayId() != 0;
+    if (!botMounted)
         return false;
     AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
-    return context && context->GetValue<bool>("travel target traveling")->Get();
+    if (!context)
+        return false;
+    bool const traveling = context->GetValue<bool>("travel target traveling")->Get();
+    bool const followsLeader = ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+        ai->HasStrategy("wander", BotState::BOT_STATE_NON_COMBAT);
+    Unit* leader = nullptr;
+    Unit* masterUnit = nullptr;
+    if (followsLeader)
+    {
+        masterUnit = context->GetValue<Unit*>("master target")->Get();
+        leader = (masterUnit && masterUnit != bot) ? masterUnit : ai->GetGroupMaster();
+    }
+    bool const hasOtherLeader = leader && leader != bot;
+    bool const leaderMounted = hasOtherLeader &&
+        (leader->IsMounted() || (leader == masterUnit &&
+            context->GetValue<uint32>("current mount speed", "master target")->Get() > 0));
+    bool const leaderOrBotMoving = hasOtherLeader &&
+        (sServerFacade.isMoving(leader) || sServerFacade.isMoving(bot));
+    return ai::DeferBuffWhileMounted(bot->IsInCombat(), botMounted, traveling,
+        hasOtherLeader && followsLeader, leaderMounted, leaderOrBotMoving);
 }
 
 bool BuffTrigger::IsActive()

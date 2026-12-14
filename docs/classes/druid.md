@@ -50,7 +50,8 @@ Druids fulfill Tank, Healer, Melee DPS, or Ranged Caster roles using flexible sh
 ### Restoration (Healer)
 - Maintains *Rejuvenation* and *Regrowth* HoTs (Heal-over-Time spells) on injured allies.
 - Casts *Wild Growth* when two or more hurt members stand within 15 yards of the most wounded member: an instant group HoT on that member that also heals allies around it.
-- Between 20% and 70% health, casts *Regrowth* first and falls through to *Healing Touch* while Regrowth's heal-over-time is still running on the target, or when the druid has not learned Regrowth yet.
+- In the low band (20–50%), casts *Regrowth* first and falls through to *Healing Touch* while Regrowth's heal-over-time is still running on the target, or when the druid has not learned Regrowth yet.
+- In the medium band (50–70%, self and party), casts downranked *Healing Touch* first when incoming damage is slow or healer mana is low (falling back to *Regrowth*), and switches to *Regrowth* ahead of *Healing Touch* when incoming melee damage would push the target out of the band before *Healing Touch* lands (or into critical health).
 - While that target still needs no direct heal, keeps *Rejuvenation* on it; idles by blanketing *Rejuvenation* on hurt allies missing it (outbidding grenades), and saves raid *Faerie Fire* for bosses while holding 80% mana.
 - Casts direct heals (*Healing Touch*) downranked to match target wounds per [shared downranking rules](overview.md#shared-bot-behaviors). Heal-over-time spells never downrank.
 - Chains *Nature's Swiftness* into an instant *Healing Touch* when allies suffer critical damage (held for that emergency, never popped on a quiet tick).

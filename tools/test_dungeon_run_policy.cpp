@@ -42253,6 +42253,32 @@ static void TestWaitClearWalkerPullIsStationary()
         OrderRefused(other, "pullback 85", "invalid-target: No unit with that GUID is on the group's map and instance.");
         CHECK(other.unreachable.count(85));
     }
+    // (g2) A late answer to a walker pull the wait no longer awaits is no refusal of the wait's own pull (BEFORE: it
+    // zeroed the mark and re-entered Begin, dropping a newer pull and restarting the wait's clock or a step under way).
+    // Own refusal -> reset is (g); stale refusal -> no change here.
+    {
+        DungeonPlan plan = Plan();
+        // (i) The pull was given up or withdrawn (no mark): the wait's phase and clock stand.
+        Run r = Start(&plan);
+        r.step = 1;
+        r.phase = Phase::Wait;
+        r.phaseMs = 12000;
+        r.note = "waiting";
+        OrderRefused(r, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+        CHECK(r.waitWalkerOutGuid == 0 && r.pullGuid == 0);
+        CHECK(r.phase == Phase::Wait && r.phaseMs == 12000);
+        CHECK(r.note == "waiting");
+        // (ii) A newer walker pull is out (another guid): its mark and the await stand untouched.
+        Run q = Start(&plan);
+        q.step = 1;
+        q.phase = Phase::AwaitPull;
+        q.phaseMs = 4000;
+        q.pullGuid = 0x88;
+        q.waitWalkerOutGuid = 0x88;
+        OrderRefused(q, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+        CHECK(q.waitWalkerOutGuid == 0x88 && q.pullGuid == 0x88);
+        CHECK(q.phase == Phase::AwaitPull && q.phaseMs == 4000);
+    }
     // (h) CODEX r6 MEDIUM: a walker pull sent just before the wait's own deadline that starts no fight does not hold the wait
     // to AwaitPull's own 25 s: the deadline settles it on the tick it passes and the wait pauses on the living guard.
     {

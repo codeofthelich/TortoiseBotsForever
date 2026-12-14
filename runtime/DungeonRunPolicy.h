@@ -13655,18 +13655,18 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
         answer.compare(0, 14, "invalid-target") == 0)
     {
         std::uint64_t const guid = std::strtoull(order.c_str() + 9, nullptr, 10);
-        // Only the wait's own outstanding pull is refunded: a late refusal of one a reset or the deadline already
-        // dropped settles nothing of the row now running.
-        bool const sentByTheWait = r.waitWalkerOutGuid == guid;
+        // A late answer to a walker pull the wait no longer awaits (AwaitPull gave it up, the wait's deadline withdrew it,
+        // the run went on) is not that pull's: clearing the mark would drop the wait's newer pull, and re-entering Begin
+        // would restart the wait's clock or a step under way for an order nobody waits on. Only the wait's own
+        // outstanding pull is refunded.
+        if (guid == 0 || r.waitWalkerOutGuid != guid)
+            return;
         if (r.pullGuid == guid)
             r.pullGuid = 0;
         r.waitWalkerOutGuid = 0;
-        if (sentByTheWait)
-        {
-            if (r.waitWalkerPulls > 0)
-                --r.waitWalkerPulls;
-            ++r.waitWalkerTries; // an attempt that sent no pull: the retries are bounded like the gathers'
-        }
+        if (r.waitWalkerPulls > 0)
+            --r.waitWalkerPulls;
+        ++r.waitWalkerTries; // an attempt that sent no pull: the retries are bounded like the gathers'
         EnterPhase(r, Phase::Begin);
         r.note = "the walker pull was refused (" + answer + "): the walker is read again, not left out";
         return;

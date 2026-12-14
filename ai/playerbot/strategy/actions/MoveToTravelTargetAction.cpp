@@ -1142,20 +1142,26 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     uint32 const parkedLeft = ai::LiftParkedLeft(car, now, fromTop);
     float const step = std::hypot(bot->GetPositionX() - car.x, bot->GetPositionY() - car.y);
     uint32 const walkMs = step > 1.5f ? uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300 : 0;
-    if (parkedLeft < walkMs + 1000)
+    bool const walkedOntoCar = parkedLeft >= walkMs + 1000 && walkMs > 0 &&
+        WalkChecked(WorldPosition(bot->GetMapId(), car.x, car.y, car.z + ai::LiftCarOffset(car, now)));
+    switch (ai::DecideLiftBoard(parkedLeft, walkMs, walkedOntoCar, botPos.sqDistance2d(stop)))
     {
-        uint32 const wait = parkedLeft ? parkedLeft : ai::LiftUntilParked(car, now, fromTop);
-        SetDuration(std::min<uint32>(wait + 100, 2000));
-        return true;
-    }
-    if (walkMs)
-    {
-        // A few yards onto the parked car; checked, so a mesh hole under the
-        // shaft refuses instead of walking the core's straight line.
-        if (!WalkChecked(WorldPosition(bot->GetMapId(), car.x, car.y, car.z + ai::LiftCarOffset(car, now))))
+        case ai::LiftBoardAction::Wait:
+        {
+            uint32 const wait = parkedLeft ? parkedLeft : ai::LiftUntilParked(car, now, fromTop);
+            SetDuration(std::min<uint32>(wait + 100, 2000));
+            return true;
+        }
+        case ai::LiftBoardAction::WalkOntoCar:
+            SetDuration(walkMs);
+            return true;
+        case ai::LiftBoardAction::WalkToStop:
+            x = stop.getX();
+            y = stop.getY();
+            z = stop.getZ();
             return false;
-        SetDuration(walkMs);
-        return true;
+        case ai::LiftBoardAction::Board:
+            break;
     }
 
     ai->StopMoving();
@@ -1206,17 +1212,27 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
     }
     if (placeable)
     {
-        // Off the car where it stands, then walk onto the station floor.
+        // Off the car where it stands, then walk onto the station floor (or
+        // place directly onto it if the shaft centre has no navmesh path out).
         float const levelZ = ai::LiftLevelZ(car, top);
         bot->GetMap()->PlayerRelocation(bot, car.x, car.y, levelZ, bot->GetOrientation());
         WorldPosition off(bot->GetMapId(), car.x, car.y, levelZ);
-        if (off.isMmapLoaded(bot->GetInstanceId()) && off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId()))
+        bool const hasOff = off.isMmapLoaded(bot->GetInstanceId()) &&
+            off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId());
+        bool const walkedOff = hasOff && WalkChecked(off);
+        switch (ai::DecideLiftStepOff(hasOff, walkedOff))
         {
-            // Off the car onto the station floor; checked like the boarding.
-            if (!WalkChecked(off))
-                return true;
-            float const step = std::hypot(off.getX() - car.x, off.getY() - car.y);
-            SetDuration(uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300);
+            case ai::LiftStepOffAction::WalkOff:
+            {
+                float const step = std::hypot(off.getX() - car.x, off.getY() - car.y);
+                SetDuration(uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300);
+                break;
+            }
+            case ai::LiftStepOffAction::PlaceOnOff:
+                bot->GetMap()->PlayerRelocation(bot, off.getX(), off.getY(), off.getZ(), bot->GetOrientation());
+                break;
+            case ai::LiftStepOffAction::None:
+                break;
         }
     }
     sPlayerbotAIConfig.logEvent(ai, "MesaLift", rideLift->name, std::string(arrived ? (top ? "arrived-up:" : "arrived-down:") : "aborted:") +
@@ -1829,6 +1845,9 @@ bool MoveToTravelTargetAction::isUseful()
     WorldPosition travelPos(*travelTarget->getPosition());
 
     if (travelPos.isDungeon() && bot->GetGroup() && bot->GetGroup()->IsLeader(bot->GetGUID()) && sTravelMgr.MapTransDistance(bot, travelPos, true) < sPlayerbotAIConfig.sightDistance && !AI_VALUE2(bool, "group and", "near leader"))
+        return false;
+
+    if (AI_VALUE(bool, "can loot"))
         return false;
 
     if (AI_VALUE(bool, "has available loot"))

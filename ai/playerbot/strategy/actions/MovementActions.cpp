@@ -677,15 +677,6 @@ static bool DryNavmeshPoint(Player* bot, float x, float y, float zRef, WorldPosi
 // MovementAction::Follow also widens the follow distance for mounted bots).
 static constexpr float kMountedFollowSpacing = 3.0f;
 
-// "Move to loot" give-up watchdog: when navmesh pathing degrades to a direct spline
-// (MovementAction::ResolveMovePath appends the end position), MoveTo reports success while the
-// bot runs into the geometry, so a corpse behind a rock or on a ledge would be approached
-// forever and the failure counter (which only sees !moved) would never fill. Anchor the bot's
-// position per target; standing inside the radius for the whole timeout counts as a failed
-// approach (three of those abandon the corpse, see LootObjectStack::NoteApproachFailure).
-static constexpr float kLootApproachStuckRadius = 2.0f;  // yards
-static constexpr time_t kLootApproachStuckTimeout = 5;   // seconds
-
 void MovementAction::CreateWp(Player* wpOwner, float x, float y, float z, float o, uint32 entry, bool important)
 {
     float dist = wpOwner->GetDistance(x, y, z);
@@ -6252,31 +6243,9 @@ bool RunAwayAction::isUseful()
     return MovementAction::isUseful() && !ai->HasStrategy("hold position", BotState::BOT_STATE_COMBAT);
 }
 
-bool MoveToLootAction::StuckOnApproach(ObjectGuid guid)
+bool MoveToLootAction::StuckOnApproach(ObjectGuid guid, float dist3d)
 {
-    time_t now = time(0);
-    float x = bot->GetPositionX();
-    float y = bot->GetPositionY();
-
-    float dx = x - approachX;
-    float dy = y - approachY;
-    bool anchored = guid == approachGuid && dx * dx + dy * dy <= kLootApproachStuckRadius * kLootApproachStuckRadius;
-    if (!anchored)
-    {
-        approachGuid = guid;
-        approachX = x;
-        approachY = y;
-        approachSince = now;
-        return false;
-    }
-
-    if (now - approachSince < kLootApproachStuckTimeout)
-        return false;
-
-    // Same spot for the whole window while still out of loot range: count it, start a new
-    // window, and let the shared failure counter decide when to abandon the corpse.
-    approachSince = now;
-    return true;
+    return ai::LootApproachStuck(approachWatchdog, tbhost::GuidKey(guid), dist3d, time(0));
 }
 
 bool MoveToLootAction::Execute(Event& event)
@@ -6304,6 +6273,20 @@ bool MoveToLootAction::Execute(Event& event)
     }
 
     WorldObject *wo = loot.GetWorldObject(bot);
+    if (!wo)
+        return false;
+
+    float const dist3d = bot->GetDistance(wo);
+    float const absDz = std::fabs(wo->GetPositionZ() - bot->GetPositionZ());
+    if (ai::LootTargetOutOfReach(dist3d, absDz, sPlayerbotAIConfig.lootDistance, loot.playerOrder))
+    {
+        sLog.outDebug("[BOT LOOT] %s: dropping out-of-reach loot guid=%llu (dist3d=%.1f dz=%.1f max=%.1f)",
+            (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist3d, absDz, sPlayerbotAIConfig.lootDistance);
+        if (LootObjectStack* lootStack = AI_VALUE(LootObjectStack*, "available loot"))
+            lootStack->Remove(loot.guid);
+        context->GetValue<LootObject>("loot target")->Set(LootObject());
+        return false;
+    }
 
     if (ai->HasStrategy("debug move", BotState::BOT_STATE_NON_COMBAT) || ai->HasStrategy("debug loot", BotState::BOT_STATE_NON_COMBAT))
     {
@@ -6314,16 +6297,17 @@ bool MoveToLootAction::Execute(Event& event)
 
     bool los = sServerFacade.IsWithinLOSInMap(bot, wo);
     float dist = sServerFacade.GetDistance2d(bot, wo);
-    bool moved = los ? MoveNear(wo, sPlayerbotAIConfig.contactDistance) : MoveTo(WorldPosition(wo));
+    bool const sameFloorLos = los && absDz <= INTERACTION_DISTANCE;
+    bool moved = sameFloorLos ? MoveNear(wo, sPlayerbotAIConfig.contactDistance) : MoveTo(WorldPosition(wo));
 
-    // Bounded give-up: a corpse the bot cannot path to must not pin the loot
+    // Bounded give-up: a corpse or object the bot cannot path to must not pin the loot
     // chain (and with it the next pull) indefinitely. Count failed approaches
-    // per corpse -- a move that failed to launch and a move that launched but
-    // made no progress (see StuckOnApproach); once one is abandoned, drop it
+    // per target -- a move that failed to launch and a move that launched without
+    // closing 3D distance (see StuckOnApproach); once one is abandoned, drop it
     // and clear the target so "loot" selects the next corpse. The memory lives
-    // in the loot stack and ages out, so a corpse that becomes reachable later
+    // in the loot stack and ages out, so a target that becomes reachable later
     // is retried.
-    if (!moved || StuckOnApproach(loot.guid))
+    if (!moved || StuckOnApproach(loot.guid, dist3d))
     {
         LootObjectStack* lootStack = AI_VALUE(LootObjectStack*, "available loot");
         if (lootStack)
@@ -6339,8 +6323,8 @@ bool MoveToLootAction::Execute(Event& event)
         }
     }
 
-    sLog.outDebug("[BOT LOOT] %s: MoveToLoot guid=%llu dist=%.1f los=%d via=%s result=%d",
-        (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist, los ? 1 : 0, los ? "MoveNear" : "MoveTo", moved ? 1 : 0);
+    sLog.outDebug("[BOT LOOT] %s: MoveToLoot guid=%llu dist=%.1f dz=%.1f los=%d via=%s result=%d",
+        (bot->GetName().c_str()), (unsigned long long)tbhost::GuidKey(loot.guid), dist, absDz, los ? 1 : 0, sameFloorLos ? "MoveNear" : "MoveTo", moved ? 1 : 0);
     return moved;
 }
 

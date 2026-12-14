@@ -299,4 +299,45 @@ namespace ai
                 best = i;
         return best;
     }
+
+    enum class LiftBoardAction
+    {
+        Wait,
+        WalkToStop,
+        WalkOntoCar,
+        Board,
+    };
+
+    // Boarding from the station floor (`stop`): walk onto the car when the
+    // navmesh reaches its centre; when an open shaft has no static polygon
+    // there, finish approaching `stop` first, then board the parked car.
+    inline LiftBoardAction DecideLiftBoard(uint32_t parkedLeftMs, uint32_t walkMs,
+        bool walkCheckedOk, float distToStopSq)
+    {
+        if (parkedLeftMs < walkMs + 1000)
+            return LiftBoardAction::Wait;
+        if (walkMs == 0)
+            return LiftBoardAction::Board;
+        if (walkCheckedOk)
+            return LiftBoardAction::WalkOntoCar;
+        return distToStopSq > 4.0f ? LiftBoardAction::WalkToStop : LiftBoardAction::Board;
+    }
+
+    enum class LiftStepOffAction
+    {
+        None,
+        WalkOff,
+        PlaceOnOff,
+    };
+
+    // Stepping off at the destination level onto the nearest walkable floor
+    // (`off`): walk when the navmesh connects the car centre to `off`;
+    // otherwise place directly onto `off` so a ride never stalls at the top
+    // shaft and rides back down.
+    inline LiftStepOffAction DecideLiftStepOff(bool hasOffPoint, bool walkCheckedOk)
+    {
+        if (!hasOffPoint)
+            return LiftStepOffAction::None;
+        return walkCheckedOk ? LiftStepOffAction::WalkOff : LiftStepOffAction::PlaceOnOff;
+    }
 }
