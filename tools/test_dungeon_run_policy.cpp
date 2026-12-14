@@ -44274,15 +44274,23 @@ static void TestReleasedRunnerDropsItsCrowdControlHold()
         gone.state = OwnUnitState::Gone;
         after.stepFightUnits = {gone};
         after.stepPackSpawns = {Spawn(0x101, 6212)};
-        std::string letGoNote;
+        std::string letGoNote, clear;
         for (std::uint32_t ms = kTickMs; ms <= kFledUnreadLetGoMs + kTickMs && letGoNote.empty(); ms += kTickMs)
         {
-            Tick(r, after);
+            std::string const tick = Tick(r, after);
             if (Has(r.note, "let go: "))
+            {
                 letGoNote = r.note;
+                clear = tick;
+            }
         }
         CHECK(!letGoNote.empty() && r.fledPaused.count(0x101));
         CHECK(!r.ccHolds.count(0x101) && r.ccWatch.empty() && !r.ccOpenPrepull.count(0x101));
+        // The released target is no mark in flight any more, and the bot's own assigned mark goes with the release: the
+        // host holds that state, so the release's tick clears it (`cc clear <bot> <mark> <guid>`), one order a tick.
+        CHECK(r.ccSent.empty());
+        CHECK(Has(clear, "cc clear Magey moon") && Has(clear, std::to_string(static_cast<std::uint64_t>(0x101))));
+        CHECK(r.ccClearDue.empty());
         // The released runner back in the read far from the party: a stored hold would be found here by its fight read.
         Facts far = Party(0);
         far.autoCc = true;
@@ -44309,10 +44317,204 @@ static void TestReleasedRunnerDropsItsCrowdControlHold()
         for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
             Tick(r, seen);
         CHECK(r.state == State::Running && r.step == 0);
-        Tick(r, seen);
+        std::string const pauseTick = Tick(r, seen);
         CHECK(r.state == State::Paused && r.step == 0);
         CHECK(r.fledPaused.count(0x101) && !r.ccHolds.count(0x101) && r.ccWatch.empty());
+        // The paused run is not ticked again: the clear goes out on the pause's own tick (one order a tick).
+        CHECK(r.ccSent.empty() && !r.ccOpenPrepull.count(0x101) && r.fledReleased.count(0x101));
+        CHECK(Has(pauseTick, "cc clear Magey moon") && Has(pauseTick, std::to_string(static_cast<std::uint64_t>(0x101))) &&
+            r.ccClearDue.empty());
     }
+}
+
+// A bot the run marks again after its runner was released keeps that new hold: the host's `cc clear` resets the bot's
+// own `rti cc` whatever target it holds now (DoCcClear), so the queued clear for the released runner must not go out.
+static void TestReleasedRunnerClearLeavesANewHoldAlone()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    r.ccHolds[0x101] = Run::CcHold{"Magey", "moon", CcFamily::Polymorph, true};
+    DropRunnerCc(r, 0x101);
+    CHECK(!r.ccHolds.count(0x101) && r.ccClearDue.count(0x101));
+    // The same bot marked again on the drop's tick: the clear for its released runner is no order, and the new hold stays.
+    CcPick pick;
+    pick.bot = "Magey";
+    pick.mark = "circle";
+    pick.family = CcFamily::Polymorph;
+    pick.autoOrder = true;
+    RegisterCcOrder(r, pick, 0x303);
+    std::string order;
+    RunnerCcClearTick(r, order);
+    CHECK(order.empty());
+    CHECK(!r.ccClearDue.count(0x101) && r.ccHolds.count(0x303) && r.ccHolds[0x303].bot == "Magey");
+    // A released runner's clear for a bot the run has not marked again still goes out: the rule is the bot's, not the queue's.
+    r.ccClearDue[0x404] = Run::CcHold{"Roguey", "star", CcFamily::Sap, true};
+    RunnerCcClearTick(r, order);
+    CHECK(order == "cc clear Roguey star " + std::to_string(static_cast<std::uint64_t>(0x404)));
+    CHECK(r.ccClearDue.empty() && r.ccHolds.count(0x303));
+}
+
+// A stale hold record for a unit that disappeared from both reads does not suppress the clear of the runner its caster
+// holds now: the host's mark on the runner would stay and CcTargetValue would pick it up at any range.
+static void TestReleasedRunnerClearIgnoresAStaleHoldOfItsCaster()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    CcPick first;
+    first.bot = "Magey";
+    first.mark = "moon";
+    first.family = CcFamily::Polymorph;
+    first.autoOrder = true;
+    RegisterCcOrder(r, first, 0x101);
+    // The first target disappears from the step and fight reads: the caster is free for a new target, but the old
+    // record stays in ccHolds.
+    Facts gone = Party(0);
+    CHECK(!StepUnit(gone, 0x101) && !FightUnit(gone, 0x101));
+    CHECK(RunCcHolders(r, gone).count("Magey") == 0);
+    CcPick second;
+    second.bot = "Magey";
+    second.mark = "circle";
+    second.family = CcFamily::Polymorph;
+    second.autoOrder = true;
+    RegisterCcOrder(r, second, 0x303);
+    CHECK(r.ccHolds.count(0x101) && r.ccHolds.count(0x303));
+    DropRunnerCc(r, 0x303);
+    CHECK(!r.ccHolds.count(0x303) && r.ccClearDue.count(0x303));
+    std::string order;
+    RunnerCcClearTick(r, order);
+    CHECK(order == "cc clear Magey circle " + std::to_string(static_cast<std::uint64_t>(0x303)));
+    CHECK(r.ccClearDue.empty() && r.ccHolds.count(0x101));
+}
+
+// Two runners released in the same tick queue two host clears. The run pauses only once both are out (a paused run is
+// not ticked, so a clear left in the queue would never go out and its caster would keep the released runner marked).
+static void TestSimultaneousRunnerReleasesClearEveryHold()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact first = Unit(0x101, 6212, 3.0f);
+        first.x = 3.0f;
+        first.health = 8;
+        first.maxHealth = 100;
+        first.fleeing = true;
+        UnitFact second = Unit(0x202, 6234, 3.0f);
+        second.x = 3.0f;
+        second.health = 8;
+        second.maxHealth = 100;
+        second.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {first, second};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101) && r.stepOwnFought.count(0x202));
+    };
+    auto const hold = [](Run& r)
+    {
+        r.ccHolds[0x101] = Run::CcHold{"Magey", "moon", CcFamily::Polymorph, true};
+        r.ccSent.insert(0x101);
+        r.ccOpenPrepull.insert(0x101);
+        r.ccHolds[0x202] = Run::CcHold{"Roguey", "star", CcFamily::Sap, true};
+        r.ccSent.insert(0x202);
+        r.ccOpenPrepull.insert(0x202);
+    };
+    auto const seen = []()
+    {
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact first = Held(0x101, 6212, 8);
+        first.x = 120.0f;
+        OwnUnitFact second = Held(0x202, 6234, 8);
+        second.x = 120.0f;
+        after.stepFightUnits = {first, second};
+        return after;
+    };
+    // Both released together: one clear a tick on the running run, then the pause.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        Facts after = seen();
+        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            CHECK(Tick(r, after).empty());
+        CHECK(r.state == State::Running && r.step == 0);
+        std::string const firstTick = Tick(r, after);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(firstTick == "cc clear Magey moon " + std::to_string(static_cast<std::uint64_t>(0x101)));
+        CHECK(!r.ccHolds.count(0x101) && !r.ccHolds.count(0x202));
+        CHECK(r.ccClearDue.count(0x202) && !r.ccClearDue.count(0x101));
+        std::string const secondTick = Tick(r, after);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(secondTick == "cc clear Roguey star " + std::to_string(static_cast<std::uint64_t>(0x202)));
+        CHECK(r.ccClearDue.empty() && r.ccSent.empty() && r.ccOpenPrepull.empty());
+        CHECK(Tick(r, after).empty());
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fledPaused.count(0x101) && r.fledPaused.count(0x202));
+        CHECK(Has(r.note, "6212 8% 0x0000000000000101") && Has(r.note, "6234 8% 0x0000000000000202"));
+    }
+    // The second released runner's caster gets a new target before its queued clear goes out: no clear for it, its
+    // new hold stays, and the empty queue lets the pause happen.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        Facts after = seen();
+        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            CHECK(Tick(r, after).empty());
+        CHECK(Tick(r, after) == "cc clear Magey moon " + std::to_string(static_cast<std::uint64_t>(0x101)));
+        CHECK(r.ccClearDue.count(0x202) && r.state == State::Running);
+        CcPick pick;
+        pick.bot = "Roguey";
+        pick.mark = "circle";
+        pick.family = CcFamily::Sap;
+        pick.autoOrder = true;
+        RegisterCcOrder(r, pick, 0x303);
+        CHECK(Tick(r, after).empty());
+        CHECK(!r.ccClearDue.count(0x202) && r.ccClearDue.empty());
+        CHECK(r.ccHolds.count(0x303) && r.ccHolds[0x303].bot == "Roguey");
+        CHECK(r.state == State::Paused);
+    }
+}
+
+// A released runner read back inside this fight's leash still holds the row open: OpenUnits' runner exclusion takes it
+// out only while it also stands beyond this fight's leash, so a row is never called clear with the runner near the
+// party, where it can join the fight (the release keeps it off the pulls either way).
+static void TestReleasedRunnerInsideTheFightLeashStillHoldsTheRowOpen()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    r.fledReleased[0x101] = Run::FledRelease{150.0f, 0.0f, 0.0f};
+    Facts f = Party(0);
+    UnitFact near = Unit(0x101, 6212, 20.0f);
+    near.x = 20.0f;
+    f.units = {near};
+    CHECK(ReleasedRunnerBeyondLeash(r, 0x101, near.x, near.y, near.z)); // still far from where it ran
+    CHECK(OpenUnits(r, f) == 1);                  // ... but inside this fight's leash: the row still has it
+    CHECK(!Pullable(r, f, near));                 // the release keeps it off the pulls at any distance
+    UnitFact far = Unit(0x101, 6212, 60.0f);
+    far.x = 60.0f;
+    f.units = {far};
+    CHECK(ReleasedRunnerBeyondLeash(r, 0x101, far.x, far.y, far.z));
+    CHECK(OpenUnits(r, f) == 0); // beyond this fight's leash as well: no open unit
+    CHECK(!Pullable(r, f, far));
 }
 
 // A combat tick that reads the runner alive is a sighting like any other: it resets the unread clock (Run::fledUnreadMs)
@@ -44553,11 +44755,340 @@ static void TestResumeResetKeepsTheRunnerRecords()
     Run r = Start(&plan);
     r.fledPaused.insert(0x101);
     r.fledLetGo.insert(0x202);
+    r.fledReleased[0x101] = Run::FledRelease{10.0f, 0.0f, 0.0f};
     r.fledHoldMs[0x101] = 5000;
     r.fledUnreadMs[0x202] = 5000;
     ResetStep(r);
-    CHECK(r.fledPaused.count(0x101) && r.fledLetGo.count(0x202));
+    CHECK(r.fledPaused.count(0x101) && r.fledLetGo.count(0x202) && r.fledReleased.count(0x101));
     CHECK(r.fledHoldMs.empty() && r.fledUnreadMs.empty());
+}
+
+// A runner the run lets go is no pull on the rows after the one that released it either: the release is the run's, not
+// its step's, and a later row's own fresh creature scan (ReadStepCreatures) lists it again when the row names the same
+// entry (Stratholme's rows 142/143 both name 10418). A pull from beyond the fight's leash drags the pack it ran to.
+static void TestReleasedRunnerStaysOutOfTheNextRowsPulls()
+{
+    namespace fx = TortoiseBots::run::facts;
+    DungeonPlan plan;
+    PlanStep first = PullStep(50.0f, {6212});
+    first.radius = 13.7f;
+    PlanStep second = PullStep(110.0f, {6212, 6234});
+    second.radius = 13.7f;
+    plan.steps = {first, second, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.units = {Unit(0x101, 6212, 50.0f)};
+    Tick(r, f);
+    UnitFact agent = Unit(0x101, 6212, 3.0f);
+    agent.x = 3.0f;
+    agent.health = 8;
+    agent.maxHealth = 100;
+    agent.fleeing = true;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {agent};
+    Tick(r, fight);
+    CHECK(r.stepOwnFought.count(0x101));
+    // Read alive 120 yd from the fight: the row waits its 30 s, pauses naming it, and the player resumes past it.
+    Facts far = Party(0);
+    far.packClearRepulls = 3;
+    far.stepFightRead = true;
+    OwnUnitFact seen = Held(0x101, 6212, 8);
+    seen.x = 120.0f;
+    seen.fleeing = true;
+    far.stepFightUnits = {seen};
+    for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+        CHECK(Tick(r, far).compare(0, 4, "pull") != 0);
+    Tick(r, far);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(Resume(r));
+    for (int i = 0; i < 40 && r.step == 0; ++i)
+        Tick(r, far);
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(r.fledPaused.count(0x101) && r.fledReleased.count(0x101));
+    // The next row's fresh scan lists its own pack unit and the released runner: the runner stands 20 yd from the lead
+    // bot (inside the new row's leash) and 120 yd from the fight it ran from, and is the nearer of the two.
+    Facts next = Party(100.0f);
+    next.packClearRepulls = 3;
+    {
+        fx::CreatureObs runner;
+        runner.handle = 0x101;
+        runner.entry = 6212;
+        runner.x = 120.0f;
+        runner.distLead = 20.0f;
+        runner.healthPct = 8.0f;
+        runner.fleeing = true;
+        fx::CreatureObs pack;
+        pack.handle = 0x202;
+        pack.entry = 6234;
+        pack.x = 122.0f;
+        pack.distLead = 22.0f;
+        pack.healthPct = 100.0f;
+        fx::OwnBossObs own;
+        ai::PlanStep const& step = *Current(r);
+        fx::ReadStepCreatures(next, r, step,
+            ai::PlanDistance(next.leadX, next.leadY, next.leadZ, step.x, step.y, step.z), {runner, pack}, own,
+            fx::GroundFn());
+    }
+    CHECK(next.units.size() == 2);
+    UnitFact const* runnerUnit = nullptr;
+    UnitFact const* packUnit = nullptr;
+    for (UnitFact const& u : next.units)
+        (u.guid == 0x101 ? runnerUnit : packUnit) = &u;
+    CHECK(runnerUnit && packUnit);
+    CHECK(!Pullable(r, next, *runnerUnit)); // released, beyond the leash of the fight it ran from
+    CHECK(Pullable(r, next, *packUnit));
+    CHECK(PickPackPull(r, next) == packUnit);
+    std::string order;
+    for (int i = 0; i < 8 && order.empty(); ++i)
+    {
+        std::string const tick = Tick(r, next);
+        if (tick.compare(0, 9, "pullback ") == 0)
+            order = tick;
+    }
+    CHECK(!order.empty() && Has(order, std::to_string(static_cast<std::uint64_t>(0x202))) &&
+        !Has(order, std::to_string(static_cast<std::uint64_t>(0x101))));
+    // Read back inside the leash of the fight it ran from (10 yd of it), it is fought as any again: the release drops.
+    Facts home = Party(0);
+    home.packClearRepulls = 3;
+    UnitFact close = Unit(0x101, 6212, 10.0f);
+    close.x = 10.0f;
+    close.health = 8;
+    close.maxHealth = 100;
+    close.fleeing = true;
+    home.units = {close};
+    Tick(r, home);
+    CHECK(!r.fledReleased.count(0x101) && Pullable(r, home, home.units[0]));
+}
+
+// A resume keeps the release through another position: the player resumes with the party 100 yd along, so the runner that
+// stands 120 yd from the fight that released it is 20 yd from the lead bot, inside the leash of the fight being run here.
+// The row's own fight-record hold reads that leash (StepFightLetGo), so it picked the released runner and pulled it again at
+// the pack it ran to; the release's anchor keeps it off that pull. It still holds the row open, so a resumed row does not
+// clear beside it.
+// Mutation: drop the release from StepFightHoldPick and StepFightHoldPick returns guid 0x101, whose pull the tick sends.
+static void TestResumeAtAnotherPositionKeepsTheRunnerRelease()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.units = {Unit(0x101, 6212, 50.0f)};
+    Tick(r, f);
+    UnitFact agent = Unit(0x101, 6212, 3.0f);
+    agent.x = 3.0f;
+    agent.health = 8;
+    agent.maxHealth = 100;
+    agent.fleeing = true;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {agent};
+    Tick(r, fight);
+    CHECK(r.stepOwnFought.count(0x101));
+    // Read alive 120 yd from the fight: the row waits it out, pauses naming it, and the player resumes past it.
+    Facts far = Party(0);
+    far.packClearRepulls = 3;
+    far.stepFightRead = true;
+    OwnUnitFact seen = Held(0x101, 6212, 8);
+    seen.x = 120.0f;
+    seen.fleeing = true;
+    far.stepFightUnits = {seen};
+    for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+        CHECK(Tick(r, far).compare(0, 4, "pull") != 0);
+    Tick(r, far);
+    CHECK(r.state == State::Paused && r.step == 0 && r.fledReleased.count(0x101));
+    CHECK(Resume(r));
+    CHECK(!r.fightAnchorKnown); // the resumed step's fight leash is where the lead bot stands now
+    // The party stands 100 yd along with a fight on, and the step's record reads the runner alive at its old place: 20 yd
+    // from the lead bot (inside this fight's leash), 120 yd from the fight that released it.
+    Facts near = Party(100.0f);
+    near.packClearRepulls = 3;
+    near.stepFightRead = true;
+    near.anyInCombat = true;
+    OwnUnitFact alive = Held(0x101, 6212, 8);
+    alive.x = 120.0f;
+    alive.fleeing = true;
+    near.stepFightUnits = {alive};
+    CHECK(StepFightLeashYd(r, near, alive.x, alive.y, alive.z) <= kFleeFinishLeashYd);
+    CHECK(!StepFightLetGo(r, near, alive));       // inside this fight's leash: still the row's
+    CHECK(ReleasedRunnerBeyondLeash(r, alive.guid, alive.x, alive.y, alive.z)); // beyond the one it ran from
+    CHECK(StepFightHoldPick(r, near) == nullptr); // ... so no re-pull of the pack it ran to
+    CHECK(StepFightHolds(r, near));               // ... and the row is still held
+    CHECK(FightStepEnd(r, near, *Current(r)) == FightEnd::NotYet); // a resumed row does not clear beside it
+    std::size_t const pulls = r.pulls;
+    for (int i = 0; i < 10; ++i)
+    {
+        std::string const tick = Tick(r, near);
+        CHECK(tick.compare(0, 4, "pull") != 0);
+        CHECK(!Has(tick, std::to_string(static_cast<std::uint64_t>(0x101))));
+    }
+    CHECK(r.pulls == pulls && r.packRepulls == 0);
+    CHECK(r.step == 0 && r.state == State::Running);
+}
+
+// The stored crowd-control orders are found by their unit's step or fight read, never by Pullable, so a runner beyond
+// the leash was still a re-send target during its 30 s wait: the caster walked at the pack it ran to. Every re-send path
+// (CheckCc's once-more, the pre-pull opening and the re-apply after a break) drops such a hold and queues the host's own
+// clear.
+static void TestRunnerHoldIsNoResendWhileBehindTheLeash()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {agent};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101));
+    };
+    MemberFact mage;
+    mage.name = "Magey";
+    mage.polymorph = true;
+    mage.inCombat = true;
+    auto const farFacts = [&]()
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.autoCc = true;
+        f.anyInCombat = true;
+        UnitFact runner = Unit(0x101, 6212, 45.0f);
+        runner.x = 45.0f;
+        runner.health = 8;
+        runner.maxHealth = 100;
+        runner.fleeing = true;
+        f.units = {runner};
+        f.members = {mage};
+        f.stepFightRead = true;
+        OwnUnitFact seen = Held(0x101, 6212, 8);
+        seen.x = 45.0f;
+        seen.fleeing = true;
+        f.stepFightUnits = {seen};
+        return f;
+    };
+    auto const hold = [](Run& r)
+    {
+        r.ccHolds[0x101] = Run::CcHold{"Magey", "moon", CcFamily::Polymorph, true};
+        r.ccSent.insert(0x101);
+        r.ccLandedSeen.insert(0x101);
+        r.ccOpenPrepull.insert(0x101);
+        Run::CcWatch w;
+        w.guid = 0x101;
+        r.ccWatch = {w};
+        SyncCcWatch(r);
+    };
+    // Its aura did not land and the once-more order is due: no order goes out.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        r.ccWatch[0].waitMs = kCcLandMs;
+        Facts f = farFacts();
+        std::string order;
+        CHECK(!CheckCc(r, f, kTickMs, order) && order.empty());
+        CHECK(!r.ccHolds.count(0x101) && r.ccWatch.empty() && r.ccClearDue.count(0x101));
+    }
+    // The fight's opening re-sends every pre-pull mark whose aura has not shown: not this runner's.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        r.ccLandedSeen.clear(); // a pre-pull mark shows no aura before the pull
+        r.ccOpenDue = true;
+        Facts f = farFacts();
+        std::string order;
+        CHECK(!RunAutoCcPrePullOpenTick(r, f, kTickMs, order) && order.empty());
+        CHECK(!r.ccHolds.count(0x101) && r.ccClearDue.count(0x101));
+    }
+    // A hold whose aura was seen and broke is re-applied: not on this runner.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        Facts f = farFacts();
+        std::string order;
+        CHECK(!RunCcReapplyTick(r, f, kTickMs, order) && order.empty());
+        CHECK(!r.ccHolds.count(0x101) && r.ccClearDue.count(0x101));
+    }
+}
+
+// A living creature below 1 % read 0 % through the glue's integer percentage, and 0 is the policy's "not read": the
+// runner rules took it for no runner (a survivor at 0.4 % was pulled again from the pack it had fled to). Any positive
+// share below 1 % reads 1 % at every conversion.
+static void TestLivingRunnerBelowOnePercentIsStillARunner()
+{
+    namespace fx = TortoiseBots::run::facts;
+    CHECK(LiveHealthPct(0.4f) == 1 && LiveHealthPct(0.0f) == 0 && LiveHealthPct(8.7f) == 8);
+    CHECK(LiveHealthPctOf(4, 1000) == 1 && LiveHealthPctOf(87, 1000) == 8 && LiveHealthPctOf(0, 1000) == 0);
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.units = {Unit(0x101, 6212, 50.0f)};
+    Tick(r, f);
+    // The fight's engaged read carries raw hit points: 4 of 1000 is 0.4 %, and the runner is recorded as fled.
+    UnitFact agent = Unit(0x101, 6212, 3.0f);
+    agent.x = 3.0f;
+    agent.health = 4;
+    agent.maxHealth = 1000;
+    agent.fleeing = true;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {agent};
+    Tick(r, fight);
+    CHECK(r.stepFightFled.count(0x101) && r.stepFightLast[0x101].health == 1);
+    // Its own step read (a percentage from the glue) at 45 yd from the fight: no pull and no open unit.
+    Facts back = Party(0);
+    back.packClearRepulls = 3;
+    {
+        fx::CreatureObs c;
+        c.handle = 0x101;
+        c.entry = 6212;
+        c.x = 45.0f;
+        c.distLead = 45.0f;
+        c.healthPct = 0.4f;
+        c.fleeing = true;
+        fx::OwnBossObs own;
+        ai::PlanStep const& step = *Current(r);
+        fx::ReadStepCreatures(back, r, step,
+            ai::PlanDistance(back.leadX, back.leadY, back.leadZ, step.x, step.y, step.z), {c}, own, fx::GroundFn());
+    }
+    CHECK(back.units.size() == 1 && back.units[0].health == 1);
+    CHECK(!Pullable(r, back, back.units[0]));
+    CHECK(OpenUnits(r, back) == 0);
+    // The record's own lookup reads it alive at 1 %: still out of the run's reach, so the hold re-pulls nothing.
+    Facts lookup = Party(0);
+    lookup.packClearRepulls = 3;
+    lookup.stepFightRead = true;
+    OwnUnitFact rare = Held(0x101, 6212, 1);
+    rare.x = 45.0f;
+    rare.fleeing = true;
+    lookup.stepFightUnits = {rare};
+    for (int i = 0; i < 3; ++i)
+        CHECK(Tick(r, lookup).compare(0, 4, "pull") != 0);
+    CHECK(r.state == State::Running && r.step == 0);
 }
 
 // Round 8: a row that clears while a unit of its fight record stands alive and unheld says so in its note (the unit and the
@@ -70598,6 +71129,72 @@ static void TestAutoCcFightCandidateSkipsNormalRank()
     CHECK(r.ccSent.count(1) == 0 && r.ccSent.count(2) == 0);
 }
 
+// A released runner is no fresh automatic crowd-control target in the fight: the release drops its hold and takes it out
+// of Run::ccSent, and the fight tick's candidate loop (unlike the pre-pull pick's Pullable) never looked at the runner
+// rule, so it could mark it again and send the caster at the pack it ran to. The release's own anchor decides
+// (ReleasedRunnerBeyondLeash). A former runner that re-engaged the party has no release any more, so it is a candidate
+// as any even with the row's pause marker on it and while it stands past the fight's own leash.
+// Mutation: drop ReleasedRunnerBeyondLeash from the fight tick's candidate loop and the released run names guid 1; widen
+// it to UnitRunnerBeyondLeash and the re-engaged run sends no order at all.
+static void TestAutoCcFightCandidateSkipsReleasedRunner()
+{
+    DungeonPlan plan = CcPlan({});
+    // The control: no release, the farther guid 1 is the pick (RunAutoCcBetter takes the farther of two equals).
+    {
+        Run r = Start(&plan);
+        Facts f = AutoParty(0);
+        f.leadX = 100.0f; // the party stands 20 yd short of the runner, 10 yd short of its pack
+        f.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+        UnitFact runner = AutoHumanoid(1, 20);
+        runner.x = 120.0f;
+        UnitFact pack = AutoHumanoid(2, 10);
+        pack.x = 110.0f;
+        f.partyAttackers = {runner, pack};
+        std::string order;
+        CHECK(RunAutoCcFightTick(r, f, plan.steps[0], kTickMs, order));
+        CHECK(order == "cc moon 1 Magey polymorph");
+    }
+    // Released 80 yd from the fight it ran from (its anchor at 200, it stands at 120): guid 1 is no candidate, and the
+    // pack unit beside it is marked in its place.
+    {
+        Run r = Start(&plan);
+        r.fledReleased[1] = Run::FledRelease{200.0f, 0.0f, 0.0f};
+        Facts f = AutoParty(0);
+        f.leadX = 100.0f;
+        f.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+        UnitFact runner = AutoHumanoid(1, 20);
+        runner.x = 120.0f;
+        runner.health = 8;
+        runner.maxHealth = 100;
+        runner.fleeing = true;
+        UnitFact pack = AutoHumanoid(2, 10);
+        pack.x = 110.0f;
+        f.partyAttackers = {runner, pack};
+        std::string order;
+        CHECK(RunAutoCcFightTick(r, f, plan.steps[0], kTickMs, order));
+        CHECK(order == "cc moon 2 Magey polymorph");
+        CHECK(!r.ccSent.count(1) && r.ccSent.count(2));
+    }
+    // The runner came back and engages the party (FledReleaseTick dropped the release on the engagement), healed and
+    // 35 yd past the fight's own leash, the row's pause marker still on it: it is the fight's only body over the
+    // threshold and the mage's Polymorph goes out on it, as on any attacker.
+    {
+        Run r = Start(&plan);
+        r.fledPaused.insert(1);
+        Facts f = AutoParty(0);
+        f.members = {AutoCcMem("Magey", CcFamily::Polymorph)};
+        UnitFact runner = AutoHumanoid(1, 35);
+        runner.x = 35.0f;
+        runner.health = 100;
+        runner.maxHealth = 100;
+        f.partyAttackers = {runner};
+        CHECK(StepFightLeashYd(r, f, runner.x, runner.y, runner.z) > kFleeFinishLeashYd);
+        std::string order;
+        CHECK(RunAutoCcFightTick(r, f, plan.steps[0], kTickMs, order));
+        CHECK(order == "cc moon 1 Magey polymorph");
+    }
+}
+
 // Review round 3 (LOW): a tick another rule takes (the automatic crowd control here) does not drop the corpse
 // regroup's pending read: the request stands until LeadCorpseTick itself drops it.
 static void TestDeadLeadRegroupKeepsItsReadAcrossAnotherRulesTick()
@@ -77424,6 +78021,120 @@ static void PoolFacts(Facts& f, bool damaging = true)
     f.pointFloorZ = [](float, float, float z) { return z; };
 }
 
+// The step's runner clocks read the tick's own read before any rule can return. A movement, rest, liquid or combat tick
+// returns before StepFightHoldTick, so one that read the missing runner alive (or back inside the leash) must still
+// reset the clock it broke: before, 59 s unread plus one missing tick after a sighting released the runner, and 29 s
+// beyond the leash plus one tick back released nothing of that time.
+static void TestASightingOnAnEarlyReturnTickResetsTheRunnerClocks()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact agent = Unit(0x101, 6212, 3.0f);
+        agent.x = 3.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {agent};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101));
+    };
+    auto const lost = [&]()
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        f.stepFightUnits = {gone};
+        return f;
+    };
+    // 59 s missing: the walk out of a damaging liquid returns before the hold tick, and its read sees the runner alive.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        fought(r);
+        Facts gone = lost();
+        for (int i = 0; i < 59; ++i)
+        {
+            Tick(r, gone);
+            CHECK(!r.fledLetGo.count(0x101));
+        }
+        Facts wet = gone;
+        PoolFacts(wet);
+        wet.leadX = 20.0f;
+        wet.stepFightRead = true;
+        OwnUnitFact alive = Held(0x101, 6212, 8);
+        alive.x = 60.0f;
+        alive.fleeing = true;
+        wet.stepFightUnits = {alive};
+        CHECK(Tick(r, wet).compare(0, 5, "move ") == 0);
+        // One missing tick must not release the runner the sighting just confirmed.
+        Tick(r, gone);
+        CHECK(!r.fledLetGo.count(0x101) && r.state == State::Running && r.step == 0);
+        // The full 60 s of its own unread time after the sighting must.
+        std::string note;
+        for (int i = 0; i < 62 && note.empty(); ++i)
+        {
+            Tick(r, gone);
+            if (Has(r.note, "let go: "))
+                note = r.note;
+        }
+        CHECK(!note.empty() && r.fledLetGo.count(0x101));
+    }
+    // 29 s beyond the leash: a combat tick reads the runner engaged 5 yd from the fight (inside the leash), and the
+    // pause clock starts over at that read.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        Facts far = Party(0);
+        far.packClearRepulls = 3;
+        far.stepFightRead = true;
+        OwnUnitFact out = Held(0x101, 6212, 8);
+        out.x = 120.0f;
+        out.fleeing = true;
+        far.stepFightUnits = {out};
+        for (int i = 0; i < 29; ++i)
+        {
+            Tick(r, far);
+            CHECK(r.state == State::Running);
+        }
+        UnitFact agent = Unit(0x101, 6212, 5.0f);
+        agent.x = 5.0f;
+        agent.health = 8;
+        agent.maxHealth = 100;
+        agent.fleeing = true;
+        Facts engaged = Party(0);
+        engaged.anyInCombat = true;
+        engaged.engagedRead = true;
+        engaged.engagedUnits = {agent};
+        engaged.stepFightRead = true;
+        OwnUnitFact near = Held(0x101, 6212, 8);
+        near.x = 5.0f;
+        near.fleeing = true;
+        engaged.stepFightUnits = {near};
+        Tick(r, engaged);
+        for (int i = 0; i < 29; ++i)
+        {
+            Tick(r, far);
+            CHECK(r.state == State::Running);
+        }
+        Tick(r, far);
+        CHECK(r.state == State::Paused && r.step == 0);
+    }
+}
+
 static bool ParseMove(std::string const& order, float& x, float& y, float& z)
 {
     return std::sscanf(order.c_str(), "move %f %f %f", &x, &y, &z) == 3;
@@ -81527,6 +82238,7 @@ int main()
     TestAutoCcPrePullBodyCountSkipsNormalRank();
     TestAutoCcEstimatedBodyCountSkipsNormalRank();
     TestAutoCcFightCandidateSkipsNormalRank();
+    TestAutoCcFightCandidateSkipsReleasedRunner();
     TestAutoCcOpeningResendSkipsNormalRankAndCcNever();
     TestAutoCcReapplySkipsNormalRankAndCcNever();
     TestAutoCcFearResendNeedsFreshRoomAndKey();
@@ -81646,9 +82358,18 @@ int main()
     TestLetGoRunnerKeepsItsRecordSoItsSpawnDoesNotHold();
     TestFledRunnerClocksCountTheirOwnTime();
     TestResumeResetKeepsTheRunnerRecords();
+    TestResumeAtAnotherPositionKeepsTheRunnerRelease();
+    TestReleasedRunnerStaysOutOfTheNextRowsPulls();
+    TestRunnerHoldIsNoResendWhileBehindTheLeash();
+    TestLivingRunnerBelowOnePercentIsStillARunner();
+    TestASightingOnAnEarlyReturnTickResetsTheRunnerClocks();
     TestReturningRunnerAtLowHealthDrawsNoPull();
     TestReleasedRunnerIsNoUnitOfTheNextRow();
     TestReleasedRunnerDropsItsCrowdControlHold();
+    TestReleasedRunnerClearLeavesANewHoldAlone();
+    TestReleasedRunnerClearIgnoresAStaleHoldOfItsCaster();
+    TestSimultaneousRunnerReleasesClearEveryHold();
+    TestReleasedRunnerInsideTheFightLeashStillHoldsTheRowOpen();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();
     TestWalkFloorRestsBeforeAMoveStep();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();
