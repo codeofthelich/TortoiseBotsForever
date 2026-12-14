@@ -33,6 +33,17 @@ class TestAutoFoodWiring(unittest.TestCase):
             mgr = mgr.replace("autofood::TickTopUp(me);", "")
         self.assertIn("autofood::TickTopUp(me);", mgr)
 
+    def test_owned_companion_with_real_player_master_gets_rations(self):
+        host = read("forever/src/host/TbAutoFood.cpp")
+        pure = read("forever/src/host/TbAutoFoodPure.h")
+        if MUTATE:
+            host = host.replace("manager.IsOwnedBot(guid)", "false")
+        self.assertIn("manager.IsOwnedBot(guid)", host)
+        self.assertIn("manager.MasterOf(guid)", host)
+        self.assertIn("!master->GetSession()->IsBot()", host)
+        self.assertIn("return RationBot(facts);", host)
+        self.assertIn("inline bool RationBot(RationBotFacts const& facts)", pure)
+
     def test_conf_key_and_fallback_match(self):
         conf = read("forever/conf/tortoisebots.conf.dist")
         host = read("forever/src/host/TbAutoFood.cpp")

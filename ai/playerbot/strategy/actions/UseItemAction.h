@@ -834,7 +834,12 @@ namespace ai
 
         bool isUseful() override
         {
-            return UseAction::isUseful() && AI_VALUE(bool, "should drink") && !GroupIsFighting(ai);
+            if (!UseAction::isUseful() || !AI_VALUE(bool, "should drink") || GroupIsFighting(ai))
+                return false;
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
+                return false;
+            return true;
         }
 
         bool isPossible() override
@@ -938,6 +943,10 @@ namespace ai
         bool isUseful() override
         {
             if (!UseAction::isUseful() || !AI_VALUE(bool, "should eat") || GroupIsFighting(ai))
+                return false;
+
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
                 return false;
 
             // A CC bot whose mark is alive and in sight does not sit down to
