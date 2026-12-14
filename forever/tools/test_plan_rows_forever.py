@@ -7303,6 +7303,10 @@ def test_blackfathom_group7_stand():
         problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
     if want != (7, 388, 142, 196, 8):
         problems.append(f'the plan is {want}, not (7, 388, 142, 196, 8)')
+    # 5b. plan_clearance on the rows this file writes: the stand rule holds (no error; the pull's living joiners are warnings).
+    for f in PC.clearance_findings(rows, units, 48, scope=PC.scope_rows((5, 15, 17))):
+        if f.level == 'error':
+            problems.append(f.text)
     # 6. The stand's geometry: its own Elementalist inside a ranged pull's reach, every other living spawn 25+ yd off.
     spawns, _paths = P.read_spawns(48)
     by_guid = {s['guid']: s for s in spawns}
