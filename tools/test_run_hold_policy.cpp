@@ -13,7 +13,9 @@ using TortoiseBots::run::HoldFate;
 using TortoiseBots::run::HoldFateNote;
 using TortoiseBots::run::RunHoldFate;
 using TortoiseBots::run::RunHoldLifted;
+using TortoiseBots::run::RunHoldLiftedForLead;
 using TortoiseBots::run::RunHoldLiftedInFight;
+using TortoiseBots::run::RunHoldLiftedInFightForLead;
 using TortoiseBots::run::RunHoldRestoresDefault;
 
 static int checks = 0;
@@ -45,6 +47,19 @@ int main()
     CHECK(RunHoldLiftedInFight(true, true, true, false));
     CHECK(!RunHoldLiftedInFight(true, false, true, false));
     CHECK(!RunHoldLiftedInFight(false, true, true, false));
+
+    // A run lead answers a pack on its party even while a mob has not put it on its threat list yet: its hold lifts out of the fight.
+    CHECK(RunHoldLiftedForLead(true, true, false, true));
+    // A plain member out of the fight still holds, as RunHoldLifted says.
+    CHECK(!RunHoldLiftedForLead(true, false, false, true));
+    // No mob on a party member, or not the run's hold: no lift.
+    CHECK(!RunHoldLiftedForLead(true, true, false, false));
+    CHECK(!RunHoldLiftedForLead(false, true, false, true));
+    // The stand-pull tank hold still outranks the lead's lift, and the in-fight lift is unchanged for the lead.
+    CHECK(!RunHoldLiftedInFightForLead(true, true, false, true, true));
+    CHECK(RunHoldLiftedInFightForLead(true, true, false, true, false));
+    CHECK(!RunHoldLiftedInFightForLead(true, false, false, true, false));
+    CHECK(!RunHoldLiftedInFightForLead(false, true, true, true, false));
 
     // The lift never puts the default movement back while a run is still going: `follow` lives in the reaction engine,
     // which runs in a fight, and would walk the lead to its commander mid-pull.

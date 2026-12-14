@@ -24,6 +24,18 @@ inline bool RunHoldLiftedInFight(bool runHold, bool inCombat, bool mobOnPartyMem
     return RunHoldLifted(runHold, inCombat, mobOnPartyMember) && !standHoldKept;
 }
 
+// A run lead answers a pack on its party whether or not a mob has put it on that pack's threat list: its hold lifts out of the fight too.
+inline bool RunHoldLiftedForLead(bool runHold, bool isRunLead, bool inCombat, bool mobOnPartyMember)
+{
+    return runHold && mobOnPartyMember && (inCombat || isRunLead);
+}
+
+// The same hold-kept exception as RunHoldLiftedInFight, for the lead rule.
+inline bool RunHoldLiftedInFightForLead(bool runHold, bool isRunLead, bool inCombat, bool mobOnPartyMember, bool standHoldKept)
+{
+    return RunHoldLiftedForLead(runHold, isRunLead, inCombat, mobOnPartyMember) && !standHoldKept;
+}
+
 // Whether lifting the hold may put the bot's default movement back. A run that is still going keeps it off: the default is
 // `follow` for a bot with a real player master, its engine runs in a fight, and the lead would walk to its commander mid-pull. A
 // run that has ended (a stop's final stay) releases the party the usual way.
