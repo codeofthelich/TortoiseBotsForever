@@ -156,6 +156,10 @@ nodes:
     path: play/dungeons/dire-maul-east.md
     category: play
     summary: The proven Dire Maul East route for the run leader, with its four legs, 94 pulls, four bosses, the Conservatory Door and Pusillin, the level-58 full-run proof, its keys, its known spots and its limits.
+  - id: play-dungeons-maraudon-orange
+    path: play/dungeons/maraudon-orange.md
+    category: play
+    summary: The proven Maraudon orange-side route for the run leader, with its seven legs, 139 pulls, six bosses, the level-52 full-run proof, its keys, its known gaps and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play
