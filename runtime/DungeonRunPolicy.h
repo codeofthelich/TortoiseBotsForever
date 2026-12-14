@@ -3049,7 +3049,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | stand-pull-tank-wait | guard-chase-skipped
+        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | stand-pull-tank-wait | stand-pull-tank-wait-end | guard-chase-skipped
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3572,8 +3572,10 @@ struct Run
     std::size_t standFightBackNoPointStep = static_cast<std::size_t>(-1);
     // kPlanFlagStandPullFightBack: the tank waits (no walk, no kept hold) while a member still stands on the firing stand's side of
     // the fight point. The member retreat runs out of combat, so a pack that engages first leaves the party there; the tank must not
-    // walk off to the point without it. Set once per hold, for the event line; ClearStandTankHold resets it.
+    // walk off to the point without it. Set once per hold, for the event line; ClearStandTankHold resets it. standHoldPartyAwayMs is
+    // the wait's clock (kStandFightBackTankWaitMs at most per pull): once it runs out the tank walks to the fight point anyway.
     bool standHoldPartyAway = false;
+    std::uint32_t standHoldPartyAwayMs = 0;
     std::string standHoldLastWalk; // the last walk the stand hold sent, kept after the hold ends and across a step change (only a fresh run starts with none): a late (fail:cancelled) of it is settled here, never as another order's refusal
     // The hold's generation: one more with every armed hold (never reset). With the walk's own count it is the token the host's queued walk carries
     // (StandHoldWalkToken), so a walk still queued when the hold was released, the step moved on or a newer walk went out is dropped at execution.
@@ -6161,6 +6163,7 @@ inline void ResetStep(Run& r)
     r.standHoldWalkWhy.clear();
     r.standHoldSentWalk.clear();
     r.standHoldPartyAway = false;
+    r.standHoldPartyAwayMs = 0;
     r.standFightBackStep = static_cast<std::size_t>(-1);
     r.standFightBackNoPointStep = static_cast<std::size_t>(-1);
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
@@ -16277,6 +16280,7 @@ constexpr float kStandHoldProgressYd = 3.0f;             // a tank this much nea
 constexpr std::uint32_t kStandHoldWalkMax = 6;           // walk-back orders per fight (a refused walk is not re-sent for ever)
 constexpr std::uint32_t kStandHoldMemberHitMs = 3000;    // a member other than the tank with attackers this long in a row: the party is not holding, let the tank go
 constexpr std::uint32_t kStandHoldMemberHurtPct = 50;    // ... or a member under this many percent hp
+constexpr std::uint32_t kStandFightBackTankWaitMs = 4000; // a fight-back tank waits this long for the party still on the firing stand's side, per pull
 
 // The pull row's pack has a member that attacks a party member (UnitFact::hitsParty of the engaged read, or on the party's attackers list).
 // The pack: the units the pullback recorded (Run::joinerPack); with none recorded, any hostile unit on a party member.
@@ -16331,6 +16335,7 @@ inline void ClearStandTankHold(Run& r)
     r.standHoldStep = static_cast<std::size_t>(-1);
     r.standFightBackStep = static_cast<std::size_t>(-1); // the pull's fight is over: no party walk to its fight point
     r.standHoldPartyAway = false;
+    r.standHoldPartyAwayMs = 0;
     r.standHoldFought = false;
     r.standHoldWaitMs = 0;
     r.standHoldFightMs = 0;
@@ -16518,7 +16523,22 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
                     " still stands on the firing stand's side of the fight point: the tank waits for the party";
                 r.runEvents.push_back(event);
             }
-            return;
+            if (r.standHoldPartyAwayMs < kStandFightBackTankWaitMs)
+            {
+                std::uint32_t const next = r.standHoldPartyAwayMs + dt;
+                if (next < kStandFightBackTankWaitMs)
+                {
+                    r.standHoldPartyAwayMs = next;
+                    return;
+                }
+                r.standHoldPartyAwayMs = kStandFightBackTankWaitMs;
+                Run::EventNote event;
+                event.name = "stand-pull-tank-wait-end";
+                event.why = "stand pull: the tank walks to the fight point after " +
+                    std::to_string(kStandFightBackTankWaitMs / 1000) + " s; " + behind->name +
+                    " still on the firing stand's side";
+                r.runEvents.push_back(event);
+            }
         }
     r.standHoldKeeps = true;
     // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
@@ -16673,6 +16693,21 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     // ... and while a sight pull has the party out of the stand's line of sight: the leash would walk the ranged members back toward the shooters.
     l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased || LosPullKeepsHold(r);
     return l;
+}
+
+// Whether the step's armed leash is anchored at its stand-pull fight point (kPlanFlagStandPullFightBack): the fight tether then
+// holds the healer to the fight point, not the tank.
+inline bool StandLeashFightBack(const Run& r)
+{
+    if (!r.standLeashOn || r.standLeashStep != r.step || r.state != State::Running)
+        return false;
+    const PlanStep* const s = Current(r);
+    if (!s)
+        return false;
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    if (!fight)
+        return false;
+    return r.standLeashX == fight->x && r.standLeashY == fight->y && r.standLeashZ == fight->z;
 }
 
 // gnome-full-1517: the stand chase veto of a stand-pull PULL row (ai::StandChaseVeto), read by the tank's own reach

@@ -4072,6 +4072,7 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
         // stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run (the roam grace, 15 s) keeps it.
         ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased), leash.x, leash.y, leash.z,
             facts.leadAlive, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
+        out.healerToAnchor = ai::FightTetherHealerToAnchor(leash.on, leash.tankReleased, DungeonRun::StandLeashFightBack(rec->run));
         return true;
     }
     return false;

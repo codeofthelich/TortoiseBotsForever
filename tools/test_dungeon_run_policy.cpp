@@ -49454,6 +49454,83 @@ static void TestStandPullFightBackTankWaitsWhilePartyStands()
     CHECK(StandTankHoldKeeps(r));
 }
 
+// The fight-back tank wait is bounded: rest S2b, move R, pull with the fight-back flags. The healer stands on R's side; the tank
+// waits 4 s, then the walk to S2b goes out with one stand-pull-tank-wait-end event. A step change clears the wait clock.
+static void TestStandPullFightBackTankWaitIsBounded()
+{
+    constexpr float kRX = 393.6f, kRY = 315.5f, kRZ = 11.2f;
+    DungeonPlan plan;
+    plan.killFirst = {20134821};
+    PlanStep rest = Step(PlanStepKind::Rest, kDmnS2bX, kDmnS2bY, kDmnS2bZ);
+    rest.flags = ai::kPlanFlagRestFull;
+    rest.leg = 0;
+    PlanStep stand = Step(PlanStepKind::Move, kRX, kRY, kRZ);
+    stand.leg = 0;
+    PlanStep pull = PullStep(kRX + 3.0f, {20134821},
+        ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    pull.leg = 0;
+    pull.radius = 10.0f;
+    plan.steps = {rest, stand, pull};
+    Facts f = Party(0);
+    f.leadX = kRX;
+    f.leadY = kRY;
+    f.leadZ = kRZ;
+    f.seen = true;
+    f.leadShotYd = 25.0f;
+    UnitFact u = Unit(9, 20134821, 18.0f);
+    u.hostile = true;
+    u.attackable = true;
+    u.losLead = true;
+    u.z = kDmnS2bZ;
+    f.units = {u};
+    f.members = {DmnMember("Tanky", kRX, kRY), DmnMember("Prist", kRX - 2.0f, kRY)};
+    Run r = Start(&plan, 2);
+    CHECK(Tick(r, f) == "pullback 9");
+    Facts fight = DmnEdgeFightFacts(kDmnS2bX + 25.0f, kDmnS2bY);
+    fight.leadInCombat = true; // leadInCombat implies anyInCombat (already set)
+    fight.members[1] = DmnMember("Prist", kRX - 2.0f, kRY);
+    fight.members[1].healer = true;
+    fight.members[1].inCombat = true;
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK(Tick(r, fight).empty());
+        CHECK(!StandTankHoldKeeps(r));
+    }
+    CHECK(CountEvents(r, "stand-pull-tank-wait") == 1);
+    CHECK(CountEvents(r, "stand-pull-tank-wait-end") == 0);
+    CHECK(r.standHoldPartyAway && r.standHoldPartyAwayMs == 3000);
+    CHECK(Tick(r, fight) == "walk Tanky 393.3 324.0 8.2");
+    CHECK(StandTankHoldKeeps(r));
+    CHECK(CountEvents(r, "stand-pull-tank-wait-end") == 1);
+    CHECK(r.standHoldPartyAwayMs == kStandFightBackTankWaitMs);
+    bool endOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-wait-end")
+            endOk = e.why == "stand pull: the tank walks to the fight point after 4 s; Prist still on the firing stand's side";
+    CHECK(endOk);
+    CHECK(Tick(r, fight).empty()); // the walk under way is throttled; the end line is not written again
+    CHECK(CountEvents(r, "stand-pull-tank-wait-end") == 1);
+    ResetStep(r);
+    CHECK(!r.standHoldPartyAway && r.standHoldPartyAwayMs == 0);
+}
+
+// StandLeashFightBack: true only for an armed leash anchored at a StandPullFightPoint of the current row; false on a plain
+// stand-pull row without the flag.
+static void TestStandLeashFightBackOnlyOnAFightBackRow()
+{
+    DungeonPlan plainPlan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk);
+    Run plain = Start(&plainPlan, 2);
+    Facts f = DmnEdgeFacts();
+    CHECK(!StandLeashFightBack(plain));
+    CHECK(Tick(plain, f) == "pullback 9");
+    CHECK(!StandLeashFightBack(plain));
+    DungeonPlan backPlan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run back = Start(&backPlan, 2);
+    CHECK(!StandLeashFightBack(back));
+    CHECK(Tick(back, f) == "pullback 9");
+    CHECK(StandLeashFightBack(back));
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -71778,6 +71855,8 @@ int main()
     TestStandPullFightBackWithoutItsRowNotesAndHoldsAtTheStand();
     TestStandPullFightBackRetreatEndsWithThePull();
     TestStandPullFightBackTankWaitsWhilePartyStands();
+    TestStandPullFightBackTankWaitIsBounded();
+    TestStandLeashFightBackOnlyOnAFightBackRow();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();

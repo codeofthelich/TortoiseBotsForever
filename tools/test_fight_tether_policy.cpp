@@ -165,6 +165,56 @@ int main()
         CHECK(FightTetherOutside(t, mage));
     }
 
+    // kPlanFlagStandPullFightBack: tank alive on R, anchor S2b, healer out of the tank's sight. With healerToAnchor the healer is
+    // held to the fight point S2b as any ranged member (the anchor and the bound), never to the tank on R. Without it, as before:
+    // the walk back heads to the tank on R. Inside S2b's bound the healer gets no walk even out of the tank's sight.
+    {
+        FightTether t;
+        t.on = true;
+        FightTetherAnchor(t, true, 393.3f, 324.0f, 8.17f, true, 393.6f, 315.5f, 11.2f);
+        FightTetherMember healer;
+        healer.role = FightTetherRole::Healer;
+        healer.x = 396.0f; healer.y = 316.0f; healer.z = 11.2f;
+        healer.seesTank = false;
+        float rx = 0, ry = 0, rz = 0, wx = 0, wy = 0, wz = 0;
+        CHECK(!t.healerToAnchor);
+        CHECK(FightTetherOutside(t, healer));
+        FightTetherReference(t, healer, rx, ry, rz);
+        CHECK(rx == 393.6f && ry == 315.5f && rz == 11.2f);
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz));
+        CHECK(wx == 393.6f && wy == 315.5f && wz == 11.2f);
+        t.healerToAnchor = true;
+        CHECK(!FightTetherOutside(t, healer));
+        CHECK(!FightTetherWalkBack(t, healer, wx, wy, wz));
+        FightTetherReference(t, healer, rx, ry, rz);
+        CHECK(rx == 393.3f && ry == 324.0f && rz == 8.17f);
+        // A landing spot for the healer is inside the anchor's bound, not its heal range of the tank.
+        CHECK(FightTetherPointAllowed(t, healer, 393.3f, 324.0f + 29.0f, 8.17f));
+        CHECK(!FightTetherPointAllowed(t, healer, 393.3f, 324.0f + 31.0f, 8.17f));
+        // Past S2b's bound the walk back heads to S2b (the reference), never to the tank on R.
+        healer.x = 393.3f; healer.y = 324.0f + 35.0f; healer.z = 8.17f;
+        CHECK(FightTetherOutside(t, healer));
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz));
+        float const edge = kFightTetherYd - kFightTetherEdgeMarginYd;
+        float const toS2b = Dist(wx, wy, wz, 393.3f, 324.0f, 8.17f);
+        CHECK(toS2b > edge - 0.01f && toS2b < edge + 0.01f);
+        CHECK(wx > 393.29f && wx < 393.31f && wy > 324.0f && wy < 359.0f);
+        CHECK(wz == 8.17f);
+        CHECK(!(wx == 393.6f && wy == 315.5f && wz == 11.2f));
+        // A hazard shortening the walk checks the anchor's bound, not the healer's heal range.
+        FightTether h;
+        h.on = true;
+        FightTetherAnchor(h, true, 0.0f, 0.0f, 0.0f, true, 50.0f, 0.0f, 0.0f);
+        h.healerToAnchor = true;
+        FightTetherMember hurt = At(FightTetherRole::Healer, 38.0f);
+        hurt.healRangeYd = 10.0f;
+        hurt.seesTank = false;
+        CHECK(FightTetherWalkBack(h, hurt, wx, wy, wz));
+        float ox = 0, oy = 0, oz = 0;
+        CHECK(FightTetherHazardShortPoint(h, hurt, wx, wy, wz, 25.0f, 0.0f, 0.0f, 4.0f, ox, oy, oz));
+        CHECK(ox > 29.99f && ox < 30.01f);
+    }
+
     // A walk back that made no headway goes straight to the reference's own spot (a healer behind a wall or on another floor), at its height.
     {
         FightTether t = TankTether();
@@ -421,6 +471,14 @@ int main()
         CHECK(!FightTetherAnchorIsStand(true, true));
         CHECK(!FightTetherAnchorIsStand(false, false));
         CHECK(!FightTetherAnchorIsStand(false, true));
+        // The fight-back stand pull holds the healer to the anchor only while the leash is armed and not released.
+        for (int i = 0; i < 8; ++i)
+        {
+            bool const leashOn = (i & 1) != 0;
+            bool const tankReleased = (i & 2) != 0;
+            bool const fightBack = (i & 4) != 0;
+            CHECK(FightTetherHealerToAnchor(leashOn, tankReleased, fightBack) == (leashOn && !tankReleased && fightBack));
+        }
     }
 
     // TestGuardedWalkRecheck: a walk under way is rechecked only while it is still the point move the leash or tether sent.
