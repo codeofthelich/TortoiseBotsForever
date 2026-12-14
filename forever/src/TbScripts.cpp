@@ -28,6 +28,7 @@
 #include "host/run/TbRunCommands.h"
 #include "host/hire/TbHireWorldBuffs.h"
 #include "host/TbPet.h"
+#include "host/TbPetHelpers.h"
 #include "host/TbHostTravelPurposes.h"
 #include "host/TbHostTaxi.h"
 #include "host/TbAddonAi.h"
@@ -716,12 +717,15 @@ public:
     {
         if (victim && victim->GetTypeId() == TYPEID_PLAYER)
         {
+            Player* player = victim->ToPlayer();
+            if (dynamic_cast<TortoiseBots::BotSession*>(player->GetSession()))
+                tbhost::pet::CancelPetLoadBeforeDeath(player);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
             tbhost::botai::NoteKiller(victim, killer);
 #endif
-            TortoiseBots::cmd::NoteDeath(victim->ToPlayer());
+            TortoiseBots::cmd::NoteDeath(player);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-            tbhost::altbots::OnDeath(victim->ToPlayer());
+            tbhost::altbots::OnDeath(player);
 #endif
         }
     }
