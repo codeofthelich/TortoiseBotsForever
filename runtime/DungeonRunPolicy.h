@@ -3075,7 +3075,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | guard-chase-skipped
+        std::string name; // lead-corpse | lead-revive | stand-pull-away-regroup | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | guard-chase-skipped
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3652,6 +3652,7 @@ struct Run
     // formation read / known; empty: not checked).
     std::uint32_t standPullAwayExtraMs = 0;
     std::string standPullAwayWhy;
+    bool standPullAwayRegroupEvent = false; // this step's stand-pull-away-regroup event went out (ResetStep clears it)
     std::uint32_t patrolWaitMs = 0; // a pull step: time spent waiting for a patroller outside the radius (WaitForPatroller)
     std::uint32_t packRepulls = 0;  // ... and residue pulls this step (PackResidueTick)
     std::uint64_t residuePullGuid = 0; // ... the residue unit the pull out now is for (0: a step unit's, or none)
@@ -6303,6 +6304,7 @@ inline void ResetStep(Run& r)
         r.standPullAwayExtraMs = 0;
     }
     r.standPullAwayWhy.clear();
+    r.standPullAwayRegroupEvent = false;
     r.standPullShotGuid = 0;
     r.standStepOffGuid = 0; // a fresh step walks its own way
     r.standDisciplineGuid = 0;
@@ -16662,6 +16664,63 @@ inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::s
     order = WalkOrder(pick->name, st.x, st.y, st.z);
     if (who)
         *who = pick->name + " walks back to the stand (" + Num(pickYd) + " yd from it)";
+    return true;
+}
+
+// A stand-pull row idle at its stand after a fight left the lead bot off it: the wait's hold walks the lead back to
+// the stand first (dmn-g2le-1510: a formation's lane joined the lead as it stood 9.6 yd off). Out of combat, alive
+// lead, run running, lead more than kHoldReturnYd off the stand. True when the walk is the tick's answer; one
+// stand-pull-away-regroup event a step.
+inline bool StandPullAwayRegroup(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    const PlanStep* const st = StandPullRowStand(r);
+    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !f.leadAlive)
+        return false;
+    float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
+    if (yd <= kHoldReturnYd)
+        return false;
+    // The formation named in the note: the first own formation alive out of the read, else the first own alive one,
+    // else the formation of the patrol holding the gate.
+    std::uint64_t formation = 0, aliveOwn = 0;
+    for (std::uint64_t own : f.standPullOwnAlive)
+    {
+        if (!own)
+            continue;
+        if (!aliveOwn)
+            aliveOwn = own;
+        bool listed = false;
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& u : *list)
+                if (u.formation == own && !r.passed.count(u.guid))
+                    listed = true;
+        if (!listed)
+        {
+            formation = own;
+            break;
+        }
+    }
+    if (!formation)
+        formation = aliveOwn;
+    if (!formation)
+        for (const UnitFact& u : f.standPatrols)
+            if (u.formation)
+            {
+                formation = u.formation;
+                break;
+            }
+    std::string const note = "patrol pull: back to the stand to wait for " +
+        (formation ? GuidArg(formation) : std::string("its formation")) + " (" + Num(yd) + " yd off it)";
+    WalkTo(r, f, st->x, st->y, st->z, false, dt, order);
+    if (r.state == State::Running)
+        r.note = note;
+    if (!r.standPullAwayRegroupEvent)
+    {
+        r.standPullAwayRegroupEvent = true;
+        Run::EventNote event;
+        event.name = "stand-pull-away-regroup";
+        event.why = note;
+        r.runEvents.push_back(event);
+    }
     return true;
 }
 
@@ -28353,6 +28412,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     const UnitFact* pick = PatrolStandPullGate(r, f, s, dt, order, patrolHeld);
     if (patrolHeld)
     {
+        if (StandPullAwayRegroup(r, f, dt, order))
+            return;
         StandPullHoldMembersTick(r, f, order); // #945: the party waits on the stand, nobody ahead in the room
         return;
     }
@@ -28368,7 +28429,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     {
         // Nothing of the pack to pull from the stand, its point out of sight: hold (never 'pack cleared' unseen).
         if (StandPullAwayWait(r, f, dt, &order))
+        {
+            StandPullAwayRegroup(r, f, dt, order);
             return;
+        }
         r.standPullMs += dt;
         r.standPullShotGuid = 0;
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
@@ -28627,6 +28691,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             return;
         if (StandPullAwayWait(r, f, dt, &order))
         {
+            if (StandPullAwayRegroup(r, f, dt, order))
+                return;
             StandPullHoldMembersTick(r, f, order); // #945: the wait is at the stand, the party with it
             return;
         }

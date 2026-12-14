@@ -52222,6 +52222,120 @@ static MemberFact StandMember(const std::string& name, float dx)
     return m;
 }
 
+// dmn-g2le-1510: a stand-pull row waiting for its next own formation left the lead bot 9.6 yd off the stand after its
+// fight: StandPullHoldMembersTick would not walk it back (> kHoldReturnYd) and the formation lane joined (full wipe).
+// The lead walks back to the stand first; the wait's clock runs as before.
+static DungeonPlan DmnAwayRegroupPlan(bool twoPulls = false)
+{
+    DungeonPlan plan;
+    PlanStep rest = Step(PlanStepKind::Rest, 393.3f, 324.0f, 8.17f);
+    rest.leg = 0;
+    rest.flags = ai::kPlanFlagRestFull;
+    PlanStep stand = Step(PlanStepKind::Move, 393.6f, 315.467f, 11.238f);
+    stand.leg = 0;
+    PlanStep pull = PullStep(393.103f, {11441}, ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk);
+    pull.leg = 0;
+    pull.y = 296.272f;
+    pull.z = 11.203f;
+    pull.radius = 5.0f;
+    pull.param = 30;
+    plan.steps = {rest, stand, pull};
+    if (twoPulls)
+    {
+        PlanStep stand2 = Step(PlanStepKind::Move, 393.6f, 315.467f, 11.238f);
+        stand2.leg = 0;
+        plan.steps.push_back(stand2);
+        plan.steps.push_back(pull);
+    }
+    plan.steps.push_back(Step(PlanStepKind::Move, 393.3f, 324.0f, 8.17f));
+    return plan;
+}
+
+static Facts DmnAwayRegroupFacts()
+{
+    Facts f = Party(0);
+    f.leadX = 402.1f;
+    f.leadY = 311.2f;
+    f.leadZ = 11.2f;
+    f.seen = true;
+    f.pullStand = true;
+    f.leadShotYd = 30.0f;
+    f.standPullOwnRead = {802016150ull, 802016170ull};
+    f.standPullOwnAlive = {802016170ull};
+    return f;
+}
+
+static void TestStandPullAwayRegroupWalksLeadBackToStand()
+{
+    static constexpr float kStandX = 393.6f, kStandY = 315.467f, kStandZ = 11.238f;
+    static constexpr std::uint64_t kAlive = 802016170ull;
+    DungeonPlan plan = DmnAwayRegroupPlan();
+    // a. After the row's first fight: the lead 9.6 yd off the stand, one own formation alive and in no list; the lead
+    // walks back, the event goes out once, the note says why, and the wait's clock still runs.
+    Run r = Start(&plan, 2);
+    Facts f = DmnAwayRegroupFacts();
+    ScopeStandPullFacts(r, f);
+    float const offYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, kStandX, kStandY, kStandZ);
+    CHECK(offYd > kHoldReturnYd);
+    std::string const backNote = "patrol pull: back to the stand to wait for " + GuidArg(kAlive) + " (" + Num(offYd) + " yd off it)";
+    CHECK(Tick(r, f) == "move 393.6 315.5 11.2");
+    CHECK(r.state == State::Running && r.step == 2);
+    CHECK(r.note == backNote);
+    CHECK(CountEvents(r, "stand-pull-away-regroup") == 1);
+    CHECK(r.standPullMs == kTickMs);
+    // The next tick while the walk is under way: no second event, the wait's clock goes on.
+    Tick(r, f);
+    CHECK(r.note == backNote);
+    CHECK(CountEvents(r, "stand-pull-away-regroup") == 1);
+    CHECK(r.standPullMs == 2 * kTickMs);
+    // b. Within 8 yd: no walk back to the stand; the members' walk-back acts as before.
+    Run near = Start(&plan, 2);
+    Facts close = DmnAwayRegroupFacts();
+    close.leadX = 395.0f;
+    close.leadY = 316.0f;
+    close.leadZ = 11.2f;
+    MemberFact m;
+    m.name = "Magey";
+    m.yd = 12.0f;
+    m.x = kStandX + 12.0f;
+    m.y = kStandY;
+    m.z = kStandZ;
+    close.members = {m};
+    close.maxMemberYd = 12.0f;
+    ScopeStandPullFacts(near, close);
+    CHECK(Tick(near, close) == "walk Magey 393.6 315.5 11.2");
+    CHECK(near.state == State::Running && near.step == 2);
+    CHECK(near.note.find("waiting at the stand for it to come round; Magey walks back to the stand") != std::string::npos);
+    CHECK(CountEvents(near, "stand-pull-away-regroup") == 0);
+    CHECK(near.standPullMs == kTickMs);
+    // c. In combat (the lead in it too): no walk; a dead lead is left alone too.
+    Run fight = Start(&plan, 2);
+    Facts combat = DmnAwayRegroupFacts();
+    combat.anyInCombat = true;
+    combat.leadInCombat = true;
+    std::string order;
+    CHECK(!StandPullAwayRegroup(fight, combat, kTickMs, order));
+    CHECK(order.empty() && CountEvents(fight, "stand-pull-away-regroup") == 0 && fight.standPullMs == 0);
+    Facts deadLead = DmnAwayRegroupFacts();
+    deadLead.leadAlive = false;
+    CHECK(!StandPullAwayRegroup(fight, deadLead, kTickMs, order));
+    CHECK(order.empty() && CountEvents(fight, "stand-pull-away-regroup") == 0);
+    // d. A step change clears the event flag: the next pull row logs its own.
+    DungeonPlan two = DmnAwayRegroupPlan(true);
+    Run next = Start(&two, 2);
+    Facts g = DmnAwayRegroupFacts();
+    ScopeStandPullFacts(next, g);
+    CHECK(Tick(next, g) == "move 393.6 315.5 11.2");
+    CHECK(CountEvents(next, "stand-pull-away-regroup") == 1);
+    NextStep(next, "next");
+    NextStep(next, "next");
+    CHECK(next.step == 4 && next.state == State::Running);
+    Facts h = DmnAwayRegroupFacts();
+    ScopeStandPullFacts(next, h);
+    CHECK(Tick(next, h) == "move 393.6 315.5 11.2");
+    CHECK(CountEvents(next, "stand-pull-away-regroup") == 2);
+}
+
 // #945, Scholomance 897h run A (12-07): the row held at the stand 6 s for another patrol, and the mage walked 14 yd ahead
 // into the room and started the fight. During the hold a member out of the stand is walked back to it (one walk, re-sent
 // only after kRunWalkStallMs); with everyone on the stand the hold sends nothing. Fail-before (8fc0a2565): the hold
@@ -78145,6 +78259,7 @@ int main()
     TestStandPullOwnFormationAliveFarNeverClears();
     TestStandPullUnseenPointHoldsAtTheStand();
     TestStandPullAwayWaitOwnFormationDecides();
+    TestStandPullAwayRegroupWalksLeadBackToStand();
     TestStandPullEscortOfThePicksFormationDoesNotHold();
     TestSkippedBossNamedInDoneNoteAliveElsewhere();
     TestSkippedBossNamedInDoneNotePassedBySpot();
