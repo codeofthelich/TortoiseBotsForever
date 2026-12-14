@@ -281,7 +281,11 @@ namespace ai
                 }
 
                 if (inLos && !isFriend)
+                {
+                    LastMovement& lm = AI_VALUE(LastMovement&, "last movement");
                     ResetRangedLosSearch(AI_VALUE(LastMovement&, "last movement").rangedLosSearch);
+                    ResetRangedLosTargetTries(lm.rangedLosSearch, GuidKeyCompat(target->GetGUID()));
+                }
 
                 if (range > ATTACK_DISTANCE && !RequiresAttackableTarget() && !isFriend)
                 {
@@ -595,13 +599,27 @@ namespace ai
             if (!bot->IsStopped() && !bot->movespline->Finalized())
                 return true;
 
+            if (!ai->CanMove() || !ai->IsSafe(target))
+                return false;
+
+            uint64 const targetRaw = GuidKeyCompat(target->GetGUID());
+            uint32 const nowMs = WorldTimer::getMSTime();
+            LastMovement& lm = AI_VALUE(LastMovement&, "last movement");
+            if (RangedPathApproachFailCooldownActive(lm.rangedLosSearch, targetRaw, nowMs))
+                return false;
+
             // Out of sight the chase would walk to the target's own spot and
             // no tick stops it on the way (casts are refused while moving),
             // so the path point below is picked without sight as well.
             bool const startInSight = bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
-
-            if (!ai->CanMove() || !ai->IsSafe(target))
+            if (RangedPathApproachOnCooldown(lm.rangedLosSearch, targetRaw, nowMs, startInSight))
                 return false;
+
+            auto failApproach = [&]() -> bool
+            {
+                NoteRangedPathApproachResult(lm.rangedLosSearch, targetRaw, nowMs, false);
+                return false;
+            };
 
             WorldPosition const botPosition(bot);
             WorldPosition const targetPosition(target);
@@ -612,7 +630,7 @@ namespace ai
             // point is on the navmesh the bot can walk or in the water it swims.
             std::vector<WorldPosition> const path = targetPosition.getPathStepFrom(botPosition, bot);
             if (path.size() < 2)
-                return false;
+                return failApproach();
 
             std::vector<ApproachPoint> points;
             points.reserve(path.size() + 1);
@@ -648,7 +666,7 @@ namespace ai
             float const stop = distance;
             RangedApproachChoice choice = SelectRangedApproachPoint(points, goal, stop, seesTarget, startInSight);
             if (!choice.valid)
-                return false;
+                return failApproach();
 
             // In a dungeon group the destination must not lie in the aggro
             // range of an idle pack when a closer-to-self point in range and
@@ -740,14 +758,14 @@ namespace ai
                         if (steppedBack.valid)
                             choice.point = steppedBack.point;
                         else if (!startInSight)
-                            return false;
+                            return failApproach();
                     }
                 }
             }
 
             WorldPosition const destination(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
             if (IsHazardNearPosition(destination))
-                return false;
+                return failApproach();
 
             // Outside dungeons and already in sight, a party hunter holds while its
             // walk would pass an idle pack. Inside a dungeon group, StepBackToPackSafePoint
@@ -787,8 +805,10 @@ namespace ai
 
             // dmn-r10: the walk's own route - not the point picked here, whose way there can bend around a corner through an idle
             // pack - is checked in its dispatch by the stand-leash policy (MoveTo2), for a friendly walk and a hostile reach alike.
-            return MoveTo(destination.getMapId(), destination.getX(), destination.getY(), destination.getZ(),
+            bool const moved = MoveTo(destination.getMapId(), destination.getX(), destination.getY(), destination.getZ(),
                 false, false, false, false, "move_reach");
+            NoteRangedPathApproachResult(lm.rangedLosSearch, targetRaw, nowMs, moved);
+            return moved;
         }
 
         // AiPlayerbot.RangedReachHoverTarget: a hostile that hovers (Onyxia in P2, 19-23 yd above
@@ -939,6 +959,19 @@ namespace ai
             sPlayerbotAIConfig.logEvent(ai, "BossReachHover", info1, info2);
         }
 
+        bool CanShootAndPathToLosCandidate(Map* map, WorldPosition const& botPos,
+            WorldPosition const& targetPos, WorldPosition const& cand,
+            float botHeight, float targetHeight) const
+        {
+            if (!map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(),
+                    cand.getX(), cand.getY(), cand.getZ() + botHeight,
+                    targetPos.getX(), targetPos.getY(), targetPos.getZ() + targetHeight,
+                    LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
+                return false;
+            std::vector<WorldPosition> const candPath = cand.getPathStepFrom(botPos, bot, true);
+            return candPath.size() >= 2 && cand.isPathTo(candPath, 2.0f, 3.0f);
+        }
+
         // Fallback when the path-based approach cannot find or start a valid
         // clear-LOS firing move (pillars, doorways, dead-zone corners, blocked
         // paths): probes nearby navmesh points (rate-limited) for the nearest
@@ -978,12 +1011,13 @@ namespace ai
             auto triggerHunterMeleeFallback = [&]() -> bool
             {
                 HunterKitState* const kitState = isRangedHunter ? GetHunterKitState(ai) : nullptr;
-                if (kitState)
-                    BeginHunterLosMeleeFallback(*kitState, targetRaw, nowMs);
-                if (!kitState || HunterKitDwellElapsed(*kitState, nowMs))
+                if (kitState && !HunterKitDwellElapsed(*kitState, nowMs))
+                    return true;
+                if (ai->DoSpecificAction("switch to melee", Event("ranged los fallback"), true))
                 {
-                    if (ai->DoSpecificAction("switch to melee", Event("ranged los fallback"), true))
-                        ai->DoSpecificAction("reach melee", Event("ranged los fallback"), true);
+                    if (kitState)
+                        BeginHunterLosMeleeFallback(*kitState, targetRaw, nowMs);
+                    ai->DoSpecificAction("reach melee", Event("ranged los fallback"), true);
                 }
                 return true;
             };
@@ -1028,20 +1062,37 @@ namespace ai
                 }
             }
 
-            bool hasSafe = false;
-            float bestSafeDist = 0.0f;
-            WorldPosition bestSafe(botPos);
-            bool hasAny = false;
-            float bestAnyDist = 0.0f;
-            WorldPosition bestAny(botPos);
+            bool foundSafe = false;
+            WorldPosition safeCand(botPos);
+            std::array<WorldPosition, kRangedLosMaxPathChecks> deferredUnsafe{};
+            std::size_t deferredUnsafeCount = 0;
+            std::size_t candidateChecks = 0;
+            std::size_t pathChecks = 0;
 
             for (float const radius : kRangedLosRadiiYd)
             {
+                if (foundSafe || candidateChecks >= kRangedLosMaxCandidates || pathChecks >= kRangedLosMaxPathChecks)
+                    break;
                 auto const offsets = BuildRangedLosRingOffsets(baseAngle, radius);
                 for (auto const& off : offsets)
                 {
+                    if (candidateChecks >= kRangedLosMaxCandidates || pathChecks >= kRangedLosMaxPathChecks)
+                        break;
+                    ++candidateChecks;
+
                     float cx = botPos.getX() + off.first;
                     float cy = botPos.getY() + off.second;
+                    // Cheap 2D range filter before navmesh/height projection:
+                    // ClosestCorrectPoint can shift XY by up to 2.5 yd.
+                    if (maxRange > 0.0f)
+                    {
+                        float const dxT = cx - targetPos.getX();
+                        float const dyT = cy - targetPos.getY();
+                        float const minEdge = std::max(0.0f, std::sqrt(dxT * dxT + dyT * dyT) - reachSlack - 2.5f);
+                        if (minEdge > maxRange)
+                            continue;
+                    }
+
                     float cz = botPos.getZ();
                     WorldPosition cand(bot->GetMapId(), cx, cy, cz);
                     if (navMesh)
@@ -1067,15 +1118,8 @@ namespace ai
                         continue;
                     if (hostile && !FightTetherAllowsPoint(ai, bot, cand.getX(), cand.getY(), cand.getZ()))
                         continue;
-                    if (!map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(),
-                            cand.getX(), cand.getY(), cand.getZ() + botHeight,
-                            targetPos.getX(), targetPos.getY(), targetPos.getZ() + targetHeight,
-                            LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
-                        continue;
-                    std::vector<WorldPosition> const candPath = cand.getPathStepFrom(botPos, bot, true);
-                    if (candPath.size() < 2 || !cand.isPathTo(candPath, 2.0f, 3.0f))
-                        continue;
 
+                    // Cheap 2D pack check before VMap LOS raycasts and navmesh pathfinding.
                     bool packSafe = true;
                     for (ApproachIdlePack const& pack : idlePacks)
                     {
@@ -1085,28 +1129,42 @@ namespace ai
                             break;
                         }
                     }
+                    if (!packSafe)
+                    {
+                        if (deferredUnsafeCount < deferredUnsafe.size())
+                            deferredUnsafe[deferredUnsafeCount++] = cand;
+                        continue;
+                    }
 
-                    if (packSafe && (!hasSafe || stepDist < bestSafeDist))
-                    {
-                        hasSafe = true;
-                        bestSafeDist = stepDist;
-                        bestSafe = cand;
-                    }
-                    if (!hasAny || stepDist < bestAnyDist)
-                    {
-                        hasAny = true;
-                        bestAnyDist = stepDist;
-                        bestAny = cand;
-                    }
-                }
-                if (hasSafe)
+                    ++pathChecks;
+                    if (!CanShootAndPathToLosCandidate(map, botPos, targetPos, cand, botHeight, targetHeight))
+                        continue;
+
+                    foundSafe = true;
+                    safeCand = cand;
                     break;
+                }
+            }
+
+            bool hasChoice = foundSafe;
+            WorldPosition chosen = safeCand;
+            if (!hasChoice)
+            {
+                for (std::size_t i = 0; i < deferredUnsafeCount && pathChecks < kRangedLosMaxPathChecks; ++i)
+                {
+                    WorldPosition const& cand = deferredUnsafe[i];
+                    ++pathChecks;
+                    if (!CanShootAndPathToLosCandidate(map, botPos, targetPos, cand, botHeight, targetHeight))
+                        continue;
+                    hasChoice = true;
+                    chosen = cand;
+                    break;
+                }
             }
 
             bool moved = false;
-            if (hasSafe || hasAny)
+            if (hasChoice)
             {
-                WorldPosition const& chosen = hasSafe ? bestSafe : bestAny;
                 moved = MoveTo(bot->GetMapId(), chosen.getX(), chosen.getY(), chosen.getZ(),
                     false, false, false, false, "move_reach");
             }
