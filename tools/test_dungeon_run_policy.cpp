@@ -50881,7 +50881,7 @@ static void TestStandPullPairBlockerCeiling()
     // With the pair on the pull's way the hold buys no shot: its own bound is the whole wait, and the row pauses there
     // (PathNeverClear), never a pull and never the gate's 600 s.
     f.blockerNearPath = true;
-    for (std::uint32_t row : {kTickMs, 113999})
+    for (std::uint32_t row : {kTickMs, 113999u})
     {
         f.rowMs = f.otherMs = row;
         CHECK(DecideStandPull(f).verdict == V::Wait);
