@@ -112,6 +112,26 @@ std::vector<PendingInterruptNote>& PendingInterruptNotes()
     return notes;
 }
 
+// The tank's stand-pull hold that its give-up cannot free (NoteStandPullHold): same map-thread-only append, drained by the world
+// tick into a pause of the tank's run.
+struct PendingStandPullHoldNote
+{
+    ObjectGuid tank;
+    float yd = 0.0f;
+};
+
+std::mutex& StandPullHoldNoteMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::vector<PendingStandPullHoldNote>& PendingStandPullHoldNotes()
+{
+    static std::vector<PendingStandPullHoldNote> notes;
+    return notes;
+}
+
 // pulls = the pull steps of the plan; done = the pull steps the run has passed (an index below the current step, all of them once the run is done by reaching the plan's end, not when it was stopped) that
 // it did not record as skipped, deferred or given up (the Run's own lists), so a pull the run left uncleared is not counted done.
 void CountPulls(RunRec const& rec, uint32& pulls, uint32& done)
@@ -2900,11 +2920,39 @@ void DrainInterruptNotes()
     }
 }
 
+// The world-tick half of NoteStandPullHold: the tank's stalled hold pauses its run here, on the thread that owns the table. A
+// note that arrives after the fight let go (the leash is off), with the run paused already or with the tank out of the run changes
+// nothing: the pause it asked for is not owed then.
+void DrainStandPullHoldNotes()
+{
+    std::vector<PendingStandPullHoldNote> notes;
+    {
+        std::lock_guard<std::mutex> lock(StandPullHoldNoteMutex());
+        notes.swap(PendingStandPullHoldNotes());
+    }
+    for (PendingStandPullHoldNote const& note : notes)
+    {
+        for (auto const& entry : Table())
+        {
+            RunRec* rec = entry.second.get();
+            if (!rec || rec->endedMs || rec->run.state != DungeonRun::State::Running || !rec->run.standLeashOn)
+                continue;
+            if (rec->leader != note.tank && !rec->bound.count(note.tank))
+                continue;
+            DungeonRun::Pause(rec->run, "held: target stands by an idle pack (" +
+                std::to_string(static_cast<int>(note.yd + 0.5f)) +
+                " yd off the stand). Pull it away from the pack, then .bot run resume");
+            break;
+        }
+    }
+}
+
 void Update(uint32 diffMs)
 {
     // Before the empty-table return: a queue left by a run that ended still
     // clears here.
     DrainInterruptNotes();
+    DrainStandPullHoldNotes();
     static uint32 accumulatedMs = 0;
     accumulatedMs += diffMs;
     bool const tick = accumulatedMs >= DungeonRun::kTickMs;
@@ -4222,6 +4270,22 @@ void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)
     note.spellId = spellId;
     note.targetEntry = targetEntry;
     note.rank = rank;
+    notes.push_back(note);
+}
+
+void NoteStandPullHold(Player* tank, float yd)
+{
+    if (!tank)
+        return;
+    std::lock_guard<std::mutex> lock(StandPullHoldNoteMutex());
+    std::vector<PendingStandPullHoldNote>& notes = PendingStandPullHoldNotes();
+    // One stalled world tick must not grow this without bound; a note lost here costs the pause one tick, never the fight (the
+    // tank's reach asks again while its hold still stands).
+    if (notes.size() >= 512)
+        return;
+    PendingStandPullHoldNote note;
+    note.tank = tank->GetGUID();
+    note.yd = yd;
     notes.push_back(note);
 }
 }

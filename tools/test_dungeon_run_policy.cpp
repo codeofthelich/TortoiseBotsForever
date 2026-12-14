@@ -52834,15 +52834,21 @@ static void TestStandPullIdlePackHoldsTheWalk()
     };
     // The High Priest's spawn is 12.6 yd from the nearest of them: inside. The st-r11a meeting point, 8.9 yd off that spawn, is
     // 20.9 yd off (outside), and the stand itself 40.2 yd (outside): the same walk, and where the unit stood decided the fight.
-    CHECK(ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, packs, 7));
-    CHECK(!ai::StandPullTargetNearIdlePack(-466.2f, -71.2f, -90.8f, packs, 7));
-    CHECK(!ai::StandPullTargetNearIdlePack(-486.0f, -62.0f, -90.73f, packs, 7));
-    CHECK(!ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, nullptr, 0));
+    CHECK(ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, packs, 7, 1.5f));
+    CHECK(!ai::StandPullTargetNearIdlePack(-466.2f, -71.2f, -90.8f, packs, 7, 1.5f));
+    CHECK(!ai::StandPullTargetNearIdlePack(-486.0f, -62.0f, -90.73f, packs, 7, 1.5f));
+    CHECK(!ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, nullptr, 0, 1.5f));
+    // The margin is the walking bot's own reach, not the 1 yd floor alone: a unit 20 yd off a 19 yd range is no walk for a bot
+    // whose walk stops 1.5 yd (its melee reach) short of it, while the floor let it through; a longer reach widens it further.
+    ai::StandPullIdlePack edge[1] = {{0.0f, 0.0f, 19.0f, 0.0f}};
+    CHECK(!ai::StandPullTargetNearIdlePack(20.0f, 0.0f, 0.0f, edge, 1, 1.0f));
+    CHECK(ai::StandPullTargetNearIdlePack(20.0f, 0.0f, 0.0f, edge, 1, 1.5f));
+    CHECK(ai::StandPullTargetNearIdlePack(20.0f, 0.0f, 0.0f, edge, 1, 5.0f));
     // A pack with no waking range (never awake by proximity) vetoes nothing; the same unit as a real one is near.
     ai::StandPullIdlePack noRange[1] = {{-459.898f, -77.784f, 0.0f, -90.828f}};
-    CHECK(!ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, noRange, 1));
+    CHECK(!ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, noRange, 1, 1.5f));
     noRange[0].radius = wake;
-    CHECK(ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, noRange, 1));
+    CHECK(ai::StandPullTargetNearIdlePack(-459.898f, -77.784f, -90.828f, noRange, 1, 1.5f));
 
     ai::StandPullLeash l;
     l.on = true;
@@ -52860,30 +52866,42 @@ static void TestStandPullIdlePackHoldsTheWalk()
     r.targetNearIdlePack = true;
     // st-r11b: the 40 yd pickup walked the tank all the way there. Fail-before: Free.
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
-    // ... whatever else would have freed it: the give-up release and the flee state.
+    // (b) The hold past the give-up: the 20 s release does not free it, so the pull cannot resolve by itself. The tank's reach
+    // tells the run, which pauses with the unit's distance: before the give-up nothing is owed (its own release is the answer).
+    float stalledYd = 0.0f;
+    CHECK(!ai::StandPullHoldStallsPull(l, r, stalledYd));
     l.tankReleased = true;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
-    l.tankReleased = false;
+    CHECK(ai::StandPullHoldStallsPull(l, r, stalledYd));
+    CHECK(std::fabs(stalledYd - 30.5f) < 0.5f);
+    // ... whatever else would have freed it: the flee state is the pack's too.
     r.fleeing = true;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
     r.fleeing = false;
-    // st-r11a, the same rows: the unit was met 8.9 yd off its spawn, 20.9 yd from group 7, outside every waking range: Free.
+    // (a) Hold then release when the target moves away: off the pack (and past the chase edge) the tank is freed again, and the
+    // run is told nothing.
     r.tx = -466.2f;
     r.ty = -71.2f;
     r.tz = -90.8f;
     r.targetNearIdlePack = false;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
-    // A unit within the chase edge is the stand's own edge rule, pack or no pack.
+    CHECK(!ai::StandPullHoldStallsPull(l, r, stalledYd));
+    l.tankReleased = false;
+    // st-r11a, the same rows: the unit was met 8.9 yd off its spawn, 20.9 yd from group 7, outside every waking range: Free.
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    // A unit within the chase edge is the stand's own edge rule, pack or no pack (and no stall: the tank reaches it).
     r.tx = l.x + 8.0f;
     r.ty = l.y;
     r.tz = l.z;
     r.targetNearIdlePack = true;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    CHECK(!ai::StandPullHoldStallsPull(l, r, stalledYd));
     r.tx = -459.898f;
     r.ty = -77.784f;
     r.tz = -90.828f;
     l.on = false;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    CHECK(!ai::StandPullHoldStallsPull(l, r, stalledYd));
     l.on = true;
 
     // The rogue's own reach, same spot: melee, on the stand, 12 s into the fight, its defence target 30.5 yd out and inside group
