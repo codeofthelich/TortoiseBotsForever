@@ -375,6 +375,62 @@ Player* PlayerbotAI::GetGroupMaster()
     return master;
 }
 
+ai::BotPartyFacts PlayerbotAI::BuildBotPartyFacts()
+{
+    ai::BotPartyFacts facts;
+    if (!bot)
+        return facts;
+
+    Group* group = bot->GetGroup();
+    facts.inGroup = group != nullptr;
+    facts.isLeader = group && group->IsLeader(bot->GetGUID());
+    facts.freeBot = sRandomBotFacade.IsFreeBot(bot);
+    facts.hasRealPlayerMaster = HasRealPlayerMaster();
+    facts.inBattleground = bot->InBattleground();
+    facts.dungeonCrew =
+        TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUID().GetCounter()) ==
+        TortoiseBots::BotActivity::Dungeon;
+    facts.inCommandedGroup = TortoiseBots::BotCommands::IsInCommandedGroup(bot);
+
+    if (group)
+    {
+        ObjectGuid const leaderGuid = group->GetLeaderGUID();
+        if (Player* leader = ObjectAccessor::FindPlayer(leaderGuid))
+            facts.leaderIsBot = !IsRealPlayer(leader);
+        else
+            facts.leaderIsBot = TortoiseBots::BotManager::Instance().IsBot(leaderGuid);
+
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+            {
+                if (IsRealPlayer(member))
+                {
+                    facts.groupHasRealPlayer = true;
+                    break;
+                }
+            }
+            else if (!TortoiseBots::BotManager::Instance().IsBot(slot.guid))
+            {
+                facts.groupHasRealPlayer = true;
+                break;
+            }
+        }
+    }
+
+    return facts;
+}
+
+bool PlayerbotAI::IsFreeBotLeadingBotParty()
+{
+    return ai::IsFreeBotLeadingBotParty(BuildBotPartyFacts());
+}
+
+bool PlayerbotAI::IsInBotLedBotParty()
+{
+    return ai::IsInBotLedBotParty(BuildBotPartyFacts());
+}
+
 // A food or drink aura, by the core's own test (SpellEntry food/drink
 // specific): the aura's spell is removed by standing up. That covers the
 // cheat meal spells (24005/24355, aura types 20/21) and real food and drink
@@ -434,6 +490,26 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // Before every engine and before any early return: a pet that reacted to the charmed member on its own, or kept
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
     UpdateCharmedAllyPetHold();
+
+    // TEMP JUMP HACK (jump tests only, disabled): uncomment to make a running bot near a real player, in combat or not, jump
+    // at every AI turn.
+    // if (bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !IsJumping() && HasPlayerNearby() &&
+    //     !bot->movespline->Finalized())
+    //     DoSpecificAction("jump", ai::Event("jump hack", "random"), true);
+
+    // The next jump of a series of random running jumps (JumpAction::Execute), once the previous one has landed. A bot that
+    // stopped, fights or cannot jump ends the series.
+    if (GetJumpChainLeft() && !IsJumping())
+    {
+        if (!bot->movespline->Finalized() && bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !bot->IsInCombat())
+        {
+            SetJumpChainLeft(GetJumpChainLeft() - 1);
+            if (!DoSpecificAction("jump", ai::Event("jump chain", "random"), true))
+                SetJumpChainLeft(0);
+        }
+        else
+            SetJumpChainLeft(0);
+    }
 
     // Action log scope (AiPlayerbot.ActionLogScope = commanded): re-read at most
     // every 15 s per bot, here because the group, binding and hire lookups are
@@ -669,7 +745,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             fallAfterJump = false;
             ResetJumpDestination();
 
-            bot->StopMoving();
+            // A move the core resumed after a moving jump is running already: the bot runs on instead of stopping.
+            if (bot->movespline->Finalized())
+                bot->StopMoving();
         }
         // falling after hitting something
         else
@@ -3167,7 +3245,10 @@ void PlayerbotAI::Reset(bool full)
         m_partyFlightMoveMs = 0;
 
         TravelTarget* target = AI_VALUE(TravelTarget*, "travel target");
-        sTravelMgr.SetNullTravelTarget(target);
+        if (target && target->IsTbPinned())
+            target->FinishTbTravel("given-up", "reset");
+        else
+            sTravelMgr.SetNullTravelTarget(target);
         target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
         target->SetExpireIn(1000);
 

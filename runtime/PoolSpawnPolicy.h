@@ -75,10 +75,12 @@ inline constexpr std::int32_t kMisplacedZoneSlack = 10;
 
 inline bool PoolBotZoneMisplaced(std::int32_t zoneLevel, std::uint32_t botLevel, bool overworldMap)
 {
-    if (botLevel < kScatterMinLevel)
-        return false;
+    // An island start has no destination and no way off, so a bot left there cannot level up to the scatter floor:
+    // the floor only makes sense on a mainland racial start, where the low-level quests are.
     if (!overworldMap)
         return true;
+    if (botLevel < kScatterMinLevel)
+        return false;
     return zoneLevel > 0 && zoneLevel + kMisplacedZoneSlack <= std::int32_t(botLevel);
 }
 

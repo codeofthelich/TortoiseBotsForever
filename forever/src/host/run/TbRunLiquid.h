@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "runtime/DungeonRunTuning.h"
+
 class Map;
 
 namespace TortoiseBots
@@ -53,6 +55,7 @@ inline bool PointRefused(std::uint32_t status, float level, float z)
 // Known limit (review low 4): every race uses this default height. A shorter model (gnome, goblin) swims at its own, so
 // 1.5-2.0 yd of water can already be swim water for it. Read per race in a later round (RUN-WC-NOTES.md 11.4).
 constexpr float kSwimDepthYd = 2.03128f;
+static_assert(DungeonRun::RunTuning{}.wadeDepthYd == kSwimDepthYd, "TortoiseBots.Run.WadeDepthYd default is kSwimDepthYd");
 
 // The liquid types a wade may cross: the compat encoding's WATER 0x08 and OCEAN 0x02 (TbCompat_Unit.h
 // MAP_LIQUID_TYPE_*). Lava, slime and dark water keep the RFC refusal at any depth: a run's move never wades them.
@@ -83,7 +86,7 @@ inline WadeWay WadePointOf(std::uint32_t status, float level, float depthLevel, 
         return WadeWay::Refused;                                    // lava, slime, dark water: never a wade, however shallow, whatever else is ORed in
     if (status & kUnderWaterBit)
         return WadeWay::Refused;                                    // swimming, or a point under a liquid it is not walking on
-    if (level - depthLevel > kSwimDepthYd)
+    if (level - depthLevel > DungeonRun::Tuning().wadeDepthYd)
         return WadeWay::Refused;                                    // deeper than a wade: the bot would swim
     return WadeWay::Shallow;
 }

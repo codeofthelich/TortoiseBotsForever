@@ -1,5 +1,8 @@
 
 #include "playerbot/playerbot.h"
+
+#include <ctime>
+
 #include "host/TbGuidKey.h"
 #include "host/TbItemCast.h"
 #include "host/TbSpellChains.h"
@@ -13,6 +16,7 @@
 #include "host/run/TbRunPlan.h"
 #include "playerbot/RaidTankHealing.h"
 #include "playerbot/GroupBuffPolicy.h"
+#include "playerbot/policy/item/MissingReagentPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/WandPolicy.h"
@@ -40,6 +44,7 @@
 #include <utility>
 
 using namespace ai;
+using namespace TortoiseBots::MissingReagent;
 
 namespace
 {
@@ -107,6 +112,7 @@ uint32 const BUFF_RETRY_COOLDOWN = 3;
 uint32 const GREATER_BUFF_RETRY_COOLDOWN = 60;
 // Seconds between two "SelfBuff" telemetry rows for the same bot and spell.
 uint32 const SELF_BUFF_EVENT_INTERVAL = 10;
+
 // Mana floors live in ai::BuffManaFloor (GroupBuffPolicy.h): 40/70 pool,
 // 20/40 with a real player master.
 
@@ -428,9 +434,16 @@ bool CastSpellAction::isPossible()
     }
 
     // Check if the spell can be casted; log the core verdict so a bare
-    // IMPOSSIBLE in the action log names its cause.
+    // IMPOSSIBLE in the action log names its cause. A downrank override
+    // (SetSpellId) is probed by id, so it is priced and has-spell-checked as
+    // the rank Execute will cast, not as the line's top rank. Every other
+    // action keeps the name probe: it resolves the current top rank on each
+    // call and applies the CC-permission check.
     SpellCastResult result = SPELL_CAST_OK;
-    if (!ai->CanCastSpell(spellName, spellTarget, 0, nullptr, true, false, false, &result))
+    bool const castable = spellIdOverride
+        ? ai->CanCastSpell(spellId, spellTarget, 0, true, nullptr, true, false, false, &result)
+        : ai->CanCastSpell(spellName, spellTarget, 0, nullptr, true, false, false, &result);
+    if (!castable)
     {
         // NOT_READY (GCD / cast in flight) is every tick's normal answer
         // between casts; logging it would bury the real refusals.
@@ -909,6 +922,42 @@ bool CastBuffSpellAction::Execute(Event& event)
 {
     Unit* const target = GetTarget();
 
+    // A buff the bot can never pay for would retry forever without a word: name the first missing reagent to the
+    // master out of combat, once per bot, spell and reagent, again after ten minutes or straight away when a
+    // different reagent is the short one. In combat the buff just fails silently.
+    if (!ai->HasCheat(BotCheatMask::item) && !bot->IsInCombat())
+    {
+        SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
+        // The core waives the reagent cost for some casts (preparation, Reagent Economy perk): then the cast runs as usual.
+        if (buffInfo && !bot->CanNoReagentCast(buffInfo))
+        {
+            ReagentNeed needs[MAX_SPELL_REAGENTS];
+            std::size_t count = 0;
+            for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+            {
+                if (buffInfo->ReagentCount[i] <= 0 || buffInfo->Reagent[i] <= 0)
+                    continue;
+                uint32 const itemId = uint32(buffInfo->Reagent[i]);
+                needs[count++] = ReagentNeed{ itemId, uint32(buffInfo->ReagentCount[i]), bot->GetItemCount(itemId) };
+            }
+            ReagentNeed const missing = FirstMissing(needs, count);
+            if (IsMissing(missing))
+            {
+                if (Player* master = ai->GetMaster())
+                    if (SharedTellThrottle().Due(bot->GetGUID().GetCounter(), GetSpellID(), missing.itemId,
+                            time(nullptr)))
+                        if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(missing.itemId))
+                        {
+                            std::ostringstream out;
+                            out << "I cannot keep up " << ChatHelper::formatSpell(buffInfo) << ": missing "
+                                << DescribeNeed(missing, ChatHelper::formatItem(proto).c_str());
+                            ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
+                        }
+                return false;
+            }
+        }
+    }
+
     if (!CastSpellAction::Execute(event))
         return false;
 
@@ -997,6 +1046,15 @@ bool HealPartyMemberAction::isUseful()
     heal.lowHealth = sPlayerbotAIConfig.lowHealth;
     heal.mediumHealth = sPlayerbotAIConfig.mediumHealth;
     heal.mediumMana = sPlayerbotAIConfig.mediumMana;
+    // The cast probe prices the rank this action is pointed at (the line's
+    // top rank until the swap below). Left alone, a healer short of the top
+    // rank's price has the whole line refused and falls through to a
+    // lower-level line (the priest's Lesser Heal) while a cheaper rank of
+    // this line was payable at once.
+    uint32 rankId = 0;
+    SpellInfo const* topInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
+    if (topInfo && TbSpellHelpers::PowerCost(topInfo, bot) > bot->GetPower(POWER_MANA))
+        rankId = DownrankSpellId(target);
     if (!ShouldStartHeal(heal))
     {
         // A downrankable line still gets its cast when a cheaper rank fits
@@ -1004,10 +1062,15 @@ bool HealPartyMemberAction::isUseful()
         // small wound would never reach Execute to pick the small rank. A
         // cheaper fitting rank means this is a waste-of-mana veto, not a
         // no-wound one — a full-health target must stay vetoed.
-        if (target->GetMaxHealth() && target->GetHealth() < target->GetMaxHealth() && DownrankSpellId(target))
-            return CastHealingSpellAction::isUseful();
-        return false;
+        if (!rankId)
+            rankId = DownrankSpellId(target);
+        if (!rankId || !target->GetMaxHealth() || target->GetHealth() >= target->GetMaxHealth())
+            return false;
+        SetSpellId(rankId);
+        return CastHealingSpellAction::isUseful();
     }
+    if (rankId)
+        SetSpellId(rankId);
     return CastHealingSpellAction::isUseful();
 }
 
@@ -1102,10 +1165,16 @@ uint32 HealPartyMemberAction::DownrankSpellId(Unit* target)
         }
         if (!heal)
             continue;
-        uint32 const manaCost = TbSpellHelpers::ManaCost(info);
-        uint32 mana = manaCost
-            ? manaCost
-            : TbSpellHelpers::ManaCostPct(info) * bot->GetCreateMana() / 100;
+        // Price the rank the cast probe will charge (CalcPowerCost), so the
+        // affordable cut below matches what CanCastSpell accepts.
+        uint32 mana = TbSpellHelpers::PowerCost(info, bot);
+        if (!mana)
+        {
+            uint32 const manaCost = TbSpellHelpers::ManaCost(info);
+            mana = manaCost
+                ? manaCost
+                : TbSpellHelpers::ManaCostPct(info) * bot->GetCreateMana() / 100;
+        }
         ranks.push_back({itr->first, heal, mana});
     }
     if (ranks.size() < 2)
@@ -1132,7 +1201,7 @@ uint32 HealPartyMemberAction::DownrankSpellId(Unit* target)
         (std::uint8_t)sPlayerbotAIConfig.lowHealth,
         (std::uint8_t)sPlayerbotAIConfig.criticalHealth,
         incomingPct > 100.0f ? 100 : (std::uint8_t)incomingPct};
-    return PickHealRank(ranks, state);
+    return PickHealRank(ranks, state, bot->GetPower(POWER_MANA));
 }
 
 bool HealPartyMemberAction::Execute(Event& event)

@@ -6,11 +6,12 @@
 #include "playerbot/policy/pull/PullReturnPolicy.h"
 #include "playerbot/strategy/values/AttackersValue.h"
 #include "PullActions.h"
+#include "host/run/TbRunPlan.h"   // WaitWalkerStillVetted: the walker pull's isolation, re-read before its opener
 #include "PatchwerkSoakerActions.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "PathGenerator.h"           // #313: the healer stand's navmesh check
 #include "playerbot/WorldPosition.h"   // #313: ai::WorldPosition::ExcludeSteepSlopes
-#include "runtime/DungeonRunPolicy.h"  // #313: DungeonRun::HealerBackPoint / kHealerBackYd
+#include "runtime/DungeonRunTypes.h"  // #313: DungeonRun::HealerBackPoint / kHealerBackYd
 #include "../../runtime/BotManager.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 
@@ -514,6 +515,22 @@ bool PullAction::Execute(Event& event)
     if (strategy)
     {
         Unit* target = strategy->GetTarget();
+        // A `stand` pull fires from here or not at all: checked before any movement (the reach below, or the approach
+        // retry), so a target that drifted out of range or into the dead zone since the order ends the pull in place.
+        if (target && strategy->IsCommandStationary() && strategy->StationaryShotBlocked(target))
+        {
+            strategy->CancelStationaryPull();
+            return false;
+        }
+        // ... and only if the walker is still the one the run vetted: a neighbor that joined it, a fight it entered, or a scan that is
+        // no longer complete since the order was accepted cancels the pull before its opener goes out. Not once the opener is cast: the
+        // shot itself engages the walker, and the arrow is then only observed.
+        if (target && strategy->IsCommandStationary() && !strategy->HasPullActionCast() &&
+            !TortoiseBots::run::WaitWalkerStillVetted(bot, target))
+        {
+            strategy->CancelStationaryPull();
+            return false;
+        }
         if (target)
         {
             // Check if we are on pull range. The "pull action" node also carries

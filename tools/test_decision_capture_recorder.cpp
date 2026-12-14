@@ -617,6 +617,48 @@ static void TestSettingsMustBeAnObject()
     }
 }
 
+// The tick carries the run tuning it read (DungeonRunTuning.h): the live TortoiseBots.Run.* numbers, so a replay of a
+// capture taken under custom keys (or across a `.reload config`) makes the same decision. Whole on every tick, not a
+// delta: a fixture cut from any window keeps it.
+static void TestTuningOnTheTick()
+{
+    MemSink sink;
+    Recorder recorder(Header(), Limits{}, sink);
+    Run run;
+    Facts facts;
+    DungeonRun::RunTuning tuned;
+    tuned.restLines.endHealth = 95;
+    tuned.restCapMs = 300000;
+    tuned.deepUnitYd = 8.5f;
+    tuned.wadeDepthYd = 1.25f;
+    DungeonRun::SetTuning(tuned);
+    Tick(recorder, run, facts, 2000);
+    Tick(recorder, run, facts, 3000);
+    DungeonRun::SetTuning(DungeonRun::RunTuning());
+
+    for (std::size_t i = 1; i <= 2; ++i) // every tick carries it, not only the keyframe
+    {
+        MiniJson::Value const tick = ParseLine(sink.lines[i]);
+        CHECK(Str(tick, "k") == "tick");
+        const MiniJson::Value* tune = tick.Find("tune");
+        CHECK(tune && tune->kind == MiniJson::Value::Object);
+        CHECK(Num(*tune, "restCapMs") == 300000);
+        CHECK(Num(*tune, "patrolWaitMs") == 60000); // a member the test left alone keeps the shipped number
+        const MiniJson::Value* lines = tune->Find("restLines");
+        CHECK(lines && lines->kind == MiniJson::Value::Object);
+        CHECK(Num(*lines, "startHealth") == 80);
+        CHECK(Num(*lines, "endHealth") == 95);
+        const MiniJson::Value* light = tune->Find("lightRestLines");
+        CHECK(light && light->kind == MiniJson::Value::Object && Num(*light, "endHealth") == 75);
+        const MiniJson::Value* deep = tune->Find("deepUnitYd");
+        CHECK(deep && deep->kind == MiniJson::Value::Number);
+        CHECK(std::strtod(deep->text.c_str(), nullptr) == 8.5);
+        const MiniJson::Value* wade = tune->Find("wadeDepthYd");
+        CHECK(wade && wade->kind == MiniJson::Value::Number);
+        CHECK(std::strtod(wade->text.c_str(), nullptr) == 1.25);
+    }
+}
+
 static void TestCapUsExcludesTheSink()
 {
     MemSink sink;
@@ -658,6 +700,7 @@ int main()
     TestEndGapSeq();
     TestEndBeforeAnyTick();
     TestSettingsMustBeAnObject();
+    TestTuningOnTheTick();
     TestCapUsExcludesTheSink();
     std::cout << "test_decision_capture_recorder: ok\n";
     return 0;

@@ -4,10 +4,12 @@
 #include "host/TbSpellHelpers.h"
 #include "GenericActions.h"
 #include "AttackAction.h"
+#include "MovementActions.h"
 #include "playerbot/PlayerbotFactory.h"
 #include "host/TbPetHelpers.h"
 #include <algorithm>
 #include <vector>
+#include <unordered_map>
 #include "../../../runtime/policy/pet/PetUpkeepPolicy.h"
 #include "../../../runtime/HunterPetPolicy.h"
 #include "../../../runtime/policy/pet/PetSpellRankPolicy.h"
@@ -664,6 +666,31 @@ bool SetPetStanceAction::Execute(Event& /*event*/)
     return true;
 }
 
+
+// dmn-r10: a pet already on a unit the stand pull's leash holds it from (the window: any unit; the fight: past the chase edge of the stand)
+// is recalled to its owner (COMMAND_FOLLOW, the packet the fight-end and the hazard step already send), once per kStandLeashPetRecallMs.
+void ai::StandLeashPetSupervise(PlayerbotAI* ai, Player* bot)
+{
+    Pet* const pet = bot ? bot->GetPet() : nullptr;
+    if (!pet || !pet->IsAlive() || !pet->IsInWorld())
+        return;
+    Unit* const victim = pet->GetVictim();
+    if (!victim || !StandLeashPetHeld(ai, bot, victim))
+        return;
+    constexpr uint32 kStandLeashPetRecallMs = 2000;
+    thread_local std::unordered_map<uint64, uint32> lastRecall;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = bot->GetGUID().GetCounter();
+    auto const last = lastRecall.find(key);
+    if (last != lastRecall.end() && now - last->second < kStandLeashPetRecallMs)
+        return;
+    if (lastRecall.size() > 4096)
+        lastRecall.clear();
+    lastRecall[key] = now;
+    pet->AttackStop();
+    uint32 const command = (uint32(ACT_COMMAND) << 24) | uint32(COMMAND_FOLLOW);
+    tbhost::pet::HandlePetAction(bot->GetSession(), pet->GetGUID(), command, ObjectGuid());
+}
 
 bool PetAttackAction::isUseful()
 {

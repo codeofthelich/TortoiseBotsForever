@@ -97,6 +97,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <vector>
 
 namespace TortoiseBots
@@ -2663,6 +2664,25 @@ void BotMgr::Update(uint32 diff)
         return TurnSituationFrom(facts);
     };
     uint32 const turnNowMs = getMSTime();
+    // AiPlayerbot.PoolNearPlayerYd: a due bot this close to a real player runs ahead of the others (OrderDueTurns), so the
+    // bots someone can see do not wait when the budget cuts the pass. The real players are listed once per pass.
+    float const nearYd = engine::PoolNearPlayerYd();
+    std::vector<Player*> humans;
+    if (nearYd > 0.0f)
+    {
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& entry : ObjectAccessor::GetPlayers())
+            if (Player* player = entry.second; player && player->IsInWorld() && !player->GetSession()->IsBot())
+                humans.push_back(player);
+    }
+    auto const nearHuman = [&humans, nearYd](Bot const& bot)
+    {
+        Player* me = bot.session ? bot.session->GetPlayer() : nullptr;
+        return me && me->IsInWorld() && std::any_of(humans.begin(), humans.end(), [me, nearYd](Player* human)
+        {
+            return human->GetMap() == me->GetMap() && me->GetExactDist2dSq(human) <= nearYd * nearYd;
+        });
+    };
     _dueTurns.clear();
     for (ObjectGuid const& guid : _turnOrder)
     {
@@ -2679,7 +2699,9 @@ void BotMgr::Update(uint32 diff)
         // The real time since the engine's last update (turn or poll), the same elapsed its AI gets on a turn.
         uint32 const sinceEngineMs = bot.lastPollMs ? getMSTimeDiff(bot.lastPollMs, turnNowMs) : diff;
         DueTurn turn{ static_cast<uint32>(guid.GetCounter()), bot.turnDueMs, situation };
-        turn.ready = TurnIsReady(engine::NextThinkMs(bot.brain.get()), sinceEngineMs);
+        turn.nearPlayer = !humans.empty() && nearHuman(bot);
+        // Near a real player: full turn, not a poll, so the bot stays visibly active.
+        turn.ready = TurnIsReady(engine::NextThinkMs(bot.brain.get()), sinceEngineMs) || turn.nearPlayer;
         turn.dueAtOnce = dueAtOnce;
         _dueTurns.push_back(turn);
     }
@@ -3097,6 +3119,8 @@ void BotMgr::Think(Bot& bot, Player* me)
 #endif
         else if (master->GetTransport())
             reason = "master aboard";      // #577: a plain teleport would land on the deck (or in the shaft)
+        else if (master->IsInFlight())
+            reason = "master in flight";
         else if (sameMap && inInstance)
         {
             // D4 (slice 4): inside an instance the 100-yd distance catch-up is off. A bot that fell behind WALKS (the engine's own follow); nothing is put in `stuck`.
@@ -3123,6 +3147,11 @@ void BotMgr::Think(Bot& bot, Player* me)
 #endif
         {
             wanted = false;                     // an open order owns the walk: the catch-up would undo the trip
+            bot.followBlocked = false;
+        }
+        else if (engine::HasPinnedTravelTarget(me))
+        {
+            wanted = false;
             bot.followBlocked = false;
         }
         else if (bot.catchUpCooldownMs > 0)

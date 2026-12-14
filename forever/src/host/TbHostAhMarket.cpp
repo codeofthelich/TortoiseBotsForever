@@ -39,6 +39,7 @@
 #include "runtime/policy/ah/AhSellerTeleportPolicy.h"
 #include "runtime/policy/ah/TradingLeasePolicy.h"
 
+#include <cmath>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -53,8 +54,33 @@ namespace
 using ::ai::slice::LogInfo;
 
 constexpr float kAuctioneerSearchYd = 500.0f;
-// A lift lands on the auctioneer's own spawn point; this bound only has to cover the landing offset.
+// A lift lands at the auctioneer's customer spot (CustomerSpot); this bound only has to cover the landing offset.
 constexpr float kLiftPostSearchYd = 30.0f;
+// How far in front of an auctioneer its customers stand: past its counter, within the interaction distance (5 yd).
+constexpr float kCustomerSpotYd = 3.5f;
+// The customer spot's floor may differ from the auctioneer's by this much (a step); more is another floor.
+constexpr float kCustomerSpotMaxDropYd = 2.0f;
+
+// Where a bot stands to use an auctioneer: in front of it, on its customers' side of the counter, facing it. The
+// auctioneer's own spot is behind its counter, where a player cannot go: bots lifted or walked there stood behind the
+// counter. Without a floor in front, or with a wall between, the auctioneer's own spot, as before.
+Position CustomerSpot(Creature* auctioneer)
+{
+    float const o = auctioneer->GetOrientation();
+    float const x = auctioneer->GetPositionX() + std::cos(o) * kCustomerSpotYd;
+    float const y = auctioneer->GetPositionY() + std::sin(o) * kCustomerSpotYd;
+    float z = auctioneer->GetPositionZ() + 0.5f;
+    auctioneer->UpdateAllowedPositionZ(x, y, z);
+    if (std::fabs(z - auctioneer->GetPositionZ()) > kCustomerSpotMaxDropYd || !auctioneer->IsWithinLOS(x, y, z + 1.5f))
+        return auctioneer->GetPosition();
+    return Position(x, y, z, o + float(M_PI)); // normalized by Position
+}
+
+void WalkToCustomerSpot(Player* bot, Creature* auctioneer)
+{
+    Position const spot = CustomerSpot(auctioneer);
+    bot->GetMotionMaster()->MovePoint(0, spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ());
+}
 
 struct BotMarketState
 {
@@ -177,8 +203,7 @@ void StartWalk(Player* bot, Creature* auctioneer, BotMarketState& state, uint64_
     state.nextTryMs = nowMs + retryMs;
     if (bot->isMoving())
         bot->StopMoving();
-    bot->GetMotionMaster()->MovePoint(0, auctioneer->GetPositionX(), auctioneer->GetPositionY(),
-        auctioneer->GetPositionZ());
+    WalkToCustomerSpot(bot, auctioneer);
 }
 
 // A lift stores the house it moved the bot to, when it had one. A trip lift lands on the destination itself, so the
@@ -224,8 +249,7 @@ void ContinueWalk(Player* bot, BotMarketState& state, uint64_t nowMs, uint64_t r
     if (bot->GetDistance(auctioneer) > INTERACTION_DISTANCE)
     {
         if (!bot->isMoving())
-            bot->GetMotionMaster()->MovePoint(0, auctioneer->GetPositionX(), auctioneer->GetPositionY(),
-                auctioneer->GetPositionZ());
+            WalkToCustomerSpot(bot, auctioneer);
         return;
     }
 
@@ -284,8 +308,7 @@ void ContinueLift(Player* bot, BotMarketState& state, uint64_t nowMs, uint64_t r
     if (bot->GetDistance(auctioneer) > INTERACTION_DISTANCE)
     {
         if (!bot->isMoving())
-            bot->GetMotionMaster()->MovePoint(0, auctioneer->GetPositionX(), auctioneer->GetPositionY(),
-                auctioneer->GetPositionZ());
+            WalkToCustomerSpot(bot, auctioneer);
         return;
     }
 
@@ -394,8 +417,7 @@ void RunCycle(uint64_t nowMs)
         }
         else if (auctioneer && ai::AhSellerTeleportAllowed(bot->GetMapId(), auctioneer->GetMapId(),
                      trip.active, distanceToHouseYd) &&
-                 bot->TeleportTo(auctioneer->GetMapId(), auctioneer->GetPositionX(),
-                     auctioneer->GetPositionY(), auctioneer->GetPositionZ(), auctioneer->GetOrientation()))
+                 bot->TeleportTo(WorldLocation(auctioneer->GetMapId(), CustomerSpot(auctioneer))))
         {
             StartLift(bot, auctioneer->GetGUID(), state, nowMs, static_cast<uint32_t>(retryMs));
             ++lifted;

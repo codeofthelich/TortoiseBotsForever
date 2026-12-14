@@ -3,10 +3,22 @@
 #include "WaitForAttackAction.h"
 #include "playerbot/strategy/generic/CombatStrategy.h"
 
+namespace ai
+{
+    // dmn-r9c: defined in ReachTargetActions.cpp (the stand-pull leash glue).
+    bool StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot);
+}
+
 using namespace ai;
 
 bool WaitForAttackKeepSafeDistanceAction::Execute(Event& event)
 {
+    // dmn-r9c: the trigger's guard, rechecked live: a walk queued before the leash's hold took effect is dropped here.
+    if (StandPullSafeDistanceWalkOffFor(ai, bot))
+        return false;
+    // dmn-r10: the walk is the SafeDistance source of the stand-leash policy (held in the window, kept at the stand after it).
+    LeashSourceScope const leashScope(*this, StandLeashSource::SafeDistance);
+
     Unit* target = AI_VALUE(Unit*, "current target");
 
     if (target && !target->IsStopped() && target->GetVictim() && target->GetVictim()->IsStopped())

@@ -3,6 +3,7 @@
 #include "host/TbGuidKey.h"
 #include "AttackAction.h"
 #include "FankrissFocusActions.h"
+#include "MovementActions.h"
 #include "PatchwerkSoakerActions.h"
 #include "playerbot/FankrissGauntletPolicy.h"
 #include "MovementGenerator.h"
@@ -199,6 +200,11 @@ bool AttackAction::CanPetAttack(PlayerbotAI* ai, Pet* pet, Unit* target)
     // AiPlayerbot.DungeonRunCharmYield: the pet never takes the raid's charmed member either; the owner's own attack
     // is refused on the same rule.
     if (AttackersValue::CharmedAllyOffLimits(target, bot))
+        return false;
+
+    // dmn-r10: under a stand pull's leash the pet stays at its owner in the window and goes only for a unit within the chase edge of the
+    // stand after it (the hunter's pet at Maraudon orange step 286 ran into the pack and became the healer's first out-of-range patient).
+    if (StandLeashPetHeld(ai, bot, target))
         return false;
 
     // Don't send the pet to attack if waiting for attack

@@ -1055,6 +1055,22 @@ namespace ai
         int auraTypeId;
 	};
 
+    // Shared by the druid (17116) and shaman (16188) kits: both talents are
+    // called Nature's Swiftness.
+    class NaturesSwiftnessTrigger : public BuffTrigger
+    {
+    public:
+        NaturesSwiftnessTrigger(PlayerbotAI* ai) : BuffTrigger(ai, "nature's swiftness") {}
+    };
+
+    // True while the instant-cast window is up, so the emergency heal row can
+    // spend it before the buff expires.
+    class NaturesSwiftnessActiveTrigger : public HasAuraTrigger
+    {
+    public:
+        NaturesSwiftnessActiveTrigger(PlayerbotAI* ai) : HasAuraTrigger(ai, "nature's swiftness") {}
+    };
+
     class HasNoAuraTrigger : public Trigger
     {
     public:

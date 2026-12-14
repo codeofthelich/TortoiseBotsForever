@@ -396,6 +396,12 @@ static void TestSettle()
     // fail: settled with a failure text in the refusal shape
     host.last[1] = { 10, "fail:pull" };
     CHECK(od::Settle(pending, 2000, look, failure) && failure.compare(0, 8, "failed: ") == 0 && failure.find("fail:pull") != std::string::npos);
+    // CODEX r8: a wait's walker pull whose exact unit is gone (or no longer vetted) when the bot ran it keeps its own code, so the
+    // policy re-reads the walker instead of pausing on a generic failure; every other failure stays `failed`.
+    host.last[1] = { 10, "fail:invalid-target" };
+    CHECK(od::Settle(pending, 2000, look, failure) && failure.compare(0, 16, "invalid-target: ") == 0);
+    CHECK(od::FailureOf("fail:invalid-target").compare(0, 16, "invalid-target: ") == 0);
+    CHECK(od::FailureOf("fail:pullback").compare(0, 8, "failed: ") == 0);
     // never ran: expires after 20 s
     host.last[1] = { 10, "queued" };
     CHECK(!od::Settle(pending, 1000 + od::kPendingExpiryMs, look, failure));

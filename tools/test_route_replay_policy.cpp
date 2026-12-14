@@ -173,6 +173,23 @@ int main()
     TestReplaySkipsWaterAndRewrites();
     std::cout << "  [PASS] replay skips water and rewrites\n";
 
+    {
+        // The Undercity hub slide: ground, then a vertical stored stretch, then the floor below.
+        float const pts[][3] = { {1549, 255, 61.7f}, {1570.7f, 264.7f, 60.6f}, {1570.2f, 264.9f, 46.4f},
+            {1567.8f, 266.1f, -24.5f}, {1561, 259.7f, -34.8f} };
+        std::size_t const at = ai::FirstShaftIndex(5, [&](std::size_t i, float& x, float& y, float& z)
+            { x = pts[i][0]; y = pts[i][1]; z = pts[i][2]; });
+        if (at != 2) { std::cerr << "shaft cut at " << at << "\n"; return 1; }
+        // Stairs (45 degrees), a walkable ramp and a short step stay walkable.
+        if (ai::SegmentIsShaft(0, 0, 0, 6, 0, 6) || ai::SegmentIsShaft(0, 0, 0, 10, 0, 12) ||
+            ai::SegmentIsShaft(0, 0, 0, 0.5f, 0, 2.0f))
+        { std::cerr << "walkable segment called a shaft\n"; return 1; }
+        std::size_t const none = ai::FirstShaftIndex(2, [&](std::size_t i, float& x, float& y, float& z)
+            { x = i * 10.0f; y = 0; z = i * 8.0f; });
+        if (none != 2) { std::cerr << "ramp cut\n"; return 1; }
+    }
+    std::cout << "  [PASS] a sheer shaft segment cuts the walk\n";
+
     std::cout << "All TortoiseBots route replay policy tests passed.\n";
     return 0;
 }

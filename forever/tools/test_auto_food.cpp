@@ -72,6 +72,20 @@ int main()
     assert(!TopUpCooldownElapsed(1000, 1000 + 59999));
     assert(TopUpCooldownElapsed(1000, 1000 + 60000));
 
+    // Water before food, and never the last bag slot for food while water is missing (Codex r2): a mana user wanting both
+    // lines stocks its drink first and food only once it carries water. Named row: an injured, mana-depleted bot with one
+    // free slot and no partial stacks (water stock took the slot, carried 20) -> food is refused a new stack only while
+    // water is still 0.
+    assert(DrinkStocksFirst(true, true));      // mana user, drink wanted: water first
+    assert(!DrinkStocksFirst(false, true));    // health-only rest: no drink line, nothing to order
+    assert(!DrinkStocksFirst(true, false));    // no mana: no water
+    assert(!FoodMayStock(true, true, 0));      // water missing: food never takes the slot
+    assert(FoodMayStock(true, true, 1));       // water carried: food may stock
+    assert(FoodMayStock(true, true, 20));
+    assert(FoodMayStock(false, true, 0));      // no drink wanted (full mana): food as before
+    assert(FoodMayStock(true, false, 0));      // a no-mana bot is not held by water
+    assert(FoodMayStock(false, false, 0));
+
     std::cout << "PASS: test_auto_food\n";
     return 0;
 }

@@ -4,6 +4,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "host/run/TbRunFactsPure.h"
+#include "runtime/DungeonRunPolicy.h"
 
 #include <mutex>
 
