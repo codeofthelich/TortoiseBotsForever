@@ -50006,19 +50006,20 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         CHECK(r.state == State::Paused);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (it never came into shot (29.0 yd) or sight in "
             "180 s); .bot run resume waits another lap at the stand for it, or .bot run skip");
-        std::string const why = r.note;
         CHECK(Resume(r));
         CHECK(!r.standPullNoWalkAsked && r.standPullMs == 0); // #1248: the gate is back, not spent
-        // The resume re-waits at the stand: nothing is pulled for the lap, then the same pause again.
+        // The resume re-waits one loop at the stand: nothing is pulled for the lap, then the one-lap pause again.
         bool pulled = true;
         lap(r, f, 60, pulled);
         CHECK(!pulled && r.state == State::Running);
         lap(r, f, 100, pulled);
-        CHECK(!pulled && r.state == State::Paused && r.note == why);
+        std::string const resumedWhy = "stand pull: " + unit + " cannot be shot from the stand (it never came into shot (29.0 yd) or sight in "
+            "90 s); .bot run resume waits another lap at the stand for it, or .bot run skip";
+        CHECK(!pulled && r.state == State::Paused && r.note == resumedWhy);
         // A second resume gives another lap the same way (never a plain pull).
         CHECK(Resume(r));
         lap(r, f, 200, pulled);
-        CHECK(!pulled && r.state == State::Paused && r.note == why);
+        CHECK(!pulled && r.state == State::Paused && r.note == resumedWhy);
     }
     // 4a. #1248 (Dire Maul North step 93): the resume of that pause with the lead bot 70 yd off the stand (the tank had run
     // after the patroller) never pulls the patroller from there: the row goes back to the stand and waits. When the patroller
