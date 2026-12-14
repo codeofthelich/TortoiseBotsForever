@@ -28135,14 +28135,14 @@ inline void RunnerClocksTick(Run& r, Facts const& f)
     {
         OwnUnitFact const* const read = FightRecordUnit(f, it->first);
         it = read && (read->state == OwnUnitState::Alive || read->state == OwnUnitState::Dead)
-            ? r.fledUnreadMs.erase(it) : it + 1;
+            ? r.fledUnreadMs.erase(it) : std::next(it);
     }
     for (auto it = r.fledHoldMs.begin(); it != r.fledHoldMs.end();)
     {
         OwnUnitFact const* const read = FightRecordUnit(f, it->first);
         bool const out = read && read->state == OwnUnitState::Alive && read->hostile && read->attackable &&
             StepFightLeashYd(r, f, read->x, read->y, read->z) > kFleeFinishLeashYd;
-        it = out ? it + 1 : r.fledHoldMs.erase(it);
+        it = out ? std::next(it) : r.fledHoldMs.erase(it);
     }
 }
 
@@ -28162,7 +28162,7 @@ inline void FledReleaseTick(Run& r, Facts const& f)
             }
         UnitFact const* const read = StepUnit(f, it->first);
         bool const home = read && ai::PlanDistance(read->x, read->y, read->z, rel.x, rel.y, rel.z) <= kFleeFinishLeashYd;
-        it = engaged || home ? r.fledReleased.erase(it) : it + 1;
+        it = engaged || home ? r.fledReleased.erase(it) : std::next(it);
     }
 }
 
