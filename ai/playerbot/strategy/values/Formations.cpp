@@ -8,6 +8,7 @@
 #include "playerbot/policy/group/LineTargetPolicy.h"
 #include "playerbot/FollowSpotSafetyPolicy.h"
 #include "playerbot/RaidFollowWedgePolicy.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 #include "Arrow.h"
 #include "Map.h"
 #include "PhasingHandler.h"
@@ -165,7 +166,8 @@ WorldPosition FollowFormation::GetLocation()
     float y = followTarget->GetPositionY() + sin(angle) * range;
     float z = followTarget->GetPositionZ();
 
-    if (UsesRaidFollowWedge(ai) && !FinalizeFollowSpot(bot, followTarget->GetMap(),
+    bool const floorGuarded = UsesRaidFollowWedge(ai) || (followTarget->GetMap() && followTarget->GetMap()->IsDungeon());
+    if (floorGuarded && !FinalizeFollowSpot(bot, followTarget->GetMap(),
             followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ(), x, y, z))
         return Formation::NullLocation;
 
@@ -247,7 +249,8 @@ namespace ai
             float y = spot.y;
             float z = followTarget->GetPositionZ();
 
-            if (UsesRaidFollowWedge(ai) && !FinalizeFollowSpot(bot, followTarget->GetMap(),
+            bool const floorGuarded = UsesRaidFollowWedge(ai) || (followTarget->GetMap() && followTarget->GetMap()->IsDungeon());
+            if (floorGuarded && !FinalizeFollowSpot(bot, followTarget->GetMap(),
                     followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ(),
                     x, y, z))
                 return Formation::NullLocation;
@@ -329,7 +332,7 @@ namespace ai
             float y = followTarget->GetPositionY() + sin(angle) * range + dy;
             float z = followTarget->GetPositionZ();
 
-            if (UsesRaidFollowWedge(ai))
+            if (UsesRaidFollowWedge(ai) || (followTarget->GetMap() && followTarget->GetMap()->IsDungeon()))
             {
                 if (!FinalizeFollowSpot(bot, followTarget->GetMap(), followTarget->GetPositionX(),
                         followTarget->GetPositionY(), followTarget->GetPositionZ(), x, y, z))
@@ -339,6 +342,8 @@ namespace ai
             {
                 z += CONTACT_DISTANCE;
                 bot->UpdateAllowedPositionZ(x, y, z);
+                if (!ai::FloorClampWithinStep(followTarget->GetPositionZ(), z))
+                    return WorldPosition();
             }
 
             return WorldPosition(followTarget->GetMapId(), x, y, z);
@@ -561,7 +566,7 @@ namespace ai
             relPos.rotateXY(followTarget->GetOrientation());
 
             WorldPosition spot = WorldPosition(followTarget) + relPos;
-            if (!UsesRaidFollowWedge(ai))
+            if (!UsesRaidFollowWedge(ai) && !(followTarget->GetMap() && followTarget->GetMap()->IsDungeon()))
                 return spot;
             float z = spot.getZ();
             if (!FinalizeFollowSpot(bot, followTarget->GetMap(), followTarget->GetPositionX(),

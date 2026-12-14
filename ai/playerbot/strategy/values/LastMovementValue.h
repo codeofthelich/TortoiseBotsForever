@@ -6,6 +6,7 @@
 #include "playerbot/CombatSpreadPolicy.h"
 #include "playerbot/TravelRouteCachePolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
+#include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/FormationStationPolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/combat/RangedApproachPolicy.h"
@@ -108,6 +109,7 @@ namespace ai
             breathSeenLogMs = other.breathSeenLogMs;
             routeReplayLogAt = other.routeReplayLogAt;
             magmaRefusal = other.magmaRefusal;
+            shaftRefusal = other.shaftRefusal;
             placeUnstick = other.placeUnstick;
             stayWalk = other.stayWalk;
             formationStation = other.formationStation;
@@ -239,6 +241,10 @@ namespace ai
         // MoveTo2 refuses it again from memory, without terrain queries, for
         // kMagmaRefusalSeconds. clear() leaves it alone too.
         MagmaRefusal magmaRefusal;
+        // The destination refused at a shaft (RouteReplayPolicy.h): MoveTo2
+        // backs off from the same origin->destination cell for kShaftRefusalMs.
+        // clear() leaves it alone so StopMoving cannot erase the back-off.
+        ShaftRefusal shaftRefusal;
         // The navmesh-island unstick clock and cooldown (PlaceUnstickPolicy.h), fed by MoveTo2's
         // dispatch result (MovementAction::TryPlaceUnstick); clear() leaves it alone (a move's clear
         // must not restart the clock or end the cooldown).
