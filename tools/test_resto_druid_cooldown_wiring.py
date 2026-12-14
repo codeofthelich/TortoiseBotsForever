@@ -72,6 +72,7 @@ def ranked_actions(body):
     for m in HEAL_ROW.finditer(body):
         for action, expr in ENTRY.findall(m.group(2)):
             value = re.sub(r"ACTION_\w+", lambda n: str(ACTION_VALUE[n.group(0)]), expr)
+            value = re.sub(r"(\d)f\b", r"\1", value)
             out.append((m.group(1), action, eval(value)))
     return out
 
@@ -103,25 +104,40 @@ class RestoDruidCooldownWiringTest(unittest.TestCase):
             ("nature's swiftness active", "healing touch on party",
              "ACTION_CRITICAL_HEAL + 3"), base)
 
-    def test_healing_touch_fills_regrowth_gap_in_heal_bands(self):
+    def test_healing_touch_fills_regrowth_gap_in_low_and_leads_medium_slow(self):
         ranked = ranked_actions(method_body("RestorationDruidStrategy", "InitCombatTriggers"))
         for trigger, regrowth, healing_touch in (
                 ("low health", "regrowth", "healing touch"),
-                ("medium health", "regrowth", "healing touch"),
-                ("party member low health", "regrowth on party", "healing touch on party"),
-                ("party member medium health", "regrowth on party", "healing touch on party")):
+                ("party member low health", "regrowth on party", "healing touch on party")):
             relevance = {action: value for t, action, value in ranked if t == trigger}
             self.assertIn(healing_touch, relevance, trigger)
             self.assertLess(relevance[healing_touch], relevance[regrowth], trigger)
+        for trigger, fast_trigger, regrowth, healing_touch in (
+                ("medium health", "medium fast damage", "regrowth", "healing touch"),
+                ("party member medium health", "party member medium fast damage",
+                 "regrowth on party", "healing touch on party")):
+            relevance = {action: value for t, action, value in ranked if t == trigger}
+            self.assertIn(regrowth, relevance, trigger)
+            self.assertLess(relevance[regrowth], relevance[healing_touch], trigger)
+            fast = {action: value for t, action, value in ranked if t == fast_trigger}
+            self.assertIn(regrowth, fast, fast_trigger)
+            self.assertGreater(fast[regrowth], relevance[healing_touch], fast_trigger)
+        ctx = DRUID_CTX.read_text()
+        self.assertIn('creators["medium fast damage"]', ctx)
+        self.assertIn('creators["party member medium fast damage"]', ctx)
 
     def test_rejuvenation_second_fallthrough_in_party_bands(self):
         ranked = ranked_actions(method_body("RestorationDruidStrategy", "InitCombatTriggers"))
         for trigger in ("party member low health", "party member medium health"):
             relevance = {action: value for t, action, value in ranked if t == trigger}
             self.assertIn("rejuvenation on party", relevance, trigger)
-            self.assertLess(relevance["healing touch on party"], relevance["regrowth on party"], trigger)
             self.assertLess(relevance["rejuvenation on party"], relevance["healing touch on party"], trigger)
+            self.assertLess(relevance["rejuvenation on party"], relevance["regrowth on party"], trigger)
             self.assertEqual(relevance["rejuvenation on party"], ACTION_VALUE["ACTION_LIGHT_HEAL"], trigger)
+        low = {action: value for t, action, value in ranked if t == "party member low health"}
+        self.assertLess(low["healing touch on party"], low["regrowth on party"])
+        med = {action: value for t, action, value in ranked if t == "party member medium health"}
+        self.assertLess(med["regrowth on party"], med["healing touch on party"])
 
     def test_rejuvenation_spread_above_filler(self):
         ranked = ranked_actions(method_body("RestorationDruidStrategy", "InitCombatTriggers"))

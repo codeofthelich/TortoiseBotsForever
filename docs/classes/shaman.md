@@ -28,7 +28,7 @@ The shaman tank spec is Not on ForeverCore yet.
 
 ### Restoration (Healer)
 - Casts *Chain Heal* when at least two hurt allies stand within the chain's 12.5-yard jump reach of the primary target; cast on a party member it only jumps to that party.
-- Opens the low and medium wound bands with an instant *Riptide* (heal plus HoT) before the *Healing Wave* cast, and keeps *Riptide* on a wounded ally so its *Chain Heal* gets the bonus.
+- Opens the low and medium wound bands (20–50% and 50–70%, party and self) with an instant *Riptide* (heal plus HoT), then chooses the direct cast by damage pace: *Lesser Healing Wave* when incoming melee damage would drop the target out of its band before *Healing Wave* lands (while healer mana is comfortable, or when predicted to hit critical health), and downranked *Healing Wave* otherwise. Keeps *Riptide* on a wounded ally so its *Chain Heal* gets the bonus.
 - On a critically wounded ally, pops *Nature's Swiftness* and follows with an instant *Healing Wave*; when it is spent or on cooldown the fast *Lesser Healing Wave* lands before the slow *Healing Wave*.
 - Deals off-spec damage (*Flame Shock*, *Lightning Bolt*, *Chain Lightning* into packs) per [healer off-DPS rules](overview.md#shared-bot-behaviors) (the `offdps` default kit, `AiPlayerbot.EnableOffSpecStrategies`).
 

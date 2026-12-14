@@ -3127,6 +3127,11 @@ void BotMgr::Think(Bot& bot, Player* me)
             wanted = false;                     // an open order owns the walk: the catch-up would undo the trip
             bot.followBlocked = false;
         }
+        else if (engine::HasPinnedTravelTarget(me))
+        {
+            wanted = false;
+            bot.followBlocked = false;
+        }
         else if (bot.catchUpCooldownMs > 0)
             reason = "catch-up cooldown";
 

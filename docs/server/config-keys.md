@@ -337,7 +337,7 @@ relates_to:
 | `AiPlayerbot.ExpireActionTime` | `5000` | int | yes | `ai/playerbot/strategy/Queue.cpp` |
 | `AiPlayerbot.DispelAuraDuration` | `2000` | int | yes | `ai/playerbot/PlayerbotAISpells.cpp` |
 | `AiPlayerbot.DispelMinMana` | `25` | int | yes | `ai/playerbot/PlayerbotAISpells.cpp` |
-| `AiPlayerbot.ReactDelay` | `100` | int | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIBase.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +13 more |
+| `AiPlayerbot.ReactDelay` | `100` | int | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIBase.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +14 more |
 | `AiPlayerbot.PassiveDelay` | `10000` | int | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/MovementActions.cpp` |
 | `AiPlayerbot.RepeatDelay` | `5000` | int | yes | `ai/playerbot/PlayerbotAIChat.cpp`, `ai/playerbot/PlayerbotSecurity.cpp`, `ai/playerbot/strategy/triggers/GenericTriggers.cpp` |
 | `AiPlayerbot.ErrorRepeatDelay` | `30000` | int | yes | `ai/playerbot/PlayerbotAIChat.cpp` |
@@ -354,7 +354,7 @@ relates_to:
 | `AiPlayerbot.ReactDistance` | `150.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAI.h`, `ai/playerbot/PlayerbotAIActivity.cpp` +39 more |
 | `AiPlayerbot.GrindDistance` | `75.0` | float | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.AggroDistance` | `22.0` | float | yes | `ai/playerbot/HunterSwitchPolicy.h`, `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.h` +3 more |
-| `AiPlayerbot.LootDistance` | `25.0` | float | yes | `ai/playerbot/LootObjectStack.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/AddLootAction.cpp` +5 more |
+| `AiPlayerbot.LootDistance` | `25.0` | float | yes | `ai/playerbot/LootObjectStack.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/AddLootAction.cpp` +6 more |
 | `AiPlayerbot.GroupMemberLootDistance` | `15.0` | float | yes | `ai/playerbot/strategy/actions/AddLootAction.cpp` |
 | `AiPlayerbot.GatheringDistance` | `15.0` | float | yes | `ai/playerbot/strategy/actions/AddLootAction.cpp` |
 | `AiPlayerbot.GroupMemberGatheringDistance` | `10.0` | float | yes | `ai/playerbot/strategy/actions/AddLootAction.cpp` |
@@ -374,12 +374,12 @@ relates_to:
 | `AiPlayerbot.WalkDistance` | `5.0` | float | yes | `ai/playerbot/strategy/actions/MovementActions.cpp` |
 | `AiPlayerbot.EatDrinkMinDistance` | `5.0` | float | yes | `ai/playerbot/strategy/values/MaintenanceValues.h` |
 | `AiPlayerbot.EatDrinkMaxDistance` | `1000.0` | float | yes | `ai/playerbot/strategy/values/MaintenanceValues.h` |
-| `AiPlayerbot.CriticalHealth` | `20` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/RaidTankHealing.cpp`, `ai/playerbot/policy/heal/HealDownrankPolicy.h` +8 more |
-| `AiPlayerbot.LowHealth` | `50` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/HealingTriagePolicy.h`, `ai/playerbot/PlayerbotAIConfig.cpp` +24 more |
-| `AiPlayerbot.MediumHealth` | `70` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/SurvivePolicy.h` +20 more |
-| `AiPlayerbot.AlmostFullHealth` | `90` | int | yes | `ai/playerbot/HealerDiagnostics.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/RaidTankHealing.cpp` +14 more |
+| `AiPlayerbot.CriticalHealth` | `20` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/RaidTankHealing.cpp`, `ai/playerbot/policy/heal/HealDownrankPolicy.h` +10 more |
+| `AiPlayerbot.LowHealth` | `50` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/HealingTriagePolicy.h`, `ai/playerbot/PlayerbotAIConfig.cpp` +27 more |
+| `AiPlayerbot.MediumHealth` | `70` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/SurvivePolicy.h` +24 more |
+| `AiPlayerbot.AlmostFullHealth` | `90` | int | yes | `ai/playerbot/HealerDiagnostics.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/RaidTankHealing.cpp` +15 more |
 | `AiPlayerbot.LowMana` | `15` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/GiveItemAction.h`, `ai/playerbot/strategy/druid/DruidActions.h` +8 more |
-| `AiPlayerbot.MediumMana` | `40` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/policy/gear/TrinketUsePolicy.h`, `ai/playerbot/policy/pull/PullRegenPolicy.h` +15 more |
+| `AiPlayerbot.MediumMana` | `40` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/policy/gear/TrinketUsePolicy.h`, `ai/playerbot/policy/pull/PullRegenPolicy.h` +16 more |
 | `AiPlayerbot.InnervateManaThreshold` | `25` | int | yes | `ai/playerbot/strategy/druid/DruidActions.h`, `ai/playerbot/strategy/druid/DruidInnervateHelper.h`, `ai/playerbot/strategy/druid/DruidTriggers.h` |
 | `AiPlayerbot.RandomGearMaxLevel` | `100` | int | yes | `forever/src/host/TbAutogear.cpp`, `forever/src/host/gear/TbGearGen.cpp` |
 | `AiPlayerbot.RandomGearMaxDiff` | `9` | int | no | **not wired** — nothing in the Forever build reads it |

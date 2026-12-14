@@ -46,6 +46,21 @@ class RestoShamanCooldownWiringTest(unittest.TestCase):
             ("water shield", "water shield", "ACTION_NORMAL"),
             combat)
 
+    def test_pace_rows_and_triggers_wired(self):
+        text = (SHAMAN / "RestorationShamanStrategy.cpp").read_text()
+        ctx = (SHAMAN / "ShamanAiObjectContext.cpp").read_text()
+        for trigger, lhw, hw, low_t, med_t in (
+                ("fast damage", "lesser healing wave", "healing wave", "low health", "medium health"),
+                ("party member fast damage", "lesser healing wave on party", "healing wave on party",
+                 "party member low health", "party member medium health")):
+            self.assertIn('creators["%s"]' % trigger, ctx)
+            self.assertIn('"%s"' % trigger, text)
+            self.assertIn('new NextAction("%s", ACTION_MEDIUM_HEAL + 2)' % lhw, text)
+            self.assertIn('"%s"' % low_t, text)
+            self.assertIn('new NextAction("%s", ACTION_MEDIUM_HEAL + 1)' % hw, text)
+            self.assertIn('"%s"' % med_t, text)
+            self.assertIn('new NextAction("%s", ACTION_MEDIUM_HEAL)' % hw, text)
+
 
 if __name__ == "__main__":
     unittest.main()

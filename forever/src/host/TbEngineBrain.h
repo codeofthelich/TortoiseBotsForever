@@ -190,6 +190,23 @@ void NoteBotLevelChanged(Player* bot);
 // services then). False without a brain, or when the target is null, expired or cooling down.
 bool HasActiveTravelTarget(Player* bot);
 
+// True while `.tb travel` holds a pinned travel destination on `bot`.
+bool HasPinnedTravelTarget(Player* bot);
+
+struct TbTravelOutcome
+{
+    bool ok = false;
+    char const* code = "";
+    char const* detail = "";
+    int32 distanceYd = -1;
+};
+
+// Validates preconditions and starts a pinned `.tb travel` journey to `(mapId, x, y, z)`.
+TbTravelOutcome StartPinnedTravel(Player* bot, uint32 mapId, float x, float y, float z);
+
+// Cancels an active `.tb travel` journey on `bot` (`given-up` / `stop`).
+TbTravelOutcome StopPinnedTravel(Player* bot);
+
 // The bot's active auction-house trip and the house it is heading for. `active` is false without a brain, an
 // inactive travel target, a non-auction-house purpose, or a destination without a valid map position.
 struct AuctionHouseTrip

@@ -72,32 +72,44 @@ void RestorationDruidStrategy::InitCombatTriggers(std::list<TriggerNode*>& trigg
         "wild growth in reach",
         NextAction::array(0, new NextAction("wild growth", ACTION_MEDIUM_HEAL + 2), NULL)));
 
-    // Regrowth is not recast while its own HoT runs; Healing Touch fills
-    // that gap. Below Barkskin in the medium band so the cooldown keeps its slot.
+    // Low band (20-50%): Regrowth is not recast while its own HoT runs;
+    // Healing Touch fills that gap, and Rejuvenation sits below on party.
     triggers.push_back(new TriggerNode(
         "low health",
-        NextAction::array(0, new NextAction("regrowth", ACTION_MEDIUM_HEAL),
-                             new NextAction("healing touch", ACTION_MEDIUM_HEAL - 1), NULL)));
+        NextAction::array(0, new NextAction("regrowth", ACTION_MEDIUM_HEAL + 0.5f),
+                             new NextAction("healing touch", ACTION_MEDIUM_HEAL - 0.5f), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "party member low health",
+        NextAction::array(0, new NextAction("regrowth on party", ACTION_MEDIUM_HEAL + 1),
+                             new NextAction("healing touch on party", ACTION_MEDIUM_HEAL),
+                             new NextAction("rejuvenation on party", ACTION_LIGHT_HEAL), NULL)));
+
+    // Medium band (50-70%): fast damage switches to Regrowth ahead of
+    // Healing Touch; slow/stable damage (or low healer mana) keeps
+    // downranked Healing Touch ahead of Regrowth. Below Barkskin in the
+    // slow self band so the cooldown keeps its slot.
+    triggers.push_back(new TriggerNode(
+        "medium fast damage",
+        NextAction::array(0, new NextAction("regrowth", ACTION_MEDIUM_HEAL), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "party member medium fast damage",
+        NextAction::array(0, new NextAction("regrowth on party", ACTION_MEDIUM_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "medium health",
         NextAction::array(0, new NextAction("barkskin", ACTION_MEDIUM_HEAL - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "party member low health",
-        NextAction::array(0, new NextAction("regrowth on party", ACTION_MEDIUM_HEAL),
-                             new NextAction("healing touch on party", ACTION_MEDIUM_HEAL - 1),
-                             new NextAction("rejuvenation on party", ACTION_LIGHT_HEAL), NULL)));
-
-    triggers.push_back(new TriggerNode(
         "medium health",
-        NextAction::array(0, new NextAction("regrowth", ACTION_MEDIUM_HEAL + 1),
-                             new NextAction("healing touch", ACTION_MEDIUM_HEAL - 2), NULL)));
+        NextAction::array(0, new NextAction("healing touch", ACTION_MEDIUM_HEAL - 2),
+                             new NextAction("regrowth", ACTION_MEDIUM_HEAL - 3), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member medium health",
-        NextAction::array(0, new NextAction("regrowth on party", ACTION_MEDIUM_HEAL),
-                             new NextAction("healing touch on party", ACTION_MEDIUM_HEAL - 1),
+        NextAction::array(0, new NextAction("healing touch on party", ACTION_MEDIUM_HEAL),
+                             new NextAction("regrowth on party", ACTION_MEDIUM_HEAL - 1),
                              new NextAction("rejuvenation on party", ACTION_LIGHT_HEAL), NULL)));
 
     // HoT spread filler: while the heal bands above find no cast (target

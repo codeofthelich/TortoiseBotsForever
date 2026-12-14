@@ -377,11 +377,19 @@ def check_boundaries():
                "ai/playerbot/strategy/warlock/WarlockStrategy.cpp",
                "ai/playerbot/strategy/warlock/WarlockTriggers.cpp",
                "ai/playerbot/strategy/warlock/WarlockTriggers.h",
-               "runtime/policy/class/WarlockCurseSlotPolicy.h"}
+               "runtime/policy/class/WarlockCurseSlotPolicy.h",
+               # Files the merged dev tree changed (the merge base of this batch predates them).
+               "ai/playerbot/PullAggroEstimatePolicy.h", "ai/playerbot/SurvivePolicy.h",
+               "ai/playerbot/strategy/Action.h", "ai/playerbot/strategy/Engine.cpp", "ai/playerbot/strategy/Engine.h",
+               "ai/playerbot/strategy/Queue.cpp", "ai/playerbot/strategy/Queue.h",
+               "ai/playerbot/strategy/QueueProvenance.h",
+               "runtime/DecisionCaptureCodec.h", "runtime/DecisionCaptureRecorder.h",
+               "runtime/DungeonRunTuning.h", "runtime/PlayerLedPolicy.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
-    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h"}
+    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h",
+                               "forever/src/host/run/TbPlanCommands.cpp"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""

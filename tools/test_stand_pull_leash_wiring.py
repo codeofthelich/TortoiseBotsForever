@@ -973,14 +973,17 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_the_ring_step_out_point_needs_the_mesh_and_sight(self):
         # The step-out pushes answer a 2D point; the member walks to it, so it must stand on the loaded mesh, on a floor near its own
-        # height, and in its sight. None: it holds where it stands (no step clock slot is used).
+        # height, and in its sight. None: it holds where it stands, and the attempt has taken the step clock slot.
         step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
         self.assertIn("point.isMmapLoaded(bot->GetInstanceId())", step)
         self.assertIn("std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd", step)
         self.assertIn("IsInLineOfSightCompat(bot->GetMap()", step)
         self.assertIn("wz = groundZ;", step)                            # the walk goes to the floor the check found
-        self.assertLess(step.index("groundZ"), step.index("lastStep[key] = now;"))
-        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 3)
+        # The clock is stamped before the point search and its probes: a blind or unlandable point costs one attempt per slot,
+        # never one sight ray per engine tick.
+        self.assertLess(step.index("lastStep[key] = now;"), step.index("StandLeashRingStepOutPoint("))
+        self.assertLess(step.index("lastStep[key] = now;"), step.index("groundZ"))
+        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 2)
 
     def test_guarded_follow_walks_to_the_formation_slot(self):
         # The native follow is refused while a pack sits on its line; the walk that takes its place went to the point on the member's

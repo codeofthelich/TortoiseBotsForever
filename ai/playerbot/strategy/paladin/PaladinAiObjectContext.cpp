@@ -1,6 +1,7 @@
 #include "playerbot/playerbot.h"
 #include "PaladinActions.h"
 #include "PaladinTriggers.h"
+#include "playerbot/strategy/triggers/HealthTriggers.h"
 #include "PaladinAiObjectContext.h"
 #include "playerbot/strategy/NamedObjectContext.h"
 #include "PaladinBuffStrategies.h"
@@ -321,6 +322,10 @@ namespace ai
                 creators["swift judgement"] = [](PlayerbotAI* ai) { return new SwiftJudgementTrigger(ai); };
                 creators["light's vigil on tank"] = [](PlayerbotAI* ai) { return new LightsVigilTrigger(ai); };
                 creators["oath of light on tank"] = [](PlayerbotAI* ai) { return new OathOfLightTrigger(ai); };
+                creators["medium fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "medium fast damage", "self target", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.lowHealth, 2.5f); };
+                creators["party member medium fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "party member medium fast damage", "party member to heal", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.lowHealth, 2.5f); };
+                creators["almost full fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "almost full fast damage", "self target", sPlayerbotAIConfig.almostFullHealth, sPlayerbotAIConfig.mediumHealth, 2.5f); };
+                creators["party member almost full fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "party member almost full fast damage", "party member to heal", sPlayerbotAIConfig.almostFullHealth, sPlayerbotAIConfig.mediumHealth, 2.5f, true); };
             }
         };
 
