@@ -2079,6 +2079,7 @@ struct OwnUnitFact
     bool hostile = false;
     bool attackable = false;
     bool fleeing = false;        // running from the fight (UnitFact::fleeing's rule)
+    bool evading = false;        // running home (UnitFact::evading's rule): alive and still the row's, just not attackable now
     bool summon = false;         // a summoned creature (the core's IsSummon): one that leaves the map is never held
 };
 
@@ -15275,15 +15276,16 @@ inline const UnitFact* PickPull(const Run& r, const std::vector<UnitFact>& units
 // Units the step still has to deal with: hostile, alive (the glue lists only
 // living ones), not passed. Evading ones count (they come back). On any step
 // but a boss step a unit the group cannot attack (UnitFact::attackable) does
-// not: it is never pulled, so the step would wait on it to its idle ceiling. A
-// boss step keeps waiting on its boss while it cannot be attacked yet.
+// not unless it is evading: it is never pulled, so the step would wait on it to
+// its idle ceiling. A boss step keeps waiting on its boss while it cannot be
+// attacked yet.
 inline std::size_t OpenUnits(const Run& r, const std::vector<UnitFact>& units)
 {
     const PlanStep* const s = Current(r);
     bool const boss = s && s->kind == PlanStepKind::Boss;
     std::size_t n = 0;
     for (const UnitFact& u : units)
-        if (u.hostile && (u.attackable || boss) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid))
+        if (u.hostile && (u.attackable || u.evading || boss) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid))
             ++n;
     return n;
 }
@@ -27608,15 +27610,17 @@ inline bool BossDownEvidence(const Run& r, const Facts& f)
     return f.bossDeadNearSpot || f.bossOwnDead || (r.bossSeenAlive && f.bossDeadNearLead);
 }
 
-// Whether one of the step's own fight units still holds its row: alive now, hostile, attackable, and not one the run
-// gave up on. A unit the glue could not resolve (Unknown) or the map did not find (Gone) is not this rule's: it holds by
+// Whether one of the step's own fight units still holds its row: alive now, hostile and either attackable or running home
+// in evade mode (it is never pulled while evading, and it comes back), and not one the run gave up on. A unit the glue could
+// not resolve (Unknown) or the map did not find (Gone) is not this rule's: it holds by
 // StepFightUnreadHolds when it ran, and a dead one is done with. A unit the run left for the step (its pullback refused unreachable, or a flier
 // the repulls did not bring down) is one dev clears, so it never holds either.
 inline float StepFightLeashYd(Run const& r, Facts const& f, float x, float y, float z);
 inline bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u)
 {
-    return u.state == OwnUnitState::Alive && u.guid && u.hostile && u.attackable && !FightRecordIgnoresEntry(u.entry) &&
-        !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
+    return u.state == OwnUnitState::Alive && u.guid && u.hostile && (u.attackable || u.evading) &&
+        !FightRecordIgnoresEntry(u.entry) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid) &&
+        !r.residueOutOfReach.count(u.guid);
 }
 
 // Round 11: a runner a runner pause named (Run::fledPaused) that the player resumed past stands beyond the flee finish's
@@ -27739,11 +27743,12 @@ inline std::string StepFightPlaceText(Run const& r, Facts const& f, OwnUnitFact 
         (dz < 0.0f ? " yd below it" : " yd above it");
 }
 
-// Whether one of the row's own spawns still holds it: alive, hostile, attackable, and neither passed, unreachable, left
-// for the step, nor a patroller the wait gave up on. A neutral or unattackable body (a mine on no unit row) never holds
-// a row, and neither does a spawn whose fight the row already engaged (Facts::stepFightUnits holds that one) nor a
+// Whether one of the row's own spawns still holds it: alive, hostile, attackable or running home in evade mode, and neither
+// passed, unreachable, left for the step, nor a patroller the wait gave up on. A neutral body (a mine on no unit row) never
+// holds a row, and neither does a spawn whose fight the row already engaged (Facts::stepFightUnits holds that one) nor a
 // patrol-role spawn or a non-pack one the read classified as Left: dev clears those rows, and so does this hold. A
-// pack-role spawn the read classified as Left still holds (bounded by kSpawnHoldMs).
+// pack-role spawn the read classified as Left still holds (bounded by kSpawnHoldMs). A body that is not attackable but is
+// evading holds too: it is never pulled while it runs home, and it comes back.
 inline bool StepPackSpawnHolds(Run const& r, PackSpawnFact const& s)
 {
     // A pack-role spawn holds even where the pull read marks it Left: the host's creature scan has no sight filter, so a
@@ -27752,7 +27757,7 @@ inline bool StepPackSpawnHolds(Run const& r, PackSpawnFact const& s)
     // packs beyond the band and advanced). Every other role marked Left is not the row's to wait on.
     if (s.role == "patrol" || (s.readLeft && s.role != "pack") || r.stepOwnFought.count(s.guid))
         return false;
-    return s.alive && s.guid && s.hostile && s.attackable && !r.passed.count(s.guid) &&
+    return s.alive && s.guid && s.hostile && (s.attackable || s.evading) && !r.passed.count(s.guid) &&
         !r.unreachable.count(s.guid) && !r.residueOutOfReach.count(s.guid) &&
         !r.patrolGaveUp.count(s.guid) && !r.spawnPatrolGaveUp.count(s.guid);
 }

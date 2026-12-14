@@ -50938,6 +50938,39 @@ static void TestStandPullReleaseWaitsForClearPath()
     CHECK(d.verdict == V::Pause && d.why == StandPullWhy::PathNeverClear);
 }
 
+// After a wipe a row's own pack can be alive and running home in evade mode: the pull read lists it nowhere and the facts
+// mark it not attackable (IsValidAttackTarget is false in evade), so the row read "pack cleared" 1-2 s after the return.
+// An evading own unit holds the row exactly like an attackable one (the spawn hold's and the repull's bounds still end
+// it); a body that is neither attackable nor evading still holds nothing.
+static void TestPullRowHoldsOnEvadingOwnSpawn()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.seen = true;
+    f.stepPackSpawns = {Spawn(0x101, 6212)};
+    f.stepPackSpawns.front().attackable = false;
+    f.stepPackSpawns.front().evading = true;
+    CHECK(StepPackSpawnsOpen(r, f) == 1);
+    CHECK(FightStepEnd(r, f, plan.steps[0], true) == FightEnd::NotYet); // never "pack cleared" while it runs home
+    f.stepPackSpawns.front().evading = false; // not attackable and not evading: today's rule, no hold
+    CHECK(StepPackSpawnsOpen(r, f) == 0);
+    CHECK(FightStepEnd(r, f, plan.steps[0], true) == FightEnd::Cleared);
+    // The row's fight record reads it the same way.
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x201, 6212)};
+    f.stepFightUnits.front().attackable = false;
+    f.stepFightUnits.front().evading = true;
+    CHECK(StepFightUnitsHold(r, f));
+    CHECK(FightStepEnd(r, f, plan.steps[0], false) == FightEnd::NotYet);
+    f.stepFightUnits.front().evading = false;
+    CHECK(!StepFightUnitsHold(r, f));
+    CHECK(FightStepEnd(r, f, plan.steps[0], false) == FightEnd::Cleared);
+}
+
 // The path window end to end: the blocker's hold ends (two unread loops, 180 s) but it stands 21.9 yd from the pull's way,
 // so the gate keeps waiting instead of pulling into it; the note names it, and at 600 s + the gather time the run pauses
 // with the line the player needs (never a shot).
@@ -78193,6 +78226,7 @@ int main()
     TestStandPullPairBlockerCeiling();
     TestStandPullReleaseWaitsForClearPath();
     TestPatrolStandPullWaitsForTheClearPath();
+    TestPullRowHoldsOnEvadingOwnSpawn();
     TestAwayWaitCeilingWithEarlierBlockerTimePauses();
     TestAwayResumeNeverReopensTheWait();
     TestAwayPauseResumeDoesNotPauseAgain();
