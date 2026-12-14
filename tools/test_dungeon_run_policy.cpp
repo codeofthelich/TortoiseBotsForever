@@ -14421,8 +14421,10 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
 }
 
 // A full wipe at the run's pull row, the party revived, gathered at `startX`, and the wipe return's teleports sent
-// (the members first, the lead bot last). Returns the facts the sends were made on.
-static Facts WipeReturnSent(Run& r, float startX)
+// (the members first, the lead bot last). `fight` sends them with the entrance fight on (WipeGraveyardFight's shape:
+// every member up, the engaged read complete, a nearby unit the step does not own). Returns the facts the sends were
+// made on.
+static Facts WipeReturnSent(Run& r, float startX, bool fight = false)
 {
     Facts dead = Party(r.plan->steps[r.step].x);
     dead.dead = 5;
@@ -14443,6 +14445,13 @@ static Facts WipeReturnSent(Run& r, float startX)
     }
     gather.pointLiquid = [](float, float, float) { return false; };
     gather.pointFloorZ = [](float, float, float z) { return z; };
+    if (fight)
+    {
+        gather.leadInCombat = true;
+        gather.anyInCombat = true;
+        gather.engagedRead = true;
+        gather.engagedUnits = {Unit(501, 9999, 5)};
+    }
     Tick(r, gather);
     CHECK(r.strandDue && r.strandWipe);
     r.approachSkips = kMaxApproachSkips;
@@ -14598,28 +14607,112 @@ static void TestWipeReturnLandingOutOfCombatStillFails_krom1()
     CHECK(r.note.find("the lead bot stands 12.7 yd from the point after it") != std::string::npos);
 }
 
-// The entrance fight a wipe return may leave behind (WipeGraveyardFight) keeps today's counted try: its own walk back
-// runs in that fight, so the landing is judged there, never on a later out-of-combat tick.
+// The entrance fight a wipe return leaves behind (WipeGraveyardFight): the teleport itself goes out with that fight on, so
+// its settle is judged in the fight (today's counted try), never held for a later out-of-combat tick. A fight that starts
+// at the destination after a quiet send is no entrance fight (TestWipeReturnFightAtTheDestinationIsHeld_krom1).
 static void TestWipeReturnGraveyardFightLandingIsCounted_krom1()
 {
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
         PullStep(130, {1})};
     Run r = Start(&plan, 3);
-    Facts base = WipeReturnSent(r, 0.0f);
-    r.wipeDeadSeen = true;
-    r.wipeFightAfterUp = true;
-    r.wipeFightBeforeUp = false;
+    Facts base = WipeReturnSent(r, 0.0f, true);
+    CHECK(r.strandSentInGraveyardFight);
     Facts fight = base;
     fight.leadX = 90.0f - 25.0f;
-    // The live shape: the lead bot's own fight comes with the party's.
+    // The live shape: the lead bot's own fight comes with the party's, and the step's read owns no engaged unit.
+    CHECK(WipeGraveyardFight(r, fight));
+    WipeReturnSettle(r, fight);
+    CHECK(r.strandTries == 1 && r.strandCombatSettles == 0 && r.strandDue && r.state == State::Running);
+    CHECK(r.note.find("trying again (2 of 3)") != std::string::npos);
+}
+
+// The short teleport: the party revived 12 yd short of the stand (the return only goes to a point outside its 8 yd
+// landed radius), so the teleport moved the lead bot less than kGatherYd. A fight then moved it to 5 yd off the point:
+// inside the stand's arrival radius (kHoldReturnYd) it is a landing whatever the teleport moved, never a failed try.
+static void TestWipeReturnShortTeleportLandingIsLanded_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 88.0f);
+    CHECK(!r.strandSentInGraveyardFight);
+    Facts fight = base;
+    fight.leadX = 95.0f; // 5 yd from the point, 7 yd from the spot it was sent from
+    fight.leadInCombat = true;
+    fight.anyInCombat = true;
+    WipeReturnFightHoldsSettle(r, fight);
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 0);
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    WipeReturnSettle(r, calm);
+    CHECK(r.state == State::Running);
+    CHECK(!r.strandOn && !r.strandDue && r.strandTries == 0 && r.strandCombatSettles == 0);
+    CHECK(r.step == 2 && r.strandStep == r.step);
+    CHECK(r.note.find("the party landed at the point of step 3") != std::string::npos);
+}
+
+// A fight that starts at the destination after a quiet departure is not the entrance fight the send left with: the settle
+// is held while it lasts and judged out of combat (one uncounted retry), never a counted failed landing and a new teleport
+// while the fight goes on. The live read alone would call it the entrance fight (the rest row's own read names no unit).
+static void TestWipeReturnFightAtTheDestinationIsHeld_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    CHECK(!r.strandSentInGraveyardFight);
+    Facts fight = base;
+    fight.leadX = 100.0f - 12.7f;
     fight.leadInCombat = true;
     fight.anyInCombat = true;
     fight.engagedRead = true;
     fight.engagedUnits = {Unit(501, 9999, 5)};
-    WipeReturnSettle(r, fight);
-    CHECK(r.strandTries == 1 && r.strandCombatSettles == 0 && r.strandDue && r.state == State::Running);
-    CHECK(r.note.find("trying again (2 of 3)") != std::string::npos);
+    WipeReturnFightHoldsSettle(r, fight);
+    CHECK(WipeGraveyardFight(r, fight)); // the shape a live re-read would take for the entrance fight
+    // Past the settle's 2 s in that fight nothing is judged and no teleport goes out again.
+    for (int i = 0; i < 15; ++i)
+        CHECK(Tick(r, fight).compare(0, 7, "rescue ") != 0);
+    CHECK(r.strandOn && r.strandTries == 0 && r.strandCombatSettles == 0);
+    // Out of combat the fight-held landing is judged: no failed try, the teleport is due again on its own landing.
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    WipeReturnSettle(r, calm);
+    CHECK(r.state == State::Running);
+    CHECK(!r.strandOn && r.strandDue && r.strandTries == 0 && r.strandCombatSettles == 1 && r.strandRetryLanding);
+    CHECK(r.note.find("the wipe return's landing was held by a fight") == 0);
+}
+
+// A retry keeps the landing the whole-party send approved: the members stand beside it. A re-read that finds it held
+// (the fight's units stand there now) stops the return instead of moving the lead bot alone to an earlier point.
+static void TestWipeReturnRetryKeepsItsLanding_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    Facts fight = base;
+    fight.leadX = 100.0f - 12.7f;
+    fight.leadInCombat = true;
+    fight.anyInCombat = true;
+    WipeReturnFightHoldsSettle(r, fight);
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    WipeReturnSettle(r, calm);
+    CHECK(r.strandDue && r.strandRetryLanding && r.strandTries == 0 && r.strandCombatSettles == 1);
+    CHECK(r.skipMembersSent == 4);
+    // The retry's own read of the landing: the fight's units hold it (the plan also offers the move at 50).
+    Facts held = calm;
+    RescueReadClear(held, r);
+    StandPackReach holder;
+    holder.entry = 4827;
+    holder.x = 100.0f;
+    holder.y = 0.0f;
+    holder.z = 0.0f;
+    holder.reachYd = 3.0f;
+    held.rescueReach = {holder};
+    CHECK(Tick(r, held).empty()); // no `rescue from ... to 50`: never the lead bot alone at an earlier point
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return refused: the landing of step 3 is held by hostiles") == 0);
+    CHECK(!r.strandDue && !r.strandApproach && !r.strandWipe);
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 1);
 }
 
 // Issue #828: a member's landing the host refuses stops the wipe return with its reason, and nothing is given back from the
@@ -77492,6 +77585,9 @@ int main()
     TestWipeReturnCombatSettlesAreCapped_krom1();
     TestWipeReturnLandingOutOfCombatStillFails_krom1();
     TestWipeReturnGraveyardFightLandingIsCounted_krom1();
+    TestWipeReturnShortTeleportLandingIsLanded_krom1();
+    TestWipeReturnFightAtTheDestinationIsHeld_krom1();
+    TestWipeReturnRetryKeepsItsLanding_krom1();
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
