@@ -53101,6 +53101,89 @@ static void TestBodyPullRetryIsHeldByTheDispatchClearance()
     CHECK(r.bodyPullGuid == 0 && r.bodyPullOrder == "pull 9 body");
 }
 
+// The stall timer's body pull is the plain pull's dispatch too: no release armed it (the stand shot clears the mark),
+// and the run's own fight cycles (the party's flag wakes and ends beside the open pack, nothing of it engaged) spend
+// the step's one re-pull. A patrol that came onto the unit's way holds it and the retry stays pending. (The retry
+// branch called PullUnit on its own: the tank walked straight in on the unit's ground position past it.)
+static void TestStalledBodyPullIsHeldByTheDispatchClearance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.front().patrols = false; // walks no patrol: the plain pull's
+    f.units.front().x = -12228.0f;   // 22 yd east of the lead bot: its way is read
+    f.units.front().y = -1497.5f;
+    f.engagedRead = true; // a full read with nothing engaged: the idle round
+    UnitFact blocker = PatrolUnit(20, 11368, 51.5f, 200);
+    blocker.x = -12239.0f; // 12.5 yd off the unit's 22 yd way
+    blocker.y = -1510.0f;
+    f.standPatrols = {blocker};
+    auto cycle = [&]()
+    {
+        f.anyInCombat = true;
+        f.staleCombat = true;
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.staleCombat = true;
+        return Tick(r, f);
+    };
+    cycle();
+    cycle();
+    CHECK(r.step == 1 && r.stallIdleEnds == 2 && !r.stallRepulled && r.bodyPullGuid == 0);
+    CHECK(cycle().empty()); // the third fight-end: the re-pull is the retry's, held by the way
+    CHECK(r.step == 1 && r.state == State::Running && r.pulls == 0);
+    CHECK(r.stallRepulled && r.bodyPullGuid == 9 && r.bodyPullStep == r.step);
+    CHECK(Has(r.note, "waits: patrol 11368 0x0000000000000014"));
+    CHECK(Has(r.note, "from its way"));
+    f.standPatrols.clear();
+    CHECK(Tick(r, f) == "pull 9 body"); // the way clear: the re-pull goes out
+    CHECK(r.bodyPullGuid == 0 && r.bodyPullOrder == "pull 9 body");
+}
+
+// The gate's plain release arms the dispatch check, but with the pack's point out of the stand's sight the row took the
+// approach walk before any dispatch read the way: a patrol that had come onto the way between the release and the walk
+// walked the party into it. The walk reads the way first, like the dispatch; clear, it goes out.
+static void TestUnseenApproachWalkIsHeldByTheDispatchClearance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    plan.steps[1].x = -12250.0f; // the pack's point 60 yd north of the stand: out of its sight
+    plan.steps[1].y = -1437.5f;
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(40.0f);
+    f.units.front().patrols = false; // walks no patrol: left to the plain pull
+    f.units.front().x = -12210.0f;   // 40 yd east of the lead bot: out of its 24 yd shot
+    f.units.front().y = -1497.5f;
+    f.standPatrols.clear();
+    f.approachKnown = true;
+    f.approachX = -12250.0f;
+    f.approachY = -1470.0f;
+    f.approachZ = kPatrolPullFloorZ;
+    CHECK(Tick(r, f).empty()); // the one-tick note: left to the plain pull
+    CHECK(r.standPullStatic.count(9) == 1);
+    UnitFact blocker = PatrolUnit(20, 11368, 31.5f, 200);
+    blocker.x = -12250.0f; // by the lead bot, 31.5 yd off the static unit's way
+    blocker.y = -1466.0f;
+    f.standPatrols = {blocker};
+    for (std::uint32_t i = 0; i < 2 * kPatrolPullCycleMs / kTickMs - 1 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f).empty()); // 180 s: the note, then the plain pull
+    CHECK(r.state == State::Running && r.step == 1 && r.standPullPlainArmed);
+    CHECK(Has(r.note, "pulled as a plain pull anyway"));
+    // The pack's point out of the stand's sight, and a patrol walking onto the way to it since the release.
+    Facts unseen = f;
+    unseen.seen = false;
+    blocker.y = -1462.5f; // on the way from the pack's point to the lead bot
+    blocker.distLead = 35.0f;
+    unseen.standPatrols = {blocker};
+    CHECK(Tick(r, unseen).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(Has(r.note, "the row's point waits: patrol 11368 0x0000000000000014 of another patrol stands 0.0 yd from its way"));
+    unseen.standPatrols.clear();
+    CHECK(Tick(r, unseen) == "move -12250.0 -1470.0 130.9"); // the way clear: the approach walk goes out
+}
+
 // The run's own recovery is no player's answer: a pause no longer disarms the gate's plain release, and an automatic
 // resume (an off-map return, a self-recover) keeps the clear-path check the release armed, so the resumed plain pull
 // reads the way again; a player's resume clears it (the next plain pull is then theirs).
@@ -81043,6 +81126,8 @@ int main()
     TestHeldPlainPullDoesNotSpendTheFailedPullBudget();
     TestResidueRepullIsHeldByTheDispatchClearance();
     TestBodyPullRetryIsHeldByTheDispatchClearance();
+    TestStalledBodyPullIsHeldByTheDispatchClearance();
+    TestUnseenApproachWalkIsHeldByTheDispatchClearance();
     TestAutomaticResumeKeepsThePlainReleaseArmed();
     TestPatrolStandPullParamSetsTheClearance();
     TestPatrolStandPullOffInCombat();
