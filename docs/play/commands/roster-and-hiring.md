@@ -129,7 +129,7 @@ Hires a whole raid in one command. It is a command, not a recruiter page: set `A
 
 - `.tb login` logs any character in. Without a master it follows the typing GameMaster; `free` logs in a masterless bot that runs the free kit; from the console without a master it stands still.
 - `.tb group` puts a bot into the party of a bot or your own character and makes that character its master; `.tb ungroup` removes it and clears the master.
-- `.tb tele` is the test setup teleport, including into a character's instance; `revive` raises a dead source at the landing point. A character of a dungeon run held in combat only by units the party cannot attack (a scripted NPC) counts as out of combat for the teleport, and a bot refused `in-combat` is named together with the enemy it is fighting (entry and guid).
+- `.tb tele` is the test setup teleport, including into a character's instance; `revive` raises a dead source at the landing point. A character of a dungeon run held in combat only by units the party cannot attack (a scripted NPC) counts as out of combat for the teleport, and a bot refused `in-combat` is named together with the enemy it is fighting (entry and guid). The coordinate form ends any active taxi flight (dismounting, clearing the flight path and resetting movement) before moving so the bot stands still at the target; the `<character> to <character>` form still refuses `in-flight`, shared with `.bot summon`.
 - `.tb free <bot> on|off` turns an ungrouped, masterless bot into a free bot; `off` takes the free kit away (without a master it then stands).
 
 ## Free Bots

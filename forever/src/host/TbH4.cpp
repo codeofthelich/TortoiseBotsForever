@@ -33,11 +33,13 @@
 #include "MapManager.h"
 #include "host/TbPetHelpers.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
 #include "ObjectAccessor.h"
 #include "Pet.h"
 #include "PhasingHandler.h"
 #include "StringFormat.h"
 
+#include "ai/playerbot/policy/move/TeleportTaxiCleanupPolicy.h"
 #include "playerbot/SummonPetFollowPolicy.h"
 
 #include <algorithm>
@@ -1060,6 +1062,63 @@ std::string CombatWithText(Player* bot)
     return "the bot is in combat with " + unit->GetName() + " (entry " + std::to_string(unit->GetEntry()) + ", guid " + unit->GetGUID().ToString() + ")";
 }
 
+namespace
+{
+// Replacing FLIGHT_MOTION_TYPE with a higher-priority generator before MotionMaster::Clear() forces
+// FlightPathMovementGenerator::DoFinalize to run with active=false, so it does not call TeleportTo(destNode)
+// and hijack or block the caller's TeleportTo.
+class SuppressedFlightReplacement final : public MovementGenerator
+{
+public:
+    SuppressedFlightReplacement()
+    {
+        Priority = MOTION_PRIORITY_HIGHEST + 1;
+    }
+
+    bool Initialize(Unit*) override { return true; }
+    bool Reset(Unit*) override { return true; }
+    bool Update(Unit*, uint32) override { return false; }
+    void Deactivate(Unit*) override { }
+    void Finalize(Unit*, bool, bool) override { }
+    MovementGeneratorType GetMovementGeneratorType() const override { return IDLE_MOTION_TYPE; }
+};
+
+void PrepareBotForSetupTeleport(Player* bot)
+{
+    if (!bot)
+        return;
+
+    MotionMaster* const motion = bot->GetMotionMaster();
+    ai::TeleportPreCleanFacts facts;
+    facts.inFlight = bot->IsInFlight();
+    facts.hasTaxiPath = !bot->m_taxi.empty();
+    facts.hasTaxiFlags = bot->HasUnitFlag(UNIT_FLAG_ON_TAXI);
+    facts.hasFlightGenerator = motion && motion->HasMovementGenerator([](MovementGenerator const* gen)
+    {
+        return gen->GetMovementGeneratorType() == FLIGHT_MOTION_TYPE;
+    });
+    facts.hasActiveMotion = motion && motion->GetCurrentMovementGeneratorType() != IDLE_MOTION_TYPE;
+    facts.splineActive = bot->movespline && !bot->movespline->Finalized();
+
+    ai::TeleportPreCleanPlan const plan = ai::PlanTeleportPreClean(facts);
+    if (plan.suppressFlightFinalizeTeleport)
+        motion->Add(new SuppressedFlightReplacement());
+    if (plan.clearMotionMaster && motion)
+    {
+        motion->Clear();
+        motion->MoveIdle();
+    }
+    if (plan.cleanupTaxiFlight)
+    {
+        bot->CleanupAfterTaxiFlight();
+        bot->RemovePlayerFlag(PLAYER_FLAGS_TAXI_BENCHMARK);
+        bot->ClearUnitState(UNIT_STATE_IN_FLIGHT);
+    }
+    if (plan.stopMoving)
+        bot->StopMoving();
+}
+} // namespace
+
 bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
     Words const args = Split(tail);
@@ -1162,18 +1221,22 @@ bool HandleTele(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             ++refused;
             rec.S("status", "refused").S("code", code).T("msg", text);
         }
-        else if (!bot->TeleportTo(WorldLocation(mapId, x, y, z, o), revive && !bot->IsAlive() ? TELE_REVIVE_AT_TELEPORT : TELE_TO_NONE))
-        {
-            ++refused;
-            rec.S("status", "refused").S("code", "teleport-refused").T("msg", "Player::TeleportTo refused the teleport (see the server log)");
-        }
         else
         {
-            ++started;
-            BotMgr::Instance().NoteTeleportStarted(bot->GetGUID(), "setup", mapId);
-            if (revive)
-                BotMgr::Instance().MarkPractice(bot->GetGUID());
-            rec.S("status", "started").N("map", mapId).Coord("pos", x, y, z).S("tag", revive ? "PRACTICE" : "SETUP");
+            PrepareBotForSetupTeleport(bot);
+            if (!bot->TeleportTo(WorldLocation(mapId, x, y, z, o), revive && !bot->IsAlive() ? TELE_REVIVE_AT_TELEPORT : TELE_TO_NONE))
+            {
+                ++refused;
+                rec.S("status", "refused").S("code", "teleport-refused").T("msg", "Player::TeleportTo refused the teleport (see the server log)");
+            }
+            else
+            {
+                ++started;
+                BotMgr::Instance().NoteTeleportStarted(bot->GetGUID(), "setup", mapId);
+                if (revive)
+                    BotMgr::Instance().MarkPractice(bot->GetGUID());
+                rec.S("status", "started").N("map", mapId).Coord("pos", x, y, z).S("tag", revive ? "PRACTICE" : "SETUP");
+            }
         }
         reply.Line(rec);
     }
