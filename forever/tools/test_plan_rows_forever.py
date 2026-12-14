@@ -3368,6 +3368,9 @@ MARAUDON_LEG1_REST_FIX = '2026_12_12_92_tortoisebots_plan_maraudon_orange_leg1_r
 MARAUDON_LEG1_REST = (950.0, -185.0, -63.33)         # leg 1's group 3 stand: 40.4 yd from the wandering lasher 20054449
 MARAUDON_LEG1_REST_YD = 22.0                         # no living pack or lane may stand closer than this to leg 1's full rest
 MARAUDON_LEG1_UNIT_SPAWN_YD = 5.0                    # the plan check's unit-to-spawn match (kPlanUnitSpawnYd, TbPlanMatch.h)
+MARAUDON_SLUDGES_PLAIN = '2026_12_14_48_tortoisebots_plan_maraudon_orange_sludges_plain_pull.sql'
+MARAUDON_SLUDGE_WAIT = (772.800, -170.667, -56.661)  # leg 2's waiting point under the ramp crest (seq 199), kept as it is
+MARAUDON_SLUDGE_PULL = (777.812, -140.787, -56.080)  # the sludge pull's own point (seq 200); its 6.8 radius holds the four 12222
 
 
 def test_maraudon_orange_rest_rows():
@@ -3904,6 +3907,117 @@ def test_maraudon_orange_leg1_rest_off_lasher():
     if not any('800543270' in e and '12.8' in e for e in old_errors):
         problems.append("the lane check does not fail on the plan without the migration at 12.8 yd from the sisters' lap "
                         f'800543270: {old_errors[:3]}')
+
+    text = open(path, encoding='utf-8').read()
+    again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
+    if {k: row_key(s) for k, s in again_rows.items()} != {k: row_key(s) for k, s in rows.items()} or \
+            sorted(map(str, (unit_key(u) for u in again_units))) != sorted(map(str, (unit_key(u) for u in units))):
+        problems.append('the migration is not idempotent')
+    return problems
+
+
+def test_maraudon_orange_sludges_plain_pull():
+    """Live run maro-full14-0001 step 286 (leg 2 seq 200, "pull sludges approach", the furthest a run has come): the four
+    Creeping Sludges 12222 were a stand pull from the ramp crest, the gather held it ("the healer has no line of sight to the
+    tank") and let the stand go at about 49 % tank hp, and the tank fought 20-60 yd back down the ramp out of the healer's sight
+    (deaths at 758.4 -190.5 -60.6, 776.8 -233.6 -65.4 and 762.9 -186.1: three wipes, the tank dead three times). The level-50
+    segment runs repeat it: maro-sl5a (tank and priest dead), maro-sl6a (tank and rogue dead), maro-sl7a (passed).
+
+    The migration makes the pull plain (flag 8192 cleared) at the same point, radius 6.8, entries 12222 and the same four unit
+    rows, so there is no stand hold to lift and the fight stays on the flat floor at the pack; the waiting point (seq 199) and the
+    full rest (seq 198) keep their points and only seq 199's comment changes. Nothing else changes, no step is added or dropped,
+    the count header is the replayed plan, and a second run writes the same rows."""
+    path = os.path.join(ROOT, 'sql', 'world', MARAUDON_SLUDGES_PLAIN)
+    if not os.path.exists(path):
+        return [f'{MARAUDON_SLUDGES_PLAIN} is missing']
+    problems = []
+    rows, units = final_plan('maraudon_orange')
+    old_rows, old_units = final_plan('maraudon_orange', skip='sludges_plain_pull')
+
+    def row_key(s):
+        return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
+                round(float(s['y']), 3), round(float(s['z']), 3), round(float(s['radius']), 3), int(s['item']),
+                int(s['param']), int(s['flags']), int(s['timeout_s']), str(s['entries']), str(s['comment']), int(s['door']))
+
+    def unit_key(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                round(float(u['y']), 3), round(float(u['z']), 3), str(u['role']), str(u['comment']))
+
+    def point(s):
+        return (round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3))
+
+    # The migration's own rows, as written.
+    want = {
+        (2, 200): ('pull', 0, 777.812, -140.787, -56.080, 6.800, 0, 0, 0, 0, '12222',
+                   "plain pull from the crest waiting point: the stand pull's hold lifted at ~49% tank hp and the tank fought "
+                   "down the ramp out of the healer's sight (maro-sl5a/sl6a/full14 step 286)"),
+        (2, 199): ('move', 0, 772.800, -170.667, -56.661, 0.0, 0, 0, 0, 0, '',
+                   'waiting point for the sludge pull (no stand: plain pull)'),
+    }
+    for key, vals in want.items():
+        s = rows.get(key)
+        if s is None:
+            problems.append(f'leg {key[0]} seq {key[1]} is missing')
+            continue
+        got = (s['kind'], int(s['entry']), round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3),
+               round(float(s['radius']), 3), int(s['item']), int(s['param']), int(s['flags']), int(s['timeout_s']),
+               str(s['entries']), str(s['comment']))
+        if got != vals:
+            problems.append(f'leg {key[0]} seq {key[1]} is {got}, want {vals}')
+        if int(s['flags']) & STAND_PULL_FLAG:
+            problems.append(f'leg {key[0]} seq {key[1]} is still a stand pull (flag {STAND_PULL_FLAG}); it must not wait on a stand')
+
+    # The pull before the migration: a stand pull of the same pack, at the same point, radius and entries.
+    old_pull = old_rows.get((2, 200))
+    if old_pull is None or not int(old_pull['flags']) & STAND_PULL_FLAG or point(old_pull) != MARAUDON_SLUDGE_PULL or \
+            round(float(old_pull['radius']), 3) != 6.800 or str(old_pull['entries']) != '12222':
+        problems.append(f'leg 2 seq 200 without the migration is not that stand pull ({old_pull})')
+
+    # Its four unit rows: the four 12222 of formation 20054587, unchanged by the migration.
+    sludge_units = sorted((int(u['idx']), int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3),
+                           round(float(u['z']), 3))
+                          for u in units if (int(u['leg']), int(u['seq'])) == (2, 200))
+    want_units = [(0, 12222, 778.732, -145.498, -55.999), (1, 12222, 771.625, -140.803, -56.280),
+                  (2, 12222, 783.546, -140.058, -56.001), (3, 12222, 777.343, -136.791, -56.040)]
+    if sludge_units != want_units:
+        problems.append(f'leg 2 seq 200 has units {sludge_units}, want the four 12222 spawns {want_units}')
+
+    # The waiting point is a plain move and the full rest before it stays the full rest; neither moves.
+    wait = rows.get((2, 199))
+    if wait is None or wait['kind'] != 'move' or int(wait['flags']) != 0 or point(wait) != MARAUDON_SLUDGE_WAIT:
+        problems.append(f'leg 2 seq 199 is not the plain move on {MARAUDON_SLUDGE_WAIT} ({wait})')
+    rest = rows.get((2, 198))
+    old_rest = old_rows.get((2, 198))
+    if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != 1048576 or point(rest) != MARAUDON_SLUDGE_WAIT:
+        problems.append(f'leg 2 seq 198 is not the full rest on {MARAUDON_SLUDGE_WAIT} ({rest})')
+    if rest is not None and old_rest is not None and row_key(rest) != row_key(old_rest):
+        problems.append('leg 2 seq 198 (the full rest) differs from the plan without the migration')
+
+    # Every other step row and every unit row is the plan without the migration.
+    changed = set(want)
+    if set(rows) != set(old_rows):
+        problems.append(f'the migration adds or drops rows: gone {sorted(set(old_rows) - set(rows))[:4]}, '
+                        f'new {sorted(set(rows) - set(old_rows))[:4]}')
+    got_other = {k: row_key(s) for k, s in rows.items() if k not in changed}
+    want_other = {k: row_key(s) for k, s in old_rows.items() if k not in changed}
+    if got_other != want_other:
+        bad = sorted(k for k in set(got_other) & set(want_other) if got_other[k] != want_other[k])
+        problems.append(f'the migration changed a row other than its two: {bad[:4]}')
+    if sorted(map(str, (unit_key(u) for u in units))) != sorted(map(str, (unit_key(u) for u in old_units))):
+        problems.append('the unit rows differ from the plan without the migration')
+
+    # Legs stay contiguous; the count header is the replayed plan; the counts are the plan's.
+    for leg in {k[0] for k in rows}:
+        seqs = sorted(k[1] for k in rows if k[0] == leg)
+        if seqs != list(range(len(seqs))):
+            problems.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
+    pulls = sum(1 for s in rows.values() if s['kind'] == 'pull')
+    counts = (len({leg for leg, _ in rows}), len(rows), pulls, len(units))
+    if counts != (7, 869, 139, 397):
+        problems.append(f'the replayed plan is {counts}, want (7, 869, 139, 397)')
+    head = header_counts(path, 'maraudon_orange')
+    if head != counts:
+        problems.append(f'the count header says {head}, the replayed plan is {counts}')
 
     text = open(path, encoding='utf-8').read()
     again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
@@ -6931,6 +7045,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_orange_leg1_rest_off_lasher()
     print('maraudon orange leg 1 rest off the lasher:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_orange_sludges_plain_pull()
+    print('maraudon orange sludges plain pull:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
