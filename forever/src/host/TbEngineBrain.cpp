@@ -52,6 +52,7 @@
 #include "playerbot/MagePortalPolicy.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/ReactionMetricsPolicy.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/WorldPosition.h"
 #include "runtime/policy/movement/TeleportLandingPolicy.h"
@@ -1251,6 +1252,13 @@ void DumpActionCounts()
 {
     ai::botdiag::DumpActionCounts();
 }
+
+std::vector<std::string> TakeReactionMetricLines()
+{
+    if (!g_configReady || !sPlayerbotAIConfig.reactionMetrics)
+        return {};
+    return ai::reaction::FormatWindowLines(ai::reaction::GlobalReactionAggregator().TakeSnapshot());
+}
 }
 }
 
@@ -1316,6 +1324,7 @@ bool IsGuardedHostileTownFor(Player const*, uint32, float, float, float, float) 
 bool RunAction(Player*, char const*, char const*) { return false; }
 bool RaiseTrigger(Player*, char const*, WorldPacket const&) { return false; }
 void DumpActionCounts() {}
+std::vector<std::string> TakeReactionMetricLines() { return {}; }
 }
 }
 
