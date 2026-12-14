@@ -4879,6 +4879,204 @@ static void TestWaterReleaseTicksAndCarries()
     CHECK(joinedRun.fighting && !joinedRun.unattackableFight);
 }
 
+// Blackfathom Deeps step 339 (bfd-s18): a stand pull of '4811,4809' on the platform over the Deep Pool (row at -819.39 -56.72
+// -29.63, flags 8192). The Twilight Aquamancers 4811 stand on the platform at the lead bot's feet and the Deep Pool Threshfin
+// 4827 swims AT the pool's surface (-38.4) about 8 yd under it, with a party member swimming beside the fish. The run paused
+// after 230 s: "no engaged unit lost hp in 60 s (kept on by entry 4811 ... at 100 %, entry 4827 ... at 100 %)", both had gone
+// home after the resume, and no water release could fire: the fish's z is not under the surface, and the member in the water
+// turns every depth rule off. A fight past the ceiling that nothing hurt for the whole window is let go when every unit that
+// keeps it on is out of the party's reach the stalled way (UnitStalledOutOfReach): the core's cannot-reach, evading, or at the
+// surface of a liquid kDeepUnitYd under the lead bot.
+static PlanStep PoolJoinStep()
+{
+    PlanStep s;
+    s.kind = PlanStepKind::Pull;
+    s.x = -819.39f;
+    s.y = -56.72f;
+    s.z = -29.63f;
+    s.entries = {4811, 4809};
+    s.flags = ai::kPlanFlagStandPull;
+    ai::NormalizePlanStep(s);
+    return s;
+}
+
+static UnitFact Aquamancer()
+{
+    UnitFact u = Unit(1, 4811, 10.0f);
+    u.attackable = true;
+    u.engaged = true;
+    u.hitsParty = true; // it fights a party bot from the platform (its victim is one); nobody has it as their victim
+    u.x = -816.2f;
+    u.y = -55.4f;
+    u.z = -29.6f;
+    u.health = u.maxHealth = 1000;
+    return u;
+}
+
+static UnitFact PoolThreshfin()
+{
+    UnitFact u = Unit(0x19, 4827, 12.0f);
+    u.attackable = true;
+    u.engaged = true;
+    u.hitsParty = true;
+    u.x = -818.6f;
+    u.y = -54.7f;
+    u.z = -38.3f; // at the surface (-38.4): its z is over it, so every in-liquid rule misses it
+    u.health = u.maxHealth = 1000;
+    return u;
+}
+
+// The glue's surface read: the pool under the platform, dry on the platform itself.
+static Facts PoolJoinFacts(float leadZ = -29.8f)
+{
+    Facts f = Party(-816.0f);
+    f.leadY = -46.5f;
+    f.leadZ = leadZ;
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.pointLiquidSurfaceZ = [](float x, float y, float)
+    {
+        float const dx = x + 818.6f, dy = y + 54.7f;
+        return dx * dx + dy * dy <= 4.0f ? -38.4f : std::numeric_limits<float>::quiet_NaN();
+    };
+    UnitFact aquamancer = Aquamancer();
+    aquamancer.cannotReach = true; // the core gave up on its path to the bot it targets
+    f.engagedUnits = {aquamancer, PoolThreshfin()};
+    MemberFact war;
+    war.name = "Bfwar";
+    war.inCombat = true;
+    war.engagedRead = true;
+    war.engaged = f.engagedUnits;
+    war.x = -816.0f;
+    war.y = -46.5f;
+    war.z = leadZ;
+    MemberFact frog;
+    frog.name = "Bfrog";
+    frog.inWater = true; // beside the fish: every depth rule is off, the no-hp-lost window is the proof instead
+    frog.engagedRead = true;
+    frog.x = -811.6f;
+    frog.y = -53.3f;
+    frog.z = -38.6f;
+    f.members = {war, frog};
+    return f;
+}
+
+// The stand pull ticked into its ceiling on the same read all the way: the hp watch and each unit's own reach clock are
+// real reads, not seeds (181 s: the ceiling's own window plus the plain one).
+static Run PoolJoinCeilingRun(const DungeonPlan* plan, const Facts& f, std::uint32_t ticks = kFightCapMs / kTickMs + 1)
+{
+    Run r = Start(plan);
+    for (std::uint32_t i = 0; i < ticks && r.state == State::Running; ++i)
+        Tick(r, f);
+    return r;
+}
+
+static void TestStalledReachFightIsLetGo()
+{
+    DungeonPlan plan;
+    plan.steps = {PoolJoinStep()};
+    Facts f = PoolJoinFacts();
+    CHECK(UnitStalledOutOfReach(f, f.engagedUnits[0])); // the core's cannot-reach
+    CHECK(UnitStalledOutOfReach(f, f.engagedUnits[1])); // at the surface of the pool, under the lead bot
+    CHECK(!UnitOutOfReachInLiquid(f, f.engagedUnits[1]));
+    CHECK(PartyInTheWater(f));
+    // R1 (s18): both read unchanged for the full window: no pause, both released by the stalled path, the step goes on.
+    Run r = PoolJoinCeilingRun(&plan, f);
+    CHECK(r.state == State::Running && r.ceilingPaused == false);
+    CHECK(r.waterReleased.size() == 2 && r.waterReleased.count(1) == 1 && r.waterReleased.count(0x19) == 1);
+    CHECK(r.waterReleased.at(1).byReach && r.waterReleased.at(0x19).byReach);
+    CHECK(r.note.find("): out of the party's reach, letting it go") != std::string::npos);
+    CHECK(UnattackableFightLetGo(r, f) && WaterReleasedFight(r, f));
+    // R2: the first unit never lost the core's path, and it stands dry: a pause, the suffix naming where the fish stands.
+    Facts dry = PoolJoinFacts();
+    dry.engagedUnits[0].cannotReach = false;
+    Run p = PoolJoinCeilingRun(&plan, dry);
+    CHECK(p.state == State::Paused && p.ceilingPaused && p.waterReleased.empty());
+    CHECK(p.note.find("kept on by entry 4811") != std::string::npos);
+    CHECK(p.note.find("4827 z -38.3 lead -29.8 surface -38.4") != std::string::npos);
+    // R3: the fish can hurt a bot from where it stands (reaches): the fight is real.
+    Facts reaches = PoolJoinFacts();
+    reaches.engagedUnits[1].reachesTarget = true;
+    Run r3 = PoolJoinCeilingRun(&plan, reaches);
+    CHECK(r3.state == State::Paused && r3.waterReleased.empty());
+    // R4: the first unit only came out of the party's reach 3 s before the ceiling: its own window proves nothing yet.
+    Facts late = PoolJoinFacts();
+    late.engagedUnits[0].cannotReach = false;
+    Run r4 = PoolJoinCeilingRun(&plan, late, kFightCapMs / kTickMs - 2);
+    CHECK(r4.state == State::Running);
+    for (int i = 0; i < 3; ++i)
+        Tick(r4, f);
+    CHECK(r4.state == State::Paused && r4.waterReleased.empty());
+    CHECK(std::string(WaterReleaseWhyNot(r4, f, nullptr)) ==
+        "a unit has not been out of the party's reach for the whole window");
+    // R5: the fish lost hp in the window: a fight being won, so no pause and no release.
+    Run r5 = PoolJoinCeilingRun(&plan, f, kFightCapMs / kTickMs - 2);
+    Facts hurt = f;
+    hurt.engagedUnits[1].health = 950;
+    for (int i = 0; i < 4; ++i)
+        Tick(r5, hurt);
+    CHECK(r5.state == State::Running && r5.waterReleased.empty() && r5.note.find("letting it go") == std::string::npos);
+    // R6: the first unit comes back within reach: the release is revoked and the ceiling counts it again.
+    Run r6 = PoolJoinCeilingRun(&plan, f);
+    CHECK(r6.waterReleased.count(1) == 1);
+    Run::WaterRelease const recOne = r6.waterReleased.at(1);
+    Facts back = dry;
+    Tick(r6, back);
+    CHECK(r6.waterReleased.count(1) == 0 && r6.waterReleased.count(0x19) == 1 && r6.waterRevoked.count(1) == 1);
+    CHECK(std::string(WaterReleaseRevoked(recOne, WaterUnitNowOf(back, back.engagedUnits[0]))) ==
+        "it is in the party's reach again");
+    CHECK(r6.state == State::Paused && r6.note.find("kept on by entry 4811") != std::string::npos);
+    // R7: a party member died: every release is revoked.
+    Run r7 = PoolJoinCeilingRun(&plan, f);
+    Run::WaterRelease const recFish = r7.waterReleased.at(0x19);
+    Facts death = f;
+    death.dead = 1;
+    death.alive = 4;
+    CHECK(std::string(WaterReleaseRevoked(recFish, WaterUnitNowOf(death, death.engagedUnits[1]))) == "a party member died");
+    Tick(r7, death);
+    CHECK(r7.waterReleased.empty() && r7.waterRevoked.count(0x19) == 1 && r7.waterRevoked.count(1) == 1);
+    // R8: a boss step, a living player in combat and an event step each keep the release away.
+    DungeonPlan bossPlan;
+    bossPlan.steps = {Step(PlanStepKind::Boss, -819.39f, -56.72f, -29.63f)};
+    Run boss = Start(&bossPlan);
+    boss.fighting = true;
+    boss.fightMs = kBossFightCapMs + 5000;
+    boss.fightHpMs = kFightProgressWindowMs + 1000;
+    CHECK(!WaterReleaseBegin(boss, f) && boss.waterReleased.empty());
+    CHECK(std::string(WaterReleaseWhyNot(boss, f, nullptr)) == "step, escort row or a player in combat");
+    Facts withPlayer = PoolJoinFacts();
+    PlayerFact fighter;
+    fighter.alive = true;
+    fighter.inCombat = true;
+    withPlayer.players = {fighter};
+    Run playerRun = PoolJoinCeilingRun(&plan, withPlayer);
+    CHECK(playerRun.waterReleased.empty() && !WaterReleasedFight(playerRun, withPlayer) &&
+          !UnattackableFightLetGo(playerRun, withPlayer));
+    DungeonPlan eventPlan;
+    PlanStep hold = Step(PlanStepKind::Hold);
+    hold.radius = 30;
+    eventPlan.steps = {hold};
+    Run ev = Start(&eventPlan);
+    ev.fighting = true;
+    ev.fightMs = kBossFightCapMs + 5000;
+    ev.fightHpMs = kFightProgressWindowMs + 1000;
+    CHECK(InEvent(ev) && !WaterReleaseBegin(ev, f) && ev.waterReleased.empty());
+    // R9: a lead bot that has swum down to -36 (2.3 yd over the fish): the pool under it is no reach rule any more.
+    Facts shallowLead = PoolJoinFacts(-36.0f);
+    shallowLead.engagedUnits[0].cannotReach = false;
+    Run r9 = PoolJoinCeilingRun(&plan, shallowLead);
+    CHECK(r9.state == State::Paused && r9.waterReleased.empty());
+    CHECK(r9.note.find("kept on by entry 4811") != std::string::npos);
+    // R10: evading home is the same proof as the core's cannot-reach.
+    Facts flees = PoolJoinFacts();
+    flees.engagedUnits[0].cannotReach = false;
+    flees.engagedUnits[0].evading = true;
+    Run r10 = PoolJoinCeilingRun(&plan, flees);
+    CHECK(r10.state == State::Running && r10.waterReleased.size() == 2 && r10.waterReleased.at(1).byReach);
+    CHECK(r10.note.find("): out of the party's reach, letting it go") != std::string::npos);
+}
+
 static void TestHopPullLeavesTheDeepUnitsAlone()
 {
     DungeonPlan plan;
@@ -77117,6 +77315,7 @@ int main()
     TestWaterReleaseDecisionTable();
     TestWaterReleaseTicksAndCarries();
     TestWaterReleaseShallowSwimmerAtTheEdge();
+    TestStalledReachFightIsLetGo();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();

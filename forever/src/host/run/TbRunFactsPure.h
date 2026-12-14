@@ -1842,6 +1842,7 @@ struct EngagedObs
     float distLead = 0.0f;
     bool attackable = true;
     bool evading = false;
+    bool cannotReach = false;       // Creature::CanNotReachTarget() (UnitFact::cannotReach)
     bool fleeing = false;           // UNIT_STATE_FLEEING or a flee / seek-assistance motion (UnitFact::fleeing)
     bool summon = false;            // a summoned creature (UnitFact::summon)
     std::uint32_t health = 0, maxHealth = 0;
@@ -1874,6 +1875,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.engaged = true;
     u.attackable = e.attackable;
     u.evading = e.evading;
+    u.cannotReach = e.cannotReach;
     u.fleeing = e.fleeing;
     u.summon = e.summon;
     u.health = e.health;

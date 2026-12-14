@@ -1389,6 +1389,7 @@ struct UnitFact
     bool hostile = true;     // not friendly to the party (hostile or neutral): it may be pulled
     bool stealthed = false;
     bool evading = false;    // running home: not pulled this tick
+    bool cannotReach = false; // engaged read: Creature::CanNotReachTarget() (the core gave up on a path to its victim)
     // Running from the fight at low health: UNIT_STATE_FLEEING, or a flee / seek-assistance motion (the core's low-health
     // flee for help). A unit that only left the read while this was set is alive at its last sight, no kill.
     bool fleeing = false;
@@ -4865,6 +4866,7 @@ struct Run
         std::vector<std::uint64_t> partyHitters; // ... which ones, at the last tick it held (a new or returning one is new combat)
         std::uint32_t dead = 0;         // the party's dead at the last tick it held (a rise revokes the release)
         float depthBelowLead = 0.0f;    // how far under the lead bot it stood at the release (notes)
+        bool byReach = false;           // it passed by the stalled path of no reach (UnitStalledOutOfReach), not out of reach in the liquid
     };
     std::unordered_map<std::uint64_t, WaterRelease> waterReleased;
     // The units whose release was revoked in this combat: none is released again before the combat ends (the revoking
@@ -4976,6 +4978,11 @@ struct Run
         // Its raw hp at the last read: any read under it (a swimmer healed above its low and being hit again) starts the
         // same stall window over, the fight-wide low mark notwithstanding.
         std::uint32_t lastHealth = 0;
+        // The watch's clock when this unit's current uninterrupted stretch of being read out of the party's reach began
+        // (UnitStalledOutOfReach; the stalled-fight release's own window): a unit that reaches, is not out of reach the
+        // same way, lost hp since the last read, or was not in it starts it over.
+        std::uint32_t reachOutAt = 0;
+        bool reachOut = false; // ... and it is out of the party's reach on its last read
         bool fell = false;     // it has set a new low in this fight while hittable (at is that time)
         bool hittable = false; // ... on its last read: attackable or a party member's victim
         bool inRead = false;   // ... and it was in the last tick's read
@@ -15227,6 +15234,22 @@ inline bool UnitOutOfReachInLiquid(const Facts& f, const UnitFact& u)
         return false;
     float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
     return surface == surface && u.z < surface && BelowPartyReach(f, u, surface);
+}
+
+constexpr float kSurfaceBandYd = 1.5f; // a swimmer at the surface reads up to this far over it
+// Out of the party's reach for the stalled-fight release (bfd-s18 step 339): not hurting a party bot from where it stands,
+// and the core's own "cannot reach" or evading, or in or at the surface of a liquid kDeepUnitYd or more under the lead bot.
+// No PartyInTheWater test here: the caller proves the reach by a full window with no hp lost.
+inline bool UnitStalledOutOfReach(const Facts& f, const UnitFact& u)
+{
+    if (u.reachesTarget || !u.maxHealth)
+        return false;
+    if (u.cannotReach || u.evading)
+        return true;
+    if (!f.pointLiquidSurfaceZ || !(u.z < f.leadZ - kDeepUnitYd))
+        return false;
+    float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+    return surface == surface && u.z <= surface + kSurfaceBandYd;
 }
 
 // Facts::hopUnits without the units deep under the water (UnitDeepUnderWater): a walk's hop pull never pulls them.
@@ -36458,6 +36481,7 @@ struct WaterUnitNow
     bool reachesTarget = false; // it hurts a party bot or pet from where it stands (UnitFact::reachesTarget)
     bool inLiquid = false;      // a surface read at its spot, and it is under it
     bool belowLead = false;     // more than kDeepUnitYd under the lead bot
+    bool stalledOut = false;    // out of the party's reach for the stalled-fight release (UnitStalledOutOfReach)
     bool partyHits = false;     // a party bot or pet has it as its victim
     std::vector<std::uint64_t> partyHitters; // sorted handles of those bots and pets
     std::uint32_t health = 0;
@@ -36470,6 +36494,7 @@ inline WaterUnitNow WaterUnitNowOf(const Facts& f, const UnitFact& u)
     WaterUnitNow n;
     n.reachesTarget = u.reachesTarget;
     n.belowLead = u.z < f.leadZ - kDeepUnitYd;
+    n.stalledOut = UnitStalledOutOfReach(f, u);
     if (f.pointLiquidSurfaceZ)
     {
         float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
@@ -36496,10 +36521,21 @@ inline const char* WaterReleaseRevoked(const Run::WaterRelease& rec, const Water
 {
     if (now.reachesTarget)
         return "it is within reach of the party";
-    if (!now.inLiquid)
-        return "it is not in the liquid";
-    if (!now.belowLead)
-        return "it is not below the lead bot";
+    // A record made by the stalled path (UnitStalledOutOfReach) holds while the unit is still out of the party's reach,
+    // however it is: out of reach in the liquid, the core's cannot-reach, evading, or at the surface of the pool under the
+    // lead bot. One made in the liquid needs both the liquid and the depth, as before.
+    if (rec.byReach)
+    {
+        if (!now.stalledOut && !(now.inLiquid && now.belowLead))
+            return "it is in the party's reach again";
+    }
+    else
+    {
+        if (!now.inLiquid)
+            return "it is not in the liquid";
+        if (!now.belowLead)
+            return "it is not below the lead bot";
+    }
     if (!now.maxHealth)
         return "its hp is not read";
     if (now.health < rec.health)
@@ -36622,7 +36658,11 @@ inline bool WaterReleasedUnitInFight(const Run& r, const Facts& f, const UnitFac
 // go (UnattackableLetGoStep, no plan boss or hold unit engaged), past the plain ceiling, with the hp watch grown to its
 // window and no hp lost nor party member died in it or on this read, every engaged unit that is not let go otherwise must
 // stand out of reach in the liquid (UnitOutOfReachInLiquid), with its hp read, and have been read in the watch for its whole window (no mark, or one made less than the window ago, is no
-// proof of a stall); a unit that can hurt a party member from where it stands is not out of reach. Each gets a record
+// proof of a stall); a unit that can hurt a party member from where it stands is not out of reach. A unit that is not out of
+// reach in the liquid still passes when it is out of the party's reach the stalled way (UnitStalledOutOfReach: the core's
+// cannot-reach, evading, or swimming at the surface of the pool under the lead bot) for its own whole window, which is the
+// window the watch's own reads prove with no hp lost (bfd-s18 step 339: the party's member in the water turned every depth
+// rule off, and a Threshfin at the surface of the pool held the fight at 100 % for 60 s). Each gets a record
 // (Run::waterReleased), once a step. Returns whether it did.
 inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<const UnitFact*>* fresh)
 {
@@ -36667,7 +36707,9 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
             return "a unit's hp is not read";
         if (r.waterRevoked.count(u.guid))
             return "its release was revoked in this combat";
-        if (!UnitOutOfReachInLiquid(f, u))
+        bool const inLiquid = UnitOutOfReachInLiquid(f, u);
+        bool const stalledOut = !inLiquid && UnitStalledOutOfReach(f, u);
+        if (!inLiquid && !stalledOut)
         {
             if (u.reachesTarget)
                 return "a unit can hurt the party";
@@ -36682,7 +36724,14 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
         auto const mark = r.fightHp.find(u.guid);
         if (mark == r.fightHp.end())
             return "a unit has no watch mark";
-        if (r.fightHpMs - mark->second.seenAt < kFightProgressWindowMs)
+        // Each way out of reach has its own stall window: the liquid one reads when the unit was last out of reach in the
+        // liquid, the stalled one its own reach clock (a unit that just came within reach has proven nothing yet).
+        if (stalledOut)
+        {
+            if (!mark->second.reachOut || r.fightHpMs - mark->second.reachOutAt < kFightProgressWindowMs)
+                return "a unit has not been out of the party's reach for the whole window";
+        }
+        else if (r.fightHpMs - mark->second.seenAt < kFightProgressWindowMs)
             return "a unit has not been out of reach in the liquid for the whole window";
         if (u.health < mark->second.lastHealth)
             return "a unit lost hp on this read";
@@ -36713,6 +36762,7 @@ inline bool WaterReleaseBegin(Run& r, const Facts& f)
         std::sort(rec.partyHitters.begin(), rec.partyHitters.end());
         rec.dead = f.dead;
         rec.depthBelowLead = f.leadZ - u->z;
+        rec.byReach = !UnitOutOfReachInLiquid(f, *u); // it passed by the stalled path, not out of reach in the liquid
         r.waterReleased[u->guid] = rec;
     }
     ++r.waterReleases;
@@ -38115,6 +38165,47 @@ inline std::string EngagedUnitsNote(const Facts& f, bool withHp = false)
     return note;
 }
 
+// What the ceiling's pause says of the engaged units it kept: where each stands, its liquid surface there and the flags the
+// release reads. Appended only when one of them is out of the party's reach the stalled way (cannot reach, evading, held) or
+// stands in or deep under a liquid, so the pauses of a dry fight keep their exact text.
+inline std::string StalledUnitsNote(const Facts& f)
+{
+    bool worth = false;
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        float const surface = f.pointLiquidSurfaceZ ? f.pointLiquidSurfaceZ(u.x, u.y, u.z)
+                                                    : std::numeric_limits<float>::quiet_NaN();
+        worth = worth || u.cannotReach || u.evading || u.polymorphed || (surface == surface && u.z < surface) ||
+            u.z < f.leadZ - kDeepUnitYd;
+    }
+    if (!worth)
+        return std::string();
+    std::string note = " [units: ";
+    std::size_t n = 0;
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        if (n == kEngagedNoteMax)
+        {
+            note += ", " + std::to_string(f.engagedUnits.size() - n) + " more";
+            break;
+        }
+        float const surface = f.pointLiquidSurfaceZ ? f.pointLiquidSurfaceZ(u.x, u.y, u.z)
+                                                    : std::numeric_limits<float>::quiet_NaN();
+        note += (n ? "; " : "") + std::to_string(u.entry) + " z " + Num(u.z) + " lead " + Num(f.leadZ) + " surface " +
+            (surface == surface ? Num(surface) : std::string("none"));
+        if (u.cannotReach)
+            note += " cannot-reach";
+        if (u.evading)
+            note += " evading";
+        if (u.polymorphed)
+            note += " held";
+        if (u.reachesTarget)
+            note += " reaches";
+        ++n;
+    }
+    return note + "]";
+}
+
 // Whether an engaged unit (Facts::engagedUnits) is one the current pull or boss row reads as its own: a unit of one
 // of its lists (by guid, the lists the glue filled for this step's point: its entries within its radius, a residue
 // unit, a patroller it waits for), or a guid of the pack the step's own pull took (Run::joinerPack, so a pack member
@@ -38704,6 +38795,19 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
                 mark.seenAt = now; // a gap in the read, or not out of reach in the liquid: the stall window starts over
             if (u.health < mark.lastHealth)
                 mark.seenAt = now; // it lost hp since the last read: it is being fought
+            // The stalled release's own clock (UnitStalledOutOfReach): a unit read out of the party's reach the same way,
+            // in the last read and at no lower hp, adds to its stretch; anything else starts it over.
+            if (mark.inRead && u.health >= mark.lastHealth && UnitStalledOutOfReach(f, u))
+            {
+                if (!mark.reachOut)
+                    mark.reachOutAt = now;
+                mark.reachOut = true;
+            }
+            else
+            {
+                mark.reachOut = false;
+                mark.reachOutAt = now;
+            }
             mark.lastHealth = u.health;
             if (pm + kFightProgressPermille <= mark.low || (!u.health && mark.low))
             {
@@ -42219,9 +42323,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // three times on a 4827 at 95 % that stood 4 yd under the surface).
             if (!hardCapped && progress == FightProgress::Stalled && (WaterReleasedFight(r, f) || (WaterReleaseBegin(r, f) && WaterReleasedFight(r, f))))
             {
+                bool byReach = false;
+                for (auto const& entry : r.waterReleased)
+                    byReach = byReach || entry.second.byReach;
                 r.note = "a fight lasted more than " + std::to_string(cap / 1000) + " s and no engaged unit lost hp in " +
                     std::to_string(kFightProgressWindowMs / 1000) + " s (kept on by " + EngagedUnitsNote(f, true) +
-                    "): out of reach in the water, letting it go";
+                    "): " + (byReach ? "out of the party's reach, letting it go" : "out of reach in the water, letting it go");
                 return order;
             }
             // The units that kept it going, so the pause shows at once what to look at; with their hp when the
@@ -42237,7 +42344,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             else if (withHp)
                 why = " and no engaged unit lost hp in " + std::to_string(kFightProgressWindowMs / 1000) + " s";
             Pause(r, "a fight lasted more than " + std::to_string(over / 1000) + " s" + why +
-                (kept.empty() ? std::string() : " (kept on by " + kept + ")") + (event ? std::string() : WaterReleaseRefusalNote(r, f)));
+                (kept.empty() ? std::string() : " (kept on by " + kept + ")") + (event ? std::string() : WaterReleaseRefusalNote(r, f)) +
+                (event ? std::string() : StalledUnitsNote(f)));
             r.ceilingPaused = true;
             r.ceilingQuietMs = 0;
             r.resumesByItself = true;
