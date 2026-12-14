@@ -5167,6 +5167,27 @@ static void TestStalledReachFightIsLetGo()
         FightProgressTick(clock, away, kTickMs);
     CHECK(clock.fightHp.at(1).reachOut && clock.fightHp.at(1).reachOutAt > reachFrom);
     CHECK(clock.fightHpMs - clock.fightHp.at(1).reachOutAt < kFightProgressWindowMs);
+    // R14: the revoke reads the ways out of reach the decision accepts, not the record's own start: a stalled record keeps
+    // its release when the unit surfaces out of the party's reach another way (it drops under the shallow margin as a joined
+    // unit with the party in the water), and only a unit in none of them has come back.
+    Facts dropped = DeepFightFacts(-29.95f);
+    dropped.leadInWater = true; // the joined unit's pool: the depth rules are off there
+    UnitFact dive = DeepUnit(7, 4827, -34.0f); // 2.2 yd under the surface, 4 yd under the lead bot
+    dropped.engagedUnits = {dive};
+    DungeonPlan wetPlan;
+    wetPlan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Run wetted = Start(&wetPlan);
+    WaterUnitNow const diveNow = WaterUnitNowOf(dropped, dive, &wetted);
+    CHECK(diveNow.joinedUnder && !diveNow.stalledOut && !diveNow.belowLead);
+    Run::WaterRelease diveRec = WaterRecOf(dive);
+    diveRec.byReach = true; // a record of the stalled path
+    CHECK(WaterReleaseRevoked(diveRec, diveNow) == nullptr);
+    Facts backDry = DeepFightFacts(-29.95f);
+    UnitFact standing = dive;
+    standing.z = -29.0f; // dry at its spot, at the lead bot's feet: within the party's reach
+    backDry.engagedUnits = {standing};
+    CHECK(std::string(WaterReleaseRevoked(diveRec, WaterUnitNowOf(backDry, standing, &wetted))) ==
+        "it is in the party's reach again");
 }
 
 static void TestHopPullLeavesTheDeepUnitsAlone()
