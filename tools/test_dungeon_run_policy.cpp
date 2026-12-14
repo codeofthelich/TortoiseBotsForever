@@ -77298,7 +77298,7 @@ static void TestRunTuningPatrolCeilingAboveDefault()
     }
     CHECK(order.empty() && r.state == State::Paused && r.step == 1);
     CHECK(ms >= 2410000 && ms <= 2410000 + 2 * kTickMs);
-    CHECK(r.note.find("did not come within sight of the stand in 2410 s") != std::string::npos);
+    CHECK(r.note.find("never came into shot after 2410 s") != std::string::npos);
     SetTuning(RunTuning{});
 }
 
