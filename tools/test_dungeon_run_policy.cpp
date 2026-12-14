@@ -4832,6 +4832,59 @@ static void TestJoinedFishOutOfReachIsNoRepullTarget()
     CHECK(StepFightHoldPick(r, hurts) != nullptr);
 }
 
+// A joined fish released while a party member is in the water: its release holds only while joinedUnder stays true
+// and it reaches nobody. If it later hurts a healer, joinedUnder turns false, the water release is revoked at
+// once, and the fight counts again for the rest of the combat.
+static void TestJoinedFishHurtingHealerRevokesWaterRelease()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    UnitFact fish = DeepUnit(7, 4827, -34.0f); // 2.2 yd under the surface (-31.8)
+    fish.health = 95;
+    fish.maxHealth = 100;
+    fish.hitsParty = true;
+    Facts f = DeepFightFacts(-29.95f);
+    MemberFact war = Mem("Bfwar", 0);
+    war.inCombat = true;
+    war.engagedRead = true;
+    war.inWater = true; // another member swims, so only the joined-underwater shallow margin holds
+    war.engaged = {fish};
+    MemberFact healer = Mem("Bfpri", 3);
+    healer.healer = true;
+    healer.inCombat = false;
+    healer.engagedRead = true;
+    f.members = {war, healer};
+    f.engagedUnits = {fish};
+    Run r = WaterCeilingRun(&plan);
+    for (std::uint32_t i = 0; i < kUnattackableGraceMs / kTickMs + 5 && !r.unattackableFight; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.unattackableFight && !r.fighting && r.waterReleased.count(fish.guid) == 1);
+    WaterUnitNow const nowBefore = WaterUnitNowOf(f, fish, &r);
+    CHECK(!nowBefore.belowLead && nowBefore.joinedUnder);
+    CHECK(WaterReleaseRevoked(r.waterReleased.at(fish.guid), nowBefore) == nullptr);
+    // Later the fish hurts the healer: joinedUnder turns false and the release is revoked at once.
+    UnitFact hurtsHealer = fish;
+    hurtsHealer.reachesTarget = true;
+    hurtsHealer.victimHealer = true;
+    hurtsHealer.victimBot = "Bfpri";
+    Facts hurtRead = f;
+    hurtRead.engagedUnits = {hurtsHealer};
+    hurtRead.members[0].engaged = {hurtsHealer};
+    hurtRead.members[1].inCombat = true;
+    hurtRead.members[1].engaged = {hurtsHealer};
+    CHECK(!JoinedUnitUnderWater(r, hurtRead, hurtsHealer));
+    WaterUnitNow const nowHurt = WaterUnitNowOf(hurtRead, hurtsHealer, &r);
+    CHECK(!nowHurt.joinedUnder && !nowHurt.belowLead && nowHurt.reachesTarget);
+    CHECK(WaterReleaseRevoked(r.waterReleased.at(fish.guid), nowHurt) != nullptr);
+    Tick(r, hurtRead);
+    CHECK(r.state == State::Running && r.fighting && !r.unattackableFight);
+    CHECK(r.waterReleased.empty() && r.waterRevoked.count(fish.guid) == 1);
+    // Even if it stops reaching the healer in the same combat, the revocation holds for the rest of the combat.
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.fighting && !r.unattackableFight);
+    CHECK(r.waterRevoked.count(fish.guid) == 1 && !WaterReleaseBegin(r, f) && r.waterReleased.empty());
+}
+
 static void TestWaterReleaseTicksAndCarries()
 {
     DungeonPlan plan;
@@ -80214,6 +80267,7 @@ int main()
     TestWaterReleaseTicksAndCarries();
     TestWaterReleaseShallowSwimmerAtTheEdge();
     TestJoinedFishOutOfReachIsNoRepullTarget();
+    TestJoinedFishHurtingHealerRevokesWaterRelease();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();
