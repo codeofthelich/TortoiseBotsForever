@@ -37,7 +37,7 @@ class BenchWiringTest(unittest.TestCase):
         arena_cpp = read("forever/src/host/cmd/TbArena.cpp")
         for token in (
             "BossArmorForLevel(",
-            "SetArmor(",
+            "SetStatFlatModifier(UNIT_MOD_ARMOR, BASE_VALUE",
             "REACT_PASSIVE",
             "OrderAttackDummy(",
             "ResolveUnkillableHit(",
