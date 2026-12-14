@@ -2000,6 +2000,27 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             if (!nearest)
                 failures.push_back("#943: the fill must keep the " + std::to_string(fx::kMaxStandPatrols) + " nearest; got " +
                     std::to_string(capped));
+            // The plain pull's target can lie past the shot: the gate's release pulls it where it stands, and its way runs
+            // from that target to the lead bot, so a patrol on the way stands far from the lead bot too. A 30 yd shot, a
+            // target 58 yd out and the patrol 75.7 yd out (16 yd off the target's way): the shot-sized 68 yd scan listed
+            // neither and the policy pulled into it; the scan must reach the target's way (58 + the 30 yd clearance).
+            Facts distant = pullFacts(58.0f, true);
+            distant.units.front().x = stand.x + 58.0f; // 58 yd east of the lead bot: out of the 30 yd shot
+            distant.units.front().y = stand.y;
+            Run distantRun = Start(&pullPlan, 1);
+            float const shotScan = std::max(DungeonRun::kStandPullClearMaxYd,
+                distant.leadShotYd + DungeonRun::kStandPullPathClearYd) + DungeonRun::kStandPullStepOffYd;
+            fx::StandPatrolObs farLane = obs(37, 10471, 75.7f, stand.z);
+            farLane.x = stand.x + 74.0f; // 16 yd off the way to the target
+            farLane.y = stand.y - 16.0f;
+            std::size_t const farKept = fx::FillStandPatrols(distant, distantRun, pull.z, {farLane});
+            float const farScan = fx::StandPatrolScanYd(distant);
+            bool const farOk = farScan >= 75.7f && shotScan < 75.7f && farKept == 1 && distant.standPatrols.size() == 1 &&
+                distant.standPatrols.front().guid == 37;
+            if (!farOk)
+                failures.push_back("#943: a patrol on a distant plain pull's way must be read (58 yd target, 75.7 yd patrol, "
+                                   "16 yd off its way); scan " + std::to_string(farScan) + " yd (the shot's " +
+                                   std::to_string(shotScan) + "), kept " + std::to_string(farKept));
             // Not read: in a fight, no shot, a boss stand-pull row, a plain row (the list stays empty).
             Facts fight = pullFacts(22.0f, true);
             fight.anyInCombat = true;

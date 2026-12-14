@@ -1538,8 +1538,17 @@ inline float StandPatrolScanYd(const Facts& f)
 {
     // ... plus the step off the stand a tank the stand cannot see its pack from takes (StandPullNoLosCheck): the clearance is read
     // from that point too, so the list must reach it.
-    return std::max(DungeonRun::kStandPullClearMaxYd, f.leadShotYd + DungeonRun::kStandPullPathClearYd) +
+    float range = std::max(DungeonRun::kStandPullClearMaxYd, f.leadShotYd + DungeonRun::kStandPullPathClearYd) +
         DungeonRun::kStandPullStepOffYd;
+    // And the plain pull's own targets: the gate's release pulls a unit out of shot where it stands, so the way to its
+    // target runs from that unit all the way to the lead bot, and the patrol that stands on it (30 yd clear of it) can
+    // stand that far out too (a 25 yd shot released a unit 58 yd off and pulled into a patrol 74 yd off the lead bot,
+    // 16 yd off its way, that the shot-sized scan never listed).
+    for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+        for (const UnitFact& u : *list)
+            if (u.guid && u.distLead + DungeonRun::kStandPullPathClearYd > range)
+                range = u.distLead + DungeonRun::kStandPullPathClearYd;
+    return range;
 }
 
 // Fills Facts::standPatrols from the scan (StandPatrolsWanted only; otherwise it stays empty): hostile, alive, out of

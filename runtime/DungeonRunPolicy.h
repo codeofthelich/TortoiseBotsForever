@@ -25590,6 +25590,9 @@ inline std::string PassedResidueNote(const Run& r, const Facts& f, const PlanSte
 // (Facts::standPullOwnAlive): dme-8 (12-08) seq 8 and 12 cleared after their own packs had died in an earlier fight,
 // and the note named another formation's stomper 92 yd off and a static tangler no row owns, read as the row's own.
 inline bool StandPullPullRow(const Run& r);
+// The gate's automatic plain release, read again at every dispatch that can send its order (defined with the gate
+// below).
+inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u);
 inline std::string NearestLeftNote(const Run& r, const Facts& f, const PlanStep& s)
 {
     if (f.packClearMarginYd <= 0.0f || r.pulls != 0 || !f.packNearestLeft.guid)
@@ -25708,6 +25711,8 @@ inline bool PackResidueTick(Run& r, const Facts& f, const PlanStep& s, std::uint
         r.note = "checking the way back to " + Num(r.anchorX) + " " + Num(r.anchorY) + " " + Num(r.anchorZ);
         return true;
     }
+    if (StandPullPlainHoldTick(r, f, *pick))
+        return true; // the gate's release holds its re-pulls too: never a pullback into another patrol
     auto const before = r.pulls;
     PullUnit(r, f, *pick, order, 0, false, dt);
     if (r.pulls == before)
@@ -26813,6 +26818,8 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
     u.hostile = true;
     u.attackable = true;
+    if (StandPullPlainHoldTick(r, f, u))
+        return true; // the plain pull of the known unit reads the way again, like the step's own
     auto const before = r.pulls;
     PullUnit(r, f, u, *order, nullptr, false, dt);
     if (r.state != State::Running)
@@ -26999,8 +27006,10 @@ inline const UnitFact* StandPullOtherPatrol(const Run& r, const Facts& f, const 
 // The gate's automatic plain release read the pull's way on its own tick only (Run::standPullPlainArmed): the plain
 // pull's own stand rule, a gather or a walk back can spend ticks before the order goes out, so the target's way is read
 // again here, at the dispatch. A patrol that walked onto it (or by the step-off point) holds the pull, named in the
-// note, and the step's idle ceiling ends the wait: never a pull into another patrol. A row the player answered pulls as
-// it always did (a pause clears the mark).
+// note, and the step's idle ceiling ends the wait: never a pull into another patrol. It is the one dispatch boundary of
+// the release, so every order the plain pull can send reads it: the step's own pick (FightStep), a residue re-pull
+// (PackResidueTick), the away formation's known unit (StandPullAwayWait) and a survivor the fight record holds
+// (StepFightHoldTick). A row the player answered pulls as it always did (a pause clears the mark).
 inline bool StandPullPlainHoldTick(Run& r, const Facts& f, const UnitFact& u)
 {
     if (!r.standPullPlainArmed || f.anyInCombat || r.standPullShotGuid == u.guid)
@@ -28236,6 +28245,8 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
     u.maxHealth = 100;
     u.hostile = true;
     u.attackable = true;
+    if (StandPullPlainHoldTick(r, f, u))
+        return true; // the survivor re-pull is the plain pull's dispatch: the way is read again here
     auto const before = r.pulls;
     PullUnit(r, f, u, order, nullptr, false, dt);
     if (r.pulls == before)
@@ -28671,6 +28682,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 return;
             }
         }
+        // A pull the dispatch's path check holds back (StandPullPlainHoldTick) is no pull at all: it spends no tick of the
+        // failed-pull budget below, which counts dispatches that went out and killed nothing.
+        if (StandPullPlainHoldTick(r, f, *pick))
+            return;
         // Pulls that kill nothing, three in a row: the rest of the pack is
         // out of reach (a pit, a ledge). It is left, not counted cleared.
         std::size_t const open = OpenUnits(r, f.units);
@@ -28747,8 +28762,6 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             }
         }
         std::size_t const sentBefore = r.ccSent.size();
-        if (StandPullPlainHoldTick(r, f, *pick))
-            return;
         PullUnit(r, f, *pick, order, ccPick.unit, false, dt);
         if (f.autoCc && r.ccSent.size() > sentBefore)
             ++r.ccAutoOrders;

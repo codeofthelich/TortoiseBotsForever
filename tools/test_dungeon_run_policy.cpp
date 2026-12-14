@@ -52177,6 +52177,73 @@ static void TestPlainPullClearedByTheGateHoldsWhenTheWayRefills()
     CHECK(r.shotStandFor == 9 && r.note.find("patrol pull") == std::string::npos);
 }
 
+// A pull the path check holds back is no pull at all: a run with one pull out that killed nothing and the pack still
+// whole used to spend the three-pull budget on the held ticks ("pack skipped, not cleared: 1 units out of reach after 3
+// pulls that killed nothing") and leave the row with the patrol still in the way. The held ticks stay at the step and
+// the budget counts dispatches, never checks.
+static void TestHeldPlainPullDoesNotSpendTheFailedPullBudget()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(40.0f);
+    f.pullStand = false;
+    f.units.front().patrols = false;
+    f.units.front().x = -12210.0f; // 40 yd east: out of the 24 yd shot
+    f.units.front().y = -1497.5f;
+    f.standPatrols.clear();
+    MarkStandPullSpent(r); // the gate's plain release, as its own PlainPull verdict leaves it
+    r.standPullPlainArmed = true;
+    r.pulls = 1; // one pull went out and killed nothing
+    r.openAtLastPull = 1;
+    UnitFact blocker = PatrolUnit(20, 11368, 51.5f, 200);
+    blocker.x = -12200.0f; // on the unit's way
+    blocker.y = -1510.0f;
+    f.standPatrols = {blocker};
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+    CHECK(r.fruitlessPulls == 0); // no pull went out: no budget spent
+    CHECK(r.pulls == 1 && r.openAtLastPull == 1);
+    CHECK(Has(r.note, "waits: patrol 11368 0x0000000000000014"));
+}
+
+// A residue re-pull is the plain pull's own dispatch: the gate's release cleared the way on its tick, its static units
+// went to the plain pull, and the patrol that comes back before the re-pull goes out must hold it just the same. (The
+// spent gate armed the release, PackResidueTick called PullUnit on its own: the pullback went out into the patrol.)
+static void TestResidueRepullIsHeldByTheDispatchClearance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(40.0f);
+    f.units.clear();
+    f.packClearRepulls = 3;
+    UnitFact left = PatrolUnit(9, 14750, 40.0f, 100);
+    left.patrols = false; // walks no patrol, out of the stand's shot: left to the plain pull
+    left.losLead = false;
+    left.x = -12210.0f; // 40 yd east of the lead bot
+    left.y = -1497.5f;
+    f.packResidue = {left};
+    f.standPatrols.clear();
+    CHECK(Tick(r, f).empty()); // one tick: left to the plain pull
+    CHECK(r.standPullStatic.count(9) == 1 && r.step == 1);
+    MarkStandPullSpent(r); // the gate's plain release
+    r.standPullPlainArmed = true;
+    UnitFact blocker = PatrolUnit(20, 11368, 51.5f, 200);
+    blocker.x = -12200.0f; // between the release and the re-pull it stands 16 yd off the residue unit's way
+    blocker.y = -1510.0f;
+    f.standPatrols = {blocker};
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.pulls == 0 && r.packRepulls == 0);
+    CHECK(Has(r.note, "waits: patrol 11368 0x0000000000000014 of another patrol stands 16.0 yd from its way again"));
+    f.standPatrols.clear();
+    CHECK(Tick(r, f).empty()); // the way clear: the re-pull reads its firing stand as before
+    CHECK(r.pulls == 0 && r.packRepulls == 0);
+    CHECK(r.shotStandFor == 9 && r.note.find("waits: patrol") == std::string::npos);
+}
+
 // The row's param sets the clearance (25 yd): another patrol 30 yd off no longer holds the pull; past the 60 yd
 // ceiling the param is capped.
 static void TestPatrolStandPullParamSetsTheClearance()
@@ -78414,6 +78481,8 @@ int main()
     TestPatrolStandPullStaticClearanceBoundedOnForever();
     TestPatrolStaticUnitsCheckEveryWayBeforeTheRelease();
     TestPlainPullClearedByTheGateHoldsWhenTheWayRefills();
+    TestHeldPlainPullDoesNotSpendTheFailedPullBudget();
+    TestResidueRepullIsHeldByTheDispatchClearance();
     TestPatrolStandPullParamSetsTheClearance();
     TestPatrolStandPullOffInCombat();
     TestPlainPullIgnoresOtherPatrols();
