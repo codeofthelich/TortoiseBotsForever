@@ -40,6 +40,13 @@
 
 using namespace ai;
 
+bool StartLiftTestTrip(Player* bot, Player* requester, std::string const& destination)
+{
+    PlayerbotAI* botAI = PlayerbotAIStorage::Instance().GetAI(bot);
+    return botAI && !botAI->HasRealPlayerMaster() &&
+        botAI->DoSpecificAction("go", ai::Event("go", "travel " + destination, requester), true);
+}
+
 // Stuck-hand-in fallback (TrySettleUnreachableHandIn). Several bots on the live
 // realm walked to a taker they could never reach - the Tower of Azora's Antonas
 // Riftgaze, whose navmesh tile has no walkable route to the NPC; every bot stalls

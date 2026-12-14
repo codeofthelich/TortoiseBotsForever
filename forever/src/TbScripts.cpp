@@ -103,6 +103,7 @@
 #include <string_view>
 #include <chrono>
 #include "Loot.h"
+#include <cmath>
 #include <list>
 #include <set>
 #include <string>
@@ -114,6 +115,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "QuestDef.h"
+#include "Random.h"
 #include "RBAC.h"
 #include "ScriptMgr.h"
 #include "SpellMgr.h"
@@ -131,6 +133,9 @@
 #include "TbBotSession.h"
 #include "runtime/RangedShotLedger.h"
 #include "host/TbEngineBrain.h"
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+bool StartLiftTestTrip(Player* bot, Player* requester, std::string const& destination);
+#endif
 #include "host/TbSpellDelayPure.h"
 #include "host/TbResistGear.h"
 #include "host/TbAutoTrain.h"
@@ -1102,6 +1107,9 @@ public:
             { "logout", HandleLogout, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "cast",   HandleCast,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "go",     HandleGo,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+            { "flood", HandleFlood, rbac::RBAC_PERM_COMMAND_GM, Console::No },
+#endif
             { "hop",    HandleHop,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "raid",   HandleRaid,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "enter",  HandleEnter,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // H4: `.tb enter <bot|party> ...` is TortoiseBots::h4::HandleEnter (below)
@@ -1595,6 +1603,66 @@ public:
         handler->PSendSysMessage("TortoiseBots: %s walks.", name.c_str());
         return true;
     }
+
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // Temporary dev command (owner request 2026-12-14): puts a batch of free pool bots where the GM stands and sends
+    // them travelling, so the lift (or anything else on the way) can be watched instead of waited for. No count: 10
+    // bots; no destination: Thunder Bluff. Console use falls back to Thunder Bluff's lift foot.
+    static bool HandleFlood(ChatHandler* handler, Optional<uint32> countArg, Tail args)
+    {
+        uint32 const count = countArg ? *countArg : 10;
+        if (!count || count > 50)
+            return Fail(handler, "usage: .tb flood [1-50] [destination].");
+
+        std::string destination;
+        for (std::string const& word : WordsOf(args))
+        {
+            if (!destination.empty())
+                destination += ' ';
+            destination += word;
+        }
+        if (destination.empty())
+            destination = "Thunder Bluff";
+
+        Player* requester = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+        // Where the GM stands: the bots land at their feet, so the test works anywhere.
+        uint32 mapId = 1;
+        float x = -1277.910278f, y = 198.161987f, z = 68.552742f, o = 3.812110f;
+        if (requester && requester->IsInWorld())
+        {
+            mapId = requester->GetMapId();
+            x = requester->GetPositionX();
+            y = requester->GetPositionY();
+            z = requester->GetPositionZ();
+            o = requester->GetOrientation();
+        }
+
+        uint32 sent = 0;
+        for (ObjectGuid const& guid : BotMgr::Instance().BotGuids())
+        {
+            if (sent >= count)
+                break;
+            Player* bot = ObjectAccessor::FindPlayer(guid);
+            if (!bot || bot == requester || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() ||
+                bot->GetTransport() || bot->GetGroup() || !BotMgr::Instance().MasterOf(guid).IsEmpty())
+                continue;
+            // The GM's own faction only: the other one lands among guards and fights instead of testing.
+            if (requester && bot->GetTeam() != requester->GetTeam())
+                continue;
+            if (TortoiseBots::HireLifecycle::Instance().IsHired(guid))
+                continue;
+            // The same spot for everyone, a hand's width apart so they do not stand in one body.
+            float const angle = float(urand(0, 15)) * 0.39269908f;
+            float const radius = float(urand(0, 6)) / 10.0f;
+            if (!bot->TeleportTo(mapId, x + radius * std::cos(angle), y + radius * std::sin(angle), z, o))
+                continue;
+            StartLiftTestTrip(bot, requester, destination);
+            ++sent;
+        }
+        handler->PSendSysMessage("TortoiseBots: %u bot(s) sent from here to %s.", sent, destination.c_str());
+        return sent > 0;
+    }
+#endif
 
     // .tb hop <character> <dx> <dy>: the bot is teleported that many yards east/north on its own map (R10: the engine's teleport handler, `.tb where`).
     static bool HandleHop(ChatHandler* handler, std::string name, float dx, float dy)
