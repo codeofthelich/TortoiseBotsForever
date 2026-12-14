@@ -50484,12 +50484,13 @@ static void TestAwayWaitTwoLapsBeforeThePause()
 
 // The stand-pull wait's whole decision, DecideStandPull, over its full input space and one named row for each finding the
 // reviews raised. (1) Every combination of the facts is generated (sight, kind, lap read or not, the row's clock against
-// the wait and the ceilings, another patrol's time, a blocker bounded or not, whether it stands on the pull's way, the key,
-// the NoWalk flag, the step answered) and the invariants that hold for all of them are checked: a pull in shot is never
-// paused for a ceiling; a bounded blocker's hold ends in a Pull in shot once the path is clear, and with the path never
-// clear it pauses at that hold's own bound; no bounded blocker raises the ceiling past kStandPullWaitMs + kStandPullGatherMs
-// (above a lap wait's own); an answered step never pauses and never reads a longer lap into a later deadline; no wait
-// outlives the hard ceiling; unknown never goes. (2) The named rows pin the findings one by one.
+// the wait and the ceilings, another patrol's time, a blocker bounded or not, whether it stands on the pull's way, crosses
+// it or stays clear of it, the key, the NoWalk flag, the step answered) and the invariants that hold for all of them are
+// checked: a pull in shot is never paused for a ceiling; a bounded blocker's hold ends in a Pull in shot once the path is
+// clear, and with the patrol standing on the way it pauses at that hold's own bound (one only crossing it buys the standing
+// clock first); no bounded blocker raises the ceiling past kStandPullWaitMs + kStandPullGatherMs (above a lap wait's own);
+// an answered step never pauses and never reads a longer lap into a later deadline; no wait outlives the hard ceiling;
+// unknown never goes. (2) The named rows pin the findings one by one.
 static StandPullWaitFacts TableFacts()
 {
     StandPullWaitFacts f;
@@ -50524,7 +50525,7 @@ static void TestDecideStandPullTable()
     for (std::uint32_t blocker : blockers)
     for (std::uint32_t cap : caps)
     for (int blockMode = 0; blockMode < 3; ++blockMode) // none, bounded (260 s), unbounded
-    for (int nearPath = 0; nearPath < 2; ++nearPath)    // the blocker stands on the pull's way
+    for (int pathMode = 0; pathMode < 3; ++pathMode)    // not on the pull's way; standing on it; crossing it
     for (int key = 0; key < 4; ++key)                   // plain-pull key x NoWalk
     for (int resumed = 0; resumed < 2; ++resumed)
     for (std::uint32_t extra : extras)
@@ -50542,7 +50543,8 @@ static void TestDecideStandPullTable()
         f.blocked = blockMode != 0;
         f.blockerBounded = blockMode == 1;
         f.blockerWaitMs = 260000;
-        f.blockerNearPath = nearPath != 0;
+        f.blockerNearPath = pathMode != 0;
+        f.blockerPathMs = pathMode == 1 ? kStandPullPathStandMs : 0;
         f.noWalk = (key & 1) != 0;
         f.plainFallback = (key & 2) != 0;
         f.resumed = resumed != 0;
@@ -50551,22 +50553,28 @@ static void TestDecideStandPullTable()
         bool const blockerHolds = f.blocked && f.blockerBounded;
         bool const blockerDone = f.otherMs >= f.blockerWaitMs;
         bool const ceiling = row >= d.capMs || row >= hard;
+        // A patrol crossing the way at the tick a hold ends buys the standing clock: a wait past the ceiling is its, and
+        // nothing else's.
+        bool const pathGrace = f.blockerNearPath && f.blockerPathMs < kStandPullPathStandMs && blockerHolds && !f.resumed;
         auto fail = [&](char const* what)
         {
             std::cerr << "DecideStandPull(" << what << "): sight " << static_cast<int>(sight) << " kind " << static_cast<int>(kind)
-                      << " lap " << lap << " row " << row << " other " << f.otherMs << " blocker " << blocker << " nearPath "
-                      << nearPath << " cap " << cap << " block " << blockMode << " key " << key << " resumed " << resumed
+                      << " lap " << lap << " row " << row << " other " << f.otherMs << " blocker " << blocker << " path "
+                      << pathMode << " cap " << cap << " block " << blockMode << " key " << key << " resumed " << resumed
                       << " extra " << extra << " -> " << static_cast<int>(d.verdict) << " (wait " << d.waitMs << " waited "
                       << d.waitedMs << " cap " << d.capMs << ")\n";
             CHECK(false);
         };
         // A pull in shot is never paused for a ceiling, and a bounded blocker's hold ends in the shot once the path is clear;
-        // with the blocker still on the pull's way that hold's own end is the pause, never a pull and never a wait past it.
+        // with the blocker standing on the pull's way that hold's own end is the pause, never a pull and never a wait past
+        // it; one only crossing it waits the standing clock, then the pause.
         if (sight == S::InShot && !f.blocked && d.verdict != V::Pull)
             fail("in shot, clear: always Pull");
         if (sight == S::InShot && blockerHolds && (blockerDone || ceiling))
         {
-            V const want = f.blockerNearPath && !f.resumed ? V::Pause : V::Pull;
+            V const want = !f.blockerNearPath || f.resumed ? V::Pull
+                : !pathGrace ? V::Pause
+                             : V::Wait; // crossing the way: no lane to pause on yet
             if (d.verdict != want || (want == V::Pause && d.why != StandPullWhy::PathNeverClear))
                 fail("in shot, bounded blocker: the shot once the path is clear, the pause at its own bound");
         }
@@ -50598,11 +50606,13 @@ static void TestDecideStandPullTable()
         }
         if (sight == S::Unlocated && f.resumed && ((extra >= d.waitMs) != (d.verdict == V::PlainPull)))
             fail("unlocated, answered: one more bound, then the clear rules");
-        // No wait outlives the hard ceiling (the unlocated formation's extra wait after its answer aside).
-        if (d.verdict == V::Wait && row >= hard && !(sight == S::Unlocated && f.resumed))
+        // No wait outlives the hard ceiling (the unlocated formation's extra wait after its answer and the crossing patrol's
+        // standing clock aside).
+        if (d.verdict == V::Wait && row >= hard && !pathGrace && !(sight == S::Unlocated && f.resumed))
             fail("no wait past the hard ceiling");
-        // A wait is never left at its ceiling: a blocker on the way pauses there, any other wait ends or pauses on that tick.
-        if (d.verdict == V::Wait && !f.resumed && sight != S::Nothing && row >= d.capMs)
+        // A wait is never left at its ceiling: a blocker standing on the way pauses there, any other wait ends or pauses on
+        // that tick (the crossing patrol's standing clock is the one more wait).
+        if (d.verdict == V::Wait && !f.resumed && !pathGrace && sight != S::Nothing && row >= d.capMs)
             fail("no wait at the ceiling");
         // The ceiling only grows to what its wait and the hard ceiling allow.
         if (d.capMs < std::max(cap, kStandPullWaitMs) || d.capMs > std::max({cap, hard, d.waitMs, kStandPullWaitMs}))
@@ -50635,7 +50645,7 @@ static void TestDecideStandPullTable()
                 fail("a fresh wait starts waiting");
         }
     }
-    CHECK(combos == 5u * 3u * 3u * 13u * 2u * 6u * 3u * 3u * 2u * 4u * 2u * 3u);
+    CHECK(combos == 5u * 3u * 3u * 13u * 2u * 6u * 3u * 3u * 3u * 4u * 2u * 3u);
 
     // ---- The named rows: one per finding. --------------------------------------------------------------------------
     auto base = []()
@@ -50782,6 +50792,25 @@ static void TestDecideStandPullTable()
         CHECK(DecideStandPull(f).verdict == V::Pause);
         f.resumed = true;
         CHECK(DecideStandPull(f).verdict == V::PlainPull);
+    }
+    // r8b: a patrol only crossing the way when the hold ends is no lane that stays put: it gets the standing clock, and the
+    // pause falls once it has stood there without a break; an answered step never pauses from it.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InShot;
+        f.blocked = true;
+        f.blockerBounded = true;
+        f.blockerWaitMs = 260000;
+        f.rowMs = f.otherMs = 260000;
+        f.blockerNearPath = true;
+        f.blockerPathMs = kTickMs;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.blockerPathMs = kStandPullPathStandMs;
+        StandPullDecision const d = DecideStandPull(f);
+        CHECK(d.verdict == V::Pause && d.why == StandPullWhy::PathNeverClear);
+        f.blockerPathMs = 0;
+        f.resumed = true;
+        CHECK(DecideStandPull(f).verdict == V::Pull);
     }
     // Units that walk no patrol, held for a bounded blocker (the gate's static-unit hold): the blocker's expiry is the plain pull
     // whatever the key says (no patrol they never saw can walk into the party later); a NoWalk row pauses, a resume is plain.
