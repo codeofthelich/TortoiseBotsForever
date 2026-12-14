@@ -31,12 +31,14 @@
 #include "ai/playerbot/policy/bg/BgIds.h"
 #include "ai/playerbot/policy/bg/BgJoinLeavePolicy.h"
 #include "ai/playerbot/policy/bg/BgLimits.h"
+#include "ai/playerbot/policy/bg/BgMakeRoomPolicy.h"
 #include "ai/playerbot/policy/bg/BgQueuePolicy.h"
 #include "runtime/policy/pvp/HumanBgDemandPolicy.h"
 
 #include "Battleground.h"
 #include "BattlegroundMgr.h"
 #include "BattlegroundPackets.h"
+#include "BattlegroundScore.h"
 #include "Chat.h"
 #include "Config.h"
 #include "Creature.h"
@@ -156,6 +158,7 @@ struct State
     bool mapOn[4] = { true, true, false, false };   // index 0 = WSG, 1 = AB, 2 = AV, 3 = random (BgMapKind - 1); off unless listed
     bool fillHumanQueues = true;
     bool autonomous = false;
+    bool makeRoomForPlayers = true;
     std::uint32_t autonomousMaxInstances = 1;   // Bg.AutonomousMaxInstances, clamped below maxInstances
     std::uint32_t minPerTeam = 5;
     std::uint32_t avMinPerTeam = 10;
@@ -165,6 +168,8 @@ struct State
     std::uint32_t maxMinutes = 45;
     std::uint32_t accMs = 0;
     std::uint32_t fillAccMs = 0;
+    bool makeRoomRetry = false;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> madeRoom;
     std::unordered_map<std::uint64_t, Track> bots;
     std::deque<BgEvent> events;
     std::uint32_t nextSeq = 1;
@@ -1431,6 +1436,384 @@ std::uint32_t AvailableBots(std::vector<ObjectGuid> const& guids, BgMapInfo cons
     return available;
 }
 
+bool GroupHasHuman(Group const* group)
+{
+    if (!group)
+        return false;
+    for (GroupReference const& reference : group->GetMembers())
+    {
+        Player const* member = reference.GetSource();
+        if (member && !BotMgr::Instance().IsBot(member->GetGUID()))
+            return true;
+    }
+    return false;
+}
+
+// Inside a battleground, Player::GetGroup() points to the match's raid group (which includes all humans on that side), so only
+// GetOriginalGroup() — or a non-BG party — represents the player's own pre-match group.
+bool BotGroupedWithHuman(Player const* bot, Battleground const* battleground, Track const* track)
+{
+    if (track && !track->follower.IsEmpty())
+        return true;
+    if (!bot)
+        return false;
+    if (GroupHasHuman(bot->GetOriginalGroup()))
+        return true;
+    Group const* current = bot->GetGroup();
+    Group const* bgRaid = battleground ? battleground->GetBgRaid(bot->GetBGTeam()) : nullptr;
+    if (current && current != bgRaid && GroupHasHuman(current))
+        return true;
+    return false;
+}
+
+bool BotCarriesWsgFlag(Player const* bot)
+{
+    return bot && (bot->HasAura(kWsgCarrierAuraWarsong) || bot->HasAura(kWsgCarrierAuraSilverwing));
+}
+
+void FillCandidateScore(Battleground const* battleground, Player* bot, BgRoomCandidate& candidate)
+{
+    if (!battleground || !bot)
+        return;
+    BattlegroundScore const* score = battleground->GetBattlegroundScore(bot);
+    if (!score)
+        return;
+    candidate.honorableKills = score->GetHonorableKills();
+    std::uint32_t objectives = 0;
+    for (std::uint8_t i = 0; i < 5; ++i)
+        objectives += score->GetAttr(i);
+    candidate.objectives = objectives;
+}
+
+// When a real player (or human-led group) waits uninvited in a battleground queue and an existing instance of that
+// map/bracket has no physical room for them on their faction while free module bots occupy seats there, remove the lowest-score,
+// most recently joined eligible bot(s) without Deserter and schedule the core's queue update so the human takes their place.
+// Why a waiting human got no seat this pass (no instance seen, no instance to pick, too few eligible bots, waiting for a busy
+// bot): one line per human and reason, written again only when the reason changes, so a live check can read why no bot left.
+void NoteMakeRoomSkip(ObjectGuid human, std::string const& reason)
+{
+    static std::map<ObjectGuid, std::string> last;
+    auto& slot = last[human];
+    if (slot == reason)
+        return;
+    slot = reason;
+    TC_LOG_INFO("tortoisebots", "TortoiseBots bg: make-room skip human={} {}", human.ToString(), reason);
+}
+
+void MakeRoomForPlayers(std::uint32_t /*now*/)
+{
+    State& s = S();
+    s.madeRoom.clear();
+    s.makeRoomRetry = false;
+    if (!s.makeRoomForPlayers)
+        return;
+
+    struct HumanQueueGroup
+    {
+        std::uint32_t listId = 0;
+        std::uint32_t bracket = 0;
+        Team team = ALLIANCE;
+        std::uint32_t need = 0;
+        std::uint32_t joinTime = 0;
+        ObjectGuid keyGuid;
+    };
+
+    std::vector<HumanQueueGroup> groups;
+    std::set<std::pair<std::pair<std::uint32_t, std::uint32_t>, ObjectGuid>> seen;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> demandBuckets;
+    for (auto const& [accountId, session] : sWorld->GetAllSessions())
+    {
+        if (!session || session->IsBot())
+            continue;
+        Player* player = session->GetPlayer();
+        if (!player || !player->IsInWorld() || player->InBattleground() || !player->InBattlegroundQueue())
+            continue;
+        for (std::uint8_t i = 0; i < PLAYER_MAX_BATTLEGROUND_QUEUES; ++i)
+        {
+            BattlegroundQueueTypeId const queueId = player->GetBattlegroundQueueTypeId(i);
+            if (queueId == BATTLEGROUND_QUEUE_NONE)
+                continue;
+            BgMapInfo const* map = PlayedMap(queueId.BattlemasterListId);
+            if (!map)
+                continue;
+            BattlegroundTemplate const* templ =
+                sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(map->listId));
+            if (!templ || templ->MapIDs.empty())
+                continue;
+            PVPDifficultyEntry const* bracket = DB2Manager::GetBattlegroundBracketByLevel(templ->MapIDs.front(), player->GetLevel());
+            if (!bracket)
+            {
+                NoteMakeRoomSkip(player->GetGUID(), "reason=no-bracket level=" + std::to_string(player->GetLevel()));
+                continue;
+            }
+            GroupQueueInfo info{};
+            if (!sBattlegroundMgr->GetBattlegroundQueue(queueId).GetPlayerGroupInfoData(player->GetGUID(), &info))
+            {
+                NoteMakeRoomSkip(player->GetGUID(), "reason=no-queue-info");
+                continue;
+            }
+            if (info.IsInvitedToBGInstanceGUID)
+                continue;
+            ObjectGuid const keyGuid = info.Players.empty() ? player->GetGUID() : info.Players.begin()->first;
+            std::uint32_t const bracketId = std::uint32_t(bracket->GetBracketId());
+            if (!seen.emplace(std::make_pair(map->listId, bracketId), keyGuid).second)
+                continue;
+            HumanQueueGroup entry;
+            entry.listId = map->listId;
+            entry.bracket = bracketId;
+            entry.team = info.Team;
+            entry.need = std::uint32_t(info.Players.empty() ? 1 : info.Players.size());
+            entry.joinTime = info.JoinTime;
+            entry.keyGuid = keyGuid;
+            groups.push_back(entry);
+            demandBuckets.emplace(map->listId, bracketId);
+        }
+    }
+    if (groups.empty())
+        return;
+
+    std::sort(groups.begin(), groups.end(), [](HumanQueueGroup const& a, HumanQueueGroup const& b)
+    {
+        if (a.joinTime != b.joinTime)
+            return a.joinTime < b.joinTime;
+        return a.keyGuid < b.keyGuid;
+    });
+
+    // Collect every running/waiting instance per demanded (listId, bracket), including full ones the core removed from its
+    // free-slot queue.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::set<std::uint32_t>> instancesByBucket;
+    auto recordInstance = [&](Battleground const* bg)
+    {
+        if (!bg || !bg->isBattleground())
+            return;
+        if (bg->GetStatus() != STATUS_WAIT_JOIN && bg->GetStatus() != STATUS_IN_PROGRESS)
+            return;
+        std::pair<std::uint32_t, std::uint32_t> const bucket{ MatchListId(bg), std::uint32_t(bg->GetBracketId()) };
+        if (demandBuckets.count(bucket))
+            instancesByBucket[bucket].insert(bg->GetInstanceID());
+    };
+    for (auto const& [guid, track] : s.bots)
+    {
+        if (!track.instance)
+            continue;
+        std::pair<std::uint32_t, std::uint32_t> const bucket{ track.listId, track.bracket };
+        if (demandBuckets.count(bucket))
+            instancesByBucket[bucket].insert(track.instance);
+    }
+    for (ObjectGuid const guid : BotMgr::Instance().BotGuids())
+        if (Player* bot = BotMgr::Instance().FindBot(guid); bot && bot->InBattleground())
+            recordInstance(bot->GetBattleground());
+    for (auto const& [accountId, session] : sWorld->GetAllSessions())
+        if (session && !session->IsBot() && session->GetPlayer() && session->GetPlayer()->InBattleground())
+            recordInstance(session->GetPlayer()->GetBattleground());
+
+    std::map<std::uint32_t, std::uint32_t[2]> reservedSeats;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, bool> bucketHasUnaccommodated;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> bucketsToSchedule;
+
+    for (HumanQueueGroup const& entry : groups)
+    {
+        std::pair<std::uint32_t, std::uint32_t> const bucket{ entry.listId, entry.bracket };
+        auto instItr = instancesByBucket.find(bucket);
+        if (instItr == instancesByBucket.end() || instItr->second.empty())
+        {
+            NoteMakeRoomSkip(entry.keyGuid, "reason=no-instance list=" + std::to_string(entry.listId) + " bracket=" +
+                std::to_string(entry.bracket) + " instances_seen=" + std::to_string(instancesByBucket.size()));
+            bucketHasUnaccommodated[bucket] = true;
+            continue;
+        }
+
+        BattlegroundQueueTypeId const queueId = QueueIdOf(entry.listId);
+        BattlegroundQueue& queue = sBattlegroundMgr->GetBattlegroundQueue(queueId);
+        std::uint32_t const side = TeamIndex(entry.team);
+
+        std::vector<BgInstanceRoomOption> options;
+        std::map<std::uint32_t, std::vector<BgRoomCandidate>> candidatesByInstance;
+        std::map<std::uint32_t, std::map<std::uint64_t, BgRoomCandidate>> candidateMapByInstance;
+
+        for (std::uint32_t const instanceId : instItr->second)
+        {
+            Battleground* bg = sBattlegroundMgr->GetBattleground(instanceId, queueId);
+            if (!bg || !bg->isBattleground())
+                continue;
+            if (bg->GetStatus() != STATUS_WAIT_JOIN && bg->GetStatus() != STATUS_IN_PROGRESS)
+                continue;
+
+            std::uint32_t humansTotal = 0;
+            std::vector<BgRoomCandidate>& candidates = candidatesByInstance[instanceId];
+            std::map<std::uint64_t, BgRoomCandidate>& byGuid = candidateMapByInstance[instanceId];
+            std::uint32_t evictableBots = 0;
+            std::uint32_t totalBotsOnTeam = 0;
+
+            for (auto const& [guid, data] : bg->GetPlayers())
+            {
+                if (!BotMgr::Instance().IsBot(guid))
+                {
+                    ++humansTotal;
+                    continue;
+                }
+                if (data.Team != entry.team)
+                    continue;
+                Player* bot = BotMgr::Instance().FindBot(guid);
+                auto const trackItr = s.bots.find(guid.GetCounter());
+                Track const* track = trackItr != s.bots.end() ? &trackItr->second : nullptr;
+
+                BgRoomCandidate candidate;
+                candidate.guid = guid.GetCounter();
+                candidate.freeBot = BotMgr::Instance().IsFreeBot(guid);
+                candidate.groupedWithHuman = BotGroupedWithHuman(bot, bg, track);
+                candidate.flagCarrier = BotCarriesWsgFlag(bot);
+                candidate.inCombat = bot ? bot->IsInCombat() : false;
+                candidate.leaving = track ? track->leaving : false;
+                candidate.teleporting = !bot || bot->IsBeingTeleported();
+                candidate.invitedOnly = false;
+                FillCandidateScore(bg, bot, candidate);
+                candidate.joinedAtMs = track ? track->insideSinceMs : 0;
+
+                if (candidate.freeBot && !candidate.groupedWithHuman && !candidate.leaving)
+                    ++totalBotsOnTeam;
+                if (BgCanEvictBot(candidate))
+                    ++evictableBots;
+                candidates.push_back(candidate);
+                byGuid[candidate.guid] = candidate;
+            }
+
+            // Invited bots holding seats in WAIT_JOIN or IN_PROGRESS count toward GetInvitedCount(team) before entering.
+            for (auto const& [guidCounter, track] : s.bots)
+            {
+                if (!track.invited || track.inside || track.leaving || track.instance != instanceId)
+                    continue;
+                if (byGuid.count(guidCounter))
+                    continue;
+                ObjectGuid const guid = PlayerGuidOf(guidCounter);
+                Player* bot = BotMgr::Instance().FindBot(guid);
+                GroupQueueInfo qinfo{};
+                Team const inviteTeam = queue.GetPlayerGroupInfoData(guid, &qinfo) ? qinfo.Team
+                    : (bot ? Team(bot->GetTeam()) : TEAM_OTHER);
+                if (inviteTeam != entry.team)
+                    continue;
+
+                BgRoomCandidate candidate;
+                candidate.guid = guidCounter;
+                candidate.freeBot = BotMgr::Instance().IsFreeBot(guid);
+                candidate.groupedWithHuman = BotGroupedWithHuman(bot, nullptr, &track);
+                candidate.flagCarrier = false;
+                candidate.inCombat = false;
+                candidate.leaving = track.leaving;
+                candidate.teleporting = !bot || bot->IsBeingTeleported();
+                candidate.invitedOnly = true;
+                candidate.joinedAtMs = track.invitedAtMs ? track.invitedAtMs : track.queuedAtMs;
+
+                if (candidate.freeBot && !candidate.groupedWithHuman && !candidate.leaving)
+                    ++totalBotsOnTeam;
+                if (BgCanEvictBot(candidate))
+                    ++evictableBots;
+                candidates.push_back(candidate);
+                byGuid[candidate.guid] = candidate;
+            }
+
+            std::uint32_t const taken =
+                std::max(bg->GetPlayersCountByTeam(entry.team), bg->GetInvitedCount(entry.team)) +
+                reservedSeats[instanceId][side];
+
+            BgInstanceRoomOption option;
+            option.instanceId = instanceId;
+            option.humansTotal = humansTotal;
+            option.takenOnTeam = taken;
+            option.maxPerTeam = bg->GetMaxPlayersPerTeam();
+            option.evictableBots = evictableBots;
+            option.totalBotsOnTeam = totalBotsOnTeam;
+            options.push_back(option);
+        }
+
+        BgInstancePick const pick = BgPickInstanceForTeam(options, entry.need);
+        std::string optionText;
+        for (BgInstanceRoomOption const& option : options)
+            optionText += " inst=" + std::to_string(option.instanceId) + ":taken=" + std::to_string(option.takenOnTeam) + "/" +
+                std::to_string(option.maxPerTeam) + ",evictable=" + std::to_string(option.evictableBots) + ",bots=" +
+                std::to_string(option.totalBotsOnTeam);
+        if (!pick.instanceId)
+        {
+            NoteMakeRoomSkip(entry.keyGuid, std::string("reason=") + (pick.waitForBot ? "wait-for-bot" : "no-pick") + " need=" +
+                std::to_string(entry.need) + optionText);
+            if (pick.waitForBot)
+                s.makeRoomRetry = true;
+            else
+                bucketHasUnaccommodated[bucket] = true;
+            continue;
+        }
+        if (!pick.seatsToFree)
+        {
+            reservedSeats[pick.instanceId][side] += entry.need;
+            continue;
+        }
+
+        std::vector<std::uint64_t> const victims = BgPickVictims(candidatesByInstance[pick.instanceId], pick.seatsToFree);
+        if (victims.size() != pick.seatsToFree)
+        {
+            NoteMakeRoomSkip(entry.keyGuid, "reason=victims-short need=" + std::to_string(pick.seatsToFree) + " got=" +
+                std::to_string(victims.size()) + optionText);
+            bucketHasUnaccommodated[bucket] = true;
+            continue;
+        }
+
+        auto const& byGuid = candidateMapByInstance[pick.instanceId];
+        for (std::uint64_t const victimGuid : victims)
+        {
+            ObjectGuid const guid = PlayerGuidOf(victimGuid);
+            Player* bot = BotMgr::Instance().FindBot(guid);
+            if (!bot)
+                continue;
+            auto const trackItr = s.bots.find(victimGuid);
+            Track logTrack;
+            if (trackItr != s.bots.end())
+                logTrack = trackItr->second;
+            else
+            {
+                logTrack.name = bot->GetName();
+                logTrack.listId = entry.listId;
+                logTrack.bracket = entry.bracket;
+                logTrack.instance = pick.instanceId;
+            }
+
+            auto const candItr = byGuid.find(victimGuid);
+            bool const invitedOnly = candItr != byGuid.end() && candItr->second.invitedOnly;
+            std::uint32_t const score = candItr != byGuid.end() ? BgBotScore(candItr->second) : 0;
+
+            if (invitedOnly)
+            {
+                if (!SendPort(bot, entry.listId, false))
+                    RemoveQueueSlots(bot, entry.listId, entry.bracket);
+                LogEvent("leave", logTrack, "make-room", TeamWord(entry.team), pick.instanceId);
+                TC_LOG_INFO("tortoisebots",
+                    "TortoiseBots bg: make-room declined {} invite to {} instance {} ({} team, need={})",
+                    bot->GetName(), BgMapName(entry.listId), pick.instanceId, TeamWord(entry.team), entry.need);
+            }
+            else
+            {
+                ClearBgObjective(bot);
+                bot->LeaveBattleground(true, /*withoutDeserterDebuff*/ true);
+                LogEvent("leave", logTrack, "make-room", TeamWord(entry.team), pick.instanceId);
+                TC_LOG_INFO("tortoisebots",
+                    "TortoiseBots bg: make-room removed {} from {} instance {} ({} team, score={}, need={})",
+                    bot->GetName(), BgMapName(entry.listId), pick.instanceId, TeamWord(entry.team), score, entry.need);
+            }
+            if (trackItr != s.bots.end())
+                s.bots.erase(trackItr);
+        }
+
+        reservedSeats[pick.instanceId][side] += entry.need;
+        bucketsToSchedule.insert(bucket);
+    }
+
+    for (auto const& [listId, bracket] : bucketsToSchedule)
+        sBattlegroundMgr->ScheduleQueueUpdate(0, QueueIdOf(listId), BattlegroundBracketId(bracket));
+
+    for (auto const& bucket : demandBuckets)
+        if (!bucketHasUnaccommodated[bucket])
+            s.madeRoom.insert(bucket);
+}
+
 void FillHumanQueues(std::uint32_t now)
 {
     State& s = S();
@@ -1491,6 +1874,7 @@ void FillHumanQueues(std::uint32_t now)
     }
     if (demands.empty())
     {
+        s.madeRoom.clear();
         ScheduleQueues(demands);
         return;
     }
@@ -1512,6 +1896,8 @@ void FillHumanQueues(std::uint32_t now)
 
     for (Demand const& demand : demands)
     {
+        if (s.madeRoom.count({ demand.listId, demand.bracket }) != 0)
+            continue;
         BgMapInfo const* map = BgMapByList(demand.listId);
         // The candidate is checked against the bucket the human waits in, never its own level bracket: a bot of another level
         // would otherwise be queued into its own bracket while the human's queue stayed empty.
@@ -1664,6 +2050,7 @@ void FillHumanQueues(std::uint32_t now)
         }
     }
 
+    s.madeRoom.clear();
     ScheduleQueues(demands);
 }
 
@@ -1947,6 +2334,12 @@ void LoadConfig()
     s.enabled = sConfigMgr->GetIntDefault("TortoiseBots.Bg.Enable", 1) != 0;
     s.fillHumanQueues = sConfigMgr->GetIntDefault("TortoiseBots.Bg.FillHumanQueues", 1) != 0;
     s.autonomous = sConfigMgr->GetIntDefault("TortoiseBots.Bg.Autonomous", 0) != 0;
+    s.makeRoomForPlayers = sConfigMgr->GetIntDefault("TortoiseBots.Bg.MakeRoomForPlayers", 1) != 0;
+    if (!s.makeRoomForPlayers)
+    {
+        s.makeRoomRetry = false;
+        s.madeRoom.clear();
+    }
     s.minPerTeam = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.MinPlayersPerTeam", 5), 0, 40));
     s.avMinPerTeam = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Bg.Av.MinPlayersPerTeam", 10), 0, 40));
     s.avTactics = sConfigMgr->GetIntDefault("TortoiseBots.Bg.Av.Tactics", 1) != 0;
@@ -2061,9 +2454,12 @@ bool Update(std::uint32_t diff)
     if (s.fillAccMs >= kHumanBgDemandIntervalMs)
     {
         s.fillAccMs = 0;
+        MakeRoomForPlayers(now);
         FillHumanQueues(now);
         SeedAutonomousQueues(now);
     }
+    else if (s.makeRoomRetry)
+        MakeRoomForPlayers(now);
     return true;
 }
 
@@ -2221,9 +2617,10 @@ std::vector<std::string> Status()
         maps += (maps.empty() ? "" : ",") + std::string(mapNames[i]);
     }
     lines.push_back(Trinity::StringFormat(
-        "bg: enabled={} maps={} fill={} autonomous={} min_per_team={} av_min_per_team={} max_instances={} max_bots={} max_minutes={} queued={} inside={} events={}",
-        s.enabled ? 1 : 0, maps.empty() ? "-" : maps, s.fillHumanQueues ? 1 : 0, s.autonomous ? 1 : 0, s.minPerTeam,
-        s.avMinPerTeam, s.maxInstances, s.maxBots, s.maxMinutes, queued, inside, s.events.size()));
+        "bg: enabled={} maps={} fill={} autonomous={} make_room={} min_per_team={} av_min_per_team={} max_instances={} max_bots={} max_minutes={} queued={} inside={} events={}",
+        s.enabled ? 1 : 0, maps.empty() ? "-" : maps, s.fillHumanQueues ? 1 : 0, s.autonomous ? 1 : 0,
+        s.makeRoomForPlayers ? 1 : 0, s.minPerTeam, s.avMinPerTeam, s.maxInstances, s.maxBots, s.maxMinutes, queued,
+        inside, s.events.size()));
 
     if (!BgMapDataLoaded())
         lines.push_back("bg maps: not loaded yet (the world is still starting)");

@@ -14,6 +14,7 @@ standalone by forever/tools/test_lfg_fill_policy.cpp. Each assertion fails on th
   9 the player entry is the caller's own character only (join refused without a player sender)
  10 the header names no core or legacy type, so both builds and the OFF stub can include it
  11 the role commit is `.tb role`'s: stored role, snapshots, kit rebuild, then follow of the new master
+ 12 the fill brings its own claims into the player's dungeon copy through the group-summon service, once per code logged
 """
 import pathlib
 import re
@@ -135,6 +136,22 @@ class Wiring(unittest.TestCase):
         self.assertIn("ApplyKit(ai, eff.roleSet ? eff.role : ai->GetForcedRole(), eff.roleSet);", self.orders)
         self.assertIn('ai->SetMovementStrategy("follow");', self.orders)
         self.assertIn("TortoiseBots::slice::hybrid::PlanTankOrder(", self.orders)
+
+
+    def test_claims_are_brought_into_the_players_instance(self):
+        # A claim outside its player's dungeon copy is brought in after the fill, through the same group-summon service `.bot summon`
+        # uses (requireMaster off: the fill bot is grouped, not the requester's own bot; joinDestParty claims an unowned copy).
+        self.assertIn("BringClaimsIntoPlayerInstance(entry, player);", self.service)
+        self.assertLess(self.service.index("Fill(entry, player, budget);"),
+                        self.service.index("BringClaimsIntoPlayerInstance(entry, player);"))
+        self.assertIn("RequestGroupSummon(player, bot, conditions,", self.service)
+        self.assertIn("/*requireMaster*/ false, /*joinDestParty*/ true);", self.service)
+        self.assertIn("bot->GetMapId() == player->GetMapId() && bot->GetInstanceId() == player->GetInstanceId()", self.service)
+        self.assertIn("bot->GetGroup() != group", self.service)
+        self.assertIn("conditions.cooldown = 20;", self.service)
+        # The reason is logged once per code, and a summon already on its cooldown is on its way, not a refusal.
+        self.assertIn("outcome.code != claim.bringRefusal", self.service)
+        self.assertIn('outcome.code != "on-cooldown"', self.service)
 
 
 if __name__ == "__main__":

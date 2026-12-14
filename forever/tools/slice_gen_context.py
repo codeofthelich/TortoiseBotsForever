@@ -504,7 +504,7 @@ TRAVEL_KEYS = {
               "use exit portal",
     "trigger": "",
     "value": "travel target active, travel target ready, no active travel destinations, need travel purpose, "
-             "should travel named, should leave outgrown zone, vendor trip needed, not, or",
+             "should travel named, should leave outgrown zone, vendor trip needed, not, or, riding lift",
 }
 # Trainer reserve and sell gate (TBF #302/#583): the gold a trainer visit needs and the rows it would teach now, so
 # `free money for::spells` holds the class visit's price back from every later buy and `should sell` flips when the purse is

@@ -82657,6 +82657,7 @@ int main()
     TestPatrolStandPullStepOffWalkSpendsTheRowsWait();
     TestStandLeashPurple171PackOnTheStand();
     TestStandLeashInterceptWhileTheMembersStillWait();
+    TestStandPullAwayRegroupAfterCombatInterruptedStepOff();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();

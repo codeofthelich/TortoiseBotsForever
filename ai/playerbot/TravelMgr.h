@@ -9,6 +9,7 @@
 #include "UnreachablePointPolicy.h"
 #include "TravelPointKey.h"
 #include "policy/travel/TaxiNodeZoneCache.h"
+#include "policy/travel/TbTravelPolicy.h"
 #include <unordered_set>
 
 namespace ai
@@ -223,6 +224,28 @@ namespace ai
         WorldPosition destination;
     };
 
+	class TbTravelDestination : public TemporaryTravelDestination
+	{
+	public:
+		explicit TbTravelDestination(WorldPosition destination) : TemporaryTravelDestination(destination)
+		{
+			SetExpireFast();
+			SetCooldownShort();
+		}
+
+		std::string GetTitle() const override { return "tb travel"; }
+		std::string GetShortName() const override { return "tb_travel"; }
+		bool IsActive(Player* /*bot*/, const PlayerTravelInfo& /*info*/) const override { return true; }
+		bool IsIn(const WorldPosition& pos, float radius = 0) const override
+		{
+			WorldPosition const* targetPos = const_cast<TbTravelDestination*>(this)->getPosition();
+			if (!targetPos || targetPos->GetMapId() != pos.GetMapId())
+				return false;
+			float const r = radius > 0.0f ? radius : kTbTravelArriveRadiusYd;
+			return targetPos->distance(pos) <= r;
+		}
+	};
+
 	class EntryTravelDestination : public TravelDestination
 	{
 	public:
@@ -425,6 +448,9 @@ namespace ai
 
 
 		bool IsForced() const { return forced; }
+		bool IsTbPinned() const { return tbPinned; }
+		void SetTbPinned(bool pinned) { tbPinned = pinned; }
+		void FinishTbTravel(char const* status, char const* reason = "");
 
 		bool IsConditionsActive(bool clear = false);
 		bool IsDestinationActive();
@@ -476,6 +502,7 @@ namespace ai
 		uint32 statusTime = 0;
 
 		bool forced = false;
+		bool tbPinned = false;
 		bool visitor = true;
 
 		uint32 extendRetryCount = 0;

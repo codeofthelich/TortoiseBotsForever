@@ -266,6 +266,9 @@ bool FollowAction::isUseful()
         return false;
     if (!ai->CanMove())
         return false;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
+        return false;
     // The portal-follow episode owns movement while it runs: it walks to the
     // portal, not to the master, and both would re-issue a MovePoint each tick.
     if (ai->PortalFollowActive())
@@ -798,6 +801,9 @@ bool FormationStationAction::isUseful()
         return false;
     if (!ai->CanMove())
         return false;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
+        return false;
 
     Formation* formation = AI_VALUE(Formation*, "formation");
     if (!formation)
@@ -810,6 +816,9 @@ bool FormationStationAction::isUseful()
 bool FleeToMasterAction::isUseful()
 {
     if (!ai->CanMove())
+        return false;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
         return false;
 
     if (!ai->GetGroupMaster())

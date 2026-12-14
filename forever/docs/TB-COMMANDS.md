@@ -152,7 +152,7 @@ first, and a `set` is validated for every target before the first value changes.
 | `.tb where <character>` | position, health, money, brain, strategies, target, cast-result counters |
 | `.tb go <bot> <dx> <dy>` / `.tb hop <bot> <dx> <dy>` | a bot without a master walks / is teleported that many yards east and north |
 | `.tb attack <bot>` | the spike's attack of the nearest hostile within 40 yd |
-| `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]` | test arena: moves a host bot to a free slot on GM Island, dismounts it, refills health and power, resets cooldowns and summons one to five temporary creatures in front of it (optionally at `level=`). The bot is resurrected, returned to where it stood and the slot freed when the fight ends; `[ARENA]` start and result lines go to the server log (`diag/arena/common.md`). Refuses `unknown-bot`, `no-creature`, `dead`, `in-combat`, `instance`, `busy` and `no-slot` |
+| `.tb arena <bot> <creature entry> [count 1-5] [level=<n>]` / `.tb arena <bot> dummy [seconds=60] [level=63] [fightback=0\|1]` | test arena: moves a host bot to a free slot on GM Island, dismounts it, refills health and power, resets cooldowns and summons one to five temporary creatures in front of it (optionally at `level=`). With `dummy`, summons an unkillable training dummy at raid-boss armour for its level (default `seconds=60`, `level=63`, passive unless `fightback=1`), orders the bot onto it for the duration, logs `[BENCH] result` and per-spell `[BENCH] spell` lines (`dmg`, `dps`, `share`, `casts`, `hits`, `crits`, `misses`, `mana_spent`, `mana_regen`), and sends a short summary to the GM's chat. The bot is resurrected, returned to where it stood and the slot freed when the fight ends; `[ARENA]` start and result lines go to the server log (`diag/arena/common.md`). Refuses `unknown-bot`, `no-creature`, `dead`, `in-combat`, `instance`, `busy` and `no-slot` |
 | `.tb lootnear <bot>` | test helper: the bot takes every item it may take from dead creatures within 10 yd through the core's `Player::StoreLootItem` (the item-loot path and its hooks, without the engine) |
 | `.tb enter <character> <map id>` | what `Map::PlayerCannotEnter` says; a free bot is also refused (`map-cap`) once its map holds its kind's `TortoiseBots.Free.MaxPerMap` cap (dungeon 5, raids 10/20/40) |
 | `.tb cast <bot> <spell id>` | the core's own cast on the sender's target |
@@ -464,8 +464,8 @@ instance-end count=1 records=1 verb=reset leader=Mtank instances=1 ok=1 failed=0
 is on the map) or `locked` (a boss was killed: the lock stays); otherwise the core is called and the outcome is READ: a successful reset makes the group forget the instance, so records `reset map= inst= status=ok|failed`, end `verb=reset leader= instances= ok= failed=`. After an `ok`, the next entry opens a FRESH instance (a new map object: every creature alive again, a new script); its `inst` can be the same number, because the core hands out the lowest free id again (`MapManager::GenerateInstanceId`, `_freeInstanceIds`) once the reset instance is unloaded.
 
 ### `.tb tele <character> to <character> [revive]` and `.tb tele <bot|party [leader]> <map> <x> <y> <z> [o] [revive] [#token]`
-Test setup (`tag=SETUP`; `tag=PRACTICE` with `revive`). Refused: `bad-target` (the same character), `teleporting`, `in-combat` (either), `dead` (the target, or the source without `revive`), `not-allowed` (not a host bot / the sender's own character), `already-on-map` (the source stands in ANOTHER instance of the target's map:
-the core aborts an entry check for a player on that map, so it is refused first), `not-in-group` (into an instance: a non-GM must be in the target's party; a GM may join any instance), the entry refusals of `.tb enter`, `teleport-refused`. Into an instance the source joins the TARGET's instance (the same instance id), through the public
+Test setup (`tag=SETUP`; `tag=PRACTICE` with `revive`). Refused: `bad-target` (the same character), `teleporting`, `in-flight` (`<character> to <character>` only, shared with `.bot summon`), `in-combat` (either), `dead` (the target, or the source without `revive`), `not-allowed` (not a host bot / the sender's own character), `already-on-map` (the source stands in ANOTHER instance of the target's map:
+the core aborts an entry check for a player on that map, so it is refused first), `not-in-group` (into an instance: a non-GM must be in the target's party; a GM may join any instance), the entry refusals of `.tb enter`, `teleport-refused`. On the coordinate form, any active taxi flight or movement is cleared cleanly before `Player::TeleportTo` (`CleanupAfterTaxiFlight`, taxi flags/path cleared, motion master reset to idle, active spline stopped, without triggering `FlightPathMovementGenerator::DoFinalize`'s teleport to the old flight destination) so the bot stands at the target. Into an instance the source joins the TARGET's instance (the same instance id), through the public
 `Player::TeleportTo(location, options, instanceId)`; that is how the commander (GM, not in the party) enters the tank's instance. With `revive` a dead source is raised at the teleport (`TELE_REVIVE_AT_TELEPORT`) and marked `practice`. `started` means the core began the teleport; where it ended is in the bot's `entered=`/`block=`.
 ```
 tele-begin #t3
@@ -474,6 +474,19 @@ tele-end count=1 records=1 target=Mcmd bots=1 started=1 refused=0 #t3
 tele-begin #tx
 tele bot=Mcmd to=Mtank status=refused code=already-on-map msg=Mcmd%20stands%20in%20another%20instance%20of%20that%20map%3A%20it%20must%20leave%20it%20first%20%28the%20core%20aborts%20an%20entry%20check%20for%20a%20player%20on%20that%20map%29 #tx
 tele-end count=1 records=1 target=Mcmd bots=1 started=0 refused=1 #tx
+```
+
+### `.tb travel <bot|party [leader]> <map> <x> <y> <z> [#token]` and `.tb travel <bot|party [leader]> stop [#token]`
+GM/console command that pins a real `TravelTarget` at `(map, x, y, z)` using the travel engine (`MoveToTravelTargetAction`, lifts, boats/zeppelins, and `TravelNodeMap` cross-map routes) instead of teleporting. The destination remains pinned until arrival within 5.0 yd in 3D off any transport, or until `stop`, death, unreachable drop, AI reset, or logout. While pinned, autonomous travel picks, RPG errands, follow/stay/guard/formation moves, guild orders, rescue teleports, walk shortcut teleports, and host catch-up teleports stand down; if `"travel"` was not active on the bot, it is lent for the trip and removed when the trip ends. Each lifecycle transition logs a `TbTravel` row in `bot_events.csv` (`started`, `arrived`, `given-up` with rounded distance in `info2` and reason in `info3`).
+
+Refused per bot (`status=refused`): `not-a-bot`, `no-engine`, `dead`, `teleporting`, `in-flight`, `no-route` (different map with no `TravelNodeMap` route), `no-ground` (no ground within 50 yd below `z + 3`), `not-traveling` (for `stop`); or command-level `error` for `bad-id` (unknown map), `bad-argument` (invalid coordinates), `missing-target`, `missing-argument`, `unexpected-argument`, or `not-a-bot` / `no-such-player`.
+```
+travel-begin #tr1
+travel bot=Mtank status=started map=0 pos=-8833.00,628.00,94.00 distance=120 #tr1
+travel-end count=1 records=1 target=Mtank bots=1 started=1 refused=0 #tr1
+travel-begin #tr2
+travel bot=Mtank status=stopped distance=45 #tr2
+travel-end count=1 records=1 target=Mtank bots=1 stopped=1 refused=0 #tr2
 ```
 
 ### `.tb revive <bot|party [leader]> [#token]`   (PRACTICE)
@@ -1026,7 +1039,7 @@ The config line, the loaded maps, one line per instance holding bots, one line p
 node it answers (`-` for WSG and for a start or garrison step), next to `move_age` so a live run can see whether the node a bot
 walks after keeps changing.
 ```
-bg: enabled=1 maps=wsg,ab,av,random fill=1 autonomous=0 min_per_team=5 av_min_per_team=10 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
+bg: enabled=1 maps=wsg,ab,av,random fill=1 autonomous=0 make_room=1 min_per_team=5 av_min_per_team=10 max_instances=2 max_bots=50 max_minutes=45 queued=6 inside=9 events=15
 bg maps: wsg map=489 list=2 enabled=1 stands=2 ab map=529 list=3 enabled=1 nodes=5 av map=30 list=1 enabled=1 nodes=15 random list=32 map=529 enabled=1 maps=489,529,30
 bg instance=3 list=2 map=wsg status=wait-join score=0-0 alliance=1h+5b horde=0h+6b
 bg bot=Mwarrior role=- objective=- map=wsg instance=3 team=alliance alive=1 move_age=2s why=- node=-
@@ -1046,7 +1059,7 @@ new arrived); a `since` below `oldest=` means the ring dropped events instead of
 `why=`: `match-over`, `max-minutes`, `master-gone`, `declined`, `ineligible` (`bound`/`run`/`left-pool`), `no-human`, `queue-timeout`,
 `unfillable` (the pool cannot reach the map's minimum per side), `max-bots` (the whole shortfall does not fit under
 `TortoiseBots.Bg.MaxBots`), `map-off` (the map was removed from the config and its queue slots
-drained), `logout`, `out`, `queue-end`, `port-failed:N`),
+drained), `make-room` (a free bot left or declined to make room for waiting real players), `logout`, `out`, `queue-end`, `port-failed:N`),
 and the later rounds' `role`, `objective`, `flag-pick|drop|return|capture`, `node assault|defend|occupied`, `fallback`.
 ```
 bg event seq=15 t=214 kind=queue bot=Mwarrior map=wsg team=alliance instance=0 flag=- node=- why=
@@ -1250,6 +1263,7 @@ Server-side diagnostics:
   `AiPlayerbot.CastEventWindowSeconds` (default 60), holding the number of casts the core accepted. A stance or form
   the bot already wears when its engine starts, or one the core casts for it, is counted too, so forms show in the
   report; removing a form is not a cast and is not counted. `tools/cast_coverage.py` counts them per class and spec.
+* `[REACTION] gcd` lines — with `AiPlayerbot.ReactionMetrics = 1`, logs one line per minute per active role (`tank`, `healer`, `dps`) to `tortoisebots` with `n`, `mean`, `max` and latency buckets (`b50`, `b100`, `b150`, `b250`, `b500`, `gt500` ms), counting out-of-combat and nothing-castable turns apart (`nocast`, `ooc`, `long`).
 
 ## Add-on hint (#46)
 
