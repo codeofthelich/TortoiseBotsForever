@@ -16869,6 +16869,22 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
     }
 }
 
+// The leash goes: everything it was armed with (the clocks, the release, the pack's read) with it.
+inline void StandLeashDrop(Run& r)
+{
+    r.standLeashOn = false;
+    r.standLeashFightMs = 0;
+    r.standLeashFought = false;
+    r.standLeashWaitMs = 0;
+    r.standLeashRoamMs = 0;
+    r.standLeashAwayMs = 0;
+    r.standLeashReleased = false;
+    r.standLeashArrived = false;
+    r.standLeashHpSum = 0;
+    r.standLeashHpKnown = false;
+    r.standLeashProgress.clear();
+}
+
 // Every running tick (the leash belongs to the ONE fight it was armed for): let go off its step, with the lead bot dead
 // or more than ai::kStandPullTankRoamYd off the stand (that fight is no longer at the stand), at the end of the fight (the party
 // in combat once, then out of it), or when no fight came kPullNoFightMs after the pull. A later fight of the step (a
@@ -16878,20 +16894,7 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     if (!r.standLeashOn)
         return;
-    auto drop = [&]()
-    {
-        r.standLeashOn = false;
-        r.standLeashFightMs = 0;
-        r.standLeashFought = false;
-        r.standLeashWaitMs = 0;
-        r.standLeashRoamMs = 0;
-        r.standLeashAwayMs = 0;
-        r.standLeashReleased = false;
-        r.standLeashArrived = false;
-        r.standLeashHpSum = 0;
-        r.standLeashHpKnown = false;
-        r.standLeashProgress.clear();
-    };
+    auto drop = [&r]() { StandLeashDrop(r); };
     // The lead bot's own shot walk takes it off the stand (DME 12-08 seq 25: 11.9 yd) and its fight is still the stand's: only
     // a lead bot dragged past ai::kStandPullTankRoamYd ends the leash (before r5: kHoldReturnYd, 8 yd, which the shot walk passed),
     // and not for its own pullback run: that walks it out to the unit (dme-10b seq 25: 34.5 yd, back inside the edge in 9 s) and
@@ -16918,6 +16921,54 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
         r.standLeashFought = true;
         r.standLeashFightMs += dt;
         StandLeashAwayTick(r, f, dt);
+        return;
+    }
+    if (r.standLeashFought)
+    {
+        drop(); // the fight it was armed for is over
+        return;
+    }
+    r.standLeashWaitMs += dt;
+    if (r.standLeashWaitMs > kPullNoFightMs)
+        drop();
+}
+
+// Every paused tick (the run's own tick does not decide, the party's fight goes on): a paused run keeps the stand fight's leash
+// only while that fight lasts. The running tick's clocks never end it here, so this reads the same live facts the caller already
+// has (the lead bot, the party's combat) and ends it exactly as StandLeashTick would: the lead bot dead or past its roam grace, the
+// fight over (out of combat after it fought), or no fight at all kPullNoFightMs after the pull. A later fight inherits nothing:
+// the leash is one fight's, and a paused run that keeps it would hold the members for good (a pause before the fight leaves
+// StandPullTankHolds treating the tank as active for ever).
+inline void StandLeashPausedTick(Run& r, bool leadAlive, float leadX, float leadY, float leadZ, bool anyInCombat,
+    std::uint32_t dt)
+{
+    if (!r.standLeashOn)
+        return;
+    auto drop = [&r]() { StandLeashDrop(r); };
+    if (r.standLeashStep != r.step || !leadAlive)
+    {
+        drop();
+        return;
+    }
+    if (ai::PlanDistance(leadX, leadY, leadZ, r.standLeashX, r.standLeashY, r.standLeashZ) > ai::kStandPullTankRoamYd)
+    {
+        r.standLeashRoamMs += dt;
+        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs &&
+            !(r.standHoldReleased && r.standHoldEmergency && r.standHoldStep == r.standLeashStep))
+        {
+            drop();
+            return;
+        }
+    }
+    else
+        r.standLeashRoamMs = 0;
+    if (anyInCombat)
+    {
+        // The fight's clock and its pre-fight wait go on: the pull window and the melee edge stand where they stood when the run
+        // paused (the give-up's clock does not: no damage read here, so its release stands as the last tick read it).
+        r.standLeashFought = true;
+        r.standLeashFightMs += dt;
+        r.standLeashWaitMs = 0;
         return;
     }
     if (r.standLeashFought)

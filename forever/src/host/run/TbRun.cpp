@@ -115,11 +115,11 @@ std::vector<PendingInterruptNote>& PendingInterruptNotes()
 }
 
 // The tank's stand-pull hold that its give-up cannot free (NoteStandPullHold): same map-thread-only append, drained by the world
-// tick into a pause of the tank's run.
+// tick onto the tank's run. It names the unit the hold was read for; its distance is read again where the report is decided.
 struct PendingStandPullHoldNote
 {
     ObjectGuid tank;
-    float yd = 0.0f;
+    ObjectGuid target;
 };
 
 std::mutex& StandPullHoldNoteMutex()
@@ -2062,6 +2062,45 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
     return false;
 }
 
+// The tank's reach queued a stand-hold stall between ticks (NoteStandPullHold); this reads it on the run's own tick, after the
+// policy refreshed the leash's clocks with the tick's own damage and engaged units. A report decides nothing unless it still
+// describes this fight: the hold stood and is released (a unit that came within the chase edge, or damage since, resets the leash's
+// give-up), the step and its pass are the ones it was queued for, the party is in the fight, and the unit is alive, still past the
+// chase edge and still outside the tank's own reach. Its distance is read now, not carried: that is the pause's number.
+bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)
+{
+    RunRec::StandHoldStallReport const report = rec.standHoldStall;
+    rec.standHoldStall = RunRec::StandHoldStallReport();
+    if (!report.read || IsPlayerLed(rec))
+        return false;
+    DungeonRun::Run& run = rec.run;
+    if (run.state != DungeonRun::State::Running || report.step != run.step || report.stepPass != run.stepPass)
+        return false;
+    if (!facts.anyInCombat)
+        return false;
+    ai::StandPullLeash const leash = DungeonRun::StandLeashFor(run);
+    if (!leash.on)
+        return false;
+    Player* const lead = InWorld(rec.leader);
+    if (!lead)
+        return false;
+    Unit* const target = report.target.IsEmpty() ? nullptr : ObjectAccessor::GetUnit(*lead, report.target);
+    if (!target || !target->IsAlive() || !target->IsInWorld())
+        return false;
+    Player* const tank = report.tank == lead->GetGUID() ? lead : ObjectAccessor::GetPlayer(*lead, report.tank);
+    if (!tank || !tank->IsInWorld() || !tank->IsAlive())
+        return false;
+    float const fromStand = ai::StandPullLeashDistance(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+        leash.x, leash.y, leash.z);
+    float const fromTank = ai::StandPullLeashDistance(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
+        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+    if (!ai::StandPullHoldStallStill(leash, true, fromStand, fromTank, sPlayerbotAIConfig.meleeDistance))
+        return false;
+    DungeonRun::Pause(run, "held: target stands by an idle pack (" + std::to_string(static_cast<int>(fromStand + 0.5f)) +
+        " yd off the stand). Pull it away from the pack, then .bot run resume");
+    return true;
+}
+
 // ---- one second of one run ----
 void TickRun(RunRec& rec, uint32 nowMs)
 {
@@ -2182,6 +2221,13 @@ void TickRun(RunRec& rec, uint32 nowMs)
         if (run.losPhase != DungeonRun::LosPullPhase::Watch)
             DungeonRun::EndLosPull(run);
         h3::ReleaseLosPullHold(rec.runId);
+        // The party's fight goes on while the run waits: the stand fight's leash ends with it, on the same live reads the running
+        // tick's StandLeashTick uses. The policy tick does not run while paused, so nothing else would ever end it, and a later
+        // fight of the step inherited the old stand (and its zero fight clock kept the tank "fighting" for good). An unreadable
+        // lead bot (between maps, mid-teleport) advances nothing: the next tick reads it.
+        if (lead && lead->IsInWorld() && !lead->IsBeingTeleported())
+            DungeonRun::StandLeashPausedTick(run, lead->IsAlive(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
+                PartyInCombat(rec), dt);
         // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
         // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
         rec.reviveStuck.clear();
@@ -2367,6 +2413,13 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    // The tank's reach queued a stand-hold stall between ticks: read here, on the tick that just refreshed the leash's clocks
+    // with its own damage and engaged units. The tick's order is not sent: the run pauses instead.
+    if (ActOnStandPullHoldStall(rec, facts))
+    {
+        Observe(rec, nowMs, &facts);
+        return;
+    }
     // The policy records the units this tick's fight took and the pack its pull took as it decides (Run::stepOwnFought,
     // Run::joinerPack); the map threads' chase veto reads those records as full guids, so they are published here again,
     // after the only writer that adds to them.
@@ -2950,9 +3003,11 @@ void DrainInterruptNotes()
     }
 }
 
-// The world-tick half of NoteStandPullHold: the tank's stalled hold pauses its run here, on the thread that owns the table. A
-// note that arrives after the fight let go (the leash is off), with the run paused already or with the tank out of the run changes
-// nothing: the pause it asked for is not owed then.
+// The world-tick half of NoteStandPullHold: the report goes onto the tank's run here, on the thread that owns the table, and the
+// run's own tick decides it AFTER the policy refreshed the leash's clocks (ActOnStandPullHoldStall) with that tick's damage and
+// engaged units. Pausing here read the fight as it stood before the refresh, so a unit that came or was hurt in between paused the
+// run anyway. A note that arrives after the fight let go (the leash is off), with the run paused already or with the tank out of the
+// run changes nothing: the pause it asked for is not owed then.
 void DrainStandPullHoldNotes()
 {
     std::vector<PendingStandPullHoldNote> notes;
@@ -2969,9 +3024,13 @@ void DrainStandPullHoldNotes()
                 continue;
             if (rec->leader != note.tank && !rec->bound.count(note.tank))
                 continue;
-            DungeonRun::Pause(rec->run, "held: target stands by an idle pack (" +
-                std::to_string(static_cast<int>(note.yd + 0.5f)) +
-                " yd off the stand). Pull it away from the pack, then .bot run resume");
+            // The step is stamped at the drain: the world tick and the map threads that queued the note share it, and the step the
+            // run tick may advance afterwards is another fight's.
+            rec->standHoldStall.read = true;
+            rec->standHoldStall.tank = note.tank;
+            rec->standHoldStall.target = note.target;
+            rec->standHoldStall.step = rec->run.step;
+            rec->standHoldStall.stepPass = rec->run.stepPass;
             break;
         }
     }
@@ -4364,9 +4423,9 @@ void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)
     notes.push_back(note);
 }
 
-void NoteStandPullHold(Player* tank, float yd)
+void NoteStandPullHold(Player* tank, Unit* target)
 {
-    if (!tank)
+    if (!tank || !target)
         return;
     std::lock_guard<std::mutex> lock(StandPullHoldNoteMutex());
     std::vector<PendingStandPullHoldNote>& notes = PendingStandPullHoldNotes();
@@ -4376,7 +4435,7 @@ void NoteStandPullHold(Player* tank, float yd)
         return;
     PendingStandPullHoldNote note;
     note.tank = tank->GetGUID();
-    note.yd = yd;
+    note.target = target->GetGUID();
     notes.push_back(note);
 }
 }

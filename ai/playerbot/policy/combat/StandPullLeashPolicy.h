@@ -678,6 +678,16 @@ namespace ai
         return StandPullReach::EdgeMove;
     }
 
+    // The release's hold on a chase ALREADY under way, for the per-tick supervision: StandPullLeashReach holds a new reach to a unit
+    // an idle pack wakes while a release suspends the members, but a chase begun before the release is asked no more once the
+    // member stands in its target's range (the reach has nothing to walk to), so the supervision reads that chase itself. True: the
+    // caller ends the member's chase of this unit (nothing else is stopped); every other suspension (the lead bot's roam, a sight
+    // pull) frees the member as before, and a tank dead or out of the fight frees it too.
+    inline bool StandPullReleaseChaseHeld(StandPullLeash const& l, bool tankFighting, bool melee, bool targetNearIdlePack)
+    {
+        return l.on && tankFighting && l.membersSuspended && l.suspendedByRelease && melee && targetNearIdlePack;
+    }
+
     // The tank's reach toward a hostile in the leash's fight (#949 dme-9: the tank walked 13.5 yd off the stand toward the pulled
     // treant at both stands and fought there, 12 yd off at the second; dme-10b: the 10 s hold ended and the tank walked 22.6 yd
     // out, 17.5 yd at seq 25). The tank is no member to walk back, and it must pick up what hits another member, but a unit
@@ -737,6 +747,26 @@ namespace ai
         if (l.giveUpMs < kStandPullTankGiveUpMs)
             return false;
         yd = target;
+        return true;
+    }
+
+    // The same stall read again on the run's own tick, for a report the tank's reach queued between ticks (the host's queue): the
+    // report carries the fight it saw, and the tick has just refreshed the leash's clocks with its own damage and engaged reads
+    // (DungeonRun::StandLeashTick). The hold has to stand and be released (a unit that came within the chase edge or damage since
+    // resets l.giveUpMs, and a release that ended clears l.tankReleased), the unit has to be alive, still past the chase edge and
+    // still outside the tank's reach (`reachYd`: the core's own reach is not asked for a unit the tank fights where it stands).
+    // False: the fight moved since the report and it describes nothing now, never a pause.
+    inline bool StandPullHoldStallStill(StandPullLeash const& l, bool targetAlive, float targetFromStandYd,
+        float tankToTargetYd, float reachYd)
+    {
+        if (!l.on || !l.tankReleased || l.giveUpMs < kStandPullTankGiveUpMs)
+            return false;
+        if (!targetAlive)
+            return false;
+        if (targetFromStandYd <= kStandPullChaseYd)
+            return false;
+        if (tankToTargetYd <= reachYd)
+            return false;
         return true;
     }
 

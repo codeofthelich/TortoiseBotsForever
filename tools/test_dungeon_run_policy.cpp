@@ -52506,6 +52506,133 @@ static void TestStandLeashReleaseSuspensionKeepsTheMeleeMember()
     CHECK(ai::StandPullLeashReach(roamed, rogue, wx, wy, wz) == ai::StandPullReach::Free);
 }
 
+// FU/snare-target round 5 (r4 review high 2): the release's hold reached a NEW reach only. A chase begun before the release is
+// never asked again once the member stands in its unit's range (its reach has nothing out of range to walk to), so the per-tick
+// supervision reads that chase itself: a melee member's chased unit standing inside an idle pack's waking range ends it, exactly
+// where StandPullLeashReach would hold a new walk. The roam and a sight pull free the member, and a tank dead or out of the fight
+// frees it too.
+static void TestStandLeashReleaseEndsTheMeleeChaseUnderWay()
+{
+    ai::StandPullLeash l;
+    l.on = true;
+    CHECK(!ai::StandPullReleaseChaseHeld(l, true, true, true)); // no suspension: the member moves as before
+    l.membersSuspended = true;
+    CHECK(!ai::StandPullReleaseChaseHeld(l, true, true, true)); // the lead bot's roam, a sight pull: every member free
+    l.suspendedByRelease = true;
+    CHECK(ai::StandPullReleaseChaseHeld(l, true, true, true));
+    CHECK(!ai::StandPullReleaseChaseHeld(l, false, true, true));  // the tank dead or out of the fight
+    CHECK(!ai::StandPullReleaseChaseHeld(l, true, false, true));  // a caster shoots it from the edge
+    CHECK(!ai::StandPullReleaseChaseHeld(l, true, true, false));  // the unit stands clear of every idle pack
+    l.on = false;
+    CHECK(!ai::StandPullReleaseChaseHeld(l, true, true, true));
+    // The reach this mirrors on the same facts: the new walk is held, and Free for the caster.
+    l.on = true;
+    ai::StandPullReachFacts rogue;
+    rogue.melee = true;
+    rogue.tankFighting = true;
+    rogue.bx = l.x;
+    rogue.by = l.y;
+    rogue.bz = l.z;
+    rogue.tx = l.x + 30.0f; // past the chase edge, by an idle pack
+    rogue.ty = l.y;
+    rogue.tz = l.z;
+    rogue.reachYd = 5.0f;
+    rogue.targetHitsParty = true;
+    rogue.targetNearIdlePack = true;
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    CHECK(ai::StandPullLeashReach(l, rogue, wx, wy, wz) == ai::StandPullReach::Hold);
+    rogue.melee = false;
+    rogue.reachYd = 30.0f;
+    CHECK(ai::StandPullLeashReach(l, rogue, wx, wy, wz) == ai::StandPullReach::Free);
+}
+
+// FU/snare-target round 5 (r4 review high 1): a paused run's party keeps fighting, and the policy tick does not run, so nothing ended
+// the stand fight's leash: it outlived its fight for ever, a later fight of the step inherited the old stand, and a pause before the
+// fight left StandPullTankHolds treating the tank as active outside combat. The paused tick reads the same live facts the running
+// tick does (the lead bot, the party's combat) and ends it as that tick would.
+static void TestStandLeashPausedTickEndsTheLeashWithItsFight()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    Pause(r, "held: target stands by an idle pack (30 yd off the stand). Pull it away from the pack, then .bot run resume");
+    CHECK(r.state == State::Paused && StandLeashFor(r).on);
+    float const sx = r.standLeashX, sy = r.standLeashY, sz = r.standLeashZ;
+    // The fight goes on while the run waits: the leash and its clock do (the pull window and the melee edge read them).
+    for (int i = 0; i < 4; ++i)
+        StandLeashPausedTick(r, true, sx, sy, sz, true, kTickMs);
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).fightMs == 4 * kTickMs);
+    // The fight ends (the party out of combat): the leash goes with it, and a second fight while paused inherits nothing.
+    StandLeashPausedTick(r, true, sx, sy, sz, false, kTickMs);
+    CHECK(!StandLeashFor(r).on);
+    StandLeashPausedTick(r, true, sx, sy, sz, true, kTickMs);
+    CHECK(!StandLeashFor(r).on && r.step == 1);
+    // Paused before the fight: no fight came within kPullNoFightMs, the running tick's own rule.
+    Run early = Start(&plan, 1);
+    CHECK(Tick(early, f) == "pullback 9");
+    Pause(early, "paused by hand");
+    CHECK(StandLeashFor(early).on);
+    for (std::uint32_t ms = 0; ms <= kPullNoFightMs && StandLeashFor(early).on; ms += kTickMs)
+        StandLeashPausedTick(early, true, sx, sy, sz, false, kTickMs);
+    CHECK(!StandLeashFor(early).on);
+    // The lead bot dead, or dragged past its roam grace (its own pullback run of the grace is no roam), or another step: let go.
+    Run dead = Start(&plan, 1);
+    CHECK(Tick(dead, f) == "pullback 9");
+    Pause(dead, "paused by hand");
+    StandLeashPausedTick(dead, false, sx, sy, sz, true, kTickMs);
+    CHECK(!StandLeashFor(dead).on);
+    Run roam = Start(&plan, 1);
+    CHECK(Tick(roam, f) == "pullback 9");
+    Pause(roam, "paused by hand");
+    for (std::uint32_t ms = 0; ms + kTickMs < ai::kStandPullRoamGraceMs; ms += kTickMs)
+        StandLeashPausedTick(roam, true, sx + ai::kStandPullTankRoamYd + 1.0f, sy, sz, true, kTickMs);
+    CHECK(StandLeashFor(roam).on);
+    StandLeashPausedTick(roam, true, sx, sy, sz, true, kTickMs); // back inside the edge: the grace starts over
+    for (std::uint32_t ms = 0; ms + kTickMs < ai::kStandPullRoamGraceMs; ms += kTickMs)
+        StandLeashPausedTick(roam, true, sx + ai::kStandPullTankRoamYd + 1.0f, sy, sz, true, kTickMs);
+    CHECK(StandLeashFor(roam).on);
+    for (std::uint32_t ms = 0; ms <= 2 * kTickMs; ms += kTickMs)
+        StandLeashPausedTick(roam, true, sx + ai::kStandPullTankRoamYd + 1.0f, sy, sz, true, kTickMs);
+    CHECK(!StandLeashFor(roam).on);
+    Run moved = Start(&plan, 1);
+    CHECK(Tick(moved, f) == "pullback 9");
+    Pause(moved, "paused by hand");
+    moved.step = 2;
+    StandLeashPausedTick(moved, true, sx, sy, sz, true, kTickMs);
+    CHECK(!StandLeashFor(moved).on);
+}
+
+// FU/snare-target round 5 (r4 review high 3): the stall report was acted on by the world-tick queue, before the run's tick refreshed
+// the combat evidence (damage, engaged units). Read again on the tick that refreshed the leash's clocks, the report decides nothing
+// once the fight has moved: a unit that came, damage since, a dead unit, a tank in reach, or a hold that ended.
+static void TestStandPullQueuedStallIsReadOnTheTicksEvidence()
+{
+    ai::StandPullLeash l;
+    l.on = true;
+    l.tankReleased = true;
+    l.giveUpMs = ai::kStandPullTankGiveUpMs;
+    // 25 yd off the stand, the tank 25 yd from it, its melee reach 1.5 yd (AiPlayerbot.MeleeDistance): the stall the reach reported.
+    CHECK(ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    // Damage since the tick's refresh reset the give-up's clock: the fight moves although the tank is held.
+    l.giveUpMs = ai::kStandPullTankGiveUpMs - kTickMs;
+    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    l.giveUpMs = ai::kStandPullTankGiveUpMs;
+    // The hold ended: no give-up release, or the leash itself went.
+    l.tankReleased = false;
+    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    l.tankReleased = true;
+    l.on = false;
+    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 25.0f, 1.5f));
+    l.on = true;
+    // The unit died or left, came to the stand, or the tank now fights it where it stands: the held walk is gone with it.
+    CHECK(!ai::StandPullHoldStallStill(l, false, 25.0f, 25.0f, 1.5f));
+    CHECK(!ai::StandPullHoldStallStill(l, true, ai::kStandPullChaseYd, 25.0f, 1.5f));
+    CHECK(!ai::StandPullHoldStallStill(l, true, 25.0f, 1.4f, 1.5f));
+    CHECK(ai::StandPullHoldStallStill(l, true, 25.0f, 3.0f, 1.5f));
+}
+
 // #945: the member's reach under the leash (StandPullLeashReach), the stand at the origin, the room east (+x).
 static ai::StandPullReach LeashReach(const ai::StandPullLeash& l, bool melee, float bx, float tx, float reach,
     bool hitsParty = false, bool tanksTarget = false, bool tankFighting = true, float* wx = nullptr)
@@ -78470,6 +78597,9 @@ int main()
     TestStandPullLeashKeepsTheFightOnTheStand();
     TestStandLeashPauseKeepsTheFightsLeash();
     TestStandLeashReleaseSuspensionKeepsTheMeleeMember();
+    TestStandLeashReleaseEndsTheMeleeChaseUnderWay();
+    TestStandLeashPausedTickEndsTheLeashWithItsFight();
+    TestStandPullQueuedStallIsReadOnTheTicksEvidence();
     TestStandPullLeashReach();
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();

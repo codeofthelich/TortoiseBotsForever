@@ -649,11 +649,15 @@ Neither the tank nor a melee member walks to a unit that stands inside an idle p
 level, plus the walking bot's own melee reach, at least 1 yd), at any distance from the stand: the walk would wake the pack beside it. The tank holds and lets the
 pack come to the stand, whatever the unit does, and its taunt, its target switch and its shot still run; a ranged member is unchanged, it shoots from the
 stand's edge, and a melee member fights a unit that already stands in its reach. The tank's hold outlasts its 20 s give-up here (the give-up frees it only where
-the hold is not the idle pack's), and a melee member stays with the tank then instead of following the unit out alone. When the give-up has fired and
+the hold is not the idle pack's), and a melee member stays with the tank then instead of following the unit out alone, and a chase the member already began
+ends there too once its unit stands inside an idle pack's waking range. When the give-up has fired and
 the hold still stands the run pauses instead of standing silent under fire: `held: target stands by an idle pack (N yd off the stand). Pull it away from the pack,
 then .bot run resume`, N the unit's distance from the stand. Only a stalled hold pauses: a unit inside the tank's own reach is fought where it stands, and a pack
-the party has hurt since the give-up is a fight that is going on (a patrol wandering near it included), never a stall. The pause stops the run, not the fight:
-the party keeps the stand's leash until that fight ends, so nobody walks to the unit or wakes the pack while the operator resumes. Sunken Temple step 2930: the
+the party has hurt since the give-up is a fight that is going on (a patrol wandering near it included), never a stall. The run reads the stall on its own tick,
+after that tick refreshed the fight's evidence, so a unit that has since come to the stand, been hurt or died pauses nothing. The pause stops the run, not the fight:
+the party keeps the stand's leash until that fight ends, so nobody walks to the unit or wakes the pack while the operator resumes; a fight that ends while the
+run is paused takes the leash with it (the paused run's tick ends it exactly as a running one does), so a later fight of the step is not held to the old stand.
+Sunken Temple step 2930: the
 pulled High Priest held at range and ran for help, 12.6 yd from the
 next pack, and the tank and the rogue walked the whole way to it; the same rows with the unit met 20.9 yd from that pack played out without a death.
 
