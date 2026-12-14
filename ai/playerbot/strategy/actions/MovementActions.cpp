@@ -60,6 +60,7 @@
 // The stored route only says where to go: the dispatch replays the leg over
 // the live navmesh and walks the mesh's answer (RouteReplayPolicy.h).
 #include "playerbot/RouteReplayPolicy.h"
+#include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
 #include "playerbot/MagmaHazardPolicy.h"
 // The shared checked step's verdict (WalkChecked below).
 #include "playerbot/LandWalkPolicy.h"
@@ -1445,6 +1446,25 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             airSurface = surface;
         return airborne;
     });
+    // A stored stretch down (or up) a lift shaft is no walk: stop at its edge, the lift
+    // logic (MoveToTravelTargetAction::TryMesaLift) or a re-route takes it from there.
+    bool const shaftCheck = !bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() && !bot->IsInWater() &&
+        !bot->IsUnderWater() && !bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+    std::size_t const shaftAt = !shaftCheck ? path.size() : ai::FirstShaftIndex(path.size(), [&](std::size_t i, float& x, float& y, float& z)
+        { x = path[i].getX(); y = path[i].getY(); z = path[i].getZ(); });
+    if (shaftAt < path.size())
+    {
+        TB_LOG_DETAIL("TortoiseBots: %s: move dispatch stops at a shaft (%.1f %.1f %.1f -> %.1f; walking %u of %u)",
+            bot->GetName().c_str(), path[shaftAt - 1].getX(), path[shaftAt - 1].getY(), path[shaftAt - 1].getZ(),
+            path[shaftAt].getZ(), static_cast<uint32>(shaftAt), static_cast<uint32>(path.size()));
+        path.resize(shaftAt);
+        if (path.size() < 2)
+        {
+            replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
+            dispatchMove.setPath(TravelPath());
+            return false;
+        }
+    }
     if (airAt < path.size())
     {
         TB_LOG_DETAIL("TortoiseBots: %s: move dispatch bypasses a point in the air (%.1f %.1f "
@@ -2572,7 +2592,9 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     }
 
     // A guarded support walk never stands in for itself with a hop: the naive teleport skips every segment the guard read.
-    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove && !supportWalkRouteGuard)
+    TravelTarget* tbTarget = AI_VALUE(TravelTarget*, "travel target");
+    bool const suppressShortcutTeleport = tbTarget && ai::TbTravelSuppressesShortcutTeleport(tbTarget->IsTbPinned());
+    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove && !supportWalkRouteGuard && !suppressShortcutTeleport)
     {
         WorldPosition teleportPosition = movePath.GetBack();
         // Only skip the walk animation via a hard teleport if nobody is
@@ -3019,6 +3041,18 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
 bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, const char* castCancelSite, bool supportWalkRouteGuard)
 {
     TortoiseBots::perfguard::ScopedStep perfWork("movement");
+    // A point on the other level of a lift place (the Undercity floor under the Ruins, a mesa
+    // top) is reached by lift, whatever moves the bot there (rpg, grind, loot, travel): a plain
+    // walk followed the mesh down the shaft. The lift's own walk to its stop stays on one level.
+    static thread_local bool inLiftDetour = false;
+    if (!inLiftDetour && !bot->GetTransport() && mapId == bot->GetMapId())
+    {
+        inLiftDetour = true;
+        bool const lifted = MoveToTravelTargetAction::RideLiftToward(ai, WorldPosition(mapId, x, y, z));
+        inLiftDetour = false;
+        if (lifted)
+            return true;
+    }
     WorldPosition endPos(mapId, x, y, z);
     if (endPos.isValid() && mapId == bot->GetMapId())
     {
@@ -3189,6 +3223,10 @@ static void StandLeashFollowDestination(WorldObject* target, Player* bot, float 
 bool MovementAction::Follow(Unit* target, float distance, float angle)
 {
     LeashSourceScope const leashScope(*this, ai::StandLeashSource::Follow);
+    // A leader on the other level of a lift place (the Undercity floor under the Ruins, a mesa
+    // top): ride the lift to him. The core's follow path otherwise walks down the shaft.
+    if (target && !bot->GetTransport() && MoveToTravelTargetAction::FollowViaLift(ai, target))
+        return true;
     if (!ai->IsSafe(target))
         return MoveTo2(target, false, false, false, false, nullptr, "move_follow");
 
@@ -3341,9 +3379,11 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     // meets it, so the supervision does not end a follow its caller starts again every tick.
     // r21: the walk is to the formation slot, not to the followed unit, so the edge rule asks the slot: a leader standing inside the stand
     // used to pass its follower a slot past the edge with both checks clear.
-    bool const slotKnown = target->IsInWorld() && target->GetMapId() == bot->GetMapId();
+    // The slot costs a GetNearPoint probe on every follow: only a member the leash holds can have the judge answer anything but
+    // Allow, so an ordinary follower never computes it.
+    bool const leashHolds = target->IsInWorld() && target->GetMapId() == bot->GetMapId() && ai::StandLeashHoldsMember(ai, bot);
     float slotX = 0.0f, slotY = 0.0f, slotZ = 0.0f;
-    if (slotKnown)
+    if (leashHolds)
     {
         StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ);
         StandLeashMoveVerdict const followVerdict = ai::StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, slotX, slotY, slotZ);
@@ -3351,9 +3391,6 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
             return false;
         if (followVerdict.move == StandLeashMove::ToEdge)
             return MoveTo(bot->GetMapId(), followVerdict.x, followVerdict.y, followVerdict.z);
-    }
-    if (slotKnown && ai::StandLeashHoldsMember(ai, bot))
-    {
         if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))
             return StandLeashGuardedFollow(slotX, slotY, slotZ);
     }

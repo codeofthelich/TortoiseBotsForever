@@ -464,8 +464,8 @@ instance-end count=1 records=1 verb=reset leader=Mtank instances=1 ok=1 failed=0
 is on the map) or `locked` (a boss was killed: the lock stays); otherwise the core is called and the outcome is READ: a successful reset makes the group forget the instance, so records `reset map= inst= status=ok|failed`, end `verb=reset leader= instances= ok= failed=`. After an `ok`, the next entry opens a FRESH instance (a new map object: every creature alive again, a new script); its `inst` can be the same number, because the core hands out the lowest free id again (`MapManager::GenerateInstanceId`, `_freeInstanceIds`) once the reset instance is unloaded.
 
 ### `.tb tele <character> to <character> [revive]` and `.tb tele <bot|party [leader]> <map> <x> <y> <z> [o] [revive] [#token]`
-Test setup (`tag=SETUP`; `tag=PRACTICE` with `revive`). Refused: `bad-target` (the same character), `teleporting`, `in-combat` (either), `dead` (the target, or the source without `revive`), `not-allowed` (not a host bot / the sender's own character), `already-on-map` (the source stands in ANOTHER instance of the target's map:
-the core aborts an entry check for a player on that map, so it is refused first), `not-in-group` (into an instance: a non-GM must be in the target's party; a GM may join any instance), the entry refusals of `.tb enter`, `teleport-refused`. Into an instance the source joins the TARGET's instance (the same instance id), through the public
+Test setup (`tag=SETUP`; `tag=PRACTICE` with `revive`). Refused: `bad-target` (the same character), `teleporting`, `in-flight` (`<character> to <character>` only, shared with `.bot summon`), `in-combat` (either), `dead` (the target, or the source without `revive`), `not-allowed` (not a host bot / the sender's own character), `already-on-map` (the source stands in ANOTHER instance of the target's map:
+the core aborts an entry check for a player on that map, so it is refused first), `not-in-group` (into an instance: a non-GM must be in the target's party; a GM may join any instance), the entry refusals of `.tb enter`, `teleport-refused`. On the coordinate form, any active taxi flight or movement is cleared cleanly before `Player::TeleportTo` (`CleanupAfterTaxiFlight`, taxi flags/path cleared, motion master reset to idle, active spline stopped, without triggering `FlightPathMovementGenerator::DoFinalize`'s teleport to the old flight destination) so the bot stands at the target. Into an instance the source joins the TARGET's instance (the same instance id), through the public
 `Player::TeleportTo(location, options, instanceId)`; that is how the commander (GM, not in the party) enters the tank's instance. With `revive` a dead source is raised at the teleport (`TELE_REVIVE_AT_TELEPORT`) and marked `practice`. `started` means the core began the teleport; where it ended is in the bot's `entered=`/`block=`.
 ```
 tele-begin #t3
@@ -474,6 +474,19 @@ tele-end count=1 records=1 target=Mcmd bots=1 started=1 refused=0 #t3
 tele-begin #tx
 tele bot=Mcmd to=Mtank status=refused code=already-on-map msg=Mcmd%20stands%20in%20another%20instance%20of%20that%20map%3A%20it%20must%20leave%20it%20first%20%28the%20core%20aborts%20an%20entry%20check%20for%20a%20player%20on%20that%20map%29 #tx
 tele-end count=1 records=1 target=Mcmd bots=1 started=0 refused=1 #tx
+```
+
+### `.tb travel <bot|party [leader]> <map> <x> <y> <z> [#token]` and `.tb travel <bot|party [leader]> stop [#token]`
+GM/console command that pins a real `TravelTarget` at `(map, x, y, z)` using the travel engine (`MoveToTravelTargetAction`, lifts, boats/zeppelins, and `TravelNodeMap` cross-map routes) instead of teleporting. The destination remains pinned until arrival within 5.0 yd in 3D off any transport, or until `stop`, death, unreachable drop, AI reset, or logout. While pinned, autonomous travel picks, RPG errands, follow/stay/guard/formation moves, guild orders, rescue teleports, walk shortcut teleports, and host catch-up teleports stand down; if `"travel"` was not active on the bot, it is lent for the trip and removed when the trip ends. Each lifecycle transition logs a `TbTravel` row in `bot_events.csv` (`started`, `arrived`, `given-up` with rounded distance in `info2` and reason in `info3`).
+
+Refused per bot (`status=refused`): `not-a-bot`, `no-engine`, `dead`, `teleporting`, `in-flight`, `no-route` (different map with no `TravelNodeMap` route), `no-ground` (no ground within 50 yd below `z + 3`), `not-traveling` (for `stop`); or command-level `error` for `bad-id` (unknown map), `bad-argument` (invalid coordinates), `missing-target`, `missing-argument`, `unexpected-argument`, or `not-a-bot` / `no-such-player`.
+```
+travel-begin #tr1
+travel bot=Mtank status=started map=0 pos=-8833.00,628.00,94.00 distance=120 #tr1
+travel-end count=1 records=1 target=Mtank bots=1 started=1 refused=0 #tr1
+travel-begin #tr2
+travel bot=Mtank status=stopped distance=45 #tr2
+travel-end count=1 records=1 target=Mtank bots=1 stopped=1 refused=0 #tr2
 ```
 
 ### `.tb revive <bot|party [leader]> [#token]`   (PRACTICE)

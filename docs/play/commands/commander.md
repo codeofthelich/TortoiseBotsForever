@@ -103,6 +103,7 @@ A unit order's target is the unit's 32-hex client GUID or the opaque `0x` id the
 .tb run resume <leader>
 .tb run status <leader|all>
 .tb run events <leader> [since=<seq>]
+.tb run replan <leader> [from step <N> | from leg <number|name>] [until boss|step <N>|leg <number|name>] [<token>]
 ```
 
 The leader is a tank bot that leads its party: a warrior tank, a bear druid or a protection paladin with the `pull` strategy. `start` binds the other members to the tank and the run clears the plan by itself. `lead=player` is the opt-in player-led mode: you lead and walk, and the tank bot pulls for you. A player-led start with `Classic.DungeonCarryXpBlock` on also warns, once per member, when a member is more than 12 levels above the plan map's lowest five-player mobs: those mobs give the party no kill XP, and the start still runs; with the rule off there is nothing to warn about. `replan <leader>` changes the plan of a bot-led run without a restart: it stops the run, reloads the plan rows (the same all-or-nothing check as `.tb plan reload`) and starts it again at the step the party stands on, or at `from step <N>`; the party is never teleported, it refuses while the party fights (a follower's own fight counts), on a player-led run, and while another live run uses the same plan or would read changed unit rows. Plans, steps and safety rules: [Dungeon Run Leader](../dungeon-run-leader.md).

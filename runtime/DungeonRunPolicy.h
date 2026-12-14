@@ -70,6 +70,7 @@
 #include "CcOrderFamily.h"
 #include "DungeonRunTuning.h" // RunTuning: the numbers read at the point of use (TortoiseBots.Run.*)
 #include "RunCcTable.h"
+#include "DungeonRunTuning.h" // RunTuning: the numbers read at the point of use (TortoiseBots.Run.*)
 #include "GossipOrderPolicy.h"
 #include "InstanceLimitText.h"
 #include "RemoteCommanderTasks.h"

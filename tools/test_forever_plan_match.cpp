@@ -419,7 +419,6 @@ static void PrekillPicksTheDoorRowsBeforeTheStart()
     PrekillDoors const closedQuest = PrekillDoorsToOpen(quests, 2);
     CHECK(closedQuest.rows.size() == 2 && closedQuest.rows[1].state == 0);
 }
-
 // The spawns a prekill has to read before it selects: the rows before N it may kill (only the ones the check bound
 // exactly) and the rows at or after N that protect them, read from the raw rows and their positions.
 static void PrekillReadsTheSpawnsOfBothSides()
