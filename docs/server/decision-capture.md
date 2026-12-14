@@ -102,7 +102,11 @@ One JSON object per line, version 1. `seq` counts ticks of the capture from 1 an
  "facts":{<changed fields, or all when key>},
  "run":{<run fields written between ticks, or all when key>},
  "out":{"order":"...","state":0,"phase":4,"step":322,"note":"...","say":""},
- "post":{<run fields this tick changed>},"capUs":412}
+ "post":{<run fields this tick changed>},
+ "tune":{"restLines":{...},"lightRestLines":{...},"walkFloorHealthPct":50,"restCapMs":60000,"patrolWaitMs":60000,
+         "patrolPullCycleMs":90000,"patrolLapMaxWaitMs":1800000,"pullStallMs":180000,"idleStallMs":90000,
+         "walkMovingCapMs":120000,"deepUnitYd":5,"wadeDepthYd":2.03128},
+ "capUs":412}
 {"k":"stub","seq":1243,"t":...,"bytes":612345}
 {"k":"gap","seq":1250,"dropped":3}
 {"k":"end","t":...,"reason":"stopped","records":...,"dropped":...}
@@ -110,6 +114,7 @@ One JSON object per line, version 1. `seq` counts ticks of the capture from 1 an
 
 - `hdr` opens every segment. It carries the schema hash, the whole plan (by value) and the boss tactic rows, so a replay needs no database and no plan file.
 - `tick` carries only the top-level fields that changed. A keyframe (`"key":true`) carries all of them. `run` holds what was written between ticks (stand searches, refusals, pause/resume orders); `post` holds what the tick itself changed.
+- `tune` is the run's live tuning ([`TortoiseBots.Run.*`](configuration.md), the numbers of [`DungeonRunTuning.h`](../../runtime/DungeonRunTuning.h)) as that tick read it, written whole on every tick rather than as a delta: the run reads those numbers where it uses them, so a tick recorded under custom keys, or across a `.reload config`, decided on numbers the rest of the record cannot show. A replay applies the tick's `tune` before it runs the tick, so a fixture cut from any window of the file replays on the numbers that tick saw. A capture or fixture from before this member replays on the shipped defaults.
 - `stub` replaces a record over `RecordKiB`; the next tick is a keyframe.
 - `gap` says how many lines the disk could not take; the next tick is a keyframe.
 - `end` closes the capture.

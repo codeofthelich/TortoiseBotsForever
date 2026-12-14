@@ -2420,6 +2420,40 @@ bool SchoolSwitchOn()
 }
 }
 
+namespace
+{
+// A spell that wears a stance or form: the "Cast" row for a core-applied one is a form the bot runs in, not an upkeep
+// buff (a stance replaces its shape, so the aura itself is the cast).
+bool AppliesShapeShiftForm(SpellInfo const* info)
+{
+    if (!info)
+        return false;
+    for (SpellEffectInfo const& effect : info->GetEffects())
+        if (effect.ApplyAuraName == SPELL_AURA_MOD_SHAPESHIFT)
+            return true;
+    return false;
+}
+}
+
+void PlayerbotAI::NoteCurrentShapeShift()
+{
+    if (!sPlayerbotAIConfig.castEvents)
+        return;
+    for (AuraEffect const* effect : bot->GetAuraEffectsByType(SPELL_AURA_MOD_SHAPESHIFT))
+    {
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(effect->GetId(), DIFFICULTY_NONE);
+        if (info)
+            NoteCastEvent(info, bot);
+    }
+}
+
+void PlayerbotAI::NoteCoreShapeShiftCast(SpellInfo const* info)
+{
+    if (!sPlayerbotAIConfig.castEvents || !AppliesShapeShiftForm(info))
+        return;
+    NoteCastEvent(info, bot);
+}
+
 void PlayerbotAI::NoteCastEvent(SpellInfo const* info, Unit* unitTarget)
 {
     if (!info || !sPlayerbotAIConfig.hasLog("bot_events.csv"))

@@ -63,6 +63,13 @@ int main()
     hy::TankOrderStep const healerOrder = hy::PlanTankOrder(hy::ClassShaman, false, false, false);
     CHECK(!healerOrder.refuse);                         // not a tank order: nothing to refuse or clear
 
+    // A warrior's shield alone is the starter tank's read: from the level Defensive Stance is learned the stance is the
+    // tank read, so a shield an ordered tank role left behind cannot hold the warrior a tank after `.tb role none`.
+    CHECK(hy::WarriorShieldIsTankSignal(1));
+    CHECK(hy::WarriorShieldIsTankSignal(hy::kDefensiveStanceLevel - 1));
+    CHECK(!hy::WarriorShieldIsTankSignal(hy::kDefensiveStanceLevel));
+    CHECK(!hy::WarriorShieldIsTankSignal(60));
+
     if (g_fail)
     {
         std::printf("RESULT: FAIL (%d of %d checks)\n", g_fail, g_checks);

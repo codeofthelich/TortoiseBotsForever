@@ -1109,7 +1109,7 @@ inline std::string DownOrAway(DungeonRun::Run& r, State& pl, const DungeonRun::F
 // first, the fight ceilings, the regroup and revives); this only keeps it from walking and from pulling before the
 // player stands still near his bots. Without a picked step nothing goes out.
 inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& in, const Anchor& a,
-    std::uint32_t dt = DungeonRun::kTickMs, const DungeonRun::RestLines& lines = DungeonRun::RestLines())
+    std::uint32_t dt = DungeonRun::kTickMs, const DungeonRun::RestLines& lines = DungeonRun::Tuning().restLines)
 {
     if (!pl.on)
         return DungeonRun::Tick(r, in, dt, lines);

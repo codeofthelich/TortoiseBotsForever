@@ -65,6 +65,61 @@ int64 UnitsKnown(std::string const& plan)
 {
     return LastStepUnitLoad().read ? int64(UnitsOfPlan(plan).size()) : -1;
 }
+
+// The staged unit rows against the installed ones, plan by plan: "" when every plan's rows are the same, else why, naming the leader whose run must
+// keep reading them. Every plan of the table now in use is compared, so a plan the edit drops rows from counts as the same change as one it adds to.
+std::string UnitsUnchangedFor(std::unordered_map<std::string, std::vector<StepUnit>> const& staged, std::string const& keepUnitsFor)
+{
+    std::vector<StepUnit> const none;
+    auto const changed = [&keepUnitsFor](std::string const& plan)
+    {
+        return "the reload changes the unit rows of " + plan + " and another run (" + keepUnitsFor +
+            ") is live: every run reads the one unit table, so stop that run, then replan again (its packs and wait guards would change under it)";
+    };
+    for (ai::DungeonPlan const* plan : ai::GetDungeonPlans().All())
+    {
+        auto const rows = staged.find(plan->name);
+        if (!SameUnitRows(UnitsOfPlan(plan->name), rows == staged.end() ? none : rows->second))
+            return changed(plan->name);
+    }
+    // A plan the edit adds has no rows now, so the first loop never reaches it: its rows enter the index where none stood.
+    for (auto const& rows : staged)
+        if (!ai::GetDungeonPlans().Find(rows.first) && !rows.second.empty())
+            return changed(rows.first);
+    return std::string();
+}
+
+// The entries the plan snapshots the runs in progress hold still reference: a run keeps the table it started on, so its boss and pull steps find
+// their spawns in the index the reload builds, and one the incoming table drops must stay there (an absent entry reads as a boss that is not there).
+std::vector<uint32> EntriesOfRunsInProgress()
+{
+    std::vector<uint32> out;
+    for (ai::DungeonPlan const* plan : PlansInUse())
+        for (ai::PlanStep const& step : plan->steps)
+            if (step.entry && std::find(out.begin(), out.end(), step.entry) == out.end())
+                out.push_back(step.entry);
+    return out;
+}
+}
+
+PlanSwap ReloadPlansNow(std::string const& keepUnitsFor)
+{
+    // All or nothing: the plan tables, the boss tactics AND the unit rows are read and checked first (the unit rows against the NEW plan table); only when
+    // every one passes are they installed together (and the check cache cleared by the unit install). Otherwise nothing changes and `why` says why.
+    ai::PlanReloadHost host;
+    UnitVeto veto;
+    if (!keepUnitsFor.empty())
+        veto = [keepUnitsFor](std::unordered_map<std::string, std::vector<StepUnit>> const& staged) { return UnitsUnchangedFor(staged, keepUnitsFor); };
+    FillUnitReloadHost(host, veto, EntriesOfRunsInProgress());
+    ai::PlanReloadReport const report = ai::ReloadDungeonPlans(PlansInUse(), &host);
+    PlanSwap out;
+    out.swapped = report.outcome.swapped;
+    out.changes = uint32(report.outcome.changes.size());
+    if (!out.swapped && report.outcome.reason.empty())
+        out.why = "the reload was refused";
+    else
+        out.why = report.outcome.reason;
+    return out;
 }
 
 bool HandlePlan(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
@@ -136,19 +191,15 @@ bool HandlePlan(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     // ---- reload ----
     if (verb == Verb::Reload)
     {
-        // All or nothing: the plan tables, the boss tactics AND the unit rows are read and checked first (the unit rows against the NEW plan table); only when
-        // every one passes are they installed together (and the check cache cleared by the unit install). Otherwise nothing changes and `why=` says why.
-        ai::PlanReloadHost host;
-        FillUnitReloadHost(host);
-        ai::PlanReloadReport const report = ai::ReloadDungeonPlans(PlansInUse(), &host);
+        PlanSwap const swapped = ReloadPlansNow();
         Reply reply(handler, args, "plan");
         reply.Begin();
         Rec end("plan");
-        end.S("verb", "reload").B("swapped", report.outcome.swapped);
-        if (!report.outcome.swapped)
-            end.T("why", report.outcome.reason.empty() ? std::string("the reload was refused") : report.outcome.reason);
+        end.S("verb", "reload").B("swapped", swapped.swapped);
+        if (!swapped.swapped)
+            end.T("why", swapped.why);
         else
-            end.N("changes", int64(report.outcome.changes.size()));
+            end.N("changes", int64(swapped.changes));
         end.N("plans", int64(ai::GetDungeonPlans().PlanCount())).N("steps", int64(ai::GetDungeonPlans().StepCount()));
         if (LastStepUnitLoad().read)
             end.N("units", LastStepUnitLoad().kept).N("units_refused", LastStepUnitLoad().refused);

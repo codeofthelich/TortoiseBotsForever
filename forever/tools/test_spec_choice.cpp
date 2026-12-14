@@ -277,6 +277,22 @@ int main()
         CHECK(s.specTab == -1);
         s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {true, hy::RoleDps, true, -2, 1, hy::RoleDps, hy::RoleDps});
         CHECK(s.specTab == -2);
+        // A lasting role release (`.tb role <bot> none`, `.bot role <bot> clear`) is the newer order too: the tab an earlier
+        // order pinned goes with the role, so the bot returns to its own spec and talents instead of the pin keeping its kit
+        // (a protection pin alone kept a released paladin or warrior the tank).
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleNone, true, -2, 1, hy::RoleTank, hy::RoleTank});
+        CHECK(s.roleSet && s.role == hy::RoleNone && s.specTab == -1);
+        s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {true, hy::RoleNone, true, -2, 2, hy::RoleTank, hy::RoleTank});
+        CHECK(s.specTab == -1);
+        // The rule is the release's, not the protection tree's: a priest's shadow pin goes too and its talents pick the spec.
+        s = sp::SettleRoleSpecOrder(sp::ClassPriest, {true, hy::RoleNone, true, -2, 2, hy::RoleHealer, hy::RoleDps});
+        CHECK(s.roleSet && s.role == hy::RoleNone && s.specTab == -1);
+        // A temporary release (a run's, a fill's: lasting false) leaves the owner's spec alone, and a write that names a tab
+        // is not this rule's.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleNone, false, -2, 1, hy::RoleTank, hy::RoleTank});
+        CHECK(s.specTab == -2);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleNone, true, 0, 1, hy::RoleTank, hy::RoleTank});
+        CHECK(s.specTab == 0);
     }
 
     if (g_fail)
