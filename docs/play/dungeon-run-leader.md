@@ -97,7 +97,7 @@ One row is one thing to do, run in `(leg, seq)` order with primary key `(plan, l
 | `item` | Item entry, by kind, `0` for none. |
 | `param` | By kind: `wait_object` state to wait for, `ritual` bot count (`0` = 3), `gossip` menu option (1-15), `quest` repeat count (1-10), `hold` done value. |
 | `door` | `gossip` and `quest`: the game object the talk or the turn-ins open, looked up by entry within 60 yd of the row's point, `0` for none. |
-| `vendor`, `vendor_item`, `vendor_count` | `quest` only: the vendor creature entry the row buys from, the item it sells and the total the row needs (all `0`: nothing to buy). The total is shared over the repeats, the remainder first (6 over 3 buys 2 each), and each bot buys its own share. |
+| `vendor`, `vendor_item`, `vendor_count` | `quest` only: the vendor creature entry the row buys from, the item it sells and the total the row needs (all `0`: nothing to buy). The total is shared over the repeats, the remainder first (6 over 3 buys 2 each), and each bot buys its own share. The buying bot needs the money (the vendor's price times its share; a short purse pauses naming both); a walking vendor is stopped while the bot trades, as for a player. |
 | `object_state` | `quest` only, with `door`: the state the object must read after the last turn-in (the `wait_object` states `0`-`2`). |
 | `flags` | Bitmask; see [Step flags](#step-flags). |
 | `timeout_s` | `0` means 60, at most 600 s, and hold steps up to 1800 s. |

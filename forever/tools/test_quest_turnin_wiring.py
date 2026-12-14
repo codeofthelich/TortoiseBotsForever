@@ -66,6 +66,17 @@ class QuestTurnInWiring(unittest.TestCase):
         self.assertIn("RewardChoiceItemId[rewardIndex]", helper)
         self.assertNotIn("CanRewardQuest(quest, msg)", helper)
 
+    def test_walking_npc_is_held_for_trade_and_turn_in(self):
+        for head in ("ActResult BeginBuyAct(", "ActResult BeginQuestAct("):
+            act = body(RUN_TASKS, head)
+            self.assertIn("HoldNpcForInteraction(npc)", act)
+            self.assertLess(act.index("IsWithinDistInMap"), act.index("HoldNpcForInteraction"))
+            self.assertLess(act.index("NpcIfCanInteract"), act.index("HoldNpcForInteraction"))
+        hold = body(RUN_TASKS, "void HoldNpcForInteraction(")
+        self.assertIn("GetInteractionPauseTimer()", hold)
+        self.assertIn("PauseMovement(pause)", hold)
+        self.assertNotIn("SetHomePosition", hold)
+
 
 if __name__ == "__main__":
     unittest.main()
