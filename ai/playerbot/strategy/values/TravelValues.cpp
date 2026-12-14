@@ -1,5 +1,6 @@
 #include "playerbot/playerbot.h"
 #include "TravelValues.h"
+#include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
 #include "playerbot/TravelMgr.h"
 #include "host/TbTravelHelpers.h"
 #include "host/TbHostTravelPurposes.h"
@@ -54,6 +55,11 @@ bool TravelTargetReadyValue::Calculate()
 {
     return AI_VALUE(TravelTarget*, "leader travel target")->GetStatus() == TravelStatus::TRAVEL_STATUS_READY;
 };
+
+bool RidingLiftValue::Calculate()
+{
+    return MoveToTravelTargetAction::RidingLift(ai);
+}
 
 bool TravelTargetTravelingValue::Calculate()
 {

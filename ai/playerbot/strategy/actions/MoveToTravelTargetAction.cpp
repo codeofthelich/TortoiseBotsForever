@@ -1194,7 +1194,8 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
     bool const arrived = ai::LiftParkedLeft(car, now, rideToTop) > 0;
     bool const onCar = bot->m_movementInfo.transport.guid == rideCarGuid;
     bool const placeable = bot->IsInWorld() && !bot->IsBeingTeleported() && bot->GetMapId() == rideMapId;
-    bool const abort = !onCar || !placeable || !bot->IsAlive();
+    bool const drifted = onCar && ai::LiftRideDrifted(bot->GetPositionX(), bot->GetPositionY(), car.x, car.y);
+    bool const abort = !onCar || !placeable || !bot->IsAlive() || drifted;
 
     noProgressArmed = false;
     if (!arrived && !abort)
@@ -1210,7 +1211,7 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
     {
         bot->m_movementInfo.ResetTransport();
     }
-    if (placeable)
+    if (placeable && !drifted)
     {
         // Off the car where it stands, then walk onto the station floor (or
         // place directly onto it if the shaft centre has no navmesh path out).
@@ -1265,6 +1266,15 @@ static void CountGuildOrderAuctionArrival(PlayerbotAI* ai, Player* bot)
             AdvanceGuildOrderAfterAuction(ai, bot, *record, OrderReason::NoAuctioneer);
             break;
     }
+}
+
+bool MoveToTravelTargetAction::RidingLift(PlayerbotAI* ai)
+{
+    AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context)
+        return false;
+    MoveToTravelTargetAction* move = dynamic_cast<MoveToTravelTargetAction*>(context->GetAction("move to travel target"));
+    return move && move->IsRidingLift();
 }
 
 bool MoveToTravelTargetAction::Execute(Event& event)
