@@ -5075,6 +5075,13 @@ static void TestStalledReachFightIsLetGo()
     Run r10 = PoolJoinCeilingRun(&plan, flees);
     CHECK(r10.state == State::Running && r10.waterReleased.size() == 2 && r10.waterReleased.at(1).byReach);
     CHECK(r10.note.find("): out of the party's reach, letting it go") != std::string::npos);
+    // Under the surface with a member in the water the old #1248 refusal keeps its precedence: that member can swim down
+    // to it, so the stalled path is the surface band's alone.
+    Facts under = PoolJoinFacts();
+    under.engagedUnits[1].z = -39.0f; // under the surface at -38.4, 9 yd under the lead bot
+    Run r11 = PoolJoinCeilingRun(&plan, under);
+    CHECK(r11.state == State::Paused && r11.waterReleased.empty());
+    CHECK(r11.note.find("[water release refused: a party member is in the water") != std::string::npos);
 }
 
 static void TestHopPullLeavesTheDeepUnitsAlone()

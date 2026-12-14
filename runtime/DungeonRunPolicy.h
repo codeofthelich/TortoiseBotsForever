@@ -36662,7 +36662,8 @@ inline bool WaterReleasedUnitInFight(const Run& r, const Facts& f, const UnitFac
 // reach in the liquid still passes when it is out of the party's reach the stalled way (UnitStalledOutOfReach: the core's
 // cannot-reach, evading, or swimming at the surface of the pool under the lead bot) for its own whole window, which is the
 // window the watch's own reads prove with no hp lost (bfd-s18 step 339: the party's member in the water turned every depth
-// rule off, and a Threshfin at the surface of the pool held the fight at 100 % for 60 s). Each gets a record
+// rule off, and a Threshfin at the surface of the pool held the fight at 100 % for 60 s). A unit under the surface is not
+// the stalled path's: with a member in the water that member can swim down to it. Each gets a record
 // (Run::waterReleased), once a step. Returns whether it did.
 inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<const UnitFact*>* fresh)
 {
@@ -36708,19 +36709,21 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
         if (r.waterRevoked.count(u.guid))
             return "its release was revoked in this combat";
         bool const inLiquid = UnitOutOfReachInLiquid(f, u);
-        bool const stalledOut = !inLiquid && UnitStalledOutOfReach(f, u);
-        if (!inLiquid && !stalledOut)
+        if (!inLiquid)
         {
             if (u.reachesTarget)
                 return "a unit can hurt the party";
             if (!f.pointLiquidSurfaceZ)
                 return "no liquid surface read";
             float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
-            // In the liquid and no depth rule reached it: a member in the water takes both away, whatever the lead bot's height.
+            // In the liquid and no depth rule reached it: a member in the water takes both away, whatever the lead bot's height
+            // (it can swim down to what stands under the surface there), so the stalled path below is the surface band's alone.
             if (surface == surface && u.z < surface && PartyInTheWater(f))
                 return "a party member is in the water";
-            return "a unit is not out of reach in the liquid (depth or surface)";
         }
+        bool const stalledOut = !inLiquid && UnitStalledOutOfReach(f, u);
+        if (!inLiquid && !stalledOut)
+            return "a unit is not out of reach in the liquid (depth or surface)";
         auto const mark = r.fightHp.find(u.guid);
         if (mark == r.fightHp.end())
             return "a unit has no watch mark";
