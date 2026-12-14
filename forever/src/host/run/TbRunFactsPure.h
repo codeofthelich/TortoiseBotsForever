@@ -885,6 +885,11 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
                         f.packNearestLeft.y = c.y;
                         f.packNearestLeft.z = c.z;
                         f.packNearestLeft.formation = standPull ? c.formation : 0; // StandPullAwayWait pulls it
+                        // The read's own eligibility: the away wait pulls this unit where it walks, and one running home
+                        // (evade) or not attackable yet is no pull (StandPullAwayWait holds instead).
+                        f.packNearestLeft.attackable = c.attackable;
+                        f.packNearestLeft.evading = c.evading;
+                        f.packNearestLeft.stealthed = c.stealthed;
                         f.packNearestLeftRead = read;
                     }
                     continue;
