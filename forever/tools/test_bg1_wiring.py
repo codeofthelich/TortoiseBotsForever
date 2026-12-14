@@ -113,11 +113,11 @@ def check_leave_flags(src):
     text = src["forever/src/host/bg/TbBgQueue.cpp"]
     calls = re.findall(r"LeaveBattleground\(([^)]*)\)", text)
     assert calls, "BG1 leaves a match"
-    assert len(calls) == 3, f"only D5's leaves (match over, MaxMinutes, an absent master): {calls}"
+    assert len(calls) == 4, f"only D5's leaves (match over, MaxMinutes, absent master, make-room): {calls}"
     plain = [c for c in calls if c.strip() == ""]
     without = [c for c in calls if "withoutDeserterDebuff" in c and c.strip().startswith("true")]
     assert len(plain) == 1, f"the match-over leave is the plain LeaveBattleground(): {calls}"
-    assert len(without) == 2, f"MaxMinutes and master-gone leave with LeaveBattleground(true, true): {calls}"
+    assert len(without) == 3, f"MaxMinutes, master-gone and make-room leave with LeaveBattleground(true, true): {calls}"
     # the free bot's own branches in order: the match-over leave, then MaxMinutes
     assert text.index('"match-over"') < text.index('"max-minutes"'), "match-over before max-minutes"
 

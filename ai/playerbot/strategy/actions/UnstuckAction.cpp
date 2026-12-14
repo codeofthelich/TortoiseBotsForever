@@ -7,6 +7,8 @@
 #include "playerbot/policy/travel/GraveyardTeleportPolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/combat/CombatStuckPolicy.h"
+#include "playerbot/policy/combat/TrainingDummyPolicy.h"
+#include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/TravelMgr.h"
 #include "host/TbPoolHelpers.h"
 
@@ -204,6 +206,9 @@ bool ai::GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot, std::string const
     // walks it in and arms the swing, so the victim can outlive the order).
     if (!target)
         target = bot->GetVictim();
+    if (target && ExemptOrderedTrainingDummyFromGiveUp(AttackersValue::IsTrainingDummyUnit(target),
+            context->GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID()))
+        return false;
     // A target still at full health after the five-minute combat-stuck window
     // has taken no damage from this bot: the fight is a standoff (refused
     // casts, no line of sight), not a fight to finish. Such a target is given
