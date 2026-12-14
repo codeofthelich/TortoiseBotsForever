@@ -125,8 +125,13 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # The give-up release holds it with a tank the pack still holds: the policy's suspended branch says so.
         reach_rule = body(POLICY, "inline StandPullReach StandPullLeashReach(", "\n    }\n")
         self.assertIn("if (l.membersSuspended)", reach_rule)
-        self.assertIn("l.tankReleased && r.melee && r.targetNearIdlePack", reach_rule)
-        self.assertLess(reach_rule.index("if (l.membersSuspended)"), reach_rule.index("l.tankReleased && r.melee"))
+        self.assertIn("l.suspendedByRelease && r.melee && r.targetNearIdlePack", reach_rule)
+        self.assertLess(reach_rule.index("if (l.membersSuspended)"), reach_rule.index("l.suspendedByRelease && r.melee"))
+        # ... and the release is not the give-up alone: the stand hold's routine release suspends the members too (tankReleased is
+        # false there), so StandLeashFor tells which suspension it is (the roam and a sight pull free every member).
+        bridge_for = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n")
+        self.assertIn("l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);", bridge_for)
+        self.assertIn("bool const routineRelease = holdReleased && !r.standHoldEmergency;", bridge_for)
         # the read is the support walk's own list and asks every unit but the target itself
         self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
                       body(REACH, "bool StandPullTargetNearIdlePackRead("))
@@ -153,6 +158,22 @@ class StandPullLeashWiringTest(unittest.TestCase):
         member = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
         self.assertIn("StandPullTargetNearIdlePackRead(ai, bot, target, reachYd)", member)
 
+    def test_a_paused_run_keeps_the_stand_fights_leash(self):
+        # Codex r3 high 1: the pause the tank's stalled hold asks for stops the run's walks, not the party's fight. The leash's host
+        # reads take a paused run whose leash is armed for its step (StandLeashLive); every other state holds nothing, and the reads
+        # that are no idle-pack guard (the chase veto, the fight tether) keep their own pause rule.
+        live = body(RUN, "bool StandLeashLive(RunRec const& rec)", "\n}\n")
+        self.assertIn("rec.run.state == State::Running", live)
+        self.assertIn("rec.run.state == State::Paused && rec.run.standLeashOn && rec.run.standLeashStep == rec.run.step", live)
+        for fn in ("bool StandLeashOfMember(", "bool StandLeashLeadOfMember("):
+            self.assertIn("!StandLeashLive(*rec)", body(RUN, fn, "\n}\n"))
+        bridge = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n")
+        self.assertIn("(r.state != State::Running && r.state != State::Paused)", bridge)
+        # The chase veto and the fight tether are not the idle pack's guard: their pause behaviour is unchanged.
+        veto = body(RUN_POLICY, "inline ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
+        self.assertIn("if (r.state != State::Running ||", veto)
+        self.assertIn("rec->run.state != State::Running", body(RUN, "bool FightTetherOfMember(", "\n}\n"))
+
     def test_a_stalled_give_up_pauses_the_run_naming_the_distance(self):
         # The idle-pack hold outlives the tank's 20 s give-up, so the hold is reported and the run pauses with the unit's distance:
         # a party shot at from past an idle pack is never left silent.
@@ -163,7 +184,18 @@ class StandPullLeashWiringTest(unittest.TestCase):
         stall = body(POLICY, "inline bool StandPullHoldStallsPull(", "\n    }\n")
         self.assertIn("!l.on || !l.tankReleased || !r.targetNearIdlePack", stall)
         self.assertIn("target <= kStandPullChaseYd", stall)
+        self.assertIn("StandPullLeashDistance(r.bx, r.by, r.bz, r.tx, r.ty, r.tz) <= r.reachYd", stall)
+        self.assertIn("l.giveUpMs < kStandPullTankGiveUpMs", stall)
         self.assertIn("yd = target;", stall)
+        # The evidence is current: the tank's reach is not asked for a unit it already stands in reach of, so the glue hands the
+        # distance over (and the tank's own melee reach), and the give-up's clock is reset by damage even after its release.
+        tank_held = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertIn("facts.reachYd = sPlayerbotAIConfig.meleeDistance;", tank_held)
+        self.assertIn("facts.bx = bot->GetPositionX();", tank_held)
+        away = body(RUN_POLICY, "inline void StandLeashAwayTick(", "\n}\n")
+        self.assertLess(away.index("if (hurt)"), away.index("if (r.standLeashReleased)"))
+        self.assertIn("r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);", away)
+        self.assertIn("l.giveUpMs = r.standLeashAwayMs;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n"))
         # The note only appends to its queue (the map thread never writes the run table); the world tick pauses the run.
         self.assertIn("void NoteStandPullHold(Player* tank, float yd);", PLAN_H)
         queue = body(RUN, "void NoteStandPullHold(Player* tank, float yd)")
@@ -837,9 +869,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("if (f.engagedRead && (!haveEngaged || allSettled))", fn)
         stop = fn.index("if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)")
         self.assertGreater(stop, fn.index("if (nearest <= ai::kStandPullChaseYd)"))
-        self.assertLess(stop, fn.index("if (r.standLeashReleased)"))
+        self.assertLess(stop, fn.index("if (hurt)"))
         self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 200])
-        self.assertNotIn("return;", fn[stop:fn.index("if (r.standLeashReleased)")])   # the tank give-up clock below still runs
+        self.assertNotIn("return;", fn[stop:fn.index("if (hurt)")])   # the tank give-up clock below still runs
+        # ... and damage answers the give-up there, before its release check: the clock is reset by it (the stall's giveUpMs).
+        self.assertLess(fn.index("if (hurt)"), fn.index("if (r.standLeashReleased)"))
 
     def test_guarded_chase_reach_is_not_counted_twice(self):
         # Opus N1: GetDistance is an edge distance already.

@@ -104,6 +104,12 @@ bool StandPullTankHeld(PlayerbotAI* ai, Player* bot, Unit* target, ai::StandPull
     // Another member of the party: a unit on the tank itself is where the tank stands.
     facts.targetHitsParty = victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner);
     facts.fleeing = TortoiseBots::run::UnitIsFleeing(target); // a runner is the tank's to go after
+    // The tank's own walk ends at its melee reach: a unit already inside it is fought where the tank stands (the core's reach is not
+    // asked for it), so the stall read is told the distance rather than pausing a run for a walk nothing prevents.
+    facts.bx = bot->GetPositionX();
+    facts.by = bot->GetPositionY();
+    facts.bz = bot->GetPositionZ();
+    facts.reachYd = sPlayerbotAIConfig.meleeDistance;
     // Every distance: a target inside the chase edge is no safe approach by itself (an idle unit just outside the edge wakes on the
     // few yards to such a target, and the give-up frees the hold only away from the pack), so the read is asked whenever a leash holds
     // the tank. The hold comes before the give-up and the edge in StandPullTankReach.

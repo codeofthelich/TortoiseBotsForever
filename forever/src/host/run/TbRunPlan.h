@@ -49,15 +49,16 @@ bool UnitIsFleeing(Unit* unit);
 // inside the shot and past the dead zone, neighbor scan read and empty. The pull action asks it right before a `stand` opener goes out.
 bool WaitWalkerStillVetted(Player* lead, Unit* walker);
 
-// #945: the stand-pull leash of the running run this player leads or is bound to (DungeonRun::StandLeashFor): the
-// stand (the lead bot's spot for a pull sent from off the stand), how long the fight has run, the tank's give-up release and the
-// members' suspension while the lead bot roams (`leash` carries them whole), whether the run's tank (its lead bot, on the member's map) is alive and in combat
-// now, and the key of the tank's victim (0: none). False: no running run, or no leash (the bot moves as before).
+// #945: the stand-pull leash of the live run this player leads or is bound to (DungeonRun::StandLeashFor): the
+// stand (the lead bot's spot for a pull sent from off the stand), how long the fight has run, the tank's give-up release, its give-up
+// clock and the members' suspension while the lead bot roams (`leash` carries them whole), whether the run's tank (its lead bot, on the member's map) is alive and in combat
+// now, and the key of the tank's victim (0: none). False: no live run, or no leash (the bot moves as before). A paused run keeps the
+// leash of the stand fight it was paused in: the run's walks stop, the party's fight does not.
 // Read by the member's own reach (ReachTargetActions.cpp StandPullLeashVerdict). Like FightAnchorOfMember it reads the
 // run table with no lock: the table is written only by the world thread while every map is idle (see the top of this file).
 bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
 
-// dmn-r9c: whether `member` is the lead bot of the running run whose stand-pull leash StandLeashOfMember hands out (that run's
+// dmn-r9c: whether `member` is the lead bot of the live run whose stand-pull leash StandLeashOfMember hands out (that run's
 // tank, whatever its role): the pull window's safe-distance walk is its to make. False: no such run, or no leash. Same lock-free
 // read as StandLeashOfMember.
 bool StandLeashLeadOfMember(Player* member);
