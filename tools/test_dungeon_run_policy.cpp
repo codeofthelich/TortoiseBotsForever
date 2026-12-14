@@ -5058,7 +5058,10 @@ static void TestStalledReachFightIsLetGo()
     for (std::uint32_t i = 0; i < 10000 / kTickMs; ++i)
         Tick(r, shape);
     shape.engagedUnits = {PoolThreshfin()}; // home: the combat is over, the read drops it
-    for (std::uint32_t i = 0; i < kFightCapMs / kTickMs && r.state == State::Running; ++i)
+    // The release lands on the ceiling's own tick, one past kFightCapMs (at 181 s here): the loop stops there, where the
+    // old loop's kFightCapMs / kTickMs + 1 ticks ended. Ticking a whole kFightCapMs more runs past it: the quiet read
+    // then clears the row on the let-go grace (kUnattackableGraceMs) ten ticks later and the plan is Done.
+    for (std::uint32_t i = 0; i < kFightCapMs / kTickMs + 1 && r.state == State::Running && r.waterReleased.empty(); ++i)
         Tick(r, shape);
     CHECK(r.state == State::Running && r.ceilingPaused == false);
     CHECK(r.waterReleased.size() == 1 && r.waterReleased.count(0x19) == 1);
