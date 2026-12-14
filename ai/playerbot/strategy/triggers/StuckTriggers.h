@@ -4,6 +4,8 @@
 #include "../../runtime/PlayerbotAIStorage.h" // Headless storage shim
 #include "playerbot/strategy/actions/CombatStuckGiveUp.h"
 #include "playerbot/policy/combat/CombatStuckPolicy.h"
+#include "playerbot/policy/combat/TrainingDummyPolicy.h"
+#include "playerbot/strategy/values/AttackersValue.h"
 #include "Unit.h"
 #include "Map.h"
 #include "MMapManager.h"
@@ -228,6 +230,9 @@ namespace ai
             Unit* standoff = bot->duel ? nullptr : AI_VALUE(Unit*, "current target");
             if (!standoff)
                 standoff = bot->GetVictim();
+            if (standoff && ExemptOrderedTrainingDummyFromGiveUp(AttackersValue::IsTrainingDummyUnit(standoff),
+                    AI_VALUE(ObjectGuid, "explicit attack target") == standoff->GetGUID()))
+                return false;
             time_t const now = time(0);
             // #1153: the bot state, not the core's combat flag: a bot that picked a mob and never reached it is not in
             // the core's combat, and the no-damage clock then restarted every poll, leaving only the five-minute rule.

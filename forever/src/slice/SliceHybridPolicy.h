@@ -57,6 +57,13 @@ inline TankOrderStep PlanTankOrder(unsigned classId, bool tankOrder, bool stored
     return TankOrderStep{ true, storedTank, aiTank };
 }
 
+// A warrior's shield alone is the STARTER tank's read: Defensive Stance (71) is a level-10 skill, and from the level a
+// warrior learns it the stance is what reads as a tank. Without this a shield left in the off hand by an ordered tank
+// role kept the warrior a tank after `.tb role <bot> none` cleared the role (the tank kit also left the stance up, which
+// a lasting release drops). A levelling warrior with a shield and no stance yet still counts.
+constexpr unsigned kDefensiveStanceLevel = 10;
+inline bool WarriorShieldIsTankSignal(unsigned level) { return level < kDefensiveStanceLevel; }
+
 // A run's lead tank: the warrior tank, the bear druid and the protection paladin. The caller tests the tank role first (the run reads
 // `PlayerbotAI::IsTank` for the warrior and the druid the same way); the tank role picks the class's tanking tree, and the paladin's
 // protection kit taunts with Judgement while Seal of Fury is up (Judgement of Fury). The talents are not read here: a tank role with

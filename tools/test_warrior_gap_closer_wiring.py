@@ -115,7 +115,7 @@ class WarriorGapCloserWiringTest(unittest.TestCase):
         text = (WARRIOR / "WarriorGapCloser.cpp").read_text(encoding="utf-8")
         body = text[text.index("bool IsBossUnit(Unit* unit)"):text.index("bool TankHoldsBoss")]
         self.assertNotIn("GetBossTactics()", body)
-        self.assertIn("GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry())", body)
+        self.assertIn("DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry())", body)
         self.assertIn("WarriorGapCloserBossUnit(creature->isWorldBoss()", body)
 
 

@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #if defined(__linux__)
 #include <sched.h>
@@ -323,6 +324,24 @@ inline void GenCollectTerrain()
 {
     TerrainMgr::Instance().Update(60000);
 }
+
+// TerrainMgr only weak-caches TerrainInfo: a pass that resolves an area per node must hold the terrains it asks
+// (their shared_ptr), or each lookup after the first reloads the terrain and its grid from disk.
+class TerrainHoldScope
+{
+public:
+    explicit TerrainHoldScope(std::vector<uint32> const& mapIds)
+    {
+        for (uint32 mapId : mapIds)
+            if (std::shared_ptr<TerrainInfo> terrain = TerrainMgr::Instance().LoadTerrain(mapId))
+                _held.push_back(terrain);
+    }
+    TerrainHoldScope(TerrainHoldScope const&) = delete;
+    TerrainHoldScope& operator=(TerrainHoldScope const&) = delete;
+
+private:
+    std::vector<std::shared_ptr<TerrainInfo>> _held;
+};
 
 // Bounds the held tiles for the length of the graph load and drops what is left when it ends. Only tiles whose load the
 // build itself performed are unloaded, and the build runs at startup, before any map grid is active and before bots log

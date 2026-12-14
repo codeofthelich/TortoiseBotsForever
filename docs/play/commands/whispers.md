@@ -178,7 +178,7 @@ In party chat, prefix the word with the bot's name or `all` (`Tanky bank -12345`
 | `talents` | `[reset]` | Owner or GM | Spends the bot's free talent points along the build of the spec it plays; `reset` wipes the points spent in the active combat configuration and re-spends the whole build (a respec). |
 | `spells` | none | Group member | Lists known spells. |
 | `spell` | `<spell link or name>` | Owner or GM | Describes one spell. |
-| `cast` | `<spell id, link or name>` | Owner or GM | Casts a spell the bot knows for one attempt, on your selected target. |
+| `cast` | `<spell id, link or name>` | Owner or GM | Casts a spell the bot knows for one attempt, on your selected target. When the attempt fails only because a reagent is missing, the bot whispers which reagent it lacks; any other refusal stays silent. |
 | `ss` | `[?\|reset\|<spell link or name>]` | Owner or GM | Lists, clears or edits the spells the bot may not cast; `-spell` takes one off the list. |
 | `save ai` | `<name>` | GM only | Saves the bot's current strategy setup under that name. |
 | `load ai` | `<name>` | GM only | Loads a saved strategy setup. |

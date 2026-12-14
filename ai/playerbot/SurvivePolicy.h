@@ -181,6 +181,19 @@ namespace ai
         return !hasRealPlayerMaster;
     }
 
+    // The bot stands in the run's own instance: on the plan's map and in the
+    // copy of it the run started in. A party member still grouped while back
+    // outside the entrance, or in another copy of the map, is in an ordinary
+    // fight there (the run's fight rules leave it out too). planMap 0 = no
+    // plan: never inside. The critical-health hold reads it through the run's
+    // own tank query, so the run, not the engine's stored role, says who its
+    // tank is.
+    inline bool InRunInstance(std::uint32_t botMap, std::uint32_t botInstance,
+        std::uint32_t planMap, std::uint32_t runInstance)
+    {
+        return planMap != 0 && botMap == planMap && botInstance == runInstance;
+    }
+
     // Pool melee hold ground (AiPlayerbot.PoolMeleeHoldGround, off by
     // default): with the key on, warriors and rogues are not granted the
     // generic "flee" combat strategy. Its panic node has no mana gate for

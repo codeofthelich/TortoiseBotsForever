@@ -14,6 +14,7 @@
 #include "host/run/TbRunDeathCause.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunHurtLog.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace tbhost
 {

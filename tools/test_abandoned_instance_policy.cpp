@@ -111,6 +111,7 @@ static void TestOrphan()
              [](ab::GroupFacts& f) { f.pinned = true; },
              [](ab::GroupFacts& f) { f.dungeonCrew = true; },
              [](ab::GroupFacts& f) { f.commandedGroup = true; },
+             [](ab::GroupFacts& f) { f.explicitParty = true; },
              [](ab::GroupFacts& f) { f.inGroup = false; },
              [](ab::GroupFacts& f) { f.groupHasRealPlayer = true; },
     };

@@ -1494,6 +1494,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
         NoteCastEvent(pSpellInfo, target);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        NoteReactionMetricCast(pSpellInfo, std::max<int32>(int32(pSpellInfo->CalcCastTime(spell)),
+            (pSpellInfo->IsChanneled() && pSpellInfo->GetDuration() > 0) ? pSpellInfo->GetDuration() : 0));
 
     PlayAttackEmote(6);
 
@@ -1648,6 +1651,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
         NoteCastEvent(pSpellInfo, nullptr);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        NoteReactionMetricCast(pSpellInfo, std::max<int32>(int32(pSpellInfo->CalcCastTime(spell)),
+            (pSpellInfo->IsChanneled() && pSpellInfo->GetDuration() > 0) ? pSpellInfo->GetDuration() : 0));
 
     PlayAttackEmote(6);
 
@@ -1799,6 +1805,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
         NoteCastEvent(pSpellInfo, nullptr);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        NoteReactionMetricCast(pSpellInfo, std::max<int32>(int32(pSpellInfo->CalcCastTime(spell)),
+            (pSpellInfo->IsChanneled() && pSpellInfo->GetDuration() > 0) ? pSpellInfo->GetDuration() : 0));
 
     if (!pSpellInfo->GetEffects().empty() &&
         (pSpellInfo->GetEffects()[0].Effect == SPELL_EFFECT_OPEN_LOCK ||
@@ -1991,7 +2000,7 @@ bool PlayerbotAI::IsInterruptableSpellCasting(Unit* target, std::string spell, u
                         mechanicMask |= 1u << (mechanic - 1);
             stunImmunity.stunMechanicImmune = ai::StunMechanicImmune(mechanicMask);
             stunImmunity.boss = creature->isWorldBoss() ||
-                ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry());
+                ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry());
         }
     }
     for (size_t i = 0; i < std::min<size_t>(MAX_EFFECT_INDEX, spellInfo->GetEffects().size()) && i < ai::InterruptSpellInfo::MAX_EFFECTS; ++i)
@@ -2420,6 +2429,40 @@ bool SchoolSwitchOn()
 }
 }
 
+namespace
+{
+// A spell that wears a stance or form: the "Cast" row for a core-applied one is a form the bot runs in, not an upkeep
+// buff (a stance replaces its shape, so the aura itself is the cast).
+bool AppliesShapeShiftForm(SpellInfo const* info)
+{
+    if (!info)
+        return false;
+    for (SpellEffectInfo const& effect : info->GetEffects())
+        if (effect.ApplyAuraName == SPELL_AURA_MOD_SHAPESHIFT)
+            return true;
+    return false;
+}
+}
+
+void PlayerbotAI::NoteCurrentShapeShift()
+{
+    if (!sPlayerbotAIConfig.castEvents)
+        return;
+    for (AuraEffect const* effect : bot->GetAuraEffectsByType(SPELL_AURA_MOD_SHAPESHIFT))
+    {
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(effect->GetId(), DIFFICULTY_NONE);
+        if (info)
+            NoteCastEvent(info, bot);
+    }
+}
+
+void PlayerbotAI::NoteCoreShapeShiftCast(SpellInfo const* info)
+{
+    if (!sPlayerbotAIConfig.castEvents || !AppliesShapeShiftForm(info))
+        return;
+    NoteCastEvent(info, bot);
+}
+
 void PlayerbotAI::NoteCastEvent(SpellInfo const* info, Unit* unitTarget)
 {
     if (!info || !sPlayerbotAIConfig.hasLog("bot_events.csv"))
@@ -2502,4 +2545,18 @@ void PlayerbotAI::WriteCastRows(std::vector<castevent::CastRow> const& rows)
     }
     // One lock and one flush for the whole window.
     sPlayerbotAIConfig.logEventRows(this, "Cast", lines);
+}
+
+void PlayerbotAI::NoteReactionMetricCast(SpellInfo const* info, int32 castOrChannelMs)
+{
+    if (!info)
+        return;
+    uint32 const busyMs = ai::reaction::EffectiveBusyMs(
+        info->StartRecoveryCategory, info->StartRecoveryTime, *bot->m_unitData->ModCastingSpeed, castOrChannelMs);
+    if (!busyMs)
+        return;
+    ai::reaction::Role const role = IsTank(bot) ? ai::reaction::Role::Tank
+        : (IsHeal(bot) ? ai::reaction::Role::Healer : ai::reaction::Role::Dps);
+    m_reactionGcd.OnCastAccepted(WorldTimer::getMSTime(), bot->IsInCombat(), busyMs, role,
+        ai::reaction::GlobalReactionAggregator());
 }

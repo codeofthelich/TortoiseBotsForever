@@ -370,16 +370,33 @@ namespace ai
         CastCurseOfTonguesOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of tongues") {}
     };
 
-    class CastDemonicSacrificeAction : public CastBuffSpellAction
+    // Both spells name the demon as their only target (implicit pet target): cast on the warlock, the core refuses
+    // them with TARGET_IS_PLAYER, so they target the pet like Health Funnel and Power Overwhelming.
+    class CastDemonicSacrificeAction : public CastSpellAction
     {
     public:
-		CastDemonicSacrificeAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "demonic sacrifice") {}
+		CastDemonicSacrificeAction(PlayerbotAI* ai) : CastSpellAction(ai, "demonic sacrifice") {}
+        std::string GetTargetName() override { return "pet target"; }
+
+        bool isUseful() override
+        {
+            Unit* pet = AI_VALUE(Unit*, "pet target");
+            return pet && pet->IsAlive() && CastSpellAction::isUseful();
+        }
     };
 
-    class CastSoulLinkAction : public CastBuffSpellAction
+    class CastSoulLinkAction : public CastSpellAction
     {
     public:
-		CastSoulLinkAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "soul link") {}
+		CastSoulLinkAction(PlayerbotAI* ai) : CastSpellAction(ai, "soul link") {}
+        std::string GetTargetName() override { return "pet target"; }
+
+        // The link shows as a "Soul Link" aura on the warlock, so that is what a repeat cast is judged by.
+        bool isUseful() override
+        {
+            Unit* pet = AI_VALUE(Unit*, "pet target");
+            return pet && pet->IsAlive() && !ai->HasAura("soul link", bot) && CastSpellAction::isUseful();
+        }
     };
 
     class CastSacrificeAction : public CastPetSpellAction

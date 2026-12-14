@@ -241,6 +241,10 @@ bool HasTankSignal(Player const* player)
         {
             if (player->GetShapeshiftForm() == FORM_DEFENSIVE_STANCE)
                 return true;
+            // From the level Defensive Stance is learned the stance is the tank read; a shield alone is the starter's
+            // (a shield an ordered tank role left behind must not hold the warrior a tank after the role is cleared).
+            if (!TortoiseBots::slice::hybrid::WarriorShieldIsTankSignal(player->GetLevel()))
+                return false;
             Item const* offhand = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
             ItemTemplate const* tpl = offhand ? offhand->GetTemplate() : nullptr;
             return tpl && tpl->GetClass() == ITEM_CLASS_ARMOR && tpl->GetSubClass() == ITEM_SUBCLASS_ARMOR_SHIELD;

@@ -5,10 +5,10 @@
 #include <vector>
 
 // Leaving a map the travel graph cannot take a bot off (TravelNode.cpp: TravelNodeMap::IsMapIsolated and
-// GetPortalExits, action: ChooseTravelTargetAction.cpp UseExitPortalAction). A pool bot that has outgrown its zone -
-// or found nothing to do there - on such a map walks to a game-object portal whose spell lands on another map and
-// goes through it, the way a player does; the search itself cannot offer such a destination because every point
-// outside the map search radius is refused.
+// GetPortalExits, action: ChooseTravelTargetAction.cpp UseExitPortalAction). A free bot that plays alone and has
+// outgrown its zone - or found nothing to do there - on such a map walks to a game-object portal whose spell lands
+// on another map and goes through it, the way a player does; the search itself cannot offer such a destination
+// because every point outside the map search radius is refused.
 //
 // The facts come from the core (map flags, the bot's own state, the travel graph, the game-object templates and
 // spell target positions); the decisions below are pure so the ranking and the gates can be checked without a server.
@@ -28,6 +28,7 @@ namespace ai
         {
             bool enabled = false;         // TortoiseBots.World.IsolatedMapPortalExit
             bool freeBot = false;         // pool/free bot with no real-player master
+            bool inGroup = false;         // in a party or raid: a free bot plays alone
             bool alive = false;
             bool inWorld = false;
             bool beingTeleported = false;
@@ -40,7 +41,7 @@ namespace ai
 
         inline bool PortalExitApplies(PortalExitFacts const& facts)
         {
-            return facts.enabled && facts.freeBot && facts.alive && facts.inWorld &&
+            return facts.enabled && facts.freeBot && !facts.inGroup && facts.alive && facts.inWorld &&
                 !facts.beingTeleported && !facts.inInstance && !facts.battleground &&
                 facts.mapIsolated && facts.leavingZone && facts.portalCount > 0;
         }

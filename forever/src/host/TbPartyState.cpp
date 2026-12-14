@@ -7,6 +7,7 @@
 #include "ObjectMgr.h"
 #include "host/TbResistGear.h"     // #20: the resist set a bot holds (rgear=)
 #include "host/TbRaidConsumables.h"   // #22: cons= / consmiss= (the raid consumables a bot holds and lacks)
+#include "host/TbHostAbandoned.h"
 #include "host/TbRaidLayout.h"
 #include "host/TbRaidGroupsPure.h"
 #include "host/TbPet.h"
@@ -755,7 +756,8 @@ bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
                     EndGroupDuel(member);
         Rec end("party");
-        Group const* formed = leader->GetGroup();
+        Group* formed = leader->GetGroup();
+        tbhost::abandoned::NoteExplicitParty(formed, joined > 0);
         bool const raid = formed && formed->isRaidGroup();
         end.S("leader", leader->GetName()).N("joined", joined).N("asked", args.w.size() - 1).B("raid", raid)
             .S("note", raid ? "the host master is the leader: run .tb master, then .tb layout (tank healers get their focus once they have an engine)" : "the host master is the leader: run .tb master next");

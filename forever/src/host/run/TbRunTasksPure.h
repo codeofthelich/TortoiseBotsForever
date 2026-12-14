@@ -91,6 +91,7 @@ struct TaskOrder
     std::string bot;                // open, loot, use, gossip
     uint32_t itemId = 0;            // loot: only this item (0 = everything); use: the item; buy: the item bought; quest: the quest id
     uint32_t count = 0;             // buy: how many to buy
+    std::vector<uint64_t> skip;     // loot: the handles its entry search leaves out (a corpse this run already answered gone or empty)
     int method = -1;                // lootmethod: RC::kLoot*
     int threshold = 0;
     bool hasThreshold = false;
@@ -161,11 +162,12 @@ inline bool ParseTaskOrder(std::string const& verb, std::vector<std::string> con
     {
         RC::LootOrder request;
         if (!RC::ParseLootOrder(args, request))
-            return invalid("loot <corpse or object handle | entry:<id>@x,y,z> <bot> [itemId]");
+            return invalid("loot <corpse or object handle | entry:<id>@x,y,z> <bot> [itemId] [skip:<handle>[+<handle>]]");
         out.verb = Verb::Loot;
         out.spec = request.spec;
         out.bot = request.bot;
         out.itemId = request.itemId;
+        out.skip = request.skip;
         return true;
     }
     if (verb == "open")
