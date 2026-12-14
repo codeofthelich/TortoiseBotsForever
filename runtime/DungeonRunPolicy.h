@@ -17148,9 +17148,11 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
 // members held within kStandPullHoldYd of the stand stay out of the rings. Logged once.
 inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)
 {
-    x = st.x;
-    y = st.y;
-    z = st.z;
+    const PlanStep* const anchor = StandPullFightAnchor(r);
+    const PlanStep& base = anchor ? *anchor : st;
+    x = base.x;
+    y = base.y;
+    z = base.z;
     if (r.standHoldInterceptOn)
     {
         x = r.standHoldInterceptX;
@@ -17176,7 +17178,7 @@ inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
         ringed.push_back(ru);
     }
     float ix = 0.0f, iy = 0.0f, iz = 0.0f;
-    if (!ai::StandHoldInterceptPoint(st.x, st.y, st.z, ringed, ix, iy, iz))
+    if (!ai::StandHoldInterceptPoint(base.x, base.y, base.z, ringed, ix, iy, iz))
         return;
     r.standHoldInterceptOn = true;
     r.standHoldInterceptX = ix;
@@ -17185,10 +17187,12 @@ inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
     x = ix;
     y = iy;
     z = iz;
+    char const* const baseName = anchor && anchor != &st ? "the fight point" : "the stand";
     Run::EventNote event;
     event.name = "stand-pull-intercept";
     event.why = "stand pull: the pack carries a creature keep-out row: the tank meets it at " + StandHoldPoint(ix, iy, iz) + ", " +
-        std::to_string(static_cast<int>(ai::kStandHoldInterceptYd)) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
+        std::to_string(static_cast<int>(ai::kStandHoldInterceptYd)) + " yd in front of " + baseName + " " +
+        StandHoldPoint(base.x, base.y, base.z);
     r.runEvents.push_back(event);
 }
 
@@ -17334,14 +17338,17 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     // Maraudon 286: the hold point is the stand, or the meeting point in front of it against a pack with a keep-out row.
     // On a fight-back row the hold point is the row's fight point (the anchor).
     float hx = anchor->x, hy = anchor->y, hz = anchor->z;
-    StandHoldTargetPoint(r, f, *anchor, hx, hy, hz);
+    StandHoldTargetPoint(r, f, *st, hx, hy, hz);
     float const holdAway = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, hx, hy, hz);
     // kPlanFlagStandPullFightBack: a tank still on the firing stand's side of the fight point is walked there even within
     // kHoldReturnYd (the stand is 4.4 yd from the point in Dire Maul North, and the shot leaves it there); past the point,
     // the roam tolerance above applies as before.
     bool const atStand = anchor != st && StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *anchor);
-    if (!atStand && holdAway <= kHoldReturnYd)
-        return;
+    if (holdAway <= kHoldReturnYd)
+    {
+        if (!atStand)
+            return;
+    }
     if (r.standHoldWalked && r.runMs - r.standHoldWalkMs < kRunWalkStallMs)
         return;
     // Each walk is an ordinary `come` (a reset of the bot's AI and targets): a tank that is making way back (nearer the stand by
