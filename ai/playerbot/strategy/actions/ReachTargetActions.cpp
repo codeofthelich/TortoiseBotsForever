@@ -100,12 +100,7 @@ bool StandPullTargetNearIdlePackRead(PlayerbotAI* ai, Player* bot, Unit* target,
 // command commit clears that mark (AttackAction::CommitExplicitAttackTarget).
 bool StandPullPlayerOrdered(PlayerbotAI* ai, Unit* target)
 {
-    if (!ai || !ai->GetAiObjectContext() || !target)
-        return false;
-    ObjectGuid const explicitTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get();
-    ObjectGuid const automatedTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("automated attack target")->Get();
-    return ai::StandPullPlayerOrder(TortoiseBots::guid::Key(explicitTarget), TortoiseBots::guid::Key(automatedTarget),
-        TortoiseBots::guid::Key(target->GetGUID()));
+    return target && ai::StandPullPlayerOrdered(ai, target->GetGUID());
 }
 
 // The tank's reach toward `target` under the leash (StandPullTankReach: a unit past the chase edge that is on nobody else, for
@@ -216,6 +211,16 @@ bool HoldTankHeld(Player* bot, Unit* target)
     }
     return true;
 }
+}
+
+bool ai::StandPullPlayerOrdered(PlayerbotAI* ai, ObjectGuid const& target)
+{
+    if (!ai || !ai->GetAiObjectContext() || target.IsEmpty())
+        return false;
+    ObjectGuid const explicitTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get();
+    ObjectGuid const automatedTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("automated attack target")->Get();
+    return ai::StandPullPlayerOrder(TortoiseBots::guid::Key(explicitTarget), TortoiseBots::guid::Key(automatedTarget),
+        TortoiseBots::guid::Key(target));
 }
 
 // #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
@@ -529,7 +534,7 @@ bool StandLeashRead(PlayerbotAI* ai, Player* bot, ai::StandPullLeash& leash, boo
 
 // The member's facts for a source and the leash read; false when no leash holds the member (no run, the lead bot, phase Off).
 bool StandLeashFacts(PlayerbotAI* ai, Player* bot, ai::StandLeashSource source, ai::StandPullLeash& leash,
-    ai::StandLeashMoveFacts& f)
+    ai::StandLeashMoveFacts& f, ObjectGuid const& servedTarget = ObjectGuid())
 {
     bool tankFighting = false, isLead = false;
     if (!StandLeashRead(ai, bot, leash, tankFighting, isLead))
@@ -539,6 +544,7 @@ bool StandLeashFacts(PlayerbotAI* ai, Player* bot, ai::StandLeashSource source, 
     f = ai::StandLeashMoveFacts();
     f.source = source;
     f.isLead = isLead;
+    f.playerOrdered = !servedTarget.IsEmpty() && ai::StandPullPlayerOrdered(ai, servedTarget);
     f.tankFighting = tankFighting;
     f.melee = !ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot, true);
     f.bx = bot->GetPositionX();
@@ -806,11 +812,12 @@ bool ai::StandLeashRouteGuardOn(PlayerbotAI* ai, Player* bot, StandLeashSource s
     return source != StandLeashSource::Hazard && StandLeashHoldsMember(ai, bot);
 }
 
-ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player* bot, StandLeashSource source, float x, float y, float z)
+ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player* bot, StandLeashSource source, float x, float y, float z,
+    ObjectGuid const& servedTarget)
 {
     StandPullLeash leash;
     StandLeashMoveFacts f;
-    if (!StandLeashFacts(ai, bot, source, leash, f))
+    if (!StandLeashFacts(ai, bot, source, leash, f, servedTarget))
         return StandLeashMoveVerdict();
     f.dx = x;
     f.dy = y;
@@ -853,11 +860,12 @@ bool ai::StandLeashRouteUnstated(PlayerbotAI* ai, Player* bot, StandLeashSource 
 
 // Every segment of the route the move would take is checked, not only its end point: around a wall or a ramp the straight line to the
 // destination misses the idle pack the navmesh route passes through (dmn-r9c).
-bool ai::StandLeashRouteVetoed(PlayerbotAI* ai, Player* bot, StandLeashSource source, std::vector<WorldPosition> const& route)
+bool ai::StandLeashRouteVetoed(PlayerbotAI* ai, Player* bot, StandLeashSource source, std::vector<WorldPosition> const& route,
+    ObjectGuid const& servedTarget)
 {
     StandPullLeash leash;
     StandLeashMoveFacts f;
-    if (!StandLeashFacts(ai, bot, source, leash, f))
+    if (!StandLeashFacts(ai, bot, source, leash, f, servedTarget))
         return false;
     f.routeStated = route.size() >= 2;
     StandLeashScanIdlePacks(ai, bot, &route, f.idlePackInRead, f.routeCrossesIdlePack);
@@ -936,6 +944,12 @@ void ai::StandLeashRouteRemember(Player* bot, StandLeashSource source)
     record.checkedMs = WorldTimer::getMSTime() - kStandLeashRouteRecheckMs;
 }
 
+void ai::StandLeashRouteForget(Player* bot)
+{
+    if (bot)
+        StandLeashRoutes().erase(TortoiseBots::guid::Key(bot->GetGUID()));
+}
+
 // Called every engine tick for every member (TbOrders.cpp). A different spline under a guarded one (the point generator's re-path after a
 // speed change or a root, a later move that did not ask) is read like the route it replaced: the idle-pack guard over what it will walk;
 // a spline that fails it is stopped (#1116 f2 is the same idea for the keep-out rings). A finished spline, or a leash that no longer
@@ -953,6 +967,13 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
         StandLeashHoldsMember(ai, bot)) // a stand pull is a dungeon's: the one run-table read comes only for a chasing or following bot
     {
         Unit* const generated = sServerFacade.GetChaseTarget(bot);
+        // Player control first: the core chase of the bot's current player-issued attack target is the player's, not the leash's.
+        // Erase the guarded point-move record it replaced; the record half must not judge that chase either.
+        if (generator == CHASE_MOTION_TYPE && generated && StandPullPlayerOrdered(ai, generated))
+        {
+            StandLeashRouteForget(bot);
+            return;
+        }
         bool held = false;
         if (generator == FOLLOW_MOTION_TYPE && generated && generated->IsInWorld() && generated->GetMapId() == bot->GetMapId())
         {

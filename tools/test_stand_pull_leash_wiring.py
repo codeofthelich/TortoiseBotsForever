@@ -571,7 +571,7 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertIn("return MoveNear(target, chaseDist);", REACH_H)
         # The ledge step-down launches a raw two-leg spline ahead of any reach route: both legs are checked before the launch.
         ledge = body(move, "bool MovementAction::StepDownOffLedge(Unit* target)")
-        veto = ledge.index("ai::StandLeashRouteVetoed(ai, bot, leashSource, route)")
+        veto = ledge.index("ai::StandLeashRouteVetoed(ai, bot, leashSource, route, leashOrderedTarget)")
         self.assertLess(veto, ledge.index("init.Launch()"))
         legs = ledge[ledge.index("std::vector<WorldPosition> route;"):veto]
         self.assertIn("choice.edge.x", legs)   # the raw spline's edge leg
@@ -1215,7 +1215,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("if (StandPullPlayerOrdered(ai, chased))", sup)
         self.assertIn("!StandPullPlayerOrdered(ai, chased)", sup)
         self.assertIn("if (target && StandPullPlayerOrdered(ai, target))", sup)
-        order = body(REACH, "bool StandPullPlayerOrdered(")
+        order = body(REACH, "bool ai::StandPullPlayerOrdered(PlayerbotAI* ai, ObjectGuid const& target)")
         self.assertIn('GetValue<ObjectGuid>("explicit attack target")', order)
         self.assertIn('GetValue<ObjectGuid>("automated attack target")', order)
         self.assertIn("ai::StandPullPlayerOrder(", order)
@@ -1233,6 +1233,43 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         mark = body(ORDERS, "void MarkRunAttackTarget(")
         self.assertIn('GetValue<ObjectGuid>("automated attack target")', mark)
         self.assertIn("mark->Set(unit);", mark)
+
+    def test_player_order_carries_through_chase_and_route_supervision(self):
+        # Player control first: a player's attack order on a unit across an idle pack must walk and chase as if no leash held,
+        # while the run's own order keeps the leash (its automated mark makes the two orders distinguishable).
+        reach = self.MOVE = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        header = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
+        reach_h = body(header, "bool Execute(Event& event) override", "MoveIntoRange(Unit* target, float distance)")
+        self.assertIn("StandPullPlayerOrdered(ai, target->GetGUID())", reach_h)
+        self.assertIn("LeashOrderScope const leashOrderScope(*this, orderedTarget);", reach_h)
+        self.assertLess(reach_h.index("LeashOrderScope const leashOrderScope"), reach_h.index("StepDownOffLedge(target)"))
+        self.assertLess(reach_h.index("LeashOrderScope const leashOrderScope"), reach_h.index("MoveIntoRange(target, chaseDist)"))
+        # ChaseTo carries the target identity: the core chase is not gated or rewritten for the player's ordered unit.
+        chase = body(reach, "bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)", "\n}\n")
+        self.assertIn("StandPullPlayerOrdered(ai, orderedUnit->GetGUID())", chase)
+        self.assertIn("LeashOrderScope const leashOrderScope(*this, orderedTarget);", chase)
+        self.assertIn("!playerOrdered && ai::StandLeashCoreChaseHeld(ai, bot, chaseX, chaseY, chaseZ)", chase)
+        # MoveTo2 hands every move the served target: the policy answers Allow, and the route guard is off for it.
+        move = body(reach, "bool MovementAction::MoveTo2(const WorldPosition& endPosRequested,", "\n}\n")
+        self.assertIn("bool const playerOrdered = ai::StandPullPlayerOrdered(ai, leashOrderedTarget);", move)
+        self.assertIn("StandLeashJudgeDestination(ai, bot, leashRow, endPos.getX(), endPos.getY(), endPos.getZ(), leashOrderedTarget)", move)
+        self.assertIn("if (playerOrdered)\n        supportWalkRouteGuard = false;\n    else\n        supportWalkRouteGuard = supportWalkRouteGuard || ai::StandLeashRouteGuardOn(ai, bot, leashRow);", move)
+        # Launches forget the guarded point-move record the player's move replaced, so supervision does not judge it later.
+        dispatch = body(reach, "bool MovementAction::DispatchMovement(", "\n}\n")
+        self.assertIn("if (ai::StandPullPlayerOrdered(ai, leashOrderedTarget))\n                ai::StandLeashRouteForget(bot);", dispatch)
+        self.assertIn("if (ai::StandPullPlayerOrdered(ai, leashOrderedTarget))\n        ai::StandLeashRouteForget(bot);", dispatch)
+        forget = body(REACH, "void ai::StandLeashRouteForget(Player* bot)")
+        self.assertIn("StandLeashRoutes().erase(TortoiseBots::guid::Key(bot->GetGUID()))", forget)
+        # Route supervision clears the chase only for the run's chase: a player-ordered core chase is left running.
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        ordered = sup.index("if (generator == CHASE_MOTION_TYPE && generated && StandPullPlayerOrdered(ai, generated))")
+        self.assertIn("StandLeashRouteForget(bot);", sup[ordered:ordered + 250])
+        self.assertLess(ordered, sup.index("StandLeashLaunchedSplineHeld("))
+        # The policy itself exempts the route and destination of that move.
+        self.assertIn("f.playerOrdered = !servedTarget.IsEmpty() && ai::StandPullPlayerOrdered(ai, servedTarget);",
+                      body(REACH, "bool StandLeashFacts(PlayerbotAI* ai, Player* bot, ai::StandLeashSource source, ai::StandPullLeash& leash,"))
+        self.assertIn("f.playerOrdered", body(POLICY, "inline bool StandLeashRouteHeld(", "\n    }\n"))
+        self.assertIn("f.playerOrdered", body(POLICY, "inline StandLeashMoveVerdict StandLeashJudgeMove("))
 
     def test_a_release_ends_the_melee_chase_already_under_way(self):
         # r4 review high 2: the release's hold is asked for a new reach only. The supervision reads the chase itself, before any

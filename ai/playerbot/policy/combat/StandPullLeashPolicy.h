@@ -474,6 +474,7 @@ namespace ai
     {
         StandLeashSource source = StandLeashSource::PointMove;
         bool isLead = false;                  // the run's lead bot (the leash's tank): never leashed
+        bool playerOrdered = false;           // the move serves the player-issued attack target: player control first
         bool tankFighting = true;             // StandPullTankHolds
         bool melee = false;                   // a melee member: the limit widens to kStandPullChaseYd after kStandPullComeMs
         float bx = 0.0f, by = 0.0f, bz = 0.0f; // the member
@@ -508,8 +509,8 @@ namespace ai
     // while an idle pack is in the read is no walk (it could be anywhere). Asked alone by the dispatch on the route it launches.
     inline bool StandLeashRouteHeld(StandPullLeash const& l, StandLeashMoveFacts const& f)
     {
-        if (StandLeashPhaseOf(l, f.tankFighting) == StandLeashPhase::Off || f.isLead || f.source == StandLeashSource::Hazard ||
-            !StandLeashSourceWalksRoute(f.source))
+        if (StandLeashPhaseOf(l, f.tankFighting) == StandLeashPhase::Off || f.isLead || f.playerOrdered ||
+            f.source == StandLeashSource::Hazard || !StandLeashSourceWalksRoute(f.source))
             return false;
         return f.routeCrossesIdlePack || (f.idlePackInRead && !f.routeStated);
     }
@@ -519,7 +520,7 @@ namespace ai
     {
         StandLeashMoveVerdict v;
         StandLeashPhase const phase = StandLeashPhaseOf(l, f.tankFighting);
-        if (phase == StandLeashPhase::Off || f.isLead || f.source == StandLeashSource::Hazard)
+        if (phase == StandLeashPhase::Off || f.isLead || f.playerOrdered || f.source == StandLeashSource::Hazard)
             return v;
         auto const hold = [&v]()
         {

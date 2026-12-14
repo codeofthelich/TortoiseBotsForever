@@ -53735,6 +53735,28 @@ static void TestStandLeashRouteGuardCoversEverySourceThatWalks()
     CHECK(ai::StandLeashJudgeMove(LeashIn(StandLeashPhase::Fight), f).move == StandLeashMove::Hold);
 }
 
+// Player control first on the movement policy: the same route across an idle pack is allowed when it serves the player's
+// explicit attack order and held when the run issued that order (the run marks its own order; the player's leaves the mark clear).
+static void TestStandLeashPlayerOrderedMoveIsExempt()
+{
+    using ai::StandLeashMove;
+    using ai::StandLeashPhase;
+    using ai::StandLeashSource;
+    ai::StandPullLeash const fight = LeashIn(StandLeashPhase::Fight);
+    ai::StandLeashMoveFacts ordered = LeashMove(StandLeashSource::HostileReach, 30.0f);
+    ordered.routeCrossesIdlePack = true;
+    ordered.idlePackInRead = true;
+    ordered.routeStated = false;
+    ordered.playerOrdered = true;
+    CHECK(ai::StandLeashJudgeMove(fight, ordered).move == StandLeashMove::Allow);
+    CHECK(!ai::StandLeashRouteHeld(fight, ordered));
+    // The identical route for the run's own order (playerOrdered false) keeps the leash: held across the idle pack.
+    ai::StandLeashMoveFacts runIssued = ordered;
+    runIssued.playerOrdered = false;
+    CHECK(ai::StandLeashJudgeMove(fight, runIssued).move == StandLeashMove::Hold);
+    CHECK(ai::StandLeashRouteHeld(fight, runIssued));
+}
+
 static void TestStandLeashDestinationDetails()
 {
     using ai::StandLeashMove;
@@ -78706,6 +78728,7 @@ int main()
     TestStandLeashPartialReadNeverEndsTheWindow();
     TestStandLeashEveryMovementSourceEveryPhase();
     TestStandLeashRouteGuardCoversEverySourceThatWalks();
+    TestStandLeashPlayerOrderedMoveIsExempt();
     TestStandLeashDestinationDetails();
     TestStandLeashRingedDestinationIsClampedToTheRingEdge();
     TestStandLeashProjectedEdgePointKeepsOutOfRings();
