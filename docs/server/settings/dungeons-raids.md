@@ -347,7 +347,7 @@ Before a small pull the party rests to the light lines only.
 <details>
 <summary>How it works in detail</summary>
 
-The light lines are 60% health, 35% healer mana and 25% mana, up to 75/60/45. Before a boss, a scripted event or a big pull the party always rests to the full lines.
+The light lines are 60% health, 50% healer mana and 25% mana before a pull (35% healer mana with no fight ahead), up to 75/60/45. Before a boss, a scripted event or a big pull the party always rests to the full lines.
 
 </details>
 
