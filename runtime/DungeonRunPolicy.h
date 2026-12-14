@@ -15534,6 +15534,7 @@ inline void DropRunnerCc(Run& r, std::uint64_t guid)
 
 // The released runners' crowd-control clears, one order a tick (the glue runs one): a bot's assigned mark would pick
 // the runner up again at any range when it comes back into sight (CcTargetValue takes an assigned mark at any range).
+// A release that pauses the run waits for this queue to drain first (a paused run is not ticked).
 // A bot the run marked again after the release keeps its new hold: the host's clear resets the bot's `rti cc` whatever
 // unit it holds now (DoCcClear), so a queued clear for its released runner would wipe the hold the run believes in.
 // Such a clear goes without an order.
@@ -28300,7 +28301,11 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
                 NoteRunnerReleased(r, f, guid);
                 DropRunnerCc(r, guid);
             }
-            RunnerCcClearTick(r, order); // a paused run is no longer ticked: this tick sends the first clear itself
+            // One order a tick: the run keeps ticking until every released runner's host clear is out, since a paused
+            // run is not ticked again and its remaining clears would stay queued forever.
+            RunnerCcClearTick(r, order);
+            if (!r.ccClearDue.empty())
+                return true;
             r.fledPaused.insert(named.begin(), named.end());
             Pause(r, "pack left alive: " + fled + " (" + std::to_string(fledN) + (fledN == 1 ? " unit" : " units") +
                 " ran out of the run's reach and did not come back in " + std::to_string(kFledHoldWaitMs / 1000) +

@@ -43512,6 +43512,105 @@ static void TestReleasedRunnerClearLeavesANewHoldAlone()
     CHECK(r.ccClearDue.empty() && r.ccHolds.count(0x303));
 }
 
+// Two runners released in the same tick queue two host clears. The run pauses only once both are out (a paused run is
+// not ticked, so a clear left in the queue would never go out and its caster would keep the released runner marked).
+static void TestSimultaneousRunnerReleasesClearEveryHold()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+    auto const fought = [&](Run& r)
+    {
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact first = Unit(0x101, 6212, 3.0f);
+        first.x = 3.0f;
+        first.health = 8;
+        first.maxHealth = 100;
+        first.fleeing = true;
+        UnitFact second = Unit(0x202, 6234, 3.0f);
+        second.x = 3.0f;
+        second.health = 8;
+        second.maxHealth = 100;
+        second.fleeing = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {first, second};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101) && r.stepOwnFought.count(0x202));
+    };
+    auto const hold = [](Run& r)
+    {
+        r.ccHolds[0x101] = Run::CcHold{"Magey", "moon", CcFamily::Polymorph, true};
+        r.ccSent.insert(0x101);
+        r.ccOpenPrepull.insert(0x101);
+        r.ccHolds[0x202] = Run::CcHold{"Roguey", "star", CcFamily::Sap, true};
+        r.ccSent.insert(0x202);
+        r.ccOpenPrepull.insert(0x202);
+    };
+    auto const seen = []()
+    {
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact first = Held(0x101, 6212, 8);
+        first.x = 120.0f;
+        OwnUnitFact second = Held(0x202, 6234, 8);
+        second.x = 120.0f;
+        after.stepFightUnits = {first, second};
+        return after;
+    };
+    // Both released together: one clear a tick on the running run, then the pause.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        Facts after = seen();
+        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            CHECK(Tick(r, after).empty());
+        CHECK(r.state == State::Running && r.step == 0);
+        std::string const firstTick = Tick(r, after);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(firstTick == "cc clear Magey moon " + std::to_string(static_cast<std::uint64_t>(0x101)));
+        CHECK(!r.ccHolds.count(0x101) && !r.ccHolds.count(0x202));
+        CHECK(r.ccClearDue.count(0x202) && !r.ccClearDue.count(0x101));
+        std::string const secondTick = Tick(r, after);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(secondTick == "cc clear Roguey star " + std::to_string(static_cast<std::uint64_t>(0x202)));
+        CHECK(r.ccClearDue.empty() && r.ccSent.empty() && r.ccOpenPrepull.empty());
+        CHECK(Tick(r, after).empty());
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.fledPaused.count(0x101) && r.fledPaused.count(0x202));
+        CHECK(Has(r.note, "6212 8% 0x0000000000000101") && Has(r.note, "6234 8% 0x0000000000000202"));
+    }
+    // The second released runner's caster gets a new target before its queued clear goes out: no clear for it, its
+    // new hold stays, and the empty queue lets the pause happen.
+    {
+        Run r = Start(&plan);
+        fought(r);
+        hold(r);
+        Facts after = seen();
+        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+            CHECK(Tick(r, after).empty());
+        CHECK(Tick(r, after) == "cc clear Magey moon " + std::to_string(static_cast<std::uint64_t>(0x101)));
+        CHECK(r.ccClearDue.count(0x202) && r.state == State::Running);
+        CcPick pick;
+        pick.bot = "Roguey";
+        pick.mark = "circle";
+        pick.family = CcFamily::Sap;
+        pick.autoOrder = true;
+        RegisterCcOrder(r, pick, 0x303);
+        CHECK(Tick(r, after).empty());
+        CHECK(!r.ccClearDue.count(0x202) && r.ccClearDue.empty());
+        CHECK(r.ccHolds.count(0x303) && r.ccHolds[0x303].bot == "Roguey");
+        CHECK(r.state == State::Paused);
+    }
+}
+
 // A released runner read back inside this fight's leash still holds the row open: OpenUnits' runner exclusion takes it
 // out only while it also stands beyond this fight's leash, so a row is never called clear with the runner near the
 // party, where it can join the fight (the release keeps it off the pulls either way).
@@ -78468,6 +78567,7 @@ int main()
     TestReleasedRunnerIsNoUnitOfTheNextRow();
     TestReleasedRunnerDropsItsCrowdControlHold();
     TestReleasedRunnerClearLeavesANewHoldAlone();
+    TestSimultaneousRunnerReleasesClearEveryHold();
     TestReleasedRunnerInsideTheFightLeashStillHoldsTheRowOpen();
     TestClearNoteNamesWhatTheFightRecordLeftAlive();
     TestWalkFloorRestsBeforeAMoveStep();
