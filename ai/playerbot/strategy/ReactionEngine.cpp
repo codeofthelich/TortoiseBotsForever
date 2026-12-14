@@ -376,11 +376,6 @@ bool ReactionEngine::HasReactionWork() const
     // under attack must still run "combat start" this tick.
     if (!bot->getAttackers().empty())
         return true;
-    // A party member near the bot is fighting: run the pass so "combat start" can read the group's attackers (the clause above
-    // only sees the bot's own). Cheap: a walk over the live group members, no grid scan.
-    if (TortoiseBots::GroupFightReactionPass(ai->IsStateActive(BotState::BOT_STATE_COMBAT), bot->IsAlive(),
-            ai->IsGroupMemberNearInCombat()))
-        return true;
     if (!ai->IsStateActive(BotState::BOT_STATE_DEAD) != bot->IsAlive())
         return true;
     // "stop follow" fires while the bot runs follow motion (pool bots follow
@@ -405,6 +400,14 @@ bool ReactionEngine::HasReactionWork() const
     // directly (map probes, no aura walk) instead of map emptiness. Party
     // cure runs on the combat/non-combat engines, never here.
     if (HasReactionAuraWork(bot))
+        return true;
+    // A party member near the bot (or its pet/guardian) is fighting: run the pass so "combat start" can read the group's
+    // attackers (the own-attackers clause only sees the bot's own). Cheap: a walk over the live group members and their
+    // pets, no grid scan, and only from an idle, living bot.
+    bool const inCombatState = ai->IsStateActive(BotState::BOT_STATE_COMBAT);
+    bool const alive = bot->IsAlive();
+    if (!inCombatState && alive &&
+        TortoiseBots::GroupFightReactionPass(inCombatState, alive, ai->IsGroupMemberNearInCombat()))
         return true;
     // Armed boss tactics on a map with an avoid_cast row (the map probe first, then the strategy lookup): the walk out
     // of a listed blast reads the group's attackers, and a held healer or ranged bot can stand out of combat itself,

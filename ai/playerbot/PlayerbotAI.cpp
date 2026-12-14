@@ -1706,15 +1706,34 @@ bool PlayerbotAI::IsGroupMemberNearInCombat()
             continue;
 
         // A combat flag alone can be a stuck flag; a real fight has a victim
-        // or something attacking the member.
-        if (!sServerFacade.IsInCombat(member) || (!member->GetVictim() && member->getAttackers().empty()))
-            continue;
+        // or something attacking the member. A duel is not the group's fight.
+        bool const memberDuel = member->duel && member->duel->Opponent && member->GetVictim() &&
+            member->GetVictim()->GetGUID() == member->duel->Opponent->GetGUID();
+        bool const memberFight = !memberDuel && sServerFacade.IsInCombat(member) &&
+            (member->GetVictim() || !member->getAttackers().empty());
+        if (memberFight && sServerFacade.GetDistance2d(bot, member) <= sPlayerbotAIConfig.sightDistance)
+            return true;
 
-        // A duel is not the group's fight.
-        if (member->duel && member->duel->Opponent && member->GetVictim() && member->GetVictim()->GetGUID() == member->duel->Opponent->GetGUID())
-            continue;
-
-        if (sServerFacade.GetDistance2d(bot, member) <= sPlayerbotAIConfig.sightDistance)
+        // A member's pet or guardian in a real fight counts too: the member
+        // itself can stand out of combat while its pet holds the aggro.
+        bool nearPetFight = false;
+        TortoiseBots::units::ForEachControlledUnit(member, [&](Unit* controlled)
+        {
+            if (nearPetFight || !controlled || controlled == member || !controlled->IsInWorld() ||
+                controlled->GetMapId() != bot->GetMapId() || !sServerFacade.IsAlive(controlled))
+                return;
+            if (!controlled->IsPet() && !(controlled->HasUnitTypeMask(UNIT_MASK_GUARDIAN) && !controlled->IsTotem()))
+                return;
+            if (!sServerFacade.IsInCombat(controlled) ||
+                (!controlled->GetVictim() && controlled->getAttackers().empty()))
+                return;
+            if (member->duel && member->duel->Opponent && controlled->GetVictim() &&
+                controlled->GetVictim()->GetGUID() == member->duel->Opponent->GetGUID())
+                return;
+            if (sServerFacade.GetDistance2d(bot, controlled) <= sPlayerbotAIConfig.sightDistance)
+                nearPetFight = true;
+        });
+        if (nearPetFight)
             return true;
     }
 

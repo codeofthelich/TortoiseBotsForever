@@ -7,11 +7,13 @@ never ran; the same shape in Dire Maul West kept the tank out of the fight on a 
 
 This test pins the wiring that closes that fast path:
   - ReactionEngine::HasReactionWork asks GroupFightReactionPass with IsGroupMemberNearInCombat(),
-    after the own-attackers clause and before the follow-motion clause,
+    after the cheap scalar exits and before the boss-tactics block, calling the group walk only
+    from a bot that is out of combat state and alive,
+  - PlayerbotAI::IsGroupMemberNearInCombat also counts a member whose pet/guardian is in a real
+    fight (the member itself can stand out of combat while its pet holds the aggro), and still
+    skips member == bot,
   - "combat start" is still registered in ClassStrategy::InitReactionTriggers (the reason the pass
-    is needed),
-  - PlayerbotAI::IsGroupMemberNearInCombat still skips member == bot (the bot is counted among the
-    group members it walks).
+    is needed).
 
 Run:
   python3 tools/test_reaction_group_fight_wiring.py
@@ -52,18 +54,35 @@ class ReactionGroupFightWiringTest(unittest.TestCase):
         self.assertIn("GroupFightReactionPass(", self.has_work)
         self.assertIn("IsGroupMemberNearInCombat()", self.has_work)
 
-    def test_the_group_fight_clause_sits_between_own_attackers_and_follow(self):
-        attackers = self.has_work.index("getAttackers().empty()")
+    def test_the_group_fight_clause_sits_after_cheap_exits_before_boss_tactics(self):
+        aura = self.has_work.index("HasReactionAuraWork(bot)")
         group_fight = self.has_work.index("GroupFightReactionPass(")
-        follow = self.has_work.index("FOLLOW_MOTION_TYPE")
-        self.assertLess(attackers, group_fight)
-        self.assertLess(group_fight, follow)
-        clause = self.has_work[group_fight:follow]
+        boss = self.has_work.index("HasAvoidCastMap")
+        self.assertLess(aura, group_fight)
+        self.assertLess(group_fight, boss)
+        clause = self.has_work[group_fight:boss]
         self.assertIn("IsGroupMemberNearInCombat()", clause)
+        before_call = self.has_work[aura:group_fight]
+        self.assertIn("inCombatState = ai->IsStateActive(BotState::BOT_STATE_COMBAT)", before_call)
+        self.assertIn("alive = bot->IsAlive()", before_call)
+        self.assertIn("if (!inCombatState && alive &&", before_call)
 
     def test_combat_start_is_still_a_reaction_trigger(self):
         triggers = block(CLASS_STRATEGY, INIT_REACTION_TRIGGERS_BODY)
         self.assertIn('"combat start"', triggers)
+
+    def test_the_group_scan_counts_a_members_pet_or_guardian_in_combat(self):
+        helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)
+        self.assertIn("ForEachControlledUnit(member", helper)
+        self.assertIn("controlled->IsPet()", helper)
+        self.assertIn("UNIT_MASK_GUARDIAN", helper)
+        self.assertIn("controlled->getAttackers().empty()", helper)
+        self.assertIn("sPlayerbotAIConfig.sightDistance", helper)
+        # The member's own fight test must not skip the pet/guardian scan.
+        member_check = helper.index("sServerFacade.IsInCombat(member)")
+        pet_scan = helper.index("ForEachControlledUnit(member")
+        self.assertLess(member_check, pet_scan)
+        self.assertNotIn("continue", helper[member_check:pet_scan])
 
     def test_the_group_scan_skips_the_bot_itself(self):
         helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)
