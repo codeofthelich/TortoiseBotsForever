@@ -1183,9 +1183,9 @@ TortoiseBots.Run.PatrolLapSec = 90
 
 #
 #    TortoiseBots.Run.PatrolWaitCapSec
-#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait or stand pull holds past it,
-#                     and at it every wait there is expired. Re-read by .reload config; a running run uses the new value on
-#                     its next tick.
+#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait, stand pull or patroller hold
+#                     goes past it, and at it every wait there is expired. Re-read by .reload config; a running run uses the
+#                     new value on its next tick, a lower value ends a wait that is already running.
 #        Default:     1800
 #
 

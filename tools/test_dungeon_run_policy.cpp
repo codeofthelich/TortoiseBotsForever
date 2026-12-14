@@ -76908,6 +76908,16 @@ static void TestRunTuningReachesDecisions()
         timedOut.clear();
         CHECK(!WaitForPatroller(r, f, s, kTickMs, order, timedOut));
         CHECK(!timedOut.empty());
+        // The hard ceiling also caps the simple patroller wait (PatrolWaitSec may be longer than PatrolWaitCapSec).
+        RunTuning lower;
+        lower.patrolWaitMs = 120000;
+        lower.patrolLapMaxWaitMs = 60000;
+        SetTuning(lower);
+        r.patrolWaitMs = 70000;
+        r.patrolGaveUp.clear();
+        timedOut.clear();
+        CHECK(!WaitForPatroller(r, f, s, kTickMs, order, timedOut));
+        CHECK(!timedOut.empty());
     }
     SetTuning(RunTuning{});
 
