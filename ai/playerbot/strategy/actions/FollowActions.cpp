@@ -14,6 +14,7 @@
 #include "playerbot/CastKeepsRunningPolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
 #include "playerbot/DungeonFollowStallPolicy.h"
+#include "playerbot/policy/travel/MountFollowPolicy.h"
 #include "Map.h"
 #include "Phasing/PhasingHandler.h"
 using namespace ai;
@@ -42,6 +43,7 @@ namespace
 
 bool FollowAction::Execute(Event& event)
 {
+    SetDuration(sPlayerbotAIConfig.reactDelay);
     bool moved = false;
     Unit* followTarget = AI_VALUE(Unit*, "follow target");
     Formation* formation = AI_VALUE(Formation*, "formation");
@@ -75,7 +77,14 @@ bool FollowAction::Execute(Event& event)
     if (sPlayerbotAIConfig.boostFollow && followTarget && followTarget != bot &&
         !bot->IsMounted() && !bot->IsInCombat() &&
         sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(bot, followTarget), sPlayerbotAIConfig.reactDistance))
-        ai->DoSpecificAction("check mount state", Event(), true);
+    {
+        bool const acted = ai->DoSpecificAction("check mount state", Event(), true);
+        if (ai::FollowYieldsToMountCast(acted, bot->IsNonMeleeSpellCast(false, true, true)))
+        {
+            SetDuration(ai->GetAIInternalUpdateDelay());
+            return true;
+        }
+    }
 
     // The player's own way, his jumps included, where the navmesh has no route to him: a walk the bot's own update started.
     if (FollowOwnerSteps(followTarget, moved))

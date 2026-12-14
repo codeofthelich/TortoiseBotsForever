@@ -67,7 +67,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
         # The direction: held (true) is the hook's 1, free is 0. Flipping either end would hold nothing / everything.
         # fu-holdleash: the stand hold answers first, then a sweeping hold's own leash (HoldTankHeld) in the same direction.
-        self.assertIn("if (StandPullTankHeld(bot, target, leash, facts))", fn)
+        self.assertIn("if (StandPullTankHeld(ai, bot, target, leash, facts))", fn)
         self.assertIn("return HoldTankHeld(bot, target) ? 1 : 0;", fn)
         self.assertLess(fn.index("StandPullTankHeld("), fn.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankHeld("))
@@ -102,6 +102,82 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertLess(helper.index("facts.fleeing ="), helper.index("StandPullTankReach("))
         self.assertIn("return IsFleeingMob(unit);", body(FACTS, "bool UnitIsFleeing(Unit* unit)"))
 
+    def test_the_idle_pack_fact_is_read_before_the_reach_asks(self):
+        # fu/snare-target: a walk that ends inside an idle pack's waking range wakes the pack. The tank and a melee member set
+        # facts.targetNearIdlePack from the same read before either reach is asked; a ranged member is not asked at all (it
+        # shoots from the edge), and the tank's call carries the AI it reads the world through.
+        helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertIn("bool StandPullTankHeld(PlayerbotAI* ai, Player* bot,", helper)
+        self.assertLess(helper.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target,"),
+                        helper.index("ai::StandPullTankReach(leash, facts)"))
+        member = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
+        read = member.index("facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target,")
+        self.assertLess(member.index("if (facts.melee)"), read)
+        self.assertLess(read, member.index("StandPullLeashReach(leash, facts, wx, wy, wz)"))
+        # The tank asks the read at every distance: a target inside the chase edge is no safe approach by itself, the idle unit
+        # can stand just outside the edge and the walk's first yards are already in its waking range.
+        self.assertIn("if (leash.on)\n        facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target,", helper)
+        self.assertNotIn("kStandPullChaseYd", helper)
+        # ... and so does a melee member: the same walk, the same waking range.
+        self.assertIn("if (facts.melee)\n        facts.targetNearIdlePack = StandPullTargetNearIdlePackRead(ai, bot, target, reachYd);",
+                      member)
+        self.assertNotIn("kStandPullChaseYd", member[member.index("if (facts.melee)"):read])
+        # The give-up release holds it with a tank the pack still holds: the policy's suspended branch says so.
+        reach_rule = body(POLICY, "inline StandPullReach StandPullLeashReach(", "\n    }\n")
+        self.assertIn("if (l.membersSuspended)", reach_rule)
+        self.assertIn("l.tankReleased && r.melee && r.targetNearIdlePack", reach_rule)
+        self.assertLess(reach_rule.index("if (l.membersSuspended)"), reach_rule.index("l.tankReleased && r.melee"))
+        # the read is the support walk's own list and asks every unit but the target itself
+        self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
+                      body(REACH, "bool StandPullTargetNearIdlePackRead("))
+        self.assertIn("if (guid == target->GetGUID())", body(REACH, "bool StandPullTargetNearIdlePackRead("))
+        # No fixed number of units is read: the one covering the target need not come first (the same rule the route scan keeps).
+        scan = body(REACH, "bool StandPullTargetNearIdlePackRead(")
+        self.assertNotIn("count >=", scan)
+        self.assertNotIn("packs[", scan)
+        # Only a creature the core wakes by proximity has a waking range: hostile to the member, aggressive, not neutral to all.
+        radius = body(REACH, "static float StandPullIdlePackRadius(", "\n}\n")
+        self.assertIn("!sServerFacade.IsHostileTo(unit, bot)", radius)
+        self.assertIn("!creature->HasReactState(REACT_AGGRESSIVE) || creature->IsNeutralToAll()", radius)
+
+    def test_the_idle_pack_margin_is_the_bots_reach(self):
+        # A walk stops at the bot's own reach from the unit, so that reach (never less than the 1 yd floor) is the pack's margin.
+        fn = body(POLICY, "inline bool StandPullTargetNearIdlePack(", "\n    }\n")
+        self.assertIn("reachYd > kStandPullIdlePackMarginYd ? reachYd : kStandPullIdlePackMarginYd", fn)
+        self.assertIn("packs[p].radius + margin", fn)
+        read = body(REACH, "bool StandPullTargetNearIdlePackRead(")
+        self.assertIn("ai::StandPullTargetNearIdlePack(tx, ty, tz, &pack, 1, reachYd)", read)
+        # The tank walks at the module's melee reach; a member at the reach its own walk ends at.
+        tank = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertIn("StandPullTargetNearIdlePackRead(ai, bot, target, sPlayerbotAIConfig.meleeDistance)", tank)
+        member = body(REACH, "int ai::StandPullLeashVerdict(", "\n}\n")
+        self.assertIn("StandPullTargetNearIdlePackRead(ai, bot, target, reachYd)", member)
+
+    def test_a_stalled_give_up_pauses_the_run_naming_the_distance(self):
+        # The idle-pack hold outlives the tank's 20 s give-up, so the hold is reported and the run pauses with the unit's distance:
+        # a party shot at from past an idle pack is never left silent.
+        helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertLess(helper.index("ai::StandPullTankReach(leash, facts)"),
+                        helper.index("ai::StandPullHoldStallsPull(leash, facts, stalledYd)"))
+        self.assertIn("TortoiseBots::run::NoteStandPullHold(bot, stalledYd);", helper)
+        stall = body(POLICY, "inline bool StandPullHoldStallsPull(", "\n    }\n")
+        self.assertIn("!l.on || !l.tankReleased || !r.targetNearIdlePack", stall)
+        self.assertIn("target <= kStandPullChaseYd", stall)
+        self.assertIn("yd = target;", stall)
+        # The note only appends to its queue (the map thread never writes the run table); the world tick pauses the run.
+        self.assertIn("void NoteStandPullHold(Player* tank, float yd);", PLAN_H)
+        queue = body(RUN, "void NoteStandPullHold(Player* tank, float yd)")
+        self.assertIn("StandPullHoldNoteMutex()", queue)
+        self.assertIn("notes.push_back(note);", queue)
+        drain = body(RUN, "void DrainStandPullHoldNotes()")
+        self.assertIn("rec->run.state != DungeonRun::State::Running || !rec->run.standLeashOn", drain)
+        self.assertIn("rec->leader != note.tank && !rec->bound.count(note.tank)", drain)
+        self.assertIn("DungeonRun::Pause(rec->run,", drain)
+        self.assertIn('"held: target stands by an idle pack ("', drain)
+        self.assertIn('" yd off the stand). Pull it away from the pack, then .bot run resume"', drain)
+        update = body(RUN, "void Update(uint32 diffMs)")
+        self.assertLess(update.index("DrainInterruptNotes();"), update.index("DrainStandPullHoldNotes();"))
+
     def test_party_attackers_carry_their_real_health(self):
         # #949 review L1: the give-up's hp sum reads them.
         self.assertIn("u.health = attacker->GetHealth();", FACTS)
@@ -111,7 +187,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         fn = body(REACH, "bool ai::StandPullLeashSupervise(")
         tank = fn.index("PlayerbotAI::IsTank(bot, true)")
         self.assertLess(tank, fn.index("StandPullLeashWalkBack("))
-        self.assertIn("StandPullTankHeld(bot, chased", fn[tank:fn.index("StandPullLeashWalkBack(")])
+        self.assertIn("StandPullTankHeld(ai, bot, chased", fn[tank:fn.index("StandPullLeashWalkBack(")])
         self.assertIn("return false;", fn[tank:fn.index("StandPullLeashWalkBack(")])  # the tank is still never walked
 
     def test_defence_hold_needs_a_point_that_sees_the_unit(self):
@@ -977,14 +1053,17 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_the_ring_step_out_point_needs_the_mesh_and_sight(self):
         # The step-out pushes answer a 2D point; the member walks to it, so it must stand on the loaded mesh, on a floor near its own
-        # height, and in its sight. None: it holds where it stands (no step clock slot is used).
+        # height, and in its sight. None: it holds where it stands, and the attempt has taken the step clock slot.
         step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
         self.assertIn("point.isMmapLoaded(bot->GetInstanceId())", step)
         self.assertIn("std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd", step)
         self.assertIn("IsInLineOfSightCompat(bot->GetMap()", step)
         self.assertIn("wz = groundZ;", step)                            # the walk goes to the floor the check found
-        self.assertLess(step.index("groundZ"), step.index("lastStep[key] = now;"))
-        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 3)
+        # The clock is stamped before the point search and its probes: a blind or unlandable point costs one attempt per slot,
+        # never one sight ray per engine tick.
+        self.assertLess(step.index("lastStep[key] = now;"), step.index("StandLeashRingStepOutPoint("))
+        self.assertLess(step.index("lastStep[key] = now;"), step.index("groundZ"))
+        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 2)
 
     def test_guarded_follow_walks_to_the_formation_slot(self):
         # The native follow is refused while a pack sits on its line; the walk that takes its place went to the point on the member's

@@ -1152,6 +1152,19 @@ TortoiseBots.Run.WalkFloorHealthPct = 50
 TortoiseBots.Run.RestCapSec = 60
 
 #
+#    TortoiseBots.Run.RestCapExtend
+#        Description: A plan `rest` row with the full flag (1048576) that reaches its 60 s cap with the party still under
+#                     the ordinary rest lines does not pause while the party is out of combat, no living hostile holds a
+#                     member within its own aggro reach, and every reading the party is short of is higher than one rest
+#                     window (10 s) ago: the party is still drinking or regenerating, so the rest waits on, to a hard cap
+#                     of 180 s. A stalled party (no rise, e.g. drinking blocked) or a hostile near pauses at the 60 s cap
+#                     as before. 0 restores the 60 s cap and pause everywhere.
+#        Default:     1
+#
+
+TortoiseBots.Run.RestCapExtend = 1
+
+#
 #    TortoiseBots.Run.PatrolWaitSec
 #        Description: How long a pull step waits for a hostile patrol of its entries that stands outside its radius, in
 #                     seconds (5-600). A shorter timeout_s on the row still caps it, and so does the PatrolWaitCapSec
@@ -1231,17 +1244,6 @@ TortoiseBots.Run.DeepUnitYd = 5.0
 
 TortoiseBots.Run.WadeDepthYd = 2.03128
 
-#    TortoiseBots.Run.RestCapExtend
-#        Description: A plan `rest` row with the full flag (1048576) that reaches its 60 s cap with the party still under
-#                     the ordinary rest lines does not pause while the party is out of combat, no living hostile holds a
-#                     member within its own aggro reach, and every reading the party is short of is higher than one rest
-#                     window (10 s) ago: the party is still drinking or regenerating, so the rest waits on, to a hard cap
-#                     of 180 s. A stalled party (no rise, e.g. drinking blocked) or a hostile near pauses at the 60 s cap
-#                     as before. 0 restores the 60 s cap and pause everywhere.
-#        Default:     1
-#
-
-TortoiseBots.Run.RestCapExtend = 1
 
 #
 #    TortoiseBots.Run.EnterServerAreaTriggers

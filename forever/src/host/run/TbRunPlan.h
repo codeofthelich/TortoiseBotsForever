@@ -99,5 +99,12 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
 // Safe to call from a map thread: it only appends to the queue, and the world
 // tick writes the record. Does nothing when the caster is not in a run.
 void NoteInterrupt(Player* caster, std::uint32_t spellId, std::uint32_t targetEntry, int rank);
+
+// The stand-pull hold that the tank's give-up cannot free (ai::StandPullHoldStallsPull): the tank's reach found its unit
+// standing by an idle pack, so it will not walk there and nothing will come to the stand. Queued for the next run tick like an
+// interrupt note (safe from a map thread): the tank's running run pauses with a note naming yd, its unit's distance from the
+// stand, and a stalled pull is never silent. Does nothing when the tank is in no run, its run is not running, or its leash is not
+// on. yd is the unit's distance from the stand.
+void NoteStandPullHold(Player* tank, float yd);
 }
 }

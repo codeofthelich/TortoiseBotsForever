@@ -39,5 +39,22 @@ class DungeonChaseVetoTest(unittest.TestCase):
         self.assertIn("(inRaidGroup || !ai->IsTank(chaseTargetPlayer))", src)
 
 
+class TauntRunnerPickTest(unittest.TestCase):
+    """A runner is no Taunt target: Taunt's reach would only walk the tank after it. Both runner branches ask the policy."""
+
+    def test_runner_branches_refuse_taunt(self):
+        src = (ROOT / "ai/playerbot/strategy/values/SnareTargetValue.cpp").read_text()
+        self.assertIn('bool const tauntQualifier = spell == "taunt";', src)
+        fleeing = src[src.index("case FLEEING_MOTION_TYPE"):src.index("case ASSISTANCE_MOTION_TYPE")]
+        assist = src[src.index("case ASSISTANCE_MOTION_TYPE"):src.index("case CHASE_MOTION_TYPE")]
+        self.assertIn("SnareRunnerPickAllowed(tauntQualifier)", fleeing)
+        self.assertIn("SnareRunnerPickAllowed(tauntQualifier)", assist)
+        # A refusal is a continue (the next unit is asked), never a fall-through to the pick.
+        self.assertLess(fleeing.index("SnareRunnerPickAllowed(tauntQualifier)"), fleeing.index("return unit;"))
+        self.assertLess(assist.index("SnareRunnerPickAllowed(tauntQualifier)"), assist.index("return unit;"))
+        # The raid's own veto still answers first in the assistance branch.
+        self.assertLess(assist.index("if (inRaidGroup)"), assist.index("SnareRunnerPickAllowed(tauntQualifier)"))
+
+
 if __name__ == "__main__":
     unittest.main()

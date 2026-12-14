@@ -7,6 +7,7 @@
 
 #include "ai/playerbot/BossTacticsMgr.h"
 #include "ai/playerbot/DungeonPlanMgr.h"
+#include "ai/playerbot/SurvivePolicy.h"
 #include "host/TbBackpackSlots.h"
 #include "host/TbCc.h"
 #include "host/TbCcPure.h"
@@ -110,6 +111,26 @@ std::mutex& InterruptNoteMutex()
 std::vector<PendingInterruptNote>& PendingInterruptNotes()
 {
     static std::vector<PendingInterruptNote> notes;
+    return notes;
+}
+
+// The tank's stand-pull hold that its give-up cannot free (NoteStandPullHold): same map-thread-only append, drained by the world
+// tick into a pause of the tank's run.
+struct PendingStandPullHoldNote
+{
+    ObjectGuid tank;
+    float yd = 0.0f;
+};
+
+std::mutex& StandPullHoldNoteMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::vector<PendingStandPullHoldNote>& PendingStandPullHoldNotes()
+{
+    static std::vector<PendingStandPullHoldNote> notes;
     return notes;
 }
 
@@ -2940,11 +2961,39 @@ void DrainInterruptNotes()
     }
 }
 
+// The world-tick half of NoteStandPullHold: the tank's stalled hold pauses its run here, on the thread that owns the table. A
+// note that arrives after the fight let go (the leash is off), with the run paused already or with the tank out of the run changes
+// nothing: the pause it asked for is not owed then.
+void DrainStandPullHoldNotes()
+{
+    std::vector<PendingStandPullHoldNote> notes;
+    {
+        std::lock_guard<std::mutex> lock(StandPullHoldNoteMutex());
+        notes.swap(PendingStandPullHoldNotes());
+    }
+    for (PendingStandPullHoldNote const& note : notes)
+    {
+        for (auto const& entry : Table())
+        {
+            RunRec* rec = entry.second.get();
+            if (!rec || rec->endedMs || rec->run.state != DungeonRun::State::Running || !rec->run.standLeashOn)
+                continue;
+            if (rec->leader != note.tank && !rec->bound.count(note.tank))
+                continue;
+            DungeonRun::Pause(rec->run, "held: target stands by an idle pack (" +
+                std::to_string(static_cast<int>(note.yd + 0.5f)) +
+                " yd off the stand). Pull it away from the pack, then .bot run resume");
+            break;
+        }
+    }
+}
+
 void Update(uint32 diffMs)
 {
     // Before the empty-table return: a queue left by a run that ended still
     // clears here.
     DrainInterruptNotes();
+    DrainStandPullHoldNotes();
     static uint32 accumulatedMs = 0;
     accumulatedMs += diffMs;
     bool const tick = accumulatedMs >= DungeonRun::kTickMs;
@@ -3830,6 +3879,16 @@ bool BotInRunningRun(Player* bot)
     return rec && rec->run.state == State::Running;
 }
 
+bool BotRunTankInInstance(Player* bot)
+{
+    RunRec* rec = RunOfBot(bot);
+    if (!rec || rec->run.state != State::Running || !rec->run.plan || !bot || !bot->IsInWorld())
+        return false;
+    // The run's own tank read (IsTankMember, never the stored role bit), and only in the copy of the plan's map the run
+    // started in: back at the entrance the bot is in an ordinary fight and keeps its flee.
+    return ai::InRunInstance(bot->GetMapId(), bot->GetInstanceId(), rec->run.plan->map, rec->instanceId) && IsTankMember(bot);
+}
+
 bool BotRunKillFirst(Player* bot, uint32_t entry)
 {
     RunRec* rec = RunOfBot(bot);
@@ -4303,6 +4362,22 @@ void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)
     note.spellId = spellId;
     note.targetEntry = targetEntry;
     note.rank = rank;
+    notes.push_back(note);
+}
+
+void NoteStandPullHold(Player* tank, float yd)
+{
+    if (!tank)
+        return;
+    std::lock_guard<std::mutex> lock(StandPullHoldNoteMutex());
+    std::vector<PendingStandPullHoldNote>& notes = PendingStandPullHoldNotes();
+    // One stalled world tick must not grow this without bound; a note lost here costs the pause one tick, never the fight (the
+    // tank's reach asks again while its hold still stands).
+    if (notes.size() >= 512)
+        return;
+    PendingStandPullHoldNote note;
+    note.tank = tank->GetGUID();
+    note.yd = yd;
     notes.push_back(note);
 }
 }

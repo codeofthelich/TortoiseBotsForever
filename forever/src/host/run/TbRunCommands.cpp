@@ -857,17 +857,17 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             return true;
         }
         // The swap stands from here on: a refused start leaves the run stopped on the new rows and names why.
-        auto const notRestarted = [&](char const* startCode, std::string const& why)
+        auto const notRestarted = [&](char const* startCode, std::string const& why, RunRec const& shown)
         {
             Rec end("run");
             end.S("verb", "replan").B("swapped", true).N("changes", int64(swap.changes)).B("restarted", false).S("code", startCode).T("why", why);
-            ReplyRun(handler, args, *rec, nowMs, end);
+            ReplyRun(handler, args, shown, nowMs, end);
             handler->SetSentErrorMessage(true);
             return true;
         };
         ai::DungeonPlan const* plan = FindPlan(ai::GetDungeonPlans(), rec->planName);
         if (!plan || plan->steps.empty())
-            return notRestarted("no-plan", rec->planName + " is not a loaded plan with steps after the reload");
+            return notRestarted("no-plan", rec->planName + " is not a loaded plan with steps after the reload", *rec);
         bool const placed = parsed.from != DungeonRun::StartFrom::Beginning;
         std::size_t current = requested;
         if (!placed)
@@ -881,20 +881,21 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             replanpolicy::RestartStep const settled = replanpolicy::DefaultRestartStep(steps, oldSize, replanpolicy::StepKey{ oldLeg, oldSeq });
             if (settled.code[0] != '\0')
                 return notRestarted(settled.code, "the reload changed the step list: pass from step " + std::to_string(requested) + " or from leg " +
-                    std::to_string(int(oldLeg)));
+                    std::to_string(int(oldLeg)), *rec);
             current = settled.index;
         }
         DungeonRun::StartFrom const from = placed ? parsed.from : DungeonRun::StartFrom::Step;
         std::string const fromValue = placed ? parsed.value : std::to_string(current);
         // The start's own preflight against the NEW table (the access rules, the plan, the step N), then the start: it removes the ended record and
-        // binds the party. `rec` is gone after StartRun; the reply and its event read `started.rec`.
+        // binds the party. `rec` is gone after StartRun; a refused start replies from the copy taken before it.
         Player* const leader = FindOnline(leaderName);
         StartPreflight const check = PreflightStart(handler, leader, rec->leaderName, rec->planName, from, fromValue, untilArgs);
         if (!check.code.empty())
-            return notRestarted(check.code.c_str(), check.detail);
+            return notRestarted(check.code.c_str(), check.detail, *rec);
+        RunRec const replyRec = *rec;
         StartOutcome const started = StartRun(leader, check.plan, nowMs, check.fromStep, check.untilStep, check.untilText);
         if (!started.code.empty())
-            return notRestarted(started.code.c_str(), started.detail);
+            return notRestarted(started.code.c_str(), started.detail, replyRec);
         NoteReplan(*started.rec, nowMs, int32(check.fromStep), "plan rows reloaded: " + std::to_string(swap.changes) + " changes; restarted at step " +
             std::to_string(check.fromStep));
         Rec end("run");

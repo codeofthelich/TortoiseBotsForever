@@ -6,8 +6,10 @@ range never recasts Seal of Wisdom between Judgement-upkeep seals. Ret keeps
 the bare `"seal"` row; Prot uses its own `"prot seal of righteousness"` /
 `"prot seal of wisdom"` pair (AiPlayerbot.ProtPaladinDungeonWisdom). The holy
 melee-weave rows (AiPlayerbot.HolyPaladinMeleeWeave) must exist without the
-dead Crusader Strike row. The medium party row still names
-`"holy light on party"` and the 70-90 % row `"flash of light on party"`.
+dead Crusader Strike row. The medium self and party rows are symmetric on
+`"holy light"` / `"holy light on party"` with pace-aware fast-damage rows for
+Flash of Light, and the 70-90 % top-up rows prefer downranked Holy Light with
+Flash of Light fallback and pace-aware fast-damage Flash of Light.
 
 Run: python3 -m unittest tools/test_holy_paladin_heal_band_wiring.py
 """
@@ -59,31 +61,51 @@ def ranked_actions(body):
     for m in HEAL_ROW.finditer(body):
         for action, expr in ENTRY.findall(m.group(2)):
             value = re.sub(r"ACTION_\w+", lambda n: str(ACTION_VALUE[n.group(0)]), expr)
+            value = re.sub(r"(\d)f\b", r"\1", value)
             out.append((m.group(1), action, eval(value)))
     return out
 
 
 class HolyPaladinHealBandWiringTest(unittest.TestCase):
-    def test_medium_band_party_is_holy_light_self_stays_flash(self):
+    def test_medium_band_symmetric_holy_light_and_pace_flash(self):
         combat = rows(method_body(STRATEGY, "HolyPaladinStrategy", "InitCombatTriggers"))
-        self.assertIn(("medium health", "flash of light", "ACTION_MEDIUM_HEAL"), combat)
+        self.assertIn(("medium health", "holy light", "ACTION_MEDIUM_HEAL"), combat)
         self.assertIn(("party member medium health", "holy light on party",
                        "ACTION_MEDIUM_HEAL"), combat)
+        self.assertIn(("medium fast damage", "flash of light", "ACTION_MEDIUM_HEAL + 0.5f"), combat)
+        self.assertIn(("party member medium fast damage", "flash of light on party",
+                       "ACTION_MEDIUM_HEAL + 2"), combat)
 
     def test_medium_band_single_row_per_trigger(self):
         combat = rows(method_body(STRATEGY, "HolyPaladinStrategy", "InitCombatTriggers"))
         for trigger in ("medium health", "party member medium health"):
             self.assertEqual(sum(1 for t, _, _ in combat if t == trigger), 1, trigger)
 
-    def test_almost_full_stays_flash_of_light(self):
+    def test_almost_full_prefers_holy_light_with_flash_fallback_and_pace(self):
         ranked = ranked_actions(method_body(STRATEGY, "HolyPaladinStrategy", "InitCombatTriggers"))
-        for trigger, flash, party_flash in (
-                ("almost full health", "flash of light", None),
-                ("party member almost full health", None, "flash of light on party")):
+        for trigger, hl, fol, fast_trigger, fast_prio in (
+                ("almost full health", "holy light", "flash of light",
+                 "almost full fast damage", ACTION_VALUE["ACTION_LIGHT_HEAL"] + 1),
+                ("party member almost full health", "holy light on party", "flash of light on party",
+                 "party member almost full fast damage", ACTION_VALUE["ACTION_LIGHT_HEAL"] + 2)):
             relevance = {action: value for t, action, value in ranked if t == trigger}
-            want = party_flash if party_flash else flash
-            self.assertIn(want, relevance, trigger)
-            self.assertEqual(relevance[want], ACTION_VALUE["ACTION_LIGHT_HEAL"], trigger)
+            self.assertIn(hl, relevance, trigger)
+            self.assertIn(fol, relevance, trigger)
+            self.assertEqual(relevance[hl], ACTION_VALUE["ACTION_LIGHT_HEAL"], trigger)
+            self.assertEqual(relevance[fol], ACTION_VALUE["ACTION_LIGHT_HEAL"] - 1, trigger)
+            fast = {action: value for t, action, value in ranked if t == fast_trigger}
+            self.assertEqual(fast.get(fol), fast_prio, fast_trigger)
+            self.assertGreater(fast[fol], relevance[hl], fast_trigger)
+
+    def test_pace_triggers_registered_and_self_heals_downrank(self):
+        ctx = CONTEXT.read_text()
+        for name in ("medium fast damage", "party member medium fast damage",
+                     "almost full fast damage", "party member almost full fast damage"):
+            self.assertIn('creators["%s"]' % name, ctx)
+        actions = (ROOT / "ai/playerbot/strategy/paladin/PaladinActions.h").read_text()
+        for cls in ("CastHolyLightAction", "CastFlashOfLightAction"):
+            start = "class %s : public CastSelfHealAction" % cls
+            self.assertIn(start, actions, cls)
 
     def test_non_combat_medium_stays_flash_of_light(self):
         noncombat = rows(method_body(STRATEGY, "HolyPaladinStrategy", "InitNonCombatTriggers"))
@@ -154,8 +176,10 @@ class HolyPaladinHealBandWiringTest(unittest.TestCase):
         combat = rows(method_body(STRATEGY, "HolyPaladinStrategy", "InitCombatTriggers"))
         self.assertIn(("party member medium health", "holy light on party",
                        "ACTION_MEDIUM_HEAL"), combat)
-        self.assertIn(("party member almost full health", "flash of light on party",
-                       "ACTION_LIGHT_HEAL"), combat)
+        ranked = ranked_actions(method_body(STRATEGY, "HolyPaladinStrategy", "InitCombatTriggers"))
+        topup = {action: value for t, action, value in ranked if t == "party member almost full health"}
+        self.assertEqual(topup.get("holy light on party"), ACTION_VALUE["ACTION_LIGHT_HEAL"])
+        self.assertEqual(topup.get("flash of light on party"), ACTION_VALUE["ACTION_LIGHT_HEAL"] - 1)
 
     def test_holy_weave_rows(self):
         body = method_body(STRATEGY, "HolyPaladinStrategy", "InitCombatTriggers")

@@ -456,6 +456,19 @@ namespace ai
         virtual bool isUseful() override;
     };
 
+    // Self-target direct heals sharing the party downrank and start-gate logic.
+    class CastSelfHealAction : public HealPartyMemberAction
+    {
+    public:
+        CastSelfHealAction(PlayerbotAI* ai, std::string const& spell, uint8 estAmount, HealManaEfficiency efficiency)
+            : HealPartyMemberAction(ai, spell, estAmount, efficiency), selfSpell(spell) {}
+        std::string getName() override { return selfSpell; }
+        std::string GetTargetName() override { return "self target"; }
+
+    private:
+        std::string selfSpell;
+    };
+
 	class ResurrectPartyMemberAction : public CastSpellAction
 	{
 	public:
