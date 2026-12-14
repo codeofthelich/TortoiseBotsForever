@@ -55,7 +55,7 @@ uint64_t GetDeposit(Player const* bot, Creature const* auctioneer, Item const* i
 // travelling to a counter (the faction house is the one its auctioneers sell in).
 std::vector<AhListingView> QueryMarketByItemId(Player* bot, Creature const* auctioneer, uint32_t itemId);
 std::vector<AhListingView> QueryMarketByName(Player* bot, Creature const* auctioneer, std::string const& nameSubstr,
-    uint32_t offset = 0);
+    uint32_t offset = 0, uint32_t* outBucketTotal = nullptr);
 std::vector<AhOwnedView> Owned(Player* bot, Creature const* auctioneer, uint32_t* outSoldCount = nullptr);
 
 // Core-handler actions (WorldSession::HandleAuction*).
