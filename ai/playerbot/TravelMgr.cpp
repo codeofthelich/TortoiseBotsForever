@@ -1343,13 +1343,14 @@ TravelTarget::TravelTarget(PlayerbotAI* ai) : AiObject(ai)
 }
 
 void TravelTarget::SetTarget(TravelDestination* tDestination1, WorldPosition* wPosition1) {
-    if (dynamic_cast<TemporaryTravelDestination*>(tDestination) && tDestination1 != tDestination)
-        delete tDestination;
-
+    // Release the old spot before a temporary destination is deleted: ReleaseGrindSpot reads
+    // the destination, and reading it after the delete crashed the server (a second .tb travel).
     if (tDestination != tDestination1)
     {
         sTravelMgr.ReleaseGrindSpot(tDestination);
         sTravelMgr.AcquireGrindSpot(tDestination1);
+        if (dynamic_cast<TemporaryTravelDestination*>(tDestination))
+            delete tDestination;
     }
 
     wPosition = wPosition1;
