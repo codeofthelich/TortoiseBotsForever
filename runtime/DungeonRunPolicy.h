@@ -13851,13 +13851,18 @@ inline bool Rested(const Facts& f, const RestLines& l)
 // loot, doors), and the full lines (RestLines, unchanged) before a boss, a hold, a ritual, a scripted event or a pull
 // whose aggro estimate read kBigPackJoiners or more, and on a plan `rest` step. The light lines start a rest only under
 // 60 % health, 35 % healer mana or 25 % other mana (the next small pull is within the party's budget above them) and
-// end it at 75 / 60 / 45. The party rests together, all at once (`cmd rest`: every bot eats and drinks what it
-// needs at the same time); nobody walks on while another drinks. Under the light lines a bot still eating or drinking
-// holds the next order only while the lead bot itself is seated or eating (the pull would find the tank seated:
+// end it at 75 / 60 / 45; before a pull step the healer's start line is kPullHealerManaRestPct instead, so a pull never
+// goes out on a healer under half its mana. The party rests together, all at once (`cmd rest`: every bot eats and drinks
+// what it needs at the same time); nobody walks on while another drinks. Under the light lines a bot still eating or
+// drinking holds the next order only while the lead bot itself is seated or eating (the pull would find the tank seated:
 // Uldaman pulls 17 and 61) or the party is under the light end lines.
 constexpr std::size_t kRestLookaheadSteps = 8;
 constexpr RestLines kLightRestLines{60, 35, 25, 75, 60, 45};
 static_assert(RunTuning{}.lightRestLines == kLightRestLines, "TortoiseBots.Run.LightRestLines default is kLightRestLines");
+// A pull's own healer mana line: the rest before a pull starts while any living healer is under this, not only under
+// the light 35 % line, so the next pull never begins on a healer that cannot pay for it (Sunken Temple: a pull went
+// out with the healer at 46 % after a long fight and the party wiped). Steps with only moves ahead keep the light line.
+constexpr std::uint32_t kPullHealerManaRestPct = 50;
 // A `rest` row with ai::kPlanFlagRestFull: the gate runs to 95 % health and 95 % mana for every member (the healer's
 // mana and the other mana users' too), never the ordinary lines. It starts at once (the row is forced) and the phase
 // cap kRestCapMs bounds it like any rest.
@@ -13927,12 +13932,16 @@ inline bool BigPackHere(const Run& r, const Facts& f, const PlanStep& s, bool st
         OpenUnits(r, f.units) >= kBigPackUnits;
 }
 
-// Whether the next fight needs only the light lines (see above). From step `from` on (the current step, or the one
-// after it when the current pull or boss has nothing left: TickBody), at most kRestLookaheadSteps steps.
-inline bool LightRestAhead(const Run& r, std::size_t from)
+// What the next fight within reach needs (see the light lines above): the full lines, the light lines before a plain
+// pull (whose healer start line is the pull's own), or the light lines with no fight ahead at all (moves, loot, doors).
+enum class RestAheadKind : std::uint8_t { Full, Pull, None };
+
+// The next fight's lines. From step `from` on (the current step, or the one after it when the current pull or boss has
+// nothing left: TickBody), at most kRestLookaheadSteps steps.
+inline RestAheadKind RestAhead(const Run& r, std::size_t from)
 {
     if (!r.plan || InEvent(r) || EventHoldAhead(r))
-        return false;
+        return RestAheadKind::Full;
     for (std::size_t i = from; i < r.plan->steps.size() && i < from + kRestLookaheadSteps; ++i)
     {
         const PlanStep& s = r.plan->steps[i];
@@ -13941,18 +13950,34 @@ inline bool LightRestAhead(const Run& r, std::size_t from)
             case PlanStepKind::Boss:
             case PlanStepKind::Hold:
             case PlanStepKind::Ritual:
-                return false;
+                return RestAheadKind::Full;
             case PlanStepKind::Pull:
                 if (i == r.step)
                     for (const auto& seen : r.joinerSeen)
                         if (seen.second >= kBigPackJoiners)
-                            return false;
-                return true;
+                            return RestAheadKind::Full;
+                return RestAheadKind::Pull;
             default:
                 break; // a move, a loot, a door: the fight after it decides
         }
     }
-    return true; // no fight within reach: walking on needs no full party
+    return RestAheadKind::None; // no fight within reach: walking on needs no full party
+}
+
+// Whether the next fight needs only the light lines.
+inline bool LightRestAhead(const Run& r, std::size_t from)
+{
+    return RestAhead(r, from) != RestAheadKind::Full;
+}
+
+// The light lines for `ahead`: before a pull the healer's start line is the pull's own (kPullHealerManaRestPct), so the
+// party rests before the pull while any healer is under it; the light 35 % line covers the steps between fights.
+inline RestLines LightLinesAhead(const RestLines& full, RestAheadKind ahead)
+{
+    RestLines l = LightLines(full);
+    if (ahead == RestAheadKind::Pull)
+        l.startHealerMana = std::max(l.startHealerMana, kPullHealerManaRestPct);
+    return l;
 }
 
 // How far the lead bot is from a plain walk's point for the stalled arrival
@@ -43666,13 +43691,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // With the aggro estimate off, a pack of kBigPackUnits or more in sight on this pull step is a big pull: the full
     // lines (BigPackHere), and a rest to them before its pull once a step.
     bool const bigHere = BigPackHere(r, f, *s, stepOver);
-    bool const lightAhead = f.lightRest && !bigHere && !r.wipeFullRestDue && r.stepWipeRounds == 0 &&
-        LightRestAhead(r, stepOver ? r.step + 1 : r.step);
+    std::size_t const restFrom = stepOver ? r.step + 1 : r.step;
+    RestAheadKind const ahead = (f.lightRest && !bigHere && !r.wipeFullRestDue && r.stepWipeRounds == 0)
+        ? RestAhead(r, restFrom)
+        : RestAheadKind::Full;
+    bool const lightAhead = ahead != RestAheadKind::Full;
     // A `rest` row with the full flag runs to the full-rest lines (95 % health and mana), never the ordinary ones.
     bool const restRow = s->kind == PlanStepKind::Rest;
     bool const fullRestRow = restRow && (s->flags & ai::kPlanFlagRestFull);
     RestLines const gate = fullRestRow ? kFullRestLines : lines;
-    RestLines const light = LightLines(gate);
+    RestLines const light = LightLinesAhead(gate, ahead);
     // A full-rest row never takes the light lines: a fight that interrupts it (the rest's phase goes back to Begin and
     // the gate decides again) would find the party over the light end lines (75 % health) and finish the row un-rested
     // (the Gnomeregan wall rest ended in 2-3 s in the 2026-12-04 live runs).
