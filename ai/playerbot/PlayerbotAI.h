@@ -27,6 +27,7 @@
 #include "playerbot/FollowTrailPolicy.h"
 #include "../../runtime/PublicNotePolicy.h"
 #include "playerbot/CastEventPolicy.h"
+#include "playerbot/ReactionMetricsPolicy.h"
 #include "../../runtime/BotManager.h"
 
 class Player;
@@ -587,7 +588,7 @@ public:
     void SpellInterrupted(uint32 spellid);
     // A pushback the core reported on the bot's own cast bar (SMSG_SPELL_DELAYED): the engine waits that much longer before it plans again,
     // so it does not act while the bar is still running. A delay of 0 adds nothing (the caller clamps what it does not trust).
-    void NoteSpellDelayed(uint32 delayMs) { if (delayMs) IncreaseAIInternalUpdateDelay(delayMs); }
+    void NoteSpellDelayed(uint32 delayMs);
     // The ForeverCore host's re-arm after a cast of the bot ended badly: the engine's wait becomes `waitMs` (SetAIInternalUpdateDelay is protected in
     // PlayerbotAIBase). Unused on Turtle, so no Turtle behaviour changes.
     void NoteCastFailureWait(uint32 waitMs) { SetAIInternalUpdateDelay(waitMs); }
@@ -1466,6 +1467,11 @@ protected:
     void CloseCastEvents();
     uint32 CastEventWindow() const;
     void WriteCastRows(std::vector<ai::castevent::CastRow> const& rows);
+
+    // Per-role GCD gap reaction metrics (AiPlayerbot.ReactionMetrics): tracks time from GCD/cast end to next accepted on-GCD cast.
+    ai::reaction::BotGcdState m_reactionGcd;
+    void NoteReactionMetricCast(SpellInfo const* info, int32 castOrChannelMs);
+    void TickReactionMetrics();
 
 public:
     enum class CampPhase : uint8

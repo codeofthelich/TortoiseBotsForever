@@ -1434,6 +1434,7 @@ bool PlayerbotAIConfig::Initialize()
     raidBossDiagnostics = config.GetBoolDefault("AiPlayerbot.RaidBossDiagnostics", false);
     castEvents = config.GetBoolDefault("AiPlayerbot.CastEvents", false);
     castEventWindowSeconds = ai::castevent::ClampWindowSeconds(config.GetIntDefault("AiPlayerbot.CastEventWindowSeconds", 60));
+    reactionMetrics = config.GetBoolDefault("AiPlayerbot.ReactionMetrics", false);
     LoadListString<std::list<std::string>>(config.GetStringDefault("AiPlayerbot.AllowedLogFiles", "bot_events.csv,deaths.csv"), allowedLogFiles);
     logRetentionDays = uint32(std::max(0, config.GetIntDefault("AiPlayerbot.LogRetentionDays", 3)));
     updateCheck = config.GetBoolDefault("AiPlayerbot.UpdateCheck", true);
