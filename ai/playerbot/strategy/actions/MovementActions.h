@@ -60,6 +60,7 @@ namespace ai
     // Whether `target` is this bot's explicit attack target and the order is not the run's own (its automated mark is different or
     // empty): player control first. The reach, chase dispatch and route supervision carry this identity so only movement serving
     // that unit is exempt from the stand-pull leash.
+    bool StandPullPlayerOrdered(PlayerbotAI* ai, Unit* target);
     bool StandPullPlayerOrdered(PlayerbotAI* ai, ObjectGuid const& target);
 
     // dmn-r10: the ONE stand-leash movement policy's glue (StandPullLeashPolicy.h StandLeashJudgeMove; defined in ReachTargetActions.cpp).

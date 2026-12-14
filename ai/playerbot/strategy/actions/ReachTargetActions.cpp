@@ -95,14 +95,6 @@ bool StandPullTargetNearIdlePackRead(PlayerbotAI* ai, Player* bot, Unit* target,
     return false;
 }
 
-// Whether this bot's explicit attack target is the unit and the order was no run's own: a player's or GM's command always executes
-// (the leash is the party's automation, player control comes first). The run marks its own orders as the automated target, and every
-// command commit clears that mark (AttackAction::CommitExplicitAttackTarget).
-bool StandPullPlayerOrdered(PlayerbotAI* ai, Unit* target)
-{
-    return target && ai::StandPullPlayerOrdered(ai, target->GetGUID());
-}
-
 // The tank's reach toward `target` under the leash (StandPullTankReach: a unit past the chase edge that is on nobody else, for
 // the whole fight, is held; one on another member past kStandPullTankPickupYd too, and one standing inside an idle pack's waking
 // range whatever else): true when held, and then a chase of THIS target under way ends (the tank stands where it is; a dodge, a
@@ -211,6 +203,14 @@ bool HoldTankHeld(Player* bot, Unit* target)
     }
     return true;
 }
+}
+
+// Whether this bot's explicit attack target is the unit and the order was no run's own: a player's or GM's command always executes
+// (the leash is the party's automation, player control comes first). The run marks its own orders as the automated target, and every
+// command commit clears that mark (AttackAction::CommitExplicitAttackTarget).
+bool ai::StandPullPlayerOrdered(PlayerbotAI* ai, Unit* target)
+{
+    return target && ai::StandPullPlayerOrdered(ai, target->GetGUID());
 }
 
 bool ai::StandPullPlayerOrdered(PlayerbotAI* ai, ObjectGuid const& target)

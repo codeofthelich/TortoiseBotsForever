@@ -1706,11 +1706,11 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // place with the same guard and stops one that fails it.
     // A hazard step-out is recorded too, with its source: it replaces the guarded walk it interrupts, and the supervision must end the
     // record at once, not judge the escape (Codex r9).
-    if (ai::StandPullPlayerOrdered(ai, leashOrderedTarget))
-        ai::StandLeashRouteForget(bot);
-    else if (supportWalkRouteGuard ||
+    if (supportWalkRouteGuard ||
         ((exactRoute ? ai::StandLeashSource::Hazard : leashSource) == ai::StandLeashSource::Hazard && ai::StandLeashHoldsMember(ai, bot)))
         ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
+    if (ai::StandPullPlayerOrdered(ai, leashOrderedTarget))
+        ai::StandLeashRouteForget(bot);
     // The spline keeps walking server-side; wake the next turn a margin
     // BEFORE this leg ends so the travel action can chain the next leg in
     // the same Execute instead of standing still until a fresh turn.
