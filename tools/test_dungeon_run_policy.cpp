@@ -51189,30 +51189,29 @@ static void TestStandPullRegroupStartRestartsTheHold()
     CHECK(r.standPullBlockerGuid == 0 && r.standPullBlockerMs == 0);
 }
 
-// ... and so does the walk back a refused wipe return falls to: the return is carried by the walk, and the row's wait
-// starts over with it (the rescue off: this party walks back).
+// ... and so does the walk back a wipe's return falls to when it has no point to go to: the return is carried by the walk
+// (it keeps applying, so it stays owed into the walk's tick), and the row's wait starts over with it.
 static void TestStandPullWipeWalkBackRestartsTheHold()
 {
     DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), PullStep(130, {1})};
-    Run r = Start(&plan, 2);
-    Facts dead = Party(130);
+    plan.steps = {PullStep(10, {1}), Step(PlanStepKind::Move, 50)};
+    Run r = Start(&plan, 0);
+    Facts dead = Party(10);
     dead.dead = 5;
     dead.alive = 0;
     dead.leadAlive = false;
-    CHECK(Tick(r, dead).empty());
+    Tick(r, dead);
     CHECK(r.autoRegroups == 1 && r.walkBackDue && WipeReturnDecided(r));
-    // The row's wait as the party comes up (the clock the wipe ended, whatever read it again).
+    // The row's wait came back while the party was down (the clock the wipe ended, whatever read it again).
     r.standPullMs = 170000;
     r.standPullOtherMs = 170000;
     r.standPullPathMs = 60000;
     r.standPullBlockerGuid = 20;
     r.standPullBlockerMs = 170000;
+    // Up again: no point was reached before the wipe's step, so the return falls to the walk back.
     Facts up = Party(0);
-    up.walkBackRescue = false;
     up.maxMemberYd = 5;
-    for (int i = 0; i < 4 && r.walkBackDue; ++i)
-        Tick(r, up);
+    Tick(r, up);
     CHECK(!r.walkBackDue); // the walk back carried the return (or paused on it): the row's wait is not the wipe's
     CHECK(r.standPullMs == 0 && r.standPullOtherMs == 0 && r.standPullPathMs == 0);
     CHECK(r.standPullBlockerGuid == 0 && r.standPullBlockerMs == 0);
