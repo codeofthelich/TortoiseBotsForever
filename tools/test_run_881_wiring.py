@@ -34,7 +34,7 @@ class RunEventsExplainTheStep(unittest.TestCase):
         self.assertIn("rec.run.stepEndNote.empty() ? run.note : rec.run.stepEndNote", observe)
         self.assertNotIn('Note(rec, nowMs, "step", int32(run.step));', observe)
         # the note is the one NextStep ended the step with, kept apart from Run::note
-        self.assertIn("r.stepEndNote = full;", body(POLICY, "inline void NextStep(Run& r, const std::string& note)", "\n}\n"))
+        self.assertIn("r.stepEndNote = full;", body(POLICY, "TB_RUN_FN void NextStep(Run& r, const std::string& note)", "\n}\n"))
 
     def test_hold_event_starts_and_ends(self):
         observe = body(RUN, "void Observe(RunRec& rec", "\n}\n")
