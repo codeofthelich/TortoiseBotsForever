@@ -112,6 +112,7 @@ The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has 
 - [Dire Maul East](dungeons/dire-maul-east.md): the four legs, 94 pulls, four bosses and the Conservatory Door, proven at level 58.
 - [Krol'dok Stronghold](dungeons/kroldok-stronghold.md): the six legs, 63 pulls and six bosses, proven at level 45.
 - [Maraudon Purple](dungeons/maraudon-purple.md): the six legs, 135 pulls and five bosses, proven at level 50.
+- [Dire Maul West](dungeons/dire-maul-west.md): the six legs, 112 pulls and five bosses, cleared at level 60 (the tank died once at step 230).
 
 ## Turtle content
 
