@@ -18174,6 +18174,8 @@ inline void StandPullFightBackNote(Run& r, const PlanStep& s)
     r.runEvents.push_back(event);
 }
 
+inline bool StandFightBackRetreatActive(const Run& r);
+
 // kPlanFlagStandPullFightBack, after its pull went out from the stand: every member but the tank is walked to the fight point
 // (one walk per tick, the farthest out first: the tick's one order), so the party fights there and not at the stand. The tank
 // is no member here: its own hold (StandTankHoldTick) walks it once the pull strategy has handed the target over.
@@ -18182,9 +18184,9 @@ inline void StandPullFightBackNote(Run& r, const PlanStep& s)
 // fight that never started would take the tick from that regroup.
 inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& order)
 {
-    const PlanStep* const s = Current(r);
-    if (!s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
+    if (!StandFightBackRetreatActive(r))
         return false;
+    const PlanStep* const s = Current(r);
     const PlanStep* const fight = StandPullFightPoint(r, *s);
     const PlanStep* const stand = StandPullRowStand(r);
     if (!fight || !stand)
@@ -18205,11 +18207,9 @@ inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& o
 // member has not reached the fight point yet. The run's hold keeps combat `stay` through ordinary run-hold lifting until then.
 TB_RUN_FN bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z)
 {
-    const PlanStep* const s = Current(r);
-    // A paused or ended run directs nobody: its remembered retreat keeps no combat stay (PausePlayer and EndRunEarly leave the step and the
-    // pull guid in place).
-    if (r.state != State::Running || !s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
+    if (!StandFightBackRetreatActive(r))
         return false;
+    const PlanStep* const s = Current(r);
     const PlanStep* const fight = StandPullFightPoint(r, *s);
     const PlanStep* const stand = StandPullRowStand(r);
     if (!fight || !stand)
@@ -18222,9 +18222,9 @@ TB_RUN_FN bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, fl
 // The host runs such a walk with the placement's combat-time behaviour so a member keeps its target in the fight.
 TB_RUN_FN bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z)
 {
-    const PlanStep* const s = Current(r);
-    if (!s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
+    if (!StandFightBackRetreatActive(r))
         return false;
+    const PlanStep* const s = Current(r);
     const PlanStep* const fight = StandPullFightPoint(r, *s);
     if (!fight)
         return false;
@@ -18362,6 +18362,22 @@ TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)
     // still wakes (StandPullLeashReach). The lead bot's roam and a sight pull are deliberate: every member is free.
     l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);
     return l;
+}
+
+// Whether the fight-back member retreat is active for this pull: ends when the run stops running, the pull clears, the
+// tank hold is released, or the stand leash is suspended or dropped.
+inline bool StandFightBackRetreatActive(const Run& r)
+{
+    const PlanStep* const s = Current(r);
+    if (r.state != State::Running || !s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
+        return false;
+    if (!r.standLeashOn || r.standLeashStep != r.step)
+        return false;
+    if (r.standHoldReleased && r.standHoldStep == r.step)
+        return false;
+    if (StandLeashFor(r).membersSuspended)
+        return false;
+    return true;
 }
 
 // Whether the step's armed leash is anchored at its stand-pull fight point (kPlanFlagStandPullFightBack): the fight tether then

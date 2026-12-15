@@ -61297,6 +61297,136 @@ static void TestStandPullFightBackTankAtRingInterceptIsHome()
     CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 0);
 }
 
+// A refused tank return walk, exhausted retries, the 90 s timeout, an emergency release or a give-up release ends
+// member retreats and their combat stay hold so a healer can follow a tank beyond heal range or sight.
+static void TestStandPullFightBackHealerFollowsAfterReleasedReturn()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    auto checkStoppedAndHealerFree = [](Run& r, float tx, float ty, float tz)
+    {
+        CHECK(!StandFightBackRetreatKeepsHold(r, kDmnTX, kDmnTY, kDmnTZ));
+        CHECK(!StandFightBackRetreatKeepsHold(r, kDmnS2bX, kDmnS2bY + 10.0f, kDmnS2bZ));
+        ai::StandPullLeash const leash = StandLeashFor(r);
+        bool const healerToAnchor = ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,
+            StandLeashFightBack(r), r.standHoldReleased, r.standHoldStep == r.standLeashStep,
+            StandLeashTankOnStandSide(r, tx, ty, tz));
+        CHECK(!healerToAnchor);
+        ai::FightTether t;
+        t.on = true;
+        t.limitYd = ai::kFightTetherYd;
+        ai::FightTetherAnchor(t, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased), leash.x, leash.y, leash.z,
+            true, tx, ty, tz);
+        t.healerToAnchor = healerToAnchor;
+        ai::FightTetherMember healer;
+        healer.role = ai::FightTetherRole::Healer;
+        healer.x = kDmnS2bX;
+        healer.y = kDmnS2bY + 10.0f;
+        healer.z = kDmnS2bZ;
+        healer.seesTank = false;
+        CHECK(ai::FightTetherOutside(t, healer));
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        CHECK(ai::FightTetherWalkBack(t, healer, wx, wy, wz));
+        CHECK(ai::FightTetherDist(wx, wy, wz, tx, ty, tz) <
+            ai::FightTetherDist(healer.x, healer.y, healer.z, tx, ty, tz));
+    };
+    {
+        // Refused tank return walk: routine release suspends the leash and ends member retreats immediately.
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        float const tx = kDmnS2bX + 25.0f, ty = kDmnS2bY;
+        Facts fight = DmnEdgeFightFacts(tx, ty);
+        fight.engagedUnits[0].x = tx;
+        fight.engagedUnits[0].y = ty;
+        fight.members = {DmnMember("Tanky", tx, ty), DmnMember("Prist", kDmnS2bX, kDmnS2bY + 10.0f)};
+        fight.members[1].healer = true;
+        fight.members[1].inCombat = true;
+        std::string const tankWalk = Tick(r, fight);
+        CHECK(tankWalk == "walk Tanky 393.3 324.0 8.2" + FightRange(plan));
+        OrderRefused(r, tankWalk, "unreachable");
+        CHECK(r.standHoldReleased && !StandTankHoldKeeps(r));
+        CHECK(StandLeashFor(r).membersSuspended);
+        for (int i = 0; i < 6; ++i)
+            CHECK(Tick(r, fight).empty());
+        checkStoppedAndHealerFree(r, tx, ty, kDmnS2bZ);
+    }
+    {
+        // Exhausted retries (kStandHoldWalkMax): releases the hold and ends member retreats.
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        float const tx = kDmnS2bX + 25.0f, ty = kDmnS2bY;
+        Facts fight = DmnEdgeFightFacts(tx, ty);
+        fight.engagedUnits[0].x = tx;
+        fight.engagedUnits[0].y = ty;
+        fight.members = {DmnMember("Tanky", tx, ty), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+        fight.members[1].healer = true;
+        fight.members[1].inCombat = true;
+        for (std::uint32_t w = 0; w < kStandHoldWalkMax; ++w)
+            for (int t = 0; t < 10 && r.standHoldWalkCount == w; ++t)
+                Tick(r, fight);
+        CHECK(r.standHoldWalkCount == kStandHoldWalkMax);
+        fight.members[1].y = kDmnS2bY + 10.0f;
+        for (int t = 0; t < 6 && !r.standHoldReleased; ++t)
+            Tick(r, fight);
+        CHECK(r.standHoldReleased);
+        for (int i = 0; i < 6; ++i)
+            CHECK(Tick(r, fight).empty());
+        checkStoppedAndHealerFree(r, tx, ty, kDmnS2bZ);
+    }
+    {
+        // 90 s timeout: releases the hold and ends member retreats.
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        Facts fight = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+        fight.engagedUnits[0].x = kDmnS2bX;
+        fight.engagedUnits[0].y = kDmnS2bY;
+        fight.engagedUnits[0].z = kDmnS2bZ;
+        fight.members[1].x = kDmnS2bX;
+        fight.members[1].y = kDmnS2bY;
+        for (std::uint32_t ms = 0; ms < kStandHoldFightMaxMs && !r.standHoldReleased; ms += kTickMs)
+            Tick(r, fight);
+        CHECK(r.standHoldReleased);
+        fight.members[1].y = kDmnS2bY + 10.0f;
+        for (int i = 0; i < 6; ++i)
+            CHECK(Tick(r, fight).empty());
+        checkStoppedAndHealerFree(r, kDmnTX, kDmnTY, kDmnS2bZ);
+    }
+    {
+        // Emergency release: frees the healer from member retreats so it follows the injured tank.
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        float const tx = kDmnS2bX + 25.0f, ty = kDmnS2bY;
+        Facts hurt = DmnEdgeFightFacts(tx, ty);
+        hurt.engagedUnits[0].x = tx;
+        hurt.engagedUnits[0].y = ty;
+        hurt.members = {DmnMember("Tanky", tx, ty), DmnMember("Prist", kDmnS2bX, kDmnS2bY + 10.0f)};
+        hurt.members[0].healthPct = 49;
+        hurt.members[1].healer = true;
+        hurt.members[1].inCombat = true;
+        CHECK(Tick(r, hurt).empty());
+        CHECK(r.standHoldReleased && r.standHoldEmergency);
+        for (int i = 0; i < 6; ++i)
+            CHECK(Tick(r, hurt).empty());
+        checkStoppedAndHealerFree(r, tx, ty, kDmnS2bZ);
+    }
+    {
+        // 20 s give-up release (standLeashReleased): suspends members and stops member retreats.
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        Facts away = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+        away.engagedUnits[0].x = kDmnS2bX + 25.0f;
+        away.engagedUnits[0].y = kDmnS2bY;
+        away.members[1].x = kDmnS2bX;
+        away.members[1].y = kDmnS2bY;
+        for (std::uint32_t ms = 0; ms < ai::kStandPullTankGiveUpMs && !r.standLeashReleased; ms += kTickMs)
+            Tick(r, away);
+        CHECK(r.standLeashReleased && StandLeashFor(r).membersSuspended);
+        away.members[1].y = kDmnS2bY + 10.0f;
+        for (int i = 0; i < 6; ++i)
+            CHECK(Tick(r, away).empty());
+        checkStoppedAndHealerFree(r, kDmnTX, kDmnTY, kDmnS2bZ);
+    }
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -87471,6 +87601,7 @@ int main()
     TestStandPullFightBackTimeoutRetryArmsFreshHoldAndLeash();
     TestStandPullFightBackCoordinateFreeRestIsNoFightPoint();
     TestStandPullFightBackTankAtRingInterceptIsHome();
+    TestStandPullFightBackHealerFollowsAfterReleasedReturn();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();
