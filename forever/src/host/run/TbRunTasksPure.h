@@ -15,6 +15,8 @@
 #include "runtime/RemoteCommanderPolicy.h"
 #include "forever/src/host/TbRollMethodsPure.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -34,6 +36,7 @@ constexpr float kCorpseRangeYd = 5.0f;          // a corpse is looted from this 
 constexpr uint32_t kWalkReorderMs = 3000;       // a bot standing still short of its stand is sent to it again this often
 constexpr uint32_t kScriptSettleMs = 1500;      // a goober's script may answer the use without changing the goober's own state (the Defias Cannon sets the Iron Clad Door instead)
 constexpr uint32_t kTaskCapMs = 60000;          // the whole task, walk and act: the policy's own cap is 90 s (kTaskCapMs there)
+constexpr uint32_t kActRewalks = 3;             // an NPC that left interaction range after a refused act is walked to this many times before the refusal stands
 constexpr uint32_t kFreeSlotsFloor = 2;         // the carrier keeps this many free bag slots (spec 5d); a loot order that needs a new slot below it is left alone
 constexpr int kLootNone = -1;                   // the policy's "no group / not a method it knows" (Facts::lootMethod)
 
@@ -416,6 +419,7 @@ struct TaskRec
     RC::TaskState state;
     bool actStarted = false;
     uint32_t actTries = 0;
+    uint32_t rewalks = 0;           // Buy/Quest/Gossip: walks sent after the NPC left interaction range
     uint32_t baseline = 0;          // the packed state of the object when the act began (Open on a door or lever)
     uint32_t sinceWalkOrderMs = kWalkReorderMs;   // the first look sends the bot (or finds it in range)
     uint32_t walkOrders = 0;
@@ -430,6 +434,37 @@ struct TaskRec
 // The two item-use failures the policy sends the order again after (runtime/DungeonRunPolicy.h TaskResendable), and the texts both halves use.
 inline char const* ItemCastNotStartedText() { return "The item's cast did not start."; }
 inline char const* ItemCastInterruptedText() { return "The item's cast was interrupted before it finished."; }
+
+// One unit's price at a vendor, with the core's Player::BuyItemFromVendorSlot arithmetic: ceil(buyPrice / buyCount),
+// multiplied by the reputation discount in float, floored, at least one copper when the item costs anything, then
+// the vendor-price aura percentage and the classic legacy (Bartering) percentage (each at least one copper).
+inline uint64_t VendorUnitPrice(uint64_t buyPrice, uint32_t buyCount, float discount, float priceMod = 0.0f, int32_t legacyPct = 0)
+{
+    if (!buyPrice)
+        return 0;
+    uint64_t const count = buyCount ? buyCount : 1;
+    uint64_t const unit = (buyPrice + count - 1) / count;
+    float const scaled = float(unit) * discount;
+    uint64_t price = scaled > 0.0f ? static_cast<uint64_t>(std::floor(double(scaled))) : 0;
+    price = price ? price : 1;
+    if (priceMod != 0.0f)
+        price -= static_cast<uint64_t>(float(price) * priceMod / 100.0f);
+    if (legacyPct && price)
+    {
+        int64_t const changed = int64_t(price) + int64_t(price) * legacyPct / 100;
+        price = static_cast<uint64_t>(std::max<int64_t>(1, changed));
+    }
+    return price ? price : 1;
+}
+
+inline std::string VendorMoneyShortText(std::string const& bot, uint64_t money, uint32_t count, uint32_t itemId, uint64_t cost)
+{
+    std::string text = bot + " carries " + std::to_string(money) + " copper; " + std::to_string(count) + " x item " +
+        std::to_string(itemId) + " cost " + std::to_string(cost) + " copper at this vendor. Give the bot money, then .bot run resume.";
+    if (text.size() > 255)
+        text.resize(255);
+    return text;
+}
 
 inline RC::TaskKind ToRcKind(Kind kind)
 {
@@ -605,6 +640,21 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
     {
         if (r.actTries >= RC::kActTries)
             return Failed(r.lastCode.empty() ? RC::kCodeFailed : r.lastCode.c_str(), r.lastMessage);
+        if (!o.inRange && r.state.walks && r.lastCode == RC::kCodeUnreachable &&
+            (r.kind == Kind::Buy || r.kind == Kind::Quest || r.kind == Kind::Gossip))
+        {
+            if (r.rewalks < kActRewalks)
+            {
+                r.state.stage = RC::TaskStage::Walk;
+                r.sinceWalkOrderMs = kWalkReorderMs;
+                ++r.rewalks;
+                --r.actTries;
+                Step s;
+                s.what = Do::OrderWalk;
+                return s;
+            }
+            return Failed(r.lastCode.empty() ? RC::kCodeFailed : r.lastCode.c_str(), r.lastMessage);
+        }
         Step s;
         s.what = Do::BeginAct;
         return s;

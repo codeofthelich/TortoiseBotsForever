@@ -83557,6 +83557,7 @@ static void TestPartyJoinAskRefusedByTheClockReadsUnread()
 }
 
 
+
 // ---------------------------------------------------------------------------
 // TortoiseBots.Run.*: the tunables of DungeonRunTuning.h, read at the point of use so `.reload config` reaches a run
 // that is already walking. These pin the defaults (the run's own constants) and three keys whose use they flip.
@@ -84373,6 +84374,29 @@ static void TestQuestDoorWaitResetsPreExistingWaitTimer()
     Tick(r, f, 1000);
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("did not open") != std::string::npos);
+}
+
+// A buying bot without enough money: the row pauses with the task's no-money text and does not wait for a restock.
+static void TestQuestNoMoneyPausesWithText()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    std::string const buy = Tick(r, f);
+    CHECK(buy.compare(0, 4, "buy ") == 0);
+    f.carrierBusy = true;
+    f.taskReply = 2;
+    f.taskText = "failed: no-money: Rnwar carries 340 copper; 2 x item 11325 cost 1200 copper at this vendor. "
+        "Give the bot money, then .bot run resume.";
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.quest.stockMs == 0);
+    CHECK(r.note.find("no-money") != std::string::npos);
+    CHECK(r.note.find("Rnwar carries 340 copper") != std::string::npos);
+}
+
 // TortoiseBots.Run.* (TbRunTuning.cpp) must reach the decision that owns each key: every key the loader accepts is read
 // where it decides, on the next tick, and a reload changes a wait that is already running. The defaults are the constants
 // (the static_asserts beside them); the tables below change one key and check the decision moves.
@@ -86872,6 +86896,7 @@ int main()
     TestQuestRewardedAfterTurnInsStillWaitsForDoor();
     TestQuestDoorNeverOpensPauses();
     TestQuestDoorWaitResetsPreExistingWaitTimer();
+    TestQuestNoMoneyPausesWithText();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }
