@@ -4,6 +4,12 @@
 
 namespace ai
 {
+    // Game-state side of HealerShouldRestBeforeTopUp (policy/heal/HealerRestPolicy.h):
+    // should a healer's medium/almost-full top-up wait while the healer drinks?
+    // Reads the live bot, group, drink availability and should-drink gates;
+    // the decision itself stays pure and unit-tested.
+    bool HealerRestDefersTopUp(PlayerbotAI* ai);
+
     class ValueInRangeTrigger : public Trigger
     {
     public:
@@ -63,6 +69,9 @@ namespace ai
     public:
         MediumHealthTrigger(PlayerbotAI* ai) :
             LowHealthTrigger(ai, "medium health", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.lowHealth) {}
+
+        // Out of combat, a low-mana healer rests before topping a medium band up.
+        bool IsActive() override;
     };
 
     class AlmostFullHealthTrigger : public LowHealthTrigger
@@ -70,6 +79,8 @@ namespace ai
     public:
         AlmostFullHealthTrigger(PlayerbotAI* ai) :
             LowHealthTrigger(ai, "almost full health", sPlayerbotAIConfig.almostFullHealth, sPlayerbotAIConfig.mediumHealth) {}
+
+        bool IsActive() override;
     };
 
     class PartyMemberLowHealthTrigger : public HealthInRangeTrigger
@@ -93,6 +104,8 @@ namespace ai
     public:
         PartyMemberMediumHealthTrigger(PlayerbotAI* ai) :
             PartyMemberLowHealthTrigger(ai, "party member medium health", sPlayerbotAIConfig.mediumHealth,sPlayerbotAIConfig.lowHealth) {}
+
+        bool IsActive() override;
     };
 
     class PartyMemberAlmostFullHealthTrigger : public PartyMemberLowHealthTrigger
