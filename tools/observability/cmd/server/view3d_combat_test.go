@@ -122,3 +122,22 @@ func TestView3DSceneForward(t *testing.T) {
 		t.Fatalf("bad tile must be 400 before forwarding, got %d", rec.Code)
 	}
 }
+
+// A binding whose lead stands on another map than the frame (a bot left behind outside the dungeon) adds none of its mobs.
+func TestApplyView3DCommanderDataOtherMap(t *testing.T) {
+	frame := model.View3DFrame{State: "live", MapID: 33, Units: []model.View3DUnit{{ID: "11", Name: "Rogue"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{
+		Commander: "Lead", Lead: "Tank",
+		Bots: []model.CommanderBot{{GUID: 10, Name: "Tank", Lead: true, MapID: 0}, {GUID: 11, Name: "Rogue", MapID: 33}},
+		Mobs: []model.CommanderMob{{ID: "900001", Name: "Innkeeper", Reaction: "h"}},
+	}}}
+	applyView3DCommanderData(&frame, view)
+	if len(frame.Units) != 1 {
+		t.Fatalf("mobs of map 0 leaked into the map 33 frame: %+v", frame.Units)
+	}
+	view.Commanders[0].Bots[0].MapID = 33
+	applyView3DCommanderData(&frame, view)
+	if len(frame.Units) != 2 || frame.Units[1].Name != "Innkeeper" || !frame.Units[1].ZApprox {
+		t.Fatalf("a lead on the frame's map brings its mobs: %+v", frame.Units)
+	}
+}

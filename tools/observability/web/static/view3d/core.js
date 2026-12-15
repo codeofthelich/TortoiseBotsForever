@@ -11,7 +11,80 @@
     hostile: "#ff5f5f", // creatures that fight the party
     neutral: "#9aa4ad", // anything else
   };
+  // The game's class colours, as the raid-replay look uses them on the token ring. A class name is the party row's
+  // own word; an unknown one falls back to the kind colour.
+  const CLASS_COLORS = {
+    warrior: "#c79c6e", paladin: "#f58cba", hunter: "#abd473", rogue: "#fff569", priest: "#ffffff",
+    shaman: "#0070de", mage: "#69ccf0", warlock: "#9482c9", druid: "#ff7d0a", "death knight": "#c41f3b",
+    deathknight: "#c41f3b", monk: "#00ff96", "demon hunter": "#a330c9", demonhunter: "#a330c9", evoker: "#33937f",
+  };
+  const POWER_COLORS = { mana: "#4a8cff", rage: "#e5534b", energy: "#e8c46a", focus: "#b07a26", "runic power": "#7fd6e8" };
+  const SCHOOL_COLORS = {
+    physical: "#f5e6c4", fire: "#ff6b35", frost: "#5cc8ff", arcane: "#d480ff",
+    nature: "#55d078", shadow: "#a864ff", holy: "#ffe875",
+  };
+  const HP_STOPS = ["#e5534b", "#e8c46a", "#55d078"]; // low → mid → full
+  const ROLE_COLORS = { tank: "#e8c46a", heal: "#55d078", dps: "#e5534b" };
   const RAD = Math.PI / 180;
+
+  function hexToRgb(h) {
+    const n = parseInt(String(h).replace("#", ""), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function rgbToHex(r, g, b) {
+    return "#" + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+  }
+  function mixHex(a, b, f) {
+    const A = hexToRgb(a), B = hexToRgb(b), k = Math.max(0, Math.min(1, f));
+    return rgbToHex(A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k, A[2] + (B[2] - A[2]) * k);
+  }
+
+  // The token ring colour: a player's class colour, an enemy rose, a neutral or guardian cyan.
+  function tokenColor(kind, klass) {
+    if (kind === "hostile") return "#fb7185";
+    if (kind === "neutral") return "#67e8f9";
+    return CLASS_COLORS[String(klass || "").toLowerCase()] || KINDS[kind] || KINDS.neutral;
+  }
+  // Health fill: red at 0 %, amber at 50 %, green at 100 %.
+  function hpColor(f) {
+    const v = Math.max(0, Math.min(1, f));
+    return v < 0.5 ? mixHex(HP_STOPS[0], HP_STOPS[1], v / 0.5) : mixHex(HP_STOPS[1], HP_STOPS[2], (v - 0.5) / 0.5);
+  }
+  function powerColor(type) { return POWER_COLORS[String(type || "").toLowerCase()] || POWER_COLORS.mana; }
+  function schoolColor(school, fallback) {
+    return SCHOOL_COLORS[String(school || "").toLowerCase()] || fallback || "#ede6d6";
+  }
+  function classColor(klass, kind) {
+    return CLASS_COLORS[String(klass || "").toLowerCase()] || KINDS[kind] || KINDS.neutral;
+  }
+
+  // The role a ring carries at 12 o'clock: the party slot's own word first, else a class guess (a class can fill two
+  // roles; the frame's role wins whenever the run names one).
+  function roleKind(role, klass) {
+    const r = String(role || "").toLowerCase();
+    if (r.startsWith("tank")) return "tank";
+    if (r.startsWith("heal") || r === "healer") return "heal";
+    if (r.startsWith("dps") || r === "damage") return "dps";
+    const c = String(klass || "").toLowerCase();
+    if (["warrior", "death knight", "deathknight", "paladin", "druid", "monk", "demon hunter", "demonhunter"].includes(c)) return "tank";
+    if (["priest", "shaman", "evoker"].includes(c)) return "heal";
+    return "dps";
+  }
+  function roleColor(role) { return ROLE_COLORS[role] || ROLE_COLORS.dps; }
+
+  // The class colour used only for the facing notch: a player's class colour, the enemy red, the neutral dim gold.
+  function unitClassColor(kind, klass) {
+    if (kind === "hostile") return "#e5534b";
+    if (kind === "neutral") return "#9c9480";
+    return CLASS_COLORS[String(klass || "").toLowerCase()] || "#e8c46a";
+  }
+
+  // The ground ring's radius from a footprint (the body's narrower horizontal extent): slightly wider than the body,
+  // clamped for a tiny or a boss-sized model.
+  function ringRadius(footprint) {
+    const f = Number.isFinite(footprint) ? footprint : 1.1;
+    return Math.max(0.55, Math.min(3.2, f * 0.62));
+  }
 
   // Game coordinates (x north, y west, z up) to the scene's (x north, y up, z east): north is +x and west is -z,
   // so +z is east. One unit is one yard.
@@ -51,15 +124,74 @@
   function recordsURL() { return "/api/view3d/records"; }
   function replayURL(name) { return "/api/view3d/replay/" + encodeURIComponent(name); }
 
+  function normalizeAuras(auras) {
+    if (!Array.isArray(auras)) return [];
+    const out = [];
+    for (let i = 0; i < auras.length && out.length < 16; i++) {
+      const a = auras[i];
+      if (!a || typeof a !== "object") continue;
+      out.push({
+        id: Math.trunc(+a.id) || 0,
+        name: cleanText(a.name || "", 48),
+        stacks: Math.max(0, Math.trunc(+a.stacks) || 0),
+        left_ms: Math.max(0, Math.trunc(+a.left_ms) || 0),
+        debuff: !!a.debuff,
+        dispel: cleanText(a.dispel || "", 16).toLowerCase(),
+        icon: cleanText(a.icon || "", 64),
+      });
+    }
+    return out;
+  }
+
+  function normalizeShape(shape) {
+    if (!shape || typeof shape !== "object") return null;
+    const k = String(shape.k || "").toLowerCase();
+    if (k !== "cone" && k !== "back-cone" && k !== "line") return null;
+    const a = Number.isFinite(+shape.a) && +shape.a > 0 ? +shape.a : 90;
+    const l = Number.isFinite(+shape.l) && +shape.l > 0 ? +shape.l : 15;
+    const w = Number.isFinite(+shape.w) && +shape.w > 0 ? +shape.w : 6;
+    let seg = null;
+    if (Array.isArray(shape.seg) && shape.seg.length >= 4) {
+      const s0 = +shape.seg[0], s1 = +shape.seg[1], s2 = +shape.seg[2], s3 = +shape.seg[3];
+      if (Number.isFinite(s0) && Number.isFinite(s1) && Number.isFinite(s2) && Number.isFinite(s3)) {
+        seg = [s0, s1, s2, s3];
+      }
+    }
+    return { k, a, l, w, seg };
+  }
+
+  // Geometry parameters in scene coordinates for a unit's cast shape decal.
+  function shapeParams(unit, shape) {
+    const s = normalizeShape(shape);
+    if (!s || !unit) return null;
+    if (s.k === "line" && s.seg) {
+      const p0 = worldPos(s.seg[0], s.seg[1], 0);
+      const p1 = worldPos(s.seg[2], s.seg[3], 0);
+      const dx = p1.x - p0.x, dz = p1.z - p0.z;
+      const length = Math.hypot(dx, dz) || s.l;
+      const yaw = Math.atan2(-dz, dx);
+      return { k: "line", x: p0.x, z: p0.z, yaw, length, width: s.w, angleRad: 0 };
+    }
+    const baseYaw = unit.dirX != null && unit.dirZ != null ? facingYaw(unit.dirX, unit.dirZ) : (unit.facing || 0);
+    const yaw = s.k === "back-cone" ? baseYaw + Math.PI : baseYaw;
+    return { k: s.k, x: unit.x || 0, z: unit.z || 0, yaw, length: s.l, width: s.w, angleRad: s.a * RAD };
+  }
+
   // One marker of a frame in the scene's coordinates, coloured by kind, with its facing as a unit vector.
   function markerModel(units) {
-    return (units || []).map((u) => {
-      const p = worldPos(u.x, u.y, u.z);
-      const a = (u.facing || 0);
+    return (units || []).filter(Boolean).map((u) => {
+      const p = worldPos(+u.x || 0, +u.y || 0, +u.z || 0);
+      const a = +u.facing || 0;
       return {
-        id: String(u.id), name: u.name || "?", kind: KINDS[u.kind] ? u.kind : "neutral", color: KINDS[u.kind] || KINDS.neutral,
-        x: p.x, y: p.y, z: p.z, hp: u.hp || 0, max_hp: u.max_hp || 0, power: u.power || 0, max_power: u.max_power || 0,
-        target: u.target || "", cast: u.cast || "", dead: !!u.dead,
+        id: String(u.id || ""), name: u.name || "?", kind: KINDS[u.kind] ? u.kind : "neutral", color: KINDS[u.kind] || KINDS.neutral,
+        class: u.class || "", token: tokenColor(u.kind, u.class), role: u.role || "",
+        role_kind: roleKind(u.role, u.class), rank: cleanText(u.rank || "", 16).toLowerCase(),
+        x: p.x, y: p.y, z: p.z, hp: +u.hp || 0, max_hp: +u.max_hp || 0, power: +u.power || 0, max_power: +u.max_power || 0,
+        power_type: u.power_type || "",
+        target: u.target ? String(u.target) : "", cast: castModel(u.cast_info, u.cast), action: u.action || "", dead: !!u.dead,
+        auras: normalizeAuras(u.auras), shape: normalizeShape(u.shape),
+        dps: +u.dps || 0, hps: +u.hps || 0, level: Math.trunc(+u.level) || 0,
+        display_id: u.display_id || 0, race: u.race || 0, gender: u.gender || 0, facing: a,
         dirX: Math.cos(a), dirZ: -Math.sin(a),
       };
     });
@@ -96,27 +228,52 @@
     const a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
     const span = b.t - a.t;
     const f = span > 0 ? Math.max(0, Math.min(1, (t - a.t) / span)) : 0;
+    const elapsedMs = Math.max(0, (t - a.t) * 1000);
     const byId = new Map();
-    for (const u of a.units || []) byId.set(u.id, { a: u, b: null });
+    for (const u of a.units || []) if (u) byId.set(String(u.id), { a: u, b: null });
     for (const u of b.units || []) {
-      const cur = byId.get(u.id);
-      if (cur) cur.b = u; else byId.set(u.id, { a: null, b: u });
+      if (!u) continue;
+      const cur = byId.get(String(u.id));
+      if (cur) cur.b = u; else byId.set(String(u.id), { a: null, b: u });
     }
     const units = [];
     for (const { a: ua, b: ub } of byId.values()) {
       const u = ub || ua, o = ua || ub;
+      const ax = +ua?.x || 0, ay = +ua?.y || 0, az = +ua?.z || 0;
+      const bx = +ub?.x || 0, by = +ub?.y || 0, bz = +ub?.z || 0;
+      const jump = ua && ub ? Math.hypot(bx - ax, by - ay, bz - az) > 40 : false;
+      let castInfo = u.cast_info || o.cast_info || null;
+      if (ua && ua.cast_info && ub && ub.cast_info && ua.cast_info.name === ub.cast_info.name) {
+        const la = +ua.cast_info.left_ms || 0, lb = +ub.cast_info.left_ms || 0;
+        if (la > 0 && lb >= 0 && la >= lb) {
+          castInfo = Object.assign({}, ub.cast_info, { left_ms: Math.round(la + (lb - la) * f) });
+        }
+      } else if (castInfo && +castInfo.left_ms > 0 && !ub) {
+        castInfo = Object.assign({}, castInfo, { left_ms: Math.max(0, Math.round(+castInfo.left_ms - elapsedMs)) });
+      }
+      let auras = u.auras || o.auras;
+      if (Array.isArray(auras) && elapsedMs > 0 && !ub) {
+        auras = auras.map((au) => au && au.left_ms > 0 ? Object.assign({}, au, { left_ms: Math.max(0, Math.round(au.left_ms - elapsedMs)) }) : au);
+      }
       units.push({
         id: String(u.id), name: u.name || o.name, kind: u.kind || o.kind, class: u.class || o.class, level: u.level || o.level,
-        x: ua && ub ? ua.x + (ub.x - ua.x) * f : u.x,
-        y: ua && ub ? ua.y + (ub.y - ua.y) * f : u.y,
-        z: ua && ub ? ua.z + (ub.z - ua.z) * f : u.z,
-        facing: ua && ub ? ua.facing + shortAngle(ua.facing || 0, ub.facing || 0) * f : u.facing,
-        hp: ua && ub ? Math.round(ua.hp + (ub.hp - ua.hp) * f) : u.hp,
-        max_hp: u.max_hp, power: ua && ub ? Math.round(ua.power + (ub.power - ua.power) * f) : u.power,
-        max_power: u.max_power, target: u.target, cast: u.cast, dead: !!u.dead,
+        rank: u.rank || o.rank || "",
+        x: ua && ub && !jump ? ax + (bx - ax) * f : (+u.x || 0),
+        y: ua && ub && !jump ? ay + (by - ay) * f : (+u.y || 0),
+        z: ua && ub && !jump ? az + (bz - az) * f : (+u.z || 0),
+        facing: ua && ub ? (ua.facing || 0) + shortAngle(ua.facing || 0, ub.facing || 0) * f : (u.facing || 0),
+        hp: ua && ub ? Math.round((+ua.hp || 0) + ((+ub.hp || 0) - (+ua.hp || 0)) * f) : (+u.hp || 0),
+        max_hp: u.max_hp, power: ua && ub ? Math.round((+ua.power || 0) + ((+ub.power || 0) - (+ua.power || 0)) * f) : (+u.power || 0),
+        max_power: u.max_power, power_type: u.power_type || o.power_type, role: u.role || o.role,
+        target: u.target, cast: u.cast || o.cast,
+        cast_info: castInfo, action: u.action || o.action,
+        auras: auras || [], shape: u.shape || o.shape || null,
+        dps: u.dps != null ? u.dps : (o.dps || 0), hps: u.hps != null ? u.hps : (o.hps || 0),
+        display_id: u.display_id || o.display_id || 0, race: u.race || o.race || 0, gender: u.gender || o.gender || 0,
+        dead: !!u.dead,
       });
     }
-    return { t, units, path: (frames[i].path || []) };
+    return { t, units, path: (a.path || []), events: (a.events || []), meters: a.meters || null, fight: a.fight || null };
   }
 
   // The signed shortest turn from angle a to angle b, in radians.
@@ -176,16 +333,30 @@
   // Put a line of text into an element the only safe way: textContent, never markup.
   function setText(el, s) { if (el) el.textContent = cleanText(s); return el; }
 
+  function normalizeFight(f) {
+    if (!f || typeof f !== "object") return null;
+    const st = String(f.state || "").toLowerCase();
+    return {
+      name: cleanText(f.name || "", 96),
+      started_ms: numberOrNull(f.started_ms) || 0,
+      state: ["combat", "wipe", "kill", "idle"].includes(st) ? st : "combat",
+    };
+  }
+
   // What a live or replay answer says, with the missing parts filled in, so the page needs no defensive checks.
   function normalizeAnswer(a) {
     a = a || {};
-    const frames = Array.isArray(a.frames) ? a.frames.map((f) => ({ t: +f.t || 0, units: Array.isArray(f.units) ? f.units : [], path: f.path || [] })) : [];
+    const frames = Array.isArray(a.frames) ? a.frames.map((f) => ({
+      t: +f.t || 0, units: Array.isArray(f.units) ? f.units : [], path: f.path || [],
+      events: Array.isArray(f.events) ? f.events : [], meters: f.meters || null, fight: normalizeFight(f.fight),
+    })) : [];
     frames.sort((x, y) => x.t - y.t);
     return {
       mode: a.mode === "replay" ? "replay" : "live", state: a.state || (a.mode === "replay" ? "live" : ""),
       reason: a.reason || "", agent: a.agent || "", map: numberOrNull(a.map), at: a.at || "",
       duration: +a.duration || 0, t: +a.t || 0, units: Array.isArray(a.units) ? a.units : [], frames,
       chat: Array.isArray(a.chat) ? a.chat : [], events: Array.isArray(a.events) ? a.events : [], notes: Array.isArray(a.notes) ? a.notes : [],
+      meters: a.meters || null, fight: normalizeFight(a.fight), demo: !!a.demo,
     };
   }
 
@@ -228,8 +399,622 @@
     }
   }
 
-  const api = { TILE_YARDS, TILE_GRID, MAX_TILES, SPEEDS, KINDS, worldPos, tileOf, tileExtent, selectTiles, sceneURL, liveURL,
-    recordsURL, replayURL, markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
-    cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue };
+  // The generated scene (`forever-agent scene3d-export`) is one folder per map under /api/view3d/assets, plus the
+  // shared wmo/, m2/ and minis/ folders at the export root (a model is the same on every map, so it is stored once).
+  // Every name is built from numbers the page itself holds: the route matches the same shape on the server.
+  function assetURL(map, path) { return "/api/view3d/assets/" + encodeURIComponent(String(map)) + "/" + path; }
+  function indexURL(map) { return assetURL(map, "index.json"); }
+  function terrainURL(map, t) { return assetURL(map, "terrain/" + t.x + "_" + t.y + ".glb"); }
+  function placementsURL(map, t) { return assetURL(map, "placements/" + t.x + "_" + t.y + ".json"); }
+  function globalPlacementsURL(map) { return assetURL(map, "placements/global.json"); }
+  function modelURL(map, kind, fdid) { return assetURL(map, (kind === "m2" ? "m2/" : "wmo/") + fdid + ".glb"); }
+  // A spell's icon, exported once from the client (scene3d-export --icons); "" when the frame names no spell.
+  function iconURL(map, spellId) {
+    const id = Math.trunc(+spellId);
+    return id > 0 ? "/api/view3d/assets/icons/" + id + ".png" : "";
+  }
+  function tileKey(t) { return t.x + ":" + t.y; }
+  function tileOfKey(key) { const a = String(key).split(":"); return { x: Math.trunc(+a[0]) || 0, y: Math.trunc(+a[1]) || 0 }; }
+
+  // The index.json of an exported map: the tiles that exist, whether the map has a WDT-level WMO (a dungeon),
+  // and the file data ids of the WMOs and M2s written so far. Unknown or out-of-range entries are dropped, so
+  // the page only asks for names the server's own rule accepts.
+  function normalizeIndex(j) {
+    j = j || {};
+    const seen = new Set(), tiles = [];
+    for (const t of Array.isArray(j.tiles) ? j.tiles : []) {
+      if (!Array.isArray(t) || t.length < 2) continue;
+      const r = Math.trunc(+t[0]), c = Math.trunc(+t[1]);
+      const key = r + ":" + c;
+      if (!(r >= 0 && r < TILE_GRID && c >= 0 && c < TILE_GRID) || seen.has(key)) continue;
+      seen.add(key);
+      tiles.push({ x: r, y: c });
+    }
+    const ids = (v) => {
+      const out = [], have = new Set();
+      for (const n of Array.isArray(v) ? v : []) {
+        const id = Math.trunc(+n);
+        if (Number.isFinite(id) && id > 0 && !have.has(id)) { have.add(id); out.push(id); }
+      }
+      return out;
+    };
+    return { version: Math.trunc(+j.version) || 0, map: numberOrNull(j.map), global: !!j.global, tiles, wmo: ids(j.wmo), m2: ids(j.m2) };
+  }
+
+  // One placement file: [{kind, fdid, pos:[x,y,z], rot:[qx,qy,qz,qw], scale}], already in the scene's frame. A
+  // placement with no usable position, rotation or scale gets the identity, so a partly written file still draws.
+  function normalizePlacements(j) {
+    const out = [];
+    const vector = (v, n, fill) => {
+      if (!Array.isArray(v) || v.length < n) return fill;
+      const a = [];
+      for (let i = 0; i < n; i++) {
+        const x = +v[i];
+        if (!Number.isFinite(x)) return fill;
+        a.push(x);
+      }
+      return a;
+    };
+    for (const p of Array.isArray(j) ? j : []) {
+      if (!p || (p.kind !== "wmo" && p.kind !== "m2")) continue;
+      const fdid = Math.trunc(+p.fdid);
+      if (!(Number.isFinite(fdid) && fdid > 0)) continue;
+      const s = +p.scale;
+      out.push({
+        kind: p.kind, fdid, pos: vector(p.pos, 3, [0, 0, 0]), rot: vector(p.rot, 4, [0, 0, 0, 1]),
+        scale: Number.isFinite(s) && s > 0 ? s : 1,
+      });
+    }
+    return out;
+  }
+
+  // The selected tiles that index.json says were exported: only those have a terrain GLB to load.
+  function availableTiles(index, tiles) {
+    if (!index || !Array.isArray(index.tiles)) return [];
+    const have = new Set(index.tiles.map(tileKey));
+    return tiles.filter((t) => have.has(tileKey(t)));
+  }
+
+  // The mini models a unit can draw with. A player or bot (agent/party) is always its race/gender character model and
+  // never a creature display: a display id it may carry is the client's character display, not a creature. An NPC or
+  // creature (hostile/neutral) is always its display id; a race/gender on a creature is ignored. Missing file = the
+  // token.
+  function miniPaths(u, map) {
+    if (!u) return [];
+    const prefix = map === undefined || map === null || map === "" ? "" : String(map) + "/";
+    const player = u.kind === "agent" || u.kind === "party";
+    if (player) {
+      const r = Math.trunc(+u.race), g = Math.trunc(+u.gender);
+      if (Number.isFinite(r) && r > 0 && Number.isFinite(g) && g >= 0) return [prefix + "minis/race-" + r + "-" + g + ".glb"];
+      return [];
+    }
+    const d = Math.trunc(+u.display_id);
+    return Number.isFinite(d) && d > 0 ? [prefix + "minis/" + d + ".glb"] : [];
+  }
+  function miniPath(u, map) {
+    const p = miniPaths(u, map);
+    return p.length ? p[0] : "";
+  }
+  function miniURL(map, u) {
+    const p = miniPath(u, map);
+    return p ? "/api/view3d/assets/" + p : "";
+  }
+
+  // The spell in hand, as the page draws it: id, readable name, and the timing when the frame carries it.
+  function castModel(c, text) {
+    if (!c && !text) return null;
+    c = c || {};
+    const id = Math.trunc(+c.id) || 0;
+    const name = c.name ? String(c.name) : (text ? String(text) : "");
+    const total = Math.max(0, Math.trunc(+c.total_ms) || 0);
+    const left = Math.max(0, Math.min(total || Infinity, Math.trunc(+c.left_ms) || 0));
+    return {
+      id, name: name || "Casting", left, total, target: c.target ? String(c.target) : "",
+      cend_ms: numberOrNull(c.cend_ms) || 0, channel: !!c.channel,
+      interruptible: !!c.interruptible, school: cleanText(c.school || "", 16).toLowerCase(),
+    };
+  }
+
+  // Cast progress 0..1: the real fraction when the frame knows the timing (preferring cend_ms wall-clock when set),
+  // else a slow pulse so the bar reads as "casting" without inventing a duration.
+  function castProgress(c, nowMs, sampleMs) {
+    if (!c) return 0;
+    if (c.total > 0) {
+      let rem = c.left;
+      if (c.cend_ms > 0 && nowMs > 0) rem = Math.max(0, c.cend_ms - nowMs);
+      else if (sampleMs != null && nowMs != null) rem = Math.max(0, c.left - Math.max(0, nowMs - sampleMs));
+      const frac = Math.max(0, Math.min(1, 1 - rem / c.total));
+      return c.channel ? 1 - frac : frac;
+    }
+    return 0.5 + 0.5 * Math.sin((nowMs || 0) / 320);
+  }
+
+  function castLeftMs(c, nowMs, sampleMs) {
+    if (!c || !(c.total > 0)) return 0;
+    if (c.cend_ms > 0 && nowMs > 0) return Math.max(0, Math.round(c.cend_ms - nowMs));
+    if (sampleMs != null && nowMs != null) return Math.max(0, Math.round(c.left - Math.max(0, nowMs - sampleMs)));
+    return Math.max(0, Math.round(c.left));
+  }
+
+  // Pick the primary boss or engaged hostile for the top-centre Boss/Target frame:
+  // hostile with rank "boss" -> hostile with rank "elite" -> focused/targeted hostile -> any alive hostile.
+  function pickBoss(units, selectedId) {
+    const list = Array.isArray(units) ? units : [];
+    const hostiles = list.filter((u) => u && u.kind === "hostile");
+    if (!hostiles.length) return null;
+    const sel = list.find((u) => u && String(u.id) === String(selectedId || ""));
+    const tgtId = sel && sel.target ? String(sel.target) : "";
+    const byPref = (arr) => {
+      if (!arr.length) return null;
+      const alive = arr.filter((u) => !u.dead);
+      const pool = alive.length ? alive : arr;
+      if (selectedId) {
+        const s = pool.find((u) => String(u.id) === String(selectedId));
+        if (s) return s;
+      }
+      if (tgtId) {
+        const t = pool.find((u) => String(u.id) === tgtId);
+        if (t) return t;
+      }
+      return pool[0];
+    };
+    const bosses = hostiles.filter((u) => String(u.rank || "").toLowerCase() === "boss");
+    if (bosses.length) return byPref(bosses);
+    const elites = hostiles.filter((u) => String(u.rank || "").toLowerCase() === "elite");
+    if (elites.length) return byPref(elites);
+    return byPref(hostiles);
+  }
+
+  // Unique deduplication key for combat events across consecutive frames.
+  function eventKey(ev) {
+    if (!ev) return "";
+    return [ev.t || 0, ev.kind || "", ev.src || "", ev.dst || "", ev.spell_id || 0, ev.amount || 0].join("|");
+  }
+
+  function formatEventText(ev, unitById) {
+    if (!ev) return "";
+    if (ev.text) return cleanText(ev.text, 200);
+    const nameOf = (id) => {
+      if (!id) return "";
+      const u = unitById && typeof unitById.get === "function" ? unitById.get(String(id)) : null;
+      return cleanText((u && u.name) || String(id), 32);
+    };
+    const src = nameOf(ev.src);
+    const dst = nameOf(ev.dst);
+    const spell = cleanText(ev.spell || "", 40);
+    const amt = +ev.amount || 0;
+    const amtStr = amt > 0 ? amt.toLocaleString("en-US") : "";
+    const crit = ev.crit ? "!" : "";
+    switch (ev.kind) {
+      case "damage":
+        return cleanText((src || "?") + (spell ? " " + spell : " hits") + (dst ? " → " + dst : "") + (amtStr ? " -" + amtStr + crit : ""), 200);
+      case "heal":
+        return cleanText((src || "?") + (spell ? " " + spell : " heals") + (dst ? " → " + dst : "") + (amtStr ? " +" + amtStr + crit : ""), 200);
+      case "cast_start":
+        return cleanText((src || "?") + " begins " + (spell || "cast") + (dst ? " → " + dst : ""), 200);
+      case "cast":
+        return cleanText((src || "?") + " casts " + (spell || "spell") + (dst ? " → " + dst : ""), 200);
+      case "interrupt":
+        return cleanText((src || "?") + " interrupted " + (dst ? dst + "'s " : "") + (spell || "cast") + "!", 200);
+      case "taunt":
+        return cleanText((src || "?") + " taunts " + (dst || "target"), 200);
+      case "death":
+        return cleanText((dst || src || "Unit") + " died", 200);
+      case "aura":
+        return cleanText((dst || src || "Unit") + (spell ? " · " + spell : " aura"), 200);
+      default:
+        return cleanText([src, spell, dst, amtStr].filter(Boolean).join(" "), 200);
+    }
+  }
+
+  // Rolling deduplicated event store: newest on top, capped at maxLines.
+  function createEventStore(maxLines) {
+    const cap = Math.max(10, maxLines || 80);
+    const seen = new Set();
+    const lines = [];
+    function push(incoming, unitById) {
+      const added = [];
+      for (const raw of Array.isArray(incoming) ? incoming : []) {
+        if (!raw || typeof raw !== "object") continue;
+        const key = eventKey(raw);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (seen.size > 2500) {
+          const oldest = seen.values().next().value;
+          seen.delete(oldest);
+        }
+        const ev = {
+          t: +raw.t || 0,
+          kind: cleanText(raw.kind || "line", 24).toLowerCase(),
+          src: raw.src ? String(raw.src) : "",
+          dst: raw.dst ? String(raw.dst) : "",
+          spell: cleanText(raw.spell || "", 48),
+          spell_id: Math.trunc(+raw.spell_id) || 0,
+          amount: +raw.amount || 0,
+          crit: !!raw.crit,
+          school: cleanText(raw.school || "", 16).toLowerCase(),
+          text: formatEventText(raw, unitById),
+        };
+        added.push(ev);
+        lines.unshift(ev);
+      }
+      if (lines.length > cap) lines.length = cap;
+      return { added, lines: lines.slice() };
+    }
+    function clear() { seen.clear(); lines.length = 0; }
+    return { push, clear, get lines() { return lines.slice(); } };
+  }
+
+  // Normalize and sort DPS/HPS meters descending by the chosen metric.
+  function normalizeMeters(meters, units, metric) {
+    const m = metric === "hps" ? "hps" : "dps";
+    let src = meters && Array.isArray(meters.units) ? meters.units : null;
+    if (!src || !src.length) {
+      src = (Array.isArray(units) ? units : [])
+        .filter((u) => u && (u.kind === "agent" || u.kind === "party") && ((+u.dps || 0) > 0 || (+u.hps || 0) > 0))
+        .map((u) => ({ id: u.id, name: u.name, class: u.class, dps: +u.dps || 0, hps: +u.hps || 0, dmg: 0, heal: 0 }));
+    }
+    const rows = src.filter(Boolean).map((r) => ({
+      id: String(r.id || ""),
+      name: cleanText(r.name || "?", 32),
+      class: cleanText(r.class || "", 24).toLowerCase(),
+      dps: Math.max(0, +r.dps || 0),
+      hps: Math.max(0, +r.hps || 0),
+      dmg: Math.max(0, +r.dmg || 0),
+      heal: Math.max(0, +r.heal || 0),
+    }));
+    const secKey = m === "hps" ? "heal" : "dmg";
+    rows.sort((a, b) => (b[m] - a[m]) || (b[secKey] - a[secKey]) || a.name.localeCompare(b.name));
+    const top = rows.length ? Math.max(1, rows[0][m]) : 1;
+    return {
+      window_s: Math.max(0, Math.trunc(+(meters && meters.window_s) || 0)),
+      metric: m,
+      rows: rows.map((r) => Object.assign({}, r, { value: r[m], pct: Math.max(0, Math.min(100, (r[m] / top) * 100)) })),
+    };
+  }
+
+  // Smooth live position/facing interpolator between ~1-2s snapshots, with velocity extrapolation capped at 1s.
+  function createLiveInterpolator() {
+    let snapAt = 0;
+    let prevSnapAt = 0;
+    let spanMs = 1500;
+    const entries = new Map();
+
+    function cloneUnit(u) {
+      return Object.assign({}, u, {
+        id: String(u.id || ""),
+        x: +u.x || 0, y: +u.y || 0, z: +u.z || 0,
+        facing: +u.facing || 0,
+        hp: +u.hp || 0, max_hp: +u.max_hp || 0,
+        power: +u.power || 0, max_power: +u.max_power || 0,
+      });
+    }
+
+    function sampleAt(nowMs) {
+      if (!entries.size) return [];
+      const elapsed = Math.max(0, nowMs - snapAt);
+      const out = [];
+      for (const e of entries.values()) {
+        const a = e.from, b = e.to;
+        let x, y, z, facing, hp, power;
+        if (elapsed <= spanMs) {
+          const f = spanMs > 0 ? Math.max(0, Math.min(1, elapsed / spanMs)) : 1;
+          x = a.x + (b.x - a.x) * f;
+          y = a.y + (b.y - a.y) * f;
+          z = a.z + (b.z - a.z) * f;
+          facing = a.facing + shortAngle(a.facing, b.facing) * f;
+          hp = Math.round(a.hp + (b.hp - a.hp) * f);
+          power = Math.round(a.power + (b.power - a.power) * f);
+        } else {
+          const extraSec = Math.min(1.0, (elapsed - spanMs) / 1000);
+          x = b.x + e.vx * extraSec;
+          y = b.y + e.vy * extraSec;
+          z = b.z + e.vz * extraSec;
+          facing = b.facing;
+          hp = b.hp;
+          power = b.power;
+        }
+        let auras = b.auras;
+        if (Array.isArray(auras) && elapsed > 0) {
+          auras = auras.map((au) => au && au.left_ms > 0 ? Object.assign({}, au, { left_ms: Math.max(0, Math.round(au.left_ms - elapsed)) }) : au);
+        }
+        out.push(Object.assign({}, b, { x, y, z, facing, hp, power, auras }));
+      }
+      return out;
+    }
+
+    function push(units, nowMs) {
+      const curSample = new Map(sampleAt(nowMs).map((u) => [u.id, u]));
+      const dtMs = prevSnapAt > 0 ? nowMs - prevSnapAt : 1500;
+      const dtSec = Math.max(0.1, dtMs / 1000);
+      spanMs = Math.max(250, Math.min(2500, dtMs));
+      const next = new Map();
+      for (const raw of Array.isArray(units) ? units : []) {
+        if (!raw) continue;
+        const b = cloneUnit(raw);
+        const prev = entries.get(b.id);
+        const vis = curSample.get(b.id);
+        let from = vis ? cloneUnit(vis) : cloneUnit(b);
+        if (vis && Math.hypot(b.x - vis.x, b.y - vis.y, b.z - vis.z) > 40) from = cloneUnit(b);
+        let vx = 0, vy = 0, vz = 0;
+        if (prev && prev.to && !b.dead) {
+          const dx = b.x - prev.to.x, dy = b.y - prev.to.y, dz = b.z - prev.to.z;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist > 0.05 && dist < 40) {
+            const speed = Math.min(30, dist / dtSec);
+            const scale = speed / dist;
+            vx = dx * scale; vy = dy * scale; vz = dz * scale;
+          }
+        }
+        next.set(b.id, { from, to: b, vx, vy, vz });
+      }
+      entries.clear();
+      for (const [k, v] of next) entries.set(k, v);
+      prevSnapAt = snapAt || nowMs;
+      snapAt = nowMs;
+    }
+
+    function clear() {
+      snapAt = 0;
+      prevSnapAt = 0;
+      spanMs = 1500;
+      entries.clear();
+    }
+
+    return { push, sample: sampleAt, clear };
+  }
+
+  function feedStatus(mode, ansState, lastFrameMs, nowMs, isDemo, paused) {
+    if (isDemo) return { kind: paused ? "stale" : "demo", label: paused ? "Demo (Paused)" : "Demo" };
+    if (mode === "replay") return { kind: paused ? "stale" : "live", label: paused ? "Replay (Paused)" : "Replay" };
+    if (ansState === "no-serve" || !lastFrameMs) return { kind: "nofeed", label: "No feed" };
+    if (ansState === "waiting") return { kind: "stale", label: "Waiting" };
+    if (nowMs - lastFrameMs > 5000) return { kind: "stale", label: "Stale" };
+    return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live" };
+  }
+
+  // Synthetic 5-man + boss + adds fight for ?demo=1 (no server needed).
+  function createDemoFeed() {
+    const DURATION = 45;
+    const BASE_EPOCH = 1734270000000;
+    let lastEmitTick = -1;
+
+    function unitPos(cx, cy, r, ang) {
+      return { x: +(cx + Math.cos(ang) * r).toFixed(2), y: +(cy + Math.sin(ang) * r).toFixed(2) };
+    }
+
+    function frameAt(tSec, nowEpochMs) {
+      const t = ((tSec % DURATION) + DURATION) % DURATION;
+      const tick = Math.floor(t);
+      const wall = nowEpochMs || (BASE_EPOCH + Math.round(t * 1000));
+      const killed = t >= 41;
+      const bossHp = killed ? 0 : Math.max(1200, Math.round(120000 * (1 - t / 41)));
+      const add1Alive = t >= 7 && t < 19;
+      const add1Dead = t >= 19 && t < 24;
+      const add2Alive = t >= 24 && t < 38;
+      const add2Dead = t >= 38 && t < 41;
+
+      const bx = Math.sin(t * 0.25) * 1.2, by = Math.cos(t * 0.2) * 1.0;
+      let bossFacing = Math.PI * 0.5 + Math.sin(t * 0.3) * 0.15;
+      let bossCast = null, bossShape = null;
+      const bossTarget = "u-tank";
+
+      if (!killed) {
+        if (t >= 11 && t < 14) {
+          const left = Math.round((14 - t) * 1000);
+          bossCast = { id: 23965, name: "Tidal Flame", left_ms: left, total_ms: 3000, cend_ms: wall + left, target: "u-tank", interruptible: false, school: "fire" };
+          bossShape = { k: "cone", a: 75, l: 18 };
+        } else if (t >= 20 && t < 22.4) {
+          const left = Math.round((22.4 - t) * 1000);
+          bossCast = { id: 20685, name: "Shadow Nova", left_ms: left, total_ms: 2400, cend_ms: wall + left, target: "", interruptible: true, school: "shadow" };
+          bossShape = { k: "back-cone", a: 110, l: 13 };
+        } else if (t >= 31 && t < 33.4) {
+          const left = Math.round((33.4 - t) * 1000);
+          bossCast = { id: 29973, name: "Abyssal Surge", left_ms: left, total_ms: 2400, cend_ms: wall + left, target: "u-mage", interruptible: false, school: "frost" };
+          bossShape = { k: "line", w: 5, l: 24, seg: [bx, by, -14, -8] };
+          bossFacing = Math.atan2(-8 - by, -14 - bx);
+        }
+      }
+
+      const tankP = unitPos(bx, by, 4.5, bossFacing + Math.sin(t * 0.6) * 0.2);
+      const rogueP = unitPos(bx, by, 3.8, bossFacing + Math.PI + Math.sin(t * 1.1) * 0.35);
+      const healP = { x: -12 + Math.sin(t * 0.35) * 1.5, y: 10 + Math.cos(t * 0.3) * 1.2 };
+      const mageP = { x: -14 + Math.cos(t * 0.4) * 1.4, y: -8 + Math.sin(t * 0.45) * 1.5 };
+      const lockP = { x: 11 + Math.sin(t * 0.3) * 1.2, y: -11 + Math.cos(t * 0.35) * 1.2 };
+
+      const faceToward = (from, to) => Math.atan2(to.y - from.y, to.x - from.x);
+
+      const tankHp = Math.max(1900, Math.round(6800 * (0.68 + 0.25 * Math.sin(t * 0.9))));
+      const healCastRem = ((t * 1000) % 2600);
+      const healCasting = !killed && healCastRem < 1800;
+      const mageCastRem = ((t * 1000 + 600) % 2400);
+      const mageCasting = !killed && mageCastRem < 1900;
+      const lockCastRem = ((t * 1000 + 1200) % 2700);
+      const lockCasting = !killed && lockCastRem < 2100;
+
+      const bossObj = { x: bx, y: by };
+      const mageTarget = add1Alive ? "u-add1" : (add2Alive ? "u-add2" : "u-boss");
+      const units = [
+        {
+          id: "u-tank", name: "Aldric", kind: "agent", class: "warrior", role: "tank", level: 60, race: 1, gender: 0,
+          x: tankP.x, y: tankP.y, z: 0, facing: faceToward(tankP, bossObj),
+          hp: tankHp, max_hp: 6800, power: 45 + Math.round(35 * Math.abs(Math.sin(t * 0.7))), max_power: 100, power_type: "rage",
+          target: add1Alive && t < 10 ? "u-add1" : "u-boss", action: killed ? "" : "attack", dps: 248.4, hps: 0,
+          auras: [
+            { id: 139, name: "Renew", stacks: 1, left_ms: Math.round(9000 - (t * 1000) % 9000), debuff: false, dispel: "magic" },
+            { id: 17, name: "Power Word: Shield", stacks: 1, left_ms: Math.round(14000 - (t * 1000) % 14000), debuff: false, dispel: "magic" },
+            { id: 23965, name: "Tidal Burn", stacks: t > 14 ? 2 : 1, left_ms: Math.round(11000 - (t * 1000) % 11000), debuff: true, dispel: "magic" },
+          ],
+        },
+        {
+          id: "u-heal", name: "Lyra", kind: "party", class: "priest", role: "heal", level: 60, race: 4, gender: 1,
+          x: healP.x, y: healP.y, z: 0, facing: faceToward(healP, tankP),
+          hp: 3180, max_hp: 3400, power: Math.round(4800 * (0.72 + 0.15 * Math.cos(t * 0.25))), max_power: 4800, power_type: "mana",
+          target: "u-tank", action: "", dps: 0, hps: 562.8,
+          cast: healCasting ? "Greater Heal" : "",
+          cast_info: healCasting ? { id: 2060, name: "Greater Heal", left_ms: Math.round(1800 - healCastRem), total_ms: 1800, cend_ms: wall + Math.round(1800 - healCastRem), target: "u-tank", school: "holy" } : null,
+          auras: [
+            { id: 1243, name: "Power Word: Fortitude", stacks: 1, left_ms: 1800000, debuff: false, dispel: "magic" },
+          ],
+        },
+        {
+          id: "u-mage", name: "Vaelen", kind: "party", class: "mage", role: "dps", level: 60, race: 10, gender: 0,
+          x: mageP.x, y: mageP.y, z: 0, facing: faceToward(mageP, bossObj),
+          hp: t > 33 && t < 38 ? 1950 : 2840, max_hp: 2900, power: Math.round(4200 * (0.65 + 0.2 * Math.sin(t * 0.2))), max_power: 4200, power_type: "mana",
+          target: mageTarget, action: "", dps: 714.2, hps: 0,
+          cast: mageCasting ? "Fireball" : "",
+          cast_info: mageCasting ? { id: 133, name: "Fireball", left_ms: Math.round(1900 - mageCastRem), total_ms: 1900, cend_ms: wall + Math.round(1900 - mageCastRem), target: mageTarget, school: "fire" } : null,
+          auras: [
+            { id: 1459, name: "Arcane Intellect", stacks: 1, left_ms: 1800000, debuff: false, dispel: "magic" },
+            ...(t > 33 && t < 39 ? [{ id: 29973, name: "Chilled", stacks: 1, left_ms: Math.round((39 - t) * 1000), debuff: true, dispel: "magic" }] : []),
+          ],
+        },
+        {
+          id: "u-rogue", name: "Kaelith", kind: "party", class: "rogue", role: "dps", level: 60, race: 4, gender: 0,
+          x: rogueP.x, y: rogueP.y, z: 0, facing: faceToward(rogueP, bossObj),
+          hp: Math.round(3500 * (0.85 + 0.1 * Math.sin(t * 1.3))), max_hp: 3500, power: Math.round(40 + 60 * Math.abs(Math.sin(t * 1.4))), max_power: 100, power_type: "energy",
+          target: "u-boss", action: killed ? "" : "attack", dps: 645.9, hps: 0,
+          auras: [
+            { id: 5171, name: "Slice and Dice", stacks: 1, left_ms: Math.round(16000 - (t * 1000) % 16000), debuff: false },
+          ],
+        },
+        {
+          id: "u-lock", name: "Soren", kind: "party", class: "warlock", role: "dps", level: 60, race: 1, gender: 0,
+          x: lockP.x, y: lockP.y, z: 0, facing: faceToward(lockP, bossObj),
+          hp: 2980, max_hp: 3200, power: Math.round(3900 * (0.6 + 0.25 * Math.cos(t * 0.18))), max_power: 3900, power_type: "mana",
+          target: "u-boss", action: "", dps: 589.6, hps: 0,
+          cast: lockCasting ? "Shadow Bolt" : "",
+          cast_info: lockCasting ? { id: 686, name: "Shadow Bolt", left_ms: Math.round(2100 - lockCastRem), total_ms: 2100, cend_ms: wall + Math.round(2100 - lockCastRem), target: "u-boss", school: "shadow" } : null,
+          auras: [
+            { id: 17941, name: "Shadow Trance", stacks: 1, left_ms: 7000, debuff: false },
+          ],
+        },
+        {
+          id: "u-boss", name: "Mutanus the Devourer", kind: "hostile", rank: "boss", level: 62, display_id: 11262,
+          x: bx, y: by, z: 0, facing: bossFacing,
+          hp: bossHp, max_hp: 120000, power: 24000, max_power: 30000, power_type: "mana",
+          target: bossTarget, dead: killed, action: killed ? "" : (bossCast ? "" : "attack"),
+          cast: bossCast ? bossCast.name : "", cast_info: bossCast, shape: bossShape,
+          auras: [
+            { id: 7386, name: "Sunder Armor", stacks: 5, left_ms: 24000, debuff: true },
+            { id: 172, name: "Corruption", stacks: 1, left_ms: Math.round(15000 - (t * 1000) % 15000), debuff: true, dispel: "magic" },
+            { id: 2823, name: "Deadly Poison", stacks: 5, left_ms: Math.round(12000 - (t * 1000) % 12000), debuff: true, dispel: "poison" },
+          ],
+        },
+      ];
+
+      if (add1Alive || add1Dead) {
+        const p1 = add1Dead ? { x: 8.5, y: 8.0 } : { x: 8.5 + Math.max(0, 11 - t) * 2.5, y: 8.0 - Math.sin(t) * 1.5 };
+        units.push({
+          id: "u-add1", name: "Devourer Spawn", kind: "hostile", rank: "elite", level: 60, display_id: 11263,
+          x: p1.x, y: p1.y, z: 0, facing: faceToward(p1, tankP),
+          hp: add1Dead ? 0 : Math.max(600, Math.round(12000 * (1 - (t - 7) / 12))), max_hp: 12000,
+          target: t < 9 ? "u-heal" : "u-tank", dead: add1Dead, action: add1Dead ? "" : "attack",
+        });
+      }
+      if (add2Alive || add2Dead) {
+        const p2 = add2Dead ? { x: -7.5, y: 9.0 } : { x: -7.5 - Math.max(0, 27 - t) * 2.2, y: 9.0 + Math.cos(t) * 1.2 };
+        units.push({
+          id: "u-add2", name: "Murloc Skirmisher", kind: "hostile", rank: "elite", level: 60, display_id: 1082,
+          x: p2.x, y: p2.y, z: 0, facing: faceToward(p2, tankP),
+          hp: add2Dead ? 0 : Math.max(400, Math.round(10000 * (1 - (t - 24) / 14))), max_hp: 10000,
+          target: "u-tank", dead: add2Dead, action: add2Dead ? "" : "attack",
+        });
+      }
+
+      const events = [];
+      if (tick !== lastEmitTick) {
+        lastEmitTick = tick;
+        if (!killed) {
+          const critMage = tick % 3 === 0;
+          events.push({ t: wall, kind: "damage", src: "u-mage", dst: mageTarget, spell: "Fireball", spell_id: 133, amount: critMage ? 1840 : 920, crit: critMage, school: "fire" });
+          events.push({ t: wall + 10, kind: "damage", src: "u-rogue", dst: "u-boss", spell: tick % 4 === 0 ? "Eviscerate" : "Sinister Strike", spell_id: 1752, amount: tick % 4 === 0 ? 1420 : 485, crit: tick % 4 === 0, school: "physical" });
+          if (tick % 2 === 0) {
+            events.push({ t: wall + 20, kind: "damage", src: "u-lock", dst: "u-boss", spell: "Shadow Bolt", spell_id: 686, amount: tick % 6 === 0 ? 1610 : 790, crit: tick % 6 === 0, school: "shadow" });
+            events.push({ t: wall + 30, kind: "heal", src: "u-heal", dst: "u-tank", spell: "Greater Heal", spell_id: 2060, amount: tick % 4 === 0 ? 1890 : 1140, crit: tick % 4 === 0, school: "holy" });
+          } else {
+            events.push({ t: wall + 25, kind: "damage", src: "u-boss", dst: "u-tank", spell: "Melee", spell_id: 0, amount: 540, crit: false, school: "physical" });
+          }
+        }
+        if (tick === 9) events.push({ t: wall + 40, kind: "taunt", src: "u-tank", dst: "u-add1", spell: "Taunt", spell_id: 355 });
+        if (tick === 11) events.push({ t: wall + 45, kind: "cast_start", src: "u-boss", dst: "u-tank", spell: "Tidal Flame", spell_id: 23965, school: "fire" });
+        if (tick === 14) events.push({ t: wall + 50, kind: "damage", src: "u-boss", dst: "u-tank", spell: "Tidal Flame", spell_id: 23965, amount: 2150, crit: false, school: "fire" });
+        if (tick === 19) events.push({ t: wall + 55, kind: "death", src: "u-mage", dst: "u-add1" });
+        if (tick === 20) events.push({ t: wall + 60, kind: "cast_start", src: "u-boss", spell: "Shadow Nova", spell_id: 20685, school: "shadow" });
+        if (tick === 22) events.push({ t: wall + 65, kind: "interrupt", src: "u-rogue", dst: "u-boss", spell: "Kick", spell_id: 1766 });
+        if (tick === 31) events.push({ t: wall + 70, kind: "cast_start", src: "u-boss", dst: "u-mage", spell: "Abyssal Surge", spell_id: 29973, school: "frost" });
+        if (tick === 33) events.push({ t: wall + 75, kind: "damage", src: "u-boss", dst: "u-mage", spell: "Abyssal Surge", spell_id: 29973, amount: 1480, crit: false, school: "frost" });
+        if (tick === 38) events.push({ t: wall + 80, kind: "death", src: "u-rogue", dst: "u-add2" });
+        if (tick === 41) events.push({ t: wall + 85, kind: "death", src: "u-tank", dst: "u-boss" });
+      }
+
+      const mult = Math.max(0.2, Math.min(1.15, t / 12));
+      const meters = {
+        window_s: 10,
+        units: [
+          { id: "u-mage", name: "Vaelen", class: "mage", dps: +(714.2 * mult).toFixed(1), hps: 0, dmg: Math.round(714 * t), heal: 0 },
+          { id: "u-rogue", name: "Kaelith", class: "rogue", dps: +(645.9 * mult).toFixed(1), hps: 0, dmg: Math.round(646 * t), heal: 0 },
+          { id: "u-lock", name: "Soren", class: "warlock", dps: +(589.6 * mult).toFixed(1), hps: 0, dmg: Math.round(590 * t), heal: 0 },
+          { id: "u-tank", name: "Aldric", class: "warrior", dps: +(248.4 * mult).toFixed(1), hps: 0, dmg: Math.round(248 * t), heal: 0 },
+          { id: "u-heal", name: "Lyra", class: "priest", dps: 0, hps: +(562.8 * mult).toFixed(1), dmg: 0, heal: Math.round(563 * t) },
+        ],
+      };
+
+      return {
+        mode: "live", state: "live", demo: true, agent: "demo-party", map: 389,
+        fight: { name: "Mutanus the Devourer", started_ms: wall - Math.round(t * 1000), state: killed ? "kill" : "combat" },
+        units, meters, events,
+        chat: [
+          { t: 2, kind: "chat", text: "Pulling Mutanus — stack north, watch Tidal Flame cone" },
+          ...(t >= 8 ? [{ t: 8, kind: "chat", text: "Add incoming, taunting off Lyra!" }] : []),
+          ...(t >= 22 ? [{ t: 22, kind: "chat", text: "Shadow Nova kicked!" }] : []),
+          ...(killed ? [{ t: 41, kind: "chat", text: "Boss down! Clean pull." }] : []),
+        ],
+      };
+    }
+
+    return { DURATION, frameAt };
+  }
+
+  // The horizontal speed a unit moved at between two samples, in yards a second.
+  function speedOf(prev, cur, dt) {
+    if (!prev || !cur || !(dt > 0)) return 0;
+    const dx = cur.x - prev.x, dy = cur.y - prev.y, dz = cur.z - prev.z;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz) / dt;
+  }
+
+  // Which mini clip a unit plays: death, a spell, a melee swing, then walk or run by speed (Idle/Stand when still).
+  // The mini's clip names are the exporter's: Stand, Walk, Run, Attack, SpellCast, Death, Dead.
+  function miniClip(m, speed) {
+    if (m.dead) return "Death";
+    if (m.cast) return "SpellCast";
+    if (/attack|swing|melee|strike/i.test(m.action || "")) return "Attack";
+    if (speed > 4) return "Run";
+    if (speed > 0.25) return "Walk";
+    return "Stand";
+  }
+
+  // The orbit yaw that puts the camera behind a unit whose facing is a (game radians, 0 north, growing west). The
+  // scene offset of the camera is (cos yaw, sin yaw) in (x, z); behind means the opposite of (cos a, -sin a).
+  function thirdPersonYaw(facing) { return Math.atan2(Math.sin(facing || 0), -Math.cos(facing || 0)); }
+
+  // The unit after id in units, wrapping; id not in the list starts at the first (step 1) or the last (step -1).
+  function nextUnit(units, id, step) {
+    const list = units || [];
+    if (!list.length) return null;
+    const s = step < 0 ? -1 : 1;
+    let i = list.findIndex((u) => String(u.id) === String(id));
+    if (i < 0) i = s > 0 ? -1 : 0;
+    return list[(i + s + list.length) % list.length];
+  }
+
+  const api = { TILE_YARDS, TILE_GRID, MAX_TILES, SPEEDS, KINDS, CLASS_COLORS, SCHOOL_COLORS, worldPos, tileOf, tileExtent, selectTiles, sceneURL, liveURL,
+    recordsURL, replayURL, assetURL, indexURL, terrainURL, placementsURL, globalPlacementsURL, modelURL, iconURL, tileKey, tileOfKey,
+    miniPath, miniPaths, miniURL, castModel, castProgress, castLeftMs, speedOf, miniClip, thirdPersonYaw, nextUnit,
+    tokenColor, unitClassColor, classColor, hpColor, powerColor, schoolColor, roleKind, roleColor, ringRadius, mixHex,
+    normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight,
+    markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
+    cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue,
+    pickBoss, eventKey, formatEventText, createEventStore, normalizeMeters, createLiveInterpolator, feedStatus, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;
 })(typeof self !== "undefined" ? self : this);

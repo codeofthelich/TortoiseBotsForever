@@ -316,16 +316,27 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 	nowMS := time.Now().UnixMilli()
 	var mobs []nearby
 	for _, binding := range view.Commanders {
+		// The mobs stand around the binding's lead (MobsMap is the lead's map): a lead on another map than the frame
+		// (a bot left behind in the open world while the party is in a dungeon) brings mobs that are not here.
 		anchorZ := 0.0
 		relevant := false
+		leadMap, leadKnown := binding.MobsMap, binding.MobsMap != 0
+		for _, bot := range binding.Bots {
+			if bot.Lead || bot.Name == binding.Lead {
+				leadMap, leadKnown = bot.MapID, true
+				anchorZ = bot.Z
+			}
+		}
 		for _, bot := range binding.Bots {
 			if inFrame[bot.GUID] {
 				relevant = true
-				anchorZ = bot.Z
+				if !leadKnown {
+					anchorZ = bot.Z
+				}
 				break
 			}
 		}
-		if !relevant {
+		if !relevant || (leadKnown && leadMap != frame.MapID) {
 			continue
 		}
 		for _, mob := range binding.Mobs {
