@@ -94,9 +94,11 @@ namespace ai
     // (StandPullLeashPolicy.h), during the stand pull only. StandLeashEndRinged: the point lies in an ordinary keep-out ring OR in that
     // wider clear radius (the leash's walks and hold points ask it); `rings` (when given) receives the ringed units of the read, the ones
     // a ringed walk's end point is clamped out of. StandLeashRingStepOut: a leashed member inside the clear radius gets the point to step
-    // out to (one per kStandPullWalkBackMs), false when it is clear or not leashed.
+    // out to (one per kStandPullWalkBackMs) when that point stays within kStandRingStepOutMaxYd of the stand and is not nearer to an idle
+    // pack than the member's spot; false when it is clear, not leashed, or no such point exists (the member keeps its place).
     bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z);
     bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings);
+    bool StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z); // the member's own form: asks StandLeashHoldsMember
     // The plain keep-out ring, no clear radius: a walk of a member no stand pull holds (the fight tether outside a pull).
     bool StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z);
     bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);

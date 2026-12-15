@@ -36,7 +36,7 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertIn("tank->IsWithinMeleeRange(attacker)", supervise)
         self.assertNotIn("IsInCombat()", supervise)
         self.assertNotIn("PullHoldHealerStillHeld(", supervise)
-        keep = body(POLICY, "inline bool PullHoldHealerKeep(", "\n}\n")
+        keep = body(POLICY, "TB_RUN_FN bool PullHoldHealerKeep(", "\n}\n")
         self.assertIn("!pullLanded ||", keep)
 
     def test_flee_to_a_member_refuses_a_way_or_spot_that_wakes_a_pack(self):

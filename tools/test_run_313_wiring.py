@@ -69,7 +69,7 @@ class Run313WiringTest(unittest.TestCase):
         self.assertIn("TortoiseBots::DungeonRun::HealerBackPoint(leadX, leadY, target->GetPositionX(), target->GetPositionY(), back, px, py)", stand)
         self.assertIn("{TortoiseBots::DungeonRun::kHealerBackYd, TortoiseBots::DungeonRun::kHealerBackYd * 0.5f}", stand)
         # The pure rules and the knob.
-        self.assertIn("inline PullHoldSpot PullHoldHealer(", POLICY)
+        self.assertIn("TB_RUN_FN PullHoldSpot PullHoldHealer(", POLICY)
         self.assertIn("inline bool PullHoldHealerStillHeld(float ydToTank, bool sightToTank)", POLICY)
         self.assertIn('config.GetBoolDefault("AiPlayerbot.DungeonRunPullHoldHealer", true)', CONFIG)
 
@@ -82,7 +82,7 @@ class Run313WiringTest(unittest.TestCase):
         self.assertNotIn("HealerBackPoint(", chat)
 
     def test_a_dead_lead_is_off_the_map_only_away_from_the_plan_map(self):
-        counts = body(POLICY, "inline bool LeadCountsOffMap(", "\n}\n")
+        counts = body(POLICY, "TB_RUN_FN bool LeadCountsOffMap(", "\n}\n")
         self.assertIn("if (!alive)", counts)
         self.assertIn("return leadMap != planMap;", counts)
         running = body(RUN, "    // ---- running ----", "std::string who, verb;")

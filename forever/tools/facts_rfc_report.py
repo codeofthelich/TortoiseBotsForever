@@ -119,7 +119,7 @@ def static_scan(names):
         i = 0
         while i < len(lines):
             # a span starts at a column-0 declaration and ends at the next column-0 `}`
-            if re.match(r"^(inline|static|template|struct|namespace|constexpr|class)\b", lines[i]):
+            if re.match(r"^(TB_RUN_FN|inline|static|template|struct|namespace|constexpr|class)\b", lines[i]):
                 j = i + 1
                 if not lines[i].startswith("namespace"):
                     while j < len(lines) and not lines[j].startswith("}"):
