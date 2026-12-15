@@ -179,6 +179,7 @@ Collects per-fight combat numbers for the dashboard.
 Numbers of every bound group:
 
 - casts, damage, healing and overheal, damage taken, deaths with the killing hit, debuff uptime
+- live damage and healing hit events on `COMBAT_EVENTS` (TortoiseBots.Dashboard.LiveHits, on by default): merged per source, target and heal flag over the 100 ms drain, at most 48 per group per drain, biggest amounts kept; live-only and not in the finished fight record
 - casts made in the 3 seconds after a fight ends are listed apart
 - a fight shorter than 5 seconds is not recorded
 - each finished fight is sent twice (a lost datagram is deduplicated by the dashboard)

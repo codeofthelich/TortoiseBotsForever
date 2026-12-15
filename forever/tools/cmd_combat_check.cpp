@@ -513,6 +513,149 @@ static void TestEventsAndTimeline()
     svc.Forget(group);
 }
 
+// ---- live hit events: merge, crit, biggest spell, heal split, cap, JSON shape ----
+static void TestLiveHits()
+{
+    using namespace TortoiseBots::CombatMonitor;
+    Book b;
+    b.SetLiveHits(true);
+    b.SetMembers(Members());
+    b.Start(1000, 1700000000, Ctx(), 1);
+    std::vector<LiveEvent> events;
+    uint32_t dropped = 0;
+    b.TakeEvents(events, dropped);
+    CHECK(events.size() == 1 && events[0].kind == EventKind::Start);
+    events.clear();
+    // Two member hits on the same target merge; the bigger hit names the spell and the second crit flags the bucket.
+    b.OnDamage(7, 0, 100, "Tanky", 11517, 4242, "Oggleflint", 1100, 133, "Fireball", 4, false, 7, 4242);
+    b.OnDamage(7, 0, 300, "Tanky", 11517, 4242, "Oggleflint", 1200, 116, "Frostbolt", 16, true, 7, 4242);
+    // Two heals merge apart from damage; the target is the healed unit's raw guid.
+    b.OnHeal(9, 200, 0, 1300, 2050, "Heal", 2, false, 7);
+    b.OnHeal(9, 100, 0, 1400, 2050, "Heal", 2, true, 7);
+    // A hostile unit hitting a member is a hit too, with its own guid low as the source.
+    b.OnDamage(0, 7, 250, "Oggleflint", 11517, 4242, "Oggleflint", 1500, 116, "Molten Blast", 4, false, 4242, 7);
+    b.TakeEvents(events, dropped);
+    CHECK(dropped == 0);
+    LiveEvent const* dmg = nullptr;
+    LiveEvent const* heal = nullptr;
+    LiveEvent const* taken = nullptr;
+    for (LiveEvent const& e : events)
+    {
+        if (e.kind != EventKind::Hit)
+            continue;
+        if (e.guid == 7 && !e.heal)
+            dmg = &e;
+        else if (e.heal)
+            heal = &e;
+        else
+            taken = &e;
+    }
+    CHECK(dmg && heal && taken);
+    if (dmg)
+    {
+        CHECK(dmg->amount == 400);
+        CHECK(dmg->count == 2);
+        CHECK(dmg->crit);
+        CHECK(dmg->spell == "Frostbolt" && dmg->spellId == 116 && dmg->schoolMask == 16);
+        CHECK(dmg->target == 4242);
+        CHECK(dmg->atMs == 1100);
+    }
+    if (heal)
+    {
+        CHECK(heal->guid == 9 && heal->target == 7);
+        CHECK(heal->heal && heal->amount == 300 && heal->count == 2 && heal->crit);
+        CHECK(heal->spell == "Heal" && heal->spellId == 2050 && heal->schoolMask == 2);
+    }
+    if (taken)
+    {
+        CHECK(taken->guid == 4242 && taken->target == 7);
+        CHECK(!taken->heal && taken->amount == 250 && taken->count == 1 && !taken->crit);
+        CHECK(taken->spell == "Molten Blast" && taken->spellId == 116 && taken->schoolMask == 4);
+    }
+    EventsFightHeader header;
+    header.inFight = true;
+    header.number = 1;
+    header.startMs = 1000;
+    header.startUnix = 1700000000;
+    header.fightMs = 600;
+    header.ctx = Ctx();
+    std::string const json = BuildEventsJson(12, 77, 1, 1700000001, 1700000001000, "Cmdr", 5, 9, 389,
+                                             header, events, dropped);
+    CHECK(json.find("{\"k\":\"hit\",\"t\":100,\"g\":7,\"tg\":\"4242\",\"a\":400,\"h\":0,\"c\":1,"
+                    "\"s\":\"Frostbolt\",\"sid\":116,\"sc\":16,\"hn\":2}") != std::string::npos);
+    CHECK(json.find("{\"k\":\"hit\",\"t\":300,\"g\":9,\"tg\":\"7\",\"a\":300,\"h\":1,\"c\":1,"
+                    "\"s\":\"Heal\",\"sid\":2050,\"sc\":2,\"hn\":2}") != std::string::npos);
+    CHECK(json.find("{\"k\":\"hit\",\"t\":500,\"g\":4242,\"tg\":\"7\",\"a\":250,\"h\":0,\"c\":0,"
+                    "\"s\":\"Molten Blast\",\"sid\":116,\"sc\":4,\"hn\":1}") != std::string::npos);
+
+    // Past 48 buckets in one drain, the biggest totals are kept.
+    Book cap;
+    cap.SetLiveHits(true);
+    cap.SetMembers(Members());
+    cap.Start(1000, 1700000000, Ctx(), 1);
+    events.clear();
+    cap.TakeEvents(events, dropped);
+    events.clear();
+    for (uint32_t i = 1; i <= 60; ++i)
+        cap.OnDamage(7, 0, i, "Tanky", 11517, 4242, "Oggleflint", 1100, 1, "Strike", 1, false, 7, 9000 + i);
+    std::vector<LiveEvent> hits;
+    for (int round = 0; round < 3 && cap.HasEvents(); ++round)
+    {
+        events.clear();
+        cap.TakeEvents(events, dropped);
+        for (LiveEvent const& e : events)
+            if (e.kind == EventKind::Hit)
+                hits.push_back(e);
+    }
+    CHECK(hits.size() == kMaxHitEventsPerDrain);
+    uint64_t keptSum = 0;
+    uint32_t minAmount = 1000, maxAmount = 0;
+    for (LiveEvent const& e : hits)
+    {
+        keptSum += e.amount;
+        minAmount = std::min(minAmount, static_cast<uint32_t>(e.amount));
+        maxAmount = std::max(maxAmount, static_cast<uint32_t>(e.amount));
+    }
+    CHECK(minAmount == 13);
+    CHECK(maxAmount == 60);
+    CHECK(keptSum == (13 + 60) * 48 / 2);
+
+    // The commander binding's real player is watched for hits on both sides without being a bot row.
+    Book cmd;
+    cmd.SetLiveHits(true);
+    cmd.SetCommander(5);
+    cmd.SetMembers(Members());
+    cmd.Start(1000, 1700000000, Ctx(), 1);
+    events.clear();
+    cmd.TakeEvents(events, dropped);
+    events.clear();
+    cmd.OnDamage(5, 0, 77, "Commander", 11517, 4242, "Oggleflint", 1100, 133, "Heroic Strike", 1, false, 5, 4242);
+    cmd.OnDamage(0, 5, 33, "Oggleflint", 11517, 4242, "Oggleflint", 1200, 116, "Fireball", 4, false, 4242, 5);
+    cmd.TakeEvents(events, dropped);
+    bool sawCommanderDealt = false, sawCommanderHit = false;
+    for (LiveEvent const& e : events)
+        if (e.kind == EventKind::Hit)
+        {
+            if (e.guid == 5 && e.target == 4242 && e.amount == 77 && !e.heal)
+                sawCommanderDealt = true;
+            if (e.guid == 4242 && e.target == 5 && e.amount == 33 && !e.heal)
+                sawCommanderHit = true;
+        }
+    CHECK(sawCommanderDealt && sawCommanderHit);
+
+    // Off by default on a bare Book (the service enables it from TortoiseBots.Dashboard.LiveHits).
+    Book off;
+    off.SetMembers(Members());
+    off.Start(1000, 1700000000, Ctx(), 1);
+    events.clear();
+    off.TakeEvents(events, dropped);
+    events.clear();
+    off.OnDamage(7, 0, 100, "Tanky", 11517, 4242, "Oggleflint", 1100, 133, "Fireball", 4, false, 7, 4242);
+    off.TakeEvents(events, dropped);
+    for (LiveEvent const& e : events)
+        CHECK(e.kind != EventKind::Hit);
+}
+
 int main(int argc, char** argv)
 {
     bool const print = argc > 1 && std::strcmp(argv[1], "--print-golden") == 0;
@@ -530,6 +673,7 @@ int main(int argc, char** argv)
     TestTwoCardsOneGroup();
     TestLeavingCombatEndsFight();
     TestEventsAndTimeline();
+    TestLiveHits();
     std::printf("cmd_combat_check: %d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
