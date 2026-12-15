@@ -17891,6 +17891,101 @@ static void TestStandGuardLeavesTheLaunchReadToTheGate_1213()
     CHECK(b.note.find("wipe return: the route point of step 3 is still held") == 0);
 }
 
+// A route point on the way back to a refused stand, with the plan's own next pull row after it in the same leg:
+// step 1 is the route point, step 2 the pull row, step 3 the stand row, step 4 the stand-pull row.
+static DungeonPlan StandWalkOwnNextPullsPlan()
+{
+    DungeonPlan plan;
+    PlanStep earlier = Step(PlanStepKind::Move, 10.0f);
+    earlier.leg = 1;
+    earlier.seq = 5;
+    PlanStep route = Step(PlanStepKind::Move, 30.0f);
+    route.leg = 1;
+    route.seq = 10;
+    PlanStep pull = PullStep(40.0f, {10477});
+    pull.leg = 1;
+    pull.seq = 20;
+    PlanStep stand = Step(PlanStepKind::Move, 50.0f);
+    stand.leg = 1;
+    stand.seq = 30;
+    PlanStep standPull = PullStep(80.0f, {1}, ai::kPlanFlagStandPull);
+    standPull.leg = 1;
+    standPull.seq = 40;
+    plan.steps = {earlier, route, pull, stand, standPull};
+    return plan;
+}
+
+static Run StandWalkRefusedRun(const DungeonPlan& plan)
+{
+    Run r = Start(&plan, 4);
+    r.step = 1; // the route point on the way back to the stand
+    r.checkpoint = 0;
+    r.routeKnown = true;
+    r.standRefusedIdx = 3;   // the stand row
+    r.standRefusedWalkFrom = 0; // the earlier point the wipe return settled on
+    return r;
+}
+
+static Facts StandWalkHeldFacts(float leadX, std::uint32_t entry, float holderX, float reachYd)
+{
+    Facts f = Party(leadX);
+    f.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
+    for (MemberFact& m : f.members)
+        m.x = leadX;
+    f.maxMemberYd = 2;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.rescueRead = true;
+    f.rescueReadX = 30.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    StandPackReach holder;
+    holder.entry = entry;
+    holder.x = holderX;
+    holder.y = 0.0f;
+    holder.z = 0.0f;
+    holder.reachYd = reachYd;
+    f.rescueReach = {holder};
+    return f;
+}
+
+// A wipe-return route point held only by a unit of the run's own next pull row in this leg is walked: the pull takes
+// it from there, the same exemption the hold path uses. Fails before the fix: the guard paused on the holder.
+static void TestStandRefusedWalkExemptsOwnNextPulls()
+{
+    DungeonPlan const plan = StandWalkOwnNextPullsPlan();
+    Run r = StandWalkRefusedRun(plan);
+    Facts f = StandWalkHeldFacts(10.0f, 10477, 35.0f, 1.0f); // holds 30, within kPullSkipOwnYd of the pull row at 40
+    CHECK(Tick(r, f) == "move 30.0 0.0 0.0");
+    CHECK(r.state == State::Running);
+    CHECK(!r.rescueScanWanted);
+    CHECK(r.standRefusedIdx == 3); // the guard stays with the rows until the stand
+}
+
+// The same route point held by a unit no later pull row owns: the guard refuses the walk as before.
+static void TestStandRefusedWalkRefusesUnownedHolder()
+{
+    DungeonPlan const plan = StandWalkOwnNextPullsPlan();
+    Run r = StandWalkRefusedRun(plan);
+    Facts f = StandWalkHeldFacts(10.0f, 99999, 35.0f, 1.0f);
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return: the route point of step 2 is still held by") == 0);
+    CHECK(!r.rescueScanWanted);
+}
+
+// The same entry on a later pull row is no exemption when the unit stands too far from that row's point
+// (OwnPullUnit's kPullSkipOwnYd rule): the guard still refuses the walk.
+static void TestStandRefusedWalkRefusesHolderFarFromThePullRow()
+{
+    DungeonPlan const plan = StandWalkOwnNextPullsPlan();
+    Run r = StandWalkRefusedRun(plan);
+    Facts f = StandWalkHeldFacts(10.0f, 10477, 12.0f, 20.0f); // holds 30, 28 yd from the pull row at 40
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return: the route point of step 2 is still held by") == 0);
+}
+
 // T30 (1212, live Maraudon purple step 171): a full wipe on a stand-pull PULL row returns to the row's own stand.
 // The pull row's own point is the pack's ground, ~33 yd from the stand: a placed run (started at the pull row) has no
 // reached point before it, so the generic search named the pull row itself and the landing failed. Fails before the
@@ -79718,6 +79813,9 @@ int main()
     TestStandPullNoRestBeforeTheFallbackIsReached_1212();
     TestStandPullStandGuardIgnoresTheGateRead_1212();
     TestStandGuardLeavesTheLaunchReadToTheGate_1213();
+    TestStandRefusedWalkExemptsOwnNextPulls();
+    TestStandRefusedWalkRefusesUnownedHolder();
+    TestStandRefusedWalkRefusesHolderFarFromThePullRow();
     TestStandPullFullWipeReturnsToTheStand_1212();
     TestPlainPullRefusedStandSurvivesResume_1248();
     TestRefusedStandUnderThePartyNeverStays_1248();
