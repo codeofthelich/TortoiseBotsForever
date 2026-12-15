@@ -1269,7 +1269,7 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
             ActResult result;
             std::string methodWhy;
             if (task.ownerKind == OwnerKind::Run &&
-                !LeadGroupLoot(lead ? lead : bot, methodWhy, runRec && runRec->run.lootFfaOn && runRec->run.lootFfaLive))
+                !LeadGroupLoot(lead ? lead : bot, methodWhy, runRec && runRec->run.lootFfaLive))
                 result = ActFailed("loot-method", methodWhy + ": no loot or object is used while the group's loot method is not group loot or need-before-greed.");
             else if (HoldForAct(ai, bot))
                 result = ActFailed(RC::CastReasonCode("moving"), RC::OpenRefusalText("moving", 0), ActStart::Retry);

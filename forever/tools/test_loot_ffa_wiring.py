@@ -48,7 +48,7 @@ class LootFfaWiring(unittest.TestCase):
         self.assertIn("facts.lootFfaOn && run.lootFfaLive && facts.lootMethod", RUNCPP)
         self.assertIn("kLootFfa", RUNCPP)
         self.assertIn("ffaDetour && PolicyLootMethod(uint32(group->GetLootMethod())) == RC::kLootFfa", TASKS)
-        self.assertIn("runRec && runRec->run.lootFfaOn && runRec->run.lootFfaLive", TASKS)
+        self.assertIn("runRec && runRec->run.lootFfaLive", TASKS)
         # the normal gate and its wiring tokens stay
         self.assertIn("RunLootMethodOk(facts.lootMethod, methodWhy)", RUNCPP)
         self.assertIn("RunLootMethodOk(PolicyLootMethod(uint32(group->GetLootMethod())), why)", TASKS)
