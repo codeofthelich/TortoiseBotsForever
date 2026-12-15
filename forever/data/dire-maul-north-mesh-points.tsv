@@ -21,6 +21,9 @@
 # 2026_12_15_19 (group1_split) adds the stand B1b 473.0 157.0 3.5 (off 0.46, mesh 3.96) for the Mage-Lord 20134862 of pull
 # group 1; its two hops from the fight point 458.133 152.8 4.038 to B1b and B1b back to it are complete, 16.4 yd each
 # (1.06x their 15.5 yd straight line).
+# 2026_12_15_22 (formation_foot) moves the Brute 20134821 formation's fight point to the ramp foot 393.067 336.0 2.971
+# (already listed, off 0.00); its hops to the T stand 393.333 320.0 9.905 and back are complete, 17.4 yd each (1.00x their
+# 17.4 yd straight line), and the r5a pull spot 397.4 315.5 11.2 -> the ramp foot 26.0 yd (1.16x its 22.5 yd straight line).
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
