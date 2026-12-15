@@ -305,6 +305,8 @@ def check_no_raw_db():
                "forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h",
                "forever/src/host/travel/TbTravelNodeCore.h",
                "forever/src/TbBotMgr.cpp"}
+    if len(found.pop("forever/src/host/TbPoolAuth.h", [])) != 3:
+        raise AssertionError("pool auth guard must contain only the schema probe, count and read")
     extra = {k: v for k, v in found.items() if k not in allowed}
     if extra:
         raise AssertionError(f"direct database calls outside the guards: {extra}")

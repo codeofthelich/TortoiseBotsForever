@@ -19,6 +19,8 @@
 #ifdef TORTOISEBOTS_SLICE1
 
 #include "host/pool/TbPoolRegistry.h"
+#include "host/TbPoolAuth.h"
+#include "runtime/ClaimLifecycle.h"
 #include "host/pool/TbPoolReset.h"
 #include "host/pool/TbPoolLineageStore.h"
 #include "TbBotMgr.h"
@@ -895,6 +897,90 @@ CreateStart StartJob(std::uint32_t count, LineageCreate const* lineage)
         TC_LOG_INFO("tortoisebots", "TortoiseBots: pool create started: {} character(s) at {} per minute (pool {} of cap {})", count, rate, present, cap);
     return start;
 }
+
+// Only a completely lost registry can use the original registration stamp.
+// Validate the entire set before publishing any account to the scheduler.
+bool RecoverMissingRegistry(std::string& failure)
+{
+    failure = "startup refill stopped: registry counts unavailable";
+    std::uint64_t accounts = 0, characters = 0;
+    if (!TbPoolDb::RowCount("tb_pool_account", accounts) || !TbPoolDb::RowCount("tb_pool_character", characters))
+        return false;
+    if (accounts || characters)
+        return true;
+
+    std::vector<Account> registrations;
+    std::uint32_t failedId = 0;
+    if (!ReadPoolRegistrations(registrations, failedId))
+    {
+        failure = failedId ? Trinity::StringFormat("startup refill stopped: account {} failed the identity or stamp check", failedId)
+                           : "startup refill stopped: cannot read pool registrations";
+        return false;
+    }
+    if (registrations.empty())
+        return true;
+
+    failure = "startup refill stopped: character schema unavailable";
+    if (!TbCharStore::HasColumns("characters", { "account", "guid", "name", "online", "race", "class", "gender", "deleteDate" }))
+        return false;
+    std::map<std::uint32_t, RecoveredPair> pairs;
+    for (Account& account : registrations)
+    {
+        std::string const where = "`account` = " + std::to_string(account.id);
+        // A null QueryResult can mean either no local characters or a failed read.
+        std::uint64_t count = 0;
+        failure = Trinity::StringFormat("startup refill stopped: character read failed for account {}", account.id);
+        if (!TbPoolDb::CharacterCount(where, count))
+            return false;
+        if (!count)
+        {
+            TC_LOG_WARN("tortoisebots", "Pool recovery: skipping account {} with no local character", account.id);
+            continue;
+        }
+        QueryResult result = TbCharStore::Query("SELECT `guid`, `name`, `online`, `race`, `class`, `gender`, `deleteDate` FROM `characters` WHERE " + where);
+        if (!result || result->GetRowCount() != count)
+            return false;
+        Character character;
+        std::uint64_t active = 0;
+        bool online = false;
+        do
+        {
+            Field* f = result->Fetch();
+            if (!f[6].IsNull())
+            {
+                TC_LOG_WARN("tortoisebots", "Pool recovery: skipping deleted character on account {}", account.id);
+                continue;
+            }
+            ++active;
+            character.guid = f[0].GetUInt64();
+            character.name = f[1].GetString();
+            online = f[2].GetUInt8() != 0;
+            character.race = f[3].GetUInt8();
+            character.klass = f[4].GetUInt8();
+            character.gender = f[5].GetUInt8();
+        } while (result->NextRow());
+        if (active != 1 || !character.guid || character.name.empty() || online)
+        {
+            TC_LOG_WARN("tortoisebots", "Pool recovery: skipping account {} without a unique offline character", account.id);
+            continue;
+        }
+        if (ClaimLifecycle::Instance().IsClaimed(std::uint32_t(character.guid)))
+        {
+            TC_LOG_WARN("tortoisebots", "Pool recovery: skipping claimed character on account {}", account.id);
+            continue;
+        }
+        character.accountId = account.id;
+        character.state = account.state = world::PoolRowState::Ready;
+        character.created = account.created = std::time(nullptr);
+        pairs.emplace(account.id, RecoveredPair{ account, character });
+    }
+    if (RestorePairs(pairs))
+        return true;
+    failure = "startup refill stopped: could not verify recovery transaction for accounts";
+    for (auto const& entry : pairs)
+        failure += " " + std::to_string(entry.first);
+    return false;
+}
 } // namespace
 
 CreateStart StartCreate(std::uint32_t count)
@@ -917,6 +1003,12 @@ CreateStart RefillAtStartup(std::uint32_t targetOnline)
         return start;
     if (Creating())
         return start;                       // nothing can run this early, but a job is never stacked
+    std::string failure;
+    if (sConfigMgr->GetBoolDefault("TortoiseBots.Pool.RecoverMissingRegistry", true) && !RecoverMissingRegistry(failure))
+    {
+        start.message = std::move(failure);
+        return start;
+    }
     std::uint32_t const present = PoolCharacters();
     if (present == kPoolCountUnknown)
     {

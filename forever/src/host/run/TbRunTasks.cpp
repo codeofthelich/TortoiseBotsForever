@@ -89,6 +89,7 @@ struct Task
     uint32 spellId = 0;             // Use: the item's on-use spell, so only its own cast counts as the act
     uint64 failureSerial = 0;       // Use: the bot's failed-cast serial when the cast started (an older failure is not this cast's)
     bool castBroken = false;        // Use: the core reported this cast broken
+    bool npcHeld = false;           // Buy/Quest: the NPC was paused for interaction once on entering range
     bool goTarget = false;          // a game object
     bool npcTarget = false;         // a living NPC (gossip)
     GossipOrder::Request gossip;    // Gossip: the entry, the bot and the menu line the order named (both empty: list the menu)
@@ -652,6 +653,15 @@ std::string VendorRestockText(Creature* vendor, uint32_t item)
     return vItem->incrtime ? " (" + std::to_string(vItem->incrtime) + " s per restock)" : std::string();
 }
 
+// The client's SendListInventory stops a walking NPC for the interaction pause; the run must not move the NPC's home.
+void HoldNpcForInteraction(Creature* npc)
+{
+    if (!npc)
+        return;
+    if (uint32 pause = npc->GetMovementTemplate().GetInteractionPauseTimer())
+        npc->PauseMovement(pause);
+}
+
 // buy: the run's own quest step walks the bot to the vendor and buys what one turn-in needs. The purchase is the act: the
 // vendor's stock is read from its own list, sold out is a resendable answer (the row waits for the restock), and the bags
 // are the proof (the core's return value is "the row has a limited stock", not "the purchase went through").
@@ -663,13 +673,25 @@ ActResult BeginBuyAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
         return ActFailed(RC::kCodeUnreachable, "The bot is not within the vendor's interaction range.", ActStart::Retry);
     if (!tbhost::town::NpcIfCanInteract(bot, npc->GetGUID(), UNIT_NPC_FLAG_VENDOR))
         return ActFailed(GossipOrder::kCodeNpcBusy, "The bot cannot trade with that NPC (not a vendor, hostile, or busy).");
+    HoldNpcForInteraction(npc);
     uint32_t slot = 0;
     if (!VendorSlotOf(npc, task.rec.itemId, slot))
         return ActFailed("not-sold", "The vendor does not sell item " + std::to_string(task.rec.itemId) + ".");
     if (bot->IsMounted())
         ai->Unmount();
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(task.rec.itemId);
+    uint64_t const unitPrice = proto
+        ? VendorUnitPrice(proto->GetBuyPrice(), proto->GetBuyCount(), bot->GetReputationPriceDiscount(npc),
+            bot->GetTotalAuraModifier(SPELL_AURA_MOD_VENDOR_ITEMS_PRICES),
+            int32_t(bot->GetTotalAuraModifierByMiscValue(SPELL_AURA_620, 0)))
+        : 0;
     uint32_t const before = bot->GetItemCount(task.rec.itemId, false);
     uint32_t bought = 0;
+    if (unitPrice && bot->GetMoney() < unitPrice * uint64_t(task.count))
+    {
+        uint64_t const cost = unitPrice * uint64_t(task.count);
+        return ActFailed("no-money", VendorMoneyShortText(task.botName, bot->GetMoney(), task.count, task.rec.itemId, cost), ActStart::Failed);
+    }
     while (bought < task.count)
     {
         VendorItemData const* items = npc->GetVendorItems();
@@ -693,6 +715,12 @@ ActResult BeginBuyAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
             if (why == "sold-out")
                 return ActFailed("out-of-stock", "The vendor has no " + std::to_string(task.rec.itemId) + " in stock right now" +
                     VendorRestockText(npc, task.rec.itemId) + "; waiting for a restock.", bought ? ActStart::Failed : ActStart::Retry);
+            if (why == "buy-failed" && unitPrice && bot->GetMoney() < unitPrice)
+            {
+                uint32_t const left = task.count - bought;
+                uint64_t const cost = unitPrice * uint64_t(left);
+                return ActFailed("no-money", VendorMoneyShortText(task.botName, bot->GetMoney(), left, task.rec.itemId, cost), ActStart::Failed);
+            }
             return ActFailed(RC::kCodeFailed, "The vendor refused the purchase of item " + std::to_string(task.rec.itemId) +
                 " (" + (why.empty() ? std::string("no answer") : why) + ")" +
                 (why == "buy-failed" ? ": the bot may lack the money or the bag room" : std::string()) + ".");
@@ -717,6 +745,7 @@ ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
         return ActFailed(RC::kCodeUnreachable, "The bot is not within the quest giver's interaction range.", ActStart::Retry);
     if (!tbhost::town::NpcIfCanInteract(bot, npc->GetGUID(), UNIT_NPC_FLAG_QUESTGIVER))
         return ActFailed(GossipOrder::kCodeNpcBusy, "The bot cannot interact with that NPC (not a quest giver, hostile, or busy).");
+    HoldNpcForInteraction(npc);
     Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
     if (!quest)
         return ActFailed("bad-quest", "No quest " + std::to_string(questId) + " exists on this server.");
@@ -1183,6 +1212,11 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 o.inRange = target.npc->IsWithinDistInMap(bot, INTERACTION_DISTANCE);
             else
                 o.inRange = o.distance <= kCorpseRangeYd;
+        }
+        if ((task.rec.kind == Kind::Buy || task.rec.kind == Kind::Quest) && !task.npcHeld && o.inRange && target.npc)
+        {
+            HoldNpcForInteraction(target.npc);
+            task.npcHeld = true;
         }
         o.moving = sServerFacade.isMoving(bot) || !bot->movespline->Finalized();
         o.hostBot = h3::IsHostBot(bot);

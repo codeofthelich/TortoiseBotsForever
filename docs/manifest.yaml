@@ -160,6 +160,18 @@ nodes:
     path: play/dungeons/kroldok-stronghold.md
     category: play
     summary: The proven Krol'dok Stronghold route for the run leader, with its six legs, 63 pulls, six bosses, the upper-floor walks and stand points its rows carry, the level-45 full-run proof, its keys and its limits.
+  - id: play-dungeons-maraudon-orange
+    path: play/dungeons/maraudon-orange.md
+    category: play
+    summary: The proven Maraudon orange-side route for the run leader, with its seven legs, 139 pulls, six bosses, the level-52 full-run proof, its keys, its known gaps and its limits.
+  - id: play-dungeons-hall-of-thanes
+    path: play/dungeons/hall-of-thanes.md
+    category: play
+    summary: The proven Hall of Thanes route for the run leader, with its five legs, 59 pulls, four bosses, the Magmatus Summoner stands, the north-room ramp walk, the level-16 full-run proof, its keys and its limits.
+  - id: play-dungeons-maraudon-purple
+    path: play/dungeons/maraudon-purple.md
+    category: play
+    summary: The proven Maraudon purple-side route for the run leader, with its six legs, 135 pulls, five bosses, the level-50 full-run proof, its keys, its known gaps and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play
