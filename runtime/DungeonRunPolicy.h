@@ -8528,6 +8528,7 @@ inline bool EngagedPlanBoss(const Run& r, const Facts& f); // declared here (use
 
 // A member the far bring (FarBringTick) may still teleport to the lead bot this step (declared here: the gather's and the
 // strand's ceilings read it before pausing).
+inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::string& name);
 inline bool FarBringPending(const Run& r, const Facts& f);
 
 // A member the run's revive bring (ReviveBringTick) may still teleport to the lead bot (declared here: the gather's
@@ -24827,15 +24828,24 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 continue;
             bool const close = std::fabs(m.dz) <= kStragglerDzYd && m.yd <= ai::kReturnArriveYd;
             auto const sent = r.strandSummoned.find(m.name);
+            if (sent != r.strandSummoned.end() && close)
+            {
+                r.strandSummoned.erase(sent);
+                r.strandSummonYd.erase(m.name);
+                r.strandArrived.insert(m.name);
+                continue;
+            }
+            // The revive bring or a queued far bring owns it until its retry and landing budgets expire.
+            if (r.reviveBring.count(m.name))
+                continue;
+            if (!close && FarBringMemberPending(r, f, m.name))
+            {
+                if (!pending)
+                    pending = &m;
+                continue;
+            }
             if (sent != r.strandSummoned.end())
             {
-                if (close)
-                {
-                    r.strandSummoned.erase(sent);
-                    r.strandSummonYd.erase(m.name);
-                    r.strandArrived.insert(m.name);
-                    continue;
-                }
                 sent->second += dt;
                 auto const startIt = r.strandSummonYd.find(m.name);
                 float const startYd = startIt != r.strandSummonYd.end() ? startIt->second : m.yd;
@@ -24866,10 +24876,6 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 r.strandSummonYd.erase(m.name);
             }
             if (std::fabs(m.dz) <= kStragglerDzYd && m.yd <= kGatherYd)
-                continue;
-            // The revive bring owns it (its own teleport and its own pause): the strand neither summons nor hands it to
-            // the far bring behind the revive bring's back.
-            if (r.reviveBring.count(m.name))
                 continue;
             if (MemberQualifiesForRouteReturn(r, f, m))
             {
@@ -37676,33 +37682,45 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
 // plan's map in this copy and out of the gather, with a try left, under the teleport's own gates (a bot-only party, no unread
 // member slot, a living lead bot on its floor and out of combat, no plan boss engaged). True: the gather's, the ladder's and the
 // strand's ceilings wait for the bring instead of pausing.
-inline bool FarBringPending(const Run& r, const Facts& f)
+inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::string& name)
 {
-    if (r.farBringDue.empty() || r.state != State::Running || !r.plan || !f.reviveRouteReturn)
+    if (r.state != State::Running || !r.plan || !r.farBringDue.count(name))
+        return false;
+    if (!f.reviveRouteReturn && !r.farBringSwim.count(name))
         return false;
     if (!f.players.empty() || f.unreadMemberSlots != 0 || !f.leadAlive || f.leadOffFloor || f.leadInCombat ||
         EngagedPlanBoss(r, f) || PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ))
         return false;
-    for (const std::string& name : r.farBringDue)
+    if (r.reviveBring.count(name))
+        return false; // the revive bring owns it (with its own cap)
+    if (UnreachableBringHeld(r, f, name))
+        return false;
+    auto const tries = r.farBringTries.find(name);
+    if (tries != r.farBringTries.end() && tries->second >= kRouteReturnBringTries)
     {
-        if (r.reviveBring.count(name))
-            continue; // the revive bring owns it (with its own cap)
-        if (UnreachableBringHeld(r, f, name))
-            continue;
-        auto const tries = r.farBringTries.find(name);
-        if (tries != r.farBringTries.end() && tries->second >= kRouteReturnBringTries)
-            continue;
-        const MemberFact* m = MemberNamed(f, name);
-        if (!m || m->offPlanMap || m->otherCopy || m->frozen || m->held || m->inCombat || m->attackers > 0)
-            continue;
-        // A member queued by the floor-fall handoff is pending unless it is positively recovered (a fresh conclusive
-        // read found a walk back, or it climbed to the lead bot's floor): an unreadable read keeps the bring pending,
-        // and FarBringTick drops the entry only on that evidence. That wait is bounded there (kFellWayGraceMs): a read
-        // the navigation never answers pauses the run naming the member instead of holding the ceiling for ever.
-        if (r.farBringFell.count(name) && FellRecovered(*m))
-            continue;
-        return true;
+        auto const sent = r.farBringMs.find(name);
+        if (sent == r.farBringMs.end() || r.runMs - sent->second >= kRouteReturnResendMs)
+            return false;
     }
+    const MemberFact* m = MemberNamed(f, name);
+    if (!m || m->offPlanMap || m->otherCopy || m->frozen || m->held || m->inCombat || m->attackers > 0)
+        return false;
+    // A member queued by the floor-fall handoff is pending unless it is positively recovered (a fresh conclusive
+    // read found a walk back, or it climbed to the lead bot's floor): an unreadable read keeps the bring pending,
+    // and FarBringTick drops the entry only on that evidence. That wait is bounded there (kFellWayGraceMs): a read
+    // the navigation never answers pauses the run naming the member instead of holding the ceiling for ever.
+    if (r.farBringFell.count(name) && FellRecovered(*m))
+        return false;
+    return true;
+}
+
+inline bool FarBringPending(const Run& r, const Facts& f)
+{
+    if (r.farBringDue.empty() || r.state != State::Running || !r.plan)
+        return false;
+    for (const std::string& name : r.farBringDue)
+        if (FarBringMemberPending(r, f, name))
+            return true;
     return false;
 }
 

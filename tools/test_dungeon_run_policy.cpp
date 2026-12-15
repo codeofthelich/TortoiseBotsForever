@@ -85632,6 +85632,67 @@ static void TestStrandedSwimmerWaitDoesNotRearmAcrossGatherBoundary()
     CHECK(!r.strandSwimWaiting && r.strandSwimWaitFromMs == 0 && !r.strandSwimWaitSpent);
 }
 
+// A queued swimmer bring owns the swimmer exclusively until its retry and landing budgets expire: failed strand summons
+// must not pause the run before the second bring goes out, even when revive route return is disabled.
+static void TestQueuedSwimmerBringIsNotPreemptedByStrandedSummonPause()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 200, 0, 0)};
+    auto runCase = [&](bool reviveRouteReturn) {
+        Facts f = Party(0);
+        f.reviveRouteReturn = reviveRouteReturn;
+        f.leadZ = -57.0f;
+        f.leadInWater = true;
+        MemberFact mag = Mem("Bfmag", 128.0f);
+        mag.x = 128.0f;
+        mag.y = 4.0f;
+        mag.z = -55.9f;
+        mag.inWater = true;
+        f.members = {Mem("Tanky", 0.0f), mag};
+        f.maxMemberYd = 128.0f;
+        Run r = Start(&plan, 1);
+        RescueDue(r, f, 0);
+        // Wait out the 20 s swimmer wait, then teleport and land.
+        for (std::uint32_t ms = 0; ms < kStrandSwimWaitMs; ms += kTickMs)
+            CHECK(Tick(r, f, kTickMs).empty());
+        RescueReadClear(f, r);
+        CHECK(Tick(r, f, kTickMs).find("rescue from ") == 0);
+        f.leadZ = 0.0f;
+        CHECK(Tick(r, f, kStrandSettleMs).empty());
+        CHECK(r.strandSummon);
+        // Summon refused `unreachable` queues the swimmer bring; the first bring fires and is temporarily refused.
+        CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
+        OrderRefused(r, "summon Bfmag", "unreachable: no navmesh route", &f);
+        CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+        CHECK(FarBringPending(r, f));
+        CHECK(Tick(r, f, kTickMs) == "bring Bfmag");
+        OrderRefused(r, "bring Bfmag", "in-combat: one of the two is in combat", &f);
+        // During the resend window, no strand summon goes out and the run stays running.
+        for (std::uint32_t ms = kTickMs; ms < kRouteReturnResendMs; ms += kTickMs)
+        {
+            std::string const o = Tick(r, f, kTickMs);
+            CHECK(o.compare(0, 7, "summon ") != 0);
+            CHECK(r.state == State::Running);
+            CHECK(FarBringPending(r, f));
+        }
+        // Once spaced, the second bring retries; its landing budget holds FarBringPending until kRouteReturnResendMs passes.
+        CHECK(Tick(r, f, kTickMs) == "bring Bfmag");
+        OrderRefused(r, "bring Bfmag", "in-combat: one of the two is in combat", &f);
+        CHECK(FarBringPending(r, f));
+        for (std::uint32_t ms = kTickMs; ms < kRouteReturnResendMs; ms += kTickMs)
+        {
+            CHECK(Tick(r, f, kTickMs).empty());
+            CHECK(r.state == State::Running);
+            CHECK(FarBringPending(r, f));
+        }
+        (void)Tick(r, f, kTickMs);
+        CHECK(!FarBringPending(r, f));
+        CHECK(r.state == State::Paused);
+    };
+    runCase(true);
+    runCase(false);
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -85647,6 +85708,7 @@ int main()
     TestStrandedSwimmerSummonSucceedsNoPause();
     TestQueuedSwimmerBringWaitsWhileLeadInDamagingLiquid();
     TestStrandedSwimmerWaitDoesNotRearmAcrossGatherBoundary();
+    TestQueuedSwimmerBringIsNotPreemptedByStrandedSummonPause();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();
