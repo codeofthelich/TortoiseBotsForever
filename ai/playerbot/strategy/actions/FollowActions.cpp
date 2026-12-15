@@ -24,14 +24,11 @@ namespace
     // The walk on the player's way is looked at this often: a jump is a second of air, a step a few yards.
     constexpr uint32 kOwnerStepsTickMs = 100;
 
-    // The map's own height with the retry of a vmap miss at the full search distance.
+    // The map's own height at the reference level (no 10000 yd retry into subterranean floors).
     float FollowGroundHeight(Map* map, float x, float y, float z)
     {
         PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
-        float height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, DEFAULT_HEIGHT_SEARCH);
-        if (height <= INVALID_HEIGHT)
-            height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, 10000.0f);
-        return height;
+        return map->GetHeight(phaseShift, x, y, z + 2.0f, true, DEFAULT_HEIGHT_SEARCH);
     }
 
     bool FollowLineOfSight(Map const* map, float x1, float y1, float z1, float x2, float y2, float z2)

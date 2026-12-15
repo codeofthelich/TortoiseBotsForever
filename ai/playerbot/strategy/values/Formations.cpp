@@ -8,6 +8,7 @@
 #include "playerbot/policy/group/LineTargetPolicy.h"
 #include "playerbot/FollowSpotSafetyPolicy.h"
 #include "playerbot/RaidFollowWedgePolicy.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 #include "Arrow.h"
 #include "Map.h"
 #include "PhasingHandler.h"
@@ -79,31 +80,51 @@ bool ai::FinalizeFollowSpot(Player* bot, Map* map, float fromX, float fromY, flo
     if (!map || !bot)
         return false;
 
-    float const ground = TerrainHeight(map, x, y, fromZ + kStairSearchHeadroom);
+    // TerrainHeight already searches from z + 2.0f, so pass fromZ + (kStairSearchHeadroom - 2.0f)
+    // to search downward from fromZ + 4.0f (crypt stairs behind a downhill leader) without adding +6.0f.
+    // Accept hits <= fromZ + kFloorStepUpMaxYd (stairs/ramps); only when a hit sits clearly above
+    // head height (> fromZ + kFloorStepUpMaxYd) probe again from fromZ + kFloorStepUpMaxYd and
+    // prefer a valid lower floor over the overhead ceiling/walkway.
+    float ground = TerrainHeight(map, x, y, fromZ + kStairSearchHeadroom - ai::kFloorSearchHeadroomYd);
+    if (ground > INVALID_HEIGHT && ground > fromZ + ai::kFloorStepUpMaxYd)
+    {
+        float const lower = map->GetHeight(PhasingHandler::GetEmptyPhaseShift(),
+            x, y, fromZ + ai::kFloorStepUpMaxYd, true, ai::kFloorStepUpMaxYd + kMaxGroundDrop);
+        if (lower > INVALID_HEIGHT && fabs(lower - fromZ) <= kMaxGroundDrop)
+            ground = lower;
+    }
     // A spot with no floor under it hangs over a void: the formations that always refused one keep refusing it.
     if (refuseVoid && ground <= INVALID_HEIGHT)
         return false;
     if (ai::FollowSpotGroundRejected(fromZ, ground))
         return false;
-    if (ground > INVALID_HEIGHT && fabs(ground - fromZ) <= kMaxGroundDrop)
+    bool const hasValidFloor = ground > INVALID_HEIGHT && fabs(ground - fromZ) <= kMaxGroundDrop;
+    if (hasValidFloor)
         z = ground;
 
     // Prevent going into terrain.
     LosHitPosition(map, fromX, fromY, fromZ + bot->GetCollisionHeight(), x, y, z, -0.5f);
 
-    if (!bot->IsFlying() && !bot->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_SWIMMING))
+    if (!bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() &&
+        !bot->IsInWater() && !bot->IsUnderWater() && !bot->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_SWIMMING))
     {
         z += CONTACT_DISTANCE;
         bot->UpdateAllowedPositionZ(x, y, z);
 
-        // UpdateAllowedPositionZ clamps with the same downward raycast and can
-        // drag the spot into the subterranean fallback. The window must be
-        // symmetric around the center: walking DOWN stairs the follow spot sits
-        // a couple of yards ABOVE the leader, walking UP stairs a couple of
-        // yards BELOW it (issue #217).
+        // UpdateAllowedPositionZ clamps with the downward raycast and can fall
+        // through a thin WMO floor into subterranean terrain. Keep a confirmed
+        // same-level floor rather than clamping into thin air at fromZ - kMaxGroundDrop,
+        // and refuse when UpdateAllowedPositionZ drops below minZ with no confirmed floor.
         float const maxZ = fromZ + kMaxGroundDrop;
         float const minZ = fromZ - kMaxGroundDrop;
-        if (z > maxZ || z < minZ)
+        if (z < minZ)
+        {
+            if (hasValidFloor)
+                z = ground;
+            else
+                return false;
+        }
+        else if (z > maxZ)
             z = std::clamp(z, minZ, maxZ);
     }
 
@@ -165,7 +186,8 @@ WorldPosition FollowFormation::GetLocation()
     float y = followTarget->GetPositionY() + sin(angle) * range;
     float z = followTarget->GetPositionZ();
 
-    if (UsesRaidFollowWedge(ai) && !FinalizeFollowSpot(bot, followTarget->GetMap(),
+    bool const floorGuarded = UsesRaidFollowWedge(ai) || (followTarget->GetMap() && followTarget->GetMap()->IsDungeon());
+    if (floorGuarded && !FinalizeFollowSpot(bot, followTarget->GetMap(),
             followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ(), x, y, z))
         return Formation::NullLocation;
 
@@ -247,7 +269,8 @@ namespace ai
             float y = spot.y;
             float z = followTarget->GetPositionZ();
 
-            if (UsesRaidFollowWedge(ai) && !FinalizeFollowSpot(bot, followTarget->GetMap(),
+            bool const floorGuarded = UsesRaidFollowWedge(ai) || (followTarget->GetMap() && followTarget->GetMap()->IsDungeon());
+            if (floorGuarded && !FinalizeFollowSpot(bot, followTarget->GetMap(),
                     followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ(),
                     x, y, z))
                 return Formation::NullLocation;
@@ -329,7 +352,7 @@ namespace ai
             float y = followTarget->GetPositionY() + sin(angle) * range + dy;
             float z = followTarget->GetPositionZ();
 
-            if (UsesRaidFollowWedge(ai))
+            if (UsesRaidFollowWedge(ai) || (followTarget->GetMap() && followTarget->GetMap()->IsDungeon()))
             {
                 if (!FinalizeFollowSpot(bot, followTarget->GetMap(), followTarget->GetPositionX(),
                         followTarget->GetPositionY(), followTarget->GetPositionZ(), x, y, z))
@@ -339,6 +362,8 @@ namespace ai
             {
                 z += CONTACT_DISTANCE;
                 bot->UpdateAllowedPositionZ(x, y, z);
+                if (!ai::FloorClampWithinStep(followTarget->GetPositionZ(), z))
+                    return WorldPosition();
             }
 
             return WorldPosition(followTarget->GetMapId(), x, y, z);
@@ -561,7 +586,7 @@ namespace ai
             relPos.rotateXY(followTarget->GetOrientation());
 
             WorldPosition spot = WorldPosition(followTarget) + relPos;
-            if (!UsesRaidFollowWedge(ai))
+            if (!UsesRaidFollowWedge(ai) && !(followTarget->GetMap() && followTarget->GetMap()->IsDungeon()))
                 return spot;
             float z = spot.getZ();
             if (!FinalizeFollowSpot(bot, followTarget->GetMap(), followTarget->GetPositionX(),

@@ -363,19 +363,10 @@ namespace ai
             if (ai::FollowOverridesDowntime(botToMaster, followRange))
                 return false;
 
-            if (!bot->IsWithinDist(master, sPlayerbotAIConfig.EatDrinkMaxDistance))
-                return true;
-
-            float minDistance = sPlayerbotAIConfig.EatDrinkMinDistance;
-            if (!bot->GetGroup()->isRaidGroup())
-                minDistance += sPlayerbotAIConfig.followDistance;
-            else
-                minDistance += sPlayerbotAIConfig.raidFollowDistance;
-
-            if (bot->IsWithinDist(master, minDistance))
-                return true;
-
-            return false;
+            // The meal range: inside the in-place band and between it and
+            // EatDrinkMaxDistance are allowed; past the max the bot follows first.
+            return ai::EatDrinkAllowedByMasterDistance(botToMaster,
+                sPlayerbotAIConfig.EatDrinkMaxDistance);
         }
     };
 
@@ -419,19 +410,11 @@ namespace ai
             if (ai::FollowOverridesDowntime(botToMaster, followRange))
                 return false;
 
-            if (!bot->IsWithinDist(master, sPlayerbotAIConfig.EatDrinkMaxDistance))
-                return true;
-
-            float minDistance = sPlayerbotAIConfig.EatDrinkMinDistance;
-            if (!bot->GetGroup()->isRaidGroup())
-                minDistance += sPlayerbotAIConfig.followDistance;
-            else
-                minDistance += sPlayerbotAIConfig.raidFollowDistance;
-
-            if (bot->IsWithinDist(master, minDistance))
-                return true;
-
-            return false;
+            // Follow-first, then the meal range: inside the in-place band and
+            // between it and EatDrinkMaxDistance are allowed; past the max the
+            // bot follows first.
+            return ai::EatDrinkAllowedByMasterDistance(botToMaster,
+                sPlayerbotAIConfig.EatDrinkMaxDistance);
         }
     };
 

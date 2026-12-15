@@ -69,9 +69,12 @@ const ai::WorldPosition WaitForAttackKeepSafeDistanceAction::GetBestPoint(Unit* 
             float pointAngle = startAngle;
             pointAngle += tryAngle * startDir * tryDir;
 
-            WorldPosition point = targetPosition + WorldPosition(0, distance * cos(pointAngle), distance * sin(pointAngle), 1.0f);
+            WorldPosition point = targetPosition + WorldPosition(0, distance * cos(pointAngle), distance * sin(pointAngle), 0.0f);
 
-            point.setZ(point.GetHeight());
+            float pointZ = 0.0f;
+            if (!point.ResolveFloorHeight(botPosition.getZ(), pointZ))
+                continue;
+            point.setZ(pointZ);
 
             if (ai->HasStrategy("debug move", BotState::BOT_STATE_COMBAT))
             {

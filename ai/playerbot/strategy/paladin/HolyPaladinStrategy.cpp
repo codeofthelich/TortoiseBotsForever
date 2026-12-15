@@ -157,13 +157,19 @@ void HolyPaladinStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& trigger
         "party member low health",
         NextAction::array(0, new NextAction("holy light on party", ACTION_HIGH), NULL)));
 
+    // Between pulls there is no incoming damage to race: the efficient
+    // Holy Light tops a medium target up first, with Flash of Light as the
+    // fallback when the slow heal cannot cast (matching the combat band's
+    // efficiency choice and the priest's Heal-over-Lesser-Heal order).
     triggers.push_back(new TriggerNode(
         "medium health",
-        NextAction::array(0, new NextAction("flash of light", ACTION_HIGH), NULL)));
+        NextAction::array(0, new NextAction("holy light", ACTION_HIGH),
+                             new NextAction("flash of light", ACTION_HIGH - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member medium health",
-        NextAction::array(0, new NextAction("flash of light on party", ACTION_HIGH), NULL)));
+        NextAction::array(0, new NextAction("holy light on party", ACTION_HIGH),
+                             new NextAction("flash of light on party", ACTION_HIGH - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "almost full health",
