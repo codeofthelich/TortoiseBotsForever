@@ -85573,6 +85573,65 @@ static void TestQueuedSwimmerBringWaitsWhileLeadInDamagingLiquid()
     CHECK(Tick(safe, w) == "bring Bfmag");
 }
 
+// A swimmer crossing the gather boundary repeatedly while the landing is held does not rearm the 20 s swimmer wait:
+// one deadline holds for the rescue's lifetime so the rescue hold clock finishes on time; a new rescue starts fresh.
+static void TestStrandedSwimmerWaitDoesNotRearmAcrossGatherBoundary()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 200, 0, 0)};
+    Facts f = Party(100);
+    f.reviveRouteReturn = true;
+    f.leadZ = -57.0f;
+    f.leadInWater = true;
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    StandPackReach blocker;
+    blocker.entry = 4800;
+    blocker.x = 0.0f;
+    blocker.y = 0.0f;
+    blocker.z = 0.0f;
+    blocker.reachYd = 15.0f;
+    MemberFact mag = Mem("Bfmag", 20.1f);
+    mag.x = 120.1f;
+    mag.y = 0.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {Mem("Tanky", 0.0f), mag};
+    f.members[0].x = 100.0f;
+    f.maxMemberYd = 20.1f;
+    Run r = Start(&plan, 1);
+    RescueDue(r, f, 0);
+    bool sawWait = false;
+    bool sawSpent = false;
+    std::uint32_t ticks = 0;
+    while (r.state == State::Running && ticks < (kStrandSwimWaitMs + kRescueHoldMs) / kTickMs + 10)
+    {
+        bool const out = (ticks % 2) == 0;
+        f.members[1].yd = out ? 20.1f : 19.9f;
+        f.members[1].x = out ? 120.1f : 119.9f;
+        f.maxMemberYd = f.members[1].yd;
+        if (r.rescueScanWanted)
+        {
+            RescueReadClear(f, r);
+            f.rescueReach = {blocker};
+        }
+        (void)Tick(r, f, kTickMs);
+        sawWait = sawWait || r.strandSwimWaiting;
+        sawSpent = sawSpent || r.strandSwimWaitSpent;
+        ++ticks;
+    }
+    CHECK(sawWait && sawSpent);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("nowhere safe to go") != std::string::npos);
+    CHECK(ticks <= (kStrandSwimWaitMs + kRescueHoldMs) / kTickMs + 5);
+    // A genuinely new rescue clears the spent wait state.
+    r.state = State::Running;
+    r.strandSwimWaiting = true;
+    r.strandSwimWaitFromMs = 1000;
+    r.strandSwimWaitSpent = true;
+    RescueDue(r, f, 0);
+    CHECK(!r.strandSwimWaiting && r.strandSwimWaitFromMs == 0 && !r.strandSwimWaitSpent);
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -85587,6 +85646,7 @@ int main()
     TestStrandedSwimmerWaitEnds();
     TestStrandedSwimmerSummonSucceedsNoPause();
     TestQueuedSwimmerBringWaitsWhileLeadInDamagingLiquid();
+    TestStrandedSwimmerWaitDoesNotRearmAcrossGatherBoundary();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();

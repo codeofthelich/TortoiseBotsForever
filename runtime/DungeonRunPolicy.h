@@ -6178,6 +6178,13 @@ inline void DropFocus(Run& r);
 // RescueLifeDisarm: the landing reached or failed, the member or lead bot gone, a rejected point, a timeout, a pause, the run's
 // end, a plan swap. Disarming closes the ask, the counters, the clock and the off-floor flag together, so no exit can leave a
 // scan armed.
+inline void ClearStrandSwimWait(Run& r)
+{
+    r.strandSwimWaiting = false;
+    r.strandSwimWaitFromMs = 0;
+    r.strandSwimWaitSpent = false;
+}
+
 inline void RescueLifeDisarm(Run& r)
 {
     r.rescueScanWanted = false;
@@ -6255,9 +6262,7 @@ inline bool RescueScanOpen(Run& r, float x, float y, float z)
 TB_RUN_FN void Pause(Run& r, const std::string& why)
 {
     RescueLifeDisarm(r); // a paused run owes no rescue read: a resume arms its own
-    r.strandSwimWaiting = false;
-    r.strandSwimWaitFromMs = 0;
-    r.strandSwimWaitSpent = false;
+    ClearStrandSwimWait(r);
     DropFocus(r); // a pause leaves nobody's target skull-marked: a resume picks a focus again as usual
     SuspendRoute(r); // a player may move the lead bot while the run is paused
     // A paused run holds no route walk: its stall clock would otherwise carry into the resume's regroup and pause the
@@ -6831,9 +6836,7 @@ TB_RUN_FN void ResetStep(Run& r)
     r.strandArrived.clear();
     r.strandSummonTries.clear();
     r.strandSummonMs = 0;
-    r.strandSwimWaiting = false;
-    r.strandSwimWaitFromMs = 0;
-    r.strandSwimWaitSpent = false;
+    ClearStrandSwimWait(r);
     r.escapeFromMove = false;
     r.resendIdx = static_cast<std::size_t>(-1);
     r.resends = 0;
@@ -12938,6 +12941,7 @@ inline void StrandFailed(Run& r, const std::string& why)
     r.strandReplay = false;
     r.strandBotOnly = false;
     r.strandFromOtherPart = false;
+    ClearStrandSwimWait(r);
     if (r.strandApproach)
     {
         // The approach cap's skip: its tries are spent, so the step pauses here with the reason, not after one more
@@ -14726,6 +14730,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target, bool offFloor 
 {
     StrandCountsForStep(r);
     RescueLifeArm(r, offFloor); // the rescue's lifecycle opens here: its clock, its asks and its counters start fresh
+    ClearStrandSwimWait(r);
     r.strandDue = true;
     r.strandApproach = false; // ApproachHop's skip sets it again after this
     r.strandWipe = false;     // WipeReturnRescue sets it again after this
@@ -15015,6 +15020,7 @@ inline void OffFloorConfirmTick(Run& r, const Facts& f, std::uint32_t dt)
 inline void OffFloorRescueOff(Run& r, const std::string& note)
 {
     RescueLifeDisarm(r);
+    ClearStrandSwimWait(r);
     r.strandDue = false;
     r.walkBack = false;
     r.leadOffFloorMs = 0;
@@ -15051,6 +15057,7 @@ inline void RescueLifeTick(Run& r, const Facts& f, std::uint32_t dt)
     if (r.state != State::Running || (!r.strandDue && !r.strandOn && !r.strandSummon))
     {
         RescueLifeDisarm(r);
+        ClearStrandSwimWait(r);
         return;
     }
     bool const planGone = !r.plan || r.plan->name != r.rescuePlanName || r.plan->steps.size() != r.rescuePlanRows ||
@@ -24787,9 +24794,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.rescueHoldMs = 0;
         if (wipeReturn)
         {
-            r.strandSwimWaiting = false;
-            r.strandSwimWaitFromMs = 0;
-            r.strandSwimWaitSpent = false;
+            ClearStrandSwimWait(r);
             // The party stands on the point the return chose: the run goes on from that step's plan position, and a
             // pull or boss between it and the wipe's step runs as a step after the rest (never the walk back's moves).
             WipeReturnLanded(r, r.strandIdx,
@@ -24916,9 +24921,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         {
             r.strandSummon = false;
             r.strandSummonMs = 0;
-            r.strandSwimWaiting = false;
-            r.strandSwimWaitFromMs = 0;
-            r.strandSwimWaitSpent = false;
+            ClearStrandSwimWait(r);
             return false;
         }
         if (r.strandSwimWaitSpent && !failedSwimmers.empty())
@@ -24989,19 +24992,13 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 r.strandSwimWaiting = true;
                 r.strandSwimWaitFromMs = r.runMs;
             }
-            if (r.runMs - r.strandSwimWaitFromMs < kStrandSwimWaitMs)
+            if (!r.strandSwimWaitSpent && r.runMs - r.strandSwimWaitFromMs < kStrandSwimWaitMs)
             {
                 r.note = "the lead bot is stranded at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) +
                     ": the teleport to " + target + " waits for the swimmers " + swimmers + " to come to it";
                 return true;
             }
             r.strandSwimWaitSpent = true;
-        }
-        else
-        {
-            r.strandSwimWaiting = false;
-            r.strandSwimWaitFromMs = 0;
-            r.strandSwimWaitSpent = false;
         }
     }
     // An approved approach skip (its point passed the read and the guards) sends each other member's teleport, then the lead bot's,
@@ -25126,6 +25123,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     {
         bool const fromOtherPart = r.strandFromOtherPart;
         r.strandDue = false;
+        ClearStrandSwimWait(r);
         r.strandApproach = false;
         r.strandBotOnly = false;
         r.strandFromOtherPart = false;
