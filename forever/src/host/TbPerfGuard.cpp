@@ -35,6 +35,10 @@ std::int64_t* g_lastSlowLogMs = nullptr;
 WindowCounters g_counters;
 AckLimiter g_ackLimiter;
 
+// When the mark running in the pass began: each change closes the stretch and offers it to the pass's
+// longest-work record, so `worst=` names the slowest piece of work, not the mark left at the pass's end.
+std::int64_t g_markStartMs = 0;
+
 // The pass: the start time is published before the flag, so a reader that sees the flag also sees it.
 std::atomic<std::int64_t> g_passStartMs{0};
 // Bumped when a pass begins and when it ends: a value that did not change across a sample belongs to
@@ -97,11 +101,25 @@ void PopSpan(std::int64_t nowMs)
         TC_LOG_INFO("tortoisebots", "{}", Line("BOTSLOW", g_mark, ms));
 }
 
+// The mark changed at `nowMs`: the stretch that just ended is a candidate for the pass's slowest work.
+void NoteMark(std::int64_t nowMs)
+{
+    if (!Recording())
+        return;
+    std::int64_t const elapsedMs = nowMs - g_markStartMs;
+    g_markStartMs = nowMs;
+    if (elapsedMs < 0)
+        return;
+    g_counters.NoteStep(static_cast<std::uint32_t>(std::min<std::int64_t>(elapsedMs, 4294967295LL)), g_mark);
+}
+
 // The step alone changes without closing the span: the system is part of the work already running.
 void SetStepNow(char const* step)
 {
     if (!t_inPass || !Recording())
         return;
+    std::int64_t const now = NowMs();
+    NoteMark(now);
     CopyField(g_mark.step, kStepLen, step);
     Commit();
 }
@@ -194,23 +212,27 @@ void Stop()
 PassScope::PassScope()
 {
     t_inPass = true;
-    g_passStartMs.store(NowMs(), std::memory_order_relaxed);
+    std::int64_t const now = NowMs();
+    g_passStartMs.store(now, std::memory_order_relaxed);
     g_passActive.store(true, std::memory_order_release);
     g_passEpoch.fetch_add(1, std::memory_order_release);
     g_counters.BeginPass();
     g_ackLimiter.BeginPass();
     ClearMark();
+    g_markStartMs = now;
     Work("pass", "botmgr", "");
 }
 
 PassScope::~PassScope()
 {
-    std::int64_t const elapsedMs = NowMs() - g_passStartMs.load(std::memory_order_relaxed);
+    std::int64_t const now = NowMs();
+    std::int64_t const elapsedMs = now - g_passStartMs.load(std::memory_order_relaxed);
     if (Recording())
     {
         std::uint32_t const elapsed = elapsedMs > 0
             ? static_cast<std::uint32_t>(std::min<std::int64_t>(elapsedMs, 4294967295LL)) : 0;
-        g_counters.EndPass(elapsed, g_mark);
+        NoteMark(now);   // the work the pass ended in still counts as its slowest stretch
+        g_counters.EndPass(elapsed);
     }
     g_passActive.store(false, std::memory_order_release);
     g_passEpoch.fetch_add(1, std::memory_order_release);
@@ -222,7 +244,9 @@ void Work(char const* phase, char const* step, char const* detail)
 {
     if (!t_inPass || !Recording())
         return;
-    CloseSpan(NowMs());
+    std::int64_t const now = NowMs();
+    CloseSpan(now);
+    NoteMark(now);
     CopyField(g_mark.phase, kPhaseLen, phase);
     CopyField(g_mark.step, kStepLen, step);
     CopyField(g_mark.detail, kDetailLen, detail);
@@ -303,7 +327,9 @@ ScopedWork::ScopedWork(char const* phase, char const* step, char const* detail)
     std::memcpy(_step, g_mark.step, kStepLen);
     std::memcpy(_detail, g_mark.detail, kDetailLen);
     _active = true;
-    _nested = g_tracker.Push(NowMs());
+    std::int64_t const now = NowMs();
+    _nested = g_tracker.Push(now);
+    NoteMark(now);
     CopyField(g_mark.phase, kPhaseLen, phase);
     CopyField(g_mark.step, kStepLen, step);
     CopyField(g_mark.detail, kDetailLen, detail);
@@ -314,8 +340,10 @@ ScopedWork::~ScopedWork()
 {
     if (!_active)
         return;
+    std::int64_t const now = NowMs();
     if (_nested)
-        PopSpan(NowMs());
+        PopSpan(now);
+    NoteMark(now);
     std::memcpy(g_mark.phase, _phase, kPhaseLen);
     std::memcpy(g_mark.step, _step, kStepLen);
     std::memcpy(g_mark.detail, _detail, kDetailLen);
@@ -327,6 +355,8 @@ StepScope::StepScope(std::uint32_t guidLow, char const* bot, std::uint32_t mapId
 {
     if (!t_inPass || !Recording())
         return;
+    _startMs = NowMs();
+    NoteMark(_startMs);   // the work before this bot ends where the bot's step begins
     g_mark = Mark();
     g_mark.guid = guidLow;
     g_mark.mapId = mapId;
@@ -334,7 +364,6 @@ StepScope::StepScope(std::uint32_t guidLow, char const* bot, std::uint32_t mapId
     CopyField(g_mark.phase, kPhaseLen, "session");
     CopyField(g_mark.step, kStepLen, "tick");
     Commit();
-    _startMs = NowMs();
     _active = true;
     g_tracker.rule.thresholdMs = g_slowStepMs.load(std::memory_order_relaxed);
     g_tracker.Begin(_startMs);
@@ -359,7 +388,10 @@ StepScope::~StepScope()
     bool total = false;
     if (g_tracker.End(now, _lastSlowLogMs, ms, total))
         TC_LOG_INFO("tortoisebots", "{}", Line("BOTSLOW", total ? TotalMark(g_mark) : g_mark, ms));
-    ClearMark();
+    NoteMark(now);
+    // Publish the gap in one write so it never carries the previous bot's identity.
+    g_mark = kBotMgrMark;
+    Commit();
     g_lastSlowLogMs = nullptr;
     _active = false;
 }

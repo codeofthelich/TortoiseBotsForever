@@ -534,6 +534,13 @@ public:
     void ReInitCurrentEngine();
     void Reset(bool full = false);
     static bool IsTank(Player* player, bool inGroup = true);
+    // Whether `victim` is the party's pet: a real pet (UNIT_MASK_PET, never a guardian) owned by the bot, its master,
+    // or a group member (PetHoldPolicy.h IsFriendlyPet).
+    static bool IsFriendlyPetHold(Player* bot, Unit* victim);
+    // Whether `mob`'s current victim is the party's pet holding it as an off-tank, so the tank taunt rules stand down:
+    // not below AiPlayerbot.TankTakesFromPetBelowPct health, and not a boss unless a `tank_ignore` row keeps the tanks
+    // off it (PetHoldPolicy.h PetHoldStandsTankDown).
+    static bool PetHoldsMobForTank(Player* bot, Unit* mob);
     static bool HasExplicitNonTankRole(Player* player);
     static bool IsHeal(Player* player, bool inGroup = true);
     // This bot's white-damage stop on a boss whose `threat_successor` row carries `strict`
@@ -873,8 +880,9 @@ public:
     bool IsPetAbandoned() const { return m_petAbandoned; }
     void SetPetAbandoned(bool abandoned) { m_petAbandoned = abandoned; }
 
-    // A live group member near this bot is fighting something. Member flags
-    // only, no grid scan, so it is cheap enough for the per-tick resting wake.
+    // A live group member near this bot is fighting something, or a member's
+    // pet/guardian is. Group state only, no grid scan, so it is cheap enough
+    // for the per-tick resting wake.
     bool IsGroupMemberNearInCombat();
 
     // Cache master's GUID alongside the raw pointer so we can revalidate
