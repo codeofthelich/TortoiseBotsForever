@@ -351,7 +351,7 @@ relates_to:
 | `AiPlayerbot.ShootDistance` | `26.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistance` | `30.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistanceBg` | `25.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/strategy/triggers/GenericTriggers.cpp`, `ai/playerbot/strategy/values/PartyMemberToHeal.cpp` |
-| `AiPlayerbot.ReactDistance` | `150.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAI.h`, `ai/playerbot/PlayerbotAIActivity.cpp` +39 more |
+| `AiPlayerbot.ReactDistance` | `150.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAI.h`, `ai/playerbot/PlayerbotAIActivity.cpp` +40 more |
 | `AiPlayerbot.GrindDistance` | `75.0` | float | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.AggroDistance` | `22.0` | float | yes | `ai/playerbot/HunterSwitchPolicy.h`, `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.h` +3 more |
 | `AiPlayerbot.LootDistance` | `25.0` | float | yes | `ai/playerbot/LootObjectStack.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/AddLootAction.cpp` +6 more |
