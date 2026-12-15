@@ -4,7 +4,7 @@ import "time"
 
 // ProtocolVersion is bumped whenever the C++ -> Go datagram layout changes in
 // a way the daemon must understand. It is carried in every datagram.
-const ProtocolVersion = 12
+const ProtocolVersion = 13
 
 // Anomaly types accepted from the game server. Anything else is rejected so
 // that Prometheus label cardinality stays bounded. STUCK is counter-only
@@ -451,6 +451,37 @@ type BotBatchPayload struct {
 	Bots         []BotSnapshot `json:"bots"`
 }
 
+// BotAppearancePayload carries the saved looks of the characters whose
+// customization choices changed (or that the sender has not reported for a
+// while), so the roster datagrams stay lean: the daemon caches these per guid
+// and joins them into the 3D frame. It is additive to the protocol: an older
+// dashboard ignores the unknown type, a newer one draws default looks until
+// the module sends one.
+type BotAppearancePayload struct {
+	V       int                   `json:"v"`
+	Session uint64                `json:"session"`
+	Seq     uint64                `json:"seq"`
+	TS      int64                 `json:"ts"`
+	Type    string                `json:"type"`
+	Bots    []CharacterAppearance `json:"bots"`
+}
+
+// CharacterAppearance is one character's look as the viewer builds it: the
+// race/gender/class ids and the saved ChrCustomization choices.
+type CharacterAppearance struct {
+	GUID           uint32                    `json:"guid"`
+	Race           uint8                     `json:"race"`
+	Gender         uint8                     `json:"gender"`
+	Class          uint8                     `json:"class"`
+	Customizations []AppearanceCustomization `json:"customizations"`
+}
+
+// AppearanceCustomization is one saved appearance option.
+type AppearanceCustomization struct {
+	OptionID uint32 `json:"optionId"`
+	ChoiceID uint32 `json:"choiceId"`
+}
+
 // ServerInfoPayload is the effective running configuration the emitter sends
 // at startup and every few minutes. Every value is a live getter result
 // (core sWorld rates, AiPlayerbot fields), never a config-file read, and
@@ -607,6 +638,104 @@ type MapPositions struct {
 	Limit     int              `json:"limit"`
 	Truncated bool             `json:"truncated"`
 	Rows      []MapPositionRow `json:"rows"`
+}
+
+// View3DUnit is one unit of a 3D view frame (GET /api/view3d/live): the place
+// and facing a renderer draws plus the health, power and state its card shows.
+// ID is the guid as text because a renderer matches a unit between frames by
+// it and a JSON number would lose the high bits. Kind is the renderer's marker
+// class: agent (the unit the camera follows), party (alliance), hostile
+// (horde) or neutral.
+type View3DUnit struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Faction string `json:"faction,omitempty"`
+	Class   string `json:"class,omitempty"`
+	Level   uint32 `json:"level,omitempty"`
+	Player  bool   `json:"player,omitempty"`
+	// Race and Gender are the character table's ids, joined from the slow
+	// character sweep (the roster carries neither), for players and bots.
+	// DisplayID is only for NPC/mob units: a character is drawn from its
+	// race model and never gets a creature display id.
+	Race      *uint8 `json:"race,omitempty"`
+	Gender    *uint8 `json:"gender,omitempty"`
+	DisplayID uint32 `json:"display_id,omitempty"`
+	// Appearance is the spec the viewer builds a dressed character model
+	// from: the race/gender/class, the saved customization choices and the
+	// equipped items as inventory type + display id. Absent on NPC/mob units,
+	// which carry a creature display id instead.
+	Appearance *View3DAppearance `json:"appearance,omitempty"`
+	// Action is what the unit is doing in one short phrase: the engine's
+	// newest action when a commander binding carries it, else the roster's
+	// last action, else its state.
+	Action    string      `json:"action,omitempty"`
+	Cast      *View3DCast `json:"cast,omitempty"`
+	X         float64     `json:"x"`
+	Y         float64     `json:"y"`
+	Z         float64     `json:"z"`
+	Facing    float64     `json:"facing"`
+	HP        uint32      `json:"hp"`
+	MaxHP     uint32      `json:"max_hp"`
+	Power     uint32      `json:"power"`
+	MaxPower  uint32      `json:"max_power"`
+	PowerType string      `json:"power_type,omitempty"`
+	Target    string      `json:"target,omitempty"`
+	Dead      bool        `json:"dead,omitempty"`
+}
+
+// View3DCast is the spell a unit has in hand: the id and name when known, the
+// time left and the spell's own duration in milliseconds, and the guid of the
+// unit it is aimed at. Fields the module does not report are absent rather than
+// zero, so a renderer can tell "no cast" from "a 0 ms cast".
+type View3DCast struct {
+	ID      uint32 `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	LeftMS  uint32 `json:"leftMs,omitempty"`
+	TotalMS uint32 `json:"totalMs,omitempty"`
+	Target  string `json:"target,omitempty"`
+}
+
+// View3DAppearance is the character look the 3D viewer turns into a dressed
+// model. Slot in View3DItem is the WoW inventory type (head 1, shoulder 3,
+// chest 5, ..., main hand 21, off hand 22, ranged 15/25/26) so the exporter
+// places a piece without needing the item's own template.
+type View3DAppearance struct {
+	Race           uint8                     `json:"race"`
+	Gender         uint8                     `json:"gender"`
+	Class          uint8                     `json:"class"`
+	Customizations []AppearanceCustomization `json:"customizations"`
+	Items          []View3DItem              `json:"items"`
+}
+
+// View3DItem is one equipped visual piece of a character.
+type View3DItem struct {
+	Slot      uint32 `json:"slot"`
+	DisplayID uint32 `json:"displayId"`
+}
+
+// View3DFrame is the live answer of GET /api/view3d/live: one map or instance
+// copy with the units the renderer draws, the unit the camera follows, and how
+// fresh the roster behind them is. State is "live" when the frame holds units;
+// the handler answers 503 with "waiting" (no complete roster yet) or
+// "no-serve" (the roster is stale) otherwise.
+type View3DFrame struct {
+	Mode     string  `json:"mode"`
+	State    string  `json:"state"`
+	Reason   string  `json:"reason,omitempty"`
+	Agent    string  `json:"agent,omitempty"`
+	Focus    string  `json:"focus,omitempty"`
+	MapID    uint32  `json:"map"`
+	Instance *uint32 `json:"instance,omitempty"`
+	At       string  `json:"at,omitempty"`
+	Seq      uint64  `json:"seq"`
+	AgeMs    int64   `json:"age_ms"`
+	// Total is every unit on the map or copy before the nearest-N cap; Shown
+	// is how many the frame carries. Note explains a truncated frame.
+	Total int          `json:"total"`
+	Shown int          `json:"shown"`
+	Note  string       `json:"note,omitempty"`
+	Units []View3DUnit `json:"units"`
 }
 
 // Issue is one persistent bot problem tracked as an episode (open while the

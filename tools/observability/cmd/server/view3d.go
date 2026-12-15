@@ -1,0 +1,325 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"tortoise-observability/internal/model"
+	"tortoise-observability/internal/state"
+)
+
+// view3DLiveID is the slot id the 3D component's picker passes back in
+// ?id=. It names one map and instance copy, with an optional focus guid.
+func view3DLiveID(mapID, instance, focus uint32) string {
+	id := "m" + strconv.FormatUint(uint64(mapID), 10) + "i" + strconv.FormatUint(uint64(instance), 10)
+	if focus != 0 {
+		id += "g" + strconv.FormatUint(uint64(focus), 10)
+	}
+	return id
+}
+
+// parseView3DLiveID reads m<map>i<instance>[g<guid>]. An empty id is not an
+// error: the live handler then picks the first slot. A malformed id is.
+func parseView3DLiveID(id string) (mapID, instance, focus uint32, ok bool) {
+	rest, found := strings.CutPrefix(id, "m")
+	if !found {
+		return 0, 0, 0, false
+	}
+	mapRaw, rest, found := strings.Cut(rest, "i")
+	if !found {
+		return 0, 0, 0, false
+	}
+	mapValue, err := strconv.ParseUint(mapRaw, 10, 32)
+	if err != nil || mapValue > 9999 {
+		return 0, 0, 0, false
+	}
+	instRaw, focusRaw, hasFocus := strings.Cut(rest, "g")
+	instValue, err := strconv.ParseUint(instRaw, 10, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	if hasFocus {
+		focusValue, err := strconv.ParseUint(focusRaw, 10, 32)
+		if err != nil {
+			return 0, 0, 0, false
+		}
+		focus = uint32(focusValue)
+	}
+	return uint32(mapValue), uint32(instValue), focus, true
+}
+
+// view3DStateHandler answers /api/state, the picker contract the agent's 3D
+// component reads: one "agent" per map and instance copy that holds units. The
+// dashboard's own 3D tab builds the same list from the roster; this route keeps
+// the component's header working when it is opened directly.
+func view3DStateHandler(store *state.Store) http.HandlerFunc {
+	type agent struct {
+		ID        string `json:"id"`
+		Kind      string `json:"kind"`
+		Character string `json:"character"`
+		Online    bool   `json:"online"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		agents := []agent{}
+		for _, slot := range store.View3DSlots() {
+			place := "open world"
+			if slot.Instance != 0 {
+				place = "copy " + strconv.FormatUint(uint64(slot.Instance), 10)
+			}
+			slotWords := "Map " + strconv.FormatUint(uint64(slot.MapID), 10) + " · " + place + " · " + plural(slot.Count, "unit")
+			agents = append(agents, agent{
+				ID:        view3DLiveID(slot.MapID, slot.Instance, 0),
+				Kind:      "forever",
+				Character: slotWords,
+				Online:    true,
+			})
+			for _, unit := range slot.Units {
+				label := "Follow " + unit.Name + " · L" + strconv.FormatUint(uint64(unit.Level), 10)
+				if unit.Class != "" {
+					label += " " + strings.ToUpper(unit.Class[:1]) + unit.Class[1:]
+				}
+				if unit.Player {
+					label += " · player"
+				}
+				agents = append(agents, agent{
+					ID:        view3DLiveID(slot.MapID, slot.Instance, unit.GUID),
+					Kind:      "forever",
+					Character: label,
+					Online:    true,
+				})
+			}
+		}
+		writeJSON(w, map[string]any{"agents": agents})
+	}
+}
+
+// view3DLiveHandler serves one live frame of the roster for the 3D component.
+// The frame is a projection of the snapshot the world thread already built, so
+// a poll costs no world-thread work, no database read and no new datagram. The
+// component treats a non-live answer as "no serve" and clears its markers.
+func view3DLiveHandler(store *state.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rawID := strings.TrimSpace(r.URL.Query().Get("id"))
+		var mapID, instance, focus uint32
+		if rawID != "" {
+			var ok bool
+			mapID, instance, focus, ok = parseView3DLiveID(rawID)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "bad id")
+				return
+			}
+		} else {
+			slots := store.View3DSlots()
+			if len(slots) == 0 {
+				writeJSON(w, map[string]any{"mode": "live", "state": "waiting", "reason": "the roster holds no units yet"})
+				return
+			}
+			mapID, instance = slots[0].MapID, slots[0].Instance
+		}
+
+		frame := store.View3DFrame(mapID, instance, focus, state.MaxView3DUnits)
+		applyView3DCommanderData(&frame, store.Commanders())
+		focusGuid, _ := strconv.ParseUint(frame.Focus, 10, 32)
+		frame.Agent = view3DLiveID(mapID, instance, uint32(focusGuid))
+		if frame.State != "live" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(frame)
+			return
+		}
+		writeJSON(w, frame)
+	}
+}
+
+// view3DSceneHandler answers the scene request with no navigation mesh. This
+// dashboard has no navmesh reader, so the component's own note says the ground
+// is not drawn and only the units appear; an error would only read as a broken
+// daemon. The query is validated as the component sends it (map and at most 49
+// tiles, each 0-63), so a malformed request is still a 400.
+func view3DSceneHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		mapRaw := q.Get("map")
+		mapValue, err := strconv.ParseUint(mapRaw, 10, 32)
+		if mapRaw == "" || err != nil || mapValue > 9999 {
+			writeJSONError(w, http.StatusBadRequest, "bad map")
+			return
+		}
+		tilesRaw := q.Get("tiles")
+		if tilesRaw == "" {
+			writeJSONError(w, http.StatusBadRequest, "bad tiles")
+			return
+		}
+		tiles := strings.Split(tilesRaw, ",")
+		if len(tiles) > 49 {
+			writeJSONError(w, http.StatusBadRequest, "bad tiles")
+			return
+		}
+		for _, tile := range tiles {
+			rowRaw, colRaw, found := strings.Cut(tile, ":")
+			if !found {
+				writeJSONError(w, http.StatusBadRequest, "bad tiles")
+				return
+			}
+			row, rErr := strconv.Atoi(rowRaw)
+			col, cErr := strconv.Atoi(colRaw)
+			if rErr != nil || cErr != nil || row < 0 || row > 63 || col < 0 || col > 63 {
+				writeJSONError(w, http.StatusBadRequest, "bad tiles")
+				return
+			}
+		}
+		writeJSON(w, map[string]any{
+			"map":       uint32(mapValue),
+			"format":    "none",
+			"tiles":     []any{},
+			"triangles": 0,
+			"truncated": false,
+			"note":      "No navigation mesh on this dashboard: the ground is not drawn.",
+		})
+	}
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.Itoa(n) + " " + noun + "s"
+}
+
+// applyView3DCommanderData adds what only the commander report knows: each
+// followed bot's newest action and cast, and the hostile units around a
+// followed party. Positions and health of bots still come from the roster; a
+// mob's Z is the lead's, because the commander report carries no height.
+func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersView) {
+	if frame.State != "live" || len(view.Commanders) == 0 {
+		return
+	}
+	bots := make(map[uint32]model.CommanderBot)
+	for _, binding := range view.Commanders {
+		for _, bot := range binding.Bots {
+			bots[bot.GUID] = bot
+		}
+	}
+	inFrame := make(map[uint32]bool, len(frame.Units))
+	for i := range frame.Units {
+		id, err := strconv.ParseUint(frame.Units[i].ID, 10, 32)
+		if err != nil {
+			continue
+		}
+		guid := uint32(id)
+		inFrame[guid] = true
+		bot, ok := bots[guid]
+		if !ok {
+			continue
+		}
+		if bot.Action != "" {
+			frame.Units[i].Action = bot.Action
+		} else if frame.Units[i].Action == "" {
+			frame.Units[i].Action = commanderStateWord(bot.State)
+		}
+		if bot.Cast != "" {
+			target := bot.CastTarget
+			if target == "" {
+				target = bot.Target
+			}
+			frame.Units[i].Cast = &model.View3DCast{Name: bot.Cast, Target: target}
+		}
+	}
+
+	type nearby struct {
+		unit model.View3DUnit
+		d2   float64
+	}
+	focusX, focusY := 0.0, 0.0
+	if len(frame.Units) > 0 {
+		focusX, focusY = frame.Units[0].X, frame.Units[0].Y
+	}
+	nowMS := time.Now().UnixMilli()
+	var mobs []nearby
+	for _, binding := range view.Commanders {
+		anchorZ := 0.0
+		relevant := false
+		for _, bot := range binding.Bots {
+			if inFrame[bot.GUID] {
+				relevant = true
+				anchorZ = bot.Z
+				break
+			}
+		}
+		if !relevant {
+			continue
+		}
+		for _, mob := range binding.Mobs {
+			if mob.ID == "" {
+				continue
+			}
+			kind := "neutral"
+			if mob.Reaction == "h" {
+				kind = "hostile"
+			}
+			unit := model.View3DUnit{
+				ID: mob.ID, Name: mob.Name, Kind: kind, Level: mob.Level,
+				X: mob.X, Y: mob.Y, Z: anchorZ, HP: mob.HP, MaxHP: 100,
+				Target: mob.Victim, Action: mob.Cast, Dead: strings.Contains(mob.Flags, "d"),
+			}
+			if mob.O != nil {
+				unit.Facing = *mob.O
+			}
+			if mob.CastID != 0 || mob.Cast != "" {
+				left := mob.CastLeftMS
+				if mob.CastEndMS > 0 {
+					if ms := mob.CastEndMS - nowMS; ms > 0 {
+						left = uint32(ms)
+					} else {
+						left = 0
+					}
+				}
+				unit.Cast = &model.View3DCast{ID: mob.CastID, Name: mob.Cast, LeftMS: left, TotalMS: mob.CastTotalMS, Target: mob.CastTarget}
+			}
+			dx, dy := unit.X-focusX, unit.Y-focusY
+			mobs = append(mobs, nearby{unit: unit, d2: dx*dx + dy*dy})
+		}
+	}
+	if len(mobs) == 0 {
+		return
+	}
+	sort.Slice(mobs, func(i, j int) bool { return mobs[i].d2 < mobs[j].d2 })
+	room := state.MaxView3DUnits - len(frame.Units)
+	if room <= 0 {
+		return
+	}
+	add := mobs
+	if len(add) > room {
+		add = add[:room]
+		frame.Note = "Showing the nearest " + strconv.Itoa(room) + " nearby units as well."
+	}
+	for _, m := range add {
+		frame.Units = append(frame.Units, m.unit)
+	}
+	frame.Total += len(add)
+	frame.Shown = len(frame.Units)
+}
+
+func commanderStateWord(s string) string {
+	switch s {
+	case "c":
+		return "combat"
+	case "n":
+		return "non-combat"
+	case "d":
+		return "dead"
+	case "r":
+		return "reaction"
+	}
+	return ""
+}
+
+func writeJSONError(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": message})
+}
