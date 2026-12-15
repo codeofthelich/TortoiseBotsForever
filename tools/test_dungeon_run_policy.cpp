@@ -73424,10 +73424,10 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
     }
 }
 
-// #1265: held lead dmw step 228. The lift's target must be near the current step point or the lead (kLeadEngageReachYd =
-// kPullSkipOwnYd, 15 yd), or be a melee attacker on a party member within kLeadEngageMeleeMemberYd of the lead, and must
-// not be a unit of or beside an unpulled plan pull/boss pack (the camp/rest guard's unpulled row read, asked for melee
-// targets too). Real Run/Facts/UnitFact shapes.
+// #1265: held lead dmw step 228. The lift's target must be near the lead (kLeadEngageReachYd = kPullSkipOwnYd, 15 yd) or
+// be a melee attacker on a party member within kLeadEngageMeleeMemberYd of the lead, and must not be a unit of or beside an
+// unpulled plan pull/boss pack (the camp/rest guard's unpulled row read, asked for melee targets too), including the
+// current pull row's own camp. Real Run/Facts/UnitFact shapes.
 static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
 {
     DungeonPlan plan;
@@ -73450,11 +73450,11 @@ static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
     f.partyAttackers[0].x = 10.0f;
     f.partyAttackers[0].distLead = 10.0f;
     CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
-    // A close attacker on the healer clear of the unpulled pack is taken.
+    // A close attacker inside the current pull row's own camp is refused even within the lead's reach.
     f.partyAttackers[0].x = 5.0f;
     f.partyAttackers[0].y = 2.0f;
     f.partyAttackers[0].distLead = 5.385f;
-    CHECK(LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
     // The same close melee attacker beside the unpulled pack is refused too.
     f.partyAttackers[0].castingAtRange = false;
     plan.steps[1].x = 20.0f;
@@ -73462,13 +73462,13 @@ static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
     f.partyAttackers[0].y = 0.0f;
     f.partyAttackers[0].distLead = 10.0f;
     CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
-    // The current row's own pack is not unpulled.
+    // The current row's own pack is refused whether or not it is attacking the party.
     plan.steps[1].x = 100.0f;
     f.partyAttackers[0].castingAtRange = true;
     f.partyAttackers[0].x = 5.0f;
     f.partyAttackers[0].y = 0.0f;
     f.partyAttackers[0].distLead = 5.0f;
-    CHECK(LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
     // A unit of an unpulled row is refused inside the pull radius even when it is the one attacking the party.
     {
         DungeonPlan owned;
@@ -73491,7 +73491,7 @@ static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
     for (bool skipped : {true, false})
     {
         DungeonPlan earlier;
-        earlier.steps = {PullStep(20, {11473}), PullStep(0, {11472, 11471, 11475})};
+        earlier.steps = {PullStep(20, {11473}), PullStep(100, {11472, 11471, 11475})};
         earlier.steps[0].radius = 5.5f;
         Run run = Start(&earlier);
         run.step = 1;
@@ -73592,7 +73592,7 @@ static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
         Run withRow = Start(&melee);
         CHECK(!LeadEngageTargetAllowed(withRow, g, g.partyAttackers[0]));
     }
-    // The bound is the run's pull radius, kPullSkipOwnYd (15 yd), around the step point or the lead.
+    // The bound is the run's pull radius, kPullSkipOwnYd (15 yd), around the lead.
     CHECK(kLeadEngageReachYd == kPullSkipOwnYd);
     f.partyAttackers[0].castingAtRange = true;
     f.partyAttackers[0].x = kLeadEngageReachYd + 1.0f;
@@ -73601,6 +73601,78 @@ static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
     CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
     // The lift itself still needs a mob on a party member and a live run; the target gate is its extra condition.
     CHECK(TortoiseBots::run::RunHoldLiftedForLead(true, true, true, false, true));
+}
+
+// #1265 round 4: dmw step 228. The lift must never walk the out-of-fight lead into the current pull row's own camp
+// before its pull: the Phantasm at 66.916 538.415 is 11.26 yd from the row point (inside its 18.2 yd reach) and 15.48 yd
+// from the lead. The step-111 stand pull keeps a melee attacker on a member at the lead clear of its 2.5 yd point.
+static void TestHeldLeadLiftRefusesTheCurrentPullCamp()
+{
+    DungeonPlan dmw;
+    dmw.steps = {PullStep(95.615f, {11473}, ai::kPlanFlagStandPull),
+        Step(PlanStepKind::Move, 67.0f, 522.933f, -3.429f), PullStep(66.79f, {11472, 11471, 11475})};
+    dmw.steps[0].y = 532.214f;
+    dmw.steps[0].radius = 5.5f;
+    dmw.steps[2].y = 549.67f;
+    dmw.steps[2].z = -4.39f;
+    dmw.steps[2].radius = 18.2f;
+    Run r = Start(&dmw);
+    r.step = 2;
+    r.stealthPassed.insert(0);
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadX = 67.0f;
+    f.leadY = 522.933f;
+    f.leadZ = -3.429f;
+    f.members = {Mem("Gamag", 3.5f)};
+    UnitFact phantasm = Hitter(101, 11475, 15.48f, true);
+    phantasm.x = 66.916f;
+    phantasm.y = 538.415f;
+    phantasm.z = -4.0f;
+    phantasm.victimBot = "Gamag";
+    f.anyInCombat = true;
+    f.partyAttackers = {phantasm};
+    for (bool melee : {true, false})
+        for (float distLead : {15.48f, 14.9f})
+        {
+            f.partyAttackers[0].hitting = true;
+            f.partyAttackers[0].castingAtRange = !melee;
+            f.partyAttackers[0].distLead = distLead;
+            CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+        }
+    // The pack came to the party: 24.8 yd from the row point, in melee on Gamag beside the lead.
+    f.partyAttackers[0].x = 70.0f;
+    f.partyAttackers[0].y = 525.0f;
+    f.partyAttackers[0].z = -4.39f;
+    f.partyAttackers[0].hitting = true;
+    f.partyAttackers[0].castingAtRange = false;
+    f.partyAttackers[0].victimBot = "Gamag";
+    f.partyAttackers[0].distLead = 3.64f;
+    CHECK(LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    // Step-111 shape: a melee attacker on a member at the lead stays allowed away from the current stand pull's point.
+    {
+        DungeonPlan stand;
+        stand.steps = {PullStep(49.853f, {11473}, ai::kPlanFlagStandPull)};
+        stand.steps[0].y = 505.727f;
+        stand.steps[0].radius = 2.5f;
+        Run s = Start(&stand);
+        Facts g = Party(0);
+        g.leadAlive = true;
+        g.leadX = 70.4f;
+        g.leadY = 498.4f;
+        g.leadZ = 0.0f;
+        g.members = {Mem("Gamag", 3.5f)};
+        UnitFact hit = Hitter(102, 11475, 4.68f, true);
+        hit.x = 66.0f;
+        hit.y = 500.0f;
+        hit.z = 0.0f;
+        hit.hitting = true;
+        hit.castingAtRange = false;
+        hit.victimBot = "Gamag";
+        g.anyInCombat = true;
+        g.partyAttackers = {hit};
+        CHECK(LeadEngageTargetAllowed(s, g, g.partyAttackers[0]));
+    }
 }
 
 // A pull row the party walked through while its pack was stealthed stays a live unpulled pack for the lift, but the
@@ -81099,6 +81171,7 @@ int main()
     TestRestRowFightLeavesAnIdlePackAlone();
     TestRestRowFightNoChaseOfARunnerIntoItsPack();
     TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks();
+    TestHeldLeadLiftRefusesTheCurrentPullCamp();
     TestStealthedPassDoesNotBlockSightPullPath();
     TestFleeReadThatNeverAnswersFallsThrough();
     TestAChasedRunnerDespawnedAliveCountsTheRound();

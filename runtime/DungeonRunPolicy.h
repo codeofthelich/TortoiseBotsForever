@@ -32520,8 +32520,10 @@ inline float PlanRowReachYd(const PlanStep& s)
 // Whether a unit lies in or beside a pull or boss row the run has not pulled yet (PackRowEngaged says a row whose unit is
 // already fighting the party is engaged, not unpulled). rejectMember also refuses a unit the row owns by its entry.
 // leadStandingRowExempt skips a row the lead itself stands in (the rest guard's camp read); the lift path never exempts it.
+// currentRowCounts also reads the current step when it is a pull or boss row: its own camp refuses whether or not its pack
+// has engaged (the lift must not send the lead into the camp it is about to pull).
 inline bool UnpulledPlanGroupRefuses(const Run& r, const Facts& f, const UnitFact& u, bool rejectMember,
-    bool leadStandingRowExempt)
+    bool leadStandingRowExempt, bool currentRowCounts)
 {
     if (!r.plan)
         return false;
@@ -32530,7 +32532,8 @@ inline bool UnpulledPlanGroupRefuses(const Run& r, const Facts& f, const UnitFac
         const PlanStep& s = r.plan->steps[i];
         if (s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss)
             continue;
-        if (!PlanRowUnpulled(r, i))
+        bool const current = i == r.step;
+        if (current ? !currentRowCounts : !PlanRowUnpulled(r, i))
             continue;
         float const reach = PlanRowReachYd(s);
         // A row the tank itself stands in is no camp it would walk into (the rest spot overlaps an unrelated row's point).
@@ -32538,7 +32541,7 @@ inline bool UnpulledPlanGroupRefuses(const Run& r, const Facts& f, const UnitFac
             continue;
         if (rejectMember && ai::StepOwnsUnit(s, u.entry, u.x, u.y, u.z))
             return true;
-        if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= reach && !PackRowEngaged(s, reach, f))
+        if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= reach && (current || !PackRowEngaged(s, reach, f)))
             return true;
     }
     return false;
@@ -32549,13 +32552,13 @@ inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u
         return true;
     if (!u.castingAtRange || !r.plan)
         return false;
-    return UnpulledPlanGroupRefuses(r, f, u, false, true);
+    return UnpulledPlanGroupRefuses(r, f, u, false, true, false);
 }
 // #1265: the out-of-fight run lead's lift engages only a target within the run's pull radius (kPullSkipOwnYd, 15 yd) of
-// the current step's point or the lead, or in melee reach of a party member close to the lead (step-111: the healer
-// behind the tank), and never a unit of or beside a pull or boss row the run has not pulled yet (the camp/rest guard's
-// unpulled-row read, asked for melee targets too).
-constexpr float kLeadEngageReachYd = kPullSkipOwnYd; // 15 yd: a pull's own pack around the step's point
+// the lead, or in melee reach of a party member close to the lead (step-111: the healer behind the tank), and never a
+// unit of or beside an unpulled pull or boss row (the camp/rest guard's unpulled-row read, asked for melee targets too),
+// including the current step's own pack before its pull.
+constexpr float kLeadEngageReachYd = kPullSkipOwnYd; // 15 yd: the lift's reach around the lead
 constexpr float kLeadEngageMeleeMemberYd = 25.0f; // a melee attacker on a party member this close to the lead
 inline bool LeadEngageMeleeOnNearMember(const Facts& f, const UnitFact& u)
 {
@@ -32567,15 +32570,9 @@ inline bool LeadEngageMeleeOnNearMember(const Facts& f, const UnitFact& u)
 TB_RUN_FN bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u)
 {
     bool const nearLead = u.distLead <= kLeadEngageReachYd;
-    bool nearPoint = false;
-    if (r.plan && r.step < r.plan->steps.size())
-    {
-        const PlanStep& s = r.plan->steps[r.step];
-        nearPoint = ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= kLeadEngageReachYd;
-    }
-    if (!nearLead && !nearPoint && !LeadEngageMeleeOnNearMember(f, u))
+    if (!nearLead && !LeadEngageMeleeOnNearMember(f, u))
         return false;
-    return !UnpulledPlanGroupRefuses(r, f, u, true, false);
+    return !UnpulledPlanGroupRefuses(r, f, u, true, false, true);
 }
 
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of

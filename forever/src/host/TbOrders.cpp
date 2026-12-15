@@ -761,7 +761,7 @@ bool LeadAttackerReachBlocked(Player* bot, PlayerbotAI* ai, Unit* attacker)
 }
 
 // The lead's eligible targets out of the fight: an attacker of a healer first, else the attacker nearest to the lead, inside
-// the run's pull radius of the current step or the lead and clear of every unpulled plan pack.
+// the run's pull radius of the lead and clear of every unpulled plan pack (the current pull's own camp included).
 std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai, run::RunRec const* runRec)
 {
     std::vector<PartyAttacker> picks;
@@ -1247,7 +1247,7 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         ReleaseSightHold(bot, ai, DungeonRun::SightHoldExit::PullEnd);
         return;
     }
-    // #1265: out of the fight the lead lifts only for a target inside its pull radius and clear of unpulled plan packs;
+    // #1265: out of the fight the lead lifts only for a target inside its pull radius of the lead and clear of unpulled plan packs;
     // with none it keeps its hold and the members fight the mob where they are.
     std::vector<PartyAttacker> picks;
     if (leadOutOfFight)
