@@ -30,7 +30,7 @@ def block(source, marker, end_marker):
 class CombatDropsReachTheHost(unittest.TestCase):
     def test_the_tick_applies_the_policy_combat_drops(self):
         run = text("host/run/TbRun.cpp")
-        tick = block(run, "std::string const order = playerLed", "G8 (item 5)")
+        tick = block(run, "playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt)", "G8 (item 5)")
         self.assertIn("DungeonRun::Tick(run, facts, dt)", tick)
         self.assertIn("ApplyCombatDrops(rec, facts, nowMs);", tick)
         self.assertLess(tick.index("DungeonRun::Tick(run, facts, dt)"), tick.index("ApplyCombatDrops(rec, facts, nowMs);"))
@@ -39,7 +39,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
         # The outputs are this tick's: a driver that returns before the policy does not replay an older drop.
         self.assertIn("run.combatDrops.clear();", run)
         self.assertIn("run.heldCombatDue = false;", run)
-        self.assertLess(run.index("run.heldCombatDue = false;"), run.index("std::string const order = playerLed"))
+        self.assertLess(run.index("run.heldCombatDue = false;"), run.index("playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt)"))
 
     def test_the_drop_rechecks_the_read_and_stops_a_bot_only(self):
         run = text("host/run/TbRun.cpp")
