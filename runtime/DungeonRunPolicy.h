@@ -4113,6 +4113,7 @@ struct Run
         std::string order;           // the order sent, to tell its refusal from any other
         std::string waitNote;        // the last veto note written, so an unchanged wait is not rewritten every tick
         std::uint32_t orderMs = 0;   // time elapsed waiting for the ordered loot-ahead task reply
+        bool scanWanted = false;     // requests a fresh live-hostile read around the corpse before acting
     };
     LootAhead lootAhead;
     // Loot entries whose corpse was seen this run (or a loot-ahead mark existed): the pause names decay when it is gone.
@@ -6299,6 +6300,7 @@ inline void ClearLootAheadMark(Run& r)
     r.lootAhead.order.clear();
     r.lootAhead.waitNote.clear();
     r.lootAhead.orderMs = 0;
+    r.lootAhead.scanWanted = false;
 }
 
 inline void ForgetLootAhead(Run& r)
@@ -6354,6 +6356,7 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
         r.lootAhead.orderMs = 0;
     }
     r.lootAhead.waitNote.clear();
+    r.lootAhead.scanWanted = false;
     r.corpseScanWanted = false; // a paused run holds no read
     r.rezBodyScanWanted = false;
     r.rezBodyHeld.clear(); // and publishes no hold over its bodies: the run is not active to judge them (a resume reads them again)
@@ -6511,6 +6514,7 @@ TB_RUN_FN void ResetStep(Run& r)
             r.lootAhead.order.clear();
             r.lootAhead.orderMs = 0;
             r.lootAhead.waitNote.clear();
+            r.lootAhead.scanWanted = false;
         }
     }
     // The far bring's budget is the step's: a fresh step (or a resume) gets the teleports again.
@@ -31805,7 +31809,7 @@ inline bool LootAheadWanted(Run& r, const Facts& f, const OwnUnitFact& u, std::s
 inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float y, float z,
     std::string* why = nullptr)
 {
-    if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, x, y, z))
+    if (const std::vector<StandPackReach>* const live = RescueLiveReachFull(f, x, y, z))
         if (LiveHostileNearPoint(*live, x, y, z))
         {
             const StandPackReach* nearest = nullptr;
@@ -31840,8 +31844,6 @@ inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float 
         bool livePack = false;
         for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
         {
-            if (i == r.step)
-                continue;
             const PlanStep& g = r.plan->steps[i];
             if (g.kind != PlanStepKind::Pull && g.kind != PlanStepKind::Boss)
                 continue;
@@ -31888,6 +31890,12 @@ inline bool LootAheadMayAct(const Run& r, const Facts& f, std::string* why = nul
             *why = "lead " + Num(leadYd) + " yd away";
         return false;
     }
+    if (RescueLiveReachFull(f, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z) == nullptr)
+    {
+        if (why)
+            *why = "waiting for live hostile read";
+        return false;
+    }
     return true;
 }
 
@@ -31903,6 +31911,7 @@ inline bool NoteLootAheadDeath(Run& r, const Facts& f, const OwnUnitFact& u)
     r.lootAhead.order.clear();
     r.lootAhead.waitNote.clear();
     r.lootAhead.orderMs = 0;
+    r.lootAhead.scanWanted = false;
     r.lootAhead.ordered = false;
     r.lootAhead.step = step;
     r.lootAhead.entry = u.entry;
@@ -32017,9 +32026,11 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         std::string skip;
         if (!LootAheadMayAct(r, f, &skip))
         {
+            r.lootAhead.scanWanted = skip == "waiting for live hostile read";
             LootAheadWaitNote(r, skip);
             return false;
         }
+        r.lootAhead.scanWanted = false;
         r.corpses[r.lootAhead.entry] = CorpseMark{r.lootAhead.guid, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z};
         r.lootCorpseSeen.insert(r.lootAhead.entry);
         r.lootAhead.pending = false;
@@ -32044,9 +32055,11 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         std::string skip;
         if (!LootAheadMayAct(r, f, &skip))
         {
+            r.lootAhead.scanWanted = skip == "waiting for live hostile read";
             LootAheadWaitNote(r, skip);
             return false;
         }
+        r.lootAhead.scanWanted = false;
         std::string const bot = NextLootAheadBot(r, f);
         if (bot.empty())
         {
@@ -32062,6 +32075,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         r.lootAhead.orderMs = 0;
         r.lootAhead.order = LootOrderText(r, row, bot, f);
         r.lootAhead.waitNote.clear();
+        r.lootAhead.scanWanted = false;
         order = r.lootAhead.order;
         return true;
     }

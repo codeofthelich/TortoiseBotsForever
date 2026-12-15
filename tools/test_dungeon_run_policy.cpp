@@ -83116,6 +83116,8 @@ static void TestLootAheadAndDecayedPause()
         // Next tick the bags are read: no item in a bag, the mark is set and the order goes out by guid.
         g.lootAheadRead = true;
         g.lootAheadCarrier = "Tanky";
+        g.rescueRead = true;
+        g.rescueReadX = 105.0f; g.rescueReadY = -462.23f; g.rescueReadZ = -91.935f;
         std::string const order = Tick(q, g);
         CHECK(order == "loot " + GuidArg(101) + " Tanky 11885");
         CHECK(q.corpses.count(9956) && q.corpses[9956].guid == 101 && q.lootAhead.active && q.lootAhead.ordered);
@@ -83142,6 +83144,8 @@ static void TestLootAheadAndDecayedPause()
         h.ownFightUnits.clear();
         h.lootAheadRead = true;
         h.lootAheadCarrier = "Tanky";
+        h.rescueRead = true;
+        h.rescueReadX = 105.0f; h.rescueReadY = -462.23f; h.rescueReadZ = -91.935f;
         std::string const refusedOrder = Tick(w, h);
         CHECK(refusedOrder == "loot " + GuidArg(101) + " Tanky 11885");
         OrderRefused(w, refusedOrder, "busy: Tanky is carrying out an earlier order.");
@@ -83161,6 +83165,8 @@ static void TestLootAheadAndDecayedPause()
         k.ownFightUnits.clear();
         k.lootAheadRead = true;
         k.lootAheadCarrier = "Tanky";
+        k.rescueRead = true;
+        k.rescueReadX = 105.0f; k.rescueReadY = -462.23f; k.rescueReadZ = -91.935f;
         CHECK(Tick(z, k) == "loot " + GuidArg(101) + " Tanky 11885");
         k.lootAheadReply = 2;
         k.lootAheadText = "invalid-target: The object is gone.";
@@ -83215,6 +83221,8 @@ static void TestLootAheadAndDecayedPause()
         g.lootAheadRead = true;
         g.lootAheadCarrier = "Tanky";
         g.lootAheadTurn = "Stabby";
+        g.rescueRead = true;
+        g.rescueReadX = 105.0f; g.rescueReadY = -462.23f; g.rescueReadZ = -91.935f;
         auto active = [&](Run& run)
         {
             run.lootAhead.active = true;
@@ -83492,6 +83500,8 @@ static void TestLootAheadHandover()
         f.lootAheadCarrier = "Tanky";
         f.lootAheadBodyState = LootAheadBodyState::Present;
         f.lootAheadBodyRemainSec = 20;
+        f.rescueRead = true;
+        f.rescueReadX = 1306.0f; f.rescueReadY = -380.0f; f.rescueReadZ = -91.9f;
         std::string const order = Tick(r, f);
         CHECK(order == "loot " + GuidArg(102) + " Tanky 11885");
         CHECK(r.corpses.count(9956) && r.corpses[9956].guid == 102 && r.lootAhead.active && r.lootAhead.ordered);
@@ -83518,6 +83528,8 @@ static void TestLootAheadHandover()
         f.lootAheadRead = true;
         f.lootAheadCarrier = "Tanky";
         f.members = {Mem("Tanky", 0)};
+        f.rescueRead = true;
+        f.rescueReadX = 148.0f; f.rescueReadY = 0.0f; f.rescueReadZ = 0.0f;
         std::string order;
         CHECK(!LootAheadTick(r, f, order) && order.empty() && r.lootAhead.pending && !r.lootAhead.active);
         CHECK(r.note == "loot-ahead: item 11885 waits (lead 48.0 yd away)");
@@ -83618,6 +83630,8 @@ static void TestLootAheadHandover()
         f.lootAheadCarrier = "Tanky";
         CHECK(NoteLootAheadDeath(r, f, dead(501, 9956, 148.0f, 0.0f, 0.0f, 30)));
         f.lootAheadRead = true;
+        f.rescueRead = true;
+        f.rescueReadX = 148.0f; f.rescueReadY = 0.0f; f.rescueReadZ = 0.0f;
         std::string first;
         CHECK(LootAheadTick(r, f, first) && first == "loot " + GuidArg(501) + " Tanky 11885");
         CHECK(r.lootAhead.active && r.lootAhead.ordered);
@@ -83637,6 +83651,8 @@ static void TestLootAheadHandover()
         g.lootAheadCarrier = "Tanky";
         CHECK(NoteLootAheadDeath(q, g, dead(502, 9956, 148.0f, 0.0f, 0.0f, 30)));
         g.lootAheadRead = true;
+        g.rescueRead = true;
+        g.rescueReadX = 148.0f; g.rescueReadY = 0.0f; g.rescueReadZ = 0.0f;
         std::string single;
         CHECK(LootAheadTick(q, g, single) && single == "loot " + GuidArg(502) + " Tanky 11885");
         Pause(q, "paused by a test");
@@ -83663,6 +83679,8 @@ static void TestLootAheadHandover()
         f.lootAheadCarrier = "Tanky";
         CHECK(NoteLootAheadDeath(r, f, dead(601, 9956, 105.0f, 0.0f, 0.0f, 30)));
         f.lootAheadRead = true;
+        f.rescueRead = true;
+        f.rescueReadX = 105.0f; f.rescueReadY = 0.0f; f.rescueReadZ = 0.0f;
         std::string first;
         CHECK(LootAheadTick(r, f, first) && first == "loot " + GuidArg(601) + " Tanky 11885");
         CHECK(r.lootAhead.active && r.lootAhead.ordered);
@@ -83715,6 +83733,8 @@ static void TestLootAheadHandover()
         CHECK(NoteLootAheadDeath(r, f, dead(401, 9956, 105.0f, 0.0f, 0.0f, 30)));
         f.lootAheadRead = true;
         f.lootAheadCarrier = "Tanky";
+        f.rescueRead = true;
+        f.rescueReadX = 105.0f; f.rescueReadY = 0.0f; f.rescueReadZ = 0.0f;
         std::string order;
         CHECK(LootAheadTick(r, f, order) && order == "loot " + GuidArg(401) + " Tanky 11885");
         OrderRefused(r, order, "invalid-target: The object is gone.");
@@ -83729,6 +83749,8 @@ static void TestLootAheadHandover()
         CHECK(NoteLootAheadDeath(q, g, dead(402, 9956, 105.0f, -5.0f, 0.0f, 30)));
         g.lootAheadRead = true;
         g.lootAheadCarrier = "Tanky";
+        g.rescueRead = true;
+        g.rescueReadX = 105.0f; g.rescueReadY = -5.0f; g.rescueReadZ = 0.0f;
         std::string qOrder;
         CHECK(LootAheadTick(q, g, qOrder) && qOrder == "loot " + GuidArg(402) + " Tanky 11885");
         Facts failed = g;
@@ -83739,6 +83761,42 @@ static void TestLootAheadHandover()
         CHECK(!q.lootAhead.active && !q.lootAhead.pending && !q.corpses.count(9956));
         std::string none3;
         CHECK(!LootAheadTick(q, g, none3) && none3.empty());
+    }
+
+    // Codex 2: advancing onto a blocking pull step still vetoes living units of that pack; unavailable live hostile read defers.
+    {
+        Run r = Start(&planA);
+        Facts f = Party(1306.7f);
+        f.leadY = -377.9f; f.leadZ = -91.9f;
+        f.members = {Mem("Tanky", 0)};
+        CHECK(NoteLootAheadDeath(r, f, dead(701, 9956, 1306.0f, -380.0f, -91.9f, 40)));
+        // Advance cursor onto step 1 (p805, seq 39), which has not been pulled yet.
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+        f.lootAheadRead = true;
+        f.lootAheadCarrier = "Tanky";
+        f.rescueRead = true;
+        f.rescueReadX = 1306.0f; f.rescueReadY = -380.0f; f.rescueReadZ = -91.9f;
+        f.lootAheadPackUnits = [&unitRow](float, float, float, float, std::vector<LootAheadPackUnit>& out)
+        {
+            out.push_back(unitRow(8, 39, 8901, 1306.0f, -389.0f, -91.9f));
+        };
+        std::string blocked;
+        CHECK(!LootAheadTick(r, f, blocked) && blocked.empty() && r.lootAhead.pending && !r.lootAhead.active);
+        CHECK(r.note == "loot-ahead: item 11885 waits (unpulled pack: 8901 9.0 yd from the body)");
+
+        // When the pack read clears, an unavailable live hostile read defers and requests a scan.
+        f.lootAheadPackUnits = nullptr;
+        f.rescueRead = false;
+        std::string deferred;
+        CHECK(!LootAheadTick(r, f, deferred) && deferred.empty() && r.lootAhead.pending && r.lootAhead.scanWanted);
+        CHECK(r.note == "loot-ahead: item 11885 waits (waiting for live hostile read)");
+        // Once the fresh hostile read arrives clear, loot-ahead dispatches and clears scanWanted.
+        f.rescueRead = true;
+        std::string dispatched;
+        CHECK(LootAheadTick(r, f, dispatched) && dispatched == "loot " + GuidArg(701) + " Tanky 11885");
+        CHECK(!r.lootAhead.scanWanted && r.lootAhead.active && r.lootAhead.ordered);
     }
 
     // D2: plan shape of BRD leg 8 around the two torch rows (step 2 is the later row of the same entry+item).

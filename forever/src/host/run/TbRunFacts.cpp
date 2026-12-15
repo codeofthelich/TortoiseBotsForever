@@ -3569,6 +3569,12 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         c.lead->IsAlive() &&
         c.lead->IsInWorld())
         ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f, rec.run.rescueScanGate);
+    else if ((rec.run.lootAhead.scanWanted ||
+        ((rec.run.lootAhead.pending || rec.run.lootAhead.active) && !rec.run.lootAhead.ordered && !f.anyInCombat &&
+            ai::PlanDistance(rec.run.lootAhead.x, rec.run.lootAhead.y, rec.run.lootAhead.z, f.leadX, f.leadY, f.leadZ) <=
+                DungeonRun::kLootAheadLeadYd)) &&
+        c.lead->IsAlive() && c.lead->IsInWorld())
+        ReadRescueFacts(c, rec.run.lootAhead.x, rec.run.lootAhead.y, rec.run.lootAhead.z, f, false);
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ,
