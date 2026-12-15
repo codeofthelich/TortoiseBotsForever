@@ -40,6 +40,13 @@ class GroupInstanceReachTest(unittest.TestCase):
 #include <cstdint>
 #include <iostream>
 using uint32=uint32_t;
+struct ObjectGuid {
+ uint32 v=0;
+ ObjectGuid()=default;
+ ObjectGuid(uint32 x):v(x){}
+ bool operator==(ObjectGuid const& o) const{return v==o.v;}
+ bool operator!=(ObjectGuid const& o) const{return v!=o.v;}
+};
 struct Map { int kind=0; bool IsDungeon(){return kind==1 || kind==2;} };
 struct MovementInfo { bool HasMovementFlag(int) const { return false; } };
 struct Unit {
@@ -47,7 +54,7 @@ struct Unit {
  Map* map=nullptr; Unit* victim=nullptr; MovementInfo m_movementInfo;
  void* GetGroup(){return grouped?this:nullptr;} Map* GetMap(){return map;}
  float GetPositionX(){return 0;} float GetPositionY(){return 0;}
- int GetGUID(){return 42;} Unit* GetVictim(){return victim;}
+ ObjectGuid GetGUID(){return ObjectGuid(42);} Unit* GetVictim(){return victim;}
  bool HasUnitState(int){return runner;} bool IsInCombat(){return combat;}
  bool CanReachWithMeleeAutoAttack(Unit*){return melee;}
  bool IsWithinMeleeRange(Unit*){return melee;}
@@ -56,24 +63,27 @@ struct Unit {
  bool IsCreature(){return true;} bool IsInSameRaidWith(Unit*){return false;}
 };
 using Player=Unit;
+struct AttackersValue { static bool IsTrainingDummyUnit(Unit*){return false;} };
+bool ExemptOrderedTrainingDummyFromGiveUp(bool,bool){return false;}
+struct GuidValue {
+ ObjectGuid val;
+ GuidValue* operator->(){return this;}
+ ObjectGuid& Get(){return val;}
+};
+struct Context {
+ GuidValue target;
+ template <class T> GuidValue* GetValue(const char*){return &target;}
+};
+Context gContext;
+Context* context=&gContext;
 Unit* GetMaster(){return nullptr;}
 const int UNIT_STATE_FLEEING=1, UNIT_STATE_CONFUSED=2, UNIT_STAT_NO_FREE_MOVE=3, MOVEMENTFLAG_ROOT=4;
 struct WorldTimer { static uint32 getMSTime(){return 20000;} };
 bool TargetCannotBeReached(Unit* t){return t->unreachable;}
 // Out of melee and spell reach at 40 yd (ReachTargetAction::IsWithinReach).
 bool IsWithinReach(Unit*){return false;}
-using ObjectGuid=int;
-struct ValueHolder { ObjectGuid Get() const { return 0; } };
-struct StubContext {
- ValueHolder holder;
- template <class T> ValueHolder* GetValue(const char*){ return &holder; }
-};
-StubContext stubContext;
-StubContext* context=&stubContext;
-struct AttackersValue { static bool IsTrainingDummyUnit(Unit*){ return false; } };
-inline bool ExemptOrderedTrainingDummyFromGiveUp(bool isDummy, bool orderedTarget){ return isDummy && orderedTarget; }
 bool timedOut(Unit* bot, Unit* target, uint32 noLosSinceMs, uint32 stoodSinceMs, bool inLos=true) {
- int noLosTarget=42; float noLosStartX=0,noLosStartY=0,noLosBestDist=40;
+ ObjectGuid noLosTarget=ObjectGuid(42); float noLosStartX=0,noLosStartY=0,noLosBestDist=40;
  float distanceToTarget=40,range=20;
  const uint32 kNoHeadwayMs=15000,kNoMoveMs=10000;
  BODY

@@ -36,6 +36,7 @@
 #include "StringFormat.h"
 #include "TbBotMgr.h"
 #include "runtime/BotNameService.h"
+#include "runtime/ClaimLifecycle.h"
 
 #include "host/pool/TbPoolCreate.h"
 #include "host/pool/TbPoolRegistry.h"
@@ -57,7 +58,9 @@ char const* const kOtherStamp = "FEDCBA9876543210";
 void Reset()
 {
     CharacterDatabase = FakePoolDatabase();
+    LoginDatabase = FakePoolDatabase();
     fakeAccounts.clear();
+    TortoiseBots::fakeClaimedBots.clear();
     fakeNextAccountId = 1;
     fakeCharacterCache.clear();
     fakeBotMgrState = FakeBotMgrState();
@@ -245,6 +248,176 @@ void TestTrustedRowIsUsed()
     CHECK(pool::AccountWithRoom() == 0);                       // one character is the whole account
     CHECK(pool::AccountRegistered(3));
     CHECK(At(CharacterDatabase.accounts, 0).state == "ready");
+}
+
+void EmptyStartup()
+{
+    Reset();
+    fakeConfig.ints["TortoiseBots.Pool.MaxCharacters"] = 1;
+    pool::LoadConfig();
+}
+
+void TestEnrollmentAfterRestart()
+{
+    EmptyStartup();
+    Name("Alarick");
+    CHECK(pool::RefillAtStartup(1).started);
+    RunJob();
+    auto const id = At(fakeAccounts, 0).id;
+    auto const guid = At(CharacterDatabase.characters, 0).guid;
+    CHECK(id && guid);
+
+    // Preserve only the durable stores. Neither the character cache nor the
+    // registry's in-memory list may be needed to recover the enrollment.
+    auto const auth = fakeAccounts;
+    auto const saved = CharacterDatabase;
+    EmptyStartup();
+    fakeAccounts = auth;
+    CharacterDatabase = saved;
+    pool::Reconcile();
+    CHECK(pool::Accounts().size() == 1);
+    CHECK(At(pool::Accounts(), 0).id == id);
+    CHECK(pool::Characters().size() == 1);
+    CHECK(At(pool::Characters(), 0).accountId == id);
+    CHECK(At(pool::Characters(), 0).guid == guid);
+    CHECK(pool::PoolCharacters() == 1);
+    CHECK(!pool::RefillAtStartup(1).started);
+    CHECK(fakeBotMgrState.createCalls == 0);
+}
+
+void TestMissingRegistry()
+{
+    EmptyStartup();
+    // Simulate loss of both registry tables while the original account and
+    // character survived. A matching name alone cannot authorize adoption.
+    fakeAccounts.push_back(FakeAccount{ 7, "TBPOOL0001", kStamp });
+    fakeNextAccountId = 8;
+    SeedDatabaseCharacter("Oldbot", 500, 7);
+    pool::Reconcile();
+    CHECK(pool::Accounts().empty());
+    CHECK(pool::Characters().empty());
+    Name("Newbot");
+    pool::RefillAtStartup(1);
+    RunJob();
+    CHECK(At(fakeAccounts, 0).id == 7);
+    CHECK(At(fakeAccounts, 0).email == kStamp);
+    CHECK(At(CharacterDatabase.coreCharacters, 0).guid == 500);
+    CHECK(At(CharacterDatabase.coreCharacters, 0).accountId == 7);
+    CHECK(fakeAccounts.size() == 1);
+    CHECK(CharacterDatabase.coreCharacters.size() == 1);
+    CHECK(fakeBotMgrState.createCalls == 0);
+    CHECK(CharacterDatabase.accounts.size() == 1);
+    CHECK(CharacterDatabase.characters.size() == 1);
+    CHECK(At(CharacterDatabase.accounts, 0).stamp == kStamp);
+    CHECK(At(CharacterDatabase.characters, 0).name == "Oldbot");
+    pool::LoadConfig();
+    pool::Reconcile();
+    CHECK(At(pool::Accounts(), 0).id == 7);
+    CHECK(At(pool::Characters(), 0).guid == 500);
+    CHECK(At(pool::Characters(), 0).race == 3);
+    CHECK(At(pool::Characters(), 0).klass == 5);
+    CHECK(At(pool::Characters(), 0).gender == 1);
+    CHECK(At(pool::Characters(), 0).accountId == 7);
+    CHECK(!pool::RefillAtStartup(1).started);
+}
+
+void TestAmbiguousRecovery()
+{
+    auto const refuse = [](auto change)
+    {
+        EmptyStartup();
+        fakeAccounts.push_back(FakeAccount{ 7, "TBPOOL0001", kStamp });
+        SeedDatabaseCharacter("Oldbot", 500, 7);
+        change();
+        CHECK(!pool::RefillAtStartup(1).started);
+        CHECK(CharacterDatabase.accounts.empty());
+        CHECK(CharacterDatabase.characters.empty());
+        CHECK(fakeBotMgrState.createCalls == 0);
+    };
+    refuse([] { fakeAccounts.front().name = "TBPOOL0000"; });
+    refuse([] { LoginDatabase.extraTables["account"].erase("reg_mail"); });
+    refuse([] { CharacterDatabase.extraTables["characters"].erase("deleteDate"); });
+    refuse([] { fakeAccounts.front().email = kOtherStamp; });
+    refuse([] { fakeAccounts.front().registration = fakeAccounts.front().email = "PLAYER@EXAMPLE"; });
+    refuse([] { fakeAccounts.front().linked = true; });
+    refuse([] { fakeAccounts.front().loggedIn = true; });
+    refuse([] { fakeAccounts.front().online = true; });
+    refuse([] { fakeAuthDown = true; });
+    refuse([] { fakeEmailDown = true; });
+    refuse([] { CharacterDatabase.failCoreReads = true; });
+    refuse([] {
+        fakeAccounts.push_back(FakeAccount{ 8, "TBPOOL0002", "PLAYER@EXAMPLE" });
+        SeedDatabaseCharacter("Alt", 501, 8);
+    });
+}
+
+void TestSkippedRegistrations()
+{
+    EmptyStartup();
+    fakeConfig.ints["TortoiseBots.Pool.MaxCharacters"] = 2;
+    pool::LoadConfig();
+    for (uint32 id = 1; id <= 7; ++id)
+        fakeAccounts.push_back(FakeAccount{ id, "TBPOOL000" + std::to_string(id), kStamp });
+    fakeAccounts.push_back(FakeAccount{ 8, "tbpool0008", "PLAYER@EXAMPLE" });
+    fakeNextAccountId = 9;
+    // Account 1 has no local character. Account 2's character now belongs to somebody else.
+    SeedDatabaseCharacter("Moved", 502, 42);
+    SeedDatabaseCharacter("Claimed", 503, 3);
+    TortoiseBots::fakeClaimedBots.insert(503);
+    SeedDatabaseCharacter("Online", 504, 4, true);
+    SeedDatabaseCharacter("First", 505, 5);
+    SeedDatabaseCharacter("Alt", 506, 5);
+    SeedDatabaseCharacter("Deleted", 507, 6);
+    CharacterDatabase.coreCharacters.back().deleted = true;
+    SeedDatabaseCharacter("Oldbot", 508, 7);
+    SeedDatabaseCharacter("Extra", 509, 7);
+    CharacterDatabase.coreCharacters.back().deleted = true;
+    SeedDatabaseCharacter("Player", 510, 8);
+    Name("Newbot");
+    CHECK(pool::RefillAtStartup(2).started);
+    CHECK(CharacterDatabase.accounts.size() == 1);
+    CHECK(At(CharacterDatabase.accounts, 0).id == 7);
+    CHECK(At(CharacterDatabase.characters, 0).guid == 508);
+    RunJob();
+    CHECK(fakeBotMgrState.createCalls == 1);
+    CHECK(CharacterDatabase.characters.size() == 2);
+
+    EmptyStartup();
+    fakeAccounts.push_back(FakeAccount{ 7, "TBPOOL0001", "PLAYER@EXAMPLE" });
+    SeedDatabaseCharacter("Player", 500, 7);
+    CHECK(pool::RefillAtStartup(1).message.find("account 7") != std::string::npos);
+    fakeConfig.bools["TortoiseBots.Pool.RecoverMissingRegistry"] = false;
+    Name("Newbot");
+    CHECK(pool::RefillAtStartup(1).started);
+    RunJob();
+    CHECK(At(CharacterDatabase.characters, 0).guid != 500);
+    CHECK(At(CharacterDatabase.accounts, 0).id != 7);
+}
+
+void TestRecoveryRollback()
+{
+    for (unsigned failure : { 2u, 4u })
+    {
+        EmptyStartup();
+        fakeAccounts.push_back(FakeAccount{ 7, "TBPOOL0001", kStamp });
+        fakeAccounts.push_back(FakeAccount{ 8, "TBPOOL0002", kOtherStamp });
+        SeedDatabaseCharacter("First", 500, 7);
+        SeedDatabaseCharacter("Second", 501, 8);
+        CharacterDatabase.failStatement = failure;
+        auto const result = pool::RefillAtStartup(1);
+        CHECK(!result.started);
+        CHECK(result.message.find("accounts 7 8") != std::string::npos);
+        CHECK(CharacterDatabase.attemptedStatements == failure);
+        CHECK(CharacterDatabase.accounts.empty() && CharacterDatabase.characters.empty());
+        CHECK(pool::Accounts().empty() && pool::Characters().empty());
+        CharacterDatabase.failStatement = 0;
+        pool::LoadConfig();
+        pool::Reconcile();
+        CHECK(!pool::RefillAtStartup(1).started);
+        CHECK(pool::Accounts().size() == 2 && pool::Characters().size() == 2);
+        CHECK(At(pool::Characters(), 0).guid == 500 && At(pool::Characters(), 1).guid == 501);
+        CHECK(fakeBotMgrState.createCalls == 0);
+    }
 }
 
 void TestCreationWritesTheClaimFirst()
@@ -1100,6 +1273,11 @@ int main()
     TestRenamedRealAccountIsStale();
     TestReusedNameIsStale();
     TestTrustedRowIsUsed();
+    TestEnrollmentAfterRestart();
+    TestMissingRegistry();
+    TestAmbiguousRecovery();
+    TestSkippedRegistrations();
+    TestRecoveryRollback();
     TestCreationWritesTheClaimFirst();
     TestCrashAfterAccountCreationKeepsTheAccount();
     TestCrashAfterCharacterCreationIsFinished();
