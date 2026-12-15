@@ -43,6 +43,8 @@ struct Mark
     bool Empty() const { return bot[0] == 0 && phase[0] == 0 && step[0] == 0; }
 };
 
+inline constexpr Mark kBotMgrMark{0, 0, {}, "pass", "botmgr", {}};
+
 // Copy `text` into `out` (NUL terminated, truncated): whitespace and '=' become '_' so a line stays
 // `key=value` in every field whatever name the engine hands in ("reach melee").
 inline void CopyField(char* out, std::size_t len, char const* text)

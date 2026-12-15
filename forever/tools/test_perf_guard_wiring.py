@@ -104,6 +104,51 @@ class PerfGuardWiring(unittest.TestCase):
                      "the watchdog reports after the threshold, repeats every 5 s and stops at 0"):
             self.assertIn("[PASS] " + name, _pure_run["out"])
 
+    def test_step_scopes_attribute_the_gap_and_nested_work(self):
+        # Run the real scope transitions without a server, scheduler jitter or sleeps.
+        cpp = read(GUARD_CPP)
+        harness = cpp.replace(body(cpp, "std::int64_t NowMs()"),
+                              "std::int64_t tick = 0; std::int64_t NowMs() { return tick; }")
+        harness += r"""
+#include <cassert>
+using namespace TortoiseBots::perfguard;
+int main()
+{
+    std::int64_t last = 0;
+    {
+        PassScope pass;
+        { StepScope first(1, "One", 1, last); tick += 2; }
+        tick += 50;
+        { StepScope second(2, "Two", 1, last); tick += 3; }
+    }
+    auto gap = Counters();
+    assert(WorstField(gap.worst, gap.worstMs) == "pass/botmgr/-:55");
+    assert(!gap.worst.guid && !gap.worst.mapId && !gap.worst.bot[0]);
+
+    ResetCounters();
+    {
+        PassScope pass;
+        StepScope bot(1, "One", 1, last);
+        Work("engine", "action", "move");
+        tick += 25;
+        { ScopedWork inner("engine", "pathfind", ""); tick += 40; }
+        tick += 25;
+    }
+    auto nested = Counters();
+    assert(WorstField(nested.worst, nested.worstMs) == "engine/pathfind/-:90");
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "Config.h").write_text(
+                "struct Config { int GetIntDefault(const char*, int v) { return v; } } cfg;\n"
+                "#define sConfigMgr (&cfg)\n")
+            (root / "Log.h").write_text("#define TC_LOG_INFO(...)\n#define TC_LOG_WARN(...)\n")
+            binary = root / "scopes"
+            subprocess.run(["g++", "-std=c++17", "-pthread", "-I", tmp, "-I", GUARD_CPP.parent.parent,
+                            "-x", "c++", "-", "-o", binary], input=harness, text=True, check=True)
+            subprocess.run([binary], cwd=tmp, check=True)
+
     def test_keys_read_and_shipped(self):
         cpp = read(GUARD_CPP)
         self.assertIn('sConfigMgr->GetIntDefault(key, fallback)', cpp)

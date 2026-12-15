@@ -389,7 +389,9 @@ StepScope::~StepScope()
     if (g_tracker.End(now, _lastSlowLogMs, ms, total))
         TC_LOG_INFO("tortoisebots", "{}", Line("BOTSLOW", total ? TotalMark(g_mark) : g_mark, ms));
     NoteMark(now);
-    ClearMark();
+    // Publish the gap in one write so it never carries the previous bot's identity.
+    g_mark = kBotMgrMark;
+    Commit();
     g_lastSlowLogMs = nullptr;
     _active = false;
 }
