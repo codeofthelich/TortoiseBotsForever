@@ -915,8 +915,9 @@ TortoiseBots.Pool.GearOnCreate = 1
 #    TortoiseBots.Pool.ScatterMinLevel
 #        Description: Minimum level of a fresh pool bot moved once on its first login to a level-fitting zone
 #                     (never a capital, a custom start island, the enemy faction's home or a guarded hostile town).
-#                     Lower levels keep their race's start position. The same floor gates the later misplaced-zone
-#                     repair (a bot standing in a zone ten or more levels below its own). Clamped to 1-60.
+#                     Lower levels keep their race's start position, custom island starts included. The same floor gates
+#                     the later misplaced-zone repair (a bot standing in a zone ten or more levels below its own), so an
+#                     island start below it is not moved either. Clamped to 1-60.
 #                     AiPlayerbot.EnableRandomTeleports = 0 turns both moves off. Read on use, so `.reload config`
 #                     applies a new value to logins after it.
 #        Default:     10
