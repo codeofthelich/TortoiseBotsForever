@@ -156,3 +156,15 @@ func TestApplyView3DCommanderDataRun(t *testing.T) {
 		t.Fatalf("run = %+v", frame.Run)
 	}
 }
+
+// Between two combat windows (COMMANDERS carries none) the live fight of the combat store still reaches the frame.
+func TestApplyView3DCombatWithoutWindow(t *testing.T) {
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{{ID: "11", Name: "Rogue"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{Commander: "Lead",
+		Bots: []model.CommanderBot{{GUID: 11, Name: "Rogue"}}}}}
+	live := fakeLive{d: combat.LiveDelta{StartMs: 1000, FightMs: 4200, Summary: combat.FightSummary{Leg: "rethilgore"}}}
+	applyView3DCombat(&frame, view, live)
+	if frame.Fight == nil || frame.Fight.FightMS != 4200 || frame.Fight.Name != "rethilgore" {
+		t.Fatalf("fight = %+v", frame.Fight)
+	}
+}

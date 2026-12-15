@@ -167,17 +167,23 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 				break
 			}
 		}
-		if !inFrame || binding.Combat == nil {
+		if !inFrame {
 			continue
 		}
-		if binding.Combat.WinS > window {
-			window = binding.Combat.WinS
+		// The combat window rides COMMANDERS only while the group fights; the live fight of the combat store (the
+		// COMBAT_EVENTS stream) does not depend on it, so a frame between two windows still gets its events.
+		combat := binding.Combat
+		if combat == nil {
+			combat = &model.CommanderCombat{}
+		}
+		if combat.WinS > window {
+			window = combat.WinS
 		}
 		names := make(map[uint32]model.CommanderBot, len(binding.Bots))
 		for _, bot := range binding.Bots {
 			names[bot.GUID] = bot
 		}
-		for _, cb := range binding.Combat.Bots {
+		for _, cb := range combat.Bots {
 			id := strconv.FormatUint(uint64(cb.GUID), 10)
 			row := model.View3DMeterUnit{ID: id, DPS: float64(cb.DPS), HPS: float64(cb.HPS), Casts: cb.Casts}
 			if bot, ok := names[cb.GUID]; ok {
@@ -198,8 +204,11 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		if !ok {
 			continue
 		}
-		fight := &model.View3DFight{Name: delta.BossName, StartedMS: delta.StartMs, FightMS: binding.Combat.FightMS,
+		fight := &model.View3DFight{Name: delta.BossName, StartedMS: delta.StartMs, FightMS: combat.FightMS,
 			State: "combat", Commander: binding.Commander}
+		if fight.FightMS == 0 {
+			fight.FightMS = delta.FightMs
+		}
 		if fight.Name == "" {
 			fight.Name = delta.Summary.BossName
 		}
