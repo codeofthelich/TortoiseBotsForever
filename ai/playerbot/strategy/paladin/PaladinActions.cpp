@@ -532,23 +532,8 @@ Unit* CastBlessingOnPartyAction::GetTarget()
             return member;
     }
 
-    // Pets come after every player. Greater blessings never reach pets.
-    if (!greater)
-    {
-        for (Player* member : order)
-        {
-            Pet* pet = member->GetPet();
-            if (!pet || !pet->IsInWorld() || !pet->IsAlive())
-                continue;
-            if (sServerFacade.GetDistance2d(pet, bot) > 30.0f)
-                continue;
-            if (GetBlessingForTarget(pet).empty())
-                continue;
-            if (sServerFacade.IsWithinLOSInMap(bot, pet))
-                return pet;
-        }
-    }
-
+    // No pets: the Forever core lands no blessing on a pet (the cast leaves no aura), so offering one made the paladin
+    // recast at it forever (PartyMemberValue::includePets).
     return nullptr;
 }
 

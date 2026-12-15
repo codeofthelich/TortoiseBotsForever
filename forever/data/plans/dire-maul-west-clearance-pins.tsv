@@ -1,0 +1,56 @@
+# dire_maul_west clearance pins (issue #1005, round 4): the findings of forever/tools/plan_clearance.py (walk 15 yd, stand 25 yd, stand-lane 24 yd, friendly Shen'dralar
+# 14361/14369/11466 left out) that no plan row fixes. test_plan_rows_forever.py runs the helper over all six legs with these as waivers: a pin holds only while the
+# distance stays at floor_yd or more, and a pin no finding needs fails the test (delete it). Classes:
+#   lane      an Eldreth Spectre (11473) or boss (11488) patrol lane crosses a walk or stand point. In the pylon room and the corridors the lanes
+#             run across the whole floor (nothing on the mesh clears them), and the patrollers are pulled by their owner row (leg/seq in the reason).
+#             Outside those two places the route was not changed in round 4, so there a lane pin is a ratchet like a deferred one.
+#   deferred  a pack that a LATER row owns lies within 15 yd of the walk (or an unowned arcane 14400 does): the route is the Turtle-export route and was
+#             not changed in round 4 (only the pylon room and the north corridor were); a pin is a ratchet, not a clearance.
+leg	seq	kind	id	floor_yd	class	reason
+0	124	lane	800843110	0.2	lane	patrol lane 800843110 of 11473 crosses the walk or stand; it dies at leg 3 seq 1
+0	124	lane	800843220	0.0	lane	patrol lane 800843220 of 11473 crosses the walk or stand; it dies at leg 2 seq 61
+0	124	lane	803001510	0.1	lane	patrol lane 803001510 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	124	lane	803001520	0.2	lane	patrol lane 803001520 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	125	lane	800843110	0.2	lane	patrol lane 800843110 of 11473 crosses the walk or stand; it dies at leg 3 seq 1
+0	125	lane	800843220	0.4	lane	patrol lane 800843220 of 11473 crosses the walk or stand; it dies at leg 2 seq 61
+0	125	lane	803001510	1.5	lane	patrol lane 803001510 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	125	lane	803001520	0.2	lane	patrol lane 803001520 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	126	lane	800843110	0.3	lane	patrol lane 800843110 of 11473 crosses the walk or stand; it dies at leg 3 seq 1
+0	126	lane	800843220	0.8	lane	patrol lane 800843220 of 11473 crosses the walk or stand; it dies at leg 2 seq 61
+0	126	lane	803001510	1.5	lane	patrol lane 803001510 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	126	lane	803001520	0.3	lane	patrol lane 803001520 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	127	lane	803001510	14.7	lane	patrol lane 803001510 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	127	lane	803001520	14.5	lane	patrol lane 803001520 of 11473 crosses the walk or stand; it dies at leg 2 seq 59
+0	128	lane	800843110	7.9	lane	patrol lane 800843110 of 11473 crosses the walk or stand; it dies at leg 3 seq 1
+0	128	lane	800843220	7.3	lane	patrol lane 800843220 of 11473 crosses the walk or stand; it dies at leg 2 seq 61
+0	129	lane	800843110	7.4	lane	patrol lane 800843110 of 11473 crosses the walk or stand; it dies at leg 3 seq 1
+0	129	lane	800843220	7.3	lane	patrol lane 800843220 of 11473 crosses the walk or stand; it dies at leg 2 seq 61
+2	0	pack	20300071	8.4	deferred	11472 pack unit: owned by leg 2 seq 8, later in the plan (route not changed in round 4)
+3	2	pack	20300134	14.6	deferred	11477 pack unit: owned by leg 3 seq 23, later in the plan (route not changed in round 4)
+4	29	lane	803000000	11.8	lane	patrol lane 803000000 of 14399 crosses the walk or stand; it dies at leg 4 seq 34
+4	29	pack	20300176	11.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+4	29	pack	20300177	11.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+4	30	lane	803000000	2.8	lane	patrol lane 803000000 of 14399 crosses the walk or stand; it dies at leg 4 seq 34
+4	30	pack	20300176	11.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+4	30	pack	20300177	11.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+4	31	lane	803000000	0.1	lane	patrol lane 803000000 of 14399 crosses the walk or stand; it dies at leg 4 seq 34
+5	1	pack	20300002	0.0	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	1	pack	20300003	0.0	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	2	pack	20300002	0.0	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	2	pack	20300003	0.0	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	5	pack	20300176	10.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	5	pack	20300177	10.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	6	pack	20300176	10.1	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	6	pack	20300177	10.1	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	42	pack	20300176	8.9	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	42	pack	20300177	8.9	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	43	pack	20300176	8.9	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	43	pack	20300177	8.9	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	44	pack	20300176	10.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	44	pack	20300177	10.6	deferred	14400 arcane mob: no row owns it (route not changed in round 4)
+5	48	lane	800842030	4.8	lane	patrol lane 800842030 of 11466 crosses the walk or stand; it dies at never (no row owns it)
+5	48	lane	800842040	2.4	lane	patrol lane 800842040 of 11466 crosses the walk or stand; it dies at never (no row owns it)
+5	49	lane	800842030	4.2	lane	patrol lane 800842030 of 11466 crosses the walk or stand; it dies at never (no row owns it)
+5	49	lane	800842040	0.0	lane	patrol lane 800842040 of 11466 crosses the walk or stand; it dies at never (no row owns it)
+5	50	lane	800842030	4.4	lane	patrol lane 800842030 of 11466 crosses the walk or stand; it dies at never (no row owns it)
+5	50	lane	800842040	0.0	lane	patrol lane 800842040 of 11466 crosses the walk or stand; it dies at never (no row owns it)
