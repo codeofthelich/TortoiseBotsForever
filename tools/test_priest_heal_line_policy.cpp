@@ -1,6 +1,6 @@
 // Priest Lesser Heal suppression: only automatic selection drops Lesser
-// Heal, and only while the bot knows Heal rank 2+ and could pay for the
-// Heal cast now. Decision lives in
+// Heal, and only while the bot knows any Heal rank and could pay for the
+// cheapest known Heal rank now. Decision lives in
 // ai/playerbot/policy/class/PriestHealLinePolicy.h.
 //
 // Build: g++ -std=c++17 -Wall -Wextra tools/test_priest_heal_line_policy.cpp -o /tmp/test_priest_heal_line
@@ -59,7 +59,10 @@ int main()
         // Top cost is irrelevant when the cheapest rank is payable.
         CHECK(PriestSuppressLesserHeal(true, PriestProbedHealAffordable(rank1, 160)) &&
             !PriestProbedHealAffordable(rank4, 160));
-        // No Heal rank 2+ learned: not suppressed whatever the mana.
+        // Rank 1 alone (level 16-21) is the proper heal too: Lesser Heal is
+        // suppressed as soon as the cheapest Heal rank is payable.
+        CHECK(PriestSuppressLesserHeal(true, PriestProbedHealAffordable(rank1, 155)));
+        // No Heal rank learned: not suppressed whatever the mana.
         CHECK(!PriestSuppressLesserHeal(false, PriestProbedHealAffordable(rank1, 5000)));
     }
 

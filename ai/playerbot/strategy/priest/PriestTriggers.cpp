@@ -25,7 +25,10 @@ bool TankRenewTrigger::IsActive()
     if (sServerFacade.GetDistance2d(bot, tank) > ai->GetRange("heal") || !sServerFacade.IsWithinLOSInMap(bot, tank))
         return false;
 
-    return HealTopUpAllowedFor(ai, bot, tank);
+    // Out of combat, the tank's Renew is a top-up like the almost-full band:
+    // a low-mana healer finishes its drink first instead of standing up for
+    // the HoT (HealerRestPolicy.h).
+    return HealTopUpAllowedFor(ai, bot, tank) && !HealerRestDefersTopUp(ai);
 }
 
 bool PrayerOfMendingTrigger::IsActive()
