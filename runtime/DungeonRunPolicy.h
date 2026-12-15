@@ -702,6 +702,7 @@ constexpr std::uint32_t kHakkarBerserkSpell = 27680;
 constexpr std::uint32_t kHakkarBerserkSoonMs = 540000;
 constexpr std::uint32_t kCeilingQuietMs = 5000; // a ceiling pause whose party stays out of combat this long goes on by itself
 constexpr std::uint32_t kLeadBackSettleMs = 5000; // a lead bot back on the plan's map this long resumes its off-map pause
+constexpr std::uint32_t kLeadFloorBackSettleMs = 3000; // a lead bot back in its floor band this long clears its off-floor pause
 constexpr std::uint32_t kPlayerHoldBackSettleMs = 5000; // a player back with the party this long resumes his hold pause
 constexpr std::uint32_t kStaleCombatGraceMs = 20000; // a combat flag with nothing hostile engaged is waited out this long in all of one fight, then the fight ceiling runs again
 constexpr std::uint32_t kDeadFightDropMs = 30000;  // a bot in combat that fights nothing (no hp lost on either side) this long drops the flag (DeadFightTick)
@@ -3131,8 +3132,10 @@ struct Run
     // kLeadOffFloorPauseMs a gather that no summon can end pauses instead of starting its clock over.
     std::uint32_t leadOffFloorMs = 0;
     // The pause for the off-floor cap (PauseLeadOffFloor): while paused the glue re-reads the lead bot's z and floor
-    // and clears the pause by itself once the lead stands back within the floor band.
+    // and clears the pause by itself once the lead stands back within the floor band, for kLeadFloorBackSettleMs in a
+    // row (leadFloorBackMs).
     bool leadOffFloorPaused = false;
+    std::uint32_t leadFloorBackMs = 0;
     // A summon was refused this tick because the lead bot is off the floor (SummonLeadFloorOk): the tick's end pauses
     // the run once leadOffFloorMs reaches kLeadOffFloorPauseMs, whichever summon site was refused (LeadOffFloorPauseTick).
     bool summonRefusedOffFloor = false;
@@ -6138,6 +6141,7 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
     r.leadOffMapPaused = false; // PauseLeadOffMap sets it after
     r.leadBackMs = 0;
     r.leadOffFloorPaused = false; // PauseLeadOffFloor sets it after
+    r.leadFloorBackMs = 0;
     r.playerHoldPaused = false; // PausePlayerHold sets it after
     r.playerHoldBackMs = 0;
     r.resumesByItself = false; // PauseLeadOffMap and the other pauses that go on by themselves set it
@@ -10555,6 +10559,7 @@ TB_RUN_FN bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.ceilingQuietMs = 0;
     r.leadOffMapPaused = false;
     r.leadOffFloorPaused = false;
+    r.leadFloorBackMs = 0;
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
     r.doorPaused = false;
@@ -10835,6 +10840,7 @@ TB_RUN_FN bool Skip(Run& r)
     r.ceilingQuietMs = 0;
     r.leadOffMapPaused = false;
     r.leadOffFloorPaused = false;
+    r.leadFloorBackMs = 0;
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
     // The back-off pause's deaths and rounds belong to the pack this skip leaves out. Kept, a next step inside the
@@ -10894,14 +10900,22 @@ TB_RUN_FN bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint
 }
 
 // The off-floor pause's own way on: the glue re-reads the lead bot's z and floor on every paused tick and passes that
-// live read here. An alive lead bot in the world, back within the floor band (not off the floor, its floor read
-// valid), clears the pause by itself; a player's pause never does. Once per pause.
+// live read here. An alive lead bot in the world has to stay back within the floor band (not off the floor, its
+// floor read valid) for kLeadFloorBackSettleMs in a row: a hovering or bobbing lead that only touches the band does
+// not clear the pause and restart the 30 s clock, and leaving the band resets the accumulator. A player's pause
+// never does.
 TB_RUN_FN bool LeadOffFloorBackWhilePaused(Run& r, bool inWorld, bool leadAlive, bool offFloor, bool floorUnread,
-    float leadZ, float leadFloorZ)
+    float leadZ, float leadFloorZ, std::uint32_t dt)
 {
     if (r.state != State::Paused || !r.leadOffFloorPaused || PausedByPlayer(r))
         return false;
     if (!inWorld || !leadAlive || floorUnread || offFloor)
+    {
+        r.leadFloorBackMs = 0;
+        return false;
+    }
+    r.leadFloorBackMs += dt;
+    if (r.leadFloorBackMs < kLeadFloorBackSettleMs)
         return false;
     if (!Resume(r, ResumeKind::Automatic))
         return false;

@@ -104,10 +104,14 @@ class OffFloorRescueWiring(unittest.TestCase):
         fn = body_of(self.facts, "LeadFloorNow ReadLeadFloorNow(Player* lead)")
         self.assertIn("out.z = lead->GetPositionZ();", fn)
         self.assertIn("fx::JudgeLeadGround(out.z, g)", fn)
-        self.assertIn("Resume(r, ResumeKind::Automatic)", body_of(self.policy, "TB_RUN_FN bool LeadOffFloorBackWhilePaused("))
-        self.assertIn("the off-floor pause cleared", body_of(self.policy, "TB_RUN_FN bool LeadOffFloorBackWhilePaused("))
-        self.assertIn("if (!inWorld || !leadAlive || floorUnread || offFloor)", body_of(self.policy,
-            "TB_RUN_FN bool LeadOffFloorBackWhilePaused("))
+        off_floor = body_of(self.policy, "TB_RUN_FN bool LeadOffFloorBackWhilePaused(")
+        self.assertIn("Resume(r, ResumeKind::Automatic)", off_floor)
+        self.assertIn("the off-floor pause cleared", off_floor)
+        self.assertIn("if (!inWorld || !leadAlive || floorUnread || offFloor)", off_floor)
+        self.assertIn("r.leadFloorBackMs += dt;", off_floor)
+        self.assertIn("r.leadFloorBackMs < kLeadFloorBackSettleMs", off_floor)
+        self.assertIn("r.leadFloorBackMs = 0;", off_floor)
+        self.assertIn("now.z, now.floorZ, dt", self.run_cpp)
 
 
 if __name__ == "__main__":

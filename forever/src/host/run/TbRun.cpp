@@ -2197,7 +2197,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
         {
             LeadFloorNow const now = ReadLeadFloorNow(lead);
             if (DungeonRun::LeadOffFloorBackWhilePaused(run, now.inWorld, now.alive, now.offFloor, now.floorUnread,
-                    now.z, now.floorZ))
+                    now.z, now.floorZ, dt))
                 BaselineOrders(rec);
         }
         else if (DungeonRun::RenamePauseToLeadOffMap(run, lead != nullptr, lead && lead->IsInWorld(),

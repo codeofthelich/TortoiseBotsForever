@@ -46029,6 +46029,17 @@ static void TestLeadOffFloorPauseIgnoresADeadLeadAndClearsOnTheFloor()
         }
         CHECK(r.note.find("the lead bot is off the floor") == std::string::npos);
         CHECK(!r.leadOffFloorPaused);
+        // The same loop with an ALIVE lead off the floor does pause for it.
+        Run aliveRun = Start(&plan);
+        Facts aliveOff = offFloor(true, true);
+        std::uint32_t aliveTicks = 0;
+        while (aliveRun.state == State::Running && aliveTicks < 4 * kLeadOffFloorPauseMs / kTickMs)
+        {
+            Tick(aliveRun, aliveOff, kTickMs);
+            ++aliveTicks;
+        }
+        CHECK(aliveRun.state == State::Paused);
+        CHECK(aliveRun.note == "the lead bot is off the floor (90.0 vs floor 77.7)");
         // A lead death resets a clock that had been running.
         Run reset = Start(&plan);
         reset.leadOffFloorMs = 20000;
@@ -46056,32 +46067,45 @@ static void TestLeadOffFloorPauseIgnoresADeadLeadAndClearsOnTheFloor()
         CHECK(r.state == State::Paused && r.leadOffFloorPaused && r.resumesByItself);
         CHECK(r.note == "the lead bot is off the floor (90.0 vs floor 77.7)");
         // Still off the floor, a dead lead, an unread floor or a lead out of the world: the pause stands.
-        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, true, false, 90.0f, 77.68f));
-        CHECK(!LeadOffFloorBackWhilePaused(r, true, false, false, false, 11.4f, 11.2f));
-        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, true, 11.4f, 11.2f));
-        CHECK(!LeadOffFloorBackWhilePaused(r, false, true, false, false, 11.4f, 11.2f));
-        CHECK(r.state == State::Paused && r.leadOffFloorPaused);
-        // Alive and back within the floor band (the tank revived at z 11.4, floor 11.2): the pause clears by itself.
-        CHECK(LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f));
-        CHECK(r.state == State::Running && !r.leadOffFloorPaused && !r.resumesByItself && r.regroup);
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, true, false, 90.0f, 77.68f, kTickMs));
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, false, false, false, 11.4f, 11.2f, kTickMs));
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, true, 11.4f, 11.2f, kTickMs));
+        CHECK(!LeadOffFloorBackWhilePaused(r, false, true, false, false, 11.4f, 11.2f, kTickMs));
+        CHECK(r.state == State::Paused && r.leadOffFloorPaused && r.leadFloorBackMs == 0);
+        // One tick in the floor band is not enough: the pause needs kLeadFloorBackSettleMs steady.
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f, kTickMs));
+        CHECK(r.state == State::Paused && r.leadOffFloorPaused && r.leadFloorBackMs == kTickMs);
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f, kTickMs));
+        CHECK(r.state == State::Paused && r.leadFloorBackMs == 2 * kTickMs);
+        // Leaving the band at 2 s keeps the pause and resets the accumulator.
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, true, false, 90.0f, 77.68f, kTickMs));
+        CHECK(r.state == State::Paused && r.leadOffFloorPaused && r.leadFloorBackMs == 0);
+        // Alive and back within the floor band (the tank revived at z 11.4, floor 11.2) for 3 s in a row: it clears.
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f, kTickMs));
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f, kTickMs));
+        CHECK(r.state == State::Paused && r.leadFloorBackMs == 2 * kTickMs);
+        CHECK(LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f, kTickMs));
+        CHECK(r.state == State::Running && !r.leadOffFloorPaused && r.leadFloorBackMs == 0 && !r.resumesByItself && r.regroup);
         CHECK(r.note == "the lead bot is back on its floor (11.4 vs floor 11.2): the off-floor pause cleared (going on by itself)");
-        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f));
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f, kTickMs));
         // A player's pause never self-resumes, and clears the off-floor mark.
         Run p = Start(&plan);
         PauseLeadOffFloor(p, alive);
         PausePlayer(p, "player order (stay): .bot run resume to go on");
-        CHECK(!p.leadOffFloorPaused);
-        CHECK(!LeadOffFloorBackWhilePaused(p, true, true, false, false, 11.4f, 11.2f));
+        CHECK(!p.leadOffFloorPaused && p.leadFloorBackMs == 0);
+        CHECK(!LeadOffFloorBackWhilePaused(p, true, true, false, false, 11.4f, 11.2f, kTickMs));
         CHECK(p.state == State::Paused);
         // A manual resume and a skip clear the mark as well.
         Run m = Start(&plan);
         PauseLeadOffFloor(m, alive);
-        CHECK(m.leadOffFloorPaused && Resume(m) && !m.leadOffFloorPaused);
-        CHECK(!LeadOffFloorBackWhilePaused(m, true, true, false, false, 11.4f, 11.2f));
+        m.leadFloorBackMs = kLeadFloorBackSettleMs;
+        CHECK(m.leadOffFloorPaused && Resume(m) && !m.leadOffFloorPaused && m.leadFloorBackMs == 0);
+        CHECK(!LeadOffFloorBackWhilePaused(m, true, true, false, false, 11.4f, 11.2f, kTickMs));
         Run k = Start(&plan);
         PauseLeadOffFloor(k, alive);
-        CHECK(k.leadOffFloorPaused && Skip(k) && !k.leadOffFloorPaused && k.step == 1);
-        CHECK(!LeadOffFloorBackWhilePaused(k, true, true, false, false, 11.4f, 11.2f));
+        k.leadFloorBackMs = kLeadFloorBackSettleMs;
+        CHECK(k.leadOffFloorPaused && Skip(k) && !k.leadOffFloorPaused && k.leadFloorBackMs == 0 && k.step == 1);
+        CHECK(!LeadOffFloorBackWhilePaused(k, true, true, false, false, 11.4f, 11.2f, kTickMs));
     }
 }
 

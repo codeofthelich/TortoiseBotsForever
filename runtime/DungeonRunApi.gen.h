@@ -107,7 +107,7 @@ bool BackOffSkipAllowed(const Run& r);
 bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint32_t dt);
 
 bool LeadOffFloorBackWhilePaused(Run& r, bool inWorld, bool leadAlive, bool offFloor, bool floorUnread,
-    float leadZ, float leadFloorZ);
+    float leadZ, float leadFloorZ, std::uint32_t dt);
 
 void PauseLeadOffMap(Run& r, unsigned planMap);
 
