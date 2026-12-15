@@ -30,6 +30,10 @@ namespace ai
         Unit* FindPartyMember(FindPlayerPredicate &predicate, bool ignoreOutOfGroup = false, bool ignoreTanks = false);
         Unit* FindPartyMember(std::list<Player*>* party, FindPlayerPredicate &predicate, bool ignoreTanks, Unit*& outOfSight);
         bool Check(Unit* player);
+
+        // Whether a search also offers each member's pet. Buff searches turn it off: the Forever core lands no party
+        // buff on a pet (a blessing cast on one leaves no aura), so a bot that offered pets recast forever.
+        bool includePets = true;
 	};
 }
 

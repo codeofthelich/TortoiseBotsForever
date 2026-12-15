@@ -42,7 +42,7 @@ Unit* PartyMemberValue::FindPartyMember(std::list<Player*>* party, FindPlayerPre
                 outOfSight = player;
         }
 
-        Pet* pet = player->GetPet();
+        Pet* pet = includePets ? player->GetPet() : nullptr;
         if (pet && Check(pet) && predicate.Check(pet))
         {
             if (sServerFacade.IsWithinLOSInMap(bot, pet))
