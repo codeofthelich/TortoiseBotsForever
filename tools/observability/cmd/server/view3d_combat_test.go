@@ -183,3 +183,40 @@ func TestResolveView3DHitSides(t *testing.T) {
 		t.Fatalf("out=%+v in=%+v heal=%+v", out, in, heal)
 	}
 }
+
+// Without the module's combat window the meters come from the frame's own hit events of the last 10 s.
+func TestView3DMetersFromEvents(t *testing.T) {
+	frame := model.View3DFrame{Units: []model.View3DUnit{{ID: "1", Name: "Tank", Kind: "party"}, {ID: "2", Name: "Priest", Kind: "agent"},
+		{ID: "900", Name: "Worg", Kind: "hostile"}},
+		Events: []model.View3DEvent{
+			{T: 1000, Kind: "damage", Src: "1", Dst: "900", Amount: 999},  // older than the window
+			{T: 20000, Kind: "damage", Src: "1", Dst: "900", Amount: 300}, // counted
+			{T: 25000, Kind: "damage", Src: "900", Dst: "1", Amount: 50},  // taken, not done
+			{T: 30000, Kind: "heal", Src: "2", Dst: "1", Amount: 200},
+		}}
+	meters, win := view3DMetersFromEvents(&frame, 10)
+	if win != 10 || len(meters) != 2 {
+		t.Fatalf("meters = %+v (window %d)", meters, win)
+	}
+	for _, m := range meters {
+		if (m.ID == "1" && m.DPS != 30) || (m.ID == "2" && m.HPS != 20) {
+			t.Fatalf("meters = %+v", meters)
+		}
+	}
+	if frame.Units[0].DPS != 30 {
+		t.Fatalf("unit dps = %v", frame.Units[0].DPS)
+	}
+}
+
+// A creature's target given as a player's whole key becomes the player's frame id; a slug becomes a title.
+func TestResolveView3DTargets(t *testing.T) {
+	frame := model.View3DFrame{Units: []model.View3DUnit{{ID: "4998", Kind: "party"},
+		{ID: "8796093022294", Kind: "hostile", Target: "2199023260550", CastInfo: &model.View3DCast{Target: "2199023260550"}}}}
+	resolveView3DTargets(&frame)
+	if frame.Units[1].Target != "4998" || frame.Units[1].CastInfo.Target != "4998" {
+		t.Fatalf("target = %q / %q", frame.Units[1].Target, frame.Units[1].CastInfo.Target)
+	}
+	if got := view3DPrettyName("razorclaw_the_butcher"); got != "Razorclaw the Butcher" {
+		t.Fatalf("pretty = %q", got)
+	}
+}

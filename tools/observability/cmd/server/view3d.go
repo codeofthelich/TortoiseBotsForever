@@ -129,6 +129,7 @@ func view3DLiveHandler(store *state.Store, live view3DLiveSource) http.HandlerFu
 		commanders := store.Commanders()
 		applyView3DCommanderData(&frame, commanders)
 		applyView3DCombat(&frame, commanders, live)
+		resolveView3DTargets(&frame)
 		focusGuid, _ := strconv.ParseUint(frame.Focus, 10, 32)
 		frame.Agent = view3DLiveID(mapID, instance, uint32(focusGuid))
 		if frame.State != "live" {
@@ -397,6 +398,41 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 	}
 	frame.Total += len(add)
 	frame.Shown = len(frame.Units)
+}
+
+// resolveView3DTargets turns a creature's target key into the id of the unit the frame draws: the module names a
+// player by its whole key (a high type part above the low 32 bits) while the frame names him by his guid, so a key
+// that is not a frame id is looked up by its low 32 bits among the players and bots shown.
+func resolveView3DTargets(frame *model.View3DFrame) {
+	ids := make(map[string]bool, len(frame.Units))
+	players := make(map[uint64]string)
+	for _, u := range frame.Units {
+		ids[u.ID] = true
+		if u.Kind == "agent" || u.Kind == "party" {
+			if g, err := strconv.ParseUint(u.ID, 10, 64); err == nil {
+				players[g] = u.ID
+			}
+		}
+	}
+	fix := func(t string) string {
+		if t == "" || ids[t] {
+			return t
+		}
+		key, err := strconv.ParseUint(t, 10, 64)
+		if err != nil {
+			return t
+		}
+		if id, ok := players[key&0xffffffff]; ok {
+			return id
+		}
+		return t
+	}
+	for i := range frame.Units {
+		frame.Units[i].Target = fix(frame.Units[i].Target)
+		if c := frame.Units[i].CastInfo; c != nil {
+			c.Target = fix(c.Target)
+		}
+	}
 }
 
 // view3DRun copies the dungeon run of the binding the frame shows: the plan, the current step and the next steps with

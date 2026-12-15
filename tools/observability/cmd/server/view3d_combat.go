@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strconv"
+	"strings"
 
 	"tortoise-observability/internal/combat"
 	"tortoise-observability/internal/model"
@@ -224,7 +225,7 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 			fight.Name = delta.Summary.BossName
 		}
 		if fight.Name == "" && delta.Summary.Leg != "" {
-			fight.Name = delta.Summary.Leg
+			fight.Name = view3DPrettyName(delta.Summary.Leg)
 		}
 		if frame.Fight == nil {
 			frame.Fight = fight
@@ -244,6 +245,9 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 			}
 		}
 	}
+	if len(meters) == 0 {
+		meters, window = view3DMetersFromEvents(frame, view3DMeterWindowS)
+	}
 	if len(meters) > 0 {
 		sort.SliceStable(meters, func(i, j int) bool {
 			return meters[i].DPS+meters[i].HPS > meters[j].DPS+meters[j].HPS
@@ -251,6 +255,72 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		frame.Meters = &model.View3DMeters{WindowS: window, Units: meters}
 	}
 	sort.SliceStable(frame.Events, func(i, j int) bool { return frame.Events[i].T < frame.Events[j].T })
+}
+
+// view3DMeterWindowS is the window of the meters the view derives from the hit events when the module's combat window
+// is absent (between two of its reports, or an older module): the same 10 s the module's window has by default.
+const view3DMeterWindowS = 10
+
+// view3DMetersFromEvents sums the damage and the healing each party member did in the last windowS seconds of the
+// frame's events (counted back from the newest one), as per-second rates.
+func view3DMetersFromEvents(frame *model.View3DFrame, windowS uint32) ([]model.View3DMeterUnit, uint32) {
+	if len(frame.Events) == 0 {
+		return nil, 0
+	}
+	party := make(map[string]int)
+	for i, u := range frame.Units {
+		if u.Kind == "agent" || u.Kind == "party" {
+			party[u.ID] = i
+		}
+	}
+	newest := int64(0)
+	for _, ev := range frame.Events {
+		if ev.T > newest {
+			newest = ev.T
+		}
+	}
+	from := newest - int64(windowS)*1000
+	dmg, heal := make(map[string]float64), make(map[string]float64)
+	for _, ev := range frame.Events {
+		if ev.T < from {
+			continue
+		}
+		if _, ok := party[ev.Src]; !ok {
+			continue
+		}
+		switch ev.Kind {
+		case "damage":
+			if _, friendly := party[ev.Dst]; !friendly {
+				dmg[ev.Src] += float64(ev.Amount)
+			}
+		case "heal":
+			heal[ev.Src] += float64(ev.Amount)
+		}
+	}
+	var out []model.View3DMeterUnit
+	for id, i := range party {
+		d, h := dmg[id], heal[id]
+		if d == 0 && h == 0 {
+			continue
+		}
+		u := frame.Units[i]
+		out = append(out, model.View3DMeterUnit{ID: id, Name: u.Name, Class: u.Class, Role: u.Role,
+			DPS: d / float64(windowS), HPS: h / float64(windowS)})
+		frame.Units[i].DPS, frame.Units[i].HPS = d/float64(windowS), h/float64(windowS)
+	}
+	return out, windowS
+}
+
+// view3DPrettyName turns a plan's slug (razorclaw_the_butcher) into a title (Razorclaw the Butcher).
+func view3DPrettyName(slug string) string {
+	words := strings.Fields(strings.ReplaceAll(slug, "_", " "))
+	for i, w := range words {
+		if i > 0 && (w == "the" || w == "of" || w == "and") {
+			continue
+		}
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	return strings.Join(words, " ")
 }
 
 // resolveView3DHitSides puts the frame's ids on a damage or heal event: a member side keeps the player guid, the other
