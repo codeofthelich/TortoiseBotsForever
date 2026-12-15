@@ -134,7 +134,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         late = body(RUN_ORDERS, "void TakeLateFailures(RunRec& rec,")
         self.assertIn("standHoldLastWalk", late)
         self.assertIn("h3::OrderOutcome(", late)
-        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)\n{")
         self.assertNotIn("standHoldLastWalk", cleared)
         # a step change drops the hold but not its last walk: that walk may still be queued, and its late drop must settle as the stand's
         step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
@@ -196,7 +196,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
     def test_every_recall_field_is_cleared_on_hold_clear_and_step_reset(self):
         fields = ("standHoldRecallMs", "standHoldRecallName", "standHoldRecallWalkMs", "standHoldRecallAwayYd",
             "standHoldRecallCount", "standHoldRecallOrder", "standHoldRecallWhy", "standHoldRecallSentWalk")
-        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)\n{")
         step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
         for f in fields:
             self.assertIn(f, cleared)
