@@ -85990,9 +85990,12 @@ static void TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers()
     std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
     auto checkNotBrought = [&](float z, bool inWater, bool pointWet, float floorZ) {
         Facts f = Party(0);
-        f.pointLiquidSurfaceZ = [](float, float, float) { return -56.5f; };
-        f.pointLiquid = [pointWet](float, float, float) { return pointWet; };
-        f.pointFloorZ = [floorZ](float, float, float) { return floorZ; };
+        f.pointLiquidSurfaceZ = [](float x, float, float) {
+            return x >= 100.0f ? -56.5f : std::numeric_limits<float>::quiet_NaN();
+        };
+        f.pointLiquid = [pointWet](float x, float, float) { return x >= 100.0f && pointWet; };
+        f.pointSwimWater = [pointWet](float x, float, float) { return x >= 100.0f && pointWet; };
+        f.pointFloorZ = [floorZ](float x, float, float) { return x >= 100.0f ? floorZ : 0.0f; };
         MemberFact mag = Mem("Bfmag", 128.0f);
         mag.x = 128.0f;
         mag.y = 4.0f;
@@ -86013,9 +86016,14 @@ static void TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers()
     checkNotBrought(-57.5f, true, true, -57.5f);
     // Swimming in deep water (floor more than kWaterBandYd below the surface): brought at once.
     Facts deep = Party(0);
-    deep.pointLiquidSurfaceZ = [](float, float, float) { return -56.5f; };
-    deep.pointLiquid = [](float, float, float) { return true; };
-    deep.pointFloorZ = [](float, float, float) { return std::numeric_limits<float>::quiet_NaN(); };
+    deep.pointLiquidSurfaceZ = [](float x, float, float) {
+        return x >= 100.0f ? -56.5f : std::numeric_limits<float>::quiet_NaN();
+    };
+    deep.pointLiquid = [](float x, float, float) { return x >= 100.0f; };
+    deep.pointSwimWater = [](float x, float, float) { return x >= 100.0f; };
+    deep.pointFloorZ = [](float x, float, float) {
+        return x >= 100.0f ? std::numeric_limits<float>::quiet_NaN() : 0.0f;
+    };
     MemberFact swimmer = Mem("Bfmag", 128.0f);
     swimmer.x = 128.0f;
     swimmer.y = 4.0f;
