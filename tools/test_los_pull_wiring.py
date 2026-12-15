@@ -217,7 +217,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
     def test_a_late_settlement_of_the_sight_move_is_no_pause(self):
         self.assertIn("losMoveOrder", POLICY)
-        refused = body(POLICY, "TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)")
+        refused = body(POLICY, "TB_RUN_FN void OrderRefused(Run& r, const std::string& sent, const std::string& answer, const Facts* facts = nullptr)")
         i = refused.index("if (!r.losMoveOrder.empty() && order == r.losMoveOrder)")
         self.assertIn("return;", refused[i:i + 250])
         go = refused.index("r.losPhase == LosPullPhase::Go && !r.losOrder.empty()")

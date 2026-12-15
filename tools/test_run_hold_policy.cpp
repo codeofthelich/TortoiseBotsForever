@@ -51,6 +51,10 @@ int main()
     CHECK(RunHoldLiftedInFight(true, true, true, false));
     CHECK(!RunHoldLiftedInFight(true, false, true, false));
     CHECK(!RunHoldLiftedInFight(false, true, true, false));
+    // A fight-back member retreat still owing the fight point keeps its combat `stay` through the lift as well.
+    CHECK(!RunHoldLiftedInFight(true, true, true, false, true));
+    CHECK(RunHoldLiftedInFight(true, true, true, false, false));
+    CHECK(!RunHoldLiftedInFight(true, false, true, false, true));
 
     // A run lead answers a pack on its party even while a mob has not put it on its threat list yet: its hold lifts out of the fight
     // (a paused run counts as live for this rule).

@@ -146,7 +146,7 @@ bool WipeSkip(const Run& r);
 
 bool WipeSkip(const Run& r);
 
-void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr);
+void OrderRefused(Run& r, const std::string& sent, const std::string& answer, const Facts* facts = nullptr);
 
 const PlanStep* EventHoldAhead(const Run& r);
 
@@ -191,7 +191,15 @@ std::uint32_t StandHoldWalkToken(const Run& r);
 
 bool StandHoldWalkLive(const Run& r, std::uint32_t token);
 
+bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
+
+bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z);
+
 ai::StandPullLeash StandLeashFor(const Run& r);
+
+bool StandLeashFightBack(const Run& r);
+
+bool StandLeashTankOnStandSide(const Run& r, float x, float y, float z);
 
 ai::StandChaseVeto StandChaseVetoFor(const Run& r);
 
@@ -217,7 +225,7 @@ bool SwimLegWalk(const Run& r, const Facts& f);
 void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order,
     const std::string& what, bool skipByTele = false);
 
-bool TooFarLegWanted(const Run& r, const std::string& order, const std::string& answer);
+bool TooFarLegWanted(const Run& r, const std::string& sent, const std::string& answer);
 
 bool TooFarLegRepeats(const Run& r, float lx, float ly, float lz);
 

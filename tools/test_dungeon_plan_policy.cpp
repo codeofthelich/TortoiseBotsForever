@@ -873,6 +873,28 @@ static void TestStandPullFlagOnBossAndPull()
     CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
 }
 
+// fu: kPlanFlagStandPullFightBack (67108864): only a pull row that is also a stand pull; the flag alone, a move row and
+// a boss row are refused.
+static void TestStandPullFightBackFlag()
+{
+    CHECK(kPlanFlagStandPullFightBack == 67108864);
+    PlanStep pull = Step(0, 40, PlanStepKind::Pull);
+    pull.entries = {20134821};
+    pull.flags = kPlanFlagStandPull | kPlanFlagStandPullFightBack;
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None);
+    pull.flags = kPlanFlagStandPull | kPlanFlagStandPullNoWalk | kPlanFlagStandPullFightBack;
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None);
+    pull.flags = kPlanFlagStandPullFightBack; // no stand pull
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::BadParam);
+    PlanStep move = Step(0, 41, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags = kPlanFlagStandPullFightBack;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
+    PlanStep boss = Step(0, 42, PlanStepKind::Boss);
+    boss.entry = 7228;
+    boss.flags = kPlanFlagStandPull | kPlanFlagStandPullFightBack;
+    CHECK(NormalizePlanStep(boss) == PlanStepRefusal::BadParam);
+}
+
 // ai::kPlanFlagNoSkip (262144): a boss row that must not be waived (its death gates a door or an event); any other
 // kind is refused, and so is a row carrying both it and the old skip flag.
 static void TestNoSkipFlagOnBossRowsOnly()
@@ -1401,6 +1423,7 @@ int main()
     TestProofCreatureFlagOnlyOnOpenProof();
     TestPlainOpenUnchanged();
     TestStandPullFlagOnBossAndPull();
+    TestStandPullFightBackFlag();
     TestNoSkipFlagOnBossRowsOnly();
     TestGatedBossesAreNeverWaivedByDefault();
     TestRequiredBossEntryIsNeverWaived();
