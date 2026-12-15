@@ -859,6 +859,15 @@ TortoiseBots.Pool.Enable = 1
 TortoiseBots.Pool.CreatePerMinute = 30
 
 #
+#    TortoiseBots.Pool.RecoverMissingRegistry
+#        Description: Before startup refill, recover verified local bots when both registry tables are empty.
+#                     0 skips recovery and allows normal refill, which may create replacements for surviving bots.
+#        Default:     1
+#
+
+TortoiseBots.Pool.RecoverMissingRegistry = 1
+
+#
 #    TortoiseBots.Pool.Reset
 #        Description: Rebuild the pool on world startup: delete every ready pool character one per tick, then refill to
 #                     MaxCharacters. `off` (the default) never resets. `once:<token>` resets on the next startup only while
@@ -1194,7 +1203,7 @@ TortoiseBots.Run.RestCapExtend = 1
 #
 #    TortoiseBots.Run.PatrolWaitSec
 #        Description: How long a pull step waits for a hostile patrol of its entries that stands outside its radius, in
-#                     seconds (5-600). A shorter timeout_s on the row still caps it, and so does the PatrolWaitCapSec
+#                     seconds (5-600). A shorter authored timeout_s on the row still caps it, and so does the PatrolWaitCapSec
 #                     ceiling. Re-read by .reload config; a running run uses the new value on its next tick.
 #        Default:     60
 #
@@ -1213,9 +1222,9 @@ TortoiseBots.Run.PatrolLapSec = 90
 
 #
 #    TortoiseBots.Run.PatrolWaitCapSec
-#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait or stand pull holds past it,
-#                     and at it every wait there is expired. Re-read by .reload config; a running run uses the new value on
-#                     its next tick.
+#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait, stand pull or patroller hold
+#                     goes past it, and at it every wait there is expired. Re-read by .reload config; a running run uses the
+#                     new value on its next tick, a lower value ends a wait that is already running.
 #        Default:     1800
 #
 

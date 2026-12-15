@@ -104,10 +104,28 @@ class PlainFallbackKey(unittest.TestCase):
         self.assertIn("sf.plainFallback = f.standPullPlainFallback;", facts)
         self.assertIn("sf.noWalk = StandPullNoWalk(s);", facts)
         self.assertIn("sf.resumed = r.standPullNoWalkAsked;", facts)
+        # The release's clear-path fact is handed in at this site too ...
+        self.assertIn("sf.blockerNearPath = otherNearPath;", facts)
+        # ... and at the static-unit hold (the units left to the plain pull).
+        held = block(policy, "StandPullWaitFacts sf;\n        sf.sight = StandPullSight::InSight", "StandPullDecision const decision")
+        self.assertIn("sf.blockerNearPath = otherNearPath;", held)
+        # The blocker scan reports ANY patrol on the pull's way or by the step-off point, not only the one it returns,
+        # and the one it returns is ranked: the pull's way first, then the step-off point, then the nearest (the wait and
+        # the pause name the patrol on the way).
+        scan = block(policy, "inline const UnitFact* StandPullOtherPatrol(", "// The gate's automatic plain release read the pull's way")
+        self.assertIn("if (nearPath || nearStepOff)", scan)
+        self.assertIn("anyNearPath = true;", scan)
+        self.assertLess(scan.index("anyNearPath = true;"), scan.index("int const rank = nearPath ? 3"))
+        # The gate's own plain release is read again at the dispatch, never a pull into another patrol.
+        self.assertIn("if (StandPullPlainHoldTick(r, f, *pick))", policy)
+        # A bounded blocker's hold is one obstacle, one clock (the row's other-patrol time), and the release waits for the
+        # clear path: the decision reads both facts.
+        decide = block(policy, "inline StandPullDecision DecideStandPull(", "// ... and where a wait of")
+        self.assertIn("bool const blockerDone = f.otherMs >= f.blockerWaitMs;", decide)
+        self.assertIn("if (!f.blockerNearPath || f.resumed)", decide)
         gate = block(policy, "case StandPullVerdict::Pause:", "case StandPullVerdict::Wait:")
         self.assertIn("StandPullNoWalk(s)", gate)
         self.assertIn("MarkStandPullSpent(r);", gate)
-        decide = block(policy, "inline StandPullDecision DecideStandPull(", "// ... and where a wait of")
         self.assertIn("bool const pauses = f.noWalk || (!f.plainFallback && !f.walksNoPatrol);", decide)
 
 

@@ -41,6 +41,7 @@ TortoiseBots.Enable = 1
 TortoiseBots.Pool.Enable = 1
 TortoiseBots.Pool.TargetOnline = 20
 TortoiseBots.Pool.CreatePerMinute = 30
+TortoiseBots.Pool.RecoverMissingRegistry = 1
 TortoiseBots.Pool.MaxCharacters = 50
 TortoiseBots.Pool.GearOnCreate = 1
 ```
@@ -156,6 +157,10 @@ A creation the reconciliation cannot finish is marked `failed` and kept. It is n
 ## Resetting the pool
 
 A reset deletes every **ready** pool character, one per world tick, then refills to `TortoiseBots.Pool.MaxCharacters`. It is opt-in and runs **only during world startup**. `.reload config` never starts one, and there is no live reset command.
+
+When both registry tables are empty, startup refill first tries to recover existing pool bots. It checks account identity and the original registration stamp, ignores deleted characters and skips claimed bots or accounts without exactly one active offline character on this realm. The log identifies skipped accounts by ID. An unverified identity, stamp mismatch or database failure stops refill. All recovered pairs are saved in one transaction.
+
+Leave `TortoiseBots.Pool.RecoverMissingRegistry = 1` enabled unless you have checked the surviving accounts. Setting it to `0` bypasses recovery on startup. Normal refill can then create replacements even if bots survived.
 
 A restart in the middle of the refill does not lose it. If the world restarts while the refill is still creating characters, the next start reads the generation as applied (so it runs no reset), finds the pool short of `TortoiseBots.Pool.TargetOnline`, and starts a creation job automatically, once. Its size is the same cap-filling one the reset's rebuild uses (bounded by `TortoiseBots.Pool.MaxCharacters`), so the pool ends where the interrupted reset would have left it. It does nothing when a reset is running or failed, when the pool or creation is off, or when the pool already holds enough characters for the target.
 

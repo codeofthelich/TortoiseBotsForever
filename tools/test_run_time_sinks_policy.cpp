@@ -1008,6 +1008,8 @@ static void TestRestLinesFollowTheNextFight()
     small.steps = {Pull(0, 0, 1), Move(30, 0), Pull(60, 0, 2)};
     DungeonPlan boss;
     boss.steps = {Pull(0, 0, 1), Move(30, 0), Boss(60, 3)};
+    DungeonPlan walk;
+    walk.steps = {Pull(0, 0, 1), Move(30, 0), Move(60, 0)};
     // 70 % health: within the budget of a small pull, no rest (the old lines rested under 80 %).
     Run a = Start(&small);
     a.fighting = true;
@@ -1028,11 +1030,23 @@ static void TestRestLinesFollowTheNextFight()
     CHECK(c.phase == Phase::Rest);
     Tick(c, Health(76));
     CHECK(c.phase != Phase::Rest && !c.restLight);
-    // Healer mana: 40 % is within a small pull's budget (35), 30 % rests to 60, never only the healer while the others
-    // walk on: the order is the party's `rest`.
-    Run d = Start(&small);
-    d.fighting = true;
-    CHECK(AfterFight(d, Health(100, 40)) != "rest");
+    // A pull's healer mana line (kPullHealerManaRestPct): a healer at 46 % rests before the next pull, past the light
+    // 35 % line, and the rest ends at the light end line (60 %). 60 % is over the line: no rest.
+    Run p46 = Start(&small);
+    p46.fighting = true;
+    CHECK(AfterFight(p46, Health(100, 46), 3) == "rest" && p46.restLight);
+    Tick(p46, Health(100, 55));
+    CHECK(p46.phase == Phase::Rest);
+    Tick(p46, Health(100, 60));
+    CHECK(p46.phase != Phase::Rest);
+    Run p60 = Start(&small);
+    p60.fighting = true;
+    CHECK(AfterFight(p60, Health(100, 60), 3) != "rest" && p60.phase != Phase::Rest);
+    // A step with only moves ahead keeps the light 35 % line: 40 % does not rest there.
+    Run m40 = Start(&walk);
+    m40.fighting = true;
+    CHECK(AfterFight(m40, Health(100, 40), 3) != "rest" && m40.phase != Phase::Rest);
+    // 30 % rests to 60, never only the healer while the others walk on: the order is the party's `rest`.
     Run e = Start(&small);
     e.fighting = true;
     CHECK(AfterFight(e, Health(100, 30)) == "rest");
@@ -1041,8 +1055,6 @@ static void TestRestLinesFollowTheNextFight()
     Tick(e, Health(100, 60));
     CHECK(e.phase != Phase::Rest);
     // Nothing but moves ahead: the light lines.
-    DungeonPlan walk;
-    walk.steps = {Pull(0, 0, 1), Move(30, 0), Move(60, 0)};
     Run w = Start(&walk);
     w.fighting = true;
     CHECK(AfterFight(w, Health(70)) != "rest");
@@ -2040,6 +2052,30 @@ static void TestWalkBackNotePrefixOnce()
     CHECK(WalkBackNote("gathering before a pull") == "walk back: gathering before a pull");
     CHECK(WalkBackNote(WalkBackNote("x")) == "walk back: x");
 }
+// TortoiseBots.Run.WalkMovingCapSec: the moving-not-nearer cap is read live, so a tuned cap stalls the same walk sooner.
+static void TestWalkMovingCapFollowsTheTuning()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(0, 0, 40)};
+    Run r = Start(&plan);
+    Facts f = Party(80, 0, 0);
+    f.seen = true;
+    CHECK(Tick(r, f) == "move 0.0 0.0 40.0");
+    RunTuning tuned;
+    tuned.walkMovingCapMs = 30000;
+    SetTuning(tuned);
+    int ticks = 0;
+    for (; ticks < 400 && r.state == State::Running; ++ticks)
+    {
+        f.leadX = (ticks / 4) % 2 ? 110.0f : 80.0f;
+        Tick(r, f);
+    }
+    SetTuning(RunTuning{});
+    CHECK(r.state == State::Paused);
+    CHECK(ticks * kTickMs >= tuned.walkMovingCapMs);
+    CHECK(ticks * kTickMs < kWalkMovingCapMs);
+}
+
 int main()
 {
     TestWipeWalkBackOnAGnomereganShapedPlan();
@@ -2061,6 +2097,7 @@ int main()
     TestMealWaitUnderTheLightLines();
     TestFightForwardPullsFromWhereTheTankStands();
     TestSpiralRampWalkIsNotStuck();
+    TestWalkMovingCapFollowsTheTuning();
     TestPathEndsShortOnlyFarFromThePoint();
     TestStuckRescueGoesToASafePoint();
     TestFightForwardNeedsTheGluesRead();
