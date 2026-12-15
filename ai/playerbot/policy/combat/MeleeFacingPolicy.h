@@ -25,9 +25,14 @@ namespace ai::melee_facing
     // the same front arc as the "facing" value (CAST_ANGLE_IN_FRONT).
     // autoAttacking means the bot's melee swing is armed on this target
     // (UNIT_STATE_MELEE_ATTACKING with the target as the bot's victim).
-    inline bool NeedsTurn(bool targetAlive, bool inMeleeRange, bool inFront, bool autoAttacking)
+    // casting covers non-melee casts and channels (the turn must never break
+    // or pre-empt a cast). The turn is an in-place forced orientation only
+    // while stopped, and not while a previous facing turn spline is running.
+    inline bool NeedsTurn(bool targetAlive, bool inMeleeRange, bool inFront,
+        bool autoAttacking, bool casting, bool stopped, bool facingTurnInProgress)
     {
-        return targetAlive && inMeleeRange && !inFront && autoAttacking;
+        return !casting && stopped && !facingTurnInProgress &&
+            targetAlive && inMeleeRange && !inFront && autoAttacking;
     }
 
     struct Throttle
