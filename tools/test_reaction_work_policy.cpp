@@ -52,6 +52,78 @@ int main()
     CHECK(!GroupFightReactionPass(true, true, false));
     CHECK(!GroupFightReactionPass(false, false, true));
 
+    // A member's pet or guardian in a real fight counts: the pet holds aggro on a hostile creature the attacker list
+    // validates (the member itself stands out of combat).
+    ControlledFightFacts petFight;
+    petFight.petOrGuardian = true;
+    petFight.inCombat = true;
+    petFight.hasVictim = true;
+    petFight.victimValidAttacker = true;
+    petFight.inSight = true;
+    CHECK(ControlledFightCandidate(petFight));
+    CHECK(ControlledFightCounts(petFight));
+
+    // Guardian-only aggro: the victim is hostile but the attacker list cannot validate it (it does not threaten the
+    // member or the member's pet), so it must not wake the party or hold its meal.
+    ControlledFightFacts guardianOnly = petFight;
+    guardianOnly.victimValidAttacker = false;
+    CHECK(ControlledFightCandidate(guardianOnly));
+    CHECK(!ControlledFightCounts(guardianOnly));
+
+    // A dueling pet fighting the opponent's pet (a unit the duel opponent controls) is not the group's fight.
+    ControlledFightFacts duelPetVsPet = petFight;
+    duelPetVsPet.ownerInDuel = true;
+    duelPetVsPet.victimIsDuelOpponentSide = true;
+    CHECK(!ControlledFightCandidate(duelPetVsPet));
+    CHECK(!ControlledFightCounts(duelPetVsPet));
+
+    // A dueling pet targeting the opposing player is a player/duel victim, never a party fight.
+    ControlledFightFacts duelPetVsPlayer = petFight;
+    duelPetVsPlayer.ownerInDuel = true;
+    duelPetVsPlayer.victimIsPlayer = true;
+    duelPetVsPlayer.victimIsDuelOpponentSide = true;
+    CHECK(!ControlledFightCandidate(duelPetVsPlayer));
+    CHECK(!ControlledFightCounts(duelPetVsPlayer));
+
+    // Passively taking hits during a duel (no victim to validate) does not count either.
+    ControlledFightFacts duelPetPassive = petFight;
+    duelPetPassive.ownerInDuel = true;
+    duelPetPassive.hasVictim = false;
+    duelPetPassive.victimValidAttacker = false;
+    CHECK(!ControlledFightCandidate(duelPetPassive));
+    CHECK(!ControlledFightCounts(duelPetPassive));
+
+    // A player or friendly victim is never a PvE party fight, in or out of a duel.
+    ControlledFightFacts friendlyVictim = petFight;
+    friendlyVictim.victimIsFriendly = true;
+    CHECK(!ControlledFightCandidate(friendlyVictim));
+    CHECK(!ControlledFightCounts(friendlyVictim));
+    ControlledFightFacts playerVictim = petFight;
+    playerVictim.victimIsPlayer = true;
+    CHECK(!ControlledFightCandidate(playerVictim));
+    CHECK(!ControlledFightCounts(playerVictim));
+
+    // A dueling member's pet fighting an unrelated hostile creature is still a real fight.
+    ControlledFightFacts duelUnrelatedMob = petFight;
+    duelUnrelatedMob.ownerInDuel = true;
+    CHECK(ControlledFightCandidate(duelUnrelatedMob));
+    CHECK(ControlledFightCounts(duelUnrelatedMob));
+
+    // The unit must still be a pet or non-totem guardian, in combat, with a victim in sight.
+    ControlledFightFacts totem = petFight;
+    totem.petOrGuardian = false;
+    CHECK(!ControlledFightCandidate(totem));
+    ControlledFightFacts outOfCombat = petFight;
+    outOfCombat.inCombat = false;
+    CHECK(!ControlledFightCandidate(outOfCombat));
+    ControlledFightFacts noVictim = petFight;
+    noVictim.hasVictim = false;
+    noVictim.victimValidAttacker = false;
+    CHECK(!ControlledFightCandidate(noVictim));
+    ControlledFightFacts farAway = petFight;
+    farAway.inSight = false;
+    CHECK(!ControlledFightCandidate(farAway));
+
     std::printf("test_reaction_work_policy: %d checks passed\n", checks);
     return 0;
 }

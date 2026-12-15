@@ -10,8 +10,9 @@ This test pins the wiring that closes that fast path:
     after the cheap scalar exits and before the boss-tactics block, calling the group walk only
     from a bot that is out of combat state and alive,
   - PlayerbotAI::IsGroupMemberNearInCombat also counts a member whose pet/guardian is in a real
-    fight (the member itself can stand out of combat while its pet holds the aggro), and still
-    skips member == bot,
+    fight (the member itself can stand out of combat while its pet holds the aggro): the victim
+    must pass AttackersValue::IsValid for the member, and duels, players and friendlies never
+    count; it still skips member == bot,
   - "combat start" is still registered in ClassStrategy::InitReactionTriggers (the reason the pass
     is needed).
 
@@ -76,13 +77,36 @@ class ReactionGroupFightWiringTest(unittest.TestCase):
         self.assertIn("ForEachControlledUnit(member", helper)
         self.assertIn("controlled->IsPet()", helper)
         self.assertIn("UNIT_MASK_GUARDIAN", helper)
-        self.assertIn("controlled->getAttackers().empty()", helper)
+        self.assertIn("controlled->GetVictim()", helper)
+        self.assertNotIn("controlled->getAttackers().empty()", helper)
         self.assertIn("sPlayerbotAIConfig.sightDistance", helper)
         # The member's own fight test must not skip the pet/guardian scan.
         member_check = helper.index("sServerFacade.IsInCombat(member)")
         pet_scan = helper.index("ForEachControlledUnit(member")
         self.assertLess(member_check, pet_scan)
         self.assertNotIn("continue", helper[member_check:pet_scan])
+
+    def test_the_pet_fight_requires_a_hostile_victim_the_attacker_list_validates(self):
+        helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)
+        self.assertIn("TortoiseBots::ControlledFightFacts facts;", helper)
+        self.assertIn("TortoiseBots::ControlledFightCandidate(facts)", helper)
+        self.assertIn("AttackersValue::IsValid(victim, member, bot)", helper)
+        self.assertIn("TortoiseBots::ControlledFightCounts(facts)", helper)
+        # Validity is only read for candidates (cheap exits before the attacker-list check).
+        candidate = helper.index("ControlledFightCandidate(facts)")
+        valid = helper.index("AttackersValue::IsValid(")
+        counted = helper.index("ControlledFightCounts(facts)")
+        self.assertLess(candidate, valid)
+        self.assertLess(valid, counted)
+
+    def test_the_pet_fight_excludes_duels_players_and_friendlies(self):
+        helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)
+        self.assertIn("member->duel && member->duel->Opponent", helper)
+        self.assertIn("victim->GetControllingPlayer() == duelOpponent", helper)
+        self.assertIn("victim->IsPlayer()", helper)
+        self.assertIn("sServerFacade.IsFriendlyTo(bot, victim)", helper)
+        self.assertIn("facts.ownerInDuel = duelOpponent != nullptr;", helper)
+        self.assertIn("facts.victimIsDuelOpponentSide =", helper)
 
     def test_the_group_scan_skips_the_bot_itself(self):
         helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)

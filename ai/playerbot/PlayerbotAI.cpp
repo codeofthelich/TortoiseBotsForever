@@ -33,6 +33,7 @@
 
 #include "../../runtime/ObservabilityEmitter.h"
 #include "../../runtime/WorldPvpPolicy.h"
+#include "../../runtime/ReactionWorkPolicy.h"
 #include "../../runtime/AltBotPolicy.h"
 #include "../../runtime/AltBotService.h"
 #include "../../runtime/RunTrace.h"
@@ -1717,20 +1718,28 @@ bool PlayerbotAI::IsGroupMemberNearInCombat()
         // A member's pet or guardian in a real fight counts too: the member
         // itself can stand out of combat while its pet holds the aggro.
         bool nearPetFight = false;
+        Player* const duelOpponent = member->duel && member->duel->Opponent ? member->duel->Opponent : nullptr;
         TortoiseBots::units::ForEachControlledUnit(member, [&](Unit* controlled)
         {
             if (nearPetFight || !controlled || controlled == member || !controlled->IsInWorld() ||
                 controlled->GetMapId() != bot->GetMapId() || !sServerFacade.IsAlive(controlled))
                 return;
-            if (!controlled->IsPet() && !(controlled->HasUnitTypeMask(UNIT_MASK_GUARDIAN) && !controlled->IsTotem()))
+            Unit* const victim = controlled->GetVictim();
+            TortoiseBots::ControlledFightFacts facts;
+            facts.petOrGuardian = controlled->IsPet() ||
+                (controlled->HasUnitTypeMask(UNIT_MASK_GUARDIAN) && !controlled->IsTotem());
+            facts.inCombat = sServerFacade.IsInCombat(controlled);
+            facts.hasVictim = victim != nullptr;
+            facts.victimIsPlayer = victim && victim->IsPlayer();
+            facts.victimIsFriendly = victim && sServerFacade.IsFriendlyTo(bot, victim);
+            facts.ownerInDuel = duelOpponent != nullptr;
+            facts.victimIsDuelOpponentSide = victim && duelOpponent &&
+                (victim == duelOpponent || victim->GetControllingPlayer() == duelOpponent);
+            facts.inSight = sServerFacade.GetDistance2d(bot, controlled) <= sPlayerbotAIConfig.sightDistance;
+            if (!TortoiseBots::ControlledFightCandidate(facts))
                 return;
-            if (!sServerFacade.IsInCombat(controlled) ||
-                (!controlled->GetVictim() && controlled->getAttackers().empty()))
-                return;
-            if (member->duel && member->duel->Opponent && controlled->GetVictim() &&
-                controlled->GetVictim()->GetGUID() == member->duel->Opponent->GetGUID())
-                return;
-            if (sServerFacade.GetDistance2d(bot, controlled) <= sPlayerbotAIConfig.sightDistance)
+            facts.victimValidAttacker = AttackersValue::IsValid(victim, member, bot);
+            if (TortoiseBots::ControlledFightCounts(facts))
                 nearPetFight = true;
         });
         if (nearPetFight)
