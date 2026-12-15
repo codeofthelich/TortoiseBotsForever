@@ -379,8 +379,10 @@ The run protects itself with these rules:
   the fight whose party is hit lifts its hold too and attacks a reachable mob on a healer first, else the nearest, skipping a held
   crowd-control mark and a mob the active hold or stand-pull leash will not let it walk to, trying the next eligible one while the party
   fights (including after the step advances), even while the run is paused. The target must stand within the run's pull radius
-  (`kPullSkipOwnYd`, 15 yd) of the current step point or the lead and must not be a unit of or beside an unpulled plan pull or boss
-  pack; with no such target the lead keeps its hold and the party fights the mob where it stands. A stopped or finished run's former
+  (`kPullSkipOwnYd`, 15 yd) of the current step point or the lead, or be an attacker in melee range of a party member within
+  25 yd of the lead, and must not be a unit of or beside an unpulled plan pull or boss pack (a row walked through as a stealthed
+  pack still counts as unpulled); with no such target the lead keeps its hold and the party fights the mob where it stands. A
+  stopped or finished run's former
   lead is not sent at a mob, a fight the run lets go sends no retry, and an out-of-fight lead keeps its hold during the retreat at two
   dead. Before a
   stand pull's shot a body pull on any member pulls the tank off the stand (intended).

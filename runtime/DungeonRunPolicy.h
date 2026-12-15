@@ -27103,6 +27103,7 @@ inline bool StandPullStealthedPass(Run& r, const Facts& f)
     std::string named;
     if (!StandPullStealthedDecision(r, f, &named))
         return false;
+    r.notCleared.insert(r.step);
     NextStep(r, "walked through a stealthed pack (stand pull: the pack's formation " + named +
                     " is stealthed or invisible, so nothing of it can be pulled; not waited for)");
     return true;
@@ -28901,7 +28902,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             return true;
         }();
         if (stealthOnly && WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
+        {
+            r.notCleared.insert(r.step);
             NextStep(r, "walked through a stealthed pack");
+        }
         return;
     }
     if ((s.flags & ai::kPlanFlagAmbush) && !r.walkedThrough)
@@ -32490,7 +32494,7 @@ inline bool PackRowEngaged(const PlanStep& s, float reachYd, const Facts& f)
 }
 // A pull or boss row still unpulled: not the current step, and not an earlier row the run walked and cleared. A row before
 // the run's start step was never visited (a run started mid-plan, a placed run): its pack may stand alive, as may a
-// skipped, deferred or given-up earlier row.
+// skipped, deferred, given-up or stealthed-passed earlier row (notCleared).
 inline bool PlanRowUnpulled(const Run& r, std::size_t i)
 {
     if (i == r.step)
@@ -32506,7 +32510,9 @@ inline float PlanRowReachYd(const PlanStep& s)
 }
 // Whether a unit lies in or beside a pull or boss row the run has not pulled yet (PackRowEngaged says a row whose unit is
 // already fighting the party is engaged, not unpulled). rejectMember also refuses a unit the row owns by its entry.
-inline bool UnpulledPlanGroupRefuses(const Run& r, const Facts& f, const UnitFact& u, bool rejectMember)
+// leadStandingRowExempt skips a row the lead itself stands in (the rest guard's camp read); the lift path never exempts it.
+inline bool UnpulledPlanGroupRefuses(const Run& r, const Facts& f, const UnitFact& u, bool rejectMember,
+    bool leadStandingRowExempt)
 {
     if (!r.plan)
         return false;
@@ -32519,7 +32525,7 @@ inline bool UnpulledPlanGroupRefuses(const Run& r, const Facts& f, const UnitFac
             continue;
         float const reach = PlanRowReachYd(s);
         // A row the tank itself stands in is no camp it would walk into (the rest spot overlaps an unrelated row's point).
-        if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= reach)
+        if (leadStandingRowExempt && f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= reach)
             continue;
         if (rejectMember && ai::StepOwnsUnit(s, u.entry, u.x, u.y, u.z))
             return true;
@@ -32534,12 +32540,21 @@ inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u
         return true;
     if (!u.castingAtRange || !r.plan)
         return false;
-    return UnpulledPlanGroupRefuses(r, f, u, false);
+    return UnpulledPlanGroupRefuses(r, f, u, false, true);
 }
 // #1265: the out-of-fight run lead's lift engages only a target within the run's pull radius (kPullSkipOwnYd, 15 yd) of
-// the current step's point or the lead, and never a unit of or beside a pull or boss row the run has not pulled yet
-// (the camp/rest guard's unpulled-row read, asked for melee targets too).
+// the current step's point or the lead, or in melee reach of a party member close to the lead (step-111: the healer
+// behind the tank), and never a unit of or beside a pull or boss row the run has not pulled yet (the camp/rest guard's
+// unpulled-row read, asked for melee targets too).
 constexpr float kLeadEngageReachYd = kPullSkipOwnYd; // 15 yd: a pull's own pack around the step's point
+constexpr float kLeadEngageMeleeMemberYd = 25.0f; // a melee attacker on a party member this close to the lead
+inline bool LeadEngageMeleeOnNearMember(const Facts& f, const UnitFact& u)
+{
+    if (!u.hitting || u.castingAtRange || u.victimBot.empty())
+        return false;
+    const MemberFact* const victim = MemberNamed(f, u.victimBot);
+    return victim && victim->yd <= kLeadEngageMeleeMemberYd;
+}
 TB_RUN_FN bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u)
 {
     bool const nearLead = u.distLead <= kLeadEngageReachYd;
@@ -32549,11 +32564,9 @@ TB_RUN_FN bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitF
         const PlanStep& s = r.plan->steps[r.step];
         nearPoint = ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= kLeadEngageReachYd;
     }
-    if (!nearLead && !nearPoint)
+    if (!nearLead && !nearPoint && !LeadEngageMeleeOnNearMember(f, u))
         return false;
-    if (RestGuardLeavesAlone(r, f, u))
-        return false;
-    return !UnpulledPlanGroupRefuses(r, f, u, true);
+    return !UnpulledPlanGroupRefuses(r, f, u, true, false);
 }
 
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of

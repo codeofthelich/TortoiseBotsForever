@@ -673,6 +673,8 @@ DungeonRun::UnitFact LeadEngageUnitFact(Player* bot, Player* victim, Unit* unit)
     bool const melee = victim && unit->IsWithinMeleeRange(victim);
     u.hitting = melee || (!IsMovingCompat(unit) && unit->IsNonMeleeSpellCast(false));
     u.castingAtRange = u.hitting && !melee;
+    if (victim)
+        u.victimBot = victim->GetName();
     return u;
 }
 
@@ -694,6 +696,10 @@ void FillLeadEngageFacts(Player* bot, DungeonRun::Facts& facts)
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
         if (!member || !SameMapInstance(bot, member))
             continue;
+        DungeonRun::MemberFact mf;
+        mf.name = member->GetName();
+        mf.yd = bot->GetDistance(member);
+        facts.members.push_back(mf);
         if (member->IsInCombat())
             for (Unit* attacker : member->getAttackers())
                 if (PartyAttackerOnMember(bot, member, attacker))
