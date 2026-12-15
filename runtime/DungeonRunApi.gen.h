@@ -163,6 +163,8 @@ bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn);
 bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direct, std::uint32_t dt,
     std::string& order, float arriveYd = kArriveYd);
 
+std::uint32_t LiveHealthPct(float pct);
+
 void CcOrderTaken(Run& r, std::string const& order, bool accepted);
 
 bool OwnSpawnIsTheBoss(std::uint32_t currentEntry, std::uint32_t changedFrom, std::uint32_t stepEntry,
@@ -175,6 +177,9 @@ const PlanStep* StandPullStand(const Run& r, const PlanStep& s);
 const PlanStep* StandPullRowStand(const Run& r);
 
 bool StandPullPullRow(const Run& r);
+
+void StandLeashPausedTick(Run& r, bool leadAlive, float leadX, float leadY, float leadZ, bool anyInCombat,
+    std::uint32_t dt);
 
 bool StandTankHoldKeeps(const Run& r);
 
@@ -272,7 +277,11 @@ void KeepChaseFightStarted(Run& r, const Facts& f);
 
 void ScopeStandPullFacts(Run& r, Facts& f);
 
+bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u);
+
 bool StepFightUnitRan(Run const& r, std::uint64_t guid);
+
+bool StepFightUnitOutOfReach(Run const& r, Facts const& f, OwnUnitFact const& u);
 
 float MoveFallbackYd(const PlanStep& s);
 
@@ -297,6 +306,8 @@ const PlanStep* CrewKeyHold(const Run& r);
 bool HoldSweepNearDue(const Run& r);
 
 float HoldReadRadius(const ai::PlanStep& s);
+
+bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u);
 
 std::vector<Run::LinkedEvent> TakeLinkedEvents(Run& r);
 

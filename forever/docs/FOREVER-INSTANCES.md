@@ -41,7 +41,7 @@ python3 forever/tools/forever_instances.py --core <core checkout> --bosses forev
 | Ruins of Lordaeron | 2999 | yes | classic_instance_ruins_of_lordaeron | 6 | 250483=1;250657=1;250660=1;250631=0;256097=1;256035=0 | server-at | yes | 2999.mmap | 3 | 5/6 smart | ruins_of_lordaeron | untested | 33 | - |
 | The Shaper's Terrace | 3001 | yes | classic_instance_shapers_terrace | 12 | 253201=1;261811=1;253218=1;261812=1;261813=1;262127=1;261974=0;261993=1;262297=0;262081=0;272561=0;261809=1 | server-at | yes | 3001.mmap | 4 | 0/12 cpp | - | no | 1 | INFERRED, No sniff |
 | Krol'dok Stronghold | 3039 | yes | classic_instance_kroldok_stronghold | 5 | 258966=1;258972=1;259281=1;258964=1;258968=1 | server-at | yes | 3039.mmap | 0 | 5/5 cpp | kroldok_stronghold | untested | - | INFERRED, No sniff |
-| The Hall of Thanes | 3065 | yes | classic_instance_hall_of_thanes | 4 | 261306=1;261316=1;261311=1;261319=1 | server-at | yes | 3065.mmap | 0 | 0/4 smart | - | no | 29 | - |
+| The Hall of Thanes | 3065 | yes | classic_instance_hall_of_thanes | 4 | 261306=1;261316=1;261311=1;261319=1 | server-at | yes | 3065.mmap | 0 | 4/4 smart | hall_of_thanes | untested | 29 | - |
 | Barrow Deeps | - | no | - | - | - | - | no | - | - | - | - | no | - | not in the core (a Legacy raid: no map, script or instance_template) |
 | Hyjal Summit | - | no | - | - | - | - | no | - | - | - | - | no | - | not in the core (a Legacy raid: no map, script or instance_template) |
 
@@ -145,10 +145,10 @@ python3 forever/tools/forever_instances.py --core <core checkout> --bosses forev
 
 | boss | entry | spawns on the map | pull | ability rows | AI |
 | --- | --- | --- | --- | --- | --- |
-| Faldrim Anvilmar | 261306 | 1 | spawn | no | smart |
-| Magmatus | 261316 | 1 | spawn | no | smart |
-| Plunder | 261311 | 1 | spawn | no | smart |
-| Durgen Dirgehammer | 261319 | 1 | spawn | no | smart |
+| Faldrim Anvilmar | 261306 | 1 | spawn | yes | smart |
+| Magmatus | 261316 | 1 | spawn | yes | smart |
+| Plunder | 261311 | 1 | spawn | yes | smart |
+| Durgen Dirgehammer | 261319 | 1 | spawn | yes | smart |
 
 ## Not listed
 

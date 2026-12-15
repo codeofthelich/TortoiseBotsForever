@@ -42,6 +42,12 @@ namespace ai
     // leash's edge, toward the target or back from past the edge (at most once per kStandPullWalkBackMs a member; held
     // in between).
     int StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz);
+    // The same hold decision as StandPullLeashVerdict for callers that only rank targets: true when the active stand-pull
+    // or sweeping-hold leash holds this bot's reach toward `target` at `reachYd`; it ends no chase, logs nothing and takes
+    // no walk throttle. `standLeash` is StandLeashOfMember's answer for the bot.
+    struct StandPullLeash;
+    bool StandPullLeashHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, bool standLeash,
+        StandPullLeash const& leash, bool tankFighting, uint64_t tankTarget);
     // #945 r5: the per-tick supervision of the same leash (StandPullLeashWalkBack): true when the member (never the tank) is past
     // the leash's edge in the stand-pull fight and a point move to (wx, wy, wz) inside the edge is due, at most once per
     // kStandPullWalkBackMs a member. Called from the host's engine tick (TbOrders.cpp SuperviseStandLeash).
@@ -483,6 +489,11 @@ namespace ai
                     out << "Moving to reach " << ChatHelper::formatWorldobject(target);
                     ai->TellPlayerNoFacing(GetMaster(), out);
                 }
+
+                // Player control first: a reach for the bot's player-issued attack target carries that identity into its moves,
+                // so the stand-pull leash lets the walk and chase through while the party's own reaches keep it.
+                ObjectGuid const orderedTarget = !isFriend && StandPullPlayerOrdered(ai, target->GetGUID()) ? target->GetGUID() : ObjectGuid();
+                LeashOrderScope const leashOrderScope(*this, orderedTarget);
 
                 // Inside a dungeon a bot on a navmesh island (a raised dais the
                 // mesh does not link to the floor) has only a partial path that
