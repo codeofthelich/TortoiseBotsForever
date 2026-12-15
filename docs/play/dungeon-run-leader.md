@@ -517,7 +517,8 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 - Charmed and fake-death units read as cannot-attack. A party member possessed by a damage-break possess (Baroness
   Anastari's Possess 17244) is listed as an engaged unit while charmed ("possessed by entry: name at hp %"), so its
   health loss counts as fight progress while the boss is untargetable; the party damages it with direct single-target
-  damage, one lowest-damage attacker below 40 % health and nobody below 30 %.
+  damage, one fixed role/class pick below 40 % health and nobody below 30 % (damage-over-time procs such as Deadly
+  Poison, Deep Wounds and Ignite from allowed hits can still tick on it).
 - A game-event-gated boss is skipped, not paused.
 - Off-plan-map bots never hold fights, and bots never leave the plan map by follow, flee, or trigger.
 - An alive-by-spot-but-unpulled boss pauses at once with distance and height.
@@ -564,7 +565,7 @@ During a crew-guard event (the party defends a freed crew, Zul'Farrak's pyramid 
 - A charmed group member is never a fight's unit: orders at it are refused and the reads leave it out. The exception
   is a member possessed by a damage-break possess (Possess 17244): it is listed as an engaged unit ("possessed by
   entry: name at hp %") so its health loss holds the fight ceiling's progress watch while the boss is untargetable,
-  and the damage dealers take it with direct single-target damage, one lowest-damage attacker below 40 % health and
+  and the damage dealers take it with direct single-target damage, one fixed role/class pick below 40 % health and
   nobody below 30 %.
 
 ### Aggro estimate

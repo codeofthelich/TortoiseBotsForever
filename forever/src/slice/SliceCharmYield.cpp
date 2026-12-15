@@ -187,9 +187,14 @@ const CharmedAllyCache& CharmedAllies(PlayerbotAI* ai, Player* bot)
         // A player charmer is the core's business (it installs its own AI); only a creature's charm leaves the bot's
         // own AI running beside the charmer's control.
         if (charmer.IsEmpty() || charmer.IsPlayer())
+        {
+            AttackersValue::CharmedAllyDamageBreakSoleAttacker(member, bot);
             continue;
+        }
         std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
             [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+        if (!breakBelowPct)
+            AttackersValue::CharmedAllyDamageBreakSoleAttacker(member, bot);
         t_charmedAllies.members[t_charmedAllies.count] = member;
         t_charmedAllies.breakBelowPct[t_charmedAllies.count] = breakBelowPct;
         t_charmedAllies.soleAttacker[t_charmedAllies.count] = breakBelowPct != 0 &&

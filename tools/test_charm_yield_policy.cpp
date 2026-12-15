@@ -66,8 +66,8 @@ int main()
 
     // A damage-break charm (Baroness Anastari's Possess 17244) breaks when the member drops below 25 %: the core
     // checks only on its next 1 s tick and own UpdateAI, so the party stops all damage at 30 % and below 40 % only
-    // one attacker (the lowest-damage damage dealer, never the tank or a healer) hits it. The rule overrides the
-    // charm-yield veto whether the key is on or off; Hakkar's charms keep the old off-limits rule.
+    // one attacker (picked by role/class, never the tank or a healer, fixed for the charm) hits it. The rule
+    // overrides the charm-yield veto whether the key is on or off; Hakkar's charms keep the old off-limits rule.
     CHECK(CharmBreakBelowPct(17244u) == 25u);
     CHECK(CharmBreakBelowPct(24327u) == 0u);
     CHECK(HeldCharmBreakBelowPct([](std::uint32_t spellId) { return spellId == 17244u; }) == 25u);
@@ -113,10 +113,12 @@ int main()
     CHECK(CharmedAllyForbidsHarmful(true, true, true, false, 0u));    // Hakkar key on unchanged
     CHECK(!CharmedAllyForbidsHarmful(false, true, true, false, 0u));  // ... key off unchanged
 
-    // Sole-attacker pick in the 30-39 % band: the eligible damage-dealing bot with the lowest hit estimate, never a
-    // tank, a healer, a dead or off-map bot, a non-bot or a charmed member; a tie goes to the lower guid.
-    auto candidate = [](float damage, std::uint64_t guid, bool tank = false, bool healer = false,
-        bool alive = true, bool inWorld = true, bool sameMap = true, bool bot = true, bool charmed = false)
+    // Sole-attacker pick in the 30-39 % band: the eligible damage-dealing bot ranked by role/class (a wand user, then
+    // melee auto-attacks with a warrior before other non-rogue melee and rogue/hunter melee last, then the rest),
+    // never a tank, a healer, a dead or off-map bot, a non-bot or a charmed member; a tie goes to the lower guid.
+    auto candidate = [](std::uint64_t guid, bool tank = false, bool healer = false,
+        bool alive = true, bool inWorld = true, bool sameMap = true, bool bot = true, bool charmed = false,
+        bool wandUser = false, bool melee = false, bool warrior = false, bool rogueOrHunterMelee = false)
     {
         CharmedAllyAttackerCandidate c;
         c.alive = alive;
@@ -126,28 +128,94 @@ int main()
         c.tank = tank;
         c.healer = healer;
         c.charmed = charmed;
-        c.damage = damage;
+        c.wandUser = wandUser;
+        c.melee = melee;
+        c.warrior = warrior;
+        c.rogueOrHunterMelee = rogueOrHunterMelee;
         c.guidLo = guid;
         c.guidHi = 1;
         return c;
     };
     {
         CharmedAllyAttackerCandidate group[] = {
-            candidate(1.0f, 10, true),                 // tank: never
-            candidate(2.0f, 11, false, true),          // healer: never
-            candidate(3.0f, 12, false, false, false),  // dead
-            candidate(4.0f, 13, false, false, true, false), // out of world
-            candidate(5.0f, 14, false, false, true, true, false), // another map
-            candidate(6.0f, 15, false, false, true, true, true, false), // a real player
-            candidate(7.0f, 16, false, false, true, true, true, true, true), // charmed
-            candidate(9.0f, 18),                       // eligible
-            candidate(8.0f, 19),                       // lowest damage: picked
+            candidate(10, true),                 // tank: never
+            candidate(11, false, true),          // healer: never
+            candidate(12, false, false, false),  // dead
+            candidate(13, false, false, true, false), // out of world
+            candidate(14, false, false, true, true, false), // another map
+            candidate(15, false, false, true, true, true, false), // a real player
+            candidate(16, false, false, true, true, true, true, true), // charmed
+            candidate(18, false, false, true, true, true, true, false, false, true, true), // warrior melee
+            candidate(19, false, false, true, true, true, true, false, false, false, false), // caster
         };
-        CHECK(CharmedAllySoleAttackerIndex(group, std::size(group)) == 8);
-        CharmedAllyAttackerCandidate tie[] = { candidate(8.0f, 30), candidate(8.0f, 20) };
+        CHECK(CharmedAllySoleAttackerIndex(group, std::size(group)) == 7); // warrior before caster
+        CharmedAllyAttackerCandidate tie[] = {
+            candidate(30, false, false, true, true, true, true, false, false, true, true),
+            candidate(20, false, false, true, true, true, true, false, false, true, true),
+        };
         CHECK(CharmedAllySoleAttackerIndex(tie, std::size(tie)) == 1);
-        CharmedAllyAttackerCandidate none[] = { candidate(1.0f, 1, true), candidate(2.0f, 2, false, true) };
+        CharmedAllyAttackerCandidate none[] = { candidate(1, true), candidate(2, false, true) };
         CHECK(CharmedAllySoleAttackerIndex(none, std::size(none)) == -1);
+        // No eligible dealer: the 30-39 % band stays closed (nobody hits the member; the party stays on the boss).
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, false, 25u, 39u));
+        CHECK(offLimits(true, 25u, 39u, true, false));
+    }
+    {
+        CharmedAllyAttackerCandidate rank[] = {
+            candidate(1, false, false, true, true, true, true, false, false, false, false), // caster
+            candidate(2, false, false, true, true, true, true, false, false, true, false, true), // rogue/hunter melee
+            candidate(3, false, false, true, true, true, true, false, false, true, false), // other non-rogue melee
+            candidate(4, false, false, true, true, true, true, false, false, true, true), // warrior
+            candidate(5, false, false, true, true, true, true, false, true, false, false), // wand user
+        };
+        CHECK(CharmedAllySoleAttackerIndex(rank, std::size(rank)) == 4); // wand user first, despite the highest guid
+        CharmedAllyAttackerCandidate meleeRank[] = { rank[0], rank[1], rank[2], rank[3] };
+        CHECK(CharmedAllySoleAttackerIndex(meleeRank, std::size(meleeRank)) == 3); // warrior before the rest
+        CharmedAllyAttackerCandidate nonRogueMelee[] = { rank[0], rank[1], rank[2] };
+        CHECK(CharmedAllySoleAttackerIndex(nonRogueMelee, std::size(nonRogueMelee)) == 2);
+        CharmedAllyAttackerCandidate rogueVsCaster[] = { rank[0], rank[1] };
+        CHECK(CharmedAllySoleAttackerIndex(rogueVsCaster, std::size(rogueVsCaster)) == 1);
+    }
+    {
+        // The pick stays fixed for the whole charm while it is eligible: a later tick with a better-ranked bot
+        // (or changed buffs) keeps the same one. A dead pick falls to the next eligible bot; the charm ending clears
+        // it, and a new charm start never reuses the old key.
+        CharmedAllyAttackerCandidate tick1[] = {
+            candidate(40, false, false, true, true, true, true, false, false, true, true), // warrior
+            candidate(41, false, false, true, true, true, true, false, false, false, false), // caster
+        };
+        CHECK(CharmedAllySoleAttackerIndex(tick1, std::size(tick1)) == 0);
+        CharmedAllyPickKey key;
+        key.memberLo = 100;
+        key.memberHi = 1;
+        key.charmStartLo = 200;
+        key.charmStartHi = 1;
+        CharmedAllyPickBook book;
+        book.Remember(key, tick1[0].guidLo, tick1[0].guidHi);
+        CharmedAllyAttackerCandidate tick2[] = {
+            candidate(39, false, false, true, true, true, true, false, true, false, false), // wand user appears
+            tick1[0],
+        };
+        std::uint64_t keptLo = 0;
+        std::uint64_t keptHi = 0;
+        book.KeptPick(key, keptLo, keptHi);
+        CHECK(keptLo == 40 && keptHi == 1);
+        CHECK(CharmedAllySoleAttackerIndex(tick2, std::size(tick2), keptLo, keptHi) == 1);
+        CharmedAllyAttackerCandidate tick3[] = {
+            candidate(39, false, false, true, true, true, true, false, true, false, false),
+            candidate(40, false, false, false, true, true, true, false, false, true, true), // kept bot died
+        };
+        CHECK(CharmedAllySoleAttackerIndex(tick3, std::size(tick3), keptLo, keptHi) == 0);
+        book.Remember(key, tick3[0].guidLo, tick3[0].guidHi);
+        book.KeptPick(key, keptLo, keptHi);
+        CHECK(keptLo == 39);
+        CharmedAllyPickKey next = key;
+        next.charmStartLo = 201;
+        book.KeptPick(next, keptLo, keptHi);
+        CHECK(keptLo == 0 && keptHi == 0);
+        book.Clear();
+        book.KeptPick(key, keptLo, keptHi);
+        CHECK(keptLo == 0 && keptHi == 0);
     }
 
     // Spell shapes from real class spells: only direct, single-target, non-periodic, non-channeled, non-finisher

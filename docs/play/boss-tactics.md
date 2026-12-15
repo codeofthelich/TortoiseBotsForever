@@ -33,9 +33,12 @@ fire no rule until their rows land.
 - **Charmed ally**: while a creature charms a party member, the party's area spells and harmful bolts skip that member
   (`AiPlayerbot.DungeonRunCharmYield`). A member possessed by a damage-breaking possess (Baroness Anastari's Possess)
   is the exception: damage dealers hit it with direct single-target damage only (no area damage, crowd control,
-  interrupts, damage-over-time, channels or big finishers); below 40 % health only the lowest-damage damage dealer
-  attacks it, and below 30 % everyone stops. Healers stay off it and the tank keeps the boss. This works whether the
-  setting is on or off.
+  interrupts, damage-over-time, channels or big finishers); below 40 % health only one damage dealer attacks it —
+  the same pick for the whole charm: a wand user, else a warrior, else other non-rogue melee, else rogue/hunter
+  melee, never the tank or a healer — and below 30 % everyone stops. With no eligible damage dealer nobody attacks
+  it below 40 % and the party stays on the boss. Healers stay off it and the tank keeps the boss. Damage-over-time
+  procs from allowed hits (Deadly Poison, Deep Wounds, Ignite) can still tick on it. This works whether the setting
+  is on or off.
 - **Escape**: a non-tank victim of a boss that cannot be taunted uses its own way out (Feign Death, Vanish, Ice Block,
   Divine Shield), or a paladin puts Blessing of Protection on it (`AiPlayerbot.DungeonRunImmuneBossVictimEscape`).
 - **Stand seat**: the healer and casters walk to seats around the boss's anchor; a tank row keeps the tank at the

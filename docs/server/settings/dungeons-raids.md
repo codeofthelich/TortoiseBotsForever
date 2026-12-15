@@ -291,9 +291,12 @@ A bot a creature charms stops playing, and the party leaves a charmed member alo
 - A charm cast by a player keeps the old behaviour.
 - Baroness Anastari's Possess 17244 is the exception: a possessed member is attacked with direct single-target damage
   only (no area damage, crowd control, interrupt, pet attack, damage-over-time, channeled spell or execute-type
-  finisher); below 40 % health only the lowest-damage damage dealer attacks it, and below 30 % the attack stops.
-  Healers stay off it, the tank keeps the boss, and its health loss counts as run fight progress. This happens
-  whether the setting is on or off.
+  finisher); below 40 % health only one damage dealer attacks it — the same pick for the whole charm: a wand user,
+  else a warrior, else other non-rogue melee, else rogue/hunter melee, never the tank or a healer — and below 30 % the
+  attack stops. With no eligible damage dealer nobody attacks it below 40 % and the party stays on the boss.
+  Damage-over-time procs from allowed hits (Deadly Poison, Deep Wounds, Ignite) can still tick on it. Healers stay
+  off it, the tank keeps the boss, and its health loss counts as run fight progress. This happens whether the
+  setting is on or off.
 
 Off: the general charm hold is off, except the damage-break Possess 17244 rule above.
 

@@ -43,8 +43,9 @@ namespace ai
         // (a damage dealer, and the sole attacker below the sole-attacker line): the party's single-target damage
         // target, key on or off.
         static bool CharmedAllyDamageBreakOpen(Unit* target, Player* player);
-        // The one attacker allowed inside the sole-attacker band of a damage-break member: the eligible same-group
-        // bot with the lowest single-hit estimate, never a tank, healer, dead, off-map or charmed member.
+        // The one attacker allowed inside the sole-attacker band of a damage-break member: the same-group bot picked
+        // by role/class (a wand user or melee, never a tank, healer, dead, off-map or charmed member) and kept fixed
+        // for the whole charm, so every bot reads the same pick.
         static Player* CharmedAllyDamageBreakSoleAttacker(Unit* target, Player* player);
         // A same-group member held by a damage-break charm at any health (healers stay off it while charmed).
         static bool CharmedAllyDamageBreakCharmed(Unit* target, Player* player);
