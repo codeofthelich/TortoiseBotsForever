@@ -87,7 +87,8 @@ private:
 
 // The whole mark for the length of one call that must not leave it behind: an explicit action or command
 // run inside another step restores the caller's phase, step and detail on every return, and its time is
-// part of the enclosing span.
+// part of the enclosing BOTSLOW span. For worst= each stretch competes separately. An action with
+// 25 ms before and after a 40 ms pathfind reports pathfind as its longest stretch.
 class ScopedWork
 {
 public:

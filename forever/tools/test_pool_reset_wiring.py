@@ -323,7 +323,7 @@ class Behaviour(unittest.TestCase):
                         "forever/src/host/pool/TbPoolReset.h", "forever/src/host/pool/TbPoolReset.cpp",
                         "forever/src/host/pool/TbPoolRegistry.h", "forever/src/host/pool/TbPoolRegistry.cpp",
                         "forever/src/host/pool/TbPoolCreate.h", "forever/src/host/pool/TbPoolCreate.cpp",
-                        "forever/src/host/pool/TbPoolDb.h", "forever/src/host/TbCharStore.h",
+                        "forever/src/host/pool/TbPoolDb.h", "forever/src/host/TbPoolAuth.h", "forever/src/host/TbCharStore.h",
                         "forever/src/host/TbSqlNames.h", "forever/src/host/TbSqlNamesPure.h",
                         "forever/src/host/pool/TbPoolLineageStore.h", "forever/src/host/pool/TbPoolLineageStore.cpp",
                         "forever/src/host/gear/TbGearMode.h", "forever/src/host/gear/TbGearMode.cpp",

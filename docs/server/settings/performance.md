@@ -366,7 +366,9 @@ TortoiseBots: BOTPERF passUs=<us> maxUs=<us> ticks=<n> coreMs=<ms> bots=<n> engi
 - `free`: masterless bots (the pool).
 - `pool`: bots counted as the pool.
 - `paths`, `travel`: the most navigation-mesh (`pathfind`) and travel-graph (`travel`) calls any one completed module pass made in the window. Both are counted only while `AiPlayerbot.PerfSlowStepMs` or `AiPlayerbot.PerfWatchdogMs` is on.
-- `worst`: the slowest completed pass in the window with the work it ended in, as `<phase>/<step>/<detail>:<ms>`; `-` before the first pass ends.
+- `worst` shows the slowest completed pass as `<phase>/<step>/<detail>:<ms>`, or `-` before the first pass ends. The milliseconds cover the whole pass. The name identifies its longest uninterrupted stretch of work, including `pass/botmgr/-` for time between bots.
+
+  Nested work gets its own time. If an action spends 25 ms preparing, 40 ms in `pathfind` and another 25 ms finishing, `worst` names `pathfind` when those are the longest stretches in the pass. The two parts of the action count separately.
 
 **Reading it:** a high `passUs` with a lot of `pool` bots means the module is doing a lot of AI work; a high `coreMs` means the bottleneck is elsewhere in the server. If bots feel slow, raise `PoolTickBudgetUs` first, or run fewer bots.
 
@@ -391,7 +393,7 @@ The fields are the same in both lines:
 | `ms` | The time the named work took (`BOTSLOW`) or the pass's elapsed time (`BOTHANG`). A `BOTSLOW` line with `step=total` names no work: `phase`, `step` and `detail` are `-` because it is the whole step's time, its pieces each having stayed under the threshold. |
 | `bot`, `guid`, `map` | The bot the world thread was in. `-` when the stall is between bots. |
 | `phase` | `session`, `login`, `master-away`, `entry`, `think`, `errands`, `engine` or `pass`; `-` on a `step=total` line, which names no work. |
-| `step` | What was running: `session`, `ai`, `deliver`, `values`, `triggers`, `check`, `action`, `pathfind`, `travel`, `movement`, `walk`, `tick`, `total`, `worldport`, `teleport-hook`, `teleport-near`, `map-changed`, `brain-build`, `reset`, or `botmgr`/`services` for the parts of the pass outside a bot. |
+| `step` | What was running: `session`, `ai`, `deliver`, `values`, `triggers`, `check`, `action`, `pathfind`, `travel`, `movement`, `walk`, `tick`, `total`, `worldport`, `teleport-hook`, `teleport-near`, `map-changed`, `brain-build`, `reset`, or `botmgr` and the pass's service names (`hire`, `altbots`, `abandoned`, `pool-reset`, `passing-buffs`, `pool-scheduler`, `pool-create`, `lineage`, `bg`, `ahbot`, `dashboard`, `resistgear` and the services after them) for the parts of the pass outside a bot. |
 | `detail` | What the named work was doing: the action the engine ran (spaces become `_`), the bot state at the tick (`combat`, `non_combat`, `dead`, `reaction`), the entry phase, or `tick` for a session's own bookkeeping. |
 
 So `phase=engine step=action detail=follow` is an engine action walking the bot, and `step=pathfind` inside it is the navigation-mesh query that action made. A stall in the login burst of a cold start reads `phase=login`.
