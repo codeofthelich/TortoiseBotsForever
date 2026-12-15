@@ -309,7 +309,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("for (std::uint64_t handle : r.joinerPack)", fill)
         self.assertNotIn("kStepFightLookups", fill)
         self.assertNotIn("OwnUnitState", fill)
-        tick = body(RUN, "std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);",
+        tick = body(RUN, "playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);",
                     "ApplyCombatDrops(rec, facts, nowMs);")
         self.assertIn("PublishChaseRowOwn(rec);", tick)  # after the only writer that adds to the record
         self.assertIn("void PublishChaseRowOwn(RunRec& rec);", FACTS_H)
