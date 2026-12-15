@@ -144,6 +144,8 @@ struct Mob
     bool spectator = false; // stands near the pull but never joins the fight: the skipped pack of the same entry
     bool packSpawn = false; // one of the step's own unit rows matched to a spawn: the pack-clear hold reads it
     bool stealthed = false; // carries a stealth or invisibility aura (the gallery Spectres' Greater Invisibility 16380)
+    bool evading = false;   // running home (ObserveCreature: IsInEvadeMode): not attackable, never pulled
+    bool attackable = true; // the party may attack it (IsValidAttackTarget: see UnitFact::attackable)
     bool inCombat = false;  // the creature itself is in combat
     bool spawnLoaded = true; // false: no creature stands on the spawn (its body is gone)
     bool respawnPending = false; // ... and the map says it is waiting to respawn
@@ -310,7 +312,8 @@ public:
             c.ownWaypoint = m.ownWaypoint;
             c.formation = m.formation ? m.formation : m.handle;
             c.fleeing = m.fleeing;
-            c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 17; c.healthPct = m.healthPct;
+            c.evading = m.evading;
+            c.hostile = true; c.attackable = m.attackable; c.normalRank = !m.boss; c.level = 17; c.healthPct = m.healthPct;
             out.push_back(c);
         }
         return out;
@@ -1022,6 +1025,8 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         Mob left;
         left.handle = 5004; left.entry = entry; left.x = w.x + 38.0f; left.y = w.y; left.z = w.z;
         left.packSpawn = true;
+        left.evading = true;      // running home: the away wait must not pull it (StandPullAwayWait holds)
+        left.attackable = false;  // ... and not attackable either
         Mob far;
         far.handle = 5005; far.entry = entry; far.x = w.x + 25.0f; far.y = w.y; far.z = w.z;
         far.ownWaypoint = true; far.packSpawn = true;
@@ -1041,8 +1046,12 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         }
         if (f.stepPackSpawns.size() != 2 || !leftFlag || !patrolRole)
             failures.push_back("pack spawns: a spawn the read lists as Left is flagged, a patrol-role spawn keeps its role");
+        // The read's nearest Left unit (the away wait's own target) keeps the observed eligibility: a unit running home or
+        // not attackable is never pulled (an invalid-target refusal marks a living creature unreachable).
+        else if (f.packNearestLeft.guid != 5004 || !f.packNearestLeft.evading || f.packNearestLeft.attackable)
+            failures.push_back("pack nearest left: the read's evade and attackable flags must carry to StandPullAwayWait");
         else
-            std::printf("pack spawns: Left flag and patrol role read: ok\n");
+            std::printf("pack spawns: Left flag and patrol role read, the nearest left's evade and attackable kept: ok\n");
     }
     // a pull row's own walker that did not hold it: the spawn's own creature_addon path (CoreStepWorld::PackSpawns)
     // flags walksPath, so the cleared note names why the row went on without it; the decision is the same either way
@@ -1997,7 +2006,7 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             fighting.inCombat = true;
             fx::StandPatrolObs friendly = obs(34, 10471, 15.0f, stand.z);
             friendly.hostile = false;
-            fx::StandPatrolObs farOut = obs(35, 10471, fx::StandPatrolScanYd(f) + 1.0f, stand.z);
+            fx::StandPatrolObs farOut = obs(35, 10471, fx::StandPatrolScanYd(f, r) + 1.0f, stand.z);
             fx::StandPatrolObs follower = obs(36, 10472, 25.0f, pull.z);
             follower.ownWaypoint = false;
             follower.followsWaypointLeader = true;
@@ -2019,6 +2028,75 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             if (!nearest)
                 failures.push_back("#943: the fill must keep the " + std::to_string(fx::kMaxStandPatrols) + " nearest; got " +
                     std::to_string(capped));
+            // The plain pull's target can lie past the shot: the gate's release pulls it where it stands, and its way runs
+            // from that target to the lead bot, so a patrol on the way stands far from the lead bot too. A 30 yd shot, a
+            // target 58 yd out and the patrol 75.7 yd out (16 yd off the target's way): the shot-sized 68 yd scan listed
+            // neither and the policy pulled into it; the scan must reach the target's way (58 + the 30 yd clearance).
+            Facts distant = pullFacts(58.0f, true);
+            distant.units.front().x = stand.x + 58.0f; // 58 yd east of the lead bot: out of the 30 yd shot
+            distant.units.front().y = stand.y;
+            Run distantRun = Start(&pullPlan, 1);
+            float const shotScan = std::max(DungeonRun::kStandPullClearMaxYd,
+                distant.leadShotYd + DungeonRun::kStandPullPathClearYd) + DungeonRun::kStandPullStepOffYd;
+            fx::StandPatrolObs farLane = obs(37, 10471, 75.7f, stand.z);
+            farLane.x = stand.x + 74.0f; // 16 yd off the way to the target
+            farLane.y = stand.y - 16.0f;
+            std::size_t const farKept = fx::FillStandPatrols(distant, distantRun, pull.z, {farLane});
+            float const farScan = fx::StandPatrolScanYd(distant, distantRun);
+            bool const farOk = farScan >= 75.7f && shotScan < 75.7f && farKept == 1 && distant.standPatrols.size() == 1 &&
+                distant.standPatrols.front().guid == 37;
+            if (!farOk)
+                failures.push_back("#943: a patrol on a distant plain pull's way must be read (58 yd target, 75.7 yd patrol, "
+                                   "16 yd off its way); scan " + std::to_string(farScan) + " yd (the shot's " +
+                                   std::to_string(shotScan) + "), kept " + std::to_string(farKept));
+            // The release's other targets are in none of the three lists: the away formation's known unit
+            // (Facts::packNearestLeft) and a survivor the step's fight record holds (Facts::stepFightUnits). Their ways
+            // run to the lead bot too, so a patrol on one stands as far out as the target does: 80 yd out and 75.7 yd
+            // off the lead bot behind the empty lists' 68 yd scan listed nothing, an empty clearance read.
+            auto scanCase = [&](const char* what, Facts& caseF, Run& caseRun) -> bool
+            {
+                fx::StandPatrolObs lane = obs(38, 10471, 75.7f, stand.z);
+                lane.x = stand.x + 74.0f; // 16 yd off the 80 yd way
+                lane.y = stand.y - 16.0f;
+                float const scan = fx::StandPatrolScanYd(caseF, caseRun);
+                std::size_t const keptN = fx::FillStandPatrols(caseF, caseRun, pull.z, {lane});
+                bool const ok = scan >= 110.0f && keptN == 1 && caseF.standPatrols.size() == 1 &&
+                    caseF.standPatrols.front().guid == 38;
+                if (!ok)
+                    failures.push_back(std::string("#943: a patrol on the way of ") + what + " must be read (80 yd target, "
+                        "75.7 yd patrol, 16 yd off its way); scan " + std::to_string(scan) + " yd, kept " +
+                        std::to_string(keptN));
+                return ok;
+            };
+            {
+                Facts away = pullFacts(22.0f, true);
+                away.units.clear();
+                away.packNearestLeft.guid = 77;
+                away.packNearestLeft.entry = 14750;
+                away.packNearestLeft.formation = 100; // the pack's own formation, alive out of the read
+                away.packNearestLeft.x = stand.x + 80.0f;
+                away.packNearestLeft.y = stand.y;
+                away.packNearestLeft.z = pull.z;
+                Run awayRun = Start(&pullPlan, 1);
+                scanCase("the away formation's known unit", away, awayRun);
+            }
+            {
+                Facts survivor = pullFacts(22.0f, true);
+                survivor.units.clear();
+                OwnUnitFact held;
+                held.guid = 91;
+                held.state = OwnUnitState::Alive;
+                held.entry = 14750;
+                held.x = stand.x + 80.0f;
+                held.y = stand.y;
+                held.z = pull.z;
+                held.health = 40;
+                held.hostile = true;
+                held.attackable = true;
+                survivor.stepFightUnits = {held};
+                Run survivorRun = Start(&pullPlan, 1);
+                scanCase("a survivor the step's fight record holds", survivor, survivorRun);
+            }
             // Not read: in a fight, no shot, a boss stand-pull row, a plain row (the list stays empty).
             Facts fight = pullFacts(22.0f, true);
             fight.anyInCombat = true;
@@ -2029,6 +2107,58 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             if (fx::FillStandPatrols(fight, r, pull.z, {lane}) != 0 || fx::FillStandPatrols(noShot, r, pull.z, {lane}) != 0 ||
                 fx::FillStandPatrols(bossF, bossRun, boss.z, {lane}) != 0 || !fight.standPatrols.empty())
                 failures.push_back("#943: the fill must read nothing in a fight, without a shot or on a boss row");
+            // The nearest-first cut must not drop the patrol that stands on the way a pull runs. A target 58 yd
+            // east, sixteen closer patrols behind the lead bot (off every way), and the blocker 17.9 yd off the target's
+            // way: the blocker is kept first, and the gate holds with it. (The 16 nearest displaced it, and the release
+            // pulled through it.)
+            {
+                Facts wayF = pullFacts(58.0f, true);
+                wayF.units.front().x = stand.x + 58.0f;
+                wayF.units.front().y = stand.y;
+                Run wayRun = Start(&pullPlan, 1);
+                std::vector<fx::StandPatrolObs> crowd;
+                for (std::uint64_t i = 0; i < 16; ++i)
+                {
+                    fx::StandPatrolObs o = obs(200 + i, 10475, 31.0f + static_cast<float>(i) * 0.2f, stand.z);
+                    o.x = stand.x - 5.0f; // behind the lead bot: off every way
+                    crowd.push_back(o);
+                }
+                fx::StandPatrolObs route = obs(50, 10471, 34.9f, stand.z);
+                route.x = stand.x + 30.0f; // 17.9 yd off the target's way
+                route.y = stand.y - 17.9f;
+                crowd.push_back(route);
+                std::size_t const keptN = fx::FillStandPatrols(wayF, wayRun, pull.z, crowd);
+                if (keptN != fx::kMaxStandPatrols || wayF.standPatrols.front().guid != 50)
+                    failures.push_back("the fill must keep the patrol on the pull's way before the nearer "
+                                       "off-way ones; got " + std::to_string(keptN));
+                std::string const firstOrder = Tick(wayRun, wayF, kTickMs); // the units that walk no patrol wait for the blocker
+                std::string const waitOrder = Tick(wayRun, wayF, kTickMs);
+                if (!firstOrder.empty() || !waitOrder.empty() || wayRun.state != State::Running ||
+                    wayRun.standPullBlockerGuid != 50)
+                    failures.push_back("a patrol 17.9 yd off the way of a distant release target must be the "
+                                       "blocker the gate waits for; blocker " +
+                        std::to_string(wayRun.standPullBlockerGuid) + " ('" + waitOrder + "', " + wayRun.note + ")");
+                // ... and a target's own floor is in the scan's band: a target 8 yd above the stand, its blocker 11 yd
+                // above (3 yd above the target, 2.2 yd off the way) is read, where the lead's and the row's floors alone
+                // dropped it.
+                Facts upF = pullFacts(58.0f, true);
+                upF.units.front().x = stand.x + 58.0f;
+                upF.units.front().y = stand.y;
+                upF.units.front().z = stand.z + 8.0f;
+                Run upRun = Start(&pullPlan, 1);
+                fx::StandPatrolObs above = obs(51, 10471, 34.9f, stand.z + 11.0f);
+                above.x = stand.x + 30.0f;
+                above.y = stand.y - 2.2f;
+                std::size_t const aboveKept = fx::FillStandPatrols(upF, upRun, pull.z, {above});
+                Tick(upRun, upF, kTickMs);
+                std::string const aboveWait = Tick(upRun, upF, kTickMs);
+                if (aboveKept != 1 || upF.standPatrols.front().guid != 51 || !aboveWait.empty() ||
+                    upRun.standPullBlockerGuid != 51)
+                    failures.push_back("a blocker on the way of a target above the stand must be read and hold "
+                                       "(target 8 yd up, blocker 11 yd up, 2.2 yd off the way); kept " +
+                        std::to_string(aboveKept) + ", blocker " + std::to_string(upRun.standPullBlockerGuid) + " (" +
+                        upRun.note + ")");
+            }
         }
         // 2. Through the policy: the lane patroller 18 yd off holds the in-shot pull; the unfilled list (33f86ab3b's glue)
         // pulls at once with it there (the Scholomance fight it joined). Walked off, the pull goes out.
