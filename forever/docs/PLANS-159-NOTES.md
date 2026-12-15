@@ -318,6 +318,38 @@ party once at the stand pull and fell on the third try: they cannot be split (fo
 be walked round (no navmesh point 24 yd or more from them between y -160 and -139: the passage runs through them), and the stand
 pull and the rest before it are already there. Recommended level 50 for this plan (Maraudon's range is 45-55); crowd control (AiPlayerbot.DungeonRunAutoCc) is the alternative at a lower level.
 
+Maraudon (purple)'s `2026_12_09_05` migration (issue #1043, the 2026-12-07 first live run from step 0 at level 48: three wipes and two back-off
+pauses at run step 147/148, 17 member deaths) rewrites leg 0 only (556 -> 614 rows; plan 1556 steps, 140 pull groups, 399 unit rows; the
+`2026_11_23_18` bytes stay). The first pass's walk east from 640.0 -110.7 to 689.9 -107.1 passed packs the draft only pulled on its way back
+(old seq 337, 339-342, 380, 381): the three Creeping Sludges 12222 of formation 20054657 (664-676 -109..-111, on the walk), the Cavern Lurker
+12223 at 699.2 -89.1 (17 yd off it) and the lurker patrol of lane 800546520 (12223 + 12237 along y -82..-101, x 627-768, the corridor the walk
+runs beside), the tricksters and two more lurkers further east and the four sludges of formation 20054587 (the same packs the orange route
+pulls at its leg 2, #946). They are now pulled first, west to east, each from a point of the plan's own walk (all on the map 349 mesh,
+`forever/data/maraudon-purple-mesh-points.tsv`): group 55's two sludges (a plain pull, as before), the patrol from 636.0 -113.6 with a 300 s
+wait (two laps; that stand is 18.9 yd from the lane and 23.1 yd from group 56's lurker, pinned), group 56's lurker from the same stand, the
+west sludges from 640.0 -110.7 (24.1 yd), group 40's lurker from 680.0 -107.8 (26.8 yd), the five tricksters from 704.0 -106.1 (33.9 yd),
+the north lurker 20054645 from 718.7 -105.3 (31.7 yd), the lurker 20054641 from 737.0 -106.5 (28.5 yd) and the four sludges from 746.7 -128.0
+(28.0 yd). The walk back west over the cleared corridor is moves. The remaining joiner findings are in
+`forever/data/plans/maraudon_purple-clearance-pins.tsv` (two, with reasons). Round 2 (the first pass beyond 772.8 -170.7): the 12221 patrol lane 800545800 is pulled from a stand at 766.7 -146.2 with a 300 s wait, and the
+12221 camps at 763-805 -184..-250 are pulled before the walk reaches them from stands at 769.7 -189.9, 794.0 -229.0, 784.9 -201.5, 792.1 -218.8,
+805.5 -197.5 and 787.5 -184.9 (points mesh-probed; 794.0 -229.0 and 805.5 -197.5 are over shallow water, watch them live), and joiners inside
+16.5 yd are merged into the pull rows (seq 255, 297, 418). plan_clearance finds nothing on the rows the migration changed except the two
+pins. Not changed: the draft route after seq 206 (vines 12218-12220, critters 2914, lanes 800546930/800547210/800547330/800543620 that no
+row pulls, and the packs pulled only on the return pass) still has 315 plan_clearance errors in leg 0 (the test holds that count down); it
+needs mapping with .gps runs, not more rows from the spawn list. The pulls 13141/13142 near seq 140 and group 54 are still fought in
+passing; the next live run meets them. **Recommended level 50 for this plan**
+(Maraudon's range is 45-55; at 48 the sludge formations can wipe the party; crowd control, AiPlayerbot.DungeonRunAutoCc, is the alternative
+at a lower level), as for Maraudon (orange).
+
+The live check marp-139's `2026_12_10_02` migration (2026-12-09, level 50, AutoCc off, stall guards on: one member death at step 143, two
+pauses) pulls the first pass's approach packs before the walk: groups 43, 42, 53, 55, the single Snake 2914 and group 54 (the walk met them
+at 688.9 -164.7, 669.3 -153.0 and 633.7 -167.7 within 5 yd and group 55's sludges at 9.5 yd, with group 54's two tricksters joining), and the
+rows that owned them on the way back (old 401, 406, 407, 440, 441) are moves. The tricksters' stand (old 166) is a plain pull: their spawn
+11791 20054636 walks a one-point path, so the stand gate waited 130 s for a patrol that never moves. The old 207-254 detour and group 18 are
+gone: it pulled nothing, walked past ~70 unowned vines and into the Spewed Larva 13533, which the Maraudon instance script respawns 4 s after
+every kill (nothing on ForeverCore destroys the spewer); group 18's ledge is reached only through that corner. Leg 0 without pins: 315 -> 220
+clearance errors.
+
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
 and 40 route points plus 5 pull stands leave no move-to-move hop over 60 yd (issue #920's live run).
@@ -353,6 +385,59 @@ killed the party at step 196, the 11456 ambusher and the 11452/11453 camp at -79
 right after the point that reaches it (the camps at -22..-33 and -79..-95 from stands 24 yd east of them), and the duplicate
 rows at the end of the leg are gone. Leg 0's pull group 44 (11452/11453 at -80..-93 -464) is pulled from a stand 22.4 yd off
 at -115.0 -458.5 (it was pulled at 0 yd; its rogues are the likely source of the stray 11452 at step 162).
+
+Dire Maul West's `2026_12_09_00` migration (issue #1005, the first live run, a level-60 party of five on forever-test4) rewrites leg 0
+and moves 15 points of the other legs. The plan's first point (-91.25 208.19) is the spawn and corner node of Ironbark Protector 20300036;
+the world DB (and the pinned `spawns-map429.tsv` / `paths-map429.tsv`) has eight Protectors 11459 (elite, level 57-59, health
+4 234 x 6 at level 59, melee 361-467 every 2 s, Trample, Knock Away and a third spell), all on waypoint paths, none in a formation, no
+script that wakes the treants (the treant and guardian groups, 11458/14303, link only to each other). The outer ring (20300036 SW,
+20084243 NW, 20300038 NE, 20300037 SE; counter-clockwise, x -92..120, y 208..344, 689 yd, about 248 s a lap at walk speed 2.78 yd/s) and
+the inner ring (20300040 SE, 20300039 NE, 20084244 NW, 20300041 SW; clockwise, x -83..113, y 221..331, 610 yd, 220 s) lie 13 yd apart,
+so a party in the courtyard is inside the aggro ring of several at once; the run met two at arrival (11 895 and 13 820 health left)
+and wiped. Leg 0 now opens on an arrival stand in the south corridor (-74 184 -3.43; on the navmesh, 25.8 yd by path from the entrance
+trigger point; 24.2 yd from the outer south lane, 37 yd from the inner one, 50 yd from the treants), pulls the four outer Protectors
+one at a time from it (stand pull 8192, clearance 30 yd, one patrol unit row on each spawn, a full rest before each stand), then the
+four inner Protectors from a stand at -60 196 (25 yd from the inner south lane; it is 12 yd from the outer lane, so the outer ring
+dies first), and only then the treants (old pull group 2). The old pulls at the corners (pull groups 0, 1, 10, 11, 31-34) are gone, with
+three path rows where they stood. A level-60 party of five is expected to beat one Protector at a time (about 25 000 health against the
+damage dealers' 20-25 s; the tank's 8.4 k health against 200-450 damage a second before the healer), not two or more together; if
+the tank dies in a lone fight the party's gear, not the plan, is what to raise. Every plan point (439) was read against the v16 tiles
+of map 429 (nearest walkable point) and every hop between consecutive points is a complete path; the 15 points 0.4-1.5 yd off the floor or
+the mesh are snapped. `test_plan_rows_forever.py` (`dire_maul_west protectors`) checks the stands' distances to every live lane, the
+order, the rests, the unit rows, the snapped points and the idempotent replay.
+
+The second live run (dmw-2, level 60, 100 minutes, step 288 of 457, no counted wipe, two pauses) showed what the plan alone cannot
+carry. (1) A Protector's Knock Away throws a bot into the air and the host's flight watcher (`TbThrown.cpp`, `thrown: ... landed at z`)
+lets it land where the spline ended: the tank hung at z 5.03 over a floor of -3.4 for 8 minutes (59 samples on one point; the mage
+hung 4.4 over the open stand for about 17 s, the hunter at 5.03 too), no navmesh polygon under it, so the walk to the stand was
+`stall:partial` twice (my probe: both directions `partial`, 8.7 yd off the mesh), the Protector never lost health (100 % at the fight end,
+row 7; it could not reach a bot in the air) and the run skipped the row. The skipped Protector then walked its lane 12 yd from the second stand and joined the inner pulls
+(row 16: Protector and treants, party min 31 %, skipped again): `test_plan_rows_forever.py` now runs `plan_clearance` on the rewritten
+part, and with row 7's Protector left alive it reports exactly that (lane 803000380 12.6 yd from the second stand). (2) The stand-pull
+gate never reads a patrol's lap for a non-boss unit (`FillStandPullUnits` leaves `cycleMs` at 0), so a row waits the 90 s default (two
+loops, 180 s, behind another patrol) while the outer lap is 248 s and the inner 220 s: rows 1 and 4 fell back to a plain pull (the tank
+walked up to the Protector at its lane, 73.5 yd from the stand in row 4). Both are run and host matters, not plan data. The later stops
+are plan order: step 99 pulls four of the eight pylon guardians (11483) with the other four (11480, one 15 yd off its approach
+point) in reach, so the priest died to an Arcane Aberration; the path rows of leg 2 (seq 39-44, global 187) walk through two living
+5-unit packs (owned by seq 49 and seq 121) and 5 lanes, and three bots died there to Eldreth Seether and Illyanna Ravenoak. Round 4 takes those two plan parts. Step 99 is now six stand pulls from
+the open plateau north of the pylon room (121-131, 444-465, z 28.8, all on the mesh): a pair on the north side from 131 465, then one
+guardian each from 131 462, 126 455 and 126 450, the west pair from 121 445 and the last one from 121 444, every stand 24-28 yd from its own
+units and 24 yd or more from every other living guardian, with a full rest row before each; the 'clear the remaining guardians' row and the
+pylon hold stay as fallbacks. The two lower packs (old steps 112 and 113) are pulled before the walk up to the plateau, which ran 0.4-12 yd past
+them. Leg 2 (global step 187) pulls the pack at 61 529 from a stand at 90 531, the five-unit pack at -20 528 from 10 528 and the pack at
+-64 527 from -36 527 before the walk west; the old rows that owned them stay as catch-alls. `plan_clearance` now runs over all six legs
+(`dmw_clearance_errors`): 468 findings before, 510 after (the pack findings fell from 128 to 90; the 420 lane findings are higher because the new
+stand and walk rows lie in the same Eldreth Spectre lanes that cross the whole pylon room and corridors). Nothing is left unpinned: 476 distinct pins
+in `data/plans/dire-maul-west-clearance-pins.tsv` (386 lanes, 90 packs that a later row owns or that nothing owns, the arcane 14400), each with a
+floor and a reason, a stale pin fails the test. The lane pins in the pylon room and the corridors are unavoidable (the lanes cover the floor and
+the Spectres are pulled by their owner rows); the rest are deferred ratchets on the Turtle-export route, not clearances. Not verified without a
+live run: line of sight and the guardians' assist radius from the new stands, and the host's behaviour with the repeated stands. The Protector rows' timeout_s is set from the lap: 310 s on the four outer rows (lap 248 s, 1.2 laps + 10 s), 280 s on the inner four (lap 220 s), and the
+test holds every row to 1.2 laps + 10 s until the run reads the lap itself (#1028). The inner stand (-60 196) lies 12 yd from the outer ring's south lane,
+and no stand does better: the inner south lane is 25 yd from it, so a stand 22 yd from the outer lane (y 186 or less) is 31 yd or more from the inner
+lane, past the 28.5 yd shot, and the courtyard inside the inner ring drops into a pit (floor -6.8 to -8.3 against -4.8) that leaves only x -65 or less
+at 18 yd from the inner west lane. So the order (outer ring dead first, enforced by the test) is the only plan-side guard; a stalled outer row ends
+'skipped, not cleared' and the inner stand then lies in that Protector's reach (it passes the stand about 10 s of its 248 s lap). A plan row cannot make
+the inner stand wait for it: a pause on a live patroller needs a run change (a stalled stand-pull row that pauses instead of skipping, like a boss row).
 
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
 Migrations 90–98 were already applied in the [PR test run](https://gitlab.com/tortoisebots/TortoiseBotsForever/-/merge_requests/864),

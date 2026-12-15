@@ -82,6 +82,7 @@ std::map<int,int> holds;
 auto& RunHolds(){return holds;}
 void WriteStay(PlayerbotAI*,float,float,float,int){}
 void RememberLeadStand(Player*){holds[1]=1;}
+void MarkRunAttackTarget(PlayerbotAI*,bool,int){}
 bool AttackThroughMark(Player*,PlayerbotAI* ai,Player*,int unit,char const*) {ai->selected=unit; return true;}
 struct Order {std::string verb="attack"; bool fromRun=true; int unit=2,who=0;};
 bool ShouldHoldLead(bool following,bool inCombat,bool pullActive) SHOULD_HOLD

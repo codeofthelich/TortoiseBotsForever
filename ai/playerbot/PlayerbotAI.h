@@ -873,8 +873,9 @@ public:
     bool IsPetAbandoned() const { return m_petAbandoned; }
     void SetPetAbandoned(bool abandoned) { m_petAbandoned = abandoned; }
 
-    // A live group member near this bot is fighting something. Member flags
-    // only, no grid scan, so it is cheap enough for the per-tick resting wake.
+    // A live group member near this bot is fighting something, or a member's
+    // pet/guardian is. Group state only, no grid scan, so it is cheap enough
+    // for the per-tick resting wake.
     bool IsGroupMemberNearInCombat();
 
     // Cache master's GUID alongside the raw pointer so we can revalidate
