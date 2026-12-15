@@ -56783,8 +56783,8 @@ static void TestStandPullPathParamOffKeepsTheConstant()
     CHECK(r.note.find(".bot run resume") != std::string::npos);
 }
 
-// 12. With the bit and param 12, a patrol 10 yd off the way still holds the row; the wait note and the held pause quote the row's
-// 12.0 yd way clearance.
+// 12. With the bit and param 12, a patrol 10 yd off the way still holds the row; the wait note quotes the row's 12.0 yd way
+// clearance and the held pause quotes the patrol's measured 10.0 yd from the way.
 static void TestStandPullPathParamHoldsNearTheWay()
 {
     DungeonPlan plan = ScholoPathPlan(true, 12);
@@ -56802,7 +56802,7 @@ static void TestStandPullPathParamHoldsNearTheWay()
     CHECK(r.state == State::Running);
     Tick(r, f);
     CHECK(r.state == State::Paused);
-    CHECK(r.note.find("12.0 yd from the way") != std::string::npos);
+    CHECK(r.note.find("(clearance, 10.0 yd from the way)") != std::string::npos);
 }
 
 // 13. The bit never widens the clearance: param 40 is min(40, 30) = 30, and param 0 with the bit is the constant 30.
@@ -61353,6 +61353,40 @@ static void TestStandHoldRecallSkipsHumanParty()
     for (const Run::EventNote& e : r.runEvents)
         if (e.name == "stand-pull-tank-hold-lifted")
             textOk = e.why == "stand pull: the tank is let go of the stand: Gamag has had attackers for 3 s";
+    CHECK(textOk);
+}
+
+// 10. The order slot is occupied every tick (another rule keeps sending its own order): no recall walk goes out, but the
+// deferral clock runs from the first deferral, so the recall still gives up and releases the tank after the key's timer.
+static void TestStandHoldRecallGivesUpWhenTheSlotStaysOccupied()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    Tick(r, fight);
+    Tick(r, fight);
+    for (int i = 0; i < 5; ++i)
+    {
+        StandTankHoldTick(r, fight, kTickMs);
+        std::string order = "rest";
+        StandHoldRecallCommit(r, order);
+        CHECK(r.standHoldRecallCount == 0 && order == "rest");
+        CHECK(!r.standHoldReleased);
+    }
+    StandTankHoldTick(r, fight, kTickMs);
+    CHECK(r.standHoldReleased && r.standHoldEmergency && !StandTankHoldKeeps(r));
+    CHECK(r.standHoldRecallCount == 0 && CountEvents(r, "stand-pull-member-recall") == 0);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why.find("Gamag has had attackers for") != std::string::npos &&
+                e.why.find("off the stand") != std::string::npos &&
+                e.why.find("(recalled, did not come back)") != std::string::npos;
     CHECK(textOk);
 }
 
@@ -87040,6 +87074,7 @@ int main()
     TestStandHoldRecallYieldsSlotToTheTankWalk();
     TestStandHoldRecallFieldsResetAndPauseResume();
     TestStandHoldRecallSkipsHumanParty();
+    TestStandHoldRecallGivesUpWhenTheSlotStaysOccupied();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();

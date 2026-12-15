@@ -3794,7 +3794,7 @@ struct Run
     std::uint32_t standHoldWalkCount = 0;
     std::uint32_t standHoldMemberHitMs = 0; // how long a member other than the tank has had attackers in a row (the release at kStandHoldMemberHitMs)
     // TortoiseBots.Run.StandHoldRecallSec: the hit member off the stand is walked back to it instead of releasing the tank at once.
-    std::uint32_t standHoldRecallMs = 0;      // how long the recalled member has been off the stand and hit since its first recall walk
+    std::uint32_t standHoldRecallMs = 0;      // how long the recalled member has been off the stand and hit since its first deferral
     std::string standHoldRecallName;          // the hit member being recalled (empty: none)
     std::uint32_t standHoldRecallWalkMs = 0;  // when the last recall walk went out (kRunWalkStallMs between two)
     float standHoldRecallAwayYd = 0.0f;       // the member's distance from the stand when the last recall walk went out or progress was seen
@@ -9831,7 +9831,8 @@ inline void ClearStandTankHold(Run& r);
 // deferred, and a retry under way, is listed as left alive in the note.
 TB_RUN_FN void EndRunEarly(Run& r, const std::string& note)
 {
-    ClearStandTankHold(r);
+    if (Tuning().standHoldRecallMs > 0)
+        ClearStandTankHold(r);
     RescueLifeDisarm(r);
     if (DeferRetryOn(r))
         NoteGivenUp(r, r.step);
@@ -17997,9 +17998,8 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
                 r.standHoldRecallWalkMs = 0;
                 r.standHoldRecallAwayYd = 0.0f;
             }
-            if (r.standHoldRecallCount > 0)
-                r.standHoldRecallMs += dt;
-            bool const recallExpired = r.standHoldRecallCount > 0 && r.standHoldRecallMs >= Tuning().standHoldRecallMs;
+            r.standHoldRecallMs += dt;
+            bool const recallExpired = r.standHoldRecallMs >= Tuning().standHoldRecallMs;
             bool const recallsSpent = r.standHoldRecallCount >= kStandHoldWalkMax;
             if (recallExpired || recallsSpent)
                 why = hitName + " has had attackers for " + std::to_string(r.standHoldMemberHitMs / 1000) +
@@ -27262,12 +27262,9 @@ inline std::string StandPullHeldReason(const Run& r, std::uint64_t targetGuid)
 {
     if (!r.standPullHeldGuid || r.standPullHeldTarget != targetGuid)
         return std::string();
-    const PlanStep* const s = Current(r);
-    bool const rowPathClear = s && (s->flags & ai::kPlanFlagStandPullPathParam) && s->param > 0;
-    float const heldPathYd = rowPathClear && r.standPullHeldPath >= 0.0f ? StandPullPathClearYdOf(*s) : r.standPullHeldPath;
     return "held by " + std::to_string(r.standPullHeldEntry) + " " + GuidArg(r.standPullHeldGuid) + " at " +
         Num(r.standPullHeldDist) + " yd (clearance" +
-        (r.standPullHeldPath >= 0.0f ? ", " + Num(heldPathYd) + " yd from the way" : std::string()) + ") for " +
+        (r.standPullHeldPath >= 0.0f ? ", " + Num(r.standPullHeldPath) + " yd from the way" : std::string()) + ") for " +
         std::to_string(r.standPullHeldPairMs / 1000) + " s" +
         (r.standPullHeldPairMs != r.standPullHeldMs
                 ? " (" + std::to_string(r.standPullHeldMs / 1000) + " s held in all)" : std::string());
