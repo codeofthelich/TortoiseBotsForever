@@ -71578,6 +71578,101 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
     }
 }
 
+// #1265: held lead dmw step 228. The lift's target must be near the current step point or the lead (kLeadEngageReachYd =
+// kPullSkipOwnYd, 15 yd) and must not be a unit of or beside an unpulled plan pull/boss pack (the camp/rest guard's
+// unpulled row read, asked for melee targets too). Real Run/Facts/UnitFact shapes.
+static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(0, {11472, 11471, 11475}), PullStep(25, {11473})};
+    plan.steps[1].radius = 5.5f;
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadX = 0.0f;
+    f.leadY = 0.0f;
+    f.leadZ = 0.0f;
+    // The step-228 shape: an Eldreth Phantasm on the mage 25 yd away, beside the unpulled Spectre pack.
+    UnitFact phantasm = Hitter(101, 11475, 25.0f, true);
+    phantasm.x = 25.0f;
+    phantasm.castingAtRange = true;
+    f.anyInCombat = true;
+    f.partyAttackers = {phantasm};
+    CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    // Even inside the pull radius, beside the unpulled pack is refused.
+    f.partyAttackers[0].x = 10.0f;
+    f.partyAttackers[0].distLead = 10.0f;
+    CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    // A close attacker on the healer clear of the unpulled pack is taken.
+    f.partyAttackers[0].x = 5.0f;
+    f.partyAttackers[0].y = 2.0f;
+    f.partyAttackers[0].distLead = 5.385f;
+    CHECK(LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    // The same close melee attacker beside the unpulled pack is refused too.
+    f.partyAttackers[0].castingAtRange = false;
+    plan.steps[1].x = 20.0f;
+    f.partyAttackers[0].x = 10.0f;
+    f.partyAttackers[0].y = 0.0f;
+    f.partyAttackers[0].distLead = 10.0f;
+    CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    // The current row's own pack is not unpulled.
+    plan.steps[1].x = 100.0f;
+    f.partyAttackers[0].castingAtRange = true;
+    f.partyAttackers[0].x = 5.0f;
+    f.partyAttackers[0].y = 0.0f;
+    f.partyAttackers[0].distLead = 5.0f;
+    CHECK(LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    // A unit of an unpulled row is refused inside the pull radius even when it is the one attacking the party.
+    {
+        DungeonPlan owned;
+        owned.steps = {PullStep(0, {11472, 11471, 11475}), PullStep(20, {11473})};
+        owned.steps[1].radius = 15.5f;
+        Run row = Start(&owned);
+        Facts g = Party(0);
+        g.leadAlive = true;
+        g.leadX = 0.0f;
+        g.leadY = 0.0f;
+        g.leadZ = 0.0f;
+        UnitFact spectre = Hitter(102, 11473, 10.0f, true);
+        spectre.x = 10.0f;
+        spectre.castingAtRange = true;
+        g.anyInCombat = true;
+        g.partyAttackers = {spectre};
+        CHECK(!LeadEngageTargetAllowed(row, g, g.partyAttackers[0]));
+    }
+    // An earlier row left uncleared is still an unpulled pack; the one the run walked and cleared is dead.
+    for (bool skipped : {true, false})
+    {
+        DungeonPlan earlier;
+        earlier.steps = {PullStep(20, {11473}), PullStep(0, {11472, 11471, 11475})};
+        earlier.steps[0].radius = 5.5f;
+        Run run = Start(&earlier);
+        run.step = 1;
+        if (skipped)
+            run.notCleared.insert(0);
+        Facts g = Party(0);
+        g.leadAlive = true;
+        g.leadX = 0.0f;
+        g.leadY = 0.0f;
+        g.leadZ = 0.0f;
+        UnitFact phan = Hitter(101, 11475, 10.0f, true);
+        phan.x = 10.0f;
+        phan.castingAtRange = false;
+        g.anyInCombat = true;
+        g.partyAttackers = {phan};
+        CHECK(LeadEngageTargetAllowed(run, g, g.partyAttackers[0]) == !skipped);
+    }
+    // The bound is the run's pull radius, kPullSkipOwnYd (15 yd), around the step point or the lead.
+    CHECK(kLeadEngageReachYd == kPullSkipOwnYd);
+    f.partyAttackers[0].castingAtRange = true;
+    f.partyAttackers[0].x = kLeadEngageReachYd + 1.0f;
+    f.partyAttackers[0].y = 0.0f;
+    f.partyAttackers[0].distLead = kLeadEngageReachYd + 1.0f;
+    CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
+    // The lift itself still needs a mob on a party member and a live run; the target gate is its extra condition.
+    CHECK(TortoiseBots::run::RunHoldLiftedForLead(true, true, true, false, true));
+}
+
 // The leash and the pack rule belong to the rest-row watch alone: with the tank on stay (the older guard) a mob on the healer 30 yd
 // off is still picked, and a caster beside an unrelated later row that overlaps the rest spot is taken.
 static void TestRestRowLeashIsOnlyTheRestWatch()
@@ -78498,6 +78593,7 @@ int main()
     TestRestRowUnvisitedEarlierPackAndHealerFallbackLeash();
     TestRestRowFightLeavesAnIdlePackAlone();
     TestRestRowFightNoChaseOfARunnerIntoItsPack();
+    TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks();
     TestFleeReadThatNeverAnswersFallsThrough();
     TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();

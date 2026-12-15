@@ -31912,31 +31912,72 @@ inline bool PackRowEngaged(const PlanStep& s, float reachYd, const Facts& f)
             return true;
     return f.leadHasAttacker && fights(f.leadAttacker);
 }
-inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u)
+// A pull or boss row still unpulled: not the current step, and not an earlier row the run walked and cleared. A row before
+// the run's start step was never visited (a run started mid-plan, a placed run): its pack may stand alive, as may a
+// skipped, deferred or given-up earlier row.
+inline bool PlanRowUnpulled(const Run& r, std::size_t i)
 {
-    if (u.distLead > kRestGuardYd)
-        return true;
-    if (!u.castingAtRange || !r.plan)
+    if (i == r.step)
+        return false;
+    return !(i < r.step && i >= r.startStep && !r.notCleared.count(i) &&
+        std::find(r.deferredPulls.begin(), r.deferredPulls.end(), i) == r.deferredPulls.end() &&
+        std::find(r.deferGivenUp.begin(), r.deferGivenUp.end(), i) == r.deferGivenUp.end());
+}
+// The reach around a pull or boss row's point its camp is judged by: the row's radius or at least the camp radius.
+inline float PlanRowReachYd(const PlanStep& s)
+{
+    return std::max(kGuardCampYd, s.radius);
+}
+// Whether a unit lies in or beside a pull or boss row the run has not pulled yet (PackRowEngaged says a row whose unit is
+// already fighting the party is engaged, not unpulled). rejectMember also refuses a unit the row owns by its entry.
+inline bool UnpulledPlanGroupRefuses(const Run& r, const Facts& f, const UnitFact& u, bool rejectMember)
+{
+    if (!r.plan)
         return false;
     for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
     {
         const PlanStep& s = r.plan->steps[i];
         if (s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss)
             continue;
-        if (i == r.step)
+        if (!PlanRowUnpulled(r, i))
             continue;
-        // A row before the run's start step was never visited (a run started mid-plan, a placed run): its pack may stand alive.
-        if (i < r.step && i >= r.startStep && !r.notCleared.count(i) && std::find(r.deferredPulls.begin(), r.deferredPulls.end(), i) == r.deferredPulls.end() &&
-            std::find(r.deferGivenUp.begin(), r.deferGivenUp.end(), i) == r.deferGivenUp.end())
-            continue; // an earlier row the run walked and cleared: a dead pack
-        float const reach = std::max(kGuardCampYd, s.radius);
+        float const reach = PlanRowReachYd(s);
         // A row the tank itself stands in is no camp it would walk into (the rest spot overlaps an unrelated row's point).
         if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= reach)
             continue;
+        if (rejectMember && ai::StepOwnsUnit(s, u.entry, u.x, u.y, u.z))
+            return true;
         if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= reach && !PackRowEngaged(s, reach, f))
             return true;
     }
     return false;
+}
+inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u)
+{
+    if (u.distLead > kRestGuardYd)
+        return true;
+    if (!u.castingAtRange || !r.plan)
+        return false;
+    return UnpulledPlanGroupRefuses(r, f, u, false);
+}
+// #1265: the out-of-fight run lead's lift engages only a target within the run's pull radius (kPullSkipOwnYd, 15 yd) of
+// the current step's point or the lead, and never a unit of or beside a pull or boss row the run has not pulled yet
+// (the camp/rest guard's unpulled-row read, asked for melee targets too).
+constexpr float kLeadEngageReachYd = kPullSkipOwnYd; // 15 yd: a pull's own pack around the step's point
+inline bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u)
+{
+    bool const nearLead = u.distLead <= kLeadEngageReachYd;
+    bool nearPoint = false;
+    if (r.plan && r.step < r.plan->steps.size())
+    {
+        const PlanStep& s = r.plan->steps[r.step];
+        nearPoint = ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= kLeadEngageReachYd;
+    }
+    if (!nearLead && !nearPoint)
+        return false;
+    if (RestGuardLeavesAlone(r, f, u))
+        return false;
+    return !UnpulledPlanGroupRefuses(r, f, u, true);
 }
 
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of

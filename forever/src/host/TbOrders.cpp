@@ -659,6 +659,59 @@ struct PartyAttacker
     float yd = 0.0f;
 };
 
+// The policy's live unit shape for the held lead's target bounds (DungeonRun::LeadEngageTargetAllowed): entry, place, distance
+// to the lead, and whether the unit hits its victim from range (the rest guard's caster read).
+DungeonRun::UnitFact LeadEngageUnitFact(Player* bot, Player* victim, Unit* unit)
+{
+    DungeonRun::UnitFact u;
+    u.entry = unit->GetEntry();
+    u.x = unit->GetPositionX();
+    u.y = unit->GetPositionY();
+    u.z = unit->GetPositionZ();
+    u.distLead = bot->GetDistance(unit);
+    u.hostile = bot->IsHostileTo(unit);
+    bool const melee = victim && unit->IsWithinMeleeRange(victim);
+    u.hitting = melee || (!IsMovingCompat(unit) && unit->IsNonMeleeSpellCast(false));
+    u.castingAtRange = u.hitting && !melee;
+    return u;
+}
+
+// The party's attackers and engaged victims as the policy's Facts read them, so the unpulled-row guard sees every pack whose
+// units are already fighting the party. Only asked on the rare out-of-fight lead lift/retry path.
+void FillLeadEngageFacts(Player* bot, DungeonRun::Facts& facts)
+{
+    facts.leadAlive = bot && bot->IsAlive();
+    if (!bot)
+        return;
+    facts.leadX = bot->GetPositionX();
+    facts.leadY = bot->GetPositionY();
+    facts.leadZ = bot->GetPositionZ();
+    Group* group = bot->GetGroup();
+    if (!group)
+        return;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        Player* member = ObjectAccessor::FindPlayer(slot.guid);
+        if (!member || !SameMapInstance(bot, member))
+            continue;
+        if (member->IsInCombat())
+            for (Unit* attacker : member->getAttackers())
+                if (PartyAttackerOnMember(bot, member, attacker))
+                {
+                    DungeonRun::UnitFact const u = LeadEngageUnitFact(bot, member, attacker);
+                    facts.partyAttackers.push_back(u);
+                    if (member == bot)
+                    {
+                        facts.leadHasAttacker = true;
+                        facts.leadAttacker = u;
+                    }
+                }
+        Unit* const victim = member->GetVictim();
+        if (victim && victim->IsAlive() && victim->IsInWorld() && victim->GetMap() == bot->GetMap() && bot->IsHostileTo(victim))
+            facts.engagedUnits.push_back(LeadEngageUnitFact(bot, nullptr, victim));
+    }
+}
+
 // The attack path's own target gates (RtiTargetValue::CalculateMark and AttackAction::IsTargetValid) asked before an
 // attacker is ranked: a healer's attacker behind a wall must not hide an accessible one.
 bool LeadAttackerEligible(Player* bot, PlayerbotAI* ai, Unit* attacker)
@@ -701,13 +754,16 @@ bool LeadAttackerReachBlocked(Player* bot, PlayerbotAI* ai, Unit* attacker)
     return ai::StandPullLeashHoldsTarget(ai, bot, attacker, reachYd, standLeash, leash, tankFighting, tankTarget);
 }
 
-// The lead's eligible targets out of the fight: an attacker of a healer first, else the attacker nearest to the lead.
-std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai)
+// The lead's eligible targets out of the fight: an attacker of a healer first, else the attacker nearest to the lead, inside
+// the run's pull radius of the current step or the lead and clear of every unpulled plan pack.
+std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai, run::RunRec const* runRec)
 {
     std::vector<PartyAttacker> picks;
     Group* group = bot ? bot->GetGroup() : nullptr;
-    if (!group)
+    if (!group || !runRec)
         return picks;
+    DungeonRun::Facts leadFacts;
+    FillLeadEngageFacts(bot, leadFacts);
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
@@ -717,7 +773,8 @@ std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* a
         for (Unit* attacker : member->getAttackers())
         {
             if (!PartyAttackerOnMember(bot, member, attacker) || !LeadAttackerEligible(bot, ai, attacker) ||
-                LeadAttackerReachBlocked(bot, ai, attacker))
+                LeadAttackerReachBlocked(bot, ai, attacker) ||
+                !DungeonRun::LeadEngageTargetAllowed(runRec->run, leadFacts, LeadEngageUnitFact(bot, member, attacker)))
                 continue;
             picks.push_back({ attacker, member, healer, bot->GetDistance(attacker) });
         }
@@ -733,11 +790,11 @@ std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* a
 
 // One engagement attempt across the ranked eligible attackers: a refused pick falls through to the next instead of leaving the
 // lead idle for the whole fight.
-bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai)
+bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai, std::vector<PartyAttacker> const& picks)
 {
     if (!bot || run::CombatLetGoFor(bot->GetGUID()))
         return false;
-    for (PartyAttacker const& pick : PickPartyAttackersForLead(bot, ai))
+    for (PartyAttacker const& pick : picks)
     {
         bool const engaged = RunAttackTarget(bot, ai, bot, pick.unit->GetGUID(), true, true);
         sLog.outString("TortoiseBots: %s engages %s (entry %u) on %s%s", bot->GetName().c_str(), pick.unit->GetName().c_str(),
@@ -1184,6 +1241,15 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         ReleaseSightHold(bot, ai, DungeonRun::SightHoldExit::PullEnd);
         return;
     }
+    // #1265: out of the fight the lead lifts only for a target inside its pull radius and clear of unpulled plan packs;
+    // with none it keeps its hold and the members fight the mob where they are.
+    std::vector<PartyAttacker> picks;
+    if (leadOutOfFight)
+    {
+        picks = PickPartyAttackersForLead(bot, ai, runRec);
+        if (picks.empty())
+            return;
+    }
     bool const runActive = runLive;
     // A run that is still active keeps the bot off its default movement: `follow` lives in the reaction engine, which runs in a
     // fight, and would walk the lead toward its commander mid-pull. Out of the fight ResumeLiftedRunHold puts the run's hold back.
@@ -1231,7 +1297,7 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     if (leadOutOfFight)
     {
         bool const hadVictim = bot->GetVictim() != nullptr;
-        bool const engaged = !hadVictim && EngagePartyAttackerForLead(bot, ai);
+        bool const engaged = !hadVictim && EngagePartyAttackerForLead(bot, ai, picks);
         if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
         {
             hold->second.leadEngageDone = engaged || hadVictim;
@@ -1275,7 +1341,8 @@ void RetryLiftedLeadEngagement(Player* bot, PlayerbotAI* ai)
         return;
     hold.leadEngageNextMs = now + kLeadEngageRetryMs;
     ++hold.leadEngageTries;
-    if (EngagePartyAttackerForLead(bot, ai))
+    std::vector<PartyAttacker> const picks = PickPartyAttackersForLead(bot, ai, runRec);
+    if (!picks.empty() && EngagePartyAttackerForLead(bot, ai, picks))
         hold.leadEngageDone = true;
 }
 
