@@ -761,6 +761,39 @@ type View3DMeterUnit struct {
 type View3DMeters struct {
 	WindowS uint32            `json:"window_s"`
 	Units   []View3DMeterUnit `json:"units"`
+	Fight   *View3DFightMeter `json:"fight,omitempty"`
+}
+
+// View3DFightMeter is the whole-fight meter: each party member's totals since the fight began (damage, healing, damage
+// taken, deaths), the rates over the fight's length and the biggest spells of each.
+type View3DFightMeter struct {
+	FightMS uint32                 `json:"fight_ms"`
+	Units   []View3DFightMeterUnit `json:"units"`
+}
+
+// View3DFightMeterUnit is one member's row of the whole-fight meter.
+type View3DFightMeterUnit struct {
+	ID         string             `json:"id"`
+	Name       string             `json:"name"`
+	Class      string             `json:"class,omitempty"`
+	Role       string             `json:"role,omitempty"`
+	Damage     uint64             `json:"damage"`
+	Healing    uint64             `json:"healing"`
+	Taken      uint64             `json:"taken"`
+	Deaths     int                `json:"deaths"`
+	DPS        float64            `json:"dps"`
+	HPS        float64            `json:"hps"`
+	DmgSpells  []View3DSpellTotal `json:"dmg_spells,omitempty"`
+	HealSpells []View3DSpellTotal `json:"heal_spells,omitempty"`
+}
+
+// View3DSpellTotal is one spell of a member's damage or healing: the sum, the hits, the crits and the school word.
+type View3DSpellTotal struct {
+	Spell  string `json:"spell"`
+	School string `json:"school,omitempty"`
+	Amount uint64 `json:"amount"`
+	Hits   uint32 `json:"hits"`
+	Crits  uint32 `json:"crits"`
 }
 
 // View3DFight names the fight the frame's party is in.

@@ -12,9 +12,19 @@ import (
 	"tortoise-observability/internal/model"
 )
 
-type fakeLive struct{ d combat.LiveDelta }
+type fakeLive struct {
+	d combat.LiveDelta
+	t *combat.LiveTotals
+}
 
 func (f fakeLive) LiveSince(string, uint64, string) (combat.LiveDelta, bool) { return f.d, true }
+
+func (f fakeLive) LiveTotals(string) (combat.LiveTotals, bool) {
+	if f.t == nil {
+		return combat.LiveTotals{}, false
+	}
+	return *f.t, true
+}
 
 func raw(s string) json.RawMessage { return json.RawMessage(s) }
 
@@ -64,7 +74,7 @@ func TestApplyView3DCombat(t *testing.T) {
 	for i := 0; i < view3DEventTail+30; i++ {
 		events = append(events, combat.LiveEvent{I: uint64(i), E: raw(`{"k":"hit","t":5,"g":12,"tg":"900001","a":10}`)})
 	}
-	live := fakeLive{combat.LiveDelta{StartMs: 5000, BossName: "Baron Silverlaine", Events: events}}
+	live := fakeLive{d: combat.LiveDelta{StartMs: 5000, BossName: "Baron Silverlaine", Events: events}}
 	applyView3DCombat(&frame, view, live)
 	if frame.Meters == nil || len(frame.Meters.Units) != 2 || frame.Meters.Units[0].ID != "12" || frame.Meters.WindowS != 10 {
 		t.Fatalf("meters: %+v", frame.Meters)
@@ -218,5 +228,62 @@ func TestResolveView3DTargets(t *testing.T) {
 	}
 	if got := view3DPrettyName("razorclaw_the_butcher"); got != "Razorclaw the Butcher" {
 		t.Fatalf("pretty = %q", got)
+	}
+}
+
+// The whole-fight meter keeps the party's rows of the running totals, named from the frame, rates over the fight.
+func TestApplyView3DCombatFightMeter(t *testing.T) {
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{{ID: "11", Name: "Rogue", Kind: "party", Class: "Rogue"},
+		{ID: "12", Name: "Tank", Kind: "party"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{Commander: "Lead",
+		Bots: []model.CommanderBot{{GUID: 11, Name: "Rogue"}, {GUID: 12, Name: "Tank"}}}}}
+	tot := combat.LiveTotals{Key: "k1", Units: []combat.LiveUnitTotal{
+		{ID: "11", Damage: 2000, DmgSpells: []combat.LiveSpellTotal{{Spell: "Sinister Strike", School: 1, Amount: 2000, Hits: 10, Crits: 2}}},
+		{ID: "12", Damage: 500, Taken: 900},
+		{ID: "66", Damage: 900, Taken: 2500}, // a creature: not in the party meter
+	}}
+	live := fakeLive{d: combat.LiveDelta{Key: "k1", FightMs: 20000}, t: &tot}
+	applyView3DCombat(&frame, view, live)
+	if frame.Meters == nil || frame.Meters.Fight == nil {
+		t.Fatalf("meters = %+v", frame.Meters)
+	}
+	f := frame.Meters.Fight
+	if len(f.Units) != 2 || f.Units[0].Name != "Rogue" || f.Units[0].DPS != 100 || f.Units[1].Taken != 900 ||
+		f.Units[0].DmgSpells[0].School != "physical" || f.Units[0].DmgSpells[0].Crits != 2 {
+		t.Fatalf("fight meter = %+v", f)
+	}
+}
+
+// The collision geometry request is checked and forwarded with its gzip body untouched; without an agent it is a 404.
+func TestView3DVmapForward(t *testing.T) {
+	var gotQuery, gotAE string
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery, gotAE = r.URL.RequestURI(), r.Header.Get("Accept-Encoding")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write([]byte("GZ"))
+	}))
+	defer agent.Close()
+	u, _ := url.Parse(agent.URL)
+	h := view3DVmapHandler(u)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/view3d/vmap?map=33&bbox=-300,2000,-100,2200&x=1", nil)
+	req.Header.Set("Accept-Encoding", "gzip, br")
+	h(rec, req)
+	if rec.Code != 200 || rec.Body.String() != "GZ" || rec.Header().Get("Content-Encoding") != "gzip" || gotAE != "gzip" ||
+		gotQuery != "/api/view3d/vmap?bbox=-300%2C2000%2C-100%2C2200&map=33" {
+		t.Fatalf("code=%d body=%q ce=%q ae=%q query=%q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Encoding"), gotAE, gotQuery)
+	}
+	for _, bad := range []string{"/api/view3d/vmap", "/api/view3d/vmap?map=x", "/api/view3d/vmap?map=33&bbox=1,2,3"} {
+		rec = httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, bad, nil))
+		if rec.Code != 400 {
+			t.Fatalf("%s: code %d", bad, rec.Code)
+		}
+	}
+	rec = httptest.NewRecorder()
+	view3DVmapHandler(nil)(rec, httptest.NewRequest(http.MethodGet, "/api/view3d/vmap?map=33", nil))
+	if rec.Code != 404 {
+		t.Fatalf("no agent: code %d", rec.Code)
 	}
 }

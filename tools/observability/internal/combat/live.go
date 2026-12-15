@@ -112,6 +112,7 @@ type liveFight struct {
 	outcome  string
 	ended    bool
 	endDur   uint32
+	totals   map[string]*unitTotals // the fight's running sums (live_totals.go)
 }
 
 // ApplyEvents ingests one COMBAT_EVENTS datagram and reports the live row it
@@ -203,6 +204,7 @@ func (s *Store) ApplyEvents(dg EventsDatagram, now time.Time) (FightSummary, boo
 			changed = true
 		}
 		row.noteEvent(raw, ev.K)
+		row.addTotals(raw, ev.K)
 		if ev.K == "death" {
 			row.deaths = append(row.deaths, FightDeath{Name: ev.N, TMs: ev.T, X: ev.X, Y: ev.Y, Killer: ev.By})
 			if len(row.deaths) > LiveEventsMax {

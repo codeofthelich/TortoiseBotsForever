@@ -20,6 +20,7 @@ const view3DEventTail = 120
 // testable without a datagram stream.
 type view3DLiveSource interface {
 	LiveSince(commander string, since uint64, key string) (combat.LiveDelta, bool)
+	LiveTotals(commander string) (combat.LiveTotals, bool)
 }
 
 // view3DRawEvent is the union of the COMBAT_EVENTS event keys the 3D view
@@ -170,6 +171,7 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		}
 	}
 	var meters []model.View3DMeterUnit
+	var fightMeter *model.View3DFightMeter
 	window := uint32(0)
 	for _, binding := range view.Commanders {
 		inFrame := false
@@ -244,6 +246,11 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 				frame.Events = append(frame.Events, ev)
 			}
 		}
+		if fightMeter == nil {
+			if tot, ok := live.LiveTotals(binding.Commander); ok && tot.Key == delta.Key {
+				fightMeter = view3DFightMeter(frame, tot, members, fight.FightMS)
+			}
+		}
 	}
 	if len(meters) == 0 {
 		meters, window = view3DMetersFromEvents(frame, view3DMeterWindowS)
@@ -253,6 +260,12 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 			return meters[i].DPS+meters[i].HPS > meters[j].DPS+meters[j].HPS
 		})
 		frame.Meters = &model.View3DMeters{WindowS: window, Units: meters}
+	}
+	if fightMeter != nil && len(fightMeter.Units) > 0 {
+		if frame.Meters == nil {
+			frame.Meters = &model.View3DMeters{WindowS: view3DMeterWindowS, Units: []model.View3DMeterUnit{}}
+		}
+		frame.Meters.Fight = fightMeter
 	}
 	sort.SliceStable(frame.Events, func(i, j int) bool { return frame.Events[i].T < frame.Events[j].T })
 }
@@ -309,6 +322,42 @@ func view3DMetersFromEvents(frame *model.View3DFrame, windowS uint32) ([]model.V
 		frame.Units[i].DPS, frame.Units[i].HPS = d/float64(windowS), h/float64(windowS)
 	}
 	return out, windowS
+}
+
+// view3DFightMeter keeps the party members' rows of the fight's running totals, named from the frame, with the rates
+// over the fight's length (at least one second, so the first hit does not read as a burst).
+func view3DFightMeter(frame *model.View3DFrame, tot combat.LiveTotals, members map[string]bool, fightMS uint32) *model.View3DFightMeter {
+	units := make(map[string]model.View3DUnit, len(frame.Units))
+	for _, u := range frame.Units {
+		units[u.ID] = u
+	}
+	secs := float64(fightMS) / 1000
+	if secs < 1 {
+		secs = 1
+	}
+	spells := func(in []combat.LiveSpellTotal) []model.View3DSpellTotal {
+		out := make([]model.View3DSpellTotal, 0, len(in))
+		for _, sp := range in {
+			out = append(out, model.View3DSpellTotal{Spell: sp.Spell, School: schoolName(sp.School), Amount: sp.Amount,
+				Hits: sp.Hits, Crits: sp.Crits})
+		}
+		return out
+	}
+	m := &model.View3DFightMeter{FightMS: fightMS, Units: []model.View3DFightMeterUnit{}}
+	for _, t := range tot.Units {
+		if !members[t.ID] {
+			continue
+		}
+		row := model.View3DFightMeterUnit{ID: t.ID, Damage: t.Damage, Healing: t.Healing, Taken: t.Taken, Deaths: t.Deaths,
+			DPS: float64(t.Damage) / secs, HPS: float64(t.Healing) / secs,
+			DmgSpells: spells(t.DmgSpells), HealSpells: spells(t.HealSpells)}
+		if u, ok := units[t.ID]; ok {
+			row.Name, row.Class, row.Role = u.Name, u.Class, u.Role
+		}
+		m.Units = append(m.Units, row)
+	}
+	sort.SliceStable(m.Units, func(i, j int) bool { return m.Units[i].Damage > m.Units[j].Damage })
+	return m
 }
 
 // view3DPrettyName turns a plan's slug (razorclaw_the_butcher) into a title (Razorclaw the Butcher).

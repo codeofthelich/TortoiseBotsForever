@@ -195,6 +195,41 @@ func view3DSceneHandler(agent *url.URL) http.HandlerFunc {
 	}
 }
 
+// view3DVmapHandler forwards the request for a map's collision geometry (the server's vmaps: walls, floors, stairs of
+// every building and dungeon, untextured) to the forever-agent dashboard, which reads them. Without one it is a 404 and
+// the view keeps drawing the navmesh.
+func view3DVmapHandler(agent *url.URL) http.HandlerFunc {
+	client := &http.Client{Timeout: 60 * time.Second}
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		mapRaw := q.Get("map")
+		if mapValue, err := strconv.ParseUint(mapRaw, 10, 32); mapRaw == "" || err != nil || mapValue > 9999 {
+			writeJSONError(w, http.StatusBadRequest, "bad map")
+			return
+		}
+		query := url.Values{"map": {mapRaw}}
+		if bbox := q.Get("bbox"); bbox != "" {
+			parts := strings.Split(bbox, ",")
+			if len(parts) != 4 {
+				writeJSONError(w, http.StatusBadRequest, "bad bbox")
+				return
+			}
+			for _, p := range parts {
+				if v, err := strconv.ParseFloat(p, 64); err != nil || v < -20000 || v > 20000 {
+					writeJSONError(w, http.StatusBadRequest, "bad bbox")
+					return
+				}
+			}
+			query.Set("bbox", bbox)
+		}
+		if agent == nil {
+			writeJSONError(w, http.StatusNotFound, "no collision geometry on this dashboard")
+			return
+		}
+		forwardView3D(w, r, client, agent, "/api/view3d/vmap", query, maxSceneBytes, "application/json")
+	}
+}
+
 // maxSceneBytes bounds one forwarded scene answer (49 navmesh tiles of a
 // dense map are a few MiB; the agent caps its own answer too).
 const maxSceneBytes = 48 << 20
@@ -213,6 +248,12 @@ func forwardView3D(w http.ResponseWriter, r *http.Request, client *http.Client, 
 		writeJSONError(w, http.StatusBadGateway, "3D service unavailable")
 		return
 	}
+	// A browser that takes gzip gets the agent's compressed body as it is (a map's geometry is tens of MiB of JSON
+	// before compression); asking for it explicitly stops the client from inflating it here.
+	gz := strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
+	if gz {
+		req.Header.Set("Accept-Encoding", "gzip")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		log.Printf("[View3D] %s request to %s failed: %v", path, agent.Redacted(), err)
@@ -228,6 +269,10 @@ func forwardView3D(w http.ResponseWriter, r *http.Request, client *http.Client, 
 	}
 	if ct != "" {
 		w.Header().Set("Content-Type", ct)
+	}
+	if ce := resp.Header.Get("Content-Encoding"); gz && ce != "" {
+		w.Header().Set("Content-Encoding", ce)
+		w.Header().Set("Vary", "Accept-Encoding")
 	}
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.WriteHeader(resp.StatusCode)
