@@ -33,11 +33,12 @@ class AttackOrderWiringTest(unittest.TestCase):
     def test_only_explicit_orders_pass_true(self):
         calls = re.findall(r"Attack\(requester, [^)]*\)\)?", ATTACK)
         explicit = [c for c in calls if ", true)" in c]
-        self.assertEqual(len(explicit), 2)
+        self.assertEqual(len(explicit), 3)
         mine = body(ATTACK, "bool AttackMyTargetAction::Execute(", "\n}\n")
         self.assertIn("Attack(requester, tgt, orderDistance, true)", mine)
         rti = body(ATTACK, "bool AttackRTITargetAction::Execute(", "\n}\n")
         self.assertIn("Attack(requester, rtiTarget, sPlayerbotAIConfig.reactDistance, true)", rti)
+        self.assertIn("Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true)", rti)
         for path in ACTIONS.glob("*.cpp"):
             if path.name == "AttackAction.cpp":
                 continue

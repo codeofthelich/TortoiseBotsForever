@@ -15688,7 +15688,7 @@ inline std::size_t OpenUnits(const Run& r, const Facts& f)
 // A living unit's health as the policy's 0-100 read: a positive share below 1 % reads 1 %, never 0 (0 is "not read",
 // and the flee finish's and a runner's rules require a positive health: a survivor at 0.4 % read 0 and was pulled again
 // from the pack it had fled to). `pct` is a percentage, whole or not; the raw hit-point form reads it the same way.
-inline std::uint32_t LiveHealthPct(float pct)
+TB_RUN_FN std::uint32_t LiveHealthPct(float pct)
 {
     if (!(pct > 0.0f))
         return 0;
@@ -26934,9 +26934,9 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
     {
         if (blockerHolds)
         {
-            std::uint32_t const left = d.waitMs > f.blockerMs ? d.waitMs - f.blockerMs : 0u;
+            std::uint32_t const left = d.waitMs > f.otherMs ? d.waitMs - f.otherMs : 0u;
             std::uint32_t const deadline = f.rowMs + left + gatherMs;
-            d.capMs = std::max(d.capMs, std::min(deadline, std::max(f.hardCeilingMs, d.capMs)));
+            d.capMs = std::max(d.capMs, std::min(deadline, std::max(kStandPullWaitMs + gatherMs, f.capMs)));
         }
         else if (f.visibleHeld)
             d.capMs = std::max(d.capMs, f.hardCeilingMs);
@@ -26947,12 +26947,13 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
     // patrol held it, a held pass included), else the row's whole clock less the passes another unit held in the row's
     // shot (a target that has left the shot keeps the wait a held pass spent nothing of; a held unit out of sight keeps
     // the clock the straggler try is served on).
-    d.waitedMs = blockerHolds                                    ? f.blockerMs
-        : (f.visibleHeld || (!f.blocked && lapWait))             ? f.rowMs - std::min(f.rowMs, f.otherMs)
-                                                                 : f.rowMs - std::min(f.rowMs, f.heldMs);
+    d.waitedMs = blockerHolds                                    ? f.otherMs
+        : (f.visibleHeld || (!f.blocked && lapWait && f.rowMs < d.capMs))
+            ? f.rowMs - std::min(f.rowMs, f.otherMs)
+            : f.rowMs - std::min(f.rowMs, f.heldMs);
     bool const ceiling = f.rowMs >= d.capMs || f.rowMs >= f.hardCeilingMs;
     bool const ownDone = d.waitedMs >= d.waitMs;
-    bool const blockerDone = f.blockerMs >= f.blockerWaitMs;
+    bool const blockerDone = f.otherMs >= f.blockerWaitMs;
     auto done = [&](StandPullVerdict v, StandPullWhy why)
     {
         d.verdict = v;
@@ -28925,7 +28926,7 @@ inline bool JoinedUnitUnderWater(const Run& r, const Facts& f, const OwnUnitFact
 // not resolve (Unknown) or the map did not find (Gone) is not this rule's: it holds by
 // StepFightUnreadHolds when it ran, and a dead one is done with. A unit the run left for the step (its pullback refused unreachable, or a flier
 // the repulls did not bring down) is one dev clears, so it never holds either.
-inline bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u)
+TB_RUN_FN bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u)
 {
     return u.state == OwnUnitState::Alive && u.guid && u.hostile && (u.attackable || u.evading) &&
         !FightRecordIgnoresEntry(u.entry) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid) &&
@@ -29025,7 +29026,7 @@ inline float StepFightLeashYd(Run const& r, Facts const& f, float x, float y, fl
 // Whether a held unit is out of the run's reach: not read by the map (StepFightUnreadHolds), or seen fleeing and standing
 // farther than kFleeFinishLeashYd from the fight (a pull from there pulls the pack it ran to). The run chases a runner only
 // as the flee finish does; such a unit is waited for, then the row pauses naming it (StepFightHoldTick).
-inline bool StepFightUnitOutOfReach(Run const& r, Facts const& f, OwnUnitFact const& u)
+TB_RUN_FN bool StepFightUnitOutOfReach(Run const& r, Facts const& f, OwnUnitFact const& u)
 {
     if (StepFightUnreadHolds(r, u))
         return true;

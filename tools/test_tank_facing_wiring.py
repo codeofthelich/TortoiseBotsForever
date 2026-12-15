@@ -42,6 +42,7 @@ struct Facade {bool IsAlive(Unit* u){return u->alive;}Unit* faced=nullptr;
 std::vector<Player*> LiveGroupMembers(Group*){return {&tank,&member};}
 unsigned now=100;namespace WorldTimer {unsigned getMSTime(){return now;}}
 void LineHitPosition(void*,float,float,float,float&,float&,float&,float){}
+bool SameLevelFloorHeight(void*,float,float,float,float&){return true;}
 bool clipped=false;bool ClampMoveToBossAnchor(PlayerbotAI*,Player*,float& x,float&,float&){if(clipped)x=5;return true;}
 namespace ai {
 bool TankFaceAwayNeeded(PlayerbotAI*);

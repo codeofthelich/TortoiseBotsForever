@@ -129,7 +129,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertLess(reach_rule.index("if (l.membersSuspended)"), reach_rule.index("l.suspendedByRelease && r.melee"))
         # ... and the release is not the give-up alone: the stand hold's routine release suspends the members too (tankReleased is
         # false there), so StandLeashFor tells which suspension it is (the roam and a sight pull free every member).
-        bridge_for = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n")
+        bridge_for = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(", "\n}\n")
         self.assertIn("l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);", bridge_for)
         self.assertIn("bool const routineRelease = holdReleased && !r.standHoldEmergency;", bridge_for)
         # the read is the support walk's own list and asks every unit but the target itself
@@ -169,10 +169,10 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("rec.run.state == State::Paused && rec.run.standLeashOn && rec.run.standLeashStep == rec.run.step", live)
         for fn in ("bool StandLeashOfMember(", "bool StandLeashLeadOfMember("):
             self.assertIn("!StandLeashLive(*rec)", body(RUN, fn, "\n}\n"))
-        bridge = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n")
+        bridge = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(", "\n}\n")
         self.assertIn("(r.state != State::Running && r.state != State::Paused)", bridge)
         # The chase veto and the fight tether are not the idle pack's guard: their pause behaviour is unchanged.
-        veto = body(RUN_POLICY, "inline ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
+        veto = body(RUN_POLICY, "TB_RUN_FN ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
         self.assertIn("if (r.state != State::Running ||", veto)
         self.assertIn("rec->run.state != State::Running", body(RUN, "bool FightTetherOfMember(", "\n}\n"))
 
@@ -206,7 +206,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertLess(away.index("if (hurt)", away.index("else if")),
                         away.index("if (r.standLeashReleased || atEdge)"))
         self.assertIn("r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);", away)
-        self.assertIn("l.giveUpMs = r.standLeashAwayMs;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(", "\n}\n"))
+        self.assertIn("l.giveUpMs = r.standLeashAwayMs;", body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(", "\n}\n"))
         # The note only appends to its queue (the map thread never writes the run table); the world tick puts it on the run and the
         # run's own tick decides it after refreshing the fight's evidence (test_a_queued_stall_is_decided_on_the_ticks_refreshed_evidence).
         self.assertIn("void NoteStandPullHold(Player* tank, Unit* target, ObjectGuid const& blocker);", PLAN_H)
@@ -1189,7 +1189,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("r.standLeashWaitMs > kPullNoFightMs", end)
         # ... and the paused run itself still reads the leash while it stands (StandLeashFor): that is what the paused tick ends.
         self.assertIn("(r.state != State::Running && r.state != State::Paused)",
-                      body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
+                      body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor("))
 
     def test_a_queued_stall_is_decided_on_the_ticks_refreshed_evidence(self):
         # r4 review high 3: the queue no longer pauses; the run's own tick decides the report after the policy refreshed the leash's
