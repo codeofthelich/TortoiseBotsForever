@@ -3127,9 +3127,12 @@ struct Run
     std::vector<EventNote> runEvents;
 
     std::uint32_t phaseMs = 0;
-    // How long the lead bot has hung off the floor (the tick's own clock, cleared when it lands): past
+    // How long the lead bot has hung off the floor (the tick's own clock, cleared when it lands or dies): past
     // kLeadOffFloorPauseMs a gather that no summon can end pauses instead of starting its clock over.
     std::uint32_t leadOffFloorMs = 0;
+    // The pause for the off-floor cap (PauseLeadOffFloor): while paused the glue re-reads the lead bot's z and floor
+    // and clears the pause by itself once the lead stands back within the floor band.
+    bool leadOffFloorPaused = false;
     // A summon was refused this tick because the lead bot is off the floor (SummonLeadFloorOk): the tick's end pauses
     // the run once leadOffFloorMs reaches kLeadOffFloorPauseMs, whichever summon site was refused (LeadOffFloorPauseTick).
     bool summonRefusedOffFloor = false;
@@ -6134,6 +6137,7 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
     r.backOffPaused = false; // MemberDeathLoopTick sets it after its own pause
     r.leadOffMapPaused = false; // PauseLeadOffMap sets it after
     r.leadBackMs = 0;
+    r.leadOffFloorPaused = false; // PauseLeadOffFloor sets it after
     r.playerHoldPaused = false; // PausePlayerHold sets it after
     r.playerHoldBackMs = 0;
     r.resumesByItself = false; // PauseLeadOffMap and the other pauses that go on by themselves set it
@@ -7727,6 +7731,15 @@ inline std::string LeadOffFloorPauseText(const Facts& f)
     return "the lead bot is off the floor (" + Num(f.leadZ) + " vs floor " + Num(f.leadFloorZ) + ")";
 }
 
+// The off-floor pause: the glue re-reads the lead bot's z and floor on every paused tick (LeadOffFloorBackWhilePaused)
+// and clears the pause by itself once the lead stands back within the floor band.
+inline void PauseLeadOffFloor(Run& r, const Facts& f)
+{
+    Pause(r, LeadOffFloorPauseText(f));
+    r.leadOffFloorPaused = true;
+    r.resumesByItself = true;
+}
+
 // The same cap for every summon site, not only the gather's two: a summon refused this tick (SummonLeadFloorOk set
 // Run::summonRefusedOffFloor) with the lead bot off the floor for kLeadOffFloorPauseMs pauses the run, naming both
 // heights. The flag is the tick's own: Tick clears it before the step runs and calls this after.
@@ -7734,11 +7747,11 @@ inline bool LeadOffFloorPauseTick(Run& r, const Facts& f)
 {
     bool const refused = r.summonRefusedOffFloor;
     r.summonRefusedOffFloor = false;
-    if (!refused || !f.leadOffFloor || r.state != State::Running || r.leadOffFloorMs < kLeadOffFloorPauseMs)
+    if (!refused || !f.leadOffFloor || !f.leadAlive || r.state != State::Running || r.leadOffFloorMs < kLeadOffFloorPauseMs)
         return false;
     if (OffFloorRescue(r, f))
         return true;
-    Pause(r, LeadOffFloorPauseText(f));
+    PauseLeadOffFloor(r, f);
     return true;
 }
 
@@ -8919,10 +8932,10 @@ inline void GatherCeiling(Run& r, const Facts& f, std::string& order, const std:
             {
                 if (!SummonLeadFloorOk(r, f, farthest->name))
                 {
-                    if (r.leadOffFloorMs >= kLeadOffFloorPauseMs)
+                    if (f.leadAlive && r.leadOffFloorMs >= kLeadOffFloorPauseMs)
                     {
                         if (!OffFloorRescue(r, f))
-                            Pause(r, LeadOffFloorPauseText(f));
+                            PauseLeadOffFloor(r, f);
                         else
                             EnterPhase(r, Phase::Begin);
                     }
@@ -8963,10 +8976,10 @@ inline void GatherCeiling(Run& r, const Facts& f, std::string& order, const std:
         {
             if (!SummonLeadFloorOk(r, f, farthest->name))
             {
-                if (r.leadOffFloorMs >= kLeadOffFloorPauseMs)
+                if (f.leadAlive && r.leadOffFloorMs >= kLeadOffFloorPauseMs)
                 {
                     if (!OffFloorRescue(r, f))
-                        Pause(r, LeadOffFloorPauseText(f));
+                        PauseLeadOffFloor(r, f);
                     else
                         EnterPhase(r, Phase::Begin);
                 }
@@ -10541,6 +10554,7 @@ TB_RUN_FN bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.ceilingPaused = false;
     r.ceilingQuietMs = 0;
     r.leadOffMapPaused = false;
+    r.leadOffFloorPaused = false;
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
     r.doorPaused = false;
@@ -10820,6 +10834,7 @@ TB_RUN_FN bool Skip(Run& r)
     r.ceilingPaused = false;
     r.ceilingQuietMs = 0;
     r.leadOffMapPaused = false;
+    r.leadOffFloorPaused = false;
     r.playerHoldPaused = false;
     r.otherPartPaused = false;
     // The back-off pause's deaths and rounds belong to the pack this skip leaves out. Kept, a next step inside the
@@ -10875,6 +10890,23 @@ TB_RUN_FN bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint
     if (!Resume(r, ResumeKind::Automatic))
         return false;
     r.note = "the fight past the ceiling is over: going on by itself (regrouping)";
+    return true;
+}
+
+// The off-floor pause's own way on: the glue re-reads the lead bot's z and floor on every paused tick and passes that
+// live read here. An alive lead bot in the world, back within the floor band (not off the floor, its floor read
+// valid), clears the pause by itself; a player's pause never does. Once per pause.
+TB_RUN_FN bool LeadOffFloorBackWhilePaused(Run& r, bool inWorld, bool leadAlive, bool offFloor, bool floorUnread,
+    float leadZ, float leadFloorZ)
+{
+    if (r.state != State::Paused || !r.leadOffFloorPaused || PausedByPlayer(r))
+        return false;
+    if (!inWorld || !leadAlive || floorUnread || offFloor)
+        return false;
+    if (!Resume(r, ResumeKind::Automatic))
+        return false;
+    r.note = "the lead bot is back on its floor (" + Num(leadZ) + " vs floor " + Num(leadFloorZ) +
+        "): the off-floor pause cleared (going on by itself)";
     return true;
 }
 
@@ -40281,8 +40313,10 @@ TB_RUN_FN std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs,
         r.bossPatrolCycleMs = f.bossPatrolCycleMs;
     }
     // The gather's ceiling cannot end while no summon may go to a lead bot hanging off the floor: it starts the
-    // gather over and resets its clock. Count that time here, on the tick's own clock, for the pause at 30 s.
-    r.leadOffFloorMs = f.leadOffFloor ? r.leadOffFloorMs + dt : 0;
+    // gather over and resets its clock. Count that time here, on the tick's own clock, for the pause at 30 s, only
+    // while the lead bot is alive: a dead lead bot's corpse z is no hover, and a lead death resets the clock. The
+    // glue pauses a lead out of the world before any facts are read, so the clock never runs there either.
+    r.leadOffFloorMs = (f.leadAlive && f.leadOffFloor) ? r.leadOffFloorMs + dt : 0;
     OffFloorConfirmTick(r, f, dt); // the off-floor teleport's proof: the lead bot's stillness over the floor
     RescueLifeTick(r, f, dt);      // the rescue's one clock and its exits
     if (!f.anyInCombat)

@@ -2192,6 +2192,14 @@ void TickRun(RunRec& rec, uint32 nowMs)
             if (DungeonRun::CeilingFightOverWhilePaused(run, PartyInCombat(rec), dt))
                 BaselineOrders(rec);
         }
+        else if (run.leadOffFloorPaused && lead && lead->IsInWorld() && !lead->IsBeingTeleported() &&
+                 lead->GetMapId() == plan->map)
+        {
+            LeadFloorNow const now = ReadLeadFloorNow(lead);
+            if (DungeonRun::LeadOffFloorBackWhilePaused(run, now.inWorld, now.alive, now.offFloor, now.floorUnread,
+                    now.z, now.floorZ))
+                BaselineOrders(rec);
+        }
         else if (DungeonRun::RenamePauseToLeadOffMap(run, lead != nullptr, lead && lead->IsInWorld(),
                      lead && lead->IsBeingTeleported(), lead ? lead->GetMapId() : 0u, plan->map))
         {
@@ -2281,6 +2289,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     DungeonRun::Facts facts;
     if (!ReadFacts(rec, nowMs, facts))
     {
+        run.leadOffFloorMs = 0; // the off-floor clock runs only while the lead bot is in the world
         if (leadDeadOnPlan)
         {
             // #313: its release or resurrection teleport on the plan's map, one or two ticks. No pause: the next tick reads the ghost.

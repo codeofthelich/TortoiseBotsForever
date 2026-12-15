@@ -45996,6 +45996,95 @@ static void TestLeadOffFloorPausesTheGather()
     }
 }
 
+// #1265 (Dire Maul North r5a): a dead lead bot's corpse z set the off-floor clock and paused the run; the pause never
+// re-read the lead's floor once it stood back on it. The clock runs only while the lead is alive (a death resets it),
+// a dead lead with a corpse off the floor never pauses, and a running off-floor pause clears itself when the lead's z
+// is back within the floor band, its note saying it cleared.
+static void TestLeadOffFloorPauseIgnoresADeadLeadAndClearsOnTheFloor()
+{
+    auto offFloor = [](bool off, bool alive)
+    {
+        Facts f = Party(0);
+        f.leadAlive = alive;
+        f.leadZ = 90.0f;
+        f.leadFloorZ = 77.68f;
+        f.leadOffFloor = off;
+        f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 68.0f)};
+        f.maxMemberYd = 68.0f;
+        f.units = {Unit(7, 1, 20)};
+        return f;
+    };
+    {
+        // A dead lead bot whose corpse stands off the floor: the clock never runs, and the tick never pauses for it.
+        DungeonPlan plan;
+        plan.steps = {PullStep(10, {1})};
+        Run r = Start(&plan);
+        Facts dead = offFloor(true, false);
+        std::uint32_t ticks = 0;
+        while (r.state == State::Running && ticks < 4 * kLeadOffFloorPauseMs / kTickMs)
+        {
+            Tick(r, dead, kTickMs);
+            CHECK(r.leadOffFloorMs == 0);
+            ++ticks;
+        }
+        CHECK(r.note.find("the lead bot is off the floor") == std::string::npos);
+        CHECK(!r.leadOffFloorPaused);
+        // A lead death resets a clock that had been running.
+        Run reset = Start(&plan);
+        reset.leadOffFloorMs = 20000;
+        Tick(reset, dead, kTickMs);
+        CHECK(reset.leadOffFloorMs == 0);
+        // Even at the threshold, a dead lead with no summon refusal/with one refused does not pause for the floor.
+        Run atCap = Start(&plan);
+        atCap.leadOffFloorMs = kLeadOffFloorPauseMs;
+        atCap.summonRefusedOffFloor = true;
+        CHECK(!LeadOffFloorPauseTick(atCap, dead));
+        CHECK(atCap.state == State::Running && !atCap.leadOffFloorPaused && !atCap.summonRefusedOffFloor);
+    }
+    {
+        // An alive lead bot truly off the floor still pauses at the cap.
+        DungeonPlan plan;
+        PlanStep wait = Step(PlanStepKind::WaitObject, 1, 2, 3);
+        wait.entry = 124369;
+        wait.param = 1;
+        plan.steps = {wait, Step(PlanStepKind::Move, 9)};
+        Facts alive = offFloor(true, true);
+        Run r = Start(&plan);
+        r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        r.summonRefusedOffFloor = true;
+        CHECK(LeadOffFloorPauseTick(r, alive));
+        CHECK(r.state == State::Paused && r.leadOffFloorPaused && r.resumesByItself);
+        CHECK(r.note == "the lead bot is off the floor (90.0 vs floor 77.7)");
+        // Still off the floor, a dead lead, an unread floor or a lead out of the world: the pause stands.
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, true, false, 90.0f, 77.68f));
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, false, false, false, 11.4f, 11.2f));
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, true, 11.4f, 11.2f));
+        CHECK(!LeadOffFloorBackWhilePaused(r, false, true, false, false, 11.4f, 11.2f));
+        CHECK(r.state == State::Paused && r.leadOffFloorPaused);
+        // Alive and back within the floor band (the tank revived at z 11.4, floor 11.2): the pause clears by itself.
+        CHECK(LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f));
+        CHECK(r.state == State::Running && !r.leadOffFloorPaused && !r.resumesByItself && r.regroup);
+        CHECK(r.note == "the lead bot is back on its floor (11.4 vs floor 11.2): the off-floor pause cleared (going on by itself)");
+        CHECK(!LeadOffFloorBackWhilePaused(r, true, true, false, false, 11.4f, 11.2f));
+        // A player's pause never self-resumes, and clears the off-floor mark.
+        Run p = Start(&plan);
+        PauseLeadOffFloor(p, alive);
+        PausePlayer(p, "player order (stay): .bot run resume to go on");
+        CHECK(!p.leadOffFloorPaused);
+        CHECK(!LeadOffFloorBackWhilePaused(p, true, true, false, false, 11.4f, 11.2f));
+        CHECK(p.state == State::Paused);
+        // A manual resume and a skip clear the mark as well.
+        Run m = Start(&plan);
+        PauseLeadOffFloor(m, alive);
+        CHECK(m.leadOffFloorPaused && Resume(m) && !m.leadOffFloorPaused);
+        CHECK(!LeadOffFloorBackWhilePaused(m, true, true, false, false, 11.4f, 11.2f));
+        Run k = Start(&plan);
+        PauseLeadOffFloor(k, alive);
+        CHECK(k.leadOffFloorPaused && Skip(k) && !k.leadOffFloorPaused && k.step == 1);
+        CHECK(!LeadOffFloorBackWhilePaused(k, true, true, false, false, 11.4f, 11.2f));
+    }
+}
+
 // bfd-full-1500 (Blackfathom Deeps step 184): the lead bot stood 12 yd over its floor with every summon to it refused,
 // and the off-floor pause had no way out (three resumes paused again in 10-25 s; only a GM could move it). Out of
 // combat the run now teleports it to the last reached point, the bounded rescue every stuck lead already has.
@@ -79989,6 +80078,7 @@ int main()
     TestNoSummonOntoALeadOffTheFloor();
     TestNoSummonOntoAnOffFloorLeadAtEverySite();
     TestLeadOffFloorPausesTheGather();
+    TestLeadOffFloorPauseIgnoresADeadLeadAndClearsOnTheFloor();
     TestLeadOffFloorTeleportsToTheLastReachedPoint();
     TestOffFloorRescueCalledOffWhenTheLeadLands();
     TestOffFloorRescueLandsOnTheLastClearedPull();
