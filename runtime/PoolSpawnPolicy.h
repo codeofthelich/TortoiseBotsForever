@@ -49,7 +49,18 @@ inline PoolSpawnDecision DecidePoolSpawn(bool isPoolBot, bool hasMaster, bool is
 
 // A fresh pool spawn of this level or above is scattered once to a level-fitting zone on its first login, as TB's
 // TryRandomTeleport does (runtime/BotManager.cpp:276-300). Lower levels keep their racial start: their quests are there.
+// TortoiseBots.Pool.ScatterMinLevel overrides this default (1-60, clamped by NormalizeScatterMinLevel).
 inline constexpr std::uint32_t kScatterMinLevel = 10;
+inline constexpr std::uint32_t kScatterMinLevelMax = 60;
+
+inline std::uint32_t NormalizeScatterMinLevel(std::int32_t value)
+{
+    if (value < 1)
+        return 1;
+    if (value > static_cast<std::int32_t>(kScatterMinLevelMax))
+        return kScatterMinLevelMax;
+    return static_cast<std::uint32_t>(value);
+}
 
 // The login scatter's eligibility. Every fact comes from the login: `due` is the spawn's scatter still being owed (its
 // first login, or a retry of one that missed), `headless` its daemon session, `pinned` the engine facade's pinned-bot
@@ -57,7 +68,8 @@ inline constexpr std::uint32_t kScatterMinLevel = 10;
 // it spawned.
 inline bool ScatterFreshPoolBotAllowed(bool due, bool headless, bool isPoolBot, bool hasMaster,
                                        bool isLineageAlt, bool grouped, bool pinned, bool alive, bool inWorld,
-                                       bool beingTeleported, bool randomTeleportsEnabled, std::uint32_t level)
+                                       bool beingTeleported, bool randomTeleportsEnabled, std::uint32_t level,
+                                       std::uint32_t scatterMinLevel = kScatterMinLevel)
 {
     if (!due || !headless || !randomTeleportsEnabled)
         return false;
@@ -65,7 +77,7 @@ inline bool ScatterFreshPoolBotAllowed(bool due, bool headless, bool isPoolBot, 
         return false;
     if (grouped || pinned || !alive || !inWorld || beingTeleported)
         return false;
-    return level >= kScatterMinLevel;
+    return level >= scatterMinLevel;
 }
 
 // A pool bot standing in a zone rated this many levels or more below its own, or on an island start map, is misplaced:
@@ -73,9 +85,10 @@ inline bool ScatterFreshPoolBotAllowed(bool due, bool headless, bool isPoolBot, 
 // became one-shot. A zone level of 0 is unrated, so only the map decides then.
 inline constexpr std::int32_t kMisplacedZoneSlack = 10;
 
-inline bool PoolBotZoneMisplaced(std::int32_t zoneLevel, std::uint32_t botLevel, bool overworldMap)
+inline bool PoolBotZoneMisplaced(std::int32_t zoneLevel, std::uint32_t botLevel, bool overworldMap,
+                                 std::uint32_t scatterMinLevel = kScatterMinLevel)
 {
-    if (botLevel < kScatterMinLevel)
+    if (botLevel < scatterMinLevel)
         return false;
     if (!overworldMap)
         return true;

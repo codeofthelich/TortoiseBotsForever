@@ -93,6 +93,15 @@ int main()
     { Facts f; f.level = 10; CHECK(Scatter(f)); }
     { Facts f; f.level = 60; CHECK(Scatter(f)); }
 
+    // TortoiseBots.Pool.ScatterMinLevel overrides the floor (clamped to 1..60).
+    CHECK(ScatterFreshPoolBotAllowed(true, true, true, false, false, false, false, true, true, false, true, 5, 5));
+    CHECK(!ScatterFreshPoolBotAllowed(true, true, true, false, false, false, false, true, true, false, true, 4, 5));
+    CHECK(NormalizeScatterMinLevel(0) == 1);
+    CHECK(NormalizeScatterMinLevel(-5) == 1);
+    CHECK(NormalizeScatterMinLevel(5) == 5);
+    CHECK(NormalizeScatterMinLevel(60) == 60);
+    CHECK(NormalizeScatterMinLevel(99) == 60);
+
     // The level window: +-5, capitals refused, clamped to 1..60.
     CHECK(ai::LevelFittingTeleportAllowsZone(35, 40, false));
     CHECK(ai::LevelFittingTeleportAllowsZone(40, 40, false));
@@ -124,6 +133,8 @@ int main()
     CHECK(!PoolBotZoneMisplaced(60, 60, true));
     CHECK(PoolBotZoneMisplaced(1, 10, false));     // island start, scatter floor
     CHECK(!PoolBotZoneMisplaced(1, 9, false));     // below the floor the racial start is home
+    CHECK(!PoolBotZoneMisplaced(1, 11, true, 12)); // configured floor also gates the misplaced repair
+    CHECK(PoolBotZoneMisplaced(1, 12, true, 12));
     CHECK(PoolBotZoneMisplaced(0, 60, false));
 
     // The correction moves one free, idle pool bot, and nothing else: a master, an alt, a pin, a fight, a trip, an
