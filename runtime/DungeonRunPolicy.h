@@ -4357,9 +4357,11 @@ struct Run
     // (UnreachableBringHeld). The swimmer queue keeps an existing entry instead of dropping it (QueueSwimmerBring).
     // Pruned with farBringDue (FarBringTick).
     std::unordered_set<std::string> farBringUnreachable;
-    // Swimmers whose walk to the lead bot was refused `unreachable`: the bring is theirs at once (QueueSwimmerBring),
-    // held by the same party gates as the unreachable far bring (FarBringPartyHeld) and not gated by the revive
-    // return's key.
+    // Swimmers whose walk to the lead bot was refused `unreachable`: the bring is theirs at once (QueueSwimmerBring), not
+    // gated by the revive return's key. Like farBringUnreachable, each entry is checked at every dispatch
+    // (UnreachableBringHeld, FarBringPending): a raid or real player, an unread member slot, the lead bot in another
+    // part of the instance (leadOtherPart, refreshed by FarBringTick) or the lead bot the far one hold the teleport
+    // even for a swimmer queued before the hold appeared.
     std::unordered_set<std::string> farBringSwim;
     std::unordered_map<std::string, std::uint32_t> farBringTries;
     std::unordered_map<std::string, std::uint32_t> farBringMs;
@@ -8928,7 +8930,7 @@ inline bool FarBringPartyHeld(const Run& r, const Facts& f)
 // cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
 inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
 {
-    return r.farBringUnreachable.count(name) && FarBringPartyHeld(r, f);
+    return (r.farBringUnreachable.count(name) || r.farBringSwim.count(name)) && FarBringPartyHeld(r, f);
 }
 
 // A living party member out of combat, in the water, whose walk to the lead bot was refused `unreachable` (no navmesh
@@ -24144,7 +24146,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 if (!failed || r.strandSummonTries[m.name] >= kStrandSummonTries)
                 {
                     if (failed && r.strandSwimWaitSpent && r.strandSummonTries[m.name] >= kStrandSummonTries &&
-                        OutOfGather(m) && MemberInWater(f, m))
+                        !m.offPlanMap && !m.otherCopy && OutOfGather(m) && MemberInWater(f, m))
                         failedSwimmers += (failedSwimmers.empty() ? "" : ", ") + m.name;
                     if (!pending)
                         pending = &m;
@@ -24174,7 +24176,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             auto const triesIt = r.strandSummonTries.find(m.name);
             if (triesIt != r.strandSummonTries.end() && triesIt->second >= kStrandSummonTries)
             {
-                if (r.strandSwimWaitSpent && OutOfGather(m) && MemberInWater(f, m))
+                if (r.strandSwimWaitSpent && !m.offPlanMap && !m.otherCopy && OutOfGather(m) && MemberInWater(f, m))
                     failedSwimmers += (failedSwimmers.empty() ? "" : ", ") + m.name;
                 if (!pending)
                     pending = &m;
@@ -36509,7 +36511,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         it = r.farBringDue.count(it->first) ? std::next(it) : r.farBringUnreadMs.erase(it);
     for (auto it = r.farBringDeepMs.begin(); it != r.farBringDeepMs.end();)
         it = r.farBringDue.count(it->first) ? std::next(it) : r.farBringDeepMs.erase(it);
-    if (!r.farBringUnreachable.empty())
+    if (!r.farBringUnreachable.empty() || !r.farBringSwim.empty())
         (void)LeadInOtherPart(r, f); // the verdict UnreachableBringHeld reads, from this tick's facts
     if (r.farBringDue.empty())
         return false;
