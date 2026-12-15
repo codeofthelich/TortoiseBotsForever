@@ -1034,8 +1034,23 @@ static void TestBuyRewalkAndVendorPrice()
     CHECK(money.size() <= 255);
 }
 
+static void TestPortalClicks()
+{
+    std::vector<std::uint64_t> const sent{11, 22};
+    std::vector<int> clicks;
+    auto identify = [](int id) { return id; };
+    auto click = [&](int id) { clicks.push_back(id); return true; };
+    CHECK(!tk::ClickPortalParty(sent, std::vector<int>{11}, identify, click));
+    CHECK(!tk::ClickPortalParty(sent, std::vector<int>({11, 33}), identify, click));
+    CHECK(!tk::ClickPortalParty(sent, std::vector<int>({11, 11}), identify, click));
+    CHECK(clicks.empty());
+    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, click));
+    CHECK(clicks == std::vector<int>({22, 11}));
+}
+
 int main()
 {
+    TestPortalClicks();
     TestRunRitual();
     TestRitualGatherTimeoutText();
     TestRitualEndReleasesTheWalk();

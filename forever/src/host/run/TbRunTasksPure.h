@@ -30,6 +30,24 @@ namespace tasks
 {
 namespace RC = ::TortoiseBots::RemoteCommander;
 
+// Validate the complete roster before the first click. The policy keeps
+// these same sorted player IDs for the eventual landing proof.
+template<class Member, class Identify, class Click>
+bool ClickPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
+    Identify identify, Click click)
+{
+    std::vector<std::uint64_t> ids;
+    for (auto bot : bots)
+        ids.push_back(identify(bot));
+    std::sort(ids.begin(), ids.end());
+    if (ids.empty() || !ids.front() || ids != expected || std::adjacent_find(ids.begin(), ids.end()) != ids.end())
+        return false;
+    for (auto bot : bots)
+        if (!click(bot))
+            return false;
+    return true;
+}
+
 // ---- the numbers ----
 constexpr float kEntrySearchYd = 5.0f;          // spec 7: a plan row names an object by entry and point; a spawn farther than this from the point is not "it" (never another one of the entry)
 constexpr float kCorpseRangeYd = 5.0f;          // a corpse is looted from this close (the core accepts 30: AELootCreatureCheck::LootDistance, LootHandler.cpp:45)

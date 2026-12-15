@@ -12983,6 +12983,123 @@ static PlanStep StatueRow(std::uint32_t flags = 0)
     return s;
 }
 static const char* const kNoChangeText = "failed: The object showed no change after the bot used it.";
+static void TestPortalLanding()
+{
+    PlanStep s = Step(PlanStepKind::Portal, 440, 360, 294);
+    s.entry = 656243;
+    s.radius = 0;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::BadRadius);
+    s.radius = 8;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::None);
+    PlanStep boss = Step(PlanStepKind::Boss, 456, 356.5f, 295);
+    boss.entry = 246020;
+    boss.radius = 40;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 429, 375, 129), Step(PlanStepKind::Rest, 429, 375, 129), s, boss};
+    Facts lower = Party(429);
+    lower.leadY = 375;
+    lower.leadZ = 129;
+    lower.total = lower.alive = 2;
+    lower.members = {MemberAt("Tanky", 429, 375, 129, 0), MemberAt("Jinkla", 430, 375, 129, 1)};
+    lower.members[0].portalGuid = 11;
+    lower.members[1].portalGuid = 22;
+    Facts upper = lower;
+    upper.leadX = 441;
+    upper.leadY = 360;
+    upper.leadZ = 294;
+    upper.members[0].x = 441;
+    upper.members[1].x = 442;
+    for (auto& m : upper.members)
+    {
+        m.y = 360;
+        m.z = 294;
+    }
+    Facts split = upper;
+    split.members.back() = lower.members.back();
+    split.members.back().yd = 165;
+
+    Run r = Start(&plan);
+    for (int i = 0; i < 80 && r.step < 2; ++i)
+        CHECK(Tick(r, lower) != "portal");
+    CHECK(r.step == 2 && r.anchorKnown && r.anchorZ == 129);
+    Run before = r;
+    Pause(before, "before dispatch");
+    CHECK(Resume(before));
+    std::string first;
+    for (int i = 0; i < 40 && first != "portal"; ++i)
+        first = Tick(before, lower);
+    CHECK(first == "portal" && before.step == 2);
+
+    std::map<std::uint64_t, unsigned> clicks;
+    auto tick = [&](Run& run, Facts const& f)
+    {
+        std::string const order = Tick(run, f);
+        if (order == "portal")
+            for (auto id : run.portalMembers)
+                ++clicks[id];
+        return order;
+    };
+    CHECK(tick(r, lower) == "portal");
+    CHECK(clicks[11] == 1 && clicks[22] == 1);
+    Run closed = r;
+    for (int i = 0; i < 8 && closed.state == State::Running; ++i)
+        CHECK(tick(closed, lower).empty());
+    CHECK(closed.state == State::Paused && closed.step == 2);
+    for (bool replace : {false, true})
+    {
+        Run changed = r;
+        Facts f = upper;
+        if (replace)
+            f.members.back().portalGuid = 33; // same name and party size
+        else
+        {
+            f.members.pop_back();
+            --f.total;
+            --f.alive;
+        }
+        CHECK(tick(changed, f).empty() && changed.state == State::Paused && changed.step == 2);
+        CHECK(Resume(changed));
+        CHECK(tick(changed, f).empty() && changed.state == State::Paused && changed.step == 2);
+    }
+    CHECK(tick(r, split).empty() && r.step == 2);
+    Pause(r, "during crossing");
+    CHECK(Resume(r));
+    for (int i = 0; i < 8 && r.state == State::Running; ++i)
+        CHECK(tick(r, split).empty());
+    CHECK(r.state == State::Paused && r.step == 2);
+    CHECK(Resume(r));
+    CHECK(tick(r, split).empty() && r.state == State::Paused);
+    // The last bot crosses while paused. The old floor has no path from here.
+    CHECK(Resume(r));
+    r.anchorPathWanted = true;
+    upper.anchorPathRead = true;
+    upper.anchorReachable = false;
+    CHECK(tick(r, upper).empty() && r.step == 3);
+    CHECK(r.anchorKnown && r.anchorX == upper.leadX && r.anchorY == upper.leadY && r.anchorZ == upper.leadZ);
+    CHECK(!r.anchorPathWanted && !r.walkBackDue && !r.walkBack);
+    CHECK(WalkBackPoint(r) == r.step && WipeReturnStandRowIdx(r) == static_cast<std::size_t>(-1));
+    Run recovered = r;
+    Pause(recovered, "revived downstairs");
+    CHECK(Resume(recovered));
+    CHECK(tick(recovered, lower).empty() && recovered.state == State::Paused && recovered.step == 3);
+    CHECK(Resume(recovered));
+    upper.units = {Unit(5, 246020, 16)};
+    upper.units[0].x = boss.x;
+    upper.units[0].y = boss.y;
+    upper.units[0].z = boss.z;
+    for (Run* attempt : {&r, &recovered})
+    {
+        std::string pull;
+        for (int i = 0; i < 40 && pull != "pullback 5"; ++i)
+        {
+            pull = tick(*attempt, upper);
+            CHECK(pull.find("129.0") == std::string::npos && pull != "portal");
+        }
+        CHECK(pull == "pullback 5");
+    }
+    CHECK(clicks.size() == 2 && clicks[11] == 1 && clicks[22] == 1);
+}
+
 static void TestOpenProofDoneWhenTheProofShows()
 {
     DungeonPlan plan;
@@ -85812,6 +85929,7 @@ int main()
     TestFightCeiling();
     TestTaskSteps();
     TestOpenWithoutKeyAndTaskError();
+    TestPortalLanding();
     TestOpenProofDoneWhenTheProofShows();
     TestOpenProofWaitsForTheTaskToAnswer();
     TestOpenProofAckWithoutProofPauses();

@@ -54,6 +54,8 @@ static void TestParse()
     CHECK(p.verb == od::Verb::Attack && p.bot.empty());
     p = Parse("focus 9");
     CHECK(p.verb == od::Verb::Focus && p.handle == 9);
+    CHECK(Parse("portal").verb == od::Verb::Portal);
+    CHECK(CodeOf("portal 656243") == "invalid");
     CHECK(Parse("rest").verb == od::Verb::Rest);
     CHECK(Parse("REST").verb == od::Verb::Rest);
     CHECK(Parse("revive party").verb == od::Verb::ReviveParty);

@@ -128,6 +128,7 @@ namespace ai
                     if (step.item && !world.hasItem(step.item))
                         return PlanCheckPoint(step, "item " + std::to_string(step.item) + " does not exist");
                     break;
+                case PlanStepKind::Portal:
                 case PlanStepKind::WaitObject:
                 case PlanStepKind::Ritual:
                     if (!step.entry || !world.hasGameObject(step.entry))

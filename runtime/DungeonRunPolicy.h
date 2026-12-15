@@ -1955,6 +1955,7 @@ struct MemberFact
     // teleporting or flying when the portal went: PlayerConvenience::SummonCancels). A rise is a failed summon
     // (UpdateSummonOutcomes), whoever queued it. Unread: 0.
     std::uint32_t summonCancels = 0;
+    std::uint64_t portalGuid = 0; // stable player identity, independent of slot and display name
 };
 
 // An instance door: where an area trigger into the plan's map puts a player
@@ -3194,6 +3195,11 @@ struct Run
     bool leadWalkReset = false;
     bool stepRested = false; // a `rest` step has had its gate
     bool orderSent = false;  // task steps: the order went out
+    // A click can complete during a pause. ResetStep must keep its original
+    // roster and clock until the landing is resolved or the row changes.
+    std::vector<std::uint64_t> portalMembers;
+    std::size_t portalRow = static_cast<std::size_t>(-1);
+    std::uint32_t portalWaitMs = 0;
     std::uint32_t taskResends = 0; // task steps: orders sent again after an interrupted cast or an in-combat answer
     std::uint32_t proofWaitMs = 0; // open_proof: waited for the proof after the task answered (kOpenProofWaitMs)
     std::set<std::size_t> useOnRang; // use_on steps whose order was ACKed (or went unanswered) this run: never sent again; ResetStep keeps it
@@ -9874,6 +9880,8 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
     // A run holding in escort mode past its plan has no step to move to: a late caller must not end the wait as `done`.
     if (r.untilHit || r.escortWait)
         return;
+    r.portalMembers.clear();
+    r.portalWaitMs = 0;
     // A jump leaves the wipe's step: a return that step's wipe still owed is no return for the step the run goes to
     // (a skip out of a wipe loop, an optional leg skipped before the regroup ran). Kept, it would claim the next
     // regroup — the resume's or the next partial wipe's — as a full wipe's and skip its resurrection hold. Cleared
@@ -22064,8 +22072,12 @@ inline std::size_t LastReachedBefore(const Run& r, std::size_t idx)
         return r.checkpoint;
     std::size_t last = static_cast<std::size_t>(-1);
     for (std::size_t i = r.startStep; i < idx && i < r.plan->steps.size(); ++i)
-        if (IsRunMovePoint(r, i))
+    {
+        if (r.plan->steps[i].kind == PlanStepKind::Portal && !InSkippedLegAt(r, i))
+            last = static_cast<std::size_t>(-1);
+        else if (IsRunMovePoint(r, i))
             last = i;
+    }
     return last;
 }
 
@@ -22081,6 +22093,8 @@ inline std::size_t LastReachedStandBefore(const Run& r, std::size_t idx)
     while (i > r.startStep)
     {
         --i;
+        if (r.plan->steps[i].kind == PlanStepKind::Portal && !InSkippedLegAt(r, i))
+            break;
         if (IsStandPointStep(r.plan->steps[i]) && !InSkippedLegAt(r, i))
             return i;
     }
@@ -23279,9 +23293,13 @@ inline std::size_t WalkBackPoint(const Run& r)
     std::size_t last = r.step;
     if (!r.plan)
         return last;
-    for (std::size_t i = r.startStep; i < r.step && i < r.plan->steps.size(); ++i) // never a point before the run's start step
-        if (IsRunMovePoint(r, i))
+    for (std::size_t i = r.startStep; i < r.step && i < r.plan->steps.size(); ++i)
+    {
+        if (r.plan->steps[i].kind == PlanStepKind::Portal && !InSkippedLegAt(r, i))
+            last = r.step; // a move on the departure side is no return point on this floor
+        else if (IsRunMovePoint(r, i))
             last = i;
+    }
     if (!r.noPathSkips.empty() && r.step == r.noPathSkips.front())
     {
         std::size_t const reached = LastReachedBefore(r, r.step);
@@ -31538,6 +31556,79 @@ inline std::string FirstSentence(const std::string& text)
     while (!out.empty() && out.back() == '.')
         out.pop_back();
     return out;
+}
+
+inline bool OnPortalLanding(const MemberFact& m, const PlanStep& s)
+{
+    return m.yd < 1000 && ai::PlanDistance(m.x, m.y, m.z, s.x, s.y, s.z) <= s.radius;
+}
+
+inline void PortalAnchor(Run& r, const Facts& f)
+{
+    r.anchorKnown = true;
+    r.anchorX = f.leadX;
+    r.anchorY = f.leadY;
+    r.anchorZ = f.leadZ;
+    r.routeKnown = false;
+    r.routeCheck = false;
+    r.checkpoint = static_cast<std::size_t>(-1);
+    r.anchorPathWanted = false;
+    r.gatherOrder.clear();
+    r.walkBackDue = false;
+    r.walkBack = false;
+    r.walkBackDirect = false;
+}
+
+// A portal script may decline the click without reporting a failure. Only
+// positions on the destination floor prove passage, including on resume.
+inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& order, std::uint32_t dt)
+{
+    std::vector<std::uint64_t> members;
+    std::size_t landed = 0;
+    for (MemberFact const& m : f.members)
+    {
+        members.push_back(m.portalGuid);
+        if (OnPortalLanding(m, s))
+            ++landed;
+    }
+    std::sort(members.begin(), members.end());
+    bool const complete = f.total && members.size() == f.total && !f.unreadMemberSlots && f.players.empty() &&
+        !f.dead && members.front() && std::adjacent_find(members.begin(), members.end()) == members.end();
+    if (!complete || (!r.portalMembers.empty() && members != r.portalMembers))
+    {
+        Pause(r, "portal: restore the original live bot party before resuming");
+        return;
+    }
+    if (landed == members.size() && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= s.radius)
+    {
+        PortalAnchor(r, f);
+        r.regroup = false;
+        NextStep(r, "portal: the whole party reached the landing");
+        return;
+    }
+    if (!r.portalMembers.empty())
+    {
+        r.portalWaitMs += dt;
+        if (r.portalWaitMs >= 5000)
+        {
+            // Only a fully reunited party on the departure side can retry.
+            if (!landed)
+                r.portalMembers.clear();
+            Pause(r, "portal: not everyone reached the landing. Check the gate and gather before resuming");
+        }
+        return;
+    }
+    if (landed)
+    {
+        Pause(r, "portal: gather the full bot party on one side before resuming");
+        return;
+    }
+    EnterPhase(r, Phase::Wait);
+    r.portalMembers = members;
+    r.portalRow = r.step;
+    r.portalWaitMs = 0;
+    r.note = "portal: waiting for the party to land";
+    order = "portal";
 }
 
 inline std::string OpenProofName(const PlanStep& s)  // "object 148883 within 10 yd"
@@ -43023,6 +43114,30 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     }
     r.runMs += dt;
     r.phaseMs += dt;
+    if (r.portalRow != r.step)
+        r.portalMembers.clear();
+    // Resolve an outstanding crossing before regroup or walk-back can send
+    // anyone across disconnected floors. This also handles a manual crossing.
+    if (s->kind == PlanStepKind::Portal && (!r.portalMembers.empty() ||
+        std::any_of(f.members.begin(), f.members.end(), [&](const MemberFact& m) { return OnPortalLanding(m, *s); })))
+    {
+        PortalStep(r, f, *s, order, dt);
+        return order;
+    }
+    if (r.step && r.plan->steps[r.step - 1].kind == PlanStepKind::Portal &&
+        (r.regroup || r.walkBackDue || r.walkBack) && f.leadAlive && !f.dead && !f.anyInCombat)
+    {
+        PlanStep const& landing = r.plan->steps[r.step - 1];
+        // A wipe can leave the party at the entrance. Require a manual
+        // recrossing instead of replaying the moves on the other floor.
+        if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, landing.x, landing.y, landing.z) > landing.radius ||
+            std::any_of(f.members.begin(), f.members.end(), [&](const MemberFact& m) { return !OnPortalLanding(m, landing); }))
+        {
+            Pause(r, "portal: return the party to the destination landing before resuming");
+            return order;
+        }
+        PortalAnchor(r, f);
+    }
     StandLeashTick(r, f, dt); // #945
     StandTankHoldTick(r, f, dt); // #1016: the tank walks back to the stand once the pack is engaged (the walk goes out in Tick)
     // An escort's NPC read dead or gone stops the run on this tick, wherever the event's steps stand: its holds, its
@@ -45543,6 +45658,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             FightStep(r, f, *s, killOrder, dt, order);
             break;
         }
+        case PlanStepKind::Portal:
+            PortalStep(r, f, *s, order, dt);
+            break;
         case PlanStepKind::Loot:
         case PlanStepKind::Open:
         case PlanStepKind::UseItem:

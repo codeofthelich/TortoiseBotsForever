@@ -1563,6 +1563,10 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
             return DoPartyWide(ctx, party, order, nowMs, [&](Player* bot) { return std::string((ctx.fromRun && bot == party.lead && ctx.commander.IsEmpty()) ? "stay" : "follow"); });
         case od::Verb::Hold:
             return DoPartyWide(ctx, party, order, nowMs, [](Player*) { return std::string("hold"); });
+        case od::Verb::Portal:
+            if (!ctx.fromRun || !ctx.runRec || !ctx.commander.IsEmpty())
+                return Refuse("unsupported", "Only a bot-led run may use a party portal.");
+            return tasks::UsePortal(*ctx.runRec, party.lead, party.bots);
         case od::Verb::ReviveParty:
             return DoReviveParty(ctx, party, order, nowMs);
         case od::Verb::Cc:

@@ -32,6 +32,7 @@ enum class Verb : uint8_t
     Pullback,       // pullback <handle>
     Attack,         // attack <handle> [bot]
     Focus,          // focus <handle>
+    Portal,         // current plan portal, no caller-supplied target
     Rest,           // rest
     ReviveParty,     // revive party
     Stay,           // stay          (not emitted by the policy: the run's stop and the glue use it)
@@ -270,6 +271,13 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         out.verb = Verb::Stay;
         if (args.size() == 1)
             out.bot = args[0];
+        return true;
+    }
+    if (verb == "portal")
+    {
+        if (!args.empty())
+            return invalid("portal");
+        out.verb = Verb::Portal;
         return true;
     }
     if (verb == "rest" || verb == "follow" || verb == "hold")

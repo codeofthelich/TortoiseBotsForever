@@ -48,6 +48,7 @@ namespace ai
         UseOn,       // use item `item` ON game object `entry` at x,y,z (a key item whose spell opens the object's lock)
         Quest,       // accept quest `item` from creature `entry` and turn it in `param` times, buying `vendor_item` from
                      // `vendor` (`vendor_count` total, shared over the repeats) first; then wait for object `door` to read `object_state`
+        Portal,      // click a nearby portal as a party and verify the same-map landing at x,y,z
     };
 
     inline PlanStepKind ParsePlanStepKind(const std::string& text)
@@ -60,7 +61,7 @@ namespace ai
             {"wait_clear", PlanStepKind::WaitClear}, {"rest", PlanStepKind::Rest},
             {"ritual", PlanStepKind::Ritual}, {"hold", PlanStepKind::Hold},
             {"gossip", PlanStepKind::Gossip}, {"use_on", PlanStepKind::UseOn},
-            {"quest", PlanStepKind::Quest},
+            {"quest", PlanStepKind::Quest}, {"portal", PlanStepKind::Portal},
         };
         for (const auto& k : kinds)
             if (text == k.name)
@@ -115,6 +116,7 @@ namespace ai
             case PlanStepKind::Gossip: return "gossip";
             case PlanStepKind::UseOn: return "use_on";
             case PlanStepKind::Quest: return "quest";
+            case PlanStepKind::Portal: return "portal";
             default: return "none";
         }
     }
@@ -787,6 +789,16 @@ namespace ai
             return PlanStepRefusal::BadParam;
         switch (step.kind)
         {
+            case PlanStepKind::Portal:
+                if (!step.entry)
+                    return PlanStepRefusal::MissingEntry;
+                if (step.radius <= 0 || step.radius > kPlanMaxProofRadius)
+                    return PlanStepRefusal::BadRadius;
+                if (step.x == 0 && step.y == 0 && step.z == 0)
+                    return PlanStepRefusal::BadPoint;
+                if (!step.entries.empty() || step.flags || step.param || step.item || step.timeoutS)
+                    return PlanStepRefusal::BadParam;
+                break;
             case PlanStepKind::Pull:
                 if (step.entries.empty())
                     return PlanStepRefusal::MissingEntry;

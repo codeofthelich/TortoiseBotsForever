@@ -1604,6 +1604,34 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
 }
 }
 
+OrderAnswer UsePortal(RunRec& rec, Player* lead, std::vector<Player*> const& bots)
+{
+    ai::PlanStep const* step = DungeonRun::Current(rec.run);
+    if (!step || step->kind != ai::PlanStepKind::Portal || !lead || rec.leader != lead->GetGUID() ||
+        !lead->GetGroup() || bots.empty() || bots.size() != lead->GetGroup()->GetMembersCount())
+        return Refuse("unavailable", "The whole bot party must gather at the current portal.");
+    GameObject* portal = lead->FindNearestGameObject(step->entry, 15.0f);
+    if (!portal || portal->GetGoType() != GAMEOBJECT_TYPE_SPELLCASTER)
+        return Refuse("invalid-target", "No matching spell portal is in reach.");
+    ObjectGuid const guid = portal->GetGUID();
+    RunTasks const& rt = Table()[rec.leader];
+    if (!rt.byBot.empty() || rt.ritual.active)
+        return Refuse("busy", "An earlier task is still running.");
+    for (Player* bot : bots)
+        if (!RitualOwns(rec, bot, lead) || bot->IsInCombat() || bot->GetGameObjectIfCanInteractWith(guid) != portal ||
+            !JudgeLock(GoLockFacts(bot, portal)).ok || !bot->GetSession())
+            return Refuse("unavailable", "Every bound bot must be out of combat and able to click the portal.");
+    auto identify = [](Player* bot) { return GuidKeyCompat(bot->GetGUID()); };
+    auto click = [&](Player* bot)
+    {
+        GameObject* object = bot->GetGameObjectIfCanInteractWith(guid);
+        return object && object->isSpawned() && SendGameObjectUse(bot, object);
+    };
+    if (rec.run.portalRow != rec.run.step || !ClickPortalParty(rec.run.portalMembers, bots, identify, click))
+        return Refuse("unavailable", "The party changed or a member could not use the portal.");
+    return Accepted("party", uint32(bots.size()));
+}
+
 OrderAnswer Begin(RunRec& rec, Player* lead, std::vector<Player*> const& bots, TaskOrder const& order, uint32 nowMs)
 {
     return BeginTask(OwnerKind::Run, rec.leader, lead, bots, order, ObjectGuid::Empty, nowMs);

@@ -85,7 +85,7 @@ static void TestDoorRowsAndTeamFlags()
 static void TestKinds()
 {
     const char* names[] = {"move", "move_direct", "pull", "boss", "loot", "open", "use_item", "wait_object",
-                           "wait_clear", "rest", "ritual", "hold", "gossip", "use_on", "quest"};
+                           "wait_clear", "rest", "ritual", "hold", "gossip", "use_on", "quest", "portal"};
     for (const char* name : names)
     {
         PlanStepKind kind = ParsePlanStepKind(name);
