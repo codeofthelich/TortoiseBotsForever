@@ -1421,6 +1421,7 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.distLead = other->GetMap() == c.lead->GetMap() ? c.lead->GetDistance(other) : 1000.0f;
     e.attackable = !c.judge || c.judge->IsValidAttackTarget(other);
     e.evading = other->IsCreature() && static_cast<Creature*>(other)->IsInEvadeMode();
+    e.cannotReach = other->IsCreature() && static_cast<Creature*>(other)->CanNotReachTarget();
     e.fleeing = IsFleeingMob(other);
     e.summon = other->IsSummon();
     e.health = other->GetHealth();
@@ -1620,6 +1621,10 @@ void ReadEngaged(Ctx& c, Facts& f)
             resolve(handle);
         for (std::uint64_t handle : c.rec->run.fightGraceGuids)
             resolve(handle);
+        // A joiner skirmish's stragglers: no round of the row waits on them, but a corpse inside their watch's window
+        // is still the step's kill (Run::skirmishWatch*), whatever fight takes the tick.
+        for (auto const& watched : c.rec->run.skirmishWatchSince)
+            resolve(watched.first);
         // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
         // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
         if (c.rec->run.fighting)
@@ -2303,6 +2308,7 @@ public:
             fact.alive = creature->IsAlive();
             fact.hostile = !sServerFacade.IsFriendlyTo(creature, _c.lead);
             fact.attackable = !_c.judge || _c.judge->IsValidAttackTarget(creature);
+            fact.evading = creature->IsInEvadeMode();
             return true;
         }
         if (_c.map->GetCreatureRespawnTime(row.spawnId) > GameTime::GetGameTime())
@@ -3161,7 +3167,8 @@ void ReadStep(Ctx& c, Facts& f)
     // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the run's own records
     // (PublishChaseRowOwn), never from these state reads: an unread or dead unit is as much the row's as a live one.
     PublishChaseRowOwn(*c.rec);
-    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
+    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty() &&
+        fx::StepFightRecordOfStep(run))
     {
         f.stepFightRead = true;
         std::size_t lookups = 0;
@@ -3195,9 +3202,12 @@ void ReadStep(Ctx& c, Facts& f)
                         fact.x = unit->GetPositionX();
                         fact.y = unit->GetPositionY();
                         fact.z = unit->GetPositionZ();
-                        fact.health = std::uint32_t(unit->GetHealthPct());
+                        // A living unit's share reads at least 1 % (LiveHealthPct): 0 is "not read", and a runner at
+                        // 0.4 % read 0 and was pulled again from the pack it had fled to.
+                        fact.health = DungeonRun::LiveHealthPct(unit->GetHealthPct());
                         fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
                         fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
+                        fact.evading = unit->IsCreature() && static_cast<Creature*>(unit)->IsInEvadeMode();
                         fact.fleeing = IsFleeingMob(unit);
                         fact.summon = unit->IsSummon();
                     }
@@ -3626,7 +3636,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ai::PlanStep const* const row = DungeonRun::Current(rec.run);
         if (row && fx::StandPatrolsWanted(f, rec.run))
         {
-            float const range = fx::StandPatrolScanYd(f);
+            float const range = fx::StandPatrolScanYd(f, rec.run);
             std::list<Unit*> around;
             Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, range);
             Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);

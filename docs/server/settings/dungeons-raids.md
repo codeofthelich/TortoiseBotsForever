@@ -348,7 +348,7 @@ Before a small pull the party rests to the light lines only.
 <details>
 <summary>How it works in detail</summary>
 
-The light lines are 60% health, 35% healer mana and 25% mana, up to 75/60/45. Before a boss, a scripted event or a big pull the party always rests to the full lines.
+The light lines are 60% health, 50% healer mana and 25% mana before a pull (35% healer mana with no fight ahead), up to 75/60/45. Before a boss, a scripted event or a big pull the party always rests to the full lines.
 
 </details>
 
@@ -648,6 +648,27 @@ tank is under 50% health, when a healer is hit while more than 30 yd from the ta
 (the held tank would leave the adds on them), when the six walks are spent with the tank still off the stand, when the host refuses the walk (the line says so, the run never pauses for it), when the engaged fight has run 90 s, or when the tank stands more than 50 yd from the stand (that fight is not the stand's). A walk the host drops before it runs because the hold changed in between is sent again: it neither counts toward the six walks nor releases the hold. A walk a newer walk replaced before it ran is given back the same way, and a dropped walk that arrives after the hold ended changes nothing. A tank that stays within 8 yd of the stand is not walked. A pack with a keep-out ring (Maraudon's Creeping Sludge) is met 10 yd in front of the stand instead while its nearest ringed unit is still out (more than 11 yd from the stand), and that meeting walk is the one move sent before the party has joined: it goes out as soon as the pull is handed over, because the join delay ends with the pack on the stand, where a meeting point is refused; a pack already at the stand is not met, the tank holds the stand.
 While another rule moves the tank in the fight the hold stands aside. The walk back is sent only when nothing else of that tick sent an order. It keeps the tank's pull handoff (its current target, attack target and selection survive the reset the walk makes), and the host drops a queued walk at execution when the hold was released, the step moved on or a newer walk of the hold went out. A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
 (ranged members and healers within 6 yd of the stand) is unchanged.
+
+Neither the tank nor a melee member walks to a unit that stands inside an idle pack's waking range (the range the core wakes that unit on a party member at that
+level, plus the walking bot's own melee reach, at least 1 yd), at any distance from the stand: the walk would wake the pack beside it. The tank holds and lets the
+pack come to the stand, whatever the unit does, and its taunt, its target switch and its shot still run; a ranged member is unchanged, it shoots from the
+stand's edge, and a melee member fights a unit that already stands in its reach. The tank's hold outlasts its 20 s give-up here (the give-up frees it only where
+the hold is not the idle pack's), and a melee member stays with the tank then instead of following the unit out alone, and a chase the member already began
+ends there too once its unit stands inside an idle pack's waking range. When the give-up has fired and
+the hold still stands the run pauses instead of standing silent under fire: `held: target stands by an idle pack (N yd off the stand). Pull it away from the pack,
+then .bot run resume`, N the unit's distance from the stand. Only a stalled hold pauses: a unit inside the tank's own melee reach is fought where it stands, and a
+pack the party has hurt since the give-up is a fight that is going on (a patrol wandering near it included), never a stall. The distance from the stand is no
+condition: a unit at the stand that the tank cannot hit and the party cannot hurt is the same stall as one farther out, and the give-up's clock runs there too (for a
+unit inside the edge the give-up's release stays off: only the clock runs for the stall read, so the members' leash is not suspended by it). The
+run reads the stall on its own tick, after that tick refreshed the fight's evidence; the idle unit that held the walk is read again then, so a patrol that has since
+walked off the unit's spot pauses nothing, and neither does a unit that has been hurt or died. A player's or a GM's explicit attack order is not held by the leash:
+that bot walks and chases its ordered unit as it would without the leash, and the tank's chase veto below does not stop that order either (player control comes
+first), while the party's own reaches keep it. The pause stops the run, not the fight:
+the party keeps the stand's leash until that fight ends, so nobody walks to the unit or wakes the pack while the operator resumes; a fight that ends while the
+run is paused takes the leash with it (the paused run's tick ends it exactly as a running one does), so a later fight of the step is not held to the old stand.
+Sunken Temple step 2930: the
+pulled High Priest held at range and ran for help, 12.6 yd from the
+next pack, and the tank and the rogue walked the whole way to it; the same rows with the unit met 20.9 yd from that pack played out without a death.
 
 The tank's reach also has a step-long outer bound. From the row's pullback from the stand, once the row's fight has begun, until the step ends, the tank
 never walks or chases toward a unit more than 40 yd from the stand that is within 50 yd of one of the next four pull or boss rows of the leg: it stands

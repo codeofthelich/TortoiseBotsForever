@@ -146,6 +146,19 @@ struct RunRec
     std::set<std::string> seenAbsent;           // #809: the members really out of the world, the connected only between maps left out (a 'left' event is written once per absence)
     gather::Extension gatherExt;                 // G8: the regroup gather's bounded extensions at the current step (TbRunGatherPure.h)
     recover::State recover;                     // proof-1 B: the self-recover after "regroups did not hold" pauses, per step and per run (TbRunRecoverPure.h)
+    // The stand-hold stall a tank's reach queued between ticks (NoteStandPullHold): the run's own tick reads it after the policy
+    // refreshed the leash's clocks with that tick's damage and engaged units, so the report is decided on current evidence and
+    // never on the read that queued it.
+    struct StandHoldStallReport
+    {
+        bool read = false;
+        ObjectGuid tank;
+        ObjectGuid target;
+        ObjectGuid blocker; // the idle unit the walk was held by: read again on the tick, since a patrol walks off the unit's spot
+        size_t step = size_t(-1);
+        uint32 stepPass = 0;
+    };
+    StandHoldStallReport standHoldStall;
     ai::stall::TankStillWatch tankStill;        // [tank_still]: where the tank stopped and when it last said why (TankStillPolicy.h)
     // G8 (review): the bots the run's own `cc` orders marked, name -> mark. Run::ccHolds does not survive a step advance, a resume or a regroup
     // (DungeonRun::ResetStep clears it) and the bots' `rti cc` / `run cc family` do: this is what ClearRunCc resets at the run's end, moving an entry it
