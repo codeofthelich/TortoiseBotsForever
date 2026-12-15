@@ -9842,6 +9842,40 @@ static void TestLootFfaFlagEndsOnlyWhenTheMethodIsNotFfa()
     }
 }
 
+// Saved FFA detour state belongs strictly to the group where it started: switching to another FFA group
+// (or leaving the group) clears the saved restore without issuing `lootmethod` to the new party.
+static void TestLootFfaRestoreBoundToOriginalGroup()
+{
+    DungeonPlan plan = FfaPlan();
+    // Running-tick restore does not overwrite another FFA group.
+    {
+        Run r = Start(&plan);
+        Facts f = FfaParty();
+        f.lootGroupGuid = 101;
+        f.lootThreshold = 4;
+        OrderRefused(r, Tick(r, f), kFfaRights);
+        CHECK(Tick(r, f) == "lootmethod ffa");
+        CHECK(r.lootFfaLive && r.lootRestoreGroup == 101 && r.lootRestore == RemoteCommander::kLootGroup);
+        r.lootFfa = LootFfa::Idle;
+        f.lootMethod = RemoteCommander::kLootFfa;
+        f.lootGroupGuid = 202;
+        CHECK(Tick(r, f).compare(0, 11, "lootmethod ") != 0);
+        CHECK(!r.lootFfaLive && r.lootRestoreGroup == 0 && r.lootRestore == -1);
+    }
+    // Detour state itself aborts and clears if group changes before loot/restore.
+    {
+        Run r = Start(&plan);
+        Facts f = FfaParty();
+        f.lootGroupGuid = 101;
+        OrderRefused(r, Tick(r, f), kFfaRights);
+        CHECK(Tick(r, f) == "lootmethod ffa");
+        f.lootMethod = RemoteCommander::kLootFfa;
+        f.lootGroupGuid = 0;
+        CHECK(Tick(r, f).compare(0, 11, "lootmethod ") != 0);
+        CHECK(!r.lootFfaLive && r.lootFfa == LootFfa::Idle && r.lootRestoreGroup == 0);
+    }
+}
+
 // A bot dies while the detour waits for a busy carrier; the WaitForFallen regroup does not reset the step: the
 // detour ends there and the method is ordered back on the next tick (not after the whole regroup).
 static void TestLootFfaOrderedThenFallenRegroupRestores()
@@ -86772,6 +86806,7 @@ int main()
     TestLootFfaRegroupBetweenAckAndRestoreRestores();
     TestLootFfaRestoreRefusedRetriesThenPauses();
     TestLootFfaFlagEndsOnlyWhenTheMethodIsNotFfa();
+    TestLootFfaRestoreBoundToOriginalGroup();
     TestLootFfaOrderedWaitIsBounded();
     TestLootFfaOrderedThenFallenRegroupRestores();
     TestLootFfaKeyOffIsTheOldPath();

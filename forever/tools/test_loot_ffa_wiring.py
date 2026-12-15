@@ -47,22 +47,26 @@ class LootFfaWiring(unittest.TestCase):
     def test_the_host_restores_the_saved_method_and_threshold_on_pause_stop_end_and_start(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
         self.assertIn("r.lootRestoreThreshold = f.lootThreshold;", policy)
+        self.assertIn("r.lootRestoreGroup = f.lootGroupGuid;", policy)
+        self.assertIn("f.lootGroupGuid = GuidKeyCompat(leadGroup->GetGUID());", FACTS)
         self.assertIn('order += " " + std::to_string(r.lootRestoreThreshold);', policy)
         self.assertIn("DungeonRun::LootRestoreOrder(rec.run)", TASKS)
         self.assertIn("SetLootMethodForParty(leader ? leader : commander, commander, bots, parsed.task)", TASKS)
         self.assertIn("rec.run.lootFfaLive = false;", TASKS)
+        self.assertIn("rec.run.lootRestoreGroup = 0;", TASKS)
         self.assertIn("run.state == State::Paused && run.lootFfaLive", RUNCPP)
         self.assertGreaterEqual(RUNCPP.count("tasks::RestoreLootMethod(rec, nowMs);"), 3)
         self.assertEqual(RUNCPP.count("stale && stale->run.lootFfaLive"), 2)
         self.assertIn("tasks::RestoreLootMethod(*stale, nowMs);", RUNCPP)
 
-    def test_restore_never_overwrites_a_method_changed_since_the_detour_and_throttles_refusals(self):
-        self.assertIn("LootRestoreStillFfa(int(group->GetLootMethod()))", TASKS)
+    def test_restore_never_overwrites_another_group_or_a_changed_method_and_throttles_refusals(self):
+        self.assertIn("JudgeLootRestore(", TASKS)
         self.assertIn("LootRestoreLogDue(clock, rec.lootRestoreRefusedLogMs)", TASKS)
         start = TASKS.index("bool RestoreLootMethod(RunRec& rec, uint32 nowMs)")
         end = TASKS.index("// ====", start)
         body = TASKS[start:end]
-        self.assertLess(body.index("LootRestoreStillFfa"), body.index("SetLootMethodForParty"))
+        self.assertLess(body.index("JudgeLootRestore"), body.index("SetLootMethodForParty"))
+        self.assertIn("LootRestoreCheck::ClearDrop", body)
         self.assertIn("rec.run.lootFfaLive = false;", body)
 
 

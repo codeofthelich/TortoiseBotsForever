@@ -1630,6 +1630,7 @@ bool RestoreLootMethod(RunRec& rec, uint32 nowMs)
         rec.run.lootFfa = DungeonRun::LootFfa::Idle;
         rec.run.lootRestore = -1;
         rec.run.lootRestoreThreshold = 0;
+        rec.run.lootRestoreGroup = 0;
         rec.run.lootRestoreTries = 0;
         rec.lootRestoreRefusedLogMs = 0;
     };
@@ -1646,11 +1647,14 @@ bool RestoreLootMethod(RunRec& rec, uint32 nowMs)
         commander = nullptr;
     Player* holder = leader ? leader : commander;
     Group* group = holder ? holder->GetGroup() : nullptr;
-    if (!group)
+    LootRestoreCheck const check = JudgeLootRestore(rec.run.lootRestoreGroup,
+        group ? GuidKeyCompat(group->GetGUID()) : 0u,
+        group ? int(group->GetLootMethod()) : -1);
+    if (check == LootRestoreCheck::WaitNoGroup)
         return false;
-    if (!LootRestoreStillFfa(int(group->GetLootMethod())))
+    if (check == LootRestoreCheck::ClearDrop)
     {
-        // The group's method changed since the detour (a player's choice, or one already put back): never overwrite it.
+        // Different group (never overwrite another party's settings) or method changed since the detour: drop saved state.
         clearSaved();
         return false;
     }

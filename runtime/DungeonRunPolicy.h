@@ -2813,6 +2813,7 @@ struct Facts
     bool lootFfaOn = false;             // the key is on
     int lootMethod = -1;                // the group's loot method (RemoteCommander::kLoot*), -1: no group
     std::uint32_t lootThreshold = 0;    // the group's loot threshold (2-5), 0: no group or unread
+    std::uint64_t lootGroupGuid = 0;    // the lead bot's group key (GuidKeyCompat), 0: no group
     bool leadLeadsGroup = false;        // the lead bot leads the group (`cmd lootmethod` needs it)
     // Guarding the party (GuardTarget), the block below read in fights only; the role every tick (an escort's guard and
     // follow run out of combat too):
@@ -4101,6 +4102,7 @@ struct Run
     bool lootFfaLive = false;
     int lootRestore = -1;
     std::uint32_t lootRestoreThreshold = 0; // the group's threshold before the detour (2-5, 0: not read)
+    std::uint64_t lootRestoreGroup = 0; // the group key whose method was saved (0: none / unread)
     std::uint32_t lootRestoreTries = 0; // restore orders sent by the running-tick restore (LootFfaRestoreTick)
     std::uint32_t lootFfaMs = 0;        // time since the ffa order went out (while lootFfaLive)
     // Loot-ahead (the BRD Lyceum torches): a unit whose entry is a later loot row of the same leg that names an
@@ -13730,6 +13732,9 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
     {
         r.lootFfa = LootFfa::Idle;
         r.lootFfaLive = false;
+        r.lootRestore = -1;
+        r.lootRestoreThreshold = 0;
+        r.lootRestoreGroup = 0;
         r.note = "loot: free-for-all refused (" + answer + "): looking for another bot to take it";
         return;
     }
@@ -31647,6 +31652,21 @@ TB_RUN_FN std::string LootRestoreOrder(const Run& r)
     return order;
 }
 
+inline bool LootRestoreGroupOk(const Run& r, const Facts& f)
+{
+    return r.lootRestoreGroup == 0 || f.lootGroupGuid == r.lootRestoreGroup;
+}
+
+inline void ClearLootRestoreState(Run& r)
+{
+    r.lootFfa = LootFfa::Idle;
+    r.lootFfaLive = false;
+    r.lootRestore = -1;
+    r.lootRestoreThreshold = 0;
+    r.lootRestoreGroup = 0;
+    r.lootRestoreTries = 0;
+}
+
 // Starts the detour: the order is `lootmethod ffa`; the method to restore is read now.
 inline void LootFfaStart(Run& r, const Facts& f, std::string& order)
 {
@@ -31656,6 +31676,7 @@ inline void LootFfaStart(Run& r, const Facts& f, std::string& order)
     r.lootFfaMs = 0;
     r.lootRestore = f.lootMethod;
     r.lootRestoreThreshold = f.lootThreshold;
+    r.lootRestoreGroup = f.lootGroupGuid;
     r.lootFfa = LootFfa::Ordered;
     r.taskBot.clear();
     r.note = std::string("loot: another member's turn: free-for-all loot for the carrier (the method goes back to ") +
@@ -31671,13 +31692,12 @@ inline bool LootFfaStep(Run& r, const Facts& f, const PlanStep& s, std::string& 
     {
         case LootFfa::Ordered:
         {
-            // A refusal of the order ended it already (OrderRefused). Free-for-all must have taken, or the
-            // carrier is no better off: the old way (the next bot).
-            if (f.lootMethod != RemoteCommander::kLootFfa)
+            // A refusal of the order ended it already (OrderRefused). Free-for-all must have taken in the same
+            // group, or the carrier is no better off: the old way (the next bot).
+            if (f.lootMethod != RemoteCommander::kLootFfa || !LootRestoreGroupOk(r, f))
             {
-                // Not free-for-all (the order did not take, or a player set another method): nothing to put back.
-                r.lootFfa = LootFfa::Idle;
-                r.lootFfaLive = false;
+                // Not free-for-all (the order did not take, or a player set another method), or group changed.
+                ClearLootRestoreState(r);
                 r.note = "loot: free-for-all did not take: looking for another bot to take it";
                 return false;
             }
@@ -31715,6 +31735,11 @@ inline bool LootFfaStep(Run& r, const Facts& f, const PlanStep& s, std::string& 
             // the answer is read. The task cap pauses the step in the usual code (the glue restores then).
             if (f.taskReply == 0 && f.carrierBusy)
                 return false;
+            if (!LootRestoreGroupOk(r, f))
+            {
+                ClearLootRestoreState(r);
+                return false;
+            }
             r.lootFfa = LootFfa::Restoring;
             order = LootRestoreOrder(r);
             r.note = "loot: the carrier's loot is answered: the loot method goes back";
@@ -31734,16 +31759,15 @@ inline bool LootFfaStep(Run& r, const Facts& f, const PlanStep& s, std::string& 
 // detour tick is in charge (a regroup after a wipe, a lead death or a fight cap reset the step with the method
 // still ffa; a restore that was refused or did not take). Orders the saved method back, one order a tick, at most
 // kLootRestoreTries times; then the run pauses and a human sets it (the glue tries once more as the run pauses).
-// The flag ends when the facts read a method that is not ffa. True: the tick is spent.
+// The flag ends when the facts read a method that is not ffa or when the group changed. True: the tick is spent.
 inline bool LootFfaRestoreTick(Run& r, const Facts& f, std::string& order)
 {
     if (!r.lootFfaLive || r.lootFfa != LootFfa::Idle)
         return false;
-    if (f.lootMethod != RemoteCommander::kLootFfa)
+    if (f.lootMethod != RemoteCommander::kLootFfa || !LootRestoreGroupOk(r, f))
     {
-        // Not ffa any more (restored, or a player's choice), or no group to restore.
-        r.lootFfaLive = false;
-        r.lootRestoreTries = 0;
+        // Not ffa any more (restored, or a player's choice), no group, or a different group: never overwrite.
+        ClearLootRestoreState(r);
         return false;
     }
     if (r.lootRestoreTries >= kLootRestoreTries)

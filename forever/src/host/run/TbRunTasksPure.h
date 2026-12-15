@@ -327,6 +327,25 @@ inline bool LootRestoreStillFfa(int coreMethod)
     return PolicyLootMethod(static_cast<uint32_t>(coreMethod)) == RC::kLootFfa;
 }
 
+// Saved detour state belongs strictly to `savedGroup`: if the holder currently has no group, wait; if the group
+// changed (including stale-record retries in a different FFA party) or is no longer FFA, drop it without touching
+// the current party's settings.
+enum class LootRestoreCheck : std::uint8_t
+{
+    WaitNoGroup = 0,
+    ClearDrop,
+    Restore,
+};
+
+inline LootRestoreCheck JudgeLootRestore(std::uint64_t savedGroup, std::uint64_t currentGroup, int coreMethod)
+{
+    if (!currentGroup)
+        return LootRestoreCheck::WaitNoGroup;
+    if (!savedGroup || currentGroup != savedGroup || !LootRestoreStillFfa(coreMethod))
+        return LootRestoreCheck::ClearDrop;
+    return LootRestoreCheck::Restore;
+}
+
 // A refused restore is retried on paused ticks; its log line is throttled to the first refusal and then one per interval.
 constexpr uint32_t kLootRestoreRefusedLogMs = 30000;
 inline bool LootRestoreLogDue(uint32_t nowMs, uint32_t lastMs)

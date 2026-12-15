@@ -244,6 +244,7 @@ taskText	1932	check	skipped	21	not read by an RFC run (doors, objects, loot, ite
 lootFfaOn	1934	no	forced	1	forced off: the rescue and return teleports are GM powers (spec 5.2), the revive stand-still hold and the dry walk have no reader
 lootMethod	1935	no	filled	6	the lead bot's group: PolicyLootMethod(GetLootMethod) (TbRunFacts.cpp ReadFacts)
 lootThreshold	1936	no	filled	2	the lead bot's group: GetLootThreshold (TbRunFacts.cpp ReadFacts), saved by the ffa detour for LootRestoreOrder
+lootGroupGuid	1937	no	filled	1	the lead bot's group: GuidKeyCompat(GetGUID) (TbRunFacts.cpp ReadFacts), bound to lootRestoreGroup by the ffa detour
 leadLeadsGroup	1936	no	skipped	1	not read by an RFC run (party roster and lead state): the Facts() default stands
 leadIsTank	1938	A	filled	11	getAttackers of the lead and of the party bots within kGuardYd, Unit::CanReachWithMeleeAutoAttack, PlayerbotAI::IsTank, the 'stay' strategy and 'position' value, PullStrategy
 leadStaying	1939	A	filled	10	getAttackers of the lead and of the party bots within kGuardYd, Unit::CanReachWithMeleeAutoAttack, PlayerbotAI::IsTank, the 'stay' strategy and 'position' value, PullStrategy

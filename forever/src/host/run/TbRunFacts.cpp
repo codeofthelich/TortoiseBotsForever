@@ -3523,6 +3523,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         f.lootMethod = tasks::PolicyLootMethod(uint32(leadGroup->GetLootMethod()));
         f.lootThreshold = uint32(leadGroup->GetLootThreshold());
         f.leadLeadsGroup = leadGroup->IsLeader(c.lead->GetGUID());
+        f.lootGroupGuid = GuidKeyCompat(leadGroup->GetGUID());
     }
     if (f.leadAlive)
         f.doors = InstanceDoors(rec.run.plan->map);

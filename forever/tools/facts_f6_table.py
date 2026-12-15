@@ -68,7 +68,7 @@ put("lootCandsRead lootCands", F, "the loot row's candidate corpses (StepWorld::
 put("lootAheadRead lootAheadItemHeld lootAheadHolder lootAheadCarrier lootAheadTurn lootAheadReply lootAheadText lootAheadLost", F, "Run::LootAhead: TaskBags of the later loot row while a loot-ahead death is pending or active (ReadLootAheadFacts), the item in a party bag, the default carrier, the corpse's round-robin turn holder, and the loot-ahead task answer or lost order")
 put("lootAheadBodyState lootAheadBodyRemainSec", F, "Parsed the marked loot-ahead body's guid each tick through the handle table and Map::GetCreature while a mark exists, with CorpseRemainSec for a dead body")
 put("lootAheadPackUnits", F, "the plan unit rows near a point for the loot-ahead pack veto (TbRunFacts.cpp ReadLead): UnitsOfPlan + CheckPlanOnMap matched spawns + SpawnAliveOnMap, read while a loot-ahead death is pending or active")
-put("lootMethod lootThreshold", F, "the lead bot's group: PolicyLootMethod(GetLootMethod) and GetLootThreshold (TbRunFacts.cpp ReadFacts); the policy's ffa detour saves both for LootRestoreOrder")
+put("lootMethod lootThreshold lootGroupGuid", F, "the lead bot's group: PolicyLootMethod(GetLootMethod), GetLootThreshold and GuidKeyCompat(GetGUID) (TbRunFacts.cpp ReadFacts); the policy's ffa detour binds restore to lootGroupGuid")
 put("shortcutRead shortcutFor shortcutOk forwardRead forwardFor forwardPathOk forwardLos forwardHostileNear forwardHopAlive", F, "PathGenerator query and a hostile scan on the tick after the policy asked (Run::fightForwardWanted, shortcutWanted)")
 # ---- C check ----
 put("bossHpPct", F, "Unit::GetHealthPct of the living plan boss")
