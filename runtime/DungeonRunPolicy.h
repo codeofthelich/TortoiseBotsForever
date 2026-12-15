@@ -37682,7 +37682,8 @@ inline bool FarBringPending(const Run& r, const Facts& f)
 {
     if (r.farBringDue.empty() || r.state != State::Running || !r.plan || !f.reviveRouteReturn)
         return false;
-    if (!f.players.empty() || f.unreadMemberSlots != 0 || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+    if (!f.players.empty() || f.unreadMemberSlots != 0 || !f.leadAlive || f.leadOffFloor || f.leadInCombat ||
+        EngagedPlanBoss(r, f) || PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ))
         return false;
     for (const std::string& name : r.farBringDue)
     {
@@ -37795,7 +37796,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     // (#1113), and a lead bot off the floor or in a fight is no landing (as the route return's teleport and the summon read
     // them).
     bool const dispatchOpen = f.players.empty() && f.unreadMemberSlots == 0 && f.leadAlive && !f.leadOffFloor &&
-        !f.leadInCombat && !EngagedPlanBoss(r, f);
+        !f.leadInCombat && !EngagedPlanBoss(r, f) && !PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ);
     // A floor-fall entry's window is observation, never elapsed run time: a tick adds to it only when the tick itself would
     // let the teleport go out AND sees the member below the lead bot's floor on the depth rescue's evidence (FellDeepBelow).
     // Any other tick -- a lead bot in a fight, a member slot unread, the member in a fight, held, frozen, owned by another

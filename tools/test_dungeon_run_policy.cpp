@@ -85528,6 +85528,51 @@ static void TestRunTuningUnreadPatrolLapsFollowLaps()
     SetTuning(RunTuning{});
 }
 
+// A queued swimmer bring is not dispatched onto a lead bot standing in damaging liquid: the liquid-exit recovery
+// walks the lead bot to dry ground first, and the swimmer is brought once the landing is safe (safe swim water still allows it).
+static void TestQueuedSwimmerBringWaitsWhileLeadInDamagingLiquid()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 300, 0, 0)};
+    Facts f = Party(0);
+    f.pointLiquid = [](float x, float, float) { return x >= 10.0f && x <= 30.0f; };
+    f.pointSwimWater = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    MemberFact mag = Mem("Bfmag", 128.0f);
+    mag.x = 128.0f;
+    mag.y = 4.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {Mem("Tanky", 0.0f), mag};
+    f.maxMemberYd = 128.0f;
+    Run r = Start(&plan);
+    std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+    OrderRefused(r, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+    r.lastDryValid = true;
+    r.lastDryX = 5.0f;
+    r.lastDryY = 0.0f;
+    r.lastDryZ = 0.0f;
+    // Lead bot enters damaging liquid after the bring was queued: no bring goes out, LiquidExitTick walks it out.
+    f.leadX = 15.0f;
+    f.members[0].x = 15.0f;
+    std::string const exitOrder = Tick(r, f);
+    CHECK(exitOrder == "move 5.0 0.0 0.0");
+    CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+    // Back on dry ground: the queued swimmer bring dispatches now.
+    f.leadX = 5.0f;
+    f.members[0].x = 5.0f;
+    CHECK(Tick(r, f) == "bring Bfmag");
+    // Safe swim water at the lead bot is not damaging: a queued swimmer bring still dispatches there.
+    Run safe = Start(&plan);
+    Facts w = f;
+    w.pointSwimWater = [](float x, float, float) { return x >= 10.0f && x <= 30.0f; };
+    OrderRefused(safe, WalkOrder("Bfmag", w.leadX, w.leadY, w.leadZ), answer, &w);
+    w.leadX = 15.0f;
+    w.members[0].x = 15.0f;
+    CHECK(Tick(safe, w) == "bring Bfmag");
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -85541,6 +85586,7 @@ int main()
     TestStrandedLeadIsNotTeleportedAwayFromSwimmers();
     TestStrandedSwimmerWaitEnds();
     TestStrandedSwimmerSummonSucceedsNoPause();
+    TestQueuedSwimmerBringWaitsWhileLeadInDamagingLiquid();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();
