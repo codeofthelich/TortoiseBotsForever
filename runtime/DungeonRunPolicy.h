@@ -18203,7 +18203,7 @@ inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& o
 
 // Whether the fight-back member retreat is still owing its fight point: the pull's retreat is live on this row and the
 // member has not reached the fight point yet. The run's hold keeps combat `stay` through ordinary run-hold lifting until then.
-inline bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z)
+TB_RUN_FN bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z)
 {
     const PlanStep* const s = Current(r);
     // A paused or ended run directs nobody: its remembered retreat keeps no combat stay (PausePlayer and EndRunEarly leave the step and the
@@ -18220,7 +18220,7 @@ inline bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float
 
 // Whether a walk order is the fight-back retreat of a member still on the firing stand's side of the fight point.
 // The host runs such a walk with the placement's combat-time behaviour so a member keeps its target in the fight.
-inline bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z)
+TB_RUN_FN bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z)
 {
     const PlanStep* const s = Current(r);
     if (!s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
@@ -18366,7 +18366,7 @@ TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)
 
 // Whether the step's armed leash is anchored at its stand-pull fight point (kPlanFlagStandPullFightBack): the fight tether then
 // holds the healer to the fight point, not the tank.
-inline bool StandLeashFightBack(const Run& r)
+TB_RUN_FN bool StandLeashFightBack(const Run& r)
 {
     if (!r.standLeashOn || r.standLeashStep != r.step || r.state != State::Running)
         return false;
@@ -18382,7 +18382,7 @@ inline bool StandLeashFightBack(const Run& r)
 // kPlanFlagStandPullFightBack: whether the tank still stands on the firing stand's side of the row's fight point (nearer the
 // stand than the point). A tank thrown off the stand (out of the healer's sight) leaves that side, so the fight tether frees
 // the healer to its heal reach and sight of the tank instead of pinning it to the fight point.
-inline bool StandLeashTankOnStandSide(const Run& r, float x, float y, float z)
+TB_RUN_FN bool StandLeashTankOnStandSide(const Run& r, float x, float y, float z)
 {
     if (!StandLeashFightBack(r))
         return false;

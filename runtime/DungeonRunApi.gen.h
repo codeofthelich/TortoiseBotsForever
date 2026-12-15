@@ -187,7 +187,15 @@ std::uint32_t StandHoldWalkToken(const Run& r);
 
 bool StandHoldWalkLive(const Run& r, std::uint32_t token);
 
+bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
+
+bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z);
+
 ai::StandPullLeash StandLeashFor(const Run& r);
+
+bool StandLeashFightBack(const Run& r);
+
+bool StandLeashTankOnStandSide(const Run& r, float x, float y, float z);
 
 ai::StandChaseVeto StandChaseVetoFor(const Run& r);
 
