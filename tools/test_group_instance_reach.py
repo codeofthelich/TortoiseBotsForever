@@ -62,6 +62,16 @@ struct WorldTimer { static uint32 getMSTime(){return 20000;} };
 bool TargetCannotBeReached(Unit* t){return t->unreachable;}
 // Out of melee and spell reach at 40 yd (ReachTargetAction::IsWithinReach).
 bool IsWithinReach(Unit*){return false;}
+using ObjectGuid=int;
+struct ValueHolder { ObjectGuid Get() const { return 0; } };
+struct StubContext {
+ ValueHolder holder;
+ template <class T> ValueHolder* GetValue(const char*){ return &holder; }
+};
+StubContext stubContext;
+StubContext* context=&stubContext;
+struct AttackersValue { static bool IsTrainingDummyUnit(Unit*){ return false; } };
+inline bool ExemptOrderedTrainingDummyFromGiveUp(bool isDummy, bool orderedTarget){ return isDummy && orderedTarget; }
 bool timedOut(Unit* bot, Unit* target, uint32 noLosSinceMs, uint32 stoodSinceMs, bool inLos=true) {
  int noLosTarget=42; float noLosStartX=0,noLosStartY=0,noLosBestDist=40;
  float distanceToTarget=40,range=20;

@@ -131,6 +131,7 @@ struct GatherProbeSlot
     GatherProbeOrigin origin;
     long long requestedMs = 0;
     long long answeredMs = 0;    // 0: no answer yet
+    long long retryAfterMs = 0;  // steady ms: no new search before this (after a result that could not be used)
     long long touchedMs = 0;     // the last ask, for the reaper
     bool answer = false;
     ai::PartitionedTravelList candidates;   // the collected result the answer was built from (the chooser takes it)
@@ -420,7 +421,8 @@ TrainerRowFacts ReadRow(Player const* bot, ClassRow const& spell)
     for (uint32_t req : spell.reqAbility)
         if (req && !bot->HasSpell(req))
             prereqsOk = false;
-    bool const known = bot->HasSpell(spell.spellId) || bot->HasSpell(spell.taught);
+    bool const known = town::TrainerRowAlreadyKnown(bot, spell.spellId) ||
+        town::TrainerSpellRefusalRemembered(bot, spell.entry, spell.spellId);
     row.learnableNow = ai::TrainerRankDueAndAffordable(known, bot->GetLevel(), spell.reqLevel,
         bot->IsSpellFitByClassAndRace(spell.spellId), prereqsOk, spell.cost, 0.0f, 0);
     return row;
@@ -434,6 +436,7 @@ TrainerStateKey KeyOf(Player const* bot, ClassTable const& table)
         [bot](uint32_t id) { return bot->HasSpell(id); });
     for (uint32_t skill : table.requiredSkills)
         key.requiredSkills = key.requiredSkills * 1000003u + bot->GetSkillValue(skill);
+    key.requiredSkills = key.requiredSkills * 1000003u + town::TrainerRefusalRevision();
     return key;
 }
 
@@ -615,7 +618,8 @@ TrainerCatalog const& Catalog()
 
 bool RowDueIgnoringMoney(Player const* bot, CatalogRow const& row)
 {
-    bool const known = bot->HasSpell(row.spellId) || (row.taught && bot->HasSpell(row.taught));
+    bool const known = town::TrainerRowAlreadyKnown(bot, row.spellId) ||
+        town::TrainerSpellRefusalRemembered(bot, row.entry, row.spellId);
     bool const classRaceOk = bot->IsSpellFitByClassAndRace(row.spellId);
     bool prereqsOk = !row.reqSkillLine || bot->GetSkillValue(row.reqSkillLine) >= row.reqSkillRank;
     for (uint32_t req : row.reqAbility)
@@ -652,6 +656,9 @@ TrainerStateKey GenericStateKey(Player const* bot, TrainerType type)
     // The pair rule above reads these two: a reload of AutoProfessions or a bot that changes pool status rebuilds.
     key.requiredSkills = key.requiredSkills * 1000003u + (TortoiseBots::autoprofs::Enabled() ? 1u : 0u);
     key.requiredSkills = key.requiredSkills * 1000003u + (TortoiseBots::BotMgr::Instance().IsPoolBot(bot->GetGUID()) ? 1u : 0u);
+    if (type == TRAINER_TYPE_PETS)
+        key.requiredSkills = key.requiredSkills * 1000003u + town::PetSpellKnowledgeStamp(bot);
+    key.requiredSkills = key.requiredSkills * 1000003u + town::TrainerRefusalRevision();
     return key;
 }
 
@@ -1327,19 +1334,23 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
     // Refusals noted elsewhere, in another session or too long ago no longer apply (RefusalsStillHold).
     if (!slot.refused.empty() && !RefusalsHold(bot, slot.refusedOrigin, slot.refusedSinceMs, nowMs))
         slot.refused.clear();
-    // A stored answer from another place, session or time is no answer (medium 1).
+    // A stored answer from another place, session or time is no answer (medium 1). Walking off the origin starts the
+    // search backoff instead of an immediate re-search: the value asks every few seconds while the bot walks, so
+    // clearing the answer alone turned every 50-yard step into another background search.
     if (slot.answeredMs && !OriginStillHolds(bot, slot.origin, slot.requestedMs, nowMs))
     {
         slot.answer = false;
         slot.answeredMs = 0;
         slot.candidates.clear();
+        slot.retryAfterMs = nowMs + kGatherSearchBackoffMs;
     }
     bool const pending = slot.pending.valid();
     bool const done = pending && FutureDone(slot.pending);
     // A finished search is collected only when the shared window has room (high 1): otherwise it keeps for a later ask.
     bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);
+    bool const backoffActive = slot.retryAfterMs > nowMs;
     switch (NextProbeStep(slot.answeredMs != 0, nowMs - slot.answeredMs, pending, done,
-        GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))
+        GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed, backoffActive))
     {
         case ProbeStep::Collect:
         {
@@ -1407,8 +1418,11 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
             slot.answer = answer;
             // A result from here stands kGatherProbeTtlMs, nodes or none (no search every tick for a bot with no node);
             // one asked from elsewhere is dropped and the next ask searches again, and so is one whose collection read
-            // area keys its search lacked (ReaskAfterAreaFill).
-            slot.answeredMs = held && !ReaskAfterAreaFill(answer, areaKeysRead) ? nowMs : 0;
+            // area keys its search lacked (ReaskAfterAreaFill). Either dropped result starts the search backoff rather
+            // than re-launching on the next 5 s ask.
+            bool const answerKept = CollectedResultKept(held, ReaskAfterAreaFill(answer, areaKeysRead));
+            slot.answeredMs = answerKept ? nowMs : 0;
+            slot.retryAfterMs = answerKept ? 0 : nowMs + kGatherSearchBackoffMs;
             std::size_t found = 0;
             for (auto const& [partition, points] : result.found)
                 found += points.size();
@@ -1423,6 +1437,7 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
         {
             slot.origin = OriginOf(bot);
             slot.requestedMs = nowMs;
+            slot.retryAfterMs = 0;
             GatherProbesInFlight().fetch_add(1);
             try
             {
@@ -1461,8 +1476,9 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
         case ProbeStep::UseAnswer:
         case ProbeStep::Defer:
             facts.nodeInReach = slot.answer;
-            // A bot waiting for a search slot says so once (kGatherProbeBudget searches over all bots).
-            if (!slot.pending.valid() && !slot.answeredMs)
+            // A bot waiting for a search slot says so once (kGatherProbeBudget searches over all bots); a bot in the
+            // post-dropped-result backoff is not waiting for the shared budget.
+            if (!slot.pending.valid() && !slot.answeredMs && !backoffActive)
                 NoteGatherNeed(slot, bot, facts, "answer=no step=waiting-for-a-search-slot", false);
             break;
     }
