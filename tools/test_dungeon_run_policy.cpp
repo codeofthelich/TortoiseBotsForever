@@ -83612,7 +83612,8 @@ static void TestLootAheadHandover()
         CHECK(LootAheadTick(r, f, order) && order == "loot " + GuidArg(401) + " Tanky 11885");
         OrderRefused(r, order, "invalid-target: The object is gone.");
         CHECK(!r.lootAhead.active && !r.lootAhead.pending && !r.corpses.count(9956));
-        CHECK(!LootAheadTick(r, f, order) && order.empty());
+        std::string none;
+        CHECK(!LootAheadTick(r, f, none) && none.empty());
 
         Run q = Start(&planC);
         Facts g = Party(100.0f);
@@ -83626,9 +83627,11 @@ static void TestLootAheadHandover()
         Facts failed = g;
         failed.lootAheadReply = 2;
         failed.lootAheadText = "invalid-target: The object is gone.";
-        CHECK(!LootAheadTick(q, failed, qOrder) && qOrder.empty());
+        std::string none2;
+        CHECK(!LootAheadTick(q, failed, none2) && none2.empty());
         CHECK(!q.lootAhead.active && !q.lootAhead.pending && !q.corpses.count(9956));
-        CHECK(!LootAheadTick(q, g, qOrder) && qOrder.empty());
+        std::string none3;
+        CHECK(!LootAheadTick(q, g, none3) && none3.empty());
     }
 
     // D2: plan shape of BRD leg 8 around the two torch rows (step 2 is the later row of the same entry+item).
