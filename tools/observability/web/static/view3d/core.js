@@ -143,13 +143,104 @@
     return out;
   }
 
+  // Cluster navigable mesh triangles by height (gap > ~6 yd) and find vertical ramp/stair connectors spanning gaps.
+  function extractVerticalLevels(tiles, gapYd) {
+    const gap = gapYd == null ? 6 : Math.max(2, +gapYd || 6);
+    const tris = [];
+    const edgeCounts = new Map();
+    const posKey = (x, y, z) => Math.round(x * 20) + "," + Math.round(y * 20) + "," + Math.round(z * 20);
+    for (const t of Array.isArray(tiles) ? tiles : []) {
+      if (!t || t.missing || !Array.isArray(t.vertices) || !Array.isArray(t.indices)) continue;
+      const v = t.vertices, idx = t.indices;
+      for (let i = 0; i + 2 < idx.length; i += 3) {
+        const pts = [];
+        let ok = true;
+        for (let k = 0; k < 3; k++) {
+          const j = idx[i + k] * 3;
+          if (j + 2 >= v.length) { ok = false; break; }
+          pts.push(worldPos(v[j], v[j + 1], v[j + 2]));
+        }
+        if (!ok) continue;
+        const cx = (pts[0].x + pts[1].x + pts[2].x) / 3;
+        const cy = (pts[0].y + pts[1].y + pts[2].y) / 3;
+        const cz = (pts[0].z + pts[1].z + pts[2].z) / 3;
+        const minY = Math.min(pts[0].y, pts[1].y, pts[2].y);
+        const maxY = Math.max(pts[0].y, pts[1].y, pts[2].y);
+        let shared = true;
+        const keys = [];
+        for (let e = 0; e < 3; e++) {
+          const a = pts[e], b = pts[(e + 1) % 3];
+          const ka = posKey(a.x, a.y, a.z), kb = posKey(b.x, b.y, b.z);
+          if (ka === kb) continue;
+          const ek = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+          keys.push(ek);
+          edgeCounts.set(ek, (edgeCounts.get(ek) || 0) + 1);
+        }
+        tris.push({ cx, cy, cz, minY, maxY, keys, shared });
+      }
+    }
+    if (!tris.length) return { levels: [], connectors: [] };
+
+    const floorYs = [];
+    for (const t of tris) {
+      if ((t.maxY - t.minY) < 1.5) floorYs.push(t.cy);
+    }
+    const sortedY = (floorYs.length ? floorYs : tris.map((t) => t.cy)).sort((a, b) => a - b);
+    const breaks = [];
+    for (let i = 1; i < sortedY.length; i++) {
+      if (sortedY[i] - sortedY[i - 1] > gap) breaks.push((sortedY[i - 1] + sortedY[i]) * 0.5);
+    }
+    const levels = [];
+    const nLevels = breaks.length + 1;
+    for (let l = 0; l < nLevels; l++) levels.push({ index: l, minY: Infinity, maxY: -Infinity, sumY: 0, count: 0 });
+    for (const t of tris) {
+      let li = 0;
+      while (li < breaks.length && t.cy > breaks[li]) li++;
+      const lv = levels[li];
+      if ((t.maxY - t.minY) < 1.5 || floorYs.length === 0) {
+        lv.minY = Math.min(lv.minY, t.minY);
+        lv.maxY = Math.max(lv.maxY, t.maxY);
+        lv.sumY += t.cy;
+        lv.count++;
+      }
+      t.level = li;
+    }
+    for (const lv of levels) lv.midY = lv.count ? lv.sumY / lv.count : 0;
+
+    // Boundary-less triangles (all edges shared) whose height crosses a cluster break or spans steeply mark stairs/ramps.
+    const connectors = [];
+    const seenCell = new Set();
+    for (const t of tris) {
+      if (breaks.length === 0) break;
+      const sharedCount = t.keys.reduce((n, k) => n + ((edgeCounts.get(k) || 0) >= 2 ? 1 : 0), 0);
+      const crossesBreak = breaks.some((by) => t.minY <= by + 0.5 && t.maxY >= by - 0.5);
+      const steep = (t.maxY - t.minY) >= 1.8;
+      if (sharedCount < 2 || (!crossesBreak && !steep)) continue;
+      let lower = null, upper = null;
+      for (const lv of levels) {
+        if (!lv.count) continue;
+        if (lv.midY <= t.cy + 0.5 && (!lower || lv.midY > lower.midY)) lower = lv;
+        if (lv.midY > t.cy - 0.5 && (!upper || lv.midY < upper.midY)) upper = lv;
+      }
+      if (!lower || !upper || lower.index === upper.index || (upper.midY - lower.midY) < gap * 0.5) continue;
+      const ck = Math.round(t.cx / 6) + ":" + Math.round(t.cz / 6) + ":" + lower.index + ":" + upper.index;
+      if (seenCell.has(ck)) continue;
+      seenCell.add(ck);
+      connectors.push({ x: t.cx, z: t.cz, y0: lower.midY, y1: upper.midY, fromLevel: lower.index, toLevel: upper.index });
+    }
+    return { levels, connectors };
+  }
+
   function normalizeShape(shape) {
     if (!shape || typeof shape !== "object") return null;
-    const k = String(shape.k || "").toLowerCase();
-    if (k !== "cone" && k !== "back-cone" && k !== "line") return null;
+    let k = String(shape.k || "").toLowerCase();
+    if (k === "aoe") k = "circle";
+    if (k !== "cone" && k !== "back-cone" && k !== "line" && k !== "circle") return null;
     const a = Number.isFinite(+shape.a) && +shape.a > 0 ? +shape.a : 90;
     const l = Number.isFinite(+shape.l) && +shape.l > 0 ? +shape.l : 15;
+    const r = Number.isFinite(+shape.r) && +shape.r > 0 ? +shape.r : (Number.isFinite(+shape.l) && +shape.l > 0 ? +shape.l : 8);
     const w = Number.isFinite(+shape.w) && +shape.w > 0 ? +shape.w : 6;
+    const hasXY = shape.x != null && shape.y != null && Number.isFinite(+shape.x) && Number.isFinite(+shape.y);
     let seg = null;
     if (Array.isArray(shape.seg) && shape.seg.length >= 4) {
       const s0 = +shape.seg[0], s1 = +shape.seg[1], s2 = +shape.seg[2], s3 = +shape.seg[3];
@@ -157,13 +248,20 @@
         seg = [s0, s1, s2, s3];
       }
     }
-    return { k, a, l, w, seg };
+    return { k, a, l, r, w, x: hasXY ? +shape.x : null, y: hasXY ? +shape.y : null, seg };
   }
 
   // Geometry parameters in scene coordinates for a unit's cast shape decal.
   function shapeParams(unit, shape) {
     const s = normalizeShape(shape);
     if (!s || !unit) return null;
+    if (s.k === "circle") {
+      if (s.x != null && s.y != null) {
+        const p = worldPos(s.x, s.y, 0);
+        return { k: "circle", x: p.x, z: p.z, yaw: 0, length: s.r, radius: s.r, width: s.r * 2, angleRad: Math.PI * 2 };
+      }
+      return { k: "circle", x: unit.x || 0, z: unit.z || 0, yaw: 0, length: s.r, radius: s.r, width: s.r * 2, angleRad: Math.PI * 2 };
+    }
     if (s.k === "line" && s.seg) {
       const p0 = worldPos(s.seg[0], s.seg[1], 0);
       const p1 = worldPos(s.seg[2], s.seg[3], 0);
@@ -344,12 +442,57 @@
     };
   }
 
+  function prettifyPlanName(plan) {
+    const raw = cleanText(plan || "", 96);
+    if (!raw) return "";
+    return raw.split(/[_\s-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  }
+
+  function normalizeRun(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const st = String(raw.state || "running").toLowerCase();
+    const stepsRaw = Array.isArray(raw.plan_steps) ? raw.plan_steps : [];
+    const planSteps = [];
+    for (let idx = 0; idx < stepsRaw.length; idx++) {
+      const s = stepsRaw[idx];
+      if (!s || typeof s !== "object") continue;
+      const x = +s.x || 0, y = +s.y || 0;
+      const wp = worldPos(x, y, 0);
+      planSteps.push({
+        i: s.i != null ? (Math.trunc(+s.i) || 0) : idx,
+        k: cleanText(s.k || "move", 24).toLowerCase(),
+        x, y, wx: wp.x, wz: wp.z,
+        r: Number.isFinite(+s.r) && +s.r > 0 ? +s.r : 0,
+        e: cleanText(s.e || "", 48),
+        n: cleanText(s.n || "", 72),
+        c: cleanText(s.c || "", 72),
+        sk: !!s.sk,
+      });
+    }
+    const plan = cleanText(raw.plan || "", 96);
+    return {
+      plan,
+      planTitle: prettifyPlanName(plan),
+      state: ["running", "paused", "done"].includes(st) ? st : "running",
+      step: Math.max(0, Math.trunc(+raw.step) || 0),
+      steps: Math.max(planSteps.length, Math.trunc(+raw.steps) || 0),
+      leg: Math.max(0, Math.trunc(+raw.leg) || 0),
+      kind: cleanText(raw.kind || "", 32).toLowerCase(),
+      phase: cleanText(raw.phase || "", 48),
+      label: cleanText(raw.label || "", 72),
+      note: cleanText(raw.note || "", 180),
+      commander: cleanText(raw.commander || "", 48),
+      plan_steps: planSteps,
+    };
+  }
+
   // What a live or replay answer says, with the missing parts filled in, so the page needs no defensive checks.
   function normalizeAnswer(a) {
     a = a || {};
     const frames = Array.isArray(a.frames) ? a.frames.map((f) => ({
       t: +f.t || 0, units: Array.isArray(f.units) ? f.units : [], path: f.path || [],
       events: Array.isArray(f.events) ? f.events : [], meters: f.meters || null, fight: normalizeFight(f.fight),
+      run: normalizeRun(f.run),
     })) : [];
     frames.sort((x, y) => x.t - y.t);
     return {
@@ -357,7 +500,7 @@
       reason: a.reason || "", agent: a.agent || "", map: numberOrNull(a.map), at: a.at || "",
       duration: +a.duration || 0, t: +a.t || 0, units: Array.isArray(a.units) ? a.units : [], frames,
       chat: Array.isArray(a.chat) ? a.chat : [], events: Array.isArray(a.events) ? a.events : [], notes: Array.isArray(a.notes) ? a.notes : [],
-      meters: a.meters || null, fight: normalizeFight(a.fight), demo: !!a.demo,
+      meters: a.meters || null, fight: normalizeFight(a.fight), run: normalizeRun(a.run), demo: !!a.demo,
     };
   }
 
@@ -467,6 +610,94 @@
       });
     }
     return out;
+  }
+
+  // Cluster navigable mesh triangles by height (gap > ~6 yd) and find vertical ramp/stair connectors spanning gaps.
+  function extractVerticalLevels(tiles, gapYd) {
+    const gap = gapYd == null ? 6 : Math.max(2, +gapYd || 6);
+    const tris = [];
+    const edgeCounts = new Map();
+    const posKey = (x, y, z) => Math.round(x * 20) + "," + Math.round(y * 20) + "," + Math.round(z * 20);
+    for (const t of Array.isArray(tiles) ? tiles : []) {
+      if (!t || t.missing || !Array.isArray(t.vertices) || !Array.isArray(t.indices)) continue;
+      const v = t.vertices, idx = t.indices;
+      for (let i = 0; i + 2 < idx.length; i += 3) {
+        const pts = [];
+        let ok = true;
+        for (let k = 0; k < 3; k++) {
+          const j = idx[i + k] * 3;
+          if (j + 2 >= v.length) { ok = false; break; }
+          pts.push(worldPos(v[j], v[j + 1], v[j + 2]));
+        }
+        if (!ok) continue;
+        const cx = (pts[0].x + pts[1].x + pts[2].x) / 3;
+        const cy = (pts[0].y + pts[1].y + pts[2].y) / 3;
+        const cz = (pts[0].z + pts[1].z + pts[2].z) / 3;
+        const minY = Math.min(pts[0].y, pts[1].y, pts[2].y);
+        const maxY = Math.max(pts[0].y, pts[1].y, pts[2].y);
+        let shared = true;
+        const keys = [];
+        for (let e = 0; e < 3; e++) {
+          const a = pts[e], b = pts[(e + 1) % 3];
+          const ka = posKey(a.x, a.y, a.z), kb = posKey(b.x, b.y, b.z);
+          if (ka === kb) continue;
+          const ek = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+          keys.push(ek);
+          edgeCounts.set(ek, (edgeCounts.get(ek) || 0) + 1);
+        }
+        tris.push({ cx, cy, cz, minY, maxY, keys, shared });
+      }
+    }
+    if (!tris.length) return { levels: [], connectors: [] };
+
+    const floorYs = [];
+    for (const t of tris) {
+      if ((t.maxY - t.minY) < 1.5) floorYs.push(t.cy);
+    }
+    const sortedY = (floorYs.length ? floorYs : tris.map((t) => t.cy)).sort((a, b) => a - b);
+    const breaks = [];
+    for (let i = 1; i < sortedY.length; i++) {
+      if (sortedY[i] - sortedY[i - 1] > gap) breaks.push((sortedY[i - 1] + sortedY[i]) * 0.5);
+    }
+    const levels = [];
+    const nLevels = breaks.length + 1;
+    for (let l = 0; l < nLevels; l++) levels.push({ index: l, minY: Infinity, maxY: -Infinity, sumY: 0, count: 0 });
+    for (const t of tris) {
+      let li = 0;
+      while (li < breaks.length && t.cy > breaks[li]) li++;
+      const lv = levels[li];
+      if ((t.maxY - t.minY) < 1.5 || floorYs.length === 0) {
+        lv.minY = Math.min(lv.minY, t.minY);
+        lv.maxY = Math.max(lv.maxY, t.maxY);
+        lv.sumY += t.cy;
+        lv.count++;
+      }
+      t.level = li;
+    }
+    for (const lv of levels) lv.midY = lv.count ? lv.sumY / lv.count : 0;
+
+    // Boundary-less triangles (all edges shared) whose height crosses a cluster break or spans steeply mark stairs/ramps.
+    const connectors = [];
+    const seenCell = new Set();
+    for (const t of tris) {
+      if (breaks.length === 0) break;
+      const sharedCount = t.keys.reduce((n, k) => n + ((edgeCounts.get(k) || 0) >= 2 ? 1 : 0), 0);
+      const crossesBreak = breaks.some((by) => t.minY <= by + 0.5 && t.maxY >= by - 0.5);
+      const steep = (t.maxY - t.minY) >= 1.8;
+      if (sharedCount < 2 || (!crossesBreak && !steep)) continue;
+      let lower = null, upper = null;
+      for (const lv of levels) {
+        if (!lv.count) continue;
+        if (lv.midY <= t.cy + 0.5 && (!lower || lv.midY > lower.midY)) lower = lv;
+        if (lv.midY > t.cy - 0.5 && (!upper || lv.midY < upper.midY)) upper = lv;
+      }
+      if (!lower || !upper || lower.index === upper.index || (upper.midY - lower.midY) < gap * 0.5) continue;
+      const ck = Math.round(t.cx / 6) + ":" + Math.round(t.cz / 6) + ":" + lower.index + ":" + upper.index;
+      if (seenCell.has(ck)) continue;
+      seenCell.add(ck);
+      connectors.push({ x: t.cx, z: t.cz, y0: lower.midY, y1: upper.midY, fromLevel: lower.index, toLevel: upper.index });
+    }
+    return { levels, connectors };
   }
 
   // The selected tiles that index.json says were exported: only those have a terrain GLB to load.
@@ -848,6 +1079,94 @@
     return out;
   }
 
+  // Cluster navigable mesh triangles by height (gap > ~6 yd) and find vertical ramp/stair connectors spanning gaps.
+  function extractVerticalLevels(tiles, gapYd) {
+    const gap = gapYd == null ? 6 : Math.max(2, +gapYd || 6);
+    const tris = [];
+    const edgeCounts = new Map();
+    const posKey = (x, y, z) => Math.round(x * 20) + "," + Math.round(y * 20) + "," + Math.round(z * 20);
+    for (const t of Array.isArray(tiles) ? tiles : []) {
+      if (!t || t.missing || !Array.isArray(t.vertices) || !Array.isArray(t.indices)) continue;
+      const v = t.vertices, idx = t.indices;
+      for (let i = 0; i + 2 < idx.length; i += 3) {
+        const pts = [];
+        let ok = true;
+        for (let k = 0; k < 3; k++) {
+          const j = idx[i + k] * 3;
+          if (j + 2 >= v.length) { ok = false; break; }
+          pts.push(worldPos(v[j], v[j + 1], v[j + 2]));
+        }
+        if (!ok) continue;
+        const cx = (pts[0].x + pts[1].x + pts[2].x) / 3;
+        const cy = (pts[0].y + pts[1].y + pts[2].y) / 3;
+        const cz = (pts[0].z + pts[1].z + pts[2].z) / 3;
+        const minY = Math.min(pts[0].y, pts[1].y, pts[2].y);
+        const maxY = Math.max(pts[0].y, pts[1].y, pts[2].y);
+        let shared = true;
+        const keys = [];
+        for (let e = 0; e < 3; e++) {
+          const a = pts[e], b = pts[(e + 1) % 3];
+          const ka = posKey(a.x, a.y, a.z), kb = posKey(b.x, b.y, b.z);
+          if (ka === kb) continue;
+          const ek = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+          keys.push(ek);
+          edgeCounts.set(ek, (edgeCounts.get(ek) || 0) + 1);
+        }
+        tris.push({ cx, cy, cz, minY, maxY, keys, shared });
+      }
+    }
+    if (!tris.length) return { levels: [], connectors: [] };
+
+    const floorYs = [];
+    for (const t of tris) {
+      if ((t.maxY - t.minY) < 1.5) floorYs.push(t.cy);
+    }
+    const sortedY = (floorYs.length ? floorYs : tris.map((t) => t.cy)).sort((a, b) => a - b);
+    const breaks = [];
+    for (let i = 1; i < sortedY.length; i++) {
+      if (sortedY[i] - sortedY[i - 1] > gap) breaks.push((sortedY[i - 1] + sortedY[i]) * 0.5);
+    }
+    const levels = [];
+    const nLevels = breaks.length + 1;
+    for (let l = 0; l < nLevels; l++) levels.push({ index: l, minY: Infinity, maxY: -Infinity, sumY: 0, count: 0 });
+    for (const t of tris) {
+      let li = 0;
+      while (li < breaks.length && t.cy > breaks[li]) li++;
+      const lv = levels[li];
+      if ((t.maxY - t.minY) < 1.5 || floorYs.length === 0) {
+        lv.minY = Math.min(lv.minY, t.minY);
+        lv.maxY = Math.max(lv.maxY, t.maxY);
+        lv.sumY += t.cy;
+        lv.count++;
+      }
+      t.level = li;
+    }
+    for (const lv of levels) lv.midY = lv.count ? lv.sumY / lv.count : 0;
+
+    // Boundary-less triangles (all edges shared) whose height crosses a cluster break or spans steeply mark stairs/ramps.
+    const connectors = [];
+    const seenCell = new Set();
+    for (const t of tris) {
+      if (breaks.length === 0) break;
+      const sharedCount = t.keys.reduce((n, k) => n + ((edgeCounts.get(k) || 0) >= 2 ? 1 : 0), 0);
+      const crossesBreak = breaks.some((by) => t.minY <= by + 0.5 && t.maxY >= by - 0.5);
+      const steep = (t.maxY - t.minY) >= 1.8;
+      if (sharedCount < 2 || (!crossesBreak && !steep)) continue;
+      let lower = null, upper = null;
+      for (const lv of levels) {
+        if (!lv.count) continue;
+        if (lv.midY <= t.cy + 0.5 && (!lower || lv.midY > lower.midY)) lower = lv;
+        if (lv.midY > t.cy - 0.5 && (!upper || lv.midY < upper.midY)) upper = lv;
+      }
+      if (!lower || !upper || lower.index === upper.index || (upper.midY - lower.midY) < gap * 0.5) continue;
+      const ck = Math.round(t.cx / 6) + ":" + Math.round(t.cz / 6) + ":" + lower.index + ":" + upper.index;
+      if (seenCell.has(ck)) continue;
+      seenCell.add(ck);
+      connectors.push({ x: t.cx, z: t.cz, y0: lower.midY, y1: upper.midY, fromLevel: lower.index, toLevel: upper.index });
+    }
+    return { levels, connectors };
+  }
+
   // Track the last ~8 boss/elite casts with fight time, spell, target and casting/done/interrupted state.
   function createCastTimeline(maxEntries) {
     const cap = Math.max(4, maxEntries || 8);
@@ -1117,11 +1436,19 @@
       addQuad(18, y, 0, 21, y, 0.9, 21, y + 4, 0.9, 18, y + 4, 0);
       addQuad(21, y, 0.9, 26, y, 0.9, 26, y + 4, 0.9, 21, y + 4, 0.9);
     }
+    // Upper tier mezzanine + ramp (z = 8.4) for multi-level Blueprint view & dashed gold shaft connectors
+    addQuad(6, 18, 0, 14, 18, 0, 14, 22, 0, 6, 22, 0);
+    addQuad(6, 22, 0, 14, 22, 0, 14, 26, 2.8, 6, 26, 2.8);
+    addQuad(6, 26, 2.8, 14, 26, 2.8, 14, 30, 6.2, 6, 30, 6.2);
+    addQuad(6, 30, 6.2, 14, 30, 6.2, 14, 34, 8.4, 6, 34, 8.4);
+    for (let x = 2; x < 22; x += 4) {
+      addQuad(x, 34, 8.4, x + 4, 34, 8.4, x + 4, 42, 8.4, x, 42, 8.4);
+    }
     return {
       map: 389,
       format: "forever-v16",
       truncated: false,
-      tiles: [{ x: 32, y: 32, min_z: -1.6, max_z: 0.9, triangles: indices.length / 3, vertices, indices }],
+      tiles: [{ x: 32, y: 32, min_z: -1.6, max_z: 8.4, triangles: indices.length / 3, vertices, indices }],
       triangles: indices.length / 3,
       note: "",
     };
@@ -1175,6 +1502,10 @@
           bossCast = { id: 29973, name: "Abyssal Surge", left_ms: left, total_ms: 2400, cend_ms: wall + left, target: "u-mage", interruptible: false, school: "frost" };
           bossShape = { k: "line", w: 5, l: 24, seg: [bx, by, mageP.x, mageP.y] };
           bossFacing = Math.atan2(mageP.y - by, mageP.x - bx);
+        } else if (t >= 26 && t < 29.5) {
+          const left = Math.round((29.5 - t) * 1000);
+          bossCast = { id: 23965, name: "Flame Pool", left_ms: left, total_ms: 3500, cend_ms: wall + left, target: "u-mage", interruptible: false, school: "fire" };
+          bossShape = { k: "circle", r: 7.5, x: mageP.x, y: mageP.y };
         }
       }
 
@@ -1320,9 +1651,47 @@
         ],
       };
 
+      const run = dungeon ? normalizeRun({
+        plan: "wailing_caverns",
+        state: killed ? "done" : "running",
+        step: killed ? 4 : 3,
+        steps: 5,
+        leg: killed ? 4 : 3,
+        kind: killed ? "loot" : "boss",
+        phase: killed ? "Loot Room" : (t < 15 ? "Pull Mutanus" : "Burn Phase"),
+        label: killed ? "Cleansed Chest" : "Mutanus the Devourer",
+        note: "Stack in pit corner; interrupt Shadow Nova; watch Tidal Flame cone & Flame Pool AoE",
+        commander: "Aldric",
+        plan_steps: [
+          { i: 0, k: "move", x: -34, y: 0, n: "Entry Corridor" },
+          { i: 1, k: "pull", x: -16, y: 1, r: 5, n: "Entry Guard Pack" },
+          { i: 2, k: "pull", x: -8, y: -11, r: 4.5, sk: true, n: "Optional Patrol" },
+          { i: 3, k: "boss", x: 8, y: 0, r: 8, n: "Mutanus the Devourer" },
+          { i: 4, k: "loot", x: 23, y: 0, n: "Cleansed Chest" },
+        ],
+      }) : normalizeRun({
+        plan: "training_arena",
+        state: killed ? "done" : "running",
+        step: killed ? 3 : 2,
+        steps: 4,
+        leg: killed ? 3 : 2,
+        kind: killed ? "loot" : "boss",
+        phase: killed ? "Collect Loot" : "Boss Encounter",
+        label: killed ? "Arena Chest" : "Mutanus the Devourer",
+        note: "Demo encounter route — pull adds, interrupt Shadow Nova, spread on AoE",
+        commander: "Aldric",
+        plan_steps: [
+          { i: 0, k: "pull", x: -14, y: 2, r: 5, n: "Vanguard Pull" },
+          { i: 1, k: "pull", x: -11, y: -10, r: 4, sk: true, n: "Flank Patrol" },
+          { i: 2, k: "boss", x: 0, y: 0, r: 8, n: "Mutanus the Devourer" },
+          { i: 3, k: "loot", x: 14, y: 0, n: "Arena Chest" },
+        ],
+      });
+
       return {
         mode: "live", state: "live", demo: true, agent: "demo-party", map: 389,
         fight: { name: "Mutanus the Devourer", started_ms: wall - Math.round(t * 1000), state: killed ? "kill" : "combat" },
+        run,
         units, meters, events,
         chat: [
           { t: 2, kind: "chat", text: "Pulling Mutanus — stack north, watch Tidal Flame cone" },
@@ -1372,10 +1741,10 @@
     recordsURL, replayURL, assetURL, indexURL, terrainURL, placementsURL, globalPlacementsURL, modelURL, iconURL, tileKey, tileOfKey,
     miniPath, miniPaths, miniURL, castModel, castProgress, castLeftMs, speedOf, miniClip, thirdPersonYaw, nextUnit,
     tokenColor, unitClassColor, classColor, hpColor, powerColor, schoolColor, roleKind, roleColor, ringRadius, mixHex,
-    normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight,
+    normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS,
-    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, eventKey, formatEventText, createEventStore, filterEvents, extractBoundaryEdges, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, eventKey, formatEventText, createEventStore, filterEvents, extractBoundaryEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
     normalizeMeters, createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;
 })(typeof self !== "undefined" ? self : this);

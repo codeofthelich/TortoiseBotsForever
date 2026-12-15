@@ -28,6 +28,7 @@ const state = {
   keys: new Set(), navmeshGone: false, assetsGone: false, faded: new Map(), lastZoom: 0,
   demoLayout: wantLayoutInit === "dungeon" ? "dungeon" : "arena",
   demoFeed: Core.createDemoFeed({ layout: wantLayoutInit === "dungeon" ? "dungeon" : "arena" }), demoSimSec: 9.5, lastDemoEmit: 0,
+  look: "blueprint", bpLevels: [], bpEdgeMeshes: [], bpWalls: [], bpConnectors: null, bpLastPartyX: NaN, bpLastPartyZ: NaN,
 };
 const liveInterp = Core.createLiveInterpolator();
 const eventStore = Core.createEventStore(80);
@@ -75,12 +76,14 @@ scene.add(new THREE.HemisphereLight(0xffecc8, 0x15192b, 1.0));
 
 const tileGroup = new THREE.Group();    // the navmesh fallback (stage 1) and the walkable overlay
 const wallGroup = new THREE.Group();    // extruded navmesh boundary walls for dungeon readability
+const bpGroup = new THREE.Group();      // Blueprint architectural view (grid, pale-blue plates, glassy walls, connectors)
+const routeGroup = new THREE.Group();   // Live run route paths, arrows, and pins
 const terrainGroup = new THREE.Group(); // the terrain GLBs of the generated scene
 const propGroup = new THREE.Group();    // the WMO and M2 placements on them
 const markerGroup = new THREE.Group();
 const lineGroup = new THREE.Group();
 const fxGroup = new THREE.Group();      // pooled combat text, cast arcs, ground shapes
-scene.add(tileGroup, wallGroup, terrainGroup, propGroup, markerGroup, lineGroup, fxGroup);
+scene.add(bpGroup, tileGroup, wallGroup, terrainGroup, propGroup, routeGroup, markerGroup, lineGroup, fxGroup);
 
 // Interior WMO geometry is clipped a few yards above the focus floor, so the cave roof and the upper rooms never
 // stand between the camera and the party. The constant is the focus's y + 6 and moves with the focus.
@@ -290,6 +293,41 @@ function wallGradientMap() {
   return wallGradientTexture;
 }
 
+let bpGridTexture = null;
+function bpGridMap() {
+  if (bpGridTexture) return bpGridTexture;
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, 256, 256);
+  g.strokeStyle = "rgba(56, 189, 248, 0.08)";
+  g.lineWidth = 1;
+  for (let i = 0; i < 256; i += 64) {
+    g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke();
+    g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke();
+  }
+  g.strokeStyle = "rgba(56, 189, 248, 0.22)";
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 256); g.moveTo(0, 0); g.lineTo(256, 0); g.stroke();
+  bpGridTexture = new THREE.CanvasTexture(c);
+  bpGridTexture.wrapS = bpGridTexture.wrapT = THREE.RepeatWrapping;
+  bpGridTexture.repeat.set(36, 36);
+  bpGridTexture.colorSpace = THREE.SRGBColorSpace;
+  return bpGridTexture;
+}
+
+const bpGridPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(360, 360),
+  new THREE.MeshBasicMaterial({ map: bpGridMap(), transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }),
+);
+bpGridPlane.rotation.x = -Math.PI / 2;
+bpGridPlane.position.y = -0.6;
+bpGridPlane.renderOrder = -2;
+bpGroup.add(bpGridPlane);
+
+const BP_EDGE_ICE = new THREE.Color(0x9bd3ff);
+const BP_EDGE_GOLD = new THREE.Color(0xfbbf24);
+
 function clearNavTiles() {
   for (const mesh of state.navTiles.values()) {
     tileGroup.remove(mesh);
@@ -303,6 +341,15 @@ function clearNavTiles() {
     w.material.dispose();
   }
   state.navWalls = [];
+  for (const m of state.bpLevels) { bpGroup.remove(m); m.geometry.dispose(); m.material.dispose(); }
+  state.bpLevels = [];
+  for (const m of state.bpEdgeMeshes) { bpGroup.remove(m); m.geometry.dispose(); m.material.dispose(); }
+  state.bpEdgeMeshes = [];
+  for (const m of state.bpWalls) { bpGroup.remove(m); m.geometry.dispose(); m.material.dispose(); }
+  state.bpWalls = [];
+  if (state.bpConnectors) { bpGroup.remove(state.bpConnectors); state.bpConnectors.geometry.dispose(); state.bpConnectors.material.dispose(); state.bpConnectors = null; }
+  state.bpLastPartyX = NaN;
+  state.bpLastPartyZ = NaN;
   zSnapCache.clear();
 }
 
@@ -447,9 +494,135 @@ function buildTiles(json, url) {
     tileGroup.add(mesh);
   }
   buildNavWalls(edges);
+  buildBlueprintScene(sc, edges);
   state.sceneKey = url;
   applyTileVisibility();
   if (sc.note || sc.truncated) setStatus(sc.note || "The mesh was cut to its tile or triangle budget around you.", true);
+}
+
+function buildBlueprintScene(sc, edges) {
+  const vert = Core.extractVerticalLevels(sc.tiles, 6);
+  const levels = vert.levels.length ? vert.levels : [{ index: 0, minY: sc.low, maxY: sc.high, midY: (sc.low + sc.high) * 0.5 }];
+
+  // Group walkable triangles by vertical level cluster so upper floors fade independently above camera focus.
+  const levelVerts = levels.map(() => []);
+  for (const t of sc.tiles) {
+    if (t.missing || !t.vertices.length || !t.indices.length) continue;
+    const v = t.vertices, idx = t.indices;
+    for (let i = 0; i + 2 < idx.length; i += 3) {
+      const i0 = idx[i] * 3, i1 = idx[i + 1] * 3, i2 = idx[i + 2] * 3;
+      if (i0 + 2 >= v.length || i1 + 2 >= v.length || i2 + 2 >= v.length) continue;
+      const p0 = Core.worldPos(v[i0], v[i0 + 1], v[i0 + 2]);
+      const p1 = Core.worldPos(v[i1], v[i1 + 1], v[i1 + 2]);
+      const p2 = Core.worldPos(v[i2], v[i2 + 1], v[i2 + 2]);
+      const cy = (p0.y + p1.y + p2.y) / 3;
+      let bestLi = 0, bestDist = Infinity;
+      for (let li = 0; li < levels.length; li++) {
+        const d = Math.abs(cy - levels[li].midY);
+        if (d < bestDist) { bestDist = d; bestLi = li; }
+      }
+      levelVerts[bestLi].push(p0.x, p0.y + 0.015, p0.z, p1.x, p1.y + 0.015, p1.z, p2.x, p2.y + 0.015, p2.z);
+    }
+  }
+  for (let li = 0; li < levels.length; li++) {
+    const arr = levelVerts[li];
+    if (!arr.length) continue;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(arr), 3));
+    geo.computeVertexNormals();
+    const tint = Math.min(1, li / Math.max(1, levels.length - 1));
+    const colHex = new THREE.Color(0x5ea9ff).lerp(new THREE.Color(0x93d5ff), tint * 0.45);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colHex, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.midY = levels[li].midY;
+    mesh.userData.baseOpacity = 0.25;
+    mesh.renderOrder = 0;
+    state.bpLevels.push(mesh);
+    bpGroup.add(mesh);
+  }
+
+  // Boundary edges + short glassy blueprint walls (1.2 yd, 0.30 opacity) + bright top & bottom edge outlines
+  if (edges.length) {
+    const WALL_H_BP = 1.2;
+    const wPos = new Float32Array(edges.length * 18);
+    const ePos = new Float32Array(edges.length * 12);
+    const eCol = new Float32Array(edges.length * 12);
+    const eMeta = [];
+    let wi = 0, ei = 0;
+    for (const e of edges) {
+      const y0Top = e.y0 + WALL_H_BP, y1Top = e.y1 + WALL_H_BP;
+      wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
+      wPos[wi++] = e.x1; wPos[wi++] = e.y1; wPos[wi++] = e.z1;
+      wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
+      wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
+      wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
+      wPos[wi++] = e.x0; wPos[wi++] = y0Top; wPos[wi++] = e.z0;
+
+      ePos[ei] = e.x0; ePos[ei + 1] = e.y0 + 0.03; ePos[ei + 2] = e.z0;
+      ePos[ei + 3] = e.x1; ePos[ei + 4] = e.y1 + 0.03; ePos[ei + 5] = e.z1;
+      ePos[ei + 6] = e.x0; ePos[ei + 7] = y0Top; ePos[ei + 8] = e.z0;
+      ePos[ei + 9] = e.x1; ePos[ei + 10] = y1Top; ePos[ei + 11] = e.z1;
+      for (let k = 0; k < 4; k++) {
+        eCol[ei + k * 3] = BP_EDGE_ICE.r;
+        eCol[ei + k * 3 + 1] = BP_EDGE_ICE.g;
+        eCol[ei + k * 3 + 2] = BP_EDGE_ICE.b;
+      }
+      ei += 12;
+      eMeta.push({ mx: (e.x0 + e.x1) * 0.5, mz: (e.z0 + e.z1) * 0.5, my: (e.y0 + e.y1) * 0.5 });
+    }
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute("position", new THREE.BufferAttribute(wPos, 3));
+    const wMat = new THREE.MeshBasicMaterial({
+      color: 0x60a5fa, transparent: true, opacity: 0.30, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const wMesh = new THREE.Mesh(wGeo, wMat);
+    wMesh.renderOrder = 1;
+    state.bpWalls.push(wMesh);
+    bpGroup.add(wMesh);
+
+    const eGeo = new THREE.BufferGeometry();
+    eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
+    eGeo.setAttribute("color", new THREE.BufferAttribute(eCol, 3));
+    const eMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.90 });
+    const eLines = new THREE.LineSegments(eGeo, eMat);
+    eLines.userData.eMeta = eMeta;
+    eLines.renderOrder = 2;
+    state.bpEdgeMeshes.push(eLines);
+    bpGroup.add(eLines);
+  }
+
+  // Dashed vertical gold connectors between vertical dungeon levels at ramps/stairs
+  if (vert.connectors.length) {
+    const cPos = new Float32Array(vert.connectors.length * 6);
+    for (let i = 0; i < vert.connectors.length; i++) {
+      const c = vert.connectors[i];
+      cPos[i * 6] = c.x; cPos[i * 6 + 1] = c.y0 + 0.1; cPos[i * 6 + 2] = c.z;
+      cPos[i * 6 + 3] = c.x; cPos[i * 6 + 4] = c.y1 + 0.1; cPos[i * 6 + 5] = c.z;
+    }
+    const cGeo = new THREE.BufferGeometry();
+    cGeo.setAttribute("position", new THREE.BufferAttribute(cPos, 3));
+    const cMat = new THREE.LineDashedMaterial({ color: 0xfbbf24, dashSize: 0.75, gapSize: 0.45, transparent: true, opacity: 0.9 });
+    const cLines = new THREE.LineSegments(cGeo, cMat);
+    cLines.computeLineDistances();
+    cLines.renderOrder = 3;
+    state.bpConnectors = cLines;
+    bpGroup.add(cLines);
+  }
+  bpGridPlane.position.y = sc.low - 0.65;
+}
+
+function applyLook() {
+  const isBP = state.look === "blueprint";
+  const bg = isBP ? 0x0b1a33 : 0x070913;
+  scene.background.setHex(bg);
+  if (scene.fog) {
+    scene.fog.color.setHex(bg);
+    scene.fog.density = isBP ? 0.0024 : 0.0042;
+  }
+  applyTileVisibility();
+  updateArenaLook();
 }
 
 // A navmesh tile is the ground where the generated scene has no terrain GLB for that cell; the overlay turns it on
@@ -460,9 +633,14 @@ function applyTileVisibility() {
   // height-gradient triangles poke through its walls as slabs. Terrain tiles still cover the outdoor maps tile by
   // tile; only the fallback is dropped where the generated shell is the whole map.
   const shell = !!(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
-  for (const w of state.navWalls) w.visible = !shell && state.terrain.size === 0;
+  const isBP = state.look === "blueprint";
+  const showFallback = !shell && state.terrain.size === 0;
+  bpGroup.visible = isBP && (showFallback || !!demoArenaGroup);
+  bpGridPlane.visible = isBP;
+  const showStone = !isBP && showFallback;
+  for (const w of state.navWalls) w.visible = showStone;
   for (const [key, mesh] of state.navTiles) {
-    mesh.visible = overlay || (!shell && !state.terrain.has(key));
+    mesh.visible = overlay || (!isBP && !shell && !state.terrain.has(key));
     if (mesh.material.transparent !== overlay) {
       mesh.material.transparent = overlay;
       mesh.material.depthWrite = !overlay;
@@ -754,8 +932,42 @@ const scratchDir2 = new THREE.Vector3();
 function fadeOccluders(now) {
   if (now < nextOcclusion) return;
   nextOcclusion = now + 150;
-  // Cull navmesh walls > 60 yd from focus and soften near-focus walls so units stay legible.
-  const showWalls = state.terrain.size === 0 && !(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
+  const isBP = state.look === "blueprint";
+  const showFallback = state.terrain.size === 0 && !(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
+
+  if (isBP) {
+    bpGridPlane.position.x = Math.round(state.focus.x / 10) * 10;
+    bpGridPlane.position.z = Math.round(state.focus.z / 10) * 10;
+    if (state.scene) bpGridPlane.position.y = Math.min(state.scene.low - 0.65, state.focus.y - 4);
+    for (const m of state.bpLevels) {
+      const above = m.userData.midY - state.focus.y;
+      m.material.opacity = above > 7 ? Math.max(0.06, 0.25 - (above - 7) * 0.025) : 0.25;
+    }
+    let px = state.focus.x, pz = state.focus.z, pn = 0, sx = 0, sz = 0;
+    for (let i = 0; i < sceneUnitsArr.length; i++) {
+      const u = sceneUnitsArr[i];
+      if (u.kind === "agent" || u.kind === "party") { sx += u.x; sz += u.z; pn++; }
+    }
+    if (pn > 0) { px = sx / pn; pz = sz / pn; }
+    if (Number.isNaN(state.bpLastPartyX) || Math.hypot(px - state.bpLastPartyX, pz - state.bpLastPartyZ) > 0.8) {
+      state.bpLastPartyX = px; state.bpLastPartyZ = pz;
+      for (const eLines of state.bpEdgeMeshes) {
+        const meta = eLines.userData.eMeta;
+        const col = eLines.geometry.attributes.color;
+        if (!meta || !col) continue;
+        for (let i = 0; i < meta.length; i++) {
+          const inArea = Math.hypot(meta[i].mx - px, meta[i].mz - pz) <= 25;
+          const c = inArea ? BP_EDGE_GOLD : BP_EDGE_ICE;
+          const vi = i * 4;
+          for (let k = 0; k < 4; k++) col.setXYZ(vi + k, c.r, c.g, c.b);
+        }
+        col.needsUpdate = true;
+      }
+    }
+  }
+
+  // Cull stone navmesh walls > 60 yd from focus and soften near-focus walls so units stay legible.
+  const showWalls = !isBP && showFallback;
   for (const w of state.navWalls) {
     if (!showWalls) { w.visible = false; continue; }
     const d = Math.hypot(w.userData.cx - state.focus.x, w.userData.cz - state.focus.z);
@@ -1125,9 +1337,17 @@ function drawRingDecal(rec, m, now) {
   g.restore();
   // Role pip at 12 o'clock: a gold glyph over the rim; a creature carries no role.
   if (m.kind === "agent" || m.kind === "party") {
-    g.save(); g.translate(c, c - R); g.scale(1.45, 1.45);
-    g.shadowColor = NAVY; g.shadowBlur = 5;
-    roleGlyph(g, m.dead ? "dps" : role);
+    const rRole = m.dead ? "dps" : role;
+    const badgeCol = rRole === "tank" ? "#60a5fa" : (rRole === "heal" ? "#4ade80" : "#f87171");
+    g.save(); g.translate(c, c - R);
+    g.fillStyle = "rgba(8, 12, 26, 0.94)";
+    g.strokeStyle = badgeCol;
+    g.lineWidth = 3.2;
+    g.shadowColor = badgeCol; g.shadowBlur = 7;
+    g.beginPath(); g.arc(0, 0, 17, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.scale(1.22, 1.22);
+    g.shadowBlur = 2;
+    roleGlyph(g, rRole);
     g.restore();
   }
   // Cast marker travelling round the rim.
@@ -2365,6 +2585,29 @@ function writeLineVerts(posAttr, outAttr, x, y, z, yaw, len, width, writeOutline
   return { tris: 6 };
 }
 
+function writeCircleVerts(posAttr, outAttr, x, y, z, radius, fillFrac, writeOutline) {
+  const r = Math.max(0.4, radius * fillFrac);
+  let vi = 0;
+  for (let i = 0; i < CONE_SEGS; i++) {
+    const a0 = (i / CONE_SEGS) * Math.PI * 2;
+    const a1 = ((i + 1) / CONE_SEGS) * Math.PI * 2;
+    posAttr.setXYZ(vi++, x, y, z);
+    posAttr.setXYZ(vi++, x + Math.cos(a0) * r, y, z - Math.sin(a0) * r);
+    posAttr.setXYZ(vi++, x + Math.cos(a1) * r, y, z - Math.sin(a1) * r);
+  }
+  posAttr.needsUpdate = true;
+  if (writeOutline) {
+    let oi = 0;
+    for (let i = 0; i <= CONE_SEGS; i++) {
+      const a = (i / CONE_SEGS) * Math.PI * 2;
+      outAttr.setXYZ(oi++, x + Math.cos(a) * radius, y + 0.015, z - Math.sin(a) * radius);
+    }
+    outAttr.needsUpdate = true;
+    return { tris: CONE_SEGS * 3, outVerts: CONE_SEGS + 1 };
+  }
+  return { tris: CONE_SEGS * 3 };
+}
+
 function updateShapes(now) {
   let idx = 0;
   for (const m of state.unitsById.values()) {
@@ -2383,6 +2626,12 @@ function updateShapes(now) {
     if (sp.k === "line") {
       const c1 = writeLineVerts(bgPos, outPos, sp.x, y, sp.z, sp.yaw, sp.length, sp.width, true);
       writeLineVerts(fillPos, outPos, sp.x, y + 0.01, sp.z, sp.yaw, fillLen, sp.width, false);
+      slot.bgMesh.geometry.setDrawRange(0, c1.tris);
+      slot.fillMesh.geometry.setDrawRange(0, c1.tris);
+      slot.outline.geometry.setDrawRange(0, c1.outVerts);
+    } else if (sp.k === "circle") {
+      const c1 = writeCircleVerts(bgPos, outPos, sp.x, y, sp.z, sp.radius, 1, true);
+      writeCircleVerts(fillPos, outPos, sp.x, y + 0.01, sp.z, sp.radius, Math.max(0.08, prog), false);
       slot.bgMesh.geometry.setDrawRange(0, c1.tris);
       slot.fillMesh.geometry.setDrawRange(0, c1.tris);
       slot.outline.geometry.setDrawRange(0, c1.outVerts);
@@ -2441,18 +2690,33 @@ function updateThreatLines() {
 
 // 5) Synthetic dungeon arena for ?demo=1 so ground decals, shadows, and raycasts have a rich stage.
 let demoArenaGroup = null;
+let demoArenaBpGroup = null;
+
+function updateArenaLook() {
+  const isBP = state.look === "blueprint";
+  if (demoArenaGroup) {
+    const stoneFloor = demoArenaGroup.getObjectByName("arena-stone");
+    const bpArena = demoArenaGroup.getObjectByName("arena-bp");
+    if (stoneFloor) stoneFloor.visible = !isBP;
+    if (bpArena) bpArena.visible = isBP;
+  }
+}
+
 function ensureDemoArena(show) {
   if (!show) {
     if (demoArenaGroup) {
       terrainGroup.remove(demoArenaGroup);
       disposeTree(demoArenaGroup);
       demoArenaGroup = null;
+      demoArenaBpGroup = null;
     }
     return;
   }
-  if (demoArenaGroup) return;
+  if (demoArenaGroup) { updateArenaLook(); return; }
   const g = new THREE.Group();
   g.name = "demo-arena";
+  const stoneGroup = new THREE.Group();
+  stoneGroup.name = "arena-stone";
   const c = document.createElement("canvas");
   c.width = c.height = 512;
   const ctx = c.getContext("2d");
@@ -2476,7 +2740,7 @@ function ensureDemoArena(show) {
   );
   floor.position.y = -0.5;
   floor.receiveShadow = true;
-  g.add(floor);
+  stoneGroup.add(floor);
 
   const pillarGeo = new THREE.CylinderGeometry(1.1, 1.35, 8, 8);
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0x262c3f, roughness: 0.85, metalness: 0.1 });
@@ -2488,10 +2752,291 @@ function ensureDemoArena(show) {
     p.castShadow = true; p.receiveShadow = true;
     const base = new THREE.Mesh(rimGeo, rimMat);
     base.position.set(px, 0.22, pz);
-    g.add(p, base);
+    stoneGroup.add(p, base);
   }
+  g.add(stoneGroup);
+
+  const bpArena = new THREE.Group();
+  bpArena.name = "arena-bp";
+  const bpDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(34, 48),
+    new THREE.MeshBasicMaterial({ color: 0x5ea9ff, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  bpDisc.rotation.x = -Math.PI / 2;
+  bpDisc.position.y = 0.01;
+  const bpRimPts = [];
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    bpRimPts.push(Math.cos(a) * 34, 0.04, Math.sin(a) * 34);
+  }
+  const bpRimGeo = new THREE.BufferGeometry();
+  bpRimGeo.setAttribute("position", new THREE.Float32BufferAttribute(bpRimPts, 3));
+  const bpRim = new THREE.Line(bpRimGeo, new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.9 }));
+  const bpInner = new THREE.Line(
+    new THREE.RingGeometry(15.9, 16.05, 48).rotateX(-Math.PI / 2),
+    new THREE.LineBasicMaterial({ color: 0x9bd3ff, transparent: true, opacity: 0.55 }),
+  );
+  bpInner.position.y = 0.03;
+  bpArena.add(bpDisc, bpRim, bpInner);
+  g.add(bpArena);
+
   terrainGroup.add(g);
   demoArenaGroup = g;
+  demoArenaBpGroup = bpArena;
+  updateArenaLook();
+}
+
+// 6) Live Run Route overlay: past grey path, current bold gold leg with flowing arrows, future dashed gold, and step pins.
+const routeState = {
+  key: "",
+  activeFrom: null,
+  activeTo: null,
+  arrows: [],
+  arrowTex: null,
+};
+
+function arrowSpriteTex() {
+  if (routeState.arrowTex) return routeState.arrowTex;
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fde68a";
+  g.strokeStyle = "#0b1a33";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.moveTo(32, 8); g.lineTo(54, 48); g.lineTo(32, 36); g.lineTo(10, 48); g.closePath();
+  g.stroke();
+  g.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  routeState.arrowTex = tex;
+  return tex;
+}
+
+function makePinTexture(step, mode) {
+  const isBoss = step.k === "boss";
+  const W = isBoss ? 320 : 128, H = isBoss ? 128 : 96;
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  const skipped = !!step.sk;
+  const borderCol = skipped ? "#64748b" : (mode === "done" ? "#94a3b8" : (mode === "current" ? "#fbbf24" : "#93c5fd"));
+  const fillCol = skipped ? "rgba(15, 23, 42, 0.72)" : (isBoss ? "rgba(32, 18, 12, 0.94)" : "rgba(10, 22, 46, 0.92)");
+
+  const cy = isBoss ? 44 : 48, cx = W / 2, rad = isBoss ? 30 : 28;
+  g.save();
+  if (skipped) g.globalAlpha = 0.55;
+  g.fillStyle = fillCol;
+  g.strokeStyle = borderCol;
+  g.lineWidth = mode === "current" ? 6 : 4;
+  g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2); g.fill(); g.stroke();
+
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  if (isBoss) {
+    // Skull glyph inside boss pin + gold label below
+    g.fillStyle = borderCol;
+    g.font = "800 28px " + getComputedStyle(document.body).fontFamily;
+    g.fillText("☠", cx, cy + 2);
+    if (step.n) {
+      g.font = "700 22px " + getComputedStyle(document.body).fontFamily;
+      const lbl = Core.cleanText(step.n, 24);
+      g.lineWidth = 6;
+      g.strokeStyle = "rgba(6, 12, 26, 0.96)";
+      g.strokeText(lbl, cx, 102);
+      g.fillStyle = skipped ? "#94a3b8" : "#fff3cc";
+      g.fillText(lbl, cx, 102);
+    }
+  } else if (step.k === "loot" || step.k === "open") {
+    g.fillStyle = borderCol;
+    g.font = "700 26px " + getComputedStyle(document.body).fontFamily;
+    g.fillText(step.k === "loot" ? "◆" : "⚿", cx, cy + 1);
+  } else {
+    g.fillStyle = mode === "current" ? "#fff3cc" : borderCol;
+    g.font = "800 26px " + getComputedStyle(document.body).fontFamily;
+    g.fillText(String(step.i), cx, cy + 1);
+  }
+
+  if (skipped) {
+    g.strokeStyle = "#f87171";
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(cx - rad - 4, cy);
+    g.lineTo(cx + rad + 4, cy);
+    g.stroke();
+  }
+  g.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return { tex, isBoss };
+}
+
+function snapRunY(wx, wz, refY) {
+  if (tileGroup.children.length) {
+    floorOrigin.set(wx, (refY || 0) + 12, wz);
+    floorRay.set(floorOrigin, floorDir);
+    floorRay.far = 48;
+    floorHits.length = 0;
+    floorRay.intersectObjects(tileGroup.children, true, floorHits);
+    let bestY = refY || 0, bestD = Infinity;
+    for (let i = 0; i < floorHits.length; i++) {
+      const h = floorHits[i];
+      if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+      else scratchFloorNorm.copy(WORLD_UP);
+      if (scratchFloorNorm.y < 0.25) continue;
+      const d = Math.abs(h.point.y - (refY || 0));
+      if (d < bestD) { bestD = d; bestY = h.point.y; }
+    }
+    if (bestD < Infinity) return bestY;
+  }
+  return refY || 0;
+}
+
+function clearRunRoute() {
+  while (routeGroup.children.length) {
+    const ch = routeGroup.children[0];
+    routeGroup.remove(ch);
+    if (ch.geometry) ch.geometry.dispose();
+    if (ch.material) {
+      if (ch.material.map && ch.material.map !== routeState.arrowTex) ch.material.map.dispose();
+      ch.material.dispose();
+    }
+  }
+  routeState.key = "";
+  routeState.activeFrom = null;
+  routeState.activeTo = null;
+  routeState.arrows = [];
+}
+
+function updateRunRoute(run) {
+  if (!run || !run.plan_steps || !run.plan_steps.length) {
+    if (routeState.key) clearRunRoute();
+    return;
+  }
+  const key = run.plan + "|" + run.step + "|" + run.state + "|" + run.plan_steps.length + "|" + (state.sceneKey || "") + "|" + state.navTiles.size;
+  if (routeState.key === key) return;
+  clearRunRoute();
+  routeState.key = key;
+
+  const refY = state.focusSet ? state.focus.y - 1.5 : (state.scene ? state.scene.low : 0);
+  const pts = run.plan_steps.map((s) => ({
+    s,
+    x: s.wx,
+    y: snapRunY(s.wx, s.wz, refY),
+    z: s.wz,
+  }));
+
+  const pastPts = [], futurePts = [];
+  let activeSeg = null;
+  for (let idx = 0; idx < pts.length; idx++) {
+    const cur = pts[idx];
+    if (idx > 0) {
+      const prev = pts[idx - 1];
+      if (cur.s.i < run.step) {
+        pastPts.push(prev.x, prev.y + 0.14, prev.z, cur.x, cur.y + 0.14, cur.z);
+      } else if (cur.s.i === run.step) {
+        activeSeg = [prev, cur];
+      } else {
+        futurePts.push(prev.x, prev.y + 0.14, prev.z, cur.x, cur.y + 0.14, cur.z);
+      }
+    }
+  }
+  if (!activeSeg) {
+    const curIdx = pts.findIndex((p) => p.s.i === run.step);
+    if (curIdx > 0) activeSeg = [pts[curIdx - 1], pts[curIdx]];
+  }
+
+  if (pastPts.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pastPts, 3));
+    const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x7c8ea6, transparent: true, opacity: 0.62 }));
+    l.renderOrder = 3;
+    routeGroup.add(l);
+  }
+  if (futurePts.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(futurePts, 3));
+    const l = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: 0xd4a446, dashSize: 1.2, gapSize: 0.75, transparent: true, opacity: 0.58 }));
+    l.computeLineDistances();
+    l.renderOrder = 3;
+    routeGroup.add(l);
+  }
+
+  // Active leg: bold gold line + animated flow chevrons from party centroid (fallback previous step) -> active step
+  const curTarget = pts.find((p) => p.s.i === run.step) || (activeSeg && activeSeg[1]);
+  if (curTarget) {
+    let fx = activeSeg ? activeSeg[0].x : curTarget.x;
+    let fy = activeSeg ? activeSeg[0].y : curTarget.y;
+    let fz = activeSeg ? activeSeg[0].z : curTarget.z;
+    let pn = 0, px = 0, py = 0, pz = 0;
+    for (let i = 0; i < sceneUnitsArr.length; i++) {
+      const u = sceneUnitsArr[i];
+      if (!u.dead && (u.kind === "agent" || u.kind === "party")) { px += u.x; py += u.y; pz += u.z; pn++; }
+    }
+    if (pn > 0) { fx = px / pn; fy = py / pn; fz = pz / pn; }
+
+    const ag = new THREE.BufferGeometry();
+    ag.setAttribute("position", new THREE.Float32BufferAttribute([fx, fy + 0.18, fz, curTarget.x, curTarget.y + 0.18, curTarget.z], 3));
+    const al = new THREE.Line(ag, new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.96 }));
+    al.renderOrder = 4;
+    routeGroup.add(al);
+
+    routeState.activeFrom = { x: fx, y: fy + 0.32, z: fz };
+    routeState.activeTo = { x: curTarget.x, y: curTarget.y + 0.32, z: curTarget.z };
+    const aTex = arrowSpriteTex();
+    const angle = Math.atan2(curTarget.z - fz, curTarget.x - fx);
+    for (let k = 0; k < 3; k++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: aTex, transparent: true, depthTest: false, opacity: 0.95 }));
+      sp.scale.set(1.15, 1.15, 1);
+      sp.material.rotation = -angle + Math.PI * 0.5;
+      sp.renderOrder = 6;
+      routeGroup.add(sp);
+      routeState.arrows.push({ sp, phase: k / 3 });
+    }
+  }
+
+  // Ground pins & faint pull radius circles
+  for (const p of pts) {
+    const s = p.s;
+    const mode = s.i < run.step ? "done" : (s.i === run.step ? "current" : "future");
+    if (s.r > 0 && !s.sk) {
+      const rg = new THREE.RingGeometry(Math.max(0.2, s.r - 0.18), s.r, 32);
+      rg.rotateX(-Math.PI / 2);
+      const rm = new THREE.MeshBasicMaterial({
+        color: mode === "current" ? 0xfbbf24 : (s.k === "boss" ? 0xef4444 : 0x60a5fa),
+        transparent: true, opacity: mode === "current" ? 0.32 : 0.18, depthWrite: false, side: THREE.DoubleSide,
+      });
+      const rMesh = new THREE.Mesh(rg, rm);
+      rMesh.position.set(p.x, p.y + 0.08, p.z);
+      rMesh.renderOrder = 2;
+      routeGroup.add(rMesh);
+    }
+    if (s.k === "move" && mode === "done") continue;
+    const nearBoss = s.k === "boss" && sceneUnitsArr.some((u) => !u.dead && u.rank === "boss" && Math.hypot(u.x - p.x, u.z - p.z) < 4);
+    const built = makePinTexture(nearBoss ? Object.assign({}, s, { n: "" }) : s, mode);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: built.tex, transparent: true, depthTest: false, opacity: s.sk ? 0.65 : 1 }));
+    if (built.isBoss && !nearBoss) sp.scale.set(5.4, 2.15, 1);
+    else if (built.isBoss) sp.scale.set(2.4, 1.0, 1);
+    else sp.scale.set(2.0, 1.5, 1);
+    sp.position.set(nearBoss ? p.x + 2.2 : p.x, p.y + (nearBoss ? 0.85 : (built.isBoss ? 1.5 : 1.0)), nearBoss ? p.z + 2.0 : p.z);
+    sp.renderOrder = nearBoss ? 5 : 8;
+    routeGroup.add(sp);
+  }
+}
+
+function tickRouteArrows(now) {
+  if (!routeState.arrows.length || !routeState.activeFrom || !routeState.activeTo) return;
+  const a = routeState.activeFrom, b = routeState.activeTo;
+  const dist = Math.hypot(b.x - a.x, b.z - a.z);
+  const show = dist > 1.2;
+  for (let i = 0; i < routeState.arrows.length; i++) {
+    const item = routeState.arrows[i];
+    item.sp.visible = show;
+    if (!show) continue;
+    const u = ((now * 0.00055) + item.phase) % 1;
+    item.sp.position.set(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u);
+    item.sp.material.opacity = Math.sin(u * Math.PI) * 0.95;
+  }
 }
 
 // drawTargetLine joins the chosen unit to its target: dashed gold for our side, dashed red for an enemy.
@@ -2753,6 +3298,7 @@ function refreshOverlay(units, nowMs) {
       notes: ans.notes,
       meters: ans.meters,
       fight: ans.fight,
+      run: ans.run,
       units,
     },
     state.selected,
@@ -2800,6 +3346,7 @@ function applyAnswer(raw) {
     if (at.events && at.events.length) frameEvents = at.events;
     if (at.meters) ans.meters = at.meters;
     if (at.fight) ans.fight = at.fight;
+    if (at.run) ans.run = at.run;
     state.lastFrameMs = now;
     state.lastFrameEpochMs = epochNow;
   } else {
@@ -2840,6 +3387,7 @@ function applyAnswer(raw) {
   const chosen = model.find((u) => u.id === state.selected) || model.find((u) => u.kind === "agent");
   drawTargetLine(model, chosen);
   updateThreatLines();
+  updateRunRoute(ans.run);
   refreshOverlay(units, now);
   if (isDemo) {
     setStatus("Demo fight · " + (state.demoLayout === "dungeon" ? "corridor + boss room" : "5-man encounter"), false);
@@ -3002,6 +3550,7 @@ function setMode(mode) {
   eventStore.clear();
   castTimeline.clear();
   clearNavTiles();
+  clearRunRoute();
   state.fightEndAtMs = 0;
   state.fightEndState = "";
   state.lastFrameMs = 0;
@@ -3048,8 +3597,16 @@ $("follow").addEventListener("change", () => { state.focusSet = false; });
 $("walk").addEventListener("change", applyTileVisibility);
 $("models").addEventListener("change", applyModelToggle);
 $("camera").addEventListener("change", (e) => setCameraMode(e.target.value));
+$("look").addEventListener("change", (e) => {
+  state.look = e.target.value === "stone" ? "stone" : "blueprint";
+  applyLook();
+});
 
 const params = new URLSearchParams(location.search);
+const wantLook = params.get("look");
+state.look = wantLook === "stone" ? "stone" : "blueprint";
+if ($("look")) $("look").value = state.look;
+applyLook();
 const wantDemo = params.get("demo"), wantLive = params.get("live"), wantReplay = params.get("replay");
 if (wantDemo === "1" || wantDemo === "true") {
   $("mode").value = "demo";
@@ -3106,9 +3663,8 @@ function tick() {
     const smoothUnits = liveInterp.sample(now);
     if (smoothUnits.length) {
       state.agentUnit = updateMarkers(smoothUnits, dt);
-      const model = [...state.unitsById.values()];
-      const chosen = model.find((u) => u.id === state.selected) || model.find((u) => u.kind === "agent");
-      drawTargetLine(model, chosen);
+      const chosen = sceneUnitsArr.find((u) => u.id === state.selected) || sceneUnitsArr.find((u) => u.kind === "agent");
+      drawTargetLine(sceneUnitsArr, chosen);
       updateThreatLines();
       if (now >= nextHud) {
         nextHud = now + 66;
@@ -3143,6 +3699,7 @@ function tick() {
   updateRings(now);
   updateCastArcs(now);
   updateShapes(now);
+  tickRouteArrows(now);
   updateFCT(dt);
   fadeOccluders(now);
   renderer.render(scene, camera);

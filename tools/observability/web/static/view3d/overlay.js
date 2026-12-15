@@ -190,6 +190,7 @@
 
     const bossTimeline = Array.isArray(opts.bossTimeline) ? opts.bossTimeline.slice(0, 8) : [];
     const recap = opts.recap || Core.buildFightRecap(fightRaw, answer && answer.meters, allEvents, units, nowEpoch);
+    const run = Core.normalizeRun(answer && answer.run);
 
     return {
       demo: !!(answer && answer.demo),
@@ -198,6 +199,7 @@
       party,
       boss,
       fight,
+      run,
       meters,
       bossTimeline,
       recap,
@@ -350,8 +352,20 @@
     const recapDpsList = el(doc, "div", "v3d-recap-dps", recapBody);
     const recapDeaths = el(doc, "div", "v3d-recap-deaths", recapBody);
 
-    // Right column: DPS/HPS Meter + Collapsible Filterable Combat Log & Chat
+    // Right column: RUN card + DPS/HPS Meter + Collapsible Filterable Combat Log & Chat
     const rightCol = el(doc, "div", "v3d-hud-right", host);
+
+    const runPanel = el(doc, "section", "v3d-panel v3d-run-panel", rightCol);
+    runPanel.hidden = true;
+    const runHead = el(doc, "div", "v3d-panel-head v3d-run-head", runPanel);
+    const runTitleWrap = el(doc, "span", "v3d-panel-title-wrap", runHead);
+    el(doc, "span", "v3d-panel-title", runTitleWrap).textContent = "RUN";
+    const runPlan = el(doc, "span", "v3d-run-plan", runTitleWrap);
+    const runState = el(doc, "span", "v3d-run-state", runHead);
+    const runStep = el(doc, "div", "v3d-run-step", runPanel);
+    const runPhaseRow = el(doc, "div", "v3d-run-meta", runPanel);
+    const runPhase = el(doc, "span", "v3d-run-phase", runPhaseRow);
+    const runNote = el(doc, "span", "v3d-run-note", runPhaseRow);
 
     const meterPanel = el(doc, "section", "v3d-panel v3d-meter-panel", rightCol);
     const meterHead = el(doc, "div", "v3d-panel-head", meterPanel);
@@ -592,6 +606,24 @@
       }
     }
 
+    function renderRun(run) {
+      runPanel.hidden = !run;
+      if (!run) return;
+      Core.setText(runPlan, run.planTitle || run.plan || "Dungeon Run");
+      const st = run.state || "running";
+      runState.textContent = st;
+      runState.className = "v3d-run-state is-" + st;
+      const stepParts = ["Step " + run.step + "/" + run.steps];
+      if (run.kind) stepParts.push(run.kind);
+      if (run.label) stepParts.push(run.label);
+      Core.setText(runStep, stepParts.join(" · "));
+      runPhase.hidden = !run.phase;
+      Core.setText(runPhase, run.phase || "");
+      runNote.hidden = !run.note;
+      Core.setText(runNote, run.note || "");
+      attr(runNote, "title", run.note || "");
+    }
+
     function update(answer, selectedId, opts) {
       lastAnswer = answer;
       lastSelected = selectedId;
@@ -600,6 +632,7 @@
       renderParty(m.party, m.demo);
       renderBossTimeline(m.bossTimeline);
       renderBoss(m.boss, m.fight, m.demo);
+      renderRun(m.run);
       renderMeters(m.meters);
       renderEnd(m.recap, lastOpts.recapAgeMs);
       setLines(m.events, events, true);
@@ -609,7 +642,7 @@
       logPanel.hidden = !m.allEventsCount && !m.chat.length;
     }
 
-    return { update, host, bossTimeline, chat, events, partyList, bossCard, meterList, endWrap };
+    return { update, host, bossTimeline, chat, events, partyList, bossCard, runPanel, meterList, endWrap };
   }
 
   const api = { overlayModel, createOverlay, SHOWN, LOG_SHOWN };

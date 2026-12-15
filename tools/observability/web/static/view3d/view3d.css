@@ -385,6 +385,31 @@ footer kbd {
   font-size: 10px; font-weight: 700; letter-spacing: 0.08em; padding: 1px 6px;
 }
 .v3d-tab.is-active { background: rgba(232, 196, 106, 0.18); color: var(--accent-light); border-color: var(--accent); }
+
+/* RUN card */
+.v3d-run-panel { border-color: rgba(96, 165, 250, 0.34); }
+.v3d-run-head { gap: 6px; }
+.v3d-run-plan {
+  font-family: var(--display); font-size: 11px; font-weight: 700; color: #f8fafc;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px;
+}
+.v3d-run-state {
+  font-size: 9px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); flex-shrink: 0;
+}
+.v3d-run-state.is-running { background: rgba(34, 197, 94, 0.18); color: #86efac; border-color: rgba(34, 197, 94, 0.52); }
+.v3d-run-state.is-paused { background: rgba(245, 158, 11, 0.18); color: #fde68a; border-color: rgba(245, 158, 11, 0.55); }
+.v3d-run-state.is-done { background: rgba(56, 189, 248, 0.18); color: #bae6fd; border-color: rgba(56, 189, 248, 0.52); }
+.v3d-run-step {
+  font-size: 11px; font-weight: 600; color: var(--accent-light); margin-bottom: 3px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.v3d-run-meta { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); min-width: 0; }
+.v3d-run-phase {
+  flex-shrink: 0; padding: 0 5px; border-radius: 3px;
+  background: rgba(56, 189, 248, 0.14); color: #93c5fd; font-weight: 700;
+}
+.v3d-run-note { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
 .v3d-meter-list { display: flex; flex-direction: column; gap: 4px; }
 .v3d-meter-row {
   position: relative; cursor: pointer; height: 20px; border-radius: 4px; overflow: hidden;
