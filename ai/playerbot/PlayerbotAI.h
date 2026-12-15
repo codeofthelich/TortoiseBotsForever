@@ -1399,6 +1399,7 @@ protected:
     // out of combat and nothing fighting the bot; 0 = not timing (see
     // StaleCombatFlagDropDue). DoNextAction ends the flag past the window.
     uint32 staleCombatSinceMs_ = 0;
+    uint32 unfightableCombatSinceMs_ = 0;   // UnfightableCombatDropDue (CombatIdlePolicy.h)
     void UpdateSelfDefenceProbe();
     bool deathHandled_ = false; // this death was logged and counted; cleared when the bot is seen alive again
     ai::PullJoinWindow pullWindow_; // see StartPullWindow

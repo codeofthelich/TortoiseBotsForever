@@ -43,7 +43,7 @@ Every key is `AiPlayerbot.*` in `aiplayerbot.conf`. The shipped file lists all o
 
 The fee is charged only after the character exists. A hire that fails later (the login, the party join) is undone and the fee returned, by mail if the hirer has already logged out.
 
-A companion arrives with the field kit: class reagents, one healing potion (a mana potion and a dark rune for mana users), level-fitting food and drink, First Aid bandages, a thrown weapon for rogues and warriors, and the named combat items its kits can fire (a rogue's Thistle Tea at 60, an engineer's Sapper Charge, a tank's Stoneshield Potion, a Free Action Potion). The same bounded kit is topped up hourly while the hire lives. The automatic food service also feeds a hire, so it never stops at the no-ration line.
+A companion arrives with the field kit: class reagents, one healing potion (a mana potion and a dark rune for mana users), level-fitting food and drink, First Aid bandages, a thrown weapon for rogues and warriors, and the named combat items its kits can fire (a rogue's Thistle Tea at 60, an engineer's Sapper Charge, a tank's Stoneshield Potion, a Free Action Potion). The same bounded kit is topped up hourly while the hire lives. The automatic food service also feeds a hire, and an owner's own companion bot with a real-player master, so neither stops at the no-ration line.
 
 ## Not on ForeverCore Yet
 
