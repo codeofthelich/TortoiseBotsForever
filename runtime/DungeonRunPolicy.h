@@ -30437,7 +30437,7 @@ inline std::size_t LootAheadRowFor(const Run& r, std::uint32_t entry)
     return static_cast<std::size_t>(-1);
 }
 
-inline bool LootAheadWanted(const Run& r, const Facts& f, const OwnUnitFact& u, std::size_t& step)
+inline bool LootAheadWanted(Run& r, const Facts& f, const OwnUnitFact& u, std::size_t& step)
 {
     if (!r.plan || !Current(r) || u.state != OwnUnitState::Dead || !u.guid || !u.entry)
         return false;
