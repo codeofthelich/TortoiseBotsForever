@@ -146,11 +146,11 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         reach = REACH.read_text()
         verdict = body(reach, "int ai::StandPullLeashVerdict(")
         self.assertIn("tank && HoldTankHeld(bot, target)", verdict)  # no stand pull to read
-        self.assertLess(verdict.index("if (StandPullTankHeld(bot, target, leash, facts))"),
+        self.assertLess(verdict.index("if (StandPullTankHeld(ai, bot, target, leash, facts))"),
                         verdict.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         supervise = body(reach, "bool ai::StandPullLeashSupervise(")
         self.assertIn("HoldTankHeld(bot, chased);", supervise)
-        self.assertLess(supervise.index("StandPullTankHeld(bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
+        self.assertLess(supervise.index("StandPullTankHeld(ai, bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
 
     def test_the_hold_leash_reads_the_run_and_ends_only_its_own_chase(self):
         reach = REACH.read_text()
@@ -209,10 +209,18 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("std::min(static_cast<float>(s.param), kStandPullPathClearYd)", helper)
         gate = body(POLICY, "inline const UnitFact* PatrolStandPullGate(", "\n}\n\n")
         self.assertIn("float const pathClearYd = StandPullPathClearYdOf(s);", gate)
-        self.assertIn("py <= pathClearYd", gate)
         self.assertIn("otherPathYd <= pathClearYd", gate)
-        self.assertEqual(gate.count("Num(pathClearYd)"), 2)
+        self.assertIn("StandPullOtherPatrol(r, f, *pick, clearYd, pathClearYd,", gate)
+        self.assertIn("StandPullPathNeverClearLine(*other, rowMs, pathClearYd,", gate)
         self.assertNotIn("Num(kStandPullPathClearYd)", gate)
+        other = body(POLICY, "inline const UnitFact* StandPullOtherPatrol(", "\n}\n")
+        self.assertIn("float pathClearYd, float& path, bool& anyNearPath)", other)
+        self.assertIn("py <= pathClearYd", other)
+        way = body(POLICY, "inline bool StandPullWayHeld(", "\n}\n")
+        self.assertIn("float const pathClearYd = StandPullPathClearYdOf(*s);", way)
+        self.assertIn("Num(pathClearYd) + \" yd clear", way)
+        pause = body(POLICY, "inline std::string StandPullPathNeverClearLine(", "\n}\n")
+        self.assertIn("Num(pathClearYd)", pause)
 
 
 if __name__ == "__main__":

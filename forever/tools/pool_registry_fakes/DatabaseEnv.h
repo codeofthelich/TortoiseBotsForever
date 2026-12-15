@@ -24,12 +24,11 @@
 
 inline std::vector<std::string> fakePoolEvents;
 
-// The characters database's synchronous transaction surface (TbCompat_CharStore.h uses it for the one multi-statement
-// save). The pool's tests never depend on its atomicity: the statements are applied in order like the direct ones.
 class FakeTransaction
 {
 public:
-    void Append(char const* /*sql*/) {}
+    std::vector<std::string> statements;
+    void Append(char const* sql) { statements.emplace_back(sql); }
 };
 using CharacterDatabaseTransaction = std::shared_ptr<FakeTransaction>;
 
@@ -95,6 +94,22 @@ private:
 
 using QueryResult = std::shared_ptr<ResultSet>;
 
+struct FakeAccount
+{
+    uint32 id = 0;
+    std::string name;
+    std::string email;
+    std::string registration = email;
+    bool linked = false;
+    bool loggedIn = false;
+    bool online = false;
+};
+
+inline std::vector<FakeAccount> fakeAccounts;
+inline uint32 fakeNextAccountId = 1;
+// The auth database does not answer: every read below answers "nothing there", exactly what the core's AccountMgr says for an
+// account that does not exist (its readers return false for both).
+inline bool fakeAuthDown = false;
 class FakePoolDatabase
 {
 public:
@@ -132,6 +147,7 @@ public:
         uint64 guid = 0;
         uint32 accountId = 0;
         bool online = false;
+        bool deleted = false;
     };
 
     // The lineage table (host/pool/TbPoolLineageStore.cpp): one row per level 1 alt a level 60 pool character rolled.
@@ -181,7 +197,10 @@ public:
     std::vector<uint64> moduleCommanderGuids;
     std::vector<uint64> moduleOrderBotGuids;
     std::vector<uint64> moduleDisenchantBotGuids;
-    std::map<std::string, std::set<std::string>> extraTables;
+    std::map<std::string, std::set<std::string>> extraTables = {
+        { "account", { "id", "username", "reg_mail", "battlenet_account", "last_login", "online" } },
+        { "characters", { "guid", "account", "name", "online", "race", "class", "gender", "deleteDate" } }
+    };
     bool failGuildReads = false;
     bool failAuctionReads = false;
 
@@ -203,6 +222,30 @@ public:
     QueryResult Query(char const* text)
     {
         std::string const sql(text ? text : "");
+        if (sql.find("FROM `account` WHERE `username` LIKE 'TBPOOL____'") != std::string::npos)
+        {
+            if (fakeAuthDown)
+                return nullptr;
+            std::vector<std::vector<Field>> out;
+            for (auto const& a : fakeAccounts)
+                if (a.name.size() == 10 && (a.name.find("TBPOOL") == 0 || a.name.find("tbpool") == 0))
+                    out.push_back({ Num(a.id), Text(a.name), Text(a.registration), a.linked ? Num(1) : Null(),
+                        a.loggedIn ? Num(1) : Null(), Num(a.online) });
+            if (sql.find("SELECT COUNT(*)") == 0)
+                return MakeResult({ { Num(out.size()) } });
+            return MakeResult(std::move(out));
+        }
+        if (sql.find("SELECT `guid`, `name`, `online`, `race`, `class`, `gender`, `deleteDate` FROM `characters` WHERE `account` = ") == 0)
+        {
+            if (failCoreReads)
+                return nullptr;
+            uint32 const id = uint32(std::stoul(sql.substr(sql.rfind(' ') + 1)));
+            std::vector<std::vector<Field>> out;
+            for (auto const& c : coreCharacters)
+                if (c.accountId == id)
+                    out.push_back({ Num(c.guid), Text(c.name), Num(c.online), Num(3), Num(5), Num(1), c.deleted ? Num(1) : Null() });
+            return MakeResult(std::move(out));
+        }
         if (sql.find("information_schema.COLUMNS") != std::string::npos)
             return SchemaAnswer(sql);
         if (failPoolReads && sql.find("`tb_pool_") != std::string::npos)
@@ -237,7 +280,7 @@ public:
                 for (std::string const& part : Split(where.substr(std::string("`account` IN (").size(), close - std::string("`account` IN (").size())))
                     ids.insert(uint32(std::strtoul(part.c_str(), nullptr, 10)));
                 for (CoreCharacterRow const& row : coreCharacters)
-                    if (ids.count(row.accountId))
+                    if (ids.count(row.accountId) && (!row.deleted || where.find("AND `deleteDate` IS NULL") == std::string::npos))
                         ++count;
             }
             else if (where.rfind("`account` = ", 0) == 0)
@@ -439,8 +482,23 @@ public:
         return std::make_shared<FakeTransaction>();
     }
 
-    void DirectCommitTransaction(CharacterDatabaseTransaction const& /*trans*/)
+    unsigned failStatement = 0;
+    unsigned attemptedStatements = 0;
+
+    void DirectCommitTransaction(CharacterDatabaseTransaction const& trans)
     {
+        auto const oldAccounts = accounts;
+        auto const oldCharacters = characters;
+        attemptedStatements = 0;
+        for (auto const& sql : trans->statements)
+        {
+            if (++attemptedStatements == failStatement || !DirectExecute(sql.c_str()))
+            {
+                accounts = oldAccounts;
+                characters = oldCharacters;
+                return;
+            }
+        }
     }
 
     // The real worker queues it; the fake applies it at once, which is what the queue does by the next read.

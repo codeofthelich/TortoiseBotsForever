@@ -1,5 +1,25 @@
 {
   "spells": {
+    "1292602": {
+      "name": "Anvilmar's Curse",
+      "castMs": 0
+    },
+    "13860": {
+      "name": "Mind Blast",
+      "castMs": 0
+    },
+    "1293228": {
+      "name": "Combust",
+      "castMs": 0
+    },
+    "11977": {
+      "name": "Rend",
+      "castMs": 0
+    },
+    "25710": {
+      "name": "Heroic Strike",
+      "castMs": 0
+    },
     "13376": {
       "name": "Fire Shield",
       "castMs": 0
@@ -4764,6 +4784,18 @@
     }
   },
   "creatures": {
+    "261306": {
+      "name": "Faldrim Anvilmar"
+    },
+    "261316": {
+      "name": "Magmatus"
+    },
+    "261311": {
+      "name": "Plunder"
+    },
+    "261319": {
+      "name": "Durgen Dirgehammer"
+    },
     "250483": {
       "name": "Witherfang"
     },

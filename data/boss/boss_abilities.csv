@@ -2546,3 +2546,13 @@ kroldok_stronghold,258968,ability,1284435,0,0,0,p=fury;t=self;self,src/server/sc
 kroldok_stronghold,258968,ability,1282397,10000,15000,18000,t=aoe,src/server/scripts/Custom/Classic/instances/kroldok_stronghold/classic_instance_kroldok_stronghold.cpp:414
 kroldok_stronghold,258968,add,257885,linked,0,,,src/server/scripts/Custom/Classic/instances/kroldok_stronghold/classic_instance_kroldok_stronghold.cpp:392
 kroldok_stronghold,258968,note,,"He fights with the set of maces, leaps every 15-18 s (Crushing Slam at the landing point) and at 50 percent takes up the mauls (Mugg's Fury, Enrage). The two Krol'dok Centurions who stand with him join the fight. Timers are INFERRED.",,,,src/server/scripts/Custom/Classic/instances/kroldok_stronghold/classic_instance_kroldok_stronghold.cpp:388-432
+hall_of_thanes,261306,ability,1292602,2100,25000,30000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:18
+hall_of_thanes,261306,ability,13860,4900,10000,15000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:19
+hall_of_thanes,261311,ability,21055,7200,10000,15000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:22
+hall_of_thanes,261311,ability,11130,8100,10000,15000,t=aoe,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:23
+hall_of_thanes,261311,ability,22911,0,15000,20000,t=victim,sql/custom/world/2026_11_19_68_world_forever_hall_of_thanes_plunder_charge.sql:8
+hall_of_thanes,261316,ability,11970,3600,10000,15000,t=aoe,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:25
+hall_of_thanes,261316,ability,1293228,8100,10000,15000,t=random;int,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:26
+hall_of_thanes,261319,ability,11977,8300,15000,18000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:28
+hall_of_thanes,261319,ability,25710,9200,10000,15000,t=victim,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:29
+hall_of_thanes,261319,ability,19134,11900,20000,25000,t=aoe,sql/custom/world/2026_10_13_04_world_classic_hall_of_thanes_ai.sql:30

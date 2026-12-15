@@ -556,6 +556,21 @@ class PinnedCore(unittest.TestCase):
         self.assertEqual(kds["plan"], "kroldok_stronghold")
         self.assertEqual(kds["verdict"], "untested")  # a plan, the server-side entrance and the mmap; no live row yet
 
+    def test_hall_of_thanes_plan_is_shipped_and_untested(self):
+        rows = fi.build(
+            core=self.core_files(),
+            bosses_csv=os.path.join(ROOT, "forever", "data", "aotc", "new-forever-bosses.csv"),
+            abilities_csv=os.path.join(ROOT, "data", "boss", "boss_abilities.csv"),
+            plans_dir=os.path.join(ROOT, "forever", "sql", "world"),
+            mmaps_list=os.path.join(ROOT, "forever", "data", "forever-instances", "mmaps-7509ecbf.txt"),
+            live_csv=os.path.join(ROOT, "forever", "data", "forever-instances", "live.csv"),
+        )
+        hot = row(rows, 3065)
+        self.assertEqual(hot["plan"], "hall_of_thanes")
+        self.assertEqual(hot["verdict"], "untested")  # a plan, the server-side entrance and the mmap; no live row yet
+        self.assertEqual(hot["kill_data"], "4/4 smart")  # Faldrim, Magmatus, Plunder and Durgen each have ability rows
+        self.assertEqual([b["entry"] for b in hot["boss_detail"]], [261306, 261316, 261311, 261319])
+
 
 if __name__ == "__main__":
     unittest.main()
