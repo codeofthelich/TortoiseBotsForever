@@ -32540,7 +32540,7 @@ inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u
 // the current step's point or the lead, and never a unit of or beside a pull or boss row the run has not pulled yet
 // (the camp/rest guard's unpulled-row read, asked for melee targets too).
 constexpr float kLeadEngageReachYd = kPullSkipOwnYd; // 15 yd: a pull's own pack around the step's point
-inline bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u)
+TB_RUN_FN bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u)
 {
     bool const nearLead = u.distLead <= kLeadEngageReachYd;
     bool nearPoint = false;

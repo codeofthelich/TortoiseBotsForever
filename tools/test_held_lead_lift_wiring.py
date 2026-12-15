@@ -279,7 +279,7 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         self.assertIn("PartyAttackerOnMember(bot, member, attacker)", facts)
         self.assertIn("facts.partyAttackers.push_back(u);", facts)
         self.assertIn("facts.engagedUnits.push_back(LeadEngageUnitFact(bot, nullptr, victim));", facts)
-        self.assertIn("inline bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u)", POLICY)
+        self.assertIn("TB_RUN_FN bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u)", POLICY)
         self.assertIn("constexpr float kLeadEngageReachYd = kPullSkipOwnYd;", POLICY)
         self.assertIn("RestGuardLeavesAlone(r, f, u)", POLICY)
         self.assertIn("UnpulledPlanGroupRefuses(r, f, u, true)", POLICY)
