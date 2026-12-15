@@ -111,6 +111,9 @@ The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has 
 - [Zul'Farrak](dungeons/zulfarrak.md): the ten areas, seven bosses and the pyramid event, proven at level 48.
 - [Dire Maul East](dungeons/dire-maul-east.md): the four legs, 94 pulls, four bosses and the Conservatory Door, proven at level 58.
 - [Krol'dok Stronghold](dungeons/kroldok-stronghold.md): the six legs, 63 pulls and six bosses, proven at level 45.
+- [Maraudon Orange](dungeons/maraudon-orange.md): the seven legs, 139 pulls and six bosses, proven at level 52.
+- [Hall of Thanes](dungeons/hall-of-thanes.md): the five legs, 59 pulls, four bosses and the Magmatus Summoner stands, proven at level 16.
+- [Maraudon Purple](dungeons/maraudon-purple.md): the six legs, 135 pulls and five bosses, proven at level 50.
 
 ## Turtle content
 

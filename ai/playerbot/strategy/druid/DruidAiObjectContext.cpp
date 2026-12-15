@@ -364,7 +364,7 @@ namespace ai
                 creators["tranquility"] = [](PlayerbotAI* ai) { return new CastTranquilityAction(ai); };
                 creators["bash on enemy healer"] = [](PlayerbotAI* ai) { return new CastBashOnEnemyHealerAction(ai); };
                 creators["omen of clarity"] = [](PlayerbotAI* ai) { return new CastOmenOfClarityAction(ai); };
-                creators["nature's swiftness"] = [](PlayerbotAI* ai) { return new CastNaturesSwiftnessAction(ai); };
+                creators["nature's swiftness"] = [](PlayerbotAI* ai) { return new CastDruidNaturesSwiftnessAction(ai); };
                 creators["dash"] = [](PlayerbotAI* ai) { return new CastDashAction(ai); };
                 creators["shred"] = [](PlayerbotAI* ai) { return new CastShredAction(ai); };
                 creators["ravage"] = [](PlayerbotAI* ai) { return new CastRavageAction(ai); };

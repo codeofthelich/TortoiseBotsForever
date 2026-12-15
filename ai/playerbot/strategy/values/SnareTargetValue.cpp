@@ -29,6 +29,7 @@ ObjectGuid MainTankGuid(Group const* group)
 Unit* SnareTargetValue::Calculate()
 {
     std::string spell = qualifier;
+    bool const tauntQualifier = spell == "taunt";
 
     Unit* enemy = AI_VALUE(Unit*, "enemy player target");
     if (enemy)
@@ -113,12 +114,16 @@ Unit* SnareTargetValue::Calculate()
         {
         case FLEEING_MOTION_TYPE:
         case TIMED_FLEEING_MOTION_TYPE:
+            if (!SnareRunnerPickAllowed(tauntQualifier))
+                continue;
             return unit;
         case ASSISTANCE_MOTION_TYPE:
             // A called add runs at the group, not away from it: in a raid it
             // is picked up, not snared, while it runs to a tank. Outside a
             // raid group the old unconditional pick stands.
             if (inRaidGroup)
+                continue;
+            if (!SnareRunnerPickAllowed(tauntQualifier))
                 continue;
             return unit;
         case CHASE_MOTION_TYPE:

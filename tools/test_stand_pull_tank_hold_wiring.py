@@ -146,11 +146,11 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         reach = REACH.read_text()
         verdict = body(reach, "int ai::StandPullLeashVerdict(")
         self.assertIn("tank && HoldTankHeld(bot, target)", verdict)  # no stand pull to read
-        self.assertLess(verdict.index("if (StandPullTankHeld(bot, target, leash, facts))"),
+        self.assertLess(verdict.index("if (StandPullTankHeld(ai, bot, target, leash, facts))"),
                         verdict.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         supervise = body(reach, "bool ai::StandPullLeashSupervise(")
         self.assertIn("HoldTankHeld(bot, chased);", supervise)
-        self.assertLess(supervise.index("StandPullTankHeld(bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
+        self.assertLess(supervise.index("StandPullTankHeld(ai, bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
 
     def test_the_hold_leash_reads_the_run_and_ends_only_its_own_chase(self):
         reach = REACH.read_text()

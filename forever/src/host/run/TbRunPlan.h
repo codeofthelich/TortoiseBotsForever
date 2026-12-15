@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ObjectGuid.h"
 #include "ai/playerbot/FollowTrailPolicy.h"
 #include "ai/playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "ai/playerbot/policy/combat/FightTetherPolicy.h"
@@ -49,15 +50,16 @@ bool UnitIsFleeing(Unit* unit);
 // inside the shot and past the dead zone, neighbor scan read and empty. The pull action asks it right before a `stand` opener goes out.
 bool WaitWalkerStillVetted(Player* lead, Unit* walker);
 
-// #945: the stand-pull leash of the running run this player leads or is bound to (DungeonRun::StandLeashFor): the
-// stand (the lead bot's spot for a pull sent from off the stand), how long the fight has run, the tank's give-up release and the
-// members' suspension while the lead bot roams (`leash` carries them whole), whether the run's tank (its lead bot, on the member's map) is alive and in combat
-// now, and the key of the tank's victim (0: none). False: no running run, or no leash (the bot moves as before).
+// #945: the stand-pull leash of the live run this player leads or is bound to (DungeonRun::StandLeashFor): the
+// stand (the lead bot's spot for a pull sent from off the stand), how long the fight has run, the tank's give-up release, its give-up
+// clock and the members' suspension while the lead bot roams (`leash` carries them whole), whether the run's tank (its lead bot, on the member's map) is alive and in combat
+// now, and the key of the tank's victim (0: none). False: no live run, or no leash (the bot moves as before). A paused run keeps the
+// leash of the stand fight it was paused in: the run's walks stop, the party's fight does not.
 // Read by the member's own reach (ReachTargetActions.cpp StandPullLeashVerdict). Like FightAnchorOfMember it reads the
 // run table with no lock: the table is written only by the world thread while every map is idle (see the top of this file).
 bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
 
-// dmn-r9c: whether `member` is the lead bot of the running run whose stand-pull leash StandLeashOfMember hands out (that run's
+// dmn-r9c: whether `member` is the lead bot of the live run whose stand-pull leash StandLeashOfMember hands out (that run's
 // tank, whatever its role): the pull window's safe-distance walk is its to make. False: no such run, or no leash. Same lock-free
 // read as StandLeashOfMember.
 bool StandLeashLeadOfMember(Player* member);
@@ -99,5 +101,14 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
 // Safe to call from a map thread: it only appends to the queue, and the world
 // tick writes the record. Does nothing when the caster is not in a run.
 void NoteInterrupt(Player* caster, std::uint32_t spellId, std::uint32_t targetEntry, int rank);
+
+// The stand-pull hold that the tank's give-up cannot free (ai::StandPullHoldStallsPull): the tank's reach found its unit
+// standing by an idle pack, so it will not walk there and nothing will come to the stand. Queued for the next run tick like an
+// interrupt note (safe from a map thread) for the unit the hold was read on and the idle unit that held the walk: the tank's
+// running run pauses with a note naming the unit's distance from the stand, read on that tick, after the leash's clocks were
+// refreshed with its own damage and engaged units, and only while the named idle unit still stands by the unit (a patrol that
+// walked off is no blocker). A report whose unit came or was hurt since pauses nothing. Does nothing when the tank is in no run,
+// its run is not running, or its leash is not on.
+void NoteStandPullHold(Player* tank, Unit* target, ObjectGuid const& blocker);
 }
 }
