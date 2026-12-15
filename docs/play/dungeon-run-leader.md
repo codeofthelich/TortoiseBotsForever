@@ -559,6 +559,8 @@ During a crew-guard event (the party defends a freed crew, Zul'Farrak's pyramid 
 
 **Not on ForeverCore yet.** The run does not place a firing stand before a pull: `AiPlayerbot.DungeonRunPullStand`, `DungeonRunStandClearance`, `DungeonRunStandPullPreCc` and `DungeonRunStandDiscipline` are not read by this build. The run's automatic crowd control is a separate key; see [Crowd control](#crowd-control). The bots still use their class crowd control.
 
+Every member near a fighting party member enters the fight on its own, also one that stands idle at full health and is not hit.
+
 ### Totem focus
 
 **Not on ForeverCore yet.** The run does not focus a totem first (`AiPlayerbot.DungeonRunTotemFocus` is not read).
