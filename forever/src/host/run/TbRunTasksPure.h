@@ -96,6 +96,7 @@ struct TaskOrder
     int threshold = 0;
     bool hasThreshold = false;
     GossipOrder::Request gossip;    // gossip: the NPC's entry, the bot and the menu line (index or text; both empty = list the menu)
+    std::string sourceOrder;        // the raw order text this task was parsed from (read back to tell whose task answer it is)
 };
 
 // Convert a ForeverCore GossipOptionNpc value to GossipOrder::Option. On this core a DATABASE menu item is added with sender = the menu id and action = the

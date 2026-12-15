@@ -53,6 +53,18 @@ class LootFfaWiring(unittest.TestCase):
         self.assertIn("RunLootMethodOk(facts.lootMethod, methodWhy)", RUNCPP)
         self.assertIn("RunLootMethodOk(PolicyLootMethod(uint32(group->GetLootMethod())), why)", TASKS)
 
+    def test_the_host_restores_the_saved_method_and_threshold_on_pause_stop_end_and_start(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        self.assertIn("r.lootRestoreThreshold = f.lootThreshold;", policy)
+        self.assertIn('order += " " + std::to_string(r.lootRestoreThreshold);', policy)
+        self.assertIn("DungeonRun::LootRestoreOrder(rec.run)", TASKS)
+        self.assertIn("SetLootMethodForParty(leader ? leader : commander, commander, bots, parsed.task)", TASKS)
+        self.assertIn("rec.run.lootFfaLive = false;", TASKS)
+        self.assertIn("run.state == State::Paused && run.lootFfaLive", RUNCPP)
+        self.assertGreaterEqual(RUNCPP.count("tasks::RestoreLootMethod(rec);"), 3)
+        self.assertEqual(RUNCPP.count("stale && stale->run.lootFfaLive"), 2)
+        self.assertIn("tasks::RestoreLootMethod(*stale);", RUNCPP)
+
 
 if __name__ == "__main__":
     unittest.main()

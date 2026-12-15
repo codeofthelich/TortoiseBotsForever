@@ -2769,6 +2769,7 @@ int main(int argc, char** argv)
     {
         DungeonRun::Run run;
         run.lootAhead.ordered = true;
+        run.lootAhead.order = "loot 0x1 Tanky 11885";
         Facts f;
         fx::TaskView v;
         fx::BagObs bag;
@@ -2779,12 +2780,36 @@ int main(int argc, char** argv)
         v.taskCarrierKey = 1;
         v.reply = 2;
         v.replyText = "invalid-target: The object is gone.";
+        v.lootAheadCorpse.turn = "Healy";
+        v.taskOrder = "loot 0x1 Tanky 11885";
         fx::ReadLootAheadFacts(f, run, "Tanky", v);
         if (!f.lootAheadRead || !f.lootAheadItemHeld || f.lootAheadHolder != "Tanky" ||
-            f.lootAheadCarrier != "Tanky" || f.lootAheadReply != 2 || f.lootAheadText.find("gone") == std::string::npos)
-            fail("the loot-ahead read did not copy the bags, carrier and task answer");
+            f.lootAheadCarrier != "Tanky" || f.lootAheadTurn != "Healy" || f.lootAheadReply != 2 ||
+            f.lootAheadText.find("gone") == std::string::npos)
+            fail("the loot-ahead read did not copy the bags, carrier, turn holder and task answer");
         else
-            std::printf("loot-ahead read copies the bags, carrier and task answer: ok\n");
+            std::printf("loot-ahead read copies the bags, carrier, turn holder and task answer: ok\n");
+        // The answer of another task order is not the loot-ahead's.
+        Facts other;
+        fx::TaskView stale = v;
+        stale.taskOrder = "loot 0x2 Tanky 7741";
+        fx::ReadLootAheadFacts(other, run, "Tanky", stale);
+        if (other.lootAheadReply != 0)
+            fail("a different task order's answer was read as the loot-ahead's");
+        else
+            std::printf("loot-ahead ignores another task order's answer: ok\n");
+        // ... and the loot-ahead answer is not read as the current step's task answer either.
+        DungeonRun::Run current = run;
+        ai::PlanStep lootStep;
+        lootStep.kind = ai::PlanStepKind::Loot;
+        lootStep.entry = 9956;
+        lootStep.item = 11885;
+        Facts stepFacts;
+        fx::ReadTaskFacts(stepFacts, current, lootStep, "Tanky", v);
+        if (stepFacts.taskReply != 0)
+            fail("the loot-ahead answer was read as the current step's answer");
+        else
+            std::printf("loot-ahead answer is kept out of the current step's taskReply: ok\n");
     }
     // ---- handles ----
     {

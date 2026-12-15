@@ -1503,6 +1503,7 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     rt.state.carrier = task.bot;
     rt.state.reply = 0;
     rt.state.text.clear();
+    rt.state.order = order.sourceOrder;
     BotTaskState& bts = rt.lastByBot[task.bot];
     bts.bot = task.bot;
     bts.botName = task.botName;
@@ -1586,6 +1587,46 @@ OrderAnswer SetLootMethodForParty(Player* lead, Player* caller, std::vector<Play
 OrderAnswer SetLootMethod(RunRec& /*rec*/, Player* lead, std::vector<Player*> const& bots, TaskOrder const& order)
 {
     return SetLootMethodForParty(lead, nullptr, bots, order);
+}
+
+bool RestoreLootMethod(RunRec& rec)
+{
+    if (!rec.run.lootFfaLive || rec.run.lootRestore <= 0)
+        return false;
+    std::string const text = DungeonRun::LootRestoreOrder(rec.run);
+    od::Parsed parsed;
+    std::string code, message;
+    if (!od::ParseOrder(text, parsed, code, message) || parsed.verb != od::Verb::LootMethod)
+        return false;
+    Player* leader = ObjectAccessor::FindPlayer(rec.leader);
+    if (leader && !leader->IsInWorld())
+        leader = nullptr;
+    Player* commander = rec.commander.IsEmpty() ? nullptr : ObjectAccessor::FindPlayer(rec.commander);
+    if (commander && !commander->IsInWorld())
+        commander = nullptr;
+    Player* holder = leader ? leader : commander;
+    Group* group = holder ? holder->GetGroup() : nullptr;
+    if (!group)
+        return false;
+    std::vector<Player*> bots;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+            if (member->IsInWorld())
+                bots.push_back(member);
+    OrderAnswer const answer = SetLootMethodForParty(leader ? leader : commander, commander, bots, parsed.task);
+    if (!answer.accepted)
+    {
+        sLog.outString("TortoiseBots run: loot method restore \"%s\" for %s refused: %s", text.c_str(),
+            rec.leaderName.c_str(), answer.text.c_str());
+        return false;
+    }
+    sLog.outString("TortoiseBots run: loot method of %s restored (%s)", rec.leaderName.c_str(), text.c_str());
+    rec.run.lootFfaLive = false;
+    rec.run.lootFfa = DungeonRun::LootFfa::Idle;
+    rec.run.lootRestore = -1;
+    rec.run.lootRestoreThreshold = 0;
+    rec.run.lootRestoreTries = 0;
+    return true;
 }
 
 // ======================================================================================================================================================

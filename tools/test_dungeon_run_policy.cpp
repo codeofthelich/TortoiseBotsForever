@@ -8577,6 +8577,45 @@ static void TestLootFfaStaysLiveThroughAPause()
     CHECK(r.lootFfa == LootFfa::Idle && !r.lootFfaUsed && r.lootFfaLive);
 }
 
+// The detour saves the group's threshold with the method, and the saved pair stays on the run through a pause, a stop and
+// an end so the host glue can restore both (the restore order carries the threshold when it was read).
+static void TestLootRestoreKeepsMethodAndThreshold()
+{
+    DungeonPlan plan = FfaPlan();
+    Run r = Start(&plan);
+    Facts f = FfaParty();
+    f.lootMethod = RemoteCommander::kLootGroup;
+    f.lootThreshold = 4;
+    OrderRefused(r, Tick(r, f), kFfaRights);
+    CHECK(Tick(r, f) == "lootmethod ffa");
+    CHECK(r.lootFfaLive && r.lootRestore == RemoteCommander::kLootGroup && r.lootRestoreThreshold == 4);
+    CHECK(LootRestoreOrder(r) == "lootmethod group 4");
+    Pause(r, "test pause");
+    CHECK(r.state == State::Paused && r.lootFfaLive && LootRestoreOrder(r) == "lootmethod group 4");
+    CHECK(Resume(r));
+    CHECK(r.lootFfaLive && r.lootRestore == RemoteCommander::kLootGroup && r.lootRestoreThreshold == 4);
+    CHECK(LootRestoreOrder(r) == "lootmethod group 4");
+    EndRunEarly(r, "test stop");
+    CHECK(r.state == State::Done && r.lootFfaLive && LootRestoreOrder(r) == "lootmethod group 4");
+    // A natural end keeps the same saved pair for the glue's restore.
+    Run q = Start(&plan);
+    Facts g = FfaParty();
+    g.lootMethod = RemoteCommander::kLootNeedBeforeGreed;
+    g.lootThreshold = 3;
+    OrderRefused(q, Tick(q, g), kFfaRights);
+    CHECK(Tick(q, g) == "lootmethod ffa");
+    EndRunEarly(q, "test end");
+    CHECK(q.state == State::Done && LootRestoreOrder(q) == "lootmethod nbg 3");
+    // A threshold that was not read leaves the order as the method name alone (the core keeps the group's threshold).
+    Run u = Start(&plan);
+    Facts h = FfaParty();
+    h.lootMethod = RemoteCommander::kLootGroup;
+    h.lootThreshold = 0;
+    OrderRefused(u, Tick(u, h), kFfaRights);
+    CHECK(Tick(u, h) == "lootmethod ffa");
+    CHECK(LootRestoreOrder(u) == "lootmethod group");
+}
+
 // The loot task ends with no ACK or ERR line seen (not busy any more, reply 0): the method goes back all the same.
 static void TestLootFfaRestoresWhenTheTaskEndsUnanswered()
 {
@@ -77932,6 +77971,64 @@ static void TestLootAheadAndDecayedPause()
         CHECK(GoneIsDone(&gone, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point."));
         CHECK(!LootCorpseDecayedFor(d, gone, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point."));
     }
+
+    // Loot-ahead goes to the corpse's round-robin turn holder first; a refusal on the loot rules keeps the corpse mark and
+    // asks the next untried bot; a waiting task step keeps its own answer; a later unpulled pack beside the corpse holds it.
+    {
+        PlanStep pull = PullStep(100.0f, {9956});
+        PlanStep row = LootStepOf9956();
+        row.x = 110.0f; row.y = -462.23f; row.z = -91.935f; row.leg = 0;
+        DungeonPlan packPlan;
+        packPlan.steps = {pull, row, Step(PlanStepKind::Move, 200.0f, -462.0f, -92.0f)};
+        Facts g = Party(100.0f);
+        g.leadY = -462.23f; g.leadZ = -91.935f;
+        g.members = {Mem("Tanky", 0), Mem("Healy", 5), Mem("Stabby", 6)};
+        g.lootAheadRead = true;
+        g.lootAheadCarrier = "Tanky";
+        g.lootAheadTurn = "Stabby";
+        auto active = [&](Run& run)
+        {
+            run.lootAhead.active = true;
+            run.lootAhead.step = 1;
+            run.lootAhead.entry = 9956;
+            run.lootAhead.item = 11885;
+            run.lootAhead.guid = 101;
+            run.lootAhead.x = 105.0f; run.lootAhead.y = -462.23f; run.lootAhead.z = -91.935f;
+            run.corpses[9956] = CorpseMark{101, 105.0f, -462.23f, -91.935f};
+        };
+        Run q = Start(&packPlan);
+        active(q);
+        std::string order;
+        CHECK(LootAheadTick(q, g, order));
+        CHECK(order == "loot " + GuidArg(101) + " Stabby 11885");
+        CHECK(q.lootAhead.bot == "Stabby" && q.lootAhead.tried.size() == 1);
+        OrderRefused(q, order, kFfaRights);
+        CHECK(q.state == State::Running && q.lootAhead.active && !q.lootAhead.ordered && q.corpses.count(9956));
+        std::string nextOrder;
+        CHECK(LootAheadTick(q, g, nextOrder));
+        CHECK(nextOrder.compare(0, 5, "loot ") == 0 && nextOrder.find(" Tanky 11885") != std::string::npos);
+        // A waiting task step keeps its own answer: no loot-ahead order goes out while r.orderSent.
+        Run waiting = Start(&packPlan);
+        active(waiting);
+        waiting.orderSent = true;
+        std::string blocked;
+        CHECK(!LootAheadTick(waiting, g, blocked) && blocked.empty() && waiting.lootAhead.active && !waiting.lootAhead.ordered);
+        // A later unpulled pull/boss pack lies on the corpse: no loot-ahead order.
+        DungeonPlan nearPack;
+        PlanStep later = PullStep(105.0f, {9001});
+        later.y = -462.23f; later.z = -91.935f;
+        nearPack.steps = {pull, row, later, Step(PlanStepKind::Move, 200.0f, -462.0f, -92.0f)};
+        Run held = Start(&nearPack);
+        active(held);
+        std::string heldOrder;
+        CHECK(!LootAheadTick(held, g, heldOrder) && heldOrder.empty() && !held.lootAhead.active);
+    }
+    // An emptied-but-existing body is not a gone body; the gone answers still are.
+    CHECK(LootBodyGoneText("invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point."));
+    CHECK(LootBodyGoneText("invalid-target: The object is gone."));
+    CHECK(LootBodyGoneText("failed: No corpse or game object with that GUID is on the bot's map."));
+    CHECK(!LootBodyGoneText("failed: Nothing is left to loot on this corpse."));
+    CHECK(!LootBodyGoneText("failed: The object cannot be looted by this bot (on its skip list, not a chest, or a lock it has no way to open)."));
 }
 
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
@@ -79764,6 +79861,7 @@ int main()
     TestLootFfaOrderSequence();
     TestLootFfaRestoresOnAnErrAnswerAndNeverTwice();
     TestLootFfaStaysLiveThroughAPause();
+    TestLootRestoreKeepsMethodAndThreshold();
     TestLootFfaRestoresWhenTheTaskEndsUnanswered();
     TestLootFfaRefusedFallsBackToTheOldPath();
     TestLootFfaConditions();

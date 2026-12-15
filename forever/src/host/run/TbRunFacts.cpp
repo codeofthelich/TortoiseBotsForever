@@ -3059,26 +3059,35 @@ public:
         out.taskCarrierKey = state.carrier.IsEmpty() ? 0 : GuidKeyCompat(state.carrier);
         out.reply = state.reply;
         out.replyText = state.text;
+        out.taskOrder = state.order;
         // The remembered corpse of a loot step, read only after a refusal (Commander.cpp:12815-12834): whose round-robin turn it is, and whether the item
         // is still on it.
         DungeonRun::Run const& run = _c.rec->run;
+        auto readCorpse = [&](std::uint64_t handle, std::uint32_t item, fx::CorpseObs& corpse)
+        {
+            ObjectGuid guid;
+            if (!handle || !ResolveHandle(_c.rec->leader, handle, guid) || !_c.map)
+                return;
+            if (Creature* body = _c.map->GetCreature(guid))
+                if (Loot* loot = body->GetLootForPlayer(lead))
+                {
+                    corpse.checked = true;
+                    for (fx::BagObs const& b : out.bags)
+                        for (ObjectGuid member : members)
+                            if (GuidKeyCompat(member) == b.fact.guid && member == loot->roundRobinPlayer)
+                                corpse.turn = b.fact.name;
+                    for (LootItem const& lootItem : loot->items)
+                        corpse.hasItem = corpse.hasItem || (lootItem.itemid == item && !lootItem.is_looted);
+                }
+        };
         if (step.kind == ai::PlanStepKind::Loot && step.item && !run.lootRefusal.empty())
         {
             auto const corpse = run.corpses.find(step.entry);
-            ObjectGuid guid;
-            if (corpse != run.corpses.end() && corpse->second.guid && ResolveHandle(_c.rec->leader, corpse->second.guid, guid) && _c.map)
-                if (Creature* body = _c.map->GetCreature(guid))
-                    if (Loot* loot = body->GetLootForPlayer(lead))
-                    {
-                        out.corpse.checked = true;
-                        for (fx::BagObs const& b : out.bags)
-                            for (ObjectGuid member : members)
-                                if (GuidKeyCompat(member) == b.fact.guid && member == loot->roundRobinPlayer)
-                                    out.corpse.turn = b.fact.name;
-                        for (LootItem const& item : loot->items)
-                            out.corpse.hasItem = out.corpse.hasItem || (item.itemid == step.item && !item.is_looted);
-                    }
+            if (corpse != run.corpses.end())
+                readCorpse(corpse->second.guid, step.item, out.corpse);
         }
+        if ((run.lootAhead.pending || run.lootAhead.active) && run.lootAhead.item)
+            readCorpse(run.lootAhead.guid, run.lootAhead.item, out.lootAheadCorpse);
         return true;
     }
 
@@ -3422,6 +3431,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     if (Group* leadGroup = c.lead->GetGroup())
     {
         f.lootMethod = tasks::PolicyLootMethod(uint32(leadGroup->GetLootMethod()));
+        f.lootThreshold = uint32(leadGroup->GetLootThreshold());
         f.leadLeadsGroup = leadGroup->IsLeader(c.lead->GetGUID());
     }
     if (f.leadAlive)

@@ -2126,7 +2126,9 @@ struct TaskView
     std::vector<std::uint64_t> busyKeys;            // bots a task runs for
     int reply = 0;                                  // the task module's answer since the order: 0 none, 1 ACK, 2 ERR
     std::string replyText;
+    std::string taskOrder;                          // the raw order the newest task answer belongs to (empty: unknown)
     CorpseObs corpse;
+    CorpseObs lootAheadCorpse;                      // the remembered loot-ahead corpse (whose turn it is, item still on it)
 };
 
 // The bot an open / use_item / loot goes to, and what is read about it (Commander.cpp:12777-12836). Returns true when the order the run has out must be
@@ -2171,8 +2173,10 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
     {
         for (std::uint64_t key : v.busyKeys)
             f.carrierBusy = f.carrierBusy || key == carrier->fact.guid;
-        // The answer belongs to the bot the newest task order went to.
-        if (v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
+        // The answer belongs to the bot the newest task order went to, and never when that order is the loot-ahead's
+        // (its answer is read into lootAheadReply by ReadLootAheadFacts): a waiting step must not take it as its own.
+        bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+        if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
         {
             f.taskReply = v.reply;
             f.taskText = v.replyText;
@@ -2199,12 +2203,15 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
     return false;
 }
 
-// The loot-ahead read (Run::LootAhead): the later loot row's item in the party's bags, the lead bot the order goes to,
-// and the task answer of the loot-ahead order once it is out. Kept apart from the current step's task fields.
+// The loot-ahead read (Run::LootAhead): the later loot row's item in the party's bags, the bot the order goes to,
+// whose round-robin turn the corpse is, and the task answer of the loot-ahead order once it is out. Kept apart from
+// the current step's task fields.
 inline void ReadLootAheadFacts(Facts& f, DungeonRun::Run const& run, std::string const& leadName, TaskView const& v)
 {
     f.lootAheadRead = true;
-    f.lootAheadCarrier = leadName;
+    std::string const carrierName = run.lootAhead.bot.empty() ? leadName : run.lootAhead.bot;
+    f.lootAheadCarrier = carrierName;
+    f.lootAheadTurn = v.lootAheadCorpse.turn;
     for (BagObs const& b : v.bags)
         if (b.hasStepItem && !f.lootAheadItemHeld)
         {
@@ -2213,8 +2220,11 @@ inline void ReadLootAheadFacts(Facts& f, DungeonRun::Run const& run, std::string
         }
     if (!run.lootAhead.ordered)
         return;
+    bool const sameOrder = run.lootAhead.order.empty() || v.taskOrder.empty() || v.taskOrder == run.lootAhead.order;
+    if (!sameOrder)
+        return;
     for (BagObs const& b : v.bags)
-        if (b.fact.name == leadName && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
+        if (b.fact.name == carrierName && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
         {
             f.lootAheadReply = v.reply;
             f.lootAheadText = v.replyText;
@@ -2253,7 +2263,8 @@ inline bool ReadGossipFacts(Facts& f, DungeonRun::Run const& run, std::string co
         {
             for (std::uint64_t key : v.busyKeys)
                 f.carrierBusy = f.carrierBusy || key == b.fact.guid;
-            if (v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
+            bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+            if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
             {
                 f.taskReply = v.reply;
                 f.taskText = v.replyText;
@@ -2330,7 +2341,8 @@ inline bool ReadQuestFacts(Facts& f, DungeonRun::Run const& run, TaskView const&
     f.questItemCount = chosen->itemCount;
     for (std::uint64_t key : v.busyKeys)
         f.carrierBusy = f.carrierBusy || key == chosen->fact.guid;
-    if (v.taskCarrierKey && v.taskCarrierKey == chosen->fact.guid)
+    bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+    if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == chosen->fact.guid)
     {
         f.taskReply = v.reply;
         f.taskText = v.replyText;
