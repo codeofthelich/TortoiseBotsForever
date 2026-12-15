@@ -415,6 +415,30 @@ int main()
         CHECK(FollowState(true, open) == Follow::Ready);
     }
 
+    CHECK(ValidObjectEntry(656283, 2959, false, false));
+    CHECK(!ValidObjectEntry(0, 2959, false, false));
+    CHECK(!ValidObjectEntry(656283, 0, false, false));
+    CHECK(!ValidObjectEntry(656283, 2959, true, false));
+    CHECK(!ValidObjectEntry(656283, 2959, false, true));
+    std::vector<int> party{ 2, 1, 3 };
+    CHECK(OrderObjectEntry(party, 1, false, [](int) { return false; }));
+    CHECK(party == std::vector<int>({1, 2, 3}));
+    CHECK(OrderObjectEntry(party, 1, true, [](int id) { return id == 1; }));
+    CHECK(party == std::vector<int>({2, 3, 1}));
+    CHECK(OrderObjectEntry(party, 1, true, [](int id) { return id != 3; }));
+    CHECK(party == std::vector<int>({1, 3, 2}));
+    CHECK(!OrderObjectEntry(party, 1, true, [](int) { return false; }));
+
+    int starts = 0, clicks = 0;
+    std::vector<int> pending;
+    auto commit = [&](int id) { ++starts; pending.push_back(id); };
+    CHECK(!StartObjectParty(party, [&](int id) { return id != party.back(); }, commit));
+    for (int id : pending)
+        if (id) ++clicks;
+    CHECK(starts == 0 && clicks == 0);
+    CHECK(StartObjectParty(party, [](int) { return true; }, commit));
+    CHECK(pending == party);
+
     if (failures)
     {
         std::printf("%d check(s) FAILED\n", failures);

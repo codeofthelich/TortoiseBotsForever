@@ -66,6 +66,7 @@
 #include "host/TbOrdersApi.h"     // TBF-B1 finding 7: ForgetBotRecords (the per-bot order record and ring)
 #include "host/run/TbRunHooks.h"  // TBF-B1 finding 7: OnBotLogout (an ended run record goes with its leader)
 #endif
+#include "host/TbGameObjectUse.h"
 #include "host/TbH4.h"            // H4: the server-side trigger gate of an `.tb enter map` entry (ServerAtGate)
 #include "host/TbEnterPure.h"     // the entry job's core-free rules: the live route, the follower wait
 #include "host/chat/TbChatIn.h"
@@ -1547,6 +1548,67 @@ BotMgr::EntryStart BotMgr::StartEntry(ObjectGuid botGuid, uint32 triggerId, Obje
     return {};
 }
 
+BotMgr::EntryStart BotMgr::StartObjectEntries(std::vector<Player*> const& members, ObjectGuid object, uint32 targetMap)
+{
+    EntryStart refusal;
+    ObjectGuid previous = ObjectGuid::Empty;
+    auto check = [&](Player* me) -> EntryStart
+    {
+        auto itr = _bots.find(me->GetGUID());
+        if (itr == _bots.end() || FindBot(me->GetGUID()) != me || !me->IsInWorld() || me->IsBeingTeleported())
+            return { "unavailable", "the bot is not ready to enter" };
+        Bot const& bot = itr->second;
+        if (bot.entry.active)
+            return { "duplicate", "an entry of this bot is running already" };
+        if (!me->IsAlive() || me->IsInCombat() || me->IsInFlight() || engine::InFlight(bot.brain.get()))
+            return { "unavailable", "the bot must be alive, grounded and out of combat" };
+        if (me->GetMapId() == targetMap || !sMapStore.LookupEntry(targetMap))
+            return { "bad-id", "expected a different destination map" };
+        GameObject* go = me->GetGameObjectIfCanInteractWith(object);
+        if (!go || !go->isSpawned() || !me->GetSession())
+            return { "not-in-range", "gather at the entrance object first" };
+        if (EntryCheck const admission = CheckEntry(me, targetMap); !admission.code.empty())
+            return { admission.code, admission.text };
+        return {};
+    };
+    enterpure::StartObjectParty(members, [&](Player* me)
+    {
+        refusal = check(me);
+        if (!refusal.code.empty())
+            refusal.text = me->GetName() + ": " + refusal.text;
+        return refusal.code.empty();
+    }, [&](Player* me)
+    {
+        Bot& bot = _bots.at(me->GetGUID());
+        Entry entry;
+        entry.active = true;
+        entry.entranceObject = object;
+        entry.targetMap = targetMap;
+        entry.leader = previous;
+        entry.group = me->GetGroup() ? me->GetGroup()->GetGUID() : ObjectGuid::Empty;
+        entry.sourceMap = me->GetMapId();
+        entry.sourceX = me->GetPositionX();
+        entry.sourceY = me->GetPositionY();
+        entry.sourceZ = me->GetPositionZ();
+        entry.sourceO = me->GetOrientation();
+        entry.phase = previous.IsEmpty() ? "using-object" : "waiting-leader";
+        bot.entry = entry;
+        bot.block.clear();
+        bot.blockText.clear();
+        previous = me->GetGUID();
+        bot.following = false;
+        bot.chasing.Clear();
+        me->AttackStop();
+        if (!engine::InFlight(bot.brain.get()))
+        {
+            me->GetMotionMaster()->Clear();
+            me->StopMoving();
+        }
+        DropBrain(bot);
+    });
+    return refusal;
+}
+
 BotMgr::EntryStart BotMgr::StartEntryAt(ObjectGuid botGuid, uint32 spawnId, uint32 safeLocId, uint32 targetMap, ObjectGuid leader)
 {
     auto itr = _bots.find(botGuid);
@@ -1639,8 +1701,8 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
             me->StopMoving();
         }
         // N6: only a landing the entry job itself started (its handler, its direct teleport, or the core's own static
-        // spawn the bot walked into) is `entered=trigger|order`; any other way onto the map is `other`.
-        bot.entered = (e.teleporting || e.serverAt) ? (e.direct ? "order" : "trigger") : "other";
+        // spawn the bot walked into) is `entered=trigger|order|object`; any other way onto the map is `other`.
+        bot.entered = e.teleporting && !e.entranceObject.IsEmpty() ? "object" : (e.teleporting || e.serverAt) ? (e.direct ? "order" : "trigger") : "other";
         bot.block.clear();
         bot.blockText.clear();
         uint32 const instanceId = me->GetInstanceId();
@@ -1649,7 +1711,7 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
         std::pair<uint32, uint32> const landedKey{ me->GetMapId(), instanceId };
         if (e.triggerId && instanceId && (!_entryTriggerByInstance.count(landedKey) || (landedScript && landedScript->GetEntranceLocation() == 0)))
             _entryTriggerByInstance[landedKey] = e.triggerId;
-        TC_LOG_INFO("tortoisebots", "BotMgr: {} entered map {} (instance {}) through area trigger {}", me->GetName(), e.targetMap, instanceId, e.triggerId);
+        TC_LOG_INFO("tortoisebots", "BotMgr: {} entered map {} (instance {}) via {} (trigger {})", me->GetName(), e.targetMap, instanceId, bot.entered, e.triggerId);
         bot.entry = Entry();
         return;
     }
@@ -1729,6 +1791,36 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
                 e.released = true;
                 break;
         }
+    }
+
+    if (!e.entranceObject.IsEmpty())
+    {
+        if (!leaderIn)
+            return;
+        if (me->IsInFlight() || engine::InFlight(bot.brain.get()))
+        {
+            FailEntry(bot, "unavailable", "the bot left the ground before clicking");
+            return;
+        }
+        if (me->GetMapId() != e.sourceMap || (me->GetGroup() ? me->GetGroup()->GetGUID() : ObjectGuid::Empty) != e.group)
+        {
+            FailEntry(bot, "group-changed", "the entrance map or party changed");
+            return;
+        }
+        if (EntryCheck const check = CheckEntry(me, e.targetMap); !check.code.empty())
+        {
+            FailEntry(bot, check.code, check.text);
+            return;
+        }
+        GameObject* object = me->GetGameObjectIfCanInteractWith(e.entranceObject);
+        if (!object || !object->isSpawned() || !tbhost::UseGameObject(me, object) || !me->IsBeingTeleported())
+        {
+            FailEntry(bot, "object-refused", "the entrance object did not start a transfer; check range, key and conditions");
+            return;
+        }
+        e.teleporting = true;
+        e.phase = "teleporting";
+        return;
     }
 
     if (e.serverAt)

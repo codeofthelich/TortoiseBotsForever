@@ -13,6 +13,7 @@ relates_to:
 ---
 
 # Dungeon Run Leader
+For a clickable entrance, gather in click range before starting the inside plan. For example, use `.tb enter party map 2959 object 656283 key 277507` at the Sewer Grate. The key argument orders the clicks so the shared key stays outside until last. The object script decides admission. Wait for the party to land before starting the run.
 
 > Work in progress: this page describes an unfinished feature that is still changing.
 
