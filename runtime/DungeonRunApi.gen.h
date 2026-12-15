@@ -178,6 +178,9 @@ const PlanStep* StandPullRowStand(const Run& r);
 
 bool StandPullPullRow(const Run& r);
 
+void StandLeashPausedTick(Run& r, bool leadAlive, float leadX, float leadY, float leadZ, bool anyInCombat,
+    std::uint32_t dt);
+
 bool StandTankHoldKeeps(const Run& r);
 
 std::uint32_t StandHoldWalkToken(const Run& r);
