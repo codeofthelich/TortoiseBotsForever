@@ -2,6 +2,7 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/AvoidAoePolicy.h"
 #include "AoeValues.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 
 #include <algorithm>
 
@@ -69,6 +70,8 @@ WorldPosition AoePositionValue::Calculate()
 
     // Note: don't know where these values come from or even used.
     float x1 = 0.0f, y1 = 0.0f, x2 = 0.0f, y2 = 0.0f;
+    float zSum = 0.0f;
+    uint32 count = 0;
     bool first = true;
     for (std::list<ObjectGuid>::iterator i = group.begin(); i != group.end(); ++i)
     {
@@ -84,16 +87,30 @@ WorldPosition AoePositionValue::Calculate()
             y1 = unit->GetPositionY();
         if (first || y2 < unit->GetPositionY())
             y2 = unit->GetPositionY();
+        zSum += unit->GetPositionZ();
+        ++count;
         first = false;
     }
 
-    if (first)
+    if (first || count == 0)
         return WorldPosition();
 
+    float const refZ = zSum / static_cast<float>(count);
     float x = (x1 + x2) / 2;
     float y = (y1 + y2) / 2;
-    float z = bot->GetPositionZ() + CONTACT_DISTANCE;
-    bot->UpdateAllowedPositionZ(x, y, z);
+    float z = refZ;
+    if (!bot->IsFlying() && !bot->IsInFlight() && !bot->GetTransport() &&
+        !bot->IsInWater() && !bot->IsUnderWater() && !bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING))
+    {
+        if (!WorldPosition::ResolveSameLevelFloorHeight(bot->GetMap(), x, y, refZ, z))
+        {
+            float probedZ = refZ + CONTACT_DISTANCE;
+            bot->UpdateAllowedPositionZ(x, y, probedZ);
+            if (!ai::FloorHeightOnSameLevel(refZ, probedZ))
+                return WorldPosition();
+            z = probedZ;
+        }
+    }
     return WorldPosition(bot->GetMapId(), x, y, z, 0);
 }
 

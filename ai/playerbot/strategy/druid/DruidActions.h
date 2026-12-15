@@ -693,7 +693,8 @@ namespace ai
 
             ProwlApproachPoint const point = ProwlApproachStep(MakeProwlApproachFacts(bot, target));
             float z = target->GetPositionZ();
-            bot->UpdateGroundPositionZ(point.x, point.y, z);
+            if (!WorldPosition(target->GetMapId(), point.x, point.y, z).ResolveFloorHeight(target->GetPositionZ(), z))
+                return false;
             return MoveTo(target->GetMapId(), point.x, point.y, z);
         }
 

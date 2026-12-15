@@ -235,6 +235,30 @@ void TestAResultBelongsToWhereItWasAsked()
     CHECK(!T::ResultUsable(true, true, true, 0.0f, -1));        // clock went back
 }
 
+void TestADroppedOrReaskedResultStartsTheBackoff()
+{
+    using T::ProbeStep;
+    CHECK(T::CollectedResultKept(true, false));
+    CHECK(!T::CollectedResultKept(false, false));   // bot left the origin while the search ran
+    CHECK(!T::CollectedResultKept(true, true));     // held, but no point and area keys were read: re-ask
+    CHECK(!T::CollectedResultKept(false, true));
+    CHECK(T::NextProbeStep(false, 0, false, false, 0, T::kGatherProbeBudget, true, true) == ProbeStep::UseAnswer);
+}
+
+void TestASearchBackoffStopsTheTightLoop()
+{
+    // A result dropped for walking off the origin (or a stale answer there) waits kGatherSearchBackoffMs before the
+    // next launch; a fresh answer still short-circuits a backoff, and a pending search is collected as before.
+    using T::ProbeStep;
+    CHECK(T::kGatherSearchBackoffMs > T::kGatherProbeTtlMs);
+    CHECK(T::NextProbeStep(false, 0, false, false, 0, T::kGatherProbeBudget, true, true) == ProbeStep::UseAnswer);
+    CHECK(T::NextProbeStep(true, T::kGatherProbeTtlMs, false, false, 0, T::kGatherProbeBudget, true, true) == ProbeStep::UseAnswer);
+    CHECK(T::NextProbeStep(true, T::kGatherProbeTtlMs, false, false, 0, T::kGatherProbeBudget, true, false) == ProbeStep::Launch);
+    CHECK(T::NextProbeStep(true, 1000, false, false, 0, T::kGatherProbeBudget, true, true) == ProbeStep::UseAnswer);
+    CHECK(T::NextProbeStep(false, 0, true, true, 0, T::kGatherProbeBudget, true, true) == ProbeStep::Collect);
+    CHECK(T::NextProbeStep(false, 0, true, false, 0, T::kGatherProbeBudget, true, true) == ProbeStep::UseAnswer);
+}
+
 void TestTheReaper()
 {
     CHECK(!T::SlotReapable(true, false, 999999));   // a running search is never dropped
@@ -804,6 +828,8 @@ int main()
     TestAnInvalidNearestSpawnDoesNotHideAValidFartherOne();
     TestSpawnPickIsNearestFirstAndBounded();
     TestAResultBelongsToWhereItWasAsked();
+    TestADroppedOrReaskedResultStartsTheBackoff();
+    TestASearchBackoffStopsTheTightLoop();
     TestTheReaper();
     TestCollectionIsCheapAndBounded();
     TestAChosenTripIsNotCancelledByWalking();
