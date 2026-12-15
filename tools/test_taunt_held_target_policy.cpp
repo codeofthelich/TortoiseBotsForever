@@ -12,6 +12,7 @@
 //   /tmp/test_taunt_held_target_policy
 
 #include "../ai/playerbot/policy/combat/TauntHeldTargetPolicy.h"
+#include "../ai/playerbot/policy/combat/PetHoldPolicy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -33,7 +34,7 @@ static TauntHeldInputs Inputs(bool player, bool self, bool tank, bool pet = fals
     in.victimIsPlayer = player;
     in.victimIsSelf = self;
     in.victimIsTank = tank;
-    in.victimIsFriendlyPet = pet;
+    in.petHoldsMob = pet;
     return in;
 }
 
@@ -50,6 +51,16 @@ int main()
     // The party's pet holds it (a hunter pet or warlock demon is an off-tank): stand down.
     CHECK(TauntStandsDownForTank(Inputs(false, false, false, true)));
     CHECK(TauntStandsDownForTank(Inputs(false, false, true, true)));
+    // A dying pet or a boss on the pet is no hold: the queued taunt goes.
+    PetHoldFacts hold;
+    hold.friendlyPet = true;
+    hold.petHealthPct = 20.0f;
+    CHECK(!TauntStandsDownForTank(Inputs(false, false, false, PetHoldStandsTankDown(hold))));
+    hold.petHealthPct = 90.0f;
+    hold.mobIsBoss = true;
+    CHECK(!TauntStandsDownForTank(Inputs(false, false, false, PetHoldStandsTankDown(hold))));
+    hold.planLeavesMobToPet = true;
+    CHECK(TauntStandsDownForTank(Inputs(false, false, false, PetHoldStandsTankDown(hold))));
     // Any other NPC victim: go.
     CHECK(!TauntStandsDownForTank(Inputs(false, false, false)));
     // A non-player reported as a tank is not a tank victim: go.

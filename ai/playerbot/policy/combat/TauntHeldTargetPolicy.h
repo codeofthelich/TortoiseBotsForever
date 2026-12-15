@@ -14,32 +14,33 @@ namespace ai
     // The victim facts the cast-time check reads, in call order: whether the
     // mob's current victim is a player (bot or real), whether that victim is
     // the casting bot itself, what PlayerbotAI::IsTank says of it (forced role
-    // first), and whether it is a pet of the bot, its master or a group member.
+    // first), and whether the party's pet holds it (PlayerbotAI::PetHoldsMobForTank).
     // Bundled so the helper cannot shuffle its inputs.
     struct TauntHeldInputs
     {
         bool victimIsPlayer = false;
         bool victimIsSelf = false;
         bool victimIsTank = false;
-        bool victimIsFriendlyPet = false;   // a pet of the bot, its master or a group member (PlayerbotAI::IsFriendlyPetHold)
+        bool petHoldsMob = false;   // PetHoldStandsTankDown (PetHoldPolicy.h)
     };
 
     // victimIsPlayer: the mob's current victim is a player (bot or real).
     // victimIsSelf:   that victim is the casting bot itself.
     // victimIsTank:   PlayerbotAI::IsTank(victim) (forced role first).
-    // victimIsFriendlyPet: the mob's current victim is a pet of the bot, its master or a group member (a hunter pet or
-    // a warlock demon); that pet is the party's off-tank, so the taunt stands down for it just as it does for another tank.
+    // petHoldsMob:    the mob's current victim is the party's pet (a hunter pet or a warlock demon) and it holds the mob
+    // as an off-tank (PetHoldStandsTankDown: the pet is not dying, and the mob is no boss unless a `tank_ignore` row
+    // keeps the tanks off it), so the taunt stands down for it just as it does for another tank.
     // All four facts are required: a caller that forgets the pet fact must not compile (a default here would leave
     // the mob's pet victim treated as loose and taunt it off the party).
     inline bool TauntStandsDownForTank(bool victimIsPlayer, bool victimIsSelf, bool victimIsTank,
-        bool victimIsFriendlyPet)
+        bool petHoldsMob)
     {
-        return victimIsFriendlyPet || (victimIsPlayer && !victimIsSelf && victimIsTank);
+        return petHoldsMob || (victimIsPlayer && !victimIsSelf && victimIsTank);
     }
 
     inline bool TauntStandsDownForTank(TauntHeldInputs const& in)
     {
         return TauntStandsDownForTank(in.victimIsPlayer, in.victimIsSelf, in.victimIsTank,
-            in.victimIsFriendlyPet);
+            in.petHoldsMob);
     }
 }

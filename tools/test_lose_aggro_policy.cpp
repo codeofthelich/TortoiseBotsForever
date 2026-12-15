@@ -9,6 +9,7 @@
 //   /tmp/test_lose_aggro_policy
 
 #include "../ai/playerbot/policy/combat/LoseAggroPolicy.h"
+#include "../ai/playerbot/policy/combat/PetHoldPolicy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -30,7 +31,7 @@ static LoseAggroSeen Seen(bool exists, bool player, bool tank, bool pet = false)
     in.victimExists = exists;
     in.victimIsPlayer = player;
     in.victimIsTank = tank;
-    in.victimIsFriendlyPet = pet;
+    in.petHoldsMob = pet;
     return in;
 }
 
@@ -46,6 +47,16 @@ int main()
     CHECK(LoseAggroTankBranch(Seen(true, true, false)));
     // The party's pet holds it (a hunter pet or warlock demon is an off-tank): stay quiet.
     CHECK(!LoseAggroTankBranch(Seen(true, false, false, true)));
+    // The pet fact is the stand-down verdict: a dying pet or a boss on the pet reads false, so the tank fires.
+    PetHoldFacts hold;
+    hold.friendlyPet = true;
+    hold.petHealthPct = 20.0f;
+    CHECK(LoseAggroTankBranch(Seen(true, false, false, PetHoldStandsTankDown(hold))));
+    hold.petHealthPct = 90.0f;
+    hold.mobIsBoss = true;
+    CHECK(LoseAggroTankBranch(Seen(true, false, false, PetHoldStandsTankDown(hold))));
+    hold.mobIsBoss = false;
+    CHECK(!LoseAggroTankBranch(Seen(true, false, false, PetHoldStandsTankDown(hold))));
     // Any other NPC victim (not a player, not the party's pet): go.
     CHECK(LoseAggroTankBranch(Seen(true, false, false)));
     // Tank flag without a player victim is still an NPC: go.
