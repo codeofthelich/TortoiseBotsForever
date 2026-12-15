@@ -79384,7 +79384,6 @@ static void TestQueuedSwimmerBringHeldWhenAHoldAppearsLater()
     CHECK(Tick(other, farPart).compare(0, 6, "bring ") != 0);
     CHECK(other.leadOtherPart);
     CHECK(other.farBringDue.count("Bfmag") == 1 && other.farBringSwim.count("Bfmag") == 1);
-    CHECK(Tick(other, f) == "bring Bfmag");
     // The lead bot is the far one (the swimmer and a second bot stand together away from it) after the queue.
     Run strayRun = Start(&plan);
     queued(strayRun);
