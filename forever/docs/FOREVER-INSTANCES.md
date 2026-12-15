@@ -17,7 +17,7 @@ python3 forever/tools/forever_instances.py --core <core checkout> --bosses forev
 - **entry** - how players get in: `client-at` (an `areatrigger_teleport` row),
   `server-at` (an `areatrigger` spawn whose `areatrigger_template_actions` ActionType 2 leads to a `world_safe_locs`
   row on the map), `object` (a game object script in the SQL that names the map) or `unknown`.
-- **enter_cmd** - `yes` when the bots' enter command can use that entrance: `client-at`, and `server-at` with
+- **enter_cmd** - `yes` when the bots' enter command can use that entrance: `client-at`, scripted `object`, and `server-at` with
   `TortoiseBots.Run.EnterServerAreaTriggers` on.
 - **mmaps** - the map's `.mmap` when it is in the tested mmaps list, `no` when it is missing, `-` without a list.
 - **pull_event** - bosses that are pulled by an event: no spawn on the map, or a SmartAI row commented
@@ -33,7 +33,7 @@ python3 forever/tools/forever_instances.py --core <core checkout> --bosses forev
 
 | instance | map | present | script | bosses | boss_spawns | entry | enter_cmd | mmaps | pull_event | kill_data | plan | verdict | aotc_pct | note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| City of Dalaran | 2959 | yes | classic_instance_city_of_dalaran | 8 | 247126=1;247032=0;245999=1;246016=1;246017=1;246008=1;246003=1;246020=1 | object | no | 2959.mmap | 1 | 0/8 cpp | - | no | 26 | INFERRED, No sniff |
+| City of Dalaran | 2959 | yes | classic_instance_city_of_dalaran | 8 | 247126=1;247032=0;245999=1;246016=1;246017=1;246008=1;246003=1;246020=1 | object | yes | 2959.mmap | 1 | 0/8 cpp | city_of_dalaran | untested | 26 | INFERRED, No sniff |
 | The Drowned City | 2970 | yes | classic_instance_the_drowned_city | 6 | 258905=1;258924=1;260042=1;260202=1;263886=1;260243=1 | server-at | yes | 2970.mmap | 0 | 0/6 cpp | - | no | - | INFERRED, No sniff |
 | Blackmaw Hold | 2974 | yes | classic_instance_blackmaw_hold | 8 | 247195=1;247206=1;247209=1;247198=1;247234=1;247207=1;247996=1;247231=1 | server-at | yes | 2974.mmap | 0 | 0/8 cpp | - | no | - | INFERRED, No sniff |
 | Alcaz Prison | 2994 | yes | classic_instance_alcaz_prison | 5 | 255391=2;255997=1;257016=2;256236=2;255702=2 | server-at | yes | 2994.mmap | 0 | 0/5 cpp | - | no | 6 | INFERRED, No sniff |

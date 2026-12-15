@@ -37,7 +37,7 @@ Column meanings (the same list is in the generated Markdown header):
   entry        how a player gets in: `client-at` (areatrigger_teleport), `server-at` (server area trigger plus
                areatrigger_template_actions ActionType 2 to a world_safe_locs row on the map), `object` (a
                game object script in the SQL that names the map), or `unknown`
-  enter_cmd    `yes` when `.tb enter` can use the entrance today: `client-at`, and `server-at` with
+  enter_cmd    `yes` when `.tb enter` can use the entrance today: `client-at`, scripted `object`, and `server-at` with
                TortoiseBots.Run.EnterServerAreaTriggers on
   mmaps        `<map:04d>.mmap` when it is in the mmaps list, `no` when the list does not have it, `-` without a list
   pull_event   how many bosses are pulled by an event (no spawn on the map, or a SmartAI row commented "immune to
@@ -82,9 +82,9 @@ NOT_IN_CORE = [
     ("Hyjal Summit", "not in the core (a Legacy raid: no map, script or instance_template)"),
 ]
 
-# The entrances the bots' enter command can use: a client area trigger, and a server area trigger with
+# The entrances the bots' enter command can use: a client area trigger, a scripted object, and a server area trigger with
 # TortoiseBots.Run.EnterServerAreaTriggers on (off by default, hence `untested` until a live row).
-ENTRY_KINDS_SUPPORTED = ("client-at", "server-at")
+ENTRY_KINDS_SUPPORTED = ("client-at", "server-at", "object")
 LIVE_PASS = {"pass", "yes", "ok", "clear", "cleared"}
 
 # The entrance tables, keyed by their primary key as the core's own schema declares it. Only the columns the
@@ -1442,7 +1442,7 @@ MD_LEGEND = """\
 - **entry** - how players get in: `client-at` (an `areatrigger_teleport` row),
   `server-at` (an `areatrigger` spawn whose `areatrigger_template_actions` ActionType 2 leads to a `world_safe_locs`
   row on the map), `object` (a game object script in the SQL that names the map) or `unknown`.
-- **enter_cmd** - `yes` when the bots' enter command can use that entrance: `client-at`, and `server-at` with
+- **enter_cmd** - `yes` when the bots' enter command can use that entrance: `client-at`, scripted `object`, and `server-at` with
   `TortoiseBots.Run.EnterServerAreaTriggers` on.
 - **mmaps** - the map's `.mmap` when it is in the tested mmaps list, `no` when it is missing, `-` without a list.
 - **pull_event** - bosses that are pulled by an event: no spawn on the map, or a SmartAI row commented

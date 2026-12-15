@@ -63,6 +63,7 @@ EXPECTED_MAPS = {
     'kroldok_stronghold': 3039,
     # The Hall of Thanes, the second new-instance plan.
     'hall_of_thanes': 3065,
+    'city_of_dalaran': 2959,
 }
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.
@@ -116,6 +117,87 @@ def header_counts(path, name):
         return None
     m = re.match(r'-- \S+: map \d+, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head.strip())
     return tuple(int(x) for x in m.groups()) if m else None
+
+
+def check_city_of_dalaran(steps, units, spawns, paths):
+    """Protect the dependencies between the sewers, the squares and the two floors of the parlor."""
+    problems = []
+    route = [steps[key] for key in sorted(steps)]
+    gates = [(r['kind'], r['entry']) for r in route if r['kind'] in ('boss', 'use_item_at', 'wait_object', 'portal')]
+    expected = [('boss', 247126), ('use_item_at', 275989), ('boss', 247032), ('wait_object', 665036),
+                ('boss', 246017), ('boss', 246016), ('boss', 245999), ('boss', 246008),
+                ('wait_object', 555247), ('boss', 246003), ('portal', 656243), ('boss', 246020)]
+    if gates != expected:
+        return [f'city_of_dalaran: boss and gate order changed: {gates}']
+
+    def xyz(r):
+        return r['x'], r['y'], r['z']
+
+    objects = P.read_objects(2959)
+    moves = [r for r in route if r['kind'] == 'move']
+    if not moves or route[0] != moves[0] or xyz(moves[0]) != (309.8, 384, 67.5):
+        problems.append('first walk must start on the Sewer Grate landing')
+    if any(math.dist(xyz(a), xyz(b)) > 25 for a, b in zip(moves, moves[1:])):
+        problems.append('a walk skips a stand or tries to walk between floors')
+    if any(s['entry'] == 247032 for s in spawns):
+        problems.append('Lyn must have no static spawn')
+    if any(s['path'] and not paths.get(s['path']) for s in spawns):
+        problems.append('a patrol is missing its lane')
+    if not any(u['entry'] == 246931 for u in units):
+        problems.append('no Mana Wraith on the route')
+    fixtures = {(s['entry'], xyz(s)): s for s in spawns}
+    groups = {}
+    for u in units:
+        groups.setdefault((u['leg'], u['seq']), []).append(u)
+    stand = None
+    for i, r in enumerate(route):
+        kind = r['kind']
+        if kind == 'move':
+            stand = r
+        if kind == 'pull':
+            key = r['leg'], r['seq']
+            if not stand or math.dist(xyz(stand), xyz(r)) > 35:
+                problems.append(f'pull {key} needs a closer approach')
+            group = groups.get(key, [])
+            if not group or {str(u['entry']) for u in group} != set(str(r['entries']).split(',')):
+                problems.append(f'pull {key} does not match its assigned pack')
+            for u in group:
+                spawn = fixtures.get((u['entry'], xyz(u)))
+                if not spawn:
+                    problems.append(f"pull {key} has no matching spawn for {u['entry']}")
+                    continue
+                # A patroller may start far from the fight. Require a recorded waypoint in reach.
+                points = paths.get(spawn['path'], []) if spawn['path'] else [xyz(spawn)]
+                if not any(math.dist(xyz(r), point) <= r['radius'] for point in points):
+                    problems.append(f"pull {key} misses spawn {spawn['guid']} along its entire path")
+        if kind == 'boss' and not r['flags'] & 262144:
+            problems.append(f"boss {r['entry']} can be skipped as unreachable")
+        if kind == 'wait_object':
+            flags = 256 if r['entry'] == 555247 else 0
+            if (xyz(r) not in objects[r['entry']] or r['param'] != 1 or r['flags'] != flags or not r['timeout_s']
+                    or route[i-1]['kind'] != 'move' or math.dist(xyz(route[i-1]), xyz(r)) > 15):
+                problems.append(f"wrong door, state or approach for {r['entry']}")
+        if kind == 'use_item_at':
+            if (i < 3 or xyz(r) not in objects[665209] or str(r['entries']) != '247032' or r['flags'] != 2048
+                    or route[i+1]['entry'] != 247032 or math.dist(xyz(r), xyz(route[i+1])) > r['radius']
+                    or route[i-2]['kind'] != 'wait_clear' or xyz(route[i-2]) != xyz(r)
+                    or math.dist(xyz(route[i-3]), xyz(r)) > 15):
+                problems.append('the Tome must be burned at the cleared circle and prove a living Lyn before her boss row')
+        if kind == 'portal':
+            stand = route[i-2]
+            if (i < 2 or stand['kind'] != 'move' or not stand['flags'] & 64 or xyz(stand) not in objects[656243]
+                    or xyz(r) != (440, 360, 294) or r['radius'] != 8 or route[i+1]['entry'] != 246020):
+                problems.append('gather at the lower portal and prove the upper landing before the Shade')
+    # This map's real sewer GUIDs start above plan_clearance's synthetic pool cutoff.
+    # Give every fixture a unique local ID for geometry checks, retaining its original path.
+    local = [dict(s, guid=n) for n, s in enumerate(spawns, 1)]
+    # Faction 35 residents, guards and scenery, plus the Modera area trigger (268710).
+    findings = PC.clearance_findings(steps, units, 2959, spawn_data=(local, paths),
+                                      neutral=(246668, 246694, 246736, 246743, 246748, 246792, 256259,
+                                               268519, 268710, 268743, 269280, 269281, 271904))
+    # Nearby packs may join a pull. Keep walks, rests and boss fights clear.
+    problems.extend(f.text for f in findings if f.level == 'error' and f.what != 'pull')
+    return ['city_of_dalaran: ' + msg for msg in problems]
 
 
 def check(path, map_id):
@@ -218,6 +300,8 @@ def check(path, map_id):
                     and math.dist((s['x'], s['y'], s['z']), (sp['x'], sp['y'], sp['z'])) <= reach]
             if free:
                 errs.append(f"pull step leg {s['leg']} seq {s['seq']} has no unit row but a free spawn is within {reach:.0f} yd")
+    if name == 'city_of_dalaran':
+        errs.extend(check_city_of_dalaran(steps, units, spawns, paths))
     if plan['plan'] == 'shadowfang_keep':
         # the courtyard gossip rows the script adds (the exporter refuses gossip): one per team, right before the door's
         # wait, each naming the door, so the party's own row talks and the other one is skipped

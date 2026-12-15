@@ -127,6 +127,7 @@ class FixtureTable(unittest.TestCase):
 
     def test_game_object_entry(self):
         self.assertEqual(row(self.rows, 2998)["entry"], "object")
+        self.assertEqual(row(self.rows, 2998)["enter_cmd"], "yes")
 
     def test_sql_header_flags_become_the_note(self):
         self.assertEqual(row(self.rows, 2999)["note"], "INFERRED, No sniff")
