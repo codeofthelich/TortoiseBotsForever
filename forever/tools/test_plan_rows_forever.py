@@ -8049,8 +8049,8 @@ def test_sunken_temple_leg1_stands():
     if not os.path.exists(ST_MIG):
         return [f'{os.path.basename(ST_MIG)} is missing']
     text = open(ST_MIG, encoding='utf-8').read()
-    rows, units = final_plan('sunken_temple', skip='hakkar_patrollers_first')
-    base, base_units = final_plan('sunken_temple', skip=('leg1_stands', 'hakkar_patrollers_first'))
+    rows, units = final_plan('sunken_temple', skip=('hakkar_patrollers_first', 'eranikus_sweep'))
+    base, base_units = final_plan('sunken_temple', skip=('leg1_stands', 'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     # 5. idempotent: a second run of the same file writes the same rows
@@ -8158,11 +8158,11 @@ def test_sunken_temple_jammalan_group2_stand():
     rows, units = final_plan('sunken_temple', skip=('jammalan_room_outside_in', 'jammalan_group6_rest',
                                                     'jammalan_group7w_first', 'jammalan_group5_west',
                                                     'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                    'hakkar_patrollers_first'))
+                                                    'hakkar_patrollers_first', 'eranikus_sweep'))
     base, base_units = final_plan('sunken_temple', skip=('jammalan_group2_stand', 'jammalan_room_outside_in',
                                                          'jammalan_group6_rest', 'jammalan_group7w_first',
                                                          'jammalan_group5_west', 'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                         'hakkar_patrollers_first'))
+                                                         'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     # 1. the two rows the migration writes and the unit rows of its pull
@@ -8277,11 +8277,11 @@ def test_sunken_temple_jammalan_groups45_stand():
     rows, units = final_plan('sunken_temple', skip=('jammalan_room_outside_in', 'jammalan_group6_rest',
                                                     'jammalan_group7w_first', 'jammalan_group5_west',
                                                     'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                    'hakkar_patrollers_first'))
+                                                    'hakkar_patrollers_first', 'eranikus_sweep'))
     base, base_units = final_plan('sunken_temple', skip=('jammalan_groups45_stand', 'jammalan_room_outside_in',
                                                          'jammalan_group6_rest', 'jammalan_group7w_first',
                                                          'jammalan_group5_west', 'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                         'hakkar_patrollers_first'))
+                                                         'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     # 1. the four rows the migration writes and the unit rows of its two pulls
@@ -8531,11 +8531,11 @@ def test_sunken_temple_jammalan_room_r5():
     text = open(ST5_MIG, encoding='utf-8').read()
     rows, units = final_plan('sunken_temple', skip=('jammalan_group6_rest', 'jammalan_group7w_first',
                                                     'jammalan_group5_west', 'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                    'hakkar_patrollers_first'))
+                                                    'hakkar_patrollers_first', 'eranikus_sweep'))
     base, base_units = final_plan('sunken_temple', skip=('jammalan_room_outside_in', 'jammalan_group6_rest',
                                                          'jammalan_group7w_first', 'jammalan_group5_west',
                                                          'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                         'hakkar_patrollers_first'))
+                                                         'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     # 1. the rows and unit rows the migration writes
@@ -8650,10 +8650,10 @@ def test_sunken_temple_jammalan_group6_rest():
     text = open(ST7_MIG, encoding='utf-8').read()
     rows, units = final_plan('sunken_temple', skip=('jammalan_group7w_first', 'jammalan_group5_west',
                                                     'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                    'hakkar_patrollers_first'))
+                                                    'hakkar_patrollers_first', 'eranikus_sweep'))
     base, base_units = final_plan('sunken_temple', skip=('jammalan_group6_rest', 'jammalan_group7w_first',
                                                          'jammalan_group5_west', 'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                         'hakkar_patrollers_first'))
+                                                         'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     # 1. the three rows the migration writes, every column, and the unit rows of the pull
@@ -8778,10 +8778,10 @@ def test_sunken_temple_jammalan_group7w_first():
         return [f'{os.path.basename(ST8_MIG)} is missing']
     text = open(ST8_MIG, encoding='utf-8').read()
     rows, units = final_plan('sunken_temple', skip=('jammalan_group5_west', 'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                    'hakkar_patrollers_first'))
+                                                    'hakkar_patrollers_first', 'eranikus_sweep'))
     base, base_units = final_plan('sunken_temple', skip=('jammalan_group7w_first', 'jammalan_group5_west',
                                                          'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                         'hakkar_patrollers_first'))
+                                                         'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     base_u = as_map(base_units)
@@ -8901,9 +8901,9 @@ def test_sunken_temple_jammalan_group5_west():
         return [f'{os.path.basename(ST9_MIG)} is missing']
     text = open(ST9_MIG, encoding='utf-8').read()
     rows, units = final_plan('sunken_temple', skip=('jammalan_group8_stand', 'jammalan_group4_rest',
-                                                    'hakkar_patrollers_first'))
+                                                    'hakkar_patrollers_first', 'eranikus_sweep'))
     base, base_units = final_plan('sunken_temple', skip=('jammalan_group5_west', 'jammalan_group8_stand', 'jammalan_group4_rest',
-                                                         'hakkar_patrollers_first'))
+                                                         'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     base_u = as_map(base_units)
@@ -9028,9 +9028,9 @@ def test_sunken_temple_jammalan_group8_stand():
     if not os.path.exists(ST10_MIG):
         return [f'{os.path.basename(ST10_MIG)} is missing']
     text = open(ST10_MIG, encoding='utf-8').read()
-    rows, units = final_plan('sunken_temple', skip=('jammalan_group4_rest', 'hakkar_patrollers_first'))
+    rows, units = final_plan('sunken_temple', skip=('jammalan_group4_rest', 'hakkar_patrollers_first', 'eranikus_sweep'))
     old, old_units = final_plan('sunken_temple', skip=('jammalan_group8_stand', 'jammalan_group4_rest',
-                                                      'hakkar_patrollers_first'))
+                                                      'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     old_u = as_map(old_units)
@@ -9178,8 +9178,8 @@ def test_sunken_temple_jammalan_group4_rest():
     if not os.path.exists(ST11_TACTICS):
         return [f'{os.path.basename(ST11_TACTICS)} is missing']
     text = open(ST11_MIG, encoding='utf-8').read()
-    rows, units = final_plan('sunken_temple', skip='hakkar_patrollers_first')
-    old, old_units = final_plan('sunken_temple', skip=('jammalan_group4_rest', 'hakkar_patrollers_first'))
+    rows, units = final_plan('sunken_temple', skip=('hakkar_patrollers_first', 'eranikus_sweep'))
+    old, old_units = final_plan('sunken_temple', skip=('jammalan_group4_rest', 'hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     old_u = as_map(old_units)
@@ -9363,8 +9363,8 @@ def test_sunken_temple_hakkar_patrollers_first():
     if not os.path.exists(ST9_1214_MIG):
         return [f'{os.path.basename(ST9_1214_MIG)} is missing']
     text = open(ST9_1214_MIG, encoding='utf-8').read()
-    rows, units = final_plan('sunken_temple')
-    old, old_units = final_plan('sunken_temple', skip='hakkar_patrollers_first')
+    rows, units = final_plan('sunken_temple', skip='eranikus_sweep')
+    old, old_units = final_plan('sunken_temple', skip=('hakkar_patrollers_first', 'eranikus_sweep'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_u = as_map(units)
     old_u = as_map(old_units)
@@ -9568,6 +9568,213 @@ def test_sunken_temple_hakkar_patrollers_first():
         m = re.search(r'the living (?:lane )?\S+ (\d+)', ident)
         if m is None or int(m.group(1)) not in allowed_guids:
             problems.append(f'plan_clearance brings an unexpected new error: {ident}')
+    return problems
+
+
+ST10_1215_MIG = os.path.join(ROOT, 'sql', 'world',
+                             '2026_12_15_11_tortoisebots_plan_sunken_temple_eranikus_sweep.sql')
+
+
+def test_sunken_temple_eranikus_sweep():
+    """Sunken Temple leg 7 after st-full4-2320: at the Shade of Eranikus's first pull (step 4327) the tank and three more
+    died (killers: Nightmare Wanderer 5283 x2, Nightmare Whelp 8319, the Shade); the core's Eranikus encounter zones into
+    combat every living DB spawn of 5277, 5280, 8319 and 5283 within 300 yd of him, and those spawns respawn after 7200 s
+    (creature.spawntimesecs), so the leg 1 and leg 2 dragonkin packs killed 4-6 h earlier were back. Leg 7 now sweeps the
+    ten pack spots with re-pull rows (the old points, radius and entries; flags 0; no unit rows: every spawn keeps its leg
+    1/2 row), walks back to the leg 7 path, then rests to the full lines at old leg 7 seq 23's point 77 yd north of the
+    Shade; the old approach, rest and boss rows move to seq 46-54. Only leg 7 seq 18 onward changes; the migration is
+    idempotent and the header's counts are the final plan's."""
+    problems = []
+    if not os.path.exists(ST10_1215_MIG):
+        return [f'{os.path.basename(ST10_1215_MIG)} is missing']
+    text = open(ST10_1215_MIG, encoding='utf-8').read()
+    rows, units = final_plan('sunken_temple')
+    old, old_units = final_plan('sunken_temple', skip='eranikus_sweep')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    got_u = as_map(units)
+    old_u = as_map(old_units)
+    point = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    same_xyz = lambda a, b: all(abs(float(a[c]) - float(b[c])) <= 0.001 for c in ('x', 'y', 'z'))
+    step_eq = lambda a, b: (a is not None and b is not None
+                            and {k: v for k, v in a.items() if k != 'seq'} == {k: v for k, v in b.items() if k != 'seq'})
+    SRC = [(2, 319), (2, 2), (2, 1), (2, 234), (1, 200), (1, 198), (1, 195), (1, 336), (1, 337), (1, 338)]
+    NEW = [18, 21, 22, 25, 29, 30, 33, 36, 37, 38]
+
+    # 1. the ten re-pulls: the source pull's point, radius and entries; flags 0; no unit row
+    for (leg, seq), new_seq in zip(SRC, NEW):
+        src = old.get((leg, seq))
+        row = rows.get((7, new_seq))
+        if src is None:
+            problems.append(f'the source row leg {leg} seq {seq} is missing')
+            continue
+        if row is None:
+            problems.append(f'leg 7 seq {new_seq} is missing')
+            continue
+        if src['kind'] != 'pull':
+            problems.append(f'the source row leg {leg} seq {seq} is {src["kind"]!r}, not a pull')
+        if row['kind'] != 'pull' or int(row['flags']) != 0:
+            problems.append(f'leg 7 seq {new_seq} is {row["kind"]!r} with flags {row["flags"]!r}, not a plain pull '
+                            f'(flags 0)')
+        if not same_xyz(row, src):
+            problems.append(f'leg 7 seq {new_seq} point {point(row)} is not its source leg {leg} seq {seq} '
+                            f'{point(src)}')
+        if abs(float(row['radius']) - float(src['radius'])) > 0.001:
+            problems.append(f'leg 7 seq {new_seq} radius {row["radius"]!r} is not its source leg {leg} seq {seq} '
+                            f'{src["radius"]!r}')
+        if row['entries'] != src['entries']:
+            problems.append(f'leg 7 seq {new_seq} entries {row["entries"]!r} are not its source leg {leg} seq {seq} '
+                            f'{src["entries"]!r}')
+        if any(k[0] == 7 and k[1] == new_seq for k in got_u):
+            problems.append(f'leg 7 seq {new_seq} owns a unit row although a re-pull clears with no unit rows')
+
+    # 2. the sweep moves lie on existing plan points, end on old leg 7 seq 17, and no move hop in leg 7 seq 17-54 is long
+    old_pts = [point(r) for r in old.values()]
+    sweep_moves = [s for s in range(18, 46) if rows[(7, s)]['kind'] == 'move']
+    for seq in sweep_moves:
+        p = point(rows[(7, seq)])
+        if not any(all(abs(a - b) <= 0.001 for a, b in zip(p, q)) for q in old_pts):
+            problems.append(f'sweep move leg 7 seq {seq} at {p} is not an existing plan point')
+    if (7, 45) not in rows or not same_xyz(rows[(7, 45)], old[(7, 17)]):
+        problems.append('leg 7 seq 45 is not old leg 7 seq 17\'s point')
+    moves = [(s, point(rows[(7, s)])) for s in range(17, 55) if rows[(7, s)]['kind'] == 'move']
+    hops = [(sa, sb, math.dist(a, b)) for (sa, a), (sb, b) in zip(moves, moves[1:])]
+    for sa, sb, d in hops:
+        if d > 50.5:
+            problems.append(f'leg 7 seq {sb} move is {d:.1f} yd from seq {sa} (want 50.5 or less)')
+    print(f'   sweep moves: {len(sweep_moves)}, max move hop {max((d for _, _, d in hops), default=0.0):.2f} yd')
+
+    # 3. old approach/rest/boss rows move to 46-54; the rest holds at old seq 23's point
+    for old_seq, new_seq in zip(range(18, 24), range(46, 52)):
+        if not step_eq(rows.get((7, new_seq)), old.get((7, old_seq))):
+            problems.append(f'leg 7 seq {new_seq} is not old leg 7 seq {old_seq}')
+    rest = rows.get((7, 52))
+    if rest is None:
+        problems.append('leg 7 seq 52 is missing')
+    else:
+        if rest['kind'] != 'rest' or int(rest['flags']) != 1048576:
+            problems.append(f'leg 7 seq 52 is {rest["kind"]!r} with flags {rest["flags"]!r}, not a rest to the full '
+                            f'lines (1048576)')
+        if not same_xyz(rest, old[(7, 23)]):
+            problems.append(f'leg 7 seq 52 at {point(rest)} is not old leg 7 seq 23 {point(old[(7, 23)])}')
+        if any(k[0] == 7 and k[1] == 52 for k in got_u):
+            problems.append('leg 7 seq 52 owns a unit row')
+    if not step_eq(rows.get((7, 53)), old.get((7, 24))):
+        problems.append('leg 7 seq 53 is not old leg 7 seq 24')
+    boss = rows.get((7, 54))
+    if not step_eq(boss, old.get((7, 25))):
+        problems.append('leg 7 seq 54 is not old leg 7 seq 25')
+    elif boss['kind'] != 'boss' or int(boss['entry']) != 5709:
+        problems.append(f'leg 7 seq 54 is {boss["kind"]!r} entry {boss["entry"]!r}, not the boss 5709')
+    nb = [dict(u) for k, u in sorted(got_u.items()) if k[0] == 7 and k[1] == 54]
+    ob = [dict(u) for k, u in sorted(old_u.items()) if k[0] == 7 and k[1] == 25]
+    if len(nb) != 1 or len(ob) != 1:
+        problems.append(f'leg 7 seq 54 owns {len(nb)} unit rows and old leg 7 seq 25 owns {len(ob)}, not 1 each')
+    else:
+        nb[0]['seq'] = ob[0]['seq']
+        if nb[0] != ob[0]:
+            problems.append(f'leg 7 seq 54 unit row {nb[0]} is not old leg 7 seq 25\'s {ob[0]}')
+
+    # 4. every other step and unit row equals old
+    changed = {(7, s) for s in range(18, 55)}
+    for key in sorted(set(rows) | set(old)):
+        if key in changed:
+            continue
+        if rows.get(key) != old.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed although the migration writes only leg 7 seq 18-54')
+    for key in sorted(set(got_u) | set(old_u)):
+        if (key[0], key[1]) in changed:
+            continue
+        if got_u.get(key) != old_u.get(key):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} changed although the migration writes only '
+                            f'leg 7 seq 18-54')
+
+    # 5. every 5277/5280/8319/5283 spawn within 300 yd of the Shade is swept by a re-pull or already a unit row
+    spawns, _paths = P.read_spawns(109)
+    by_guid = {int(s['guid']): s for s in spawns}
+    shade = by_guid.get(20039842)
+    if shade is None:
+        problems.append('the Shade spawn 20039842 is missing from spawns-map109.tsv')
+    else:
+        def unit_spawns(leg, seq):
+            out = set()
+            for k, u in got_u.items():
+                if k[0] != leg or k[1] != seq:
+                    continue
+                for sp in spawns:
+                    if int(sp['entry']) == int(u['entry']) and math.dist(point(sp), point(u)) <= 5.0:
+                        out.add(int(sp['guid']))
+            return out
+        us_6_153 = unit_spawns(6, 153)
+        us_7_10 = unit_spawns(7, 10)
+        us_2_406 = unit_spawns(2, 406)
+        us_2_407 = unit_spawns(2, 407)
+        repulls = [(s, rows[(7, s)]) for s in range(18, 39) if rows[(7, s)]['kind'] == 'pull']
+        got_counts = {'repull': 0, 'leg6_153': 0, 'leg7_10': 0, 'leg2_406': 0, 'leg2_407': 0}
+        leftover = []
+        farthest = (0.0, None)
+        for sp in spawns:
+            if int(sp['entry']) not in (5277, 5280, 8319, 5283):
+                continue
+            d_shade = math.dist(point(sp), point(shade))
+            if d_shade > 300.0:
+                continue
+            p = point(sp)
+            if any(math.dist(p, point(r)) <= float(r['radius']) + 3.0 for _s, r in repulls):
+                got_counts['repull'] += 1
+                if d_shade > farthest[0]:
+                    farthest = (d_shade, int(sp['guid']))
+                continue
+            g = int(sp['guid'])
+            if g in us_6_153:
+                got_counts['leg6_153'] += 1
+            elif g in us_7_10:
+                got_counts['leg7_10'] += 1
+            elif g in us_2_406:
+                got_counts['leg2_406'] += 1
+            elif g in us_2_407:
+                got_counts['leg2_407'] += 1
+            else:
+                leftover.append((g, int(sp['entry']), round(d_shade, 1)))
+        print(f'   spawns within 300 yd of the Shade: re-pulled {got_counts["repull"]}, leg 6 seq 153 '
+              f'{got_counts["leg6_153"]}, leg 7 seq 10 {got_counts["leg7_10"]}, leg 2 seq 406 {got_counts["leg2_406"]}, '
+              f'leg 2 seq 407 {got_counts["leg2_407"]}')
+        print(f'   farthest re-pulled spawn: guid {farthest[1]} at {farthest[0]:.1f} yd from the Shade')
+        if got_counts != {'repull': 40, 'leg6_153': 6, 'leg7_10': 6, 'leg2_406': 5, 'leg2_407': 7}:
+            problems.append(f'the spawn breakdown is {got_counts}, not 40 / 6 / 6 / 5 / 7')
+        if leftover:
+            problems.append(f'spawns within 300 yd of the Shade neither re-pulled nor a unit row: {leftover}')
+
+    # 6. idempotent, the counts, every string fits 255 chars, and the count line is the final plan's
+    again, again_units = apply_migration(rows, units, text, 'sunken_temple', source=os.path.basename(ST10_1215_MIG))
+    if again != rows or as_map(again_units) != got_u:
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    if want != (8, 4357, 101, 342):
+        problems.append(f'the plan is {want[0]} legs, {want[1]} steps, {want[2]} pull groups, {want[3]} unit rows, '
+                        f'not (8, 4357, 101, 342)')
+    counts_re = re.search(r'^-- sunken_temple: map 109, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows',
+                          text, re.M)
+    if not counts_re:
+        problems.append('the header line "-- sunken_temple: map 109, N legs, N steps, N pull groups, N unit rows" is '
+                        'missing')
+    elif tuple(int(g) for g in counts_re.groups()) != want:
+        problems.append(f'the header counts {counts_re.groups()} do not match the plan {want}')
+    if '4357 steps, 101 pull groups, 342 unit rows' not in text:
+        problems.append('the file\'s count line does not say "4357 steps, 101 pull groups, 342 unit rows"')
+    strings = [m.group(1).replace("''", "'") for m in re.finditer(r"'((?:[^']|'')*)'", text)]
+    longest = max((len(s) for s in strings), default=0)
+    print(f'   longest string in the migration: {longest} chars')
+    if longest > 255:
+        problems.append(f'a string in the migration is {longest} characters (want 255 or less)')
+
+    # 7. plan clearance: the rest row, the approach moves 46-53 and the boss row must be clear; the re-pull and sweep
+    #    neighbours stay listed, never waived
+    clear = PC.clearance_errors(rows, units, 109, scope=PC.scope_rows((7, 17, 54)))
+    print(f'   plan_clearance leg 7 seq 17-54: {clear}')
+    for e in clear:
+        m = re.search(r'leg 7 seq (\d+)', e)
+        if m is not None and 46 <= int(m.group(1)) <= 54:
+            problems.append(f'plan_clearance names the rest, approach or boss row: {e}')
     return problems
 
 
@@ -9849,6 +10056,11 @@ def main():
     bad += bool(problems)
     problems = test_sunken_temple_hakkar_patrollers_first()
     print('sunken_temple hakkar patrollers first:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_sunken_temple_eranikus_sweep()
+    print('sunken_temple eranikus sweep:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
