@@ -304,22 +304,74 @@ func plural(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
+// appendView3DAura merges one aura into a unit's list by spell id: duplicate casters' rows become one with the stacks
+// adding up and the longest time left. An absent stacks field (0) means one stack.
+func appendView3DAura(list []model.View3DAura, a model.View3DAura) []model.View3DAura {
+	if a.ID != 0 {
+		for i := range list {
+			if list[i].ID != a.ID {
+				continue
+			}
+			stacks, add := list[i].Stacks, a.Stacks
+			if stacks == 0 {
+				stacks = 1
+			}
+			if add == 0 {
+				add = 1
+			}
+			list[i].Stacks = stacks + add
+			if a.LeftMS > list[i].LeftMS {
+				list[i].LeftMS = a.LeftMS
+			}
+			if list[i].Name == "" {
+				list[i].Name = a.Name
+			}
+			if list[i].Dispel == "" {
+				list[i].Dispel = a.Dispel
+			}
+			list[i].Debuff = list[i].Debuff || a.Debuff
+			return list
+		}
+	}
+	return append(list, a)
+}
+
+func mergeView3DAuras(list []model.View3DAura) []model.View3DAura {
+	if len(list) < 2 {
+		return list
+	}
+	out := make([]model.View3DAura, 0, len(list))
+	for _, a := range list {
+		out = appendView3DAura(out, a)
+	}
+	return out
+}
+
 // applyView3DCommanderData adds what only the commander report knows: each
 // followed bot's newest action and cast, and the hostile units around a
 // followed party. Positions and health of bots still come from the roster; a
 // mob's Z is the lead's, because the commander report carries no height.
 func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersView) {
-	if frame.State != "live" || len(view.Commanders) == 0 {
+	if frame.State != "live" {
 		return
 	}
+	nowMS := time.Now().UnixMilli()
 	bots := make(map[uint32]model.CommanderBot)
+	commanders := make(map[string]bool)
 	ownerClass := make(map[string]string)
-	for _, u := range frame.Units {
-		if u.Class != "" {
-			ownerClass[u.ID] = u.Class
+	for i := range frame.Units {
+		frame.Units[i].Auras = mergeView3DAuras(frame.Units[i].Auras)
+		if frame.Units[i].Class != "" {
+			ownerClass[frame.Units[i].ID] = frame.Units[i].Class
 		}
 	}
+	if len(view.Commanders) == 0 {
+		return
+	}
 	for _, binding := range view.Commanders {
+		if binding.CommanderGUID != 0 {
+			commanders[strconv.FormatUint(uint64(binding.CommanderGUID), 10)] = true
+		}
 		for _, bot := range binding.Bots {
 			bots[bot.GUID] = bot
 			if bot.Class != "" {
@@ -335,6 +387,9 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 		}
 		guid := uint32(id)
 		inFrame[guid] = true
+		if commanders[frame.Units[i].ID] {
+			frame.Units[i].Role = ""
+		}
 		bot, ok := bots[guid]
 		if !ok {
 			continue
@@ -349,14 +404,23 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 			if target == "" {
 				target = bot.Target
 			}
+			left := bot.CastLeftMS
+			if bot.CastEndMS > 0 {
+				if ms := bot.CastEndMS - nowMS; ms > 0 {
+					left = uint32(ms)
+				} else {
+					left = 0
+				}
+			}
 			frame.Units[i].Cast = bot.Cast
-			frame.Units[i].CastInfo = &model.View3DCast{Name: bot.Cast, Target: target}
+			frame.Units[i].CastInfo = &model.View3DCast{ID: bot.CastID, Name: bot.Cast, LeftMS: left,
+				TotalMS: bot.CastTotalMS, Target: target, EndMS: bot.CastEndMS, Channel: bot.Channel == 1}
 		}
 		if role := view3DRole(bot.Role); role != "" {
 			frame.Units[i].Role = role
 		}
 		for _, a := range bot.Debuffs {
-			frame.Units[i].Auras = append(frame.Units[i].Auras, view3DAura(a, true))
+			frame.Units[i].Auras = appendView3DAura(frame.Units[i].Auras, view3DAura(a, true))
 		}
 	}
 
@@ -368,7 +432,6 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 	if len(frame.Units) > 0 {
 		focusX, focusY = frame.Units[0].X, frame.Units[0].Y
 	}
-	nowMS := time.Now().UnixMilli()
 	var mobs []nearby
 	for _, binding := range view.Commanders {
 		// The mobs stand around the binding's lead (MobsMap is the lead's map): a lead on another map than the frame
@@ -409,14 +472,18 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 			if mob.Z != nil {
 				z, zApprox = *mob.Z, false
 			}
+			hp, maxHP := mob.HP, uint32(100)
+			if mob.CurHP != nil && mob.MaxHP != nil {
+				hp, maxHP = *mob.CurHP, *mob.MaxHP
+			}
 			unit := model.View3DUnit{
 				ID: mob.ID, Name: mob.Name, Kind: kind, Level: mob.Level,
-				X: mob.X, Y: mob.Y, Z: z, HP: mob.HP, MaxHP: 100,
+				X: mob.X, Y: mob.Y, Z: z, HP: hp, MaxHP: maxHP,
 				Target: mob.Victim, Action: mob.Cast, Dead: strings.Contains(mob.Flags, "d"),
 				Rank: view3DRank(mob.Rank), Shape: mob.Shape, ZApprox: zApprox,
 			}
 			for _, a := range mob.Auras {
-				unit.Auras = append(unit.Auras, view3DAura(a, false))
+				unit.Auras = appendView3DAura(unit.Auras, view3DAura(a, false))
 			}
 			if mob.O != nil {
 				unit.Facing = *mob.O

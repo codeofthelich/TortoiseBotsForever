@@ -345,14 +345,12 @@ func view3DMetersFromEvents(frame *model.View3DFrame, windowS uint32) ([]model.V
 	var out []model.View3DMeterUnit
 	for id, i := range party {
 		d, h := dmg[id], heal[id]
-		if d == 0 && h == 0 {
-			continue
-		}
 		u := frame.Units[i]
 		out = append(out, model.View3DMeterUnit{ID: id, Name: u.Name, Class: u.Class, Role: u.Role,
 			DPS: d / float64(windowS), HPS: h / float64(windowS)})
 		frame.Units[i].DPS, frame.Units[i].HPS = d/float64(windowS), h/float64(windowS)
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, windowS
 }
 
@@ -404,6 +402,26 @@ func view3DFightMeter(frame *model.View3DFrame, tot combat.LiveTotals, members m
 	}
 	byID := make(map[string]*acc)
 	var order []string
+	for _, u := range frame.Units {
+		if !members[u.ID] {
+			continue
+		}
+		if _, ok := byID[u.ID]; !ok {
+			byID[u.ID] = &acc{}
+			order = append(order, u.ID)
+		}
+	}
+	var rest []string
+	for id, ok := range members {
+		if ok && byID[id] == nil {
+			rest = append(rest, id)
+		}
+	}
+	sort.Strings(rest)
+	for _, id := range rest {
+		byID[id] = &acc{}
+		order = append(order, id)
+	}
 	for _, t := range tot.Units {
 		id := t.ID
 		if owner, ok := petOwner[id]; ok {
@@ -438,7 +456,12 @@ func view3DFightMeter(frame *model.View3DFrame, tot combat.LiveTotals, members m
 		}
 		m.Units = append(m.Units, row)
 	}
-	sort.SliceStable(m.Units, func(i, j int) bool { return m.Units[i].Damage > m.Units[j].Damage })
+	sort.SliceStable(m.Units, func(i, j int) bool {
+		if m.Units[i].Damage != m.Units[j].Damage {
+			return m.Units[i].Damage > m.Units[j].Damage
+		}
+		return m.Units[i].ID < m.Units[j].ID
+	})
 	return m
 }
 
@@ -490,15 +513,15 @@ func resolveView3DHitSides(ev *model.View3DEvent, members map[string]bool, hosti
 	ev.Src, ev.Dst = fix(ev.Src), fix(ev.Dst)
 }
 
-// view3DRole maps the module's role words onto the component's three.
+// view3DRole maps the module's role words onto the component's three; an unknown word stays unknown.
 func view3DRole(role string) string {
 	switch role {
 	case "tank":
 		return "tank"
 	case "healer", "heal":
 		return "heal"
-	case "":
-		return ""
+	case "dps":
+		return "dps"
 	}
-	return "dps"
+	return ""
 }

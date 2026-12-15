@@ -597,6 +597,40 @@ static void TestNoteBossOutsideFightIgnored()
     CHECK(Contains(p[0], "\"boss_name\":\"\""));
 }
 
+static std::string EndedPayload(Book& b, Seq& seq, uint32_t endMs);
+
+static void TestPackLeadNamesTrashFight()
+{
+    // A trash pull has no boss entry: its lead mob names the fight, and an engaged boss picked later replaces the name.
+    Book b;
+    b.SetMembers(Trio());
+    b.Start(0, 1700000000, FightContext{}, 1);
+    b.NotePackLead("Son of Arugal");
+    CHECK(b.Context().bossEntry == 0 && b.Context().bossName == "Son of Arugal");
+    Seq seq;
+    std::string const p = EndedPayload(b, seq, 6000);
+    CHECK(Contains(p, "\"boss\":0"));
+    CHECK(Contains(p, "\"boss_name\":\"Son of Arugal\""));
+
+    Book named;
+    named.SetMembers(Trio());
+    named.Start(0, 1700000000, FightContext{}, 1);
+    named.NotePackLead("Son of Arugal");
+    named.NoteBoss(14834, "Hakkar");
+    CHECK(named.Context().bossEntry == 14834 && named.Context().bossName == "Hakkar");
+    Seq seq2;
+    std::string const p2 = EndedPayload(named, seq2, 6000);
+    CHECK(Contains(p2, "\"boss\":14834") && Contains(p2, "\"boss_name\":\"Hakkar\""));
+
+    Book outside;
+    outside.SetMembers(Trio());
+    outside.NotePackLead("Idle Boss");
+    outside.Start(0, 1700000000, FightContext{}, 1);
+    Seq seq3;
+    std::string const p3 = EndedPayload(outside, seq3, 6000);
+    CHECK(Contains(p3, "\"boss_name\":\"\""));
+}
+
 static void TestNoteBossKeepsRunBoss()
 {
     FightContext ctx;
@@ -1819,6 +1853,7 @@ int main()
     TestTurtleHealSpell();
     TestNoteBossOutsideFightIgnored();
     TestNoteBossKeepsRunBoss();
+    TestPackLeadNamesTrashFight();
     TestAdoptBossKillAfterMoveStart();
     TestTrashFightOnBossStepStaysUnnamed();
     TestDataPickOnMoveStartIsKill();

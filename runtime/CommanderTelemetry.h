@@ -191,9 +191,30 @@ struct AuraRead
     bool hostileCaster = false; // the caster is a creature or a player outside the bot's own group
 };
 
+// Adds one aura of a spell to a selector's list: an id already present merges into that row (the stacks add up and the
+// longest time left wins), so a debuff or buff applied by several casters is one row. False when the id is new.
+inline bool MergeAura(std::vector<AuraInfo>& out, AuraInfo const& aura)
+{
+    for (AuraInfo& cur : out)
+        if (cur.id == aura.id)
+        {
+            uint64_t const total = uint64_t(cur.stacks ? cur.stacks : 1) + uint64_t(aura.stacks ? aura.stacks : 1);
+            cur.stacks = total > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32_t(total);
+            if (aura.leftMs > cur.leftMs)
+                cur.leftMs = aura.leftMs;
+            if (!cur.dispelType)
+                cur.dispelType = aura.dispelType;
+            cur.spreading = cur.spreading || aura.spreading;
+            if (cur.name.empty())
+                cur.name = aura.name;
+            return true;
+        }
+    return false;
+}
+
 // A boss's own auras for its overlay row: the positive ones (buffs, forms) before the negative ones, so a stack of debuffs a
 // player put on the boss cannot fill the cap and hide the phase buffs; holder map order inside each group, passive and
-// deleted holders skipped, at most max.
+// deleted holders skipped, one row per spell id (stacks add, longest time left), at most max.
 inline std::vector<AuraInfo> SelectUnitAuras(std::vector<AuraRead> const& reads, size_t max = kMaxMobAuras)
 {
     std::vector<AuraInfo> out;
@@ -203,6 +224,8 @@ inline std::vector<AuraInfo> SelectUnitAuras(std::vector<AuraRead> const& reads,
         for (AuraRead const& r : reads)
         {
             if (r.aura.id == 0 || r.passive || r.negative != negative)
+                continue;
+            if (MergeAura(out, r.aura))
                 continue;
             if (out.size() >= max)
                 return out;
@@ -219,7 +242,8 @@ inline std::vector<AuraInfo> SelectBotDebuffs(std::vector<AuraRead> const& reads
     std::vector<AuraInfo> out;
     for (AuraRead const& r : reads)
         if (r.aura.id != 0 && !r.passive && r.negative && r.hostileCaster)
-            out.push_back(r.aura);
+            if (!MergeAura(out, r.aura))
+                out.push_back(r.aura);
     std::stable_sort(out.begin(), out.end(), [](AuraInfo const& a, AuraInfo const& b)
     {
         bool const da = a.dispelType != 0, db = b.dispelType != 0;
@@ -388,6 +412,8 @@ struct MobInfo
     uint32_t entry = 0;
     std::string name;
     uint32_t hpPct = 0;
+    uint32_t hp = 0;       // current health
+    uint32_t maxHp = 0;    // maximum health
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
@@ -653,6 +679,10 @@ struct BotExtra
     std::string action;     // the engine's newest action verdict name
     char result = '-';      // O ok, F failed, I impossible, U useless, P prereq, V vetoed, - none
     std::string cast;       // spell being cast or channelled, empty = none
+    uint32_t castId = 0;    // the spell being cast or channelled, 0 = none
+    uint32_t castLeftMs = 0;  // time left of that cast (or of the channel) when the report was read
+    uint32_t castTotalMs = 0; // the cast's own time, or the channel's duration
+    bool castChannel = false;
     char cc = 0;            // CcKind
     char rest = 0;          // 'd' drinking, 'e' eating, 0 neither
     bool moving = false;
@@ -871,8 +901,10 @@ inline void AppendMobJson(std::ostringstream& ss, MobInfo const& m, bool overlay
 {
     ss << "{\"id\":\"" << m.id << "\",\"entry\":" << m.entry
        << ",\"name\":\"" << JsonEscape(Clip(m.name, kMaxMobName)) << "\""
-       << ",\"hp\":" << m.hpPct
-       << ",\"x\":" << m.x << ",\"y\":" << m.y << ",\"z\":" << m.z;
+       << ",\"hp\":" << m.hpPct;
+    if (m.maxHp)
+        ss << ",\"mhp\":" << m.maxHp << ",\"chp\":" << m.hp;
+    ss << ",\"x\":" << m.x << ",\"y\":" << m.y << ",\"z\":" << m.z;
     if (m.victim)
         ss << ",\"victim\":\"" << m.victim << "\"";
     ss << ",\"reaction\":\"" << (m.reaction == 'n' || m.reaction == 'f' ? m.reaction : 'h') << "\"";
@@ -1038,6 +1070,10 @@ inline std::string BuildPayloadOf(int protocolVersion, uint64_t session, uint64_
                 if (!x.cast.empty())
                 {
                     ss << ",\"cast\":\"" << JsonEscape(Clip(x.cast, kMaxCastName)) << "\"";
+                    if (x.castId)
+                        ss << ",\"cid\":" << x.castId << ",\"cleft\":" << x.castLeftMs << ",\"ctot\":" << x.castTotalMs;
+                    if (x.castChannel)
+                        ss << ",\"ch\":1";
                     if (x.castTarget)
                         ss << ",\"ctgt\":\"" << x.castTarget << "\"";
                 }

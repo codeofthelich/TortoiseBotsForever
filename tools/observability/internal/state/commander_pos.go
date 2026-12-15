@@ -84,6 +84,10 @@ func (s *Store) ApplyCommanderPos(p *model.CommanderPosPayload) (model.Commander
 		}
 		pm := mobs[idx]
 		nm[k].X, nm[k].Y, nm[k].HP, nm[k].Victim = pm.X, pm.Y, pm.HP, pm.V
+		if nm[k].MaxHP != nil {
+			cur := uint32(uint64(*nm[k].MaxHP) * uint64(pm.HP) / 100)
+			nm[k].CurHP = &cur
+		}
 		if pm.Z != nil {
 			z := *pm.Z
 			nm[k].Z = &z

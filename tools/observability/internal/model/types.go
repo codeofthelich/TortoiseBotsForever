@@ -676,8 +676,8 @@ type View3DUnit struct {
 	// field); CastInfo repeats it with what a cast bar needs.
 	Cast     string      `json:"cast,omitempty"`
 	CastInfo *View3DCast `json:"cast_info,omitempty"`
-	// Role is the party slot's role (tank, heal, dps) when the module knows it.
-	Role string `json:"role,omitempty"`
+	// Role is the party slot's role (tank, heal, dps) when the module knows it; "" is explicitly unknown.
+	Role string `json:"role"`
 	// Rank is a creature's rank: boss, elite or rare; empty for an ordinary unit.
 	Rank string `json:"rank,omitempty"`
 	// Auras are the buffs and debuffs the module reports for the unit (a
@@ -1089,7 +1089,9 @@ type CommanderMob struct {
 	ID       string   `json:"id"`
 	Entry    uint32   `json:"entry"`
 	Name     string   `json:"name"`
-	HP       uint32   `json:"hp"` // percent
+	HP       uint32   `json:"hp"`            // percent
+	MaxHP    *uint32  `json:"mhp,omitempty"` // real maximum health when the module reports it
+	CurHP    *uint32  `json:"chp,omitempty"` // real current health when the module reports it
 	X        float64  `json:"x"`
 	Y        float64  `json:"y"`
 	Z        *float64 `json:"z,omitempty"`      // real height when the module reports it; nil falls back to the guessed height
@@ -1170,15 +1172,20 @@ type CommanderBot struct {
 	Target    string  `json:"target,omitempty"` // guid of its target, absent when it has none
 
 	// Activity, from a newer module (all absent from an older one).
-	State      string `json:"st,omitempty"`   // the AI's state: c combat, n non-combat, d dead, r reaction
-	Action     string `json:"act,omitempty"`  // the engine's newest action name
-	Result     string `json:"res,omitempty"`  // that action's verdict: O ok, F failed, I impossible, U useless, P prereq, V vetoed, - none
-	Cast       string `json:"cast,omitempty"` // the spell it is casting right now
-	CastTarget string `json:"ctgt,omitempty"` // guid (decimal string) of the unit that spell is aimed at: a healer's heal target, a caster's crowd-controlled mob
-	CC         string `json:"cc,omitempty"`   // s stunned, c confused, f fleeing, r rooted; empty: free
-	Rest       string `json:"rest,omitempty"` // d drinking, e eating
-	Moving     bool   `json:"mv,omitempty"`
-	TargetName string `json:"tname,omitempty"` // name of its target
+	State       string `json:"st,omitempty"`      // the AI's state: c combat, n non-combat, d dead, r reaction
+	Action      string `json:"act,omitempty"`     // the engine's newest action name
+	Result      string `json:"res,omitempty"`     // that action's verdict: O ok, F failed, I impossible, U useless, P prereq, V vetoed, - none
+	Cast        string `json:"cast,omitempty"`    // the spell it is casting right now
+	CastID      uint32 `json:"cid,omitempty"`     // the spell being cast or channelled
+	CastLeftMS  uint32 `json:"cleft,omitempty"`   // time left of that cast (or channel) when the module read it, ms
+	CastTotalMS uint32 `json:"ctot,omitempty"`    // the cast's own time, or the channel's duration, ms
+	CastTarget  string `json:"ctgt,omitempty"`    // guid (decimal string) of the unit that spell is aimed at: a healer's heal target, a caster's crowd-controlled mob
+	Channel     int    `json:"ch,omitempty"`      // 1 when the spell is channelled
+	CastEndMS   int64  `json:"cend_ms,omitempty"` // when the cast ends, unix ms, filled by the daemon from the report's ts and the time left
+	CC          string `json:"cc,omitempty"`      // s stunned, c confused, f fleeing, r rooted; empty: free
+	Rest        string `json:"rest,omitempty"`    // d drinking, e eating
+	Moving      bool   `json:"mv,omitempty"`
+	TargetName  string `json:"tname,omitempty"` // name of its target
 	// Raid, from a module that reports it (both absent from a party bot or an older module).
 	Sub  *int `json:"sub,omitempty"`  // the raid subgroup 0-7
 	Away bool `json:"away,omitempty"` // off the run's gather rule or the plan's map

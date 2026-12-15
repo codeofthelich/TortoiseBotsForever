@@ -191,3 +191,22 @@ func TestPosMergesFacing(t *testing.T) {
 		t.Fatalf("a facing/height of 0 was dropped: %+v", m)
 	}
 }
+
+// The position report's percent keeps a mob's real current health in step with its reported maximum.
+func TestPosUpdatesMobRealHealth(t *testing.T) {
+	s := newTestStore(newClock())
+	report := posCommanders(5, 5000)
+	maxHP, curHP := uint32(120000), uint32(108000)
+	report.Commanders[0].Mobs[0].MaxHP, report.Commanders[0].Mobs[0].CurHP = &maxHP, &curHP
+	if !s.ApplyCommanders(report) {
+		t.Fatal("COMMANDERS refused")
+	}
+	if _, ok := s.ApplyCommanderPos(posPayload(5, 6000)); !ok {
+		t.Fatal("pos refused")
+	}
+	// posPayload reports 50% health.
+	m := s.Commanders().Commanders[0].Mobs[0]
+	if m.HP != 50 || m.MaxHP == nil || *m.MaxHP != 120000 || m.CurHP == nil || *m.CurHP != 60000 {
+		t.Fatalf("mob real health not updated from percent: %+v", m)
+	}
+}

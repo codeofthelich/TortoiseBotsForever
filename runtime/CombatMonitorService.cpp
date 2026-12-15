@@ -224,6 +224,17 @@ void CombatMonitorService::AdoptBoss(uint32_t groupId, uint32_t entry, char cons
     it->second.AdoptBoss(entry, name);
 }
 
+void CombatMonitorService::NotePackLead(uint32_t groupId, char const* name)
+{
+    if (!Enabled() || groupId == 0 || !name)
+        return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto const it = m_books.find(groupId);
+    if (it == m_books.end())
+        return;
+    it->second.NotePackLead(name);
+}
+
 void CombatMonitorService::NoteBossGuid(uint32_t groupId, uint64_t guid)
 {
     if (!Enabled() || groupId == 0 || guid == 0)

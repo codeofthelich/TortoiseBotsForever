@@ -66,6 +66,36 @@ func TestView3DFrameFiltersAndFocus(t *testing.T) {
 	}
 }
 
+// Roles reach the frame from the roster; a real player (the bound commander) has no role and says so explicitly,
+// and an unknown role word is not guessed into dps.
+func TestView3DFrameRoles(t *testing.T) {
+	c := newClock()
+	s := newTestStore(c)
+	player := view3dBot(1, "Player", 70, 0, 0, 0)
+	player.Player, player.Role = true, "tank"
+	tank := view3dBot(2, "Tank", 70, 0, 1, 0)
+	tank.Role = "tank"
+	healer := view3dBot(3, "Healer", 70, 0, 2, 0)
+	healer.Role = "healer"
+	dps := view3dBot(4, "Dps", 70, 0, 3, 0)
+	dps.Role = "dps"
+	unknown := view3dBot(5, "Unknown", 70, 0, 4, 0)
+	unknown.Role = "warrior"
+	publishRoster(s, 1, player, tank, healer, dps, unknown)
+	frame := s.View3DFrame(70, 0, 1, MaxView3DUnits)
+	byID := map[string]model.View3DUnit{}
+	for _, u := range frame.Units {
+		byID[u.ID] = u
+	}
+	if byID["1"].Role != "" || byID["2"].Role != "tank" || byID["3"].Role != "heal" || byID["4"].Role != "dps" || byID["5"].Role != "" {
+		t.Fatalf("roles = %q %q %q %q %q", byID["1"].Role, byID["2"].Role, byID["3"].Role, byID["4"].Role, byID["5"].Role)
+	}
+	out, err := json.Marshal(byID["1"])
+	if err != nil || !strings.Contains(string(out), `"role":""`) {
+		t.Fatalf("an unknown role must be an explicit empty string: %s (%v)", out, err)
+	}
+}
+
 func TestView3DFrameNearestCap(t *testing.T) {
 	c := newClock()
 	s := newTestStore(c)

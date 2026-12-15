@@ -268,9 +268,9 @@ CM::FightContext ContextOf(Player* lead)
     {
         if (step->kind == ai::PlanStepKind::Boss)
         {
-            ctx.bossEntry = step->entry;
+            ctx.planBossEntry = step->entry;
             if (CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(step->entry))
-                ctx.bossName = info->Name;
+                ctx.planBossName = info->Name;
         }
         ctx.planned = step->entries;
     }
@@ -283,15 +283,18 @@ CM::FightContext ContextOf(Player* lead)
 void PickBoss(Feed& feed, uint32 book, Player* lead, std::vector<Unit*> const& engaged, CM::FightContext const& ctx)
 {
     CombatMonitorService& service = CombatMonitorService::Instance();
-    if (ctx.bossEntry)
+    uint32_t const planned = ctx.planBossEntry ? ctx.planBossEntry : ctx.bossEntry;
+    std::string const& plannedName = ctx.planBossEntry ? ctx.planBossName : ctx.bossName;
+    if (planned)
         for (Unit* unit : engaged)
         {
             Creature* creature = unit ? unit->ToCreature() : nullptr;
             if (!creature)
                 continue;
-            if (creature->GetEntry() != ctx.bossEntry && ScriptChangedFrom(creature) != ctx.bossEntry)
+            if (creature->GetEntry() != planned && ScriptChangedFrom(creature) != planned)
                 continue;
-            service.AdoptBoss(book, ctx.bossEntry, ctx.bossName.c_str());
+            std::string const& name = plannedName.empty() ? creature->GetName() : plannedName;
+            service.AdoptBoss(book, planned, name.c_str());
             feed.boss = creature->GetGUID();
             service.NoteBossGuid(book, GuidKey(feed.boss));
             return;
@@ -299,26 +302,40 @@ void PickBoss(Feed& feed, uint32 book, Player* lead, std::vector<Unit*> const& e
     uint32 const mapId = lead->GetMapId();
     std::vector<BoundFight::BossCandidate> candidates;
     std::vector<ObjectGuid> guids;
+    Creature* packLead = nullptr;
+    uint32 packLeadMax = 0;
     for (Unit* unit : engaged)
     {
         Creature* creature = unit ? unit->ToCreature() : nullptr;
-        if (!creature || RankOfUnit(mapId, creature) != P::Rank::Boss)
+        if (!creature || lead->IsFriendlyTo(creature))
+            continue;
+        uint32 const maxHealth = uint32(creature->GetMaxHealth());
+        if (!packLead || maxHealth > packLeadMax)
+        {
+            packLead = creature;
+            packLeadMax = maxHealth;
+        }
+        if (RankOfUnit(mapId, creature) != P::Rank::Boss)
             continue;
         BoundFight::BossCandidate candidate;
         candidate.entry = creature->GetEntry();
         candidate.guid = GuidKey(creature->GetGUID());
         candidate.name = creature->GetName();
-        candidate.maxHealth = uint32(creature->GetMaxHealth());
+        candidate.maxHealth = maxHealth;
         candidate.boss = true;
         candidates.push_back(std::move(candidate));
         guids.push_back(creature->GetGUID());
     }
     int const picked = BoundFight::PickBoss(candidates);
-    if (picked < 0)
+    if (picked >= 0)
+    {
+        service.NoteBoss(book, candidates[size_t(picked)].entry, candidates[size_t(picked)].name.c_str(),
+                         candidates[size_t(picked)].guid);
+        feed.boss = guids[size_t(picked)];
         return;
-    service.NoteBoss(book, candidates[size_t(picked)].entry, candidates[size_t(picked)].name.c_str(),
-                     candidates[size_t(picked)].guid);
-    feed.boss = guids[size_t(picked)];
+    }
+    if (packLead)
+        service.NotePackLead(book, packLead->GetName().c_str());
 }
 
 // The boss's state for the fight's outcome (an evade ends it with him alive and home) and, with the timeline on, his health and victim.
@@ -403,7 +420,7 @@ bool SampleCard(C::CardView const& card, uint32 nowMs)
     focusCandidates.reserve(engaged.size());
     for (Unit* unit : engaged)
         focusCandidates.push_back({ unit->GetEntry(), uint32(unit->GetMaxHealth()) });
-    int const focus = P::PickFocus(focusCandidates, ctx.bossEntry);
+    int const focus = P::PickFocus(focusCandidates, ctx.planBossEntry ? ctx.planBossEntry : ctx.bossEntry);
     if (focus >= 0)
         for (AuraNow const& aura : AppliedAuras(engaged[size_t(focus)]))
         {

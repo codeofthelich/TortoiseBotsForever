@@ -221,6 +221,9 @@ struct FightContext
     uint32_t step = 0;
     uint32_t bossEntry = 0;
     std::string bossName;
+    // The run's planned boss at the fight's start: adopted only when his unit is among the engaged units.
+    uint32_t planBossEntry = 0;
+    std::string planBossName;
     // The boss's phase: 1 when the fight's boss is picked, +1 for every entry change of his unit the monitor sees
     // (Thekal's 14599 -> 14509). bossPhaseEntry: the entry he reads now (= bossEntry in phase 1).
     uint32_t bossPhase = 0;
@@ -875,6 +878,15 @@ public:
     void AdoptBoss(uint32_t entry, std::string const& name)
     {
         NoteBoss(entry, name);
+    }
+
+    // A trash pull's name: the engaged pack's lead mob when no boss is being fought. The boss entry stays 0, so the
+    // fight still has no boss phase, boss outcome or timeline; a boss picked later replaces this name.
+    void NotePackLead(std::string const& name)
+    {
+        if (!inFight_ || ctx_.bossEntry != 0 || name.empty())
+            return;
+        ctx_.bossName = name;
     }
 
     // The boss unit's raw guid, so the timeline sampler finds him after a script changes his entry: the first pick of

@@ -229,7 +229,7 @@ func TestView3DPetTargetsAndMeter(t *testing.T) {
 // Without the module's combat window the meters come from the frame's own hit events of the last 10 s.
 func TestView3DMetersFromEvents(t *testing.T) {
 	frame := model.View3DFrame{Units: []model.View3DUnit{{ID: "1", Name: "Tank", Kind: "party"}, {ID: "2", Name: "Priest", Kind: "agent"},
-		{ID: "900", Name: "Worg", Kind: "hostile"}},
+		{ID: "3", Name: "Idle", Kind: "party"}, {ID: "900", Name: "Worg", Kind: "hostile"}},
 		Events: []model.View3DEvent{
 			{T: 1000, Kind: "damage", Src: "1", Dst: "900", Amount: 999},  // older than the window
 			{T: 20000, Kind: "damage", Src: "1", Dst: "900", Amount: 300}, // counted
@@ -237,11 +237,11 @@ func TestView3DMetersFromEvents(t *testing.T) {
 			{T: 30000, Kind: "heal", Src: "2", Dst: "1", Amount: 200},
 		}}
 	meters, win := view3DMetersFromEvents(&frame, 10)
-	if win != 10 || len(meters) != 2 {
+	if win != 10 || len(meters) != 3 {
 		t.Fatalf("meters = %+v (window %d)", meters, win)
 	}
 	for _, m := range meters {
-		if (m.ID == "1" && m.DPS != 30) || (m.ID == "2" && m.HPS != 20) {
+		if (m.ID == "1" && m.DPS != 30) || (m.ID == "2" && m.HPS != 20) || (m.ID == "3" && (m.DPS != 0 || m.HPS != 0)) {
 			t.Fatalf("meters = %+v", meters)
 		}
 	}
@@ -283,6 +283,46 @@ func TestApplyView3DCombatFightMeter(t *testing.T) {
 	if len(f.Units) != 2 || f.Units[0].Name != "Rogue" || f.Units[0].DPS != 100 || f.Units[1].Taken != 900 ||
 		f.Units[0].DmgSpells[0].School != "physical" || f.Units[0].DmgSpells[0].Crits != 2 {
 		t.Fatalf("fight meter = %+v", f)
+	}
+}
+
+// Every bound member gets a whole-fight meter row, including those with zero done, so the viewer can show them consistently.
+func TestApplyView3DCombatFightMeterZeroMembers(t *testing.T) {
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{
+		{ID: "11", Name: "Rogue", Kind: "party", Role: "dps"},
+		{ID: "12", Name: "Tank", Kind: "party", Role: "tank"},
+		{ID: "13", Name: "Idle", Kind: "party", Role: "heal"},
+		{ID: "14", Name: "Commander", Kind: "agent"},
+	}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{Commander: "Commander", CommanderGUID: 14,
+		Bots: []model.CommanderBot{{GUID: 11, Name: "Rogue"}, {GUID: 12, Name: "Tank"}, {GUID: 13, Name: "Idle"}}}}}
+	tot := combat.LiveTotals{Key: "k1", FightMs: 10000, Units: []combat.LiveUnitTotal{{ID: "11", Damage: 1000}}}
+	live := fakeLive{d: combat.LiveDelta{Key: "k1", FightMs: 10000}, t: &tot}
+	applyView3DCombat(&frame, view, live)
+	f := frame.Meters.Fight
+	if f == nil || len(f.Units) != 4 {
+		t.Fatalf("fight meter must include every member: %+v", f)
+	}
+	byID := map[string]model.View3DFightMeterUnit{}
+	for _, u := range f.Units {
+		byID[u.ID] = u
+	}
+	if byID["11"].DPS != 100 || byID["12"].Name != "Tank" || byID["12"].Role != "tank" ||
+		byID["13"].Name != "Idle" || byID["13"].Damage != 0 || byID["14"].Name != "Commander" || byID["14"].Damage != 0 {
+		t.Fatalf("zero-member rows = %+v", f.Units)
+	}
+}
+
+// The frame's fight name follows the header's current pull (engaged boss or trash pack lead), not a stale plan leg.
+func TestApplyView3DCombatTrashFightName(t *testing.T) {
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{{ID: "11", Name: "Rogue", Kind: "party"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{Commander: "Lead",
+		Bots: []model.CommanderBot{{GUID: 11, Name: "Rogue"}}}}}
+	live := fakeLive{d: combat.LiveDelta{StartMs: 1000, BossName: "Son of Arugal",
+		Summary: combat.FightSummary{Leg: "wolf_master_nandos"}}}
+	applyView3DCombat(&frame, view, live)
+	if frame.Fight == nil || frame.Fight.Name != "Son of Arugal" {
+		t.Fatalf("trash pack fight name = %+v", frame.Fight)
 	}
 }
 

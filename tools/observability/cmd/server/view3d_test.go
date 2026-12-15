@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,6 +208,69 @@ func TestApplyView3DCommanderData(t *testing.T) {
 	}
 	if frame.Units[2].ID != "900002" || frame.Units[2].Kind != "neutral" {
 		t.Fatalf("nearest mobs first: %+v", frame.Units[2])
+	}
+}
+
+// Party casts carry the spell id, timing and target, bot roles reach the unit, the real player commander has no role,
+// duplicate auras merge by spell id, and a hostile mob's real health reaches the frame.
+func TestApplyView3DCommanderDataCastsRolesAurasHealth(t *testing.T) {
+	nowMS := time.Now().UnixMilli()
+	maxHP, curHP := uint32(120000), uint32(89800)
+	frame := model.View3DFrame{State: "live", MapID: 70, Units: []model.View3DUnit{
+		{ID: "1", Name: "Commander", Kind: "agent", Class: "warrior", Role: "tank"},
+		{ID: "2", Name: "Healer", Kind: "party", Class: "priest", Role: "dps"},
+		{ID: "3", Name: "Mage", Kind: "party", Class: "mage"},
+	}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{
+		Commander: "Commander", CommanderGUID: 1, Lead: "Healer",
+		Bots: []model.CommanderBot{
+			{GUID: 2, Name: "Healer", Class: "priest", Role: "healer", Lead: true, MapID: 70,
+				Cast: "Flash Heal", CastID: 116, CastLeftMS: 1200, CastTotalMS: 2500, CastTarget: "99",
+				CastEndMS: nowMS + 900,
+				Debuffs: []model.CommanderAura{
+					{ID: 7057, Name: "Arugal's Gift", Stacks: 2, LeftMS: 4000, Dispel: "m"},
+					{ID: 7057, Name: "Arugal's Gift", LeftMS: 9000, Dispel: "m"},
+				}},
+			{GUID: 3, Name: "Mage", Class: "mage", Role: "dps", MapID: 70},
+		},
+		Mobs: []model.CommanderMob{
+			{ID: "900001", Name: "Boss", Reaction: "h", HP: 75, MaxHP: &maxHP, CurHP: &curHP, X: 1, Y: 2,
+				Auras: []model.CommanderAura{
+					{ID: 12544, Name: "Frost Armor", Stacks: 2, LeftMS: 3000},
+					{ID: 12544, Name: "Frost Armor", LeftMS: 8000},
+				}},
+			{ID: "900002", Name: "Rat", Reaction: "n", HP: 40, X: 3, Y: 4},
+		},
+	}}}
+	applyView3DCommanderData(&frame, view)
+	byName := map[string]model.View3DUnit{}
+	for _, u := range frame.Units {
+		byName[u.Name] = u
+	}
+	if byName["Commander"].Role != "" || byName["Healer"].Role != "heal" || byName["Mage"].Role != "dps" {
+		t.Fatalf("roles = commander %q healer %q mage %q", byName["Commander"].Role, byName["Healer"].Role, byName["Mage"].Role)
+	}
+	cast := byName["Healer"].CastInfo
+	if cast == nil || cast.ID != 116 || cast.Name != "Flash Heal" || cast.TotalMS != 2500 || cast.Target != "99" ||
+		cast.LeftMS == 0 || cast.LeftMS > 900 {
+		t.Fatalf("party cast = %+v", cast)
+	}
+	if auras := byName["Healer"].Auras; len(auras) != 1 || auras[0].ID != 7057 || auras[0].Stacks != 3 ||
+		auras[0].LeftMS != 9000 || !auras[0].Debuff || auras[0].Dispel != "magic" {
+		t.Fatalf("merged debuffs = %+v", auras)
+	}
+	if boss := byName["Boss"]; boss.HP != 89800 || boss.MaxHP != 120000 {
+		t.Fatalf("real mob health = %d/%d", boss.HP, boss.MaxHP)
+	}
+	if boss := byName["Boss"]; len(boss.Auras) != 1 || boss.Auras[0].ID != 12544 || boss.Auras[0].Stacks != 3 || boss.Auras[0].LeftMS != 8000 {
+		t.Fatalf("merged mob auras = %+v", boss.Auras)
+	}
+	if rat := byName["Rat"]; rat.HP != 40 || rat.MaxHP != 100 {
+		t.Fatalf("percent fallback health = %d/%d", rat.HP, rat.MaxHP)
+	}
+	out, err := json.Marshal(byName["Commander"])
+	if err != nil || !strings.Contains(string(out), `"role":""`) {
+		t.Fatalf("commander role must be explicit empty: %s (%v)", out, err)
 	}
 }
 

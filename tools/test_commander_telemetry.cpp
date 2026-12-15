@@ -416,6 +416,46 @@ std::string MobJson(MobInfo& m)
     return ss.str();
 }
 
+void TestMobHealthPayload()
+{
+    BindingInfo b;
+    b.commander = "Lead";
+    b.bots.push_back(Bot("Tank", true));
+    b.mobsReported = true;
+    MobInfo boss = Mob(5, "Onyxia");
+    boss.hpPct = 75;
+    boss.hp = 89800;
+    boss.maxHp = 120000;
+    b.mobs.push_back(boss);
+    std::string const json = BuildPayload(9, 1, 1, 1, {b});
+    Check(Has(json, "\"hp\":75,\"mhp\":120000,\"chp\":89800"), "a mob carries real current and maximum health");
+    MobInfo old = Mob(6, "Rat");
+    old.hp = 10; // no maximum reported: the key pair is not invented
+    std::ostringstream ss;
+    ss.setf(std::ios::fixed);
+    ss.precision(1);
+    AppendMobJson(ss, old);
+    Check(!Has(ss.str(), "\"mhp\"") && !Has(ss.str(), "\"chp\""), "a row without a reported maximum keeps the old shape");
+}
+
+void TestBotCastTimingPayload()
+{
+    BindingInfo b;
+    b.commander = "Lead";
+    BotInfo healer = Bot("Healer", true);
+    healer.hasExtra = true;
+    healer.extra.cast = "Flash Heal";
+    healer.extra.castId = 116;
+    healer.extra.castLeftMs = 1200;
+    healer.extra.castTotalMs = 2500;
+    healer.extra.castChannel = true;
+    healer.extra.castTarget = 77;
+    b.bots.push_back(healer);
+    std::string const json = BuildPayload(9, 1, 1, 1, {b});
+    Check(Has(json, "\"cast\":\"Flash Heal\",\"cid\":116,\"cleft\":1200,\"ctot\":2500,\"ch\":1,\"ctgt\":\"77\""),
+        "a bot cast carries its spell id, time left, total time, channel flag and target");
+}
+
 // The boss overlay (fight debugger phase 2): facing, the cast and its shape ride the mob row, only when they were read,
 // and a spell with no shape sends none.
 void TestBossOverlay()
@@ -566,6 +606,27 @@ void TestAuraSelection()
         "bits above the seven schools are ignored");
     Check(!ImmuneToAllSchools(FoldImmuneSchools(std::vector<int32_t>{})),
         "no immunity aura is not full immunity");
+
+    // A debuff from two casters (or two aura holders) is one row per spell: stacks add, the longest time left wins.
+    std::vector<AuraRead> dup;
+    AuraRead d1;
+    d1.aura.id = 7057;
+    d1.aura.name = "Arugal's Gift";
+    d1.aura.stacks = 2;
+    d1.aura.leftMs = 4000;
+    d1.negative = true;
+    d1.hostileCaster = true;
+    AuraRead d2 = d1;
+    d2.aura.stacks = 3;
+    d2.aura.leftMs = 9000;
+    dup.push_back(d1);
+    dup.push_back(d2);
+    std::vector<AuraInfo> const mergedDebuffs = SelectBotDebuffs(dup);
+    Check(mergedDebuffs.size() == 1 && mergedDebuffs[0].stacks == 5 && mergedDebuffs[0].leftMs == 9000,
+        "duplicate debuffs merge into one row with summed stacks and the longest left");
+    std::vector<AuraInfo> const mergedAuras = SelectUnitAuras(dup);
+    Check(mergedAuras.size() == 1 && mergedAuras[0].stacks == 5 && mergedAuras[0].leftMs == 9000,
+        "duplicate unit auras merge the same way");
 }
 
 // The boss state rides an overlay row only: its auras (capped) and flag letters; an ordinary mob carries neither.
@@ -1905,6 +1966,8 @@ int main()
     TestMapDataCapsAndSize();
     TestUnitInfo();
     TestBossOverlay();
+    TestMobHealthPayload();
+    TestBotCastTimingPayload();
     TestAuraSelection();
     TestBossStatePayload();
     TestBotDebuffPayload();

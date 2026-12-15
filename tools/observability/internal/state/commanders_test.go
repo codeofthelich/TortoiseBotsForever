@@ -225,6 +225,34 @@ func TestCommandersCarryUnitInfo(t *testing.T) {
 	}
 }
 
+// A bot's cast timing and target and a mob's real health survive the wire, with the daemon filling the cast's end.
+func TestCommandersCarryBotCastAndMobHealth(t *testing.T) {
+	raw := `{"v":12,"session":3,"seq":1,"ts":50,"ts_ms":50500,"type":"COMMANDERS","commanders":[
+{"commander":"Z","online":true,"group":1,"lead":"Lead","bots":[{"name":"Lead","guid":7,"class":"paladin","role":"healer","lead":true,
+"cast":"Flash Heal","cid":116,"cleft":1200,"ctot":2500,"ctgt":"77","ch":1}],
+"mobs_map":70,"mobs":[{"id":"5","entry":1,"name":"Revelosh","hp":75,"mhp":120000,"chp":89800,"x":1,"y":2,"reaction":"h"}],"orders":[]}]}`
+	var p model.CommandersPayload
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestStore(newClock())
+	if !s.ApplyCommanders(&p) {
+		t.Fatal("payload refused")
+	}
+	b := s.Commanders().Commanders[0]
+	bot, mob := b.Bots[0], b.Mobs[0]
+	if bot.Cast != "Flash Heal" || bot.CastID != 116 || bot.CastLeftMS != 1200 || bot.CastTotalMS != 2500 ||
+		bot.CastTarget != "77" || bot.Channel != 1 || bot.CastEndMS != 51700 {
+		t.Fatalf("bot cast lost: %+v", bot)
+	}
+	if mob.MaxHP == nil || *mob.MaxHP != 120000 || mob.CurHP == nil || *mob.CurHP != 89800 {
+		t.Fatalf("mob health lost: %+v", mob)
+	}
+	if p.Commanders[0].Bots[0].CastEndMS != 0 {
+		t.Fatal("the caller's payload must not be changed")
+	}
+}
+
 // The owned units (pets, totems and other summons) ride the binding by their wire field names.
 func TestCommandersCarryOwned(t *testing.T) {
 	raw := `{"v":9,"session":3,"seq":1,"ts":50,"type":"COMMANDERS","commanders":[

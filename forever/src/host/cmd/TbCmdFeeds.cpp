@@ -597,6 +597,8 @@ bool FillMob(Player* lead, Unit* unit, CT::MobInfo& mob)
     mob.entry = unit->GetEntry();
     mob.name = unit->GetName();
     mob.hpPct = uint32(unit->GetHealthPct());
+    mob.hp = uint32(unit->GetHealth());
+    mob.maxHp = uint32(unit->GetMaxHealth());
     mob.x = unit->GetPositionX();
     mob.y = unit->GetPositionY();
     mob.z = unit->GetPositionZ();
@@ -950,7 +952,13 @@ void FillBinding(Player* lead, CT::BindingInfo& binding, uint32 nowMs, WatchedBi
         for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
             if (Spell* spell = player->GetCurrentSpell(type))
             {
-                extra.cast = SpellNameOf(spell->GetSpellInfo());
+                SpellInfo const* info = spell->GetSpellInfo();
+                extra.cast = SpellNameOf(info);
+                extra.castId = info ? info->Id : 0;
+                extra.castLeftMs = uint32(std::max(0, spell->GetRemainingCastTime()));
+                extra.castTotalMs = type == CURRENT_CHANNELED_SPELL
+                    ? uint32(std::max(0, info ? info->GetDuration() : 0)) : uint32(std::max(0, spell->GetCastTime()));
+                extra.castChannel = type == CURRENT_CHANNELED_SPELL;
                 extra.castTarget = RawOf(spell->m_targets.GetUnitTargetGUID());
                 break;
             }

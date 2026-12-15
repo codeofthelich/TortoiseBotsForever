@@ -239,6 +239,19 @@ func (st *commandersState) applyListLocked(list []model.CommanderBinding, p *mod
 		}
 		if tsMs > 0 {
 			casting := false
+			for i := range b.Bots {
+				casting = casting || b.Bots[i].CastLeftMS > 0
+			}
+			if casting {
+				bots := append([]model.CommanderBot(nil), b.Bots...) // a copy: the payload's own rows are not changed
+				for j := range bots {
+					if bots[j].CastLeftMS > 0 {
+						bots[j].CastEndMS = tsMs + int64(bots[j].CastLeftMS)
+					}
+				}
+				b.Bots = bots
+			}
+			casting = false
 			for i := range b.Mobs {
 				casting = casting || b.Mobs[i].CastLeftMS > 0
 			}
