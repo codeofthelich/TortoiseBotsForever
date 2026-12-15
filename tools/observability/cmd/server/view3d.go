@@ -2,13 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"tortoise-observability/internal/model"
+	"tortoise-observability/internal/scene3d"
 	"tortoise-observability/internal/state"
 )
 
@@ -142,7 +146,8 @@ func view3DLiveHandler(store *state.Store, live view3DLiveSource) http.HandlerFu
 // is not drawn and only the units appear; an error would only read as a broken
 // daemon. The query is validated as the component sends it (map and at most 49
 // tiles, each 0-63), so a malformed request is still a 400.
-func view3DSceneHandler() http.HandlerFunc {
+func view3DSceneHandler(agent *url.URL) http.HandlerFunc {
+	client := &http.Client{Timeout: 30 * time.Second}
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		mapRaw := q.Get("map")
@@ -174,6 +179,10 @@ func view3DSceneHandler() http.HandlerFunc {
 				return
 			}
 		}
+		if agent != nil {
+			forwardView3D(w, r, client, agent, "/api/view3d/scene", url.Values{"map": {mapRaw}, "tiles": {tilesRaw}}, maxSceneBytes, "application/json")
+			return
+		}
 		writeJSON(w, map[string]any{
 			"map":       uint32(mapValue),
 			"format":    "none",
@@ -182,6 +191,63 @@ func view3DSceneHandler() http.HandlerFunc {
 			"truncated": false,
 			"note":      "No navigation mesh on this dashboard: the ground is not drawn.",
 		})
+	}
+}
+
+// maxSceneBytes bounds one forwarded scene answer (49 navmesh tiles of a
+// dense map are a few MiB; the agent caps its own answer too).
+const maxSceneBytes = 48 << 20
+
+// forwardView3D passes one 3D-view request to the forever-agent dashboard that
+// owns the navmesh and the client data, and its answer back. The browser stays
+// on this dashboard's origin, so the component needs no CORS setup. A body of
+// another type than want (the agent's login page, a proxy's error page) is
+// refused, so the component never caches a broken answer.
+func forwardView3D(w http.ResponseWriter, r *http.Request, client *http.Client, agent *url.URL, path string, query url.Values, limit int64, want string) {
+	u := *agent
+	u.Path = strings.TrimRight(u.Path, "/") + path
+	u.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, "3D service unavailable")
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("[View3D] %s request to %s failed: %v", path, agent.Redacted(), err)
+		writeJSONError(w, http.StatusBadGateway, "3D service unreachable")
+		return
+	}
+	defer resp.Body.Close()
+	ct := resp.Header.Get("Content-Type")
+	if resp.StatusCode == http.StatusOK && want != "" && !strings.HasPrefix(ct, want) {
+		log.Printf("[View3D] %s answered %q, not %s", path, ct, want)
+		writeJSONError(w, http.StatusBadGateway, "3D service answered something else")
+		return
+	}
+	if ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, limit))
+}
+
+// view3DAssetsHandler serves the exported scene files: from the local scene
+// folder when one is set, else from the forever-agent dashboard, else 404.
+func view3DAssetsHandler(scene *scene3d.Dir, agent *url.URL) http.HandlerFunc {
+	client := &http.Client{Timeout: 60 * time.Second}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if scene != nil || agent == nil {
+			scene.Handle(w, r)
+			return
+		}
+		path := r.PathValue("path")
+		if !scene3d.ValidAsset(path) {
+			writeJSONError(w, http.StatusNotFound, "no such asset")
+			return
+		}
+		forwardView3D(w, r, client, agent, "/api/view3d/assets/"+path, nil, 64<<20, "")
 	}
 }
 

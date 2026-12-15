@@ -249,6 +249,7 @@ func main() {
 	// Where the 3D view's dressed character models come from: a running forever-agent dashboard that answers
 	// GET /api/view3d/char?spec=... (the view forwards the request there). Unset: the scene folder's exported
 	// chars/ cache is served instead, and a unit without a model falls back to its race miniature.
+	view3dAgentURL := flag.String("view3d-agent-url", getEnv("TBDASH_VIEW3D_AGENT_URL", ""), "Optional URL of a forever-agent dashboard started with the server's navmesh (--mmaps-dir): the 3D view's ground (/api/view3d/scene), exported scene files and character models are forwarded there (env TBDASH_VIEW3D_AGENT_URL)")
 	view3dCharURL := flag.String("view3d-char-url", getEnv("TBDASH_VIEW3D_CHAR_URL", ""), "Optional URL of a forever-agent dashboard serving /api/view3d/char, where the 3D view gets dressed character models (env TBDASH_VIEW3D_CHAR_URL)")
 	// Optional folder of patrol paths for the plan layer (turtle-agent `trash-check --dash-out`, or a `patrol-record` tb-patrols file).
 	// Unset: the committed internal/plans/patrols.json only.
@@ -633,7 +634,17 @@ func main() {
 
 	// Dressed character models for the same view: forwarded to a running forever-agent dashboard when one is
 	// configured, else read from the scene folder's exported chars/ cache.
+	agentURL, agentErr := parseView3DCharURL(*view3dAgentURL)
+	if agentErr != nil {
+		log.Printf("[View3D] ignoring -view3d-agent-url %q: %v", *view3dAgentURL, agentErr)
+		agentURL = nil
+	} else if agentURL != nil {
+		log.Printf("[View3D] ground and scene files forwarded to %s", agentURL.Redacted())
+	}
 	charURL, err := parseView3DCharURL(*view3dCharURL)
+	if err == nil && charURL == nil {
+		charURL = agentURL
+	}
 	if err != nil {
 		log.Printf("[View3D] ignoring -view3d-char-url %q: %v", *view3dCharURL, err)
 	}
@@ -942,11 +953,11 @@ func main() {
 	// world-thread work and no database read.
 	mux.HandleFunc("GET /api/state", requireAuth(view3DStateHandler(store)))
 	mux.HandleFunc("GET /api/view3d/live", requireAuth(view3DLiveHandler(store, combatStore)))
-	mux.HandleFunc("GET /api/view3d/scene", requireAuth(view3DSceneHandler()))
+	mux.HandleFunc("GET /api/view3d/scene", requireAuth(view3DSceneHandler(agentURL)))
 	mux.HandleFunc("GET /api/view3d/records", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"records": []any{}})
 	}))
-	mux.HandleFunc("GET /api/view3d/assets/{path...}", requireAuth(scene3D.Handle))
+	mux.HandleFunc("GET /api/view3d/assets/{path...}", requireAuth(view3DAssetsHandler(scene3D, agentURL)))
 	mux.HandleFunc("GET /api/view3d/char", requireAuth(view3DCharHandler(scene3D, charURL)))
 
 	mux.HandleFunc("GET /api/v1/uimaps", requireAuth(func(w http.ResponseWriter, r *http.Request) {

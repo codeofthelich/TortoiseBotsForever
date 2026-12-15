@@ -149,7 +149,7 @@ func TestView3DStateHandler(t *testing.T) {
 }
 
 func TestView3DSceneHandler(t *testing.T) {
-	h := view3DSceneHandler()
+	h := view3DSceneHandler(nil)
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodGet, "/api/view3d/scene?map=70&tiles=30:30,31:30", nil))
 	if rec.Code != http.StatusOK {

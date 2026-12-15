@@ -2,6 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"tortoise-observability/internal/combat"
@@ -83,5 +87,38 @@ func TestApplyView3DCombatNoFight(t *testing.T) {
 	applyView3DCombat(&frame, view, nil)
 	if frame.Meters != nil || frame.Fight != nil || len(frame.Events) != 0 {
 		t.Fatalf("no fight: %+v", frame)
+	}
+}
+
+// The scene route forwards a valid request to the agent dashboard with only map and tiles, and refuses a non-JSON answer.
+func TestView3DSceneForward(t *testing.T) {
+	var gotQuery string
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Path + "?" + r.URL.RawQuery
+		if r.URL.Query().Get("map") == "666" {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<html>login</html>"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"map":33,"format":"forever","tiles":[]}`))
+	}))
+	defer agent.Close()
+	u, _ := url.Parse(agent.URL)
+	h := view3DSceneHandler(u)
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/view3d/scene?map=33&tiles=30:30&evil=1", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"forever"`) || gotQuery != "/api/view3d/scene?map=33&tiles=30%3A30" {
+		t.Fatalf("forward: %d %s %s", rec.Code, rec.Body.String(), gotQuery)
+	}
+	rec = httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/view3d/scene?map=666&tiles=30:30", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("html answer must be refused, got %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/view3d/scene?map=33&tiles=99:1", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad tile must be 400 before forwarding, got %d", rec.Code)
 	}
 }
