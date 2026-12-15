@@ -745,3 +745,21 @@ func TestAnnotateRaids(t *testing.T) {
 	}
 	s.AnnotateRaids(nil) // no panic
 }
+
+// TestLiveStartMsStable: the module's start_ms drifts by a few ms between the datagrams of one fight; the live row keeps
+// the first, so the events' times (offsets from it) do not move between two reads of the tail.
+func TestLiveStartMsStable(t *testing.T) {
+	s := newLiveStore(t)
+	h := liveHeader()
+	first := h.StartMs
+	s.ApplyEvents(liveEvents(h, castEvent(1, "Poison Cloud")), liveNow)
+	h2 := liveHeader()
+	h2.StartMs = first + 4
+	dg := liveEvents(h2, castEvent(2, "Poison Cloud"))
+	dg.Seq++
+	s.ApplyEvents(dg, liveNow)
+	d, ok := s.LiveSince("Gbmage", 0, "")
+	if !ok || d.StartMs != first {
+		t.Fatalf("start_ms = %d, want the first %d", d.StartMs, first)
+	}
+}

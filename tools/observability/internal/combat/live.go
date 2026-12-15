@@ -147,7 +147,13 @@ func (s *Store) ApplyEvents(dg EventsDatagram, now time.Time) (FightSummary, boo
 	if h := dg.Fight; h != nil && h.ID != "" {
 		switch {
 		case row != nil && row.session == dg.Session && row.id == h.ID:
+			// The module derives start_ms from its wall clock on every datagram, a few ms apart; the events' times are
+			// offsets from it, so the first value is kept or a reader polling the tail sees every event move.
+			start := row.header.StartMs
 			row.header = *h
+			if start != 0 {
+				row.header.StartMs = start
+			}
 			row.seq = dg.Seq
 		case s.seenLocked(dg.Commander, dg.Session, h.ID):
 			// The finished fight is already filed: a late datagram of it.
