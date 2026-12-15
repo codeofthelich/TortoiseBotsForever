@@ -11,7 +11,7 @@ namespace ai
     {
     public:
         FriendlyUnitWithoutAuraValue(PlayerbotAI* ai, std::string name = "friendly unit without aura", float range = sPlayerbotAIConfig.sightDistance) :
-            PartyMemberValue(ai, name), Qualified() {}
+            PartyMemberValue(ai, name), Qualified() { includePets = false; }
 
     protected:
         virtual Unit* Calculate() override;
@@ -21,7 +21,7 @@ namespace ai
 	{
 	public:
         PartyMemberWithoutAuraValue(PlayerbotAI* ai, std::string name = "party member without aura", float range = sPlayerbotAIConfig.sightDistance) :
-          PartyMemberValue(ai, name), Qualified() {}
+          PartyMemberValue(ai, name), Qualified() { includePets = false; }
 
     protected:
         virtual Unit* Calculate() override;
@@ -31,7 +31,7 @@ namespace ai
     {
     public:
         PartyMemberWithoutMyAuraValue(PlayerbotAI* ai, std::string name = "party member without my aura", float range = 30.0f) :
-            PartyMemberValue(ai, name), Qualified() {}
+            PartyMemberValue(ai, name), Qualified() { includePets = false; }
 
     protected:
         virtual Unit* Calculate() override;
@@ -41,7 +41,7 @@ namespace ai
     {
     public:
         PartyTankWithoutAuraValue(PlayerbotAI* ai, std::string name = "party tank without aura", float range = 30.0f) :
-            PartyMemberValue(ai, name), Qualified() {}
+            PartyMemberValue(ai, name), Qualified() { includePets = false; }
 
     protected:
         virtual Unit* Calculate() override;
