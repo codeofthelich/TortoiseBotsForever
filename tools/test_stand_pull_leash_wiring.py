@@ -678,7 +678,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_the_run_latches_the_arrival_and_resets_it_with_the_leash(self):
         self.assertIn("r.standLeashArrived = true;", RUN_POLICY)
-        self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 4)  # ResetStep, ArmStandLeash x2, StandLeashTick drop
+        self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 4)  # ResetStep, ArmStandLeash x2, StandLeashDrop
         fn = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("l.packArrived = r.standLeashArrived;", fn)
         away = body(RUN_POLICY, "inline void StandLeashAwayTick(")

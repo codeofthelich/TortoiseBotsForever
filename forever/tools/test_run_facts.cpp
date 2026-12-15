@@ -25,6 +25,7 @@
 #include <set>
 #include <sstream>
 #include <type_traits>
+#include <utility>
 
 using namespace TortoiseBots;
 using namespace TortoiseBots::DungeonRun;
@@ -159,6 +160,8 @@ struct Mob
     bool homeAtStep = false;
     // a wait_clear guard spawn the spawn index lists inside the row's radius (CoreStepWorld::WaitClearSpawns reads it by spawn id)
     std::uint32_t waitSpawnId = 0;
+    // the spawn's own creature_addon path (CoreStepWorld::PackSpawns / WaitClearSpawns: GetCreatureAddon(spawnId)->PathId)
+    bool walksPath = false;
     // the formation it walks in (FormationOf: its group leader's handle; 0: none, it reads as its own handle)
     std::uint64_t formation = 0;
     // the leader's spawn id of that formation (the chase veto's exemption: a joiner with no unit row is the row's too)
@@ -374,6 +377,7 @@ public:
             s.guid = m.spawnLoaded ? m.handle : 0;
             s.hostile = m.spawnLoaded;
             s.attackable = m.spawnLoaded;
+            s.walksPath = m.walksPath;
             out.push_back(s);
         }
         return !out.empty();
@@ -1048,6 +1052,51 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
             failures.push_back("pack nearest left: the read's evade and attackable flags must carry to StandPullAwayWait");
         else
             std::printf("pack spawns: Left flag and patrol role read, the nearest left's evade and attackable kept: ok\n");
+    }
+    // a pull row's own walker that did not hold it: the spawn's own creature_addon path (CoreStepWorld::PackSpawns)
+    // flags walksPath, so the cleared note names why the row went on without it; the decision is the same either way
+    // (walksPath is note-only for a pull row). A spawn dead with its body gone and its respawn pending holds nothing.
+    {
+        auto clear = [](bool walksPath) {
+            ai::DungeonPlan pullPlan;
+            PlanStep pull;
+            pull.kind = PlanStepKind::Pull;
+            pull.x = 0.0f; pull.y = 0.0f; pull.z = 0.0f;
+            pull.radius = 10.0f;
+            pull.entries = { 11318 };
+            ai::NormalizePlanStep(pull);
+            PlanStep after;
+            after.kind = PlanStepKind::Move;
+            after.x = 90.0f; after.y = 0.0f; after.z = 0.0f;
+            pullPlan.steps = { pull, after };
+            Run r = Start(&pullPlan);
+            ScriptWorld w;
+            w.Prepare(r);
+            Mob walker;
+            walker.handle = 5100; walker.entry = 999999;
+            walker.x = 0.0f; walker.y = 0.0f; walker.z = 0.0f;
+            walker.packSpawn = true;
+            walker.spawnLoaded = false; walker.respawnPending = true;
+            walker.walksPath = walksPath;
+            w.mobs = { walker };
+            Facts f;
+            BuildFacts(f, w, r);
+            fx::LeadView lead; lead.x = 0.0f; lead.y = 0.0f; lead.z = 0.0f; lead.alive = true; lead.mapId = pullPlan.map;
+            DungeonRun::MoveProbeCache probe;
+            fx::ReadStepFacts(f, r, lead, probe, w);
+            NoteChanged(f);
+            Tick(r, f, kTickMs);
+            std::pair<std::size_t, std::string> out{ r.step, r.note };
+            return out;
+        };
+        std::pair<std::size_t, std::string> const plain = clear(false);
+        std::pair<std::size_t, std::string> const walked = clear(true);
+        std::string const want = "pack cleared; 999999 spawn 5100 did not hold: dead";
+        if (plain.first != 1 || walked.first != 1 || plain.second != "pack cleared" || walked.second != want)
+            failures.push_back("pack spawns: a dead pack walker did not hold, the cleared note names it and the row clears as "
+                               "before (" + plain.second + " / " + walked.second + ")");
+        else
+            std::printf("pack spawns: a dead pack walker is named in the cleared note, the decision unchanged: ok\n");
     }
     // a wait_clear row guards the spawns its radius holds: a guard that walked 20 yd off its spawn (the row's
     // radius is 12) is still read, so the scan reaches past the radius and the row does not advance on a living pack

@@ -62,6 +62,8 @@ EXPECTED_MAPS = {
     'ruins_of_lordaeron': 2999,
     # Krol'dok plan round (2026-12-13): the Forever-only 5-man on map 3039.
     'kroldok_stronghold': 3039,
+    # The Hall of Thanes, the second new-instance plan.
+    'hall_of_thanes': 3065,
 }
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.
@@ -3650,6 +3652,9 @@ MARAUDON_LEG1_REST_FIX = '2026_12_12_92_tortoisebots_plan_maraudon_orange_leg1_r
 MARAUDON_LEG1_REST = (950.0, -185.0, -63.33)         # leg 1's group 3 stand: 40.4 yd from the wandering lasher 20054449
 MARAUDON_LEG1_REST_YD = 22.0                         # no living pack or lane may stand closer than this to leg 1's full rest
 MARAUDON_LEG1_UNIT_SPAWN_YD = 5.0                    # the plan check's unit-to-spawn match (kPlanUnitSpawnYd, TbPlanMatch.h)
+MARAUDON_SLUDGES_PLAIN = '2026_12_14_48_tortoisebots_plan_maraudon_orange_sludges_plain_pull.sql'
+MARAUDON_SLUDGE_WAIT = (772.800, -170.667, -56.661)  # leg 2's waiting point under the ramp crest (seq 199), kept as it is
+MARAUDON_SLUDGE_PULL = (777.812, -140.787, -56.080)  # the sludge pull's own point (seq 200); its 6.8 radius holds the four 12222
 
 
 def test_maraudon_orange_rest_rows():
@@ -4186,6 +4191,123 @@ def test_maraudon_orange_leg1_rest_off_lasher():
     if not any('800543270' in e and '12.8' in e for e in old_errors):
         problems.append("the lane check does not fail on the plan without the migration at 12.8 yd from the sisters' lap "
                         f'800543270: {old_errors[:3]}')
+
+    text = open(path, encoding='utf-8').read()
+    again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
+    if {k: row_key(s) for k, s in again_rows.items()} != {k: row_key(s) for k, s in rows.items()} or \
+            sorted(map(str, (unit_key(u) for u in again_units))) != sorted(map(str, (unit_key(u) for u in units))):
+        problems.append('the migration is not idempotent')
+    return problems
+
+
+def test_maraudon_orange_sludges_plain_pull():
+    """Live run maro-full14-0001 step 286 (leg 2 seq 200, "pull sludges approach", the furthest a run has come): the four
+    Creeping Sludges 12222 were a stand pull from the ramp crest, the gather held it ("the healer has no line of sight to the
+    tank") and let the stand go at about 49 % tank hp, and the tank fought 20-60 yd back down the ramp out of the healer's sight
+    (deaths at 758.4 -190.5 -60.6, 776.8 -233.6 -65.4 and 762.9 -186.1: three wipes, the tank dead three times). The level-50
+    segment runs repeat it: maro-sl5a (tank and priest dead), maro-sl6a (tank and rogue dead), maro-sl7a (passed).
+
+    The migration makes the pull plain (flag 8192 cleared) at the same point, radius 6.8, entries 12222 and the same four unit
+    rows, so there is no stand hold to lift and the fight stays on the flat floor at the pack; the waiting point (seq 199) and the
+    full rest (seq 198) keep their points and only seq 199's comment changes. Nothing else changes, no step is added or dropped,
+    the count header is the replayed plan, and a second run writes the same rows."""
+    path = os.path.join(ROOT, 'sql', 'world', MARAUDON_SLUDGES_PLAIN)
+    if not os.path.exists(path):
+        return [f'{MARAUDON_SLUDGES_PLAIN} is missing']
+    problems = []
+    rows, units = final_plan('maraudon_orange')
+    old_rows, old_units = final_plan('maraudon_orange', skip='sludges_plain_pull')
+
+    def row_key(s):
+        return (int(s['leg']), int(s['seq']), s['kind'], int(s['entry']), round(float(s['x']), 3),
+                round(float(s['y']), 3), round(float(s['z']), 3), round(float(s['radius']), 3), int(s['item']),
+                int(s['param']), int(s['flags']), int(s['timeout_s']), str(s['entries']), str(s['comment']), int(s['door']))
+
+    def unit_key(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), round(float(u['x']), 3),
+                round(float(u['y']), 3), round(float(u['z']), 3), str(u['role']), str(u['comment']))
+
+    def point(s):
+        return (round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3))
+
+    # The migration's own rows, as written.
+    want = {
+        (2, 200): ('pull', 0, 777.812, -140.787, -56.080, 6.800, 0, 0, 0, 0, '12222',
+                   "plain pull from the crest waiting point: the stand pull's hold lifted at ~49% tank hp and the tank fought "
+                   "down the ramp out of the healer's sight (maro-sl5a/sl6a/full14 step 286)"),
+        (2, 199): ('move', 0, 772.800, -170.667, -56.661, 0.0, 0, 0, 0, 0, '',
+                   'waiting point for the sludge pull (no stand: plain pull)'),
+    }
+    for key, vals in want.items():
+        s = rows.get(key)
+        if s is None:
+            problems.append(f'leg {key[0]} seq {key[1]} is missing')
+            continue
+        got = (s['kind'], int(s['entry']), round(float(s['x']), 3), round(float(s['y']), 3), round(float(s['z']), 3),
+               round(float(s['radius']), 3), int(s['item']), int(s['param']), int(s['flags']), int(s['timeout_s']),
+               str(s['entries']), str(s['comment']))
+        if got != vals:
+            problems.append(f'leg {key[0]} seq {key[1]} is {got}, want {vals}')
+        if int(s['flags']) & STAND_PULL_FLAG:
+            problems.append(f'leg {key[0]} seq {key[1]} is still a stand pull (flag {STAND_PULL_FLAG}); it must not wait on a stand')
+
+    # The pull before the migration: a stand pull of the same pack, at the same point, radius and entries.
+    old_pull = old_rows.get((2, 200))
+    if old_pull is None or not int(old_pull['flags']) & STAND_PULL_FLAG or point(old_pull) != MARAUDON_SLUDGE_PULL or \
+            round(float(old_pull['radius']), 3) != 6.800 or str(old_pull['entries']) != '12222':
+        problems.append(f'leg 2 seq 200 without the migration is not that stand pull ({old_pull})')
+
+    # Its four unit rows: the four 12222 of formation 20054587, unchanged by the migration.
+    sludge_units = sorted((int(u['idx']), int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3),
+                           round(float(u['z']), 3))
+                          for u in units if (int(u['leg']), int(u['seq'])) == (2, 200))
+    want_units = [(0, 12222, 778.732, -145.498, -55.999), (1, 12222, 771.625, -140.803, -56.280),
+                  (2, 12222, 783.546, -140.058, -56.001), (3, 12222, 777.343, -136.791, -56.040)]
+    if sludge_units != want_units:
+        problems.append(f'leg 2 seq 200 has units {sludge_units}, want the four 12222 spawns {want_units}')
+
+    # The waiting point is a plain move and the full rest before it stays the full rest; neither moves.
+    wait = rows.get((2, 199))
+    if wait is None or wait['kind'] != 'move' or int(wait['flags']) != 0 or point(wait) != MARAUDON_SLUDGE_WAIT:
+        problems.append(f'leg 2 seq 199 is not the plain move on {MARAUDON_SLUDGE_WAIT} ({wait})')
+    rest = rows.get((2, 198))
+    old_rest = old_rows.get((2, 198))
+    if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != 1048576 or point(rest) != MARAUDON_SLUDGE_WAIT:
+        problems.append(f'leg 2 seq 198 is not the full rest on {MARAUDON_SLUDGE_WAIT} ({rest})')
+    if rest is not None and old_rest is not None and row_key(rest) != row_key(old_rest):
+        problems.append('leg 2 seq 198 (the full rest) differs from the plan without the migration')
+
+    # The rows the migration changes through the plan clearance check: the pull is a walk into the pack now, so the hop from the
+    # waiting point and the joiners of the pack are checked as a plain pull's (the stand pull's stand rules no longer apply).
+    clearance = PC.clearance_errors(rows, units, 349, scope=PC.scope_rows((2, 198, 200)))
+    if clearance:
+        problems.append(f'plan_clearance on leg 2 seq 198-200: {clearance[:3]}')
+
+    # Every other step row and every unit row is the plan without the migration.
+    changed = set(want)
+    if set(rows) != set(old_rows):
+        problems.append(f'the migration adds or drops rows: gone {sorted(set(old_rows) - set(rows))[:4]}, '
+                        f'new {sorted(set(rows) - set(old_rows))[:4]}')
+    got_other = {k: row_key(s) for k, s in rows.items() if k not in changed}
+    want_other = {k: row_key(s) for k, s in old_rows.items() if k not in changed}
+    if got_other != want_other:
+        bad = sorted(k for k in set(got_other) & set(want_other) if got_other[k] != want_other[k])
+        problems.append(f'the migration changed a row other than its two: {bad[:4]}')
+    if sorted(map(str, (unit_key(u) for u in units))) != sorted(map(str, (unit_key(u) for u in old_units))):
+        problems.append('the unit rows differ from the plan without the migration')
+
+    # Legs stay contiguous; the count header is the replayed plan; the counts are the plan's.
+    for leg in {k[0] for k in rows}:
+        seqs = sorted(k[1] for k in rows if k[0] == leg)
+        if seqs != list(range(len(seqs))):
+            problems.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
+    pulls = sum(1 for s in rows.values() if s['kind'] == 'pull')
+    counts = (len({leg for leg, _ in rows}), len(rows), pulls, len(units))
+    if counts != (7, 869, 139, 397):
+        problems.append(f'the replayed plan is {counts}, want (7, 869, 139, 397)')
+    head = header_counts(path, 'maraudon_orange')
+    if head != counts:
+        problems.append(f'the count header says {head}, the replayed plan is {counts}')
 
     text = open(path, encoding='utf-8').read()
     again_rows, again_units = apply_migration(dict(rows), [dict(u) for u in units], text, 'maraudon_orange')
@@ -20253,6 +20375,398 @@ def test_kroldok_leg4_upper_route():
     return errors
 
 
+HOT_MAGMATUS_R2 = '2026_12_14_87_tortoisebots_plan_hall_of_thanes_magmatus_stands_r2.sql'
+HOT_R2_MAP = {14: 16, 15: 14, 16: 17, 17: 25, 18: 26, 19: 27, 20: 28, 21: 29, 22: 30, 23: 31,
+              24: 32, 25: 21, 26: 18, 27: 19, 28: 24}
+
+
+def _hot_r2_tactic_rows(text):
+    """The migration's ai_boss_tactic rows as dicts keyed by column."""
+    out = []
+    for stmt in _split_sql_statements(text):
+        m = re.match(r"^INSERT\s+INTO\s+`ai_boss_tactic`\s*\(([^)]*)\)\s+VALUES\s+(.+)$", stmt, re.I | re.S)
+        if not m:
+            continue
+        cols = [c.strip(' `') for c in m.group(1).split(',')]
+        for tup in _split_values_tuples(m.group(2), HOT_MAGMATUS_R2, stmt):
+            out.append(dict(zip(cols, P.split_vals(tup[1:-1]))))
+    return out
+
+
+def _hot_r2_lane_points(paths, pid):
+    """Every 0.2 yd along the closed lane polyline (the path nodes, then back to the first)."""
+    nodes = paths[pid]
+    pts = []
+    for i in range(len(nodes)):
+        a, b = nodes[i], nodes[(i + 1) % len(nodes)]
+        n = max(1, int(math.ceil(math.dist(a[:2], b[:2]) / 0.2)))
+        pts.extend((a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n) for j in range(n + 1))
+    return pts
+
+
+def test_hall_of_thanes_magmatus_stands_r2():
+    """The Hall of Thanes leg 1 (Magmatus) after the first live run hall-first2-1822: the rogue and the tank died when
+    the patrolling Summoner 21400101 was pulled beside Magmatus. The migration rewrites leg 1 seq 14-32: both patrolling
+    Summoners are no-walk stand pulls (21400101 from S_A, 21400102 from S_B), the corridor pair comes before 21400102,
+    a full rest and Magmatus are pulled from S_MB, the trash around him follows his death, and four boss tactic rows kill
+    his Summoner first and interrupt Combust, Fireball and Summon Fiery Assistant."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', HOT_MAGMATUS_R2)
+    if not os.path.exists(path):
+        return [f'{HOT_MAGMATUS_R2} is missing']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('hall_of_thanes', skip='north_room_r3')
+    old, old_units = final_plan('hall_of_thanes', skip=('magmatus_stands_r2', 'north_room_r3'))
+
+    counts = header_counts(path, 'hall_of_thanes')
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    if counts != (5, 76, 59, 117):
+        problems.append(f'the header count line reads {counts}, want (5, 76, 59, 117)')
+    if (len(rows), pulls, len(units)) != (76, 59, 117):
+        problems.append(f'the plan has {len(rows)} steps, {pulls} pulls, {len(units)} units, want 76/59/117')
+
+    for k in sorted(set(old) | set(rows)):
+        if k[0] == 1 and 14 <= k[1] <= 32:
+            continue
+        if old.get(k) != rows.get(k):
+            problems.append(f'row {k} changed outside leg 1 seq 14-32')
+    if sorted(k[1] for k in rows if k[0] == 1) != list(range(33)):
+        problems.append('leg 1 is not seq 0-32')
+    if sorted(k[1] for k in old if k[0] == 1) != list(range(29)):
+        problems.append('the plan without the migration is not leg 1 seq 0-28')
+
+    allowed_flags_param = {(1, 16): (16785408, 0), (1, 21): (16785408, 25), (1, 24): (8192, 0)}
+    for old_seq, new_seq in HOT_R2_MAP.items():
+        o, nk = (1, old_seq), (1, new_seq)
+        if o not in old or nk not in rows:
+            problems.append(f'leg 1 seq {old_seq} -> {new_seq} is missing')
+            continue
+        a, b = old[o], rows[nk]
+        for col in ('kind', 'entry', 'x', 'y', 'z', 'radius', 'entries', 'timeout_s'):
+            if a[col] != b[col]:
+                problems.append(f'leg 1 seq {old_seq} -> {new_seq} changed {col}: {a[col]!r} -> {b[col]!r}')
+        if nk in allowed_flags_param:
+            want = allowed_flags_param[nk]
+            if (int(b['flags']), int(b['param'])) != want:
+                problems.append(f'row {nk} flags/param are {b["flags"]}/{b["param"]}, want {want[0]}/{want[1]}')
+        elif a['flags'] != b['flags'] or a['param'] != b['param']:
+            problems.append(f'row {nk} flags/param changed: {a["flags"]}/{a["param"]} -> {b["flags"]}/{b["param"]}')
+
+    expected_units = []
+    for u in old_units:
+        d = dict(u)
+        if int(d['leg']) == 1 and 14 <= int(d['seq']) <= 28:
+            d['seq'] = HOT_R2_MAP[int(d['seq'])]
+        expected_units.append(d)
+    ukey = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    if sorted(expected_units, key=ukey) != sorted(units, key=ukey):
+        problems.append('the unit rows do not follow their steps unchanged (22 leg 1 unit rows)')
+
+    for seq, kind, x, y, z, flags in (
+            (15, 'move', 123.186, -158.773, 486.746, 0),
+            (20, 'move', 143.355, -150.946, 486.257, 0),
+            (22, 'rest', 153.970, -170.000, 486.340, 1048576),
+            (23, 'move', 153.970, -170.000, 486.340, 0)):
+        r = rows.get((1, seq))
+        if r is None:
+            problems.append(f'new row (1,{seq}) is missing')
+            continue
+        if (r['kind'] != kind or (float(r['x']), float(r['y']), float(r['z'])) != (x, y, z)
+                or int(r['flags']) != flags):
+            problems.append(f'new row (1,{seq}) is {r["kind"]} {r["x"]} {r["y"]} {r["z"]} flags {r["flags"]}, '
+                            f'want {kind} {x} {y} {z} flags {flags}')
+        if any(int(u['leg']) == 1 and int(u['seq']) == seq for u in units):
+            problems.append(f'new row (1,{seq}) has unit rows')
+    new_seqs = {k[1] for k in rows if k[0] == 1 and 14 <= k[1] <= 32 and k[1] not in HOT_R2_MAP.values()}
+    if new_seqs != {15, 20, 22, 23}:
+        problems.append(f'leg 1 seq 14-32 has new rows {sorted(new_seqs)}, want 15, 20, 22, 23')
+
+    spawns, paths = P.read_spawns(3065)
+    by_guid = {s['guid']: s for s in spawns}
+    mag = by_guid.get(21400025)
+    S_A, S_B, S_MB = (123.186, -158.773), (143.355, -150.946), (153.970, -170.000)
+
+    def d2(a, b):
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+
+    if mag is None or mag['entry'] != 261316:
+        problems.append('the map 3065 spawn list has no Magmatus 21400025 (261316)')
+    else:
+        mag_xy = (mag['x'], mag['y'])
+        for label, stand, pid, want in (('S_A', S_A, 214001010, 27.0), ('S_B', S_B, 214001020, 50.0)):
+            if pid not in paths:
+                problems.append(f'lane {pid} is missing from paths-map3065.tsv')
+                continue
+            pts = _hot_r2_lane_points(paths, pid)
+            shot = [p for p in pts if d2(p, stand) <= 29.0]
+            if not shot:
+                problems.append(f'no point of lane {pid} is within 29.0 yd of {label}')
+                continue
+            near = min(d2(p, mag_xy) for p in shot)
+            print(f'  {label} lane {pid}: {len(shot)} of {len(pts)} points within 29.0 yd, '
+                  f'min {near:.2f} yd from Magmatus (want >= {want:.1f})')
+            if near < want:
+                problems.append(f'lane {pid} comes {near:.2f} yd from Magmatus within 29 yd of {label} (want >= {want:.1f})')
+        sp = by_guid.get(43000415)
+        if sp is None:
+            problems.append('the map 3065 spawn list has no 43000415')
+        else:
+            d = d2(S_A, (sp['x'], sp['y']))
+            print(f'  S_A to 43000415: {d:.2f} yd (want >= 21.0)')
+            if d < 21.0:
+                problems.append(f'S_A is {d:.2f} yd from 43000415 (want >= 21.0)')
+        u17 = [u for u in units if int(u['leg']) == 1 and int(u['seq']) == 17]
+        if not u17:
+            problems.append('leg 1 seq 17 has no unit rows')
+        else:
+            ds = [d2(S_A, (float(u['x']), float(u['y']))) for u in u17]
+            print(f'  S_A to units (1,17): {[round(v, 2) for v in ds]} (want >= 33.0)')
+            if min(ds) < 33.0:
+                problems.append(f'S_A is {min(ds):.2f} yd from a unit of (1,17) (want >= 33.0)')
+        d = d2(S_MB, mag_xy)
+        print(f'  S_MB to Magmatus: {d:.2f} yd (want 26.5-28.5)')
+        if not 26.5 <= d <= 28.5:
+            problems.append(f'S_MB is {d:.2f} yd from Magmatus (want 26.5-28.5)')
+        for guid, want in ((21400104, 25.0), (21400094, 30.0), (21400103, 30.0)):
+            sp = by_guid.get(guid)
+            if sp is None:
+                problems.append(f'the map 3065 spawn list has no {guid}')
+                continue
+            d = d2(S_MB, (sp['x'], sp['y']))
+            print(f'  S_MB to {guid}: {d:.2f} yd (want >= {want:.1f})')
+            if d < want:
+                problems.append(f'S_MB is {d:.2f} yd from {guid} (want >= {want:.1f})')
+        tail = [u for u in units if int(u['leg']) == 1 and 26 <= int(u['seq']) <= 31]
+        if not tail:
+            problems.append('leg 1 seq 26-31 has no unit rows')
+        else:
+            ds = [d2(S_MB, (float(u['x']), float(u['y']))) for u in tail]
+            print(f'  S_MB to units (1,26)-(1,31): {[round(v, 2) for v in ds]} (want >= 30.0)')
+            if min(ds) < 30.0:
+                problems.append(f'S_MB is {min(ds):.2f} yd from a unit of (1,26)-(1,31) (want >= 30.0)')
+
+    old_errors = PC.clearance_errors(old, old_units, 3065, scope=PC.scope_rows((1, 0, 28)))
+    new_errors = PC.clearance_errors(rows, units, 3065, scope=PC.scope_rows((1, 0, 32)))
+    print(f'  plan_clearance: old {len(old_errors)} errors, new {len(new_errors)} errors (want 62 / 53)')
+    if len(old_errors) != 62 or len(new_errors) != 53:
+        problems.append(f'plan_clearance errors are {len(old_errors)} / {len(new_errors)}, want 62 / 53')
+
+    def remap_old(e):
+        m = re.match(r'^leg 1 seq (\d+) ', e)
+        if m and int(m.group(1)) in HOT_R2_MAP:
+            return f'leg 1 seq {HOT_R2_MAP[int(m.group(1))]} ' + e[m.end():]
+        return e
+
+    old_mapped = {remap_old(e) for e in old_errors}
+    accepted = (
+        re.compile(r'^leg 1 seq 18 walk into pull: .* from the living 263396 21400082 \('),
+        re.compile(r'^leg 1 seq 18 walk into pull: .* from the living lane 214001020 \('),
+        re.compile(r'^leg 1 seq 18 walk into pull: .* from the living lane 214000990 \('),
+        re.compile(r'^leg 1 seq 20 walk: .* from the living lane 214000990 \('),
+        re.compile(r'^leg 1 seq 20 walk: .* from the living 14881 21400018 \('),
+        re.compile(r'^leg 1 seq 24 boss: the living 263438 21400104 is .* joins the fight'),
+        re.compile(r'^leg 1 seq 24 walk into boss: .* from the living 263438 21400104 \('),
+        re.compile(r'^leg 2 seq 0 walk: .* from the living 14881 21400018 \('),
+    )
+    for e in sorted(set(new_errors) - old_mapped):
+        ok = any(rx.search(e) for rx in accepted)
+        print(f'  new plan_clearance error ({"accepted" if ok else "OTHER"}): {e}')
+        if not ok:
+            problems.append(f'new plan_clearance error: {e}')
+
+    want_tactics = sorted([
+        (3065, 261316, 'kill_first', 263438, 0, 1),
+        (3065, 261316, 'interrupt', 0, 1293228, 0),
+        (3065, 263438, 'interrupt', 0, 1291218, 0),
+        (3065, 263438, 'interrupt', 0, 20793, 0),
+    ])
+    tactics = _hot_r2_tactic_rows(text)
+    got = sorted((int(r['map']), int(r['boss_entry']), str(r['kind']), int(r['target_entry']),
+                  int(r['spell_id']), int(r['priority'])) for r in tactics)
+    if got != want_tactics:
+        problems.append(f'the ai_boss_tactic rows are {got}, want {want_tactics}')
+
+    applied_rows, applied_units = apply_migration(old, old_units, text, 'hall_of_thanes')
+    if applied_rows != rows or sorted(applied_units, key=ukey) != sorted(units, key=ukey):
+        problems.append('the migration on top of old does not give the final plan rows')
+    again_rows, again_units = apply_migration(applied_rows, applied_units, text, 'hall_of_thanes')
+    if again_rows != applied_rows or sorted(again_units, key=ukey) != sorted(applied_units, key=ukey):
+        problems.append('a second run of the migration changes the step/unit rows')
+
+    tactic_stmts = [s for s in _split_sql_statements(text)
+                    if re.match(r'^(?:DELETE\s+FROM|INSERT\s+INTO)\s+`ai_boss_tactic`', s, re.I)]
+    if not tactic_stmts:
+        problems.append('the migration has no ai_boss_tactic statements')
+    else:
+        db = sqlite3.connect(':memory:')
+        db.execute("CREATE TABLE ai_boss_tactic (map INTEGER, boss_entry INTEGER, kind TEXT, target_entry INTEGER, "
+                   "spell_id INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0, "
+                   "param REAL NOT NULL DEFAULT 0, comment TEXT NOT NULL DEFAULT '')")
+        db.execute("INSERT INTO ai_boss_tactic (map, boss_entry, kind, target_entry, spell_id, priority) "
+                   "VALUES (70, 2748, 'kill_first', 7077, 0, 3)")
+        for _ in range(2):
+            for s in tactic_stmts:
+                db.execute(s)
+        db.commit()
+        got = sorted(db.execute("SELECT map, boss_entry, kind, target_entry, spell_id, priority FROM ai_boss_tactic").fetchall())
+        db.close()
+        want_rows = sorted([(70, 2748, 'kill_first', 7077, 0, 3)] + want_tactics)
+        if got != want_rows:
+            problems.append(f'a re-run of the tactic rows gives {got}, want {want_rows}')
+
+    if problems:
+        for p in problems:
+            print('   ', p)
+        for k in sorted(k for k in rows if k[0] == 1 and 12 <= k[1] <= 33):
+            r = rows[k]
+            print('   ', k, r['kind'], r['entry'], r['x'], r['y'], r['z'], r['radius'],
+                  r['flags'], r['param'], repr(r['entries']))
+    return problems
+
+
+HOT_NORTH_R3 = '2026_12_14_91_tortoisebots_plan_hall_of_thanes_north_room_r3.sql'
+HOT_NORTH_R3_A = (26.500, 33.000)
+HOT_NORTH_R3_B = (22.000, 64.000)
+
+
+def test_hall_of_thanes_north_room_r3():
+    """The Hall of Thanes leg 0 before pull group 14 after the full run hall-full1-2115: the party was held on the z 500
+    hall while the tank pulled the north room below, and the fight tether walked the healer, mage and hunter off the
+    hall's north edge into the off-mesh pit. Two move rows (M_A at the west ramp's head, M_B on the north-room floor)
+    put the whole party on the north-room floor before pull groups 14-17; leg 0 seq 15-21 move to seq 17-23."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', HOT_NORTH_R3)
+    if not os.path.exists(path):
+        return [f'{HOT_NORTH_R3} is missing']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('hall_of_thanes')
+    old, old_units = final_plan('hall_of_thanes', skip='north_room_r3')
+
+    counts = header_counts(path, 'hall_of_thanes')
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    if counts != (5, 78, 59, 117):
+        problems.append(f'the header count line reads {counts}, want (5, 78, 59, 117)')
+    if (len(rows), pulls, len(units)) != (78, 59, 117):
+        problems.append(f'the plan has {len(rows)} steps, {pulls} pulls, {len(units)} units, want 78/59/117')
+
+    for k in sorted(set(old) | set(rows)):
+        if k[0] == 0 and 15 <= k[1] <= 23:
+            continue
+        if old.get(k) != rows.get(k):
+            problems.append(f'row {k} changed outside leg 0 seq 15-23')
+    if sorted(k[1] for k in rows if k[0] == 0) != list(range(24)):
+        problems.append('leg 0 is not seq 0-23')
+    if sorted(k[1] for k in old if k[0] == 0) != list(range(22)):
+        problems.append('the plan without the migration is not leg 0 seq 0-21')
+
+    for old_seq in range(15, 22):
+        new_seq = old_seq + 2
+        o, nk = (0, old_seq), (0, new_seq)
+        if o not in old or nk not in rows:
+            problems.append(f'leg 0 seq {old_seq} -> {new_seq} is missing')
+            continue
+        a, b = old[o], rows[nk]
+        for col in ('kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment'):
+            if a.get(col) != b.get(col):
+                problems.append(f'leg 0 seq {old_seq} -> {new_seq} changed {col}: {a.get(col)!r} -> {b.get(col)!r}')
+
+    for seq, want, label in ((15, HOT_NORTH_R3_A, 'M_A'), (16, HOT_NORTH_R3_B, 'M_B')):
+        r = rows.get((0, seq))
+        if r is None:
+            problems.append(f'new row (0,{seq}) is missing')
+            continue
+        if r['kind'] != 'move' or (float(r['x']), float(r['y'])) != want:
+            problems.append(f'new row (0,{seq}) is {r["kind"]} {r["x"]} {r["y"]}, want move at {label} {want[0]} {want[1]}')
+        if (int(r['flags']), int(r['param']), float(r['radius']), r['entries']) != (0, 0, 0.0, ''):
+            problems.append(f'new row (0,{seq}) is flags {r["flags"]} param {r["param"]} radius {r["radius"]} '
+                            f'entries {r["entries"]!r}, want 0/0/0/empty')
+        if any(int(u['leg']) == 0 and int(u['seq']) == seq for u in units):
+            problems.append(f'new row (0,{seq}) has unit rows')
+
+    ukey = lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))
+    expected_units = []
+    for u in old_units:
+        d = dict(u)
+        if int(d['leg']) == 0 and 15 <= int(d['seq']) <= 21:
+            d['seq'] = int(d['seq']) + 2
+        expected_units.append(d)
+
+    def unit_tuple(u):
+        return (int(u['leg']), int(u['seq']), int(u['idx']), int(u['entry']), float(u['x']), float(u['y']),
+                float(u['z']), str(u['role']))
+
+    if sorted(map(unit_tuple, expected_units)) != sorted(map(unit_tuple, units)):
+        problems.append('the unit rows do not follow their steps unchanged (9 leg 0 unit rows)')
+
+    a_row, b_row = rows.get((0, 15)), rows.get((0, 16))
+    if a_row is not None and b_row is not None:
+        ax, ay = float(a_row['x']), float(a_row['y'])
+        bx, by = float(b_row['x']), float(b_row['y'])
+        d_a = math.dist((ax, ay), (25.3, 52.0))
+        d_b = math.dist((bx, by), (24.8, 60.3))
+        print(f'  M_A {ax:.3f} {ay:.3f} -> ramp point (25.3, 52.0): {d_a:.2f} yd (want <= 20.0)')
+        print(f'  M_B {bx:.3f} {by:.3f} -> ramp foot (24.8, 60.3): {d_b:.2f} yd (want <= 6.0)')
+        if ax > 31.0 or ay > 40.0:
+            problems.append(f'M_A is at {ax:.3f} {ay:.3f}, want x <= 31.0 and y <= 40.0')
+        if bx > 31.0 or by < 60.0:
+            problems.append(f'M_B is at {bx:.3f} {by:.3f}, want x <= 31.0 and y >= 60.0')
+        if d_a > 20.0:
+            problems.append(f'M_A is {d_a:.2f} yd from the ramp point (25.3, 52.0), want <= 20.0')
+        if d_b > 6.0:
+            problems.append(f'M_B is {d_b:.2f} yd from the ramp foot (24.8, 60.3), want <= 6.0')
+
+    old_errors = PC.clearance_errors(old, old_units, 3065, scope=PC.scope_rows((0, 0, 21)))
+    new_errors = PC.clearance_errors(rows, units, 3065, scope=PC.scope_rows((0, 0, 23)))
+    print(f'  plan_clearance: old {len(old_errors)} errors, new {len(new_errors)} errors (want 31 / 32)')
+    if len(old_errors) != 31 or len(new_errors) != 32:
+        problems.append(f'plan_clearance errors are {len(old_errors)} / {len(new_errors)}, want 31 / 32')
+
+    def remap_old(e):
+        m = re.match(r'^leg 0 seq (\d+) ', e)
+        if m and int(m.group(1)) >= 15:
+            return f'leg 0 seq {int(m.group(1)) + 2} ' + e[m.end():]
+        return e
+
+    old_mapped = {remap_old(e) for e in old_errors}
+    accepted = (
+        re.compile(r'^leg 0 seq 15 walk: .* from the living 4075 21400004 \('),
+        re.compile(r'^leg 0 seq 16 walk: .* from the living 4075 21400004 \('),
+    )
+    for e in sorted(set(new_errors) - old_mapped):
+        ok = any(rx.search(e) for rx in accepted)
+        print(f'  new plan_clearance error ({"accepted" if ok else "OTHER"}): {e}')
+        if not ok:
+            problems.append(f'new plan_clearance error: {e}')
+
+    applied_rows, applied_units = apply_migration(old, old_units, text, 'hall_of_thanes')
+    if applied_rows != rows or sorted(applied_units, key=ukey) != sorted(units, key=ukey):
+        problems.append('the migration on top of old does not give the final plan rows')
+    again_rows, again_units = apply_migration(applied_rows, applied_units, text, 'hall_of_thanes')
+    if again_rows != applied_rows or sorted(again_units, key=ukey) != sorted(applied_units, key=ukey):
+        problems.append('a second run of the migration changes the step/unit rows')
+
+    for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*|ai_boss\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)",
+                         text, re.S):
+        table = m.group(1)
+        cols = [c.strip(' `') for c in m.group(2).split(',')]
+        for line in m.group(3).split('\n'):
+            line = line.strip().rstrip(',')
+            if not line.startswith('('):
+                continue
+            for col, val in zip(cols, sql_row_strings(line[1:-1])):
+                if val is not None and len(val) > 255:
+                    problems.append(f'{HOT_NORTH_R3}: {table}.{col} is {len(val)} characters, want <= 255: {line[:60]}')
+
+    if problems:
+        for p in problems:
+            print('   ', p)
+        for k in sorted(k for k in rows if k[0] == 0 and 13 <= k[1] <= 23):
+            r = rows[k]
+            print('   ', k, r['kind'], r['entry'], r['x'], r['y'], r['z'], r['radius'],
+                  r['flags'], r['param'], repr(r['entries']))
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -20346,6 +20860,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_orange_leg1_rest_off_lasher()
     print('maraudon orange leg 1 rest off the lasher:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_orange_sludges_plain_pull()
+    print('maraudon orange sludges plain pull:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
@@ -20840,6 +21359,16 @@ def main():
     bad += bool(problems)
     problems = test_kroldok_leg4_upper_route()
     print('kroldok_stronghold leg 4 upper route:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_hall_of_thanes_magmatus_stands_r2()
+    print('hall_of_thanes Magmatus stands r2:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_hall_of_thanes_north_room_r3()
+    print('hall_of_thanes north room r3:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

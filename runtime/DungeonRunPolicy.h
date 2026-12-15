@@ -5597,7 +5597,8 @@ TB_RUN_FN std::string FightShapeText(const Run::FightShape& shape)
 // unit at 0-5 %, a runner) waits kFightKillGraceMs for their deaths before its round is settled. The death loop counts
 // them (Run::fightGraceGuids); a kill is progress and clears the #813 round count, and a runner that stayed alive past
 // the wait makes the round a fruitless one. countRound false: the kill's own settle, or a step that is done with it.
-// A grace a joiner skirmish left counts nothing (Run::fightJoinerOnly): that fight is no round of the row.
+// A joiner skirmish opens no grace (its own watch is Run::skirmishWatch*), and a grace it left counts nothing
+// (Run::fightJoinerOnly): that fight is no round of the row.
 // The watched units stay in Run::ownFightGuids: the opening tick re-adds them before this settles, and erasing them
 // here would drop own units the fight already read for a tick.
 inline void EndFightKillGrace(Run& r, bool countRound)
@@ -13771,7 +13772,8 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
         std::uint64_t const guid = std::strtoull(order.c_str() + 9, nullptr, 10);
         // A late answer to a walker pull the wait no longer awaits (AwaitPull gave it up, the wait's deadline withdrew it,
         // the run went on) is not that pull's: clearing the mark would drop the wait's newer pull, and re-entering Begin
-        // would restart the wait's clock or a step under way for an order nobody waits on.
+        // would restart the wait's clock or a step under way for an order nobody waits on. Only the wait's own
+        // outstanding pull is refunded.
         if (guid == 0 || r.waitWalkerOutGuid != guid)
             return;
         if (r.pullGuid == guid)
@@ -26813,18 +26815,18 @@ inline std::uint32_t StandPullRowTimeoutMs(const PlanStep* s)
 // (StandPullAwayWait) and the spent row after a resume. It is pure: the facts below in, one verdict out, so a case is a row of
 // a table (TestDecideStandPullTable), not a path through the callers. The rules, in the order they bind:
 //   * A target in shot with nothing holding it is Pull, whatever the clocks say: no ceiling pauses a pull that can go out.
-//   * A target in shot held by another patrol that is bounded (the blocker's two laps) is Wait until the blocker's own hold
-//     ends or the row's ceiling does, then Pull: the ceiling never turns that hold into a pause (the resume would then send
-//     a plain pull with the blocker still near).
+//   * Another patrol's hold is one obstacle, one clock (the row's other-patrol time, however many of them swap as the
+//     nearest): a bounded hold is Wait until that time reaches its bound or the row's ceiling does, then Pull (or the plain
+//     pull out of shot) once the path is clear. A bounded blocker raises the ceiling no further than the gate's own
+//     600 s + the gather time. A blocker standing on the pull's way is held at most kStandPullPathHoldMs (180 s: two of the
+//     fixed 90 s loops, the lap read or not) or the row's ceiling, whichever is first, and then the row Pauses
+//     (PathNeverClear): never a pull into it, never a plain pull, and never the gate's 600 s for a lane that stays put.
+//     An unbounded hold (straggler pull on, a plan boss) pauses as before.
 //   * A target in shot while another patrol's clearance holds it (visibleHeld) spends no part of its own wait on that
-//     time and waits an unbounded hold out to the hard ceiling: a held pass is no pass (Dire Maul North seq 91, 12-12). A
-//     bounded hold keeps the blocker's own deadline and ends in the stand shot as before, the held time recorded apart. A
+//     time and waits the clearance out to the hard ceiling: a held pass is no pass (Dire Maul North seq 91, 12-12). A
 //     pass held earlier stays out of the wait after the target leaves the shot, so the row does not charge it back; the
 //     caller names that patrol in the pause (StandPullHeldReason), never "never came into shot".
-//   * A blocker standing on the pull's way is held at most kStandPullPathHoldMs (180 s: two of the fixed 90 s loops, the
-//     lap read or not) or the row's ceiling, whichever is first, and then the row Pauses (PathNeverClear): never a pull
-//     into it, never a plain pull, and never the gate's 600 s for a lane that stays put.
-//   * An unbounded hold (straggler pull on, a plan boss) pauses as before.
+
 //   * A target out of shot waits its laps (two when the wait ends in a pause, one when the plain-pull key sends the row on;
 //     the row's timeout_s caps it), the row's ceiling ends it as well, and the hard ceiling always does. Expired: Pause
 //     when the wait ends in a pause, else PlainPull.
@@ -26956,7 +26958,7 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
             d.capMs = std::max(d.capMs, std::min(deadline, std::max(kStandPullWaitMs + gatherMs, f.capMs)));
         }
         else if (f.visibleHeld)
-            d.capMs = std::max(d.capMs, f.hardCeilingMs);
+            d.capMs = std::max(d.capMs, hardCeilingMs);
         else if (lapWait)
             d.capMs = std::max(d.capMs, std::min(d.waitMs + f.otherMs, std::max(hardCeilingMs, d.waitMs)));
     }
@@ -27934,7 +27936,7 @@ inline StandPullAwayOutcome StandPullAwayWait(Run& r, const Facts& f, std::uint3
     u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
     u.hostile = true; // the read's own attackable/evading/stealthed stand: pullableNow held a unit no pull may go out on
     if (StandPullPlainHoldTick(r, f, u))
-        return StandPullAwayOutcome::Other; // the plain pull of the known unit reads the way again, like the step's own
+        return StandPullAwayOutcome::Wait; // the plain pull of the known unit reads the way again, like the step's own
     auto const before = r.pulls;
     PullUnit(r, f, u, *order, nullptr, false, dt);
     if (r.state != State::Running)
@@ -28656,17 +28658,19 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     }
     r.standPullShotGuid = 0; // the pull never went out
     r.standPullMs += dt;
+    bool const heldPass = other && pickInShot;
     if (other)
+    {
         NoteStandPullBlocked(r, *other, dt, otherNearPath);
+        // The target the tank has in shot while another patrol's clearance holds it: a pass the row cannot use
+        // (Run::standPullHeld*), waited for to the hard ceiling and named in the pause. A target only in sight (out of shot) is
+        // no pass either way: its wait (the laps, the straggler try's clock) runs as before.
+        if (heldPass)
+            NoteStandPullHeld(r, *pick, *other,
+                otherPathYd >= 0.0f && otherPathYd <= kStandPullPathClearYd ? otherPathYd : -1.0f, dt);
+    }
     else
         r.standPullPathMs = 0; // the way is clear: the lane clock starts over with the next obstruction
-    // The target the tank has in shot while another patrol's clearance holds it: a pass the row cannot use
-    // (Run::standPullHeld*), waited for to the hard ceiling and named in the pause. A target only in sight (out of shot) is
-    // no pass either way: its wait (the laps, the straggler try's clock) runs as before.
-    bool const heldPass = other && pickInShot;
-    if (heldPass)
-        NoteStandPullHeld(r, *pick, *other,
-            otherPathYd >= 0.0f && otherPathYd <= kStandPullPathClearYd ? otherPathYd : -1.0f, dt);
     std::string const what = std::to_string(pick->entry) + " " + GuidArg(pick->guid);
     // AiPlayerbot.DungeonRunStragglerPull: a patrol that did not come within one full loop is pulled by the acting tank
     // at the nearest point of its loop on the party's side (StragglerPullTick); a unit the pull never applies to (a
@@ -40690,6 +40694,7 @@ inline bool GuardChaseSuppressed(const Run& r, const Facts& f, std::uint64_t gui
 // #946: a chase of a wait_clear guard goes out: the first of a series keeps where the lead bot stood (the walk back's end).
 inline void GuardChaseStarts(Run& r, const Facts& f, std::uint64_t guid)
 {
+    r.waitUnreadMs = 0; // a chase of the wait's guard: the steady-unread run starts over
     r.guardChaseGuid = guid;
     r.waitUnreadMs = 0; // a chase of the wait's guard: the steady-unread run starts over
     if (r.guardChaseFromKnown)
@@ -44859,7 +44864,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // earlier dies a second or two later. The round waits kFightKillGraceMs for a death of any unit the fight
             // engaged (whatever killed it) before it counts as a fight that killed nothing; a runner that stayed
             // alive is named `fled` in the shape and makes it fruitless when the wait ends. A joiner skirmish holds
-            // no round, but its low-health stragglers are watched the same way, on a clock of its own: a death inside
+            // no round and opens none; its low-health stragglers are watched on a clock of its own: a death inside
             // the window is still the step's kill (Run::skirmishWatch*), and the chase of its runner goes out
             // meanwhile.
             {
