@@ -43,7 +43,7 @@ WIDTH = {('ai_dungeon_plan', 'plan'): 32, ('ai_dungeon_plan', 'source'): 64, ('a
          ('ai_dungeon_step_unit', 'role'): 8, ('ai_dungeon_step_unit', 'comment'): 255,
          ('ai_dungeon_boss', 'name'): 64}
 ROLES = {'pack', 'boss', 'first', 'patrol'}
-KINDS = {'move', 'move_direct', 'move_hop_exact', 'pull', 'boss', 'loot', 'open', 'open_proof', 'use_item', 'wait_object',
+KINDS = {'move', 'move_direct', 'move_hop_exact', 'pull', 'boss', 'loot', 'open', 'open_proof', 'use_item', 'use_item_at', 'wait_object',
          'wait_clear', 'rest', 'ritual', 'hold', 'gossip', 'use_on'}
 
 # Every plan the Forever install ships, and its map (docs/play/dungeon-reference.md).

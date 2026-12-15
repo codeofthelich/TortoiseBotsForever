@@ -9506,12 +9506,12 @@ TB_RUN_FN const PlanStep* FactStep(const Run& r)
 }
 
 // The proof's own step (DungeonRun::OpenProofStep): the actual current step,
-// and only when it is an open_proof. Never FactStep's walk-back replayed
+// and only when it requires proof. Never FactStep's walk-back replayed
 // point: a stale proof left up in the world must not finish the current step.
 inline const PlanStep* ProofStep(const Run& r)
 {
     const PlanStep* s = Current(r);
-    return s && s->kind == PlanStepKind::Open && s->openProof ? s : nullptr;
+    return s && s->openProof ? s : nullptr;
 }
 
 // OwnedByLaterStep's `from` for the hop pulls: the current step; during a walk
@@ -31564,7 +31564,7 @@ inline bool OpenProofStep(Run& r, const Facts& f, const PlanStep& s)
         return false;
     if (f.taskReply == 2 && !up && TaskResendable(f.taskText) && r.taskResends < kTaskResends)
         return false;
-    std::string const what = "open " + std::to_string(s.entry);
+    std::string const what = std::string(s.kind == PlanStepKind::UseItem ? "use_item_at " : "open ") + std::to_string(s.entry);
     if (up)
     {
         NextStep(r, what + " done: " + OpenProofName(s) + " is up");
@@ -31677,11 +31677,11 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             }
             r.taskBot = next;
         }
-        if (s.kind == PlanStepKind::Open && s.openProof && f.proofRead && f.proofUp)
+        if (s.openProof && f.proofRead && f.proofUp)
         {
             // A resumed run, or a use whose answer was lost: the script's own success sign is up. Not used again
             // (a second use of a used statue is refused "already used").
-            NextStep(r, "open " + std::to_string(s.entry) + ": " + OpenProofName(s) + " is up already: done before the use (not used again)");
+            NextStep(r, kind + " " + std::to_string(s.entry) + ": " + OpenProofName(s) + " is up already: done before the use (not used again)");
             return;
         }
         if ((s.kind == PlanStepKind::Open || s.kind == PlanStepKind::UseItem) && !f.itemsSplit.empty())
@@ -31709,9 +31709,14 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             Pause(r, openAsk);
             return;
         }
+        if (s.kind == PlanStepKind::UseItem && s.openProof && !f.proofRead)
+        {
+            Pause(r, "use_item_at: move the group close enough to see the summon point before using the item");
+            return;
+        }
         if (s.kind == PlanStepKind::UseItem && !f.carrierHasEntryItem)
         {
-            if (r.missing.count(s.entry))
+            if (!s.openProof && r.missing.count(s.entry))
             {
                 if (s.item)
                     r.missing.insert(s.item);
@@ -31790,7 +31795,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         return;
     }
     bool const consequence = s.kind == PlanStepKind::UseItem && s.item && !r.missing.empty();
-    if (s.kind == PlanStepKind::Open && s.openProof && OpenProofStep(r, f, s)) return;
+    if (s.openProof && OpenProofStep(r, f, s)) return;
     if (f.taskReply == 2)
     {
         if (consequence)
@@ -43569,6 +43574,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.walkBackDue = false;
             r.note = "regrouped beside the deferred pack: its retry goes on";
         }
+        if (r.walkBackDue && s->kind == PlanStepKind::UseItem && s->openProof && f.proofRead &&
+            (f.proofUp || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) <= s->radius))
+            r.walkBackDue = false; // already at the ritual, or the summon answered during the pause
         if (r.walkBackDue && ApproachResumeInPlace(r, f))
         {
             r.walkBackDue = false;

@@ -364,6 +364,81 @@ void TestItemCarrier(ai::DungeonPlan const* plan)
 
 // #1035: an open_proof row's proof (the statue's light) is read into Facts, so the run's OpenProofStep can end the step. Before, no glue filled
 // proofRead/proofUp: the proof never showed, the step paused after the use, and a resume (the statue already used) paused again.
+void TestUseItemAt(ai::DungeonPlan plan)
+{
+    ai::PlanStep s;
+    ai::ParsePlanStepRowKind("use_item_at", s.kind, s.exactLaunch, s.openProof);
+    CHECK(s.kind == ai::PlanStepKind::UseItem && s.openProof && !s.exactLaunch);
+    CHECK(std::string(ai::PlanStepRowKindName(s)) == "use_item_at");
+    s.entry = 275989;
+    s.flags = ai::kPlanFlagProofCreature;
+    s.x = 223.378f;
+    s.y = 173.78f;
+    s.z = 57.971f;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::MissingEntry);
+    s.entries = {247032};
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::BadRadius);
+    s.radius = 10;
+    s.item = 1;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::BadParam);
+    s.item = 0;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::None);
+    plan.steps[kOpenProof] = s;
+    World w;
+    w.view.bags = { Bag("Mtank", 1), Bag("Mpriest", 2) };
+    w.view.bags[1].fact.held = {s.entry};
+    w.view.bags[1].hasEntryItem = true;
+    auto tick = [&](Run& run)
+    {
+        Facts facts;
+        Read(facts, w, run, s.x, s.y);
+        facts.leadZ = s.z;
+        for (auto& m : facts.members)
+            m.z = s.z;
+        return Tick(run, facts, kTickMs);
+    };
+    Run unread = At(&plan, kOpenProof);
+    CHECK(tick(unread).empty() && unread.state == State::Paused);
+    w.proof.read = true;
+    Run run = At(&plan, kOpenProof);
+    CHECK(tick(run) == "use 275989 Mpriest");
+    w.view.taskCarrierKey = 2;
+    w.view.reply = 1;
+    w.view.bags[1].fact.held.clear();
+    w.view.bags[1].hasEntryItem = false;
+    CHECK(tick(run).empty() && run.step == kOpenProof);
+    Run late = run;
+    for (int i = 0; i < 15 && late.state == State::Running; ++i)
+        CHECK(tick(late).empty());
+    CHECK(late.state == State::Paused && late.step == kOpenProof);
+    w.proof.up = true;
+    CHECK(tick(run).empty() && run.step == kAfterProof);
+    // A real resume resets the row, regroups and considers a walk back.
+    // Neither a pause before dispatch nor one during the use spends a
+    // second Tome when another player has since summoned Lyn.
+    Run waiting = At(&plan, kOpenProof);
+    w.proof.up = false;
+    w.view.reply = 0;
+    w.view.taskCarrierKey = 0;
+    w.view.bags[1].fact.held = {s.entry};
+    w.view.bags[1].hasEntryItem = true;
+    CHECK(tick(waiting) == "use 275989 Mpriest");
+    Pause(waiting, "operator");
+    Run summoned = At(&plan, kOpenProof);
+    w.proof.up = true;
+    Pause(summoned, "operator");
+    for (Run* paused : {&unread, &waiting, &late, &summoned})
+    {
+        CHECK(Resume(*paused));
+        for (int j = 0; j < 40 && paused->step == kOpenProof; ++j)
+        {
+            std::string order = tick(*paused);
+            CHECK(order.find("use ") != 0 && order.find("move ") != 0);
+        }
+        CHECK(paused->step == kAfterProof);
+    }
+}
+
 void TestOpenProofFacts(ai::DungeonPlan const* plan)
 {
     World w;
@@ -743,6 +818,7 @@ int main()
     TestItemCarrier(plan);
     TestLoot(plan);
     TestOpenProofFacts(plan);
+    TestUseItemAt(*plan);
     TestUnreadSteps(plan);
     TestDoorFacts();
     std::printf("test_run_facts_s9: %d checks, %d failed\n", g_checks, g_fail);

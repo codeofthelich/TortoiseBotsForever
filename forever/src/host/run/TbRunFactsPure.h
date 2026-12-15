@@ -2972,8 +2972,8 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // An open's object is its door: the run counts the step done when it reads open already.
             if (step->kind == ai::PlanStepKind::Open && !step->openProof)
                 ReadWaitObject(f, w.ObjectAt(*step));
-            // An open_proof's success sign (the statue's light): read every tick, before the order and after the use's answer.
-            if (step->kind == ai::PlanStepKind::Open && step->openProof)
+            // Read the proof before sending the order and again after the use answers.
+            if (step->openProof)
                 ReadOpenProof(f, w.ProofAt(*step));
             // The corpses this row can loot (the entry's at the plan's point, the row's own unit wherever it fell), read while no order
             // is out and never over a corpse the run already remembers for the entry. Each lists the members whose own path does not reach it.

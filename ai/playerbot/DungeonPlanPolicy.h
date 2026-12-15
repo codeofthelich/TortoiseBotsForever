@@ -84,13 +84,16 @@ namespace ai
     // Sunken Temple's Atal'ai statues 148830-148835 change no state when used; the right one respawns the light 148883.
     constexpr const char* kPlanKindOpenProof = "open_proof";
 
+    constexpr const char* kPlanKindUseItemAt = "use_item_at";
+
     // A row's kind text into the step: its kind, exactLaunch for
-    // "move_hop_exact", and openProof for "open_proof". An unknown text leaves the kind None.
+    // "move_hop_exact", and openProof for "open_proof" or "use_item_at". An unknown text leaves the kind None.
     inline void ParsePlanStepRowKind(const std::string& text, PlanStepKind& kind, bool& exactLaunch, bool& openProof)
     {
         exactLaunch = text == kPlanKindMoveHopExact;
-        openProof = text == kPlanKindOpenProof;
-        kind = exactLaunch ? PlanStepKind::MoveDirect : openProof ? PlanStepKind::Open : ParsePlanStepKind(text);
+        openProof = text == kPlanKindOpenProof || text == kPlanKindUseItemAt;
+        kind = text == kPlanKindUseItemAt ? PlanStepKind::UseItem :
+            exactLaunch ? PlanStepKind::MoveDirect : openProof ? PlanStepKind::Open : ParsePlanStepKind(text);
     }
 
     inline const char* PlanStepKindName(PlanStepKind kind)
@@ -334,7 +337,7 @@ namespace ai
         // The row's kind was "move_hop_exact" (kPlanKindMoveHopExact):
         // a MoveDirect whose launch point is the exact move right before it.
         bool exactLaunch = false;
-        // The row's kind was "open_proof" (kPlanKindOpenProof): an Open done by its proof (radius, the one `entries` entry).
+        // Both open_proof and use_item_at require a separate proof near the point.
         bool openProof = false;
         // The row's `comment`, clipped to kPlanMaxLabel bytes: the dashboard's short name of the step.
         std::string label;
@@ -353,6 +356,8 @@ namespace ai
             return kPlanKindMoveHopExact;
         if (step.openProof && step.kind == PlanStepKind::Open)
             return kPlanKindOpenProof;
+        if (step.openProof && step.kind == PlanStepKind::UseItem)
+            return kPlanKindUseItemAt;
         return PlanStepKindName(step.kind);
     }
 
@@ -769,7 +774,7 @@ namespace ai
             return PlanStepRefusal::BadParam;
         if (step.exactLaunch && step.kind != PlanStepKind::MoveDirect)
             return PlanStepRefusal::BadParam;
-        if (step.openProof && step.kind != PlanStepKind::Open)
+        if (step.openProof && step.kind != PlanStepKind::Open && step.kind != PlanStepKind::UseItem)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagProofCreature) && !step.openProof)
             return PlanStepRefusal::BadParam;
@@ -788,17 +793,19 @@ namespace ai
                 break;
             case PlanStepKind::Boss:
             case PlanStepKind::Loot:
-            case PlanStepKind::UseItem:
             case PlanStepKind::Ritual:
                 if (step.entry == 0)
                     return PlanStepRefusal::MissingEntry;
                 break;
+            case PlanStepKind::UseItem:
             case PlanStepKind::Open:
                 if (step.entry == 0)
                     return PlanStepRefusal::MissingEntry;
                 if (step.openProof)
                 {
-                    if (step.entries.empty())
+                    if (step.kind == PlanStepKind::UseItem && (step.item || !(step.flags & kPlanFlagProofCreature)))
+                        return PlanStepRefusal::BadParam;
+                    if (step.entries.empty() || !step.entries.front())
                         return PlanStepRefusal::MissingEntry;
                     if (step.entries.size() != 1)
                         return PlanStepRefusal::BadEntries;

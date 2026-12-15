@@ -88,6 +88,7 @@ struct Task
     uint32 count = 0;               // Buy: how many to buy
     uint32 spellId = 0;             // Use: the item's on-use spell, so only its own cast counts as the act
     uint64 failureSerial = 0;       // Use: the bot's failed-cast serial when the cast started (an older failure is not this cast's)
+    bool useAtPoint = false;
     bool castBroken = false;        // Use: the core reported this cast broken
     bool npcHeld = false;           // Buy/Quest: the NPC was paused for interaction once on entering range
     bool goTarget = false;          // a game object
@@ -324,8 +325,19 @@ void SetReply(RunTasks& rt, bool ok, std::string const& text)
     rt.state.text = text;
 }
 
+void ReleaseItemWalk(Task const& task)
+{
+    if (task.useAtPoint && task.walkSeq)
+        if (Player* bot = ObjectAccessor::FindPlayer(task.bot))
+        {
+            h3::ReleasePlacePassive(bot, task.walkSeq);
+            h3::ReleasePlaceStay(bot, task.walkSeq, task.walkX, task.walkY, task.walkZ, task.walkMap);
+        }
+}
+
 void Finish(ObjectGuid owner, RunTasks& rt, Task const& task, bool ok, std::string const& code, std::string const& message, uint32 nowMs)
 {
+    ReleaseItemWalk(task);
     Totals& totals = TotalsRw();
     // The ledger watch is given back whatever the result (a window that never closes must not hold the bot's next corpse).
     RC::LootOrders().Forget(GuidKeyCompat(task.bot));
@@ -427,7 +439,7 @@ ActResult BeginObjectAct(Task& task, Player* bot, PlayerbotAI* ai, GameObject* g
 }
 
 // A use_item step: the item's own on-use spell through the core's cast (Player::CastItemUseSpell, the call a client's use-item
-// packet ends in). No walk: the bot uses the item where it stands, and the step's made item is read by the run after the cast.
+// packet ends in). On use_item_at the carrier has already walked to the stand. The run checks the result after the cast.
 // The cast returns nothing, so what it did is read from the world (tbhost::itemcast::CastItemSpell): the item spent, a bar up,
 // its aura or its cooldown. Not one of them: the core refused the cast, and the order is sent again (TaskResendable).
 ActResult BeginItemUseAct(Task& task, Player* bot, PlayerbotAI* ai)
@@ -871,7 +883,13 @@ bool OrderWalk(RunTasks& rt, Task& task, Player* bot, WorldObject* object, std::
     spec.verb = "come";
     spec.fromRun = true;
     spec.map = bot->GetMapId();
-    if (!StandPoint(bot, object, spec.x, spec.y, spec.z))
+    if (task.useAtPoint)
+    {
+        spec.x = task.walkX;
+        spec.y = task.walkY;
+        spec.z = task.walkZ;
+    }
+    else if (!StandPoint(bot, object, spec.x, spec.y, spec.z))
     {
         code = "unreachable";
         detail = "The bot is on no map.";
@@ -1203,7 +1221,21 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
         target = TargetOf(bot, task.target, task.rec.corpse || task.rec.lootLike, task.npcTarget);
         o.targetPresent = target.object() != nullptr;
         o.inCombat = bot->IsInCombat() && !combatLetGo;
-        if (WorldObject* object = target.object())
+        if (task.useAtPoint)
+        {
+            ai::PlanStep const* step = runRec ? DungeonRun::Current(runRec->run) : nullptr;
+            if (!step || !step->openProof || step->kind != ai::PlanStepKind::UseItem || step->entry != task.entry ||
+                step->x != task.walkX || step->y != task.walkY || step->z != task.walkZ ||
+                task.walkMap != bot->GetMapId() || !lead || !bot->IsInMap(lead))
+            {
+                Finish(owner, rt, task, false, RC::kCodeUnavailable, "The item step or instance changed.", nowMs);
+                return true;
+            }
+            o.targetPresent = true;
+            o.distance = bot->GetExactDist(task.walkX, task.walkY, task.walkZ);
+            o.inRange = o.distance <= kItemPointReach;
+        }
+        else if (WorldObject* object = target.object())
         {
             o.distance = bot->GetDistance(object);
             if (target.go)
@@ -1286,7 +1318,7 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
             return false;
         case Do::OrderWalk:
         {
-            if (!target.object())
+            if (!task.useAtPoint && !target.object())
                 return false;
             std::string code, detail;
             if (!OrderWalk(rt, task, bot, target.object(), code, detail))
@@ -1326,7 +1358,18 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                     result = ActFailed(GossipOrder::kCodeNoNpc, "The quest giver is gone.");
             }
             else if (task.rec.kind == Kind::Use)
-                result = BeginItemUseAct(task, bot, ai);
+            {
+                auto cast = [&] { return BeginItemUseAct(task, bot, ai); };
+                if (task.useAtPoint)
+                {
+                    ItemPointProof const proof = runRec ? ReadItemPointProof(lead, *runRec) : ItemPointProof{};
+                    result = proof.UseUnlessPresent(
+                        ActFailed(RC::kCodeUnavailable, "Cannot confirm the summon is absent. Item held."),
+                        ActDone("summon already alive"), cast);
+                }
+                else
+                    result = cast();
+            }
             else if (task.rec.lootLike)
                 result = BeginLootAct(task, bot, ai, lead ? lead : bot, target);
             else if (target.go)
@@ -1447,7 +1490,7 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
                 std::to_string(order.spec.entry) + ".");
     }
 
-    // A use with no target is the run's use_item step: the item is cast from the carrier's bags, no walk and no object.
+    // A use with no object target is cast from the bags, at the current row’s stand for use_item_at.
     bool const itemUse = order.verb == Verb::Use && resolvedTarget.IsEmpty() && order.spec.guid == 0 && !order.spec.ByEntry();
     if (itemUse && !bot->GetItemByEntry(order.itemId, ItemSearchLocation::Inventory))
         return Refuse(RC::kCodeNoItem, NameOf(bot) + " does not carry item " + std::to_string(order.itemId) + ".");
@@ -1519,6 +1562,20 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     task.botName = NameOf(bot);
     task.target = guid;
     task.entry = itemUse ? order.itemId : target.object()->GetEntry();
+    ai::PlanStep const* point = itemUse && runRec ? DungeonRun::Current(runRec->run) : nullptr;
+    if (point && point->kind == ai::PlanStepKind::UseItem && point->openProof)
+    {
+        if (point->entry != order.itemId || !lead || !bot->IsInMap(lead))
+            return Refuse(RC::kCodeUnavailable, "The item or carrier does not match the run.");
+        distance = bot->GetExactDist(point->x, point->y, point->z);
+        if (!RC::EntryPointInReach(distance, sPlayerbotAIConfig.reactDistance))
+            return Refuse(RC::kCodeTooFar, "Move the group closer to the item use point.");
+        task.useAtPoint = true;
+        task.walkX = point->x;
+        task.walkY = point->y;
+        task.walkZ = point->z;
+        task.walkMap = bot->GetMapId();
+    }
     task.goTarget = target.go != nullptr;
     task.npcTarget = target.npc != nullptr;
     bool const chest = target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_CHEST;
@@ -1526,7 +1583,7 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     Kind const kind = itemUse ? Kind::Use : isGossip ? Kind::Gossip : isBuy ? Kind::Buy : isQuest ? Kind::Quest
         : (isLoot ? Kind::Loot : Kind::Open);
     task.rec = MakeRec(kind, lootLike, target.corpse != nullptr, (isLoot || isBuy || isQuest) ? order.itemId : 0, distance,
-        target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_GOOBER && !lootLike);
+        target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_GOOBER && !lootLike, task.useAtPoint);
     task.count = order.count;
     task.gossip = order.gossip;
     task.startedMs = nowMs;
@@ -1682,6 +1739,7 @@ void Cancel(ObjectGuid leader)
     }
     for (auto const& entry : found->second.byBot)
     {
+        ReleaseItemWalk(entry.second);
         RC::LootOrders().Forget(GuidKeyCompat(entry.first));
         ++TotalsRw().cancelled;
     }

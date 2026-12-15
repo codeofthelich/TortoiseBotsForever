@@ -1570,7 +1570,7 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         case od::Verb::CcClear:
             return DoCcClear(ctx.runRec, ctx, party, p);
         // S9 (O9): the object, loot, use-item and loot-method orders are the task module's (TbRunTasks.cpp). A `use <item> <bot>`
-        // with no target is the run's own use_item step (the item is cast from the carrier's bags); at the console the item
+        // with no target uses the current row to choose the carrier’s stand; at the console the item
         // form stays refused (TbCmdTasks) and only an object use, with a resolved target, comes this way.
         case od::Verb::Open:
         case od::Verb::Loot:

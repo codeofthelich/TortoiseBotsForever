@@ -2826,6 +2826,11 @@ public:
             return p;
         std::uint32_t const entry = step.entries.front();
         ai::DungeonPlan const* plan = _c.rec->run.plan;
+        if (step.kind == ai::PlanStepKind::UseItem)
+        {
+            ItemPointProof const proof = ReadItemPointProof(_c.lead, *_c.rec);
+            return { proof.read, proof.up };
+        }
         // A reloaded Sunken Temple instance restores the Secret Circle's DONE state but spawns no small light: the done circle proves the statue row.
         long long circle = 0;
         bool const known = InstanceData(fx::kSecretCircleData, circle);
@@ -3154,6 +3159,50 @@ void ReadStep(Ctx& c, Facts& f)
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
 }
 }   // namespace
+
+// The task can tick before the next policy read. Use the same current-row
+// observation at both boundaries, never the previous tick's cached result.
+ItemPointProof ReadItemPointProof(Player* lead, RunRec const& rec)
+{
+    ai::PlanStep const* step = DungeonRun::Current(rec.run);
+    if (!step || !step->openProof || step->kind != ai::PlanStepKind::UseItem || step->entries.size() != 1 ||
+        !lead || !lead->IsInWorld() || !lead->IsAlive() || lead->IsBeingTeleported() || !lead->FindMap() ||
+        !rec.run.plan || lead->GetMapId() != rec.run.plan->map)
+        return {};
+    Map* map = lead->FindMap();
+    uint32 const entry = step->entries.front();
+    float const distance = lead->GetExactDist(step->x, step->y, step->z);
+    bool const readable = RemoteCommander::EntryPointInReach(distance, sPlayerbotAIConfig.reactDistance) &&
+        map->IsGridLoaded(step->x, step->y);
+    auto matches = [&](Creature* creature)
+    {
+        return creature && creature->GetEntry() == entry && LivingItemSummon(map->GetId(), entry,
+            creature->GetEntry(), creature->IsAlive(), DistanceTo(creature, step->x, step->y, step->z), step->radius);
+    };
+    if (UniqueItemSummon(map->GetId(), entry))
+    {
+        // The script's tracked summon GUID is private. Include live summons
+        // anywhere in this instance, even when kited out of the circle.
+        for (auto const& pair : map->GetObjectsStore().Data.FindContainer<Creature>())
+            if (matches(pair.second))
+                return { true, true };
+        InstanceMap* instance = map->ToInstanceMap();
+        InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+        // A completed encounter cannot be summoned again. An absent or
+        // unresolved instance script cannot authorize spending the item.
+        if (!script || script->GetBossState(1) != NOT_STARTED)
+            return {};
+    }
+    else if (readable)
+    {
+        std::list<Creature*> found;
+        lead->GetCreatureListWithEntryInGrid(found, entry, distance + step->radius + 1.0f);
+        for (Creature* creature : found)
+            if (matches(creature))
+                return { true, true };
+    }
+    return { readable, false };
+}
 
 // The flee read the stand-pull leash's tank hold takes (ReachTargetActions.cpp, #949): the same as UnitFact::fleeing.
 bool UnitIsFleeing(Unit* unit)

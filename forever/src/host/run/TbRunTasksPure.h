@@ -421,6 +421,7 @@ struct TaskRec
     uint32_t actTries = 0;
     uint32_t rewalks = 0;           // Buy/Quest/Gossip: walks sent after the NPC left interaction range
     uint32_t baseline = 0;          // the packed state of the object when the act began (Open on a door or lever)
+    uint32_t atPointMs = 0;
     uint32_t sinceWalkOrderMs = kWalkReorderMs;   // the first look sends the bot (or finds it in range)
     uint32_t walkOrders = 0;
     uint32_t totalMs = 0;
@@ -482,7 +483,12 @@ inline RC::TaskKind ToRcKind(Kind kind)
     return RC::TaskKind::Open;
 }
 
-inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, float startDistance, bool scriptUse = false)
+constexpr float kItemPointReach = 2.0f;
+// Area effects such as Ritual Circle are refreshed once per second.
+constexpr uint32_t kItemPointSettleMs = 1250;
+
+inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, float startDistance, bool scriptUse = false,
+    bool useAtPoint = false)
 {
     TaskRec r;
     r.scriptUse = scriptUse;
@@ -490,9 +496,9 @@ inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, f
     r.lootLike = lootLike;
     r.corpse = corpse;
     r.itemId = itemId;
-    // A use from the bags has nothing to walk to: the cast starts where the bot stands (an item's own target, if any, is
+    // An ordinary bag use has nothing to walk to: the cast starts where the bot stands (an item's own target, if any, is
     // the item or the caster), and a fight does not end it (RC::MakeInPlaceTask).
-    r.state = kind == Kind::Use ? RC::MakeInPlaceTask(ToRcKind(kind))
+    r.state = kind == Kind::Use && !useAtPoint ? RC::MakeInPlaceTask(ToRcKind(kind))
                                 : RC::MakeTask(ToRcKind(kind), startDistance, true, lootLike);
     return r;
 }
@@ -608,7 +614,20 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
     if (r.kind == Kind::Use && !o.hostBot)
         return Failed(RC::kCodeUnavailable, "An item use runs on a bot, never on a player's character.");
 
+    if (r.kind == Kind::Use && r.state.walks && r.state.stage == RC::TaskStage::Act && !r.actStarted && !o.inRange)
+        return Failed(RC::kCodeUnreachable, "The carrier left the item use point before casting.");
+
     r.totalMs += diffMs;
+    if (r.kind == Kind::Use && r.state.walks && r.state.stage == RC::TaskStage::Walk)
+    {
+        r.atPointMs = o.inRange && !o.moving ? r.atPointMs + diffMs : 0;
+        if (o.inRange && o.botAvailable && !o.inCombat && r.atPointMs < kItemPointSettleMs)
+        {
+            if (r.totalMs >= kTaskCapMs)
+                return Failed(RC::kCodeTimeout, "The carrier could not settle at the item use point.");
+            return Step{};
+        }
+    }
     if (r.lootLike && o.openingCastActive)
         r.castSeen = true;
     if (r.actStarted)
