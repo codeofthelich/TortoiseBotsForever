@@ -43,6 +43,8 @@ struct Mark
     bool Empty() const { return bot[0] == 0 && phase[0] == 0 && step[0] == 0; }
 };
 
+inline constexpr Mark kBotMgrMark{0, 0, {}, "pass", "botmgr", {}};
+
 // Copy `text` into `out` (NUL terminated, truncated): whitespace and '=' become '_' so a line stays
 // `key=value` in every field whatever name the engine hands in ("reach melee").
 inline void CopyField(char* out, std::size_t len, char const* text)
@@ -254,8 +256,9 @@ struct SlowStepTracker
     }
 };
 
-// The pathing calls of the completed module passes: how many nested scopes opened in one pass, and the
-// pass that held the world thread longest. Plain integers and a copied mark, no allocation.
+// The pathing calls of the completed module passes: how many nested scopes opened in one pass, the pass
+// that held the world thread longest, and the longest-running piece of work inside it. Plain integers
+// and a copied mark, no allocation.
 struct WindowCounters
 {
     // The pass in progress.
@@ -266,11 +269,17 @@ struct WindowCounters
     std::uint32_t maxTravel = 0;
     std::uint32_t worstMs = 0;
     Mark worst;
+    // The longest single stretch of work in the pass running now: `worst=` names it when this pass is
+    // the window's slowest, instead of the mark the pass happened to end in.
+    std::uint32_t slowStepMs = 0;
+    Mark slowStep;
 
     void BeginPass()
     {
         paths = 0;
         travel = 0;
+        slowStepMs = 0;
+        slowStep = Mark();
     }
 
     void CountStep(char const* step)
@@ -281,18 +290,45 @@ struct WindowCounters
             ++travel;
     }
 
-    void EndPass(std::uint32_t elapsedMs, Mark const& endMark)
+    void NoteStep(std::uint32_t ms, Mark const& mark)
+    {
+        if (mark.Empty())
+            return;
+        if (ms > slowStepMs)
+        {
+            slowStepMs = ms;
+            slowStep = mark;
+        }
+        else if (slowStep.Empty())
+            slowStep = mark;   // every piece took under a millisecond: still name one
+    }
+
+    void EndPass(std::uint32_t elapsedMs)
     {
         maxPaths = std::max(maxPaths, paths);
         maxTravel = std::max(maxTravel, travel);
         if (elapsedMs > worstMs)
         {
             worstMs = elapsedMs;
-            worst = endMark;
+            worst = slowStep;
         }
     }
 
-    void Reset() { *this = WindowCounters(); }
+    // A window flush can fall in the middle of a pass (the 30 s BOTPERF line is written from inside it).
+    // Then the pass still owes its counters to the next window: keep the in-pass fields and clear only
+    // what the window had collected.
+    void Reset()
+    {
+        std::uint32_t const keepPaths = paths;
+        std::uint32_t const keepTravel = travel;
+        std::uint32_t const keepSlowMs = slowStepMs;
+        Mark const keepSlow = slowStep;
+        *this = WindowCounters();
+        paths = keepPaths;
+        travel = keepTravel;
+        slowStepMs = keepSlowMs;
+        slowStep = keepSlow;
+    }
 };
 
 // `<phase>/<step>/<detail>:<ms>` for the BOTPERF `worst=` field; `-` before the first pass ends.
