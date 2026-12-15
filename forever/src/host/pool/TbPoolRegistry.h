@@ -21,6 +21,7 @@
 #include "ai/playerbot/policy/world/PoolRegistryPolicy.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -150,6 +151,15 @@ struct OwnedCharacter
 
 // Every character the database lists for the account. False = it did not answer (or answered short).
 bool AccountCharacters(std::uint32_t accountId, std::vector<OwnedCharacter>& out);
+
+struct RecoveredPair
+{
+    Account account;
+    Character character;
+};
+
+// Only for an empty registry. Publish the complete batch or none of it.
+bool RestorePairs(std::map<std::uint32_t, RecoveredPair> const& pairs);
 
 // Account rows. A write reads its own row back: true only when the database really holds it, and the logged row list is
 // changed only then.

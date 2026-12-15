@@ -400,6 +400,17 @@ bool RunAttackTarget(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid uni
     return AttackThroughMark(bot, ai, owner ? owner : bot, unit, "attack rti target");
 }
 
+// A run-issued attack or focus order marks its target as the run's own, after the command commit cleared the mark (AttackAction).
+// A player's or a GM's order leaves it cleared, so the stand-pull leash can tell the run's order from the player's and
+// exempt only the player's.
+void MarkRunAttackTarget(PlayerbotAI* ai, bool runIssued, ObjectGuid unit)
+{
+    if (!runIssued || !ai || unit.IsEmpty())
+        return;
+    if (ai::Value<ObjectGuid>* mark = ai->GetAiObjectContext()->GetValue<ObjectGuid>("automated attack target"))
+        mark->Set(unit);
+}
+
 // O6: the stay position written the way `come` writes it (below): the entry "stay" of the position value. The facts' leadStayKnown reads this entry.
 void WriteStay(PlayerbotAI* ai, float x, float y, float z, uint32 map)
 {
@@ -1675,7 +1686,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         if (!bot->GetGroup())
             return "fail:no-party";
         // I13: an explicit order wins over `.tb ignore`: the mob leaves the commander's list before the attack runs.
-        return RunAttackTarget(bot, ai, owner, unit, o.fromRun) ? "ok" : "fail:attack";
+        if (!RunAttackTarget(bot, ai, owner, unit, o.fromRun))
+            return "fail:attack";
+        MarkRunAttackTarget(ai, o.fromRun, unit);
+        return "ok";
     }
     if (o.verb == "pull")
     {
@@ -2110,7 +2124,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         if (ai::Value<Unit*>* value = ai->GetAiObjectContext()->GetValue<Unit*>("rti target"))
             value->Reset();
         if (act("attack rti target", Event("focus skull", std::string(), owner)))
+        {
+            MarkRunAttackTarget(ai, o.fromRun, o.unit);
             return "ok";
+        }
         // N6: "attack rti target" refuses when the marked unit is not in the bot's sight yet: the value `rti target` (RtiTargetValue.h CalculateMark) needs the unit
         // within AiPlayerbot.SightDistance AND in line of sight, and a pack is marked before the pull, usually out of both. The order is the MARK, and it is
         // set (group icon + `rti` value above): the tank's and the damage bots' own target picks read it every tick (CalculateFocus) as soon as the unit is
