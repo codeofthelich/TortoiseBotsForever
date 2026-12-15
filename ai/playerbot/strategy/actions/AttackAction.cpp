@@ -148,9 +148,31 @@ bool AttackMyTargetAction::Execute(Event& event)
 bool AttackRTITargetAction::Execute(Event& event)
 {
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
-    Unit* rtiTarget = AI_VALUE(Unit*, "rti target");
     context->GetValue<ObjectGuid>("explicit attack target")->Set(ObjectGuid());
 
+    // A player's attack order (the addon / `.bot attack`, TbOrders AttackThroughMark) carries the
+    // player's own target in the event. That unit IS the order: attack it directly. Read through the
+    // mark instead, the order died whenever the bot itself did not see the unit yet - "rti target"
+    // only accepts a marked unit inside SightDistance AND in the bot's line of sight - so behind a
+    // corner, a doorway or a pillar every order answered "I dont see my rti attack target" (live
+    // 2026-12-14, Shadowfang Keep: 27 of 27 attack orders to the priest, hunter and rogue refused).
+    // The bot walks to the unit through the combat reach chain like after "attack my target".
+    ObjectGuid const ordered = event.getSource() == "tb order" ? event.getObject() : ObjectGuid();
+    if (!ordered.IsEmpty())
+    {
+        Unit* unit = ai->GetUnit(ordered);
+        if (unit && unit->IsInWorld() && unit->GetMapId() == bot->GetMapId() &&
+            Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true))
+        {
+            CommitExplicitAttackTarget(ai, ordered);
+            return true;
+        }
+        if (!unit || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
+            ai->TellError(requester, "I can't reach that target");
+        return false;
+    }
+
+    Unit* rtiTarget = AI_VALUE(Unit*, "rti target");
     if (rtiTarget && rtiTarget->IsInWorld() && rtiTarget->GetMapId() == bot->GetMapId())
     {
         // Same explicit-order ceiling as "attack my target": the mark is the player's
