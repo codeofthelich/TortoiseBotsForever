@@ -168,6 +168,10 @@ nodes:
     path: play/dungeons/hall-of-thanes.md
     category: play
     summary: The proven Hall of Thanes route for the run leader, with its five legs, 59 pulls, four bosses, the Magmatus Summoner stands, the north-room ramp walk, the level-16 full-run proof, its keys and its limits.
+  - id: play-dungeons-maraudon-purple
+    path: play/dungeons/maraudon-purple.md
+    category: play
+    summary: The proven Maraudon purple-side route for the run leader, with its six legs, 135 pulls, five bosses, the level-50 full-run proof, its keys, its known gaps and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play
