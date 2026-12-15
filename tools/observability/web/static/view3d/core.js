@@ -20,10 +20,10 @@
   };
   const POWER_COLORS = { mana: "#4a8cff", rage: "#e5534b", energy: "#e8c46a", focus: "#b07a26", "runic power": "#7fd6e8" };
   const SCHOOL_COLORS = {
-    physical: "#f5e6c4", fire: "#ff6b35", frost: "#5cc8ff", arcane: "#d480ff",
+    physical: "#cbd5e1", fire: "#ff6b35", frost: "#5cc8ff", arcane: "#d480ff",
     nature: "#55d078", shadow: "#a864ff", holy: "#ffe875",
   };
-  const HP_STOPS = ["#e5534b", "#e8c46a", "#55d078"]; // low → mid → full
+  const HP_STOPS = ["#ef4444", "#f5b041", "#4ade80"]; // critical -> warn -> healthy
   const ROLE_COLORS = { tank: "#e8c46a", heal: "#55d078", dps: "#e5534b" };
   const RAD = Math.PI / 180;
 
@@ -45,10 +45,12 @@
     if (kind === "neutral") return "#67e8f9";
     return CLASS_COLORS[String(klass || "").toLowerCase()] || KINDS[kind] || KINDS.neutral;
   }
-  // Health fill: red at 0 %, amber at 50 %, green at 100 %.
+  // Status health thresholds (.design-spec.md): healthy green >50%, warn amber 25-50%, crit red <25%.
   function hpColor(f) {
-    const v = Math.max(0, Math.min(1, f));
-    return v < 0.5 ? mixHex(HP_STOPS[0], HP_STOPS[1], v / 0.5) : mixHex(HP_STOPS[1], HP_STOPS[2], (v - 0.5) / 0.5);
+    const v = Math.max(0, Math.min(1, +f || 0));
+    if (v > 0.5) return "#4ade80";
+    if (v >= 0.25) return "#f5b041";
+    return "#ef4444";
   }
   function powerColor(type) { return POWER_COLORS[String(type || "").toLowerCase()] || POWER_COLORS.mana; }
   function schoolColor(school, fallback) {
@@ -123,6 +125,11 @@
   function liveURL(id) { return "/api/view3d/live" + (id ? "?id=" + encodeURIComponent(id) : ""); }
   function recordsURL() { return "/api/view3d/records"; }
   function replayURL(name) { return "/api/view3d/replay/" + encodeURIComponent(name); }
+  function vmapURL(map, bbox) {
+    let u = "/api/view3d/vmap?map=" + encodeURIComponent(map);
+    if (Array.isArray(bbox) && bbox.length >= 4) u += "&bbox=" + bbox.slice(0, 4).map((v) => (+v || 0).toFixed(1)).join(",");
+    return u;
+  }
 
   function normalizeAuras(auras) {
     if (!Array.isArray(auras)) return [];
@@ -880,6 +887,12 @@
         if (times.length > 8) times.shift();
 
         if (!baseT && t > 1e10) baseT = t;
+        const srcU = raw.src ? unitById.get(String(raw.src)) : null;
+        const isHostileSrc = !!(srcU && (srcU.rank === "boss" || srcU.rank === "elite"));
+        const isImportant =
+          kind === "death" || kind === "interrupt" || kind === "taunt" ||
+          kind === "start" || kind === "kill" || kind === "wipe" ||
+          ((kind === "cast" || kind === "cast_start") && isHostileSrc);
         const ev = {
           t,
           timeText: eventTimeText(t, fightStartedMs || 0, baseT),
@@ -889,8 +902,10 @@
           spell,
           spell_id: spellId,
           amount,
+          hits: Math.max(1, Math.trunc(+raw.hits) || 1),
           crit,
           school: cleanText(raw.school || "", 16).toLowerCase(),
+          important: isImportant,
           text: formatEventText(raw, unitById, nameCache),
         };
         added.push(ev);
@@ -904,12 +919,19 @@
   }
 
   // Convert freshly added events into merged/filtered FCT spawn items (pure helper so live & Node tests match 1:1).
-  // Merges src->dst hits within 400 ms, skips hostile->hostile and unresolved pet noise, and computes median-relative scale.
-  function planFCTBatch(addedEvents, unitById, medianState) {
+  // mode: "important" (.design-spec.md default: party dmg >10%, heals >10% on <60%, crits/2x hits, non-Melee boss casts), "all", or "off".
+  function planFCTBatch(addedEvents, unitById, medianState, mode) {
     const out = [];
-    if (!Array.isArray(addedEvents) || !addedEvents.length || !unitById) return out;
+    const filterMode = String(mode || "all").toLowerCase();
+    if (filterMode === "off" || !Array.isArray(addedEvents) || !addedEvents.length || !unitById) return out;
     const recent = medianState && Array.isArray(medianState.amounts) ? medianState.amounts : [];
     const byMergeKey = new Map();
+
+    const currentMedian = () => {
+      if (!recent.length) return 100;
+      const sorted = recent.slice().sort((a, b) => a - b);
+      return Math.max(1, sorted[Math.floor(sorted.length * 0.5)]);
+    };
 
     for (let i = 0; i < addedEvents.length; i++) {
       const ev = addedEvents[i];
@@ -920,15 +942,31 @@
       if (!srcU || !dstU) continue; // skip unresolved pet noise
       if (!isHeal && srcU.kind === "hostile" && dstU.kind === "hostile") continue; // skip mob infighting
 
+      const curMed = currentMedian();
       recent.push(ev.amount);
       if (recent.length > 48) recent.shift();
 
-      const mergeKey = (ev.src || "") + "|" + (ev.dst || "") + "|" + (isHeal ? "1" : "0");
+      const isPartySrc = srcU.kind === "agent" || srcU.kind === "party";
+      const isPartyDst = dstU.kind === "agent" || dstU.kind === "party";
+      const isBossAbility = !isHeal && isPartyDst && srcU.rank === "boss" && ev.spell && !/^melee$/i.test(ev.spell);
+
+      if (filterMode === "important") {
+        const dstMax = Math.max(0, +dstU.max_hp || 0);
+        const dstPct = dstMax > 0 ? Math.max(0, (+dstU.hp || 0) / dstMax) : 1;
+        const keepPartyHit = !isHeal && isPartyDst && dstMax > 0 && ev.amount >= 0.10 * dstMax;
+        const keepTriageHeal = isHeal && dstMax > 0 && ev.amount >= 0.10 * dstMax && dstPct < 0.60;
+        const keepCritOrBig = !isHeal && isPartySrc && dstU.kind === "hostile" && (ev.crit || ev.amount >= 2 * curMed);
+        if (!keepPartyHit && !keepTriageHeal && !keepCritOrBig && !isBossAbility) continue;
+      }
+
+      const evHits = Math.max(1, Math.trunc(+ev.hits) || 1);
+      const spellLabel = isBossAbility ? cleanText(ev.spell, 24) : "";
+      const mergeKey = (ev.src || "") + "|" + (ev.dst || "") + "|" + (isHeal ? "1" : "0") + (spellLabel ? "|" + spellLabel : "");
       const curT = +ev.t || 0;
       const prev = byMergeKey.get(mergeKey);
       if (prev && Math.abs(curT - prev.t) <= 400) {
         prev.amount += ev.amount;
-        prev.count += 1;
+        prev.count += evHits;
         if (ev.crit) prev.crit = true;
         if (ev.amount >= prev.maxSingle) {
           prev.maxSingle = ev.amount;
@@ -936,7 +974,7 @@
         }
         continue;
       }
-      const isPartyVictim = !isHeal && (dstU.kind === "agent" || dstU.kind === "party");
+      const isPartyVictim = !isHeal && isPartyDst;
       const item = {
         mergeKey,
         t: curT,
@@ -944,9 +982,10 @@
         unitId: String(dstU.id),
         isHeal,
         isPartyVictim,
+        spellLabel,
         amount: ev.amount,
         maxSingle: ev.amount,
-        count: 1,
+        count: evHits,
         crit: !!ev.crit,
         school: ev.school || "",
       };
@@ -954,11 +993,7 @@
       out.push(item);
     }
 
-    let med = 100;
-    if (recent.length) {
-      const sorted = recent.slice().sort((a, b) => a - b);
-      med = Math.max(1, sorted[Math.floor(sorted.length * 0.5)]);
-    }
+    const med = currentMedian();
     if (medianState) medianState.median = med;
 
     for (let i = 0; i < out.length; i++) {
@@ -976,6 +1011,7 @@
     const arr = Array.isArray(lines) ? lines : [];
     const f = String(filter || "all").toLowerCase();
     if (f === "all" || !f) return arr;
+    if (f === "important") return arr.filter((e) => e && e.important);
     if (f === "damage") return arr.filter((e) => e && e.kind === "damage");
     if (f === "heals") return arr.filter((e) => e && e.kind === "heal");
     if (f === "casts") return arr.filter((e) => e && (e.kind === "cast" || e.kind === "cast_start" || e.kind === "interrupt" || e.kind === "taunt"));
@@ -1282,32 +1318,449 @@
     };
   }
 
-  // Normalize and sort DPS/HPS meters descending by the chosen metric.
-  function normalizeMeters(meters, units, metric) {
-    const m = metric === "hps" ? "hps" : "dps";
-    let src = meters && Array.isArray(meters.units) ? meters.units : null;
+  function formatCompactNum(n) {
+    const v = +n || 0;
+    if (v >= 1000000) return (v / 1000000).toFixed(2).replace(/\.00$/, "") + "M";
+    if (v >= 10000) return (v / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+    if (v >= 1000) return (v / 1000).toFixed(1) + "k";
+    return String(Math.round(v));
+  }
+
+  function normalizeSpellRows(rawList, totalAmt) {
+    if (!Array.isArray(rawList) || !rawList.length) return [];
+    const total = Math.max(1, +totalAmt || rawList.reduce((s, r) => s + (+r.amount || 0), 0));
+    return rawList.filter(Boolean).slice(0, 8).map((s) => {
+      const amount = Math.max(0, +s.amount || 0);
+      const hits = Math.max(0, Math.trunc(+s.hits) || 0);
+      const crits = Math.max(0, Math.trunc(+s.crits) || 0);
+      const school = cleanText(s.school || "", 16).toLowerCase();
+      return {
+        spell: cleanText(s.spell || "Attack", 48),
+        school,
+        color: schoolColor(school, "#e8c46a"),
+        amount,
+        hits,
+        crits,
+        pct: Math.max(0, Math.min(100, (amount / total) * 100)),
+        critPct: hits > 0 ? Math.round((crits / hits) * 100) : 0,
+      };
+    }).sort((a, b) => b.amount - a.amount);
+  }
+
+  // Client-side fight meter accumulator fallback when feed frames omit meters.fight.
+  function createFightMeterTracker() {
+    let fightStartedMs = 0;
+    let firstEventMs = 0;
+    let lastEventMs = 0;
+    const byId = new Map();
+
+    function ensure(id, unit) {
+      const key = String(id || "");
+      let rec = byId.get(key);
+      if (!rec) {
+        rec = {
+          id: key,
+          name: cleanText((unit && unit.name) || key, 32),
+          class: cleanText((unit && unit.class) || "", 24).toLowerCase(),
+          role: unit ? roleKind(unit.role, unit.class) : "dps",
+          damage: 0, healing: 0, overheal: 0, taken: 0, deaths: 0,
+          dmgMap: new Map(), healMap: new Map(),
+        };
+        byId.set(key, rec);
+      } else if (unit && unit.name) {
+        rec.name = cleanText(unit.name, 32);
+        if (unit.class) rec.class = cleanText(unit.class, 24).toLowerCase();
+        rec.role = roleKind(unit.role, unit.class || rec.class);
+      }
+      return rec;
+    }
+
+    function addSpell(map, spellName, school, amount, hits, crit) {
+      const sp = cleanText(spellName || "Melee", 48) || "Melee";
+      let e = map.get(sp);
+      if (!e) {
+        e = { spell: sp, school: cleanText(school || "", 16).toLowerCase(), amount: 0, hits: 0, crits: 0 };
+        map.set(sp, e);
+      }
+      e.amount += amount;
+      e.hits += hits;
+      if (crit) e.crits += hits;
+      if (school && !e.school) e.school = cleanText(school, 16).toLowerCase();
+    }
+
+    function push(addedEvents, units, fight) {
+      const started = fight && +fight.started_ms > 0 ? +fight.started_ms : 0;
+      if (started && fightStartedMs && started !== fightStartedMs) clear();
+      if (started) fightStartedMs = started;
+      const uMap = new Map();
+      for (const u of Array.isArray(units) ? units : []) {
+        if (!u || u.id == null) continue;
+        const id = String(u.id);
+        uMap.set(id, u);
+        if (u.kind === "agent" || u.kind === "party") ensure(id, u);
+      }
+      for (const ev of Array.isArray(addedEvents) ? addedEvents : []) {
+        if (!ev) continue;
+        const t = +ev.t || 0;
+        if (t > 0) {
+          if (!firstEventMs || t < firstEventMs) firstEventMs = t;
+          if (t > lastEventMs) lastEventMs = t;
+        }
+        const src = ev.src ? uMap.get(String(ev.src)) : null;
+        const dst = ev.dst ? uMap.get(String(ev.dst)) : null;
+        const amt = Math.max(0, +ev.amount || 0);
+        const hits = Math.max(1, Math.trunc(+ev.hits) || 1);
+        if (ev.kind === "damage" && amt > 0) {
+          if (src && (src.kind === "agent" || src.kind === "party")) {
+            const rec = ensure(src.id, src);
+            rec.damage += amt;
+            addSpell(rec.dmgMap, ev.spell, ev.school, amt, hits, !!ev.crit);
+          }
+          if (dst && (dst.kind === "agent" || dst.kind === "party")) {
+            const rec = ensure(dst.id, dst);
+            rec.taken += amt;
+          }
+        } else if (ev.kind === "heal" && amt > 0) {
+          if (src && (src.kind === "agent" || src.kind === "party")) {
+            const rec = ensure(src.id, src);
+            rec.healing += amt;
+            addSpell(rec.healMap, ev.spell, ev.school, amt, hits, !!ev.crit);
+          }
+        } else if (ev.kind === "death") {
+          const deadU = dst || src;
+          if (deadU && (deadU.kind === "agent" || deadU.kind === "party")) {
+            ensure(deadU.id, deadU).deaths += 1;
+          }
+        }
+      }
+    }
+
+    function snapshot(nowEpochMs) {
+      const base = fightStartedMs || firstEventMs || 0;
+      const now = nowEpochMs || lastEventMs || base;
+      const fightMs = base > 0 && now >= base ? Math.max(1000, now - base) : 0;
+      const fightSec = Math.max(1, fightMs / 1000);
+      const units = [];
+      for (const rec of byId.values()) {
+        const dmgSpells = [...rec.dmgMap.values()].sort((a, b) => b.amount - a.amount).slice(0, 8);
+        const healSpells = [...rec.healMap.values()].sort((a, b) => b.amount - a.amount).slice(0, 8);
+        units.push({
+          id: rec.id, name: rec.name, class: rec.class, role: rec.role,
+          damage: rec.damage, healing: rec.healing, overheal: rec.overheal,
+          taken: rec.taken, deaths: rec.deaths,
+          dps: +(rec.damage / fightSec).toFixed(1),
+          hps: +(rec.healing / fightSec).toFixed(1),
+          dmg_spells: dmgSpells,
+          heal_spells: healSpells,
+        });
+      }
+      return { fight_ms: fightMs, units };
+    }
+
+    function clear() { fightStartedMs = 0; firstEventMs = 0; lastEventMs = 0; byId.clear(); }
+    return { push, snapshot, clear };
+  }
+
+  // Normalize meters across the 3 spec modes ("dmg"|"heal"|"taken") & scope ("fight"|"now").
+  function normalizeMeters(meters, units, optsOrMetric) {
+    let tab = "dmg", scope = "fight", fallbackFight = null;
+    if (typeof optsOrMetric === "string") {
+      tab = optsOrMetric === "hps" || optsOrMetric === "heal" ? "heal" : (optsOrMetric === "taken" ? "taken" : "dmg");
+      scope = "now";
+    } else if (optsOrMetric && typeof optsOrMetric === "object") {
+      const t = String(optsOrMetric.tab || optsOrMetric.metric || "dmg").toLowerCase();
+      if (t === "heal" || t === "hps") tab = "heal";
+      else if (t === "taken") tab = "taken";
+      else tab = "dmg";
+      scope = optsOrMetric.scope === "now" ? "now" : "fight";
+      fallbackFight = optsOrMetric.fallbackFight || null;
+    }
+
+    const useFight = scope === "fight" && ((meters && meters.fight && Array.isArray(meters.fight.units)) || (fallbackFight && Array.isArray(fallbackFight.units) && fallbackFight.units.length));
+    let fightSrc = meters && meters.fight && Array.isArray(meters.fight.units) && meters.fight.units.length ? meters.fight : null;
+    if (!fightSrc && useFight && fallbackFight) fightSrc = fallbackFight;
+
+    let src = useFight && fightSrc ? fightSrc.units : (meters && Array.isArray(meters.units) ? meters.units : null);
     if (!src || !src.length) {
       src = (Array.isArray(units) ? units : [])
         .filter((u) => u && (u.kind === "agent" || u.kind === "party") && ((+u.dps || 0) > 0 || (+u.hps || 0) > 0))
-        .map((u) => ({ id: u.id, name: u.name, class: u.class, dps: +u.dps || 0, hps: +u.hps || 0, dmg: 0, heal: 0 }));
+        .map((u) => ({ id: u.id, name: u.name, class: u.class, role: u.role, dps: +u.dps || 0, hps: +u.hps || 0, dmg: 0, heal: 0 }));
     }
-    const rows = src.filter(Boolean).map((r) => ({
-      id: String(r.id || ""),
-      name: cleanText(r.name || "?", 32),
-      class: cleanText(r.class || "", 24).toLowerCase(),
-      dps: Math.max(0, +r.dps || 0),
-      hps: Math.max(0, +r.hps || 0),
-      dmg: Math.max(0, +r.dmg || 0),
-      heal: Math.max(0, +r.heal || 0),
-    }));
-    const secKey = m === "hps" ? "heal" : "dmg";
-    rows.sort((a, b) => (b[m] - a[m]) || (b[secKey] - a[secKey]) || a.name.localeCompare(b.name));
-    const top = rows.length ? Math.max(1, rows[0][m]) : 1;
+
+    const fightMs = fightSrc && +fightSrc.fight_ms > 0 ? Math.trunc(+fightSrc.fight_ms) : 0;
+    const fightSec = fightMs > 0 ? Math.max(1, fightMs / 1000) : 1;
+    const rows = src.filter(Boolean).map((r) => {
+      const damage = Math.max(0, +(r.damage != null ? r.damage : r.dmg) || 0);
+      const healing = Math.max(0, +(r.healing != null ? r.healing : r.heal) || 0);
+      const taken = Math.max(0, +r.taken || 0);
+      const deaths = Math.max(0, Math.trunc(+r.deaths) || 0);
+      const dps = +(r.dps != null ? r.dps : (fightMs > 0 ? damage / fightSec : 0)) || 0;
+      const hps = +(r.hps != null ? r.hps : (fightMs > 0 ? healing / fightSec : 0)) || 0;
+      return {
+        id: String(r.id || ""),
+        name: cleanText(r.name || "?", 32),
+        class: cleanText(r.class || "", 24).toLowerCase(),
+        role: cleanText(r.role || "", 16).toLowerCase(),
+        dps, hps,
+        dmg: damage, damage,
+        heal: healing, healing,
+        overheal: Math.max(0, +r.overheal || 0),
+        taken, deaths,
+        dmg_spells: normalizeSpellRows(r.dmg_spells, damage).slice(0, 5),
+        heal_spells: normalizeSpellRows(r.heal_spells, healing).slice(0, 5),
+      };
+    });
+
+    const valFor = (r) => {
+      if (tab === "heal") return scope === "now" ? r.hps : (r.healing > 0 ? r.healing : r.hps);
+      if (tab === "taken") return r.taken;
+      return scope === "now" ? r.dps : (r.damage > 0 ? r.damage : r.dps);
+    };
+    const rateFor = (r) => (tab === "heal" ? r.hps : (tab === "dmg" ? r.dps : 0));
+
+    rows.sort((a, b) => (valFor(b) - valFor(a)) || (rateFor(b) - rateFor(a)) || a.name.localeCompare(b.name));
+    const sumVal = Math.max(1, rows.reduce((s, r) => s + valFor(r), 0));
+    const top = rows.length ? Math.max(1, valFor(rows[0])) : 1;
+    const totalDps = rows.reduce((s, r) => s + r.dps, 0);
+    const totalHps = rows.reduce((s, r) => s + r.hps, 0);
+
     return {
       window_s: Math.max(0, Math.trunc(+(meters && meters.window_s) || 0)),
-      metric: m,
-      rows: rows.map((r) => Object.assign({}, r, { value: r[m], pct: Math.max(0, Math.min(100, (r[m] / top) * 100)) })),
+      fight_ms: fightMs,
+      durationText: fightMs > 0 ? formatMMSS(fightMs / 1000) : "",
+      hasFightData: !!(meters && meters.fight && Array.isArray(meters.fight.units) && meters.fight.units.length),
+      scope: useFight ? "fight" : "now",
+      metric: tab,
+      tab,
+      totalDps,
+      totalHps,
+      rows: rows.map((r) => {
+        const v = valFor(r);
+        const sharePct = Math.round((v / sumVal) * 100);
+        let primaryText = "", secondaryText = "";
+        if (scope === "now" && tab !== "taken") {
+          const rate = tab === "heal" ? r.hps : r.dps;
+          primaryText = formatCompactNum(rate) + "/s";
+          secondaryText = sharePct + "%";
+        } else if (tab === "taken") {
+          primaryText = formatCompactNum(r.taken);
+          secondaryText = sharePct + "%";
+        } else if (tab === "heal") {
+          primaryText = formatCompactNum(r.healing);
+          secondaryText = formatCompactNum(r.hps) + "/s";
+        } else {
+          primaryText = formatCompactNum(r.damage);
+          secondaryText = formatCompactNum(r.dps) + "/s";
+        }
+        const displayValue = primaryText + (secondaryText ? "  " + secondaryText : "");
+        return Object.assign({}, r, {
+          value: v,
+          sharePct,
+          primaryText,
+          secondaryText,
+          displayValue,
+          pct: Math.max(0, Math.min(100, (v / top) * 100)),
+        });
+      }),
     };
+  }
+
+  // Pure JS RFC 4648 base64 codec (works identically in browser and Node without Buffer/DOM assumptions).
+  const B64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const B64_REV = new Int16Array(256).fill(-1);
+  for (let i = 0; i < B64_ALPHA.length; i++) B64_REV[B64_ALPHA.charCodeAt(i)] = i;
+
+  function decodeBase64Bytes(b64) {
+    const s = String(b64 || "");
+    const quads = [];
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      if (code === 61) { quads.push(-2); continue; } // '='
+      if (code < 256 && B64_REV[code] >= 0) quads.push(B64_REV[code]);
+    }
+    const len = quads.length;
+    if (!len) return new Uint8Array(0);
+    let pad = 0;
+    if (len >= 1 && quads[len - 1] === -2) pad++;
+    if (len >= 2 && quads[len - 2] === -2) pad++;
+    const byteLen = Math.max(0, Math.floor((len * 3) / 4) - pad);
+    const out = new Uint8Array(byteLen);
+    let oi = 0;
+    for (let i = 0; i + 3 < len; i += 4) {
+      const a = quads[i], b = quads[i + 1];
+      const c = quads[i + 2] < 0 ? 0 : quads[i + 2];
+      const d = quads[i + 3] < 0 ? 0 : quads[i + 3];
+      if (a < 0 || b < 0) break;
+      const n = (a << 18) | (b << 12) | (c << 6) | d;
+      if (oi < byteLen) out[oi++] = (n >> 16) & 255;
+      if (quads[i + 2] >= 0 && oi < byteLen) out[oi++] = (n >> 8) & 255;
+      if (quads[i + 3] >= 0 && oi < byteLen) out[oi++] = n & 255;
+    }
+    return out;
+  }
+
+  function encodeBase64Bytes(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let out = "";
+    for (let i = 0; i < u8.length; i += 3) {
+      const a = u8[i];
+      const hasB = i + 1 < u8.length, b = hasB ? u8[i + 1] : 0;
+      const hasC = i + 2 < u8.length, c = hasC ? u8[i + 2] : 0;
+      const n = (a << 16) | (b << 8) | c;
+      out += B64_ALPHA[(n >> 18) & 63] + B64_ALPHA[(n >> 12) & 63]
+        + (hasB ? B64_ALPHA[(n >> 6) & 63] : "=")
+        + (hasC ? B64_ALPHA[n & 63] : "=");
+    }
+    return out;
+  }
+
+  function decodeVmapInstance(inst) {
+    if (!inst || typeof inst !== "object") return null;
+    const vBytes = decodeBase64Bytes(inst.vertices);
+    const iBytes = decodeBase64Bytes(inst.indices);
+    const vCount = Math.floor(vBytes.byteLength / 12);
+    const iCount = Math.floor(iBytes.byteLength / 4);
+    if (!vCount || !iCount) return null;
+
+    const vView = new DataView(vBytes.buffer, vBytes.byteOffset, vBytes.byteLength);
+    const iView = new DataView(iBytes.buffer, iBytes.byteOffset, iBytes.byteLength);
+    const positions = new Float32Array(vCount * 3);
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let v = 0; v < vCount; v++) {
+      const wx = vView.getFloat32(v * 12, true);
+      const wy = vView.getFloat32(v * 12 + 4, true);
+      const wz = vView.getFloat32(v * 12 + 8, true);
+      const p = worldPos(wx, wy, wz);
+      positions[v * 3] = p.x; positions[v * 3 + 1] = p.y; positions[v * 3 + 2] = p.z;
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+      if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+    }
+    const indices = new Uint32Array(iCount);
+    for (let k = 0; k < iCount; k++) indices[k] = iView.getUint32(k * 4, true);
+
+    let bounds = { minX, minY, minZ, maxX, maxY, maxZ };
+    if (Array.isArray(inst.bounds) && inst.bounds.length >= 6) {
+      const b = inst.bounds;
+      bounds = { minX: +b[0], maxX: +b[3], minY: +b[2], maxY: +b[5], minZ: -b[4], maxZ: -b[1] };
+    }
+    return {
+      id: inst.id != null ? String(inst.id) : "",
+      name: cleanText(inst.name || "", 64),
+      kind: inst.kind === "m2" ? "m2" : "wmo",
+      bounds,
+      positions,
+      indices,
+      triangles: Math.floor(iCount / 3),
+    };
+  }
+
+  function decodeVmapAnswer(ans) {
+    const src = ans && Array.isArray(ans.instances) ? ans.instances : [];
+    const instances = [];
+    for (let i = 0; i < src.length; i++) {
+      const dec = decodeVmapInstance(src[i]);
+      if (dec) instances.push(dec);
+    }
+    return { map: numberOrNull(ans && ans.map), instances, triangles: Math.trunc(+(ans && ans.triangles) || 0) };
+  }
+
+  // Synthetic vmap payload for ?demo=1&layout=dungeon built through the exact same binary base64 wire contract.
+  function createDungeonDemoVmap() {
+    function makeBuilder(id, name, kind) {
+      const verts = [], idxs = [];
+      let bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
+      function addVert(x, y, z) {
+        bmin[0] = Math.min(bmin[0], x); bmin[1] = Math.min(bmin[1], y); bmin[2] = Math.min(bmin[2], z);
+        bmax[0] = Math.max(bmax[0], x); bmax[1] = Math.max(bmax[1], y); bmax[2] = Math.max(bmax[2], z);
+        const k = verts.length / 3;
+        verts.push(x, y, z);
+        return k;
+      }
+      function addBox(x0, y0, z0, x1, y1, z1) {
+        const ax = Math.min(x0, x1), bx = Math.max(x0, x1);
+        const ay = Math.min(y0, y1), by = Math.max(y0, y1);
+        const az = Math.min(z0, z1), bz = Math.max(z0, z1);
+        const p = [
+          addVert(ax, ay, az), addVert(bx, ay, az), addVert(bx, by, az), addVert(ax, by, az),
+          addVert(ax, ay, bz), addVert(bx, ay, bz), addVert(bx, by, bz), addVert(ax, by, bz),
+        ];
+        const faces = [
+          [0, 3, 2, 1], [4, 5, 6, 7], // bottom, top
+          [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7],
+        ];
+        for (const [a, b, c, d] of faces) idxs.push(p[a], p[b], p[c], p[a], p[c], p[d]);
+      }
+      function addQuadSlope(x0, y0, z0, x1, y1, z1) {
+        // Thick deck from (x0..x1) sloping z0 -> z1 over (y0..y1)
+        const thick = 0.6;
+        const p = [
+          addVert(x0, y0, z0), addVert(x1, y0, z1), addVert(x1, y1, z1), addVert(x0, y1, z0),
+          addVert(x0, y0, z0 - thick), addVert(x1, y0, z1 - thick), addVert(x1, y1, z1 - thick), addVert(x0, y1, z0 - thick),
+        ];
+        const faces = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
+        for (const [a, b, c, d] of faces) idxs.push(p[a], p[b], p[c], p[a], p[c], p[d]);
+      }
+      function finish() {
+        const vb = new ArrayBuffer(verts.length * 4), vv = new DataView(vb);
+        for (let i = 0; i < verts.length; i++) vv.setFloat32(i * 4, verts[i], true);
+        const ib = new ArrayBuffer(idxs.length * 4), iv = new DataView(ib);
+        for (let i = 0; i < idxs.length; i++) iv.setUint32(i * 4, idxs[i], true);
+        return {
+          id, name, kind,
+          bounds: [bmin[0], bmin[1], bmin[2], bmax[0], bmax[1], bmax[2]],
+          vertices: encodeBase64Bytes(new Uint8Array(vb)),
+          indices: encodeBase64Bytes(new Uint8Array(ib)),
+          triangles: idxs.length / 3,
+        };
+      }
+      return { addBox, addQuadSlope, finish };
+    }
+
+    const wmo = makeBuilder(1001, "Caverns Hall & Archways", "wmo");
+    // Floor slabs (corridor + slope + main hall + raised altar dais)
+    wmo.addBox(-38, -5.2, -2.2, -22, 5.2, -1.6);
+    wmo.addQuadSlope(-22, -5.2, -1.6, -14, 5.2, 0);
+    wmo.addBox(-14, -18.2, -0.6, 18.2, 18.2, 0);
+    wmo.addQuadSlope(18, -10.2, 0, 21, 10.2, 0.9);
+    wmo.addBox(21, -10.2, 0.3, 26.2, 10.2, 0.9);
+
+    // Outer perimeter walls (real architectural thickness & doorway arch)
+    wmo.addBox(-38.8, -5.8, -1.8, -22, -5.0, 4.6); // south corridor wall
+    wmo.addBox(-38.8, 5.0, -1.8, -22, 5.8, 4.6);  // north corridor wall
+    wmo.addBox(-38.8, -5.8, -1.8, -38.0, 5.8, 4.6); // corridor entrance wall
+    // Entry threshold arch pillars & lintel above doorway (y in -5..5, x=-15..-13.5)
+    wmo.addBox(-15.0, -18.8, -0.2, -13.6, -5.0, 5.2);
+    wmo.addBox(-15.0, 5.0, -0.2, -13.6, 18.8, 5.2);
+    wmo.addBox(-15.0, -5.4, 3.8, -13.6, 5.4, 5.4); // archway lintel!
+    // Main boss chamber outer walls + dais alcoves
+    wmo.addBox(-14.2, -18.8, -0.2, 18.4, -18.0, 5.4);
+    wmo.addBox(-14.2, 18.0, -0.2, 18.4, 18.8, 5.4);
+    wmo.addBox(18.0, -18.8, 0, 18.8, -10.0, 5.4);
+    wmo.addBox(18.0, 10.0, 0, 18.8, 18.8, 5.4);
+    wmo.addBox(26.0, -10.8, 0.4, 26.8, 10.8, 5.8);
+    // Two stepped columns standing in the pillar cutouts [2..6, -10..-6] & [2..6, 6..10]
+    for (const cy of [-8, 8]) {
+      wmo.addBox(2.0, cy - 2.0, 0, 6.0, cy + 2.0, 0.6);
+      wmo.addBox(2.4, cy - 1.6, 0.6, 5.6, cy + 1.6, 5.6);
+      wmo.addBox(1.8, cy - 2.2, 5.2, 6.2, cy + 2.2, 5.8);
+    }
+    // Stacked upper loft / gallery & ceiling slab (tests dollhouse y+6 cutaway!)
+    wmo.addBox(2.0, 34.0, 8.0, 22.0, 42.0, 8.6);
+    wmo.addBox(2.0, 34.0, 8.6, 22.0, 34.8, 12.2);
+    wmo.addBox(-14.0, -18.0, 9.5, 18.0, 18.0, 10.2); // high cavern ceiling (> focus+6 -> clipped!)
+
+    const m2 = makeBuilder(2001, "Dungeon Braziers & Altar", "m2");
+    m2.addBox(22.2, -2.0, 0.9, 24.4, 2.0, 2.2); // boss altar slab
+    m2.addBox(-12.2, -7.2, 0, -10.6, -5.6, 1.8); // brazier left of archway
+    m2.addBox(-12.2, 5.6, 0, -10.6, 7.2, 1.8);  // brazier right of archway
+    m2.addBox(-34.0, -4.4, -1.6, -32.4, -2.8, -0.4); // corridor crate
+    m2.addBox(-34.0, 2.8, -1.6, -32.4, 4.4, -0.4);
+
+    const i1 = wmo.finish();
+    const i2 = m2.finish();
+    return { map: 389, instances: [i1, i2], triangles: i1.triangles + i2.triangles };
   }
 
   // Smooth live position/facing interpolator between ~1-2s snapshots, with velocity extrapolation capped at 1s.
@@ -1402,12 +1855,15 @@
   }
 
   function feedStatus(mode, ansState, lastFrameMs, nowMs, isDemo, paused) {
-    if (isDemo) return { kind: paused ? "stale" : "demo", label: paused ? "Demo (Paused)" : "Demo" };
-    if (mode === "replay") return { kind: paused ? "stale" : "live", label: paused ? "Replay (Paused)" : "Replay" };
-    if (ansState === "no-serve" || !lastFrameMs) return { kind: "nofeed", label: "No feed" };
-    if (ansState === "waiting") return { kind: "stale", label: "Waiting" };
-    if (nowMs - lastFrameMs > 5000) return { kind: "stale", label: "Stale" };
-    return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live" };
+    if (isDemo) return { kind: paused ? "stale" : "demo", label: paused ? "Demo (Paused)" : "Demo", staleSec: 0 };
+    if (mode === "replay") return { kind: paused ? "stale" : "live", label: paused ? "Replay (Paused)" : "Replay", staleSec: 0 };
+    if (ansState === "no-serve" || !lastFrameMs) return { kind: "nofeed", label: "No feed", staleSec: 0 };
+    if (ansState === "waiting") return { kind: "stale", label: "Waiting", staleSec: 0 };
+    if (nowMs - lastFrameMs > 5000) {
+      const s = Math.max(5, Math.round((nowMs - lastFrameMs) / 1000));
+      return { kind: "stale", label: "Stale " + s + "s", staleSec: s };
+    }
+    return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live", staleSec: 0 };
   }
 
   // Synthetic walkable dungeon scene (corridor + ramp + pillared boss chamber + elevated dais) for ?demo=1&layout=dungeon.
@@ -1465,6 +1921,7 @@
   // Synthetic 5-man + boss + adds fight for ?demo=1 (no server needed; layout="dungeon" aligns with corridor + room).
   function createDemoFeed(opts) {
     const dungeon = !!(opts && opts.layout === "dungeon");
+    const ooc = !!(opts && opts.ooc);
     const DURATION = 45;
     const BASE_EPOCH = 1734270000000;
     let lastEmitTick = -1;
@@ -1473,7 +1930,93 @@
       return { x: +(cx + Math.cos(ang) * r).toFixed(2), y: +(cy + Math.sin(ang) * r).toFixed(2) };
     }
 
+    function oocFrame(tSec, nowEpochMs) {
+      const wall = nowEpochMs || (BASE_EPOCH + Math.round(tSec * 1000));
+      const base = dungeon ? { x: -16, y: 0.5 } : { x: -10, y: 0 };
+      const units = [
+        {
+          id: "u-tank", name: "Aldric", kind: "agent", class: "warrior", role: "tank", level: 60, race: 1, gender: 0,
+          x: base.x + 2.5, y: base.y, z: 0, facing: 0,
+          hp: 6800, max_hp: 6800, power: 0, max_power: 100, power_type: "rage", target: "", action: "",
+          auras: [{ id: 1243, name: "Power Word: Fortitude", stacks: 1, left_ms: 1740000, debuff: false, dispel: "magic" }],
+        },
+        {
+          id: "u-heal", name: "Lyra", kind: "party", class: "priest", role: "heal", level: 60, race: 4, gender: 1,
+          x: base.x - 2.2, y: base.y + 1.8, z: 0, facing: 0.2,
+          hp: 3400, max_hp: 3400, power: 4100, max_power: 4800, power_type: "mana", target: "", action: "",
+          cast: "Drink", cast_info: { id: 1137, name: "Drink", left_ms: 12000, total_ms: 20000, cend_ms: wall + 12000, school: "holy" },
+          auras: [{ id: 1243, name: "Power Word: Fortitude", stacks: 1, left_ms: 1740000, debuff: false, dispel: "magic" }],
+        },
+        {
+          id: "u-mage", name: "Vaelen", kind: "party", class: "mage", role: "dps", level: 60, race: 10, gender: 0,
+          x: base.x - 1.5, y: base.y - 2.2, z: 0, facing: -0.1,
+          hp: 2900, max_hp: 2900, power: 4200, max_power: 4200, power_type: "mana", target: "", action: "",
+          auras: [{ id: 1459, name: "Arcane Intellect", stacks: 1, left_ms: 1740000, debuff: false, dispel: "magic" }],
+        },
+        {
+          id: "u-rogue", name: "Kaelith", kind: "party", class: "rogue", role: "dps", level: 60, race: 4, gender: 0,
+          x: base.x + 1.1, y: base.y - 1.4, z: 0, facing: 0.1,
+          hp: 3500, max_hp: 3500, power: 100, max_power: 100, power_type: "energy", target: "", action: "",
+          auras: [],
+        },
+        {
+          id: "u-lock", name: "Soren", kind: "party", class: "warlock", role: "dps", level: 60, race: 1, gender: 0,
+          x: base.x - 3.0, y: base.y - 0.6, z: 0, facing: 0.05,
+          hp: 3200, max_hp: 3200, power: 3650, max_power: 3900, power_type: "mana", target: "", action: "",
+          auras: [],
+        },
+        {
+          id: "u-boss", name: "Mutanus the Devourer", kind: "hostile", rank: "boss", level: 62, display_id: 11262,
+          x: dungeon ? 8 : 12, y: 0, z: 0, facing: Math.PI,
+          hp: 120000, max_hp: 120000, power: 30000, max_power: 30000, power_type: "mana",
+          target: "", dead: false, action: "",
+          auras: [],
+        },
+      ];
+      const meters = {
+        window_s: 10,
+        last_fight_ms: 41000,
+        units: [],
+        fight: {
+          fight_ms: 41000,
+          units: [
+            { id: "u-mage", name: "Vaelen", class: "mage", role: "dps", damage: 29280, healing: 0, taken: 1420, deaths: 0, dps: 714.1, hps: 0, dmg_spells: [{ spell: "Fireball", school: "fire", amount: 21100, hits: 19, crits: 5 }, { spell: "Fire Blast", school: "fire", amount: 5260, hits: 7, crits: 2 }, { spell: "Ignite", school: "fire", amount: 2920, hits: 14, crits: 0 }], heal_spells: [] },
+            { id: "u-rogue", name: "Kaelith", class: "rogue", role: "dps", damage: 26480, healing: 0, taken: 610, deaths: 0, dps: 645.9, hps: 0, dmg_spells: [{ spell: "Melee", school: "physical", amount: 11650, hits: 41, crits: 9 }, { spell: "Sinister Strike", school: "physical", amount: 9010, hits: 18, crits: 4 }, { spell: "Eviscerate", school: "physical", amount: 5820, hits: 5, crits: 2 }], heal_spells: [] },
+            { id: "u-lock", name: "Soren", class: "warlock", role: "dps", damage: 24170, healing: 980, taken: 490, deaths: 0, dps: 589.5, hps: 23.9, dmg_spells: [{ spell: "Shadow Bolt", school: "shadow", amount: 16440, hits: 17, crits: 4 }, { spell: "Corruption", school: "shadow", amount: 7730, hits: 14, crits: 0 }], heal_spells: [] },
+            { id: "u-tank", name: "Aldric", class: "warrior", role: "tank", damage: 10180, healing: 0, taken: 19840, deaths: 0, dps: 248.3, hps: 0, dmg_spells: [{ spell: "Melee", school: "physical", amount: 5700, hits: 21, crits: 3 }, { spell: "Shield Slam", school: "physical", amount: 4480, hits: 8, crits: 1 }], heal_spells: [] },
+            { id: "u-heal", name: "Lyra", class: "priest", role: "heal", damage: 0, healing: 23080, taken: 940, deaths: 0, dps: 0, hps: 562.9, dmg_spells: [], heal_spells: [{ spell: "Greater Heal", school: "holy", amount: 17540, hits: 15, crits: 3 }, { spell: "Renew", school: "holy", amount: 5540, hits: 18, crits: 0 }] },
+          ],
+        },
+      };
+      const run = normalizeRun({
+        plan: dungeon ? "wailing_caverns" : "training_arena",
+        state: "running",
+        step: 2,
+        steps: 5,
+        leg: 2,
+        kind: "pull",
+        phase: "resting · 1 drinking",
+        label: "Entry Guard Pack",
+        commander: "Aldric",
+        plan_steps: [
+          { i: 0, k: "move", x: -34, y: 0, n: "Entry Corridor" },
+          { i: 1, k: "pull", x: -16, y: 1, r: 5, n: "Entry Guard Pack" },
+          { i: 2, k: "pull", x: -8, y: -11, r: 4.5, sk: true, n: "Optional Patrol" },
+          { i: 3, k: "boss", x: 8, y: 0, r: 8, n: "Mutanus the Devourer" },
+          { i: 4, k: "loot", x: 23, y: 0, n: "Cleansed Chest" },
+        ],
+      });
+      return {
+        mode: "live", state: "live", demo: true, agent: "demo-party", map: 389,
+        fight: null,
+        run,
+        units, meters, events: [],
+        chat: [{ t: 1, kind: "chat", text: "Drinking for mana before Mutanus." }],
+      };
+    }
+
     function frameAt(tSec, nowEpochMs) {
+      if (ooc) return oocFrame(tSec, nowEpochMs);
       const t = ((tSec % DURATION) + DURATION) % DURATION;
       const tick = Math.floor(t);
       const wall = nowEpochMs || (BASE_EPOCH + Math.round(t * 1000));
@@ -1648,15 +2191,78 @@
       }
 
       const mult = Math.max(0.2, Math.min(1.15, t / 12));
+      const ftSec = Math.max(1, t);
+      const dmgMage = Math.round(714 * t * mult);
+      const dmgRogue = Math.round(646 * t * mult);
+      const dmgLock = Math.round(590 * t * mult);
+      const dmgTank = Math.round(248 * t * mult);
+      const healPriest = Math.round(563 * t * mult);
       const meters = {
         window_s: 10,
         units: [
-          { id: "u-mage", name: "Vaelen", class: "mage", dps: +(714.2 * mult).toFixed(1), hps: 0, dmg: Math.round(714 * t), heal: 0 },
-          { id: "u-rogue", name: "Kaelith", class: "rogue", dps: +(645.9 * mult).toFixed(1), hps: 0, dmg: Math.round(646 * t), heal: 0 },
-          { id: "u-lock", name: "Soren", class: "warlock", dps: +(589.6 * mult).toFixed(1), hps: 0, dmg: Math.round(590 * t), heal: 0 },
-          { id: "u-tank", name: "Aldric", class: "warrior", dps: +(248.4 * mult).toFixed(1), hps: 0, dmg: Math.round(248 * t), heal: 0 },
-          { id: "u-heal", name: "Lyra", class: "priest", dps: 0, hps: +(562.8 * mult).toFixed(1), dmg: 0, heal: Math.round(563 * t) },
+          { id: "u-mage", name: "Vaelen", class: "mage", dps: +(714.2 * mult).toFixed(1), hps: 0, dmg: dmgMage, heal: 0 },
+          { id: "u-rogue", name: "Kaelith", class: "rogue", dps: +(645.9 * mult).toFixed(1), hps: 0, dmg: dmgRogue, heal: 0 },
+          { id: "u-lock", name: "Soren", class: "warlock", dps: +(589.6 * mult).toFixed(1), hps: 0, dmg: dmgLock, heal: 0 },
+          { id: "u-tank", name: "Aldric", class: "warrior", dps: +(248.4 * mult).toFixed(1), hps: 0, dmg: dmgTank, heal: 0 },
+          { id: "u-heal", name: "Lyra", class: "priest", dps: 0, hps: +(562.8 * mult).toFixed(1), dmg: 0, heal: healPriest },
         ],
+        fight: {
+          fight_ms: Math.round(ftSec * 1000),
+          units: [
+            {
+              id: "u-mage", name: "Vaelen", class: "mage", role: "dps",
+              damage: dmgMage, healing: 0, overheal: 0, taken: Math.round(t * 42), deaths: 0,
+              dps: +(dmgMage / ftSec).toFixed(1), hps: 0,
+              dmg_spells: [
+                { spell: "Fireball", school: "fire", amount: Math.round(dmgMage * 0.72), hits: Math.max(1, Math.round(t / 2)), crits: Math.max(0, Math.round(t / 6)) },
+                { spell: "Fire Blast", school: "fire", amount: Math.round(dmgMage * 0.18), hits: Math.max(1, Math.round(t / 6)), crits: 1 },
+                { spell: "Ignite", school: "fire", amount: Math.round(dmgMage * 0.10), hits: Math.max(1, Math.round(t / 2)), crits: 0 },
+              ],
+              heal_spells: [],
+            },
+            {
+              id: "u-rogue", name: "Kaelith", class: "rogue", role: "dps",
+              damage: dmgRogue, healing: 0, overheal: 0, taken: Math.round(t * 18), deaths: 0,
+              dps: +(dmgRogue / ftSec).toFixed(1), hps: 0,
+              dmg_spells: [
+                { spell: "Melee", school: "physical", amount: Math.round(dmgRogue * 0.44), hits: Math.max(1, Math.round(t * 1.1)), crits: Math.max(0, Math.round(t / 4)) },
+                { spell: "Sinister Strike", school: "physical", amount: Math.round(dmgRogue * 0.34), hits: Math.max(1, Math.round(t / 2.2)), crits: Math.max(0, Math.round(t / 8)) },
+                { spell: "Eviscerate", school: "physical", amount: Math.round(dmgRogue * 0.22), hits: Math.max(1, Math.round(t / 7)), crits: 1 },
+              ],
+              heal_spells: [],
+            },
+            {
+              id: "u-lock", name: "Soren", class: "warlock", role: "dps",
+              damage: dmgLock, healing: Math.round(t * 24), overheal: 0, taken: Math.round(t * 15), deaths: 0,
+              dps: +(dmgLock / ftSec).toFixed(1), hps: 24,
+              dmg_spells: [
+                { spell: "Shadow Bolt", school: "shadow", amount: Math.round(dmgLock * 0.68), hits: Math.max(1, Math.round(t / 2.4)), crits: Math.max(0, Math.round(t / 9)) },
+                { spell: "Corruption", school: "shadow", amount: Math.round(dmgLock * 0.32), hits: Math.max(1, Math.round(t / 3)), crits: 0 },
+              ],
+              heal_spells: [{ spell: "Siphon Life", school: "shadow", amount: Math.round(t * 24), hits: Math.max(1, Math.round(t / 3)), crits: 0 }],
+            },
+            {
+              id: "u-tank", name: "Aldric", class: "warrior", role: "tank",
+              damage: dmgTank, healing: 0, overheal: 0, taken: Math.round(t * 510), deaths: 0,
+              dps: +(dmgTank / ftSec).toFixed(1), hps: 0,
+              dmg_spells: [
+                { spell: "Melee", school: "physical", amount: Math.round(dmgTank * 0.56), hits: Math.max(1, Math.round(t / 2)), crits: 1 },
+                { spell: "Shield Slam", school: "physical", amount: Math.round(dmgTank * 0.44), hits: Math.max(1, Math.round(t / 5)), crits: 0 },
+              ],
+              heal_spells: [],
+            },
+            {
+              id: "u-heal", name: "Lyra", class: "priest", role: "heal",
+              damage: 0, healing: healPriest, overheal: Math.round(healPriest * 0.14), taken: Math.round(t * 28), deaths: 0,
+              dps: 0, hps: +(healPriest / ftSec).toFixed(1),
+              dmg_spells: [],
+              heal_spells: [
+                { spell: "Greater Heal", school: "holy", amount: Math.round(healPriest * 0.76), hits: Math.max(1, Math.round(t / 2.5)), crits: Math.max(0, Math.round(t / 8)) },
+                { spell: "Renew", school: "holy", amount: Math.round(healPriest * 0.24), hits: Math.max(1, Math.round(t / 3)), crits: 0 },
+              ],
+            },
+          ],
+        },
       };
 
       const run = dungeon ? normalizeRun({
@@ -1746,13 +2352,14 @@
   }
 
   const api = { TILE_YARDS, TILE_GRID, MAX_TILES, SPEEDS, KINDS, CLASS_COLORS, SCHOOL_COLORS, worldPos, tileOf, tileExtent, selectTiles, sceneURL, liveURL,
-    recordsURL, replayURL, assetURL, indexURL, terrainURL, placementsURL, globalPlacementsURL, modelURL, iconURL, tileKey, tileOfKey,
+    recordsURL, replayURL, vmapURL, assetURL, indexURL, terrainURL, placementsURL, globalPlacementsURL, modelURL, iconURL, tileKey, tileOfKey,
     miniPath, miniPaths, miniURL, castModel, castProgress, castLeftMs, speedOf, miniClip, thirdPersonYaw, nextUnit,
     tokenColor, unitClassColor, classColor, hpColor, powerColor, schoolColor, roleKind, roleColor, ringRadius, mixHex,
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
-    cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS,
+    cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS, formatCompactNum,
     pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
-    normalizeMeters, createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
+    createFightMeterTracker, normalizeMeters, decodeBase64Bytes, encodeBase64Bytes, decodeVmapInstance, decodeVmapAnswer, createDungeonDemoVmap,
+    createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;
 })(typeof self !== "undefined" ? self : this);

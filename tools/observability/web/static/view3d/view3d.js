@@ -16,23 +16,34 @@ const POLL_MS = 2000; // the live poll: the dashboard answers from its own cache
 const FOLLOW_RADIUS = 9, FOLLOW_PHI = 0.95, OVERLOOK_RADIUS = 30, OVERLOOK_PHI = 0.7, TOP_PHI = 0.06;
 
 const wantLayoutInit = new URLSearchParams(location.search).get("layout") || "";
+const wantLookInit = new URLSearchParams(location.search).get("look") || "";
+const wantOocInit = new URLSearchParams(location.search).get("ooc") === "1";
 const state = {
   mode: "live", agent: "", record: "", answer: null, scene: null, map: null, sceneKey: "",
   timeline: Core.newTimeline(0), replayFrames: [], lastPoll: 0, lastFrameMs: 0, lastFrameEpochMs: 0,
   fightEndAtMs: 0, fightEndState: "",
   focus: new THREE.Vector3(), focusSet: false, followMode: "party", paused: false,
+  selected: "", popoverUnitId: "",
   agentUnit: null, polling: false, ctrl: null,
   hover: "", index: null, indexMap: null, navTiles: new Map(), navWalls: [], terrain: new Map(), terrainLoading: new Set(), terrainMissing: new Set(),
   placements: new Map(), placementLoading: new Set(), placementMissing: new Set(), placed: new Map(), models: new Map(),
   cutGroups: [],
-  keys: new Set(), navmeshGone: false, assetsGone: false, faded: new Map(), lastZoom: 0,
+  keys: new Set(), navmeshGone: false, assetsGone: false, vmapGone: false, vmapMap: null, vmapMeshes: [], vmapEdges: [], vmapKey: "",
+  faded: new Map(), lastZoom: 0,
   demoLayout: wantLayoutInit === "dungeon" ? "dungeon" : "arena",
-  demoFeed: Core.createDemoFeed({ layout: wantLayoutInit === "dungeon" ? "dungeon" : "arena" }), demoSimSec: 9.5, lastDemoEmit: 0,
-  look: "blueprint", bpLevels: [], bpEdgeMeshes: [], bpWalls: [], bpConnectors: null, bpLastPartyX: NaN, bpLastPartyZ: NaN,
+  demoOoc: wantOocInit,
+  demoFeed: Core.createDemoFeed({ layout: wantLayoutInit === "dungeon" ? "dungeon" : "arena", ooc: wantOocInit }), demoSimSec: 9.5, lastDemoEmit: 0,
+  look: wantLookInit === "stone" ? "stone" : (wantLookInit === "model" ? "model" : "blueprint"),
+  lookManual: !!wantLookInit,
+  numbersMode: "important",
+  showNames: true,
+  bpLevels: [], bpEdgeMeshes: [], bpWalls: [], bpConnectors: null, bpLastPartyX: NaN, bpLastPartyZ: NaN,
+  partyMedianY: 0,
 };
 const liveInterp = Core.createLiveInterpolator();
 const eventStore = Core.createEventStore(80);
 const castTimeline = Core.createCastTimeline(8);
+const fightMeterTracker = Core.createFightMeterTracker();
 const zSnapCache = new Map(); // unitId -> { x, z, y }
 
 // ---------------------------------------------------------------- renderer, camera, lights
@@ -77,17 +88,20 @@ scene.add(new THREE.HemisphereLight(0xffecc8, 0x15192b, 1.0));
 const tileGroup = new THREE.Group();    // the navmesh fallback (stage 1) and the walkable overlay
 const wallGroup = new THREE.Group();    // extruded navmesh boundary walls for dungeon readability
 const bpGroup = new THREE.Group();      // Blueprint architectural view (grid, pale-blue plates, glassy walls, connectors)
+const vmapGroup = new THREE.Group();    // Clay dungeon/world geometry decoded from /api/view3d/vmap
+const vmapEdgeGroup = new THREE.Group();// Crisp 35-deg EdgesGeometry outlines over vmap clay meshes
 const routeGroup = new THREE.Group();   // Live run route paths, arrows, and pins
 const terrainGroup = new THREE.Group(); // the terrain GLBs of the generated scene
 const propGroup = new THREE.Group();    // the WMO and M2 placements on them
 const markerGroup = new THREE.Group();
 const lineGroup = new THREE.Group();
 const fxGroup = new THREE.Group();      // pooled combat text, cast arcs, ground shapes
-scene.add(bpGroup, tileGroup, wallGroup, terrainGroup, propGroup, routeGroup, markerGroup, lineGroup, fxGroup);
+scene.add(bpGroup, vmapGroup, vmapEdgeGroup, tileGroup, wallGroup, terrainGroup, propGroup, routeGroup, markerGroup, lineGroup, fxGroup);
 
-// Interior WMO geometry is clipped a few yards above the focus floor, so the cave roof and the upper rooms never
-// stand between the camera and the party. The constant is the focus's y + 6 and moves with the focus.
+// Interior WMO/vmap geometry is clipped ~6 yd above the party's floor, so roofs and upper stories slice cleanly
+// away like a dollhouse diorama without hiding units or stacked tiers below.
 const wmoClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 60);
+const vmapClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 60);
 
 const targetLine = makeDashedLine("#e8c46a");
 const pathLine = makeLine("#55d078", 0.9);
@@ -206,7 +220,10 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
+    closeHeaderPopovers();
+    state.popoverUnitId = "";
     $("follow").checked = false;
+    refreshOverlay([...state.unitsById.values()], performance.now());
     return;
   }
   if (e.key >= "1" && e.key <= "5") {
@@ -629,13 +646,126 @@ function buildBlueprintScene(sc, edges) {
   bpGridPlane.position.y = sc.low - 0.65;
 }
 
+// Clay "Model" look materials (shared across vmap instances: warm limestone floors/walls + muted slate M2 props).
+const clayWmoMat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 0.90, metalness: 0.04, side: THREE.DoubleSide,
+  clippingPlanes: [vmapClip], clipShadows: true,
+});
+const clayM2Mat = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: 0.82, metalness: 0.12, side: THREE.DoubleSide,
+  clippingPlanes: [vmapClip], clipShadows: true,
+});
+const vmapEdgeWmoMat = new THREE.LineBasicMaterial({
+  color: 0x3b352c, transparent: true, opacity: 0.55, clippingPlanes: [vmapClip],
+});
+const vmapEdgeM2Mat = new THREE.LineBasicMaterial({
+  color: 0x242c3a, transparent: true, opacity: 0.50, clippingPlanes: [vmapClip],
+});
+const vmapFloorLight = new THREE.Color(0xdcd0bc);
+const vmapWallMid = new THREE.Color(0x9a8d7a);
+const vmapCeilDark = new THREE.Color(0x6e6456);
+const vmapM2Light = new THREE.Color(0xb2bac6);
+const vmapM2Dark = new THREE.Color(0x76808f);
+
+function clearVmap() {
+  restoreAllFades();
+  for (const m of state.vmapMeshes) {
+    vmapGroup.remove(m);
+    m.geometry.dispose();
+  }
+  for (const l of state.vmapEdges) {
+    vmapEdgeGroup.remove(l);
+    l.geometry.dispose();
+  }
+  state.vmapMeshes = [];
+  state.vmapEdges = [];
+  state.vmapKey = "";
+  zSnapCache.clear();
+}
+
+function buildVmapInstances(raw, key) {
+  clearVmap();
+  const dec = Core.decodeVmapAnswer(raw);
+  if (!dec.instances.length) return;
+  const tmpCol = new THREE.Color();
+  for (const inst of dec.instances) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(inst.positions, 3));
+    geo.setIndex(new THREE.BufferAttribute(inst.indices, 1));
+    geo.computeVertexNormals();
+    const norm = geo.attributes.normal;
+    const nVert = inst.positions.length / 3;
+    const cols = new Float32Array(nVert * 3);
+    const isM2 = inst.kind === "m2";
+    for (let i = 0; i < nVert; i++) {
+      const ny = norm ? norm.getY(i) : 0;
+      // Upward floor/top faces brightest (sunlit limestone), walls medium warm umber, undersides darker AO
+      if (isM2) {
+        tmpCol.copy(ny > 0.35 ? vmapM2Light : vmapM2Dark);
+      } else if (ny >= 0.45) {
+        tmpCol.copy(vmapWallMid).lerp(vmapFloorLight, Math.min(1, ny));
+      } else if (ny <= -0.35) {
+        tmpCol.copy(vmapCeilDark);
+      } else {
+        tmpCol.copy(vmapWallMid);
+      }
+      cols[i * 3] = tmpCol.r; cols[i * 3 + 1] = tmpCol.g; cols[i * 3 + 2] = tmpCol.b;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    geo.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geo, isM2 ? clayM2Mat : clayWmoMat);
+    mesh.name = "vmap " + (inst.name || inst.id);
+    mesh.userData.wmo = true;
+    mesh.userData.vmap = true;
+    mesh.userData.kind = inst.kind;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = true;
+    vmapGroup.add(mesh);
+    state.vmapMeshes.push(mesh);
+
+    const eGeo = new THREE.EdgesGeometry(geo, 35);
+    const eLines = new THREE.LineSegments(eGeo, isM2 ? vmapEdgeM2Mat : vmapEdgeWmoMat);
+    eLines.userData.kind = inst.kind;
+    eLines.renderOrder = 1;
+    eLines.frustumCulled = true;
+    vmapEdgeGroup.add(eLines);
+    state.vmapEdges.push(eLines);
+  }
+  state.vmapKey = key || "vmap";
+  if (!state.lookManual) {
+    state.look = "model";
+    if ($("look")) $("look").value = "model";
+  }
+  applyLook();
+}
+
+async function loadVmap(map) {
+  if (map == null || state.vmapMap === map || state.vmapGone) return;
+  state.vmapMap = map;
+  try {
+    const json = await getJSON(Core.vmapURL(map));
+    if (state.vmapMap !== map) return;
+    if (json && Array.isArray(json.instances) && json.instances.length) {
+      buildVmapInstances(json, "vmap:" + map);
+    } else {
+      state.vmapGone = true;
+    }
+  } catch (err) {
+    if (state.vmapMap !== map) return;
+    if (err && (err.status === 404 || err.status === 503)) state.vmapGone = true;
+  }
+}
+
 function applyLook() {
-  const isBP = state.look === "blueprint";
-  const bg = isBP ? 0x0b1a33 : 0x070913;
+  const isModel = state.look === "model" && state.vmapMeshes.length > 0;
+  const isBP = state.look === "blueprint" || (state.look === "model" && !isModel);
+  const bg = isBP ? 0x0b1a33 : (isModel ? 0x161922 : 0x070913);
   scene.background.setHex(bg);
   if (scene.fog) {
     scene.fog.color.setHex(bg);
-    scene.fog.density = isBP ? 0.0024 : 0.0042;
+    scene.fog.density = isBP ? 0.0024 : (isModel ? 0.0022 : 0.0042);
   }
   applyTileVisibility();
   updateArenaLook();
@@ -645,24 +775,32 @@ function applyLook() {
 // everywhere, transparent, so the walkable surface can be read through the art.
 function applyTileVisibility() {
   const overlay = $("walk").checked;
-  // A dungeon whose shell is one WMO needs no navmesh ground: the WMO is the floor, and the stage-1 mesh's beige
-  // height-gradient triangles poke through its walls as slabs. Terrain tiles still cover the outdoor maps tile by
-  // tile; only the fallback is dropped where the generated shell is the whole map.
+  const showModels = $("models").checked;
   const shell = !!(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
-  const isBP = state.look === "blueprint";
-  const showFallback = !shell && state.terrain.size === 0;
+  const hasVmap = state.vmapMeshes.length > 0;
+  const isModel = state.look === "model" && hasVmap;
+  const isBP = state.look === "blueprint" || (state.look === "model" && !isModel);
+  const showFallback = !shell && state.terrain.size === 0 && !isModel;
+
+  vmapGroup.visible = isModel;
+  vmapEdgeGroup.visible = isModel;
+  if (isModel) {
+    for (const m of state.vmapMeshes) m.visible = showModels || m.userData.kind !== "m2";
+    for (const l of state.vmapEdges) l.visible = showModels || l.userData.kind !== "m2";
+  }
+
   bpGroup.visible = isBP && (showFallback || !!demoArenaGroup);
   bpGridPlane.visible = isBP;
-  const showStone = !isBP && showFallback;
+  const showStone = !isBP && !isModel && showFallback;
   for (const w of state.navWalls) w.visible = showStone;
   for (const [key, mesh] of state.navTiles) {
-    mesh.visible = overlay || (!isBP && !shell && !state.terrain.has(key));
+    mesh.visible = overlay || (!isBP && !isModel && !shell && !state.terrain.has(key));
     if (mesh.material.transparent !== overlay) {
       mesh.material.transparent = overlay;
       mesh.material.depthWrite = !overlay;
       mesh.material.needsUpdate = true;
     }
-    mesh.material.opacity = overlay ? 0.42 : 1;
+    mesh.material.opacity = overlay ? (isModel ? 0.28 : 0.42) : 1;
     mesh.material.color.set(overlay ? 0x63e6be : 0xffffff);
   }
 }
@@ -951,22 +1089,34 @@ function fadeOccluders(now) {
   const isBP = state.look === "blueprint";
   const showFallback = state.terrain.size === 0 && !(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
 
+  // Update dollhouse clip plane (~6 yd above party's median vertical floor) and compute party centroid
+  let px = state.focus.x, py = state.focus.y - 1.5, pz = state.focus.z, pn = 0, sx = 0, sz = 0;
+  const partyYs = [];
+  for (let i = 0; i < sceneUnitsArr.length; i++) {
+    const u = sceneUnitsArr[i];
+    if (u.kind === "agent" || u.kind === "party") {
+      sx += u.x; sz += u.z; pn++;
+      partyYs.push(u.y);
+    }
+  }
+  if (pn > 0) {
+    px = sx / pn; pz = sz / pn;
+    partyYs.sort((a, b) => a - b);
+    py = partyYs[Math.floor(partyYs.length * 0.5)];
+    state.partyMedianY = py;
+  } else {
+    state.partyMedianY = state.focus.y - 1.5;
+  }
+  vmapClip.constant = state.partyMedianY + 6.0;
+
   if (isBP) {
     bpGridPlane.position.x = Math.round(state.focus.x / 10) * 10;
     bpGridPlane.position.z = Math.round(state.focus.z / 10) * 10;
     if (state.scene) bpGridPlane.position.y = Math.min(state.scene.low - 0.65, state.focus.y - 4);
-    let px = state.focus.x, py = state.focus.y - 1.5, pz = state.focus.z, pn = 0, sx = 0, sy = 0, sz = 0;
-    for (let i = 0; i < sceneUnitsArr.length; i++) {
-      const u = sceneUnitsArr[i];
-      if (u.kind === "agent" || u.kind === "party") { sx += u.x; sy += u.y; sz += u.z; pn++; }
-    }
-    if (pn > 0) { px = sx / pn; py = sy / pn; pz = sz / pn; }
 
-    // Plates only on the party's current vertical tier (single opacity + depthWrite avoids translucency moire)
     for (const m of state.bpLevels) {
       m.visible = Math.abs(m.userData.midY - py) <= 5.5;
     }
-    // Glass walls ONLY on the party's level +-4 yd and near party
     for (const w of state.bpWalls) {
       const dh = Math.abs(w.userData.cy - py);
       const dd = Math.hypot(w.userData.cx - px, w.userData.cz - pz);
@@ -991,7 +1141,8 @@ function fadeOccluders(now) {
   }
 
   // Cull stone navmesh walls > 60 yd from focus and soften near-focus walls so units stay legible.
-  const showWalls = !isBP && showFallback;
+  const isModel = state.look === "model" && state.vmapMeshes.length > 0;
+  const showWalls = !isBP && !isModel && showFallback;
   for (const w of state.navWalls) {
     if (!showWalls) { w.visible = false; continue; }
     const d = Math.hypot(w.userData.cx - state.focus.x, w.userData.cz - state.focus.z);
@@ -1008,7 +1159,7 @@ function fadeOccluders(now) {
   occluderRay.set(from, scratchDir.divideScalar(dist));
   occluderRay.far = dist;
   const hit = new Set();
-  for (const h of occluderRay.intersectObjects([propGroup, wallGroup], true)) {
+  for (const h of occluderRay.intersectObjects([propGroup, wallGroup, vmapGroup], true)) {
     if (h.object.isMesh && h.object.userData.wmo && h.object.visible) hit.add(h.object);
   }
   for (const mesh of [...state.faded.keys()]) if (!hit.has(mesh)) restoreFade(mesh);
@@ -1029,6 +1180,10 @@ function applyModelToggle() {
   const show = $("models").checked;
   for (const group of state.placed.values()) {
     for (const obj of group.children) obj.visible = show || obj.userData.kind !== "m2";
+  }
+  if (vmapGroup.visible) {
+    for (const m of state.vmapMeshes) m.visible = show || m.userData.kind !== "m2";
+    for (const l of state.vmapEdges) l.visible = show || l.userData.kind !== "m2";
   }
 }
 
@@ -1406,7 +1561,7 @@ function floorAt(x, y, z, outPoint, outNormal) {
   floorRay.set(floorOrigin, floorDir);
   floorRay.far = 8;
   floorHits.length = 0;
-  floorRay.intersectObjects([terrainGroup, propGroup, tileGroup], true, floorHits);
+  floorRay.intersectObjects([terrainGroup, propGroup, vmapGroup, tileGroup], true, floorHits);
   for (let i = 0; i < floorHits.length; i++) {
     const h = floorHits[i];
     if (!h.object.visible) continue;
@@ -1424,14 +1579,16 @@ function floorAt(x, y, z, outPoint, outNormal) {
 // Ground snap for units with z_approx: true (server sent party lead's Z). Raycast down from (x, y+8, z) onto
 // the loaded walkable mesh and pick the floor hit nearest the given Z; cached per unit and re-snapped on >0.5 yd move.
 function snapUnitY(m) {
-  if (!m || !m.z_approx || !tileGroup.children.length) return m ? m.y : 0;
+  const hasGround = tileGroup.children.length || vmapGroup.children.length;
+  if (!m || !m.z_approx || !hasGround) return m ? m.y : 0;
   const c = zSnapCache.get(m.id);
   if (c && Math.hypot(m.x - c.x, m.z - c.z) <= 0.5) return c.y;
   floorOrigin.set(m.x, m.y + 8, m.z);
   floorRay.set(floorOrigin, floorDir);
   floorRay.far = 32;
   floorHits.length = 0;
-  floorRay.intersectObjects(tileGroup.children, true, floorHits);
+  const targets = tileGroup.children.length ? tileGroup.children : vmapGroup.children;
+  floorRay.intersectObjects(targets, true, floorHits);
   let bestY = m.y, bestDist = Infinity;
   for (let i = 0; i < floorHits.length; i++) {
     const h = floorHits[i];
@@ -1486,7 +1643,7 @@ function blockedFromCamera(target) {
   scratchDir.divideScalar(dist);
   viewRay.set(origin, scratchDir);
   viewRay.far = dist - 0.35;
-  const hits = viewRay.intersectObjects([terrainGroup, propGroup, wallGroup], true);
+  const hits = viewRay.intersectObjects([terrainGroup, propGroup, wallGroup, vmapGroup], true);
   for (const h of hits) {
     if (!h.object.visible || state.faded.has(h.object)) continue;
     return true;
@@ -1528,10 +1685,13 @@ function updateRings(now) {
       rec.skull.visible = false;
       if (rec.roleSprite) rec.roleSprite.visible = false;
     } else {
-      rec.icon.visible = !!(m.cast && !m.dead);
+      rec.icon.visible = !!(m.cast && !m.dead && (m.rank === "boss" || m.rank === "elite"));
       rec.label.visible = m.id === state.hover && !!m.dead;
       rec.skull.visible = !!m.dead;
-      if (rec.roleSprite) rec.roleSprite.visible = !m.dead && (m.kind === "agent" || m.kind === "party");
+      if (rec.roleSprite) {
+        const camD = camera.position.distanceTo(rec.group.position);
+        rec.roleSprite.visible = !m.dead && (m.kind === "agent" || m.kind === "party") && (m.role_kind === "tank" || m.role_kind === "heal") && camD < 40;
+      }
     }
     if (rec.crown) {
       rec.crown.visible = !m.dead;
@@ -1729,63 +1889,64 @@ function makeBossCrown(topY) {
 function drawNameplate(rec, m, nowEpoch) {
   const np = rec.plate;
   if (!np) return;
+  const isParty = m.kind === "agent" || m.kind === "party";
   const hpFrac = Core.fraction(m.hp, m.max_hp);
-  const hpPct = Math.round(hpFrac * 100);
-  const cast = !m.dead ? m.cast : null;
-  const castProg = cast ? Math.round(Core.castProgress(cast, nowEpoch, state.lastFrameEpochMs) * 50) : -1;
-  const castName = cast ? cast.name : "";
+  const hpPct = isParty ? 100 : Math.round(hpFrac * 100);
   const sel = m.id === state.selected ? 1 : 0;
-  const key = `${m.name}|${m.kind}|${m.rank}|${hpPct}|${castName}|${castProg}|${sel}`;
+  const key = `${m.name}|${m.kind}|${m.rank}|${hpPct}|${sel}`;
   if (np.key === key) return;
   np.key = key;
 
   const g = np.ctx, W = 256, H = 78;
   g.clearRect(0, 0, W, H);
   const isBoss = m.rank === "boss";
-  const nameCol = isBoss ? "#ffd257" : (m.kind === "hostile" ? "#ff7b72" : Core.classColor(m.class, m.kind));
-  const title = (isBoss ? "★ " : "") + Core.cleanText(m.name, 22);
-  const namePx = isBoss ? (title.length > 16 ? 19 : 23) : (title.length > 14 ? 19 : 22);
-  g.font = (isBoss ? "800 " : "700 ") + namePx + "px " + getComputedStyle(document.body).fontFamily;
+  const fam = getComputedStyle(document.body).fontFamily;
+
+  if (isParty) {
+    // Calm party nameplate: small crisp white name + class colour dot only (left HUD owns HP & cast bars).
+    const title = Core.cleanText(m.name, 20);
+    g.font = "700 22px " + fam;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    const tw = g.measureText(title).width;
+    const dotX = W / 2 - tw * 0.5 - 12;
+    g.lineWidth = 6;
+    g.strokeStyle = "rgba(8, 11, 18, 0.94)";
+    g.strokeText(title, W / 2 + 5, 36);
+    g.fillStyle = "#ffffff";
+    g.fillText(title, W / 2 + 5, 36);
+    g.beginPath();
+    g.arc(Math.max(16, dotX), 36, 5.5, 0, Math.PI * 2);
+    g.fillStyle = Core.classColor(m.class, m.kind);
+    g.fill();
+    np.tex.needsUpdate = true;
+    return;
+  }
+
+  // Hostile engaged boss/elite: clean name + thin crimson HP bar (#c0394b), no HP numbers.
+  const title = Core.cleanText(m.name, 24);
+  const namePx = isBoss ? (title.length > 18 ? 19 : 22) : 19;
+  g.font = "700 " + namePx + "px " + fam;
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.lineWidth = 6;
-  g.strokeStyle = "rgba(5, 7, 15, 0.96)";
-  g.strokeText(title, W / 2, 20);
-  g.fillStyle = nameCol;
-  g.fillText(title, W / 2, 20);
+  g.strokeStyle = "rgba(8, 11, 18, 0.94)";
+  g.strokeText(title, W / 2, 24);
+  g.fillStyle = isBoss ? "#ffe4e6" : "#fecaca";
+  g.fillText(title, W / 2, 24);
 
-  // Thin HP bar
-  const bx = 34, bw = W - 68, by = 38, bh = isBoss ? 12 : 9;
-  g.fillStyle = "rgba(7, 9, 19, 0.9)";
-  roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 4);
+  const bx = 42, bw = W - 84, by = 42, bh = isBoss ? 10 : 7;
+  g.fillStyle = "rgba(8, 11, 18, 0.88)";
+  roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.fill();
-  g.strokeStyle = sel ? "#fff3cc" : (isBoss ? "rgba(232,196,106,0.75)" : "rgba(232,196,106,0.35)");
-  g.lineWidth = sel ? 2 : 1.2;
-  roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 4);
+  g.strokeStyle = sel ? "#e6b450" : "rgba(255, 255, 255, 0.16)";
+  g.lineWidth = sel ? 2 : 1;
+  roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.stroke();
   if (hpFrac > 0.005) {
-    g.fillStyle = m.kind === "hostile" ? (isBoss ? "#dc2626" : "#ef4444") : Core.hpColor(hpFrac);
-    roundRect(g, bx, by, Math.max(3, bw * hpFrac), bh, 3);
+    g.fillStyle = "#c0394b";
+    roundRect(g, bx, by, Math.max(3, bw * hpFrac), bh, 2);
     g.fill();
-  }
-
-  // Tiny cast bar when casting
-  if (cast) {
-    const cy = by + bh + 5, ch = 8;
-    const cf = Math.max(0.05, castProg / 50);
-    g.fillStyle = "rgba(7, 9, 19, 0.9)";
-    roundRect(g, bx, cy, bw, ch, 3);
-    g.fill();
-    g.fillStyle = Core.schoolColor(cast.school, "#e8c46a");
-    roundRect(g, bx, cy, Math.max(3, bw * cf), ch, 3);
-    g.fill();
-    g.font = "600 13px " + getComputedStyle(document.body).fontFamily;
-    g.strokeStyle = "rgba(5, 7, 15, 0.96)";
-    g.lineWidth = 4;
-    const cn = Core.cleanText(castName, 18);
-    g.strokeText(cn, W / 2, cy + ch + 9);
-    g.fillStyle = "#fff3cc";
-    g.fillText(cn, W / 2, cy + ch + 9);
   }
   np.tex.needsUpdate = true;
 }
@@ -2193,11 +2354,11 @@ function sizeOverheads() {
     }
 
     if (rec.plate) {
-      let showPlate = !!(m && !m.dead && m.kind !== "neutral" && !rec.hidden && d < 95);
-      if (showPlate && m.kind === "hostile" && m.rank !== "boss") {
+      let showPlate = !!(state.showNames && m && !m.dead && m.kind !== "neutral" && !rec.hidden && d < 95);
+      if (showPlate && m.kind === "hostile") {
         const engaged = Core.isHostileEngaged(m, sceneUnitsArr, state.unitsById, engPartyIds, engPartyTargets);
-        const distParty = hasCentroid ? Math.hypot(m.x - partyCx, m.z - partyCz) : d;
-        if (!engaged && distParty > 25) showPlate = false;
+        const isNamed = m.rank === "boss" || m.rank === "elite";
+        if (!engaged || !isNamed) showPlate = false;
       }
       if (!showPlate) {
         rec.plate.sprite.visible = false;
@@ -2363,9 +2524,10 @@ for (let i = 0; i < FCT_POOL_SIZE; i++) {
   fxGroup.add(sprite);
   fctPool.push({
     sprite, canvas: c, ctx: c.getContext("2d"), tex, active: false,
-    unitId: "", mergeKey: "", isHeal: false, isPartyVictim: false,
+    unitId: "", mergeKey: "", isHeal: false, isPartyVictim: false, spellLabel: "",
     amount: 0, count: 1, crit: false, school: "",
-    lane: 0, age: 0, dur: 1.05, baseScale: 1, x0: 0, y0: 0, z0: 0, vx: 0, vy: 2.3,
+    bornMs: 0, firstEventT: 0,
+    lane: 0, age: 0, dur: 1.2, baseScale: 1, x0: 0, y0: 0, z0: 0, vx: 0, vy: 2.3,
   });
 }
 
@@ -2382,75 +2544,87 @@ function drawFCTSlot(slot) {
   const isHeal = slot.isHeal;
   const isPartyVictim = slot.isPartyVictim;
   const isCrit = slot.crit;
+  const hasSpell = !!slot.spellLabel;
   const color = isHeal
     ? "#4ade80"
-    : (isPartyVictim ? "#ff4d4f" : (slot.school ? Core.schoolColor(slot.school, "#ffffff") : "#ffffff"));
+    : (isPartyVictim ? "#ef4444" : (slot.school ? Core.schoolColor(slot.school, "#ffffff") : "#ffffff"));
   const label = (isHeal ? "+" : (isPartyVictim ? "-" : "")) + Math.round(slot.amount).toLocaleString("en-US") + (isCrit ? "!" : "");
   const countTag = slot.count > 1 ? " ×" + slot.count : "";
 
   const g = slot.ctx;
   g.clearRect(0, 0, 256, 96);
   const fam = getComputedStyle(document.body).fontFamily;
-  g.font = (isCrit ? "900 58px " : "800 46px ") + fam;
+  const yNum = hasSpell ? 60 : 48;
   g.textAlign = "center";
   g.textBaseline = "middle";
+
+  if (hasSpell) {
+    g.font = "700 18px " + fam;
+    g.lineWidth = 5;
+    g.strokeStyle = "rgba(8, 11, 18, 0.96)";
+    g.strokeText(slot.spellLabel, 128, 22);
+    g.fillStyle = "#fca5a5";
+    g.fillText(slot.spellLabel, 128, 22);
+  }
+
+  g.font = (isCrit ? "900 56px " : "800 44px ") + fam;
   const mainW = g.measureText(label).width;
   const cx = countTag ? 128 - 14 : 128;
 
-  g.lineWidth = isCrit ? 10 : 8;
+  g.lineWidth = isCrit ? 9 : 7;
   g.lineJoin = "round";
-  g.strokeStyle = "rgba(4, 6, 14, 0.96)";
-  g.strokeText(label, cx, 48);
-  if (isCrit) {
-    g.lineWidth = 3;
-    g.strokeStyle = isHeal ? "#bbf7d0" : (isPartyVictim ? "#fecaca" : "#fff3cc");
-    g.strokeText(label, cx, 48);
-  }
+  g.strokeStyle = "rgba(8, 11, 18, 0.96)";
+  g.strokeText(label, cx, yNum);
   g.fillStyle = color;
-  g.fillText(label, cx, 48);
+  g.fillText(label, cx, yNum);
 
   if (countTag) {
-    g.font = "700 26px " + fam;
+    g.font = "700 24px " + fam;
     g.textAlign = "left";
     g.lineWidth = 6;
-    g.strokeStyle = "rgba(4, 6, 14, 0.96)";
+    g.strokeStyle = "rgba(8, 11, 18, 0.96)";
     const tx = cx + mainW * 0.5 + 3;
-    g.strokeText(countTag, tx, 54);
-    g.fillStyle = "#fde68a";
-    g.fillText(countTag, tx, 54);
+    g.strokeText(countTag, tx, yNum + 6);
+    g.fillStyle = "#e6b450";
+    g.fillText(countTag, tx, yNum + 6);
   }
   slot.tex.needsUpdate = true;
 }
 
 function spawnFCTBatch(events) {
-  if (!events || !events.length) return;
-  const items = Core.planFCTBatch(events, state.unitsById, fctMedian);
+  if (!events || !events.length || state.numbersMode === "off") return;
+  const items = Core.planFCTBatch(events, state.unitsById, fctMedian, state.numbersMode);
   if (!items.length) return;
+  const nowMs = performance.now();
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     const unit = it.unit;
     if (!unit) continue;
 
-    // 1) Merge into any very recent active slot for the same src->dst within ~400 ms
+    // 1) Merge into a very recent active slot ONLY within a strict 400ms event-time window (never reset bornMs/age).
     let merged = null;
     for (let j = 0; j < fctPool.length; j++) {
       const s = fctPool[j];
-      if (s.active && s.mergeKey === it.mergeKey && s.age < 0.40) { merged = s; break; }
+      if (s.active && s.mergeKey === it.mergeKey && s.count < 8
+          && Math.abs(it.t - s.firstEventT) <= 400 && (nowMs - s.bornMs) <= 420) {
+        merged = s;
+        break;
+      }
     }
     if (merged) {
       merged.amount += it.amount;
       merged.count += it.count;
       merged.crit = merged.crit || it.crit;
+      if (it.spellLabel) merged.spellLabel = it.spellLabel;
       if (it.school) merged.school = it.school;
-      merged.age = 0;
-      merged.dur = merged.crit ? 1.25 : 1.05;
+      merged.dur = 1.2;
       merged.baseScale = Math.max(merged.baseScale, it.relScale);
       drawFCTSlot(merged);
       continue;
     }
 
-    // 2) Enforce max ~4 live numbers per unit (drop the smallest active number)
+    // 2) Enforce max 3 live numbers per unit (.design-spec.md §4).
     let unitCount = 0;
     let smallest = null;
     fctUsedLanes.fill(0);
@@ -2464,7 +2638,7 @@ function spawnFCTBatch(events) {
       }
     }
     let slot = null;
-    if (unitCount >= 4 && smallest) {
+    if (unitCount >= 3 && smallest) {
       if (smallest.crit && !it.crit && it.amount <= smallest.amount) continue;
       slot = smallest;
     } else {
@@ -2485,23 +2659,30 @@ function spawnFCTBatch(events) {
     slot.mergeKey = it.mergeKey;
     slot.isHeal = it.isHeal;
     slot.isPartyVictim = it.isPartyVictim;
+    slot.spellLabel = it.spellLabel || "";
     slot.amount = it.amount;
     slot.count = it.count;
     slot.crit = it.crit;
     slot.school = it.school;
+    slot.bornMs = nowMs;
+    slot.firstEventT = it.t;
     slot.lane = lane;
     slot.age = 0;
-    slot.dur = it.crit ? 1.25 : 1.05;
+    slot.dur = 1.2;
     slot.baseScale = it.relScale;
 
     drawFCTSlot(slot);
 
-    const sideX = it.isHeal ? (-0.85 - (lane % 2) * 0.42) : (((lane % 2) ? 0.65 : -0.45) + (lane * 0.14));
-    slot.x0 = unit.x + ox + sideX;
-    slot.y0 = unit.y + top + 0.50 + lane * 0.65;
-    slot.z0 = unit.z + oz + (it.isHeal ? -0.35 : 0.35);
-    slot.vx = it.isHeal ? -0.32 : (((lane % 2) ? 0.40 : -0.28));
-    slot.vy = it.crit ? 2.75 : 2.25;
+    // Radial lane fan-out around unit center keeps dense melee pack numbers separated cleanly
+    const ang = it.isHeal
+      ? (-Math.PI * 0.72 - lane * 0.36)
+      : (it.isPartyVictim ? (Math.PI * 0.65 + lane * 0.42) : (-0.35 + lane * 1.15));
+    const radOut = 0.85 + (lane % 4) * 0.52;
+    slot.x0 = unit.x + ox + Math.cos(ang) * radOut;
+    slot.y0 = unit.y + top + 0.65 + lane * 0.72;
+    slot.z0 = unit.z + oz + Math.sin(ang) * radOut;
+    slot.vx = Math.cos(ang) * 0.85;
+    slot.vy = it.crit ? 2.85 : 2.35;
     slot.sprite.position.set(slot.x0, slot.y0, slot.z0);
     slot.sprite.material.opacity = 1;
     slot.sprite.visible = true;
@@ -2560,7 +2741,8 @@ function updateCastArcs(now) {
   for (let i = 0; i < sceneUnitsArr.length; i++) {
     const m = sceneUnitsArr[i];
     if (idx >= ARC_POOL_SIZE) break;
-    if (!m.cast || m.dead || !m.cast.target) continue;
+    // Calm scene (§4): cast arcs ONLY for boss/elite spells, not routine party casts.
+    if (!m.cast || m.dead || !m.cast.target || (m.rank !== "boss" && m.rank !== "elite")) continue;
     castTargetCarrier.target = m.cast.target;
     castTargetCarrier.x = m.x; castTargetCarrier.y = m.y; castTargetCarrier.z = m.z;
     castTargetCarrier.kind = m.kind;
@@ -2756,25 +2938,22 @@ const tmpColor = new THREE.Color();
 function updateThreatLines() {
   const pos = threatGeo.attributes.position;
   const col = threatGeo.attributes.color;
+  // Calm scene (§4): ONLY ONE permanent line (boss -> target) in crisp crimson (#c0394b).
+  const boss = Core.pickBoss(sceneUnitsArr, state.selected);
   let count = 0;
-  for (let i = 0; i < sceneUnitsArr.length; i++) {
-    const u = sceneUnitsArr[i];
-    if (count >= THREAT_MAX_LINES) break;
-    if (u.dead || !u.target) continue;
-    if (u.kind !== "hostile" && u.kind !== "agent" && u.kind !== "party") continue;
-    const t = Core.resolveTarget(u, sceneUnitsArr, state.unitsById);
-    if (!t || t.dead) continue;
-    const sm = markers.get(u.id), tm = markers.get(t.id);
-    const sx = u.x + (sm ? sm.vis.x : 0), sz = u.z + (sm ? sm.vis.z : 0);
-    const tx = t.x + (tm ? tm.vis.x : 0), tz = t.z + (tm ? tm.vis.z : 0);
-    const yOff = u.kind === "hostile" ? 0.62 : 0.36;
-    const vi = count * 2;
-    pos.setXYZ(vi, sx, u.y + yOff, sz);
-    pos.setXYZ(vi + 1, tx, t.y + yOff, tz);
-    tmpColor.set(u.kind === "hostile" ? "#ef4444" : Core.classColor(u.class, u.kind));
-    col.setXYZ(vi, tmpColor.r, tmpColor.g, tmpColor.b);
-    col.setXYZ(vi + 1, tmpColor.r, tmpColor.g, tmpColor.b);
-    count++;
+  if (boss && !boss.dead && boss.target && (boss.rank === "boss" || boss.rank === "elite")) {
+    const t = Core.resolveTarget(boss, sceneUnitsArr, state.unitsById);
+    if (t && !t.dead && (t.kind === "agent" || t.kind === "party")) {
+      const sm = markers.get(boss.id), tm = markers.get(t.id);
+      const sx = boss.x + (sm ? sm.vis.x : 0), sz = boss.z + (sm ? sm.vis.z : 0);
+      const tx = t.x + (tm ? tm.vis.x : 0), tz = t.z + (tm ? tm.vis.z : 0);
+      pos.setXYZ(0, sx, boss.y + 0.62, sz);
+      pos.setXYZ(1, tx, t.y + 0.45, tz);
+      tmpColor.set("#c0394b");
+      col.setXYZ(0, tmpColor.r, tmpColor.g, tmpColor.b);
+      col.setXYZ(1, tmpColor.r, tmpColor.g, tmpColor.b);
+      count = 1;
+    }
   }
   pos.needsUpdate = true;
   col.needsUpdate = true;
@@ -2887,6 +3066,9 @@ const routeState = {
   activeTo: null,
   arrows: [],
   arrowTex: null,
+  mats: [],
+  currentPin: null,
+  currentBaseScale: null,
 };
 
 function arrowSpriteTex() {
@@ -2966,12 +3148,13 @@ function makePinTexture(step, mode) {
 }
 
 function snapRunY(wx, wz, refY) {
-  if (tileGroup.children.length) {
+  const targets = tileGroup.children.length ? tileGroup.children : vmapGroup.children;
+  if (targets.length) {
     floorOrigin.set(wx, (refY || 0) + 12, wz);
     floorRay.set(floorOrigin, floorDir);
     floorRay.far = 48;
     floorHits.length = 0;
-    floorRay.intersectObjects(tileGroup.children, true, floorHits);
+    floorRay.intersectObjects(targets, true, floorHits);
     let bestY = refY || 0, bestD = Infinity;
     for (let i = 0; i < floorHits.length; i++) {
       const h = floorHits[i];
@@ -3000,6 +3183,9 @@ function clearRunRoute() {
   routeState.activeFrom = null;
   routeState.activeTo = null;
   routeState.arrows = [];
+  routeState.mats = [];
+  routeState.currentPin = null;
+  routeState.currentBaseScale = null;
 }
 
 function updateRunRoute(run) {
@@ -3050,10 +3236,12 @@ function updateRunRoute(run) {
   if (futurePts.length) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(futurePts, 3));
-    const l = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: 0xd4a446, dashSize: 1.2, gapSize: 0.75, transparent: true, opacity: 0.58 }));
+    const fm = new THREE.LineDashedMaterial({ color: 0xe6b450, dashSize: 1.2, gapSize: 0.75, transparent: true, opacity: 0.65 });
+    const l = new THREE.LineSegments(g, fm);
     l.computeLineDistances();
     l.renderOrder = 3;
     routeGroup.add(l);
+    routeState.mats.push({ mat: fm, base: 0.65 });
   }
 
   // Active leg: bold gold line + animated flow chevrons from party centroid (fallback previous step) -> active step
@@ -3071,17 +3259,20 @@ function updateRunRoute(run) {
 
     const ag = new THREE.BufferGeometry();
     ag.setAttribute("position", new THREE.Float32BufferAttribute([fx, fy + 0.18, fz, curTarget.x, curTarget.y + 0.18, curTarget.z], 3));
-    const al = new THREE.Line(ag, new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.96 }));
+    const am = new THREE.LineDashedMaterial({ color: 0xe6b450, dashSize: 1.4, gapSize: 0.7, transparent: true, opacity: 0.92 });
+    const al = new THREE.Line(ag, am);
+    al.computeLineDistances();
     al.renderOrder = 4;
     routeGroup.add(al);
+    routeState.mats.push({ mat: am, base: 0.92 });
 
     routeState.activeFrom = { x: fx, y: fy + 0.32, z: fz };
     routeState.activeTo = { x: curTarget.x, y: curTarget.y + 0.32, z: curTarget.z };
     const aTex = arrowSpriteTex();
     const angle = Math.atan2(curTarget.z - fz, curTarget.x - fx);
     for (let k = 0; k < 3; k++) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: aTex, transparent: true, depthTest: false, opacity: 0.95 }));
-      sp.scale.set(1.15, 1.15, 1);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: aTex, transparent: true, depthTest: false, opacity: 0.9 }));
+      sp.scale.set(1.05, 1.05, 1);
       sp.material.rotation = -angle + Math.PI * 0.5;
       sp.renderOrder = 6;
       routeGroup.add(sp);
@@ -3089,36 +3280,54 @@ function updateRunRoute(run) {
     }
   }
 
-  // Ground pins & faint pull radius circles
+  // Ground pins & subtle pull rings
   for (const p of pts) {
     const s = p.s;
     const mode = s.i < run.step ? "done" : (s.i === run.step ? "current" : "future");
     if (s.r > 0 && !s.sk) {
-      const rg = new THREE.RingGeometry(Math.max(0.2, s.r - 0.18), s.r, 32);
+      const rg = new THREE.RingGeometry(Math.max(0.2, s.r - 0.16), s.r, 32);
       rg.rotateX(-Math.PI / 2);
+      const baseOp = mode === "current" ? 0.28 : 0.14;
       const rm = new THREE.MeshBasicMaterial({
-        color: mode === "current" ? 0xfbbf24 : (s.k === "boss" ? 0xef4444 : 0x60a5fa),
-        transparent: true, opacity: mode === "current" ? 0.32 : 0.18, depthWrite: false, side: THREE.DoubleSide,
+        color: mode === "current" ? 0xe6b450 : (s.k === "boss" ? 0xc0394b : 0x60a5fa),
+        transparent: true, opacity: baseOp, depthWrite: false, side: THREE.DoubleSide,
       });
       const rMesh = new THREE.Mesh(rg, rm);
       rMesh.position.set(p.x, p.y + 0.08, p.z);
       rMesh.renderOrder = 2;
       routeGroup.add(rMesh);
+      routeState.mats.push({ mat: rm, base: baseOp });
     }
     if (s.k === "move" && mode === "done") continue;
     const nearBoss = s.k === "boss" && sceneUnitsArr.some((u) => !u.dead && u.rank === "boss" && Math.hypot(u.x - p.x, u.z - p.z) < 4);
     const built = makePinTexture(nearBoss ? Object.assign({}, s, { n: "" }) : s, mode);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: built.tex, transparent: true, depthTest: false, opacity: s.sk ? 0.65 : 1 }));
-    if (built.isBoss && !nearBoss) sp.scale.set(5.4, 2.15, 1);
-    else if (built.isBoss) sp.scale.set(2.4, 1.0, 1);
-    else sp.scale.set(2.0, 1.5, 1);
+    const spOp = s.sk ? 0.55 : 0.95;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: built.tex, transparent: true, depthTest: false, opacity: spOp }));
+    const sx = built.isBoss && !nearBoss ? 5.2 : (built.isBoss ? 2.2 : 1.9);
+    const sy = built.isBoss && !nearBoss ? 2.08 : (built.isBoss ? 0.95 : 1.42);
+    sp.scale.set(sx, sy, 1);
     sp.position.set(nearBoss ? p.x + 2.2 : p.x, p.y + (nearBoss ? 0.85 : (built.isBoss ? 1.5 : 1.0)), nearBoss ? p.z + 2.0 : p.z);
     sp.renderOrder = nearBoss ? 5 : 8;
     routeGroup.add(sp);
+    routeState.mats.push({ mat: sp.material, base: spOp });
+    if (mode === "current") {
+      routeState.currentPin = sp;
+      routeState.currentBaseScale = { x: sx, y: sy };
+    }
   }
 }
 
 function tickRouteArrows(now) {
+  const inCombat = !!(state.answer && state.answer.fight && state.answer.fight.state === "combat");
+  const combatMult = inCombat ? 0.5 : 1.0;
+  for (let i = 0; i < routeState.mats.length; i++) {
+    const it = routeState.mats[i];
+    it.mat.opacity = it.base * combatMult;
+  }
+  if (routeState.currentPin && routeState.currentBaseScale) {
+    const pulse = 1 + 0.08 * Math.sin(now * 0.0025);
+    routeState.currentPin.scale.set(routeState.currentBaseScale.x * pulse, routeState.currentBaseScale.y * pulse, 1);
+  }
   if (!routeState.arrows.length || !routeState.activeFrom || !routeState.activeTo) return;
   const a = routeState.activeFrom, b = routeState.activeTo;
   const dist = Math.hypot(b.x - a.x, b.z - a.z);
@@ -3129,20 +3338,22 @@ function tickRouteArrows(now) {
     if (!show) continue;
     const u = ((now * 0.00055) + item.phase) % 1;
     item.sp.position.set(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u);
-    item.sp.material.opacity = Math.sin(u * Math.PI) * 0.95;
+    item.sp.material.opacity = Math.sin(u * Math.PI) * 0.9 * combatMult;
   }
 }
 
-// drawTargetLine joins the chosen unit to its target: dashed gold for our side, dashed red for an enemy.
+// Calm scene (§4): show target line ONLY while hovering or inspecting a clicked unit.
 function drawTargetLine(units, selected) {
-  const target = selected ? Core.resolveTarget(selected, units, state.unitsById) : null;
-  if (!selected || !target) { targetLine.visible = false; return; }
-  targetLine.material.color.set(selected.kind === "hostile" ? "#e5534b" : GOLD);
-  const sm = markers.get(selected.id), tm = markers.get(target.id);
-  const sx = selected.x + (sm ? sm.vis.x : 0), sz = selected.z + (sm ? sm.vis.z : 0);
+  const focusId = state.hover || state.popoverUnitId;
+  const src = focusId ? (units || []).find((u) => String(u.id) === String(focusId)) : null;
+  const target = src ? Core.resolveTarget(src, units, state.unitsById) : null;
+  if (!src || !target) { targetLine.visible = false; return; }
+  targetLine.material.color.set(src.kind === "hostile" ? "#c0394b" : "#e6b450");
+  const sm = markers.get(src.id), tm = markers.get(target.id);
+  const sx = src.x + (sm ? sm.vis.x : 0), sz = src.z + (sm ? sm.vis.z : 0);
   const tx = target.x + (tm ? tm.vis.x : 0), tz = target.z + (tm ? tm.vis.z : 0);
   const p = targetLine.geometry.attributes.position;
-  p.setXYZ(0, sx, selected.y + 0.5, sz);
+  p.setXYZ(0, sx, src.y + 0.5, sz);
   p.setXYZ(1, tx, target.y + 0.5, tz);
   p.needsUpdate = true;
   targetLine.geometry.computeBoundingSphere();
@@ -3310,7 +3521,7 @@ function clipThirdCamera(target, want) {
   cameraRay.set(target, camScratchClipDir);
   cameraRay.far = dist;
   camHitBuf.length = 0;
-  cameraRay.intersectObjects([terrainGroup, propGroup, wallGroup], true, camHitBuf);
+  cameraRay.intersectObjects([terrainGroup, propGroup, wallGroup, vmapGroup], true, camHitBuf);
   if (camHitBuf.length) want.copy(target).addScaledVector(camScratchClipDir, Math.max(0.8, camHitBuf[0].distance - 0.4));
 }
 
@@ -3325,6 +3536,7 @@ function updateSun() {
 
 function placeCamera(dt) {
   wmoClip.constant = state.focus.y + 6;
+  vmapClip.constant = state.partyMedianY + 6;
   if (state.camera === "free") {
     placeFreeCamera(dt);
     return;
@@ -3387,8 +3599,12 @@ function pickUnit(e) {
   const id = unitAt(e);
   if (id) {
     selectUnit(id);
+    state.popoverUnitId = id;
     state.followMode = "unit";
+  } else {
+    state.popoverUnitId = "";
   }
+  refreshOverlay([...state.unitsById.values()], performance.now());
 }
 
 // ---------------------------------------------------------------- live and replay
@@ -3425,7 +3641,9 @@ function refreshOverlay(units, nowMs) {
       nowEpochMs: Date.now(),
       logLines: eventStore.lines,
       bossTimeline: castTimeline.entries,
+      fallbackFight: fightMeterTracker.snapshot(Date.now()),
       recapAgeMs: state.fightEndAtMs ? Math.max(0, Date.now() - state.fightEndAtMs) : 0,
+      popoverUnitId: state.popoverUnitId,
     },
   );
 }
@@ -3437,6 +3655,8 @@ function updateStatusPill(now) {
   const st = Core.feedStatus(state.mode, state.answer && state.answer.state, state.lastFrameMs, now, state.mode === "demo", state.paused);
   pill.className = "v3d-pill v3d-pill-" + st.kind;
   txt.textContent = st.label;
+  const stage = $("stage");
+  if (stage) stage.classList.toggle("is-stale", st.kind === "stale");
 }
 
 function applyAnswer(raw) {
@@ -3451,7 +3671,11 @@ function applyAnswer(raw) {
     state.sceneKey = "";
     removeMarkers();
     clearNavTiles();
+    clearVmap();
+    state.vmapMap = null;
+    state.vmapGone = false;
     loadScene3D(map);
+    loadVmap(map);
     loadScene(state.focus);
   }
   let units = [];
@@ -3497,6 +3721,7 @@ function applyAnswer(raw) {
   }
   const fightStartedMs = ans.fight && ans.fight.started_ms ? ans.fight.started_ms : 0;
   const res = eventStore.push(frameEvents, state.unitsById, fightStartedMs);
+  fightMeterTracker.push(res.added, units, ans.fight);
   if (res.added.length) spawnFCTBatch(res.added);
   castTimeline.update(units, res.added, fightStartedMs, epochNow);
 
@@ -3562,7 +3787,10 @@ async function loadReplay(name) {
     state.focusSet = false;
     state.sceneKey = "";
     clearNavTiles();
-    if (state.map != null) loadScene3D(state.map);
+    clearVmap();
+    state.vmapMap = null;
+    state.vmapGone = false;
+    if (state.map != null) { loadScene3D(state.map); loadVmap(state.map); }
     // The first frame places the focus; its agents and the scene then load around them.
     const first = Core.interpolate(norm.frames, 0);
     const agent = first.units.find((u) => u.kind === "agent") || first.units[0];
@@ -3640,11 +3868,65 @@ async function loadAgents() {
 // ---------------------------------------------------------------- page
 
 const overlay = Overlay.createOverlay(document, $("overlay"), {
-  onSelect(id) {
+  onSelect(id, opts) {
     selectUnit(id);
+    if (opts && opts.openPopover) state.popoverUnitId = id;
     state.followMode = "unit";
+    refreshOverlay([...state.unitsById.values()], performance.now());
+  },
+  onCloseSelection() {
+    state.popoverUnitId = "";
+    refreshOverlay([...state.unitsById.values()], performance.now());
   },
 });
+
+function closeHeaderPopovers() {
+  if ($("viewPop")) $("viewPop").hidden = true;
+  if ($("helpPop")) $("helpPop").hidden = true;
+  if ($("viewBtn")) $("viewBtn").setAttribute("aria-expanded", "false");
+  if ($("helpBtn")) $("helpBtn").setAttribute("aria-expanded", "false");
+}
+
+function togglePopover(btnId, popId, otherBtnId, otherPopId) {
+  const pop = $(popId), btn = $(btnId), otherPop = $(otherPopId), otherBtn = $(otherBtnId);
+  if (!pop || !btn) return;
+  const next = pop.hidden;
+  if (otherPop) otherPop.hidden = true;
+  if (otherBtn) otherBtn.setAttribute("aria-expanded", "false");
+  pop.hidden = !next;
+  btn.setAttribute("aria-expanded", next ? "true" : "false");
+}
+
+if ($("viewBtn")) {
+  $("viewBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopover("viewBtn", "viewPop", "helpBtn", "helpPop");
+  });
+}
+if ($("helpBtn")) {
+  $("helpBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopover("helpBtn", "helpPop", "viewBtn", "viewPop");
+  });
+}
+document.addEventListener("click", (e) => {
+  const vp = $("viewPop"), hp = $("helpPop"), vb = $("viewBtn"), hb = $("helpBtn");
+  if (vp && !vp.hidden && !vp.contains(e.target) && e.target !== vb) closeHeaderPopovers();
+  if (hp && !hp.hidden && !hp.contains(e.target) && e.target !== hb) closeHeaderPopovers();
+});
+if ($("numbers")) {
+  $("numbers").addEventListener("change", (e) => {
+    state.numbersMode = e.target.value;
+    if (state.numbersMode === "off") {
+      for (const s of fctPool) { s.active = false; s.sprite.visible = false; s.unitId = ""; s.mergeKey = ""; }
+    }
+  });
+}
+if ($("names")) {
+  $("names").addEventListener("change", (e) => {
+    state.showNames = !!e.target.checked;
+  });
+}
 
 function setStatus(text, bad) {
   const s = $("status");
@@ -3666,8 +3948,12 @@ function setMode(mode) {
   liveInterp.clear();
   eventStore.clear();
   castTimeline.clear();
+  fightMeterTracker.clear();
   clearNavTiles();
+  clearVmap();
   clearRunRoute();
+  state.vmapMap = null;
+  state.vmapGone = false;
   state.fightEndAtMs = 0;
   state.fightEndState = "";
   state.lastFrameMs = 0;
@@ -3677,7 +3963,14 @@ function setMode(mode) {
   state.followMode = "party";
   updateStatusPill(performance.now());
   if (state.mode === "demo") {
-    if (isDungeonDemo) buildTiles(Core.createDungeonDemoScene(), "demo:dungeon");
+    if (isDungeonDemo) {
+      buildTiles(Core.createDungeonDemoScene(), "demo:dungeon");
+      buildVmapInstances(Core.createDungeonDemoVmap(), "demo:vmap");
+    } else if (!state.lookManual) {
+      state.look = "blueprint";
+      if ($("look")) $("look").value = "blueprint";
+      applyLook();
+    }
     state.demoSimSec = 9.5;
     state.lastDemoEmit = performance.now();
     applyAnswer(state.demoFeed.frameAt(state.demoSimSec, Date.now()));
@@ -3715,13 +4008,16 @@ $("walk").addEventListener("change", applyTileVisibility);
 $("models").addEventListener("change", applyModelToggle);
 $("camera").addEventListener("change", (e) => setCameraMode(e.target.value));
 $("look").addEventListener("change", (e) => {
-  state.look = e.target.value === "stone" ? "stone" : "blueprint";
+  const v = e.target.value;
+  state.look = v === "stone" ? "stone" : (v === "model" ? "model" : "blueprint");
+  state.lookManual = true;
   applyLook();
 });
 
 const params = new URLSearchParams(location.search);
 const wantLook = params.get("look");
-state.look = wantLook === "stone" ? "stone" : "blueprint";
+state.look = wantLook === "stone" ? "stone" : (wantLook === "model" ? "model" : "blueprint");
+state.lookManual = !!wantLook;
 if ($("look")) $("look").value = state.look;
 applyLook();
 const wantDemo = params.get("demo"), wantLive = params.get("live"), wantReplay = params.get("replay");

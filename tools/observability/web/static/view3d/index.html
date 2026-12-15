@@ -31,38 +31,71 @@
     </select></label>
     <span id="clock" class="muted">0.0 / 0.0 s</span>
   </span>
-  <label>Camera
-    <select id="camera" aria-label="Overlook, third person, free fly or top-down">
-      <option value="overlook" selected>Auto-frame</option>
-      <option value="third">Third person</option>
-      <option value="free">Free fly</option>
-      <option value="top">Top-down</option>
-    </select>
-  </label>
-  <label>Look
-    <select id="look" aria-label="Navmesh rendering style">
-      <option value="blueprint" selected>Blueprint</option>
-      <option value="stone">Stone</option>
-    </select>
-  </label>
-  <span id="targetbox" class="muted">Focus <span id="target"></span></span>
+  <div id="runBreadcrumb" class="v3d-crumb" hidden>
+    <span id="crumbText" class="v3d-crumb-text"></span>
+    <span class="v3d-crumb-bar"><i id="crumbFill"></i></span>
+  </div>
   <span class="spacer"></span>
-  <label class="check"><input id="follow" type="checkbox" checked> Follow</label>
-  <label class="check"><input id="walk" type="checkbox"> Walkable</label>
-  <label class="check"><input id="models" type="checkbox" checked> Models</label>
-  <span id="statusPill" class="v3d-pill v3d-pill-nofeed"><i class="v3d-pill-dot"></i><span id="statusPillText">No feed</span></span>
   <span id="status" class="v3d-status"></span>
+  <div class="v3d-pop-wrap">
+    <button id="viewBtn" type="button" aria-haspopup="true" aria-expanded="false">⚙ View</button>
+    <div id="viewPop" class="v3d-popover" hidden>
+      <label class="v3d-pop-row"><span>Look</span>
+        <select id="look" aria-label="Navmesh or vmap rendering style">
+          <option value="model">Model</option>
+          <option value="blueprint" selected>Blueprint</option>
+          <option value="stone">Stone</option>
+        </select>
+      </label>
+      <label class="v3d-pop-row"><span>Camera</span>
+        <select id="camera" aria-label="Auto-frame, third person, free fly or top-down">
+          <option value="overlook" selected>Auto-frame</option>
+          <option value="third">Third person</option>
+          <option value="free">Free fly</option>
+          <option value="top">Top-down</option>
+        </select>
+      </label>
+      <label class="v3d-pop-row"><span>Numbers</span>
+        <select id="numbers" aria-label="Floating combat numbers density">
+          <option value="important" selected>Important</option>
+          <option value="all">All</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <div class="v3d-pop-sep"></div>
+      <label class="check"><input id="follow" type="checkbox" checked> Follow party</label>
+      <label class="check"><input id="walk" type="checkbox"> Walkable</label>
+      <label class="check"><input id="models" type="checkbox" checked> Models</label>
+      <label class="check"><input id="names" type="checkbox" checked> Names</label>
+      <div class="v3d-pop-sep"></div>
+      <div class="v3d-pop-meta"><span>Focus: <strong id="target">Party</strong></span><span id="fps">-- FPS</span></div>
+    </div>
+  </div>
+  <div class="v3d-pop-wrap">
+    <button id="helpBtn" type="button" aria-haspopup="true" aria-expanded="false" title="Hotkeys &amp; legend">?</button>
+    <div id="helpPop" class="v3d-popover v3d-help-pop" hidden>
+      <div class="v3d-help-title">Controls</div>
+      <div class="v3d-help-grid">
+        <span><kbd>F</kbd> Follow party</span><span><kbd>1</kbd>-<kbd>5</kbd> Select unit</span>
+        <span><kbd>B</kbd> Select boss</span><span><kbd>Tab</kbd> Next unit</span>
+        <span><kbd>Space</kbd> Pause</span><span><kbd>Esc</kbd> Free camera</span>
+        <span>Drag: Orbit</span><span>Wheel: Zoom</span>
+      </div>
+      <div class="v3d-pop-sep"></div>
+      <div class="v3d-help-title">Legend</div>
+      <div class="v3d-legend">
+        <div><i class="v3d-dot-hp"></i> HP &gt;50% / <i class="v3d-dot-warn"></i> 25–50% / <i class="v3d-dot-crit"></i> &lt;25%</div>
+        <div><i class="v3d-dot-boss"></i> Boss target line (crimson)</div>
+        <div><i class="v3d-dot-gold"></i> Planned route &amp; selection</div>
+      </div>
+    </div>
+  </div>
+  <span id="statusPill" class="v3d-pill v3d-pill-nofeed"><i class="v3d-pill-dot"></i><span id="statusPillText">No feed</span></span>
 </header>
-<main>
+<main id="stage">
   <canvas id="view"></canvas>
-  <div class="v3d-vignette" aria-hidden="true"></div>
   <div id="overlay" class="v3d-overlay" aria-live="polite"></div>
 </main>
-<footer class="muted">
-  <span><kbd>F</kbd> Follow party · <kbd>1</kbd>-<kbd>5</kbd> Party · <kbd>B</kbd> Boss · <kbd>Space</kbd> Pause · <kbd>Esc</kbd> Free · <kbd>Tab</kbd> Next · Drag Orbit · Wheel Zoom</span>
-  <span class="spacer"></span>
-  <span id="fps" class="v3d-fps">-- FPS</span>
-</footer>
 <script src="core.js"></script>
 <script src="overlay.js"></script>
 <script type="module" src="view3d.js"></script>
