@@ -33,6 +33,17 @@ namespace ai
         return botToMasterYd > limit;
     }
 
+    // While the master moves, a bot may start eating or drinking within
+    // EatDrinkMaxDistance of the master. Farther than that it follows first.
+    // Both the in-place band (inside EatDrinkMinDistance + the group's follow
+    // distance) and the band between that and the maximum are allowed.
+    inline bool EatDrinkAllowedByMasterDistance(float botToMasterYd, float eatDrinkMaxDistance)
+    {
+        if (!std::isfinite(botToMasterYd) || !std::isfinite(eatDrinkMaxDistance))
+            return false;
+        return botToMasterYd <= eatDrinkMaxDistance;
+    }
+
     // A buff cast-time spell must not stop a bot that should be following:
     // instant buffs may be cast on the run (the cast starts while moving and
     // the follow movement is not broken for them). Cast-time buffs wait

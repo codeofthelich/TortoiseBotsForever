@@ -78,7 +78,8 @@ namespace ai
     // trade except out-of-ammo waits for the kit dwell (dwellElapsed).
     inline bool ShouldSwitchToMelee(bool hasRangedKit, bool victimOnBot, bool immobilized,
         bool fastOrFinisher, float distanceYd, bool hasAmmo,
-        bool stuckInDeadZone = false, bool dwellElapsed = true)
+        bool stuckInDeadZone = false, bool dwellElapsed = true,
+        bool losMeleeFallback = false)
     {
         if (!hasAmmo)
             return true;
@@ -86,6 +87,8 @@ namespace ai
         (void)stuckInDeadZone;
         if (!hasRangedKit)
             return false;
+        if (losMeleeFallback)
+            return dwellElapsed;
         return dwellElapsed && victimOnBot && !immobilized &&
             distanceYd <= kHunterMeleeGlueYd;
     }
@@ -113,11 +116,14 @@ namespace ai
     // dwell and the ranged kit's step-out moves the hunter out.
     inline bool ShouldSwitchToRanged(bool hasCloseKit, bool targetOffBot, bool immobilized,
         bool tooSlowToFollow, float distanceYd, bool hasAmmo,
-        bool stepOutBlocked = false, bool dwellElapsed = true)
+        bool stepOutBlocked = false, bool dwellElapsed = true,
+        bool losMeleeActive = false)
     {
         if (!(hasCloseKit && hasAmmo))
             return false;
         if (!dwellElapsed)
+            return false;
+        if (losMeleeActive)
             return false;
         if (immobilized)
             return true;
@@ -152,6 +158,8 @@ namespace ai
     inline constexpr float kHunterStepOutMinYd = 4.0f;
     inline constexpr float kHunterStepOutMaxYd = 20.0f;
 
+    inline constexpr uint32_t kHunterLosMeleeFallbackMs = 10000;
+
     // Per-bot bookkeeping for the rules above (the "hunter kit state" value).
     // Times are WorldTimer ms, compared with wrap-safe uint32 subtraction;
     // 0 means "never".
@@ -163,7 +171,41 @@ namespace ai
         // Current attempt inside the episode (1-based) and when it began.
         uint8_t stepOutAttempt = 0;
         uint32_t stepOutAttemptMs = 0;
+        // Out-of-LOS melee fallback episode (per target).
+        uint64_t losMeleeTarget = 0;
+        uint32_t losMeleeStartMs = 0;
     };
+
+    inline void BeginHunterLosMeleeFallback(HunterKitState& state, uint64_t target, uint32_t nowMs)
+    {
+        state.losMeleeTarget = target;
+        state.losMeleeStartMs = nowMs ? nowMs : 1;
+    }
+
+    inline void ClearHunterLosMeleeFallback(HunterKitState& state)
+    {
+        state.losMeleeTarget = 0;
+        state.losMeleeStartMs = 0;
+    }
+
+    inline bool HunterLosMeleeFallbackActive(HunterKitState const& state, uint64_t target,
+        uint32_t nowMs, bool inLos, float distanceYd, float minRangeYd)
+    {
+        (void)nowMs;
+        if (state.losMeleeTarget == 0 || state.losMeleeTarget != target)
+            return false;
+        if (state.losMeleeStartMs == 0)
+            return false;
+        // End the melee fallback only once LOS is restored AND the target sits
+        // clearly outside the dead zone / return margin so the hunter cannot
+        // flip-flop between ranged and melee on a timer.
+        float const clearDistYd = (minRangeYd > 0.0f && minRangeYd + 1.0f > kHunterRangedReturnYd)
+            ? (minRangeYd + 1.0f)
+            : kHunterRangedReturnYd;
+        if (inLos && distanceYd > clearDistYd)
+            return false;
+        return true;
+    }
 
     inline bool HunterKitDwellElapsed(HunterKitState const& state, uint32_t nowMs)
     {

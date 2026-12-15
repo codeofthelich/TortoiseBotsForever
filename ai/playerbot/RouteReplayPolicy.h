@@ -80,33 +80,92 @@ namespace ai
     // twice as steep as it is long). Stored legs recorded along a lift shaft carry them: walked as
     // a spline, the bot slid straight down the Undercity lift hub from the Ruins (z 61 -> -25)
     // instead of riding a car. Stairs and walkable ramps stay under the ratio.
+    //
+    // A live navmesh path (PathGenerator) only connects across walkable polygons, so short steep
+    // stair chords (such as spiral staircases, e.g. z 87.5 -> 94.0 over a tight turn) pass up to
+    // kNavmeshStairMaxDzYd while sheer floor drops (76.2 -> 0.0) and stored lift shafts still stop.
     inline constexpr float kShaftSegmentMinDropYd = 5.0f;
+    inline constexpr float kNavmeshStairMaxDzYd = 10.0f;
     inline constexpr float kShaftSegmentSteepness = 2.0f;
-    inline bool SegmentIsShaft(float ax, float ay, float az, float bx, float by, float bz)
+    inline bool SegmentIsShaft(float ax, float ay, float az, float bx, float by, float bz, bool navmeshPath)
     {
         float const dz = std::fabs(bz - az);
         float const horizontal = std::hypot(bx - ax, by - ay);
-        return dz > kShaftSegmentMinDropYd && dz > kShaftSegmentSteepness * horizontal;
+        float const minDrop = navmeshPath ? kNavmeshStairMaxDzYd : kShaftSegmentMinDropYd;
+        return dz > minDrop && dz > kShaftSegmentSteepness * horizontal;
+    }
+    inline bool SegmentIsShaft(float ax, float ay, float az, float bx, float by, float bz)
+    {
+        return SegmentIsShaft(ax, ay, az, bx, by, bz, false);
     }
 
     // Where a multi-point dispatch cuts its path at a shaft: the end point of the first sheer
     // segment (so the walked prefix stops at its top or bottom), or `pointCount` when none.
-    // `at(i, x, y, z)` reads point i.
+    // `at(i, x, y, z)` reads point i; points with index < `navmeshPointCount` came from a live
+    // navmesh query and allow short stair segments up to kNavmeshStairMaxDzYd.
     template <typename At>
-    std::size_t FirstShaftIndex(std::size_t pointCount, At&& at)
+    std::size_t FirstShaftIndex(std::size_t pointCount, At&& at, std::size_t navmeshPointCount = 0)
     {
         float px = 0.0f, py = 0.0f, pz = 0.0f;
         for (std::size_t i = 0; i < pointCount; ++i)
         {
             float x = 0.0f, y = 0.0f, z = 0.0f;
             at(i, x, y, z);
-            if (i && SegmentIsShaft(px, py, pz, x, y, z))
+            if (i && SegmentIsShaft(px, py, pz, x, y, z, i < navmeshPointCount))
                 return i;
             px = x;
             py = y;
             pz = z;
         }
         return pointCount;
+    }
+
+    // Per-bot memory of the last move refused at a shaft: repeating the exact
+    // same refused move from the same origin cell backs off for kShaftRefusalMs
+    // instead of clearing motion and re-pathing every tick.
+    inline constexpr std::uint32_t kShaftRefusalMs = 5000;
+    inline constexpr float kShaftRefusalGridYd = 2.0f;
+
+    struct ShaftRefusal
+    {
+        bool set = false;
+        std::uint32_t mapId = 0;
+        std::int32_t cellX = 0, cellY = 0, cellZ = 0;
+        std::int32_t originX = 0, originY = 0, originZ = 0;
+        std::uint32_t sinceMs = 0;
+    };
+
+    inline std::int32_t ShaftRefusalCell(float v)
+    {
+        if (v != v)
+            return 0;
+        return static_cast<std::int32_t>(std::floor(v / kShaftRefusalGridYd));
+    }
+
+    inline ShaftRefusal ShaftRefusalFor(std::uint32_t mapId, float x, float y, float z,
+        float fromX, float fromY, float fromZ, std::uint32_t nowMs)
+    {
+        ShaftRefusal r;
+        r.set = true;
+        r.mapId = mapId;
+        r.cellX = ShaftRefusalCell(x);
+        r.cellY = ShaftRefusalCell(y);
+        r.cellZ = ShaftRefusalCell(z);
+        r.originX = ShaftRefusalCell(fromX);
+        r.originY = ShaftRefusalCell(fromY);
+        r.originZ = ShaftRefusalCell(fromZ);
+        r.sinceMs = nowMs;
+        return r;
+    }
+
+    inline bool ShaftRefusalActive(ShaftRefusal const& r, std::uint32_t mapId, float x, float y, float z,
+        float fromX, float fromY, float fromZ, std::uint32_t nowMs)
+    {
+        if (!r.set || static_cast<std::uint32_t>(nowMs - r.sinceMs) >= kShaftRefusalMs)
+            return false;
+        return r.mapId == mapId &&
+            r.cellX == ShaftRefusalCell(x) && r.cellY == ShaftRefusalCell(y) && r.cellZ == ShaftRefusalCell(z) &&
+            r.originX == ShaftRefusalCell(fromX) && r.originY == ShaftRefusalCell(fromY) && r.originZ == ShaftRefusalCell(fromZ);
     }
 
     // What the leg replay decided (RouteReplayDecide).

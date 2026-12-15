@@ -150,6 +150,10 @@ inline bool GatherProbePointAccepted(bool active, bool emptySpotRemembered, bool
 constexpr long long kGatherProbeTtlMs = 30000;        // a collected answer stands this long (as TravelProbeCache::kTtlSec)
 constexpr long long kGatherResultMaxAgeMs = 60000;    // a search result older than this (from its request) is never used
 constexpr float kGatherOriginDriftYd = 50.0f;         // nor once the bot is this far from where it was asked
+// After a search result was dropped because the bot left the origin while it ran (or the stored answer went stale
+// there), wait this long before launching another search. The need value asks every few seconds while the bot walks;
+// without the backoff each dropped result immediately launched another search that was dropped again.
+constexpr long long kGatherSearchBackoffMs = 60000;
 constexpr long long kGatherSweepEveryMs = 10000;      // the reaper runs at most this often
 constexpr long long kGatherReapAfterMs = 120000;      // a slot nobody asked for this long is dropped
 
@@ -168,11 +172,13 @@ enum class ProbeStep
 // One ask of the probe. Never "wait": a pending search is either collected (done, and the collection budget allows it)
 // or left running.
 inline ProbeStep NextProbeStep(bool haveAnswer, long long answerAgeMs, bool pending, bool pendingDone, uint32_t inFlight,
-    uint32_t budget = kGatherProbeBudget, bool collectAllowed = true)
+    uint32_t budget = kGatherProbeBudget, bool collectAllowed = true, bool backoffActive = false)
 {
     if (pending)
         return pendingDone && collectAllowed ? ProbeStep::Collect : ProbeStep::UseAnswer;
     if (haveAnswer && answerAgeMs >= 0 && answerAgeMs < kGatherProbeTtlMs)
+        return ProbeStep::UseAnswer;
+    if (backoffActive)
         return ProbeStep::UseAnswer;
     if (inFlight >= budget)
         return ProbeStep::Defer;
@@ -252,6 +258,13 @@ inline bool AreaReadAllowed(bool onBotsMap, bool gridLoaded)
 inline bool ReaskAfterAreaFill(bool answer, std::size_t areaKeysRead)
 {
     return !answer && areaKeysRead > 0;
+}
+
+// Only a held result that does not re-ask is kept for kGatherProbeTtlMs. A result dropped because the bot moved off
+// the origin, and a held result that re-asks after area keys were read, both start the search backoff.
+inline bool CollectedResultKept(bool held, bool reaskAfterAreaFill)
+{
+    return held && !reaskAfterAreaFill;
 }
 
 // The `limit` nearest of `items` (by `distanceOf`), nearest first, ties in their given order. The worker prepares the
