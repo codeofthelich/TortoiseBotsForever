@@ -2713,6 +2713,27 @@ public:
                     if (!listed)
                         observe(body, false);
                 }
+        auto addRemembered = [&](std::uint64_t handle)
+        {
+            ObjectGuid guid;
+            if (!handle || !_c.state || !_c.state->handles.Resolve(handle, guid))
+                return;
+            if (Creature* body = _c.map->GetCreature(guid))
+                if (!body->IsAlive() && body->GetEntry() == step.entry)
+                {
+                    uint64 const resolvedHandle = _c.H(body->GetGUID());
+                    bool listed = false;
+                    for (DungeonRun::LootCandFact const& have : out)
+                        listed = listed || have.guid == resolvedHandle;
+                    if (!listed)
+                        observe(body, false);
+                }
+        };
+        if (_c.rec->run.lootStepCorpse.step == _c.rec->run.step && _c.rec->run.lootStepCorpse.entry == step.entry)
+            addRemembered(_c.rec->run.lootStepCorpse.guid);
+        if ((_c.rec->run.lootAhead.pending || _c.rec->run.lootAhead.active) &&
+            _c.rec->run.lootAhead.step == _c.rec->run.step && _c.rec->run.lootAhead.entry == step.entry)
+            addRemembered(_c.rec->run.lootAhead.guid);
         return true;
     }
 
@@ -3128,6 +3149,9 @@ public:
             auto const corpse = run.corpses.find(step.entry);
             if (corpse != run.corpses.end())
                 readCorpse(corpse->second.guid, step.item, out.corpse);
+            else if (run.lootStepCorpse.step == run.step && run.lootStepCorpse.entry == step.entry &&
+                run.lootStepCorpse.guid)
+                readCorpse(run.lootStepCorpse.guid, step.item, out.corpse);
         }
         if ((run.lootAhead.pending || run.lootAhead.active) && run.lootAhead.item)
             readCorpse(run.lootAhead.guid, run.lootAhead.item, out.lootAheadCorpse);

@@ -2303,7 +2303,9 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
             }
         // After a refusal, from the remembered corpse: whose round-robin turn it is and whether the item is still on it.
         auto const corpse = run.corpses.find(step.entry);
-        if (!run.lootRefusal.empty() && corpse != run.corpses.end() && corpse->second.guid)
+        std::uint64_t const corpseGuid = corpse != run.corpses.end() ? corpse->second.guid
+            : (run.lootStepCorpse.step == run.step && run.lootStepCorpse.entry == step.entry ? run.lootStepCorpse.guid : 0);
+        if (!run.lootRefusal.empty() && corpseGuid)
         {
             f.corpseChecked = v.corpse.checked;
             f.corpseHasItem = v.corpse.hasItem;

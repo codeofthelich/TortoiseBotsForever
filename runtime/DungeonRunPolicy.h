@@ -3130,6 +3130,16 @@ struct CorpseMark
     float x = 0.0f, y = 0.0f, z = 0.0f;
 };
 
+// A loot-ahead trash corpse transferred when the run reaches its target loot row: scoped to that step, revalidated
+// against live corpse/item facts, and cleared when that row finishes so it cannot block subsequent rows of the same entry.
+struct LootStepCorpse
+{
+    std::size_t step = static_cast<std::size_t>(-1);
+    std::uint32_t entry = 0;
+    std::uint64_t guid = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+
 // A wait_object target a wait step has read found (Run::objectsSeen).
 struct WaitSight
 {
@@ -4116,6 +4126,7 @@ struct Run
         bool scanWanted = false;     // requests a fresh live-hostile read around the corpse before acting
     };
     LootAhead lootAhead;
+    LootStepCorpse lootStepCorpse;
     // Loot entries whose corpse was seen this run (or a loot-ahead mark existed): the pause names decay when it is gone.
     std::unordered_set<std::uint32_t> lootCorpseSeen;
     std::unordered_set<std::uint32_t> missing;       // items the run did not get (a skipped loot or use)
@@ -6305,8 +6316,6 @@ inline void ClearLootAheadMark(Run& r)
 
 inline void ForgetLootAhead(Run& r)
 {
-    if (r.lootAhead.active)
-        r.corpses.erase(r.lootAhead.entry);
     ClearLootAheadMark(r);
 }
 
@@ -6517,6 +6526,8 @@ TB_RUN_FN void ResetStep(Run& r)
             r.lootAhead.scanWanted = false;
         }
     }
+    if (r.step != r.lootStepCorpse.step)
+        r.lootStepCorpse = LootStepCorpse{};
     // The far bring's budget is the step's: a fresh step (or a resume) gets the teleports again.
     r.farBringTries.clear();
     r.farBringMs.clear();
@@ -9925,6 +9936,7 @@ TB_RUN_FN void EndRunEarly(Run& r, const std::string& note)
 {
     RescueLifeDisarm(r);
     ForgetLootAhead(r);
+    r.lootStepCorpse = LootStepCorpse{};
     if (DeferRetryOn(r))
         NoteGivenUp(r, r.step);
     r.deferRetryStep = static_cast<std::size_t>(-1);
@@ -13332,13 +13344,13 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
                 FirstSentence(answer) + "): asking the next bot";
             return;
         }
-        r.corpses.erase(r.lootAhead.entry);
         r.lootAhead.active = false;
         r.lootAhead.ordered = false;
         r.lootAhead.bot.clear();
         r.lootAhead.tried.clear();
         r.lootAhead.order.clear();
         r.lootAhead.orderMs = 0;
+        r.lootAhead.scanWanted = false;
         r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " refused (" + FirstSentence(answer) +
             "): the run goes on";
         return;
@@ -31592,6 +31604,17 @@ inline std::string LootOrderText(Run& r, const PlanStep& s, const std::string& b
             y = cands[d.index].y;
             z = cands[d.index].z;
         }
+        else if (!f.lootCandsRead && r.lootStepCorpse.step == r.step && r.lootStepCorpse.entry == s.entry &&
+            r.lootStepCorpse.guid &&
+            std::find(r.lootRejected.begin(), r.lootRejected.end(), r.lootStepCorpse.guid) == r.lootRejected.end() &&
+            !LootBotRejected(r, bot, r.lootStepCorpse.guid))
+        {
+            guid = r.lootStepCorpse.guid;
+            r.lootOrderCorpseGuid = guid;
+            x = r.lootStepCorpse.x;
+            y = r.lootStepCorpse.y;
+            z = r.lootStepCorpse.z;
+        }
         else
             skip = d.skip;
     }
@@ -31983,10 +32006,39 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         ForgetLootAhead(r);
         return false;
     }
-    // The run reached the mark's target loot row: the row takes the corpse by guid.
+    // The run reached the mark's target loot row: revalidate it before transferring as a step-scoped candidate.
     if (r.step == r.lootAhead.step)
     {
-        r.corpses[r.lootAhead.entry] = CorpseMark{r.lootAhead.guid, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z};
+        if (f.lootAheadRead && f.lootAheadItemHeld)
+        {
+            ClearLootAheadMark(r);
+            return false;
+        }
+        bool const gone = f.lootAheadBodyState == LootAheadBodyState::Gone;
+        bool const nearly = f.lootAheadBodyState == LootAheadBodyState::Present &&
+            f.lootAheadBodyRemainSec >= 0 && f.lootAheadBodyRemainSec < kLootAheadMinRemainSec;
+        if (gone || nearly)
+        {
+            r.lootCorpseSeen.insert(r.lootAhead.entry);
+            ClearLootAheadMark(r);
+            return false;
+        }
+        if (f.lootCandsRead)
+        {
+            bool usable = false;
+            for (const LootCandFact& c : f.lootCands)
+                if (c.guid == r.lootAhead.guid && c.lootable && c.hasItem)
+                {
+                    usable = true;
+                    break;
+                }
+            if (!usable)
+            {
+                ClearLootAheadMark(r);
+                return false;
+            }
+        }
+        r.lootStepCorpse = LootStepCorpse{r.step, r.lootAhead.entry, r.lootAhead.guid, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z};
         r.lootCorpseSeen.insert(r.lootAhead.entry);
         ClearLootAheadMark(r);
         return false;
@@ -32031,7 +32083,6 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
             return false;
         }
         r.lootAhead.scanWanted = false;
-        r.corpses[r.lootAhead.entry] = CorpseMark{r.lootAhead.guid, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z};
         r.lootCorpseSeen.insert(r.lootAhead.entry);
         r.lootAhead.pending = false;
         r.lootAhead.active = true;
@@ -32073,7 +32124,9 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
             r.lootAhead.tried.push_back(bot);
         r.lootAhead.ordered = true;
         r.lootAhead.orderMs = 0;
-        r.lootAhead.order = LootOrderText(r, row, bot, f);
+        r.lootAhead.order = "loot " + GuidArg(r.lootAhead.guid) + " " + bot + (row.item ? " " + std::to_string(row.item) : "");
+        r.note = "loot by " + bot + ": the corpse of " + std::to_string(row.entry) + " at " +
+            Num(r.lootAhead.x) + " " + Num(r.lootAhead.y) + " " + Num(r.lootAhead.z);
         r.lootAhead.waitNote.clear();
         r.lootAhead.scanWanted = false;
         order = r.lootAhead.order;
@@ -43517,7 +43570,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         return order;
     }
     if (s->kind == PlanStepKind::Loot &&
-        (r.corpses.count(s->entry) || f.corpseChecked || (f.lootCandsRead && !f.lootCands.empty())))
+        (r.corpses.count(s->entry) ||
+            (r.lootStepCorpse.step == r.step && r.lootStepCorpse.entry == s->entry && r.lootStepCorpse.guid) ||
+            f.corpseChecked || (f.lootCandsRead && !f.lootCands.empty())))
         r.lootCorpseSeen.insert(s->entry);
     // The step's fight record (Run::stepFoughtGuids) belongs to the step: a step change starts it over.
     if (r.stepFoughtStep != r.step)
