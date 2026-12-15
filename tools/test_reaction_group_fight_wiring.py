@@ -10,9 +10,9 @@ This test pins the wiring that closes that fast path:
     after the cheap scalar exits and before the boss-tactics block, calling the group walk only
     from a bot that is out of combat state and alive,
   - PlayerbotAI::IsGroupMemberNearInCombat also counts a member whose pet/guardian is in a real
-    fight (the member itself can stand out of combat while its pet holds the aggro): the victim
-    must pass AttackersValue::IsValid for the member, and duels, players and friendlies never
-    count; it still skips member == bot,
+    fight (the member itself can stand out of combat while its pet holds the aggro or takes hits
+    while passive): the victim or incoming pet attacker must pass AttackersValue::IsValid for the
+    member, and duels, players and friendlies never count; it still skips member == bot,
   - "combat start" is still registered in ClassStrategy::InitReactionTriggers (the reason the pass
     is needed).
 
@@ -86,27 +86,40 @@ class ReactionGroupFightWiringTest(unittest.TestCase):
         self.assertLess(member_check, pet_scan)
         self.assertNotIn("continue", helper[member_check:pet_scan])
 
-    def test_the_pet_fight_requires_a_hostile_victim_the_attacker_list_validates(self):
+    def test_the_pet_fight_requires_a_hostile_target_the_attacker_list_validates(self):
         helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)
         self.assertIn("TortoiseBots::ControlledFightFacts facts;", helper)
-        self.assertIn("TortoiseBots::ControlledFightCandidate(facts)", helper)
-        self.assertIn("AttackersValue::IsValid(victim, member, bot)", helper)
+        self.assertIn("TortoiseBots::ControlledTargetFacts t;", helper)
+        self.assertIn("TortoiseBots::ControlledTargetCandidate(ownerInDuel, t)", helper)
+        self.assertIn("AttackersValue::IsValid(target, member, bot)", helper)
+        self.assertIn("TortoiseBots::ControlledTargetCounts(ownerInDuel, t)", helper)
         self.assertIn("TortoiseBots::ControlledFightCounts(facts)", helper)
         # Validity is only read for candidates (cheap exits before the attacker-list check).
-        candidate = helper.index("ControlledFightCandidate(facts)")
+        candidate = helper.index("ControlledTargetCandidate(ownerInDuel, t)")
         valid = helper.index("AttackersValue::IsValid(")
-        counted = helper.index("ControlledFightCounts(facts)")
+        counted = helper.index("ControlledTargetCounts(ownerInDuel, t)")
         self.assertLess(candidate, valid)
         self.assertLess(valid, counted)
 
     def test_the_pet_fight_excludes_duels_players_and_friendlies(self):
         helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)
         self.assertIn("member->duel && member->duel->Opponent", helper)
-        self.assertIn("victim->GetControllingPlayer() == duelOpponent", helper)
-        self.assertIn("victim->IsPlayer()", helper)
-        self.assertIn("sServerFacade.IsFriendlyTo(bot, victim)", helper)
-        self.assertIn("facts.ownerInDuel = duelOpponent != nullptr;", helper)
-        self.assertIn("facts.victimIsDuelOpponentSide =", helper)
+        self.assertIn("target->GetControllingPlayer() == duelOpponent", helper)
+        self.assertIn("target->IsPlayer()", helper)
+        self.assertIn("sServerFacade.IsFriendlyTo(bot, target)", helper)
+        self.assertIn("bool const ownerInDuel = duelOpponent != nullptr;", helper)
+        self.assertIn("t.isDuelOpponentSide =", helper)
+
+    def test_a_passive_pet_under_attack_scans_its_incoming_attackers(self):
+        helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)
+        victim = helper.index("facts.victimCounts = targetCounts(controlled->GetVictim())")
+        attackers = helper.index("if (!facts.victimCounts && facts.isPet)")
+        loop = helper.index("for (Unit* attacker : controlled->getAttackers())")
+        counted = helper.index("facts.attackerCounts = true;")
+        self.assertLess(victim, attackers)
+        self.assertLess(attackers, loop)
+        self.assertLess(loop, counted)
+        self.assertIn("targetCounts(attacker)", helper[loop:counted])
 
     def test_the_group_scan_skips_the_bot_itself(self):
         helper = block(PLAYERBOT_AI, GROUP_MEMBER_NEAR_BODY)

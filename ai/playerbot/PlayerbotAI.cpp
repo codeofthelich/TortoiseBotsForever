@@ -1716,29 +1716,52 @@ bool PlayerbotAI::IsGroupMemberNearInCombat()
             return true;
 
         // A member's pet or guardian in a real fight counts too: the member
-        // itself can stand out of combat while its pet holds the aggro.
+        // itself can stand out of combat while its pet holds the aggro or
+        // takes hits while passive.
         bool nearPetFight = false;
         Player* const duelOpponent = member->duel && member->duel->Opponent ? member->duel->Opponent : nullptr;
+        bool const ownerInDuel = duelOpponent != nullptr;
         TortoiseBots::units::ForEachControlledUnit(member, [&](Unit* controlled)
         {
             if (nearPetFight || !controlled || controlled == member || !controlled->IsInWorld() ||
                 controlled->GetMapId() != bot->GetMapId() || !sServerFacade.IsAlive(controlled))
                 return;
-            Unit* const victim = controlled->GetVictim();
             TortoiseBots::ControlledFightFacts facts;
             facts.petOrGuardian = controlled->IsPet() ||
                 (controlled->HasUnitTypeMask(UNIT_MASK_GUARDIAN) && !controlled->IsTotem());
             facts.inCombat = sServerFacade.IsInCombat(controlled);
-            facts.hasVictim = victim != nullptr;
-            facts.victimIsPlayer = victim && victim->IsPlayer();
-            facts.victimIsFriendly = victim && sServerFacade.IsFriendlyTo(bot, victim);
-            facts.ownerInDuel = duelOpponent != nullptr;
-            facts.victimIsDuelOpponentSide = victim && duelOpponent &&
-                (victim == duelOpponent || victim->GetControllingPlayer() == duelOpponent);
             facts.inSight = sServerFacade.GetDistance2d(bot, controlled) <= sPlayerbotAIConfig.sightDistance;
-            if (!TortoiseBots::ControlledFightCandidate(facts))
+            facts.isPet = controlled->IsPet();
+            if (!facts.petOrGuardian || !facts.inCombat || !facts.inSight)
                 return;
-            facts.victimValidAttacker = AttackersValue::IsValid(victim, member, bot);
+            auto targetCounts = [&](Unit* target)
+            {
+                TortoiseBots::ControlledTargetFacts t;
+                t.exists = target != nullptr;
+                t.isPlayer = target && target->IsPlayer();
+                t.isFriendly = target && sServerFacade.IsFriendlyTo(bot, target);
+                t.isDuelOpponentSide = target && duelOpponent &&
+                    (target == duelOpponent || target->GetControllingPlayer() == duelOpponent);
+                if (!TortoiseBots::ControlledTargetCandidate(ownerInDuel, t))
+                    return false;
+                t.validAttacker = AttackersValue::IsValid(target, member, bot);
+                return TortoiseBots::ControlledTargetCounts(ownerInDuel, t);
+            };
+            facts.victimCounts = targetCounts(controlled->GetVictim());
+            // A passive pet does not retaliate (the core blocks an uncommanded
+            // passive pet's attack), but its incoming attackers are valid
+            // targets when the attacker list validates them.
+            if (!facts.victimCounts && facts.isPet)
+            {
+                for (Unit* attacker : controlled->getAttackers())
+                {
+                    if (targetCounts(attacker))
+                    {
+                        facts.attackerCounts = true;
+                        break;
+                    }
+                }
+            }
             if (TortoiseBots::ControlledFightCounts(facts))
                 nearPetFight = true;
         });
