@@ -340,7 +340,7 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 				ID: mob.ID, Name: mob.Name, Kind: kind, Level: mob.Level,
 				X: mob.X, Y: mob.Y, Z: anchorZ, HP: mob.HP, MaxHP: 100,
 				Target: mob.Victim, Action: mob.Cast, Dead: strings.Contains(mob.Flags, "d"),
-				Rank: view3DRank(mob.Rank), Shape: mob.Shape,
+				Rank: view3DRank(mob.Rank), Shape: mob.Shape, ZApprox: true,
 			}
 			for _, a := range mob.Auras {
 				unit.Auras = append(unit.Auras, view3DAura(a, false))

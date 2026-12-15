@@ -685,8 +685,11 @@ type View3DUnit struct {
 	// module's shape table knows it.
 	Shape *CommanderShape `json:"shape,omitempty"`
 	// DPS and HPS are the bot's rates over the live fight window.
-	DPS       float64 `json:"dps,omitempty"`
-	HPS       float64 `json:"hps,omitempty"`
+	DPS float64 `json:"dps,omitempty"`
+	HPS float64 `json:"hps,omitempty"`
+	// ZApprox marks a Z the module did not measure (a mob of the commander
+	// report stands at the party lead's height): the page snaps it to the ground.
+	ZApprox   bool    `json:"z_approx,omitempty"`
 	X         float64 `json:"x"`
 	Y         float64 `json:"y"`
 	Z         float64 `json:"z"`
