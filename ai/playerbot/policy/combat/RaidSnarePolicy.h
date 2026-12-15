@@ -25,6 +25,16 @@ namespace ai
         return !victimIsTank;
     }
 
+    // A unit that runs from the fight is no snare target for Taunt: Taunt (355) is a 5 yd spell and stops no runner (a FLEEING or
+    // TIMED_FLEEING unit, one running for help), it only turns it on the tank, and its reach then walks the tank after the runner
+    // toward the pack it runs to. Sunken Temple st-r10a step 2934: two taunts put the tank 3.6 yd from group 7's High Priest, which
+    // woke with its pack (wipe); st-r11b step 2930, the tank's taunt on a fleeing High Priest. Every other qualifier (Concussion
+    // Blow, Hamstring, Concussive Shot, Frost Shock) picks the runner where it stands, as before.
+    inline bool SnareRunnerPickAllowed(bool tauntQualifier)
+    {
+        return !tauntQualifier;
+    }
+
     // Spell 12323 (Piercing Howl) is a 10-yd AoE around the warrior. The
     // "snare target" value returns any snare-worthy mob in spell range (30
     // yd), far outside the Howl: casting at the melee target then spends the

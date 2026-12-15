@@ -40,6 +40,7 @@ The bot engine reads `aiplayerbot.conf` once, when it first starts a bot. A chan
 | [`AiPlayerbot.InterruptIgnoresThreat`](#aiplayerbotinterruptignoresthreat) | `0` | Lets pure interrupts ignore the threat back-off. |
 | [`AiPlayerbot.InterruptAllowStun`](#aiplayerbotinterruptallowstun) | `0` | Counts a stun as an interrupt. |
 | [`AiPlayerbot.SpellFacingPrecheck`](#aiplayerbotspellfacingprecheck) | `0` | Refuses impossible-facing casts (Gouge, Backstab) before asking the core. |
+| [`AiPlayerbot.TankTakesFromPetBelowPct`](#aiplayerbottanktakesfrompetbelowpct) | `35` | Pet health percentage below which a tank takes a mob back from the party's pet. |
 | [`AiPlayerbot.RangedPull`](#aiplayerbotrangedpull) | `1` | Lets a tank open a commanded pull from range. |
 | [`AiPlayerbot.RangedPullMeleeApproach`](#aiplayerbotrangedpullmeleeapproach) | `20.0` | Distance in yards beyond which a commanded pull opens from range. |
 | [`AiPlayerbot.PullDpsJoinDelay`](#aiplayerbotpulldpsjoindelay) | `10` | Seconds party DPS wait after an ordinary commanded pull lands. |
@@ -273,6 +274,19 @@ Refuses a cast the target's facing makes impossible, before asking the core.
 <summary>How it works in detail</summary>
 
 Two casts fail because of where the target looks: a from-behind-only spell such as Backstab while the target faces the bot, and Gouge while it does not. The old cast check found this out by asking the core on every attempt, which sent a spell failure to nearby clients each time, and it read the Gouge answer as castable. With this on the precheck runs before the core's other cast checks. It can only refuse a cast that the core always refuses on facing. Recommended on.
+
+</details>
+
+### `AiPlayerbot.TankTakesFromPetBelowPct`
+Pet health percentage below which a tank takes a mob back from the party's pet.
+**Default:** `35` · **Values:** `0` to `100` percent (`0` never on health) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+A hunter pet or a warlock demon of the tank, its master or a group member, bot or player, is the party's off-tank: a tank does not taunt a mob off it, neither from the "lose aggro" rule nor when a queued taunt is about to go out. Below this health the pet is dying, so the tank takes the mob back before it turns on a healer.
+
+A boss is never left to a pet: a world boss or a dungeon plan's boss on a pet is taken back at any pet health, unless a `tank_ignore` row of the [boss tactics](../../play/boss-tactics.md) has the tanks leave that creature while its boss fights. A guardian never counts as the party's pet: a mage's water elemental, an Infernal or a trinket summon has no taunt and does not stay, so the tank takes whatever it holds.
 
 </details>
 

@@ -67,9 +67,9 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
         # asked through the pure lift rule (behaviour tested in tools/test_dungeon_run_policy.cpp), only for the lead bot of a run, and only
         # once the fight and the mob on a party member are known (the run lookup is not paid by every held bot on every tick)
-        self.assertIn("run::RunHoldLiftedInFight(true, inCombat, mobOnPartyMember,", lift)
-        self.assertIn("runRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(runRec->run)", lift)
-        self.assertLess(lift.index("run::RunHoldLifted(true, inCombat, mobOnPartyMember)"), lift.index("RunOf(bot)"))
+        self.assertIn("run::RunHoldLiftedInFightForLead(true, isRunLead, runLive, leadInCombat, mobOnPartyMember,", lift)
+        self.assertIn("isRunLead && DungeonRun::StandTankHoldKeeps(runRec->run)", lift)
+        self.assertLess(lift.index("GroupMemberInCombat(bot)"), lift.index("RunOf(bot)"))
 
     def test_the_hold_is_kept_only_while_running_and_not_released(self):
         fn = body(POLICY, "TB_RUN_FN bool StandTankHoldKeeps(const Run& r)")
@@ -146,11 +146,11 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         reach = REACH.read_text()
         verdict = body(reach, "int ai::StandPullLeashVerdict(")
         self.assertIn("tank && HoldTankHeld(bot, target)", verdict)  # no stand pull to read
-        self.assertLess(verdict.index("if (StandPullTankHeld(bot, target, leash, facts))"),
+        self.assertLess(verdict.index("if (StandPullTankHeld(ai, bot, target, leash, facts))"),
                         verdict.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         supervise = body(reach, "bool ai::StandPullLeashSupervise(")
         self.assertIn("HoldTankHeld(bot, chased);", supervise)
-        self.assertLess(supervise.index("StandPullTankHeld(bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
+        self.assertLess(supervise.index("StandPullTankHeld(ai, bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
 
     def test_the_hold_leash_reads_the_run_and_ends_only_its_own_chase(self):
         reach = REACH.read_text()

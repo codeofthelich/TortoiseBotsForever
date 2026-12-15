@@ -1,0 +1,156 @@
+-- Dire Maul West (dire_maul_west), leg 0, upper hall: the gallery Spectres die first, from one camp (dmw-full4-1450, round 9).
+-- The eight Eldreth Spectres 11473 walk two rings round the hall: the outer lanes 800843110 / 800843200 / 800843220 / 803001490
+-- (741-748 yd) and the inner 800843140 / 803001500 / 803001510 / 803001520 (631-652 yd), 227-269 s a lap at 2.78 yd/s, all
+-- counter-clockwise. They go north up the east gallery right through pull groups 21 (outer lanes, 0-3 yd) and 20 (inner, 8-13
+-- yd), then west along the north hall: every gallery point is 0-15 yd from a lane, so no 25 yd stand exists while they live.
+-- Round 8's stands sat on the outer lanes (0.5-2.1 yd) and round 8b's (76.5 464.0 / 70.0 487.5) off the gallery, 23.7 yd from
+-- group 20 and 0.8-2.2 yd from the inner lanes, walking the party through group 20.
+-- Camp C = 100.0 538.9 29.2, on the leg-2 walk line (66.9 538.6 -> 124.8 539.2): the inner lanes pass 5.5-9.0 yd off and the
+-- outer 17.5-17.8 yd (inside a level-58 party's ~19-20 yd aggro reach and the tank's shot), every living pack is 25.4 yd or more
+-- (group 22's 11477 20300129 25.4, 11469 20084310 28.1), and x < 103.33 keeps the whole ring updating: the core updates
+-- creatures only in the 66.67 yd cells within Visibility.Distance.Instances (170) of a player, so a camp east of x 103.33
+-- freezes every Spectre on the west leg (x < -66.67) and they would never come.
+-- Eight stand pulls at the Spectres' own spawns, one lane each (seq 110, 112, 115, 117, 120, 122, 125, 127, radius 5.5, param 25,
+-- flag 8192), each after a plain move back to C; each row waits for its own Spectre (the stand-pull two-lap wait), the others walk
+-- into the camp on their own and die there, and their rows then clear at once (a row's formation is read dead by guid).
+-- Then group 21 from the stand 119.5 514.2 29.1 (25.7-29.9 yd from its units, 32.3 yd from group 20, every lane dead) and group
+-- 20 from 120.0 500.0 29.2 (25.1-31.4 yd from its units). Old leg 0 seq 113-164 become 135-186 unchanged.
+-- The later Spectre rows (old 137/140 = new 159/162, leg 2 seq 59/61, leg 3 seq 1/21) stay: their Spectre is dead by then and
+-- the row clears at once.
+-- Idempotent: leg 0 seq >= 109 is deleted and written again in one transaction; never edit this file once applied; add a newer
+-- migration.
+
+-- dire_maul_west: map 429, 6 legs, 519 steps, 97 pull groups, 280 unit rows
+START TRANSACTION;
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'dire_maul_west' AND `leg` = 0 AND `seq` >= 109;
+DELETE FROM `ai_dungeon_step` WHERE `plan` = 'dire_maul_west' AND `leg` = 0 AND `seq` >= 109;
+INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
+('dire_maul_west', 0, 109, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9): inner lanes 5.5-9.0 yd, outer 17.5-17.8 yd, every pack 25.4+ yd; x < 103.33 keeps the whole ring updating'),
+('dire_maul_west', 0, 110, 'pull', 0, 105.613, 531.056, 28.602, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20084314 (inner lane 800843140), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 111, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9)'),
+('dire_maul_west', 0, 112, 'pull', 0, 105.905, 400.449, 28.601, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20300150 (inner lane 803001500), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 113, 'rest', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines at the Spectre camp'),
+('dire_maul_west', 0, 114, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9)'),
+('dire_maul_west', 0, 115, 'pull', 0, -80.695, 400.128, 28.601, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20300151 (inner lane 803001510), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 116, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9)'),
+('dire_maul_west', 0, 117, 'pull', 0, -76.115, 536.42, 28.602, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20300152 (inner lane 803001520), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 118, 'rest', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines at the Spectre camp'),
+('dire_maul_west', 0, 119, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9)'),
+('dire_maul_west', 0, 120, 'pull', 0, 119.786, 407.491, 28.601, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20300149 (outer lane 803001490), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 121, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9)'),
+('dire_maul_west', 0, 122, 'pull', 0, -72.377, 388.903, 27.989, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20084320 (outer lane 800843200), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 123, 'rest', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines at the Spectre camp'),
+('dire_maul_west', 0, 124, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9)'),
+('dire_maul_west', 0, 125, 'pull', 0, -88.402, 556.496, 28.603, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20084322 (outer lane 800843220), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 126, 'move', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 0, 0, '', 'Spectre camp (r9)'),
+('dire_maul_west', 0, 127, 'pull', 0, 36.12, 556.748, 28.605, 5.5, 0, 25, 8192, 0, '11473', 'Eldreth Spectre 20084311 (outer lane 800843110), stand pull from the camp; one that walks in is fought there'),
+('dire_maul_west', 0, 128, 'rest', 0, 100.0, 538.9, 29.2, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before pull group 21 (every gallery Spectre is dead)'),
+('dire_maul_west', 0, 129, 'move', 0, 119.5, 514.2, 29.1, 0.0, 0, 0, 0, 0, '', 'pull group 21 stand (r9): 25.7-29.9 yd from its units, 32.3 yd from group 20, every lane dead'),
+('dire_maul_west', 0, 130, 'pull', 0, 119.98, 487.42, 28.6, 5.0, 0, 30, 8192, 0, '11469,14398,11470', 'pull group 21; stand pull from seq 129'),
+('dire_maul_west', 0, 131, 'rest', 0, 119.5, 514.2, 29.1, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines'),
+('dire_maul_west', 0, 132, 'move', 0, 120.0, 500.0, 29.2, 0.0, 0, 0, 0, 0, '', 'pull group 20 stand (r9): 25.1-31.4 yd from its units, group 21 and every lane dead'),
+('dire_maul_west', 0, 133, 'pull', 0, 94.73, 487.19, 28.6, 5.4, 0, 30, 8192, 0, '11477,11469,11470,11476,14398', 'pull group 20; stand pull from seq 132'),
+('dire_maul_west', 0, 134, 'rest', 0, 120.0, 500.0, 29.2, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines'),
+('dire_maul_west', 0, 135, 'move', 0, 124.8, 539.2, 29.83, 0.0, 0, 0, 0, 0, '', 'pull group 22 approach'),
+('dire_maul_west', 0, 136, 'move', 0, 118.067, 539.2, 29.51, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 137, 'move', 0, 113.0, 493.867, 28.682, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 138, 'move', 0, 114.067, 484.8, 28.75, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 139, 'move', 0, 131.0, 465.0, 28.838, 0.0, 0, 0, 0, 0, '', 'to: pylon room stand 1, 24.6 yd from the nearest guardian of the ring of eight round the pylon at 121 429 (the old approach point stood 14.6 yd from one)'),
+('dire_maul_west', 0, 140, 'pull', 0, 121.592, 440.925, 28.684, 8.0, 0, 25, 8192, 0, '11483,11480', 'pylon guardian N pair (11480 + 11483), stand pull from the stand before it (24-28 yd from it, 24 yd or more from every other living guardian), alone'),
+('dire_maul_west', 0, 141, 'rest', 0, 131.0, 465.0, 28.838, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the next stand (no fight forward past the stand)'),
+('dire_maul_west', 0, 142, 'move', 0, 131.0, 462.0, 28.838, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_west', 0, 143, 'pull', 0, 133.537, 434.405, 28.684, 5.0, 0, 25, 8192, 0, '11483', 'pylon guardian NE 11483, stand pull from the stand before it (24-28 yd from it, 24 yd or more from every other living guardian), alone'),
+('dire_maul_west', 0, 144, 'rest', 0, 131.0, 462.0, 28.838, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the next stand (no fight forward past the stand)'),
+('dire_maul_west', 0, 145, 'move', 0, 126.0, 455.0, 28.838, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_west', 0, 146, 'pull', 0, 109.187, 432.731, 28.684, 5.0, 0, 25, 8192, 0, '11480', 'pylon guardian NW 11480, stand pull from the stand before it (24-28 yd from it, 24 yd or more from every other living guardian), alone'),
+('dire_maul_west', 0, 147, 'rest', 0, 126.0, 455.0, 28.838, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the next stand (no fight forward past the stand)'),
+('dire_maul_west', 0, 148, 'move', 0, 126.0, 450.0, 28.838, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_west', 0, 149, 'pull', 0, 133.068, 423.411, 28.684, 5.0, 0, 25, 8192, 0, '11483', 'pylon guardian E 11483, stand pull from the stand before it (24-28 yd from it, 24 yd or more from every other living guardian), alone'),
+('dire_maul_west', 0, 150, 'rest', 0, 126.0, 450.0, 28.838, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the next stand (no fight forward past the stand)'),
+('dire_maul_west', 0, 151, 'move', 0, 121.0, 445.0, 28.932, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_west', 0, 152, 'pull', 0, 112.869, 420.284, 28.684, 7.4, 0, 25, 8192, 0, '11483,11480', 'pylon guardian W pair (11483 + 11480), stand pull from the stand before it (24-28 yd from it, 24 yd or more from every other living guardian), alone'),
+('dire_maul_west', 0, 153, 'rest', 0, 121.0, 445.0, 28.932, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the next stand (no fight forward past the stand)'),
+('dire_maul_west', 0, 154, 'move', 0, 121.0, 444.0, 28.963, 0.0, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_west', 0, 155, 'pull', 0, 126.092, 416.945, 28.684, 5.0, 0, 25, 8192, 0, '11483', 'pylon guardian S 11483, stand pull from the stand before it (24-28 yd from it, 24 yd or more from every other living guardian), alone'),
+('dire_maul_west', 0, 156, 'rest', 0, 121.0, 444.0, 28.963, 0.0, 0, 0, 1048576, 0, '', 'rest to the full lines before the catch-all pull of the guardians left and the pylon hold'),
+('dire_maul_west', 0, 157, 'pull', 0, 126.612, 440.825, 28.684, 45.0, 0, 0, 0, 0, '11480,11483', 'Clear the remaining registered pylon guardians'),
+('dire_maul_west', 0, 158, 'hold', 177258, 121.222, 429.092, 28.455, 45.0, 0, 1, 16, 120, '', 'Require the pylon object active after clearing both guardian types'),
+('dire_maul_west', 0, 159, 'pull', 0, 119.79, 407.49, 28.6, 5.5, 0, 0, 0, 0, '11473', 'pull group 24'),
+('dire_maul_west', 0, 160, 'pull', 0, 119.35, 392.83, 28.6, 6.6, 0, 0, 0, 0, '11476,11477', 'pull group 25'),
+('dire_maul_west', 0, 161, 'pull', 0, 111.08, 393.61, 28.6, 7.7, 0, 0, 0, 0, '11476,11477', 'pull group 26'),
+('dire_maul_west', 0, 162, 'pull', 0, 105.9, 400.45, 28.6, 5.5, 0, 0, 0, 0, '11473', 'pull group 27'),
+('dire_maul_west', 0, 163, 'move', 0, 120.788, 482.412, 28.856, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 164, 'move', 0, 107.095, 510.852, 28.682, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 165, 'move', 0, 118.067, 539.2, 29.51, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 166, 'move', 0, 127.572, 540.348, 28.761, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 167, 'move', 0, 126.215, 534.028, 27.222, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 168, 'move', 0, 126.215, 480.428, -3.797, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 169, 'move', 0, 74.6, 432.8, -3.518, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 170, 'move', 0, 71.281, 411.895, -3.518, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 171, 'move', 0, 61.533, 402.667, -3.518, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 172, 'move', 0, 61.533, 388.8, -3.518, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 173, 'move', 0, 88.162, 359.119, -3.404, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 174, 'pull', 0, 120.42, 352.99, -4.48, 6.3, 0, 0, 0, 0, '14303,11458', 'pull group 30'),
+('dire_maul_west', 0, 175, 'move', 0, 112.267, 313.533, -4.918, 0.0, 0, 0, 0, 0, '', 'approach path'),
+('dire_maul_west', 0, 176, 'move', 0, 112.3, 270.0, -4.5, 0.0, 0, 0, 0, 0, '', 'path (the Protector pulls of the east edge are gone)'),
+('dire_maul_west', 0, 177, 'move', 0, 112.3, 236.0, -4.76, 0.0, 0, 0, 0, 0, '', 'path (the Protector pulls of the east edge are gone)'),
+('dire_maul_west', 0, 178, 'pull', 0, 117.81, 204.72, -4.96, 8.7, 0, 0, 0, 0, '11458,14303', 'pull group 35'),
+('dire_maul_west', 0, 179, 'move', 0, 104.905, 242.215, -4.918, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 180, 'move', 0, 74.6, 280.533, -7.594, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 181, 'move', 0, 69.172, 299.815, -7.624, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 182, 'move', 0, 61.0, 320.0, -4.918, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 183, 'move', 0, 19.4, 379.2, -3.459, 0.0, 0, 0, 0, 0, '', 'path'),
+('dire_maul_west', 0, 184, 'move', 0, 21.6, 420.0, -4.4, 0.0, 0, 0, 0, 0, '', 'boss approach'),
+('dire_maul_west', 0, 185, 'move', 0, 21.33, 448.0, -20.5, 0.0, 0, 0, 0, 0, '', 'boss approach'),
+('dire_maul_west', 0, 186, 'boss', 11489, 13.526, 478.282, -23.299, 0.0, 0, 0, 0, 0, '', 'boss');
+INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
+('dire_maul_west', 0, 110, 0, 11473, 105.613, 531.056, 28.602, 'patrol', ''),
+('dire_maul_west', 0, 112, 0, 11473, 105.905, 400.449, 28.601, 'patrol', ''),
+('dire_maul_west', 0, 115, 0, 11473, -80.695, 400.128, 28.601, 'patrol', ''),
+('dire_maul_west', 0, 117, 0, 11473, -76.115, 536.42, 28.602, 'patrol', ''),
+('dire_maul_west', 0, 120, 0, 11473, 119.786, 407.491, 28.601, 'patrol', ''),
+('dire_maul_west', 0, 122, 0, 11473, -72.377, 388.903, 27.989, 'patrol', ''),
+('dire_maul_west', 0, 125, 0, 11473, -88.402, 556.496, 28.603, 'patrol', ''),
+('dire_maul_west', 0, 127, 0, 11473, 36.12, 556.748, 28.605, 'patrol', ''),
+('dire_maul_west', 0, 130, 0, 11470, 121.059, 488.502, 28.684, 'pack', ''),
+('dire_maul_west', 0, 130, 1, 14398, 116.503, 487.873, 28.602, 'pack', ''),
+('dire_maul_west', 0, 130, 2, 11469, 121.78, 484.354, 28.602, 'pack', ''),
+('dire_maul_west', 0, 133, 0, 14398, 96.078, 487.044, 28.602, 'pack', ''),
+('dire_maul_west', 0, 133, 1, 11469, 92.388, 489.253, 28.602, 'pack', ''),
+('dire_maul_west', 0, 133, 2, 11470, 92.53, 484.794, 28.602, 'pack', ''),
+('dire_maul_west', 0, 133, 3, 11477, 96.4, 483.046, 28.602, 'pack', ''),
+('dire_maul_west', 0, 133, 4, 11476, 96.256, 491.803, 28.602, 'pack', ''),
+('dire_maul_west', 0, 140, 0, 11480, 126.612, 440.825, 28.684, 'pack', ''),
+('dire_maul_west', 0, 140, 1, 11483, 116.572, 441.026, 28.684, 'pack', ''),
+('dire_maul_west', 0, 143, 0, 11483, 133.537, 434.405, 28.684, 'pack', ''),
+('dire_maul_west', 0, 146, 0, 11480, 109.187, 432.731, 28.684, 'pack', ''),
+('dire_maul_west', 0, 149, 0, 11483, 133.068, 423.411, 28.684, 'pack', ''),
+('dire_maul_west', 0, 152, 0, 11483, 109.499, 423.1, 28.684, 'pack', ''),
+('dire_maul_west', 0, 152, 1, 11480, 116.239, 417.468, 28.684, 'pack', ''),
+('dire_maul_west', 0, 155, 0, 11483, 126.092, 416.945, 28.684, 'pack', ''),
+('dire_maul_west', 0, 157, 0, 11480, 109.187, 432.731, 28.684, 'pack', ''),
+('dire_maul_west', 0, 157, 1, 11480, 116.239, 417.468, 28.684, 'pack', ''),
+('dire_maul_west', 0, 157, 2, 11483, 133.068, 423.411, 28.684, 'pack', ''),
+('dire_maul_west', 0, 157, 3, 11480, 126.612, 440.825, 28.684, 'pack', ''),
+('dire_maul_west', 0, 159, 0, 11473, 119.786, 407.491, 28.601, 'patrol', ''),
+('dire_maul_west', 0, 159, 1, 11473, -72.377, 388.903, 27.989, 'patrol', ''),
+('dire_maul_west', 0, 160, 0, 11476, 117.153, 390.882, 28.684, 'pack', ''),
+('dire_maul_west', 0, 160, 1, 11476, 123.159, 392.235, 28.601, 'pack', ''),
+('dire_maul_west', 0, 160, 2, 11477, 120.747, 397.845, 28.602, 'pack', ''),
+('dire_maul_west', 0, 160, 3, 11477, 120.555, 386.871, 28.604, 'pack', ''),
+('dire_maul_west', 0, 161, 0, 11477, 111.509, 392.623, 28.601, 'pack', ''),
+('dire_maul_west', 0, 161, 1, 11476, 114.859, 394.736, 28.601, 'pack', ''),
+('dire_maul_west', 0, 161, 2, 11477, 108.515, 397.562, 28.602, 'pack', ''),
+('dire_maul_west', 0, 161, 3, 11476, 106.257, 392.548, 28.601, 'pack', ''),
+('dire_maul_west', 0, 161, 4, 11476, 114.504, 397.897, 28.602, 'pack', ''),
+('dire_maul_west', 0, 161, 5, 11477, 114.632, 387.429, 28.603, 'pack', ''),
+('dire_maul_west', 0, 162, 0, 11473, 105.905, 400.449, 28.601, 'patrol', ''),
+('dire_maul_west', 0, 174, 0, 14303, 122.691, 349.51, -4.986, 'pack', ''),
+('dire_maul_west', 0, 174, 1, 14303, 114.995, 351.804, -4.986, 'pack', ''),
+('dire_maul_west', 0, 174, 2, 11458, 123.56, 357.67, -3.479, 'pack', ''),
+('dire_maul_west', 0, 178, 0, 11458, 120.713, 206.373, -4.902, 'pack', ''),
+('dire_maul_west', 0, 178, 1, 11458, 112.433, 205.312, -4.986, 'pack', ''),
+('dire_maul_west', 0, 178, 2, 11458, 118.751, 196.82, -3.392, 'pack', ''),
+('dire_maul_west', 0, 178, 3, 14303, 118.751, 196.82, -3.392, 'pack', ''),
+('dire_maul_west', 0, 186, 0, 11489, 13.526, 478.282, -23.299, 'boss', '');
+COMMIT;
