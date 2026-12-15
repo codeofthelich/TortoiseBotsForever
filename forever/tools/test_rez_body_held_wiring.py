@@ -79,9 +79,9 @@ class RezBodyHeldWiring(unittest.TestCase):
         veto = hooks[hooks.index("run::RunRec* const heldRec = RunOf(bot);"):hooks.index('sLog.outString("TortoiseBots: %s declined the resurrection offered by %s: its body lies in a live pack')]
         self.assertIn("heldRec->run.state == DungeonRun::State::Running &&", veto)
         policy = text("runtime/DungeonRunPolicy.h")
-        pause = policy[policy.index("inline void Pause(Run& r, const std::string& why)"):policy.index("r.note = why;", policy.index("inline void Pause(Run& r, const std::string& why)"))]
+        pause = policy[policy.index("TB_RUN_FN void Pause(Run& r, const std::string& why)"):policy.index("r.note = why;", policy.index("TB_RUN_FN void Pause(Run& r, const std::string& why)"))]
         self.assertIn("r.rezBodyHeld.clear();", pause)
-        step = policy[policy.index("inline void ResetStep(Run& r)"):policy.index("    r.stepRested = false;", policy.index("inline void ResetStep(Run& r)"))]
+        step = policy[policy.index("TB_RUN_FN void ResetStep(Run& r)"):policy.index("    r.stepRested = false;", policy.index("TB_RUN_FN void ResetStep(Run& r)"))]
         self.assertIn("r.rezBodyHeld.clear();", step)
 
     def test_a_stand_row_near_wipe_keeps_the_guard(self):

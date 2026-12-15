@@ -5,6 +5,7 @@
 // stdin, one record per line, fields separated by a tab:
 //   P <plan> <map>
 //   S <plan> <leg> <seq> <kind> <entry> <x> <y> <z> <radius> <item> <param> <flags> <timeout_s> <entries>
+//     [<door> <vendor> <vendor_item> <vendor_count> <object_state>]
 // stdout: "refused <plan> <leg> <seq> <kind> <reason>" for each refused row, then "rows <accepted> refused <refused>".
 #include "../ai/playerbot/DungeonPlanPolicy.h"
 
@@ -38,7 +39,7 @@ int main()
             table.AddPlan(f[1], static_cast<std::uint32_t>(std::stoul(f[2])));
             continue;
         }
-        if (f.size() != 15 || f[0] != "S")
+        if ((f.size() != 15 && f.size() != 20) || f[0] != "S")
         {
             std::cout << "bad line: " << line << "\n";
             return 2;
@@ -56,6 +57,14 @@ int main()
         step.param = static_cast<std::uint32_t>(std::stoul(f[11]));
         step.flags = static_cast<std::uint32_t>(std::stoul(f[12]));
         step.timeoutS = static_cast<std::uint16_t>(std::stoul(f[13]));
+        if (f.size() == 20)
+        {
+            step.door = static_cast<std::uint32_t>(std::stoul(f[15]));
+            step.vendor = static_cast<std::uint32_t>(std::stoul(f[16]));
+            step.vendorItem = static_cast<std::uint32_t>(std::stoul(f[17]));
+            step.vendorCount = static_cast<std::uint32_t>(std::stoul(f[18]));
+            step.objectState = static_cast<std::uint32_t>(std::stoul(f[19]));
+        }
         PlanStepRefusal refusal = ParsePlanEntries(f[14], step.entries) ? table.AddStep(f[1], step) : PlanStepRefusal::BadEntries;
         if (refusal == PlanStepRefusal::None)
             ++accepted;
