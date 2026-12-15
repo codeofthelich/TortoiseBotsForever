@@ -83,7 +83,7 @@ bool TargetCannotBeReached(Unit* t){return t->unreachable;}
 // Out of melee and spell reach at 40 yd (ReachTargetAction::IsWithinReach).
 bool IsWithinReach(Unit*){return false;}
 bool timedOut(Unit* bot, Unit* target, uint32 noLosSinceMs, uint32 stoodSinceMs, bool inLos=true) {
- ObjectGuid noLosTarget; float noLosStartX=0,noLosStartY=0,noLosBestDist=40;
+ ObjectGuid noLosTarget=ObjectGuid(42); float noLosStartX=0,noLosStartY=0,noLosBestDist=40;
  float distanceToTarget=40,range=20;
  const uint32 kNoHeadwayMs=15000,kNoMoveMs=10000;
  BODY
