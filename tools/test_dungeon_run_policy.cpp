@@ -79167,7 +79167,7 @@ static void TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused()
     hun.y = 9.0f;
     hun.z = -56.6f; // its own flag unread: the z in the water band still counts
     hun.dz = 0.4f;
-    f.members = {mag, hun};
+    f.members = {Mem("Tanky", 0.0f), Mem("Healer", 0.0f), mag, hun};
     f.maxMemberYd = 128.0f;
     std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
     Run r = Start(&plan);
