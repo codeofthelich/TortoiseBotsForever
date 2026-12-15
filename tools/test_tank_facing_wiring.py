@@ -27,7 +27,7 @@ struct Player:Unit {Group group;std::set<Unit*> attackers;
  Group* GetGroup(){return &group;}auto& getAttackers(){return attackers;}
  float GetMeleeRange(Unit*){return 6;}float GetDistance(Unit* u){return std::hypot(x-u->x,y-u->y);}
  bool IsWithinMeleeRange(Unit* u){return GetDistance(u)<=GetMeleeRange(u);}
- int GetMapId(){return 70;}float GetCollisionHeight(){return 2;}void UpdateGroundPositionZ(float,float,float&){}
+ int GetMapId(){return 70;}float GetCollisionHeight(){return 2;}
 };
 Unit* current;Player tank,member;Unit first,second;
 struct Value {Unit* Get(){return current;}};struct Context {Value value;template<class T>Value* GetValue(char const*){return &value;}};
@@ -42,6 +42,7 @@ struct Facade {bool IsAlive(Unit* u){return u->alive;}Unit* faced=nullptr;
 std::vector<Player*> LiveGroupMembers(Group*){return {&tank,&member};}
 unsigned now=100;namespace WorldTimer {unsigned getMSTime(){return now;}}
 void LineHitPosition(void*,float,float,float,float&,float&,float&,float){}
+bool SameLevelFloorHeight(void*,float,float,float,float&){return true;}
 bool clipped=false;bool ClampMoveToBossAnchor(PlayerbotAI*,Player*,float& x,float&,float&){if(clipped)x=5;return true;}
 namespace ai {
 bool TankFaceAwayNeeded(PlayerbotAI*);
