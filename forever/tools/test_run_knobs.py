@@ -26,8 +26,11 @@ CODE_CHECKS = {
     "DungeonRunDryWalk": ("forever/src/host/run/TbRunFactsPure.h", "f.dryWalk = false;"),
     "DungeonRunBotKeysForPlayers": ("forever/src/host/run/TbRunFactsPure.h", "f.botKeysForPlayers = false;"),
     "DungeonRunFactJudgeCharmedLead": ("forever/src/host/run/TbRunFacts.cpp", "if (lead->IsAlive() && !lead->IsCharmed())"),
+    "DungeonRunLootFfa": ("forever/src/host/run/TbRunFactsPure.h", "f.lootFfaOn = false;"),
 }
-CODE_CHECKS_EXTRA = {}
+CODE_CHECKS_EXTRA = {
+    "DungeonRunLootFfa": [("forever/src/host/run/TbRun.cpp", 'refuse("loot-method"'), ("forever/src/host/run/TbRun.cpp", 'PauseWith(rec, "loot-method");')],
+}
 # The not-read rows that say "ApplyConfig forces it off": the flag is forced off in the pure half.
 FORCED_OFF = {
     "DungeonRunPullStand": "f.pullStand = false;", "DungeonRunStandClearance": "f.standClearance = false;", "DungeonRunStandPullPreCc": "f.standPullPreCc = false;",

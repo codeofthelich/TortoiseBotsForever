@@ -456,13 +456,13 @@ void TestLoot(ai::DungeonPlan const* plan)
     Facts i;
     Read(i, w, plain, 20, 0);
     CHECK(!i.corpseChecked && i.lootTurn.empty());
-    // the loot method is the glue's own read (core half); the FFA detour knob is copied by ApplyConfig (default off)
+    // the loot method is the glue's own read (core half); ApplyConfig forces the FFA detour off on ForeverCore
     CHECK(!f.lootFfaOn);
     fx::Config ffa;
     ffa.lootFfa = true;
     Facts on;
     fx::ApplyConfig(on, ffa);
-    CHECK(on.lootFfaOn);
+    CHECK(!on.lootFfaOn);
 }
 
 void TestUnreadSteps(ai::DungeonPlan const* plan)

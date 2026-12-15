@@ -230,8 +230,8 @@ struct Config
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
 // run on facts it never gets): the firing stand, the pull-aggro estimate, totem focus, the aura-gated skip, the respawn nest, the straggler
-// pull, the rez hold, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return, the revive stand-still
-// hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
+// pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
+// the revive stand-still hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
 inline void ApplyConfig(Facts& f, Config const& c)
 {
     f.fightForward = c.fightForward;
@@ -247,7 +247,6 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
     f.losPull = c.losPull;
-    f.lootFfaOn = c.lootFfa;
     f.packClearMarginYd = c.packClearMarginYd;
     f.packClearRepulls = c.packClearRepulls;
     f.linkedDeath = c.linkedDeath;
@@ -290,6 +289,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.dryWalk = false;
     f.teleportReturnYd = 0.0f;
     f.reviveHoldYd = 0.0f;
+    f.lootFfaOn = false;
     f.rezHold = false;
     f.botKeysForPlayers = false;
 }

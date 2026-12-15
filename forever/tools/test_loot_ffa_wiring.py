@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Wiring pin for AiPlayerbot.DungeonRunLootFfa on ForeverCore.
 
-The run leader's loot step has a free-for-all detour (runtime/DungeonRunPolicy.h LootFfaStep) that switches the
-party to ffa when a loot order is refused on the loot rules. The Forever facts glue must copy the key into
-Facts::lootFfaOn (default 0), and the glue's loot-method gates must let that detour run and then restore the
-method. The policy table (tools/test_dungeon_run_policy.cpp) proves the detour rules; these checks pin the glue:
+ForeverCore snapshots the group's loot method on corpse creation, so switching a group to free-for-all mid-step
+cannot change an existing corpse's round-robin entitlement. The detour must stay disabled on ForeverCore while any
+saved restore guard stays hardened:
 
-  * the config struct carries a lootFfa flag and ApplyConfig copies it to f.lootFfaOn (never forced off);
-  * the host ReadConfig reads sPlayerbotAIConfig.dungeonRunLootFfa;
-  * the run-knob table lists the key as read at the host read;
-  * the tick loot-method gate and the task act gate allow ffa only while the run's detour is live.
+  * ApplyConfig forces f.lootFfaOn = false;
+  * the host ReadConfig never reads sPlayerbotAIConfig.dungeonRunLootFfa;
+  * the run-knob table marks DungeonRunLootFfa as ported-other;
+  * the tick loot-method gate and task act gate enforce group loot / need-before-greed without an FFA bypass.
 
 Run: python3 -m unittest forever/tools/test_loot_ffa_wiring.py
 """
@@ -26,30 +25,22 @@ KNOBS = (ROOT / "forever" / "data" / "run-knobs-139.tsv").read_text()
 
 
 class LootFfaWiring(unittest.TestCase):
-    def test_config_carries_and_applies_loot_ffa(self):
-        self.assertRegex(PURE, r"bool lootFfa = false;")
-        self.assertIn("f.lootFfaOn = c.lootFfa;", PURE)
-        self.assertNotIn("f.lootFfaOn = false;", PURE)
+    def test_config_forces_loot_ffa_off_on_forever(self):
+        self.assertIn("f.lootFfaOn = false;", PURE)
+        self.assertNotIn("f.lootFfaOn = c.lootFfa;", PURE)
 
-    def test_host_reads_the_config_member(self):
-        self.assertIn("c.lootFfa = sPlayerbotAIConfig.dungeonRunLootFfa;", FACTS)
+    def test_host_does_not_read_the_config_member(self):
+        self.assertNotIn("dungeonRunLootFfa", FACTS)
 
-    def test_knob_table_marks_it_read_at_the_host_read(self):
+    def test_knob_table_marks_it_ported_other(self):
         row = [line for line in KNOBS.splitlines() if line.startswith("DungeonRunLootFfa\t")]
         self.assertEqual(len(row), 1)
         cols = row[0].split("\t")
-        self.assertEqual(cols[2], "read")
-        m = re.fullmatch(r"(.+):(\d+)", cols[3])
-        self.assertIsNotNone(m, cols[3])
-        lines = (ROOT / m.group(1)).read_text().splitlines()
-        self.assertIn("dungeonRunLootFfa", lines[int(m.group(2)) - 1])
+        self.assertEqual(cols[2], "ported-other")
 
-    def test_the_tick_and_task_gates_allow_ffa_only_for_the_live_detour(self):
-        self.assertIn("facts.lootFfaOn && run.lootFfaLive && facts.lootMethod", RUNCPP)
-        self.assertIn("kLootFfa", RUNCPP)
-        self.assertIn("ffaDetour && PolicyLootMethod(uint32(group->GetLootMethod())) == RC::kLootFfa", TASKS)
-        self.assertIn("runRec && runRec->run.lootFfaLive", TASKS)
-        # the normal gate and its wiring tokens stay
+    def test_the_tick_and_task_gates_never_bypass_group_or_nbg_under_ffa(self):
+        self.assertNotIn("lootFfaDetour", RUNCPP)
+        self.assertNotIn("ffaDetour", TASKS)
         self.assertIn("RunLootMethodOk(facts.lootMethod, methodWhy)", RUNCPP)
         self.assertIn("RunLootMethodOk(PolicyLootMethod(uint32(group->GetLootMethod())), why)", TASKS)
 
