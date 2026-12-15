@@ -168,3 +168,18 @@ func TestApplyView3DCombatWithoutWindow(t *testing.T) {
 		t.Fatalf("fight = %+v", frame.Fight)
 	}
 }
+
+// A hit names the creature by the low 32 bits of its key; the frame's event carries the whole key of the unit drawn.
+func TestResolveView3DHitSides(t *testing.T) {
+	members := map[string]bool{"4998": true, "4845": true}
+	hostiles := map[string]string{"66": "8796093022274", "4998": "8796093027206"}
+	out := model.View3DEvent{Kind: "damage", Src: "4998", Dst: "66"}
+	resolveView3DHitSides(&out, members, hostiles)
+	in := model.View3DEvent{Kind: "damage", Src: "66", Dst: "4845"}
+	resolveView3DHitSides(&in, members, hostiles)
+	heal := model.View3DEvent{Kind: "heal", Src: "4998", Dst: "4845"}
+	resolveView3DHitSides(&heal, members, hostiles)
+	if out.Src != "4998" || out.Dst != "8796093022274" || in.Src != "8796093022274" || in.Dst != "4845" || heal.Dst != "4845" {
+		t.Fatalf("out=%+v in=%+v heal=%+v", out, in, heal)
+	}
+}

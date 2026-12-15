@@ -157,6 +157,17 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 	for i, u := range frame.Units {
 		index[u.ID] = i
 	}
+	// The module's hit rows name a creature by the low 32 bits of its key, the frame by the whole key: index the
+	// frame's hostiles by those bits so a hit lands on the unit drawn.
+	hostiles := make(map[string]string)
+	for _, u := range frame.Units {
+		if u.Kind != "hostile" && u.Kind != "neutral" {
+			continue
+		}
+		if key, err := strconv.ParseUint(u.ID, 10, 64); err == nil {
+			hostiles[strconv.FormatUint(key&0xffffffff, 10)] = u.ID
+		}
+	}
 	var meters []model.View3DMeterUnit
 	window := uint32(0)
 	for _, binding := range view.Commanders {
@@ -222,8 +233,13 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		if len(events) > view3DEventTail {
 			events = events[len(events)-view3DEventTail:]
 		}
+		members := map[string]bool{strconv.FormatUint(uint64(binding.CommanderGUID), 10): binding.CommanderGUID != 0}
+		for _, bot := range binding.Bots {
+			members[strconv.FormatUint(uint64(bot.GUID), 10)] = true
+		}
 		for _, le := range events {
 			if ev, ok := view3DEvent(le.E, delta.StartMs); ok {
+				resolveView3DHitSides(&ev, members, hostiles)
 				frame.Events = append(frame.Events, ev)
 			}
 		}
@@ -235,6 +251,24 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		frame.Meters = &model.View3DMeters{WindowS: window, Units: meters}
 	}
 	sort.SliceStable(frame.Events, func(i, j int) bool { return frame.Events[i].T < frame.Events[j].T })
+}
+
+// resolveView3DHitSides puts the frame's ids on a damage or heal event: a member side keeps the player guid, the other
+// side of a damage row is a creature and gets its whole key (a heal goes member to member and is left alone).
+func resolveView3DHitSides(ev *model.View3DEvent, members map[string]bool, hostiles map[string]string) {
+	if ev.Kind != "damage" {
+		return
+	}
+	switch {
+	case members[ev.Src] && !members[ev.Dst]:
+		if id, ok := hostiles[ev.Dst]; ok {
+			ev.Dst = id
+		}
+	case members[ev.Dst] && !members[ev.Src]:
+		if id, ok := hostiles[ev.Src]; ok {
+			ev.Src = id
+		}
+	}
 }
 
 // view3DRole maps the module's role words onto the component's three.
