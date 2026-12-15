@@ -1396,6 +1396,7 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.distLead = other->GetMap() == c.lead->GetMap() ? c.lead->GetDistance(other) : 1000.0f;
     e.attackable = !c.judge || c.judge->IsValidAttackTarget(other);
     e.evading = other->IsCreature() && static_cast<Creature*>(other)->IsInEvadeMode();
+    e.cannotReach = other->IsCreature() && static_cast<Creature*>(other)->CanNotReachTarget();
     e.fleeing = IsFleeingMob(other);
     e.summon = other->IsSummon();
     e.health = other->GetHealth();

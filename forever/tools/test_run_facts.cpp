@@ -1344,6 +1344,25 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         else
             std::printf("critter engaged read: excluded, its combat alone is no fight: ok\n");
     }
+    // The stalled-fight release reads the core's own "cannot reach" (UnitFact::cannotReach): the engaged read carries it.
+    {
+        fx::EngagedObs fish;
+        fish.handle = 0xF130000001000019ull;
+        fish.entry = 4827;
+        fish.creature = true;
+        fish.creatureType = kCreatureHumanoid;
+        fish.health = fish.maxHealth = 100;
+        fish.cannotReach = true;
+        Facts f;
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        std::size_t cut = 0;
+        fx::ReadFightFacts(f, nullptr, { fish }, nullptr, &cut, true, false);
+        if (!(cut == 0 && f.engagedRead && f.engagedUnits.size() == 1 && f.engagedUnits[0].cannotReach))
+            failures.push_back("the engaged read copies cannotReach");
+        else
+            std::printf("engaged read: cannotReach copied: ok\n");
+    }
     {
         // TBF #977: a phase-counter data hold with entries (Zul'Farrak's pyramid waves, radius 14) reads its units out to 50 yd;
         // the same row without the at-least flag, and a smaller radius row of another kind, keep the radius.
