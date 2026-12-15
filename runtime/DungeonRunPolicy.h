@@ -5696,6 +5696,34 @@ inline std::string WalkOrder(const std::string& bot, float x, float y, float z)
     return "walk " + bot + " " + Num(x) + " " + Num(y) + " " + Num(z);
 }
 
+// A stay range on a `move` or `walk` order: the executor walks a bot to the order's point only while the bot stands farther from it than
+// the follow range (~4 yd, StayPointReached), so a walk whose arrival is tighter than that (a fight-back stand return or retreat) sends
+// the range it needs and the host holds it for that order's stay point only (StayWalkSetRange). Two decimals: a quarter of a short
+// stand-to-point gap is under a tenth of a yard. A `direct` move walks by its own line and takes no range.
+inline std::string StayRangeText(float yd)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(yd));
+    return buf;
+}
+
+inline std::string WithStayRange(const std::string& order, float yd)
+{
+    if (!(yd > 0.0f) || order.find(" range ") != std::string::npos)
+        return order;
+    bool const move = order.compare(0, 5, "move ") == 0;
+    if ((!move && order.compare(0, 5, "walk ") != 0) || (move && order.find(" direct") != std::string::npos))
+        return order;
+    return order + " range " + StayRangeText(yd);
+}
+
+// The same order without its stay range: the policy's own order comparisons (the walk's refusal answers) read the plain `move`.
+inline std::string WithoutStayRange(const std::string& order)
+{
+    std::size_t const at = order.find(" range ");
+    return at == std::string::npos ? order : order.substr(0, at);
+}
+
 // A raw object guid as an order token: "0x" + 16 hex digits (RemoteCommander::ParseGuid).
 inline std::string GuidArg(std::uint64_t guid)
 {
@@ -12837,8 +12865,11 @@ inline bool DirectLosWalkBackStuck(Run& r, float x, float y, float z)
     return true;
 }
 
-inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
+inline void OrderRefused(Run& r, const std::string& sent, const std::string& answer, const Facts* facts = nullptr)
 {
+    // A `move` that carried a stay range (WithStayRange) is the walk's own plain move to the policy's comparisons below; a `walk` keeps its
+    // range (the hold's own token compares the sent text).
+    std::string const order = sent.compare(0, 5, "move ") == 0 ? WithoutStayRange(sent) : sent;
     // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
     // counted, so a way the host never takes ends in the step's own rules (the pause names the move), not a loop.
     if (!r.liquidExitOrder.empty() && order == r.liquidExitOrder)
@@ -16582,6 +16613,16 @@ inline bool StandFightBackAtStand(float x, float y, float z, const PlanStep& sta
     return ai::PlanDistance(x, y, z, stand.x, stand.y, stand.z) < ai::PlanDistance(x, y, z, fight.x, fight.y, fight.z);
 }
 
+// kPlanFlagStandPullFightBack: how close a bot walked between the firing stand and the fight point must come to its point. A quarter of
+// the gap puts an "arrived" bot well inside the midpoint (on the right side of StandFightBackAtStand), and it is the stay range the
+// walk's order carries (WithStayRange): the executor's own follow range (~4 yd) would call a bot 2.7 yd from a 4.4 yd gap's point
+// reached and send it nowhere.
+inline float StandFightBackArriveYd(const PlanStep& stand, const PlanStep& fight)
+{
+    float const sep = ai::PlanDistance(stand.x, stand.y, stand.z, fight.x, fight.y, fight.z);
+    return sep <= 0.01f ? kArriveYd : std::min(kArriveYd, sep * 0.25f);
+}
+
 // kPlanFlagStandPullFightBack: the living member other than the tank that still stands on the firing stand's side of the fight
 // point, or null (the party is placed). The member retreat runs out of combat only (StandPullFightBackMembersTick from FightStep),
 // so a pack that engages first leaves the healer and the damage dealers here while the tank's hold walks it to the point.
@@ -16729,6 +16770,10 @@ inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::s
         return false;
     r.standHoldWalks[pick->name] = Run::StandHoldWalkSent{r.runMs, st.x, st.y, st.z};
     order = WalkOrder(pick->name, st.x, st.y, st.z);
+    // The fight-back retreat to the fight point: a member on the firing side within the executor's follow range of the point would be called
+    // arrived by its return-to-stay, so the walk carries the range that puts it past the midpoint (StandFightBackArriveYd).
+    if (offStand)
+        order = WithStayRange(order, StandFightBackArriveYd(*offStand, st));
     if (who)
         *who = pick->name + " walks back to " + where + " (" + Num(pickYd) + " yd from it)";
     return true;
@@ -17372,6 +17417,10 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     }
     // The walk is only built here: StandHoldWalkCommit sends it when nothing else of the tick sent an order, so the rest of the tick runs.
     r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);
+    // The walk to the fight point (not a meeting point): the same range as the members' retreat, for a tank on the firing side within the
+    // executor's follow range of the point.
+    if (anchor != st && !r.standHoldInterceptOn)
+        r.standHoldWalkOrder = WithStayRange(r.standHoldWalkOrder, StandFightBackArriveYd(*st, *anchor));
     r.standHoldWalkOrderAwayYd = holdAway;
     r.standHoldWalkWhy = "stand pull: the pack is engaged and the tank stands " + Num(holdAway) + " yd from " +
         (r.standHoldInterceptOn ? "its meeting point" : anchorName) +
@@ -17433,6 +17482,11 @@ inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& o
     const PlanStep* const stand = StandPullRowStand(r);
     if (!fight || !stand)
         return false;
+    // The tank's own return, once its bounded wait for the party ran out (StandTankHoldTick), takes the tick's one order slot ahead of the
+    // members: a retreat that re-armed every tick (four members, each due again as its turn came round) would otherwise keep the slot
+    // until the hold's 90 s release and the tank would never be walked. The members' retreats go on the ticks after the tank's walk.
+    if (!r.standHoldWalkOrder.empty() && r.standHoldPartyAway && r.standHoldPartyAwayMs >= kStandFightBackTankWaitMs)
+        return false;
     std::string who;
     if (!StandPullWalkBack(r, f, *fight, order, &who, stand, "the fight point"))
         return false;
@@ -17445,7 +17499,9 @@ inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& o
 inline bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z)
 {
     const PlanStep* const s = Current(r);
-    if (!s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
+    // A paused or ended run directs nobody: its remembered retreat keeps no combat stay (PausePlayer and EndRunEarly leave the step and the
+    // pull guid in place).
+    if (r.state != State::Running || !s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
         return false;
     const PlanStep* const fight = StandPullFightPoint(r, *s);
     const PlanStep* const stand = StandPullRowStand(r);
@@ -20850,8 +20906,9 @@ inline bool DryLegTaken(Run& r, const Facts& f, float lx, float ly, float lz)
 // kTooFarLegYd along the lead bot's navmesh path to it (PointAlongPath on the path the
 // server's PathFinder returns); the leg goes out instead of the pause. Bounded by
 // kMaxTooFarLegs per walk.
-inline bool TooFarLegWanted(const Run& r, const std::string& order, const std::string& answer)
+inline bool TooFarLegWanted(const Run& r, const std::string& sent, const std::string& answer)
 {
+    std::string const order = WithoutStayRange(sent);
     return r.state == State::Running && r.phase == Phase::Walk && ReactTooFarAnswer(answer) &&
         order == MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false) && r.walkLegs < kMaxTooFarLegs;
 }
@@ -27167,7 +27224,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // recovery return, or where it just fought) is within kHoldReturnYd of the stand but not on it; the stand's sight
     // can differ from the point's, so walk back to the firing stand before judging the next pull (the ceiling included).
     // A row already cleared (FightStepEnd not NotYet) hands back to the fight's own completion, and a valid sight step-off
-    // is left to the gate below: returning here would walk the party back into the dangerous stand or cancel the step.
+    // is left to the gate below: returning here would walk the party back into the dangerous stand or cancel the step. The
+    // step is judged by the gate's own continuation rule (kStandPullMarginYd: a unit in shot there is pulled from the point),
+    // not the margin that starts a step (kShotMarginYd): a patrol that came into the 4 yd between the two must not cancel it.
     auto sightStepOwed = [&]() -> bool
     {
         if (!r.standStepOffGuid || r.standNoLosStep != r.step)
@@ -27178,7 +27237,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                 if (u.guid != r.standStepOffGuid)
                     continue;
                 if (!Pullable(r, u) || !u.losStandKnown || u.losStand || !u.stepOffKnown ||
-                    u.distLead > f.leadShotYd - kShotMarginYd || r.standNoLosPaused.count(u.guid))
+                    u.distLead > f.leadShotYd - kStandPullMarginYd || r.standNoLosPaused.count(u.guid))
                     return false;
                 float const pointYd = ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z);
                 if (pointYd <= 0.0f || pointYd > kStandPullStepOffYd)
@@ -27200,34 +27259,38 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     if (st && !r.stragglerGuid && FightStepEnd(r, f, s, true) == FightEnd::NotYet && !sightStepOwed() &&
         !(f.standPullPreCc && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kArriveYd))
         if (const PlanStep* const fight = StandPullFightPoint(r, s))
-            if (!StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight))
+            if (!StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight) &&
+                // The stand and the fight point coincide: there is no firing side to return to, and the gate below (patrol
+                // clearance included) judges the pull from where the party stands.
+                ai::PlanDistance(st->x, st->y, st->z, fight->x, fight->y, fight->z) > 0.01f)
             {
-                // Arrive well inside the midpoint between the stand and the fight point (also inside the walk's stalled
-                // deadband): an "arrived" tank is then guaranteed to be on the firing side, not stuck between the two.
-                float const sep = ai::PlanDistance(st->x, st->y, st->z, fight->x, fight->y, fight->z);
-                if (sep <= 0.01f)
-                    return nullptr;
-                float const arriveYd = std::min(kArriveYd, sep * 0.25f);
+                // Arrive well inside the midpoint between the stand and the fight point: an "arrived" tank is then guaranteed
+                // to be on the firing side, not stuck between the two. The order carries that range (WithStayRange): the
+                // executor's own follow range (~4 yd) would call a tank 2.7 yd from the stand reached and walk it nowhere.
+                float const arriveYd = StandFightBackArriveYd(*st, *fight);
                 std::string move;
                 bool const arrivedStand = WalkTo(r, f, st->x, st->y, st->z, false, dt, move, arriveYd);
                 if (arrivedStand && StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight))
                 {
                     // At the firing stand: the gate below judges the pull this tick.
                 }
-                else if (!arrivedStand && r.state == State::Running)
+                else if (!arrivedStand)
                 {
-                    if (!move.empty())
-                        order = move;
+                    // Every unfinished return holds the row, a pause included: no pull is chosen or recorded on a tick the
+                    // return did not finish (the paused row's order is none).
+                    held = true;
                     r.standPullShotGuid = 0;
                     r.standStepOffGuid = 0;
-                    held = true;
-                    r.note = "back to the firing stand for the " +
-                        std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " pull of " +
-                        std::to_string(s.entry);
+                    if (r.state == State::Running)
+                    {
+                        if (!move.empty())
+                            order = WithStayRange(move, arriveYd);
+                        r.note = "back to the firing stand for the " +
+                            std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " pull of " +
+                            std::to_string(s.entry);
+                    }
                     return nullptr;
                 }
-                else if (!arrivedStand)
-                    return nullptr;
                 // An arrived state short of the stand's side (or no walk to send): hand back to the gate below.
             }
     // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
