@@ -60,6 +60,8 @@ EXPECTED_MAPS = {
     'ruins_of_ahnqiraj': 509, 'temple_of_ahnqiraj': 531, 'zul_gurub': 309,
     # TBF #279: the first plan for a new WoW Forever instance.
     'ruins_of_lordaeron': 2999,
+    # Krol'dok plan round (2026-12-13): the Forever-only 5-man on map 3039.
+    'kroldok_stronghold': 3039,
 }
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.
@@ -405,6 +407,270 @@ def check(path, map_id):
             if any(str(t['entries']).split(',').count('8035') or int(t['entry']) == 8035 for t in steps.values()
                    if t['kind'] in ('pull', 'boss')) or any(int(u['entry']) == 8035 for u in units):
                 errs.append('gnomeregan: a row names the Dark Iron Land Mine 8035, which the 6212 summons in combat')
+    if plan['plan'] == 'kroldok_stronghold':
+        # The map 3039 mesh check (plan-check --forever on the map's tiles, 12-13): a pull group the plan gives no
+        # approach point is fought from a stand the run computes itself, and nine of those stands land off the map's
+        # floor (under it or under the storey above): the run's walk answers partial and stops there. Each move row
+        # below is the floor point the party's walk completes, 12-30 yd from its own pack (nearest member; the pack
+        # is spread, so a member distance is the tank's shot) and at least 25 yd from every pack not cleared yet.
+        # Checked on the map's own tiles: 67 walk hops planned, 0 the walk cannot complete.
+        approaches = {
+            (0, 4): (-7526.7056, -3746.284, 143.957),
+            (0, 12): (-7488.0, -3851.2, 137.6703),
+            (2, 4): (-7312.2866, -3995.009, 264.4987),
+            (2, 11): (-7309.4712, -4232.6313, 250.0395),
+            (3, 3): (-7364.0801, -4408.8315, 167.8212),
+            (4, 1): (-7145.6885, -4437.4478, 183.7317),
+            (4, 3): (-7200.2437, -4395.4048, 242.1005),
+            (4, 7): (-7227.7583, -4301.4053, 188.9617),
+            (4, 8): (-7102.9189, -4269.1616, 207.9686),
+        }
+        pulls = {}
+        for t in steps.values():
+            if t['kind'] != 'pull':
+                continue
+            m = re.match(r'pull group (\d+)(;|$)', str(t['comment']))
+            if m:
+                pulls[(t['leg'], int(m.group(1)))] = t
+        for key, pt in approaches.items():
+            leg, n = key
+            pull = pulls.get(key)
+            if pull is None:
+                errs.append(f'kroldok_stronghold: leg {leg} pull group {n} is gone')
+                continue
+            stand = steps.get((leg, pull['seq'] - 1))
+            if stand is None or stand['kind'] != 'move':
+                errs.append(f'kroldok_stronghold: leg {leg} pull group {n} has no approach move right before it')
+                continue
+            have = (float(stand['x']), float(stand['y']), float(stand['z']))
+            if any(abs(a - b) > 0.01 for a, b in zip(have, pt)):
+                errs.append(f'kroldok_stronghold: leg {leg} pull group {n} approach is not the mesh-checked point '
+                            f'{pt[0]:.4f} {pt[1]:.4f} {pt[2]:.4f}')
+            own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units
+                   if (u['leg'], u['seq']) == (leg, pull['seq'])]
+            later = [(float(u['x']), float(u['y']), float(u['z'])) for u in units
+                     if (u['leg'], u['seq']) > (leg, pull['seq'])]
+            if not own:
+                errs.append(f'kroldok_stronghold: leg {leg} pull group {n} has no pack unit rows')
+            else:
+                near = min(math.dist(pt, q) for q in own)
+                if not 12.0 <= near <= 30.0:
+                    errs.append(f'kroldok_stronghold: leg {leg} pull group {n} approach stands {near:.1f} yd from '
+                                f'its pack (12-30 yd: outside the pack, in the tank\'s shot)')
+            if later and min(math.dist(pt, q) for q in later) < 25.0:
+                errs.append(f'kroldok_stronghold: leg {leg} pull group {n} approach stands within 25 yd of a pack '
+                            f'not cleared yet')
+            errs.extend(f'kroldok_stronghold: clearance: {e}' for e in PC.clearance_errors(
+                steps, units, int(plan['map']), scope=PC.scope_rows((leg, pull['seq'] - 1, pull['seq']))))
+    if plan['plan'] == 'razorfen_kraul':
+        # live runs 2026-12-03 (#829): the leg 4 ledge moves at z 77.8 -> 73.1 have no floor in this world (the mesh floor under
+        # them is z 108 -> 90) and the pack's pocket has no link from there; the hop loop paused at the cap three times
+        if any(t['kind'] == 'move' and 1970 < t['x'] < 1990.5 and 1796 < t['y'] < 1802 and 73 < t['z'] < 78 for t in steps.values()):
+            errs.append('razorfen_kraul: leg 4 still walks the pull group 9 ledge moves (no floor under them in this world)')
+        # live runs 2026-12-03 round 2: the party ends leg 4 in the rotthorn pocket and the leg 5 'to' is the den entry
+        # 189 yd away; the straight row is no walk from there (the hop loop paused 195 yd out), so the tail of leg 4 walks
+        # the den corridor instead, every hop a sight line
+        order = [t for _k, t in sorted(steps.items()) if _k[0] in (4, 5)]
+        pull = max(i for i, t in enumerate(order) if t['leg'] == 4 and t['kind'] == 'pull')
+        den = next(i for i, t in enumerate(order) if t['leg'] == 5 and t['seq'] == 0)
+        chain = order[pull:den + 1]
+        hops = [math.dist((a['x'], a['y'], a['z']), (b['x'], b['y'], b['z'])) for a, b in zip(chain, chain[1:])]
+        if len(chain) < 2 or max(hops) > 60.0:
+            errs.append('razorfen_kraul: the leg 4 -> leg 5 walk hops %.0f yd (the pocket to the den entry is no walk from '
+                        'there: the tail of leg 4 must use the den corridor points)' % (max(hops) if hops else 0.0))
+        # round 3: the corridor waypoint 2110.1 1827.2 stands 5.2 and 6.6 yd from the leg 8 pull group 0 spawns and leg 8
+        # is not cleared yet, so the walk aggroed that pack mid-move. The corridor is the only way in: the pack is pulled
+        # on the way in, right before that waypoint, and leg 8's own pull row stays (its units gone, it clears at once).
+        pack = [(2105.500, 1822.470, 79.892), (2112.360, 1822.530, 80.536)]
+        on_the_way = sorted((t for t in steps.values() if t['leg'] in (4, 5)), key=lambda t: (t['leg'], t['seq']))
+        hit = next((i for i, t in enumerate(on_the_way)
+                    if any(math.dist((t['x'], t['y'], t['z']), p) <= 15.0 for p in pack)), None)
+        if hit is None or on_the_way[hit]['kind'] != 'pull' or str(on_the_way[hit]['entries']) != '4623':
+            errs.append('razorfen_kraul: the leg 4 -> leg 5 corridor comes within 15 yd of the leg 8 pull group 0 pack on a '
+                        '%s step, not a pull of 4623 (the walk would aggro the pack mid-move)'
+                        % ('?' if hit is None else on_the_way[hit]['kind']))
+        if not any(t['leg'] == 8 and t['kind'] == 'pull' and str(t['comment']) == 'pull group 0' for t in steps.values()):
+            errs.append("razorfen_kraul: leg 8's own pull group 0 row is gone (it stays: its pack is cleared on the way in)")
+    if plan['plan'] == 'gnomeregan':
+        # live runs 2026-12-03/04 (#878): the leg 3 descent's seven pulls (17-35 yd apart) chain their packs when the run
+        # leader's own 15-25 yd stand lands between two of them; the party reaches them with the healer at 2-15 % mana.
+        # The wall must open with the 7849 pull, then a rest-to-full row, then hold each pack's fight on its own
+        # back-off stand: the rest after the 7849 fight is what group 7 opens the wall on.
+        leg3 = [t for _k, t in sorted(steps.items()) if _k[0] == 3]
+        wall = [t for t in leg3 if t['kind'] == 'pull'
+                and re.match(r'pull group (7|8|9|10|11|12|13)(;|$)', str(t['comment']))]
+        if len(wall) != 7:
+            errs.append('gnomeregan: the wall is %d pull rows, not 7 (pull groups 7-13)' % len(wall))
+        else:
+            at = leg3.index(wall[0])
+            if at < 4 or leg3[at - 1]['kind'] != 'move' or leg3[at - 2]['kind'] != 'rest':
+                errs.append('gnomeregan: the wall does not open with the 7849 move and pull, the rest-to-full row, '
+                            'then the stand row of its first pull')
+            elif not (int(leg3[at - 2]['flags']) & 1048576):
+                errs.append('gnomeregan: the rest row before the wall is not a rest to 95 % (flag 1048576)')
+            elif not (leg3[at - 3]['kind'] == 'pull' and str(leg3[at - 3]['entries']) == '7849'
+                      and int(leg3[at - 3]['flags']) & 8192 and leg3[at - 4]['kind'] == 'move'
+                      and str(leg3[at - 4]['comment']).startswith('Mobile Alert System 7849')):
+                errs.append('gnomeregan: the Mobile Alert System 7849 is not pulled before the rest and before '
+                            'pull group 7\'s stand')
+            pos = lambda t: (float(t['x']), float(t['y']), float(t['z']))
+            pack = {i: [pos(u) for u in units if (u['leg'], u['seq']) == (p['leg'], p['seq']) and u['role'] == 'pack']
+                    for i, p in enumerate(wall)}
+            for i, p in enumerate(wall):
+                j = leg3.index(p)
+                if j == 0 or leg3[j - 1]['kind'] != 'move':
+                    errs.append('gnomeregan: %s has no stand row right before it' % p['comment'])
+                if not (int(p['flags']) & 8192):
+                    errs.append('gnomeregan: %s is not a stand pull (flag 8192)' % p['comment'])
+                if not pack[i]:
+                    errs.append('gnomeregan: %s has no pack unit row' % p['comment'])
+                    continue
+                stand = pos(leg3[j - 1]) if j else None
+                # the party waits outside the pack's reach and inside the tank's shot; the next pack is out of reach
+                near = min(math.dist(stand, q) for q in pack[i]) if stand else 0.0
+                if stand and not 15.0 <= near <= 30.0:
+                    errs.append('gnomeregan: %s stands %.1f yd from its pack (15-30 yd)' % (p['comment'], near))
+                later = [q for t in wall[i + 1:] for q in pack[wall.index(t)]]
+                if stand and later and min(math.dist(stand, q) for q in later) < 30.0:
+                    errs.append('gnomeregan: %s stands within 30 yd of a pack not cleared yet' % p['comment'])
+                others = [q for k in range(len(wall)) if k != i for q in pack[k]]
+                if any(math.dist(pos(p), q) <= float(p['radius']) for q in others):
+                    errs.append('gnomeregan: %s pulls a pack outside its own (radius %s)' % (p['comment'], p['radius']))
+            # pull group 8's 10 yd still covers its own two units (within 4.2 yd) and not the patrol above.
+            if max(math.dist(pos(wall[1]), q) for q in pack[1]) > float(wall[1]['radius']):
+                errs.append('gnomeregan: pull group 8 leaves its own pack outside its radius')
+            # live run 2026-12-04: the Mobile Alert System 7849 that spawns 10.7 yd from pull group 8's centre
+            # (guid 20030144) was inside the 14.3 yd radius and joined the fight as a pack member. The row holds
+            # 10 yd now: the patrol is outside it and the stand pull's gate waits for its lane instead.
+            patrol = [s for s in by_entry.get(7849, [])
+                      if abs(s['x'] + 772.734) < 0.01 and abs(s['y'] - 555.942) < 0.01]
+            if not patrol:
+                errs.append('gnomeregan: the Mobile Alert System spawn at -772.734 555.942 is gone from the spawn list')
+            elif math.dist(pos(wall[1]), pos(patrol[0])) <= float(wall[1]['radius']):
+                errs.append('gnomeregan: pull group 8 still holds the Mobile Alert System spawn in its radius')
+            # That spawn walks a 177 yd loop past the stands of pull groups 8 and 9 (24.2 and 16.1 yd from it):
+            # it is pulled alone before the first wall pull it can reach, at its own waypoint 5 (98.3 yd from the
+            # nearest wall pack), with a radius that keeps the whole loop inside the patroller listing (radius + 30).
+            patrol_pull = next((t for t in leg3 if t['kind'] == 'pull' and str(t['entries']) == '7849'), None)
+            if patrol_pull is None:
+                errs.append('gnomeregan: no pull row for the Mobile Alert System 7849 (it joins pull group 8 at the wall)')
+            else:
+                k = leg3.index(patrol_pull)
+                stand = leg3[k - 1] if k else None
+                if stand is None or stand['kind'] != 'move':
+                    errs.append('gnomeregan: the 7849 pull has no stand row right before it')
+                elif not (int(patrol_pull['flags']) & 8192):
+                    errs.append('gnomeregan: the 7849 pull is not a stand pull (flag 8192)')
+                if k != leg3.index(wall[0]) - 3:
+                    errs.append('gnomeregan: the 7849 pull is not right before the rest-to-full row and pull '
+                                'group 7\'s stand')
+                if k < 1 or leg3[k - 1]['kind'] != 'move':
+                    errs.append('gnomeregan: the 7849 pull has no move row right before it')
+                elif leg3[k + 1]['kind'] != 'rest' or leg3[k + 1]['comment'] != 'rest to the full lines before the wall':
+                    errs.append('gnomeregan: the 7849 pull does not come right before the rest-to-full row')
+                if stand is not None and stand['kind'] == 'move':
+                    wall_units = [q for t in wall for q in pack[wall.index(t)]]
+                    if min(math.dist(pos(stand), q) for q in wall_units) < 30.0:
+                        errs.append('gnomeregan: the 7849 stand is within 30 yd of a wall pack')
+                    path = paths.get(800301440, [])
+                    if not path:
+                        errs.append('gnomeregan: the 7849 patrol path 800301440 is gone from the path list')
+                    elif max(math.dist(pos(patrol_pull), q) for q in path) > float(patrol_pull['radius']) + 30.0:
+                        errs.append('gnomeregan: the 7849 pull radius does not keep its whole loop in the patroller listing')
+                    others = paths.get(800301430, [])
+                    if others and min(math.dist(pos(stand), q) for q in others) < 40.0:
+                        errs.append('gnomeregan: the 7849 stand is within 40 yd of the other wall patrol (800301430)')
+                rows = [u for u in units if (u['leg'], u['seq']) == (patrol_pull['leg'], patrol_pull['seq'])]
+                if len(rows) != 1 or rows[0]['role'] != 'patrol' or int(rows[0]['entry']) != 7849:
+                    errs.append('gnomeregan: the 7849 pull does not have exactly one patrol unit row')
+                elif patrol and math.dist(pos(rows[0]), pos(patrol[0])) > 0.1:
+                    errs.append('gnomeregan: the 7849 patrol unit row is not on its spawn')
+            # live run 2026-12-04: a 6232 of pull group 10's pack (16.5 yd from pull group 11's centre, 10.9 yd
+            # from its stand) was left alive and joined pull group 11 as a second pack. The wait_clear row right
+            # after pull group 10 holds the party until it is dead; pull group 11's own pack stays outside 12 yd.
+            j10 = leg3.index(wall[3])
+            row = leg3[j10 + 1] if j10 + 1 < len(leg3) else None
+            if row is None or row['kind'] != 'wait_clear':
+                errs.append('gnomeregan: no wait_clear row right after pull group 10')
+            elif pos(row) != pos(wall[3]) or float(row['radius']) != 12.0:
+                errs.append('gnomeregan: the wait_clear after pull group 10 is not at its pack centre with 12 yd')
+            elif min(math.dist(pos(row), q) for q in pack[4]) <= 12.0:
+                errs.append('gnomeregan: the wait_clear after pull group 10 reaches pull group 11\'s own pack')
+            # live runs 2026-12-06 (#919, 881e): the run stopped at pull group 9 (step 159), three death rounds in both
+            # tries, the deaths 100+ yd from the stand where the party started. From the stand at -774 572 the pack's
+            # nearest 6212 stood 23.0 yd off and the Dark Iron Agent that walks path 800303410 stood 23.3 yd off at the
+            # nearest point of its loop: 12.8 yd BELOW the stand's floor (z -303.8), 247 yd by the mesh (forever
+            # path-check, map 90: stand -> its waypoint at -755.2 575.8 -303.8), so the party sees it but never meets
+            # it the way it walks. The stand moves to the west edge of the ramp, 17.6 yd from the pack's nearest 6212 and
+            # 23.9 yd from that loop; the pack is the nearest 6212 by more than 5 yd, on the pack's own floor.
+            # Mesh facts of the new stand (-775.8 578.0 -290.43, forever path-check map 90, every hop one straight
+            # complete path): from pull group 8's stand 42.6 yd, to the pack's nearest 6212 17.5 yd, to pull group 10's
+            # stand 29.2 yd.
+            stand9 = leg3[leg3.index(wall[2]) - 1]
+            pack9 = pack[2]
+            if not pack9:
+                errs.append('gnomeregan: pull group 9 has no pack unit rows')
+            else:
+                if any(abs(float(stand9['z']) - q[2]) > 3.0 for q in pack9):
+                    errs.append('gnomeregan: pull group 9\'s stand is not on its pack\'s floor (z within 3 yd)')
+                near9 = min(math.dist(pos(stand9), q) for q in pack9)
+                rival = []
+                for sp in by_entry.get(6212, []):
+                    q = (sp['x'], sp['y'], sp['z'])
+                    if q in pack9:
+                        continue
+                    loop = paths.get(sp['path'], []) if sp['path'] else []
+                    if loop:
+                        # a patroller: the nearest point of its loop (sampled every ~1 yd)
+                        for a, b in zip(loop, loop[1:] + loop[:1]):
+                            n = max(1, int(math.dist(a, b)))
+                            rival.append((min(math.dist(pos(stand9), tuple(a[i] + (b[i] - a[i]) * t / n for i in range(3)))
+                                              for t in range(n + 1)), sp['guid']))
+                if not rival:
+                    errs.append('gnomeregan: the 6212 patrol loops of the wall are gone from the path list')
+                elif min(rival)[0] - near9 < 5.0:
+                    errs.append('gnomeregan: pull group 9\'s stand is %.1f yd from its pack and %.1f yd from the loop of '
+                                'the 6212 patrol (spawn %d): the patrol must be 5 yd farther than the pack'
+                                % (near9, min(rival)[0], min(rival)[1]))
+            # Dark Iron Land Mine 8035 is summoned by the 6212 in combat (no spawn on the map): no row names it.
+            if any(str(t['entries']).split(',').count('8035') or int(t['entry']) == 8035 for t in steps.values()
+                   if t['kind'] in ('pull', 'boss')) or any(int(u['entry']) == 8035 for u in units):
+                errs.append('gnomeregan: a row names the Dark Iron Land Mine 8035, which the 6212 summons in combat')
+    if plan['plan'] == 'kroldok_stronghold':
+        # The map 3039 mesh check (plan-check --forever on the map's tiles, 12-13): leg 0 pull group 4 (the 258042
+        # pack) is the group the plan gives no approach point, and the stand the run derives for it
+        # (-7532.1 -3747.0 142.0) stands 2.6 yd under the map's floor. Its floor is cut off from the party's spot by a
+        # mesh gap, so the run's walk answers partial and stops. The move row before the pull is the nearest floor
+        # point the walk completes from where the party stands (5.5 yd out); it stays in the tank's shot of the pack
+        # and clear of every pack not cleared yet.
+        pull = next((t for t in steps.values() if t['leg'] == 0 and t['kind'] == 'pull'
+                     and str(t['comment']) == 'pull group 4'), None)
+        stand = steps.get((0, pull['seq'] - 1)) if pull else None
+        if pull is None:
+            errs.append('kroldok_stronghold: leg 0 pull group 4 is gone')
+        elif stand is None or stand['kind'] != 'move':
+            errs.append('kroldok_stronghold: leg 0 pull group 4 has no approach move right before it')
+        else:
+            pt = (float(stand['x']), float(stand['y']), float(stand['z']))
+            if not (abs(pt[0] + 7526.7056) < 0.01 and abs(pt[1] + 3746.284) < 0.01 and abs(pt[2] - 143.957) < 0.01):
+                errs.append('kroldok_stronghold: the pull group 4 approach is not the mesh-checked point '
+                            '-7526.7056 -3746.284 143.957')
+            own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units
+                   if (u['leg'], u['seq']) == (0, pull['seq'])]
+            later = [(float(u['x']), float(u['y']), float(u['z'])) for u in units
+                     if (u['leg'], u['seq']) > (0, pull['seq'])]
+            if not own:
+                errs.append('kroldok_stronghold: leg 0 pull group 4 has no pack unit rows')
+            else:
+                near = min(math.dist(pt, q) for q in own)
+                if not 15.0 <= near <= 30.0:
+                    errs.append('kroldok_stronghold: the pull group 4 approach stands %.1f yd from its pack '
+                                '(15-30 yd: the tank\'s shot)' % near)
+            if later and min(math.dist(pt, q) for q in later) < 25.0:
+                errs.append('kroldok_stronghold: the pull group 4 approach stands within 25 yd of a pack not '
+                            'cleared yet')
+            errs.extend('kroldok_stronghold: clearance: %s' % e for e in PC.clearance_errors(
+                steps, units, int(plan['map']), scope=PC.scope_rows((0, pull['seq'] - 1, pull['seq']))))
     if plan['plan'] == 'razorfen_kraul':
         # The z 80 platform pack (pull group 10) is pulled from the plan's own platform stand: the 'pull group 20
         # approach' move at 2110.0 1600.0 82.1, 6.2 yd from the row's point and 1.4 yd above the pack's floor, which
@@ -12060,7 +12326,6 @@ def test_applied_input_is_limited_to_its_plan():
     return []
 
 
-
 # ---------------------------------------------------------------------------------------------------- Stratholme undead side (#1017)
 # The first live run (dev bb2c6df52, level-60 party of 5) stopped at step 96 of 209: a wipe loop at the street's pack cluster (steps 13-15),
 # a 12-unit crowd at step 19, a wipe at the east hall's entry (the pack of old leg 3 row 18 stood in the walk of old leg 1 rows 41-45), and a move
@@ -19408,6 +19673,298 @@ def dmw_clearance_errors(steps, units):
             errors.append(f'leg 2 has no stand pull at the pack {px} {py} (the walk west passed through it)')
     return errors
 
+KROLDOK_LEG2_UPPER_ROUTE = '2026_12_14_49_tortoisebots_plan_kroldok_stronghold_leg2_upper_route.sql'
+KROLDOK_LEG2_APPROACH = (-7300.0, -3982.0, 263.79)
+
+
+def test_kroldok_leg2_upper_route():
+    """kroldok-first1-0227 (2026-12-14, level 45, the plan's first live run): the upper-floor walk to pull group 4.
+
+    Leg 2 seq 5 stood at -7312.3 -3995.0 264.5, 16.8 yd from 258100 of the pack of seq 6 (inside its reach): the run's
+    approach hops could not walk the mesh route up (it leaves for the leg 1 floor first) and the run stopped at global step
+    33 of 83. The approach is now -7300 -3982 263.79, 29.4 yd from 258100 and 41.8 yd from Nar'gurk, and the walk to it is
+    31 move rows at map 3039's mesh route corners (each hop a complete path-check, 1045.9 yd). The route passes the camps
+    of pull groups 8 and 10, so those pulls go before the route row nearest their camp. Every other row is the 61 file's."""
+    path = os.path.join(ROOT, 'sql', 'world', KROLDOK_LEG2_UPPER_ROUTE)
+    if not os.path.exists(path):
+        return [f'{KROLDOK_LEG2_UPPER_ROUTE} is missing']
+    errors = []
+    final_steps, final_units = final_plan('kroldok_stronghold')
+    base_steps, base_units = final_plan('kroldok_stronghold', skip='leg2_upper_route')
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    pulls = {}
+    for k, s in final_steps.items():
+        if s['kind'] != 'pull':
+            continue
+        m = re.match(r'pull group (\d+)(;|$)', str(s['comment']))
+        if m:
+            pulls[(k[0], int(m.group(1)))] = s
+    g4 = pulls.get((2, 4))
+    if g4 is None:
+        return ['kroldok_stronghold: leg 2 pull group 4 is gone']
+    g4_key = (2, g4['seq'])
+
+    # 1. The approach: P, 28-32 yd from its own pack, 32+ yd from every later row on its storey.
+    approach = final_steps.get((2, g4['seq'] - 1))
+    if approach is None or approach['kind'] != 'move':
+        errors.append('kroldok_stronghold: leg 2 pull group 4 has no approach move right before it')
+    else:
+        at = pos(approach)
+        if math.dist(at, KROLDOK_LEG2_APPROACH) > 0.01:
+            errors.append(f'kroldok_stronghold: the pull group 4 approach is not the mesh floor point '
+                          f'{KROLDOK_LEG2_APPROACH[0]:.0f} {KROLDOK_LEG2_APPROACH[1]:.0f} {KROLDOK_LEG2_APPROACH[2]:.2f}')
+        own = [pos(u) for u in final_units if (int(u['leg']), int(u['seq'])) == g4_key]
+        if not own:
+            errors.append('kroldok_stronghold: leg 2 pull group 4 has no pack unit rows')
+        else:
+            near = min(math.dist(at, q) for q in own)
+            if not 28.0 <= near <= 32.0:
+                errors.append(f'kroldok_stronghold: the pull group 4 approach stands {near:.1f} yd from 258100 '
+                              f'(28-32 yd: outside its reach + 8 yd, inside the 30 yd shot)')
+        later = [pos(u) for u in final_units if (int(u['leg']), int(u['seq'])) > g4_key]
+        later += [pos(s) for k, s in final_steps.items() if k > g4_key and s['kind'] == 'boss']
+        close = [q for q in later if abs(at[2] - q[2]) <= 12.0 and math.dist(at, q) < 32.0]
+        if close:
+            errors.append(f'kroldok_stronghold: the pull group 4 approach stands {min(math.dist(at, q) for q in close):.1f} '
+                          f'yd from a later row on its storey (min 32)')
+
+    # 2. The route rows: in order between pull group 3 and P, hops <= 40 yd, rows 25+ yd from every later pack on their storey.
+    route = [(k, s) for k, s in sorted(final_steps.items())
+             if k[0] == 2 and 5 <= k[1] < g4['seq'] and s['kind'] == 'move']
+    if len(route) < 2:
+        errors.append('kroldok_stronghold: the leg 2 upper route move rows are gone')
+    moves = [(k, pos(s)) for k, s in route]
+    for (ka, a), (kb, b) in zip(moves, moves[1:]):
+        if math.dist(a, b) > 40.0:
+            errors.append(f'kroldok_stronghold: the leg 2 upper route hops {math.dist(a, b):.1f} yd from {ka} to {kb} '
+                          f'(max 40)')
+    for k, s in route:
+        if s['kind'] != 'move':
+            continue
+        at = pos(s)
+        near = min((math.dist(at, pos(u)) for u in final_units
+                    if (int(u['leg']), int(u['seq'])) > k and abs(float(u['z']) - at[2]) <= 12.0), default=None)
+        if near is not None and near < 25.0:
+            errors.append(f'kroldok_stronghold: leg 2 upper route row {k} stands {near:.1f} yd from a pack not cleared '
+                          f'yet (min 25)')
+
+    # 3. Every other row is the 61 file's row (its seq only moves).
+    def free(k):
+        return not (k[0] == 2 and k[1] >= 5)
+
+    for k, s in base_steps.items():
+        if free(k) and final_steps.get(k) != s:
+            errors.append(f'kroldok_stronghold: step {k} is not the 61 file\'s row')
+    if [dict(u) for u in base_units if free((int(u['leg']), int(u['seq'])))] != \
+            [dict(u) for u in final_units if free((int(u['leg']), int(u['seq'])))]:
+        errors.append('kroldok_stronghold: a unit row outside leg 2 seq 5+ changed')
+
+    def ident(r, drop=('seq', 'plan')):
+        return tuple((c, str(v)) for c, v in sorted(r.items()) if c not in drop)
+
+    moved = {(2, 10), (2, 12)}
+    available = [(k, s) for k, s in final_steps.items() if k[0] == 2 and k[1] >= 5]
+    taken = set()
+    for k, s in base_steps.items():
+        if k[0] != 2 or k[1] < 6:
+            continue
+        drop = ('seq', 'plan', 'comment') if k in moved else ('seq', 'plan')
+        same = [(kk, ss) for kk, ss in available if kk not in taken and ident(ss, drop) == ident(s, drop)]
+        if len(same) != 1:
+            errors.append(f'kroldok_stronghold: the 61 file\'s leg 2 row {k} is not carried over once')
+        else:
+            taken.add(same[0][0])
+    if any(s['kind'] == 'move' and math.dist(pos(s), (-7312.287, -3995.009, 264.499)) <= 0.01
+           for s in final_steps.values()):
+        errors.append('kroldok_stronghold: the old pull group 4 approach -7312.3 -3995.0 is still a row')
+
+    # 4. The changed rows add no clearance error over the plan before the migration.
+    last = max(k[1] for k in final_steps if k[0] == 2)
+    new_errors = PC.clearance_errors(final_steps, final_units, EXPECTED_MAPS['kroldok_stronghold'],
+                                     scope=PC.scope_rows((2, 5, last)))
+    errors.extend(f'kroldok_stronghold: clearance: {e}' for e in new_errors)
+
+    # 5. The header states the counts of the plan before the leg 4 upper route (later migrations change the totals), and
+    # applied to the plan before the migration it gives the plan after it.
+    settled_steps, settled_units = final_plan('kroldok_stronghold', skip='leg4_upper_route')
+    want = (len({k[0] for k in settled_steps}), len(settled_steps),
+            sum(1 for s in settled_steps.values() if s['kind'] == 'pull'), len(settled_units))
+    counts = header_counts(path, 'kroldok_stronghold')
+    if counts != want:
+        errors.append(f"the header counts {counts} are not the plan's {want} before the leg 4 upper route")
+    if counts != (6, 115, 63, 146):
+        errors.append(f'the plan before the leg 4 upper route is {counts}, not (6, 115, 63, 146)')
+    text = open(path, encoding='utf-8').read()
+    rows, units = apply_migration(base_steps, list(base_units), text, 'kroldok_stronghold')
+    again, again_units = apply_migration(rows, list(units), text, 'kroldok_stronghold')
+    if again != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        errors.append('the migration is not idempotent: a second run writes other rows')
+    if rows != final_steps or sorted(map(str, units)) != sorted(map(str, final_units)):
+        errors.append('applied to the plan before it, the migration does not give the final plan')
+    return errors
+
+
+KROLDOK_LEG4_UPPER_ROUTE = '2026_12_14_60_tortoisebots_plan_kroldok_stronghold_leg4_upper_route.sql'
+KROLDOK_LEG4_APPROACH = (-7140.78, -4462.35, 243.75)
+
+
+def test_kroldok_leg4_upper_route():
+    """kroldok-r2a-0625 (2026-12-14, level 45, steps 28-end): the walked route up to Bossman Toof's floor.
+
+    Leg 4 seq 0 was the move 'to' at -7171.6 -4451.2 244.6, the plan's own first point and exactly on 257888 of the pack
+    of seq 1, so the run held it, refused the teleport and after one resume refused to walk into the pack: it stopped at
+    global step 92 of 114. The approach is now -7140.8 -4462.4 243.75, 28.3 yd from the pack's nearest unit (outside its
+    reach + 8 yd) and 33.1 yd from Bossman Toof's row, and the walk to it from leg 3's boss is 19 move rows at map
+    3039's mesh route corners (584.4 yd; every hop a complete path-check, each row 25+ yd from every pack not cleared
+    yet). The route passes the camps of leg 4 pull group 9 and leg 5 pull group 0: those pulls go right before the route
+    row nearest their camp with their own stand, radius, entries and unit rows, and leg 5's rows after its 'to' point are
+    written again shifted by -1. Every other row is the plan's before this migration."""
+    path = os.path.join(ROOT, 'sql', 'world', KROLDOK_LEG4_UPPER_ROUTE)
+    if not os.path.exists(path):
+        return [f'{KROLDOK_LEG4_UPPER_ROUTE} is missing']
+    errors = []
+    final_steps, final_units = final_plan('kroldok_stronghold')
+    base_steps, base_units = final_plan('kroldok_stronghold', skip='leg4_upper_route')
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    pulls = {}
+    for k, s in final_steps.items():
+        if s['kind'] != 'pull':
+            continue
+        m = re.match(r'pull group (\d+)(;|$)', str(s['comment']))
+        if m:
+            pulls[(k[0], int(m.group(1)))] = s
+    g0 = pulls.get((4, 0))
+    if g0 is None:
+        return ['kroldok_stronghold: leg 4 pull group 0 is gone']
+    g0_key = (4, g0['seq'])
+
+    # 1. P4: the leg 4 'to' point right before pull group 0, 28-32 yd from its own pack and clear of every later row.
+    approach = final_steps.get((4, g0['seq'] - 1))
+    if approach is None or approach['kind'] != 'move':
+        errors.append('kroldok_stronghold: leg 4 pull group 0 has no approach move right before it')
+    else:
+        at = pos(approach)
+        if math.dist(at, KROLDOK_LEG4_APPROACH) > 0.01:
+            errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach is not the mesh floor point '
+                          f'{KROLDOK_LEG4_APPROACH[0]:.0f} {KROLDOK_LEG4_APPROACH[1]:.0f} {KROLDOK_LEG4_APPROACH[2]:.2f}')
+        own = [pos(u) for u in final_units if (int(u['leg']), int(u['seq'])) == g0_key]
+        if not own:
+            errors.append('kroldok_stronghold: leg 4 pull group 0 has no pack unit rows')
+        else:
+            near = min(math.dist(at, q) for q in own)
+            if not 28.0 <= near <= 32.0:
+                errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach stands {near:.1f} yd from its '
+                              f'nearest unit (28-32 yd: outside its reach + 8 yd, inside the tank\'s shot)')
+        boss = next((pos(s) for k, s in final_steps.items() if k[0] == 4 and s['kind'] == 'boss'), None)
+        if boss is None:
+            errors.append('kroldok_stronghold: leg 4 has no boss row')
+        elif math.dist(at, boss) < 28.0:
+            errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach stands {math.dist(at, boss):.1f} yd '
+                          f'from Bossman Toof\'s row (min 28)')
+        later = [pos(u) for u in final_units if (int(u['leg']), int(u['seq'])) > g0_key]
+        later += [pos(s) for k, s in final_steps.items() if k > g0_key and s['kind'] == 'boss']
+        close = [q for q in later if abs(at[2] - q[2]) <= 12.0 and math.dist(at, q) < 32.0]
+        if close:
+            errors.append(f'kroldok_stronghold: the leg 4 pull group 0 approach stands {min(math.dist(at, q) for q in close):.1f} '
+                          f'yd from a later row on its storey (min 32)')
+
+    # 2. The route rows: in order after leg 3's boss and before P4, hops <= 40 yd, each 25+ yd from every later pack.
+    if approach is not None:
+        prev = final_steps[max(k for k in final_steps if k[0] == 3)]
+        route = [(k, s) for k, s in sorted(final_steps.items()) if k[0] == 4 and k[1] < approach['seq']]
+        route = [(k, s) for k, s in route if s['kind'] == 'move']
+        if len(route) < 2:
+            errors.append('kroldok_stronghold: the leg 4 upper route move rows are gone')
+        for k, s in route:
+            hop = math.dist(pos(prev), pos(s))
+            if hop > 40.0:
+                errors.append(f'kroldok_stronghold: the leg 4 upper route hops {hop:.1f} yd into {k} (max 40)')
+            prev = s
+        for k, s in route:
+            at = pos(s)
+            near = min((math.dist(at, pos(u)) for u in final_units if (int(u['leg']), int(u['seq'])) > k
+                        and abs(float(u['z']) - at[2]) <= 12.0), default=None)
+            near_boss = min((math.dist(at, pos(b)) for kk, b in final_steps.items() if kk > k and b['kind'] == 'boss'
+                             and abs(float(b['z']) - at[2]) <= 12.0), default=None)
+            found = [d for d in (near, near_boss) if d is not None]
+            if found and min(found) < 25.0:
+                errors.append(f'kroldok_stronghold: leg 4 upper route row {k} stands {min(found):.1f} yd from a pack '
+                              f'not cleared yet (min 25)')
+
+    # 3. Every other row is the plan's before the migration: legs 0-3 and leg 5's 'to' unchanged, leg 5 after it
+    # shifted by -1, the two pulled packs moved with their own row, and leg 4's other rows carried over once.
+    for k, s in base_steps.items():
+        if k[0] < 4 or k == (5, 0):
+            if final_steps.get(k) != s:
+                errors.append(f'kroldok_stronghold: step {k} is not the plan\'s row')
+    for seq in range(2, 7):
+        if final_steps.get((5, seq - 1)) != dict(base_steps[(5, seq)], seq=seq - 1):
+            errors.append(f'kroldok_stronghold: leg 5 row {seq} is not carried over at {seq - 1}')
+
+    def ident(r, drop=('seq', 'plan')):
+        return tuple((c, str(v)) for c, v in sorted(r.items()) if c not in drop)
+
+    for (leg, seq), comment in (((4, 14), 'cleared on the way up: leg 4 pull group 9'),
+                                ((5, 1), 'cleared on the way up: leg 5 pull group 0')):
+        src = base_steps[(leg, seq)]
+        same = [k for k, s in final_steps.items() if s['comment'] == comment
+                and ident(s, ('seq', 'plan', 'leg', 'comment')) == ident(src, ('seq', 'plan', 'leg', 'comment'))]
+        if len(same) != 1:
+            errors.append(f'kroldok_stronghold: the plan\'s pull row {leg}/{seq} is not moved once with its stand, '
+                          f'radius and entries')
+    if any(s['kind'] == 'move' and math.dist(pos(s), (-7171.59, -4451.16, 244.64)) <= 0.01
+           for s in final_steps.values()):
+        errors.append('kroldok_stronghold: the old leg 4 to point -7171.6 -4451.2 is still a row')
+    for k, s in base_steps.items():
+        if k[0] != 4 or k[1] in (0, 14):
+            continue
+        same = [kk for kk, ss in final_steps.items() if ident(ss) == ident(s)]
+        if len(same) != 1:
+            errors.append(f'kroldok_stronghold: the plan\'s leg 4 row {k} is not carried over once')
+    if sorted(map(str, [u for u in base_units if int(u['leg']) < 4])) != \
+            sorted(map(str, [u for u in final_units if int(u['leg']) < 4])):
+        errors.append('kroldok_stronghold: a unit row outside leg 4 changed')
+
+    def unit_ident(u):
+        return tuple((c, str(v)) for c, v in sorted(u.items()) if c not in ('plan', 'leg', 'seq', 'idx'))
+
+    if sorted(unit_ident(u) for u in base_units if int(u['leg']) in (4, 5)) != \
+            sorted(unit_ident(u) for u in final_units if int(u['leg']) in (4, 5)):
+        errors.append('kroldok_stronghold: a leg 4/5 unit row changed beyond its leg and seq')
+
+    # 4. The changed rows add no clearance error over the plan before the migration.
+    new_errors = PC.clearance_errors(final_steps, final_units, EXPECTED_MAPS['kroldok_stronghold'],
+                                     scope=PC.scope_rows(4, 5))
+    old_errors = PC.clearance_errors(base_steps, base_units, EXPECTED_MAPS['kroldok_stronghold'],
+                                     scope=PC.scope_rows(4, 5))
+    errors.extend(f'kroldok_stronghold: clearance: {e}' for e in new_errors if e not in old_errors)
+
+    # 5. Bossman Toof's boss row stays the leg's last row, and the header states the final plan's counts.
+    last = max(k[1] for k in final_steps if k[0] == 4)
+    if final_steps[(4, last)]['kind'] != 'boss':
+        errors.append(f'kroldok_stronghold: leg 4 seq {last} is not the boss row')
+    want = (len({k[0] for k in final_steps}), len(final_steps),
+            sum(1 for s in final_steps.values() if s['kind'] == 'pull'), len(final_units))
+    counts = header_counts(path, 'kroldok_stronghold')
+    if counts != want:
+        errors.append(f"the header counts {counts} are not the final plan's {want}")
+    if counts != (6, 134, 63, 146):
+        errors.append(f'the final plan is {counts}, not (6, 134, 63, 146)')
+    text = open(path, encoding='utf-8').read()
+    rows, units = apply_migration(base_steps, list(base_units), text, 'kroldok_stronghold')
+    again, again_units = apply_migration(rows, list(units), text, 'kroldok_stronghold')
+    if again != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        errors.append('the migration is not idempotent: a second run writes other rows')
+    if rows != final_steps or sorted(map(str, units)) != sorted(map(str, final_units)):
+        errors.append('applied to the plan before it, the migration does not give the final plan')
+    return errors
+
 
 def main():
     test_reanchor_rules()
@@ -19976,6 +20533,16 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_group46_stand_lasher_reach()
     print('dire_maul_east group 46 stand, lasher reach:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_kroldok_leg2_upper_route()
+    print('kroldok_stronghold leg 2 upper route:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_kroldok_leg4_upper_route()
+    print('kroldok_stronghold leg 4 upper route:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

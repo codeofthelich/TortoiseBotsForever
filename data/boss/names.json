@@ -745,8 +745,7 @@
       "castMs": 0
     },
     "17631": {
-      "name": "Wail of Souls",
-      "castMs": 0
+      "name": "Wail of Souls"
     },
     "17831": {
       "name": "Call of the Grave",
@@ -2525,7 +2524,7 @@
       "castMs": 0
     },
     "51224": {
-      "name": "Knight\u2019s Glory",
+      "name": "Knight’s Glory",
       "castMs": 0
     },
     "51225": {
@@ -2545,7 +2544,7 @@
       "castMs": 0
     },
     "51229": {
-      "name": "King\u2019s Fury",
+      "name": "King’s Fury",
       "castMs": 0
     },
     "51230": {
@@ -2904,16 +2903,8 @@
       "name": "Veil of Shadow",
       "castMs": 0
     },
-    "17831": {
-      "name": "Call of the Grave",
-      "castMs": 0
-    },
     "18099": {
       "name": "Chill Nova",
-      "castMs": 0
-    },
-    "18100": {
-      "name": "Frost Armor",
       "castMs": 0
     },
     "18103": {
@@ -2983,10 +2974,6 @@
       "name": "Curse of Weakness",
       "castMs": 0
     },
-    "12096": {
-      "name": "Fear",
-      "castMs": 0
-    },
     "12889": {
       "name": "Curse of Tongues",
       "castMs": 0
@@ -2997,10 +2984,6 @@
     },
     "15790": {
       "name": "Arcane Missiles",
-      "castMs": 0
-    },
-    "16799": {
-      "name": "Frostbolt",
       "castMs": 0
     },
     "17307": {
@@ -3318,10 +3301,6 @@
       "name": "Cowering Roar",
       "castMs": 0
     },
-    "17234": {
-      "name": "Shadow Shock",
-      "castMs": 0
-    },
     "20717": {
       "name": "Sand Breath",
       "castMs": 0
@@ -3459,10 +3438,6 @@
     },
     "8292": {
       "name": "Chain Bolt",
-      "castMs": 0
-    },
-    "8374": {
-      "name": "Arcing Smash",
       "castMs": 0
     },
     "9143": {
@@ -3613,10 +3588,6 @@
       "castMs": 0,
       "name": "Flash Bomb"
     },
-    "7645": {
-      "name": "Dominate Mind",
-      "castMs": 0
-    },
     "7948": {
       "name": "Wild Regeneration",
       "castMs": 0
@@ -3639,10 +3610,6 @@
     },
     "13745": {
       "name": "Arcane Explosion",
-      "castMs": 0
-    },
-    "13748": {
-      "name": "Arcane Bolt",
       "castMs": 0
     },
     "14145": {
@@ -3845,14 +3812,6 @@
       "name": "Grasping Vines",
       "castMs": 0
     },
-    "22939": {
-      "name": "Summon Mana Bursts",
-      "castMs": 0
-    },
-    "22940": {
-      "name": "Arcane Blast",
-      "castMs": 0
-    },
     "22994": {
       "name": "Entangle",
       "castMs": 0
@@ -3879,10 +3838,6 @@
     },
     "246": {
       "name": "Slow",
-      "castMs": 0
-    },
-    "865": {
-      "name": "Frost Nova",
       "castMs": 0
     },
     "8435": {
@@ -3979,10 +3934,6 @@
     },
     "14907": {
       "name": "Frost Nova",
-      "castMs": 0
-    },
-    "15043": {
-      "name": "Frostbolt",
       "castMs": 0
     },
     "2484": {
@@ -4160,9 +4111,6 @@
     "15859": {
       "name": "Dominate Mind"
     },
-    "17631": {
-      "name": "Wail of Souls"
-    },
     "18270": {
       "name": "Dark Plague"
     },
@@ -4288,10 +4236,6 @@
     },
     "7357": {
       "name": "Poisonous Stab",
-      "castMs": 0
-    },
-    "8264": {
-      "name": "Lava Spout Totem",
       "castMs": 0
     },
     "8401": {
@@ -4772,6 +4716,50 @@
     },
     "22167": {
       "name": "Heal",
+      "castMs": 0
+    },
+    "11428": {
+      "name": "Knockdown",
+      "castMs": 0
+    },
+    "1280011": {
+      "name": "Rending Whirl",
+      "castMs": 0
+    },
+    "1282076": {
+      "name": "Command: Kill!",
+      "castMs": 0
+    },
+    "1280356": {
+      "name": "Shadow Bolt Volley",
+      "castMs": 0
+    },
+    "1280259": {
+      "name": "Convert",
+      "castMs": 0
+    },
+    "16244": {
+      "name": "Demoralizing Shout",
+      "castMs": 0
+    },
+    "1282397": {
+      "name": "Crushing Slam",
+      "castMs": 0
+    },
+    "1282386": {
+      "name": "Mugg's Fury",
+      "castMs": 0
+    },
+    "1282393": {
+      "name": "Set of Maces",
+      "castMs": 0
+    },
+    "1282394": {
+      "name": "Set of Mauls",
+      "castMs": 0
+    },
+    "1284435": {
+      "name": "Enrage",
       "castMs": 0
     }
   },
@@ -6279,9 +6267,6 @@
     "11467": {
       "name": "Tsu'zee"
     },
-    "11484": {
-      "name": "Residual Monstrosity"
-    },
     "11486": {
       "name": "Prince Tortheldrin"
     },
@@ -6350,9 +6335,6 @@
     },
     "14396": {
       "name": "Eye of Immol'thar"
-    },
-    "14397": {
-      "name": "Mana Burst"
     },
     "14502": {
       "name": "Xorothian Dreadsteed"
@@ -6681,9 +6663,6 @@
     "9637": {
       "name": "Scorching Totem"
     },
-    "6017": {
-      "name": "Lava Spout Totem"
-    },
     "62067": {
       "name": "Web Master Torkon"
     },
@@ -6902,6 +6881,36 @@
     },
     "11324": {
       "name": "Searing Blade Warlock"
+    },
+    "258966": {
+      "name": "Slavecrusher Grox"
+    },
+    "258972": {
+      "name": "Twilight Commander Zarmok"
+    },
+    "258964": {
+      "name": "Nar'gurk"
+    },
+    "259281": {
+      "name": "War Handler Ashka"
+    },
+    "258968": {
+      "name": "Overlord Mugg"
+    },
+    "264773": {
+      "name": "Bossman Toof"
+    },
+    "259283": {
+      "name": "Snarlfang"
+    },
+    "259285": {
+      "name": "Terrorhowl"
+    },
+    "257888": {
+      "name": "Krol'dok Shaman"
+    },
+    "257885": {
+      "name": "Krol'dok Centurion"
     }
   }
 }

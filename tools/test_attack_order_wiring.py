@@ -37,6 +37,8 @@ class AttackOrderWiringTest(unittest.TestCase):
         mine = body(ATTACK, "bool AttackMyTargetAction::Execute(", "\n}\n")
         self.assertIn("Attack(requester, tgt, orderDistance, true)", mine)
         rti = body(ATTACK, "bool AttackRTITargetAction::Execute(", "\n}\n")
+        # A player's attack order may carry the player's own target in the event ("tb order").
+        self.assertIn("Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true)", rti)
         self.assertIn("Attack(requester, rtiTarget, sPlayerbotAIConfig.reactDistance, true)", rti)
         self.assertIn("Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true)", rti)
         for path in ACTIONS.glob("*.cpp"):
