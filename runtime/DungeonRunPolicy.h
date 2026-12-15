@@ -17246,7 +17246,7 @@ inline bool StandPullAwayRegroup(Run& r, const Facts& f, std::uint32_t dt, std::
             currentWalk = false;
             for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
                 for (const UnitFact& u : *list)
-                    if (u.guid == r.standStepOffGuid && Pullable(r, u) && u.stepOffKnown &&
+                    if (u.guid == r.standStepOffGuid && Pullable(r, f, u) && u.stepOffKnown &&
                         u.stepOffX == r.walkX && u.stepOffY == r.walkY && u.stepOffZ == r.walkZ &&
                         ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z) <= kStandPullStepOffYd)
                         currentWalk = true;
@@ -27826,11 +27826,11 @@ inline StandPullAwayOutcome StandPullAwayWait(Run& r, const Facts& f, std::uint3
                     MarkStandPullSpent(r);
                     Pause(r, waiting + " never came back in " +
                         std::to_string(r.standPullEvadeMs / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
-                    return true;
+                    return StandPullAwayOutcome::Other;
                 }
                 // The step was answered: after one evade hold the clear rules decide (a plain pull on resume).
                 r.standPullAwayWhy = why + spentWhy;
-                return false;
+                return StandPullAwayOutcome::None;
             }
             r.standPullAwayWhy = why + ": waiting for it to come back";
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
@@ -27841,7 +27841,7 @@ inline StandPullAwayOutcome StandPullAwayWait(Run& r, const Facts& f, std::uint3
                 std::to_string(known->entry) + " " + GuidArg(known->guid) + " " + state +
                 ": waiting for it to come back, " + std::to_string(r.standPullEvadeMs / 1000) + " of " +
                 std::to_string(kStandPullEvadeWaitMs / 1000) + " s";
-            return true;
+            return StandPullAwayOutcome::Wait;
         }
         // The step answered (or the extra wait ran out): the row's clear rules decide as before.
         r.standPullAwayWhy = why + spentWhy;
@@ -27875,7 +27875,7 @@ inline StandPullAwayOutcome StandPullAwayWait(Run& r, const Facts& f, std::uint3
     u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
     u.hostile = true; // the read's own attackable/evading/stealthed stand: pullableNow held a unit no pull may go out on
     if (StandPullPlainHoldTick(r, f, u))
-        return true; // the plain pull of the known unit reads the way again, like the step's own
+        return StandPullAwayOutcome::Wait; // the plain pull of the known unit reads the way again, like the step's own
     auto const before = r.pulls;
     PullUnit(r, f, u, *order, nullptr, false, dt);
     if (r.state != State::Running)
