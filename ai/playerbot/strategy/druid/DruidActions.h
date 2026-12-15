@@ -143,6 +143,7 @@ namespace ai
 	BUFF_ACTION(CastMarkOfTheWildAction, "mark of the wild");
 	BUFF_PARTY_ACTION(CastMarkOfTheWildOnPartyAction, "mark of the wild");
 	GREATER_BUFF_PARTY_ACTION(CastGiftOfTheWildOnPartyAction, "gift of the wild", "mark of the wild");
+	BUFF_ACTION(CastNaturesSwiftnessAction, "nature's swiftness");
 
 	class CastThornsAction : public CastBuffSpellAction
 	{
@@ -692,7 +693,8 @@ namespace ai
 
             ProwlApproachPoint const point = ProwlApproachStep(MakeProwlApproachFacts(bot, target));
             float z = target->GetPositionZ();
-            bot->UpdateGroundPositionZ(point.x, point.y, z);
+            if (!WorldPosition(target->GetMapId(), point.x, point.y, z).ResolveFloorHeight(target->GetPositionZ(), z))
+                return false;
             return MoveTo(target->GetMapId(), point.x, point.y, z);
         }
 

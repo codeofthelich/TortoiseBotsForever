@@ -85,7 +85,7 @@ static void TestDoorRowsAndTeamFlags()
 static void TestKinds()
 {
     const char* names[] = {"move", "move_direct", "pull", "boss", "loot", "open", "use_item", "wait_object",
-                           "wait_clear", "rest", "ritual", "hold", "gossip"};
+                           "wait_clear", "rest", "ritual", "hold", "gossip", "use_on", "quest"};
     for (const char* name : names)
     {
         PlanStepKind kind = ParsePlanStepKind(name);
@@ -1317,6 +1317,76 @@ static void TestQuestOnlyOkFlag()
     CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::BadParam);
 }
 
+static void TestQuestRow()
+{
+    PlanStep q = Step(7, 27, PlanStepKind::Quest, 891.2f, -197.9f, -43.6f);
+    q.entry = 9503;       // Private Rocknot
+    q.item = 4295;        // Rocknot's Ale
+    q.param = 3;          // three turn-ins open the bar door
+    q.door = 170571;
+    q.objectState = 1;    // active: the bar door stands open
+    q.timeoutS = 180;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::None && q.param == 3 && q.door == 170571);
+    // The team flags are read like the other door rows; any other flag is refused, not ignored.
+    q.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::None);
+    for (std::uint32_t flag : {kPlanFlagDeadNpcIsDone, kPlanFlagSkipUnreachable, kPlanFlagWaitForNpc, kPlanFlagGoneIsDone})
+    {
+        q.flags = flag;
+        CHECK(NormalizePlanStep(q) == PlanStepRefusal::BadParam);
+    }
+    q.flags = 0;
+    // The vendor's three columns stand together, and the count is what one turn-in needs.
+    q.vendor = 9499;
+    q.vendorItem = 11325;
+    q.vendorCount = 6;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::None);
+    q.vendorCount = 0;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::BadParam);
+    q.vendorItem = 0;
+    q.vendor = 0;
+    q.vendorCount = 2;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::BadParam);
+    q.vendorCount = 0;
+    // The object state needs the door, is 0-2, and the wait is capped by the row's timeout only.
+    q.objectState = 0;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::None);
+    q.door = 0;
+    q.objectState = 1;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::BadParam);
+    q.door = 170571;
+    q.objectState = 3;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::BadParam);
+    q.objectState = 1;
+    q.timeoutS = 601;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::BadTimeout);
+    q.timeoutS = 0;
+    CHECK(NormalizePlanStep(q) == PlanStepRefusal::None && q.timeoutS == kPlanDefaultTimeoutS && q.timeoutDefaulted);
+    // The NPC, the quest id and the repeat count are required; a repeat is 1-10.
+    PlanStep bare = q;
+    bare.param = 1;
+    CHECK(NormalizePlanStep(bare) == PlanStepRefusal::None);
+    bare.param = 0;
+    CHECK(NormalizePlanStep(bare) == PlanStepRefusal::BadParam);
+    bare.param = kPlanMaxQuestRepeat + 1;
+    CHECK(NormalizePlanStep(bare) == PlanStepRefusal::BadParam);
+    bare.param = 1;
+    bare.item = 0;
+    CHECK(NormalizePlanStep(bare) == PlanStepRefusal::MissingEntry);
+    bare.item = 4295;
+    bare.entry = 0;
+    CHECK(NormalizePlanStep(bare) == PlanStepRefusal::MissingEntry);
+    // Its columns are refused on every other kind.
+    PlanStep other = Step(7, 28, PlanStepKind::Gossip, 891.2f, -197.9f, -43.6f);
+    other.entry = 9503;
+    other.param = 1;
+    other.vendor = 9499;
+    CHECK(NormalizePlanStep(other) == PlanStepRefusal::BadParam);
+    other.vendor = 0;
+    other.objectState = 1;
+    CHECK(NormalizePlanStep(other) == PlanStepRefusal::BadParam);
+}
+
 int main()
 {
     TestPullRowItemIsTheBodiesCeiling();
@@ -1345,6 +1415,7 @@ int main()
     TestPlanListsFailOnTheirOwn();
     TestInterruptSpells();
     TestKinds();
+    TestQuestRow();
     TestEntries();
     TestNormalize();
     TestRestFullFlag();

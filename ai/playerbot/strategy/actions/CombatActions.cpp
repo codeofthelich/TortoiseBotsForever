@@ -45,8 +45,13 @@ bool SwitchToRangedAction::Execute(Event &event)
         LogHunterRangedEvent(ai, "SwitchToRanged", HunterSwitchWhy(ai, target, true));
         (bot)->AttackStop();
         if (HunterKitState* state = GetHunterKitState(ai))
+        {
             NoteHunterKitSwitch(*state, WorldTimer::getMSTime());
+            ClearHunterLosMeleeFallback(*state);
+        }
         bool const changed = ChangeCombatStrategyAction::Execute(event);
+        if (changed)
+            ResetRangedLosSearch(AI_VALUE(LastMovement&, "last movement").rangedLosSearch);
         // AttackStop clears the core victim and selection, so the AI's current target reads invalid and a pet tank
         // leaves nothing to shoot at. Melee re-arms before its switch; do the same after this one.
         bot->Attack(target, true);

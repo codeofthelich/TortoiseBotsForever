@@ -1,12 +1,14 @@
 
 #include "playerbot/playerbot.h"
 #include "TrainerAction.h"
+#include "Map.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/BudgetValues.h"
 #include "playerbot/policy/gear/SpellRankPolicy.h"
 #include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/policy/town/TownErrandPolicy.h"
+#include "playerbot/policy/travel/TravelInstancePolicy.h"
 #include "../../../../runtime/policy/provision/TradeTrainerPolicy.h"
 
 using namespace ai;
@@ -138,6 +140,15 @@ bool TrainerAction::Iterate(Player* requester, Creature* creature, TrainerSpellA
 bool TrainerAction::Execute(Event& event)
 {
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
+    // A bot following a real player in a dungeon or raid follows its player, never a passing trainer; an explicit
+    // player order (not the engine's rpg action) still runs.
+    if (event.getSource() == "rpg action")
+    {
+        Map* map = bot->GetMap();
+        bool const inInstance = map && (map->IsDungeon() || map->IsRaid());
+        if (ai::TravelSelectionBlockedByInstance(ai->HasRealPlayerMaster(), inInstance))
+            return false;
+    }
     // A player's own order (chat command, `.tb order train`) keeps the trainer's full offer; the automation a
     // passing trainer or an rpg visit runs keeps a pool bot to its AutoProfessions pair.
     visitEnforceProfessionPair = event.GetOwner() == nullptr;
