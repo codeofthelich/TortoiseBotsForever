@@ -8,6 +8,7 @@
   const KINDS = {
     agent: "#ffd257",   // the agent's own character: the one the camera follows
     party: "#5fb3ff",   // its party
+    pet: "#94a3b8",     // pets, totems and guardians belonging to a party member
     hostile: "#ff5f5f", // creatures that fight the party
     neutral: "#9aa4ad", // anything else
   };
@@ -24,7 +25,7 @@
     nature: "#55d078", shadow: "#a864ff", holy: "#ffe875",
   };
   const HP_STOPS = ["#ef4444", "#f5b041", "#4ade80"]; // critical -> warn -> healthy
-  const ROLE_COLORS = { tank: "#e8c46a", heal: "#55d078", dps: "#e5534b" };
+  const ROLE_COLORS = { tank: "#60a5fa", heal: "#4ade80", dps: "#94a3b8" };
   const RAD = Math.PI / 180;
 
   function hexToRgb(h) {
@@ -203,6 +204,8 @@
         id: String(u.id || ""), name: u.name || "?", kind: KINDS[u.kind] ? u.kind : "neutral", color: KINDS[u.kind] || KINDS.neutral,
         class: u.class || "", token: tokenColor(u.kind, u.class), role: u.role || "",
         role_kind: roleKind(u.role, u.class), rank: cleanText(u.rank || "", 16).toLowerCase(),
+        owner: u.owner ? String(u.owner) : "",
+        summon: cleanText(u.summon || (u.kind === "pet" ? "pet" : ""), 16).toLowerCase(),
         x: p.x, y: p.y, z: p.z, hp: +u.hp || 0, max_hp: +u.max_hp || 0, power: +u.power || 0, max_power: +u.max_power || 0,
         power_type: u.power_type || "",
         target: u.target ? String(u.target) : "", cast: castModel(u.cast_info, u.cast), action: u.action || "", dead: !!u.dead,
@@ -357,7 +360,7 @@
     return {
       name: cleanText(f.name || "", 96),
       started_ms: numberOrNull(f.started_ms) || 0,
-      state: ["combat", "wipe", "kill", "idle"].includes(st) ? st : "combat",
+      state: ["combat", "wipe", "kill", "idle", "ended"].includes(st) ? st : "combat",
     };
   }
 
@@ -416,7 +419,7 @@
     frames.sort((x, y) => x.t - y.t);
     return {
       mode: a.mode === "replay" ? "replay" : "live", state: a.state || (a.mode === "replay" ? "live" : ""),
-      reason: a.reason || "", agent: a.agent || "", map: numberOrNull(a.map), at: a.at || "",
+      reason: a.reason || "", agent: a.agent || "", map: numberOrNull(a.map), at: a.at || "", age_ms: numberOrNull(a.age_ms),
       duration: +a.duration || 0, t: +a.t || 0, units: Array.isArray(a.units) ? a.units : [], frames,
       chat: Array.isArray(a.chat) ? a.chat : [], events: Array.isArray(a.events) ? a.events : [], notes: Array.isArray(a.notes) ? a.notes : [],
       meters: a.meters || null, fight: normalizeFight(a.fight), run: normalizeRun(a.run), demo: !!a.demo,
@@ -718,11 +721,38 @@
     return null;
   }
 
-  // Compute auto-frame centroid & camera radius centered on the party, bounded [25, 60] yd.
-  function computeAutoFrame(sceneUnits, offsetFn) {
+  // Compute auto-frame bounding box & camera radius for Fight (party + boss + engaged hostiles) or Party mode.
+  // Excludes a separated observer agent on another floor/wing so bots in combat remain the frame's focus.
+  function computeAutoFrame(sceneUnits, offsetFn, opts) {
     const list = Array.isArray(sceneUnits) ? sceneUnits : [];
-    const party = list.filter((u) => u && (u.kind === "agent" || u.kind === "party"));
-    if (!party.length) return null;
+    const mode = opts && opts.mode === "party" ? "party" : "fight";
+    const allParty = list.filter((u) => u && (u.kind === "agent" || u.kind === "party"));
+    if (!allParty.length) return null;
+    const off = typeof offsetFn === "function" ? offsetFn : () => ({ x: 0, z: 0 });
+    const pureParty = allParty.filter((u) => u.kind === "party");
+    let party = allParty;
+    if (pureParty.length > 0 && allParty.length > pureParty.length) {
+      let spx = 0, spz = 0;
+      const pys = [];
+      for (const u of pureParty) {
+        const o = off(u);
+        spx += (+u.x || 0) + (o ? o.x : 0);
+        spz += (+u.z || 0) + (o ? o.z : 0);
+        pys.push(+u.y || 0);
+      }
+      spx /= pureParty.length;
+      spz /= pureParty.length;
+      pys.sort((a, b) => a - b);
+      const medPy = pys[Math.floor(pys.length * 0.5)];
+      const filtered = allParty.filter((u) => {
+        if (u.kind !== "agent") return true;
+        const o = off(u);
+        const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
+        return Math.abs((+u.y || 0) - medPy) <= 8 && Math.hypot(ux - spx, uz - spz) <= 42;
+      });
+      if (filtered.length) party = filtered;
+    }
+
     const byId = new Map(list.filter((u) => u && u.id != null).map((u) => [String(u.id), u]));
     const partyIds = new Set(party.map((u) => String(u.id)));
     const partyTargets = new Set();
@@ -730,49 +760,67 @@
       const t = resolveTarget(p, list, byId);
       if (t) partyTargets.add(String(t.id));
     }
-    const off = typeof offsetFn === "function" ? offsetFn : () => ({ x: 0, z: 0 });
+
     let px = 0, py = 0, pz = 0;
+    const partyYs = [];
     for (const u of party) {
       const o = off(u);
       px += (+u.x || 0) + (o ? o.x : 0);
       py += (+u.y || 0);
       pz += (+u.z || 0) + (o ? o.z : 0);
+      partyYs.push(+u.y || 0);
     }
     px /= party.length; py /= party.length; pz /= party.length;
+    partyYs.sort((a, b) => a - b);
+    const partyMedY = partyYs[Math.floor(partyYs.length * 0.5)];
 
     const framed = party.slice();
-    let ex = 0, ez = 0, ec = 0;
-    for (const u of list) {
-      if (!u || u.kind !== "hostile" || u.dead) continue;
-      const o = off(u);
-      const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
-      const d = Math.hypot(ux - px, uz - pz);
-      const eng = isHostileEngaged(u, list, byId, partyIds, partyTargets);
-      if ((eng && d <= 28) || d <= 16) {
-        framed.push(u);
-        ex += ux; ez += uz; ec++;
+    if (mode === "fight") {
+      const boss = pickBoss(list);
+      const bossEng = !!(boss && !boss.dead && isHostileEngaged(boss, list, byId, partyIds, partyTargets));
+      for (const u of list) {
+        if (!u || u.kind !== "hostile" || u.dead) continue;
+        const o = off(u);
+        const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
+        const d = Math.hypot(ux - px, uz - pz);
+        const eng = isHostileEngaged(u, list, byId, partyIds, partyTargets);
+        const keepBoss = bossEng && boss && String(u.id) === String(boss.id) && d <= 48;
+        if (keepBoss || (eng && d <= 29) || d <= 16) framed.push(u);
       }
     }
 
-    // Keep the party centred: nudge at most 20% (max 6 yd) toward the engaged pack.
-    let cx = px, cz = pz;
-    if (ec > 0) {
-      const mx = ex / ec, mz = ez / ec;
-      const dx = (mx - px) * 0.22, dz = (mz - pz) * 0.22;
-      const shift = Math.hypot(dx, dz);
-      const lim = shift > 6 ? 6 / shift : 1;
-      cx += dx * lim;
-      cz += dz * lim;
-    }
-
-    let maxD = 4;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    const framedYs = [];
     for (const u of framed) {
       const o = off(u);
-      const d = Math.hypot((+u.x || 0) + (o ? o.x : 0) - cx, (+u.z || 0) + (o ? o.z : 0) - cz);
-      if (d > maxD) maxD = d;
+      const ux = (+u.x || 0) + (o ? o.x : 0), uy = (+u.y || 0), uz = (+u.z || 0) + (o ? o.z : 0);
+      if (ux < minX) minX = ux; if (ux > maxX) maxX = ux;
+      if (uy < minY) minY = uy; if (uy > maxY) maxY = uy;
+      if (uz < minZ) minZ = uz; if (uz > maxZ) maxZ = uz;
+      framedYs.push(uy);
     }
-    const radius = Math.max(25, Math.min(60, (maxD + 2.0) * 1.48 + 5));
-    return { focus: { x: cx, y: py + 1.5, z: cz }, radius, count: framed.length, partyCenter: { x: px, y: py, z: pz } };
+    framedYs.sort((a, b) => a - b);
+    const floorY = partyYs.length ? partyMedY : framedYs[Math.floor(framedYs.length * 0.5)];
+
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const cy = (minY + maxY) * 0.5 + 1.2;
+    const halfX = (maxX - minX) * 0.5 + 2.0;
+    const halfZ = (maxZ - minZ) * 0.5 + 2.0;
+    const halfY = (maxY - minY) * 0.5 + 1.2;
+    const halfExtent = Math.max(5.5, halfX, halfZ);
+    const maxReach = Math.max(halfX, halfZ, halfY);
+    const radius = Math.max(25, Math.min(60, (maxReach + 1.5) * 1.52 + 5));
+    return {
+      focus: { x: cx, y: cy, z: cz },
+      radius,
+      halfExtent,
+      minY,
+      maxY,
+      floorY,
+      count: framed.length,
+      partyCenter: { x: px, y: py, z: pz },
+    };
   }
 
   function isBeastName(name) {
@@ -784,7 +832,15 @@
     if (rawId == null || rawId === "") return "";
     const key = String(rawId);
     const u = unitById && typeof unitById.get === "function" ? unitById.get(key) : null;
-    if (u && u.name) return cleanText(u.name, 32);
+    if (u && u.name) {
+      const nm = cleanText(u.name, 32);
+      if (u.kind === "pet" && u.owner) {
+        const own = unitById && typeof unitById.get === "function" ? unitById.get(String(u.owner)) : null;
+        const ownName = own && own.name ? cleanText(own.name, 20) : (nameCache && nameCache.get ? cleanText(nameCache.get(String(u.owner)) || "", 20) : "");
+        if (ownName) return nm + " (" + ownName + ")";
+      }
+      return nm;
+    }
     if (nameCache && typeof nameCache.get === "function" && nameCache.has(key)) return cleanText(nameCache.get(key), 32);
     if (/^(\d+|0x[0-9a-f]+)$/i.test(key)) {
       if (fallbackPet !== false && (key.length >= 9 || /^0x/i.test(key))) return "pet";
@@ -946,7 +1002,7 @@
       recent.push(ev.amount);
       if (recent.length > 48) recent.shift();
 
-      const isPartySrc = srcU.kind === "agent" || srcU.kind === "party";
+      const isPartySrc = srcU.kind === "agent" || srcU.kind === "party" || srcU.kind === "pet";
       const isPartyDst = dstU.kind === "agent" || dstU.kind === "party";
       const isBossAbility = !isHeal && isPartyDst && srcU.rank === "boss" && ev.spell && !/^melee$/i.test(ev.spell);
 
@@ -1489,6 +1545,7 @@
 
     const fightMs = fightSrc && +fightSrc.fight_ms > 0 ? Math.trunc(+fightSrc.fight_ms) : 0;
     const fightSec = fightMs > 0 ? Math.max(1, fightMs / 1000) : 1;
+    const fightName = cleanText((fightSrc && fightSrc.name) || "", 64);
     const rows = src.filter(Boolean).map((r) => {
       const damage = Math.max(0, +(r.damage != null ? r.damage : r.dmg) || 0);
       const healing = Math.max(0, +(r.healing != null ? r.healing : r.heal) || 0);
@@ -1527,6 +1584,7 @@
     return {
       window_s: Math.max(0, Math.trunc(+(meters && meters.window_s) || 0)),
       fight_ms: fightMs,
+      fightName,
       durationText: fightMs > 0 ? formatMMSS(fightMs / 1000) : "",
       hasFightData: !!(meters && meters.fight && Array.isArray(meters.fight.units) && meters.fight.units.length),
       scope: useFight ? "fight" : "now",
@@ -1854,13 +1912,16 @@
     return { push, sample: sampleAt, clear };
   }
 
-  function feedStatus(mode, ansState, lastFrameMs, nowMs, isDemo, paused) {
+  function feedStatus(mode, ansState, lastFrameMs, nowMs, isDemo, paused, frameAgeMs) {
     if (isDemo) return { kind: paused ? "stale" : "demo", label: paused ? "Demo (Paused)" : "Demo", staleSec: 0 };
     if (mode === "replay") return { kind: paused ? "stale" : "live", label: paused ? "Replay (Paused)" : "Replay", staleSec: 0 };
     if (ansState === "no-serve" || !lastFrameMs) return { kind: "nofeed", label: "No feed", staleSec: 0 };
     if (ansState === "waiting") return { kind: "stale", label: "Waiting", staleSec: 0 };
-    if (nowMs - lastFrameMs > 5000) {
-      const s = Math.max(5, Math.round((nowMs - lastFrameMs) / 1000));
+    const elapsed = Math.max(0, nowMs - lastFrameMs);
+    const baseAge = (Number.isFinite(frameAgeMs) && frameAgeMs >= 0) ? frameAgeMs : 0;
+    const totalAge = elapsed + baseAge;
+    if (totalAge > 5000) {
+      const s = Math.max(5, Math.round(totalAge / 1000));
       return { kind: "stale", label: "Stale " + s + "s", staleSec: s };
     }
     return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live", staleSec: 0 };
@@ -1966,6 +2027,26 @@
           auras: [],
         },
         {
+          id: "u-pet-vw", name: "Torghast", kind: "pet", owner: "u-lock", summon: "pet", class: "warlock",
+          x: base.x - 1.6, y: base.y + 0.6, z: 0, facing: 0.1, hp: 92, max_hp: 100, target: "",
+        },
+        {
+          id: "u-pet-wolf", name: "Timber Wolf", kind: "pet", owner: "u-tank", summon: "pet", class: "hunter",
+          x: base.x + 1.4, y: base.y + 1.5, z: 0, facing: 0.2, hp: 100, max_hp: 100, target: "",
+        },
+        {
+          id: "u-totem-fire", name: "Searing Totem", kind: "pet", owner: "u-heal", summon: "totem", class: "shaman",
+          x: base.x - 0.4, y: base.y + 2.5, z: 0, facing: 0, hp: 100, max_hp: 100,
+        },
+        {
+          id: "u-totem-water", name: "Mana Spring Totem", kind: "pet", owner: "u-heal", summon: "totem", class: "shaman",
+          x: base.x - 1.2, y: base.y + 2.5, z: 0, facing: 0, hp: 100, max_hp: 100,
+        },
+        {
+          id: "u-guardian", name: "Arcane Guardian", kind: "pet", owner: "u-mage", summon: "guardian", class: "mage",
+          x: base.x - 2.6, y: base.y - 1.7, z: 0, facing: -0.2, hp: 96, max_hp: 100,
+        },
+        {
           id: "u-boss", name: "Mutanus the Devourer", kind: "hostile", rank: "boss", level: 62, display_id: 11262,
           x: dungeon ? 8 : 12, y: 0, z: 0, facing: Math.PI,
           hp: 120000, max_hp: 120000, power: 30000, max_power: 30000, power_type: "mana",
@@ -1978,6 +2059,7 @@
         last_fight_ms: 41000,
         units: [],
         fight: {
+          name: "Entry Guard Pack",
           fight_ms: 41000,
           units: [
             { id: "u-mage", name: "Vaelen", class: "mage", role: "dps", damage: 29280, healing: 0, taken: 1420, deaths: 0, dps: 714.1, hps: 0, dmg_spells: [{ spell: "Fireball", school: "fire", amount: 21100, hits: 19, crits: 5 }, { spell: "Fire Blast", school: "fire", amount: 5260, hits: 7, crits: 2 }, { spell: "Ignite", school: "fire", amount: 2920, hits: 14, crits: 0 }], heal_spells: [] },
@@ -2128,6 +2210,29 @@
           ],
         },
         {
+          id: "u-pet-vw", name: "Torghast", kind: "pet", owner: "u-lock", summon: "pet", class: "warlock",
+          x: +(bx - 2.2).toFixed(2), y: +(by - 2.4).toFixed(2), z: 0, facing: bossFacing,
+          hp: 84, max_hp: 100, target: "u-boss", action: killed ? "" : "attack",
+        },
+        {
+          id: "u-pet-wolf", name: "Timber Wolf", kind: "pet", owner: "u-tank", summon: "pet", class: "hunter",
+          x: +(bx - 1.6).toFixed(2), y: +(by + 2.8).toFixed(2), z: 0, facing: faceToward(tankP, bossObj),
+          hp: 91, max_hp: 100, target: "u-boss", action: killed ? "" : "attack",
+        },
+        {
+          id: "u-totem-fire", name: "Searing Totem", kind: "pet", owner: "u-heal", summon: "totem", class: "shaman",
+          x: +(healP.x + 2.2).toFixed(2), y: +(healP.y - 1.2).toFixed(2), z: 0, facing: 0, hp: 100, max_hp: 100,
+        },
+        {
+          id: "u-totem-water", name: "Mana Spring Totem", kind: "pet", owner: "u-heal", summon: "totem", class: "shaman",
+          x: +(healP.x + 1.5).toFixed(2), y: +(healP.y - 2.2).toFixed(2), z: 0, facing: 0, hp: 100, max_hp: 100,
+        },
+        {
+          id: "u-guardian", name: "Arcane Guardian", kind: "pet", owner: "u-mage", summon: "guardian", class: "mage",
+          x: +(mageP.x + 2.0).toFixed(2), y: +(mageP.y + 1.5).toFixed(2), z: 0, facing: faceToward(mageP, bossObj),
+          hp: 88, max_hp: 100, target: mageTarget, action: killed ? "" : "attack",
+        },
+        {
           id: "u-boss", name: "Mutanus the Devourer", kind: "hostile", rank: "boss", level: 62, display_id: 11262,
           x: bx, y: by, z: 0, facing: bossFacing,
           hp: bossHp, max_hp: 120000, power: 24000, max_power: 30000, power_type: "mana",
@@ -2176,6 +2281,9 @@
             events.push({ t: wall + 30, kind: "heal", src: "u-heal", dst: "u-tank", spell: "Greater Heal", spell_id: 2060, amount: tick % 4 === 0 ? 1890 : 1140, crit: tick % 4 === 0, school: "holy" });
           } else {
             events.push({ t: wall + 25, kind: "damage", src: "u-boss", dst: "u-tank", spell: "Melee", spell_id: 0, amount: 540, crit: false, school: "physical" });
+          }
+          if (tick % 5 === 0) {
+            events.push({ t: wall + 35, kind: "damage", src: "u-pet-vw", dst: "u-boss", spell: "Torment", spell_id: 3716, amount: 620, crit: true, school: "shadow" });
           }
         }
         if (tick === 9) events.push({ t: wall + 40, kind: "taunt", src: "u-tank", dst: "u-add1", spell: "Taunt", spell_id: 355 });

@@ -36,6 +36,7 @@
     <span class="v3d-crumb-bar"><i id="crumbFill"></i></span>
   </div>
   <span class="spacer"></span>
+  <button id="followBanner" type="button" class="v3d-follow-banner" title="Click or press Esc to return to Fight framing" hidden></button>
   <span id="status" class="v3d-status"></span>
   <div class="v3d-pop-wrap">
     <button id="viewBtn" type="button" aria-haspopup="true" aria-expanded="false">⚙ View</button>
@@ -47,12 +48,12 @@
           <option value="stone">Stone</option>
         </select>
       </label>
-      <label class="v3d-pop-row"><span>Camera</span>
-        <select id="camera" aria-label="Auto-frame, third person, free fly or top-down">
-          <option value="overlook" selected>Auto-frame</option>
-          <option value="third">Third person</option>
-          <option value="free">Free fly</option>
-          <option value="top">Top-down</option>
+      <label class="v3d-pop-row"><span>Perspective</span>
+        <select id="camera" aria-label="Tactical, Isometric, Over-shoulder or Free camera preset">
+          <option value="tactical">1 · Tactical (80°)</option>
+          <option value="iso" selected>2 · Isometric (55°)</option>
+          <option value="shoulder">3 · Over-shoulder</option>
+          <option value="free">4 · Free orbit</option>
         </select>
       </label>
       <label class="v3d-pop-row"><span>Numbers</span>
@@ -62,13 +63,24 @@
           <option value="off">Off</option>
         </select>
       </label>
+      <div class="v3d-pop-row"><span>Walls</span>
+        <div id="wallsSeg" class="v3d-seg" role="group" aria-label="Walls display mode (hotkey W)">
+          <button type="button" data-walls="cut" title="Cut roofs 6 yd above party (W)">Cut</button>
+          <button type="button" data-walls="solid" title="Opaque full height walls (W)">Solid</button>
+          <button type="button" data-walls="ghost" title="Transparent walls &amp; outlines (W)">Ghost</button>
+          <button type="button" data-walls="floor" title="Walkable stone floor &amp; ledges only (W)">Floor</button>
+        </div>
+      </div>
+      <label id="cutHeightRow" class="v3d-pop-row"><span>Cut <em id="cutHeightVal">6 yd</em></span>
+        <input id="cutHeight" type="range" min="2" max="15" step="0.5" value="6" aria-label="Cut-away ceiling height">
+      </label>
       <div class="v3d-pop-sep"></div>
-      <label class="check"><input id="follow" type="checkbox" checked> Follow party</label>
+      <label class="check"><input id="follow" type="checkbox" checked> Auto-follow framing</label>
       <label class="check"><input id="walk" type="checkbox"> Walkable</label>
       <label class="check"><input id="models" type="checkbox" checked> Models</label>
       <label class="check"><input id="names" type="checkbox" checked> Names</label>
       <div class="v3d-pop-sep"></div>
-      <div class="v3d-pop-meta"><span>Focus: <strong id="target">Party</strong></span><span id="fps">-- FPS</span></div>
+      <div class="v3d-pop-meta"><span>Focus: <strong id="target">Fight</strong></span><span id="fps">-- FPS</span></div>
     </div>
   </div>
   <div class="v3d-pop-wrap">
@@ -76,17 +88,18 @@
     <div id="helpPop" class="v3d-popover v3d-help-pop" hidden>
       <div class="v3d-help-title">Controls</div>
       <div class="v3d-help-grid">
-        <span><kbd>F</kbd> Follow party</span><span><kbd>1</kbd>-<kbd>5</kbd> Select unit</span>
-        <span><kbd>B</kbd> Select boss</span><span><kbd>Tab</kbd> Next unit</span>
-        <span><kbd>Space</kbd> Pause</span><span><kbd>Esc</kbd> Free camera</span>
-        <span>Drag: Orbit</span><span>Wheel: Zoom</span>
+        <span><kbd>1</kbd>-<kbd>4</kbd> Tac/Iso/Shld/Free</span><span><kbd>F</kbd> Follow Fight</span>
+        <span><kbd>Esc</kbd> Back to Fight</span><span><kbd>B</kbd> Focus boss</span>
+        <span><kbd>Tab</kbd> Next unit</span><span><kbd>W</kbd> Cycle walls</span>
+        <span><kbd>Space</kbd> Pause</span><span>Click row: Follow unit</span>
+        <span>Drag: Free orbit/pan</span><span>Wheel: Zoom (all views)</span>
       </div>
       <div class="v3d-pop-sep"></div>
       <div class="v3d-help-title">Legend</div>
       <div class="v3d-legend">
         <div><i class="v3d-dot-hp"></i> HP &gt;50% / <i class="v3d-dot-warn"></i> 25–50% / <i class="v3d-dot-crit"></i> &lt;25%</div>
         <div><i class="v3d-dot-boss"></i> Boss target line (crimson)</div>
-        <div><i class="v3d-dot-gold"></i> Planned route &amp; selection</div>
+        <div><i class="v3d-dot-gold"></i> Followed unit (gold ring) &amp; route</div>
       </div>
     </div>
   </div>
@@ -95,6 +108,12 @@
 <main id="stage">
   <canvas id="view"></canvas>
   <div id="overlay" class="v3d-overlay" aria-live="polite"></div>
+  <div id="wallsBar" class="v3d-walls-bar" role="group" aria-label="Walls look (W)" hidden>
+    <button type="button" data-walls="cut" title="Cut-away walls above focus (W)">✂ Cut</button>
+    <button type="button" data-walls="solid" title="Opaque full-height walls (W)">◼ Solid</button>
+    <button type="button" data-walls="ghost" title="Transparent walls (W)">◌ Ghost</button>
+    <button type="button" data-walls="floor" title="Walkable floor &amp; drop-offs only (W)">▤ Floor</button>
+  </div>
 </main>
 <script src="core.js"></script>
 <script src="overlay.js"></script>
