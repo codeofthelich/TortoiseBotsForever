@@ -1256,6 +1256,20 @@ TortoiseBots.Run.WadeDepthYd = 2.03128
 
 
 #
+#    TortoiseBots.Run.StandHoldRecallSec
+#        Description: On a stand-pull row's engaged fight, a member other than the tank that has had attackers for 3 s
+#                     while off the stand is walked back to the stand instead of letting the tank go at once, for up
+#                     to this many seconds (0-20) from its first recall walk; 0 keeps the old release. Scholomance leg
+#                     instructor_malicia step 10: the mage stood at the shaft 15.9 yd from the stand and 8.3 yd below it
+#                     under attackers, the tank left the stand and the run wiped. A member under 50% hp, a healer hit
+#                     out of the tank's heal reach and the tank under 50% hp still release at once. Re-read by
+#                     .reload config; a running run uses the new value on its next tick.
+#        Default:     0
+#
+
+TortoiseBots.Run.StandHoldRecallSec = 0
+
+#
 #    TortoiseBots.Run.EnterServerAreaTriggers
 #        Description: `.tb enter ... map <id>` for an instance whose way in is a server-side area trigger: an `areatrigger`
 #                     spawn whose action teleports the player to a `world_safe_locs` row on the instance map (Ruins of

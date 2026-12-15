@@ -56950,6 +56950,163 @@ static void TestPatrolStandPullParamSetsTheClearance()
     CHECK(StandPullClearYd(PatrolPullPlan().steps[1]) == kStandPullClearYd);
 }
 
+// Scholomance leg 0 seq 58's stand (240.0 148.0 109.69), its pull pick (Adept 10469 at 213.422 145.911 109.7) and the Risen Protector
+// patrol 10487 on lane 800913320. The per-row way clearance (kPlanFlagStandPullPathParam) lets a row with param 12 use 12 yd.
+static constexpr float kScholoPullStandX = 240.0f;
+static constexpr float kScholoPullStandY = 148.0f;
+static constexpr float kScholoPullStandZ = 109.69f;
+static constexpr float kScholoPullPickX = 213.422f;
+static constexpr float kScholoPullPickY = 145.911f;
+static constexpr float kScholoPullPickZ = 109.7f;
+static constexpr std::uint32_t kScholoPathParamFlag = 134217728u; // kPlanFlagStandPullPathParam
+
+static DungeonPlan ScholoPathPlan(bool paramFlag, std::uint32_t param)
+{
+    DungeonPlan plan;
+    PlanStep stand = Step(PlanStepKind::Move, kScholoPullStandX, kScholoPullStandY, kScholoPullStandZ);
+    stand.leg = 0;
+    PlanStep pull = PullStep(kScholoPullPickX, {11551, 10469, 10477},
+        ai::kPlanFlagStandPull | (paramFlag ? kScholoPathParamFlag : 0u));
+    pull.leg = 0;
+    pull.x = kScholoPullPickX;
+    pull.y = kScholoPullPickY;
+    pull.z = kScholoPullPickZ;
+    pull.param = param;
+    pull.radius = 4.0f;
+    plan.steps = {stand, pull, Step(PlanStepKind::Move, 260.0f, kScholoPullStandY, kScholoPullStandZ)};
+    return plan;
+}
+
+static UnitFact ScholoPathOtherPatrol(float x, float y)
+{
+    float const leadDist = std::hypot(x - kScholoPullStandX, y - kScholoPullStandY);
+    UnitFact u = PatrolUnit(20091332ull, 10487, leadDist, 800913320ull);
+    u.x = x;
+    u.y = y;
+    u.z = kScholoPullPickZ;
+    return u;
+}
+
+static Facts ScholoPathFacts()
+{
+    Facts f = Party(0);
+    f.leadX = kScholoPullStandX;
+    f.leadY = kScholoPullStandY;
+    f.leadZ = kScholoPullStandZ;
+    f.seen = true;
+    f.pullStand = true;
+    f.leadShotYd = 30.0f;
+    float const pickDist = std::hypot(kScholoPullPickX - kScholoPullStandX, kScholoPullPickY - kScholoPullStandY);
+    UnitFact pick = PatrolUnit(9, 10469, pickDist, 100);
+    pick.x = kScholoPullPickX;
+    pick.y = kScholoPullPickY;
+    pick.z = kScholoPullPickZ;
+    f.units = {pick};
+    f.standPatrols = {pick};
+    return f;
+}
+
+// 10. The patrol at 199 150 is 15.0 yd from the way and 41.0 yd from the lead bot: with the bit and param 12 the row's way
+// clearance is 12 yd, so it does not hold and the shot goes out with no wait note.
+static void TestStandPullPathParamAllowsTheShot()
+{
+    CHECK(ai::kPlanFlagStandPullPathParam == kScholoPathParamFlag);
+    DungeonPlan plan = ScholoPathPlan(true, 12);
+    Run r = Start(&plan, 1);
+    Facts f = ScholoPathFacts();
+    f.standPatrols.push_back(ScholoPathOtherPatrol(199.0f, 150.0f));
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(r.pullGuid == 9);
+    CHECK(r.note.find("waiting for") == std::string::npos);
+}
+
+// 11. Without the bit, param 12 only sets the lead-bot clearance: the way clearance stays 30 yd and the same patrol holds the row.
+static void TestStandPullPathParamOffKeepsTheConstant()
+{
+    DungeonPlan plan = ScholoPathPlan(false, 12);
+    Run r = Start(&plan, 1);
+    Facts f = ScholoPathFacts();
+    f.standPatrols.push_back(ScholoPathOtherPatrol(199.0f, 150.0f));
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1 && r.pullGuid == 0);
+    CHECK(r.note.find("is in shot") != std::string::npos);
+    CHECK(r.note.find("clear at 12.0 yd, 30.0 yd from the way") != std::string::npos);
+    // Bounded hold as dev: the patrol stays on the way, so its 180 s path hold ends in the PathNeverClear pause, quoting 30.0.
+    for (std::uint32_t i = 0; i < 179 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("stayed within 30.0 yd of the pull's way for 180 s") != std::string::npos);
+    CHECK(r.note.find(".bot run resume") != std::string::npos);
+}
+
+// 12. With the bit and param 12, a patrol 10 yd off the way still holds the row; the wait note quotes the row's 12.0 yd way
+// clearance and the held pause quotes the patrol's measured 10.0 yd from the way.
+static void TestStandPullPathParamHoldsNearTheWay()
+{
+    DungeonPlan plan = ScholoPathPlan(true, 12);
+    Run r = Start(&plan, 1);
+    Facts f = ScholoPathFacts();
+    f.stragglerPull = true; // an unbounded hold: the hard ceiling and its pause
+    f.leadIsTank = true;
+    f.standPatrols.push_back(ScholoPathOtherPatrol(225.927f, 156.925f));
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1 && r.pullGuid == 0);
+    CHECK(r.note.find("10.0 yd from the pull's way") != std::string::npos);
+    CHECK(r.note.find("clear at 12.0 yd, 12.0 yd from the way") != std::string::npos);
+    for (std::uint32_t i = 1; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running);
+    Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("(clearance, 10.0 yd from the way)") != std::string::npos);
+}
+
+// 13. The bit never widens the clearance: param 40 is min(40, 30) = 30, and param 0 with the bit is the constant 30.
+static void TestStandPullPathParamNeverWidens()
+{
+    PlanStep s = PatrolPullPlan(40).steps[1];
+    s.flags |= kScholoPathParamFlag;
+    CHECK(StandPullPathClearYdOf(s) == kStandPullPathClearYd);
+    s.param = 0;
+    CHECK(StandPullPathClearYdOf(s) == kStandPullPathClearYd);
+    s.param = 12;
+    CHECK(StandPullPathClearYdOf(s) == 12.0f);
+    s.flags &= ~kScholoPathParamFlag;
+    CHECK(StandPullPathClearYdOf(s) == kStandPullPathClearYd);
+    {
+        // param 40: a patrol 35 yd off the way is outside the 30 yd constant, so the shot goes out.
+        DungeonPlan plan = ScholoPathPlan(true, 40);
+        Run r = Start(&plan, 1);
+        Facts f = ScholoPathFacts();
+        f.standPatrols.push_back(ScholoPathOtherPatrol(178.5296f, 143.1685f));
+        CHECK(Tick(r, f) == "pullback 9");
+    }
+    {
+        // param 0 with the bit: 30 yd, so the patrol 15 yd off the way holds it.
+        DungeonPlan plan = ScholoPathPlan(true, 0);
+        Run r = Start(&plan, 1);
+        Facts f = ScholoPathFacts();
+        f.standPatrols.push_back(ScholoPathOtherPatrol(199.0f, 150.0f));
+        CHECK(Tick(r, f).empty());
+        CHECK(r.note.find("30.0 yd from the way") != std::string::npos);
+    }
+}
+
+// 14. The loader keeps the bit on a stand-pull pull row only; on a move row or a pull without kPlanFlagStandPull it is refused and
+// the row dropped.
+static void TestStandPullPathParamLoaderGatesTheBit()
+{
+    PlanStep standPull = PullStep(0, {10469}, ai::kPlanFlagStandPull);
+    standPull.flags |= kScholoPathParamFlag;
+    CHECK(ai::NormalizePlanStep(standPull) == ai::PlanStepRefusal::None && (standPull.flags & kScholoPathParamFlag));
+    PlanStep pull = PullStep(0, {10469});
+    pull.flags |= kScholoPathParamFlag;
+    CHECK(ai::NormalizePlanStep(pull) == ai::PlanStepRefusal::BadParam);
+    PlanStep move = Step(PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags |= kScholoPathParamFlag;
+    CHECK(ai::NormalizePlanStep(move) == ai::PlanStepRefusal::BadParam);
+}
+
 // In a fight the gate is off: the step's fight rules as before (no wait note, no stand-pull timer).
 static void TestPatrolStandPullOffInCombat()
 {
@@ -61052,6 +61209,442 @@ static void TestStandPullTankWalkIsNotResentWhileTheTankMakesWay()
     // Another 5 s with no further way made: the stalled tank is walked again.
     CHECK(Tick(r, closer) == "walk Tanky -12250.0 -1497.5 132.8");
     CHECK(r.standHoldWalkCount == 2);
+}
+
+// ---- Stand hold member recall (TortoiseBots.Run.StandHoldRecallSec) ----
+// Scholomance leg instructor_malicia step 10's stand (seq 9, 214.3 53.5 125.8) and the shaft the mage Gamag ended at
+// (228.2 45.8 117.5), 15.9 yd 2D from the stand and 8.3 yd below it.
+static constexpr float kScholoStandX = 214.3f;
+static constexpr float kScholoStandY = 53.5f;
+static constexpr float kScholoStandZ = 125.8f;
+static constexpr float kScholoMageX = 228.2f;
+static constexpr float kScholoMageY = 45.8f;
+static constexpr float kScholoMageZ = 117.5f;
+
+struct RecallTuningGuard
+{
+    RunTuning saved;
+    RecallTuningGuard() : saved(Tuning()) {}
+    ~RecallTuningGuard() { SetTuning(saved); }
+};
+
+static void SetStandHoldRecallSec(std::uint32_t sec)
+{
+    RunTuning tuned = Tuning();
+    tuned.standHoldRecallMs = sec * 1000u;
+    SetTuning(tuned);
+}
+
+static MemberFact ScholoMemberAt(const std::string& name, float x, float y, float z)
+{
+    MemberFact m;
+    m.name = name;
+    m.x = x;
+    m.y = y;
+    m.z = z;
+    m.yd = std::sqrt((x - kScholoStandX) * (x - kScholoStandX) + (y - kScholoStandY) * (y - kScholoStandY) +
+        (z - kScholoStandZ) * (z - kScholoStandZ));
+    return m;
+}
+
+static DungeonPlan ScholoStandPlan()
+{
+    DungeonPlan plan;
+    plan.killFirst = {14750};
+    PlanStep stand = Step(PlanStepKind::Move, kScholoStandX, kScholoStandY, kScholoStandZ);
+    stand.leg = 0;
+    PlanStep pull = PullStep(kScholoMageX, {14750}, ai::kPlanFlagStandPull);
+    pull.leg = 0;
+    pull.x = kScholoMageX;
+    pull.y = kScholoMageY;
+    pull.z = kScholoMageZ;
+    pull.radius = 4.0f;
+    plan.steps = {stand, pull, Step(PlanStepKind::Move, 260.0f, 60.0f, 125.0f)};
+    return plan;
+}
+
+static Facts ScholoStandCalm()
+{
+    Facts f = Party(0);
+    f.carrier = "Gapri";
+    f.leadX = kScholoStandX;
+    f.leadY = kScholoStandY;
+    f.leadZ = kScholoStandZ;
+    f.seen = true;
+    f.pullStand = true;
+    f.leadShotYd = 30.0f;
+    f.standPullLeash = true;
+    UnitFact u = Unit(9, 14750, 15.0f);
+    u.hostile = true;
+    u.losLead = true;
+    u.z = kScholoStandZ;
+    u.formation = 100;
+    u.patrols = true;
+    f.units = {u};
+    f.standPatrols = {u};
+    f.members = {ScholoMemberAt("Gapri", kScholoStandX, kScholoStandY, kScholoStandZ)};
+    return f;
+}
+
+static Facts ScholoStandFight()
+{
+    Facts f = ScholoStandCalm();
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    UnitFact u = Unit(9, 14750, 15.0f);
+    u.hostile = true;
+    u.attackable = true;
+    u.hitsParty = true;
+    u.maxHealth = 100;
+    u.health = 100;
+    u.x = kScholoMageX;
+    u.y = kScholoMageY;
+    u.z = kScholoMageZ;
+    f.engagedUnits = {u};
+    MemberFact tank = ScholoMemberAt("Gapri", kScholoStandX, kScholoStandY, kScholoStandZ);
+    MemberFact healer = ScholoMemberAt("Gapra", kScholoStandX - 2.0f, kScholoStandY, kScholoStandZ);
+    healer.healer = true;
+    healer.inCombat = true;
+    MemberFact mage = ScholoMemberAt("Gamag", kScholoMageX, kScholoMageY, kScholoMageZ);
+    mage.inCombat = true;
+    mage.healthPct = 80;
+    f.members = {tank, healer, mage};
+    f.leadPullRead = true;
+    f.leadPullActive = false;
+    return f;
+}
+
+// 1. r15b: the mage Gamag is hit at 228.2 45.8 117.5 (15.9 yd 2D and 8.3 yd below the stand), hit for 3 s, the key 6:
+// the release is deferred, the recall walk goes out to the stand and the tank hold keeps. Control key 0: the dev release.
+static void TestStandHoldRecallDefersForAMageOffTheStand()
+{
+    {
+        RecallTuningGuard guard;
+        SetStandHoldRecallSec(6);
+        DungeonPlan plan = ScholoStandPlan();
+        Run r = Start(&plan, 1);
+        Facts calm = ScholoStandCalm();
+        CHECK(Tick(r, calm) == "pullback 9");
+        Facts fight = ScholoStandFight();
+        fight.members[2].attackers = 1;
+        Tick(r, fight);
+        Tick(r, fight);
+        CHECK(Tick(r, fight) == "walk Gamag 214.3 53.5 125.8");
+        CHECK(!r.standHoldReleased && StandTankHoldKeeps(r));
+        CHECK(CountEvents(r, "stand-pull-member-recall") == 1);
+        bool textOk = false;
+        for (const Run::EventNote& e : r.runEvents)
+            if (e.name == "stand-pull-member-recall")
+                textOk = e.why == "stand pull: Gamag is hit 15.9 yd from the stand and 8.3 yd below it: walking it back to "
+                    "214.3 53.5 125.8; the tank keeps the stand";
+        CHECK(textOk);
+    }
+    {
+        RecallTuningGuard guard;
+        SetStandHoldRecallSec(0);
+        DungeonPlan plan = ScholoStandPlan();
+        Run r = Start(&plan, 1);
+        Facts calm = ScholoStandCalm();
+        CHECK(Tick(r, calm) == "pullback 9");
+        Facts fight = ScholoStandFight();
+        fight.members[2].attackers = 1;
+        Tick(r, fight);
+        Tick(r, fight);
+        Tick(r, fight);
+        CHECK(r.standHoldReleased && !StandTankHoldKeeps(r));
+        CHECK(CountEvents(r, "stand-pull-member-recall") == 0);
+        bool textOk = false;
+        for (const Run::EventNote& e : r.runEvents)
+            if (e.name == "stand-pull-tank-hold-lifted")
+                textOk = e.why == "stand pull: the tank is let go of the stand: Gamag has had attackers for 3 s";
+        CHECK(textOk);
+    }
+}
+
+// 2. Gamag stays off the stand and hit until 6 s after the first recall: the release fires, emergency, naming the member off
+// the stand, and the walks stay within one per kRunWalkStallMs and kStandHoldWalkMax.
+static void TestStandHoldRecallReleasesWhenTheDeferralRunsOut()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    std::uint32_t walks = 0;
+    for (std::uint32_t i = 0; i < 9 && !r.standHoldReleased; ++i)
+        if (Tick(r, fight) == "walk Gamag 214.3 53.5 125.8")
+            ++walks;
+    CHECK(r.standHoldReleased && r.standHoldEmergency && !StandTankHoldKeeps(r));
+    CHECK(walks <= (6000u + kRunWalkStallMs - 1u) / kRunWalkStallMs);
+    CHECK(walks <= kStandHoldWalkMax);
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 1);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why.find("Gamag has had attackers for") != std::string::npos &&
+                e.why.find("off the stand") != std::string::npos &&
+                e.why.find("(recalled, did not come back)") != std::string::npos;
+    CHECK(textOk);
+}
+
+// 3. Gamag arrives on the stand at 4.5 s still hit: no release then, the 3 s counter starts over, and the dev release fires at 7.5 s.
+static void TestStandHoldRecallRestartsWhenTheMemberReturns()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    Tick(r, fight);
+    Tick(r, fight);
+    CHECK(Tick(r, fight) == "walk Gamag 214.3 53.5 125.8");
+    CHECK(Tick(r, fight, 500).empty());
+    CHECK(Tick(r, fight, 500).empty());
+    Facts back = fight;
+    back.members[2].x = 220.0f;
+    back.members[2].y = 50.0f;
+    back.members[2].z = 124.5f;
+    CHECK(Tick(r, back, 500).empty());
+    CHECK(!r.standHoldReleased && StandTankHoldKeeps(r));
+    for (int i = 0; i < 5; ++i)
+        CHECK(Tick(r, back, 500).empty());
+    CHECK(Tick(r, back, 500).empty());
+    CHECK(r.standHoldReleased && CountEvents(r, "stand-pull-member-recall") == 1);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why == "stand pull: the tank is let go of the stand: Gamag has had attackers for 3 s";
+    CHECK(textOk);
+}
+
+// 4. A member hit while ON the stand (216.0 52.0 125.6) releases at 3 s exactly as dev, key 6 or not.
+static void TestStandHoldRecallOnStandReleasesAsDev()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].x = 216.0f;
+    fight.members[2].y = 52.0f;
+    fight.members[2].z = 125.6f;
+    fight.members[2].attackers = 1;
+    Tick(r, fight);
+    Tick(r, fight);
+    Tick(r, fight);
+    CHECK(r.standHoldReleased);
+    CHECK(CountEvents(r, "stand-pull-member-recall") == 0);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why == "stand pull: the tank is let go of the stand: Gamag has had attackers for 3 s";
+    CHECK(textOk);
+}
+
+// 5. Gamag off the stand at 45% hp releases at once (`is at 45% hp`), no recall walk or event.
+static void TestStandHoldRecallIsNotDeferredForHurtMember()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    fight.members[2].healthPct = 45;
+    CHECK(Tick(r, fight).empty());
+    CHECK(r.standHoldReleased && CountEvents(r, "stand-pull-member-recall") == 0);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why == "stand pull: the tank is let go of the stand: Gamag is at 45% hp";
+    CHECK(textOk);
+}
+
+// 6. The healer Gapra hit at 230 44 115.7 (out of the tank's 30 yd heal reach) releases at once by the healer rule.
+static void TestStandHoldRecallIsNotDeferredForHealerOutOfRange()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[1].x = 230.0f;
+    fight.members[1].y = 44.0f;
+    fight.members[1].z = 115.7f;
+    fight.members[1].yd = 35.0f;
+    fight.members[1].attackers = 1;
+    CHECK(Tick(r, fight).empty());
+    CHECK(r.standHoldReleased && CountEvents(r, "stand-pull-member-recall") == 0);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why == "stand pull: the tank is let go of the stand: the healer Gapra is hit 35.0 yd from the tank";
+    CHECK(textOk);
+}
+
+// 7. The tank needs its own walk back the same tick (9.0 yd off the stand): the tank's walk takes the slot and the recall goes
+// the next tick.
+static void TestStandHoldRecallYieldsSlotToTheTankWalk()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    Tick(r, fight);
+    Tick(r, fight);
+    Facts away = fight;
+    away.leadX = kScholoStandX + 9.0f;
+    away.members[0].x = away.leadX;
+    away.members[0].yd = 9.0f;
+    CHECK(Tick(r, away) == "walk Gapri 214.3 53.5 125.8");
+    CHECK(r.standHoldWalkCount == 1 && r.standHoldRecallCount == 0);
+    CHECK(Tick(r, away) == "walk Gamag 214.3 53.5 125.8");
+    CHECK(r.standHoldRecallCount == 1 && CountEvents(r, "stand-pull-member-recall") == 1);
+}
+
+// 8. Reset: every recall field is cleared on a step change, fight end, run stop, lead death and resume, and a stale recall order
+// is never sent after a pause and resume.
+static void TestStandHoldRecallFieldsResetAndPauseResume()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    auto recalled = [&]()
+    {
+        Run r = Start(&plan, 1);
+        Facts calm = ScholoStandCalm();
+        CHECK(Tick(r, calm) == "pullback 9");
+        Facts fight = ScholoStandFight();
+        fight.members[2].attackers = 1;
+        Tick(r, fight);
+        Tick(r, fight);
+        CHECK(Tick(r, fight) == "walk Gamag 214.3 53.5 125.8");
+        CHECK(r.standHoldRecallName == "Gamag" && r.standHoldRecallCount == 1 && r.standHoldRecallWalkMs != 0 &&
+            r.standHoldRecallAwayYd > 0.0f && r.standHoldMemberHitMs >= kStandHoldMemberHitMs);
+        return r;
+    };
+    auto cleared = [](const Run& r)
+    {
+        return r.standHoldRecallMs == 0 && r.standHoldRecallName.empty() && r.standHoldRecallWalkMs == 0 &&
+            r.standHoldRecallAwayYd == 0.0f && r.standHoldRecallCount == 0 && r.standHoldRecallOrder.empty() &&
+            r.standHoldRecallWhy.empty() && r.standHoldMemberHitMs == 0;
+    };
+    {
+        Run r = recalled();
+        NextStep(r, "step change");
+        CHECK(cleared(r));
+    }
+    {
+        Run r = recalled();
+        Facts over = ScholoStandFight();
+        over.anyInCombat = false;
+        Tick(r, over);
+        CHECK(cleared(r));
+    }
+    {
+        Run r = recalled();
+        EndRunEarly(r, "stopped");
+        CHECK(cleared(r));
+    }
+    {
+        Run r = recalled();
+        Facts dead = ScholoStandFight();
+        dead.leadAlive = false;
+        Tick(r, dead);
+        CHECK(cleared(r));
+    }
+    {
+        Run r = recalled();
+        PauseLeadOffMap(r, 0);
+        CHECK(Resume(r));
+        CHECK(cleared(r));
+    }
+    {
+        Run r = recalled();
+        r.standHoldRecallOrder = "walk Gamag 1 2 3";
+        r.standHoldRecallWhy = "stale";
+        Pause(r, "paused");
+        CHECK(Resume(r));
+        Facts noHit = ScholoStandFight();
+        noHit.members[2].attackers = 0;
+        std::string const order = Tick(r, noHit);
+        CHECK(order.find("walk Gamag") == std::string::npos);
+        CHECK(r.standHoldRecallOrder.empty());
+        CHECK(CountEvents(r, "stand-pull-member-recall") == 1);
+    }
+}
+
+// 9. A real player in the party (the same bot test the healer leash uses before its WalkOrder): no recall walk to the hit member,
+// released as dev at 3 s.
+static void TestStandHoldRecallSkipsHumanParty()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    fight.players.push_back(PlayerFact());
+    for (int i = 0; i < 3; ++i)
+        CHECK(Tick(r, fight).find("walk ") == std::string::npos);
+    CHECK(r.standHoldReleased && CountEvents(r, "stand-pull-member-recall") == 0);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why == "stand pull: the tank is let go of the stand: Gamag has had attackers for 3 s";
+    CHECK(textOk);
+}
+
+// 10. The order slot is occupied every tick (another rule keeps sending its own order): no recall walk goes out, but the
+// deferral clock runs from the first deferral, so the recall still gives up and releases the tank after the key's timer.
+static void TestStandHoldRecallGivesUpWhenTheSlotStaysOccupied()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    Tick(r, fight);
+    Tick(r, fight);
+    for (int i = 0; i < 5; ++i)
+    {
+        StandTankHoldTick(r, fight, kTickMs);
+        std::string order = "rest";
+        StandHoldRecallCommit(r, order);
+        CHECK(r.standHoldRecallCount == 0 && order == "rest");
+        CHECK(!r.standHoldReleased);
+    }
+    StandTankHoldTick(r, fight, kTickMs);
+    CHECK(r.standHoldReleased && r.standHoldEmergency && !StandTankHoldKeeps(r));
+    CHECK(r.standHoldRecallCount == 0 && CountEvents(r, "stand-pull-member-recall") == 0);
+    bool textOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            textOk = e.why.find("Gamag has had attackers for") != std::string::npos &&
+                e.why.find("off the stand") != std::string::npos &&
+                e.why.find("(recalled, did not come back)") != std::string::npos;
+    CHECK(textOk);
 }
 
 // #1016 round 3 (adversarial review), MEDIUM: the stand-pull gate picks a unit the TANK sees (losLead, up to kHoldReturnYd from the
@@ -87498,6 +88091,11 @@ int main()
     TestUnseenApproachWalkIsHeldByTheDispatchClearance();
     TestAutomaticResumeKeepsThePlainReleaseArmed();
     TestPatrolStandPullParamSetsTheClearance();
+    TestStandPullPathParamAllowsTheShot();
+    TestStandPullPathParamOffKeepsTheConstant();
+    TestStandPullPathParamHoldsNearTheWay();
+    TestStandPullPathParamNeverWidens();
+    TestStandPullPathParamLoaderGatesTheBit();
     TestPatrolStandPullOffInCombat();
     TestPlainPullIgnoresOtherPatrols();
     TestClassifyPullReadStandPullSeesFarther();
@@ -87582,6 +88180,16 @@ int main()
     TestStandPullWalkCancelAfterStepAdvance();
     TestStandPullTankWithinReturnYdIsNotWalked();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
+    TestStandHoldRecallDefersForAMageOffTheStand();
+    TestStandHoldRecallReleasesWhenTheDeferralRunsOut();
+    TestStandHoldRecallRestartsWhenTheMemberReturns();
+    TestStandHoldRecallOnStandReleasesAsDev();
+    TestStandHoldRecallIsNotDeferredForHurtMember();
+    TestStandHoldRecallIsNotDeferredForHealerOutOfRange();
+    TestStandHoldRecallYieldsSlotToTheTankWalk();
+    TestStandHoldRecallFieldsResetAndPauseResume();
+    TestStandHoldRecallSkipsHumanParty();
+    TestStandHoldRecallGivesUpWhenTheSlotStaysOccupied();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();

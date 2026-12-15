@@ -155,7 +155,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard; the next free bit: 67108864 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard, 134217728 kPlanFlagStandPullPathParam; the next free bit: 268435456 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -178,6 +178,10 @@ namespace ai
     // too. Any other kind with this flag, and a pull without kPlanFlagStandPull, is
     // refused (BadParam).
     constexpr std::uint32_t kPlanFlagStandPullNoWalk = 16777216;
+    // pull only, together with kPlanFlagStandPull: a stand pull with `param > 0` uses min(param, kStandPullPathClearYd) as
+    // the way clearance (runtime/DungeonRunPolicy.h StandPullPathClearYdOf) instead of the constant 30 yd. Any other kind,
+    // and a pull without kPlanFlagStandPull, is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagStandPullPathParam = 134217728;
     // hold only, a units hold (no done flag): the script can reset the event, and the hold then goes back to the
     // gossip step that started it (runtime/DungeonRunPolicy.h UnitsHoldResetSeen) instead of waiting out its timeout.
     // Only a hold whose event the script resets on a wipe or an evade sets it (Zul'Farrak's Farraki Arena). Without
@@ -746,6 +750,9 @@ namespace ai
         if ((step.flags & kPlanFlagStandPull) && step.kind == PlanStepKind::Pull && step.param > kPlanMaxStandPullClear)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagStandPullNoWalk) &&
+            (step.kind != PlanStepKind::Pull || !(step.flags & kPlanFlagStandPull)))
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagStandPullPathParam) &&
             (step.kind != PlanStepKind::Pull || !(step.flags & kPlanFlagStandPull)))
             return PlanStepRefusal::BadParam;
         // A pull row's `item` is the estimate's bodies ceiling (max_bodies), not a use_item item.

@@ -2491,6 +2491,7 @@ PATROL_LAP_REACH = {'pull group 14 patrol': 25.0}
 LARVA_PATH = 800541270
 STAND_PULL_CLEAR_YD = 40.0     # kStandPullClearYd: a stand pull waits while another waypoint patrol is this near the tank ...
 STAND_PULL_PATH_CLEAR_YD = 30.0  # kStandPullPathClearYd: ... or this near the way its unit runs to the tank
+STAND_PULL_PATH_PARAM_FLAG = 134217728  # kPlanFlagStandPullPathParam: with param > 0, min(param, STAND_PULL_PATH_CLEAR_YD)
 LARVA_CLEAR_OF_LAP_YD = 20.0   # a pull before the larva's keeps its stand and pack farther than this from the larva's lap
 LARVA_WAIT_LAPS = 3       # the larva's wait outlasts three laps: at its timeout with the larva alive the run pauses
 # Live run 9's step 11: group 6's pull drew group 11 (two sludges each, 12.9 yd apart). Both are stand pulls (flag 8192: the tank
@@ -2982,7 +2983,8 @@ def _maraudon_larva_first_errors(steps, units):
 def _maraudon_larva_gate_errors(steps, units, leg=0, comment='pull larva patroller', own=(20054127,), path=None, who='larva'):
     """A patrol's stand pull is not held by another patrol (PatrolStandPullGate): every hostile waypoint patroller (its own path,
     or the formation member of one) whose spawn or lap comes within STAND_PULL_CLEAR_YD of the stand (the row's `param` when
-    set), or within STAND_PULL_PATH_CLEAR_YD of the way from a lap point of the pulled patrol in shot of the stand to the stand,
+    set), or within the row's way clearance (min(param, STAND_PULL_PATH_CLEAR_YD) with kPlanFlagStandPullPathParam and param > 0,
+    else STAND_PULL_PATH_CLEAR_YD) of the way from a lap point of the pulled patrol in shot of the stand to the stand,
     is a pack row of an earlier pull of the leg that a wait_clear follows (dead by then). Defaults: the larva (leg 0)."""
     errors = []
     pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
@@ -2995,6 +2997,9 @@ def _maraudon_larva_gate_errors(steps, units, leg=0, comment='pull larva patroll
     q = q[0]
     stand = pos(rows[q - 1])
     clear = float(rows[q]['param']) or STAND_PULL_CLEAR_YD
+    path_clear = (min(float(rows[q]['param']), STAND_PULL_PATH_CLEAR_YD)
+                  if int(rows[q]['flags']) & STAND_PULL_PATH_PARAM_FLAG and float(rows[q]['param']) > 0
+                  else STAND_PULL_PATH_CLEAR_YD)
     lap = paths.get(path or LARVA_PATH, [])
     shot = [p for p in lap if math.dist(p[:2], stand[:2]) <= STAND_SHOT_YD]
     def seg_d(p, a, b):
@@ -3016,7 +3021,7 @@ def _maraudon_larva_gate_errors(steps, units, leg=0, comment='pull larva patroll
             continue
         walk = [(sp['x'], sp['y'], sp['z'])] + paths.get(pid, [])
         near_lead = min(math.dist(p[:2], stand[:2]) for p in walk) <= clear
-        near_way = any(seg_d(p, a, stand) <= STAND_PULL_PATH_CLEAR_YD for p in walk for a in shot)
+        near_way = any(seg_d(p, a, stand) <= path_clear for p in walk for a in shot)
         if (near_lead or near_way) and (int(sp['entry']), round(sp['x'], 3), round(sp['y'], 3)) not in dead:
             errors.append(f'the {sp["entry"]} patrol {sp["guid"]} (path {pid}) is alive at the {who}\'s stand pull (seq {q}) and '
                           f'walks within its clearance: the gate would hold the pull for it')

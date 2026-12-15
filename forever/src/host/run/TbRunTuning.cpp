@@ -121,6 +121,7 @@ void LoadConfig()
     tuning.pullStallMs = SecondsOf("TortoiseBots.Run.PullStallSec", defaults.pullStallMs, 30, 1800, clamped);
     tuning.idleStallMs = SecondsOf("TortoiseBots.Run.IdleStallSec", defaults.idleStallMs, 30, 1800, clamped);
     tuning.walkMovingCapMs = SecondsOf("TortoiseBots.Run.WalkMovingCapSec", defaults.walkMovingCapMs, 30, 1800, clamped);
+    tuning.standHoldRecallMs = SecondsOf("TortoiseBots.Run.StandHoldRecallSec", defaults.standHoldRecallMs, 0, 20, clamped);
     tuning.walkFloorHealthPct = std::uint32_t(Bounded<std::int32_t>("TortoiseBots.Run.WalkFloorHealthPct",
         sConfigMgr->GetIntDefault("TortoiseBots.Run.WalkFloorHealthPct", std::int32_t(defaults.walkFloorHealthPct)), 1, 100, clamped));
     tuning.deepUnitYd = BoundedFloat("TortoiseBots.Run.DeepUnitYd",

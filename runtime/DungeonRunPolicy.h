@@ -878,6 +878,13 @@ constexpr float kStandPullClearMaxYd = static_cast<float>(ai::kPlanMaxStandPullC
 // ... and no other patrol this close (2D) to the pulled unit or to the line it runs along to the lead bot: a formation
 // 19-24 yd off that line came with the pulled pack 3-5 s later although it stood past the clearance.
 constexpr float kStandPullPathClearYd = 30.0f;
+// The way clearance of a stand-pull pull row: with kPlanFlagStandPullPathParam and a `param > 0`, min(param, 30), never wider.
+inline float StandPullPathClearYdOf(const PlanStep& s)
+{
+    return (s.flags & ai::kPlanFlagStandPullPathParam) && s.param > 0
+        ? std::min(static_cast<float>(s.param), kStandPullPathClearYd)
+        : kStandPullPathClearYd;
+}
 // A patrol that stands on the pull's way is no passing patrol: its bounded hold (OtherPatrolHoldFor) runs no longer than
 // this, the two fixed 90 s loops the code waits for a lap it did not read (kPatrolPullCycleMs x2), even when its own lap
 // was read longer, and the row then pauses (StandPullWhy::PathNeverClear) instead of waiting the gate's 600 s for a lane
@@ -3820,6 +3827,15 @@ struct Run
     float standHoldWalkAwayYd = 0.0f; // the tank's distance from the stand when the last walk went out or progress was last seen
     std::uint32_t standHoldWalkCount = 0;
     std::uint32_t standHoldMemberHitMs = 0; // how long a member other than the tank has had attackers in a row (the release at kStandHoldMemberHitMs)
+    // TortoiseBots.Run.StandHoldRecallSec: the hit member off the stand is walked back to it instead of releasing the tank at once.
+    std::uint32_t standHoldRecallMs = 0;      // how long the recalled member has been off the stand and hit since its first deferral
+    std::string standHoldRecallName;          // the hit member being recalled (empty: none)
+    std::uint32_t standHoldRecallWalkMs = 0;  // when the last recall walk went out (kRunWalkStallMs between two)
+    float standHoldRecallAwayYd = 0.0f;       // the member's distance from the stand when the last recall walk went out or progress was seen
+    std::uint32_t standHoldRecallCount = 0;   // recall walks sent this fight (at most kStandHoldWalkMax)
+    std::string standHoldRecallOrder;         // this tick's member recall walk, sent by StandHoldRecallCommit when the tick's slot is empty
+    std::string standHoldRecallWhy;
+    std::string standHoldRecallSentWalk;      // the recall walk last sent: its refusal releases the hold
     // Another rule owns the tank's movement this tick (#957's sight pull, LosPullKeepsHold): the hold neither walks it nor keeps its run hold.
     // The sight pull's code sets it (or StandTankHoldYields reads LosPullKeepsHold once that lands); nothing sets it here.
     bool standHoldYield = false;
@@ -6696,6 +6712,14 @@ TB_RUN_FN void ResetStep(Run& r)
     r.standHoldWalkAwayYd = 0.0f;
     r.standHoldWalkCount = 0;
     r.standHoldMemberHitMs = 0;
+    r.standHoldRecallMs = 0;
+    r.standHoldRecallName.clear();
+    r.standHoldRecallWalkMs = 0;
+    r.standHoldRecallAwayYd = 0.0f;
+    r.standHoldRecallCount = 0;
+    r.standHoldRecallOrder.clear();
+    r.standHoldRecallWhy.clear();
+    r.standHoldRecallSentWalk.clear();
     r.standHoldWalkOrder.clear();
     r.standHoldWalkWhy.clear();
     r.standHoldSentWalk.clear();
@@ -9909,10 +9933,14 @@ inline bool WipeReturnSettleRow(const Run& r)
     return r.wipeReturnSettleIdx != static_cast<std::size_t>(-1) && r.wipeReturnSettleIdx == r.step;
 }
 
+inline void ClearStandTankHold(Run& r);
+
 // The run ends before its plan does (`.bot run stop`, the time limit): every pull still
 // deferred, and a retry under way, is listed as left alive in the note.
 TB_RUN_FN void EndRunEarly(Run& r, const std::string& note)
 {
+    if (Tuning().standHoldRecallMs > 0)
+        ClearStandTankHold(r);
     RescueLifeDisarm(r);
     if (DeferRetryOn(r))
         NoteGivenUp(r, r.step);
@@ -13748,6 +13776,28 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
             r.runEvents.push_back(event);
         }
         r.note = "the walk of the tank back to its stand was refused (" + answer + "): the tank is let go of the stand";
+        return;
+    }
+    // The stand hold's recall walk of a hit member back to the stand: a refusal spends the deferral and lets the tank go.
+    if (!r.standHoldRecallSentWalk.empty() && order == r.standHoldRecallSentWalk)
+    {
+        r.standHoldRecallSentWalk.clear();
+        if (r.standHoldStep == r.step && r.standHoldStep != static_cast<std::size_t>(-1) && !r.standHoldReleased)
+        {
+            std::string const who = r.standHoldRecallName.empty() ? std::string("the member") : r.standHoldRecallName;
+            r.standHoldReleased = true;
+            r.standHoldKeeps = false;
+            r.standHoldEmergency = true;
+            Run::EventNote event;
+            event.name = "stand-pull-tank-hold-lifted";
+            event.why = "stand pull: the tank is let go of the stand: " + who + " has had attackers for " +
+                std::to_string(r.standHoldMemberHitMs / 1000) + " s off the stand (recalled, did not come back)";
+            r.runEvents.push_back(event);
+            r.note = "the walk of " + who + " back to the stand was refused (" + answer +
+                "): the tank is let go of the stand";
+        }
+        else
+            r.note = "a recall walk back to the stand was refused after its hold ended: nothing to do";
         return;
     }
     // The run leader's walk of one bot (the straggler ladder, a rogue back from a failed Sap): help, never a pause.
@@ -17796,6 +17846,8 @@ constexpr float kStandHoldProgressYd = 3.0f;             // a tank this much nea
 constexpr std::uint32_t kStandHoldWalkMax = 6;           // walk-back orders per fight (a refused walk is not re-sent for ever)
 constexpr std::uint32_t kStandHoldMemberHitMs = 3000;    // a member other than the tank with attackers this long in a row: the party is not holding, let the tank go
 constexpr std::uint32_t kStandHoldMemberHurtPct = 50;    // ... or a member under this many percent hp
+constexpr float kStandHoldRecallDz = 4.0f;               // a member this much above or below the stand is off it for the recall
+static_assert(RunTuning{}.standHoldRecallMs == 0, "TortoiseBots.Run.StandHoldRecallSec default is 0 (off)");
 
 // The pull row's pack has a member that attacks a party member (UnitFact::hitsParty of the engaged read, or on the party's attackers list).
 // The pack: the units the pullback recorded (Run::joinerPack); with none recorded, any hostile unit on a party member.
@@ -17861,6 +17913,14 @@ inline void ClearStandTankHold(Run& r)
     r.standHoldWalkAwayYd = 0.0f;
     r.standHoldWalkCount = 0;
     r.standHoldMemberHitMs = 0;
+    r.standHoldRecallMs = 0;
+    r.standHoldRecallName.clear();
+    r.standHoldRecallWalkMs = 0;
+    r.standHoldRecallAwayYd = 0.0f;
+    r.standHoldRecallCount = 0;
+    r.standHoldRecallOrder.clear();
+    r.standHoldRecallWhy.clear();
+    r.standHoldRecallSentWalk.clear();
     r.standHoldWalkOrder.clear();
     r.standHoldWalkWhy.clear();
     r.standHoldSentWalk.clear();
@@ -17968,6 +18028,8 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     r.standHoldKeeps = false;
     r.standHoldWalkOrder.clear();
     r.standHoldWalkWhy.clear();
+    r.standHoldRecallOrder.clear();
+    r.standHoldRecallWhy.clear();
     if (r.standHoldStep == static_cast<std::size_t>(-1))
         return;
     const PlanStep* const st = StandPullRowStand(r);
@@ -18024,6 +18086,7 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     // The party is not holding: a member other than the tank has had attackers for kStandHoldMemberHitMs in a row (a dps or a healer hit
     // anywhere), or is under kStandHoldMemberHurtPct hp. The tank is the one thing that is held, and it is the one that must pick them up.
     bool memberHit = false;
+    const MemberFact* hitMember = nullptr;
     std::string hitName;
     for (const MemberFact& m : f.members)
     {
@@ -18032,14 +18095,92 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         if (m.attackers > 0 && !memberHit)
         {
             memberHit = true;
+            hitMember = &m;
             hitName = m.name;
         }
         if (why.empty() && m.healthPct < kStandHoldMemberHurtPct)
             why = m.name + " is at " + std::to_string(m.healthPct) + "% hp";
     }
-    r.standHoldMemberHitMs = memberHit ? r.standHoldMemberHitMs + dt : 0;
+    bool const recallKeyOn = Tuning().standHoldRecallMs > 0;
+    bool hitOffStand = false;
+    float hitFromStand2d = 0.0f;
+    float hitDz = 0.0f;
+    if (memberHit && hitMember)
+    {
+        hitFromStand2d = std::hypot(hitMember->x - st->x, hitMember->y - st->y);
+        hitDz = hitMember->z - st->z;
+        hitOffStand = hitFromStand2d > kHoldReturnYd || std::fabs(hitDz) > kStandHoldRecallDz;
+    }
+    bool const recallMemberHit = recallKeyOn && memberHit && hitMember && r.standHoldRecallName == hitMember->name;
+    if (recallMemberHit && !hitOffStand)
+    {
+        // The recalled member is back on the stand: its 3 s counter restarts and the recall state ends.
+        r.standHoldMemberHitMs = 0;
+        r.standHoldRecallMs = 0;
+        r.standHoldRecallName.clear();
+        r.standHoldRecallWalkMs = 0;
+        r.standHoldRecallAwayYd = 0.0f;
+        r.standHoldRecallOrder.clear();
+        r.standHoldRecallWhy.clear();
+    }
+    else
+    {
+        r.standHoldMemberHitMs = memberHit ? r.standHoldMemberHitMs + dt : 0;
+        if (!memberHit || !recallKeyOn || (hitMember && r.standHoldRecallName != hitMember->name))
+        {
+            r.standHoldRecallMs = 0;
+            r.standHoldRecallName.clear();
+            r.standHoldRecallWalkMs = 0;
+            r.standHoldRecallAwayYd = 0.0f;
+        }
+    }
     if (why.empty() && memberHit && r.standHoldMemberHitMs >= kStandHoldMemberHitMs)
-        why = hitName + " has had attackers for " + std::to_string(kStandHoldMemberHitMs / 1000) + " s";
+    {
+        bool deferred = false;
+        if (recallKeyOn && hitMember && hitOffStand && f.players.empty())
+        {
+            if (r.standHoldRecallName.empty())
+            {
+                r.standHoldRecallName = hitMember->name;
+                r.standHoldRecallMs = 0;
+                r.standHoldRecallWalkMs = 0;
+                r.standHoldRecallAwayYd = 0.0f;
+            }
+            r.standHoldRecallMs += dt;
+            bool const recallExpired = r.standHoldRecallMs >= Tuning().standHoldRecallMs;
+            bool const recallsSpent = r.standHoldRecallCount >= kStandHoldWalkMax;
+            if (recallExpired || recallsSpent)
+                why = hitName + " has had attackers for " + std::to_string(r.standHoldMemberHitMs / 1000) +
+                    " s off the stand (recalled, did not come back)";
+            else
+            {
+                deferred = true;
+                float const awayYd = ai::PlanDistance(hitMember->x, hitMember->y, hitMember->z, st->x, st->y, st->z);
+                bool buildWalk = true;
+                if (r.standHoldRecallCount > 0)
+                {
+                    if (r.runMs - r.standHoldRecallWalkMs < kRunWalkStallMs)
+                        buildWalk = false;
+                    else if (awayYd <= r.standHoldRecallAwayYd - kStandHoldProgressYd)
+                    {
+                        r.standHoldRecallAwayYd = awayYd;
+                        r.standHoldRecallWalkMs = r.runMs;
+                        buildWalk = false;
+                    }
+                }
+                if (buildWalk)
+                {
+                    r.standHoldRecallOrder = WalkOrder(hitMember->name, st->x, st->y, st->z);
+                    r.standHoldRecallAwayYd = awayYd;
+                    r.standHoldRecallWhy = "stand pull: " + hitMember->name + " is hit " + Num(hitFromStand2d) +
+                        " yd from the stand and " + Num(std::fabs(hitDz)) + " yd " + (hitDz < 0.0f ? "below" : "above") +
+                        " it: walking it back to " + StandHoldPoint(st->x, st->y, st->z) + "; the tank keeps the stand";
+                }
+            }
+        }
+        if (why.empty() && !deferred)
+            why = hitName + " has had attackers for " + std::to_string(kStandHoldMemberHitMs / 1000) + " s";
+    }
     // Codex r17: only these four are emergencies (the members keep the stand-edge leash while the tank is let go); the timeout and the
     // tank's distance are routine: the fight leaves the stand, and the members' leash goes with the hold.
     bool const emergency = !why.empty();
@@ -18127,6 +18268,29 @@ inline void StandHoldWalkCommit(Run& r, std::string& order)
     r.standHoldWalkAwayYd = r.standHoldWalkOrderAwayYd;
     Run::EventNote event;
     event.name = "stand-pull-tank-hold";
+    event.why = why;
+    r.runEvents.push_back(event);
+    r.note = why;
+}
+
+// The member recall walk StandTankHoldTick built this tick goes out only when the tank's walk and nothing else of the tick took the
+// order slot (the tank's own walk back wins).
+inline void StandHoldRecallCommit(Run& r, std::string& order)
+{
+    if (r.standHoldRecallOrder.empty())
+        return;
+    std::string const walk = r.standHoldRecallOrder;
+    std::string const why = r.standHoldRecallWhy;
+    r.standHoldRecallOrder.clear();
+    r.standHoldRecallWhy.clear();
+    if (!order.empty() || r.state != State::Running || !StandTankHoldKeeps(r))
+        return;
+    order = walk;
+    ++r.standHoldRecallCount;
+    r.standHoldRecallWalkMs = r.runMs;
+    r.standHoldRecallSentWalk = walk;
+    Run::EventNote event;
+    event.name = "stand-pull-member-recall";
     event.why = why;
     r.runEvents.push_back(event);
     r.note = why;
@@ -27305,10 +27469,11 @@ inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt
 // The pause line of a bounded blocker whose hold ended with the patrol still on the pull's way (StandPullWhy::PathNeverClear):
 // the shot is never sent into it, and the player decides. `onPath` names where it stood: on the way, or by the point the
 // tank opens from (both hold the release; only the way is kStandPullPathClearYd of the pull).
-inline std::string StandPullPathNeverClearLine(const UnitFact& other, std::uint32_t rowMs, bool onPath = true)
+inline std::string StandPullPathNeverClearLine(const UnitFact& other, std::uint32_t rowMs, float pathClearYd,
+    bool onPath = true)
 {
     return "patrol pull: patrol " + std::to_string(other.entry) + " " + GuidArg(other.guid) +
-        (onPath ? " stayed within " + Num(kStandPullPathClearYd) + " yd of the pull's way for "
+        (onPath ? " stayed within " + Num(pathClearYd) + " yd of the pull's way for "
                 : " stayed by the step-off point for ") + std::to_string(rowMs / 1000) +
         " s: pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip";
 }
@@ -28240,7 +28405,7 @@ inline float StandPullClearYd(const PlanStep& s)
 // there (the nearest to it), else the one by the step-off point (the nearest to it), else the nearest to the lead bot:
 // the wait and the pause name the unit that is in the pull's way, never one merely nearest the party. Null: nothing holds.
 inline const UnitFact* StandPullOtherPatrol(const Run& r, const Facts& f, const UnitFact& pull, float clearYd,
-    float& path, bool& anyNearPath)
+    float pathClearYd, float& path, bool& anyNearPath)
 {
     // How far (2D) a unit stands from the line `pull` runs along to the lead bot; -1 for a pull whose position was not
     // read, or a unit on another floor of the way (its z off the way's, more than the residue band).
@@ -28269,7 +28434,7 @@ inline const UnitFact* StandPullOtherPatrol(const Run& r, const Facts& f, const 
         if (pull.formation && u.formation == pull.formation)
             continue; // its own formation comes with it anyway
         float const py = pathYd(u);
-        bool const nearPath = py >= 0.0f && py <= kStandPullPathClearYd;
+        bool const nearPath = py >= 0.0f && py <= pathClearYd;
         // Near the lead bot only on the lead bot's floor: the stand and the pull row may sit at other heights.
         bool const nearLead = u.distLead <= clearYd && std::fabs(u.z - f.leadZ) <= kPackResidueZYd;
         // ... and the same of the point the tank opens from when the stand cannot see the pack (StandPullNoLosCheck): a
@@ -28305,9 +28470,10 @@ inline bool StandPullWayHeld(Run& r, const Facts& f, const UnitFact& u, const st
     if (!s)
         return false;
     float const clearYd = StandPullClearYd(*s);
+    float const pathClearYd = StandPullPathClearYdOf(*s);
     float pathYd = -1.0f;
     bool nearWay = false;
-    const UnitFact* const other = StandPullOtherPatrol(r, f, u, clearYd, pathYd, nearWay);
+    const UnitFact* const other = StandPullOtherPatrol(r, f, u, clearYd, pathClearYd, pathYd, nearWay);
     if (!other || !nearWay)
         return false;
     std::string where;
@@ -28320,7 +28486,7 @@ inline bool StandPullWayHeld(Run& r, const Facts& f, const UnitFact& u, const st
     r.standPullShotGuid = 0; // the pull never went out
     r.note = "patrol pull: " + subject + " waits: patrol " +
         std::to_string(other->entry) + " " + GuidArg(other->guid) + " of another patrol stands " + where + " again (" +
-        Num(kStandPullPathClearYd) + " yd clear, " + Num(clearYd) + " yd from the lead bot): waiting, never a pull into "
+        Num(pathClearYd) + " yd clear, " + Num(clearYd) + " yd from the lead bot): waiting, never a pull into "
         "it; the step's idle ceiling ends the wait";
     return true;
 }
@@ -28526,6 +28692,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // brings the party there first and the unit is judged there), and the clearance is read at the stand.
     float const fromStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
     float const clearYd = StandPullClearYd(s);
+    float const pathClearYd = StandPullPathClearYdOf(s);
     const UnitFact* pick = nullptr;
     auto consider = [&](const UnitFact& u)
     {
@@ -28553,6 +28720,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         if (u.distLead < pick->distLead)
             pick = &u;
     };
+
     // Where another patrol stands off the pull (`what` of the wait notes): its distance from the lead bot, from the pull's
     // way when that was read, and from the step-off point when the tank opens from one.
     auto otherWhere = [&](const UnitFact& other, const UnitFact& pull, float pathYd)
@@ -28643,7 +28811,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                         continue;
                     float pathYd = -1.0f;
                     bool nearPath = false;
-                    const UnitFact* const b = StandPullOtherPatrol(r, f, u, clearYd, pathYd, nearPath);
+                    const UnitFact* const b = StandPullOtherPatrol(r, f, u, clearYd, pathClearYd, pathYd, nearPath);
                     if (!b)
                         continue;
                     OtherPatrolHold h = OtherPatrolHoldFor(r, f, u, *b);
@@ -28744,11 +28912,11 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                 if (StandPullNoWalk(s))
                     Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
                         "the units that walk no patrol cannot be pulled while it " +
-                            (onPath ? "stayed within " + Num(kStandPullPathClearYd) + " yd of the pull's way for "
+                            (onPath ? "stayed within " + Num(pathClearYd) + " yd of the pull's way for "
                                     : "stayed by the step-off point for ") +
                             std::to_string(rowMs / 1000) + " s"));
                 else
-                    Pause(r, StandPullPathNeverClearLine(*other, rowMs, otherPathYd >= 0.0f));
+                    Pause(r, StandPullPathNeverClearLine(*other, rowMs, pathClearYd, otherPathYd >= 0.0f));
             }
             else if (StandPullNoWalk(s))
                 Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
@@ -28767,7 +28935,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         r.note = "patrol pull: waiting for " + std::to_string(other->entry) + " " + GuidArg(other->guid) +
             " of another patrol, " + otherWhere(*other, *blocked, otherPathYd) +
             ", to walk off before the units that walk no patrol are pulled (clear at " + Num(clearYd) + " yd, " +
-            Num(kStandPullPathClearYd) + " yd from the way)";
+            Num(pathClearYd) + " yd from the way)";
         return nullptr;
     }
     held = true;
@@ -28801,7 +28969,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     }
     float otherPathYd = -1.0f;
     bool otherNearPath = false;
-    const UnitFact* const other = StandPullOtherPatrol(r, f, *pick, clearYd, otherPathYd, otherNearPath);
+    const UnitFact* const other = StandPullOtherPatrol(r, f, *pick, clearYd, pathClearYd, otherPathYd, otherNearPath);
     bool const pickInShot = inShotOf(*pick);
     if (pickInShot && !other)
     {
@@ -28851,7 +29019,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         // no pass either way: its wait (the laps, the straggler try's clock) runs as before.
         if (heldPass)
             NoteStandPullHeld(r, *pick, *other,
-                otherPathYd >= 0.0f && otherPathYd <= kStandPullPathClearYd ? otherPathYd : -1.0f, dt);
+                otherPathYd >= 0.0f && otherPathYd <= pathClearYd ? otherPathYd : -1.0f, dt);
     }
     else
         r.standPullPathMs = 0; // the way is clear: the lane clock starts over with the next obstruction
@@ -28996,11 +29164,11 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                 bool const onPath = otherPathYd >= 0.0f;
                 if (StandPullNoWalk(s))
                     Pause(r, StandPullCannotShootLine(what, "patrol " + std::to_string(other->entry) + " " +
-                        GuidArg(other->guid) + (onPath ? " stayed within " + Num(kStandPullPathClearYd) + " yd of the pull's way for "
+                        GuidArg(other->guid) + (onPath ? " stayed within " + Num(pathClearYd) + " yd of the pull's way for "
                                                        : " stayed by the step-off point for ") +
                         std::to_string(rowMs / 1000) + " s"));
                 else
-                    Pause(r, StandPullPathNeverClearLine(*other, rowMs, otherPathYd >= 0.0f));
+                    Pause(r, StandPullPathNeverClearLine(*other, rowMs, pathClearYd, otherPathYd >= 0.0f));
             }
             else if (decision.why == StandPullWhy::Ceiling)
             {
@@ -29077,7 +29245,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         r.note = "patrol pull: " + what + " is in shot (" + Num(pick->distLead) + " yd), waiting for " +
             std::to_string(other->entry) + " " + GuidArg(other->guid) + " of another patrol, " +
             otherWhere(*other, *pick, otherPathYd) +
-            ", to walk off (clear at " + Num(clearYd) + " yd, " + Num(kStandPullPathClearYd) + " yd from the way)" + waitTail;
+            ", to walk off (clear at " + Num(clearYd) + " yd, " + Num(pathClearYd) + " yd from the way)" + waitTail;
     return nullptr;
 }
 
@@ -42181,6 +42349,8 @@ TB_RUN_FN std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs,
     bool held = false;
     r.standHoldWalkOrder.clear(); // only this tick's body builds one
     r.standHoldWalkWhy.clear();
+    r.standHoldRecallOrder.clear();
+    r.standHoldRecallWhy.clear();
     if (r.state == State::Running && !r.hold.empty())
     {
         UpdateHold(r, f);
@@ -42211,6 +42381,7 @@ TB_RUN_FN std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs,
     if (!held)
         order = TickBody(r, f, dt, lines, combatForRounds);
     StandHoldWalkCommit(r, order); // #1016: the stand hold's walk back, when nothing else of the tick sent an order
+    StandHoldRecallCommit(r, order); // the hit member's walk back to the stand, when the tank's walk did not take the slot
     // A jump in the tick body set r.step straight at the stop, after the check at the tick's start
     // (AbandonDeferRetry): any order built for the stop step is dropped.
     if (r.untilHit || StopAtUntil(r))
