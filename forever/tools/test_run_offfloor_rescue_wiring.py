@@ -87,7 +87,7 @@ class OffFloorRescueWiring(unittest.TestCase):
         self.assertNotIn("RescueLandingOk", self.policy)
 
     def test_every_exit_disarms_through_one_function(self):
-        for sig in ("inline void Pause(Run& r", "inline void ResetStep(Run& r)", "inline void EndRunEarly("):
+        for sig in ("TB_RUN_FN void Pause(Run& r", "TB_RUN_FN void ResetStep(Run& r)", "TB_RUN_FN void EndRunEarly("):
             self.assertIn("RescueLifeDisarm(r)", body_of(self.policy, sig), sig)
         self.assertIn("RescueLifeTick(r, f, dt);", self.policy)
         self.assertIn("OffFloorConfirmTick(r, f, dt);", self.policy)

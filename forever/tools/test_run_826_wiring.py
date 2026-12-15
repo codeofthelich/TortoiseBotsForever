@@ -63,7 +63,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
 
     def test_the_held_fight_bound_reaches_the_rest_gate(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
-        tick = block(policy, "inline std::string Tick(Run& r, const Facts& raw", "inline std::string TickBody(")
+        tick = block(policy, "TB_RUN_FN std::string Tick(Run& r, const Facts& raw", "inline std::string TickBody(")
         self.assertIn("HeldCombatDropTick(r, in, dt);", tick)
         self.assertIn("constexpr std::uint32_t kHeldCombatDropMs = 30000;", policy)
         self.assertIn("constexpr std::uint32_t kHpHeldMs = 30000;", policy)
@@ -71,7 +71,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
 
     def test_the_policy_lookup_carries_the_recheck(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
-        lookup = block(policy, "inline std::vector<std::string> DropCombatNames(", "// A creature guid as the traces print it")
+        lookup = block(policy, "TB_RUN_FN std::vector<std::string> DropCombatNames(", "// A creature guid as the traces print it")
         self.assertIn("HeldByUnattackable(*member, &f, &r)", lookup)
         self.assertIn("HeldByFarUnitsOnly(*member)", lookup)
         self.assertIn("WedgedDropRecheck(", lookup)
