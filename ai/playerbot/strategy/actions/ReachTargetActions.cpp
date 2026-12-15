@@ -691,9 +691,10 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     StandLeashRingUnitsOf(ai, units);
     if (units.empty())
         return false;
-    // The step clock is read and stamped before the point search and its probes: a member whose point is blind or has no landing
-    // under it would otherwise cast the sight ray and read the mmap every engine tick. One attempt per kStandPullWalkBackMs,
-    // found or not.
+    // The step clock is read and stamped before the idle-pack read and the search: the read walks the whole idle-pack list,
+    // the search takes up to 16 headings x 40 steps of mmap height and line of sight, and a member with no walkable landing
+    // would otherwise repeat both every tick. One attempt per kStandPullWalkBackMs, found or not; a found landing is walked
+    // at that pace.
     thread_local std::unordered_map<uint64, uint32> lastStep;
     uint32 const now = WorldTimer::getMSTime();
     uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
@@ -707,23 +708,29 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
     if (!StandLeashIdlePacksOf(ai, bot, idle))
         return false;
     float ox = 0.0f, oy = 0.0f;
-    if (!StandLeashRingStepOutPoint(bot->GetPositionX(), bot->GetPositionY(), leash.x, leash.y, units, idle, ox, oy))
-        return false;
-    // The pushes place the point in 2D; the member walks to it, so it needs the walkable mesh under it (a tile the map holds), a floor
-    // within step-out reach of its own height, and its own sight of it. None of them: the member holds where it stands, and the ring
-    // check is asked again on the step's clock.
-    WorldPosition const point(bot->GetMapId(), ox, oy, bot->GetPositionZ());
-    if (!bot->GetMap() || !point.isValid() || !point.isMmapLoaded(bot->GetInstanceId()))
-        return false;
-    float const groundZ = point.GetHeight();
-    if (groundZ <= INVALID_HEIGHT || std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd)
-        return false;
-    float const h = 2.0f;   // eye height, the stand checks' own line
-    if (!IsInLineOfSightCompat(bot->GetMap(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + h, ox, oy, groundZ + h))
+    // The pushes place the point in 2D; the member walks to it, so every candidate the search would take needs the walkable mesh
+    // under it (a tile the map holds), a floor within step-out reach of its own height, and its own sight of it. The search asks
+    // this of each heading, so a point that fails is passed over and the next one is tried, not left in the aura.
+    auto walkable = [bot](float x, float y, float& z) -> bool
+    {
+        WorldPosition const point(bot->GetMapId(), x, y, bot->GetPositionZ());
+        if (!bot->GetMap() || !point.isValid() || !point.isMmapLoaded(bot->GetInstanceId()))
+            return false;
+        float const groundZ = point.GetHeight();
+        if (groundZ <= INVALID_HEIGHT || std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd)
+            return false;
+        float const h = 2.0f;   // eye height, the stand checks' own line
+        if (!IsInLineOfSightCompat(bot->GetMap(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + h, x, y, groundZ + h))
+            return false;
+        z = groundZ;
+        return true;
+    };
+    float outZ = 0.0f;
+    if (!StandLeashRingStepOutPoint(bot->GetPositionX(), bot->GetPositionY(), leash.x, leash.y, units, idle, walkable, ox, oy, outZ))
         return false;
     wx = ox;
     wy = oy;
-    wz = groundZ;
+    wz = outZ;
     return true;
 }
 

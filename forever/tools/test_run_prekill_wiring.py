@@ -23,7 +23,13 @@ different rows, while a 5-man keeps the per-encounter rule, and (10) both manual
 and administrator only, (11) the grids of every row it reads (the rows before the start it may kill and the rows after it
 that protect them) are loaded before the selection, so a creature's encounter is read from the loaded creature and a pack
 the instance never loaded is killed instead of left for the run; the reply counts the grids. The pure selection runs
-here too, from tools/test_forever_plan_match.cpp.
+here too, from tools/test_forever_plan_match.cpp. (12) a row bound to a pool alternate the pool did not pick kills the
+live creature of that pool standing within 1 yd of its point (`pool stand-ins`, inside `killed`), else counts it `pooled out`;
+a protected creature or protected point at that spot is `kept for the run`, and a different pool's member is never chosen.
+(13) a door or object an earlier row opens (a gossip row's `door`, an `open` or `use_on` row's object) is set to the state the
+plan's own wait_object row expects through the core's GM state on the leader's instance, never an object a row at or after the
+start still uses, and never one whose lock asks for a key item or a lock skill; the reply counts `doors opened` and names every
+skipped row in `door rows skipped`.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -182,8 +188,147 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillPlanRowEncounterKey(plan, row.entry)", later)
         # The linked death counts with the kill that ran it, and the reply names the encounter skip.
         self.assertIn("encounter later %u", body)
-        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u, grids loaded %u", body)
+        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, pool stand-ins %u, pooled out %u, already dead %u", body)
         self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
+
+    def test_it_loads_the_grids_of_its_missing_targets(self):
+        body = prekill_body()
+        # A spawn the map has no creature for and no pending respawn for is read from its spawn row and its grid is
+        # loaded before the selection, so the encounter of every creature it decides is read from the loaded creature; a
+        # spawn with no creature row stays `not loaded`.
+        self.assertIn("PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep)", body)
+        self.assertIn("sObjectMgr->GetCreatureData(spawnId)", body)
+        self.assertIn("map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime()", body)
+        self.assertIn("PrekillGridsToLoad(missing, cellOf)", body)
+        self.assertIn("map->LoadGrid(grid.x, grid.y)", body)
+        self.assertIn("grids loaded %u", body)
+        # The selection runs after the loads: an unloaded earlier target would otherwise be recorded without the
+        # encounter a later row protects it by and then killed on its own.
+        self.assertLess(body.index("map->LoadGrid(grid.x, grid.y)"), body.index("SelectPrekillTargets(*plan, units"))
+        # The distinct cells are the core's own grid maths, and the pure decisions run in the standalone test.
+        self.assertIn("Trinity::ComputeGridCoord(x, y)", body)
+        self.assertIn("PrekillLoadsTheGridsOfItsMissingTargets", text("tools/test_forever_plan_match.cpp"))
+        self.assertIn("PrekillReadsTheSpawnsOfBothSides", text("tools/test_forever_plan_match.cpp"))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline std::set<std::uint32_t> PrekillSpawnsToRead(")
+        fn = match[start:match.index("\n}\n", start)]
+        # Both sides: the earlier rows' exact targets and the later rows' own spawns at their positions.
+        self.assertIn("PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", fn)
+        self.assertIn("PrekillUnitRows(plan, units, beforeStep)", fn)
+        self.assertIn("unit->result == UnitResult::Matched", fn)
+        self.assertIn("out.insert(unit->spawnId)", fn)
+
+    def test_a_missing_pool_alternate_kills_the_stand_in_at_its_spot(self):
+        body = prekill_body()
+        # The grid loader creates no spawn its pool did not pick, so a row bound to another alternate finds no creature at
+        # its spawn id after the load. The kill loop reads the live pool members once and, in the `!creature` branch only,
+        # kills the one of that pool standing at the row's point: `pool stand-ins` are inside `killed`, and a spot with no live member
+        # or one already taken is `pooled out`; a creature the run still meets is `kept for the run`.
+        self.assertIn("for (auto const& loadedEntry : map->GetCreatureBySpawnIdStore())", body)
+        self.assertIn("data->poolId", body)
+        self.assertIn("creature->IsAlive()", body)
+        self.assertIn("PrekillPoolStandIn(data->poolId, data->spawnPoint.GetPositionX(),", body)
+        self.assertIn("data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ(), loaded, selection.later, protectedPoints)", body)
+        missing = body.index("if (!creature)")
+        self.assertLess(missing, body.index("PrekillPoolStandIn(", missing))
+        self.assertLess(body.index("PrekillPoolStandIn(", missing), body.index("if (!standIn->IsAlive())", missing))
+        # Only a live member of the same pool stands in, and a boss the raid protects is skipped before the kill.
+        self.assertIn("candidate.poolId != poolId", text("forever/src/host/run/TbPlanMatch.h"))
+        self.assertIn("bossOf && bossOf(pick.spawnId, standIn->GetEntry())", body)
+        self.assertLess(body.index("bossOf && bossOf(pick.spawnId, standIn->GetEntry())"), body.index("Unit::Kill(standIn, standIn, false)"))
+        # The stand-in dies through the same trash path, once per call, and a boss-linked one is left alone.
+        self.assertIn("std::set<uint32> usedStandIns;", body)
+        self.assertIn("usedStandIns.count(pick.spawnId)", body)
+        self.assertIn("Unit::Kill(standIn, standIn, false)", body)
+        self.assertIn("encounterOf(pick.spawnId, standIn->GetEntry())", body)
+        self.assertIn("++poolStandIns;", body)
+        self.assertIn("++pooledOut;", body)
+        self.assertIn("++keptForRun;", body)
+        # A non-pooled missing spawn keeps its old count.
+        self.assertLess(body.index("++notLoaded;", missing), body.index("continue;", body.index("++notLoaded;", missing)))
+        # The reply keeps its words and order; `pooled out` joins the total and stand-ins are inside `killed`.
+        self.assertIn("grids loaded %u, pool stand-ins %u, pooled out %u", body)
+        self.assertIn("killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut", body)
+        # The pure spot rule runs in the standalone test.
+        self.assertIn("PrekillFindsThePoolStandInAtTheSpot", text("tools/test_forever_plan_match.cpp"))
+        self.assertIn("PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, one, { 42 }, {})", text("tools/test_forever_plan_match.cpp"))
+
+    def test_the_doors_of_the_earlier_rows_are_opened(self):
+        body = prekill_body()
+        cpp = text("forever/src/host/run/TbRunCommands.cpp")
+        # The rows that open an object before the start (gossip and quest: `door`, open/use_on: `entry`), read before the
+        # grids so an unloaded door is not counted missing.
+        self.assertIn("PrekillDoors const doors = PrekillDoorsToOpen(*plan, beforeStep);", body)
+        self.assertLess(body.index("PrekillDoorsToOpen(*plan, beforeStep)"), body.index("map->LoadGrid(grid.x, grid.y)"))
+        self.assertIn("for (PrekillDoorRow const& door : doors.rows)", body)
+        # A row at or after the start keeps its object: the run still uses it (a wait would pass at once, a hold's event
+        # would start early), and the check is the entry the rows at or after N use.
+        self.assertIn("if (doors.protectedEntries.count(row.entry))", body)
+        self.assertIn('"a row at or after the start uses it"', body)
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline PrekillDoors PrekillDoorsToOpen(")
+        fn = match[start:match.index("\n}\n", start)]
+        self.assertIn("i >= beforeStep", fn)
+        self.assertIn("out.protectedEntries.insert(entry)", fn)
+        self.assertIn("PlanStepObjectUse(step)", fn)
+        # The wanted state is the plan's own: the first wait_object row after the last opener row before the start.
+        self.assertIn("lastOpener[entry] = i", fn)
+        self.assertIn("plan.steps[j].kind == ai::PlanStepKind::WaitObject && plan.steps[j].entry == entry", fn)
+        self.assertIn("readAt[entry] = ReadAt{ wait.param, wait.x, wait.y, wait.z };", fn)
+        self.assertIn("row.state = hit->second.state;", fn)
+        self.assertIn("row.x = hit->second.x;", fn)
+        self.assertIn("row.radius = ai::kPlanDoorSearchYd;", fn)
+        self.assertIn("std::uint32_t const entry = openerEntry(step);", fn)
+        self.assertIn("case ai::PlanStepKind::Gossip:\n            case ai::PlanStepKind::Quest: return step.door;", fn)
+        # A quest row's door wants its own `object_state`, and its point is the NPC's (kQuestDoorSearchYd to find the door).
+        self.assertIn("if (step.kind == ai::PlanStepKind::Quest)\n            row.state = step.objectState;", fn)
+        self.assertIn(": step.kind == ai::PlanStepKind::Quest ? ai::kQuestDoorSearchYd : 5.0f;", fn)
+        self.assertIn("case ai::PlanStepKind::Open: return step.openProof ? 0 : step.entry;", fn)
+        self.assertIn("case ai::PlanStepKind::UseOn: return step.entry;", fn)
+        # A quest row's door is one the run uses: a later row keeps a prekill from opening it.
+        self.assertIn("case ai::PlanStepKind::Gossip:\n        case ai::PlanStepKind::Quest: return step.door;", match)
+        # The state is set through the core's GM path on the leader's own instance, and read back.
+        self.assertIn("FindGameObjectNear(map, row.entry, row.x, row.y, row.z, row.radius)", body)
+        # The wait row's own point is where the object is searched (the gossip row's point is the NPC, far from the door).
+        self.assertIn("missing.push_back(PrekillMissingSpawn{ door.x, door.y, false });", body)
+        self.assertIn("float radius = 5.0f;", match)
+        self.assertIn("GAMEOBJECT_TYPE_DOOR && go->GetGoType() != GAMEOBJECT_TYPE_BUTTON", body)
+        self.assertIn("GOState const wantedState = row.state == 2 ? GO_STATE_DESTROYED : GO_STATE_ACTIVE;", body)
+        self.assertIn("go->SetGoState(wantedState)", body)
+        self.assertIn("go->GetGoState() == wantedState", body)
+        # The object's own lock row gates it: a key item or a lock skill is the plan's to satisfy, not the GM path's.
+        self.assertIn("ObjectLockGate(go)", body)
+        # The lock read lives in the file's own helper, next to the object search.
+        self.assertIn("std::string ObjectLockGate(GameObject* go)", cpp)
+        self.assertIn("sLockStore.LookupEntry(info->GetLockId())", cpp)
+        self.assertIn("LOCK_KEY_ITEM", cpp)
+        self.assertIn("LOCK_KEY_SKILL", cpp)
+        # The report names the skipped rows and counts the doors and the skipped rows.
+        self.assertIn('"prekill: door rows skipped: %s"', body)
+        self.assertIn("doors opened %u, door rows skipped %u", body)
+        self.assertIn("doorsOpened, doorRowsSkipped", body)
+        # Null-safe: no object, no template and no lock row are all answered, never dereferenced.
+        self.assertIn("if (!go || !go->isSpawned() || go->GetEntry() != entry)", cpp)
+        self.assertIn("GameObjectTemplate const* const info = go ? go->GetGOInfo() : nullptr;", cpp)
+        self.assertIn("if (!lock)", cpp)
+        # The doors are set after the kills (the reply carries both counts), and the pure selection runs standalone.
+        self.assertLess(body.index("Unit::Kill(creature, creature, false)"), body.index("go->SetGoState(wantedState)"))
+        self.assertIn("PrekillPicksTheDoorRowsBeforeTheStart", text("tools/test_forever_plan_match.cpp"))
+
+    def test_the_whole_encounter_is_checked_against_the_later_spawns(self):
+        body = prekill_body()
+        # The encounter key alone cannot protect a later boss: a plan-named boss reads its plan step's key there and an
+        # unlisted member of the same core encounter reads the instance's own key, so the keys never meet. The expanded
+        # group itself is checked against the spawns of the rows at or after the start before any creature of it dies.
+        check = "if (selection.later.count(uint32(member->GetSpawnId())))"
+        self.assertIn(check, body)
+        self.assertIn("++encounterLater;", body[body.index(check):])
+        self.assertLess(body.index(check), body.index("Unit::Kill(member, member, false)"))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        self.assertIn("std::set<std::uint32_t> later;", match)
+        self.assertIn("out.later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", match)
+        # The pure selection carries the set, and the standalone test checks it.
+        self.assertIn("sel.later.count(20)", text("tools/test_forever_plan_match.cpp"))
 
     def test_it_loads_the_grids_of_its_missing_targets(self):
         body = prekill_body()
@@ -318,6 +463,11 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("other instance copies do not block it", run_leader)
         self.assertIn("encounter later", run_leader)
         self.assertIn("test setup", run_leader.lower())
+        # The door pass is in both manuals with its own counts.
+        for manual in (commander, run_leader):
+            self.assertIn("doors opened", manual)
+            self.assertIn("door rows skipped", manual)
+            self.assertIn("key item or a lock skill", manual)
 
     def test_the_grids_and_the_pool_stand_ins_are_read(self):
         body = prekill_body()

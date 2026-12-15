@@ -65,6 +65,15 @@ endif()
 
 add_library(tortoisebots STATIC ${PRIVATE_SOURCES})
 
+# runtime/DungeonRunPolicy.h is ~43,000 lines of inline functions; the module gives each TU its types and the
+# declarations instead (runtime/DungeonRunApi.h/.gen.h) and compiles the body once, in host/run/TbRunPolicyBody.cpp.
+target_compile_definitions(tortoisebots PRIVATE TB_RUN_POLICY_SPLIT=1)
+# A unity build must never put that TU after a source that already included runtime/DungeonRunPolicy.h: its #pragma
+# once would skip the body for the rest of the batch and the module would link without the run leader's definitions.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/forever/src/host/run/TbRunPolicyBody.cpp
+  PROPERTIES
+    SKIP_UNITY_BUILD_INCLUSION ON)
+
 target_include_directories(tortoisebots
   PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/forever/src

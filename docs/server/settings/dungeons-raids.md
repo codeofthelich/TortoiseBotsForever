@@ -104,12 +104,13 @@ Three creatures carry a keep-out ring (a fourth, below, is a mine):
   (`AiPlayerbot.DungeonRunFightTetherYd`).
 - During a stand pull a leashed member keeps 2 yards more than the row's own keep-out from every ringed unit (the pulled pack's auras
   overlap the stand there): it steps out to that clear point, and every leash walk or hold point stays outside it. Outside a stand pull
-  (the fight tether included) a walk keeps the row's own radius, so a bot no stand pull holds is refused only inside the ring itself.
-  The point a member steps out to must stand on the walkable mesh, on a
+  (the fight tether included) a walk keeps the row's own radius. The point a member steps out to must stand on the walkable mesh, on a
   floor within 2 yards of its feet and in its sight, within 10 yards of the stand, and no nearer to a unit nobody has pulled than the
-  member's own spot; with none of them it holds where it stands. While a stand pull's leash holds a member in combat, that step-out is
+  member's own spot. The search tries each heading with those checks, so a landing that fails one is passed over for the next; with none
+  of them it holds where it stands. While a stand pull's leash holds a member in combat, that step-out is
   the only one that moves it: the plain step-out of a ringed creature (the AoE avoidance action) leaves the member to it, so a leashed
-  member is never walked out of the stand's bound or through an idle pack's reach by it.
+  member is never walked out of the stand's bound or through an idle pack's reach by it, and passing that ring over never hides another
+  hazard in the same scan (a mine, a ground cloud or a spin), wherever the hazard stands in the list.
 - An explicit attack order on that creature is never refused and never set aside.
 
 - Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is given a keep-out ring of the core's 10-yard trigger plus both units' combat reaches plus 1.5 yards (roughly 13 to 14 yards for a player beside a mine), because the core's range check adds the two reaches. Every bot but a tank in combat steps out of its ring; the tank holds its pack until the walk out of the ring fits in the arming time left (about 2.5 seconds at normal run speed), then steps out before the mine can fire, dragging its target along. No landing point of a step-out is inside another mine's ring, and neither the stand-pull leash nor the fight tether walks a member to a point inside a live mine's ring. follow and chase hold outside a live mine's ring when the bot or its goal stands on that mine's level, and the stand-pull walk is judged by the route it really takes (the navmesh path, or the straight line when none is found), so a walk out of a ring is never refused. Unlike the creatures above, the mine is still an ordinary target. A leash or tether walk already under way is checked again twice a second: a mine that appears on its way, or a re-path after a root, stops the walk.

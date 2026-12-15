@@ -233,6 +233,8 @@ inline bool CanRewardWithChoice(Player* bot, Quest const* quest, uint32 rewardIn
         return bot->CanRewardQuest(quest, msg);
     if (rewardIndex >= quest->GetRewChoiceItemsCount())
         return false;
+    if (quest->RewardChoiceItemType[rewardIndex] != LootItemType::Item)
+        return false;
     return bot->CanRewardQuest(quest, LootItemType::Item, quest->RewardChoiceItemId[rewardIndex], msg);
 }
 
@@ -248,19 +250,28 @@ inline bool CanStoreReward(Player* bot, Quest const* quest, uint32 rewardIndex, 
     {
         if (rewardIndex >= quest->GetRewChoiceItemsCount())
             return false;
+        if (quest->RewardChoiceItemType[rewardIndex] != LootItemType::Item)
+            return false;
         rewardItemId = quest->RewardChoiceItemId[rewardIndex];
     }
     return bot->CanRewardQuest(quest, LootItemType::Item, rewardItemId, msg);
 }
 
-inline void RewardDirect(Player* bot, Quest const* quest, uint32 rewardIndex, WorldObject* questGiver, bool announce)
+inline bool RewardDirect(Player* bot, Quest const* quest, uint32 rewardIndex, WorldObject* questGiver, bool announce)
 {
     if (!bot || !quest)
-        return;
+        return false;
     uint32 rewardItemId = 0;
-    if (quest->GetRewChoiceItemsCount() > 0 && rewardIndex < quest->GetRewChoiceItemsCount())
+    if (quest->GetRewChoiceItemsCount() > 0)
+    {
+        if (rewardIndex >= quest->GetRewChoiceItemsCount())
+            return false;
+        if (quest->RewardChoiceItemType[rewardIndex] != LootItemType::Item)
+            return false;
         rewardItemId = quest->RewardChoiceItemId[rewardIndex];
+    }
     bot->RewardQuest(quest, LootItemType::Item, rewardItemId, questGiver, announce);
+    return true;
 }
 
 inline void PushToParty(Player* bot, uint32 questId)

@@ -90,8 +90,8 @@ struct TaskOrder
     RC::TargetSpec spec;            // open, loot, use, gossip: the target as the policy typed it (a handle of ReadFacts, or entry:id@x,y,z)
     std::string bot;                // open, loot, use, gossip
     uint32_t itemId = 0;            // loot: only this item (0 = everything); use: the item; buy: the item bought; quest: the quest id
-    std::vector<uint64_t> skip;     // loot: the handles its entry search leaves out (a corpse this run already answered gone or empty)
     uint32_t count = 0;             // buy: how many to buy
+    std::vector<uint64_t> skip;     // loot: the handles its entry search leaves out (a corpse this run already answered gone or empty)
     int method = -1;                // lootmethod: RC::kLoot*
     int threshold = 0;
     bool hasThreshold = false;

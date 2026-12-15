@@ -3404,14 +3404,14 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // after the read; #942): units, residue and patrollers of another formation are dropped, the pack's formations are
     // kept for the step. Every other row is left as read.
     DungeonRun::ScopeStandPullFacts(rec.run, f);
-    // The rest cap extension (TortoiseBots.Run.RestCapExtend): on a full-flag rest row within a window of its 60 s
-    // cap or past it, one grid scan for the living hostiles near the party. One holding the lead bot or a living
-    // member within its own aggro reach keeps the old cap and pause; a clear read lets a still-rising rest wait on.
-    // Not read (no key, no full rest row, a rest far from its cap): the policy never extends on an unread party.
+    // The rest cap extension (TortoiseBots.Run.RestCapExtend): on a full-flag rest row within a window of its cap
+    // (TortoiseBots.Run.RestCapSec) or past it, one grid scan for the living hostiles near the party. One holding the lead
+    // bot or a living member within its own aggro reach keeps the old cap and pause; a clear read lets a still-rising rest
+    // wait on. Not read (no key, no full rest row, a rest far from its cap): the policy never extends on an unread party.
     ai::PlanStep const* const restStep = DungeonRun::Current(rec.run);
     if (f.restCapExtend && c.lead->IsAlive() && rec.run.phase == DungeonRun::Phase::Rest && restStep &&
         restStep->kind == ai::PlanStepKind::Rest && (restStep->flags & ai::kPlanFlagRestFull) &&
-        rec.run.restRowMs + DungeonRun::kRestCapExtendWindowMs >= DungeonRun::kRestCapMs)
+        rec.run.restRowMs + DungeonRun::kRestCapExtendWindowMs >= DungeonRun::Tuning().restCapMs)
     {
         // The party's own spread (a member may stand a walk behind) plus one aggro reach, around the lead bot and
         // around every living member that stands farther out than the spread the lead bot's scan already covers

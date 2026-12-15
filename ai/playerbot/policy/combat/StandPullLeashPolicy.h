@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 // Pure policy for the party around a stand-pull row's stand (issue #945).
@@ -391,7 +392,8 @@ namespace ai
         return keepout + clearYd;
     }
 
-    // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius.
+    // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius. clearYd 0 is the row's own
+    // keep-out (every check a plain walk reads); the default adds the leashed member's margin.
     inline bool StandLeashInRing(float px, float py, StandLeashRingUnit const* units, std::size_t count,
         float clearYd = kStandLeashRingClearYd)
     {
@@ -907,19 +909,25 @@ namespace ai
     constexpr float kStandRingStepOutStepYd = 0.5f;   // ... in steps this long
     constexpr float kStandRingStepOutSearchYd = 20.0f; // ... out to this far from the member (a point inside the stand's bound is never farther)
 
+    // The member's own read of one candidate landing: true when it can walk there, writing the floor's height (the walkable mesh
+    // under the point, a floor within kStandLeashStepOutDropYd of the member's feet, its own sight of the point). The geometry
+    // search asks this for every candidate it would take, so a landing the member cannot walk to is passed over and the next
+    // heading is tried instead of leaving it in the aura.
+    using StandLeashStepOutWalk = std::function<bool(float x, float y, float& z)>;
+
     // Where a member standing at (bx, by) inside a ring steps to: pushed out along the ray from the unit to the member to the clear
     // radius plus kStandPullEdgeMarginYd, unit by unit, repeated while another ring holds the point (the rings overlap). A landing is
-    // taken only clear of every ring, within kStandRingStepOutMaxYd of the stand (sx, sy) and not nearer to a pack nobody has pulled
-    // (idlePacks: the units nobody has pulled, read by the caller) than the member's own spot; when the pushed point fails one of
-    // those, the nearest point that meets them on a round of headings around the member is taken: a ring east of the stand is left to
-    // the west, inside its leash, not 11 yd out. False: the member is clear, or no such point was found (the member keeps its place;
-    // the caller then leaves it to its own step-out).
+    // taken only clear of every ring, within kStandRingStepOutMaxYd of the stand (sx, sy), not nearer to a pack nobody has pulled
+    // (idlePacks: the units nobody has pulled, read by the caller) than the member's own spot, and walkable (walk: the member's map
+    // read, asked of every candidate); when the pushed point fails one of those, the nearest point that meets them on a round of
+    // headings around the member is taken: a ring east of the stand is left to the west, inside its leash, not 11 yd out. False: the
+    // member is clear, or no such point was found (the member keeps its place; the caller then leaves it to its own step-out).
     inline bool StandLeashRingStepOutPoint(float bx, float by, float sx, float sy, std::vector<StandLeashRingUnit> const& units,
-        std::vector<StandPullIdlePack> const& idlePacks, float& ox, float& oy)
+        std::vector<StandPullIdlePack> const& idlePacks, StandLeashStepOutWalk const& walk, float& ox, float& oy, float& oz)
     {
         if (!StandLeashInRing(bx, by, units))
             return false;
-        auto takeable = [&](float px, float py)
+        auto takeable = [&](float px, float py, float& pz)
         {
             if (StandLeashInRing(px, py, units))
                 return false;
@@ -936,7 +944,7 @@ namespace ai
                 if (pdx * pdx + pdy * pdy < bdx * bdx + bdy * bdy)
                     return false;
             }
-            return true;
+            return walk(px, py, pz);
         };
         float px = bx, py = by;
         for (int i = 0; i < kStandLeashRingPushes && StandLeashInRing(px, py, units); ++i)
@@ -960,10 +968,12 @@ namespace ai
                 px = u.x + dx * want;
                 py = u.y + dy * want;
             }
-        if (takeable(px, py))
+        float pz = 0.0f;
+        if (takeable(px, py, pz))
         {
             ox = px;
             oy = py;
+            oz = pz;
             return true;
         }
         float bestD = 0.0f;
@@ -975,7 +985,8 @@ namespace ai
             for (float d = kStandRingStepOutStepYd; d <= kStandRingStepOutSearchYd; d += kStandRingStepOutStepYd)
             {
                 float const qx = bx + dx * d, qy = by + dy * d;
-                if (!takeable(qx, qy))
+                float qz = 0.0f;
+                if (!takeable(qx, qy, qz))
                     continue;
                 if (!have || d < bestD)
                 {
@@ -983,6 +994,7 @@ namespace ai
                     bestD = d;
                     ox = qx;
                     oy = qy;
+                    oz = qz;
                 }
                 break;
             }
@@ -998,7 +1010,7 @@ namespace ai
     {
         bool have = false;
         float best = 0.0f;
-        StandLeashRingUnit closest;
+        StandLeashRingUnit nearest;
         for (StandLeashRingUnit const& u : units)
         {
             float const dx = u.x - sx, dy = u.y - sy;
@@ -1007,15 +1019,15 @@ namespace ai
             {
                 have = true;
                 best = d;
-                closest = u;
+                nearest = u;
             }
         }
         if (!have || best <= kStandHoldInterceptYd + 1.0f)
             return false;
         float const k = kStandHoldInterceptYd / best;
-        ix = sx + (closest.x - sx) * k;
-        iy = sy + (closest.y - sy) * k;
-        iz = sz + (closest.z - sz) * k;
+        ix = sx + (nearest.x - sx) * k;
+        iy = sy + (nearest.y - sy) * k;
+        iz = sz + (nearest.z - sz) * k;
         return true;
     }
 }
