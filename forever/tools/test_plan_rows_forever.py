@@ -6372,10 +6372,10 @@ def test_blackfathom_sarevess_way_back():
     # The later stand_pulls file rewrites leg 4 seq 1-3 and leg 5 seq 12-15 and the group4_stand file leg 4 seq 12-14; their
     # own tests judge them.
     rows, units = final_plan('blackfathom_deeps', skip=('ledge_way_back', 'threshfin_moves', 'serrakis_left', 'stand_pulls',
-                                                        'spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                        'spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     without_rows, without_units = final_plan('blackfathom_deeps', skip=('sarevess_way_back', 'ledge_way_back', 'threshfin_moves',
                                                                         'serrakis_left', 'stand_pulls', 'spur_skip',
-                                                                        'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                        'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # The plan without the migration ends leg 1 at the boss row: seq 10 and later is free.
     if any(k[0] == 1 and k[1] >= 10 for k in without_rows):
         problems.append('leg 1 already has a row at seq 10 or later without the migration')
@@ -6470,10 +6470,10 @@ def test_blackfathom_ledge_way_back():
     text = open(BFD_LEDGE_FIX, encoding='utf-8').read()
     # The later stand_pulls file rewrites leg 5 seq 12-15; its own test judges them.
     rows, units = final_plan('blackfathom_deeps', skip=('threshfin_moves', 'serrakis_left', 'stand_pulls', 'spur_skip',
-                                                        'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                        'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     before_rows, before_units = final_plan('blackfathom_deeps', skip=('ledge_way_back', 'threshfin_moves', 'serrakis_left',
                                                                        'stand_pulls', 'spur_skip', 'pool_group6_skip',
-                                                                       'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                       'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The rows of leg 1 seq 10..17, and leg 1 is contiguous 0..17.
     leg1 = [k[1] for k in sorted(k for k in rows if k[0] == 1)]
     if leg1 != list(range(18)):
@@ -6565,14 +6565,14 @@ def test_blackfathom_threshfin_moves():
     text = open(BFD_THRESHFIN_FIX, encoding='utf-8').read()
     # The later stand_pulls file turns leg 4 seq 1 back into a pull (pull group 1), which is not what this file pinned.
     rows, units = final_plan('blackfathom_deeps', skip=('serrakis_left', 'stand_pulls', 'spur_skip', 'pool_group6_skip',
-                                                        'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                        'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # The later ledge_wait file moves seq 0, 1 and 36..51 to the north ledge: judge this file's pinned points and comments on
     # the plan without it. The later group4_stand file turns seq 14 into the pull of group 5, so the seq 15/14 pair is judged on
     # the plan without it too.
     rows_nlw, _units_nlw = final_plan('blackfathom_deeps', skip=('serrakis_left', 'ledge_wait', 'stand_pulls', 'spur_skip',
-                                                                 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     before_rows, before_units = final_plan('blackfathom_deeps', skip=('threshfin_moves', 'serrakis_left', 'stand_pulls',
-                                                                       'spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                       'spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The four changed rows, leg 4 contiguous 0..53, and nothing else changed.
     leg4 = sorted(k[1] for k in rows if k[0] == 4)
     if leg4 != list(range(54)):
@@ -6677,9 +6677,9 @@ def test_blackfathom_serrakis_left():
     if not os.path.exists(BFD_SERRAKIS_LEFT_FIX):
         return [f'{os.path.basename(BFD_SERRAKIS_LEFT_FIX)} is missing: the party swims into the Threshfin pool for Old Serra\'kis']
     text = open(BFD_SERRAKIS_LEFT_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('ledge_wait', 'spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('ledge_wait', 'spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     before_rows, before_units = final_plan('blackfathom_deeps', skip=('serrakis_left', 'ledge_wait', 'spur_skip',
-                                                                      'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                      'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The rows of leg 4 seq 37..53, leg 4 contiguous 0..53, and nothing else changed.
     leg4 = sorted(k[1] for k in rows if k[0] == 4)
     if leg4 != list(range(54)):
@@ -6800,12 +6800,12 @@ def test_blackfathom_ledge_wait():
     if not os.path.exists(BFD_LEDGE_WAIT_FIX):
         return [f'{os.path.basename(BFD_LEDGE_WAIT_FIX)} is missing: the waiting rows stand 22.7 yd from the wandering Threshfin']
     text = open(BFD_LEDGE_WAIT_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     before_rows, before_units = final_plan('blackfathom_deeps', skip=('ledge_wait', 'spur_skip', 'pool_group6_skip',
-                                                                      'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                      'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # The later stand_pulls file turns leg 4 seq 1 into the pull of group 1: the seq-1 assertion is judged on the plan without it.
     locked_rows, _locked_units = final_plan('blackfathom_deeps', skip=('stand_pulls', 'spur_skip', 'pool_group6_skip',
-                                                                       'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                       'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The rows of leg 4 seq 0, 1 and 36..51, leg 4 contiguous 0..53, and nothing else changed.
     leg4 = sorted(k[1] for k in rows if k[0] == 4)
     if leg4 != list(range(54)):
@@ -6847,7 +6847,7 @@ def test_blackfathom_ledge_wait():
     # (it is the dry point the seq 3 pull leads to) and the later stand_pulls file makes seq 2 the dry point stand; this check
     # judges the plan without them.
     pre_pool_rows, _pre_pool_units = final_plan('blackfathom_deeps', skip=('pool_edge_move', 'stand_pulls', 'spur_skip',
-                                                                            'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                            'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     old = sorted(k for k in pre_pool_rows if k[0] == 4 and abs(float(pre_pool_rows[k]['x']) - BFD_LEDGE_WAIT_OLD[0]) < 0.01
                  and abs(float(pre_pool_rows[k]['y']) - BFD_LEDGE_WAIT_OLD[1]) < 0.01)
     if old != [(4, 5)]:
@@ -6919,9 +6919,9 @@ def test_blackfathom_pool_edge_move():
     if not os.path.exists(BFD_POOL_EDGE_FIX):
         return [f'{os.path.basename(BFD_POOL_EDGE_FIX)} is missing: the walk after pull group 2 crosses the Threshfin pool edge']
     text = open(BFD_POOL_EDGE_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     before_rows, before_units = final_plan('blackfathom_deeps', skip=('pool_edge_move', 'spur_skip', 'pool_group6_skip',
-                                                                      'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                      'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. Leg 4 seq 4 is the move, leg 4 contiguous 0..53, and every other step and unit row is unchanged.
     leg4 = sorted(k[1] for k in rows if k[0] == 4)
     if leg4 != list(range(54)):
@@ -7078,9 +7078,9 @@ def test_blackfathom_stand_pulls():
                     f'and the Kelris ring']
     text = open(BFD_STAND_PULLS_FIX, encoding='utf-8').read()
     points_text = open(BFD_STAND_POINTS_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     before_rows, before_units = final_plan('blackfathom_deeps', skip=('stand_pulls', 'stand_points', 'spur_skip',
-                                                                      'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+                                                                      'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The seven rows are the table's, and every other step and unit row is the plan without the two files.
     for key, want in BFD_STAND_PULL_ROWS.items():
         row = rows.get(key)
@@ -7299,8 +7299,8 @@ def test_blackfathom_pool_group6_skip():
                 f'after it dead-end at the group 14/15 pack']
     text = open(BFD_POOL_GROUP6_SKIP_FIX, encoding='utf-8').read()
     # The later group4_stand file moves leg 4 seq 12-14 (the group 4 stand pull): this test judges the r11 plan without it.
-    rows, units = final_plan('blackfathom_deeps', skip=('group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The six rows are the table's, leg 4 stays contiguous 0..53, and every other step row is unchanged.
     for key, want in BFD_POOL_GROUP6_ROWS.items():
         row = rows.get(key)
@@ -7422,8 +7422,8 @@ def test_blackfathom_group4_stand():
     if not os.path.exists(BFD_GROUP4_STAND_FIX):
         return [f'{os.path.basename(BFD_GROUP4_STAND_FIX)} is missing: group 4 is still pulled by chasing its 4810 to the pool']
     text = open(BFD_GROUP4_STAND_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The three rows: the stand, the stand pull and the plain pull of group 5.
     stand = rows.get((4, 12)) or {}
     if stand.get('kind') != 'move' or zf_xyz(stand) != BFD_GROUP4_STAND_POINT or int(stand['flags']):
@@ -7553,8 +7553,8 @@ def test_blackfathom_group4_lane_stand():
     if not os.path.exists(BFD_GROUP4_LANE_STAND_FIX):
         return [f'{os.path.basename(BFD_GROUP4_LANE_STAND_FIX)} is missing: group 4 is still pulled from the blind west ledge']
     text = open(BFD_GROUP4_LANE_STAND_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_units, was_units = as_map(units), as_map(before_units)
     # 1. The three rows: the stand is the 20.0 yd point of the stored walk line, and the two pulls carry their own point/flags.
@@ -7793,8 +7793,8 @@ def test_blackfathom_group4_probe_stand():
     if not os.path.exists(BFD_GROUP4_PROBE_STAND_FIX):
         return [f'{os.path.basename(BFD_GROUP4_PROBE_STAND_FIX)} is missing: the group 4 stand is still the blind r13 one']
     text = open(BFD_GROUP4_PROBE_STAND_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_units, was_units = as_map(units), as_map(before_units)
     # 1. The four rows and the leg 5 walk row; a plain move sits right before each stand pull.
@@ -8079,9 +8079,9 @@ def test_blackfathom_group8_plain_pull():
     if not os.path.exists(BFD_GROUP8_PLAIN_FIX):
         return [f'{os.path.basename(BFD_GROUP8_PLAIN_FIX)} is missing: group 8 is still pulled from the blind stand']
     text = open(BFD_GROUP8_PLAIN_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps')
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
-    own_rows, own_units = final_plan('blackfathom_deeps', skip=('leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip='group4_c5_ledge')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    own_rows, own_units = final_plan('blackfathom_deeps', skip=('leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_units, was_units = as_map(units), as_map(before_units)
     # 1. The rest, the waiting point and the plain pull.
@@ -8258,8 +8258,8 @@ def test_blackfathom_spur_skip():
     if not os.path.exists(BFD_SPUR_SKIP_FIX):
         return [f'{os.path.basename(BFD_SPUR_SKIP_FIX)} is missing: the leg 4 Threshfin-pool spur is still pulled']
     text = open(BFD_SPUR_SKIP_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('spur_skip', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. Leg 4 seq 1..5 are the ledge moves, leg 4 stays contiguous 0..53, and every other step and unit row is unchanged.
     for seq in BFD_SPUR_SEQS:
         row = rows.get((4, seq))
@@ -8422,8 +8422,8 @@ def test_blackfathom_leg2_patrols_first():
         return [f'{os.path.basename(BFD_PATROLS_FIRST_FIX)} is missing: the 4798 patrols are still pulled after the seq 51 '
                 f'stand, so group 14 is met on the walk']
     text = open(BFD_PATROLS_FIRST_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('patrols_first', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand'))
+    rows, units = final_plan('blackfathom_deeps', skip=('pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('patrols_first', 'pool_group6_skip', 'group4_stand', 'group4_lane_stand', 'group4_probe_stand', 'group8_plain_pull', 'leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
     # 1. The two patrol pulls keep their rows' approach points, are ambush pulls of their 4798, and their radii reach the spawns.
     for key, (radius, lane) in BFD_PATROL_PULLS.items():
         row, old = rows.get(key) or {}, before_rows.get(key) or {}
@@ -8646,9 +8646,9 @@ def test_blackfathom_leg5_corridor_stands():
         return [f'{os.path.basename(BFD_LEG5_CORRIDOR_FIX)} is missing: leg 5 still pulls group 1 and group 2 from the corridor '
                 f'plain, next to group 3 and the pool edge']
     text = open(BFD_LEG5_CORRIDOR_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps')
-    before_rows, before_units = final_plan('blackfathom_deeps', skip=('leg5_corridor_stands', 'group7_stand'))
-    own_rows, own_units = final_plan('blackfathom_deeps', skip='group7_stand')
+    rows, units = final_plan('blackfathom_deeps', skip='group4_c5_ledge')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('leg5_corridor_stands', 'group7_stand', 'group4_c5_ledge'))
+    own_rows, own_units = final_plan('blackfathom_deeps', skip=('group7_stand', 'group4_c5_ledge'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_units, was_units = as_map(units), as_map(before_units)
 
@@ -8875,8 +8875,8 @@ def test_blackfathom_group7_stand():
     if not os.path.exists(BFD_GROUP7_STAND_FIX):
         return [f'{os.path.basename(BFD_GROUP7_STAND_FIX)} is missing: group 7 is still pulled from its own spot beside group 8']
     text = open(BFD_GROUP7_STAND_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps')
-    before_rows, before_units = final_plan('blackfathom_deeps', skip='group7_stand')
+    rows, units = final_plan('blackfathom_deeps', skip='group4_c5_ledge')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('group7_stand', 'group4_c5_ledge'))
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     got_units, was_units = as_map(units), as_map(before_units)
 
@@ -9006,6 +9006,168 @@ def test_blackfathom_group7_stand():
         problems.append(f'{os.path.basename(BFD_GROUP7_STAND_FIX)} does not write the rows above')
     again_rows, again_units = apply_migration(fixed_rows, fixed_units, text, 'blackfathom_deeps',
                                               source=os.path.basename(BFD_GROUP7_STAND_FIX))
+    if again_rows != fixed_rows or as_map(again_units) != as_map(fixed_units):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    return problems
+
+
+# bfd-full1-0931 (2026-12-15): leg 4 seq 7/8 walked to the pool edge -733.6 -65.0, 18 yd from the never-pulled 4812 pair and
+# held every resume (pause 3); leg 4 seq 15 stood at -743.5 -52.0 where the tank sank to z -33 and never saw the patroller 4810
+# (pause 2). Probe point C5 -744.0 -58.2 sees the whole lane and group 0 at both heights and is clear of the wanderer.
+BFD_GROUP4_C5_LEDGE = os.path.join(ROOT, 'sql', 'world',
+                                   '2026_12_15_17_tortoisebots_plan_blackfathom_deeps_group4_c5_ledge.sql')
+BFD_GROUP4_C5_LEDGE_POINT = (-707.733, -35.200, -29.831)     # leg 4 seq 7 and seq 8: the north ledge point
+BFD_GROUP4_C5_POINT = (-744.000, -58.200, -29.900)           # leg 4 seq 15: probe point C5
+BFD_GROUP4_C5_LANE = 800263320                               # the patroller 4810's lane
+BFD_GROUP4_C5_PATROLLER = 20026332
+BFD_GROUP4_C5_GROUP0_STAND = (-743.5, -52.0, -29.9)          # leg 4 seq 13: group 0's stand, untouched
+
+
+def test_blackfathom_group4_c5_ledge():
+    """bfd-full1-0931: the group 4 stand moves to probe point C5 and the pool-edge detour stays on the north ledge.
+
+    Leg 4 seq 7 and seq 8 are plain moves on the north ledge -707.733 -35.200 -29.831 (the old pool-edge walk sat 18 yd from the
+    never-pulled 4812 pair and held every resume); leg 4 seq 15 is the plain move at probe C5 -744.0 -58.2 -29.9 right before the
+    group 4 stand pull (4,16), 10.3 yd from the patroller's east turn and clear of the wanderer and the 4812/4823 spawns; seq 13
+    (group 0's stand) is unchanged. Every other step and unit row equals the plan without the file; the counts stay 7 legs / 388
+    steps / 142 pulls / 196 unit rows. plan_clearance in scope leg 4 seq 0-20 gains no error over the plan without the file. A
+    second run writes the same rows."""
+    problems = []
+    if not os.path.exists(BFD_GROUP4_C5_LEDGE):
+        return [f'{os.path.basename(BFD_GROUP4_C5_LEDGE)} is missing: leg 4 still stands at the blind r14 point']
+    text = open(BFD_GROUP4_C5_LEDGE, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip='group4_c5_ledge')
+    as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
+    got_units, was_units = as_map(units), as_map(before_units)
+
+    def same_row(a, b, cols):
+        if a is None or b is None:
+            return False
+        for c in cols:
+            if c in ('kind', 'entries', 'comment', 'role', 'plan'):
+                if str(a.get(c)) != str(b.get(c)):
+                    return False
+            elif float(a.get(c) or 0) != float(b.get(c) or 0):
+                return False
+        return True
+
+    def close_row(a, point):
+        return a is not None and all(abs(float(a[c]) - point[i]) <= 0.001 for i, c in enumerate(('x', 'y', 'z')))
+
+    # 1. The three changed rows, their kinds, flags, comments and missing unit rows.
+    for key, point in (((4, 7), BFD_GROUP4_C5_LEDGE_POINT), ((4, 8), BFD_GROUP4_C5_LEDGE_POINT),
+                       ((4, 15), BFD_GROUP4_C5_POINT)):
+        row, old = rows.get(key) or {}, before_rows.get(key) or {}
+        if row.get('kind') != 'move' or int(row.get('flags', 0)) or int(row.get('entry', 0)) or int(row.get('item', 0)) \
+                or int(row.get('param', 0)) or int(row.get('timeout_s', 0)) or float(row.get('radius', 0)) \
+                or row.get('entries'):
+            problems.append(f'leg {key[0]} seq {key[1]} is {row.get("kind")!r} flags {row.get("flags")}, '
+                            f'entries {row.get("entries")!r}, radius {row.get("radius")}, not a plain move')
+        if not close_row(row, point):
+            problems.append(f'leg {key[0]} seq {key[1]} is {zf_xyz(row) if row else None}, not {point}')
+        cols = ('kind', 'entry', 'item', 'param', 'flags', 'timeout_s', 'radius', 'entries', 'door')
+        if key == (4, 15):
+            cols = cols + ('z',)
+        if not same_row(row, old, cols):
+            problems.append(f'leg {key[0]} seq {key[1]} changed beyond its point and comment: {row}, not {old}')
+        if row.get('comment') == old.get('comment'):
+            problems.append(f'leg {key[0]} seq {key[1]} keeps the old comment {row.get("comment")!r}')
+        if len(str(row.get('comment', ''))) > 255:
+            problems.append(f'leg {key[0]} seq {key[1]} comment is {len(str(row.get("comment", "")))} characters (max 255)')
+        if any(k[:2] == key for k in got_units):
+            problems.append(f'leg {key[0]} seq {key[1]} owns a unit row')
+    # 2. Every other step and unit row, the counts and the header.
+    for key, old in sorted(before_rows.items()):
+        if key in ((4, 7), (4, 8), (4, 15)):
+            continue
+        if not same_row(rows.get(key), old, ('kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags',
+                                             'timeout_s', 'entries', 'comment', 'door')):
+            problems.append(f'leg {key[0]} seq {key[1]} changed: {rows.get(key)}, not the plan without the file {old}')
+    for key, old in sorted(was_units.items()):
+        if not same_row(got_units.get(key), old, ('entry', 'x', 'y', 'z', 'role', 'comment')):
+            problems.append(f'unit row leg {key[0]} seq {key[1]} idx {key[2]} changed: {got_units.get(key)}, not {old}')
+    if set(got_units) != set(was_units) or len(units) != len(before_units):
+        problems.append(f'the unit rows changed count or keys: {len(was_units)} without, {len(got_units)} with the file')
+    want = (7, 388, 142, 196)
+    got_counts = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    if got_counts != (7, 388, 142, 196):
+        problems.append(f'the plan is {got_counts}, not {want}')
+    if header_counts(BFD_GROUP4_C5_LEDGE, 'blackfathom_deeps') != (7, 388, 142, 196):
+        problems.append(f'the file header counts {header_counts(BFD_GROUP4_C5_LEDGE, "blackfathom_deeps")} are not {want}')
+    # 3. Distances (2D) from the spawn list and lane map.
+    spawns, paths = P.read_spawns(48)
+    by_guid = {s['guid']: s for s in spawns}
+    p15 = (float(rows[(4, 15)]['x']), float(rows[(4, 15)]['y']))
+    p7 = (float(rows[(4, 7)]['x']), float(rows[(4, 7)]['y']))
+    p8 = (float(rows[(4, 8)]['x']), float(rows[(4, 8)]['y']))
+    nodes = paths.get(BFD_GROUP4_C5_LANE)
+    if not nodes:
+        problems.append(f'the patroller lane {BFD_GROUP4_C5_LANE} is missing from paths-map48.tsv')
+    else:
+        d = math.hypot(p15[0] - nodes[0][0], p15[1] - nodes[0][1])
+        print(f'leg 4 seq 15 to the patroller lane node 1: {d:.2f} yd (2D)')
+        if not 9.5 <= d <= 11.5:
+            problems.append(f'leg 4 seq 15 is {d:.2f} yd (2D) from the patroller lane node 1, not 9.5-11.5')
+    own = [(float(u['x']), float(u['y'])) for u in units if (int(u['leg']), int(u['seq'])) == (4, 16)]
+    if not own:
+        problems.append('leg 4 seq 16 owns no unit row')
+    else:
+        for x, y in own:
+            d = math.hypot(p15[0] - x, p15[1] - y)
+            print(f'leg 4 seq 15 to the leg 4 seq 16 unit row: {d:.2f} yd (2D)')
+            if d > 12.0:
+                problems.append(f'leg 4 seq 15 is {d:.2f} yd (2D) from the leg 4 seq 16 unit row (max 12)')
+    for guid, min_yd in ((20027390, 30.0), (20026326, 29.0), (20026324, 29.0), (20027398, 29.0)):
+        s = by_guid.get(guid)
+        if s is None:
+            problems.append(f'the spawn {guid} is missing from spawns-map48.tsv')
+            continue
+        d = math.hypot(p15[0] - s['x'], p15[1] - s['y'])
+        print(f'leg 4 seq 15 to {guid} ({s["entry"]}): {d:.2f} yd (2D)')
+        if d < min_yd:
+            problems.append(f'leg 4 seq 15 is {d:.2f} yd (2D) from {guid} (want {min_yd:.0f} or more)')
+    for point, label in ((p7, '(4,7)'), (p8, '(4,8)')):
+        for guid, min_yd in ((20026324, 45.0), (20027398, 45.0), (20026316, 25.0), (20026318, 25.0)):
+            s = by_guid.get(guid)
+            if s is None:
+                problems.append(f'the spawn {guid} is missing from spawns-map48.tsv')
+                continue
+            d = math.hypot(point[0] - s['x'], point[1] - s['y'])
+            print(f'leg 4 seq {label} to {guid} ({s["entry"]}): {d:.2f} yd (2D)')
+            if d < min_yd:
+                problems.append(f'leg 4 {label} is {d:.2f} yd (2D) from {guid} (want {min_yd:.0f} or more)')
+    if not close_row(rows.get((4, 13)), BFD_GROUP4_C5_GROUP0_STAND):
+        problems.append(f'leg 4 seq 13 is {zf_xyz(rows.get((4, 13))) if rows.get((4, 13)) else None}, not '
+                        f'{BFD_GROUP4_C5_GROUP0_STAND}')
+    move, pull = rows.get((4, 15)) or {}, rows.get((4, 16)) or {}
+    if move.get('kind') != 'move' or pull.get('kind') != 'pull' or int(pull.get('flags', 0)) != 8192:
+        problems.append(f'leg 4 seq 15/16 are {move.get("kind")!r}/{pull.get("kind")!r} flags {pull.get("flags")}, '
+                        f'not the move before the 8192 stand pull')
+    # 4. plan_clearance in scope leg 4 seq 0-20: no error the plan without the file lacks.
+    scope = PC.scope_rows((4, 0, 20))
+    findings = PC.clearance_findings(rows, units, 48, scope=scope)
+    was_findings = PC.clearance_findings(before_rows, before_units, 48, scope=scope)
+    errors = [f for f in findings if f.level == 'error']
+    was_errors = [f for f in was_findings if f.level == 'error']
+    print(f'plan_clearance in scope: {len(was_errors)} errors without the file, {len(errors)} with it')
+
+    def fkey(f):
+        return (f.leg, f.seq, f.what, f.kind, f.ident)
+    was_keys, now_keys = {fkey(f) for f in was_errors}, {fkey(f) for f in errors}
+    gained = sorted(now_keys - was_keys)
+    lost = sorted(was_keys - now_keys)
+    print(f'plan_clearance keys gained: {gained}; lost: {lost}')
+    for key in gained:
+        problems.append(f'the plan gains a clearance error {key}: ' +
+                        next((f.text for f in errors if fkey(f) == key), ''))
+    # 5. The file writes these rows from the plan without it, and a second run writes the same rows.
+    fixed_rows, fixed_units = apply_migration(before_rows, before_units, text, 'blackfathom_deeps',
+                                              source=os.path.basename(BFD_GROUP4_C5_LEDGE))
+    if fixed_rows != rows or as_map(fixed_units) != got_units:
+        problems.append(f'{os.path.basename(BFD_GROUP4_C5_LEDGE)} does not write the rows above')
+    again_rows, again_units = apply_migration(fixed_rows, fixed_units, text, 'blackfathom_deeps',
+                                              source=os.path.basename(BFD_GROUP4_C5_LEDGE))
     if again_rows != fixed_rows or as_map(again_units) != as_map(fixed_units):
         problems.append('the migration is not idempotent: a second run writes other rows')
     return problems
@@ -10862,6 +11024,11 @@ def main():
     bad += bool(problems)
     problems = test_blackfathom_leg5_corridor_stands()
     print('blackfathom leg 5 corridor stands:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_group4_c5_ledge()
+    print('blackfathom group 4 C5 ledge:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
