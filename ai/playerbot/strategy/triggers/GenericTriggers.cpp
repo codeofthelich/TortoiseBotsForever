@@ -399,6 +399,7 @@ bool LoseAggroTrigger::IsActive()
                 seen.victimExists = targetsTarget != nullptr;
                 seen.victimIsPlayer = targetsTarget && targetsTarget->IsPlayer();
                 seen.victimIsTank = seen.victimIsPlayer && ai->IsTank((Player*)targetsTarget);
+                seen.victimIsFriendlyPet = PlayerbotAI::IsFriendlyPetHold(bot, targetsTarget);
                 return LoseAggroTankBranch(seen);
             }
         }

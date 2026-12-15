@@ -10,22 +10,27 @@ namespace ai
 {
     // The victim facts the trigger reads, in read order: whether the mob has
     // a victim yet (GetVictim() != null), whether that victim is a player
-    // (bot or real), and what PlayerbotAI::IsTank says of it (forced role
-    // first). Bundled so the trigger cannot shuffle its inputs.
+    // (bot or real), what PlayerbotAI::IsTank says of it (forced role first),
+    // and whether it is a pet of the bot, its master or a group member.
+    // Bundled so the trigger cannot shuffle its inputs.
     struct LoseAggroSeen
     {
         bool victimExists = false;
         bool victimIsPlayer = false;
         bool victimIsTank = false;
+        bool victimIsFriendlyPet = false;   // a pet of the bot, its master or a group member (IsFriendlyPetHold)
     };
 
     // Verdict of the tank-no-aggro branch of LoseAggroTrigger: a mob with no
     // victim yet stays quiet (it picks a victim within a tick and the rules
-    // below then decide); a mob on a tank is held; a mob on a pet or NPC, or
-    // on a non-tank player, fires.
+    // below then decide); a mob on a tank is held, and so is one on the
+    // party's pet (a hunter pet or a warlock demon is an off-tank); a mob on
+    // any other NPC, or on a non-tank player, fires.
     inline bool LoseAggroTankBranch(LoseAggroSeen const& in)
     {
         if (!in.victimExists)
+            return false;
+        if (in.victimIsFriendlyPet)
             return false;
         if (!in.victimIsPlayer)
             return true;

@@ -534,6 +534,10 @@ public:
     void ReInitCurrentEngine();
     void Reset(bool full = false);
     static bool IsTank(Player* player, bool inGroup = true);
+    // A pet holding a mob for this bot's side: owned by the bot, its master, or a group member. The tank taunt rules
+    // treat it as an off-tank holder, never as a loose NPC victim. A temporary guardian (a mage's water elemental) is
+    // not one: those summons carry UNIT_MASK_GUARDIAN, not the UNIT_MASK_PET this reads, so the tank still taunts off them.
+    static bool IsFriendlyPetHold(Player* bot, Unit* victim);
     static bool HasExplicitNonTankRole(Player* player);
     static bool IsHeal(Player* player, bool inGroup = true);
     // This bot's white-damage stop on a boss whose `threat_successor` row carries `strict`

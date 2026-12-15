@@ -5176,6 +5176,21 @@ bool PlayerbotAI::IsTank(Player* player, bool inGroup)
     return (botRoles & BOT_ROLE_TANK) != 0;
 }
 
+bool PlayerbotAI::IsFriendlyPetHold(Player* bot, Unit* victim)
+{
+    if (!bot || !victim || victim->IsPlayer() || !victim->IsPet())
+        return false;
+    Player* owner = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
+    if (!owner)
+        return false;
+    if (owner == bot)
+        return true;
+    if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot))
+        if (owner == botAi->GetMaster())
+            return true;
+    return bot->IsInSameRaidWith(owner);
+}
+
 bool PlayerbotAI::IsHeal(Player* player, bool inGroup)
 {
     uint8 forcedRole = PlayerbotAIStorage::Instance().GetPlayerForcedRole(player->GetGUID());

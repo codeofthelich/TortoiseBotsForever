@@ -24,12 +24,13 @@ static int checks = 0;
     } \
 } while (0)
 
-static LoseAggroSeen Seen(bool exists, bool player, bool tank)
+static LoseAggroSeen Seen(bool exists, bool player, bool tank, bool pet = false)
 {
     LoseAggroSeen in;
     in.victimExists = exists;
     in.victimIsPlayer = player;
     in.victimIsTank = tank;
+    in.victimIsFriendlyPet = pet;
     return in;
 }
 
@@ -43,9 +44,11 @@ int main()
     CHECK(LoseAggroTankBranch(Seen(true, true, false)));
     // A DPS player holds it: go.
     CHECK(LoseAggroTankBranch(Seen(true, true, false)));
-    // On a pet / NPC (not a player): go.
+    // The party's pet holds it (a hunter pet or warlock demon is an off-tank): stay quiet.
+    CHECK(!LoseAggroTankBranch(Seen(true, false, false, true)));
+    // Any other NPC victim (not a player, not the party's pet): go.
     CHECK(LoseAggroTankBranch(Seen(true, false, false)));
-    // Tank flag without a player victim is still a pet / NPC: go.
+    // Tank flag without a player victim is still an NPC: go.
     CHECK(LoseAggroTankBranch(Seen(true, false, true)));
 
     std::printf("OK test_lose_aggro_policy (%d checks)\n", checks);
