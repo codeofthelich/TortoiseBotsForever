@@ -817,6 +817,7 @@ type View3DFrame struct {
 	Events []View3DEvent `json:"events,omitempty"`
 	Meters *View3DMeters `json:"meters,omitempty"`
 	Fight  *View3DFight  `json:"fight,omitempty"`
+	Run    *View3DRun    `json:"run,omitempty"`
 }
 
 // Issue is one persistent bot problem tracked as an episode (open while the
@@ -1523,4 +1524,34 @@ type BotTrailItem struct {
 	ItemID  uint32 `json:"item_id,omitempty"`
 	Quality uint32 `json:"quality,omitempty"`
 	ZoneID  uint32 `json:"zone,omitempty"`
+}
+
+// View3DRun is the dungeon run (`.bot run`) of the binding the frame shows: where the run stands and the next steps of
+// its plan with their places (x, y; no z: the view puts them on the ground), for the route drawing.
+type View3DRun struct {
+	Plan      string          `json:"plan"`
+	State     string          `json:"state"` // running, paused or done
+	Step      uint32          `json:"step"`  // 1-based current step
+	Steps     uint32          `json:"steps"`
+	Leg       string          `json:"leg"`
+	Kind      string          `json:"kind"`
+	Phase     string          `json:"phase"`
+	Label     string          `json:"label,omitempty"`
+	Note      string          `json:"note,omitempty"`
+	Commander string          `json:"commander,omitempty"`
+	PlanSteps []View3DRunStep `json:"plan_steps,omitempty"`
+}
+
+// View3DRunStep is one step of the plan: i is its 1-based index (compare with View3DRun.Step), k its kind
+// (move, pull, boss, loot, open, ...), r the area a pull or boss step cares about, e and n the creature it is about.
+type View3DRunStep struct {
+	Index   uint32  `json:"i"`
+	Kind    string  `json:"k"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Radius  float64 `json:"r,omitempty"`
+	Entry   uint32  `json:"e,omitempty"`
+	Name    string  `json:"n,omitempty"`
+	Label   string  `json:"c,omitempty"`
+	Skipped bool    `json:"sk,omitempty"`
 }

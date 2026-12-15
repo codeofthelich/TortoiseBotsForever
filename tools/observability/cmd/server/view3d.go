@@ -339,6 +339,9 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 		if !relevant || (leadKnown && leadMap != frame.MapID) {
 			continue
 		}
+		if frame.Run == nil && binding.Run != nil {
+			frame.Run = view3DRun(binding.Run, binding.Commander)
+		}
 		for _, mob := range binding.Mobs {
 			if mob.ID == "" {
 				continue
@@ -394,6 +397,18 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 	}
 	frame.Total += len(add)
 	frame.Shown = len(frame.Units)
+}
+
+// view3DRun copies the dungeon run of the binding the frame shows: the plan, the current step and the next steps with
+// their places, which the view draws as the route (numbered pins, the next boss highlighted).
+func view3DRun(r *model.CommanderRun, commander string) *model.View3DRun {
+	out := &model.View3DRun{Plan: r.Plan, State: r.State, Step: r.Step, Steps: r.Steps, Leg: r.Leg, Kind: r.Kind,
+		Phase: r.Phase, Label: r.Label, Note: r.Note, Commander: commander}
+	for _, st := range r.PlanSteps {
+		out.PlanSteps = append(out.PlanSteps, model.View3DRunStep{Index: st.Index, Kind: st.Kind, X: st.X, Y: st.Y,
+			Radius: st.Radius, Entry: st.Entry, Name: st.Name, Label: st.Label, Skipped: st.Skipped})
+	}
+	return out
 }
 
 // view3DRank spells the module's one-letter creature rank out.

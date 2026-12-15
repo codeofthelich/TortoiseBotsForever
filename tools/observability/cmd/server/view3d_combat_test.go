@@ -141,3 +141,18 @@ func TestApplyView3DCommanderDataOtherMap(t *testing.T) {
 		t.Fatalf("a lead on the frame's map brings its mobs: %+v", frame.Units)
 	}
 }
+
+// The run of the shown binding rides on the frame with its next steps, for the route drawing.
+func TestApplyView3DCommanderDataRun(t *testing.T) {
+	frame := model.View3DFrame{State: "live", MapID: 33, Units: []model.View3DUnit{{ID: "11", Name: "Rogue"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{
+		Commander: "Lead", Lead: "Tank",
+		Bots: []model.CommanderBot{{GUID: 10, Name: "Tank", Lead: true, MapID: 33}, {GUID: 11, Name: "Rogue", MapID: 33}},
+		Run: &model.CommanderRun{Plan: "shadowfang_keep", State: "running", Step: 5, Steps: 314, Kind: "boss",
+			PlanSteps: []model.CommanderRunStep{{Index: 5, Kind: "boss", X: -252.1, Y: 2123.1, Radius: 30, Entry: 3914, Name: "Rethilgore"}}},
+	}}}
+	applyView3DCommanderData(&frame, view)
+	if frame.Run == nil || frame.Run.Step != 5 || len(frame.Run.PlanSteps) != 1 || frame.Run.PlanSteps[0].Name != "Rethilgore" || frame.Run.Commander != "Lead" {
+		t.Fatalf("run = %+v", frame.Run)
+	}
+}
