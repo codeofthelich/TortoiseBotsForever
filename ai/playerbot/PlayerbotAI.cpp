@@ -5252,7 +5252,7 @@ bool PlayerbotAI::IsFriendlyPetHold(Player* bot, Unit* victim)
     return IsFriendlyPet(in);
 }
 
-bool PlayerbotAI::PetHoldsMobForTank(Player* bot, Unit* mob)
+bool PlayerbotAI::UpdatePetHoldForTank(Player* bot, Unit* mob)
 {
     if (!bot || !mob)
         return false;

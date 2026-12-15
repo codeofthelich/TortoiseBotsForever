@@ -1,6 +1,6 @@
 // Standalone test for ai/playerbot/policy/combat/PetHoldPolicy.h: whose pet counts for the party
 // (IsFriendlyPet, the pure half of PlayerbotAI::IsFriendlyPetHold) and when the party's pet holding a mob makes the
-// tank stand down (PetHoldStandsTankDown, read by PlayerbotAI::PetHoldsMobForTank).
+// tank stand down (PetHoldStandsTankDown, read by PlayerbotAI::UpdatePetHoldForTank).
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_pet_hold_policy.cpp -o /tmp/test_pet_hold_policy
@@ -48,15 +48,13 @@ static PetHoldFacts Hold(float healthPct, bool boss = false, bool tankIgnoreRow 
 
 static void Ownership()
 {
-    // A hunter bot's own pet, read by that hunter bot (owner == bot; a group always includes the bot).
-    CHECK(IsFriendlyPet(Summon(true, true, false, true)));
-    // The rule never reads the pet's family: a warlock demon and a hunter pet both carry UNIT_MASK_PET, so what counts
-    // is who owns it. A warlock bot's demon, read by the tank bot in the same group.
-    CHECK(IsFriendlyPet(Summon(true, false, false, true)));
-    // The real player is both the tank's master and a group member.
-    CHECK(IsFriendlyPet(Summon(true, false, true, true)));
-    // The bot's master's pet, even when the master is not (yet) in the bot's group.
-    CHECK(IsFriendlyPet(Summon(true, false, true, false)));
+    // Each ownership route must qualify on its own.
+    PetOwnerFacts const ownPet = Summon(true, true, false, false);
+    PetOwnerFacts const mastersPet = Summon(true, false, true, false);
+    PetOwnerFacts const groupMembersPet = Summon(true, false, false, true);
+    CHECK(IsFriendlyPet(ownPet));
+    CHECK(IsFriendlyPet(mastersPet));
+    CHECK(IsFriendlyPet(groupMembersPet));
     // A pet of a stranger (no group, not the master): not the party's.
     CHECK(!IsFriendlyPet(Summon(true, false, false, false)));
     // A guardian (a mage's water elemental) of a group member: never counts, so the tank takes its mob.
