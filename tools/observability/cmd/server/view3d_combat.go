@@ -214,8 +214,17 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		if live == nil {
 			continue
 		}
+		members := map[string]bool{strconv.FormatUint(uint64(binding.CommanderGUID), 10): binding.CommanderGUID != 0}
+		for _, bot := range binding.Bots {
+			members[strconv.FormatUint(uint64(bot.GUID), 10)] = true
+		}
 		delta, ok := live.LiveSince(binding.Commander, 0, "")
 		if !ok {
+			if fightMeter == nil {
+				if tot, ok := live.LiveTotals(binding.Commander); ok && tot.Ended {
+					fightMeter = view3DFightMeter(frame, tot, members, tot.FightMs)
+				}
+			}
 			continue
 		}
 		fight := &model.View3DFight{Name: delta.BossName, StartedMS: delta.StartMs, FightMS: combat.FightMS,
@@ -235,10 +244,6 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		events := delta.Events
 		if len(events) > view3DEventTail {
 			events = events[len(events)-view3DEventTail:]
-		}
-		members := map[string]bool{strconv.FormatUint(uint64(binding.CommanderGUID), 10): binding.CommanderGUID != 0}
-		for _, bot := range binding.Bots {
-			members[strconv.FormatUint(uint64(bot.GUID), 10)] = true
 		}
 		for _, le := range events {
 			if ev, ok := view3DEvent(le.E, delta.StartMs); ok {
@@ -343,7 +348,10 @@ func view3DFightMeter(frame *model.View3DFrame, tot combat.LiveTotals, members m
 		}
 		return out
 	}
-	m := &model.View3DFightMeter{FightMS: fightMS, Units: []model.View3DFightMeterUnit{}}
+	m := &model.View3DFightMeter{FightMS: fightMS, State: "live", Name: view3DPrettyName(tot.Name), Units: []model.View3DFightMeterUnit{}}
+	if tot.Ended {
+		m.State = "ended"
+	}
 	for _, t := range tot.Units {
 		if !members[t.ID] {
 			continue

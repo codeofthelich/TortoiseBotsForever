@@ -40,6 +40,8 @@ type LiveUnitTotal struct {
 // LiveTotals is the answer of Store.LiveTotals: the fight's key and its units' totals.
 type LiveTotals struct {
 	Key     string          `json:"key"`
+	Ended   bool            `json:"ended,omitempty"` // the fight is over: these are the last fight's totals
+	Name    string          `json:"name,omitempty"`  // the boss, else the plan leg, of the fight
 	StartMs int64           `json:"start_ms"`
 	FightMs uint32          `json:"fight_ms"`
 	Units   []LiveUnitTotal `json:"units"`
@@ -151,20 +153,50 @@ func topSpells(book map[string]*LiveSpellTotal) []LiveSpellTotal {
 	return out
 }
 
-// LiveTotals returns the running totals of the commander's live fight; false when it has none.
-func (s *Store) LiveTotals(commander string) (LiveTotals, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	row := s.live[commander]
-	if row == nil {
-		return LiveTotals{}, false
-	}
+// totalsLocked snapshots a live row's sums.
+func (s *Store) totalsLocked(commander string, row *liveFight) LiveTotals {
 	sum := s.liveSummaryLocked(commander, row)
-	out := LiveTotals{Key: sum.Key, StartMs: row.header.StartMs, FightMs: row.header.FightMs, Units: []LiveUnitTotal{}}
+	out := LiveTotals{Key: sum.Key, StartMs: row.header.StartMs, FightMs: row.header.FightMs, Units: []LiveUnitTotal{},
+		Name: row.header.BossName}
+	if out.Name == "" {
+		out.Name = row.header.Leg
+	}
+	if row.ended && row.endDur > 0 {
+		out.FightMs = row.endDur
+	}
 	for id, u := range row.totals {
 		out.Units = append(out.Units, LiveUnitTotal{ID: id, Damage: u.damage, Healing: u.healing, Taken: u.taken,
 			Deaths: u.deaths, DmgSpells: topSpells(u.dmg), HealSpells: topSpells(u.heal)})
 	}
 	sort.Slice(out.Units, func(i, j int) bool { return out.Units[i].ID < out.Units[j].ID })
-	return out, true
+	return out
+}
+
+// keepLastTotalsLocked remembers a leaving live row's sums as the commander's last fight (a row with no hit rows, as
+// from a module without them, leaves the previous one in place).
+func (s *Store) keepLastTotalsLocked(commander string, row *liveFight) {
+	if row == nil || len(row.totals) == 0 {
+		return
+	}
+	t := s.totalsLocked(commander, row)
+	t.Ended = true
+	s.last[commander] = t
+}
+
+// dropLiveLocked removes the commander's live row, keeping its totals as the last fight's.
+func (s *Store) dropLiveLocked(commander string) {
+	s.keepLastTotalsLocked(commander, s.live[commander])
+	delete(s.live, commander)
+}
+
+// LiveTotals returns the running totals of the commander's live fight, else those of the fight that last ended
+// (Ended set); false when there is neither.
+func (s *Store) LiveTotals(commander string) (LiveTotals, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if row := s.live[commander]; row != nil {
+		return s.totalsLocked(commander, row), true
+	}
+	t, ok := s.last[commander]
+	return t, ok
 }

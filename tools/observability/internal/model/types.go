@@ -768,6 +768,8 @@ type View3DMeters struct {
 // taken, deaths), the rates over the fight's length and the biggest spells of each.
 type View3DFightMeter struct {
 	FightMS uint32                 `json:"fight_ms"`
+	State   string                 `json:"state"`          // live, or ended: the last fight's totals between fights
+	Name    string                 `json:"name,omitempty"` // the fight's boss or leg
 	Units   []View3DFightMeterUnit `json:"units"`
 }
 

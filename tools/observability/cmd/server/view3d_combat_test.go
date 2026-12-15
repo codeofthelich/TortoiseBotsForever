@@ -287,3 +287,24 @@ func TestView3DVmapForward(t *testing.T) {
 		t.Fatalf("no agent: code %d", rec.Code)
 	}
 }
+
+// Between fights the meter shows the last fight's totals, marked ended.
+func TestApplyView3DCombatLastFightMeter(t *testing.T) {
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{{ID: "11", Name: "Rogue", Kind: "party"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{Commander: "Lead",
+		Bots: []model.CommanderBot{{GUID: 11, Name: "Rogue"}}}}}
+	tot := combat.LiveTotals{Ended: true, Name: "razorclaw_the_butcher", FightMs: 10000,
+		Units: []combat.LiveUnitTotal{{ID: "11", Damage: 1000}}}
+	applyView3DCombat(&frame, view, noLive{t: tot})
+	f := frame.Meters.Fight
+	if f == nil || f.State != "ended" || f.Name != "Razorclaw the Butcher" || f.Units[0].DPS != 100 || frame.Fight != nil {
+		t.Fatalf("meter = %+v fight = %+v", f, frame.Fight)
+	}
+}
+
+type noLive struct{ t combat.LiveTotals }
+
+func (noLive) LiveSince(string, uint64, string) (combat.LiveDelta, bool) {
+	return combat.LiveDelta{}, false
+}
+func (n noLive) LiveTotals(string) (combat.LiveTotals, bool) { return n.t, true }

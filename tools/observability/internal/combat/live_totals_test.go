@@ -43,3 +43,17 @@ func TestLiveTotals(t *testing.T) {
 		t.Fatal("no live row must report false")
 	}
 }
+
+// TestLiveTotalsLastFight: when the live row goes (a short fight's end here) its sums stay as the last fight's.
+func TestLiveTotalsLastFight(t *testing.T) {
+	s := newLiveStore(t)
+	s.ApplyEvents(liveEvents(liveHeader(), `{"k":"hit","t":100,"g":11,"tg":"66","a":300,"h":0,"c":0,"s":"Backstab","sc":1,"hn":1}`), liveNow)
+	s.ApplyEvents(nextEvents(nil, `{"k":"end","t":3000,"o":"wipe","dur":3000,"kept":false}`), liveNow)
+	if _, live := s.LiveSince("Gbmage", 0, ""); live {
+		t.Fatal("the short fight's live row must be gone")
+	}
+	tot, ok := s.LiveTotals("Gbmage")
+	if !ok || !tot.Ended || tot.Name != "Magmadar" || tot.FightMs != 3000 || len(tot.Units) != 2 || tot.Units[0].Damage != 300 || tot.Units[1].Taken != 300 {
+		t.Fatalf("last = %+v ok=%v", tot, ok)
+	}
+}

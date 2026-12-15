@@ -165,6 +165,7 @@ func (s *Store) ApplyEvents(dg EventsDatagram, now time.Time) (FightSummary, boo
 				// never arrive: file it the way the expiry path files a
 				// quiet row, so neither the fight nor its log is lost.
 				s.fileLiveLocked(dg.Commander, row, "unfinished")
+				s.keepLastTotalsLocked(dg.Commander, row)
 			}
 			row = &liveFight{session: dg.Session, seq: dg.Seq, id: h.ID, group: dg.Group, mapID: dg.Map, header: *h}
 			s.live[dg.Commander] = row
@@ -197,7 +198,8 @@ func (s *Store) ApplyEvents(dg EventsDatagram, now time.Time) (FightSummary, boo
 				sum.Outcome, sum.Live = ev.O, false
 				// The row is gone, but the frame still numbers every element of the datagram, the ones after the end too.
 				sum.EvFrom, sum.EvCur = from, from+uint64(len(dg.Events))
-				delete(s.live, dg.Commander)
+				row.ended, row.endDur = true, ev.Dur
+				s.dropLiveLocked(dg.Commander)
 				return sum, true, true
 			}
 			row.ended, row.outcome, row.endDur = true, ev.O, ev.Dur
@@ -301,7 +303,7 @@ func (s *Store) expireLocked(now time.Time) {
 	for c, lf := range s.live {
 		if now.Sub(lf.lastSeen) > LiveExpire {
 			s.fileLiveLocked(c, lf, "unfinished")
-			delete(s.live, c)
+			s.dropLiveLocked(c)
 		}
 	}
 }
@@ -317,7 +319,7 @@ func (s *Store) evictLiveLocked() {
 			}
 		}
 		s.fileLiveLocked(oldest, s.live[oldest], "unfinished")
-		delete(s.live, oldest)
+		s.dropLiveLocked(oldest)
 	}
 }
 
