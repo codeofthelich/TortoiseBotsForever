@@ -3307,6 +3307,10 @@ struct Run
     // Pull and boss steps left without being cleared (skipped, out of reach):
     // a direct walk back keeps clear of them too.
     std::unordered_set<std::size_t> notCleared;
+    // Pull and boss rows the run walked through while their own pack was stealthed: the pack is still alive, so the
+    // lift's unpulled-row read (PlanRowUnpulled) counts it; path checks and the replay floor do not (notCleared stays
+    // the skipped/out-of-reach rows, so a walked-through corridor does not block approach stands or sight pulls).
+    std::unordered_set<std::size_t> stealthPassed;
     // Legs whose item need was decided once this run (an optional leg's skip,
     // a key door opened, carried or held): ResetStep keeps them.
     std::set<std::uint8_t> legNeedDecided;
@@ -9599,6 +9603,7 @@ inline std::size_t StepAfter(Run& r, std::string& note)
             r.deferReturnStep = next;
             r.deferLeg = leg;
             r.notCleared.erase(idx); // the retry's own end says whether it was cleared
+            r.stealthPassed.erase(idx);
             note += "; the deferred pack of step " + std::to_string(idx + 1) + " at " + StepPoint(d) + " is " + Num(yd) +
                 " yd from the lead bot now: pulled from here";
             return idx;
@@ -9616,6 +9621,7 @@ inline std::size_t StepAfter(Run& r, std::string& note)
             if (g != r.deferGivenUp.end())
                 r.deferGivenUp.erase(g);
             r.notCleared.erase(next);
+            r.stealthPassed.erase(next);
         }
     }
     return next;
@@ -27103,7 +27109,7 @@ inline bool StandPullStealthedPass(Run& r, const Facts& f)
     std::string named;
     if (!StandPullStealthedDecision(r, f, &named))
         return false;
-    r.notCleared.insert(r.step);
+    r.stealthPassed.insert(r.step);
     NextStep(r, "walked through a stealthed pack (stand pull: the pack's formation " + named +
                     " is stealthed or invisible, so nothing of it can be pulled; not waited for)");
     return true;
@@ -28449,6 +28455,7 @@ inline SpawnEventGate SpawnEventsOff(const std::vector<std::vector<int>>& events
 inline void BossSearchDown(Run& r, const Facts& f, const PlanStep& s, std::uint32_t awayMs)
 {
     ClearDeathRoundArea(r);
+    r.stealthPassed.erase(r.step);
     std::string const after = " (an instance search after " + std::to_string(awayMs / 1000) + " s)";
     if (!f.bossSearchCorpseGuid)
     {
@@ -28903,7 +28910,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }();
         if (stealthOnly && WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
         {
-            r.notCleared.insert(r.step);
+            r.stealthPassed.insert(r.step);
             NextStep(r, "walked through a stealthed pack");
         }
         return;
@@ -28968,6 +28975,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         std::string const nearestNote = NearestLeftNote(r, f, s);
         std::string const spawnNote = SpawnHoldExpiredNote(r, f);
         std::string const recordNote = FightRecordNote(r, f);
+        r.stealthPassed.erase(r.step);
         NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote + recordNote +
             WaitSpawnDropNotes(r, f.stepPackSpawns));
         r.fightForwardDue = fought; // FightForwardTick
@@ -28984,6 +28992,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
         bool const fought = r.pulls > 0;
         ClearDeathRoundAreaWon(r);
+        r.stealthPassed.erase(r.step);
         NextStep(r, "boss down" + diedAs);
         r.fightForwardDue = fought; // FightForwardTick
     }
@@ -32494,12 +32503,12 @@ inline bool PackRowEngaged(const PlanStep& s, float reachYd, const Facts& f)
 }
 // A pull or boss row still unpulled: not the current step, and not an earlier row the run walked and cleared. A row before
 // the run's start step was never visited (a run started mid-plan, a placed run): its pack may stand alive, as may a
-// skipped, deferred, given-up or stealthed-passed earlier row (notCleared).
+// skipped, deferred, given-up or stealthed-passed earlier row (notCleared, stealthPassed).
 inline bool PlanRowUnpulled(const Run& r, std::size_t i)
 {
     if (i == r.step)
         return false;
-    return !(i < r.step && i >= r.startStep && !r.notCleared.count(i) &&
+    return !(i < r.step && i >= r.startStep && !r.notCleared.count(i) && !r.stealthPassed.count(i) &&
         std::find(r.deferredPulls.begin(), r.deferredPulls.end(), i) == r.deferredPulls.end() &&
         std::find(r.deferGivenUp.begin(), r.deferGivenUp.end(), i) == r.deferGivenUp.end());
 }

@@ -53096,7 +53096,7 @@ static void TestStandPullPassesAStealthedOwnFormation()
         CHECK(r.state == State::Running && r.step == 2);
         CHECK(r.note.find("walked through a stealthed pack") != std::string::npos);
         CHECK(r.note.find("0x0000000000000064") != std::string::npos);
-        CHECK(r.notCleared.count(1));
+        CHECK(r.stealthPassed.count(1) && !r.notCleared.count(1));
     }
     // Some stealthed: formation 101 is alive out of the read too and not stealthed: the row waits for it.
     {
@@ -73524,7 +73524,7 @@ static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
         hidden.stealthed = true;
         w.units = {hidden};
         CHECK(Tick(walked, w).empty());
-        CHECK(walked.state == State::Running && walked.step == 1 && walked.notCleared.count(0));
+        CHECK(walked.state == State::Running && walked.step == 1 && walked.stealthPassed.count(0) && !walked.notCleared.count(0));
         Facts g = Party(0);
         g.leadAlive = true;
         g.leadX = 0.0f;
@@ -73601,6 +73601,42 @@ static void TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks()
     CHECK(!LeadEngageTargetAllowed(r, f, f.partyAttackers[0]));
     // The lift itself still needs a mob on a party member and a live run; the target gate is its extra condition.
     CHECK(TortoiseBots::run::RunHoldLiftedForLead(true, true, true, false, true));
+}
+
+// A pull row the party walked through while its pack was stealthed stays a live unpulled pack for the lift, but the
+// path checks do not see it as uncleared: a sight-pull path through the corridor is not rejected, nor is an approach
+// stand, and the wipe replay floor stays past it.
+static void TestStealthedPassDoesNotBlockSightPullPath()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(20, {11473}), PullStep(0, {11472, 11471, 11475})};
+    plan.steps[0].radius = 5.5f;
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts w = Party(20);
+    w.leadAlive = true;
+    w.seen = true;
+    UnitFact hidden = Unit(201, 11473, 0.0f);
+    hidden.x = 20.0f;
+    hidden.stealthed = true;
+    w.units = {hidden};
+    CHECK(Tick(r, w).empty());
+    CHECK(r.state == State::Running && r.step == 1 && r.stealthPassed.count(0) && !r.notCleared.count(0));
+    CHECK(LastClearedStep(r) == 0);
+    r.losRefX = 0.0f;
+    r.losRefY = 0.0f;
+    r.losRefZ = 0.0f;
+    LosCandidate c = LosPoint(0.0f, 0.0f, 20.0f);
+    c.path = {PathPoint{40.0f, 0.0f, 0.0f}, PathPoint{0.0f, 0.0f, 0.0f}};
+    CHECK(LosPointReject(r, c, {}, 0).empty());
+    StandCandidate stand;
+    stand.x = 0.0f;
+    stand.y = 0.0f;
+    stand.reachable = true;
+    stand.los = true;
+    stand.pathYd = 20.0f;
+    stand.path = c.path;
+    CHECK(ApproachStandReject(r, plan.steps[0], stand, {{11473, 20.0f, 0.0f, 1}}, 0).empty());
 }
 
 // The leash and the pack rule belong to the rest-row watch alone: with the tank on stay (the older guard) a mob on the healer 30 yd
@@ -81063,6 +81099,7 @@ int main()
     TestRestRowFightLeavesAnIdlePackAlone();
     TestRestRowFightNoChaseOfARunnerIntoItsPack();
     TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks();
+    TestStealthedPassDoesNotBlockSightPullPath();
     TestFleeReadThatNeverAnswersFallsThrough();
     TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();
