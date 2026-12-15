@@ -37713,6 +37713,10 @@ inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::strin
     // the navigation never answers pauses the run naming the member instead of holding the ceiling for ever.
     if (r.farBringFell.count(name) && FellRecovered(*m))
         return false;
+    if (r.farBringSwim.count(name) &&
+        (!f.reviveRouteReturn || (!r.farBringUnreachable.count(name) && !r.farBringFell.count(name))) &&
+        !m->offPlanMap && !m->otherCopy && !MemberInWater(f, *m))
+        return false;
     return true;
 }
 
@@ -37799,14 +37803,20 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         bool const back = m && m->yd <= kGatherYd && std::fabs(m->dz) <= kStragglerDzYd;
         bool const fellGone =
             r.farBringFell.count(*it) && (m ? FellRecovered(*m) : !MemberInRoster(f, *it));
-        if (back || fellGone)
+        bool const swimDry =
+            r.farBringSwim.count(*it) && m && !m->offPlanMap && !m->otherCopy && !MemberInWater(f, *m);
+        if (swimDry)
+            r.farBringSwim.erase(*it);
+        bool const swimGone =
+            swimDry && (!f.reviveRouteReturn || (!r.farBringUnreachable.count(*it) && !r.farBringFell.count(*it)));
+        if (back || fellGone || swimGone)
         {
             r.farBringFell.erase(*it);
             r.farBringUnreadMs.erase(*it);
             r.farBringDeepMs.erase(*it);
             r.farBringSwim.erase(*it);
         }
-        it = (back || fellGone) ? r.farBringDue.erase(it) : std::next(it);
+        it = (back || fellGone || swimGone) ? r.farBringDue.erase(it) : std::next(it);
     }
     if (r.farBringDue.empty())
         return false;

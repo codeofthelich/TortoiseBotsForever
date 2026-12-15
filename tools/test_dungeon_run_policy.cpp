@@ -85741,6 +85741,56 @@ static void TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers()
     CHECK(Tick(r, deep) == "bring Bfmag");
 }
 
+// A queued swimmer that climbs onto dry land while dispatch is held is no longer brought by the swimmer bring;
+// an independent unreachable/fell bring reason is preserved when revive route return is enabled.
+static void TestSwimmerReachingDryLandIsNotBrought()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 300, 0, 0)};
+    std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+    auto runCase = [&](bool reviveRouteReturn, bool keepUnreachable) {
+        Facts f = Party(0);
+        f.reviveRouteReturn = reviveRouteReturn;
+        MemberFact mag = Mem("Bfmag", 110.0f);
+        mag.x = 110.0f;
+        mag.y = 4.0f;
+        mag.z = -55.9f;
+        mag.inWater = true;
+        f.members = {Mem("Tanky", 0.0f), mag};
+        f.maxMemberYd = 110.0f;
+        Run r = Start(&plan);
+        OrderRefused(r, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+        if (keepUnreachable)
+            r.farBringUnreachable.insert("Bfmag");
+        CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+        // Hold dispatch through combat while the member walks onto dry land 30 yd away.
+        Facts hold = f;
+        hold.leadInCombat = true;
+        CHECK(Tick(r, hold).compare(0, 6, "bring ") != 0);
+        Facts dry = f;
+        dry.members[1].yd = 30.0f;
+        dry.members[1].x = 30.0f;
+        dry.members[1].z = 0.0f;
+        dry.members[1].inWater = false;
+        dry.maxMemberYd = 30.0f;
+        std::string const o = Tick(r, dry);
+        CHECK(r.farBringSwim.empty());
+        if (keepUnreachable && reviveRouteReturn)
+        {
+            CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringUnreachable.count("Bfmag") == 1);
+            CHECK(o == "bring Bfmag");
+        }
+        else
+        {
+            CHECK(r.farBringDue.empty());
+            CHECK(o.compare(0, 6, "bring ") != 0);
+        }
+    };
+    runCase(false, false);
+    runCase(true, false);
+    runCase(true, true);
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -85758,6 +85808,7 @@ int main()
     TestStrandedSwimmerWaitDoesNotRearmAcrossGatherBoundary();
     TestQueuedSwimmerBringIsNotPreemptedByStrandedSummonPause();
     TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers();
+    TestSwimmerReachingDryLandIsNotBrought();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();
