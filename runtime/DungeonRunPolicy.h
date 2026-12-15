@@ -2953,8 +2953,6 @@ inline bool MemberInWater(const Facts& f, const MemberFact& m)
 {
     if (m.inWater)
         return true;
-    if (PointInLiquid(&f, m.x, m.y, m.z))
-        return true;
     if (f.pointLiquidSurfaceZ)
     {
         float const surface = f.pointLiquidSurfaceZ(m.x, m.y, m.z);
@@ -36491,10 +36489,8 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
             r.farBringUnreadMs.erase(*it);
             r.farBringDeepMs.erase(*it);
             r.farBringSwim.erase(*it);
-            it = r.farBringDue.erase(it);
         }
-        else
-            ++it;
+        it = (back || fellGone) ? r.farBringDue.erase(it) : std::next(it);
     }
     if (r.farBringDue.empty())
         return false;
