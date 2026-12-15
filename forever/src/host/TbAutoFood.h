@@ -1,5 +1,5 @@
-// Seeds pool bots, free bots and hired companions with level-fitting vendor food (and water for mana users) on
-// login and level-up, and tops a hire up while it plays.
+// Seeds pool bots, free bots, hired companions and owned companions with a real-player master with level-fitting
+// vendor food (and water for mana users) on login and level-up, and tops them up while they play.
 #pragma once
 
 #include <cstdint>

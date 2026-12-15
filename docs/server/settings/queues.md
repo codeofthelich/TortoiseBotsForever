@@ -42,6 +42,7 @@ For what the bots do, see [Dungeon & battleground queues](../../world/queues.md)
 | [`TortoiseBots.Bg.MaxMinutes`](#tortoisebotsbgmaxminutes) | `tortoisebots.conf` | `45` | Longest stay of one bot in one instance. |
 | [`TortoiseBots.Bg.Autonomous`](#tortoisebotsbgautonomous) | `tortoisebots.conf` | `0` | Seeds bot-only matches when nobody is waiting. |
 | [`TortoiseBots.Bg.AutonomousMaxInstances`](#tortoisebotsbgautonomousmaxinstances) | `tortoisebots.conf` | `1` | Bot-only instances the seeder runs at once. |
+| [`TortoiseBots.Bg.MakeRoomForPlayers`](#tortoisebotsbgmakeroomforplayers) | `tortoisebots.conf` | `1` | Frees bot-held seats in a full battleground when real players queue. |
 
 ## Group Finder fill
 
@@ -203,6 +204,12 @@ How many bot-only battleground instances the seeder keeps at once.
 **Default:** `1` · **Values:** 0 to 50 · **Restart:** not needed (`.reload config` re-reads it)
 
 Always kept strictly below [`TortoiseBots.Bg.MaxInstancesWithBots`](#tortoisebotsbgmaxinstanceswithbots): the last instance slot belongs to a real player's queue, so with the default caps the seeder runs one bot-only match and a human who queues in another bracket still gets a filled second match. A value at or above the instance cap is clamped to one below it, and one warning line says so. `0` turns the seeder's matches off; an instance cap below two does the same, because no slot is spare.
+
+### `TortoiseBots.Bg.MakeRoomForPlayers`
+Whether free bots leave a full battleground to make room for waiting real players.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config` re-reads it)
+
+When a real player (or a player-led group) waits uninvited in a battleground queue and a running or waiting instance of that map and bracket has no physical room left on their faction while free bots hold seats there, enough free bots leave without the Deserter debuff so the waiting players get invited into that instance instead of waiting for a new one. Pending invitations not yet inside leave first, then the lowest score (honorable kills plus objectives), then the most recent joiner; flag carriers, bots in combat, and bots bound to or grouped with a player are never removed. A group frees all of its seats or none. At `0`, bots already in or invited to an instance never leave for a waiting player.
 
 ## Keys that do nothing on the Forever build
 

@@ -1,5 +1,6 @@
-// Core-free vendor ration ladder (levels 1-60) for pool bots, free bots and hired companions.
-// Item entries match Classic vendor rations verified against ForeverCore's ItemSparse DB2 and world npc_vendor.
+// Core-free vendor ration ladder (levels 1-60) for pool bots, free bots, hired companions and owned companions
+// with a real-player master. Item entries match Classic vendor rations verified against ForeverCore's ItemSparse DB2
+// and world npc_vendor.
 #pragma once
 
 #include <array>
@@ -11,6 +12,25 @@ namespace TortoiseBots
 {
 namespace autofood
 {
+
+// Which bots the AutoFood service feeds. Pool, free and hired bots keep their existing path; an owned
+// companion (a player's own `.bot add` alt with a live real-player master) is the owner's bot too, not a
+// server-run character, so it gets the same level-fitting rations when low.
+struct RationBotFacts
+{
+    bool pool = false;
+    bool free = false;
+    bool hired = false;
+    bool owned = false;
+    bool masterIsRealPlayer = false;
+};
+
+inline bool RationBot(RationBotFacts const& facts)
+{
+    if (facts.pool || facts.free || facts.hired)
+        return true;
+    return facts.owned && facts.masterIsRealPlayer;
+}
 
 struct FoodTier
 {

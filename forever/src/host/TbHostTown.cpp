@@ -1,6 +1,9 @@
 #include "host/TbHostTown.h"
 #include "host/TbAutoProfs.h"
 #include "host/TbBackpackSlots.h"
+#include "host/TbPetHelpers.h"
+#include "host/TbSpellChains.h"
+#include "runtime/policy/pet/PetSpellRankPolicy.h"
 
 #include "CellImpl.h"
 #include "ConditionMgr.h"
@@ -25,8 +28,13 @@
 #include "playerbot/policy/town/TownErrandPolicy.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <ctime>
+#include <map>
+#include <mutex>
+#include <tuple>
 
 namespace tbhost
 {
@@ -213,6 +221,168 @@ uint32_t RepairAll(Player* bot, Creature* vendor, float discountMod)
     return spent;
 }
 
+namespace
+{
+long long SteadyMsTown()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// One refused row stays out of every trainer list for half an hour: long enough that a bot passing the same trainer
+// (or finishing a trip to it) does not replay the core refusal; short enough to expire on its own and the table stays
+// bounded. The key is (bot guid counter, NPC entry, spell id), so another NPC or another bot is unaffected.
+constexpr long long kTrainerRefusalMemoryMs = 30LL * 60 * 1000;
+
+struct TrainerRefusalKey
+{
+    uint64_t bot = 0;
+    uint32_t npc = 0;
+    uint32_t spell = 0;
+
+    bool operator<(TrainerRefusalKey const& o) const
+    {
+        return std::tie(bot, npc, spell) < std::tie(o.bot, o.npc, o.spell);
+    }
+};
+
+std::mutex& TrainerRefusalLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+
+std::map<TrainerRefusalKey, long long>& TrainerRefusals()
+{
+    static std::map<TrainerRefusalKey, long long> refusals;
+    return refusals;
+}
+
+std::atomic<uint64_t>& TrainerRefusalRevisionStore()
+{
+    static std::atomic<uint64_t> revision{ 0 };
+    return revision;
+}
+
+void PruneTrainerRefusalsLocked(long long nowMs)
+{
+    auto& refusals = TrainerRefusals();
+    for (auto it = refusals.begin(); it != refusals.end();)
+    {
+        if (it->second <= nowMs)
+            it = refusals.erase(it);
+        else
+            ++it;
+    }
+    if (refusals.size() > 4096) // a long-lived realm: the TTL above normally keeps this small
+        refusals.clear();
+}
+
+void RememberTrainerRefusal(Player const* bot, uint32_t npcEntry, uint32_t spellId)
+{
+    if (!bot || !npcEntry || !spellId)
+        return;
+    long long const nowMs = SteadyMsTown();
+    TrainerRefusalKey const key{ bot->GetGUID().GetCounter(), npcEntry, spellId };
+    std::lock_guard<std::mutex> guard(TrainerRefusalLock());
+    if (TrainerRefusals().size() > 4096)
+        PruneTrainerRefusalsLocked(nowMs);
+    TrainerRefusals()[key] = nowMs + kTrainerRefusalMemoryMs;
+    TrainerRefusalRevisionStore().fetch_add(1, std::memory_order_relaxed);
+}
+
+// The spell a row teaches on the player (Learn Spell effect), or the row itself, as the core's GetSpellState reads it.
+uint32_t PlayerSpellTaughtByRow(uint32_t rowSpellId)
+{
+    if (SpellInfo const* info = sSpellMgr->GetSpellInfo(rowSpellId, DIFFICULTY_NONE))
+        for (SpellEffectInfo const& effect : info->GetEffects())
+            if (effect.Effect == SPELL_EFFECT_LEARN_SPELL && effect.TriggerSpell)
+                return effect.TriggerSpell;
+    return rowSpellId;
+}
+
+// The pet ability a pet trainer row teaches, 0 when the row is not a pet ability row.
+uint32_t PetAbilityTaughtByRow(uint32_t rowSpellId)
+{
+    if (SpellInfo const* info = sSpellMgr->GetSpellInfo(rowSpellId, DIFFICULTY_NONE))
+        for (SpellEffectInfo const& effect : info->GetEffects())
+            if ((effect.Effect == SPELL_EFFECT_LEARN_SPELL || effect.Effect == SPELL_EFFECT_LEARN_PET_SPELL) &&
+                effect.TriggerSpell && sSpellMgr->IsPetAbility(effect.TriggerSpell))
+                return effect.TriggerSpell;
+    return 0;
+}
+
+// The core refuses a pet ability row when the pet already knows that spell or a higher rank of the same chain. The
+// module's own pet rank ladders cover every rank the auto-trained pet holds; SpellChains covers any other chain the
+// core knows, so both answers agree.
+bool PetKnowsOrHoldsHigher(Pet const* pet, uint32_t petSpellId)
+{
+    if (!pet || !petSpellId)
+        return false;
+    if (pet->HasSpell(petSpellId))
+        return true;
+    int rankIndex = -1;
+    if (TortoiseBots::HunterPetBuildEntry const* ladder = TortoiseBots::FindHunterPetLadder(petSpellId, rankIndex))
+        for (int i = rankIndex + 1; i < int(ladder->ladder->size()); ++i)
+            if (pet->HasSpell((*ladder->ladder)[std::size_t(i)].second))
+                return true;
+    for (uint32_t known : tbhost::pet::SpellIds(pet))
+        if (TortoiseBots::spells::IsHigherRank(known, petSpellId))
+            return true;
+    return false;
+}
+} // namespace
+
+bool TrainerRowAlreadyKnown(Player const* bot, uint32_t rowSpellId)
+{
+    if (!bot || !rowSpellId)
+        return false;
+    if (bot->HasSpell(rowSpellId))
+        return true;
+    uint32_t const taught = PlayerSpellTaughtByRow(rowSpellId);
+    if (taught != rowSpellId && bot->HasSpell(taught))
+        return true;
+    uint32_t const petSpell = PetAbilityTaughtByRow(rowSpellId);
+    return petSpell != 0 && PetKnowsOrHoldsHigher(bot->GetPet(), petSpell);
+}
+
+bool TrainerSpellRefusalRemembered(Player const* bot, uint32_t npcEntry, uint32_t spellId)
+{
+    if (!bot || !npcEntry || !spellId)
+        return false;
+    long long const nowMs = SteadyMsTown();
+    TrainerRefusalKey const key{ bot->GetGUID().GetCounter(), npcEntry, spellId };
+    std::lock_guard<std::mutex> guard(TrainerRefusalLock());
+    auto it = TrainerRefusals().find(key);
+    if (it == TrainerRefusals().end())
+        return false;
+    if (it->second <= nowMs)
+    {
+        TrainerRefusals().erase(it);
+        return false;
+    }
+    return true;
+}
+
+uint64_t TrainerRefusalRevision()
+{
+    return TrainerRefusalRevisionStore().load(std::memory_order_relaxed);
+}
+
+uint64_t PetSpellKnowledgeStamp(Player const* bot)
+{
+    if (!bot)
+        return 0;
+    Pet const* pet = bot->GetPet();
+    if (!pet)
+        return 0;
+    std::vector<uint32_t> ids = tbhost::pet::SpellIds(pet);
+    std::sort(ids.begin(), ids.end());
+    uint64_t hash = ids.size();
+    for (uint32_t id : ids)
+        hash = hash * 1000003u + id;
+    return hash;
+}
+
 uint8_t CalcInventoryDurabilityPct(Player const* bot)
 {
     if (!bot)
@@ -311,7 +481,14 @@ bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float d
         return false;
     }
 
-    bool const known = bot->HasSpell(spell.spellId);
+    if (PetAbilityTaughtByRow(spell.spellId) && !bot->GetPet())
+    {
+        if (refusalReason)
+            *refusalReason = "no-pet";
+        return false;
+    }
+
+    bool const known = TrainerRowAlreadyKnown(bot, spell.spellId);
     bool const classRaceOk = bot->IsSpellFitByClassAndRace(spell.spellId);
     bool prereqsOk = true;
     if (spell.reqSkillLine && bot->GetSkillValue(spell.reqSkillLine) < spell.reqSkillRank)
@@ -342,6 +519,12 @@ bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpellView cons
 {
     if (!creature)
         return false;
+    if (bot && TrainerSpellRefusalRemembered(bot, creature->GetEntry(), spell.spellId))
+    {
+        if (refusalReason)
+            *refusalReason = "refused-recently";
+        return false;
+    }
     return CanTeachTrainerSpellFor(bot, spell, discountMod, refusalReason, enforceProfessionPair);
 }
 
@@ -355,6 +538,12 @@ bool TeachTrainerSpell(Player* bot, Creature* creature, uint32_t spellId, std::s
     {
         if (refusalReason)
             *refusalReason = "no-trainer";
+        return false;
+    }
+    if (TrainerSpellRefusalRemembered(bot, creature->GetEntry(), spellId))
+    {
+        if (refusalReason)
+            *refusalReason = "refused-recently";
         return false;
     }
 
@@ -373,6 +562,7 @@ bool TeachTrainerSpell(Player* bot, Creature* creature, uint32_t spellId, std::s
     if (refusalReason)
         *refusalReason = "core-refused";
     LogErrand("train-refused", bot, creature, beforeMoney, afterMoney, "spell=" + std::to_string(spellId));
+    RememberTrainerRefusal(bot, creature->GetEntry(), spellId);
     return false;
 }
 

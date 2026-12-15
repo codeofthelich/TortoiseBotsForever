@@ -7,6 +7,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/RandomBotFacade.h"
+#include "playerbot/policy/combat/MeleeFacingPolicy.h"
 #include "SpellAuraDefines.h"
 #include "DungeonTriggers.h"
 
@@ -1139,11 +1140,20 @@ namespace ai
         virtual bool IsActive() override;
     };
 
+    // Melee facing: fires when the bot is auto-attacking its current target
+    // (melee swing armed on that victim) and stationary, not casting or
+    // channeling, with no facing turn already running, the target is alive,
+    // in melee reach and outside the bot's front arc. Check() caps the turn
+    // requests at one per MeleeFacingPolicy interval so a target skirting the
+    // arc edge cannot make the bot jitter.
     class IsNotFacingTargetTrigger : public Trigger
     {
     public:
         IsNotFacingTargetTrigger(PlayerbotAI* ai) : Trigger(ai) {}
+        Event Check() override;
         virtual bool IsActive() override;
+    private:
+        melee_facing::Throttle turnThrottle;
     };
 
 
