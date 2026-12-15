@@ -22,6 +22,7 @@ import gen_decision_capture as gen  # noqa: E402
 #   botKeysForPlayers  a config flag (bots carry the key, not a player)
 #   passSpotKnown/...  the island pass spot (a position on the navmesh)
 #   passed             the units a pull already passed
+#   stealthPassed      plan rows walked through while their pack was stealthed (game state)
 #   stepPass/aheadNotedPass  run counters (how many times a step was entered)
 #   goalKey            the no-motion guard's goal (StallGoalKey: a hash of a spot, not a credential)
 #   liquidExitSkip     a count of dry points a refused lead walk passed over ("Skip" ends in ip)
@@ -37,6 +38,7 @@ PRIVACY_ALLOW = {
     "passY": "islandPass",
     "passZ": "islandPass",
     "passed": "pullPassed",
+    "stealthPassed": "stealthPass",
     "goalKey": "goalSpot",
     "authoredSpawn": "planRowSpawn",
     "stepAuthoredSpawn": "planRowSpawn",
