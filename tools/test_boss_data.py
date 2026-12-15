@@ -6722,8 +6722,11 @@ class KarrzTrashImportTest(unittest.TestCase):
                                 for e in kept), (m, b, sp))
         self.assertEqual(24, len(rows))
 
-    # Trash creatures that carry an older hand-authored ai_boss_tactic row: no boss, so no boss entry needed.
-    OLDER_TRASH_WITH_ROWS = {(43, 5761)}  # Deviate Shambler (Wild Regeneration kick)
+    # Trash creatures that carry a hand-authored ai_boss_tactic row: no boss, so no boss entry needed.
+    OLDER_TRASH_WITH_ROWS = {
+        (43, 5761),    # Deviate Shambler (Wild Regeneration kick)
+        (3065, 263438),  # Dark Iron Summoner (Magmatus's kill-first and Fireball/Summon interrupts)
+    }
 
     def test_every_tactic_boss_is_a_dungeon_plan_boss_entry(self):
         # The warrior gap closer, the paladin and warlock boss checks and the heal target read DungeonPlanTable::
