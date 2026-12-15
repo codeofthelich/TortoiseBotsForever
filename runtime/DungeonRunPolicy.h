@@ -30261,7 +30261,7 @@ inline bool LootFfaWanted(const Run& r, const Facts& f, const PlanStep& s)
         f.lootMethod > RemoteCommander::kLootFfa && f.lootMethod <= RemoteCommander::kLootNeedBeforeGreed;
 }
 
-inline std::string LootRestoreOrder(const Run& r)
+TB_RUN_FN std::string LootRestoreOrder(const Run& r)
 {
     std::string order = std::string("lootmethod ") + RemoteCommander::LootMethodName(r.lootRestore);
     if (r.lootRestoreThreshold >= 2 && r.lootRestoreThreshold <= 5)
