@@ -2004,7 +2004,7 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             tbl, where = m_del.group(1), m_del.group(2)
             if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
                 continue
-            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = seq_between = idx_eq = seq_or = None
+            plan_val = leg = leg_in = seq_eq = seq_in = seq_ge = seq_lt = seq_le = seq_gt = seq_between = idx_eq = seq_or = None
             for clause in _where_clauses(where):
                 if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
                     plan_val = mc.group(1)
@@ -2014,6 +2014,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     leg_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
                 elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
                     seq_eq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+                    seq_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
                 elif (mc := re.fullmatch(r"`?seq`?\s*>=\s*(\d+)", clause, re.I)):
                     seq_ge = int(mc.group(1))
                 elif (mc := re.fullmatch(r"`?seq`?\s*<\s*(\d+)", clause, re.I)):
@@ -2045,6 +2047,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                 if leg_in is not None and rl not in leg_in:
                     return False
                 if seq_eq is not None and rq != seq_eq:
+                    return False
+                if seq_in is not None and rq not in seq_in:
                     return False
                 if seq_ge is not None and rq < seq_ge:
                     return False
