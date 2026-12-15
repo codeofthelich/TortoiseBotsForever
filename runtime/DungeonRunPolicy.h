@@ -636,6 +636,8 @@ constexpr std::uint32_t kRescueScanBudget = 16;
 constexpr std::uint32_t kOffFloorConfirmMs = 2000;
 constexpr float kOffFloorConfirmYd = 1.0f;
 constexpr std::uint32_t kStrandTries = 3;         // ... failed teleports (refused, or the lead bot not there after it) a step
+constexpr std::uint32_t kStrandCombatSettles = 3; // ... a wipe return's landings a fight held (no failed try: it
+                                                  //     teleports again out of combat) a return
 constexpr std::uint32_t kStrandWaits = 10;        // ... "wait" answers a step, then a pause
 constexpr std::uint32_t kStrandSummonWaitMs = 120000; // ... a bot left behind in a fight is waited for this long, then a pause
 constexpr float kStrandRearmYd = 100.0f;          // ... a lead bot moved this far from the point it was teleported to
@@ -1233,8 +1235,9 @@ constexpr float kGuardChaseMaxYd = 60.0f;
 // sight and within its shot, with no other living hostile within kWaitWalkerPackYd of it and no live plan pack over its
 // spot, is pulled with the hop pull from where the party waits (WaitWalkerToPull). The pull is prepared by one attempt at
 // a time (Run::waitWalkerPullGuid): the gather it needs starts once and its own straggler ladder and cap run, so a retry
-// only re-issues the pull. At most kWaitWalkerPulls pulls and kWaitWalkerAttempts attempts that send no pull a row, and an
-// attempt that has run kWaitWalkerTryMs gives up; then it only waits.
+// only re-issues the pull. At most kWaitWalkerPulls pulls and kWaitWalkerAttempts attempts that send no pull a row (a pull
+// the tank refuses before its opener opened is refunded and spends an attempt), and an attempt that has run kWaitWalkerTryMs
+// gives up; then it only waits.
 constexpr float kWaitWalkerPullYd = 30.0f;
 constexpr float kWaitWalkerPackYd = 15.0f;
 constexpr std::uint32_t kWaitWalkerPulls = 3;
@@ -3427,16 +3430,35 @@ struct Run
     // units all ran off (Run::fightJoinerOnly), so this set tells it from a fight against a pack that stood and took
     // it. Cleared with the fight.
     std::set<std::uint64_t> fightEngagedFled;
+    // The engaged units that ever read evading (leashing home): an evader is no runner for the joiner test's low-health
+    // read (JoinerLeftAlive), so it counts its round like a pack that stood does (a leash loop is what the count is
+    // for). Cleared with the fight.
+    std::set<std::uint64_t> fightEngagedEvaded;
+    // The engaged units the glue's lookup stopped finding on the map (Gone) while the fight went on: Gone is erased from
+    // fightEngagedGuids at once (so the kill watch and the grace never take it for a standing enemy), and this set keeps
+    // the fight's own proof that it was engaged and left the map alive (JoinerLeftAlive). Cleared with the fight.
+    std::set<std::uint64_t> fightEngagedGone;
     // The fight-end kill grace: the step's round whose fight ended with its engaged units still alive or unproven
     // (a unit at 0-5 %, a runner), so the round waits kFightKillGraceMs for their deaths instead of counting at once.
     // A corpse among fightGraceGuids is that round's kill (kills, the #813 count reset); past the wait a runner that
     // stayed alive makes it a fruitless round. No new pull goes out while it waits (GraceRoundPending). Settled at the
-    // next fight open or the step's end.
+    // next fight open or the step's end. A joiner skirmish opens none: it is no round of the row (its own watch is
+    // Run::skirmishWatch*).
     bool fightGraceOn = false;
     std::size_t fightGraceStep = static_cast<std::size_t>(-1);
     std::uint32_t fightGraceMs = 0;
     bool fightGraceKilled = false;
     std::set<std::uint64_t> fightGraceGuids;
+    // A joiner skirmish's stragglers, watched past its fight end for a death (kFightKillGraceMs): the skirmish is no
+    // round of the row, so the watch holds no pull and counts no round, but a death inside the window is still the
+    // step's kill (Razorfen Kraul's units at 1-28 % that died a second or two after the fight end, #877). Its clock
+    // is its own: the next fight's opening neither settles nor clears it (a straggler may die inside that fight), and
+    // that fight's own grace never shares it. Each guid keeps its own window: a second skirmish inside the first's
+    // window adds its stragglers beside the ones still watched, never over them. Erased per guid as the glue proves
+    // the death or its window ends; cleared with the step.
+    bool skirmishWatchOn = false;
+    std::size_t skirmishWatchStep = static_cast<std::size_t>(-1);
+    std::map<std::uint64_t, std::uint32_t> skirmishWatchSince; // guid -> the runMs its watch opened
     // The fight's open units last read running (fleeing at low health, or evading home): a unit that leaves the read
     // while it runs is alive at its last sight, so its leaving is no kill and clears no round count. Cleared with the
     // fight.
@@ -3541,11 +3563,13 @@ struct Run
     // kWaitUnreadSteadyMs of them.
     std::uint32_t waitUnreadMs = 0;
     // #1043 f3: the hop pulls this wait row sent at its returning walker (WaitWalkerToPull): at most kWaitWalkerPulls,
-    // then the wait only waits (its timeout pause stays).
+    // then the wait only waits (its timeout pause stays). A pull the tank refuses before its opener opened is refunded
+    // and spends one of the attempts below instead.
     std::uint32_t waitWalkerPulls = 0;
     // The walker whose hop pull is being prepared right now (0 none), the ticks that preparation has run (kWaitWalkerTryMs
-    // ends it) and the preparations that sent no pull (kWaitWalkerAttempts are all a row gets). One attempt at a time: the
-    // gather it enters is kept across the retries, so the gather's straggler ladder and cap run instead of starting over.
+    // ends it) and the preparations that sent no pull (kWaitWalkerAttempts are all a row gets; a refused pull is one of
+    // them). One attempt at a time: the gather it enters is kept across the retries, so the gather's straggler ladder and
+    // cap run instead of starting over.
     std::uint64_t waitWalkerPullGuid = 0;
     std::uint32_t waitWalkerTryMs = 0;
     std::uint32_t waitWalkerTries = 0;
@@ -4857,6 +4881,21 @@ struct Run
     std::size_t strandCountStep = static_cast<std::size_t>(-1);
     std::uint32_t strandTries = 0;
     std::uint32_t strandWaits = 0;
+    // A wipe return's landings a fight held this return (StrandedTeleportTick): no failed try, the teleport is due
+    // again out of combat (kStrandCombatSettles a return; reset when a return is armed).
+    std::uint32_t strandCombatSettles = 0;
+    // A wipe return's teleport whose settle ran into the party's fight (StrandedTeleportTick freezes its clock and
+    // judges it on the first out-of-combat tick): the landing the fight held is no failed try. Cleared by the
+    // judgement, a new arming (RescueDue) and ResetStep.
+    bool strandLandFightHeld = false;
+    // The wipe return's lead-bot send went out with the entrance fight on (WipeGraveyardFight, StrandedTeleportTick):
+    // only that fight's settle is judged in combat (its teleports leave the graveyard pack behind). A fight that
+    // starts at the destination after a quiet send is no entrance fight and holds the settle like any other.
+    bool strandSentInGraveyardFight = false;
+    // A retry of the wipe return's lead-bot teleport stays on the landing the whole-party send approved (the members
+    // stand beside it): a re-read that would step back to an earlier point would move the lead bot alone. Set by a
+    // retry (StrandTryDue, a refused "wait"), cleared by the send (SendRescue), a new arming (RescueDue) and ResetStep.
+    bool strandRetryLanding = false;
     // The latch re-arms a lead bot moved away again (RearmStrandIfLeadMovedAway) at most kStrandRearmsPerStep times a
     // step (strandRearmStep: the step they count for, as strandCountStep; ResetStep leaves them).
     std::size_t strandRearmStep = static_cast<std::size_t>(-1);
@@ -5475,7 +5514,8 @@ TB_RUN_FN std::string FightShapeText(const Run::FightShape& shape)
 // unit at 0-5 %, a runner) waits kFightKillGraceMs for their deaths before its round is settled. The death loop counts
 // them (Run::fightGraceGuids); a kill is progress and clears the #813 round count, and a runner that stayed alive past
 // the wait makes the round a fruitless one. countRound false: the kill's own settle, or a step that is done with it.
-// A grace a joiner skirmish left counts nothing (Run::fightJoinerOnly): that fight is no round of the row.
+// A joiner skirmish opens no grace (its own watch is Run::skirmishWatch*), and a grace it left counts nothing
+// (Run::fightJoinerOnly): that fight is no round of the row.
 // The watched units stay in Run::ownFightGuids: the opening tick re-adds them before this settles, and erasing them
 // here would drop own units the fight already read for a tick.
 inline void EndFightKillGrace(Run& r, bool countRound)
@@ -5498,6 +5538,25 @@ inline void EndFightKillGrace(Run& r, bool countRound)
 inline bool GraceRoundPending(const Run& r)
 {
     return r.fightGraceOn && r.fightGraceStep == r.step && !r.fightGraceKilled;
+}
+
+// One tick of a joiner skirmish's kill watch (Run::skirmishWatch*): no round to settle, so its clock runs whatever the
+// party fights, and no pull waits on it. A straggler that outlived its own window is a runner whose kill the step no
+// longer credits.
+inline void SkirmishKillWatchTick(Run& r)
+{
+    if (!r.skirmishWatchOn)
+        return;
+    for (auto it = r.skirmishWatchSince.begin(); it != r.skirmishWatchSince.end();)
+        if (r.runMs - it->second < kFightKillGraceMs)
+            ++it;
+        else
+            it = r.skirmishWatchSince.erase(it);
+    if (r.skirmishWatchSince.empty())
+    {
+        r.skirmishWatchOn = false;
+        r.skirmishWatchStep = static_cast<std::size_t>(-1);
+    }
 }
 
 // One tick of the grace: the death loop's kill ends the wait at once (no round), and the wait's own end makes the
@@ -6372,6 +6431,8 @@ TB_RUN_FN void ResetStep(Run& r)
     r.fightEngagedGuids.clear();
     r.fightEngagedHpPct.clear();
     r.fightEngagedFled.clear();
+    r.fightEngagedEvaded.clear();
+    r.fightEngagedGone.clear();
     for (std::uint64_t guid : r.fightGraceGuids)
         r.ownFightGuids.erase(guid);
     r.fightGraceGuids.clear();
@@ -6379,6 +6440,11 @@ TB_RUN_FN void ResetStep(Run& r)
     r.fightGraceStep = static_cast<std::size_t>(-1);
     r.fightGraceMs = 0;
     r.fightGraceKilled = false;
+    for (auto const& watched : r.skirmishWatchSince)
+        r.ownFightGuids.erase(watched.first);
+    r.skirmishWatchSince.clear();
+    r.skirmishWatchOn = false;
+    r.skirmishWatchStep = static_cast<std::size_t>(-1);
     r.fightFled.clear();
     r.fightOwnEngaged = false;
     r.fightRowEntryEngaged = false;
@@ -6637,6 +6703,9 @@ TB_RUN_FN void ResetStep(Run& r)
     r.strandBotOnly = false;
     r.strandFromOtherPart = false;
     r.strandMs = 0;
+    r.strandLandFightHeld = false; // the step's rescue ends with it
+    r.strandSentInGraveyardFight = false;
+    r.strandRetryLanding = false;
     r.strandSummon = false;
     r.strandParty = false;
     RescueLifeDisarm(r); // the step's rescue ends with it: the ask, the counters, the clock and the off-floor flag
@@ -12588,6 +12657,7 @@ inline void StrandCountsForStep(Run& r)
     r.strandCountStep = r.step;
     r.strandTries = 0;
     r.strandWaits = 0;
+    r.strandCombatSettles = 0;
 }
 
 // A regroup the run started by itself after a death (the wipe regroup, LeadRevivedAway): the lead bot came back at a
@@ -12633,6 +12703,37 @@ inline void RearmStrandIfLeadMovedAway(Run& r, const Facts& f)
     r.strandStep = static_cast<std::size_t>(-1);
 }
 
+// A failed teleport's bookkeeping (StrandFailed's, and a wipe return's landing judged while its party fights): the
+// step's counters, the party join and the hold dropped, and the rescue's one clock stepped past the scan gap when it
+// is armed (the retry is a new attempt; its budget stays).
+inline void StrandTryFailed(Run& r)
+{
+    StrandCountsForStep(r);
+    r.strandParty = false;
+    r.rescueHoldMs = 0;
+    r.rescueScanWanted = false; // a re-arm asks again
+    if (r.rescueArmed)
+        r.rescueClockMs += kRescueScanGapMs;
+}
+
+// The retry of a failed teleport under kStrandTries: due again, and its point read again (StrandedTeleportTick never
+// sends the lead bot onto a point with no read: the retry of ZG walk 32's teleport went onto the 573 pack).
+inline void StrandTryDue(Run& r)
+{
+    // A wipe return's retry stays on the landing the whole-party send approved (Run::strandRetryLanding): the members
+    // stand beside it, so a re-read that would step back to an earlier point would move the lead bot alone.
+    if (WipeSkip(r) && r.skipMembersSent != 0)
+    {
+        r.strandRetryLanding = true;
+        // The retry judges that landing alone: an earlier point's read still in flight belonged to the failed attempt.
+        r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
+        r.rescueBackReads = 0;
+    }
+    r.strandDue = true;
+    r.rescueScanMs = 0;
+    RequestRescueScan(r, r.strandIdx);
+}
+
 // A failed teleport of the stranded lead bot (refused, or the lead bot not at the
 // point after it): due again on the next tick, kStrandTries times a step; then the
 // walk back goes on as before (the point is passed when refused again) — or as the replay when the failed teleport
@@ -12640,12 +12741,7 @@ inline void RearmStrandIfLeadMovedAway(Run& r, const Facts& f)
 // plan's points (spec 2B) starts. The note keeps the teleport's "failed 3 times" text; the replay's own note says so.
 inline void StrandFailed(Run& r, const std::string& why)
 {
-    StrandCountsForStep(r);
-    r.strandParty = false;
-    r.rescueHoldMs = 0;
-    r.rescueScanWanted = false; // a re-arm asks again
-    if (r.rescueArmed)
-        r.rescueClockMs += kRescueScanGapMs; // ... and the retry is a new attempt: the one clock steps past the gap (the budget stays)
+    StrandTryFailed(r);
     // An approach skip with its three spent is not tried again (a retry would be a fourth teleport): the step pauses with the
     // cap's note, and no hostile scan of the point is asked for.
     if (r.strandApproach && !WipeSkip(r) && r.approachSkips >= kMaxApproachSkips)
@@ -12659,11 +12755,7 @@ inline void StrandFailed(Run& r, const std::string& why)
     ++r.strandTries;
     if (r.strandTries < kStrandTries)
     {
-        r.strandDue = true;
-        // The retry reads its point again: StrandedTeleportTick never sends the lead bot onto a point with no read
-        // (the retry of ZG walk 32's teleport went onto the 573 pack: fail closed).
-        r.rescueScanMs = 0;
-        RequestRescueScan(r, r.strandIdx);
+        StrandTryDue(r);
         r.note = "the teleport of the stranded lead bot failed (" + why + "): trying again (" +
             std::to_string(r.strandTries + 1) + " of " + std::to_string(kStrandTries) + ")";
         return;
@@ -13125,6 +13217,8 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
             r.rescueHoldMs = 0;
             r.strandOn = false;
             r.strandMs = 0;
+            r.strandLandFightHeld = false;
+            r.strandSentInGraveyardFight = false;
             EnterPhase(r, Phase::Begin);
             Pause(r, "the teleport of " + name + " was refused (" + answer + "): " +
                 (first ? std::string(wipe ? "no wipe return, nobody was moved" : "no skip, nobody was moved")
@@ -13146,6 +13240,8 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
             return;
         r.strandOn = false;
         r.strandMs = 0;
+        r.strandLandFightHeld = false; // the refused teleport is over: its fight-held landing is judged no more
+        r.strandSentInGraveyardFight = false;
         EnterPhase(r, Phase::Begin);
         // The executor re-read the lead bot and does not find it off its floor (on it, in water, falling, aboard a
         // transport): the off-floor rescue is called off, never retried as a teleport (the same refusal the fall rescue gives).
@@ -13166,6 +13262,10 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
                     std::to_string(r.strandIdx + 1) + "), then .bot run resume");
                 return;
             }
+            // The next try keeps the landing the whole-party send approved: the members stand beside it
+            // (Run::strandRetryLanding).
+            if (WipeSkip(r) && r.skipMembersSent != 0)
+                r.strandRetryLanding = true;
             r.strandDue = true;
             r.rescueScanMs = 0;
             RequestRescueScan(r, r.strandIdx); // the next try judges its point on a fresh read
@@ -13548,16 +13648,27 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
     // unavailable) pause as before.
     bool const rangedPullOrder = order.compare(0, 9, "pullback ") == 0;
     bool const bodyPullOrder = !r.bodyPullOrder.empty() && order == r.bodyPullOrder;
-    // The wait's walker pull (`pullback <guid> stand`) refused as an invalid target: the walker may only have unloaded
-    // between the facts read and the dispatch, so a living guard is never left out for the run. Its pull stays spent (the
-    // row's kWaitWalkerPulls bounds the retries), the pending mark is cleared and the wait takes its clock back.
+    // The wait's walker pull (`pullback <guid> stand`) refused as an invalid target: the walker may only have unloaded,
+    // moved out of the tank's vet or gained a neighbor between the facts read and the dispatch, so a living guard is never
+    // left out for the run. The tank re-vets the walker before its opener, so this means no shot went out: the pull is
+    // refunded (a row spends kWaitWalkerPulls on pulls that opened) and the refusal spends one of kWaitWalkerAttempts
+    // instead, which bounds the retries. The pending mark is cleared and the wait takes its clock back.
     if (rangedPullOrder && order.size() >= 6 && order.compare(order.size() - 6, 6, " stand") == 0 &&
         answer.compare(0, 14, "invalid-target") == 0)
     {
         std::uint64_t const guid = std::strtoull(order.c_str() + 9, nullptr, 10);
+        // A late answer to a walker pull the wait no longer awaits (AwaitPull gave it up, the wait's deadline withdrew it,
+        // the run went on) is not that pull's: clearing the mark would drop the wait's newer pull, and re-entering Begin
+        // would restart the wait's clock or a step under way for an order nobody waits on. Only the wait's own
+        // outstanding pull is refunded.
+        if (guid == 0 || r.waitWalkerOutGuid != guid)
+            return;
         if (r.pullGuid == guid)
             r.pullGuid = 0;
         r.waitWalkerOutGuid = 0;
+        if (r.waitWalkerPulls > 0)
+            --r.waitWalkerPulls;
+        ++r.waitWalkerTries; // an attempt that sent no pull: the retries are bounded like the gathers'
         EnterPhase(r, Phase::Begin);
         r.note = "the walker pull was refused (" + answer + "): the walker is read again, not left out";
         return;
@@ -13742,13 +13853,18 @@ inline bool Rested(const Facts& f, const RestLines& l)
 // loot, doors), and the full lines (RestLines, unchanged) before a boss, a hold, a ritual, a scripted event or a pull
 // whose aggro estimate read kBigPackJoiners or more, and on a plan `rest` step. The light lines start a rest only under
 // 60 % health, 35 % healer mana or 25 % other mana (the next small pull is within the party's budget above them) and
-// end it at 75 / 60 / 45. The party rests together, all at once (`cmd rest`: every bot eats and drinks what it
-// needs at the same time); nobody walks on while another drinks. Under the light lines a bot still eating or drinking
-// holds the next order only while the lead bot itself is seated or eating (the pull would find the tank seated:
+// end it at 75 / 60 / 45; before a pull step the healer's start line is kPullHealerManaRestPct instead, so a pull never
+// goes out on a healer under half its mana. The party rests together, all at once (`cmd rest`: every bot eats and drinks
+// what it needs at the same time); nobody walks on while another drinks. Under the light lines a bot still eating or
+// drinking holds the next order only while the lead bot itself is seated or eating (the pull would find the tank seated:
 // Uldaman pulls 17 and 61) or the party is under the light end lines.
 constexpr std::size_t kRestLookaheadSteps = 8;
 constexpr RestLines kLightRestLines{60, 35, 25, 75, 60, 45};
 static_assert(RunTuning{}.lightRestLines == kLightRestLines, "TortoiseBots.Run.LightRestLines default is kLightRestLines");
+// A pull's own healer mana line: the rest before a pull starts while any living healer is under this, not only under
+// the light 35 % line, so the next pull never begins on a healer that cannot pay for it (Sunken Temple: a pull went
+// out with the healer at 46 % after a long fight and the party wiped). Steps with only moves ahead keep the light line.
+constexpr std::uint32_t kPullHealerManaRestPct = 50;
 // A `rest` row with ai::kPlanFlagRestFull: the gate runs to 95 % health and 95 % mana for every member (the healer's
 // mana and the other mana users' too), never the ordinary lines. It starts at once (the row is forced) and the phase
 // cap kRestCapMs bounds it like any rest.
@@ -13818,12 +13934,16 @@ inline bool BigPackHere(const Run& r, const Facts& f, const PlanStep& s, bool st
         OpenUnits(r, f.units) >= kBigPackUnits;
 }
 
-// Whether the next fight needs only the light lines (see above). From step `from` on (the current step, or the one
-// after it when the current pull or boss has nothing left: TickBody), at most kRestLookaheadSteps steps.
-inline bool LightRestAhead(const Run& r, std::size_t from)
+// What the next fight within reach needs (see the light lines above): the full lines, the light lines before a plain
+// pull (whose healer start line is the pull's own), or the light lines with no fight ahead at all (moves, loot, doors).
+enum class RestAheadKind : std::uint8_t { Full, Pull, None };
+
+// The next fight's lines. From step `from` on (the current step, or the one after it when the current pull or boss has
+// nothing left: TickBody), at most kRestLookaheadSteps steps.
+inline RestAheadKind RestAhead(const Run& r, std::size_t from)
 {
     if (!r.plan || InEvent(r) || EventHoldAhead(r))
-        return false;
+        return RestAheadKind::Full;
     for (std::size_t i = from; i < r.plan->steps.size() && i < from + kRestLookaheadSteps; ++i)
     {
         const PlanStep& s = r.plan->steps[i];
@@ -13832,18 +13952,34 @@ inline bool LightRestAhead(const Run& r, std::size_t from)
             case PlanStepKind::Boss:
             case PlanStepKind::Hold:
             case PlanStepKind::Ritual:
-                return false;
+                return RestAheadKind::Full;
             case PlanStepKind::Pull:
                 if (i == r.step)
                     for (const auto& seen : r.joinerSeen)
                         if (seen.second >= kBigPackJoiners)
-                            return false;
-                return true;
+                            return RestAheadKind::Full;
+                return RestAheadKind::Pull;
             default:
                 break; // a move, a loot, a door: the fight after it decides
         }
     }
-    return true; // no fight within reach: walking on needs no full party
+    return RestAheadKind::None; // no fight within reach: walking on needs no full party
+}
+
+// Whether the next fight needs only the light lines.
+inline bool LightRestAhead(const Run& r, std::size_t from)
+{
+    return RestAhead(r, from) != RestAheadKind::Full;
+}
+
+// The light lines for `ahead`: before a pull the healer's start line is the pull's own (kPullHealerManaRestPct), so the
+// party rests before the pull while any healer is under it; the light 35 % line covers the steps between fights.
+inline RestLines LightLinesAhead(const RestLines& full, RestAheadKind ahead)
+{
+    RestLines l = LightLines(full);
+    if (ahead == RestAheadKind::Pull)
+        l.startHealerMana = std::max(l.startHealerMana, kPullHealerManaRestPct);
+    return l;
 }
 
 // How far the lead bot is from a plain walk's point for the stalled arrival
@@ -14418,6 +14554,9 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target, bool offFloor 
     // alone onto a point they hold.
     RequestRescueScan(r, target);
     r.strandParty = false;
+    r.strandLandFightHeld = false; // a new arming: the last teleport's fight-held landing is judged or gone
+    r.strandSentInGraveyardFight = false;
+    r.strandRetryLanding = false;
     r.strandX = f.leadX;
     r.strandY = f.leadY;
     r.strandZ = f.leadZ;
@@ -19324,6 +19463,56 @@ inline bool FightEngagedOwnPack(const Run& r, const Facts& f)
     return false;
 }
 
+// Whether an engaged unit ran from the joiner fight rather than standing in it (Run::fightJoinerOnly's allRan): it read
+// running (Run::fightEngagedFled), or the glue's fight-end lookup no longer finds it on the map (Gone: it left the map,
+// still no proven death), or it is read alive at kFleeFinishHealthPct or under while this tick's engaged lists do not
+// hold it and it never read evading. Maraudon maro-full13 step 42: the Spewed Larvae 13533 despawned at 2-13 % without
+// ever being read fleeing, so the ran test missed them and each fight counted a fruitless round. An evader's leash loop
+// is exactly what the round count is for, so it never counts through the low-health read; a Dead unit is a kill, never a
+// runner.
+inline bool JoinerLeftAlive(const Run& r, const Facts& f, std::uint64_t guid)
+{
+    if (!guid)
+        return false;
+    if (r.fightEngagedFled.count(guid))
+        return true;
+    // Gone: the glue's lookup no longer finds it on the map (it left the map alive, never a proven death). The set
+    // keeps that proof for the fight-end tick, where the guid has already left fightEngagedGuids.
+    if (r.fightEngagedGone.count(guid))
+        return true;
+    bool gone = false;
+    bool alive = false;
+    if (f.ownFightRead)
+        for (const OwnUnitFact& u : f.ownFightUnits)
+            if (u.guid == guid)
+            {
+                gone = gone || u.state == OwnUnitState::Gone;
+                alive = alive || u.state == OwnUnitState::Alive;
+            }
+    if (gone)
+        return true;
+    if (!alive || r.fightEngagedEvaded.count(guid))
+        return false;
+    auto const hp = r.fightEngagedHpPct.find(guid);
+    if (hp == r.fightEngagedHpPct.end() || hp->second < 0 ||
+        hp->second > static_cast<std::int32_t>(kFleeFinishHealthPct))
+        return false;
+    // Still in this tick's engaged read: it stands in the fight, not beside it.
+    auto const has = [guid](const std::vector<UnitFact>& list)
+    {
+        for (const UnitFact& u : list)
+            if (u.guid == guid)
+                return true;
+        return false;
+    };
+    if (has(f.engagedUnits) || has(f.partyAttackers))
+        return false;
+    for (const MemberFact& m : f.members)
+        if (has(m.engaged))
+            return false;
+    return true;
+}
+
 inline bool IsStepTarget(const PlanStep& s, std::uint32_t entry);
 
 // The row's own pack for the fruitless-fight pause: its entries (the units the row read, with their health) and
@@ -20233,6 +20422,7 @@ inline void SendRescue(Run& r, const Facts& f, float tx, float ty, float tz, con
     r.strandDue = false;
     r.strandOn = true;
     r.strandMs = 0;
+    r.strandRetryLanding = false; // the retry's landing went out: the send used it
     // The lead bot leaves the island: its readings there say nothing any more.
     r.noSpotKnown = false;
     r.islandSuspect = false;
@@ -23666,6 +23856,9 @@ inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
     r.holdDue = false;
     r.strandApproach = true; // the whole-party rescue: members first, the lead bot last (StrandedTeleportTick), ...
     r.strandWipe = true;     // ... a wipe return: not counted, never a summon, a walk back when nothing has moved
+    // The fight-held landings are this return's own count: a return armed here (a second wipe at the same step) starts
+    // its three retries again.
+    r.strandCombatSettles = 0;
     // The walk back that follows starts over, as StartWalkBack's does.
     r.straightBackoffs = 0;
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
@@ -23912,7 +24105,11 @@ inline bool OwnNextPullsHoldPoint(const Run& r, const Facts& f, std::size_t idx,
 // (kArriveYd) is the success: the step's teleport is used (Run::strandStep) and
 // the bots left behind (on another floor, kStragglerDzYd, or beyond kGatherYd)
 // are summoned to it, one a tick, out of combat; else a failed try (StrandFailed).
-// True while it holds the walk back.
+// A settle the party's fight holds is judged on the first out-of-combat tick: a
+// wipe return's landing the fight moved is no failed try, and teleports again
+// (kStrandCombatSettles retries a return) on the landing its whole-party send
+// approved. Only the entrance fight the send went out in settles in combat
+// (Run::strandSentInGraveyardFight). True while it holds the walk back.
 inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     if (!r.plan || r.strandIdx >= r.plan->steps.size())
@@ -23934,6 +24131,15 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     std::string const spot = Num(r.strandX) + " " + Num(r.strandY) + " " + Num(r.strandZ);
     if (r.strandOn)
     {
+        // A wipe return's landing is judged out of combat only: the ticks of a fight return from the fight block before
+        // this walk back, and one that reaches it here keeps its own path only when the teleport left with that same
+        // entrance fight on (WipeGraveyardFight, Run::strandSentInGraveyardFight): the send was made with the party in
+        // it, so the settling is the one that fight held. A fight that starts at the destination after a quiet send is no
+        // entrance fight and holds the settle like any other. The settle's clock stands still meanwhile, and the landing
+        // is judged on the first out-of-combat tick (the fight that held it is Run::strandLandFightHeld).
+        if (PartyInFight(f) &&
+            !(WipeSkip(r) && !r.strandParty && r.strandSentInGraveyardFight && WipeGraveyardFight(r, f)))
+            return true;
         r.strandMs += dt;
         if (r.strandMs < kStrandSettleMs)
             return true;
@@ -23948,7 +24154,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         // after the settle because the fight (or the next walk) had taken it. A wipe return's lead bot that stands more than
         // kGatherYd from the spot it was sent from (a teleport moved it; a lead bot that stayed put or drifted a few yards did
         // not) and within kGatherYd of the point, on its floor, has landed: every member was teleported beside the point and
-        // is gathered by the run's own regroup. A short teleport (the spot and the point under kGatherYd apart) keeps the strict kArriveYd judgement.
+        // is gathered by the run's own regroup. A short teleport (the spot and the point under kGatherYd apart) keeps the strict
+        // kArriveYd judgement here; the fight-held judgement below accepts one inside the stand radius.
         // #1248 (Codex r10): a return to the selected stand settles only inside the stand-arrival radius (kHoldReturnYd): a lead
         // bot that drifted farther is no landing, the rest and the pull would start off the stand.
         std::size_t const settleStand = WipeReturnStandRowIdx(r);
@@ -23961,8 +24168,31 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             std::fabs(f.leadZ - destZ) <= kStragglerDzYd && // the point's own floor, not 12 yd above or below it
             ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandX, r.strandY, r.strandZ) > kGatherYd &&
             ai::PlanDistance(r.strandX, r.strandY, r.strandZ, destX, destY, destZ) > kGatherYd; // a long teleport only
-        if (away > (r.strandParty ? kGatherYd : kArriveYd) && !leftOrigin)
+        // The landing a fight held is judged now, out of combat. Within the stand's arrival radius (kHoldReturnYd) it is
+        // a landing whatever moved it: a short teleport (the spot and the point under kGatherYd apart) lands inside that
+        // radius and has no longer movement to prove. The #1037 drift farther off is leftOrigin's, which proves the long
+        // teleport moved the lead bot (a refused or skipped one leaves it at the spot). A settle with no fight keeps the
+        // strict kArriveYd judgement.
+        bool const fightHeld = r.strandLandFightHeld;
+        r.strandLandFightHeld = false;
+        bool const landed = away <= (fightHeld ? kHoldReturnYd : (r.strandParty ? kGatherYd : kArriveYd)) || leftOrigin;
+        if (!landed)
         {
+            // A wipe return's landing that a fight held is no failed try: the teleport landed, and the fight moved the
+            // lead bot. It is due again on the next out-of-combat tick, up to kStrandCombatSettles retries a return, on
+            // the landing the whole-party send approved (StrandTryDue pins it: Run::strandRetryLanding). The entrance
+            // fight a wipe return may leave behind (WipeGraveyardFight) keeps today's counted try: that send went out
+            // with the fight on, so the retry would not wait for its end.
+            if (fightHeld && WipeSkip(r) && !r.strandParty && r.strandCombatSettles < kStrandCombatSettles)
+            {
+                StrandTryFailed(r);
+                StrandTryDue(r);
+                ++r.strandCombatSettles;
+                r.note = "the wipe return's landing was held by a fight (the lead bot " + Num(away) +
+                    " yd from the point): it teleports again (" + std::to_string(r.strandCombatSettles) + " of " +
+                    std::to_string(kStrandCombatSettles) + ")";
+                return true;
+            }
             StrandFailed(r, "the lead bot stands " + Num(away) + " yd from " + (r.strandParty ? "the party" : "the point") +
                 " after it");
             return true;
@@ -23974,8 +24204,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.strandStep = r.step;
         r.strandApproach = false; // the skip went through: nothing to pause for after it
         r.strandWipe = false;
-        // The lead bot stands on that point (kArriveYd): past every hole before it. The checkpoint stays a route move
-        // point (a stand-row target may be a rest or hold row), so a non-move landing takes the last one before it.
+        // The lead bot stands on that point (kArriveYd, or kHoldReturnYd when a fight held the settle): past every hole
+        // before it. The checkpoint stays a route move point (a stand-row target may be a rest or hold row), so a
+        // non-move landing takes the last one before it.
         if (!r.strandParty && !skipPoint)
         {
             if (IsMovePoint(r.plan->steps[r.strandIdx]))
@@ -24342,8 +24573,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     {
         // A wipe return's candidate that fails its own landing (wet, or off the lead bot's floor, after the point
         // was rounded and its floor resolved) is rejected here, before any member moved: the bounded search goes on
-        // with the next earlier point, whose own read and landing decide.
-        if (rosterOk && WipeSkip(r) && r.rescueBackReads < kWipeReturnBackReads)
+        // with the next earlier point, whose own read and landing decide. A retry keeps its landing (Run::strandRetryLanding):
+        // an earlier point would leave the members already teleported to this one, so it stops the return instead.
+        if (rosterOk && WipeSkip(r) && !r.strandRetryLanding && r.rescueBackReads < kWipeReturnBackReads)
         {
             std::size_t const from = r.rescueBackFrom == static_cast<std::size_t>(-1) ? r.strandIdx : r.rescueBackFrom;
             std::size_t const back = WipeReturnBackPoint(r, f, from);
@@ -24436,6 +24668,16 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             r.rescueBackIdx = static_cast<std::size_t>(-1);
             r.rescueScanMs = 0;
         }
+    }
+    // A retry keeps the landing the whole-party send approved (Run::strandRetryLanding): whatever a read in flight or the
+    // search above chose, the lead bot goes to the point its members stand beside, never alone to another one.
+    if (r.strandRetryLanding)
+    {
+        dest = r.strandIdx;
+        tx = destX;
+        ty = destY;
+        tz = destZ;
+        chosen = target;
     }
     bool const destChosen = dest != r.strandIdx;
     if (!destChosen)
@@ -24651,7 +24893,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         // pack that holds them (a stand-row return before any bot moved walks back to the stand instead, #1104).
         if (WipeSkip(r))
         {
-            if (r.rescueBackReads < kWipeReturnBackReads)
+            // A retry's landing was approved by its whole-party send and the members stand beside it (Run::strandRetryLanding):
+            // stepping back to an earlier point would move the lead bot alone, so a held landing stops the return here.
+            if (!r.strandRetryLanding && r.rescueBackReads < kWipeReturnBackReads)
             {
                 std::size_t const from = r.rescueBackFrom == static_cast<std::size_t>(-1) ? r.strandIdx : r.rescueBackFrom;
                 std::size_t const back = WipeReturnBackPoint(r, f, from);
@@ -24668,7 +24912,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                     return true;
                 }
             }
-            std::string const why = "every recent point is held by hostiles (" + WipeReturnHeldBy(r, f, f.team) + ")";
+            std::string const why = r.strandRetryLanding
+                ? "the landing of step " + std::to_string(r.strandIdx + 1) + " is held by hostiles (" +
+                    WipeReturnHeldBy(r, f, f.team) + ")"
+                : "every recent point is held by hostiles (" + WipeReturnHeldBy(r, f, f.team) + ")";
             NoteWipeReturnRefused(r, why);
             // #1104: a stand-row return before any bot was moved walks back to the stand, never pausing beside the pack.
             if (StandReturnWalksBack(r, f, why, r.skipMembersSent != 0))
@@ -24754,6 +25001,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         ordY = OrderedCoord(ty);
         ordZ = OrderedCoord(tz);
     }
+    // Whether this send leaves with the entrance fight on (WipeGraveyardFight): only that fight may settle in combat
+    // (StrandedTeleportTick's guard, TickBody's record). A fight that starts at the destination after a quiet send holds
+    // the settle like any other.
+    r.strandSentInGraveyardFight = WipeSkip(r) && !r.strandParty && WipeGraveyardFight(r, f);
     // The approach skip's point passed its read and guards: the skip is approved, and the members' teleports go first (SkipApprovedStep).
     if (r.strandApproach)
     {
@@ -41570,6 +41821,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         else
             r.wipeFightBeforeUp = true;
     }
+    // A wipe return's teleport whose settle is still on is judged out of combat only (StrandedTeleportTick): the ticks
+    // of a fight return before the walk back below, so the fight that held the landing is remembered here (its judgement
+    // counts no failed try). Only the entrance fight the teleport left with may settle in combat (Run::strandSentInGraveyardFight
+    // says the send went out in it): a fight that starts at the destination after a quiet send holds the settle like any
+    // other, and keeps today's counted judgement only when the send itself went out in that entrance fight.
+    if (r.strandOn && WipeSkip(r) && !r.strandParty && PartyInFight(f))
+        r.strandLandFightHeld = !(r.strandSentInGraveyardFight && WipeGraveyardFight(r, f));
     // A full wipe's return with the entrance's fight on: its teleports go out before the step's own fight handling
     // (the bots' fight is their AI's), so the run leaves the graveyard pack behind instead of feeding the fight orders
     // (WipeGraveyardFight). WalkBack holds or sends, as the walk back after the return does.
@@ -42186,8 +42444,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // fight-end tick reads nothing engaged, and an enemy read at 0-5 % a tick earlier often dies a second later, so
     // #813 would take that kill for no progress and pause the row (Razorfen Kraul 4442 and the live steps 15-18). A
     // unit the fight engaged counts whatever killed it (a stray spawn, a leftover pack, a patrol), as does one the
-    // grace still watches (kFightKillGraceMs past the fight-end). The dead guid is read once (the erase takes it out
-    // of the glue's list), so it counts once.
+    // grace still watches (kFightKillGraceMs past the fight-end) and one a skirmish's own watch does. The dead guid is
+    // read once (the erase takes it out of the glue's list), so it counts once.
     if (f.ownFightRead)
         for (const OwnUnitFact& u : f.ownFightUnits)
             if (u.state == OwnUnitState::Dead || u.state == OwnUnitState::Gone)
@@ -42204,8 +42462,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     if (recorded != r.stepFightLast.end())
                         recorded->second.state = OwnUnitState::Dead;
                 }
-                bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
+                bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn || r.skirmishWatchOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
+                // A skirmish's straggler is no shape unit of a fight now on (its opening cleared the shape): its death
+                // still resets the step's count below, but it counts no kill of the fight that took the tick.
+                bool const skirmished = r.skirmishWatchSince.erase(u.guid) > 0;
                 // A shape unit belongs to the live fight: it counts once (Run::FightShape::killed), and only while the fight goes
                 // on. After the fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
                 Run::FightShape::Unit* shapeUnit = nullptr;
@@ -42217,7 +42478,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     }
                 bool const countable = shapeUnit ? r.fighting
                     : (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) || r.fightEngagedGuids.count(u.guid));
-                if (dead && watched && !r.fightShape.killed.count(u.guid) && (graced || countable))
+                if (dead && watched && !r.fightShape.killed.count(u.guid) && (graced || (skirmished && shapeUnit) || countable))
                 {
                     ++r.fightShape.kills;
                     r.fightShape.killed.insert(u.guid);
@@ -42233,6 +42494,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     if (r.fightGraceStep == r.step)
                         r.fruitlessFights = 0;
                 }
+                if (dead && skirmished && r.skirmishWatchStep == r.step)
+                    r.fruitlessFights = 0;
+                if (!dead && r.fightEngagedGuids.count(u.guid))
+                    r.fightEngagedGone.insert(u.guid);
                 r.ownFightGuids.erase(u.guid);
                 r.fightEngagedGuids.erase(u.guid);
             }
@@ -42259,6 +42524,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     }
             }
     FightKillGraceTick(r);
+    SkirmishKillWatchTick(r);
     // The step's own fight record: a guid the glue found dead or gone is done with, so the row's end can take its
     // next pull or clear. One it could not resolve (past the lookup cap, or a dropped handle) stays Unknown, which
     // the hold counts as gone: the record keeps it, the row does not wait on it.
@@ -42420,6 +42686,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightEngagedGuids.clear();
                 r.fightEngagedHpPct.clear();
                 r.fightEngagedFled.clear();
+                r.fightEngagedEvaded.clear();
+                r.fightEngagedGone.clear();
                 // The pull/rest/fight-end loop's baseline (FruitlessFightsTick): the row's units open now. A row
                 // the step moved on from starts the count over.
                 if (r.fightRoundStep != r.step)
@@ -42565,6 +42833,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.fightEngagedGuids.insert(u.guid);
             if (u.fleeing)
                 r.fightEngagedFled.insert(u.guid);
+            if (u.evading)
+                r.fightEngagedEvaded.insert(u.guid);
             r.fightEngagedHpPct[u.guid] = u.maxHealth
                 ? static_cast<std::int32_t>(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) : -1;
         };
@@ -43051,6 +43321,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool fleeLive = false;
         bool skirmishEnd = false;
         bool joinerOnly = false;
+        std::string joinerStand;
         if (r.fightRoundStep == r.step)
         {
             std::set<std::uint64_t> openNow;
@@ -43071,19 +43342,40 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 for (std::uint64_t guid : r.fightOpen)
                     lost = lost || (!openNow.count(guid) && !UnitStillRead(f, guid) && !r.fightFled.count(guid));
             // A joiner skirmish is no round of the row: the fight engaged none of the step's own units (no own-pack
-            // unit, no unit of the row's entries), every engaged unit ran off, and it ended with no wipe and no kill.
-            // Maraudon 12-12 (maro-full11, rows 42 and 44): a Spewed Larva 13533 walked into the party every ~16 s, a
-            // new guid each fight, and ran off at 1-23 %; the grace and the flee round it opened held the row's pull,
-            // and every settle counted, until the row paused (33 fight ends in 550 s) for a pack the party never
-            // engaged. So it opens neither, counts no fruitless fight, and resets nothing; the #946 chase of its
+            // unit, no unit of the row's entries), every engaged unit ran off (or left the map alive), and it ended
+            // with no wipe and no kill. Maraudon 12-12 (maro-full11, rows 42 and 44): a Spewed Larva 13533 walked into
+            // the party every ~16 s, a new guid each fight, and ran off at 1-23 %; the grace and the flee round it
+            // opened held the row's pull, and every settle counted, until the row paused (33 fight ends in 550 s) for
+            // a pack the party never engaged. So it holds no round and counts no fruitless fight, and resets nothing;
+            // only a kill watch over its low-health stragglers stays (Run::skirmishWatch*), and the #946 chase of its
             // runner still goes out. A foreign fight that stood and took it (another pack's, a pet's target) still
             // counts: that loop is what the count is for.
-            bool allRan = !r.fightEngagedGuids.empty();
+            bool allRan = !r.fightEngagedGuids.empty() || !r.fightEngagedGone.empty();
             for (std::uint64_t guid : r.fightEngagedGuids)
-                allRan = allRan && r.fightEngagedFled.count(guid) > 0;
+                allRan = allRan && JoinerLeftAlive(r, f, guid);
+            for (std::uint64_t guid : r.fightEngagedGone)
+                allRan = allRan && JoinerLeftAlive(r, f, guid);
             joinerOnly = !r.fightOwnEngaged && !r.fightRowEntryEngaged && !r.fightWipe && !wipeNow && !lost &&
                 r.fightShape.kills == 0 && allRan;
             r.fightJoinerOnly = joinerOnly;
+            // A fight that engaged none of the row's units, killed nothing and is no skirmish names the first engaged
+            // unit that failed the ran test, so the fight-end line says why its round counted (maro-full13 step 42: the
+            // larvae left the map at 2-13 % and no line said which unit held the test).
+            if (!joinerOnly && !r.fightOwnEngaged && !r.fightRowEntryEngaged && r.fightShape.kills == 0 &&
+                !r.fightWipe && !wipeNow && (s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss))
+                for (std::uint64_t guid : r.fightEngagedGuids)
+                    if (!JoinerLeftAlive(r, f, guid))
+                    {
+                        std::uint32_t entry = 0;
+                        for (const Run::FightShape::Unit& u : r.fightShape.units)
+                            if (u.guid == guid)
+                            {
+                                entry = u.entry;
+                                break;
+                            }
+                        joinerStand = "joiner test: " + std::to_string(entry) + " " + GuidArg(guid) + " stood";
+                        break;
+                    }
             skirmishEnd = joinerOnly;
             if (joinerOnly)
             {
@@ -43128,7 +43420,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // earlier dies a second or two later. The round waits kFightKillGraceMs for a death of any unit the fight
             // engaged (whatever killed it) before it counts as a fight that killed nothing; a runner that stayed
             // alive is named `fled` in the shape and makes it fruitless when the wait ends. A joiner skirmish holds
-            // no round and opens none.
+            // no round and opens none; its low-health stragglers are watched on a clock of its own: a death inside
+            // the window is still the step's kill (Run::skirmishWatch*), and the chase of its runner goes out
+            // meanwhile.
             {
                 // The fight's engaged units still alive or unproven at its end (the next reads either prove them dead
                 // — a corpse, the count above — or leave them running; a guid only missing from the map is no death).
@@ -43156,19 +43450,34 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                         hp->second <= static_cast<std::int32_t>(kFleeFinishHealthPct))
                         low = true;
                 }
-                if (!joinerOnly && !fleeUp && !r.fightWipe && !wipeNow && !lost && r.fightShape.kills == 0 &&
+                if (!r.fightWipe && !wipeNow && !lost && r.fightShape.kills == 0 &&
                     f.ownFightRead && !pending.empty() && low)
                 {
-                    r.fightGraceOn = true;
-                    r.fightGraceStep = r.step;
-                    r.fightGraceMs = r.runMs;
-                    r.fightGraceKilled = false;
-                    r.fightGraceGuids = pending;
+                    if (joinerOnly)
+                    {
+                        // No round to hold and no pull to keep back, so neither the chase nor a fight the party
+                        // walks into next settles it: its own watch lives out its window (SkirmishKillWatchTick).
+                        // A straggler another skirmish still watches keeps its own window; this one adds its own.
+                        r.skirmishWatchOn = true;
+                        r.skirmishWatchStep = r.step;
+                        for (std::uint64_t const guid : pending)
+                            r.skirmishWatchSince[guid] = r.runMs;
+                    }
+                    else if (!fleeUp)
+                    {
+                        r.fightGraceOn = true;
+                        r.fightGraceStep = r.step;
+                        r.fightGraceMs = r.runMs;
+                        r.fightGraceKilled = false;
+                        r.fightGraceGuids = pending;
+                    }
                 }
             }
             r.fightEngagedGuids.clear();
             r.fightEngagedHpPct.clear();
             r.fightEngagedFled.clear();
+            r.fightEngagedEvaded.clear();
+            r.fightEngagedGone.clear();
             if (!fleeUp && (r.fightWipe || wipeNow || lost || r.fightShape.kills))
             {
                 // A kill or a wipe of this fight ends any grace the fight carried in (a re-entered fight's): its
@@ -43187,6 +43496,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // Back to the step's start: it looks at what is left, and rests first. The shape stays for this tick's
         // `fight-end` event (the host reads it) and the next fight open clears it.
         r.fightShape.record = FightRecordEndText(r, f);
+        if (!joinerStand.empty())
+            r.fightShape.record += (r.fightShape.record.empty() ? "" : "; ") + joinerStand;
         r.fightShapeReady = true;
         r.fighting = false;
         r.fightOwnEngaged = false;
@@ -43382,13 +43693,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // With the aggro estimate off, a pack of kBigPackUnits or more in sight on this pull step is a big pull: the full
     // lines (BigPackHere), and a rest to them before its pull once a step.
     bool const bigHere = BigPackHere(r, f, *s, stepOver);
-    bool const lightAhead = f.lightRest && !bigHere && !r.wipeFullRestDue && r.stepWipeRounds == 0 &&
-        LightRestAhead(r, stepOver ? r.step + 1 : r.step);
+    std::size_t const restFrom = stepOver ? r.step + 1 : r.step;
+    RestAheadKind const ahead = (f.lightRest && !bigHere && !r.wipeFullRestDue && r.stepWipeRounds == 0)
+        ? RestAhead(r, restFrom)
+        : RestAheadKind::Full;
+    bool const lightAhead = ahead != RestAheadKind::Full;
     // A `rest` row with the full flag runs to the full-rest lines (95 % health and mana), never the ordinary ones.
     bool const restRow = s->kind == PlanStepKind::Rest;
     bool const fullRestRow = restRow && (s->flags & ai::kPlanFlagRestFull);
     RestLines const gate = fullRestRow ? kFullRestLines : lines;
-    RestLines const light = LightLines(gate);
+    RestLines const light = LightLinesAhead(gate, ahead);
     // A full-rest row never takes the light lines: a fight that interrupts it (the rest's phase goes back to Begin and
     // the gate decides again) would find the party over the light end lines (75 % health) and finish the row un-rested
     // (the Gnomeregan wall rest ended in 2-3 s in the 2026-12-04 live runs).

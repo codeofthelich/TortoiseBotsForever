@@ -4832,6 +4832,59 @@ static void TestJoinedFishOutOfReachIsNoRepullTarget()
     CHECK(StepFightHoldPick(r, hurts) != nullptr);
 }
 
+// A joined fish released while a party member is in the water: its release holds only while joinedUnder stays true
+// and it reaches nobody. If it later hurts a healer, joinedUnder turns false, the water release is revoked at
+// once, and the fight counts again for the rest of the combat.
+static void TestJoinedFishHurtingHealerRevokesWaterRelease()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    UnitFact fish = DeepUnit(7, 4827, -34.0f); // 2.2 yd under the surface (-31.8)
+    fish.health = 95;
+    fish.maxHealth = 100;
+    fish.hitsParty = true;
+    Facts f = DeepFightFacts(-29.95f);
+    MemberFact war = Mem("Bfwar", 0);
+    war.inCombat = true;
+    war.engagedRead = true;
+    war.inWater = true; // another member swims, so only the joined-underwater shallow margin holds
+    war.engaged = {fish};
+    MemberFact healer = Mem("Bfpri", 3);
+    healer.healer = true;
+    healer.inCombat = false;
+    healer.engagedRead = true;
+    f.members = {war, healer};
+    f.engagedUnits = {fish};
+    Run r = WaterCeilingRun(&plan);
+    for (std::uint32_t i = 0; i < kUnattackableGraceMs / kTickMs + 5 && !r.unattackableFight; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.unattackableFight && !r.fighting && r.waterReleased.count(fish.guid) == 1);
+    WaterUnitNow const nowBefore = WaterUnitNowOf(f, fish, &r);
+    CHECK(!nowBefore.belowLead && nowBefore.joinedUnder);
+    CHECK(WaterReleaseRevoked(r.waterReleased.at(fish.guid), nowBefore) == nullptr);
+    // Later the fish hurts the healer: joinedUnder turns false and the release is revoked at once.
+    UnitFact hurtsHealer = fish;
+    hurtsHealer.reachesTarget = true;
+    hurtsHealer.victimHealer = true;
+    hurtsHealer.victimBot = "Bfpri";
+    Facts hurtRead = f;
+    hurtRead.engagedUnits = {hurtsHealer};
+    hurtRead.members[0].engaged = {hurtsHealer};
+    hurtRead.members[1].inCombat = true;
+    hurtRead.members[1].engaged = {hurtsHealer};
+    CHECK(!JoinedUnitUnderWater(r, hurtRead, hurtsHealer));
+    WaterUnitNow const nowHurt = WaterUnitNowOf(hurtRead, hurtsHealer, &r);
+    CHECK(!nowHurt.joinedUnder && !nowHurt.belowLead && nowHurt.reachesTarget);
+    CHECK(WaterReleaseRevoked(r.waterReleased.at(fish.guid), nowHurt) != nullptr);
+    Tick(r, hurtRead);
+    CHECK(r.state == State::Running && r.fighting && !r.unattackableFight);
+    CHECK(r.waterReleased.empty() && r.waterRevoked.count(fish.guid) == 1);
+    // Even if it stops reaching the healer in the same combat, the revocation holds for the rest of the combat.
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.fighting && !r.unattackableFight);
+    CHECK(r.waterRevoked.count(fish.guid) == 1 && !WaterReleaseBegin(r, f) && r.waterReleased.empty());
+}
+
 static void TestWaterReleaseTicksAndCarries()
 {
     DungeonPlan plan;
@@ -14614,6 +14667,301 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
     Facts stuck = armed(stayed);
     settle(stayed, stuck);
     CHECK(!stayed.strandOn && stayed.strandStep != stayed.step && stayed.strandTries == 1);
+}
+
+// A full wipe at the run's pull row, the party revived, gathered at `startX`, and the wipe return's teleports sent
+// (the members first, the lead bot last). `fight` sends them with the entrance fight on (WipeGraveyardFight's shape:
+// every member up, the engaged read complete, a nearby unit the step does not own). Returns the facts the sends were
+// made on.
+static Facts WipeReturnSent(Run& r, float startX, bool fight = false)
+{
+    Facts dead = Party(r.plan->steps[r.step].x);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    Tick(r, dead);
+    Tick(r, dead); // revive party
+    for (int i = 0; i < 30; ++i)
+        Tick(r, dead);
+    Facts gather = Party(startX);
+    gather.maxMemberYd = 5;
+    for (const char* name : {"Ann", "Bo", "Cy", "Di"})
+    {
+        MemberFact m;
+        m.name = name;
+        m.yd = 5.0f;
+        gather.members.push_back(m);
+    }
+    gather.pointLiquid = [](float, float, float) { return false; };
+    gather.pointFloorZ = [](float, float, float z) { return z; };
+    if (fight)
+    {
+        gather.leadInCombat = true;
+        gather.anyInCombat = true;
+        gather.engagedRead = true;
+        gather.engagedUnits = {Unit(501, 9999, 5)};
+    }
+    Tick(r, gather);
+    CHECK(r.strandDue && r.strandWipe);
+    r.approachSkips = kMaxApproachSkips;
+    RescueReadClear(gather, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 8 && sent.size() < 5; ++i)
+    {
+        std::string const o = Tick(r, gather);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5 && r.strandOn);
+    return gather;
+}
+
+// The teleport's settle and the tick that judges the landing, on the given facts: ticks until the settle has run
+// (a combat tick may be spent before the walk back, so the time is what is waited for, not a tick count).
+static void WipeReturnSettle(Run& r, const Facts& f)
+{
+    for (int i = 0; i < 10 && r.strandOn; ++i)
+        Tick(r, f);
+    CHECK(!r.strandOn);
+}
+
+// The wipe return's plan of the live case (dmn-krom1-2249 step 175): two moves, a full-rest stand row, then its pull.
+static DungeonPlan WipeReturnRestStandPlan()
+{
+    DungeonPlan plan;
+    PlanStep rest;
+    rest.kind = PlanStepKind::Rest;
+    rest.x = 100.0f;
+    rest.flags = ai::kPlanFlagRestFull;
+    CHECK(ai::NormalizePlanStep(rest) == ai::PlanStepRefusal::None);
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), rest, PullStep(130.0f, {1})};
+    return plan;
+}
+
+// The fight's ticks while the wipe return's teleport settles: the fight block returns before the walk back, so the
+// settle stands still and the fight that held it is remembered, while no rescue order goes out.
+static void WipeReturnFightHoldsSettle(Run& r, const Facts& f)
+{
+    for (int i = 0; i < 5; ++i)
+        CHECK(Tick(r, f).compare(0, 7, "rescue ") != 0);
+    CHECK(r.strandOn && r.strandLandFightHeld);
+}
+
+// dmn-krom1-2249 step 175: the wipe return's teleport to the rest stand landed, and 2 s later the revived party's fight
+// had the lead bot 12.7 yd off it. The fight returns before the walk back, so the settle is judged on the first
+// out-of-combat tick: the fight-held landing is no failed try, and the return teleports again.
+static void TestWipeReturnLandingInAFightTeleportsAgain_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    Facts fight = base;
+    fight.leadX = 100.0f - 12.7f;
+    // The live shape: the lead bot is a counted member, so its own fight comes with the party's flag.
+    fight.leadInCombat = true;
+    fight.anyInCombat = true;
+    WipeReturnFightHoldsSettle(r, fight);
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 0);
+    // Out of combat the settle runs and judges the landing the fight moved: no failed try, the teleport is due again.
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    WipeReturnSettle(r, calm);
+    CHECK(r.state == State::Running);
+    CHECK(!r.strandOn && r.strandDue);
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 1);
+    CHECK(r.note.find("the wipe return's landing was held by a fight") == 0);
+    CHECK(r.note.find("12.7 yd from the point") != std::string::npos);
+    CHECK(r.note.find("(1 of 3)") != std::string::npos);
+    // Out of combat the return teleports again.
+    RescueReadClear(calm, r);
+    CHECK(Tick(r, calm).compare(0, 12, "rescue from ") == 0);
+    // It lands on the point: the step's return is used, and the next step's counters start over.
+    Facts there = calm;
+    there.leadX = 100.0f;
+    WipeReturnSettle(r, there);
+    CHECK(!r.strandOn && r.strandStep == r.step && r.state == State::Running);
+    CHECK(r.strandCombatSettles == 1);
+    StrandCountsForStep(r); // the run is on the stand row now: its counters, not the pull's
+    CHECK(r.strandCombatSettles == 0);
+}
+
+// The cap: kStrandCombatSettles fight-held landings are no tries; the next one is counted, and the out-of-combat
+// retries then run out into today's pause.
+static void TestWipeReturnCombatSettlesAreCapped_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    float const off = 100.0f - 12.7f;
+    auto fight = [&]
+    {
+        Facts f = base;
+        f.leadX = off;
+        f.leadInCombat = true;
+        f.anyInCombat = true;
+        WipeReturnFightHoldsSettle(r, f);
+    };
+    auto settleOut = [&]
+    {
+        Facts f = base;
+        f.leadX = off;
+        WipeReturnSettle(r, f);
+    };
+    auto resend = [&]
+    {
+        Facts f = base;
+        f.leadX = off;
+        RescueReadClear(f, r);
+        CHECK(Tick(r, f).compare(0, 12, "rescue from ") == 0);
+    };
+    // The first three fight-held landings are no failed try: each teleport goes out again.
+    for (std::uint32_t const made : {1u, 2u, 3u})
+    {
+        fight();
+        settleOut();
+        CHECK(r.strandCombatSettles == made && r.strandTries == 0 && r.strandDue && r.state == State::Running);
+        CHECK(r.note.find("landing was held by a fight") != std::string::npos);
+        resend();
+    }
+    // The fourth fight-held landing is past the cap: today's counted try.
+    fight();
+    settleOut();
+    CHECK(r.strandCombatSettles == 3 && r.strandTries == 1 && r.strandDue && r.state == State::Running);
+    CHECK(r.note.find("trying again (2 of 3)") != std::string::npos);
+    // Out of combat the same landing is a counted try each time: two more and the step pauses as today.
+    for (std::uint32_t const tries : {2u, 3u})
+    {
+        Facts out = base;
+        out.leadX = off;
+        RescueReadClear(out, r);
+        CHECK(Tick(r, out).compare(0, 12, "rescue from ") == 0);
+        WipeReturnSettle(r, out);
+        CHECK(r.strandTries == tries);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the wipe return's teleport to the point of step 4 failed 3 times (the lead bot stands 12.7 yd from "
+        "the point after it)") == 0);
+}
+
+// #1248 stays: the same 12.7 yd landing out of combat is a failed try as today, not a combat settle.
+static void TestWipeReturnLandingOutOfCombatStillFails_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    Facts calm = base;
+    calm.leadX = 100.0f - 12.7f;
+    WipeReturnSettle(r, calm);
+    CHECK(r.strandTries == 1 && r.strandCombatSettles == 0 && r.strandDue && r.state == State::Running);
+    CHECK(r.note.find("the lead bot stands 12.7 yd from the point after it") != std::string::npos);
+}
+
+// The entrance fight a wipe return leaves behind (WipeGraveyardFight): the teleport itself goes out with that fight on, so
+// its settle is judged in the fight (today's counted try), never held for a later out-of-combat tick. A fight that starts
+// at the destination after a quiet send is no entrance fight (TestWipeReturnFightAtTheDestinationIsHeld_krom1).
+static void TestWipeReturnGraveyardFightLandingIsCounted_krom1()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f, true);
+    CHECK(r.strandSentInGraveyardFight);
+    Facts fight = base;
+    fight.leadX = 90.0f - 25.0f;
+    // The live shape: the lead bot's own fight comes with the party's, and the step's read owns no engaged unit.
+    CHECK(WipeGraveyardFight(r, fight));
+    WipeReturnSettle(r, fight);
+    CHECK(r.strandTries == 1 && r.strandCombatSettles == 0 && r.strandDue && r.state == State::Running);
+    CHECK(r.note.find("trying again (2 of 3)") != std::string::npos);
+}
+
+// The short teleport: the party revived 12 yd short of the stand (the return only goes to a point outside its 8 yd
+// landed radius), so the teleport moved the lead bot less than kGatherYd. A fight then moved it to 5 yd off the point:
+// inside the stand's arrival radius (kHoldReturnYd) it is a landing whatever the teleport moved, never a failed try.
+static void TestWipeReturnShortTeleportLandingIsLanded_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 88.0f);
+    CHECK(!r.strandSentInGraveyardFight);
+    Facts fight = base;
+    fight.leadX = 95.0f; // 5 yd from the point, 7 yd from the spot it was sent from
+    fight.leadInCombat = true;
+    fight.anyInCombat = true;
+    WipeReturnFightHoldsSettle(r, fight);
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 0);
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    WipeReturnSettle(r, calm);
+    CHECK(r.state == State::Running);
+    CHECK(!r.strandOn && !r.strandDue && r.strandTries == 0 && r.strandCombatSettles == 0);
+    CHECK(r.step == 2 && r.strandStep == r.step);
+    CHECK(r.note.find("the party landed at the point of step 3") != std::string::npos);
+}
+
+// A fight that starts at the destination after a quiet departure is not the entrance fight the send left with: the settle
+// is held while it lasts and judged out of combat (one uncounted retry), never a counted failed landing and a new teleport
+// while the fight goes on. The live read alone would call it the entrance fight (the rest row's own read names no unit).
+static void TestWipeReturnFightAtTheDestinationIsHeld_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    CHECK(!r.strandSentInGraveyardFight);
+    Facts fight = base;
+    fight.leadX = 100.0f - 12.7f;
+    fight.leadInCombat = true;
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {Unit(501, 9999, 5)};
+    WipeReturnFightHoldsSettle(r, fight);
+    CHECK(WipeGraveyardFight(r, fight)); // the shape a live re-read would take for the entrance fight
+    // Past the settle's 2 s in that fight nothing is judged and no teleport goes out again.
+    for (int i = 0; i < 15; ++i)
+        CHECK(Tick(r, fight).compare(0, 7, "rescue ") != 0);
+    CHECK(r.strandOn && r.strandTries == 0 && r.strandCombatSettles == 0);
+    // Out of combat the fight-held landing is judged: no failed try, the teleport is due again on its own landing.
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    WipeReturnSettle(r, calm);
+    CHECK(r.state == State::Running);
+    CHECK(!r.strandOn && r.strandDue && r.strandTries == 0 && r.strandCombatSettles == 1 && r.strandRetryLanding);
+    CHECK(r.note.find("the wipe return's landing was held by a fight") == 0);
+}
+
+// A retry keeps the landing the whole-party send approved: the members stand beside it. A re-read that finds it held
+// (the fight's units stand there now) stops the return instead of moving the lead bot alone to an earlier point.
+static void TestWipeReturnRetryKeepsItsLanding_krom1()
+{
+    DungeonPlan plan = WipeReturnRestStandPlan();
+    Run r = Start(&plan, 3);
+    Facts base = WipeReturnSent(r, 0.0f);
+    Facts fight = base;
+    fight.leadX = 100.0f - 12.7f;
+    fight.leadInCombat = true;
+    fight.anyInCombat = true;
+    WipeReturnFightHoldsSettle(r, fight);
+    Facts calm = base;
+    calm.leadX = fight.leadX;
+    WipeReturnSettle(r, calm);
+    CHECK(r.strandDue && r.strandRetryLanding && r.strandTries == 0 && r.strandCombatSettles == 1);
+    CHECK(r.skipMembersSent == 4);
+    // The retry's own read of the landing: the fight's units hold it (the plan also offers the move at 50).
+    Facts held = calm;
+    RescueReadClear(held, r);
+    StandPackReach holder;
+    holder.entry = 4827;
+    holder.x = 100.0f;
+    holder.y = 0.0f;
+    holder.z = 0.0f;
+    holder.reachYd = 3.0f;
+    held.rescueReach = {holder};
+    CHECK(Tick(r, held).empty()); // no `rescue from ... to 50`: never the lead bot alone at an earlier point
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return refused: the landing of step 3 is held by hostiles") == 0);
+    CHECK(!r.strandDue && !r.strandApproach && !r.strandWipe);
+    CHECK(r.strandTries == 0 && r.strandCombatSettles == 1);
 }
 
 // Issue #828: a member's landing the host refuses stops the wipe return with its reason, and nothing is given back from the
@@ -41923,7 +42271,9 @@ static void TestWaitClearWalkerPullIsStationary()
     }
     // (g) CODEX r6 HIGH: the walker unloaded between the facts read and the dispatch, so the module refused the pull as an
     // invalid target. The living walker is not left out for the run: no unreachable entry, the pending mark is cleared, the
-    // pull stays spent, and the walker read again is pulled on the next tick (bounded by the row's kWaitWalkerPulls).
+    // walker read again is pulled on the next tick. CODEX r2 MEDIUM: the tank re-vets the walker before its opener, so a
+    // refusal never opened: the pull is refunded and the refusal spends an attempt instead, and repeated refusals end at
+    // kWaitWalkerAttempts rather than using up the row's pulls without a shot.
     {
         DungeonPlan plan = Plan();
         Run r = Start(&plan);
@@ -41937,14 +42287,50 @@ static void TestWaitClearWalkerPullIsStationary()
         CHECK(!r.unreachable.count(0x77) && !r.passed.count(0x77) && !r.neverCame.count(0x77));
         CHECK(r.waitWalkerOutGuid == 0 && r.pullGuid == 0 && r.phase != Phase::AwaitPull);
         CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.waitWalkerPulls == 0 && r.waitWalkerTries == 1);  // no opener: the pull is refunded, the refusal is an attempt
         CHECK(WaitClearSpawnHolds(r, f.waitClearSpawns[0]));      // the guard still holds the wait
         CHECK(Tick(r, f) == "pullback 119 stand");                // read again: pulled again
-        CHECK(r.waitWalkerPulls == 2);
+        CHECK(r.waitWalkerPulls == 1);
+        for (std::uint32_t tries = 2; tries <= kWaitWalkerAttempts; ++tries)
+        {
+            OrderRefused(r, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+            CHECK(r.waitWalkerPulls == 0 && r.waitWalkerTries == tries);
+            if (tries < kWaitWalkerAttempts)
+                CHECK(Tick(r, f) == "pullback 119 stand");
+        }
+        CHECK(Tick(r, f).empty());                       // the attempts are spent: the wait only waits
+        CHECK(r.state == State::Running && r.step == 1);
         // The step's own plain pullback keeps the generic rule: an invalid target is left out.
         Run other = Start(&plan);
         other.pullGuid = 0x55;
         OrderRefused(other, "pullback 85", "invalid-target: No unit with that GUID is on the group's map and instance.");
         CHECK(other.unreachable.count(85));
+    }
+    // (g2) A late answer to a walker pull the wait no longer awaits is no refusal of the wait's own pull (BEFORE: it
+    // zeroed the mark and re-entered Begin, dropping a newer pull and restarting the wait's clock or a step under way).
+    // Own refusal -> reset is (g); stale refusal -> no change here.
+    {
+        DungeonPlan plan = Plan();
+        // (i) The pull was given up or withdrawn (no mark): the wait's phase and clock stand.
+        Run r = Start(&plan);
+        r.step = 1;
+        r.phase = Phase::Wait;
+        r.phaseMs = 12000;
+        r.note = "waiting";
+        OrderRefused(r, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+        CHECK(r.waitWalkerOutGuid == 0 && r.pullGuid == 0);
+        CHECK(r.phase == Phase::Wait && r.phaseMs == 12000);
+        CHECK(r.note == "waiting");
+        // (ii) A newer walker pull is out (another guid): its mark and the await stand untouched.
+        Run q = Start(&plan);
+        q.step = 1;
+        q.phase = Phase::AwaitPull;
+        q.phaseMs = 4000;
+        q.pullGuid = 0x88;
+        q.waitWalkerOutGuid = 0x88;
+        OrderRefused(q, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+        CHECK(q.waitWalkerOutGuid == 0x88 && q.pullGuid == 0x88);
+        CHECK(q.phase == Phase::AwaitPull && q.phaseMs == 4000);
     }
     // (h) CODEX r6 MEDIUM: a walker pull sent just before the wait's own deadline that starts no fight does not hold the wait
     // to AwaitPull's own 25 s: the deadline settles it on the tick it passes and the wait pauses on the living guard.
@@ -71941,16 +72327,18 @@ static void ThreeFruitlessRounds(Run& r, Facts& f)
     CHECK(!r.fightGraceOn);
 }
 
-// The fourth fight ends with its engaged unit at 20 %: the round waits for the kill and is not counted yet.
+// The fourth fight ends with its engaged unit at 20 %: the round waits for the kill and is not counted yet. The unit is
+// the row's own: a stranger that ends alive at low health and out of the fight's read is a joiner skirmish now, and this
+// test is the grace path's.
 static void FourthRoundWaitsForItsKill(Run& r, Facts& f)
 {
-    UnitFact low = Unit(0x300, 4519, 10);
+    UnitFact low = Unit(0x100, 4511, 5);
     low.hostile = true; low.attackable = true; low.maxHealth = 100; low.health = 20;
     f.anyInCombat = true;
     f.engagedRead = true;
     f.engagedUnits = {low};
     f.ownFightRead = true;
-    f.ownFightUnits = {{0x300, OwnUnitState::Alive}};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
     Tick(r, f);
     Tick(r, f);
     f.anyInCombat = false;
@@ -71982,7 +72370,7 @@ static void TestAGraceRoundKillHoldsThePullAndResetsTheStreak()
     CHECK(r.fruitlessFights == kFruitlessFights);
     // The delayed kill lands inside the grace: the round is a kill, no fruitless round, and the streak is reset.
     f.ownFightRead = true;
-    f.ownFightUnits = {{0x300, OwnUnitState::Dead}};
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}};
     Tick(r, f);
     CHECK(!r.fightGraceOn);
     CHECK(r.fruitlessFights == 0);
@@ -72089,6 +72477,236 @@ static void TestAJoinerSkirmishHoldsNoPullAndCountsNoRound()
     CHECK(r.state == State::Running && r.step == 0);
     CHECK(r.fruitlessFights == 0);
     CHECK(r.notCleared.empty() && r.unreachable.empty());
+}
+
+// A joiner of the row's fight that is not read running: another entry, engaged with the party, standing at `hpPct`.
+static UnitFact StandingJoiner(std::uint64_t guid, std::uint32_t entry, float yd, std::uint32_t hpPct)
+{
+    UnitFact u = RowPackUnit(guid, entry, yd);
+    u.engaged = true;
+    u.maxHealth = 100;
+    u.health = hpPct;
+    return u;
+}
+
+// maro-full13 step 42: the 8 unit rows of the pull all stand (pack at 964 -380 z -49.6), and every fight end at the
+// step had engaged one new Spewed Larva 13533 that left the MAP at 2-13 % without ever being read fleeing (a new
+// creature every ~16 s, a new handle each fight). A joiner the glue's lookup no longer finds is one that left the
+// fight alive: the fight is a skirmish, no fruitless round, and the row's pull goes out after it.
+static void TestAJoinerThatDespawnsCountsNoRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    std::uint32_t const healths[] = {3, 13, 12, 2, 3};
+    for (int fight = 0; fight < 5; ++fight)
+    {
+        std::uint64_t const guid = 0x6b + fight;
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {StandingJoiner(guid, 13533, 6, healths[fight])};
+        f.ownFightRead = true;
+        f.ownFightUnits = {{guid, OwnUnitState::Alive}};
+        Tick(r, f);
+        Tick(r, f);
+        // It leaves the map and the glue no longer finds it: gone, never a kill.
+        f.anyInCombat = false;
+        f.engagedUnits.clear();
+        f.ownFightUnits = {{guid, OwnUnitState::Gone}};
+        std::string const endOrder = Tick(r, f);  // the fight ends (its pull may go out on the same tick)
+        std::string const pullOrder = Tick(r, f); // ... or on the next one
+        CHECK(r.state == State::Running);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(!GraceRoundPending(r));
+        CHECK(!r.fleeRoundPending);
+        CHECK(r.fightJoinerOnly);
+        CHECK(endOrder.compare(0, 4, "pull") == 0 || pullOrder.compare(0, 4, "pull") == 0);
+        r.pulls = 0;
+        r.fruitlessPulls = 0;
+        r.pullTries.clear();
+        f.ownFightRead = false;
+        f.ownFightUnits.clear();
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.notCleared.empty() && r.unreachable.empty());
+}
+
+// The same joiner still on the map at 8 % but in none of the fight-end read's lists: it left the fight alive, so it is
+// a skirmish too.
+static void TestAJoinerThatLeavesAliveLowCountsNoRound()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    for (int fight = 0; fight < 3; ++fight)
+    {
+        std::uint64_t const guid = 0x6b + fight;
+        f.anyInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {StandingJoiner(guid, 13533, 6, 8)};
+        f.ownFightRead = true;
+        f.ownFightUnits = {{guid, OwnUnitState::Alive}};
+        Tick(r, f);
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.engagedUnits.clear(); // it walked out of the fight's read, still alive at 8 %
+        std::string const endOrder = Tick(r, f);
+        std::string const pullOrder = Tick(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.fruitlessFights == 0);
+        CHECK(!GraceRoundPending(r));
+        CHECK(!r.fleeRoundPending);
+        CHECK(r.fightJoinerOnly);
+        CHECK(endOrder.compare(0, 4, "pull") == 0 || pullOrder.compare(0, 4, "pull") == 0);
+        r.pulls = 0;
+        r.fruitlessPulls = 0;
+        r.pullTries.clear();
+        f.ownFightRead = false;
+        f.ownFightUnits.clear();
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(r.fruitlessFights == 0);
+}
+
+// A foreign unit above the flee finish's low line that stands through the fight is the loop the count is for: the
+// round counts, and the fight-end record names it as the unit that held the ran test.
+static void TestAForeignUnitThatStoodStillCounts()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6b, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(FightShapeText(r.fightShape).find("joiner test: 13533") != std::string::npos);
+}
+
+// A joiner read evading (leashing home) at 10 % is no runner: the leash loop is exactly what the round count is for,
+// so its fight counts a round.
+static void TestAnEvadingJoinerStillCounts()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    UnitFact evader = StandingJoiner(0x6b, 13533, 6, 10);
+    evader.evading = true;
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {evader};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(r.fightGraceOn && GraceRoundPending(r)); // its low-health round waits for a death as today
+    for (std::uint32_t waited = 0; waited + kTickMs < kFightKillGraceMs; waited += kTickMs)
+        Tick(r, f, kTickMs);
+    Tick(r, f, kTickMs);
+    CHECK(r.fruitlessFights == 1);
+}
+
+// A unit of the row's own rows that leaves the map is the row's fight, never a skirmish: its round counts.
+static void TestARowUnitThatDespawnsStillCounts()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x500, 12218, 54, 80)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x500, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.ownFightUnits = {{0x500, OwnUnitState::Gone}};
+    Tick(r, f);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(!GraceRoundPending(r));
+    CHECK(r.fruitlessFights == 1);
+}
+
+// A joiner the game proves dead is a kill: it resets the step's round count as today.
+static void TestAJoinerThatDiesResetsTheCount()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // A foreign unit that stands through one fight: one fruitless round.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6b, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    r.pulls = 0;
+    r.fruitlessPulls = 0;
+    r.pullTries.clear();
+    // The next joiner dies in the fight: the kill clears the count and the step goes on.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6c, 13533, 6, 5)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6c, OwnUnitState::Alive}};
+    Tick(r, f);
+    f.ownFightUnits = {{0x6c, OwnUnitState::Dead}};
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(!r.fightJoinerOnly);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.state == State::Running);
 }
 
 // The same row, but the fights engage a 12218 of the row itself (running at 15 %, out of the finish leash): the
@@ -72631,6 +73249,181 @@ static void TestTheIdleCeilingNamesJoinerSkirmishes()
     Tick(r, f);
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("joiner skirmishes 1 (last: 13533 ran off)") != std::string::npos);
+}
+
+// A skirmish's kill watch is its own: the pull that goes out after it neither settles nor clears it, so a straggler
+// that dies inside the window, after the next pack's fight opened, still resets the step's count.
+static void TestASkirmishWatchOutlivesTheNextFightOpening()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmish's kill resets.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6a, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    r.pulls = 0;
+    r.fruitlessPulls = 0;
+    r.pullTries.clear();
+    // The passing larva runs off at 6 %: a joiner skirmish, no round, and its own watch over the straggler.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6b, 13533, 6, 6)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fightJoinerOnly);
+    CHECK(!r.fightGraceOn && !GraceRoundPending(r));
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
+    CHECK(r.fruitlessFights == 1);
+    // The row's pack is engaged before the straggler dies: the opening settles a fight's grace, never the watch.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x500, 12218, 54, 60)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.skirmishWatchOn);
+    // It dies on the next tick, still inside the window: the step's kill, whatever fight takes the tick.
+    f.ownFightUnits = {{0x6b, OwnUnitState::Dead}};
+    Tick(r, f);
+    CHECK(!r.skirmishWatchOn);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.fightShape.kills == 0); // no kill of the fight that took the tick
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// A skirmish's runner the party chases is watched too: its chase opens no round for the skirmish, and the watch does
+// not wait for the chase to end, so a corpse that lands while the chase is on is the step's kill.
+static void TestASkirmishUnderAChaseStillWatchesItsKill()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmish's kill resets.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6a, 4519, 10, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    // A runner at 3 % inside the leash: a joiner skirmish, and the chase's target.
+    UnitFact const runner = RunningJoiner(0x6b, 4442, 20, 3);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.units.push_back(runner); // the fight-end tick still reads it running
+    Tick(r, f);
+    CHECK(r.fightJoinerOnly);
+    CHECK(!r.fightGraceOn);
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
+    CHECK(r.fruitlessFights == 1);
+    CHECK(r.fleeRoundGuid == 0x6b); // the chase is eligible: the skirmish opens no round for it
+    // The chase goes out though the watch is on: no round of the skirmish waits on it and no pull holds.
+    f.fleeReadGuid = 0x6b;
+    f.fleeReach.clear();
+    CHECK(Tick(r, f) == "attack " + std::to_string(0x6b));
+    CHECK(!r.fleeRoundPending && r.fruitlessFights == 1);
+    // It dies while the chase is on: the watch credits the step's kill.
+    f.ownFightUnits = {{0x6b, OwnUnitState::Dead}};
+    f.units.clear();
+    Tick(r, f);
+    CHECK(!r.skirmishWatchOn);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.state == State::Running && r.step == 0);
+}
+
+// Two joiner skirmishes end inside one kill window: the second one's watch is added beside the first one's instead of
+// replacing it, and each guid keeps its own window, so the first skirmish's straggler dying after the second ends is
+// still the step's kill.
+static void TestASecondSkirmishKeepsTheFirstWatch()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(54, {12218}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    for (int i = 0; i < 8; ++i)
+        f.units.push_back(RowPackUnit(0x500 + i, 12218, 54));
+    CHECK(Tick(r, f).compare(0, 4, "pull") == 0);
+    // The pack leashes home (evades) after its pull: no second pull is picked, so the idle ticks under the skirmishes
+    // cannot make the row out of reach after its 3 pulls that killed nothing and skip the step the watch belongs to.
+    for (UnitFact& u : f.units)
+        u.evading = true;
+    // A foreign unit that stands through a fight: one fruitless round, the streak the skirmishes' kills reset.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {StandingJoiner(0x6a, 13533, 6, 40)};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x6a, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 1);
+    // The first skirmish: a larva runs off at 6 % and its own watch opens.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6b, 13533, 6, 6)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.skirmishWatchOn && r.skirmishWatchSince.count(0x6b) == 1);
+    std::uint32_t const firstWatch = r.skirmishWatchSince[0x6b];
+    // A second skirmish ends a few ticks later, inside the first one's window: its stragglers join the watch.
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {RunningJoiner(0x6d, 13534, 7, 4)};
+    f.ownFightUnits = {{0x6b, OwnUnitState::Alive}, {0x6d, OwnUnitState::Alive}};
+    Tick(r, f);
+    Tick(r, f);
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    Tick(r, f);
+    CHECK(r.skirmishWatchSince.count(0x6b) == 1);    // kept, never overwritten by the second skirmish
+    CHECK(r.skirmishWatchSince.count(0x6d) == 1);
+    CHECK(r.skirmishWatchSince[0x6b] == firstWatch); // each guid keeps its own clock
+    // The first straggler dies after the second skirmish ended: still the step's kill.
+    f.ownFightUnits = {{0x6b, OwnUnitState::Dead}, {0x6d, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(r.skirmishWatchSince.count(0x6b) == 0);
+    CHECK(r.skirmishWatchSince.count(0x6d) == 1);
+    // Its own window runs out (the first's opened ten ticks earlier): the watch ends with it.
+    for (int i = 0; i < static_cast<int>(kFightKillGraceMs / kTickMs); ++i)
+        Tick(r, f);
+    CHECK(!r.skirmishWatchOn && r.skirmishWatchSince.empty());
 }
 
 
@@ -79474,6 +80267,7 @@ int main()
     TestWaterReleaseTicksAndCarries();
     TestWaterReleaseShallowSwimmerAtTheEdge();
     TestJoinedFishOutOfReachIsNoRepullTarget();
+    TestJoinedFishHurtingHealerRevokesWaterRelease();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();
@@ -79643,6 +80437,13 @@ int main()
     TestWipeRegroupsAndWalksBack();
     TestFullPartyWipeReturnsByTheRescue();
     TestWipeReturnLandingFoughtOffThePointIsLanded();
+    TestWipeReturnLandingInAFightTeleportsAgain_krom1();
+    TestWipeReturnCombatSettlesAreCapped_krom1();
+    TestWipeReturnLandingOutOfCombatStillFails_krom1();
+    TestWipeReturnGraveyardFightLandingIsCounted_krom1();
+    TestWipeReturnShortTeleportLandingIsLanded_krom1();
+    TestWipeReturnFightAtTheDestinationIsHeld_krom1();
+    TestWipeReturnRetryKeepsItsLanding_krom1();
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
@@ -80851,6 +81652,12 @@ int main()
     TestAGraceRoundKillHoldsThePullAndResetsTheStreak();
     TestAGraceRoundPausesOnlyAfterTheGraceExpires();
     TestAJoinerSkirmishHoldsNoPullAndCountsNoRound();
+    TestAJoinerThatDespawnsCountsNoRound();
+    TestAJoinerThatLeavesAliveLowCountsNoRound();
+    TestAForeignUnitThatStoodStillCounts();
+    TestAnEvadingJoinerStillCounts();
+    TestARowUnitThatDespawnsStillCounts();
+    TestAJoinerThatDiesResetsTheCount();
     TestARowFightThatRunsStillCountsAndPauses();
     TestAMixedRowAndJoinerFightCountsAsToday();
     TestJoinerSkirmishRestCapsOnAPull();
@@ -80863,6 +81670,9 @@ int main()
     TestARestRowKeepsItsOwnCapWithSkirmishes();
     TestAFullRestRowStillPausesAtItsCapWithSkirmishes();
     TestTheIdleCeilingNamesJoinerSkirmishes();
+    TestASkirmishWatchOutlivesTheNextFightOpening();
+    TestASkirmishUnderAChaseStillWatchesItsKill();
+    TestASecondSkirmishKeepsTheFirstWatch();
     TestADespawnedAliveRowUnitIsNoKill();
     TestAUnitOverTheLowLineHoldsNoGrace();
     TestAKillAtTheFightEndEndsStaleGrace();
