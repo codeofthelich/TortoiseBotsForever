@@ -3865,6 +3865,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             aiObjectContext->GetValue<Unit*>("dps target")->Get() != NULL)
         {
             staleCombatSinceMs_ = 0;
+            unfightableCombatSinceMs_ = 0;
             Reset();
         }
         else
@@ -3874,6 +3875,61 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             // IsInCombat waiter (travel, host order, movement) then parks the
             // bot. A live attacker is answered by self defence; past the
             // window the stale flag is ended the way a normal combat end does.
+            // Only unfightable holders keep the flag (UnfightableCombatHolder, CombatIdlePolicy.h): end their
+            // references after a short window, in dungeons too. A hidden holder (the intro Arugal of Shadowfang
+            // Keep) is taken out of combat altogether, which also frees the real player and every other member it
+            // holds; a visible one immune to players only loses its reference to this bot. Read before realFight:
+            // the members it holds all read as "in combat" to IsGroupMemberNearInCombat.
+            {
+                bool const selfFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr;
+                std::vector<std::pair<Unit*, CombatReference*>> holders;
+                bool allUnfightable = true;
+                bool allHidden = true;
+                std::size_t references = 0;
+                for (auto const& ref : bot->GetCombatManager().GetPvECombatRefs())
+                {
+                    ++references;
+                    Unit* other = ref.second ? ref.second->GetOther(bot) : nullptr;
+                    if (!other || !ai::UnfightableCombatHolder(other->IsCreature(), other->IsAlive(),
+                            other->GetVictim() != nullptr, !other->IsVisible(),
+                            other->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC), bot->IsValidAttackTarget(other),
+                            other->IsCreature() && (other->ToCreature()->IsDungeonBoss() || other->ToCreature()->isWorldBoss())))
+                    {
+                        allUnfightable = false;
+                        break;
+                    }
+                    allHidden = allHidden && !other->IsVisible();
+                    holders.emplace_back(other, ref.second);
+                }
+                uint32 const nowMs = WorldTimer::getMSTime();
+                if (!references || !allUnfightable || selfFight)
+                    unfightableCombatSinceMs_ = 0;
+                else if (!unfightableCombatSinceMs_)
+                    unfightableCombatSinceMs_ = nowMs;
+                uint32 const heldSeconds = unfightableCombatSinceMs_
+                    ? WorldTimer::getMSTimeDiff(unfightableCombatSinceMs_, nowMs) / 1000 : 0;
+                if (ai::UnfightableCombatDropDue(references, allUnfightable, allHidden, selfFight, heldSeconds))
+                {
+                    // Hidden holders first (CombatStop ends their every reference, this bot's included), then the
+                    // references of the visible ones; the pointers of the second loop are re-read, never reused.
+                    std::vector<ObjectGuid> visible;
+                    for (auto const& holder : holders)
+                    {
+                        if (!holder.first->IsVisible())
+                            holder.first->CombatStop(true);
+                        else
+                            visible.push_back(holder.first->GetGUID());
+                    }
+                    for (ObjectGuid const& guid : visible)
+                    {
+                        auto const& refs = bot->GetCombatManager().GetPvECombatRefs();
+                        auto it = refs.find(guid);
+                        if (it != refs.end() && it->second)
+                            it->second->EndCombat();
+                    }
+                    unfightableCombatSinceMs_ = 0;
+                }
+            }
             bool const realFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr ||
                 IsGroupMemberNearInCombat();
             bool const combatHeld = bot->IsInFlight() || bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) ||
@@ -3896,7 +3952,10 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         }
     }
     else
+    {
         staleCombatSinceMs_ = 0;
+        unfightableCombatSinceMs_ = 0;   // out of combat or in the combat engine: the holder window starts over
+    }
 
     bool minimal = !AllowActivity();
 

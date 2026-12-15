@@ -333,9 +333,15 @@ private:
             // hold any more: the ranged kit never trades into melee for a mob
             // off the hunter (#1018), so there is nothing to flip back into.
             HunterKitState* state = GetHunterKitState(ai);
-            bool const dwellElapsed = !state || HunterKitDwellElapsed(*state, WorldTimer::getMSTime());
+            uint32 const nowMs = WorldTimer::getMSTime();
+            bool const dwellElapsed = !state || HunterKitDwellElapsed(*state, nowMs);
+            float maxRange = 0.0f, minRange = 0.0f;
+            ai->GetSpellRange("auto shot", &maxRange, &minRange);
+            bool const inLos = bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
+            bool const losMeleeActive = state && HunterLosMeleeFallbackActive(*state,
+                GuidKeyCompat(target->GetGUID()), nowMs, inLos, distance, minRange);
             return ai::ShouldSwitchToRanged(true, targetOffBot, immobilized, tooSlowToFollow, distance, true,
-                false, dwellElapsed);
+                false, dwellElapsed, losMeleeActive);
         }
     };
 
@@ -391,7 +397,11 @@ private:
             if (!ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) || !HunterHasLoadedRangedWeapon(ai))
                 return false;
 
-            HunterDeadZoneStep const step = HunterDeadZoneStepFor(ai, AI_VALUE(Unit*, "current target"));
+            Unit* target = AI_VALUE(Unit*, "current target");
+            if (!target || !bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS))
+                return false;
+
+            HunterDeadZoneStep const step = HunterDeadZoneStepFor(ai, target);
             return step == HunterDeadZoneStep::StepOut || step == HunterDeadZoneStep::Hold;
         }
     };
@@ -531,11 +541,17 @@ private:
             // dead-zone step-out for a mob someone else holds is retried
             // farther, not answered with melee (HunterSwitchPolicy.h, #1018).
             HunterKitState* state = GetHunterKitState(ai);
-            bool const dwellElapsed = !state || HunterKitDwellElapsed(*state, WorldTimer::getMSTime());
+            uint32 const nowMs = WorldTimer::getMSTime();
+            bool const dwellElapsed = !state || HunterKitDwellElapsed(*state, nowMs);
+            float maxRange = 0.0f, minRange = 0.0f;
+            ai->GetSpellRange("auto shot", &maxRange, &minRange);
+            bool const inLos = bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
+            bool const losMeleeFallback = state && HunterLosMeleeFallbackActive(*state,
+                GuidKeyCompat(target->GetGUID()), nowMs, inLos, distance, minRange);
             return ai::ShouldSwitchToMelee(true, target->GetVictim() == bot,
                 target->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_ROOT) || target->HasUnitState(UNIT_STATE_STUNNED) ||
                     target->HasAuraType(SPELL_AURA_MOD_ROOT),
-                fastOrFinisher, distance, true, false, dwellElapsed);
+                fastOrFinisher, distance, true, false, dwellElapsed, losMeleeFallback);
         }
     };
 

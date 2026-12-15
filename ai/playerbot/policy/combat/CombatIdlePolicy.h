@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 
 namespace ai
 {
@@ -83,5 +84,41 @@ namespace ai
         if (!coreInCombat || engineInCombat || realFight || combatHeld)
             return false;
         return staleSeconds >= STALE_COMBAT_FLAG_DROP_SECONDS;
+    }
+
+    // A combat partner nobody in the group can fight: a creature that is hidden from players, or immune to players
+    // (UNIT_FLAG_IMMUNE_TO_PC), and attacks nobody. Shadowfang Keep: the intro Arugal (10000) is hidden after his
+    // teleport but keeps the whole party - the real player included - on his threat list at 0 threat, so nobody
+    // leaves combat, eats or drinks until a wipe (live 2026-11-23 and again 2026-12-14). The fight cannot end the
+    // normal way: the holder never attacks and can never be attacked.
+    // A visible boss is never one: a boss in a scripted immune phase (an intermission, a flight) still owns the
+    // encounter, and ending the last reference to it would make it evade and reset the fight.
+    inline bool UnfightableCombatHolder(bool isCreature, bool alive, bool hasVictim, bool hidden, bool immuneToPlayers,
+        bool attackableByBot, bool boss)
+    {
+        if (!isCreature || !alive || hasVictim)
+            return false;
+        if (hidden)
+            return true;
+        if (boss)
+            return false;
+        return immuneToPlayers || !attackableByBot;
+    }
+
+    // How long only unfightable holders may keep the bot in combat before their references are ended. Short: no
+    // fight is going on (no victim, no self-defence target), so every second here is a party that cannot drink.
+    // A hidden holder can take part in nothing: 5 s. A visible one may be a scripted pause: 30 s.
+    constexpr std::uint32_t UNFIGHTABLE_COMBAT_DROP_SECONDS = 5;
+    constexpr std::uint32_t UNFIGHTABLE_VISIBLE_COMBAT_DROP_SECONDS = 30;
+
+    // Due when the bot has at least one PvE combat reference, every one of them is an unfightable holder, nothing
+    // fights the bot, and that has lasted the window. Applies in dungeons too: the dungeon exemption of
+    // StaleCombatFlagDropDue protects real encounters, and an unfightable holder is never one.
+    inline bool UnfightableCombatDropDue(std::size_t references, bool allUnfightable, bool allHidden, bool realFight,
+        std::uint32_t seconds)
+    {
+        if (!references || !allUnfightable || realFight)
+            return false;
+        return seconds >= (allHidden ? UNFIGHTABLE_COMBAT_DROP_SECONDS : UNFIGHTABLE_VISIBLE_COMBAT_DROP_SECONDS);
     }
 }
