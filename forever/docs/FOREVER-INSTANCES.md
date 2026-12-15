@@ -145,10 +145,10 @@ python3 forever/tools/forever_instances.py --core <core checkout> --bosses forev
 
 | boss | entry | spawns on the map | pull | ability rows | AI |
 | --- | --- | --- | --- | --- | --- |
-| Faldrim Anvilmar | 261306 | 1 | spawn | no | smart |
-| Magmatus | 261316 | 1 | spawn | no | smart |
-| Plunder | 261311 | 1 | spawn | no | smart |
-| Durgen Dirgehammer | 261319 | 1 | spawn | no | smart |
+| Faldrim Anvilmar | 261306 | 1 | spawn | yes | smart |
+| Magmatus | 261316 | 1 | spawn | yes | smart |
+| Plunder | 261311 | 1 | spawn | yes | smart |
+| Durgen Dirgehammer | 261319 | 1 | spawn | yes | smart |
 
 ## Not listed
 
