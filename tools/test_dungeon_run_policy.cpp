@@ -79175,15 +79175,14 @@ static void TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused()
     OrderRefused(r, WalkOrder("Bfhun", f.leadX, f.leadY, f.leadZ), answer, &f);
     CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringDue.count("Bfhun") == 1);
     CHECK(r.farBringSwim.count("Bfmag") == 1 && r.farBringSwim.count("Bfhun") == 1);
-    CHECK(r.farBringUnreachable.count("Bfmag") == 1 && r.farBringUnreachable.count("Bfhun") == 1);
+    CHECK(r.farBringUnreachable.empty());
     CHECK(r.note.find("the swimmer is teleported to the lead bot") != std::string::npos);
     CHECK(Tick(r, f) == "bring Bfmag");
     CHECK(Tick(r, f) == "bring Bfhun");
     // The run's own summon is a navmesh walk too: refused unreachable for a swimmer, the bring goes out at once.
     Run s = Start(&plan);
     OrderRefused(s, "summon Bfmag", answer, &f);
-    CHECK(s.farBringDue.count("Bfmag") == 1 && s.farBringSwim.count("Bfmag") == 1 &&
-        s.farBringUnreachable.count("Bfmag") == 1);
+    CHECK(s.farBringDue.count("Bfmag") == 1 && s.farBringSwim.count("Bfmag") == 1 && s.farBringUnreachable.empty());
     CHECK(Tick(s, f) == "bring Bfmag");
 }
 
@@ -79292,25 +79291,33 @@ static void TestSwimmerBringRespectsFarBringHolds()
     stray.members[1].inWater = true;
     stray.maxMemberYd = 40.0f;
     Run s = Start(&plan);
+    s.farBringUnreachable.insert("Bfmag");
     OrderRefused(s, WalkOrder("Bfmag", stray.leadX, stray.leadY, stray.leadZ), answer, &stray);
+    CHECK(s.farBringUnreachable.count("Bfmag") == 1);
     CHECK(s.farBringDue.empty() && s.farBringSwim.empty());
     // The lead bot stands in another part of the instance: same hold.
     Run o = Start(&plan);
+    o.farBringUnreachable.insert("Bfmag");
     o.leadOtherPart = true;
     OrderRefused(o, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(o.farBringUnreachable.count("Bfmag") == 1);
     CHECK(o.farBringDue.empty() && o.farBringSwim.empty());
     // A real player in the party or an unread member slot: neither gets a teleport they would see.
     Run p = Start(&plan);
+    p.farBringUnreachable.insert("Bfmag");
     Facts withPlayer = f;
     PlayerFact pl;
     pl.name = "Player";
     withPlayer.players = {pl};
     OrderRefused(p, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &withPlayer);
+    CHECK(p.farBringUnreachable.count("Bfmag") == 1);
     CHECK(p.farBringDue.empty() && p.farBringSwim.empty());
     Run u = Start(&plan);
+    u.farBringUnreachable.insert("Bfmag");
     Facts unread = f;
     unread.unreadMemberSlots = 1;
     OrderRefused(u, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &unread);
+    CHECK(u.farBringUnreachable.count("Bfmag") == 1);
     CHECK(u.farBringDue.empty() && u.farBringSwim.empty());
 }
 

@@ -4354,7 +4354,7 @@ struct Run
     std::unordered_map<std::string, std::uint32_t> farBringDeepMs;
     // #1031: the far-bring members that came from a gather summon refused `unreachable` (OrderRefused): their teleport is
     // held, whenever it comes due, while the party is a raid, has a real player, or the lead bot is the far one
-    // (UnreachableBringHeld). A swimmer whose walk to the lead bot was refused joins it too (QueueSwimmerBring).
+    // (UnreachableBringHeld). The swimmer queue keeps an existing entry instead of dropping it (QueueSwimmerBring).
     // Pruned with farBringDue (FarBringTick).
     std::unordered_set<std::string> farBringUnreachable;
     // Swimmers whose walk to the lead bot was refused `unreachable`: the bring is theirs at once (QueueSwimmerBring),
@@ -8928,24 +8928,22 @@ inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string
 // route reaches the lead bot: a swimmer off the mesh) is brought to the lead bot at once by the `bring` teleport instead
 // of waiting out the straggler ladder's walk and summon, which are the same refused walk. The bring's own safety gates
 // hold: same map and copy, lead bot alive and out of combat, the member out of combat and not held or frozen, no planned
-// swim leg and no raid. Every hold the far bring already has (UnreachableBringHeld: a raid or real player, an unread
-// member slot, the lead bot in another part of the instance or the lead bot the far one) keeps the member off the
-// teleport, and its farBringUnreachable entry is never dropped. A member in a fight is waited for, and a dry member
-// keeps the ladder's order.
+// swim leg and no raid. Every existing far-bring hold (UnreachableBringHeld: a raid or real player, an unread member
+// slot, the lead bot in another part of the instance or the lead bot the far one) keeps the member off the teleport, and
+// its farBringUnreachable entry is never dropped. A member in a fight is waited for, and a dry member keeps the ladder's
+// order.
 inline bool QueueSwimmerBring(Run& r, const Facts& f, const std::string& name, const std::string& answer)
 {
-    if (answer.compare(0, 11, "unreachable") != 0 || !f.leadAlive || f.leadInCombat || r.legSwim)
+    if (answer.compare(0, 11, "unreachable") != 0 || !f.leadAlive || f.leadInCombat || r.legSwim || f.raid.on)
         return false;
     const MemberFact* m = MemberNamed(f, name);
     if (!m || m->offPlanMap || m->otherCopy || m->inCombat || m->attackers > 0 || m->frozen || m->held ||
         r.routeReturn.count(name) || !MemberInWater(f, *m))
         return false;
-    if (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart || ReadFarBot(f).leadStray ||
-        UnreachableBringHeld(r, f, name))
+    if (UnreachableBringHeld(r, f, name))
         return false;
     r.farBringDue.insert(name);
     r.farBringSwim.insert(name);
-    r.farBringUnreachable.insert(name);
     r.farBringFell.erase(name);
     r.farBringUnreadMs.erase(name);
     r.farBringDeepMs.erase(name);
