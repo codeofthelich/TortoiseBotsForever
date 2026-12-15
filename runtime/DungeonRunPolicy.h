@@ -30663,7 +30663,8 @@ inline bool StandRefusedWalkTick(Run& r, const Facts& f, std::uint32_t dt)
         return false;
     // The resume gate's own read leaves a lone unlisted non-elite unit out: the row is walked only on the full read,
     // which this guard asks for itself (RescueLiveReachFull).
-    if (RescueLiveReachFull(f, point.x, point.y, point.z) == nullptr)
+    const std::vector<StandPackReach>* const fullRead = RescueLiveReachFull(f, point.x, point.y, point.z);
+    if (fullRead == nullptr)
     {
         if (!r.rescueScanWanted ||
             ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, point.x, point.y, point.z) > kArriveYd)
@@ -30684,10 +30685,15 @@ inline bool StandRefusedWalkTick(Run& r, const Facts& f, std::uint32_t dt)
     r.rescueScanMs = 0;
     if (StandPointRefused(f, point))
     {
-        Pause(r, "wipe return: " + which + std::to_string(r.step + 1) + " is still held by " +
-            WipeReturnHeldBy(r, f, f.team) + ": clear it, then '.bot run resume' walks the party on");
-        r.rescueScanWanted = false;
-        return true;
+        // A point held only by the plan's own next pulls in this leg is the run's own work, as in the hold path.
+        std::string entries;
+        if (!OwnNextPullsHoldPoint(r, f, r.step, *fullRead, point.x, point.y, point.z, entries))
+        {
+            Pause(r, "wipe return: " + which + std::to_string(r.step + 1) + " is still held by " +
+                WipeReturnHeldBy(r, f, f.team) + ": clear it, then '.bot run resume' walks the party on");
+            r.rescueScanWanted = false;
+            return true;
+        }
     }
     // Back on the stand on a clear read: the guard is done. Away from it, the walk goes out and the guard stays until
     // the party is on the stand (NextStep ends it past the row). A row on the way: its read passed, the next row reads
