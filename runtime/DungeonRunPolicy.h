@@ -928,8 +928,14 @@ constexpr std::uint32_t kSpawnHoldMs = 60000;
 // now out of the run's reach: the map's lookup does not find it (Gnomeregan row 148, 12-06: the Dark Iron Agent 6212 fled
 // at 8 % for help, dropped out of the record and the row cleared), or it stands farther than kFleeFinishLeashYd from the
 // fight. The run does not chase it farther than the flee finish does and does not walk on either: the row waits this long
-// for it to come back into reach or die, then pauses naming it.
+// for it to come back into reach or die, then pauses naming it. This bound is the runner read alive beyond the leash only:
+// one the map no longer finds has its own (kFledUnreadLetGoMs).
 constexpr std::uint32_t kFledHoldWaitMs = 30000;
+// A runner the map's lookup no longer finds for this long (its own clock, Run::fledUnreadMs, which runs only while the
+// lookup does not find it) while the party is out of combat is let go like a resumed runner (Stratholme 10418, three runs
+// 12-12..12-14: it never came back within 30 s, and the only answer was the resume). 60 s = kSpawnHoldMs, the other
+// bounded hold.
+constexpr std::uint32_t kFledUnreadLetGoMs = 60000;
 // A pull step is not done while a unit of its own entry stands this close to the pull point and not fled (the 2026-12-04
 // Gnomeregan wall: pull group 6 ended "cleared" with its Dark Iron Agent at 13 % and a Mechanized Guardian at 5 % left
 // 25-38 yd from the point; the agent then killed the party during the next step). The residue band (radius + the key)
@@ -3301,12 +3307,30 @@ struct Run
     // A step change starts both over.
     std::unordered_map<std::uint64_t, OwnUnitFact> stepFightLast;
     std::unordered_set<std::uint64_t> stepFightFled; // seen fleeing at kFleeFinishHealthPct or under
-    // How long each fled survivor has stood out of the run's reach without a break (kFledHoldWaitMs): one clock per unit,
-    // dropped when it comes back into reach, dies or stops holding.
+    // How long each fled survivor READ ALIVE beyond the leash has stood there without a break (kFledHoldWaitMs): one
+    // clock per unit, dropped when it comes back into reach, dies or stops holding.
     std::unordered_map<std::uint64_t, std::uint32_t> fledHoldMs;
+    // How long each runner the map's lookup does not find has been unread without a break (kFledUnreadLetGoMs): its own
+    // clock, dropped by any read of it (alive, dead, or inside the leash), so time spent visible never counts for it.
+    std::unordered_map<std::uint64_t, std::uint32_t> fledUnreadMs;
     // The runners a "pack left alive" runner pause named on this step: the player saw them and chose to go on, so after the
     // resume they no longer hold the row as runners (a unit that comes back alive is fought as any). A step change clears it.
     std::unordered_set<std::uint64_t> fledPaused;
+    // The unread runners the run let go by itself on this step (kFledUnreadLetGoMs): the clear note names them. A step
+    // change clears it; a resume reset keeps it, as it keeps Run::fledPaused (the clear of a resumed row still names it).
+    std::unordered_set<std::uint64_t> fledLetGo;
+    // Where the fight a released runner ran from stood, kept past the step that released it: a runner the run let go
+    // (or a resume went on past) is no pull from beyond that leash on the row that released it and on every later one
+    // (Stratholme's rows name the same 10418 one after another), because a pull from there drags the pack it ran to. A
+    // resume clears the step's fight anchor, so the release keeps the anchor it was measured from. Dropped when the
+    // runner is read back inside that leash or read engaged in a fight; never by a step change.
+    struct FledRelease
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+    };
+    std::unordered_map<std::uint64_t, FledRelease> fledReleased;
     // What holds the current step out of combat this tick (StepHoldText, set at the start of the step's tick, empty:
     // nothing holds it) and the step it was computed for: the run's `hold` events start and end on its changes.
     std::string holdText;
@@ -4483,8 +4507,16 @@ struct Run
         // An automatic cc pick: its re-sends carry the family token, so only
         // that spell fires on the mark (a plan order stays the class's own).
         bool autoOrder = false;
+        std::uint64_t assignSeq = 0; // order of this assignment (Run::ccAssignSeq)
     };
     std::unordered_map<std::uint64_t, CcHold> ccHolds;
+    // The latest accepted assignment per caster bot: a release clear goes out
+    // only when no later assignment replaced it (a stale hold record does not).
+    std::unordered_map<std::string, std::uint64_t> ccLatestAssign;
+    std::uint64_t ccAssignSeq = 0;
+    // The runners whose crowd-control clear the host still owes (DropRunnerCc): the bot's own `rti cc` assignment is
+    // host state, so it outlives the policy's record until its `cc clear` goes out (RunnerCcClearTick, one a tick).
+    std::unordered_map<std::uint64_t, CcHold> ccClearDue;
     // The cc orders whose aura is not seen yet (CheckCc, and SapWait before
     // the pull), in the order sent.
     struct CcWatch
@@ -6639,6 +6671,9 @@ TB_RUN_FN void ResetStep(Run& r)
     r.spawnHoldMs = 0;
     r.spawnHoldSpent = false;
     r.fledHoldMs.clear();
+    r.fledUnreadMs.clear();
+    // Run::fledLetGo stays: it is the step's record (the clear note names it), and Run::fledPaused, cleared only on a step
+    // change, keeps a resumed runner from pausing the row again.
     r.patrolSeen.clear();
     EndBigWalk(r);
     r.joinerSeen.clear();
@@ -13979,7 +14014,11 @@ TB_RUN_FN const PlanStep* EventHoldAhead(const Run& r);
 TB_RUN_FN bool InEvent(const Run& r);
 inline bool EscortFollowTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order);
 inline bool EscortFollowWanted(const Run& r, const Facts& f);
-inline std::size_t OpenUnits(const Run& r, const std::vector<UnitFact>& units);
+inline std::size_t OpenUnits(const Run& r, const Facts& f);
+// The runner leash's rules, read by the pull guards too (their definitions sit with the step's fight record).
+inline float StepFightLeashYd(const Run& r, const Facts& f, float x, float y, float z);
+inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u);
+inline bool RunnerOutOfThisFightsReach(const Run& r, const Facts& f, const UnitFact& u);
 inline bool BossDownEvidence(const Run& r, const Facts& f);
 inline bool PlanBossEntry(const Run& r, std::uint32_t entry);
 inline bool LinkedDeathMemberEntry(const Run& r, const Facts& f, std::uint32_t entry); // below (the straggler pull's rule)
@@ -13991,7 +14030,7 @@ constexpr std::size_t kBigPackUnits = 5;
 inline bool BigPackHere(const Run& r, const Facts& f, const PlanStep& s, bool stepOver)
 {
     return f.joinerCeiling == 0 && s.kind == PlanStepKind::Pull && !stepOver && f.seen &&
-        OpenUnits(r, f.units) >= kBigPackUnits;
+        OpenUnits(r, f) >= kBigPackUnits;
 }
 
 // What the next fight within reach needs (see the light lines above): the full lines, the light lines before a plain
@@ -15602,15 +15641,16 @@ inline std::vector<UnitFact> HopUnitsAtReach(const Facts& f)
 // any unit whose entry a gossip step of the plan names (r36 shadowfang_keep slotI:
 // Deathstalker Adamant 3849, the friendly gossip NPC that opens the courtyard door,
 // was pulled as a hop unit and killed). Only gossip steps: other kinds name objects,
-// items or encounter data, not creatures.
-inline const UnitFact* PickPull(const Run& r, const std::vector<UnitFact>& units, std::uint32_t entry,
+// items or encounter data, not creatures. A runner of this step past the leash is no pick of any list
+// (UnitRunnerBeyondLeash): a pull there drags the pack it ran to.
+inline const UnitFact* PickPull(const Run& r, const Facts& f, const std::vector<UnitFact>& units, std::uint32_t entry,
     bool hop = false)
 {
     const UnitFact* best = nullptr;
     for (const UnitFact& u : units)
     {
         if (!u.hostile || !u.attackable || u.evading || u.stealthed || r.passed.count(u.guid) ||
-            r.unreachable.count(u.guid))
+            r.unreachable.count(u.guid) || UnitRunnerBeyondLeash(r, f, u))
             continue;
         if (hop && r.neverCame.count(u.guid))
             continue;
@@ -15629,29 +15669,107 @@ inline const UnitFact* PickPull(const Run& r, const std::vector<UnitFact>& units
 // but a boss step a unit the group cannot attack (UnitFact::attackable) does
 // not unless it is evading: it is never pulled, so the step would wait on it to
 // its idle ceiling. A boss step keeps waiting on its boss while it cannot be
-// attacked yet.
-inline std::size_t OpenUnits(const Run& r, const std::vector<UnitFact>& units)
+// attacked yet. A runner past this fight's leash counts no more: it is no pull
+// and no wait (RunnerOutOfThisFightsReach: a released runner only while it is
+// that far from this fight too).
+inline std::size_t OpenUnits(const Run& r, const Facts& f)
 {
     const PlanStep* const s = Current(r);
     bool const boss = s && s->kind == PlanStepKind::Boss;
     std::size_t n = 0;
-    for (const UnitFact& u : units)
-        if (u.hostile && (u.attackable || u.evading || boss) && !r.passed.count(u.guid) && !r.unreachable.count(u.guid))
+    for (const UnitFact& u : f.units)
+        if (u.hostile && (u.attackable || u.evading || boss) && !r.passed.count(u.guid) &&
+            !r.unreachable.count(u.guid) && !RunnerOutOfThisFightsReach(r, f, u))
             ++n;
     return n;
 }
 
+// A living unit's health as the policy's 0-100 read: a positive share below 1 % reads 1 %, never 0 (0 is "not read",
+// and the flee finish's and a runner's rules require a positive health: a survivor at 0.4 % read 0 and was pulled again
+// from the pack it had fled to). `pct` is a percentage, whole or not; the raw hit-point form reads it the same way.
+inline std::uint32_t LiveHealthPct(float pct)
+{
+    if (!(pct > 0.0f))
+        return 0;
+    std::uint32_t const whole = static_cast<std::uint32_t>(pct);
+    return whole ? whole : 1u;
+}
+
+inline std::uint32_t LiveHealthPctOf(std::uint64_t health, std::uint64_t maxHealth)
+{
+    if (!health || !maxHealth)
+        return 0;
+    return LiveHealthPct(static_cast<float>(health) * 100.0f / static_cast<float>(maxHealth));
+}
+
+// A read unit's health at kFleeFinishHealthPct or under, raw or percentage points alike (FleeFinishable reads a unit's
+// health the same way). Unread: false.
+inline bool UnitAtFleeHealth(const UnitFact& u)
+{
+    return u.health && u.maxHealth && static_cast<std::uint64_t>(u.health) * 100u <=
+        static_cast<std::uint64_t>(u.maxHealth) * static_cast<std::uint64_t>(kFleeFinishHealthPct);
+}
+
+// A runner the run released (Run::fledReleased) read beyond the leash of the fight it ran from: the release is the
+// run's, not its step's (the step's record rules are Run::fledPaused, above), and it holds on the rows after the one that
+// released it too. The release's own anchor decides, never the fight being run now: a resume from another position moves
+// that fight's leash, not the release. While it stands there it is no pull from any scan, whatever row names its entry.
+inline bool ReleasedRunnerBeyondLeash(const Run& r, std::uint64_t guid, float x, float y, float z)
+{
+    auto const it = r.fledReleased.find(guid);
+    if (it == r.fledReleased.end())
+        return false;
+    return ai::PlanDistance(x, y, z, it->second.x, it->second.y, it->second.z) > kFleeFinishLeashYd;
+}
+
+// A runner of this step beyond the flee finish's leash is no pull and no wait: one the run let go (Run::fledPaused: it
+// paused a row, the player resumed past it, or the run let it go by itself), and one the step's fight record saw flee
+// (Run::stepFightFled) that is read back there still at low health and not let go of yet. A pull from there drags the
+// pack it ran to; the record's own hold waits kFledHoldWaitMs for the second one to come back or die. Inside the leash
+// either is fought as any survivor (StepFightLetGo reads the same rule for the row's hold). A released runner keeps the
+// exclusion on the rows after its own (ReleasedRunnerBeyondLeash).
+inline bool UnitRunnerBeyondLeash(const Run& r, const Facts& f, const UnitFact& u)
+{
+    if (!u.guid || ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z))
+        return true;
+    if (StepFightLeashYd(r, f, u.x, u.y, u.z) <= kFleeFinishLeashYd)
+        return false;
+    if (r.fledPaused.count(u.guid))
+        return true;
+    return r.stepFightFled.count(u.guid) && u.hostile && u.attackable && UnitAtFleeHealth(u);
+}
+
+// OpenUnits' runner rule: a runner counts no more while it stands beyond the leash of the fight being run here. A
+// released runner (Run::fledReleased) is out of the count only while it is that far from this fight too: read back
+// inside it, it can be fought from here (the release still keeps it off every pull, ReleasedRunnerBeyondLeash).
+inline bool RunnerOutOfThisFightsReach(const Run& r, const Facts& f, const UnitFact& u)
+{
+    if (!ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z))
+        return UnitRunnerBeyondLeash(r, f, u);
+    return StepFightLeashYd(r, f, u.x, u.y, u.z) > kFleeFinishLeashYd;
+}
+
 // Whether a unit may be pulled or crowd-controlled now (PickPull's rules).
-inline bool Pullable(const Run& r, const UnitFact& u)
+inline bool Pullable(const Run& r, const Facts& f, const UnitFact& u)
 {
     return u.hostile && u.attackable && !u.evading && !u.stealthed && !r.passed.count(u.guid) &&
-        !r.unreachable.count(u.guid);
+        !r.unreachable.count(u.guid) && !UnitRunnerBeyondLeash(r, f, u);
 }
 
 // The unit of `guid` among the step's units, null when it is gone (dead, or out of the read).
 inline const UnitFact* StepUnit(const Facts& f, std::uint64_t guid)
 {
     for (const UnitFact& u : f.units)
+        if (u.guid == guid)
+            return &u;
+    return nullptr;
+}
+
+// The step's fight-record unit of `guid` as this tick's lookup read it (Facts::stepFightUnits), null when the record
+// does not hold it.
+inline const OwnUnitFact* FightRecordUnit(const Facts& f, std::uint64_t guid)
+{
+    for (const OwnUnitFact& u : f.stepFightUnits)
         if (u.guid == guid)
             return &u;
     return nullptr;
@@ -15746,6 +15864,63 @@ inline std::string CcClearOrder(const Run::CcHold& hold, std::uint64_t guid)
     return "cc clear " + hold.bot + " " + hold.mark + " " + std::to_string(guid);
 }
 
+// Where the fight a released runner ran from stands: this step's fight anchor, else where the lead bot stands now.
+inline void NoteRunnerReleased(Run& r, Facts const& f, std::uint64_t guid)
+{
+    bool const anchored = r.fightAnchorKnown && r.fightAnchorStep == r.step;
+    Run::FledRelease& rel = r.fledReleased[guid];
+    rel.x = anchored ? r.fightAnchorX : f.leadX;
+    rel.y = anchored ? r.fightAnchorY : f.leadY;
+    rel.z = anchored ? r.fightAnchorZ : f.leadZ;
+}
+
+// A runner the run lets go takes its stored crowd-control order with it: the re-apply and pre-pull-open ticks find a
+// held unit by its step or fight read alone (never by Pullable), so a hold left on it would send its caster at the pack
+// it ran to. The hold, its watch, its pre-pull mark and its sent mark go; the bot's own `rti cc` assignment is the
+// host's, so its clear is queued for RunnerCcClearTick (a released target left in Run::ccSent would still count as a
+// hold in flight and understate the next pull's open bodies). The icon record stays for SyncCcIcons and the run's end,
+// as a hold the run gave up on leaves it.
+inline void DropRunnerCc(Run& r, std::uint64_t guid)
+{
+    auto const hold = r.ccHolds.find(guid);
+    if (hold != r.ccHolds.end())
+        r.ccClearDue[guid] = hold->second;
+    r.ccHolds.erase(guid);
+    for (auto it = r.ccWatch.begin(); it != r.ccWatch.end();)
+        it = it->guid == guid ? r.ccWatch.erase(it) : it + 1;
+    SyncCcWatch(r);
+    r.ccOpenPrepull.erase(guid);
+    r.ccSent.erase(guid);
+}
+
+// The released runners' crowd-control clears, one order a tick (the glue runs one): a bot's assigned mark would pick
+// the runner up again at any range when it comes back into sight (CcTargetValue takes an assigned mark at any range).
+// A release that pauses the run waits for this queue to drain first (a paused run is not ticked).
+// A bot the run marked again after the release keeps its new hold: the host's clear resets the bot's `rti cc` whatever
+// unit it holds now (DoCcClear), so a queued clear for its released runner would wipe the hold the run believes in.
+// Such a clear goes without an order. Only a later accepted assignment supersedes the release: a stale record of an
+// earlier unit the bot held (gone from both reads) does not.
+inline void RunnerCcClearTick(Run& r, std::string& order)
+{
+    if (!order.empty() || r.ccClearDue.empty())
+        return;
+    for (auto it = r.ccClearDue.begin(); it != r.ccClearDue.end();)
+    {
+        auto const latest = r.ccLatestAssign.find(it->second.bot);
+        bool const superseded = latest != r.ccLatestAssign.end() && latest->second > it->second.assignSeq;
+        it = superseded ? r.ccClearDue.erase(it) : std::next(it);
+    }
+    if (r.ccClearDue.empty())
+        return;
+    auto const it = std::min_element(r.ccClearDue.begin(), r.ccClearDue.end(),
+        [](std::pair<std::uint64_t const, Run::CcHold> const& a, std::pair<std::uint64_t const, Run::CcHold> const& b)
+        {
+            return a.first < b.first;
+        });
+    order = CcClearOrder(it->second, it->first);
+    r.ccClearDue.erase(it);
+}
+
 // Each tick the group's icons were read: a recorded icon no longer on the
 // unit the run put it on (cleared by a confirmed clear, a refused cc order that
 // put it back, or moved by someone else) is no longer the run's.
@@ -15806,6 +15981,14 @@ inline bool CheckCc(Run& r, const Facts& f, std::uint32_t dt, std::string& order
         const UnitFact* held = FightUnit(f, w.guid);
         auto const hold = r.ccHolds.find(w.guid);
         const RunCcSpell* spell = hold == r.ccHolds.end() ? nullptr : RunCcOf(hold->second.family);
+        // A stored hold on a runner beyond the leash (released, or one of the record's that fled) is no hold to re-send:
+        // the caster would walk at the pack the runner ran to, a joiner's fight elsewhere or not. The hold and its watch
+        // go by DropRunnerCc, which takes this watch out of Run::ccWatch (index i holds the next one).
+        if (held && UnitRunnerBeyondLeash(r, f, *held))
+        {
+            DropRunnerCc(r, w.guid);
+            continue;
+        }
         // A fear hold whose room closed (or whose risky key went off) is no hold: its once-more order would only start the
         // fear where another pack stands. The watch and the hold go, as a hold that did not land.
         if (held && hold != r.ccHolds.end() && !RunCcHoldAllowed(f, *held, hold->second.family))
@@ -16054,7 +16237,7 @@ inline std::uint32_t RunAutoCcBodies(const Run& r, const Facts& f, const UnitFac
         return pick.estBodiesElite;
     std::uint32_t bodies = 0;
     for (const UnitFact& u : f.units)
-        if (Pullable(r, u) && !u.normalRank)
+        if (Pullable(r, f, u) && !u.normalRank)
             ++bodies;
     return bodies;
 }
@@ -16256,7 +16439,9 @@ inline std::string CcOrderText(const CcPick& pick, std::uint64_t guid)
 inline void RegisterCcOrder(Run& r, const CcPick& pick, std::uint64_t guid)
 {
     r.ccSent.insert(guid);
-    r.ccHolds[guid] = Run::CcHold{pick.bot, pick.mark, pick.family, pick.autoOrder};
+    Run::CcHold hold{pick.bot, pick.mark, pick.family, pick.autoOrder, ++r.ccAssignSeq};
+    r.ccHolds[guid] = hold;
+    r.ccLatestAssign[pick.bot] = hold.assignSeq;
     r.ccIcons[CcMarkIcon(pick.mark)] = guid;
     // One watch a unit: a re-send while the first watch is still pending starts that watch over, so CheckCc cannot
     // re-send the same hold twice by itself.
@@ -16298,7 +16483,7 @@ inline std::string RunAutoCcNoBotNote(const Run& r, const Facts& f, std::uint32_
     std::size_t shown = 0;
     for (const UnitFact& u : f.units)
     {
-        if (!Pullable(r, u) || r.ccSent.count(u.guid) || u.polymorphed || RunCcSkipsUnit(r, u))
+        if (!Pullable(r, f, u) || r.ccSent.count(u.guid) || u.polymorphed || RunCcSkipsUnit(r, u))
             continue;
         std::string const entry = std::to_string(u.entry);
         if (entries.find(entry) != std::string::npos)
@@ -16360,7 +16545,7 @@ inline CcPick PickCcOrderPlan(const Run& r, const Facts& f, std::uint64_t pullGu
     std::size_t bestSpell = 0;
     for (const UnitFact& u : f.units)
     {
-        if (u.guid == pullGuid || !Pullable(r, u) || r.ccSent.count(u.guid) || BossStepUnit(step, u.entry, u.formOf) ||
+        if (u.guid == pullGuid || !Pullable(r, f, u) || r.ccSent.count(u.guid) || BossStepUnit(step, u.entry, u.formOf) ||
             r.plan->KillFirstRank(u.entry) >= 0)
             continue;
         int const rank = r.plan->CcRank(u.entry);
@@ -16437,7 +16622,7 @@ inline CcPick RunAutoCcPickOrder(const Run& r, const Facts& f, std::uint64_t pul
     for (const UnitFact& u : f.units)
     {
         auto const reapplied = r.ccReapplied.find(u.guid);
-        if (u.guid == pullGuid || !Pullable(r, u) || r.ccSent.count(u.guid) || BossStepUnit(step, u.entry, u.formOf) ||
+        if (u.guid == pullGuid || !Pullable(r, f, u) || r.ccSent.count(u.guid) || BossStepUnit(step, u.entry, u.formOf) ||
             PlanBossEntry(r, u.entry) || r.plan->KillFirstRank(u.entry) >= 0 || FightKillFirst(f, u.guid) ||
             f.bossTacticNoCc.count(u.entry) || u.polymorphed || u.partyHits || RunCcSkipsUnit(r, u) ||
             u.victimTank || u.guid == f.leadTargetGuid || (r.focusGuid && u.guid == r.focusGuid) ||
@@ -16495,6 +16680,7 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
         return false;
     std::uint64_t guid = 0;
     bool heldBot = false;
+    std::vector<std::uint64_t> runnersOut;
     Run::CcHold hold;
     for (std::uint64_t prepull : r.ccOpenPrepull)
     {
@@ -16504,6 +16690,13 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
         if (r.ccOpenSent.count(entry->first) || r.ccLandedSeen.count(entry->first))
             continue; // sent once already, or its aura was seen: a break is RunCcReapplyTick's
         const UnitFact* const u = FightUnit(f, entry->first);
+        // A pre-pull mark whose unit ran beyond the leash is no order to open the fight with: the caster would walk at
+        // the pack the runner ran to. Its hold goes below (the set is not erased under this loop).
+        if (u && UnitRunnerBeyondLeash(r, f, *u))
+        {
+            runnersOut.push_back(entry->first);
+            continue;
+        }
         if (!u || u->polymorphed || RunCcSkipsUnit(r, *u) || !u->hostile ||
             !u->attackable || u->evading || !RunCcHoldAllowed(f, *u, entry->second.family))
             continue;
@@ -16532,6 +16725,8 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
             hold = entry->second;
         }
     }
+    for (std::uint64_t runner : runnersOut)
+        DropRunnerCc(r, runner);
     const UnitFact* const unit = guid ? FightUnit(f, guid) : nullptr;
     if (!unit)
     {
@@ -16566,7 +16761,10 @@ inline bool RunAutoCcPrePullOpenTick(Run& r, const Facts& f, std::uint32_t dt, s
 // lead bot's are never candidates (its tank holds them), only counted. A
 // NORMAL-rank (non-elite) unit is neither counted nor a candidate; an entry the
 // plan lists in cc_never is no candidate either but still counts (a unit that
-// cannot be held is dangerous all the same). Returns
+// cannot be held is dangerous all the same). A runner the run released and that still stands beyond the spot it ran from
+// is no candidate either (ReleasedRunnerBeyondLeash): the release takes it out of Run::ccSent, and a fresh order here
+// would send its caster at the pack it ran to in the same tick. A former runner that re-engaged the party has no release
+// any more (FledReleaseTick drops it), so a healed attacker is a candidate as any. Returns
 // true when it sent one.
 inline bool RunAutoCcFightTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
@@ -16642,7 +16840,9 @@ inline bool RunAutoCcFightTick(Run& r, const Facts& f, const PlanStep& s, std::u
         {
             auto const reapplied = r.ccReapplied.find(u.guid);
             if (!u.guid || !u.hostile || !u.attackable || u.evading || u.polymorphed || RunCcSkipsUnit(r, u) ||
-                r.ccSent.count(u.guid) || u.partyHits || u.victimTank || u.guid == f.leadTargetGuid ||
+                r.ccSent.count(u.guid) || ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z) ||
+                u.partyHits || u.victimTank ||
+                u.guid == f.leadTargetGuid ||
                 u.guid == r.ccBreakGuid ||
                 (r.focusGuid && u.guid == r.focusGuid) ||
                 BossStepUnit(&s, u.entry, u.formOf) || PlanBossEntry(r, u.entry) ||
@@ -16699,6 +16899,7 @@ inline bool RunCcReapplyTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
     if (r.ccAutoOrders >= kRunCcAutoOrdersPerStep || (r.ccAutoOrders > 0 && r.ccAutoGapMs < kRunCcReapplyGapMs))
         return false;
     std::vector<std::uint64_t> deadBots;
+    std::vector<std::uint64_t> runnersOut;
     std::uint64_t guid = 0;
     Run::CcHold hold;
     const UnitFact* unit = nullptr;
@@ -16725,6 +16926,13 @@ inline bool RunCcReapplyTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
         if (!r.ccLandedSeen.count(entry.first))
             continue;
         const UnitFact* const u = FightUnit(f, entry.first);
+        // A break on a runner that ran beyond the leash is no hold to put back: the caster would walk at the pack it
+        // ran to (its hold goes below, after the loop over the map).
+        if (u && UnitRunnerBeyondLeash(r, f, *u))
+        {
+            runnersOut.push_back(entry.first);
+            continue;
+        }
         if (!u || u->polymorphed || RunCcSkipsUnit(r, *u) || u->partyHits ||
             u->victimTank ||
             u->guid == f.leadTargetGuid || (r.focusGuid && u->guid == r.focusGuid) ||
@@ -16746,6 +16954,8 @@ inline bool RunCcReapplyTick(Run& r, const Facts& f, std::uint32_t dt, std::stri
     }
     for (std::uint64_t dead : deadBots)
         r.ccHolds.erase(dead);
+    for (std::uint64_t runner : runnersOut)
+        DropRunnerCc(r, runner);
     if (!unit)
         return false;
     CcPick pick;
@@ -17994,7 +18204,7 @@ inline const UnitFact* PickPackPull(const Run& r, const Facts& f)
     bool const stand = PullStandOn(r, f);
     for (const UnitFact& u : f.units)
     {
-        if (!Pullable(r, u))
+        if (!Pullable(r, f, u))
             continue;
         if ((cc && u.guid == cc->guid) || r.ccSent.count(u.guid))
         {
@@ -19734,7 +19944,7 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
     // Kraul 4442, 9 fight ends and no pause).
     // Without the unfought-spawn hold: an exact-matched spawn the party never fought is no fight round's business, and
     // it must not turn dev's cleared row into this pause before the bounded spawn hold can run (StepFightHoldTick).
-    if (OpenUnits(r, f.units) == 0 && f.seen && FightStepEnd(r, f, s, false) != FightEnd::NotYet)
+    if (OpenUnits(r, f) == 0 && f.seen && FightStepEnd(r, f, s, false) != FightEnd::NotYet)
         return false;
     // The third round spends the step's one re-pull on the row's first unit it can still pull (the body-pull retry
     // sends it). Nothing pullable now (the pack evades, or it leashed home) leaves the count to run to its pause.
@@ -19742,7 +19952,7 @@ inline bool FruitlessFightsTick(Run& r, const Facts& f, const PlanStep& s)
     {
         if (!r.stallRepulled)
             for (const UnitFact& u : f.units)
-                if (Pullable(r, u))
+                if (Pullable(r, f, u))
                 {
                     r.stallRepulled = true;
                     r.bodyPullGuid = u.guid;
@@ -19881,7 +20091,7 @@ inline bool StalledPullRoundTick(Run& r, const Facts& f, const PlanStep& s)
     r.stallOutMs = 0;
     std::uint64_t firstPullable = 0;
     for (const UnitFact& u : f.units)
-        if (Pullable(r, u))
+        if (Pullable(r, f, u))
         {
             firstPullable = u.guid;
             break;
@@ -19895,7 +20105,7 @@ inline bool StalledPullRoundTick(Run& r, const Facts& f, const PlanStep& s)
     }
     // The row's own end is read first: a pack cleared, or a boss's death confirmed, during the last idle cycle is that
     // end, not a pause.
-    if (idle && (OpenUnits(r, f.units) == 0 || BossDownEvidence(r, f)))
+    if (idle && (OpenUnits(r, f) == 0 || BossDownEvidence(r, f)))
         return false;
     if (idle)
     {
@@ -25589,7 +25799,7 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             return true;
     }
     std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
-    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
+    if (const UnitFact* hopUnit = PickPull(r, f, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, true, dt);
         if (r.state == State::Running)
@@ -26110,12 +26320,13 @@ TB_RUN_FN PullRead ClassifyPullRead(const PullReadIn& in, float radius, float ma
     return PullRowLeft(in, radius) ? PullRead::Residue : PullRead::Left;
 }
 
-// Whether a residue unit (Facts::packResidue) is still open: hostile, attackable, not passed, not out of reach, and
-// not standing where another step fights it (unless it spawned in this step's radius).
+// A runner of this step past the leash (UnitRunnerBeyondLeash) is no residue pull: a pull there drags the pack it ran
+// to. Inside the leash it is fought as any survivor (StepFightLetGo reads the same rule for the row's hold; the leash
+// gates every pull).
 inline bool PackResidueOpenUnit(const Run& r, const Facts& f, const UnitFact& u)
 {
     if (!u.hostile || !u.attackable || FightRecordIgnoresEntry(u.entry) || r.passed.count(u.guid) ||
-        r.unreachable.count(u.guid) || r.residueOutOfReach.count(u.guid))
+        r.unreachable.count(u.guid) || r.residueOutOfReach.count(u.guid) || UnitRunnerBeyondLeash(r, f, u))
         return false;
     if (!r.plan)
         return true;
@@ -26284,7 +26495,7 @@ inline bool PackResidueTick(Run& r, const Facts& f, const PlanStep& s, std::uint
     const UnitFact* pick = nullptr;
     for (const UnitFact& u : f.packResidue)
     {
-        if (!PackResidueOpenUnit(r, f, u) || !Pullable(r, u))
+        if (!PackResidueOpenUnit(r, f, u) || !Pullable(r, f, u))
             continue;
         if (!pick || u.distLead < pick->distLead)
             pick = &u;
@@ -27642,7 +27853,7 @@ inline bool StandPullStealthedDecision(const Run& r, const Facts& f, std::string
         return false;
     for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
         for (const UnitFact& u : *list)
-            if (Pullable(r, u))
+            if (Pullable(r, f, u))
                 return false;
     std::size_t away = 0;
     std::string named;
@@ -27877,7 +28088,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         if (StandPullPullRow(r) && f.leadAlive)
             for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
                 for (const UnitFact& u : *list)
-                    if (Pullable(r, u))
+                    if (Pullable(r, f, u))
                     {
                         bool const inShotU = f.leadShotYd > kShotMarginYd && u.losLead && u.distLead <= f.leadShotYd - kStandPullMarginYd;
                         if (!best || (inShotU && !bestInShot))
@@ -27931,7 +28142,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         if (StandPullNoWalk(s) && StandPullPullRow(r) && f.leadAlive)
             for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
                 for (const UnitFact& u : *list)
-                    if (!held && Pullable(r, u))
+                    if (!held && Pullable(r, f, u))
                     {
                         held = true;
                         MarkStandPullSpent(r);
@@ -27987,7 +28198,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     const UnitFact* pick = nullptr;
     auto consider = [&](const UnitFact& u)
     {
-        if (!Pullable(r, u))
+        if (!Pullable(r, f, u))
             return;
         if (!pick)
         {
@@ -28029,7 +28240,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     std::string staticList; // units first judged unable to come this tick (the one-tick note)
     auto judge = [&](const UnitFact& u)
     {
-        if (!Pullable(r, u) || r.standPullStatic.count(u.guid))
+        if (!Pullable(r, f, u) || r.standPullStatic.count(u.guid))
             return;
         // From the stand only: off it, `consider` as before, so the walk back brings the party to the stand and the
         // unit is judged there. The set only grows within a step (ResetStep clears it on a step change, a resume or a
@@ -28095,7 +28306,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             {
                 for (const UnitFact& u : *list)
                 {
-                    if (!r.standPullStatic.count(u.guid) || !Pullable(r, u))
+                    if (!r.standPullStatic.count(u.guid) || !Pullable(r, f, u))
                         continue;
                     if (list == &f.patrollers && !PatrollerToWaitFor(r, f, u))
                         continue;
@@ -28590,7 +28801,6 @@ inline bool JoinedUnitUnderWater(const Run& r, const Facts& f, const OwnUnitFact
 // not resolve (Unknown) or the map did not find (Gone) is not this rule's: it holds by
 // StepFightUnreadHolds when it ran, and a dead one is done with. A unit the run left for the step (its pullback refused unreachable, or a flier
 // the repulls did not bring down) is one dev clears, so it never holds either.
-inline float StepFightLeashYd(Run const& r, Facts const& f, float x, float y, float z);
 inline bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u)
 {
     return u.state == OwnUnitState::Alive && u.guid && u.hostile && (u.attackable || u.evading) &&
@@ -28783,7 +28993,7 @@ inline bool StepFightHolds(Run const& r, Facts const& f)
 // bound would then never run), and out of combat the pull path holds the row for its spawn as usual.
 inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s, bool spawnHold)
 {
-    if (!f.seen || OpenUnits(r, f.units) > 0)
+    if (!f.seen || OpenUnits(r, f) > 0)
         return FightEnd::NotYet;
     if ((s.flags & ai::kPlanFlagAmbush) && !r.walkedThrough)
         return FightEnd::NotYet;
@@ -28870,13 +29080,19 @@ inline std::string FightRecordNote(Run const& r, Facts const& f)
         {
             OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
             if (last && list.size() < 200)
+            {
+                std::string const why = r.fledLetGo.count(u.guid)
+                    ? "fled; let go after " + std::to_string(kFledUnreadLetGoMs / 1000) + " s: the map does not find it"
+                    : "not found by the map";
                 list += (list.empty() ? "" : ", ") + std::to_string(last->entry) + " " + GuidArg(u.guid) + " last " +
-                    std::to_string(last->health) + "% (not found by the map)";
+                    std::to_string(last->health) + "% (" + why + ")";
+            }
             continue;
         }
         if (u.state != OwnUnitState::Alive || StepFightRecordHolds(r, f, u))
             continue;
-        std::string const why = StepFightLetGo(r, f, u) ? "a runner the resume went on past"
+        std::string const why = StepFightLetGo(r, f, u)
+            ? (r.fledLetGo.count(u.guid) ? "a runner the run let go" : "a runner the resume went on past")
             : !u.hostile ? "not hostile"
             : !u.attackable ? "not attackable"
             : FightRecordIgnoresEntry(u.entry) ? "a summon the row never waits for"
@@ -28986,7 +29202,7 @@ inline std::string StepHoldText(const Run& r, const Facts& f)
         std::string spawns;
         // The spawn hold is the row's end rule only once the row's own read lists nothing open (FightStepEnd): at the
         // row's start its pack stands in the read and the pull is the row's work, no hold.
-        if (!r.spawnHoldSpent && OpenUnits(r, f.units) == 0)
+        if (!r.spawnHoldSpent && OpenUnits(r, f) == 0)
             for (PackSpawnFact const& p : f.stepPackSpawns)
                 if (StepPackSpawnHolds(r, p))
                     spawns += (spawns.empty() ? "" : ", ") + std::to_string(p.entry) + " spawn " + std::to_string(p.spawnId);
@@ -29004,7 +29220,10 @@ inline std::string StepHoldText(const Run& r, const Facts& f)
 }
 
 // The held unit the hold pulls this tick: the nearest one still its row's to kill. Null: none the pull may take (a
-// spawn-only hold, or every held unit passed, out of reach or running home), which the note names.
+// spawn-only hold, or every held unit passed, out of reach or running home), which the note names. A released runner is no
+// pull from here while it stands beyond the anchor it was released from (ReleasedRunnerBeyondLeash): a resume from another
+// position moves the fight's leash, not the release, and the pull would go at the pack it ran to. It still holds the row
+// while it is inside this fight's leash, so a resumed row does not clear beside it.
 inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
 {
     OwnUnitFact const* pick = nullptr;
@@ -29012,7 +29231,8 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
         // A unit in evade mode is never pulled (Pullable's rule): it comes back by itself, so the hold waits for it.
-        if (!StepFightUnitHolds(r, u) || u.evading || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
+        if (!StepFightUnitHolds(r, u) || u.evading || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u) ||
+            ReleasedRunnerBeyondLeash(r, u.guid, u.x, u.y, u.z))
             continue;
         // A joined unit out of reach under the water is no re-pull's target (#1265): the pull would send the tank
         // swimming at a fish nobody can hit. A unit whose water release still stands (or a survivor let go this step
@@ -29027,6 +29247,49 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
         }
     }
     return pick;
+}
+
+// The step's runner clocks read this tick's own read before any rule can return: a movement, rest, liquid or combat
+// tick returns before StepFightHoldTick, and its read is no less a sighting. A runner read alive or dead resets the
+// let-go clock (Run::fledUnreadMs), and one not read alive beyond the leash any more resets the pause clock
+// (Run::fledHoldMs), so each counts its own continuous time only.
+inline void RunnerClocksTick(Run& r, Facts const& f)
+{
+    if (!f.stepFightRead)
+        return;
+    for (auto it = r.fledUnreadMs.begin(); it != r.fledUnreadMs.end();)
+    {
+        OwnUnitFact const* const read = FightRecordUnit(f, it->first);
+        it = read && (read->state == OwnUnitState::Alive || read->state == OwnUnitState::Dead)
+            ? r.fledUnreadMs.erase(it) : std::next(it);
+    }
+    for (auto it = r.fledHoldMs.begin(); it != r.fledHoldMs.end();)
+    {
+        OwnUnitFact const* const read = FightRecordUnit(f, it->first);
+        bool const out = read && read->state == OwnUnitState::Alive && read->hostile && read->attackable &&
+            StepFightLeashYd(r, f, read->x, read->y, read->z) > kFleeFinishLeashYd;
+        it = out ? std::next(it) : r.fledHoldMs.erase(it);
+    }
+}
+
+// A released runner's exclusion (Run::fledReleased) is the run's, not its step's, so it is kept until the runner comes
+// back: read back inside the leash of the fight it ran from, or engaged in a fight, it is fought as any again.
+inline void FledReleaseTick(Run& r, Facts const& f)
+{
+    for (auto it = r.fledReleased.begin(); it != r.fledReleased.end();)
+    {
+        Run::FledRelease const& rel = it->second;
+        bool engaged = false;
+        for (UnitFact const& u : f.engagedUnits)
+            if (u.guid == it->first)
+            {
+                engaged = true;
+                break;
+            }
+        UnitFact const* const read = StepUnit(f, it->first);
+        bool const home = read && ai::PlanDistance(read->x, read->y, read->z, rel.x, rel.y, rel.z) <= kFleeFinishLeashYd;
+        it = engaged || home ? r.fledReleased.erase(it) : std::next(it);
+    }
 }
 
 // The hold acts, bounded by AiPlayerbot.DungeonRunPackClearRepulls: a unit the step's own fight engaged and the glue
@@ -29044,17 +29307,39 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
         // A held survivor out of the run's reach (it fled out of the map's lookup, or farther than the flee finish goes):
         // no pull from there and no walk on. The row waits kFledHoldWaitMs for it to come back or die, then pauses
         // naming it (Gnomeregan row 148, 12-06).
-        // Each runner keeps its own clock: one that comes back into reach, dies or stops holding drops it, so a second
-        // runner never inherits the first one's wait.
+        // Each runner keeps its own clocks, one per reason it is out: a runner read alive beyond the leash has the pause's
+        // (kFledHoldWaitMs), one the map does not find the let-go's (kFledUnreadLetGoMs). They never share time: a runner
+        // seen for a while and then lost starts its let-go clock at the loss, and a lost one that comes back starts the
+        // pause's clock at the read.
         std::unordered_map<std::uint64_t, std::uint32_t> clocks;
+        std::unordered_map<std::uint64_t, std::uint32_t> unreadClocks;
         std::string fled;
+        std::string letGoText;
         std::size_t fledN = 0;
         std::vector<std::uint64_t> named;
+        std::vector<std::uint64_t> letGo;
         bool anyOut = false;
+        bool anyUnread = false;
         for (OwnUnitFact const& u : f.stepFightUnits)
             if (StepFightRecordHolds(r, f, u) && StepFightUnitOutOfReach(r, f, u))
             {
                 anyOut = true;
+                // A runner the map does not find never pauses the row: it is let go by itself once its own clock reaches
+                // kFledUnreadLetGoMs, and only while the party is out of combat (it keeps waiting past that in a fight).
+                if (StepFightUnreadHolds(r, u))
+                {
+                    anyUnread = true;
+                    auto const was = r.fledUnreadMs.find(u.guid);
+                    std::uint32_t const ms = (was == r.fledUnreadMs.end() ? 0u : was->second) + dt;
+                    unreadClocks[u.guid] = ms;
+                    if (ms >= kFledUnreadLetGoMs && !f.anyInCombat)
+                    {
+                        letGo.push_back(u.guid);
+                        if (letGoText.size() < 200)
+                            letGoText += (letGoText.empty() ? "" : ", ") + StepFightHeldText(r, f, u);
+                    }
+                    continue;
+                }
                 auto const was = r.fledHoldMs.find(u.guid);
                 std::uint32_t const ms = (was == r.fledHoldMs.end() ? 0u : was->second) + dt;
                 clocks[u.guid] = ms;
@@ -29065,16 +29350,49 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
                 if (fled.size() < 200)
                     fled += (fled.empty() ? "" : ", ") + StepFightHeldText(r, f, u);
             }
+        if (!letGo.empty())
+        {
+            // Let go as a resumed runner is (Run::fledPaused): no hold and no re-pull, and a unit that comes back is fought
+            // as any. The row is re-judged next tick; the clear names Run::fledLetGo.
+            r.fledLetGo.insert(letGo.begin(), letGo.end());
+            r.fledPaused.insert(letGo.begin(), letGo.end());
+            for (std::uint64_t guid : letGo)
+            {
+                unreadClocks.erase(guid);
+                NoteRunnerReleased(r, f, guid);
+                DropRunnerCc(r, guid);
+            }
+            RunnerCcClearTick(r, order); // the released runners' host clears, one now and the rest a tick each
+            r.fledHoldMs = std::move(clocks);
+            r.fledUnreadMs = std::move(unreadClocks);
+            r.note = "let go: " + letGoText + " (fled; the map has not found it for " +
+                std::to_string(kFledUnreadLetGoMs / 1000) + " s; the run goes on without it)";
+            return true;
+        }
         r.fledHoldMs = std::move(clocks);
+        r.fledUnreadMs = std::move(unreadClocks);
         if (anyOut)
         {
             if (!fledN)
             {
                 r.note = StepFightHoldNote(r, f) + "; the run does not chase a runner past " +
                     Num(kFleeFinishLeashYd) + " yd";
+                if (anyUnread)
+                    r.note += "; a runner the map does not find is let go after " +
+                        std::to_string(kFledUnreadLetGoMs / 1000) + " s";
                 return true;
             }
             // A resume goes on past the units named here (Run::fledPaused): no second pause for the same runner.
+            for (std::uint64_t guid : named)
+            {
+                NoteRunnerReleased(r, f, guid);
+                DropRunnerCc(r, guid);
+            }
+            // One order a tick: the run keeps ticking until every released runner's host clear is out, since a paused
+            // run is not ticked again and its remaining clears would stay queued forever.
+            RunnerCcClearTick(r, order);
+            if (!r.ccClearDue.empty())
+                return true;
             r.fledPaused.insert(named.begin(), named.end());
             Pause(r, "pack left alive: " + fled + " (" + std::to_string(fledN) + (fledN == 1 ? " unit" : " units") +
                 " ran out of the run's reach and did not come back in " + std::to_string(kFledHoldWaitMs / 1000) +
@@ -29111,6 +29429,7 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
         return false;
     }
     r.fledHoldMs.clear(); // a re-pull goes on: a runner's wait starts over once nothing else can be pulled
+    r.fledUnreadMs.clear();
     r.note = StepFightHoldNote(r, f);
     auto const heldList = [&]()
     {
@@ -29293,7 +29612,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     {
         std::uint64_t const retry = r.bodyPullGuid;
         const UnitFact* unit = StepUnit(f, retry);
-        if (unit && Pullable(r, *unit))
+        if (unit && Pullable(r, f, *unit))
         {
             // The stall timer's own body pull (StalledPullRoundTick set the guid) carries no release's mark: the stand
             // shot cleared Run::standPullPlainArmed before it, so it used to walk in with no way read at all. It reads
@@ -29381,8 +29700,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             for (const UnitFact& u : *list)
             {
                 if (StandPullNoWalk(s))
-                    noWalkCeilingDue = noWalkCeilingDue || Pullable(r, u);
-                else if (Pullable(r, u) && !r.standPullStatic.count(u.guid) &&
+                    noWalkCeilingDue = noWalkCeilingDue || Pullable(r, f, u);
+                else if (Pullable(r, f, u) && !r.standPullStatic.count(u.guid) &&
                     (list != &f.patrollers || PatrollerToWaitFor(r, f, u)) && (u.patrols ||
                         (f.leadShotYd > kShotMarginYd && u.losLead && u.distLead <= f.leadShotYd - kStandPullMarginYd)))
                     gateCeilingDue = true;
@@ -29496,7 +29815,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         pick = PickPackPull(r, f);
     for (std::uint32_t entry : killOrder)
         if (!pick)
-            pick = PickPull(r, f.units, entry);
+            pick = PickPull(r, f, f.units, entry);
     if (unseenAtStand && !pick)
     {
         // Nothing of the pack to pull from the stand, its point out of sight: hold (never 'pack cleared' unseen).
@@ -29613,7 +29932,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             return;
         // Pulls that kill nothing, three in a row: the rest of the pack is
         // out of reach (a pit, a ledge). It is left, not counted cleared.
-        std::size_t const open = OpenUnits(r, f.units);
+        std::size_t const open = OpenUnits(r, f);
         // A tick the pull stand held (HoldForShot) is the same pull, not another one.
         if (r.phase != Phase::Gather && !r.shotStandPrep)
         {
@@ -29705,7 +30024,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             r.note = r.note.empty() ? ccStandNote : r.note + "; " + ccStandNote;
         return;
     }
-    if (OpenUnits(r, f.units) > 0)
+    if (OpenUnits(r, f) > 0)
     {
         // Only evading or stealthed units left: let them settle (the step's
         // idle ceiling bounds this), and walk through a stealthed pack. A boss
@@ -30313,7 +30632,7 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     if (EscortClearAheadTick(r, f))
         return;
     std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
-    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
+    if (const UnitFact* hopUnit = PickPull(r, f, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);
         return;
@@ -33043,7 +33362,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     if (escort)
     {
         for (const UnitFact& u : f.units)
-            if (u.victimNpc && Pullable(r, u))
+            if (u.victimNpc && Pullable(r, f, u))
             {
                 idle = &u;
                 break;
@@ -33052,7 +33371,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             hurry = true;
         else
             for (const UnitFact& u : f.units)
-                if (u.engaged && Pullable(r, u))
+                if (u.engaged && Pullable(r, f, u))
                 {
                     idle = &u;
                     hurry = true;
@@ -33072,9 +33391,9 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : crew)
             if (KeyNpcAttacker(s, u))
                 onKey.push_back(u);
-        const UnitFact* onCrew = PickPull(r, onKey, 0);
+        const UnitFact* onCrew = PickPull(r, f, onKey, 0);
         if (!onCrew)
-            onCrew = PickPull(r, crew, 0);
+            onCrew = PickPull(r, f, crew, 0);
         if (onCrew)
         {
             idle = StepUnit(f, onCrew->guid); // the pick is of a copy: the pull takes the fact list's own unit
@@ -33108,7 +33427,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : f.units)
             if (HoldUnitInside(s, u))
                 inside.push_back(u);
-        const UnitFact* const nearest = PickPull(r, inside, 0);
+        const UnitFact* const nearest = PickPull(r, f, inside, 0);
         if (nearest)
             idle = StepUnit(f, nearest->guid);
         else if (r.holdSweepMs >= kHoldSweepMs)
@@ -33143,11 +33462,11 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             for (const UnitFact& u : f.units)
                 if (inBound(u))
                     boundAll.push_back(u);
-            const UnitFact* swept = PickPull(r, boundReach, 0);
+            const UnitFact* swept = PickPull(r, f, boundReach, 0);
             if (!swept)
-                swept = PickPull(r, boundShot, 0);
+                swept = PickPull(r, f, boundShot, 0);
             if (!swept && r.holdSweepMs >= 2 * kHoldSweepMs)
-                swept = PickPull(r, boundAll, 0);
+                swept = PickPull(r, f, boundAll, 0);
             if (swept)
             {
                 idle = StepUnit(f, swept->guid); // the pick is of a copy: the pull takes the fact list's own unit
@@ -33166,7 +33485,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : f.units)
             if (!crewRow || HoldUnitInside(s, u))
                 inside.push_back(u);
-        const UnitFact* const nearest = crewRow ? PickPull(r, inside, 0) : PickPull(r, f.units, 0);
+        const UnitFact* const nearest = crewRow ? PickPull(r, f, inside, 0) : PickPull(r, f, f.units, 0);
         if (nearest)
             idle = StepUnit(f, nearest->guid);
     }
@@ -42493,8 +42812,21 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.stepFightLast.clear();
         r.stepFightFled.clear();
         r.fledPaused.clear();
+        r.fledLetGo.clear();
+        r.fledHoldMs.clear();   // the step's clocks are its own; a runner's release (Run::fledReleased) outlives them
+        r.fledUnreadMs.clear();
         r.stepFoughtStep = r.step;
     }
+    // A released runner's host clear and the runner clocks read this tick's own read before any rule can return: a
+    // movement, rest, liquid or combat tick returns before StepFightHoldTick, and its read is a sighting all the same.
+    FledReleaseTick(r, f);
+    RunnerClocksTick(r, f);
+    // ... and a queued host clear is this tick's order alone: another rule setting one would overwrite it and the bot
+    // would keep the released runner's mark. One a tick, so the run skips a tick of its own rules per clear, never an
+    // order.
+    RunnerCcClearTick(r, order);
+    if (!order.empty())
+        return order;
     // What holds this step (the run's `hold` events start and end on its changes).
     r.holdText = StepHoldText(r, f);
     r.holdStep = r.step;
@@ -43400,9 +43732,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (f.stepFightRead)
         for (const OwnUnitFact& u : f.stepFightUnits)
         {
-            if (u.state == OwnUnitState::Dead || (u.state == OwnUnitState::Gone && !StepFightUnreadHolds(r, u)))
+            // A positive read is a sighting: Run::fledUnreadMs counts only continuous time the map does not find the
+            // runner, so a combat tick that reads it alive resets the clock like an out-of-combat one (combat ticks
+            // return before StepFightHoldTick, the only other place that reads it).
+            if (u.guid && (u.state == OwnUnitState::Alive || u.state == OwnUnitState::Dead))
+                r.fledUnreadMs.erase(u.guid);
+            if (u.state == OwnUnitState::Dead ||
+                (u.state == OwnUnitState::Gone && !StepFightUnreadHolds(r, u) && !r.fledPaused.count(u.guid)))
             {
                 // A Gone unit that did not run (an add despawned whole, a summon's end) leaves as before; a runner stays.
+                // A runner the run let go stays too: its own spawn must not hold the row again as an unfought one, and a
+                // unit that comes back inside the leash is fought as any survivor.
                 r.stepOwnFought.erase(u.guid);
                 if (u.state == OwnUnitState::Dead)
                     r.stepFightLast.erase(u.guid); // a Gone one keeps it for this tick's clear note
@@ -43443,8 +43783,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             last.x = u.x;
             last.y = u.y;
             last.z = u.z;
+            // A living unit's share reads at least 1 % (LiveHealthPct): one at 0.4 % read 0, and the runner rules
+            // took it for no read at all.
             if (u.maxHealth)
-                last.health = static_cast<std::uint32_t>(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth);
+                last.health = LiveHealthPctOf(u.health, u.maxHealth);
             last.hostile = true;
             last.attackable = true;
             last.fleeing = u.fleeing;
@@ -43497,7 +43839,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // 36 d4: Jin'do died at his spot while the 14826 Sacrificed Trolls respawned beside him, and the run sat in the
     // fight for an hour; the pull before his row had engaged him, so no own unit of the row's ever read as engaged).
     // The boss's own death is proof enough on a stale flag too, and no engagement read is needed for it.
-    bool const bossRowDown = s->kind == PlanStepKind::Boss && BossDownEvidence(r, f) && OpenUnits(r, f.units) == 0;
+    bool const bossRowDown = s->kind == PlanStepKind::Boss && BossDownEvidence(r, f) && OpenUnits(r, f) == 0;
     bool const ownFightOver = f.anyInCombat && !wipe &&
         (bossRowDown ||
             (f.engagedRead && !f.staleCombat && !f.engagedUnits.empty() && f.ownFightRead && r.ownFightSeen &&
@@ -44894,7 +45236,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.restLight = false;
         r.restForJoiners = true;
         r.restRepeatMs = 0;
-        r.note = "resting: a pack of " + std::to_string(OpenUnits(r, f.units)) + " units: the full rest lines first";
+        r.note = "resting: a pack of " + std::to_string(OpenUnits(r, f)) + " units: the full rest lines first";
         order = "rest";
         return order;
     }

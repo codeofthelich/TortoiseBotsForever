@@ -3089,7 +3089,8 @@ void ReadStep(Ctx& c, Facts& f)
     // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the run's own records
     // (PublishChaseRowOwn), never from these state reads: an unread or dead unit is as much the row's as a live one.
     PublishChaseRowOwn(*c.rec);
-    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
+    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty() &&
+        fx::StepFightRecordOfStep(run))
     {
         f.stepFightRead = true;
         std::size_t lookups = 0;
@@ -3123,7 +3124,9 @@ void ReadStep(Ctx& c, Facts& f)
                         fact.x = unit->GetPositionX();
                         fact.y = unit->GetPositionY();
                         fact.z = unit->GetPositionZ();
-                        fact.health = std::uint32_t(unit->GetHealthPct());
+                        // A living unit's share reads at least 1 % (LiveHealthPct): 0 is "not read", and a runner at
+                        // 0.4 % read 0 and was pulled again from the pack it had fled to.
+                        fact.health = DungeonRun::LiveHealthPct(unit->GetHealthPct());
                         fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
                         fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
                         fact.evading = unit->IsCreature() && static_cast<Creature*>(unit)->IsInEvadeMode();

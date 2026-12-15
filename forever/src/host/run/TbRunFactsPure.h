@@ -51,6 +51,14 @@ constexpr std::size_t kHandleCap = 4096;        // guid handles kept per run
 // proven gone), so a long fight's record can never grow the read without bound.
 constexpr std::size_t kStepFightLookups = 64;
 
+// Whether the step's own fight record (Run::stepOwnFought) is the current step's. The host resolves the record every tick
+// before the policy drops a finished step's one (TickBody): read without this, the row that starts after a step change
+// takes the row just left for its own, a released runner among its units, and pulls or waits on it.
+inline bool StepFightRecordOfStep(DungeonRun::Run const& run)
+{
+    return run.stepFoughtStep == run.step;
+}
+
 // #351: the fight read's own budget. `engagedUnits` keeps kMaxListed units, and the glue visits at most this many candidates (an attacker set entry,
 // a victim, a PvE combat reference) to find them: four a kept unit, enough to meet a pack's units more than once. Without it a raid in a dense pull
 // visits every reference of every bot, so the tick grows with the pack instead of the group.
@@ -867,7 +875,7 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
                 std::find(step.entries.begin(), step.entries.end(), c.entry) != step.entries.end();
             // Did this step fight it: its handle was recorded in combat on the step (Run::stepFoughtGuids), whatever
             // its health is now and whether it disengaged.
-            read.foughtThisStep = run.stepFoughtStep == run.step && run.stepFoughtGuids.count(c.handle) != 0;
+            read.foughtThisStep = StepFightRecordOfStep(run) && run.stepFoughtGuids.count(c.handle) != 0;
             if (AirborneFloorAsked(read, step.radius, marginYd) && ground)
             {
                 float groundZ = 0.0f;
@@ -934,10 +942,11 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.evading = c.evading;
         u.fleeing = c.fleeing;
         // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
-        // percentage math exact, and -1 (not read) stays no health at all.
+        // percentage math exact, and -1 (not read) stays no health at all. A living creature's positive share reads at
+        // least 1 % (LiveHealthPct): 0 is "not read", and a runner at 0.4 % read 0 and was pulled again.
         if (c.healthPct >= 0.0f)
         {
-            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.health = DungeonRun::LiveHealthPct(c.healthPct);
             u.maxHealth = 100;
         }
         u.creatureType = c.creatureType;
@@ -2462,10 +2471,11 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.evading = c.evading;
         u.fleeing = c.fleeing;
         // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
-        // percentage math exact, and -1 (not read) stays no health at all.
+        // percentage math exact, and -1 (not read) stays no health at all. A living creature's positive share reads at
+        // least 1 % (LiveHealthPct): 0 is "not read", and a runner at 0.4 % read 0 and was pulled again.
         if (c.healthPct >= 0.0f)
         {
-            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.health = DungeonRun::LiveHealthPct(c.healthPct);
             u.maxHealth = 100;
         }
         u.creatureType = c.creatureType;
