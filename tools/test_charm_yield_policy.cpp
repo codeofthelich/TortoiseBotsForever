@@ -51,6 +51,35 @@ int main()
     // Healing is not a pick: the rule never gates a heal action, and a charmed member cannot be targeted by one
     // through the hostile cast paths anyway.
 
+    // A damage-break charm (Baroness Anastari's Possess 17244) breaks when the member drops below its break line:
+    // the party attacks it single-target while at or above 25 %, stops at 24 %, and healers stay off it. The rule
+    // overrides the charm-yield veto whether the key is on or off; Hakkar's charms keep the old off-limits rule.
+    CHECK(CharmBreakBelowPct(17244u) == 25u);
+    CHECK(CharmBreakBelowPct(24327u) == 0u);
+    CHECK(HeldCharmBreakBelowPct([](std::uint32_t spellId) { return spellId == 17244u; }) == 25u);
+    CHECK(HeldCharmBreakBelowPct([](std::uint32_t) { return false; }) == 0u);
+    CHECK(CharmedAllyBreaksByDamage(true, true, false, 25u, 100u));
+    CHECK(CharmedAllyBreaksByDamage(true, true, false, 25u, 25u));
+    CHECK(!CharmedAllyBreaksByDamage(true, true, false, 25u, 24u));
+    CHECK(CharmedAllyDamageBreakActionAllowed(true, 25u, 100u));
+    CHECK(!CharmedAllyDamageBreakActionAllowed(true, 25u, 24u));
+    CHECK(!CharmedAllyDamageBreakActionAllowed(false, 25u, 100u)); // CC, interrupt, area or another non-damage action
+    auto offLimits = [](bool keyOn, std::uint32_t breakBelowPct, std::uint32_t healthPct)
+    {
+        return CharmedAllyOffLimitsWithBreak(keyOn, true, true, false, breakBelowPct, healthPct);
+    };
+    CHECK(!offLimits(true, 25u, 100u));   // key on: the exception overrides the off-limits rule
+    CHECK(!offLimits(false, 25u, 100u));  // key off: still the party's damage target
+    CHECK(offLimits(true, 25u, 24u));     // at 24 % attack stops, key on
+    CHECK(offLimits(false, 25u, 24u));    // at 24 % attack stops, key off
+    CHECK(!offLimits(true, 25u, 25u));    // the edge is inclusive
+    CHECK(offLimits(true, 0u, 100u));     // Hakkar's Cause Insanity 24327 on: off limits as today
+    CHECK(!offLimits(false, 0u, 100u));   // key off: unchanged
+    CHECK(CharmedAllyForbidsHarmful(false, true, true, false, 25u));  // no CC/area/interrupt on a break ally, key off
+    CHECK(CharmedAllyForbidsHarmful(true, true, true, false, 25u));   // ... key on too
+    CHECK(CharmedAllyForbidsHarmful(true, true, true, false, 0u));    // Hakkar key on unchanged
+    CHECK(!CharmedAllyForbidsHarmful(false, true, true, false, 0u));  // ... key off unchanged
+
     // A pet stands down for the whole charm, not only for the order that CanPetAttack already refuses: the core
     // PetAI attacks back after the charmed member hits the owner or pet, and an attack already under way survives a
     // refused order. Before this rule the pet kept swinging on the member (a swing is not lost to AttackStop).
@@ -58,6 +87,8 @@ int main()
     CHECK(!CharmedAllyParksPet(false, true));
     CHECK(!CharmedAllyParksPet(true, false));
     CHECK(!CharmedAllyParksPet(false, false));
+    CHECK(CharmedAllyParksPet(false, true, true));   // a damage-break possession parks the pet with the key off too
+    CHECK(!CharmedAllyParksPet(false, true, false));
 
     // The hold is raised by any live same-map member a creature charms, the bot itself included (its own pet and
     // guardians would otherwise keep fighting for the charmed owner). A dead, absent, off-map, uncharmed or

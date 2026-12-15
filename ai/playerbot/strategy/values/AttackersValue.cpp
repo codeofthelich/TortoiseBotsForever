@@ -422,9 +422,24 @@ bool AttackersValue::InCombat(Unit* target, Player* player, bool checkPullTarget
     return inCombat;
 }
 
+namespace
+{
+std::uint32_t CharmerAuraBreakBelowPct(Player* ally)
+{
+    return ally ? ai::HeldCharmBreakBelowPct([ally](std::uint32_t spellId) { return ally->HasAura(spellId); }) : 0;
+}
+
+std::uint32_t UnitHealthPct(Unit* unit)
+{
+    return unit && unit->GetMaxHealth()
+        ? static_cast<std::uint32_t>(static_cast<std::uint64_t>(unit->GetHealth()) * 100u / unit->GetMaxHealth())
+        : 100u;
+}
+}
+
 bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
 {
-    if (!sPlayerbotAIConfig.dungeonRunCharmYield || !target || !player)
+    if (!target || !player)
         return false;
     Player* ally = dynamic_cast<Player*>(target);
     if (!ally || ally == player)
@@ -432,7 +447,52 @@ bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
     Group* group = player->GetGroup();
     bool const sameGroup = group && ally->GetGroup() == group;
     ObjectGuid const charmer = ally->GetCharmerGUID();
-    return ai::CharmedAllyIsOffLimits(true, sameGroup, !charmer.IsEmpty(), charmer.IsPlayer());
+    bool const hasCharmer = !charmer.IsEmpty();
+    bool const charmerIsPlayer = charmer.IsPlayer();
+    std::uint32_t const breakBelowPct = CharmerAuraBreakBelowPct(ally);
+    return ai::CharmedAllyOffLimitsWithBreak(sPlayerbotAIConfig.dungeonRunCharmYield, sameGroup, hasCharmer,
+        charmerIsPlayer, breakBelowPct, UnitHealthPct(ally));
+}
+
+bool AttackersValue::CharmedAllyDamageBreakOpen(Unit* target, Player* player)
+{
+    if (!target || !player)
+        return false;
+    Player* ally = dynamic_cast<Player*>(target);
+    if (!ally || ally == player)
+        return false;
+    Group* group = player->GetGroup();
+    bool const sameGroup = group && ally->GetGroup() == group;
+    ObjectGuid const charmer = ally->GetCharmerGUID();
+    return ai::CharmedAllyBreaksByDamage(sameGroup, !charmer.IsEmpty(), charmer.IsPlayer(),
+        CharmerAuraBreakBelowPct(ally), UnitHealthPct(ally));
+}
+
+bool AttackersValue::CharmedAllyDamageBreakCharmed(Unit* target, Player* player)
+{
+    if (!target || !player)
+        return false;
+    Player* ally = dynamic_cast<Player*>(target);
+    if (!ally || ally == player)
+        return false;
+    Group* group = player->GetGroup();
+    bool const sameGroup = group && ally->GetGroup() == group;
+    ObjectGuid const charmer = ally->GetCharmerGUID();
+    return sameGroup && !charmer.IsEmpty() && !charmer.IsPlayer() && CharmerAuraBreakBelowPct(ally) != 0;
+}
+
+bool AttackersValue::CharmedAllyForbidsHarmful(Unit* target, Player* player)
+{
+    if (!target || !player)
+        return false;
+    Player* ally = dynamic_cast<Player*>(target);
+    if (!ally || ally == player)
+        return false;
+    Group* group = player->GetGroup();
+    bool const sameGroup = group && ally->GetGroup() == group;
+    ObjectGuid const charmer = ally->GetCharmerGUID();
+    return ai::CharmedAllyForbidsHarmful(sPlayerbotAIConfig.dungeonRunCharmYield, sameGroup, !charmer.IsEmpty(),
+        charmer.IsPlayer(), CharmerAuraBreakBelowPct(ally));
 }
 
 bool AttackersValue::IsValid(Unit* target, Player* player, Player* owner, bool checkInCombat, bool validatePossibleTarget)
@@ -440,9 +500,10 @@ bool AttackersValue::IsValid(Unit* target, Player* player, Player* owner, bool c
     Player* playerToCheckAgainst = owner != nullptr ? owner : player;
 
     // AiPlayerbot.DungeonRunCharmYield: a group member a creature is charming is nobody's target, an explicit attack
-    // order included (the order itself is refused on the attack path).
+    // order included (the order itself is refused on the attack path), except a damage-break charm above its line.
     if (target && CharmedAllyOffLimits(target, playerToCheckAgainst))
         return false;
+    bool const damageBreakAlly = target && CharmedAllyDamageBreakOpen(target, playerToCheckAgainst);
 
     // An explicit attack order is the player's pull: the target is valid before either
     // side has threat, so it passes the combat-only gate below until the pull begins.
@@ -472,7 +533,7 @@ bool AttackersValue::IsValid(Unit* target, Player* player, Player* owner, bool c
 
     // If the target is a player
     Player* enemyPlayer = dynamic_cast<Player*>(target);
-    if (enemyPlayer)
+    if (enemyPlayer && !damageBreakAlly)
     {
         // Don't consider enemy players if neither the battleground pvp
         // strategy nor the open-world seek role is set.
@@ -545,7 +606,7 @@ bool AttackersValue::IsValid(Unit* target, Player* player, Player* owner, bool c
         }
     }
     // If the target is a NPC
-    else
+    else if (!enemyPlayer)
     {
         // Some callers (GrindTargetValue::FindTargetForGrinding, PullRequestAction)
         // pass validatePossibleTarget=false to reuse this function purely for its

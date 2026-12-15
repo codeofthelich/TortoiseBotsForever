@@ -1585,6 +1585,11 @@ struct UnitFact
     // cycle's time at its walk speed, rounded up (0: not read: the run then waits kPatrolPullCycleMs).
     std::vector<ai::ApproachPoint> loop;
     std::uint32_t cycleMs = 0;
+    // Facts::engagedUnits only: a same-group party member a creature holds with a damage-break charm (Possess 17244,
+    // CharmYieldPolicy.h). The member's entry is left 0 so no plan row matches it; the charmer's entry names the
+    // possession in notes and the member's name is carried for EngagedUnitsNote ("possessed by 10436: Gamag at 62 %").
+    std::uint32_t charmedByEntry = 0;
+    std::string charmedAllyName;
 };
 
 // The pack a pull step takes, as the firing stand's clearance reads it (AiPlayerbot.DungeonRunStandClearance): the
@@ -38671,6 +38676,15 @@ inline std::string EngagedUnitsNote(const Facts& f, bool withHp = false)
         {
             note += ", " + std::to_string(f.engagedUnits.size() - n) + " more";
             break;
+        }
+        if (!u.charmedAllyName.empty())
+        {
+            note += (n ? ", " : "") + std::string("possessed by ") + std::to_string(u.charmedByEntry) + ": " +
+                u.charmedAllyName;
+            if (withHp && u.health && u.maxHealth)
+                note += " at " + std::to_string(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) + " %";
+            ++n;
+            continue;
         }
         note += (n ? ", entry " : "entry ") + std::to_string(u.entry) + " (" + GuidHex(u.guid) + ") " +
             (u.attackable ? "attackable" : "cannot be attacked");

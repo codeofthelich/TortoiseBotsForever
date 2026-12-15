@@ -36,7 +36,17 @@ namespace ai
         // currently charms (Hakkar's Cause Insanity 24327). Every pick and attack path asks this before it takes the
         // member: the charm makes it hostile, and the raid killed its own charmed damage dealers in 3-7 s without it.
         // A player charmer and a member of another group are ordinary enemies; healing the member stays allowed.
+        // A damage-break charm (Possess 17244) overrides this while the member is at or above its break line, key on
+        // or off; below the line the member is off limits again.
         static bool CharmedAllyOffLimits(Unit* target, Player* player);
+        // A same-group member held by a damage-break charm, at or above its break line: the party's single-target
+        // damage target, key on or off.
+        static bool CharmedAllyDamageBreakOpen(Unit* target, Player* player);
+        // A same-group member held by a damage-break charm at any health (healers stay off it while charmed).
+        static bool CharmedAllyDamageBreakCharmed(Unit* target, Player* player);
+        // A member held by a damage-break charm (any health, key on or off) or any creature-charmed group member with
+        // the key on: never an area, CC, interrupt, snare, taunt or pet-attack target.
+        static bool CharmedAllyForbidsHarmful(Unit* target, Player* player);
         // True while `bot`'s own "keepout set aside" book refuses `target`
         // (a melee chase held outside a creature aura keep-out set it aside,
         // MovementAction::HoldChaseOutsideKeepout; CreatureAuraSetAsideHolds

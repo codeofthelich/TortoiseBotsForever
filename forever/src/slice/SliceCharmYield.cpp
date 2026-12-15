@@ -71,9 +71,78 @@ bool IsHarmfulTargetedAction(Action* action)
            dynamic_cast<CastSpellAction*>(action) != nullptr;
 }
 
+// Mechanics that make a cast control or interrupt the charmed member instead of plain damage; the damage-break rule
+// allows single-target damage only.
+constexpr std::uint64_t kNoDamageBreakMechanicMask =
+    (1ull << MECHANIC_CHARM) | (1ull << MECHANIC_DISORIENTED) | (1ull << MECHANIC_FEAR) |
+    (1ull << MECHANIC_ROOT) | (1ull << MECHANIC_SILENCE) | (1ull << MECHANIC_SLEEP) |
+    (1ull << MECHANIC_SNARE) | (1ull << MECHANIC_STUN) | (1ull << MECHANIC_FREEZE) |
+    (1ull << MECHANIC_KNOCKOUT) | (1ull << MECHANIC_POLYMORPH) | (1ull << MECHANIC_BANISH) |
+    (1ull << MECHANIC_SHACKLE) | (1ull << MECHANIC_TURN) | (1ull << MECHANIC_HORROR) |
+    (1ull << MECHANIC_INTERRUPT) | (1ull << MECHANIC_SAPPED);
+
+bool SpellIsSingleTargetDamage(SpellInfo const* info)
+{
+    if (!info || info->IsPositive() || IsEnemyAreaSpell(info))
+        return false;
+    if ((info->GetAllEffectsMechanicMask() & kNoDamageBreakMechanicMask) != 0)
+        return false;
+    auto const& effects = info->GetEffects();
+    size_t const effectCount = std::min<size_t>(MAX_EFFECT_INDEX, effects.size());
+    for (size_t i = 0; i < effectCount; ++i)
+    {
+        SpellEffectInfo const& effect = effects[i];
+        if (effect.Effect == SPELL_EFFECT_INTERRUPT_CAST)
+            return false;
+        if (effect.Effect == SPELL_EFFECT_SCHOOL_DAMAGE ||
+            effect.Effect == SPELL_EFFECT_WEAPON_DAMAGE ||
+            effect.Effect == SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL ||
+            effect.Effect == SPELL_EFFECT_WEAPON_PERCENT_DAMAGE ||
+            effect.Effect == SPELL_EFFECT_NORMALIZED_WEAPON_DMG ||
+            effect.Effect == SPELL_EFFECT_HEALTH_LEECH)
+            return true;
+        if (effect.Effect == SPELL_EFFECT_APPLY_AURA &&
+            (effect.ApplyAuraName == SPELL_AURA_PERIODIC_DAMAGE ||
+             effect.ApplyAuraName == SPELL_AURA_PERIODIC_LEECH))
+            return true;
+    }
+    return false;
+}
+
+// Whether an action is single-target damage (a swing, a wand shot, a direct-damage or damage-over-time spell): the
+// only action a damage-break charmed member takes. Area damage, crowd control, interrupts, taunts, buffs and heals
+// are excluded here, and the caller has already checked the member is in reach of no area action.
+bool IsSingleTargetDamageAction(PlayerbotAI* ai, Action* action)
+{
+    if (!action)
+        return false;
+    if (dynamic_cast<CastCrowdControlSpellAction*>(action) != nullptr ||
+        dynamic_cast<CastInterruptSpellAction*>(action) != nullptr ||
+        dynamic_cast<CastSnareSpellAction*>(action) != nullptr ||
+        dynamic_cast<CastProtectSpellAction*>(action) != nullptr ||
+        dynamic_cast<CastBuffSpellAction*>(action) != nullptr ||
+        dynamic_cast<CastHealingSpellAction*>(action) != nullptr)
+        return false;
+    if (dynamic_cast<AttackAction*>(action) != nullptr || dynamic_cast<CastShootAction*>(action) != nullptr)
+        return true;
+    CastSpellAction* cast = dynamic_cast<CastSpellAction*>(action);
+    if (!cast)
+        return false;
+    std::string const targetName = action->GetTargetName();
+    if (targetName == "self target" || targetName.compare(0, 12, "party member") == 0)
+        return false;
+    std::uint32_t spellId = cast->GetSpellID();
+    if (!spellId)
+    {
+        AiObjectContext* context = ai->GetAiObjectContext();
+        spellId = AI_VALUE2(uint32, "spell id", cast->GetSpellName());
+    }
+    return SpellIsSingleTargetDamage(sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE));
+}
+
 // The creature-charmed members of the bot's group, read once per AI update: the hold multiplier asks for every action
-// the engine weighs, and the roster cannot change inside one update. Aura-free by design (GetCharmerGUID only): an
-// aura walk here would run for every action of every bot.
+// the engine weighs, and the roster cannot change inside one update. The charmer GUID stays the cheap filter; only
+// charmed members pay the small damage-break aura table lookup.
 constexpr std::size_t kCharmedAllyMax = 40; // a raid's member slots
 struct CharmedAllyCache
 {
@@ -83,6 +152,7 @@ struct CharmedAllyCache
     bool valid = false;
     std::size_t count = 0;
     Player* members[kCharmedAllyMax] = {};
+    std::uint32_t breakBelowPct[kCharmedAllyMax] = {};
 };
 thread_local CharmedAllyCache t_charmedAllies;
 
@@ -111,7 +181,11 @@ const CharmedAllyCache& CharmedAllies(PlayerbotAI* ai, Player* bot)
         // own AI running beside the charmer's control.
         if (charmer.IsEmpty() || charmer.IsPlayer())
             continue;
-        t_charmedAllies.members[t_charmedAllies.count++] = member;
+        std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+            [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+        t_charmedAllies.members[t_charmedAllies.count] = member;
+        t_charmedAllies.breakBelowPct[t_charmedAllies.count] = breakBelowPct;
+        ++t_charmedAllies.count;
     }
     return t_charmedAllies;
 }
@@ -124,8 +198,9 @@ const CharmedAllyCache& CharmedAllies(PlayerbotAI* ai, Player* bot)
 // conservative side.
 bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
 {
-    if (!sPlayerbotAIConfig.dungeonRunCharmYield || !action || !ai || !bot)
+    if (!action || !ai || !bot)
         return false;
+    bool const keyOn = sPlayerbotAIConfig.dungeonRunCharmYield;
     const CharmedAllyCache& charmed = CharmedAllies(ai, bot);
     if (charmed.count == 0)
         return false;
@@ -133,20 +208,46 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
     bool const area = !cleave && IsAreaDamageAction(ai, action);
     if (!cleave && !area)
     {
-        if (!IsHarmfulTargetedAction(action))
-            return false;
         Unit* const aimed = action->GetTarget();
         if (!aimed)
             return false;
         for (std::size_t i = 0; i < charmed.count; ++i)
-            if (charmed.members[i] == aimed)
-                return CharmedAllyVetoes(true, false, true);
+        {
+            if (charmed.members[i] != aimed)
+                continue;
+            std::uint32_t const breakBelowPct = charmed.breakBelowPct[i];
+            if (breakBelowPct != 0)
+            {
+                // Healing, buffs and protection are not the damage-break chase: keep them off the member while the
+                // charmer holds it. Movement and approach actions aimed at it stay allowed.
+                if (dynamic_cast<CastHealingSpellAction*>(action) != nullptr ||
+                    dynamic_cast<CastBuffSpellAction*>(action) != nullptr ||
+                    dynamic_cast<CastProtectSpellAction*>(action) != nullptr)
+                    return true;
+                if (!IsHarmfulTargetedAction(action))
+                    return false;
+                Player* const member = charmed.members[i];
+                std::uint32_t const healthPct = member->GetMaxHealth()
+                    ? static_cast<std::uint32_t>(static_cast<std::uint64_t>(member->GetHealth()) * 100u /
+                        member->GetMaxHealth())
+                    : 100u;
+                return !CharmedAllyDamageBreakActionAllowed(IsSingleTargetDamageAction(ai, action), breakBelowPct,
+                    healthPct);
+            }
+            if (!keyOn || !IsHarmfulTargetedAction(action))
+                return false;
+            return CharmedAllyVetoes(true, false, true);
+        }
         return false;
     }
     Unit* const point = cleave ? nullptr : action->GetTarget();
     bool const selfCentred = !point || point == bot || action->GetTargetName() == "self target";
     for (std::size_t i = 0; i < charmed.count; ++i)
     {
+        // The key gates the general charm; a damage-break charm keeps area damage off its member whichever way the
+        // key is set.
+        if (!keyOn && charmed.breakBelowPct[i] == 0)
+            continue;
         Player* const member = charmed.members[i];
         float const toPoint = selfCentred ? 0.0f : point->GetDistance(member);
         if (CharmedAllyVetoes(true, CharmedAllyInArea(toPoint, bot->GetDistance(member), selfCentred), false))

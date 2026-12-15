@@ -31,7 +31,9 @@ fire no rule until their rows land.
 - **Avoid cast**: a bot inside a listed blast's radius walks out of it while the cast runs. A tank the caster is on
   holds position unless `AiPlayerbot.DungeonRunAvoidCastAll` is on, which sends every role out.
 - **Charmed ally**: while a creature charms a party member, the party's area spells and harmful bolts skip that member
-  (`AiPlayerbot.DungeonRunCharmYield`).
+  (`AiPlayerbot.DungeonRunCharmYield`). A member possessed by a damage-breaking possess (Baroness Anastari's Possess)
+  is the exception: damage dealers hit it with single-target damage only until its health reaches 25 %, then stop,
+  healers stay off it, and the tank keeps the boss. This works whether the setting is on or off.
 - **Escape**: a non-tank victim of a boss that cannot be taunted uses its own way out (Feign Death, Vanish, Ice Block,
   Divine Shield), or a paladin puts Blessing of Protection on it (`AiPlayerbot.DungeonRunImmuneBossVictimEscape`).
 - **Stand seat**: the healer and casters walk to seats around the boss's anchor; a tank row keeps the tank at the
