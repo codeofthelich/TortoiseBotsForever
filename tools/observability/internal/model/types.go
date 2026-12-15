@@ -669,19 +669,35 @@ type View3DUnit struct {
 	// Action is what the unit is doing in one short phrase: the engine's
 	// newest action when a commander binding carries it, else the roster's
 	// last action, else its state.
-	Action    string      `json:"action,omitempty"`
-	Cast      *View3DCast `json:"cast,omitempty"`
-	X         float64     `json:"x"`
-	Y         float64     `json:"y"`
-	Z         float64     `json:"z"`
-	Facing    float64     `json:"facing"`
-	HP        uint32      `json:"hp"`
-	MaxHP     uint32      `json:"max_hp"`
-	Power     uint32      `json:"power"`
-	MaxPower  uint32      `json:"max_power"`
-	PowerType string      `json:"power_type,omitempty"`
-	Target    string      `json:"target,omitempty"`
-	Dead      bool        `json:"dead,omitempty"`
+	Action string `json:"action,omitempty"`
+	// Cast is the spell in hand as readable text (the component's older
+	// field); CastInfo repeats it with what a cast bar needs.
+	Cast     string      `json:"cast,omitempty"`
+	CastInfo *View3DCast `json:"cast_info,omitempty"`
+	// Role is the party slot's role (tank, heal, dps) when the module knows it.
+	Role string `json:"role,omitempty"`
+	// Rank is a creature's rank: boss, elite or rare; empty for an ordinary unit.
+	Rank string `json:"rank,omitempty"`
+	// Auras are the buffs and debuffs the module reports for the unit (a
+	// followed bot's debuffs, a mob's auras), capped by the module.
+	Auras []View3DAura `json:"auras,omitempty"`
+	// Shape is the ground area of the spell the unit is casting, when the
+	// module's shape table knows it.
+	Shape *CommanderShape `json:"shape,omitempty"`
+	// DPS and HPS are the bot's rates over the live fight window.
+	DPS       float64 `json:"dps,omitempty"`
+	HPS       float64 `json:"hps,omitempty"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Z         float64 `json:"z"`
+	Facing    float64 `json:"facing"`
+	HP        uint32  `json:"hp"`
+	MaxHP     uint32  `json:"max_hp"`
+	Power     uint32  `json:"power"`
+	MaxPower  uint32  `json:"max_power"`
+	PowerType string  `json:"power_type,omitempty"`
+	Target    string  `json:"target,omitempty"`
+	Dead      bool    `json:"dead,omitempty"`
 }
 
 // View3DCast is the spell a unit has in hand: the id and name when known, the
@@ -691,9 +707,66 @@ type View3DUnit struct {
 type View3DCast struct {
 	ID      uint32 `json:"id,omitempty"`
 	Name    string `json:"name,omitempty"`
-	LeftMS  uint32 `json:"leftMs,omitempty"`
-	TotalMS uint32 `json:"totalMs,omitempty"`
+	LeftMS  uint32 `json:"left_ms,omitempty"`
+	TotalMS uint32 `json:"total_ms,omitempty"`
 	Target  string `json:"target,omitempty"`
+	// EndMS is when the cast ends, unix ms (the module's report time plus the
+	// time left), so a page can run the bar between polls.
+	EndMS   int64 `json:"cend_ms,omitempty"`
+	Channel bool  `json:"channel,omitempty"`
+}
+
+// View3DAura is one buff or debuff on a unit of the 3D frame.
+type View3DAura struct {
+	ID     uint32 `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Stacks uint32 `json:"stacks,omitempty"`
+	LeftMS uint32 `json:"left_ms,omitempty"`
+	Debuff bool   `json:"debuff,omitempty"`
+	Dispel string `json:"dispel,omitempty"`
+}
+
+// View3DEvent is one line of the live fight for the 3D view: a cast of a boss
+// or elite, an interrupt, a taunt, a death, a merged hit, the fight's start or
+// end. T is unix ms. Src and Dst are unit ids as the frame's units carry them.
+type View3DEvent struct {
+	T       int64  `json:"t"`
+	Kind    string `json:"kind"`
+	Src     string `json:"src,omitempty"`
+	Dst     string `json:"dst,omitempty"`
+	Spell   string `json:"spell,omitempty"`
+	SpellID uint32 `json:"spell_id,omitempty"`
+	Amount  uint64 `json:"amount,omitempty"`
+	Crit    bool   `json:"crit,omitempty"`
+	School  string `json:"school,omitempty"`
+	Hits    uint32 `json:"hits,omitempty"`
+	Text    string `json:"text,omitempty"`
+}
+
+// View3DMeterUnit is one bot's numbers in the live fight window.
+type View3DMeterUnit struct {
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Class string  `json:"class,omitempty"`
+	Role  string  `json:"role,omitempty"`
+	DPS   float64 `json:"dps"`
+	HPS   float64 `json:"hps"`
+	Casts uint32  `json:"casts,omitempty"`
+}
+
+// View3DMeters is the damage and healing meter of the live fight window.
+type View3DMeters struct {
+	WindowS uint32            `json:"window_s"`
+	Units   []View3DMeterUnit `json:"units"`
+}
+
+// View3DFight names the fight the frame's party is in.
+type View3DFight struct {
+	Name      string `json:"name,omitempty"`
+	StartedMS int64  `json:"started_ms,omitempty"`
+	FightMS   uint32 `json:"fight_ms,omitempty"`
+	State     string `json:"state"`
+	Commander string `json:"commander,omitempty"`
 }
 
 // View3DAppearance is the character look the 3D viewer turns into a dressed
@@ -736,6 +809,11 @@ type View3DFrame struct {
 	Shown int          `json:"shown"`
 	Note  string       `json:"note,omitempty"`
 	Units []View3DUnit `json:"units"`
+	// The live fight, when a bound party in the frame fights (all absent
+	// outside a fight): its newest events, the meter and its name.
+	Events []View3DEvent `json:"events,omitempty"`
+	Meters *View3DMeters `json:"meters,omitempty"`
+	Fight  *View3DFight  `json:"fight,omitempty"`
 }
 
 // Issue is one persistent bot problem tracked as an episode (open while the

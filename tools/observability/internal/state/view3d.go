@@ -230,6 +230,7 @@ func view3DUnit(snap model.BotSnapshot, kind, faction string, race, gender uint8
 		PowerType:  snap.PowerType,
 		Target:     snap.Target,
 		Dead:       snap.State == "dead",
+		Role:       view3DRoleWord(snap.Role),
 	}
 }
 
@@ -281,4 +282,17 @@ func factionFromRace(race uint8) string {
 		return "horde"
 	}
 	return ""
+}
+
+// view3DRoleWord maps the roster's role onto the component's tank, heal or dps.
+func view3DRoleWord(role string) string {
+	switch role {
+	case "":
+		return ""
+	case "tank":
+		return "tank"
+	case "healer", "heal":
+		return "heal"
+	}
+	return "dps"
 }

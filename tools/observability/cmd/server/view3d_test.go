@@ -54,7 +54,7 @@ func view3DTestStore(t *testing.T) *state.Store {
 
 func TestView3DLiveHandler(t *testing.T) {
 	s := view3DTestStore(t)
-	h := view3DLiveHandler(s)
+	h := view3DLiveHandler(s, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/view3d/live?id=m70i5g2", nil)
 	rec := httptest.NewRecorder()
@@ -98,7 +98,7 @@ func TestView3DLiveHandler(t *testing.T) {
 
 func TestView3DLiveHandlerWaiting(t *testing.T) {
 	s := state.New(state.Config{BotTTL: 8 * time.Second}, ringbuf.New(16))
-	h := view3DLiveHandler(s)
+	h := view3DLiveHandler(s, nil)
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodGet, "/api/view3d/live?id=m0i0", nil))
 	if rec.Code != http.StatusServiceUnavailable {
@@ -194,16 +194,16 @@ func TestApplyView3DCommanderData(t *testing.T) {
 		},
 	}}}
 	applyView3DCommanderData(&frame, view)
-	if frame.Units[0].Action != "Attacking" || frame.Units[0].Cast == nil || frame.Units[0].Cast.Name != "Fireball" || frame.Units[0].Cast.Target != "2" {
+	if frame.Units[0].Action != "Attacking" || frame.Units[0].CastInfo == nil || frame.Units[0].Cast != "Fireball" || frame.Units[0].CastInfo.Target != "2" {
 		t.Fatalf("bot action/cast: %+v", frame.Units[0])
 	}
 	if len(frame.Units) != 3 || frame.Shown != 3 || frame.Total != 3 {
 		t.Fatalf("mobs: units=%d shown=%d total=%d", len(frame.Units), frame.Shown, frame.Total)
 	}
 	boss := frame.Units[1]
-	if boss.ID != "900001" || boss.Kind != "hostile" || boss.Z != 10 || boss.MaxHP != 100 || boss.Cast == nil ||
-		boss.Cast.ID != 18435 || boss.Cast.LeftMS == 0 || boss.Cast.TotalMS != 2000 {
-		t.Fatalf("boss unit: %+v cast %+v", boss, boss.Cast)
+	if boss.ID != "900001" || boss.Kind != "hostile" || boss.Z != 10 || boss.MaxHP != 100 || boss.CastInfo == nil ||
+		boss.CastInfo.ID != 18435 || boss.CastInfo.LeftMS == 0 || boss.CastInfo.TotalMS != 2000 {
+		t.Fatalf("boss unit: %+v cast %+v", boss, boss.CastInfo)
 	}
 	if frame.Units[2].ID != "900002" || frame.Units[2].Kind != "neutral" {
 		t.Fatalf("nearest mobs first: %+v", frame.Units[2])

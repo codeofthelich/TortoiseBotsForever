@@ -1,0 +1,87 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+
+	"tortoise-observability/internal/combat"
+	"tortoise-observability/internal/model"
+)
+
+type fakeLive struct{ d combat.LiveDelta }
+
+func (f fakeLive) LiveSince(string, uint64, string) (combat.LiveDelta, bool) { return f.d, true }
+
+func raw(s string) json.RawMessage { return json.RawMessage(s) }
+
+// Every COMBAT_EVENTS kind the 3D view reads maps to its line, on the wall clock.
+func TestView3DEventKinds(t *testing.T) {
+	cases := []struct {
+		in   string
+		kind string
+		src  string
+		dst  string
+		amt  uint64
+	}{
+		{`{"k":"cast","t":1500,"id":"900001","e":3887,"n":"Baron","s":"Veil of Shadow","r":"b","sid":7068,"tg":"11","tn":"Tank"}`, "cast", "900001", "11", 0},
+		{`{"k":"interrupt","t":10,"g":12,"n":"Rogue","s":"Kick","tg":"900001","tn":"Baron"}`, "interrupt", "12", "900001", 0},
+		{`{"k":"taunt","t":10,"g":11,"n":"Tank","s":"Taunt","tg":"900001","tn":"Baron"}`, "taunt", "11", "900001", 0},
+		{`{"k":"death","t":10,"g":13,"n":"Mage","by":"Baron","x":1,"y":2}`, "death", "", "13", 0},
+		{`{"k":"hit","t":10,"g":12,"tg":"900001","a":812,"h":0,"c":1,"s":"Sinister Strike","sid":1752,"sc":1,"hn":2}`, "damage", "12", "900001", 812},
+		{`{"k":"hit","t":10,"g":14,"tg":"11","a":400,"h":1,"s":"Heal","sc":2}`, "heal", "14", "11", 400},
+		{`{"k":"start","t":0}`, "start", "", "", 0},
+	}
+	for _, c := range cases {
+		ev, ok := view3DEvent(raw(c.in), 1_000_000)
+		if !ok || ev.Kind != c.kind || ev.Src != c.src || ev.Dst != c.dst || ev.Amount != c.amt || ev.T < 1_000_000 {
+			t.Fatalf("%s -> %+v ok=%v", c.in, ev, ok)
+		}
+	}
+	if ev, _ := view3DEvent(raw(`{"k":"hit","t":0,"g":1,"tg":"2","a":5,"c":1,"sc":4}`), 0); !ev.Crit || ev.School != "fire" {
+		t.Fatalf("crit/school: %+v", ev)
+	}
+	if _, ok := view3DEvent(raw(`{"k":"mystery","t":1}`), 0); ok {
+		t.Fatal("an unknown kind must be dropped")
+	}
+	if _, ok := view3DEvent(raw(`not json`), 0); ok {
+		t.Fatal("bad json must be dropped")
+	}
+}
+
+// A bound party in the frame gets its rates, the meter sorted by output, the fight's name and the event tail.
+func TestApplyView3DCombat(t *testing.T) {
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{{ID: "11", Name: "Tank"}, {ID: "12", Name: "Rogue"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{
+		Commander: "Lead",
+		Bots:      []model.CommanderBot{{GUID: 11, Name: "Tank", Role: "tank", Class: "warrior"}, {GUID: 12, Name: "Rogue", Class: "rogue"}},
+		Combat:    &model.CommanderCombat{WinS: 10, FightMS: 4000, Bots: []model.CommanderCombatBot{{GUID: 11, DPS: 50}, {GUID: 12, DPS: 300}}},
+	}}}
+	var events []combat.LiveEvent
+	for i := 0; i < view3DEventTail+30; i++ {
+		events = append(events, combat.LiveEvent{I: uint64(i), E: raw(`{"k":"hit","t":5,"g":12,"tg":"900001","a":10}`)})
+	}
+	live := fakeLive{combat.LiveDelta{StartMs: 5000, BossName: "Baron Silverlaine", Events: events}}
+	applyView3DCombat(&frame, view, live)
+	if frame.Meters == nil || len(frame.Meters.Units) != 2 || frame.Meters.Units[0].ID != "12" || frame.Meters.WindowS != 10 {
+		t.Fatalf("meters: %+v", frame.Meters)
+	}
+	if frame.Meters.Units[1].Role != "tank" || frame.Units[1].DPS != 300 {
+		t.Fatalf("roles/rates: %+v %+v", frame.Meters.Units, frame.Units)
+	}
+	if frame.Fight == nil || frame.Fight.Name != "Baron Silverlaine" || frame.Fight.State != "combat" {
+		t.Fatalf("fight: %+v", frame.Fight)
+	}
+	if len(frame.Events) != view3DEventTail {
+		t.Fatalf("events: %d, want the %d newest", len(frame.Events), view3DEventTail)
+	}
+}
+
+// A party that is not in the frame, or not fighting, adds nothing.
+func TestApplyView3DCombatNoFight(t *testing.T) {
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{{ID: "11"}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{Commander: "Lead", Bots: []model.CommanderBot{{GUID: 11}}}}}
+	applyView3DCombat(&frame, view, nil)
+	if frame.Meters != nil || frame.Fight != nil || len(frame.Events) != 0 {
+		t.Fatalf("no fight: %+v", frame)
+	}
+}

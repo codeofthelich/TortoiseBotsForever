@@ -101,7 +101,7 @@ func view3DStateHandler(store *state.Store) http.HandlerFunc {
 // The frame is a projection of the snapshot the world thread already built, so
 // a poll costs no world-thread work, no database read and no new datagram. The
 // component treats a non-live answer as "no serve" and clears its markers.
-func view3DLiveHandler(store *state.Store) http.HandlerFunc {
+func view3DLiveHandler(store *state.Store, live view3DLiveSource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rawID := strings.TrimSpace(r.URL.Query().Get("id"))
 		var mapID, instance, focus uint32
@@ -122,7 +122,9 @@ func view3DLiveHandler(store *state.Store) http.HandlerFunc {
 		}
 
 		frame := store.View3DFrame(mapID, instance, focus, state.MaxView3DUnits)
-		applyView3DCommanderData(&frame, store.Commanders())
+		commanders := store.Commanders()
+		applyView3DCommanderData(&frame, commanders)
+		applyView3DCombat(&frame, commanders, live)
 		focusGuid, _ := strconv.ParseUint(frame.Focus, 10, 32)
 		frame.Agent = view3DLiveID(mapID, instance, uint32(focusGuid))
 		if frame.State != "live" {
@@ -226,7 +228,14 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 			if target == "" {
 				target = bot.Target
 			}
-			frame.Units[i].Cast = &model.View3DCast{Name: bot.Cast, Target: target}
+			frame.Units[i].Cast = bot.Cast
+			frame.Units[i].CastInfo = &model.View3DCast{Name: bot.Cast, Target: target}
+		}
+		if role := view3DRole(bot.Role); role != "" {
+			frame.Units[i].Role = role
+		}
+		for _, a := range bot.Debuffs {
+			frame.Units[i].Auras = append(frame.Units[i].Auras, view3DAura(a, true))
 		}
 	}
 
@@ -265,6 +274,10 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 				ID: mob.ID, Name: mob.Name, Kind: kind, Level: mob.Level,
 				X: mob.X, Y: mob.Y, Z: anchorZ, HP: mob.HP, MaxHP: 100,
 				Target: mob.Victim, Action: mob.Cast, Dead: strings.Contains(mob.Flags, "d"),
+				Rank: view3DRank(mob.Rank), Shape: mob.Shape,
+			}
+			for _, a := range mob.Auras {
+				unit.Auras = append(unit.Auras, view3DAura(a, false))
 			}
 			if mob.O != nil {
 				unit.Facing = *mob.O
@@ -278,7 +291,9 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 						left = 0
 					}
 				}
-				unit.Cast = &model.View3DCast{ID: mob.CastID, Name: mob.Cast, LeftMS: left, TotalMS: mob.CastTotalMS, Target: mob.CastTarget}
+				unit.Cast = mob.Cast
+				unit.CastInfo = &model.View3DCast{ID: mob.CastID, Name: mob.Cast, LeftMS: left, TotalMS: mob.CastTotalMS,
+					Target: mob.CastTarget, EndMS: mob.CastEndMS, Channel: mob.Channel == 1}
 			}
 			dx, dy := unit.X-focusX, unit.Y-focusY
 			mobs = append(mobs, nearby{unit: unit, d2: dx*dx + dy*dy})
@@ -302,6 +317,25 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 	}
 	frame.Total += len(add)
 	frame.Shown = len(frame.Units)
+}
+
+// view3DRank spells the module's one-letter creature rank out.
+func view3DRank(r string) string {
+	switch r {
+	case "b":
+		return "boss"
+	case "e":
+		return "elite"
+	case "r":
+		return "rare"
+	}
+	return ""
+}
+
+// view3DAura copies one module aura into the frame's shape.
+func view3DAura(a model.CommanderAura, debuff bool) model.View3DAura {
+	dispel := map[string]string{"m": "magic", "c": "curse", "p": "poison", "d": "disease"}[a.Dispel]
+	return model.View3DAura{ID: a.ID, Name: a.Name, Stacks: a.Stacks, LeftMS: a.LeftMS, Debuff: debuff, Dispel: dispel}
 }
 
 func commanderStateWord(s string) string {
