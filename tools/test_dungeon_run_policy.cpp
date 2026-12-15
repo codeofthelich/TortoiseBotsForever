@@ -84032,24 +84032,47 @@ static void TestLootAheadHandover()
             CHECK(r.state == State::Paused && r.step == 0);
             CHECK(r.note == LootDecayedPauseText(e815));
         }
-        // An open/use_item/use_on row between 815 and a later torch row that needs 11885 blocks the hand-over.
+        // An open/use_item/use_on row between 815 and a later torch row that needs 11885 (primary or param input)
+        // blocks the hand-over; use_item checks `entry` for its input and `param`, never its `item` output.
         for (PlanStepKind kind : {PlanStepKind::Open, PlanStepKind::UseItem, PlanStepKind::UseOn})
         {
-            PlanStep between = Step(kind, 1330.14f, -508.858f, -88.871f);
-            between.entry = 174744;
-            between.item = 11885;
-            between.leg = 0;
-            between.seq = 48;
-            ai::NormalizePlanStep(between);
-            DungeonPlan blocked;
-            blocked.steps = {e815, between, lootRow(0, 49, 9956, 11885, e815.x, e815.y, e815.z), eTail};
-            Run r = Start(&blocked);
+            for (bool viaParam : {false, true})
+            {
+                PlanStep between = Step(kind, 1330.14f, -508.858f, -88.871f);
+                between.entry = (!viaParam && kind == PlanStepKind::UseItem) ? 11885u : 174744u;
+                between.item = (!viaParam && kind != PlanStepKind::UseItem) ? 11885u : 999u;
+                between.param = viaParam ? 11885u : 0u;
+                between.leg = 0;
+                between.seq = 48;
+                ai::NormalizePlanStep(between);
+                DungeonPlan blocked;
+                blocked.steps = {e815, between, lootRow(0, 49, 9956, 11885, e815.x, e815.y, e815.z), eTail};
+                Run r = Start(&blocked);
+                Facts f = eFacts();
+                r.lootCorpseSeen.insert(9956);
+                std::string const order = Tick(r, f);
+                CHECK(order == eOrder);
+                OrderRefused(r, order, goneByEntry, &f);
+                CHECK(r.state == State::Paused && r.step == 0);
+            }
+        }
+        // A use_item whose output `item` matches 11885 (not its input `entry` or `param`) does not block hand-over.
+        {
+            PlanStep craftedOut = Step(PlanStepKind::UseItem, 1330.14f, -508.858f, -88.871f);
+            craftedOut.entry = 5555u;
+            craftedOut.item = 11885u;
+            craftedOut.leg = 0;
+            craftedOut.seq = 48;
+            ai::NormalizePlanStep(craftedOut);
+            DungeonPlan allowed;
+            allowed.steps = {e815, craftedOut, d815, dTail};
+            Run r = Start(&allowed);
             Facts f = eFacts();
-            r.lootCorpseSeen.insert(9956);
             std::string const order = Tick(r, f);
             CHECK(order == eOrder);
             OrderRefused(r, order, goneByEntry, &f);
-            CHECK(r.state == State::Paused && r.step == 0);
+            CHECK(r.state == State::Running && r.step == 1);
+            CHECK(r.note == "loot 9956: no corpse left (it died away from its post or decayed); item 11885 left to the loot row at step 2");
         }
         // A row between them for another item does not block.
         {

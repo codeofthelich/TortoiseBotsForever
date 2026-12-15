@@ -12583,6 +12583,17 @@ inline std::string LootDecayedPauseText(const PlanStep& s)
         (s.item ? "; item " + std::to_string(s.item) + " missing" : std::string());
 }
 
+// Whether step `s` takes `item` as an input: `open` and `use_on` read `item`, `use_item` reads `entry` (`item` is its
+// created output), and any of the three may read a secondary `param`.
+inline bool StepNeedsItem(const PlanStep& s, std::uint32_t item)
+{
+    if (!item)
+        return false;
+    bool const usesItem = s.kind == PlanStepKind::Open || s.kind == PlanStepKind::UseOn;
+    return (usesItem && s.item == item) || (s.kind == PlanStepKind::UseItem && s.entry == item) ||
+        ((usesItem || s.kind == PlanStepKind::UseItem) && s.param == item);
+}
+
 // The later loot row of the same leg that can take `s`'s item over after its body is gone: same entry and item, no
 // open/use_item/use_on row between them that needs the item, and never for a NoSkip row.
 inline std::size_t LootHandoverLater(const Run& r, const PlanStep& s)
@@ -12594,8 +12605,7 @@ inline std::size_t LootHandoverLater(const Run& r, const PlanStep& s)
         const PlanStep& p = r.plan->steps[i];
         if (p.leg != s.leg)
             break;
-        if ((p.kind == PlanStepKind::Open || p.kind == PlanStepKind::UseItem || p.kind == PlanStepKind::UseOn) &&
-            p.item == s.item)
+        if (StepNeedsItem(p, s.item))
             return static_cast<std::size_t>(-1);
         if (p.kind == PlanStepKind::Loot && p.entry == s.entry && p.item == s.item)
             return i;
@@ -31469,13 +31479,8 @@ inline bool LaterStepNeedsItem(const Run& r, std::uint32_t item)
     if (!r.plan || !item)
         return false;
     for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
-    {
-        const PlanStep& s = r.plan->steps[i];
-        bool const usesItem = s.kind == PlanStepKind::Open || s.kind == PlanStepKind::UseOn;
-        if ((usesItem && s.item == item) || (s.kind == PlanStepKind::UseItem && s.entry == item) ||
-            ((usesItem || s.kind == PlanStepKind::UseItem) && s.param == item))
+        if (StepNeedsItem(r.plan->steps[i], item))
             return true;
-    }
     return false;
 }
 
