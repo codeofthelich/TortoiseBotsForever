@@ -1444,7 +1444,8 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
 void AddCharmedAlly(Ctx& c, Player* ally, std::unordered_set<ObjectGuid>& seen, std::vector<fx::EngagedObs>& out,
     std::unordered_map<ObjectGuid, std::vector<uint64>> const& victims)
 {
-    if (!ally || !ally->IsAlive() || !c.partyGuids.count(ally->GetGUID()) || !seen.insert(ally->GetGUID()).second)
+    if (!ally || !h3::IsHostBot(ally) || !ally->IsAlive() || !c.partyGuids.count(ally->GetGUID()) ||
+        !seen.insert(ally->GetGUID()).second)
         return;
     ObjectGuid const charmerGuid = ally->GetCharmerGUID();
     if (charmerGuid.IsEmpty() || charmerGuid.IsPlayer())

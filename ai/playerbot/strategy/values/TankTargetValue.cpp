@@ -186,7 +186,7 @@ public:
 
         // The tank keeps the boss's place while a possessed party member is being broken free: the damage dealers
         // take the member with single-target damage.
-        if (AttackersValue::CharmedAllyDamageBreakOpen(attacker, bot))
+        if (AttackersValue::CharmedAllyDamageBreakCharmed(attacker, bot))
             return;
 
         if (IsCcTarget(attacker)) return;

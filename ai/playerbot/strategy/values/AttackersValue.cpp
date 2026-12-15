@@ -9,9 +9,11 @@
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "playerbot/policy/combat/TrainingDummyPolicy.h"
 #include "playerbot/CharmYieldPolicy.h"
+#include "playerbot/GroupMembers.h"
 #include "PathGenerator.h"
 #include "runtime/RunReleaseHold.h"
 #include "host/TbGridHelpers.h"
+#include <algorithm>
 
 using namespace ai;
 using namespace MaNGOS;
@@ -435,6 +437,29 @@ std::uint32_t UnitHealthPct(Unit* unit)
         ? static_cast<std::uint32_t>(static_cast<std::uint64_t>(unit->GetHealth()) * 100u / unit->GetMaxHealth())
         : 100u;
 }
+
+bool DamageDealerRole(Player* player)
+{
+    return player && !PlayerbotAI::IsTank(player) && !PlayerbotAI::IsHeal(player);
+}
+
+// The strongest single hit a candidate can land: the max weapon damage in either hand plus the best school spell
+// bonus. It is a comparable number across the party, not a simulation; the sole attacker only needs the safest
+// ordering, and the guid breaks ties the same way on every bot.
+float CandidateDamageEstimate(Player* member)
+{
+    float best = 0.0f;
+    float minDamage = 0.0f;
+    float maxDamage = 0.0f;
+    member->CalculateMinMaxDamage(BASE_ATTACK, false, true, minDamage, maxDamage);
+    best = std::max(best, maxDamage);
+    member->CalculateMinMaxDamage(RANGED_ATTACK, false, true, minDamage, maxDamage);
+    best = std::max(best, maxDamage);
+    for (std::uint8_t school = 0; school < MAX_SPELL_SCHOOL; ++school)
+        best = std::max(best, static_cast<float>(member->SpellBaseDamageBonusDone(
+            static_cast<SpellSchoolMask>(1u << school))));
+    return best;
+}
 }
 
 bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
@@ -450,8 +475,51 @@ bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
     bool const hasCharmer = !charmer.IsEmpty();
     bool const charmerIsPlayer = charmer.IsPlayer();
     std::uint32_t const breakBelowPct = CharmerAuraBreakBelowPct(ally);
+    Player* const sole = breakBelowPct ? CharmedAllyDamageBreakSoleAttacker(target, player) : nullptr;
     return ai::CharmedAllyOffLimitsWithBreak(sPlayerbotAIConfig.dungeonRunCharmYield, sameGroup, hasCharmer,
-        charmerIsPlayer, breakBelowPct, UnitHealthPct(ally));
+        charmerIsPlayer, breakBelowPct, UnitHealthPct(ally), DamageDealerRole(player), sole == player);
+}
+
+Player* AttackersValue::CharmedAllyDamageBreakSoleAttacker(Unit* target, Player* player)
+{
+    if (!target || !player)
+        return nullptr;
+    Player* ally = dynamic_cast<Player*>(target);
+    if (!ally || ally == player)
+        return nullptr;
+    Group* group = player->GetGroup();
+    if (!group || ally->GetGroup() != group)
+        return nullptr;
+    ObjectGuid const charmer = ally->GetCharmerGUID();
+    if (charmer.IsEmpty() || charmer.IsPlayer() || CharmerAuraBreakBelowPct(ally) == 0)
+        return nullptr;
+
+    constexpr std::size_t kMaxCandidates = 64;
+    ai::CharmedAllyAttackerCandidate candidates[kMaxCandidates];
+    Player* members[kMaxCandidates] = {};
+    std::size_t count = 0;
+    for (Player* member : LiveGroupMembers(group))
+    {
+        if (!member || member == ally || count >= kMaxCandidates)
+            continue;
+        PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(member);
+        ai::CharmedAllyAttackerCandidate& candidate = candidates[count];
+        candidate.alive = member->IsAlive();
+        candidate.inWorld = member->IsInWorld();
+        candidate.sameMap = member->GetMap() == ally->GetMap();
+        candidate.bot = memberAi && !memberAi->IsRealPlayer();
+        candidate.tank = PlayerbotAI::IsTank(member);
+        candidate.healer = PlayerbotAI::IsHeal(member);
+        candidate.charmed = !member->GetCharmerGUID().IsEmpty();
+        if (ai::CharmedAllyAttackerEligible(candidate))
+            candidate.damage = CandidateDamageEstimate(member);
+        candidate.guidLo = member->GetGUID().GetRawValue(0);
+        candidate.guidHi = member->GetGUID().GetRawValue(1);
+        members[count] = member;
+        ++count;
+    }
+    int const best = ai::CharmedAllySoleAttackerIndex(candidates, count);
+    return best >= 0 ? members[best] : nullptr;
 }
 
 bool AttackersValue::CharmedAllyDamageBreakOpen(Unit* target, Player* player)
@@ -464,8 +532,10 @@ bool AttackersValue::CharmedAllyDamageBreakOpen(Unit* target, Player* player)
     Group* group = player->GetGroup();
     bool const sameGroup = group && ally->GetGroup() == group;
     ObjectGuid const charmer = ally->GetCharmerGUID();
-    return ai::CharmedAllyBreaksByDamage(sameGroup, !charmer.IsEmpty(), charmer.IsPlayer(),
-        CharmerAuraBreakBelowPct(ally), UnitHealthPct(ally));
+    std::uint32_t const breakBelowPct = CharmerAuraBreakBelowPct(ally);
+    Player* const sole = breakBelowPct ? CharmedAllyDamageBreakSoleAttacker(target, player) : nullptr;
+    return ai::CharmedAllyMayAttackWithBreak(sameGroup, !charmer.IsEmpty(), charmer.IsPlayer(),
+        DamageDealerRole(player), sole == player, breakBelowPct, UnitHealthPct(ally));
 }
 
 bool AttackersValue::CharmedAllyDamageBreakCharmed(Unit* target, Player* player)

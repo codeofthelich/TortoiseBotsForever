@@ -58524,6 +58524,9 @@ static void TestPossessedMemberHpLossHoldsTheFightCeiling()
     ally.engaged = true;
     named.engagedUnits = {ally};
     CHECK(EngagedUnitsNote(named, true) == "possessed by 10436: Gamag at 62 %");
+    CHECK(UnitDropName(ally) == "possessed by 10436: Gamag");
+    UnitFact hostile = Unit(0x9002, 7897, 5);
+    CHECK(UnitDropName(hostile) == "entry 7897");
 }
 
 static void TestPlanBossOnAMoveStepGetsTheBossCeiling()

@@ -38652,6 +38652,15 @@ inline bool CannotDieView(const Run& r, const Facts& f, Facts& out)
 // How many engaged units a note names; the rest are counted.
 constexpr std::size_t kEngagedNoteMax = 6;
 
+// The name a combat-drop note gives one engaged unit: a possessed party member by its name and charmer entry
+// (UnitFact::charmedAllyName), every hostile by its entry.
+inline std::string UnitDropName(const UnitFact& u)
+{
+    if (!u.charmedAllyName.empty())
+        return "possessed by " + std::to_string(u.charmedByEntry) + ": " + u.charmedAllyName;
+    return "entry " + std::to_string(u.entry);
+}
+
 // The units that keep the party in combat (Facts::engagedUnits), for a note: "entry 7897 (0xF130001ED90075B6)
 // cannot be attacked, entry 6206 (0x...) attackable". Read and none engaged: "nothing hostile engaged". Not
 // read: empty.
