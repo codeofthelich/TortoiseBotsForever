@@ -156,6 +156,10 @@ nodes:
     path: play/dungeons/dire-maul-east.md
     category: play
     summary: The proven Dire Maul East route for the run leader, with its four legs, 94 pulls, four bosses, the Conservatory Door and Pusillin, the level-58 full-run proof, its keys, its known spots and its limits.
+  - id: play-dungeons-kroldok-stronghold
+    path: play/dungeons/kroldok-stronghold.md
+    category: play
+    summary: The proven Krol'dok Stronghold route for the run leader, with its six legs, 63 pulls, six bosses, the upper-floor walks and stand points its rows carry, the level-45 full-run proof, its keys and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play
