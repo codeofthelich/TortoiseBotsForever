@@ -84,34 +84,58 @@ static void TestResolveFloorHeightAtLevel()
     CHECK(!ok);
     CHECK(calls == 1);
 
-    // Ceiling / upper walkway 1.6 yd above refZ masks the real floor at refZ - 0.1:
-    // the secondary probe from refZ + kFloorCeilingProbeYd finds the lower surface
-    // closest to refZ instead of snapping onto the ceiling.
-    int probeCalls = 0;
+    // Fixture 1: raised stair surface (+1.0 yd) over a lower room floor (refZ = 10, stair = 11, lower = 10).
+    // Both default headroom (2 yd) and wide headroom (4 yd) must accept the walkable stair
+    // surface rather than dropping through to the lower floor underneath.
+    int stairCalls = 0;
+    float stairOut = -999.0f;
+    ok = ResolveFloorHeightAtLevel(10.0f, 1.0f, 2.0f, stairOut,
+        [&](float, float, float startZ, float)
+        {
+            ++stairCalls;
+            return startZ >= 11.0f ? 11.0f : 10.0f;
+        });
+    CHECK(ok);
+    CHECK(stairCalls == 1);
+    CHECK(std::fabs(stairOut - 11.0f) < 0.001f);
+
+    stairCalls = 0;
+    stairOut = -999.0f;
+    ok = ResolveFloorHeightAtLevel(10.0f, 1.0f, 2.0f, stairOut,
+        [&](float, float, float startZ, float)
+        {
+            ++stairCalls;
+            return startZ >= 11.0f ? 11.0f : 10.0f;
+        }, 4.0f, kFloorMaxStepYd);
+    CHECK(ok);
+    CHECK(stairCalls == 1);
+    CHECK(std::fabs(stairOut - 11.0f) < 0.001f);
+
+    // Fixture 2: overhead ceiling/upper walkway (> 2 yd above refZ) over a lower floor.
+    // Even when the lower floor (6.5) is farther from refZ than the ceiling (12.5), the
+    // secondary probe from refZ + kFloorStepUpMaxYd finds and prefers the lower walkable floor.
+    int ceilingCalls = 0;
     float ceilingOut = -999.0f;
     ok = ResolveFloorHeightAtLevel(10.0f, 1.0f, 2.0f, ceilingOut,
         [&](float, float, float startZ, float)
         {
-            ++probeCalls;
-            if (startZ > 10.0f + kFloorCeilingProbeYd + 0.01f)
-                return 11.6f; // ceiling / upper lintel
-            return 9.9f;      // actual floor right under refZ
-        });
+            ++ceilingCalls;
+            return startZ > 10.0f + kFloorStepUpMaxYd + 0.01f ? 12.5f : 6.5f;
+        }, 4.0f, kFloorMaxStepYd);
     CHECK(ok);
-    CHECK(probeCalls == 2);
-    CHECK(std::fabs(ceilingOut - 9.9f) < 0.001f);
+    CHECK(ceilingCalls == 2);
+    CHECK(std::fabs(ceilingOut - 6.5f) < 0.001f);
 
-    // Real upward ramp (+1.5 yd) with no floor underneath still resolves to +1.5 yd.
-    float rampOut = -999.0f;
-    ok = ResolveFloorHeightAtLevel(10.0f, 1.0f, 2.0f, rampOut,
+    // Fixture 3: uphill stair above head height (+3.2 yd) with no lower floor underneath
+    // still resolves to the stair when wide headroom is requested.
+    float highStairOut = -999.0f;
+    ok = ResolveFloorHeightAtLevel(10.0f, 1.0f, 2.0f, highStairOut,
         [](float, float, float startZ, float)
         {
-            if (startZ > 10.0f + kFloorCeilingProbeYd + 0.01f)
-                return 11.5f;
-            return -200000.0f;
-        });
+            return startZ > 10.0f + kFloorStepUpMaxYd + 0.01f ? 13.2f : -200000.0f;
+        }, 4.0f, kFloorMaxStepYd);
     CHECK(ok);
-    CHECK(std::fabs(rampOut - 11.5f) < 0.001f);
+    CHECK(std::fabs(highStairOut - 13.2f) < 0.001f);
 }
 
 static void TestFloorMaxStepForDistance()

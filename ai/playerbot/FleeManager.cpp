@@ -131,7 +131,11 @@ void FleeManager::calculatePossibleDestinations(std::list<FleePoint*> &points)
                 WorldPosition const landing(bot->GetMapId(), x, y, z);
                 bool const navMesh = landing.isMmapLoaded(bot->GetInstanceId());
                 WorldPosition onMesh = landing;
-                bool const floorFound = navMesh && onMesh.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId());
+                bool floorFound = navMesh && onMesh.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId());
+                float const horizontalDist = std::hypot(x - botPosX, y - botPosY);
+                float const allowedStep = ai::FloorMaxStepForDistance(horizontalDist);
+                if (navMesh && !floorFound && allowedStep > 5.0f && (!bot->GetMap() || !bot->GetMap()->IsDungeon()))
+                    floorFound = onMesh.ClosestCorrectPoint(3.0f, allowedStep, bot->GetInstanceId());
                 if (!ai::FleeLandingWalkable(navMesh, floorFound))
                     continue;
                 if (navMesh)
@@ -141,8 +145,8 @@ void FleeManager::calculatePossibleDestinations(std::list<FleePoint*> &points)
                     z = onMesh.getZ();
                 }
 
-                float const horizontalDist = std::hypot(x - botPosX, y - botPosY);
-                if (!ai::FloorHeightOnSameLevel(botPosZ, z, ai::FloorMaxStepForDistance(horizontalDist)))
+                float const finalDist = std::hypot(x - botPosX, y - botPosY);
+                if (!ai::FloorHeightOnSameLevel(botPosZ, z, ai::FloorMaxStepForDistance(finalDist)))
                     continue;
 
                 const TerrainInfo* terrain = startPosition.getTerrain();

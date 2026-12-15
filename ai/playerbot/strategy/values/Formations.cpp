@@ -80,17 +80,17 @@ bool ai::FinalizeFollowSpot(Player* bot, Map* map, float fromX, float fromY, flo
     if (!map || !bot)
         return false;
 
-    // TerrainHeight already searches from z + 2.0f; adding kStairSearchHeadroom on top
-    // would cast from fromZ + 6.0f and catch ceilings in tight corridors. Start from
-    // fromZ (headroom 2.0f) and, if the hit lies above fromZ + kFloorCeilingProbeYd,
-    // also probe just above fromZ to prefer the actual floor over an overhead arch/bridge.
-    float ground = TerrainHeight(map, x, y, fromZ);
-    if (ground > INVALID_HEIGHT && ground > fromZ + ai::kFloorCeilingProbeYd)
+    // TerrainHeight already searches from z + 2.0f, so pass fromZ + (kStairSearchHeadroom - 2.0f)
+    // to search downward from fromZ + 4.0f (crypt stairs behind a downhill leader) without adding +6.0f.
+    // Accept hits <= fromZ + kFloorStepUpMaxYd (stairs/ramps); only when a hit sits clearly above
+    // head height (> fromZ + kFloorStepUpMaxYd) probe again from fromZ + kFloorStepUpMaxYd and
+    // prefer a valid lower floor over the overhead ceiling/walkway.
+    float ground = TerrainHeight(map, x, y, fromZ + kStairSearchHeadroom - ai::kFloorSearchHeadroomYd);
+    if (ground > INVALID_HEIGHT && ground > fromZ + ai::kFloorStepUpMaxYd)
     {
         float const lower = map->GetHeight(PhasingHandler::GetEmptyPhaseShift(),
-            x, y, fromZ + ai::kFloorCeilingProbeYd, true, ai::kFloorCeilingProbeYd + kMaxGroundDrop);
-        if (lower > INVALID_HEIGHT && fabs(lower - fromZ) <= kMaxGroundDrop &&
-            (fabs(ground - fromZ) > kMaxGroundDrop || fabs(lower - fromZ) < fabs(ground - fromZ)))
+            x, y, fromZ + ai::kFloorStepUpMaxYd, true, ai::kFloorStepUpMaxYd + kMaxGroundDrop);
+        if (lower > INVALID_HEIGHT && fabs(lower - fromZ) <= kMaxGroundDrop)
             ground = lower;
     }
     // A spot with no floor under it hangs over a void: the formations that always refused one keep refusing it.
