@@ -19,6 +19,8 @@
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbGridHelpers.h"
 #include "playerbot/policy/combat/CombatIdlePolicy.h"
+#include "playerbot/policy/combat/PetHoldPolicy.h"
+#include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "../../runtime/CommandedGroupQuery.h"
 #include <stdarg.h>
@@ -33,6 +35,7 @@
 
 #include "../../runtime/ObservabilityEmitter.h"
 #include "../../runtime/WorldPvpPolicy.h"
+#include "../../runtime/ReactionWorkPolicy.h"
 #include "../../runtime/AltBotPolicy.h"
 #include "../../runtime/AltBotService.h"
 #include "../../runtime/RunTrace.h"
@@ -1706,15 +1709,65 @@ bool PlayerbotAI::IsGroupMemberNearInCombat()
             continue;
 
         // A combat flag alone can be a stuck flag; a real fight has a victim
-        // or something attacking the member.
-        if (!sServerFacade.IsInCombat(member) || (!member->GetVictim() && member->getAttackers().empty()))
-            continue;
+        // or something attacking the member. A duel is not the group's fight.
+        bool const memberDuel = member->duel && member->duel->Opponent && member->GetVictim() &&
+            member->GetVictim()->GetGUID() == member->duel->Opponent->GetGUID();
+        bool const memberFight = !memberDuel && sServerFacade.IsInCombat(member) &&
+            (member->GetVictim() || !member->getAttackers().empty());
+        if (memberFight && sServerFacade.GetDistance2d(bot, member) <= sPlayerbotAIConfig.sightDistance)
+            return true;
 
-        // A duel is not the group's fight.
-        if (member->duel && member->duel->Opponent && member->GetVictim() && member->GetVictim()->GetGUID() == member->duel->Opponent->GetGUID())
-            continue;
-
-        if (sServerFacade.GetDistance2d(bot, member) <= sPlayerbotAIConfig.sightDistance)
+        // A member's pet or guardian in a real fight counts too: the member
+        // itself can stand out of combat while its pet holds the aggro or
+        // takes hits while passive.
+        bool nearPetFight = false;
+        Player* const duelOpponent = member->duel && member->duel->Opponent ? member->duel->Opponent : nullptr;
+        bool const ownerInDuel = duelOpponent != nullptr;
+        TortoiseBots::units::ForEachControlledUnit(member, [&](Unit* controlled)
+        {
+            if (nearPetFight || !controlled || controlled == member || !controlled->IsInWorld() ||
+                controlled->GetMapId() != bot->GetMapId() || !sServerFacade.IsAlive(controlled))
+                return;
+            TortoiseBots::ControlledFightFacts facts;
+            facts.petOrGuardian = controlled->IsPet() ||
+                (controlled->HasUnitTypeMask(UNIT_MASK_GUARDIAN) && !controlled->IsTotem());
+            facts.inCombat = sServerFacade.IsInCombat(controlled);
+            facts.inSight = sServerFacade.GetDistance2d(bot, controlled) <= sPlayerbotAIConfig.sightDistance;
+            facts.isPet = controlled->IsPet();
+            if (!facts.petOrGuardian || !facts.inCombat || !facts.inSight)
+                return;
+            auto targetCounts = [&](Unit* target)
+            {
+                TortoiseBots::ControlledTargetFacts t;
+                t.exists = target != nullptr;
+                t.isPlayer = target && target->IsPlayer();
+                t.isFriendly = target && sServerFacade.IsFriendlyTo(bot, target);
+                t.isDuelOpponentSide = target && duelOpponent &&
+                    (target == duelOpponent || target->GetControllingPlayer() == duelOpponent);
+                if (!TortoiseBots::ControlledTargetCandidate(ownerInDuel, t))
+                    return false;
+                t.validAttacker = AttackersValue::IsValid(target, member, bot);
+                return TortoiseBots::ControlledTargetCounts(ownerInDuel, t);
+            };
+            facts.victimCounts = targetCounts(controlled->GetVictim());
+            // A passive pet does not retaliate (the core blocks an uncommanded
+            // passive pet's attack), but its incoming attackers are valid
+            // targets when the attacker list validates them.
+            if (!facts.victimCounts && facts.isPet)
+            {
+                for (Unit* attacker : controlled->getAttackers())
+                {
+                    if (targetCounts(attacker))
+                    {
+                        facts.attackerCounts = true;
+                        break;
+                    }
+                }
+            }
+            if (TortoiseBots::ControlledFightCounts(facts))
+                nearPetFight = true;
+        });
+        if (nearPetFight)
             return true;
     }
 
@@ -3865,6 +3918,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             aiObjectContext->GetValue<Unit*>("dps target")->Get() != NULL)
         {
             staleCombatSinceMs_ = 0;
+            unfightableCombatSinceMs_ = 0;
             Reset();
         }
         else
@@ -3874,6 +3928,61 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             // IsInCombat waiter (travel, host order, movement) then parks the
             // bot. A live attacker is answered by self defence; past the
             // window the stale flag is ended the way a normal combat end does.
+            // Only unfightable holders keep the flag (UnfightableCombatHolder, CombatIdlePolicy.h): end their
+            // references after a short window, in dungeons too. A hidden holder (the intro Arugal of Shadowfang
+            // Keep) is taken out of combat altogether, which also frees the real player and every other member it
+            // holds; a visible one immune to players only loses its reference to this bot. Read before realFight:
+            // the members it holds all read as "in combat" to IsGroupMemberNearInCombat.
+            {
+                bool const selfFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr;
+                std::vector<std::pair<Unit*, CombatReference*>> holders;
+                bool allUnfightable = true;
+                bool allHidden = true;
+                std::size_t references = 0;
+                for (auto const& ref : bot->GetCombatManager().GetPvECombatRefs())
+                {
+                    ++references;
+                    Unit* other = ref.second ? ref.second->GetOther(bot) : nullptr;
+                    if (!other || !ai::UnfightableCombatHolder(other->IsCreature(), other->IsAlive(),
+                            other->GetVictim() != nullptr, !other->IsVisible(),
+                            other->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC), bot->IsValidAttackTarget(other),
+                            other->IsCreature() && (other->ToCreature()->IsDungeonBoss() || other->ToCreature()->isWorldBoss())))
+                    {
+                        allUnfightable = false;
+                        break;
+                    }
+                    allHidden = allHidden && !other->IsVisible();
+                    holders.emplace_back(other, ref.second);
+                }
+                uint32 const nowMs = WorldTimer::getMSTime();
+                if (!references || !allUnfightable || selfFight)
+                    unfightableCombatSinceMs_ = 0;
+                else if (!unfightableCombatSinceMs_)
+                    unfightableCombatSinceMs_ = nowMs;
+                uint32 const heldSeconds = unfightableCombatSinceMs_
+                    ? WorldTimer::getMSTimeDiff(unfightableCombatSinceMs_, nowMs) / 1000 : 0;
+                if (ai::UnfightableCombatDropDue(references, allUnfightable, allHidden, selfFight, heldSeconds))
+                {
+                    // Hidden holders first (CombatStop ends their every reference, this bot's included), then the
+                    // references of the visible ones; the pointers of the second loop are re-read, never reused.
+                    std::vector<ObjectGuid> visible;
+                    for (auto const& holder : holders)
+                    {
+                        if (!holder.first->IsVisible())
+                            holder.first->CombatStop(true);
+                        else
+                            visible.push_back(holder.first->GetGUID());
+                    }
+                    for (ObjectGuid const& guid : visible)
+                    {
+                        auto const& refs = bot->GetCombatManager().GetPvECombatRefs();
+                        auto it = refs.find(guid);
+                        if (it != refs.end() && it->second)
+                            it->second->EndCombat();
+                    }
+                    unfightableCombatSinceMs_ = 0;
+                }
+            }
             bool const realFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr ||
                 IsGroupMemberNearInCombat();
             bool const combatHeld = bot->IsInFlight() || bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) ||
@@ -3896,7 +4005,10 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         }
     }
     else
+    {
         staleCombatSinceMs_ = 0;
+        unfightableCombatSinceMs_ = 0;   // out of combat or in the combat engine: the holder window starts over
+    }
 
     bool minimal = !AllowActivity();
 
@@ -5115,6 +5227,46 @@ bool PlayerbotAI::IsTank(Player* player, bool inGroup)
 
     BotRoles botRoles = AiFactory::GetPlayerRoles(player);
     return (botRoles & BOT_ROLE_TANK) != 0;
+}
+
+bool PlayerbotAI::IsFriendlyPetHold(Player* bot, Unit* victim)
+{
+    if (!bot || !victim)
+        return false;
+    PetOwnerFacts in;
+    in.victimIsPlayer = victim->IsPlayer();
+    in.victimIsPet = victim->IsPet();
+    if (in.victimIsPlayer || !in.victimIsPet)
+        return IsFriendlyPet(in);
+    Player* owner = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
+    in.hasOwnerPlayer = owner != nullptr;
+    if (owner)
+    {
+        in.ownerIsBot = owner == bot;
+        PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot);
+        in.ownerIsMaster = botAi && owner == botAi->GetMaster();
+        in.ownerInBotsGroup = bot->IsInSameRaidWith(owner);
+    }
+    return IsFriendlyPet(in);
+}
+
+bool PlayerbotAI::PetHoldsMobForTank(Player* bot, Unit* mob)
+{
+    if (!bot || !mob)
+        return false;
+    Unit* victim = mob->GetVictim();
+    PetHoldFacts in;
+    in.friendlyPet = IsFriendlyPetHold(bot, victim);
+    if (!in.friendlyPet)
+        return false;
+    in.petHealthPct = victim->GetHealthPct();
+    in.takeBackBelowPct = sPlayerbotAIConfig.tankTakesFromPetBelowPct;
+    Creature* creature = mob->ToCreature();
+    in.mobIsBoss = creature &&
+        (creature->isWorldBoss() || ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+    if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot))
+        in.planLeavesMobToPet = TankIgnoresTarget(botAi, bot, mob);
+    return PetHoldStandsTankDown(in);
 }
 
 bool PlayerbotAI::IsHeal(Player* player, bool inGroup)

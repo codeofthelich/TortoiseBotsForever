@@ -84,6 +84,13 @@ int main()
     CHECK(HowlFallbackAllowed(false));
     std::cout << "  [PASS] a raid howl never dispatches the hamstring fallback\n";
 
+    // A runner is no Taunt target (SnareRunnerPickAllowed): Taunt is a 5 yd spell and stops nothing that runs, its reach only
+    // walks the tank after the runner toward the pack it runs to. Every other qualifier (Concussion Blow, Hamstring, Concussive
+    // Shot, Frost Shock) still picks the runner where it stands.
+    CHECK(!SnareRunnerPickAllowed(true));
+    CHECK(SnareRunnerPickAllowed(false));
+    std::cout << "  [PASS] taunt never picks a runner\n";
+
     std::cout << "All TortoiseBots raid snare policy tests passed.\n";
     return 0;
 }

@@ -847,6 +847,15 @@ TortoiseBots.Pool.Enable = 1
 TortoiseBots.Pool.CreatePerMinute = 30
 
 #
+#    TortoiseBots.Pool.RecoverMissingRegistry
+#        Description: Before startup refill, recover verified local bots when both registry tables are empty.
+#                     0 skips recovery and allows normal refill, which may create replacements for surviving bots.
+#        Default:     1
+#
+
+TortoiseBots.Pool.RecoverMissingRegistry = 1
+
+#
 #    TortoiseBots.Pool.Reset
 #        Description: Rebuild the pool on world startup: delete every ready pool character one per tick, then refill to
 #                     MaxCharacters. `off` (the default) never resets. `once:<token>` resets on the next startup only while
@@ -1153,12 +1162,13 @@ TortoiseBots.Run.RestCapSec = 60
 
 #
 #    TortoiseBots.Run.RestCapExtend
-#        Description: A plan `rest` row with the full flag (1048576) that reaches its 60 s cap with the party still under
-#                     the ordinary rest lines does not pause while the party is out of combat, no living hostile holds a
-#                     member within its own aggro reach, and every reading the party is short of is higher than one rest
-#                     window (10 s) ago: the party is still drinking or regenerating, so the rest waits on, to a hard cap
-#                     of 180 s. A stalled party (no rise, e.g. drinking blocked) or a hostile near pauses at the 60 s cap
-#                     as before. 0 restores the 60 s cap and pause everywhere.
+#        Description: A plan `rest` row with the full flag (1048576) that reaches its cap (RestCapSec, 60 s by default)
+#                     with the party still under the ordinary rest lines does not pause while the party is out of combat,
+#                     no living hostile holds a member within its own aggro reach, and every reading the party is short of
+#                     is higher than one rest window (10 s) ago: the party is still drinking or regenerating, so the rest
+#                     waits on, to a hard cap of 3 x the rest cap (180 s at the default). A stalled party (no rise, e.g.
+#                     drinking blocked) or a hostile near pauses at the rest cap as before. 0 restores the cap and pause
+#                     everywhere.
 #        Default:     1
 #
 
@@ -1167,7 +1177,7 @@ TortoiseBots.Run.RestCapExtend = 1
 #
 #    TortoiseBots.Run.PatrolWaitSec
 #        Description: How long a pull step waits for a hostile patrol of its entries that stands outside its radius, in
-#                     seconds (5-600). A shorter timeout_s on the row still caps it, and so does the PatrolWaitCapSec
+#                     seconds (5-600). A shorter authored timeout_s on the row still caps it, and so does the PatrolWaitCapSec
 #                     ceiling. Re-read by .reload config; a running run uses the new value on its next tick.
 #        Default:     60
 #
@@ -1186,9 +1196,9 @@ TortoiseBots.Run.PatrolLapSec = 90
 
 #
 #    TortoiseBots.Run.PatrolWaitCapSec
-#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait or stand pull holds past it,
-#                     and at it every wait there is expired. Re-read by .reload config; a running run uses the new value on
-#                     its next tick.
+#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait, stand pull or patroller hold
+#                     goes past it, and at it every wait there is expired. Re-read by .reload config; a running run uses the
+#                     new value on its next tick, a lower value ends a wait that is already running.
 #        Default:     1800
 #
 
@@ -1262,6 +1272,18 @@ TortoiseBots.Run.WadeDepthYd = 2.03128
 #
 
 TortoiseBots.Run.EnterServerAreaTriggers = 0
+
+#
+#    TortoiseBots.Run.QuestSteps
+#        Description: A plan's `quest` rows: the run leader holds its party passive (no auto-attack, no AoE, no pull), walks
+#                     the bot that can still take or hand in the quest to its vendor when the row names one (it buys the
+#                     row's item, waits for a restock when the vendor is sold out), then accepts and turns the quest in at
+#                     the row's NPC `param` times and waits for the row's object to read its wanted state. Off, a `quest`
+#                     row pauses with "quest steps off" and the run does nothing else for it.
+#        Default:     1
+#
+
+TortoiseBots.Run.QuestSteps = 1
 
 #
 #    --- BG (BATTLEGROUNDS-SPEC.md, round BG1) ---
@@ -1396,6 +1418,20 @@ TortoiseBots.Bg.MaxBots = 50
 #
 
 TortoiseBots.Bg.MaxMinutes = 45
+
+#
+#    TortoiseBots.Bg.MakeRoomForPlayers
+#        Description: Real players first in battlegrounds: when a real player (or a player-led group) waits uninvited in a
+#                     battleground queue and a running or waiting instance of that map and bracket has no physical room left on
+#                     their faction while free pool bots hold seats there, remove enough free bots (without Deserter) so the
+#                     player or group enters that match instead of waiting for a new instance. Pending invitations not yet
+#                     inside leave first, then the lowest score (honorable kills plus objectives), then the most recent joiner;
+#                     flag carriers, bots in combat and bots bound to or grouped with a player are never removed. A group
+#                     frees all of its seats or none. 0 = never evict a bot for a waiting player.
+#        Default:     1
+#
+
+TortoiseBots.Bg.MakeRoomForPlayers = 1
 
 #    --- Player commands: `.bot` ---
 #
@@ -1576,8 +1612,9 @@ TortoiseBots.AutoTools = 1
 
 TortoiseBots.AutoHunterPet = 1
 #    TortoiseBots.AutoFood
-#        Description: Pool and free bots receive level-fitting vendor food (and water for mana users) on login and level-up, and
-#                     dungeon-run party members when the run rests them.
+#        Description: Pool and free bots, hired companions and owned companions with a real-player master receive level-fitting
+#                     vendor food (and water for mana users) on login and level-up, topped up when low, and dungeon-run party
+#                     members when the run rests them.
 
 TortoiseBots.AutoFood = 1
 

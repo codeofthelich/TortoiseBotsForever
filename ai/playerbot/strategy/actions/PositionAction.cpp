@@ -5,6 +5,7 @@
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "PositionAction.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 #include "BossTacticsActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/strategy/values/NearestGameObjects.h"
@@ -173,8 +174,18 @@ bool SetReturnPositionAction::Execute(Event& event)
         float dist = ai->GetRange("follow") * urand(0, 1000) / 1000.0f;
         float x = returnPos.x + cos(angle) * dist,
              y = returnPos.y + sin(angle) * dist,
-             z = bot->GetPositionZ();
-        bot->UpdateAllowedPositionZ(x, y, z);
+             z = returnPos.z;
+        bool const floorExempt = bot->IsFlying() || bot->IsInFlight() || bot->GetTransport() ||
+            bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+        if (!floorExempt)
+        {
+            if (!WorldPosition::ResolveSameLevelFloorHeight(bot->GetMap(), x, y, returnPos.z, z))
+            {
+                bot->UpdateAllowedPositionZ(x, y, z);
+                if (!ai::FloorHeightOnSameLevel(returnPos.z, z))
+                    return false;
+            }
+        }
 
         if (!bot->IsWithinLOS(x, y, z, LINEOFSIGHT_ALL_CHECKS))
             return false;

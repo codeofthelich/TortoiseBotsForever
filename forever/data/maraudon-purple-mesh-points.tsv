@@ -1,0 +1,60 @@
+# Maraudon purple (map 349): the mesh distance of every new landing, stand and walk point of TBF #1043's migration
+# (2026_12_09_05_tortoisebots_plan_maraudon_purple_approach_stands.sql) in leg 0: the first-pass approach block (seq 143-179), the walk
+# back west over the cleared corridor and the round-2 stands and pull centres past it (seq 182-418; points only), 2026-12-08. Probed offline on the server's ForeverCore v16 mmaps (0349.mmap + its
+# tiles) with forever-agent's `forever path-check --server-filter` (the query that prints the walkable mesh point nearest to the start):
+# `off_yd` is the 3D distance from the row's point to it, `mesh_z` its z. The run refuses a move whose path ends more than 5 yd from its
+# point ("off-mesh"); forever/tools/test_plan_rows_forever.py (test_maraudon_purple_approach_stands) holds every move row of the block to
+# this list by point and kind, none over 1 yd. Plain-pull centres (kind pull) are listed too: the tank walks to the pull range of them.
+# Complete mesh paths (same query, all `complete`, none across a water polygon): along the corridor 640.0 -110.7 -> 680.0 -107.8 (40.1 yd)
+# -> 689.9 -107.1 (9.9) -> 704.0 -106.1 -> 718.7 -105.3 -> 725.3 -106.7 -> 737.0 -106.5 (18.4) -> 746.7 -128.0 (23.6) -> 758.1 -136.5
+# (14.3), and 624.5 -135.7 -> group 55's pull centre (7.0); the walk back west is the old rows' own hops.
+# The rows of 2026_12_12_91_tortoisebots_plan_maraudon_purple_camps_first_rotgrip.sql walk 697.77 -225.18 -49.24 -> 689.333 -248.8
+# -51.061 (the reverse of the hop above: complete, 25.5 yd for a 25.2 yd straight line, goal on the mesh) and 687.733 -249.067
+# -53.728 -> 682.667 -256.0 -52.928 (complete, 8.6 yd for 8.6, both ends on the mesh), both probed on this same mesh.
+# leg	seq	kind	x	y	z	off_yd	mesh_z
+0	143	move	622.667	-140.533	-54.528	0.00	-54.53
+0	144	move	624.533	-135.733	-54.261	0.00	-54.26
+0	145	pull	621.88	-129.25	-55	0.25	-54.75
+0	146	move	636	-113.6	-55.861	0.00	-55.86
+0	154	move	640	-110.667	-56.128	0.00	-56.13
+0	158	move	680	-107.83	-56.13	0.04	-56.09
+0	162	move	689.875	-107.134	-56.128	0.02	-56.11
+0	163	move	704	-106.133	-56.128	0.00	-56.13
+0	167	move	718.667	-105.333	-56.128	0.00	-56.13
+0	171	move	725.333	-106.667	-56.395	0.01	-56.39
+0	172	move	737	-106.5	-56.2	0.05	-56.15
+0	176	move	746.667	-128	-56.395	0.01	-56.39
+0	365	move	775	-162.5	-56.3	0.26	-56.04
+0	366	move	765	-135	-56.3	0.09	-56.21
+0	376	move	625.867	-146.4	-53.195	0.00	-53.19
+0	377	move	629.031	-147.929	-52.878	0.03	-52.85
+0	182	move	766.667	-146.209	-56.166	0.00	-56.166
+0	191	move	769.68	-189.867	-59.25	0.00	-59.25
+0	199	move	794.044	-228.978	-65.99	0.00	-65.99
+0	261	move	792.11	-218.839	-65.51	0.00	-65.51
+0	268	move	784.907	-201.546	-68.128	0.00	-68.128
+0	275	move	805.547	-197.525	-76.39	0.00	-76.39
+0	383	move	787.5	-184.9	-74.18	0.00	-74.18
+0	398	move	627.4	-130.2	-54.28	0.00	-54.28
+0	255	pull	858.35	-248.16	-53.26	0.59	-52.67
+0	297	pull	897.53	-193.86	-52.51	0.30	-52.21
+0	418	pull	707.84	-197	-47.17	0.10	-47.07
+# round 2 (marp-139) points: the first pass's pulls and walks and the rows the new migration changed.
+0	137	move	689.333	-192	-47.061	0.00	-47.06
+0	138	move	689.067	-189.6	-46.261	0.00	-46.26
+0	139	pull	688.89	-164.71	-48.67	0.20	-48.47
+0	140	pull	669.35	-152.99	-50.1	0.26	-49.84
+0	141	move	673.867	-169.6	-48.395	0.01	-48.39
+0	142	pull	638.28	-163.95	-53.27	0.21	-53.06
+0	145	pull	617.651	-153.106	-54.956	0.29	-54.67
+0	146	pull	597.24	-152.36	-55.1	0.04	-55.06
+0	148	move	622.667	-141.867	-54.261	0.00	-54.26
+0	171	pull	743.532	-123.205	-56.415	0.10	-56.32
+0	211	move	822.133	-244.267	-60.128	0.00	-60.13
+0	213	pull	877.88	-229.14	-53.51	0.22	-53.29
+0	214	move	829.96	-242.143	-59.168	0.02	-59.15
+0	358	move	617.651	-153.106	-54.956	0.29	-54.67
+0	363	move	669.35	-152.99	-50.1	0.26	-49.84
+0	364	move	688.89	-164.71	-48.67	0.20	-48.47
+0	397	move	638.28	-163.95	-53.27	0.21	-53.06
+0	398	move	597.24	-152.36	-55.1	0.04	-55.06

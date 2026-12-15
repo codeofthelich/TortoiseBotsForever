@@ -13,6 +13,7 @@
 namespace ai
 {
     BUFF_ACTION(CastGhostWolfAction, "ghost wolf");
+    BUFF_ACTION(CastShamanNaturesSwiftnessAction, "nature's swiftness");
     // Self-target direct heals share the party downrank swap: the base
     // HealPartyMemberAction::Execute only runs for the "on party" lines,
     // so the self rows ("healing wave", "lesser healing wave") always paid

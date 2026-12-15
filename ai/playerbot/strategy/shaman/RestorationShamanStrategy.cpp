@@ -153,6 +153,13 @@ void RestorationShamanStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& t
         "party member critical health",
         NextAction::array(0, new NextAction("healing wave on party", ACTION_MOVE), NULL)));
 
+    // The low band (20-50%) has no non-combat row of its own in the donor
+    // kit, so a party member between critical and medium was left unhurt by
+    // the out-of-combat ladder; Healing Wave keeps it healed immediately.
+    triggers.push_back(new TriggerNode(
+        "party member low health",
+        NextAction::array(0, new NextAction("healing wave on party", ACTION_HIGH), NULL)));
+
     triggers.push_back(new TriggerNode(
         "medium health",
         NextAction::array(0, new NextAction("healing wave", ACTION_HIGH), NULL)));

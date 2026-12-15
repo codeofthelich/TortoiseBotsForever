@@ -73,7 +73,7 @@ class TooFarLegWiring(unittest.TestCase):
         self.assertIn("HostileCreaturesAround(lead, maxYd + kHopPullYd, around)", body)
 
     def test_the_policy_pick_falls_back_to_the_plans_earlier_move_points(self):
-        pick = function_body(self.policy, r"inline bool TooFarLegPick\([^{]*")
+        pick = function_body(self.policy, r"TB_RUN_FN bool TooFarLegPick\([^{]*")
         self.assertIn("PickSafeLeg(path, maxYd, hostiles, x, y, z)", pick)
         self.assertIn("PlanLegBack(r, f, hostiles, maxYd, x, y, z)", pick)
         back = function_body(self.policy, r"inline bool PlanLegBack\([^{]*")
@@ -82,7 +82,7 @@ class TooFarLegWiring(unittest.TestCase):
         self.assertIn("r.walkGoalZ", back)
         self.assertIn("r.walkPlanLegs >= kMaxPlanLegs", pick)
         self.assertIn("r.plan->steps[i]", back)
-        cap = function_body(self.policy, r"inline float TooFarLegMaxYd\([^{]*")
+        cap = function_body(self.policy, r"TB_RUN_FN float TooFarLegMaxYd\([^{]*")
         self.assertIn("reactDistance - 10.0f", cap)
 
 
