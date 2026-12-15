@@ -131,7 +131,7 @@
     if (selectedId) selected = byId.get(String(selectedId)) || null;
     if (!selected) for (const u of units) if (u && u.kind === "agent") { selected = u; break; }
     if (selected && selected.target) {
-      target = byId.get(String(selected.target)) || { id: selected.target, name: selected.target, kind: "neutral", hp: 0, max_hp: 0 };
+      target = Core.resolveTarget(selected, units, byId) || { id: selected.target, name: selected.target, kind: "neutral", hp: 0, max_hp: 0 };
     }
 
     const partyRaw = units.filter((u) => u && (u.kind === "agent" || u.kind === "party"));
@@ -144,7 +144,7 @@
     let boss = null;
     if (bossRaw) {
       const bf = frameOf(bossRaw, nowMs, sampleMs);
-      const bt = bossRaw.target ? byId.get(String(bossRaw.target)) : null;
+      const bt = bossRaw.target ? Core.resolveTarget(bossRaw, units, byId) : null;
       boss = Object.assign(bf, {
         selected: selected && String(selected.id) === String(bossRaw.id),
         targetName: bt ? Core.cleanText(bt.name || "?", 32) : (bossRaw.target ? Core.cleanText(bossRaw.target, 32) : ""),

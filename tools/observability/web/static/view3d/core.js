@@ -537,33 +537,171 @@
     return Math.max(0, Math.round(c.left));
   }
 
+  // Resolve a unit's target (handles both GUID strings and unit name strings from live feeds).
+  function resolveTarget(u, units, byId) {
+    if (!u || !u.target) return null;
+    const key = String(u.target);
+    if (byId && byId.has(key)) return byId.get(key);
+    const list = Array.isArray(units) ? units : [];
+    const exact = [];
+    const prefix = [];
+    const low = key.toLowerCase();
+    for (const cand of list) {
+      if (!cand || cand === u) continue;
+      const nm = String(cand.name || "");
+      if (nm === key) exact.push(cand);
+      else if (nm.toLowerCase().startsWith(low)) prefix.push(cand);
+    }
+    const pool = exact.length ? exact : prefix;
+    if (!pool.length) return null;
+    const alive = pool.filter((c) => !c.dead);
+    const cands = alive.length ? alive : pool;
+    const isScene = u.dirX != null;
+    let best = cands[0], bestD = Infinity;
+    for (const c of cands) {
+      const d = isScene
+        ? Math.hypot((+c.x || 0) - (+u.x || 0), (+c.z || 0) - (+u.z || 0))
+        : Math.hypot((+c.x || 0) - (+u.x || 0), (+c.y || 0) - (+u.y || 0));
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best;
+  }
+
+  function horizDist(a, b) {
+    return (a.dirX != null || b.dirX != null)
+      ? Math.hypot((+a.x || 0) - (+b.x || 0), (+a.z || 0) - (+b.z || 0))
+      : Math.hypot((+a.x || 0) - (+b.x || 0), (+a.y || 0) - (+b.y || 0));
+  }
+
+  function partyAnchor(units) {
+    const party = (Array.isArray(units) ? units : []).filter((u) => u && (u.kind === "agent" || u.kind === "party"));
+    if (!party.length) return null;
+    let sx = 0, sy = 0, sz = 0;
+    for (const p of party) { sx += +p.x || 0; sy += +p.y || 0; sz += +p.z || 0; }
+    const n = party.length;
+    return { x: sx / n, y: sy / n, z: sz / n, dirX: party[0].dirX };
+  }
+
+  function isHostileEngaged(u, units, byId, partyIds, partyTargets) {
+    if (!u || u.kind !== "hostile") return false;
+    if (+u.max_hp > 0 && +u.hp < +u.max_hp) return true;
+    if (u.cast || u.cast_info) return true;
+    const tgt = resolveTarget(u, units, byId);
+    if (tgt && partyIds.has(String(tgt.id))) return true;
+    if (partyTargets.has(String(u.id))) return true;
+    return false;
+  }
+
   // Pick the primary boss or engaged hostile for the top-centre Boss/Target frame:
-  // hostile with rank "boss" -> hostile with rank "elite" -> focused/targeted hostile -> any alive hostile.
+  // engaged boss > boss within 35 yd > engaged elite > tank's current hostile target > null (no idle far bosses).
   function pickBoss(units, selectedId) {
     const list = Array.isArray(units) ? units : [];
     const hostiles = list.filter((u) => u && u.kind === "hostile");
     if (!hostiles.length) return null;
-    const sel = list.find((u) => u && String(u.id) === String(selectedId || ""));
-    const tgtId = sel && sel.target ? String(sel.target) : "";
-    const byPref = (arr) => {
+    const byId = new Map(list.filter((u) => u && u.id != null).map((u) => [String(u.id), u]));
+    const party = list.filter((u) => u && (u.kind === "agent" || u.kind === "party"));
+    const partyIds = new Set(party.map((u) => String(u.id)));
+    const partyTargets = new Set();
+    for (const p of party) {
+      const t = resolveTarget(p, list, byId);
+      if (t) partyTargets.add(String(t.id));
+    }
+    const anchor = partyAnchor(list);
+    const dist = (u) => (anchor ? horizDist(u, anchor) : 0);
+
+    const engaged = new Set();
+    for (const h of hostiles) {
+      if (isHostileEngaged(h, list, byId, partyIds, partyTargets)) engaged.add(String(h.id));
+    }
+
+    const sel = selectedId ? byId.get(String(selectedId)) : null;
+    const selTgt = sel ? resolveTarget(sel, list, byId) : null;
+    const pickFrom = (arr) => {
       if (!arr.length) return null;
       const alive = arr.filter((u) => !u.dead);
       const pool = alive.length ? alive : arr;
-      if (selectedId) {
-        const s = pool.find((u) => String(u.id) === String(selectedId));
-        if (s) return s;
-      }
-      if (tgtId) {
-        const t = pool.find((u) => String(u.id) === tgtId);
-        if (t) return t;
-      }
+      if (sel && pool.some((u) => String(u.id) === String(sel.id))) return sel;
+      if (selTgt && pool.some((u) => String(u.id) === String(selTgt.id))) return selTgt;
+      pool.sort((a, b) => {
+        const fa = +a.max_hp > 0 ? +a.hp / +a.max_hp : 1;
+        const fb = +b.max_hp > 0 ? +b.hp / +b.max_hp : 1;
+        return (fa - fb) || (dist(a) - dist(b));
+      });
       return pool[0];
     };
+
     const bosses = hostiles.filter((u) => String(u.rank || "").toLowerCase() === "boss");
-    if (bosses.length) return byPref(bosses);
+    const engagedBosses = bosses.filter((u) => engaged.has(String(u.id)));
+    if (engagedBosses.length) return pickFrom(engagedBosses);
+
+    const nearBosses = bosses.filter((u) => !u.dead && dist(u) <= 35);
+    if (nearBosses.length) return pickFrom(nearBosses);
+
     const elites = hostiles.filter((u) => String(u.rank || "").toLowerCase() === "elite");
-    if (elites.length) return byPref(elites);
-    return byPref(hostiles);
+    const engagedElites = elites.filter((u) => !u.dead && engaged.has(String(u.id)) && dist(u) <= 45);
+    if (engagedElites.length) return pickFrom(engagedElites);
+
+    const tank = party.find((u) => roleKind(u.role, u.class) === "tank") || party.find((u) => u.kind === "agent") || party[0];
+    const tankTgt = tank ? resolveTarget(tank, list, byId) : null;
+    if (tankTgt && tankTgt.kind === "hostile") return tankTgt;
+
+    const engagedAny = hostiles.filter((u) => !u.dead && engaged.has(String(u.id)) && dist(u) <= 35);
+    if (engagedAny.length) return pickFrom(engagedAny);
+    return null;
+  }
+
+  // Compute auto-frame centroid & camera radius in scene coords over party + engaged/near hostiles (min radius ~25 yd).
+  function computeAutoFrame(sceneUnits, offsetFn) {
+    const list = Array.isArray(sceneUnits) ? sceneUnits : [];
+    const party = list.filter((u) => u && (u.kind === "agent" || u.kind === "party"));
+    if (!party.length) return null;
+    const byId = new Map(list.filter((u) => u && u.id != null).map((u) => [String(u.id), u]));
+    const partyIds = new Set(party.map((u) => String(u.id)));
+    const partyTargets = new Set();
+    for (const p of party) {
+      const t = resolveTarget(p, list, byId);
+      if (t) partyTargets.add(String(t.id));
+    }
+    const off = typeof offsetFn === "function" ? offsetFn : () => ({ x: 0, z: 0 });
+    let px = 0, py = 0, pz = 0;
+    for (const u of party) {
+      const o = off(u);
+      px += (+u.x || 0) + o.x;
+      py += (+u.y || 0);
+      pz += (+u.z || 0) + o.z;
+    }
+    px /= party.length; py /= party.length; pz /= party.length;
+
+    const framed = party.slice();
+    for (const u of list) {
+      if (!u || u.kind !== "hostile" || u.dead) continue;
+      const o = off(u);
+      const d = Math.hypot((+u.x || 0) + o.x - px, (+u.z || 0) + o.z - pz);
+      const eng = isHostileEngaged(u, list, byId, partyIds, partyTargets);
+      if ((eng && d <= 32) || d <= 18) framed.push(u);
+    }
+
+    let cx = 0, cy = 0, cz = 0;
+    for (const u of framed) {
+      const o = off(u);
+      cx += (+u.x || 0) + o.x;
+      cy += (+u.y || 0);
+      cz += (+u.z || 0) + o.z;
+    }
+    cx /= framed.length; cy /= framed.length; cz /= framed.length;
+
+    let maxD = 4;
+    for (const u of framed) {
+      const o = off(u);
+      const d = Math.hypot((+u.x || 0) + o.x - cx, (+u.z || 0) + o.z - cz);
+      if (d > maxD) maxD = d;
+    }
+    const radius = Math.max(25, Math.min(50, (maxD + 2.0) * 1.55 + 5));
+    return { focus: { x: cx, y: cy + 1.5, z: cz }, radius, count: framed.length };
+  }
+
+  function isBeastName(name) {
+    return /\b(worg|wolf|wolves|hound|dog|bat|spider|bear|rat|boar|cat|tiger|lion|panther|scorpid|crab|crocolisk|raptor|hyena|crawler|stag)\b/i.test(String(name || ""));
   }
 
   // Unique deduplication key for combat events across consecutive frames.
@@ -675,7 +813,9 @@
   }
 
   // Extract navmesh boundary edges (edges used by exactly 1 triangle across all walkable tiles) in scene coords.
-  function extractBoundaryEdges(tiles) {
+  // Drops tiny navmesh noise edges shorter than minLen (default 0.8 yd).
+  function extractBoundaryEdges(tiles, minLen) {
+    const minL = minLen == null ? 0.8 : Math.max(0, +minLen || 0);
     const edgeMap = new Map();
     const posKey = (x, y, z) => Math.round(x * 20) + "," + Math.round(y * 20) + "," + Math.round(z * 20);
     for (const t of Array.isArray(tiles) ? tiles : []) {
@@ -701,7 +841,9 @@
     }
     const out = [];
     for (const e of edgeMap.values()) {
-      if (e.count === 1) out.push({ x0: e.x0, y0: e.y0, z0: e.z0, x1: e.x1, y1: e.y1, z1: e.z1 });
+      if (e.count === 1 && Math.hypot(e.x1 - e.x0, e.z1 - e.z0) >= minL) {
+        out.push({ x0: e.x0, y0: e.y0, z0: e.z0, x1: e.x1, y1: e.y1, z1: e.z1 });
+      }
     }
     return out;
   }
@@ -745,7 +887,7 @@
         const cur = activeByCaster.get(id);
         if (cast) {
           const tgtId = cast.target || (u.target ? String(u.target) : "");
-          const tgt = tgtId ? byId.get(tgtId) : null;
+          const tgt = tgtId ? resolveTarget(Object.assign({}, u, { target: tgtId }), units, byId) : null;
           const tgtName = tgt ? cleanText(tgt.name || "?", 24) : (tgtId ? cleanText(tgtId, 24) : "");
           if (!cur || cur.spell !== cast.name) {
             if (cur && cur.state === "casting") { cur.state = "done"; cur.updatedMs = now; }
@@ -1233,7 +1375,7 @@
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS,
-    pickBoss, eventKey, formatEventText, createEventStore, filterEvents, extractBoundaryEdges, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, eventKey, formatEventText, createEventStore, filterEvents, extractBoundaryEdges, createCastTimeline, buildFightRecap,
     normalizeMeters, createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;
 })(typeof self !== "undefined" ? self : this);

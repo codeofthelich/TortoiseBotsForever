@@ -7,12 +7,13 @@
 import * as THREE from "./three.module.min.js";
 import { GLTFLoader } from "./GLTFLoader.js";
 import { clone as cloneSkeleton } from "./SkeletonUtils.js";
+import { mergeGeometries } from "./BufferGeometryUtils.js";
 
 const Core = window.View3DCore;
 const Overlay = window.View3DOverlay;
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 2000; // the live poll: the dashboard answers from its own cache, this is its read rate
-const FOLLOW_RADIUS = 9, FOLLOW_PHI = 0.95, OVERLOOK_RADIUS = 45, OVERLOOK_PHI = 0.7, TOP_PHI = 0.06;
+const FOLLOW_RADIUS = 9, FOLLOW_PHI = 0.95, OVERLOOK_RADIUS = 30, OVERLOOK_PHI = 0.7, TOP_PHI = 0.06;
 
 const wantLayoutInit = new URLSearchParams(location.search).get("layout") || "";
 const state = {
@@ -24,7 +25,7 @@ const state = {
   hover: "", index: null, indexMap: null, navTiles: new Map(), navWalls: [], terrain: new Map(), terrainLoading: new Set(), terrainMissing: new Set(),
   placements: new Map(), placementLoading: new Set(), placementMissing: new Set(), placed: new Map(), models: new Map(),
   cutGroups: [],
-  keys: new Set(), navmeshGone: false, faded: new Map(), lastZoom: 0,
+  keys: new Set(), navmeshGone: false, assetsGone: false, faded: new Map(), lastZoom: 0,
   demoLayout: wantLayoutInit === "dungeon" ? "dungeon" : "arena",
   demoFeed: Core.createDemoFeed({ layout: wantLayoutInit === "dungeon" ? "dungeon" : "arena" }), demoSimSec: 9.5, lastDemoEmit: 0,
 };
@@ -241,8 +242,8 @@ window.addEventListener("blur", () => state.keys.clear());
 
 // ---------------------------------------------------------------- tiles & extruded dungeon walls
 
-const heightLow = new THREE.Color(0x1b2438), heightMid = new THREE.Color(0x2d3a54), heightHigh = new THREE.Color(0x6b604e);
-const slopeWarm = new THREE.Color(0x8a724a);
+const heightLow = new THREE.Color(0x25334e), heightMid = new THREE.Color(0x3a4b6c), heightHigh = new THREE.Color(0x7c715b);
+const slopeWarm = new THREE.Color(0x9a7f52);
 
 let floorContourTexture = null;
 function floorContourMap() {
@@ -277,11 +278,11 @@ function wallGradientMap() {
   c.width = 16; c.height = 128;
   const g = c.getContext("2d");
   const grad = g.createLinearGradient(0, 128, 0, 0); // uv.y=0 at bottom -> 1 at top
-  grad.addColorStop(0.0, "rgba(18, 22, 38, 0.96)");
-  grad.addColorStop(0.28, "rgba(34, 42, 68, 0.90)");
-  grad.addColorStop(0.72, "rgba(56, 66, 98, 0.72)");
-  grad.addColorStop(0.92, "rgba(180, 152, 92, 0.48)");
-  grad.addColorStop(1.0, "rgba(74, 86, 122, 0.16)");
+  grad.addColorStop(0.0, "rgba(28, 36, 58, 0.78)");
+  grad.addColorStop(0.32, "rgba(44, 56, 86, 0.62)");
+  grad.addColorStop(0.75, "rgba(66, 82, 120, 0.34)");
+  grad.addColorStop(0.92, "rgba(210, 178, 108, 0.28)");
+  grad.addColorStop(1.0, "rgba(84, 98, 136, 0.04)");
   g.fillStyle = grad;
   g.fillRect(0, 0, 16, 128);
   wallGradientTexture = new THREE.CanvasTexture(c);
@@ -325,13 +326,15 @@ function buildNavWalls(edges) {
     if (!arr) { arr = []; chunks.set(key, arr); }
     arr.push(e);
   }
-  const WALL_H = 3.5;
+  const WALL_H = 2.0;
   const tex = wallGradientMap();
   for (const [key, list] of chunks) {
     const pos = new Float32Array(list.length * 18);
     const uv = new Float32Array(list.length * 12);
-    let pi = 0, ui = 0;
+    let pi = 0, ui = 0, sx = 0, sz = 0;
     for (const e of list) {
+      sx += (e.x0 + e.x1) * 0.5;
+      sz += (e.z0 + e.z1) * 0.5;
       const y0Top = e.y0 + WALL_H, y1Top = e.y1 + WALL_H;
       pos[pi++] = e.x0; pos[pi++] = e.y0; pos[pi++] = e.z0;
       pos[pi++] = e.x1; pos[pi++] = e.y1; pos[pi++] = e.z1;
@@ -351,12 +354,14 @@ function buildNavWalls(edges) {
     geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     geo.computeVertexNormals();
     const mat = new THREE.MeshStandardMaterial({
-      map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.08,
+      map: tex, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.08,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = "wall " + key;
     mesh.userData.wmo = true;
     mesh.userData.navWall = true;
+    mesh.userData.cx = sx / list.length;
+    mesh.userData.cz = sz / list.length;
     mesh.renderOrder = 1;
     state.navWalls.push(mesh);
     wallGroup.add(mesh);
@@ -492,8 +497,14 @@ async function loadScene(focus) {
 const gltfLoader = new GLTFLoader(); // one manager for every file: the loader is stateless and safe to share
 
 function loadGLTF(url) {
+  if (state.assetsGone) return Promise.reject(new Error("assets unavailable"));
   return new Promise((resolve, reject) => {
-    gltfLoader.load(url, resolve, undefined, reject);
+    gltfLoader.load(url, resolve, undefined, (err) => {
+      if (err && ((err.response && err.response.status === 503) || String(err).includes("503"))) {
+        state.assetsGone = true;
+      }
+      reject(err);
+    });
   });
 }
 
@@ -535,7 +546,7 @@ function clearScene3D() {
 // loadScene3D asks for the map's index.json once. A map with no export (404) simply keeps the navmesh; a dashboard
 // started without --scene3d-dir (503) keeps it too and says why once.
 async function loadScene3D(map) {
-  if (map == null || state.indexMap === map) return;
+  if (map == null || state.indexMap === map || state.assetsGone) return;
   clearScene3D();
   state.indexMap = map;
   try {
@@ -545,7 +556,8 @@ async function loadScene3D(map) {
     refreshScene3D();
   } catch (err) {
     if (state.indexMap !== map) return;
-    if (err && err.status !== 404) setStatus("Scene art: " + String(err.message || err), true);
+    if (err && err.status === 503) state.assetsGone = true;
+    else if (err && err.status !== 404) setStatus("Scene art: " + String(err.message || err), true);
   }
 }
 
@@ -733,15 +745,31 @@ function restoreAllFades() {
   for (const mesh of [...state.faded.keys()]) restoreFade(mesh);
 }
 
+const scratchDir = new THREE.Vector3();
+const scratchN = new THREE.Vector3();
+const scratchNorth = new THREE.Vector3();
+const scratchEast = new THREE.Vector3();
+const scratchDir2 = new THREE.Vector3();
+
 function fadeOccluders(now) {
   if (now < nextOcclusion) return;
   nextOcclusion = now + 150;
+  // Cull navmesh walls > 60 yd from focus and soften near-focus walls so units stay legible.
+  const showWalls = state.terrain.size === 0 && !(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
+  for (const w of state.navWalls) {
+    if (!showWalls) { w.visible = false; continue; }
+    const d = Math.hypot(w.userData.cx - state.focus.x, w.userData.cz - state.focus.z);
+    w.visible = d <= 60;
+    if (w.visible && !state.faded.has(w)) {
+      w.material.opacity = d < 16 ? 0.52 : 0.78;
+    }
+  }
   if (state.camera === "free") return;
   const from = camera.position, to = cam.target;
-  const dir = to.clone().sub(from);
-  const dist = dir.length();
+  scratchDir.subVectors(to, from);
+  const dist = scratchDir.length();
   if (dist < 1) return;
-  occluderRay.set(from, dir.normalize());
+  occluderRay.set(from, scratchDir.divideScalar(dist));
   occluderRay.far = dist;
   const hit = new Set();
   for (const h of occluderRay.intersectObjects([propGroup, wallGroup], true)) {
@@ -786,6 +814,119 @@ const NAVY = "#0b0c16", NAVY_SOFT = "rgba(7,9,19,0.88)", GOLD = "#e8c46a", GOLD_
 // The body every token gets when its unit has no mini: a neutral capsule at a small creature's height. It is
 // depth-tested like a unit, so a wall hides the body while the faint hidden ring still marks it.
 const bodyGeo = new THREE.CapsuleGeometry(0.48, 1.35, 4, 12);
+
+// Low-poly tabletop miniature kit (merged static geometries + shared materials for 60+ fps, 1 unit = 1 yard, +X forward).
+let miniKit = null;
+const TMP_MAT4 = new THREE.Matrix4();
+const TMP_POS = new THREE.Vector3();
+const TMP_EULER = new THREE.Euler();
+const TMP_QUAT = new THREE.Quaternion();
+const TMP_SCALE = new THREE.Vector3();
+
+function bakePart(geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  if (g.attributes.uv) g.deleteAttribute("uv");
+  TMP_POS.set(x, y, z);
+  TMP_EULER.set(rx, ry, rz);
+  TMP_QUAT.setFromEuler(TMP_EULER);
+  TMP_SCALE.set(sx, sy, sz);
+  TMP_MAT4.compose(TMP_POS, TMP_QUAT, TMP_SCALE);
+  g.applyMatrix4(TMP_MAT4);
+  geo.dispose();
+  return g;
+}
+
+function buildMiniKit() {
+  if (miniKit) return miniKit;
+  const baseGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.60, 0.72, 0.14, 16), 0, 0.07, 0),
+    bakePart(new THREE.CylinderGeometry(0.48, 0.56, 0.06, 16), 0, 0.17, 0),
+  ], false);
+
+  const humanoidGeo = mergeGeometries([
+    // Boots / legs
+    bakePart(new THREE.CylinderGeometry(0.14, 0.16, 0.56, 7), 0.02, 0.44, -0.18),
+    bakePart(new THREE.CylinderGeometry(0.14, 0.16, 0.56, 7), 0.02, 0.44, 0.18),
+    // Torso / tunic + chestplate
+    bakePart(new THREE.CylinderGeometry(0.32, 0.25, 0.72, 8), 0, 1.04, 0),
+    bakePart(new THREE.BoxGeometry(0.36, 0.36, 0.54), 0.04, 1.24, 0),
+    // Pauldrons / shoulders
+    bakePart(new THREE.IcosahedronGeometry(0.20, 0), 0.02, 1.40, -0.36, 0, 0, 0, 1.05, 0.85, 1.05),
+    bakePart(new THREE.IcosahedronGeometry(0.20, 0), 0.02, 1.40, 0.36, 0, 0, 0, 1.05, 0.85, 1.05),
+    // Arms angled slightly forward (+X)
+    bakePart(new THREE.CylinderGeometry(0.10, 0.09, 0.48, 6), 0.16, 1.15, -0.38, 0.2, 0, 0.55),
+    bakePart(new THREE.CylinderGeometry(0.10, 0.09, 0.48, 6), 0.16, 1.15, 0.38, -0.2, 0, 0.55),
+    // Head + forward brow/visor (makes facing unmistakable)
+    bakePart(new THREE.IcosahedronGeometry(0.25, 1), 0.02, 1.66, 0),
+    bakePart(new THREE.BoxGeometry(0.18, 0.10, 0.24), 0.21, 1.66, 0),
+  ], false);
+
+  const beastGeo = mergeGeometries([
+    // Barrel torso + chest ruff
+    bakePart(new THREE.BoxGeometry(1.12, 0.46, 0.52), -0.02, 0.72, 0),
+    bakePart(new THREE.IcosahedronGeometry(0.32, 0), 0.36, 0.80, 0, 0, 0, 0, 1.0, 0.92, 0.95),
+    // Head + pointed snout + twin ears pointing +X
+    bakePart(new THREE.BoxGeometry(0.42, 0.34, 0.36), 0.66, 0.96, 0),
+    bakePart(new THREE.ConeGeometry(0.16, 0.40, 6), 0.98, 0.92, 0, 0, 0, -Math.PI / 2),
+    bakePart(new THREE.ConeGeometry(0.08, 0.22, 4), 0.64, 1.20, -0.13, -0.15, 0, -0.25),
+    bakePart(new THREE.ConeGeometry(0.08, 0.22, 4), 0.64, 1.20, 0.13, 0.15, 0, -0.25),
+    // Four sturdy legs
+    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), 0.34, 0.38, -0.22),
+    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), 0.34, 0.38, 0.22),
+    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), -0.40, 0.38, -0.22),
+    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), -0.40, 0.38, 0.22),
+    // Tail
+    bakePart(new THREE.ConeGeometry(0.09, 0.52, 5), -0.74, 0.88, 0, 0, 0, 1.05),
+  ], false);
+
+  const propShieldSwordGeo = mergeGeometries([
+    // Kite/heater shield on left arm (-Z) facing forward-left
+    bakePart(new THREE.BoxGeometry(0.12, 0.72, 0.52), 0.32, 1.08, -0.48, 0, 0.32, 0),
+    bakePart(new THREE.ConeGeometry(0.14, 0.10, 6), 0.40, 1.12, -0.50, 0, 0, -Math.PI / 2),
+    // Broadsword on right hand (+Z)
+    bakePart(new THREE.BoxGeometry(0.10, 0.86, 0.08), 0.38, 1.38, 0.46, 0, 0, -0.55),
+    bakePart(new THREE.BoxGeometry(0.08, 0.08, 0.32), 0.24, 1.06, 0.46, 0, 0, -0.55),
+  ], false);
+
+  const propStaffGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.045, 0.045, 1.88, 6), 0.36, 1.12, 0.44, 0, 0, -0.16),
+    bakePart(new THREE.OctahedronGeometry(0.17, 0), 0.52, 2.08, 0.44),
+  ], false);
+
+  const propBowGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.035, 0.035, 0.96, 6), 0.44, 1.24, -0.42, 0, 0, -0.22),
+    bakePart(new THREE.BoxGeometry(0.70, 0.04, 0.04), 0.46, 1.24, -0.32),
+  ], false);
+
+  const propBladesGeo = mergeGeometries([
+    bakePart(new THREE.ConeGeometry(0.08, 0.62, 4), 0.42, 1.24, -0.44, 0, 0, -0.95),
+    bakePart(new THREE.ConeGeometry(0.08, 0.62, 4), 0.42, 1.24, 0.44, 0, 0, -0.95),
+  ], false);
+
+  const propAxeGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.045, 0.045, 1.05, 6), 0.34, 1.20, 0.46, 0, 0, -0.48),
+    bakePart(new THREE.BoxGeometry(0.28, 0.34, 0.08), 0.54, 1.56, 0.46, 0, 0, -0.48),
+  ], false);
+
+  miniKit = {
+    baseGeo, humanoidGeo, beastGeo,
+    propShieldSwordGeo, propStaffGeo, propBowGeo, propBladesGeo, propAxeGeo,
+    baseMats: {
+      tank: new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.35, roughness: 0.45, metalness: 0.35 }),
+      heal: new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x15803d, emissiveIntensity: 0.35, roughness: 0.45, metalness: 0.35 }),
+      dps: new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xc2410c, emissiveIntensity: 0.32, roughness: 0.45, metalness: 0.35 }),
+      hostile: new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.32, roughness: 0.50, metalness: 0.25 }),
+      boss: new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0x991b1b, emissiveIntensity: 0.45, roughness: 0.38, metalness: 0.55 }),
+      neutral: new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.65, metalness: 0.15 }),
+    },
+    propMats: {
+      steel: new THREE.MeshStandardMaterial({ color: 0xd8dee9, emissive: 0x475569, emissiveIntensity: 0.18, roughness: 0.35, metalness: 0.65 }),
+      arcane: new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.42, roughness: 0.35, metalness: 0.45 }),
+      wood: new THREE.MeshStandardMaterial({ color: 0xb47b44, emissive: 0x451a03, emissiveIntensity: 0.12, roughness: 0.65, metalness: 0.1 }),
+    },
+  };
+  return miniKit;
+}
 
 let shadowTexture = null;
 
@@ -935,11 +1076,11 @@ function drawRingDecal(rec, m, now) {
   const color = m.dead ? "#6f6857" : Core.unitClassColor(m.kind, m.class);
   // The notch points where the unit faces on the floor: the facing direction projected on the floor plane, measured
   // from the north tangent. Canvas up is north, canvas right is east.
-  const north = new THREE.Vector3(1, 0, 0).projectOnPlane(p.normal);
-  if (north.lengthSq() < 1e-6) north.set(0, 0, 1); else north.normalize();
-  const east = new THREE.Vector3().crossVectors(north, p.normal).normalize();
-  const dir = new THREE.Vector3(m.dirX, 0, m.dirZ).projectOnPlane(p.normal);
-  const notch = dir.lengthSq() > 1e-6 ? Math.atan2(dir.dot(east), dir.dot(north)) : 0;
+  scratchNorth.set(1, 0, 0).projectOnPlane(p.normal);
+  if (scratchNorth.lengthSq() < 1e-6) scratchNorth.set(0, 0, 1); else scratchNorth.normalize();
+  scratchEast.crossVectors(scratchNorth, p.normal).normalize();
+  scratchDir2.set(m.dirX, 0, m.dirZ).projectOnPlane(p.normal);
+  const notch = scratchDir2.lengthSq() > 1e-6 ? Math.atan2(scratchDir2.dot(scratchEast), scratchDir2.dot(scratchNorth)) : 0;
   if (p.hp >= 0 && Math.abs(p.hp - hp) < 0.01 && Math.abs(p.pw - pw) < 0.02 && Math.abs(p.cast - cast) < 0.01 &&
       p.role === role && p.sel === sel && p.dead === !!m.dead && Math.abs(p.notch - notch) < 0.04 && p.color === color &&
       Math.abs(p.boost - boost) < 0.05) {
@@ -1013,19 +1154,27 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const floorBasis = new THREE.Matrix4();
 const floorOrigin = new THREE.Vector3();
 const floorDir = new THREE.Vector3(0, -1, 0);
+const scratchFloorNorm = new THREE.Vector3();
+const floorHits = [];
 
-function floorAt(x, y, z) {
+function floorAt(x, y, z, outPoint, outNormal) {
   floorOrigin.set(x, y + 0.9, z);
   floorRay.set(floorOrigin, floorDir);
   floorRay.far = 8;
-  const hits = floorRay.intersectObjects([terrainGroup, propGroup, tileGroup], true);
-  for (const h of hits) {
+  floorHits.length = 0;
+  floorRay.intersectObjects([terrainGroup, propGroup, tileGroup], true, floorHits);
+  for (let i = 0; i < floorHits.length; i++) {
+    const h = floorHits[i];
     if (!h.object.visible) continue;
-    const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : WORLD_UP.clone();
-    if (n.y < 0.25) continue;
-    return { point: h.point.clone(), normal: n.normalize() };
+    if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+    else scratchFloorNorm.copy(WORLD_UP);
+    if (scratchFloorNorm.y < 0.25) continue;
+    outPoint.copy(h.point);
+    outNormal.copy(scratchFloorNorm).normalize();
+    return;
   }
-  return { point: new THREE.Vector3(x, y + 0.02, z), normal: WORLD_UP.clone() };
+  outPoint.set(x, y + 0.02, z);
+  outNormal.copy(WORLD_UP);
 }
 
 // Ground snap for units with z_approx: true (server sent party lead's Z). Raycast down from (x, y+8, z) onto
@@ -1037,15 +1186,19 @@ function snapUnitY(m) {
   floorOrigin.set(m.x, m.y + 8, m.z);
   floorRay.set(floorOrigin, floorDir);
   floorRay.far = 32;
-  const hits = floorRay.intersectObjects(tileGroup.children, true);
+  floorHits.length = 0;
+  floorRay.intersectObjects(tileGroup.children, true, floorHits);
   let bestY = m.y, bestDist = Infinity;
-  for (const h of hits) {
-    const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : WORLD_UP;
-    if (n.y < 0.25) continue;
+  for (let i = 0; i < floorHits.length; i++) {
+    const h = floorHits[i];
+    if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+    else scratchFloorNorm.copy(WORLD_UP);
+    if (scratchFloorNorm.y < 0.25) continue;
     const d = Math.abs(h.point.y - m.y);
     if (d < bestDist) { bestDist = d; bestY = h.point.y; }
   }
-  zSnapCache.set(m.id, { x: m.x, z: m.z, y: bestY });
+  if (c) { c.x = m.x; c.z = m.z; c.y = bestY; }
+  else zSnapCache.set(m.id, { x: m.x, z: m.z, y: bestY });
   return bestY;
 }
 
@@ -1054,20 +1207,23 @@ function snapUnitY(m) {
 function placeRing(rec, m, now) {
   const p = rec.ring;
   const ox = m.x + rec.vis.x, oz = m.z + rec.vis.z;
-  const moved = !rec.floorRef || Math.abs(ox - rec.floorRef.x) + Math.abs(oz - rec.floorRef.z) > 0.15;
+  const moved = !rec.floorRefValid || Math.abs(ox - rec.floorRefX) + Math.abs(oz - rec.floorRefZ) > 0.15;
   if (now >= (rec.nextFloor || 0) && (moved || now >= (rec.lastFloor || 0) + 1000)) {
     rec.nextFloor = now + 300;
     rec.lastFloor = now;
-    rec.floorRef = { x: ox, z: oz };
-    p.floor = floorAt(ox, m.y, oz);
+    rec.floorRefValid = true;
+    rec.floorRefX = ox;
+    rec.floorRefZ = oz;
+    if (!p.floor) p.floor = { point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0) };
+    floorAt(ox, m.y, oz, p.floor.point, p.floor.normal);
     p.normal.copy(p.floor.normal);
   }
   const fl = p.floor;
   if (!fl) return;
-  const north = new THREE.Vector3(1, 0, 0).projectOnPlane(fl.normal);
-  if (north.lengthSq() < 1e-6) north.set(0, 0, 1); else north.normalize();
-  const east = new THREE.Vector3().crossVectors(north, fl.normal).normalize();
-  floorBasis.makeBasis(east, north, fl.normal);
+  scratchNorth.set(1, 0, 0).projectOnPlane(fl.normal);
+  if (scratchNorth.lengthSq() < 1e-6) scratchNorth.set(0, 0, 1); else scratchNorth.normalize();
+  scratchEast.crossVectors(scratchNorth, fl.normal).normalize();
+  floorBasis.makeBasis(scratchEast, scratchNorth, fl.normal);
   p.group.position.copy(fl.point).addScaledVector(fl.normal, 0.06);
   p.group.quaternion.setFromRotationMatrix(floorBasis);
   const s = p.radius * 2.55;
@@ -1080,11 +1236,11 @@ function placeRing(rec, m, now) {
 // A unit is fully hidden when both its body centre and its head are behind geometry; a faded wall does not count.
 function blockedFromCamera(target) {
   const origin = camera.position;
-  const dir = target.clone().sub(origin);
-  const dist = dir.length();
+  scratchDir.subVectors(target, origin);
+  const dist = scratchDir.length();
   if (dist < 0.6) return false;
-  dir.divideScalar(dist);
-  viewRay.set(origin, dir);
+  scratchDir.divideScalar(dist);
+  viewRay.set(origin, scratchDir);
   viewRay.far = dist - 0.35;
   const hits = viewRay.intersectObjects([terrainGroup, propGroup, wallGroup], true);
   for (const h of hits) {
@@ -1094,12 +1250,14 @@ function blockedFromCamera(target) {
   return false;
 }
 
+const occCentre = new THREE.Vector3();
+const occHead = new THREE.Vector3();
 function hiddenFromCamera(rec, m) {
   const hx = m.x + rec.vis.x, hz = m.z + rec.vis.z;
   const top = Math.max(rec.top, rec.height || 0);
-  const centre = new THREE.Vector3(hx, m.y + Math.min(1.4, Math.max(0.6, top * 0.5)), hz);
-  const head = new THREE.Vector3(hx, m.y + top * 0.9, hz);
-  return blockedFromCamera(centre) && blockedFromCamera(head);
+  occCentre.set(hx, m.y + Math.min(1.4, Math.max(0.6, top * 0.5)), hz);
+  occHead.set(hx, m.y + top * 0.9, hz);
+  return blockedFromCamera(occCentre) && blockedFromCamera(occHead);
 }
 
 // updateRings refreshes the decals: the style draw at 10 Hz (the cast marker moves even without a new frame), the
@@ -1239,13 +1397,15 @@ function orbMap() {
   return orbTex;
 }
 
+let iconFailCount = 0;
 function framedIconTexture(id, onLoad) {
-  if (!(id > 0) || state.mode === "demo") return fallbackIconFrame();
+  if (!(id > 0) || state.mode === "demo" || state.assetsGone) return fallbackIconFrame();
   const have = framedIcons.get(id);
   if (have) return have;
   if (iconPending.has(id)) return fallbackIconFrame();
   iconPending.add(id);
   textureLoader.load(Core.iconURL(state.map, id), (tex) => {
+    iconFailCount = 0;
     const c = document.createElement("canvas");
     c.width = c.height = 128;
     const g = c.getContext("2d");
@@ -1266,6 +1426,7 @@ function framedIconTexture(id, onLoad) {
   }, undefined, () => {
     framedIcons.set(id, fallbackIconFrame());
     iconPending.delete(id);
+    if (!state.index && ++iconFailCount >= 3) state.assetsGone = true;
   });
   return fallbackIconFrame();
 }
@@ -1301,21 +1462,21 @@ function roleGlyphTex(role) {
   return tex;
 }
 
-const crownRingGeo = new THREE.TorusGeometry(0.75, 0.08, 8, 24);
-const crownSpikeGeo = new THREE.ConeGeometry(0.14, 0.42, 4);
+const crownRingGeo = new THREE.TorusGeometry(0.42, 0.055, 8, 20);
+const crownSpikeGeo = new THREE.ConeGeometry(0.09, 0.28, 4);
 const crownGoldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0x7c2d12, emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.6 });
 const crownRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.55, roughness: 0.4, metalness: 0.3 });
 
 function makeBossCrown(topY) {
   const crown = new THREE.Group();
-  crown.position.y = topY + 0.32;
+  crown.position.y = topY + 0.18;
   const ring = new THREE.Mesh(crownRingGeo, crownGoldMat);
   ring.rotation.x = Math.PI / 2;
   crown.add(ring);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const sp = new THREE.Mesh(crownSpikeGeo, i % 2 === 0 ? crownGoldMat : crownRedMat);
-    sp.position.set(Math.cos(a) * 0.75, 0.22, Math.sin(a) * 0.75);
+    sp.position.set(Math.cos(a) * 0.42, 0.15, Math.sin(a) * 0.42);
     crown.add(sp);
   }
   return crown;
@@ -1338,8 +1499,9 @@ function drawNameplate(rec, m, nowEpoch) {
   g.clearRect(0, 0, W, H);
   const isBoss = m.rank === "boss";
   const nameCol = isBoss ? "#ffd257" : (m.kind === "hostile" ? "#ff7b72" : Core.classColor(m.class, m.kind));
-  const title = (isBoss ? "★ " : "") + Core.cleanText(m.name, 20);
-  g.font = (isBoss ? "800 26px " : "700 22px ") + getComputedStyle(document.body).fontFamily;
+  const title = (isBoss ? "★ " : "") + Core.cleanText(m.name, 22);
+  const namePx = isBoss ? (title.length > 16 ? 19 : 23) : (title.length > 14 ? 19 : 22);
+  g.font = (isBoss ? "800 " : "700 ") + namePx + "px " + getComputedStyle(document.body).fontFamily;
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.lineWidth = 6;
@@ -1384,16 +1546,30 @@ function drawNameplate(rec, m, nowEpoch) {
   np.tex.needsUpdate = true;
 }
 
+function miniPropSpec(m, kit) {
+  if (m.kind === "neutral") return null;
+  if (m.kind === "hostile") return { geo: kit.propAxeGeo, mat: kit.propMats.steel };
+  const cls = String(m.class || "").toUpperCase();
+  if (m.role_kind === "tank" || cls === "WARRIOR") return { geo: kit.propShieldSwordGeo, mat: kit.propMats.steel };
+  if (m.role_kind === "heal" || cls === "PRIEST" || cls === "DRUID" || cls === "MAGE" || cls === "WARLOCK" || cls === "SHAMAN") {
+    return { geo: kit.propStaffGeo, mat: kit.propMats.arcane };
+  }
+  if (cls === "HUNTER") return { geo: kit.propBowGeo, mat: kit.propMats.wood };
+  return { geo: kit.propBladesGeo, mat: kit.propMats.steel };
+}
+
 function makeMarker(m) {
   const group = new THREE.Group();
   group.userData.uid = m.id;
   const isBoss = m.rank === "boss";
   const isElite = m.rank === "elite";
-  const scale = isBoss ? 1.6 : (isElite ? 1.18 : 1.0);
+  const isParty = m.kind === "agent" || m.kind === "party";
+  const isBeast = m.kind === "hostile" && Core.isBeastName(m.name);
+  const scale = isBoss ? 1.55 : (isElite ? 1.18 : 1.0);
   // The ring is a ground decal in the marker group, not a child of the unit: it lies in the floor plane, which the
   // model does not share. The floor ray, the normal and the hidden test live on the ring record.
   const ring = makeRingDecal();
-  ring.radius = Core.ringRadius(1.1 * scale);
+  ring.radius = Core.ringRadius(1.15 * scale);
   markerGroup.add(ring.group);
   // Glowing cast disc on the floor under the caster while casting.
   const castDisc = new THREE.Mesh(
@@ -1406,30 +1582,68 @@ function makeMarker(m) {
   castDisc.renderOrder = 3;
   castDisc.visible = false;
   markerGroup.add(castDisc);
-  // Silhouette body: vibrant class colour for party, deep crimson red for hostiles/boss, subtle emissive for readability.
+
+  // Soft additive party glow under friendly miniatures so the squad pops cleanly off dark dungeon tiles.
+  let partyGlow = null;
+  if (isParty) {
+    const classHex = Core.classColor(m.class, m.kind);
+    partyGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({
+        map: glowMap(), color: classHex, transparent: true, opacity: m.kind === "agent" ? 0.52 : 0.40,
+        depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      }),
+    );
+    partyGlow.rotation.x = -Math.PI / 2;
+    partyGlow.position.y = 0.04;
+    partyGlow.scale.setScalar(2.9 * scale);
+    partyGlow.renderOrder = 1;
+    group.add(partyGlow);
+  }
+
+  // Procedural low-poly tabletop miniature: role/hostile base disc + class/faction body + beast/class weapon silhouette.
+  const kit = buildMiniKit();
+  const fig = new THREE.Group();
+  fig.scale.setScalar(scale);
+
+  const baseKey = isBoss ? "boss" : (m.kind === "hostile" ? "hostile" : (isParty ? (m.role_kind === "tank" || m.role_kind === "heal" ? m.role_kind : "dps") : "neutral"));
+  const baseDisc = new THREE.Mesh(kit.baseGeo, kit.baseMats[baseKey]);
+  baseDisc.castShadow = true;
+  baseDisc.receiveShadow = true;
+  fig.add(baseDisc);
+
   const bodyBase = m.kind === "hostile"
-    ? (isBoss ? "#991b1b" : "#c8282c")
-    : (m.kind === "neutral" ? "#64748b" : Core.mixHex(Core.classColor(m.class, m.kind), "#ffffff", 0.08));
-  const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({
+    ? (isBoss ? "#a82424" : (isBeast ? "#9e3b2e" : "#c83232"))
+    : (m.kind === "neutral" ? "#64748b" : Core.mixHex(Core.classColor(m.class, m.kind), "#ffffff", 0.14));
+  const body = new THREE.Mesh(isBeast ? kit.beastGeo : kit.humanoidGeo, new THREE.MeshStandardMaterial({
     color: bodyBase,
     emissive: m.kind === "neutral" ? "#000000" : bodyBase,
-    emissiveIntensity: m.kind === "hostile" ? 0.22 : 0.16,
-    roughness: isBoss ? 0.45 : 0.72,
-    metalness: isBoss ? 0.25 : 0.05,
+    emissiveIntensity: isParty ? 0.24 : (m.kind === "hostile" ? 0.20 : 0.05),
+    roughness: isBoss ? 0.42 : 0.65,
+    metalness: isBoss ? 0.28 : 0.08,
   }));
-  body.scale.setScalar(scale);
-  body.position.y = 1.155 * scale;
   body.castShadow = true;
   body.receiveShadow = true;
+  fig.add(body);
+
+  let propMesh = null;
+  if (!isBeast) {
+    const spec = miniPropSpec(m, kit);
+    if (spec) {
+      propMesh = new THREE.Mesh(spec.geo, spec.mat);
+      propMesh.castShadow = true;
+      fig.add(propMesh);
+    }
+  }
 
   let crown = null;
   if (isBoss) {
-    crown = makeBossCrown(TOKEN.top * scale);
-    group.add(crown);
+    crown = makeBossCrown(isBeast ? 1.28 : 1.72);
+    fig.add(crown);
   }
 
   let roleSprite = null;
-  if (m.kind === "agent" || m.kind === "party") {
+  if (isParty) {
     roleSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: roleGlyphTex(m.role_kind), transparent: true, depthTest: false }));
     roleSprite.renderOrder = 8;
     group.add(roleSprite);
@@ -1446,15 +1660,16 @@ function makeMarker(m) {
   plateSprite.visible = false;
   const plate = { sprite: plateSprite, canvas: npCanvas, ctx: npCanvas.getContext("2d"), tex: npTex, key: "" };
 
+  const unitTop = (isBeast ? 1.45 : TOKEN.top) * scale;
   const label = new THREE.Sprite(labelMaterial(m.name, GOLD_LIGHT));
   label.scale.set(4.2, 0.63, 1);
-  label.position.y = TOKEN.top * scale + 1.55;
+  label.position.y = unitTop + 1.55;
   label.renderOrder = 5;
   label.visible = false;
   // The cast icon floats next to the head in world space and is depth-tested, so a wall hides it with the unit.
   const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: fallbackIconFrame(), transparent: true }));
   icon.scale.set(0.8, 0.8, 1);
-  icon.position.set(0.9, TOKEN.top * scale + 0.55, 0);
+  icon.position.set(0.9, unitTop + 0.55, 0);
   icon.renderOrder = 6;
   icon.visible = false;
   // Skull marker shown above a dead unit.
@@ -1463,15 +1678,16 @@ function makeMarker(m) {
   skull.position.set(0, 1.8, 0);
   skull.renderOrder = 10;
   skull.visible = false;
-  group.add(body, icon, label, skull, plateSprite);
+  group.add(fig, icon, label, skull, plateSprite);
   markerGroup.add(group);
-  const top = TOKEN.top * scale;
   const rec = {
-    group, ring, castDisc, body, crown, roleSprite, plate, icon, label, skull, scale, fallT: m.dead ? 1 : 0,
-    bodyBase,
-    name: m.name, kind: m.kind, class: m.class, role_kind: m.role_kind, rank: m.rank || "", id: m.id, iconId: 0, top, height: top,
-    vis: { x: 0, z: 0, top },
-    mini: null, mixer: null, actions: {}, clip: "", deadDone: false, prev: null, prevAt: 0,
+    group, ring, castDisc, partyGlow, fig, baseDisc, body, propMesh, crown, roleSprite, plate, icon, label, skull,
+    scale, fallT: m.dead ? 1 : 0, bodyBase,
+    floorRefValid: false, floorRefX: 0, floorRefZ: 0,
+    name: m.name, kind: m.kind, class: m.class, role_kind: m.role_kind, rank: m.rank || "", id: m.id, iconId: 0,
+    top: unitTop, height: unitTop,
+    vis: { x: 0, z: 0, top: unitTop },
+    mini: null, mixer: null, actions: {}, clip: "", deadDone: false, prev: { x: m.x, y: m.y, z: m.z }, prevAt: 0,
   };
   markers.set(m.id, rec);
   return rec;
@@ -1479,14 +1695,17 @@ function makeMarker(m) {
 
 // A miniature from the scene folder: minis/<displayId>.glb, else minis/race-<race>-<gender>.glb. A skinned model is
 // cloned with SkeletonUtils (a plain clone shares the skeleton and would move every placement together) and gets its
-// own mixer. When every file is missing the token stays.
+// own mixer. When every file is missing the procedural tabletop miniature stays.
 function attachMini(rec, m) {
-  if (rec.miniTried || state.mode === "demo") return;
+  if (rec.miniTried || state.mode === "demo" || state.assetsGone) {
+    rec.miniTried = true;
+    return;
+  }
   const urls = Core.miniPaths(m, state.map).map((p) => "/api/view3d/assets/" + p);
   if (!urls.length) return;
   rec.miniTried = true;
   const tryNext = (i) => {
-    if (i >= urls.length) return;
+    if (i >= urls.length || state.assetsGone) return;
     const url = urls[i];
     if (miniMissing.has(url)) return tryNext(i + 1);
     let p = minis.get(url);
@@ -1528,7 +1747,7 @@ function applyMini(rec, g) {
   rec.mini = obj;
   rec.group.add(obj);
   obj.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  rec.body.visible = false;
+  rec.fig.visible = false;
   // The ground ring and the contact shadow follow the model footprint: slightly wider than the body.
   rec.ring.radius = Core.ringRadius(Math.min(size.x, size.z));
   rec.top = top;
@@ -1590,17 +1809,27 @@ function playClip(rec, name) {
   rec.clip = name;
 }
 
+const seenIds = new Set();
+const sceneUnitsArr = [];
+
 function updateMarkers(units, dt) {
   const models = Core.markerModel(units);
-  state.unitsById = new Map(models.map((u) => [u.id, u]));
-  const seen = new Set();
+  sceneUnitsArr.length = 0;
+  state.unitsById.clear();
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    if (m.z_approx) m.y = snapUnitY(m);
+    sceneUnitsArr.push(m);
+    state.unitsById.set(m.id, m);
+  }
+  seenIds.clear();
   let agent = null;
   const now = performance.now();
   const epochNow = Date.now();
   const stepDt = Math.min(0.1, dt || 0.016);
-  for (const m of models) {
-    seen.add(m.id);
-    if (m.z_approx) m.y = snapUnitY(m);
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    seenIds.add(m.id);
     let rec = markers.get(m.id);
     if (!rec || rec.name !== m.name || rec.kind !== m.kind || rec.class !== m.class || rec.rank !== (m.rank || "") || rec.role_kind !== m.role_kind) {
       if (rec) removeMarker(m.id);
@@ -1608,10 +1837,15 @@ function updateMarkers(units, dt) {
     }
     rec.group.position.set(m.x, m.y, m.z);
     rec.body.material.color.set(m.dead ? "#4b5563" : rec.bodyBase);
-    rec.body.material.emissiveIntensity = m.dead ? 0 : (m.kind === "hostile" ? 0.22 : 0.16);
+    rec.body.material.emissiveIntensity = m.dead ? 0 : (m.kind === "hostile" ? 0.20 : 0.24);
+    if (rec.partyGlow) {
+      rec.partyGlow.visible = !m.dead;
+      rec.partyGlow.material.opacity = m.kind === "agent" ? 0.55 : 0.42;
+    }
     rec.fallT = m.dead ? Math.min(1, rec.fallT + stepDt * 4.5) : 0;
-    rec.body.rotation.z = rec.fallT * (Math.PI * 0.46);
-    rec.body.position.y = (1.155 * rec.scale) - rec.fallT * (0.68 * rec.scale);
+    rec.fig.rotation.y = m.facing || 0;
+    rec.fig.rotation.z = rec.fallT * (Math.PI * 0.46);
+    rec.fig.position.y = rec.fallT * (0.34 * rec.scale);
     drawNameplate(rec, m, epochNow);
     const cast = m.cast;
     rec.icon.visible = !!(cast && !m.dead);
@@ -1626,7 +1860,7 @@ function updateMarkers(units, dt) {
       rec.icon.material.needsUpdate = true;
     }
     const speed = Core.speedOf(rec.prev, m, (now - rec.prevAt) / 1000);
-    rec.prev = { x: m.x, y: m.y, z: m.z };
+    rec.prev.x = m.x; rec.prev.y = m.y; rec.prev.z = m.z;
     rec.prevAt = now;
     attachMini(rec, m);
     if (rec.mini) {
@@ -1637,7 +1871,7 @@ function updateMarkers(units, dt) {
     }
     if (m.kind === "agent") agent = m;
   }
-  for (const id of [...markers.keys()]) if (!seen.has(id)) removeMarker(id);
+  for (const id of markers.keys()) if (!seenIds.has(id)) removeMarker(id);
   if (state.selected && !state.unitsById.has(state.selected)) state.selected = "";
   if (!state.selected && agent) state.selected = agent.id;
   updateLabels();
@@ -1654,6 +1888,16 @@ function updateLabels() {
 }
 
 const projVec = new THREE.Vector3();
+const engPartyIds = new Set();
+const engPartyTargets = new Set();
+const npList = [];
+const npPool = [];
+const npPlaced = [];
+
+function rectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return Math.abs(ax - bx) < (aw + bw) * 0.44 && Math.abs(ay - by) < (ah + bh) * 0.44;
+}
+
 function sizeOverheads() {
   const rect = canvas.getBoundingClientRect();
   const w = rect.width || canvas.clientWidth || 700;
@@ -1662,6 +1906,26 @@ function sizeOverheads() {
   const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? overlay.bossCard : null;
   const bossRect = bossEl ? bossEl.getBoundingClientRect() : null;
   camera.updateMatrixWorld();
+
+  // Compute party centroid and engaged targets once per frame so distant unengaged mobs stay quiet.
+  let pxSum = 0, pzSum = 0, pCount = 0;
+  engPartyIds.clear();
+  engPartyTargets.clear();
+  for (let i = 0; i < sceneUnitsArr.length; i++) {
+    const u = sceneUnitsArr[i];
+    if (u.kind !== "agent" && u.kind !== "party") continue;
+    engPartyIds.add(u.id);
+    if (u.target && !u.dead) engPartyTargets.add(String(u.target));
+    if (!u.dead) {
+      pxSum += u.x; pzSum += u.z; pCount++;
+    }
+  }
+  const hasCentroid = pCount > 0;
+  const partyCx = hasCentroid ? pxSum / pCount : 0;
+  const partyCz = hasCentroid ? pzSum / pCount : 0;
+
+  npList.length = 0;
+  let poolIdx = 0;
 
   for (const rec of markers.values()) {
     const d = Math.max(1, camera.position.distanceTo(rec.group.position));
@@ -1676,43 +1940,48 @@ function sizeOverheads() {
     const uiTop = Math.max(rec.top, rec.height || 0);
     rec.icon.position.set(hx - dz * side, uiTop + 0.15, hz + dx * side);
 
+    let roleW = 0;
     if (rec.roleSprite) {
-      const rolePx = Math.max(18, Math.min(28, 0.68 * ppy));
-      const roleW = rolePx / ppy;
+      const rolePx = Math.max(18, Math.min(26, 0.64 * ppy));
+      roleW = rolePx / ppy;
       rec.roleSprite.scale.set(roleW, roleW, 1);
-      rec.roleSprite.position.set(hx, uiTop + 0.36 + roleW * 0.5, hz);
+      rec.roleSprite.position.set(hx, uiTop + 0.12 + roleW * 0.5, hz);
     }
 
     if (rec.plate) {
-      const showPlate = m && !m.dead && m.kind !== "neutral" && !rec.hidden && d < 95;
+      let showPlate = !!(m && !m.dead && m.kind !== "neutral" && !rec.hidden && d < 95);
+      if (showPlate && m.kind === "hostile" && m.rank !== "boss") {
+        const engaged = Core.isHostileEngaged(m, sceneUnitsArr, state.unitsById, engPartyIds, engPartyTargets);
+        const distParty = hasCentroid ? Math.hypot(m.x - partyCx, m.z - partyCz) : d;
+        if (!engaged && distParty > 25) showPlate = false;
+      }
       if (!showPlate) {
         rec.plate.sprite.visible = false;
       } else {
         const isBoss = m.rank === "boss";
-        const platePx = isBoss ? Math.max(122, Math.min(182, 5.4 * ppy)) : Math.max(84, Math.min(128, 3.8 * ppy));
+        const platePx = isBoss ? Math.max(132, Math.min(186, 5.8 * ppy)) : Math.max(96, Math.min(138, 4.2 * ppy));
         const plateW = platePx / ppy;
         const plateH = plateW * (78 / 256);
-        const py = uiTop + (rec.roleSprite ? 0.95 : (isBoss ? 1.15 : 0.55)) + plateH * 0.5;
+        const py = uiTop + (rec.roleSprite ? (roleW + 0.36) : (isBoss ? 0.72 : 0.36)) + plateH * 0.5;
         rec.plate.sprite.scale.set(plateW, plateH, 1);
-        rec.plate.sprite.position.set(hx, py, hz);
-
-        // Declutter: never overlap the top-centre HTML boss card
-        let overlapBoss = false;
-        if (bossRect && bossRect.width > 0) {
-          projVec.set(m.x + hx, m.y + py, m.z + hz).project(camera);
-          if (projVec.z >= -1 && projVec.z <= 1) {
-            const sx = rect.left + (projVec.x * 0.5 + 0.5) * w;
-            const sy = rect.top + (-projVec.y * 0.5 + 0.5) * h;
-            if (sx >= bossRect.left - 36 && sx <= bossRect.right + 36 && sy <= bossRect.bottom + 24) {
-              overlapBoss = true;
-            }
-          }
-        }
-        if (overlapBoss) {
+        projVec.set(m.x + hx, m.y + py, m.z + hz).project(camera);
+        if (projVec.z < -1 || projVec.z > 1) {
           rec.plate.sprite.visible = false;
         } else {
-          rec.plate.sprite.visible = true;
-          rec.plate.sprite.material.opacity = Math.max(0.18, Math.min(1, 1 - (d - 38) / 55));
+          const sx = rect.left + (projVec.x * 0.5 + 0.5) * w;
+          const sy = rect.top + (-projVec.y * 0.5 + 0.5) * h;
+          const prio = (isBoss ? 1000 : 0)
+            + (m.id === state.selected ? 400 : 0)
+            + (m.kind === "agent" ? 300 : (m.kind === "party" ? 200 : 80))
+            + (m.cast ? 60 : 0)
+            - Math.min(50, d * 0.5);
+          let slot = npPool[poolIdx];
+          if (!slot) { slot = {}; npPool.push(slot); }
+          poolIdx++;
+          slot.rec = rec; slot.hx = hx; slot.hz = hz; slot.py = py;
+          slot.sx = sx; slot.sy = sy; slot.pw = platePx * 0.82; slot.ph = platePx * (78 / 256) * 0.85;
+          slot.ppy = ppy; slot.d = d; slot.prio = prio;
+          npList.push(slot);
         }
       }
     }
@@ -1726,6 +1995,43 @@ function sizeOverheads() {
     const skullW = skullPx / ppy;
     rec.skull.scale.set(skullW, skullW, 1);
     rec.skull.position.set(hx, 1.35 + skullW * 0.5, hz);
+  }
+
+  // Screen-space stack-declutter: higher-priority nameplates claim screen spots; overlapping plates nudge upward or hide.
+  if (npList.length > 1) npList.sort((a, b) => b.prio - a.prio);
+  npPlaced.length = 0;
+  const bossCx = bossRect && bossRect.width > 0 ? (bossRect.left + bossRect.right) * 0.5 : 0;
+  const bossCy = bossRect && bossRect.width > 0 ? (bossRect.top + bossRect.bottom) * 0.5 : 0;
+  const bossW = bossRect && bossRect.width > 0 ? bossRect.width + 64 : 0;
+  const bossH = bossRect && bossRect.width > 0 ? bossRect.height + 36 : 0;
+
+  for (let i = 0; i < npList.length; i++) {
+    const item = npList[i];
+    let placedOk = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const sy = item.sy - attempt * Math.max(22, item.ph * 0.95);
+      let blocked = bossW > 0 && rectOverlap(item.sx, sy, item.pw, item.ph, bossCx, bossCy, bossW, bossH);
+      if (!blocked) {
+        for (let j = 0; j < npPlaced.length; j++) {
+          const other = npPlaced[j];
+          if (rectOverlap(item.sx, sy, item.pw, item.ph, other.sx, other.sy, other.pw, other.ph)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) {
+        const py = item.py + (attempt * Math.max(22, item.ph * 0.95)) / item.ppy;
+        item.rec.plate.sprite.position.set(item.hx, py, item.hz);
+        item.rec.plate.sprite.visible = true;
+        item.rec.plate.sprite.material.opacity = Math.max(0.24, Math.min(1, 1 - (item.d - 42) / 55));
+        item.sy = sy;
+        npPlaced.push(item);
+        placedOk = true;
+        break;
+      }
+    }
+    if (!placedOk) item.rec.plate.sprite.visible = false;
   }
 }
 
@@ -1763,6 +2069,10 @@ function removeMarker(id) {
   markerGroup.remove(rec.castDisc);
   rec.castDisc.geometry.dispose();
   rec.castDisc.material.dispose();
+  if (rec.partyGlow) {
+    rec.partyGlow.geometry.dispose();
+    rec.partyGlow.material.dispose();
+  }
   rec.skull.material.dispose();
   rec.ring.mesh.material.map.dispose();
   rec.ring.mesh.material.dispose();
@@ -1929,12 +2239,18 @@ for (let i = 0; i < ARC_POOL_SIZE; i++) {
   arcPool.push({ line, orb });
 }
 
+const castTargetCarrier = { target: "", x: 0, y: 0, z: 0, kind: "" };
+
 function updateCastArcs(now) {
   let idx = 0;
-  for (const m of state.unitsById.values()) {
+  for (let i = 0; i < sceneUnitsArr.length; i++) {
+    const m = sceneUnitsArr[i];
     if (idx >= ARC_POOL_SIZE) break;
     if (!m.cast || m.dead || !m.cast.target) continue;
-    const t = state.unitsById.get(String(m.cast.target));
+    castTargetCarrier.target = m.cast.target;
+    castTargetCarrier.x = m.x; castTargetCarrier.y = m.y; castTargetCarrier.z = m.z;
+    castTargetCarrier.kind = m.kind;
+    const t = Core.resolveTarget(castTargetCarrier, sceneUnitsArr, state.unitsById);
     if (!t) continue;
     const sm = markers.get(m.id), tm = markers.get(t.id);
     const sx = m.x + (sm ? sm.vis.x : 0), sy = m.y + 1.35, sz = m.z + (sm ? sm.vis.z : 0);
@@ -2098,11 +2414,12 @@ function updateThreatLines() {
   const pos = threatGeo.attributes.position;
   const col = threatGeo.attributes.color;
   let count = 0;
-  for (const u of state.unitsById.values()) {
+  for (let i = 0; i < sceneUnitsArr.length; i++) {
+    const u = sceneUnitsArr[i];
     if (count >= THREAT_MAX_LINES) break;
     if (u.dead || !u.target) continue;
     if (u.kind !== "hostile" && u.kind !== "agent" && u.kind !== "party") continue;
-    const t = state.unitsById.get(String(u.target));
+    const t = Core.resolveTarget(u, sceneUnitsArr, state.unitsById);
     if (!t || t.dead) continue;
     const sm = markers.get(u.id), tm = markers.get(t.id);
     const sx = u.x + (sm ? sm.vis.x : 0), sz = u.z + (sm ? sm.vis.z : 0);
@@ -2179,7 +2496,7 @@ function ensureDemoArena(show) {
 
 // drawTargetLine joins the chosen unit to its target: dashed gold for our side, dashed red for an enemy.
 function drawTargetLine(units, selected) {
-  const target = selected && units.find((u) => u.id === selected.target);
+  const target = selected ? Core.resolveTarget(selected, units, state.unitsById) : null;
   if (!selected || !target) { targetLine.visible = false; return; }
   targetLine.material.color.set(selected.kind === "hostile" ? "#e5534b" : GOLD);
   const sm = markers.get(selected.id), tm = markers.get(target.id);
@@ -2227,6 +2544,22 @@ state.flySpeed = CAMERA_MODES.free.speed;
 state.freeYaw = 0;
 state.freePitch = 0;
 
+const camScratchDir = new THREE.Vector3();
+const camScratchFocus = new THREE.Vector3();
+const camScratchClipDir = new THREE.Vector3();
+const camScratchWant = new THREE.Vector3();
+const camScratchSun = new THREE.Vector3(-30, 80, 40);
+const camScratchSunPos = new THREE.Vector3();
+const camScratchFwd = new THREE.Vector3();
+const camScratchRight = new THREE.Vector3();
+const camScratchMove = new THREE.Vector3();
+const camScratchUnitProj = new THREE.Vector3();
+const camHitBuf = [];
+const autoFrameOffset = (u) => {
+  const rec = markers.get(u.id);
+  return rec ? rec.vis : null;
+};
+
 function setCameraMode(mode) {
   const next = CAMERA_MODES[mode] ? mode : "third";
   if (cameraMode === next) return;
@@ -2241,10 +2574,9 @@ function setCameraMode(mode) {
     state.flyPos.copy(camera.position);
     state.focus.copy(state.flyPos);
     state.focusSet = true;
-    const d = new THREE.Vector3();
-    camera.getWorldDirection(d);
-    state.freePitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
-    state.freeYaw = Math.atan2(-d.x, -d.z);
+    camera.getWorldDirection(camScratchDir);
+    state.freePitch = Math.asin(Math.max(-1, Math.min(1, camScratchDir.y)));
+    state.freeYaw = Math.atan2(-camScratchDir.x, -camScratchDir.z);
   } else {
     cam.radius = cfg.radius;
     cam.phi = cfg.phi;
@@ -2252,25 +2584,7 @@ function setCameraMode(mode) {
   $("camera").value = next;
 }
 
-// groupFocus is the middle of the party, pulled toward the hostiles near it, so the default camera frames a whole
-// pull instead of one unit. A raid boss 30 yards off is part of the shot; a mob across the map is not.
-function groupFocus() {
-  const members = [...state.unitsById.values()].filter((u) => u.kind === "agent" || u.kind === "party");
-  if (!members.length) return null;
-  const off = (u) => markers.get(u.id) || { vis: { x: 0, z: 0 } };
-  let sx = 0, sy = 0, sz = 0;
-  for (const u of members) { sx += u.x + off(u).vis.x; sy += u.y; sz += u.z + off(u).vis.z; }
-  let n = members.length;
-  const mx = sx / n, mz = sz / n;
-  for (const u of state.unitsById.values()) {
-    if (u.kind !== "hostile") continue;
-    if (Math.hypot(u.x - mx, u.z - mz) > 30) continue;
-    sx += u.x + off(u).vis.x; sy += u.y; sz += u.z + off(u).vis.z; n++;
-  }
-  return new THREE.Vector3(sx / n, sy / n + 1.5, sz / n);
-}
-
-// updateCamera pulls the focus to the party centroid (when followMode === "party") or the chosen unit
+// updateCamera pulls the focus to the party+engaged pull (when followMode === "party") or the chosen unit
 // (when followMode === "unit", or in third-person/top-down). Esc / unchecking Follow gives free orbit.
 function updateCamera(dt) {
   if (state.camera === "free") return;
@@ -2282,24 +2596,26 @@ function updateCamera(dt) {
         if (unit) {
           const rec = markers.get(unit.id);
           const ox = rec ? rec.vis.x : 0, oz = rec ? rec.vis.z : 0;
-          state.focus.lerp(new THREE.Vector3(unit.x + ox, unit.y + 1.6, unit.z + oz), Math.min(1, dt * 6));
+          camScratchFocus.set(unit.x + ox, unit.y + 1.6, unit.z + oz);
+          if (!state.focusSet) { state.focus.copy(camScratchFocus); cam.target.copy(camScratchFocus); }
+          else state.focus.lerp(camScratchFocus, Math.min(1, dt * 6));
           state.focusSet = true;
         }
       } else {
-        const g = groupFocus();
-        if (g) {
-          state.focus.lerp(g, Math.min(1, dt * 3));
-          state.focusSet = true;
-          // Auto-fit: the party and its pull fill about a third of the frame. A wheel zoom pauses this for a moment.
-          if (performance.now() - state.lastZoom > 2500) {
-            let r = 6;
-            for (const u of state.unitsById.values()) {
-              const d = Math.hypot(u.x - g.x, u.z - g.z);
-              if (d < 45) r = Math.max(r, d + 3);
+        const frame = Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset);
+        if (frame) {
+          camScratchFocus.set(frame.focus.x, frame.focus.y, frame.focus.z);
+          if (!state.focusSet) {
+            state.focus.copy(camScratchFocus);
+            cam.target.copy(camScratchFocus);
+            if (performance.now() - state.lastZoom > 2500) cam.radius = frame.radius;
+          } else {
+            state.focus.lerp(camScratchFocus, Math.min(1, dt * 3));
+            if (performance.now() - state.lastZoom > 2500) {
+              cam.radius += (frame.radius - cam.radius) * Math.min(1, dt * 1.4);
             }
-            const want = Math.max(35, Math.min(85, r * 2.4 + 6));
-            cam.radius += (want - cam.radius) * Math.min(1, dt * 1.2);
           }
+          state.focusSet = true;
         }
       }
     }
@@ -2310,7 +2626,9 @@ function updateCamera(dt) {
   if (unit && follow) {
     const rec = markers.get(unit.id);
     const ox = rec ? rec.vis.x : 0, oz = rec ? rec.vis.z : 0;
-    state.focus.lerp(new THREE.Vector3(unit.x + ox, unit.y + 1.6, unit.z + oz), Math.min(1, dt * 10));
+    camScratchFocus.set(unit.x + ox, unit.y + 1.6, unit.z + oz);
+    if (!state.focusSet) { state.focus.copy(camScratchFocus); cam.target.copy(camScratchFocus); }
+    else state.focus.lerp(camScratchFocus, Math.min(1, dt * 10));
     state.focusSet = true;
   }
   cam.target.lerp(state.focus, Math.min(1, dt * 12));
@@ -2323,21 +2641,23 @@ let cameraRayTick = 0;
 // a dungeon corner does not hide the party. It runs every few frames: the ray is cheap but not free.
 function clipThirdCamera(target, want) {
   if ((cameraRayTick++ & 3) !== 0) return;
-  const dir = want.clone().sub(target);
-  const dist = dir.length();
+  camScratchClipDir.subVectors(want, target);
+  const dist = camScratchClipDir.length();
   if (dist < 0.5) return;
-  dir.normalize();
-  cameraRay.set(target, dir);
+  camScratchClipDir.divideScalar(dist);
+  cameraRay.set(target, camScratchClipDir);
   cameraRay.far = dist;
-  const hits = cameraRay.intersectObjects([terrainGroup, propGroup, wallGroup], true);
-  if (hits.length) want.copy(target).addScaledVector(dir, Math.max(0.8, hits[0].distance - 0.4));
+  camHitBuf.length = 0;
+  cameraRay.intersectObjects([terrainGroup, propGroup, wallGroup], true, camHitBuf);
+  if (camHitBuf.length) want.copy(target).addScaledVector(camScratchClipDir, Math.max(0.8, camHitBuf[0].distance - 0.4));
 }
 
 // updateSun keeps the shadow frustum around the focus: a 140-yard ortho box follows the party, so the soft shadows
 // stay sharp where the camera looks instead of stretching over the whole map.
 function updateSun() {
   sun.target.position.copy(state.focus);
-  sun.position.copy(state.focus).add(new THREE.Vector3(-30, 80, 40));
+  camScratchSunPos.copy(state.focus).add(camScratchSun);
+  sun.position.copy(camScratchSunPos);
   sun.target.updateMatrixWorld();
 }
 
@@ -2351,30 +2671,30 @@ function placeCamera(dt) {
   let theta = cam.theta;
   if (state.camera === "third" && unit) theta = Core.thirdPersonYaw(unit.facing) + cam.yawOffset;
   const r = cam.radius, sp = Math.sin(cam.phi), cp = Math.cos(cam.phi);
-  const want = new THREE.Vector3(
+  camScratchWant.set(
     cam.target.x + r * sp * Math.cos(theta),
     cam.target.y + r * cp,
     cam.target.z + r * sp * Math.sin(theta),
   );
-  if (state.camera === "third") clipThirdCamera(cam.target, want);
-  camera.position.copy(want);
+  if (state.camera === "third") clipThirdCamera(cam.target, camScratchWant);
+  camera.position.copy(camScratchWant);
   camera.lookAt(cam.target);
 }
 
 function placeFreeCamera(dt) {
   const cosP = Math.cos(state.freePitch);
-  const forward = new THREE.Vector3(-Math.sin(state.freeYaw) * cosP, Math.sin(state.freePitch), -Math.cos(state.freeYaw) * cosP);
-  const right = new THREE.Vector3(Math.cos(state.freeYaw), 0, -Math.sin(state.freeYaw));
-  const move = new THREE.Vector3();
+  camScratchFwd.set(-Math.sin(state.freeYaw) * cosP, Math.sin(state.freePitch), -Math.cos(state.freeYaw) * cosP);
+  camScratchRight.set(Math.cos(state.freeYaw), 0, -Math.sin(state.freeYaw));
+  camScratchMove.set(0, 0, 0);
   const k = state.keys;
-  if (k.has("w")) move.add(forward);
-  if (k.has("s")) move.sub(forward);
-  if (k.has("d")) move.add(right);
-  if (k.has("a")) move.sub(right);
-  if (k.has("e")) move.y += 1;
-  if (k.has("q")) move.y -= 1;
-  if (move.lengthSq() > 0) {
-    state.flyPos.addScaledVector(move.normalize(), state.flySpeed * (k.has("shift") ? 4 : 1) * dt);
+  if (k.has("w")) camScratchMove.add(camScratchFwd);
+  if (k.has("s")) camScratchMove.sub(camScratchFwd);
+  if (k.has("d")) camScratchMove.add(camScratchRight);
+  if (k.has("a")) camScratchMove.sub(camScratchRight);
+  if (k.has("e")) camScratchMove.y += 1;
+  if (k.has("q")) camScratchMove.y -= 1;
+  if (camScratchMove.lengthSq() > 0) {
+    state.flyPos.addScaledVector(camScratchMove.normalize(), state.flySpeed * (k.has("shift") ? 4 : 1) * dt);
     state.focus.copy(state.flyPos);
     state.focusSet = true;
   }
@@ -2383,19 +2703,18 @@ function placeFreeCamera(dt) {
 }
 
 // pickUnit selects the unit nearest a click on screen: projecting every marker is cheaper and steadier than
-// raycasting sprites, and it works for a unit whose model is only a capsule.
+// raycasting sprites, and it works for a unit whose model is only a figure.
 function unitAt(e) {
   const rect = canvas.getBoundingClientRect();
   const x = e.clientX - rect.left, y = e.clientY - rect.top;
-  const v = new THREE.Vector3();
   let best = null, bestD = 44;
   camera.updateMatrixWorld();
   for (const u of state.unitsById.values()) {
     const rec = markers.get(u.id);
     const ox = rec ? rec.vis.x : 0, oz = rec ? rec.vis.z : 0, top = rec ? Math.max(rec.top, rec.height || 0) : 1.6;
-    v.set(u.x + ox, u.y + top * 0.55, u.z + oz).project(camera);
-    if (v.z < -1 || v.z > 1) continue;
-    const sx = (v.x * 0.5 + 0.5) * rect.width, sy = (-v.y * 0.5 + 0.5) * rect.height;
+    camScratchUnitProj.set(u.x + ox, u.y + top * 0.55, u.z + oz).project(camera);
+    if (camScratchUnitProj.z < -1 || camScratchUnitProj.z > 1) continue;
+    const sx = (camScratchUnitProj.x * 0.5 + 0.5) * rect.width, sy = (-camScratchUnitProj.y * 0.5 + 0.5) * rect.height;
     const d = Math.hypot(sx - x, sy - y);
     if (d < bestD) { bestD = d; best = u.id; }
   }
