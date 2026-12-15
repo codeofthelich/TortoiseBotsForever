@@ -265,7 +265,7 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunWalkBackAfterWonFight = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackAfterWonFight", false);
     dungeonRunRetreatAt2Dead = config.GetBoolDefault("AiPlayerbot.DungeonRunRetreatAt2Dead", false);
     dungeonRunLosPull = config.GetBoolDefault("AiPlayerbot.DungeonRunLosPull", false);
-    dungeonRunWalkBackRescue = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackRescue", true); dungeonRunStallGuards = config.GetBoolDefault("AiPlayerbot.DungeonRunStallGuards", false);
+    dungeonRunWalkBackRescue = config.GetBoolDefault("AiPlayerbot.DungeonRunWalkBackRescue", true); dungeonRunStallGuards = config.GetBoolDefault("AiPlayerbot.DungeonRunStallGuards", false); dungeonRunResumeLiveGate = config.GetBoolDefault("AiPlayerbot.DungeonRunResumeLiveGate", true);
     dungeonRunDryWalk = config.GetBoolDefault("AiPlayerbot.DungeonRunDryWalk", false);
     dungeonRunSwim = config.GetBoolDefault("AiPlayerbot.DungeonRunSwim", false);
     runTeleportReturnYd = std::max(0.0f, config.GetFloatDefault("AiPlayerbot.RunTeleportReturnYd", 0.0f));
@@ -1434,6 +1434,7 @@ bool PlayerbotAIConfig::Initialize()
     raidBossDiagnostics = config.GetBoolDefault("AiPlayerbot.RaidBossDiagnostics", false);
     castEvents = config.GetBoolDefault("AiPlayerbot.CastEvents", false);
     castEventWindowSeconds = ai::castevent::ClampWindowSeconds(config.GetIntDefault("AiPlayerbot.CastEventWindowSeconds", 60));
+    reactionMetrics = config.GetBoolDefault("AiPlayerbot.ReactionMetrics", false);
     LoadListString<std::list<std::string>>(config.GetStringDefault("AiPlayerbot.AllowedLogFiles", "bot_events.csv,deaths.csv"), allowedLogFiles);
     logRetentionDays = uint32(std::max(0, config.GetIntDefault("AiPlayerbot.LogRetentionDays", 3)));
     updateCheck = config.GetBoolDefault("AiPlayerbot.UpdateCheck", true);

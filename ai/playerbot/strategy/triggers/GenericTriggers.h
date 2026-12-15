@@ -7,6 +7,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/RandomBotFacade.h"
+#include "playerbot/policy/combat/MeleeFacingPolicy.h"
 #include "SpellAuraDefines.h"
 #include "DungeonTriggers.h"
 
@@ -666,6 +667,10 @@ namespace ai
 
     protected:
         bool HasMaxDebuffs();
+        // A row whose cast replaces a debuff in place (one curse per caster)
+        // keeps the count flat and may go through at the cap; a row that adds
+        // one stays capped.
+        virtual bool IgnoresDebuffCap() { return false; }
     };
 
     class DebuffOnAttackerTrigger : public DebuffTrigger
@@ -1051,6 +1056,22 @@ namespace ai
         int auraTypeId;
 	};
 
+    // Shared by the druid (17116) and shaman (16188) kits: both talents are
+    // called Nature's Swiftness.
+    class NaturesSwiftnessTrigger : public BuffTrigger
+    {
+    public:
+        NaturesSwiftnessTrigger(PlayerbotAI* ai) : BuffTrigger(ai, "nature's swiftness") {}
+    };
+
+    // True while the instant-cast window is up, so the emergency heal row can
+    // spend it before the buff expires.
+    class NaturesSwiftnessActiveTrigger : public HasAuraTrigger
+    {
+    public:
+        NaturesSwiftnessActiveTrigger(PlayerbotAI* ai) : HasAuraTrigger(ai, "nature's swiftness") {}
+    };
+
     class HasNoAuraTrigger : public Trigger
     {
     public:
@@ -1119,11 +1140,20 @@ namespace ai
         virtual bool IsActive() override;
     };
 
+    // Melee facing: fires when the bot is auto-attacking its current target
+    // (melee swing armed on that victim) and stationary, not casting or
+    // channeling, with no facing turn already running, the target is alive,
+    // in melee reach and outside the bot's front arc. Check() caps the turn
+    // requests at one per MeleeFacingPolicy interval so a target skirting the
+    // arc edge cannot make the bot jitter.
     class IsNotFacingTargetTrigger : public Trigger
     {
     public:
         IsNotFacingTargetTrigger(PlayerbotAI* ai) : Trigger(ai) {}
+        Event Check() override;
         virtual bool IsActive() override;
+    private:
+        melee_facing::Throttle turnThrottle;
     };
 
 

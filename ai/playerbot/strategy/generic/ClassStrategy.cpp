@@ -7,6 +7,15 @@ using namespace ai;
 
 void ClassStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
+    // Every class rotation carries this strategy, so any bot actually swinging
+    // in melee (melee kit, hunter close mode, a caster out of mana) turns in
+    // place when its armed swing target slips behind it. The trigger gates on
+    // an armed melee swing on the current target, alive and in melee reach,
+    // and the action stays below the normal cast rows.
+    triggers.push_back(new TriggerNode(
+        "not facing target",
+        NextAction::array(0, new NextAction("set facing", ACTION_NORMAL - 2), NULL)));
+
     // The damage memory outranks the normal rotation and the reselect row: a bot
     // hit by a unit no target chain resolved (unseen, unreachable, dropped by
     // possible attack targets) answers it here instead of standing targetless

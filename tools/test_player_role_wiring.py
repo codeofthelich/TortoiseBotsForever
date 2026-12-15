@@ -102,6 +102,22 @@ class RoleWiring(unittest.TestCase):
         self.assertIn("bool const specChanged = eff.specTab >= -1 && eff.specTab != oldSpecTab;", body)
         self.assertIn("if (specChanged)\n            autogear::RefitRecordedGearMode(bot);", body)
 
+    def test_lasting_role_release_drops_the_tank_stance_before_the_rebuild(self):
+        # A lasting `none` returns the bot to its own role, but the ordered tank kit leaves the warrior in Defensive
+        # Stance and HasTankSignal reads the stance as a tank: the aura goes before the rebuild, or the rebuild reads
+        # the old tank and builds the protection kit again (which the next tick keeps).
+        body = function_body(self.orders, r"bool ApplyRoleSpec\(Player\* bot, RoleSpecWrite const& write[^)]*\)\s*\{")
+        self.assertIn("bot->RemoveAurasDueToSpell(71);", body)
+        self.assertLess(body.index("bot->RemoveAurasDueToSpell(71);"),
+                        body.index("ApplyKit(ai, eff.roleSet ? eff.role : ai->GetForcedRole(), eff.roleSet);"),
+                        "the tank stance is dropped before the kit rebuild reads the automatic role")
+        self.assertIn("if (eff.roleSet && eff.lasting && eff.role == 0 && hostBot && bot->GetClass() == CLASS_WARRIOR &&", body)
+        self.assertIn("DefaultSpecRole(unsigned(bot->GetClass()), bot->GetLevel(), AiFactory::GetPlayerSpecTab(bot))", body,
+                      "a protection warrior's own talents keep the tank read, so its stance is not dropped")
+        # The shield alone is the starter tank's read; from Defensive Stance's level the stance is the tank read.
+        factory = read(ROOT / "forever/src/slice/SliceAiFactory.cpp")
+        self.assertIn("hybrid::WarriorShieldIsTankSignal(player->GetLevel())", factory)
+
     def test_gm_paths_share_the_write(self):
         role = function_body(self.orders, r"bool SetBotRole\(Player\* bot, uint8 role[^)]*\)\s*\{")
         self.assertIn("ApplyRoleSpec(bot, write, engineNow, code, detail)", role)
@@ -124,6 +140,17 @@ class RoleWiring(unittest.TestCase):
         self.assertNotIn("write.lasting", no_engine)
         self.assertIn("ApplyRoleSpec(bot, write, engineNow, code, detail)", no_engine)
         self.assertIn('rec.S("status", "refused").S("code", code).T("msg", detail);', no_engine)
+
+    def test_role_spec_word_waits_while_a_feature_holds_the_role(self):
+        # #1029 follow-up: `.bot role <bot> <spec word>` rebuilds the kit, so it is refused while a run, fill or finder group holds
+        # the role; a bare role word stays allowed. The check runs after the word parses and before the write.
+        role = function_body(self.player, r"bool HandleRoleVerb\([^)]*\)\s*\{")
+        call = "RoleSpecWordRefused(self, parsed.isSpec, h3::RoleHeldByFeature(bot))"
+        self.assertIn(call, role)
+        self.assertLess(role.index(call), role.index("h3::ApplyRoleSpec("),
+                        "a held spec word is refused before the write")
+        self.assertIn('"temporary-role"', role)
+        self.assertIn("bool RoleHeldByFeature(Player* bot);", self.api)
 
     def test_player_commands_route_and_parse_before_writing(self):
         self.assertIn('if (verb == "role")', self.player)

@@ -70,6 +70,7 @@ int main()
     CHECK(ai::ChoiceSpell(1, "retribution").empty());
     CHECK(ai::ChoiceSpell(2, "agony") == "curse of agony");
     CHECK(ai::ChoiceSpell(2, "elements") == "curse of the elements");
+    CHECK(ai::ChoiceSpell(2, "shadow") == "curse of the elements");
     CHECK(ai::ChoiceSpell(2, "doom") == "curse of doom");
     CHECK(ai::ChoiceSpell(2, "exhaustion") == "curse of exhaustion");
     CHECK(ai::ChoiceSpell(2, "hawk").empty());

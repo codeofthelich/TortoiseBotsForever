@@ -17,6 +17,12 @@
 #include <vector>
 
 class Player;
+class Unit;
+
+namespace ai
+{
+struct DungeonPlan;
+}
 
 namespace TortoiseBots
 {
@@ -55,6 +61,13 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& out, FactsReport* r
 uint64 HandleFor(ObjectGuid leader, ObjectGuid guid, uint32 nowMs);
 bool ResolveHandle(ObjectGuid leader, uint64 handle, ObjectGuid& out);
 
+// The current row's own units (Run::stepOwnFought, the units its fight took, and Run::joinerPack, the pack its pull took) as
+// full guids for the map threads' chase veto (RunRec::chaseRowOwn): both records keep the read's handles, which a map thread
+// cannot resolve. Recorded handles only, every one of them: no unit state read and no lookup budget decides what the row's
+// own is. Written on the world thread by the facts read and again by C6's tick after the policy updated the records (the units
+// a fight or a pull takes during the tick); read by the map threads while every map is idle.
+void PublishChaseRowOwn(RunRec& rec);
+
 // Drops a run's reader state (handle table, probe cache). C6 calls it when the run is removed.
 void ForgetRun(ObjectGuid leader);
 
@@ -92,12 +105,19 @@ struct RunnerPackFact
 // The living, hostile creatures within DungeonRun::kFleeScanYd of a point, the runner (`skip`, itself) left out (the
 // same read the run's flee scan uses). False when the map is gone, a grid around the point is not loaded, or the list
 // was cut: no read, never a guess.
+// The execution-time vetting of a wait's walker pull (`pullback <guid> stand`, TbOrders.cpp): the queued order's exact walker is still the one
+// the policy approved (WaitWalkerToPull): alive, hostile, not in combat, not evading or fleeing, in the lead bot's sight, past the opener's
+// dead zone and inside its shot, within the walker pull's reach, with its neighbor scan read (loaded grids) and no other living hostile beside
+// it. False: the order is dropped (`fail:invalid-target`), never fired at another target.
+bool WaitWalkerStillVetted(Player* lead, Unit* walker);
+
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out);
 
 // The nearest living, not evading, hostile creature within DungeonRun::kRescueScanYd of a point and able to hold it
 // (the hold's storey rule: another floor's unit only while it is inside its 2D reach), with the aggro reach it holds
 // the point within: one line of the wipe-return refusal note (TbRun.cpp). False when there is none, or when the point
-// was not read (`read` says which).
+// was not read (`read` says which). `loneTrashGate` drops a lone unlisted non-elite unit, as the resume gate's own read
+// does (ReadRescueFacts); the note leaves it off, because a wipe-return landing counts every aggressive unit.
 struct PointHostileFact
 {
     uint32 entry = 0;
@@ -107,6 +127,7 @@ struct PointHostileFact
     float distanceYd = 0.0f;
     float reachYd = 0.0f;
 };
-bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read = nullptr);
+bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read = nullptr,
+    ai::DungeonPlan const* plan = nullptr, bool loneTrashGate = false);
 }
 }

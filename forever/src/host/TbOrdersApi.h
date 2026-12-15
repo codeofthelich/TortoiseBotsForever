@@ -66,9 +66,25 @@ bool PreflightOrder(Player* bot, OrderSpec const& spec, std::string& code, std::
 // Preflight, then queue (the bot's engine runs it at its next tick). `seq` is the order's number for `h3::LastOrder`.
 bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::string& detail, uint32& seq);
 
-// The line-of-sight pull ended: the run hold its own move placed (the lead bot's, on that step, by that move's number) goes with it at once, in a
-// fight too, instead of waiting for the fight's lift (a mob on a party member) or the out-of-combat cleanup. A newer hold is left alone.
-void ReleaseLosPullHold(ObjectGuid leader);
+// The line-of-sight pull ended: the holds its own move placed (the lead bot's and its stragglers', on that step, by that move's number) go with it —
+// in a fight the stay goes now and the movement returns when the fight ends (SightHoldExit::PullEnd). A newer hold is left alone. The run that placed
+// them names them, so only its own bots are touched and a repeated call after the release costs one lookup.
+void ReleaseLosPullHold(uint32 runId);
+
+// The line-of-sight pull's straggler hold (DoMove), applied there and then, never queued: every bot drains its own order queue, and a bot surfacing for
+// breath holds all its orders back, so a queued hold could still be waiting while the tank walked toward the cover. The move asks Ready for every
+// straggler before it applies any hold, so a refusal over one participant leaves no hold behind; Apply then places it. False, with the reason (the
+// caller's own text), when the bot cannot take it now.
+bool LosStragglerHoldReady(Player* bot, uint32 losSerial, std::string& why);
+bool ApplyLosStragglerHold(Player* bot, uint32 losSerial, std::string& why);
+// A hold this move placed goes back when the move is refused after it (a later placement, the batch's own): at once, in a fight too.
+void ReleaseLosStragglerHold(Player* bot);
+// A member leaving the run's party: the sight-pull hold that run placed on it goes with the binding, before the roster drops it (the run's own release
+// could no longer find it afterwards, and the bot would stay parked where the pull put it). Only that run's sight hold, by its number; the movement it
+// replaced comes back at once.
+void ReleaseLosStragglerHoldOfRun(Player* bot, uint32 runId);
+// The bot died: the sight hold does not outlive it, so a resurrected bot is not walked to a stay the pull left behind.
+void ReleaseLosStragglerHoldOnDeath(Player* bot);
 
 // What `.tb order` does right after it queues a verb (HandleOrder's own rule, TBF-B2): the Onyxia ground watch survives only the bot's own pull
 // at its ground boss; any other queued order drops it (`onyxia::ForgetGround`), so a later pull is not still watched as the old one. A caller that
@@ -135,6 +151,9 @@ struct RoleSpecWrite
     bool lasting = false;
 };
 bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std::string& code, std::string& detail);
+
+// #1029: whether a dungeon run, a group fill, the dungeon finder or a server-formed crew holds this bot's role right now. World thread only.
+bool RoleHeldByFeature(Player* bot);
 
 // Issue #331: puts a role a run start set back, also when the bot is offline or has no engine. A bot in the world with an engine takes
 // the role now (SetBotRole: the stored role, the role map, the kit, `follow`), `how` = "engine"; without one the stored role and the role

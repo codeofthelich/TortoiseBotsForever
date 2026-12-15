@@ -86,7 +86,7 @@ The orders the server runs this way are: `attack`, `stop`, `follow`, `stay`, `fl
 | `.bot armory [<bot>]` | The gear readiness of the bots you may order (claimed guild bots, your own alts in the guild, party bots), online or offline: spec and role, hit and defense against an opponent three levels up, the stats sheet and, for an online bot, the equipped slots with their missing enchants. | [Bot Panel](bot-panel.md) |
 | `.bot ah <status\|reload\|empty\|update>` (also `.bot ahbot`) | GameMasters: the offline auction-house seller and buyer's status, config/item-pool reload, empty or forced cycle. | [Admin commands](../../server/admin-commands.md#the-auction-house-seller) |
 | `.bot maintenance <bot>` | Restocks the bot's reagents, potions, food and water, class consumable, bandages, ammo and thrown weapon, then repairs and saves it, when upkeep is enabled. | [Roster and Hiring](roster-and-hiring.md) |
-| `.bot role <self\|bot> <tank\|healer\|dps\|clear\|spec>` | Sets the combat role or a class spec; the combat kit, gear scoring and autogear follow at once. | [Roster and Hiring](roster-and-hiring.md#roles-and-specs) |
+| `.bot role <self\|bot> <tank\|healer\|dps\|clear\|spec>` | Sets the combat role or a class spec; the combat kit, gear scoring and autogear follow at once. A spec word is refused while a dungeon run, a group fill or the dungeon finder holds the bot's role. | [Roster and Hiring](roster-and-hiring.md#roles-and-specs) |
 | `.bot talents <bot> [reset]` | Spends the bot's free talent points along its build, or with `reset` wipes the build and re-spends it (a respec). | [Roster and Hiring](roster-and-hiring.md#roles-and-specs) |
 | `.bot autogear <bot> [quality\|ilvl]` | Gears your own bot in level-appropriate items. | [Roster and Hiring](roster-and-hiring.md) |
 | `.bot regear <bot\|all>` | Re-rolls a companion's gear within the same strength (with `AiPlayerbot.VariedCompanionGear`). | [Roster and Hiring](roster-and-hiring.md) |
@@ -118,9 +118,9 @@ A refused `.bot` line answers `TortoiseBots: <verb>: refused <code>: <text>`.
 | Group | Examples |
 | :--- | :--- |
 | Bots and groups | `.tb login <character> [master\|free]`, `.tb logout`, `.tb group` / `.tb ungroup`, `.tb layout <leader>`, `.tb free <bot> on\|off`, `.tb status`, `.tb where <bot>` |
-| Pool and population | `.tb pool create\|start\|stop\|status\|population\|prune` |
+| Pool and population | `.tb pool create\|start\|stop\|status\|population\|prune\|purge` |
 | Auction house seller | `.tb ahbot status\|reload\|empty\|update` |
-| Dungeon plans and runs | `.tb plan list`, `.tb plan <plan> info`, `.tb plan <plan> check <character>`, `.tb plan reload`, `.tb run start\|stop\|pause\|resume\|skip\|status\|events\|list\|mode\|here` |
+| Dungeon plans and runs | `.tb plan list`, `.tb plan <plan> info`, `.tb plan <plan> check <character>`, `.tb plan reload`, `.tb run start\|replan\|stop\|pause\|resume\|skip\|status\|events\|list\|mode\|here` |
 | Commander bonds | `.tb commander status [<commander>]`, `.tb cmd ...`, `.tb master ...`, `.tb party ...` |
 | Orders, gear and talents | `.tb order`, `.tb craftorder`, `.tb guildorder`, `.tb gear`, `.tb equip`, `.tb spec`, `.tb talents` |
 | Diagnostics | `.tb perf`, `.tb state`, `.tb snapshot`, `.tb threat`, `.tb trace`, `.tb why`, `.tb los <a> <b>`, `.tb unported`, `.tb onyxia` |
@@ -129,6 +129,8 @@ A refused `.bot` line answers `TortoiseBots: <verb>: refused <code>: <text>`.
 The full row-by-row list, with every argument and refusal, is `forever/docs/TB-COMMANDS.md`. `.tb plan` and `.tb run` are documented on the [Dungeon Run Leader](../dungeon-run-leader.md) page; `.tb los` (the server line-of-sight query) is on the [Line of Sight Query](los-query.md) page; `.tb snapshot` (talents, worn items, enchants and item source as data) is on the [Bot Snapshot](bot-snapshot.md) page.
 
 Forever raid groups: with `TortoiseBots.Raid.Enable = 1` the host's party commands (`.tb login` with a master, `.tb group`, `.tb party`) and `.bot add` with a `TortoiseBots.Player.MaxBots` above 4 form raids up to 40 bots, and `.tb layout <leader>` puts a raid into subgroups with a main tank, off-tanks and tank healers. See `forever/docs/RAID-GROUPS.md`.
+
+A bot-only party formed with `.tb party` stays together without `.tb master`: the orphaned-party sweep skips it until the group disbands or a real player joins or leaves, and a free bot leader keeps leading the party on its travels.
 
 Automatic gear upgrades, including `.tb gear <bot> upgrade`, do not replace a worn item with a broken copy. A healthy duplicate in the bags can still replace broken gear. Explicit item equip commands remain available.
 

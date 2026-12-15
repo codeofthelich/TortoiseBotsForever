@@ -45,6 +45,8 @@ enum class Verb : uint8_t
     LootMethod,     // S9 (O9): lootmethod <ffa|group|rr|master|nbg> [threshold]
     Use,            // S9 (O9): use <item> <bot>: parsed, refused `unsupported` by the executor (the item-use path is not ported)
     Gossip,         // WC: gossip <npc entry> <bot> <option>: the plan's own gossip step (TbRunTasks, GossipOrder)
+    Buy,            // quest step: buy <vendor entry> <bot> <item> <count>: the run's own quest row buys its turn-in items
+    Quest,          // quest step: quest <npc entry> <bot> <questId>: accept and turn in the run's own quest row
     Rescue,         // rescue from <x> <y> <z> to <x> <y> <z>: the stranded lead bot's own teleport (the run's, never a `cmd`)
     Bring,          // bring <bot>: the run's own teleport of one member to the lead bot (the route return, never a `cmd`)
     Ritual,         // ritual <object> <bot1> <bot2> ... (run-owned aggregate task)
@@ -118,6 +120,8 @@ inline std::string PullOptionText(ai::PullOrderOption const& option)
         text += text.empty() ? "ranged" : " ranged";
     if (option.body)
         text += text.empty() ? "body" : " body";
+    if (option.stationary)
+        text += text.empty() ? "stand" : " stand";
     return text;
 }
 
@@ -192,7 +196,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
     }
     if (verb == "pull" || verb == "pullback")
     {
-        std::string const usage = "pull|pullback <guid> [seconds 0-60] [ranged|body]";
+        std::string const usage = "pull|pullback <guid> [seconds 0-60] [ranged|body] (pullback also takes stand)";
         if (args.empty() || !targetOf(args[0], out.handle, out.targetToken))
             return invalid(usage);
         out.verb = verb == "pull" ? Verb::Pull : Verb::Pullback;
@@ -200,7 +204,8 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         for (size_t i = 1; i < args.size(); ++i)
             optionText += (i > 1 ? " " : "") + args[i];
         ai::PullOrderOption option;
-        if (!ai::ParsePullOrderOption(optionText, option))
+        // `stand` is a pullback's word (the shot from where the tank stands); a plain pull walks in, so it refuses it.
+        if (!ai::ParsePullOrderOption(optionText, option) || (verb == "pull" && option.stationary))
             return invalid(usage);
         out.body = option.body;
         out.pullOption = PullOptionText(option);
@@ -341,13 +346,14 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             out.family = DungeonRun::CcFamilyTokenNorm(args[3]);
         return true;
     }
-    // S9 (O9): the four task verbs have a grammar and an executor (TbRunTasks); `use` is parsed and then refused by the executor with its own reason.
-    if (verb == "loot" || verb == "open" || verb == "lootmethod" || verb == "use" || verb == "gossip")
+    // S9 (O9): the task verbs have a grammar and an executor (TbRunTasks); `use` is parsed and then refused by the executor with its own reason.
+    // `buy` and `quest` are the run's own quest step's orders and are refused for a `.tb cmd` by the executor.
+    if (verb == "loot" || verb == "open" || verb == "lootmethod" || verb == "use" || verb == "gossip" || verb == "buy" || verb == "quest")
     {
         if (!tasks::ParseTaskOrder(verb, args, out.task, code, message))
             return false;
         out.verb = verb == "loot" ? Verb::Loot : verb == "open" ? Verb::Open : verb == "lootmethod" ? Verb::LootMethod
-                 : verb == "gossip" ? Verb::Gossip : Verb::Use;
+                 : verb == "gossip" ? Verb::Gossip : verb == "buy" ? Verb::Buy : verb == "quest" ? Verb::Quest : Verb::Use;
         out.bot = out.task.bot;
         return true;
     }
@@ -367,7 +373,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             return false;
         }
     code = "invalid";
-    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / bring <bot> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
+    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] (pullback also takes stand) / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / bring <bot> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
     return false;
 }
 
@@ -582,6 +588,15 @@ struct SlotResult
     std::string result;         // the host's result text when Failed ("fail:<code>")
 };
 
+// The refusal a failed slot settles as. `fail:invalid-target` (a pull whose exact unit is gone or no longer vetted when the bot ran it, TbOrders.cpp)
+// keeps its own code, so the policy's invalid-target handling (the wait's walker pull re-reads its walker) sees it; every other failure is `failed`.
+inline std::string FailureOf(std::string const& result)
+{
+    if (result == "fail:invalid-target")
+        return RefusalText("invalid-target", "the order's unit is gone or no longer qualifies (" + result + ")");
+    return RefusalText("failed", "the bot's engine could not carry the order out (" + result + ")");
+}
+
 // One look at a pending order. Returns true when it is settled (drop it); `failure` is then non-empty exactly when the order failed: no decisive bot
 // carried it out and at least one reported a failure (or never ran it), or one required bot failed. A decisive success settles it as done at once; every
 // required slot must succeed (all are waited for, any failure settles it as failed at once). A superseded slot (a later order of the same bot replaced its
@@ -606,7 +621,7 @@ inline bool Settle(PendingOrder<Key> const& pending, uint32_t nowMs, Lookup look
         {
             if (r.state == SlotState::Failed)
             {
-                failure = RefusalText("failed", "the bot's engine could not carry the order out (" + r.result + ")");
+                failure = FailureOf(r.result);
                 return true;
             }
             if (r.state == SlotState::Queued)
@@ -631,7 +646,7 @@ inline bool Settle(PendingOrder<Key> const& pending, uint32_t nowMs, Lookup look
     if (waiting)
         return false;
     if (failed)
-        failure = RefusalText("failed", "the bot's engine could not carry the order out (" + firstFailure + ")");
+        failure = FailureOf(firstFailure);
     return true;
 }
 }

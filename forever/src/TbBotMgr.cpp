@@ -97,6 +97,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <vector>
 
 namespace TortoiseBots
@@ -2458,7 +2459,9 @@ void BotMgr::Update(uint32 diff)
         uint32 const turnNowMs = getMSTime();
         uint32 const sinceLastMs = bot.lastTurnMs ? getMSTimeDiff(bot.lastTurnMs, turnNowMs) : diff;
         bot.lastTurnMs = turnNowMs ? turnNowMs : 1;
-        uint32 const aiElapsed = std::min(sinceLastMs, MaxAiElapsedMs);
+        // The engine's own clock runs from its last update, a turn or a poll (the poll below gives it the time in between).
+        uint32 const aiElapsed = std::min(bot.lastPollMs ? getMSTimeDiff(bot.lastPollMs, turnNowMs) : sinceLastMs, MaxAiElapsedMs);
+        bot.lastPollMs = bot.lastTurnMs;
 
         bot.followRetryMs = bot.followRetryMs > sinceLastMs ? bot.followRetryMs - sinceLastMs : 0;
         bot.catchUpCooldownMs = bot.catchUpCooldownMs > sinceLastMs ? bot.catchUpCooldownMs - sinceLastMs : 0;
@@ -2644,7 +2647,9 @@ void BotMgr::Update(uint32 diff)
     // Pass 2: the pool, by due time (runtime/BotTurnScheduler.h, TB's turn queue). A bot is due again when its AI asked to
     // think, but never later than its situation allows (combat 400 ms, dead 1 s, otherwise 3 s); a change of situation makes
     // it due at once. Due bots run most overdue first relative to that tolerance, so under load a fight never waits behind a
-    // questing walk, and a bot the budget did not reach only gets later and climbs the order.
+    // questing walk, and a bot the budget did not reach only gets later and climbs the order. A bot whose own AI delay has not
+    // run out is due only because that cap is shorter than the delay: it is a poll, ordered after the ready bots. It must not
+    // spend a turn slot (the budgeted pass stops at the first poll) nor advance its turn clock.
     auto const situationOf = [](Bot const& bot)
     {
         Player* player = bot.session ? bot.session->GetPlayer() : nullptr;
@@ -2659,18 +2664,51 @@ void BotMgr::Update(uint32 diff)
         return TurnSituationFrom(facts);
     };
     uint32 const turnNowMs = getMSTime();
+    struct HumanPosition
+    {
+        Map const* map;
+        float x;
+        float y;
+    };
+
+    float const nearYd = engine::PoolNearPlayerYd();
+    float const nearYdSquared = nearYd * nearYd;
+    std::vector<HumanPosition> humans;
+    if (nearYd > 0.0f)
+    {
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& entry : ObjectAccessor::GetPlayers())
+            if (Player* player = entry.second; player && player->IsInWorld() && player->GetSession()
+                && !player->GetSession()->IsBot())
+                humans.push_back({ player->GetMap(), player->GetPositionX(), player->GetPositionY() });
+    }
+
     _dueTurns.clear();
     for (ObjectGuid const& guid : _turnOrder)
     {
         Bot& bot = _bots.at(guid);
         TurnSituation const situation = situationOf(bot);
-        if (situation != bot.turnSituation || bot.turnDueMs == 0)
+        bool const dueAtOnce = situation != bot.turnSituation || bot.turnDueMs == 0;
+        if (dueAtOnce)
         {
             bot.turnSituation = situation;
             bot.turnDueMs = turnNowMs;
         }
-        if (TurnIsDue(turnNowMs, bot.turnDueMs))
-            _dueTurns.push_back({ static_cast<uint32>(guid.GetCounter()), bot.turnDueMs, situation });
+        if (!TurnIsDue(turnNowMs, bot.turnDueMs))
+            continue;
+        // The real time since the engine's last update (turn or poll), the same elapsed its AI gets on a turn.
+        uint32 const sinceEngineMs = bot.lastPollMs ? getMSTimeDiff(bot.lastPollMs, turnNowMs) : diff;
+        DueTurn turn{ static_cast<uint32>(guid.GetCounter()), bot.turnDueMs, situation };
+        turn.ready = TurnIsReady(engine::NextThinkMs(bot.brain.get()), sinceEngineMs);
+        if (Player* player = bot.session ? bot.session->GetPlayer() : nullptr; player && player->IsInWorld())
+        {
+            turn.nearPlayer = std::any_of(humans.begin(), humans.end(), [player, nearYdSquared](HumanPosition const& human)
+            {
+                return player->GetMap() == human.map && player->GetExactDist2dSq(human.x, human.y) <= nearYdSquared;
+            });
+        }
+        turn.dueAtOnce = dueAtOnce;
+        _dueTurns.push_back(turn);
     }
     OrderDueTurns(_dueTurns, turnNowMs);
 
@@ -2683,8 +2721,14 @@ void BotMgr::Update(uint32 diff)
     uint64 const turnsStartUs = nowUs();
     uint32 processed = 0;
     _poolCut = false;
-    for (DueTurn const& turn : _dueTurns)
+
+    // Ready turns first, and only they may spend the budget: the order is ready-first, so the first poll ends this loop.
+    std::size_t readyEnd = 0;
+    while (readyEnd < _dueTurns.size() && _dueTurns[readyEnd].ready)
+        ++readyEnd;
+    for (std::size_t i = 0; i < readyEnd; ++i)
     {
+        DueTurn const& turn = _dueTurns[i];
         if (budgetActive && nowUs() - turnsStartUs >= _budgetUs)
         {
             _poolCut = true;
@@ -2703,7 +2747,28 @@ void BotMgr::Update(uint32 diff)
             bot.turnDueMs = TurnNextDueMs(getMSTime(), engine::NextThinkMs(bot.brain.get()), bot.turnSituation);
         }
     }
-    // The cuttable share of this tick, fed to the controller next pass.
+
+    // The rest are polls. They keep lastTurnMs and turnDueMs: their elapsed stays real, they are served on the first pass after
+    // the delay expires, and they spend no slot. The engine update a poll has always done still runs at the situation's own cadence
+    // (or at once when the bot just became due), without the host's per-visit work.
+    for (std::size_t i = readyEnd; i < _dueTurns.size(); ++i)
+    {
+        DueTurn const& turn = _dueTurns[i];
+        ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(turn.guidLow);
+        auto it = _bots.find(guid);
+        if (it == _bots.end())
+            continue;
+        Bot& bot = it->second;
+        uint32 const sincePollMs = bot.lastPollMs ? getMSTimeDiff(bot.lastPollMs, turnNowMs) : diff;
+        if (!turn.dueAtOnce && sincePollMs < TurnMaxWaitMs(turn.situation))
+            continue;
+        // The engine update itself (UpdateAI: combat and meal wake-ups, facing, reactions, cast results, chat); it decides only if a
+        // wake-up cleared the delay. The host's per-visit work waits for the bot's next real turn.
+        if (bot.brain)
+            engine::Tick(bot.brain.get(), std::min(sincePollMs, MaxAiElapsedMs));
+        bot.lastPollMs = turnNowMs ? turnNowMs : 1;
+    }
+    // The cuttable share of this tick, fed to the controller next pass: the ready turns and the cheap polls are both the pool's work.
     _lastPoolTurnsMs = static_cast<uint32>((nowUs() - turnsStartUs) / 1000);
 
     BudgetStats stats;
@@ -2757,6 +2822,15 @@ void BotMgr::Update(uint32 diff)
     {
         _actionCountsElapsedMs = 0;
         engine::DumpActionCounts();
+    }
+
+    // Per-role GCD gap metrics every minute when AiPlayerbot.ReactionMetrics is enabled.
+    _reactionMetricsElapsedMs += diff;
+    if (_reactionMetricsElapsedMs >= 60u * 1000u)
+    {
+        _reactionMetricsElapsedMs = 0;
+        for (std::string const& line : engine::TakeReactionMetricLines())
+            TC_LOG_INFO("tortoisebots", "{}", line);
     }
 }
 
@@ -3059,6 +3133,8 @@ void BotMgr::Think(Bot& bot, Player* me)
 #endif
         else if (master->GetTransport())
             reason = "master aboard";      // #577: a plain teleport would land on the deck (or in the shaft)
+        else if (master->IsInFlight())
+            reason = "master in flight";
         else if (sameMap && inInstance)
         {
             // D4 (slice 4): inside an instance the 100-yd distance catch-up is off. A bot that fell behind WALKS (the engine's own follow); nothing is put in `stuck`.
@@ -3085,6 +3161,11 @@ void BotMgr::Think(Bot& bot, Player* me)
 #endif
         {
             wanted = false;                     // an open order owns the walk: the catch-up would undo the trip
+            bot.followBlocked = false;
+        }
+        else if (engine::HasPinnedTravelTarget(me))
+        {
+            wanted = false;
             bot.followBlocked = false;
         }
         else if (bot.catchUpCooldownMs > 0)

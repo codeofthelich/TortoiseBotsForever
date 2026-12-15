@@ -6,6 +6,7 @@
 //   /tmp/t [tmpdir]
 #include "../runtime/DecisionCapture.h"
 #include "../runtime/DecisionCaptureLimits.h"
+#include "../runtime/DungeonRunPolicy.h" // DungeonRun::Start and Tick
 #include "DecisionReplay.h"
 #include "DecisionReplayScenario.h"
 

@@ -115,7 +115,7 @@ Microseconds of each world tick reserved for pool bots.
 <details>
 <summary>How it works in detail</summary>
 
-Bots with a real player master and owned bots run first, every tick, and never count against this budget. Masterless pool bots share the rest of the pass under the combined budget (`PoolTickBudgetUs + CombatTickBudgetUs`, 37 ms at the defaults). The budget is checked before each bot, so a pass can overshoot by at most one bot; the bot the budget cut becomes the first of the next pass, so no bot waits two rounds.
+Bots with a real player master and owned bots run first, every tick, and never count against this budget. Masterless pool bots share the rest of the pass under the combined budget (`PoolTickBudgetUs + CombatTickBudgetUs`, 37 ms at the defaults). The budget is checked before each bot, so a pass can overshoot by at most one bot; the bot the budget cut becomes the first of the next pass, so no bot waits two rounds. A due bot whose own AI delay has not run out yet is a poll: it takes no slot from this budget and keeps its next due time, so it is served on the first pass after the delay expires. A poll still runs the engine update (wake-ups, facing, reactions) at its situation's cadence, without the host's per-visit work.
 
 Setting this to `0` switches the whole budget off. See also `TargetWorldTickMs` for the self-tuning controller that may lower the effective budget.
 

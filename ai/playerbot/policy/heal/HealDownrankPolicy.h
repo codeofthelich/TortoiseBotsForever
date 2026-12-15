@@ -118,24 +118,49 @@ namespace ai
         return std::max(scaled, kHealDownrankCoverFlatFloor);
     }
 
-    // Cheapest rank covering the need; cheapest when no wound is left, top
-    // rank on emergency or when nothing covers, 0 on an empty list (caller
-    // falls back to the old selection). Ranks MUST be cheapest-first
-    // (ascending mana); a single pass, no alloc.
-    inline std::uint32_t PickHealRank(std::vector<HealRankOption> const& ranks, HealDownrankState const& state)
+    // Cheapest rank covering the need; cheapest when no wound is left, the
+    // most expensive of the `count` ranks on emergency or when nothing
+    // covers, 0 when none are payable (caller falls back to the old
+    // selection). Ranks MUST be cheapest-first (ascending mana); a single
+    // pass, no alloc.
+    inline std::uint32_t PickHealRankFrom(std::vector<HealRankOption> const& ranks, std::size_t count,
+        HealDownrankState const& state)
     {
-        if (ranks.empty())
+        if (!count)
             return 0;
         // Emergency (at/below the danger lines): the big heal, always.
         if (HealNeedsTopRank(state))
-            return ranks.back().spellId;
+            return ranks[count - 1].spellId;
         // No wound left (incoming covers it): waste the least if forced.
         if (state.missingHealth == 0)
             return ranks.front().spellId;
         std::uint32_t const need = HealDownrankNeed(state);
-        for (HealRankOption const& rank : ranks)
-            if (rank.heal >= need)
-                return rank.spellId;
-        return ranks.back().spellId;
+        for (std::size_t i = 0; i < count; ++i)
+            if (ranks[i].heal >= need)
+                return ranks[i].spellId;
+        return ranks[count - 1].spellId;
+    }
+
+    inline std::uint32_t PickHealRank(std::vector<HealRankOption> const& ranks, HealDownrankState const& state)
+    {
+        return PickHealRankFrom(ranks, ranks.size(), state);
+    }
+
+    // Same pick over the ranks the healer can pay. The action's cast probe
+    // prices the rank the action is pointed at (the line's top rank until
+    // this pick swaps it), so an unaffordable top rank would refuse the
+    // whole line and a lower-level spell (the priest's Lesser Heal) would
+    // be cast instead; cutting the ladder at `availableMana` keeps the line
+    // usable at a cheaper rank. On emergency the most expensive affordable
+    // rank is the best available cast rather than the unaffordable top
+    // rank. Ranks MUST be cheapest-first (ascending mana), so the payable
+    // ranks are a prefix.
+    inline std::uint32_t PickHealRank(std::vector<HealRankOption> const& ranks, HealDownrankState const& state,
+        std::uint32_t availableMana)
+    {
+        std::size_t count = 0;
+        while (count < ranks.size() && ranks[count].mana <= availableMana)
+            ++count;
+        return PickHealRankFrom(ranks, count, state);
     }
 }

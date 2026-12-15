@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -45,6 +46,8 @@ namespace ai
         Hold,        // a scripted event: stand at x,y,z, fight what comes, until its done condition (flags)
         Gossip,      // talk to creature `entry` (searched within kGossipSearchYd of x,y,z) and pick option `param` (1-15)
         UseOn,       // use item `item` ON game object `entry` at x,y,z (a key item whose spell opens the object's lock)
+        Quest,       // accept quest `item` from creature `entry` and turn it in `param` times, buying `vendor_item` from
+                     // `vendor` (`vendor_count` total, shared over the repeats) first; then wait for object `door` to read `object_state`
     };
 
     inline PlanStepKind ParsePlanStepKind(const std::string& text)
@@ -57,6 +60,7 @@ namespace ai
             {"wait_clear", PlanStepKind::WaitClear}, {"rest", PlanStepKind::Rest},
             {"ritual", PlanStepKind::Ritual}, {"hold", PlanStepKind::Hold},
             {"gossip", PlanStepKind::Gossip}, {"use_on", PlanStepKind::UseOn},
+            {"quest", PlanStepKind::Quest},
         };
         for (const auto& k : kinds)
             if (text == k.name)
@@ -107,6 +111,7 @@ namespace ai
             case PlanStepKind::Hold: return "hold";
             case PlanStepKind::Gossip: return "gossip";
             case PlanStepKind::UseOn: return "use_on";
+            case PlanStepKind::Quest: return "quest";
             default: return "none";
         }
     }
@@ -278,6 +283,13 @@ namespace ai
     // the 5 yd of a row's own object: Shadowfang Keep's Courtyard Door 18895 stands about 46 yd from Deathstalker
     // Adamant (3849) and Ashcrombe (3850), and the door may already be open when the row runs.
     constexpr float kPlanDoorSearchYd = 60.0f;
+    // quest: `param` is how many turn-ins the row does (1-10). Each turn-in uses one party bot that has not been
+    // rewarded the quest yet (the lead bot first); a party with every member rewarded pauses the row. The vendor
+    // (`vendor`, searched by entry within kGossipSearchYd of the row's point) sells `vendor_item`, and `vendor_count`
+    // is the total the row needs, shared over the repeats. The object `door` is looked up by entry within
+    // kQuestDoorSearchYd of the row's point (a bar door can stand farther from the NPC than a wait row's own object allows).
+    constexpr std::uint32_t kPlanMaxQuestRepeat = 10;
+    constexpr float kQuestDoorSearchYd = 60.0f;
 
     // A row's `comment` as a step label: a UTF-8-safe clip at kPlanMaxLabel (never cut inside a multi-byte sequence).
     inline std::string PlanStepLabel(const std::string& comment)
@@ -300,10 +312,19 @@ namespace ai
         float radius = 0.0f;
         std::uint32_t item = 0;
         std::uint32_t param = 0;
-        // gossip only: the game object the talk opens (looked up by entry within kPlanDoorSearchYd of the row's point),
+        // gossip: the game object the talk opens (looked up by entry within kPlanDoorSearchYd of the row's point),
         // or 0 none. The step is done when it reads open already, and an NPC that is gone or dead with it closed pauses
         // naming it (kPlanFlagSkipUnreachable ends the step skipped instead).
+        // quest: the object the turn-ins open, read within kQuestDoorSearchYd of the row's point and waited for in
+        // `objectState` after the last turn-in (0 none).
         std::uint32_t door = 0;
+        // quest only: the vendor creature entry, the item it sells and the total the row needs (shared over the repeats,
+        // the remainder on the first turn-ins). 0 on every other kind, and on a quest row without a vendor.
+        std::uint32_t vendor = 0;
+        std::uint32_t vendorItem = 0;
+        std::uint32_t vendorCount = 0;
+        // quest only: the state `door` must read after the last turn-in (0 ready/closed, 1 active/open, 2 active_alt).
+        std::uint32_t objectState = 0;
         std::uint32_t flags = 0;
         std::uint32_t timeoutS = 0;
         // NormalizePlanStep replaced a timeout_s of 0 by kPlanDefaultTimeoutS: the row set no timeout of its own. A wait
@@ -397,6 +418,46 @@ namespace ai
         std::uint8_t leg = 0;
         std::string name;
     };
+
+    // TBF #1032: the maps whose plan has carried a swim-flagged row since the process started. A `.tb plan reload` that drops the
+    // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
+    // cleared before a restart. Published whole by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a
+    // committed reload) on the world thread; the map threads (the breath watch, the movement checks) read the snapshot through an
+    // atomic handle and never the plan table itself, so a reload cannot race them.
+    struct SwimPlanMaps
+    {
+        std::vector<std::uint32_t> ids;   // sorted, unique
+    };
+    inline std::shared_ptr<const SwimPlanMaps>& SwimPlanMapsHandle()
+    {
+        static std::shared_ptr<const SwimPlanMaps> handle = std::make_shared<const SwimPlanMaps>();
+        return handle;
+    }
+    inline std::shared_ptr<const SwimPlanMaps> PublishedSwimPlanMaps()
+    {
+        return std::atomic_load_explicit(&SwimPlanMapsHandle(), std::memory_order_acquire);
+    }
+    inline bool SwimPlanMapNoted(std::uint32_t map)
+    {
+        std::shared_ptr<const SwimPlanMaps> const maps = PublishedSwimPlanMaps();
+        return std::binary_search(maps->ids.begin(), maps->ids.end(), map);
+    }
+    inline void NoteSwimPlanMap(std::uint32_t map)
+    {
+        if (SwimPlanMapNoted(map))
+            return;
+        std::shared_ptr<const SwimPlanMaps> const current = PublishedSwimPlanMaps();
+        std::shared_ptr<SwimPlanMaps> next = std::make_shared<SwimPlanMaps>(*current);
+        next->ids.insert(std::lower_bound(next->ids.begin(), next->ids.end(), map), map);
+        std::atomic_store_explicit(&SwimPlanMapsHandle(), std::shared_ptr<const SwimPlanMaps>(std::move(next)),
+            std::memory_order_release);
+    }
+    // The map threads' swim mode (ai::DungeonRunSwimOn): the knob, or a map an accepted plan table marked. It never reads a
+    // plan table, so a reload on the world thread cannot race a breath or movement check.
+    inline bool PublishedSwimModeOn(bool knob, std::uint32_t map)
+    {
+        return knob || SwimPlanMapNoted(map);
+    }
 
     struct DungeonPlan
     {
@@ -597,8 +658,8 @@ namespace ai
         UnknownPlan,
         UnknownKind,
         Duplicate,
-        MissingEntry,     // pull without entries; boss/loot/open/use_item/wait_object/ritual/gossip/use_on without entry;
-                          // use_on without item; open_proof without proof entries;
+        MissingEntry,     // pull without entries; boss/loot/open/use_item/wait_object/ritual/gossip/use_on/quest without entry;
+                          // use_on without item; open_proof without proof entries; quest without a quest id;
                           // hold done by object without entry, by its units without entries
         BadRadius,        // negative, over kPlanMaxRadius (over kPlanMaxProofRadius on an open_proof), or a wait_clear without one
         BadTimeout,       // over kPlanMaxTimeoutS (a hold: kPlanMaxHoldTimeoutS); any timeout_s on an open_proof (the proof wait is kOpenProofWaitMs)
@@ -606,7 +667,9 @@ namespace ai
                           // flag without the data flag or a state above 4, an object state above 2;
                           // the exact flag on a step that is not a move; gossip with an option
                           // outside 1-15, a flag but 512/4096/2/4, or a door on another kind; use_on with a flag
-                          // but 2/4 or a param; a stand_pull pull with param above kPlanMaxStandPullClear;
+                          // but 2/4 or a param; quest with a repeat outside 1-10, a flag but 2/4, a vendor without its
+                          // item and count (or the reverse), an object state above 2 or without a door, or vendor and
+                          // object columns on another kind; a stand_pull pull with param above kPlanMaxStandPullClear;
                           // a boss with both the old skip flag and the never-skip flag;
                           // the data-at-least flag on a row that is not a data hold, or on an encounter hold;
                           // the never-skip flag on a kind other than boss;
@@ -668,7 +731,11 @@ namespace ai
         // The wait pauses when its timeout runs out, before a door row's own skip could end the step: the two do not combine.
         if ((step.flags & kPlanFlagWaitForNpc) && (step.flags & kPlanFlagSkipUnreachable))
             return PlanStepRefusal::BadParam;
-        if (step.door && step.kind != PlanStepKind::Gossip)
+        if (step.door && step.kind != PlanStepKind::Gossip && step.kind != PlanStepKind::Quest)
+            return PlanStepRefusal::BadParam;
+        // The quest step's own columns are not read by any other kind.
+        if (step.kind != PlanStepKind::Quest &&
+            (step.vendor || step.vendorItem || step.vendorCount || step.objectState))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagNoSkip) && step.kind != PlanStepKind::Boss)
             return PlanStepRefusal::BadParam;
@@ -754,6 +821,22 @@ namespace ai
                 // other set one is refused, not ignored.
                 if (step.param < 1 || step.param > kPlanMaxGossipOption ||
                     (step.flags & ~(kPlanFlagDeadNpcIsDone | kPlanFlagSkipUnreachable | kPlanFlagWaitForNpc | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
+                    return PlanStepRefusal::BadParam;
+                break;
+            case PlanStepKind::Quest:
+                // The NPC and the quest id, the repeat count, and a vendor whose three columns stand together. Only the
+                // team flags are read: any other set flag is refused, not ignored.
+                if (step.entry == 0 || step.item == 0)
+                    return PlanStepRefusal::MissingEntry;
+                if (step.param < 1 || step.param > kPlanMaxQuestRepeat)
+                    return PlanStepRefusal::BadParam;
+                if ((step.flags & ~(kPlanFlagAlliance | kPlanFlagHorde)) != 0)
+                    return PlanStepRefusal::BadParam;
+                if ((step.vendor == 0) != (step.vendorItem == 0) || (step.vendorItem == 0) != (step.vendorCount == 0))
+                    return PlanStepRefusal::BadParam;
+                if (step.vendor && step.vendorCount == 0)
+                    return PlanStepRefusal::BadParam;
+                if (step.objectState > 2 || (!step.door && step.objectState != 0))
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::UseOn:
@@ -1060,6 +1143,13 @@ namespace ai
                 for (const PlanStep& step : steps)
                     if (step.kind == PlanStepKind::Boss && step.entry)
                         bossEntries_.insert(BossKey(entry.second.map, step.entry));
+                // TBF #1032: a map whose plan flags a row as deep water (kPlanFlagSwimOk) is a map the swim mode serves.
+                for (const PlanStep& step : steps)
+                    if ((step.flags & kPlanFlagSwimOk) != 0)
+                    {
+                        swimMaps_.insert(entry.second.map);
+                        break;
+                    }
             }
             // Steps were sorted in place: a plan hash cached before the seal (unsorted) must not be served after it.
             DungeonPlanTableGeneration().fetch_add(1, std::memory_order_acq_rel);
@@ -1132,6 +1222,26 @@ namespace ai
             return false;
         }
 
+        // TBF #1032: whether a plan on `map` carries a row with the deep-water flag (kPlanFlagSwimOk). False before the seal.
+        // The swim mode (DungeonRun::SwimModeOn) is on for such a map whatever AiPlayerbot.DungeonRunSwim says: a flagged
+        // row must never meet the dry liquid rule, and the breath watch that keeps the party alive in that water is part
+        // of the same mode.
+        bool MapHasSwimRows(std::uint32_t map) const
+        {
+            return Sealed() && swimMaps_.count(map) != 0;
+        }
+
+        // Called only for a table the world accepted (the startup load, a reload that committed), on the world thread: publishes
+        // its swim maps for good (NoteSwimPlanMap: a new immutable snapshot carrying the earlier marks). A candidate table a
+        // reload then refuses never marks a map.
+        void PublishSwimMaps() const
+        {
+            if (!Sealed())
+                return;
+            for (std::uint32_t map : swimMaps_)
+                NoteSwimPlanMap(map);
+        }
+
         // The names of the plans on one map, sorted. Empty before the seal.
         std::vector<std::string> PlansOnMap(std::uint32_t map) const
         {
@@ -1177,11 +1287,23 @@ namespace ai
         }
 
         std::unordered_set<std::uint64_t> bossEntries_;
+        std::unordered_set<std::uint32_t> swimMaps_;   // maps with a swim-flagged row, set by the seal
         std::unordered_map<std::string, DungeonPlan> plans_;
         std::unordered_map<std::string, std::unordered_set<std::uint32_t>> stepKeys_;
         std::size_t steps_ = 0;
         std::atomic<bool> sealed_{false};
     };
+
+    // The swim mode of a map (TBF #1032): AiPlayerbot.DungeonRunSwim, or a map whose plan flags a row as deep water (this table's,
+    // or one an earlier accepted table had: SwimPlanMapNoted). Blackfathom Deeps' live run of 12-07 ran with the key at its
+    // default 0: its flagged move at step 17 met the dry liquid rule ("crosses or ends in liquid") and the breath watch of the mode
+    // was off, so a rogue drowned on each resume. A flagged row therefore turns the whole mode on for its map (move, legs, route
+    // lowering, breath watch, revive rescue); a map with no flagged row follows the key alone, so the key off stays a no-op there.
+    // The table form is for the loader and the tests; the map threads call PublishedSwimModeOn (no table read).
+    inline bool SwimModeOn(bool knob, std::uint32_t map, const DungeonPlanTable& table)
+    {
+        return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);
+    }
 
     // Distance in 3D.
     inline float PlanDistance(float ax, float ay, float az, float bx, float by, float bz)
@@ -1245,11 +1367,11 @@ namespace ai
         }
         return false;
     }
-    // Whether any gossip step of the plan names `entry` (r36 shadowfang_keep
+    // Whether any gossip or quest step of the plan names `entry` (r36 shadowfang_keep
     // slotI: the walk back replayed step 1 and pulled Deathstalker Adamant
     // 3849, the friendly prisoner whose gossip opens the courtyard door; he
     // died and step 130's gossip could not be done, respawn 4 h 36 min). Only
-    // gossip steps: their entry is a creature entry, while open/use_on name a
+    // gossip and quest steps: their entry is a creature entry (a quest's vendor too), while open/use_on name a
     // game object, use_item an item and ritual encounter data (other id
     // namespaces: a hostile creature sharing such a number must still be
     // pulled). The run leader never pulls such a unit as a hop unit: it is
@@ -1258,6 +1380,12 @@ namespace ai
     {
         for (const PlanStep& step : plan.steps)
         {
+            if (step.kind == PlanStepKind::Quest)
+            {
+                if (step.entry == entry || step.vendor == entry)
+                    return true;
+                continue;
+            }
             if (step.kind != PlanStepKind::Gossip)
                 continue;
             if (step.entry == entry)

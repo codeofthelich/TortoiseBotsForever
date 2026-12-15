@@ -237,6 +237,10 @@ bool TrainerNeeded(Player* bot)
             view.reqSkillRank = spell.ReqSkillRank;
             view.reqAbility = spell.ReqAbility;
             view.reqLevel = spell.ReqLevel;
+            // The errand executes through CanTeachTrainerSpell, which drops a remembered refusal; the need must agree
+            // or it walks the bot back to the same trainer for a row the visit will not try.
+            if (town::TrainerSpellRefusalRemembered(bot, spawn.entry, spell.SpellId))
+                continue;
             if (town::CanTeachTrainerSpellFor(bot, view, 1.0f))
                 return true;
         }

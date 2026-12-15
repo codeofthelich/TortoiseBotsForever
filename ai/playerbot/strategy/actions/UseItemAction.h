@@ -32,6 +32,8 @@ namespace ai
         bool UseItem(Player* requester, uint32 itemId, Unit* target = nullptr);
         bool UseItem(Player* requester, uint32 itemId, GameObject* target);
         bool UseItem(Player* requester, uint32 itemId, Item* target);
+        // An automatic use casts only the one on-use spell its caller's rules checked.
+        bool UseItemSpell(Player* requester, uint32 itemId, uint32 spellId);
         bool UseGameObject(Player* requester, Event& event, GameObject* gameObject);
 
         //void TellConsumableUse(Player* requester, Item* item, std::string action, float percent);
@@ -39,7 +41,7 @@ namespace ai
         bool HasItemCooldown(uint32 itemId) const;
 
     private:
-        bool UseItemInternal(Player* requester, uint32 itemId, Unit* target, GameObject* gameObjectTarget, Item* itemTarget);
+        bool UseItemInternal(Player* requester, uint32 itemId, Unit* target, GameObject* gameObjectTarget, Item* itemTarget, uint32 onlySpellId = 0);
         bool UseQuestGiverItem(Player* requester, Item* item);
         bool OpenItem(Player* requester, Item* item);
         GameObject* NearestLockFor(uint32 keyItemId);
@@ -832,7 +834,19 @@ namespace ai
 
         bool isUseful() override
         {
-            return UseAction::isUseful() && AI_VALUE(bool, "should drink") && !GroupIsFighting(ai);
+            if (!UseAction::isUseful() || !AI_VALUE(bool, "should drink") || GroupIsFighting(ai))
+                return false;
+
+            // The last ration is consumed when the meal starts: while the
+            // seated aura is active, keep refreshing the duration even with
+            // empty bags.
+            if (bot->IsSitState() && ai->HasSeatedMeal(true))
+                return true;
+
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
+                return false;
+            return true;
         }
 
         bool isPossible() override
@@ -946,6 +960,16 @@ namespace ai
             // not touched.
             if (AI_VALUE2(uint8, "health", "self target") >= sPlayerbotAIConfig.mediumHealth &&
                 ai->HasStrategy("cc", BotState::BOT_STATE_COMBAT) && AI_VALUE(Unit*, "rti cc target"))
+                return false;
+
+            // The last ration is consumed when the meal starts: while the
+            // seated aura is active, keep refreshing the duration even with
+            // empty bags.
+            if (bot->IsSitState() && ai->HasSeatedMeal(false))
+                return true;
+
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
                 return false;
 
             return true;

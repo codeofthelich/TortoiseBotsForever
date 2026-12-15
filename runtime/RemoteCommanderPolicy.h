@@ -1496,26 +1496,71 @@ inline bool PickNearestEntry(std::vector<EntryCandidate> const& candidates, floa
     return found;
 }
 
-// cmd loot <corpse-or-go-guid|entry:id[@x,y,z]> <bot> [itemId]
+// cmd loot <corpse-or-go-guid|entry:id[@x,y,z]> <bot> [itemId] [skip:<handle>[+<handle>...]]
 struct LootOrder
 {
     uint64_t guid = 0;      // the GUID form (0 when the target is by entry)
     TargetSpec spec;        // the target as typed
     std::string bot;
     uint32_t itemId = 0; // 0 = everything
+    // `skip:<handle>[+<handle>...]`: units the order's own search must not select, by the handle of an earlier read (the
+    // corpse this run already answered gone or empty, still lying at the plan's point). Only the entry form uses them.
+    // `+` joins them: SplitOrderArgs splits on commas and semicolons (an entry target's point keeps its own).
+    std::vector<uint64_t> skip;
 };
 
+constexpr size_t kLootSkipMax = 8;              // handles one order may leave out
+constexpr char const* kLootSkipPrefix = "skip:";
+
+// "skip:<handle>[+<handle>...]": the units to leave out. Empty, a bad handle or more than kLootSkipMax: false.
+inline bool ParseLootSkip(std::string const& token, std::vector<uint64_t>& out)
+{
+    std::string const prefix = kLootSkipPrefix;
+    if (token.compare(0, prefix.size(), prefix) != 0)
+        return false;
+    std::string const rest = token.substr(prefix.size());
+    std::vector<uint64_t> handles;
+    size_t from = 0;
+    for (;;)
+    {
+        size_t const plus = rest.find('+', from);
+        std::string const one = rest.substr(from, plus == std::string::npos ? std::string::npos : plus - from);
+        uint64_t handle = 0;
+        if (!ParseGuid(one, handle) || !handle || handles.size() >= kLootSkipMax)
+            return false;
+        handles.push_back(handle);
+        if (plus == std::string::npos)
+            break;
+        from = plus + 1;
+    }
+    out = handles;
+    return true;
+}
+
+// cmd loot <go-guid|entry:id[@x,y,z]> <bot> [itemId] [skip:<handle>[+<handle>...]]
 inline bool ParseLootOrder(std::vector<std::string> const& parts, LootOrder& out)
 {
-    if (parts.size() < 2 || parts.size() > 3)
+    if (parts.size() < 2 || parts.size() > 4)
         return false;
     LootOrder order;
     if (!ParseTargetSpec(parts[0], order.spec))
         return false;
     order.guid = order.spec.guid;
     order.bot = parts[1];
-    if (parts.size() == 3 && !ParseItemId(parts[2], order.itemId))
-        return false;
+    bool haveItem = false, haveSkip = false;
+    for (size_t i = 2; i < parts.size(); ++i)
+    {
+        if (parts[i].rfind(kLootSkipPrefix, 0) == 0)
+        {
+            if (haveSkip || !ParseLootSkip(parts[i], order.skip))
+                return false;
+            haveSkip = true;
+        }
+        else if (haveItem || !ParseItemId(parts[i], order.itemId))
+            return false;
+        else
+            haveItem = true;
+    }
     out = order;
     return true;
 }

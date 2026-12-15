@@ -14,6 +14,7 @@
 #include "playerbot/CastKeepsRunningPolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
 #include "playerbot/DungeonFollowStallPolicy.h"
+#include "playerbot/policy/travel/MountFollowPolicy.h"
 #include "Map.h"
 #include "Phasing/PhasingHandler.h"
 using namespace ai;
@@ -23,14 +24,11 @@ namespace
     // The walk on the player's way is looked at this often: a jump is a second of air, a step a few yards.
     constexpr uint32 kOwnerStepsTickMs = 100;
 
-    // The map's own height with the retry of a vmap miss at the full search distance.
+    // The map's own height at the reference level (no 10000 yd retry into subterranean floors).
     float FollowGroundHeight(Map* map, float x, float y, float z)
     {
         PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
-        float height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, DEFAULT_HEIGHT_SEARCH);
-        if (height <= INVALID_HEIGHT)
-            height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, 10000.0f);
-        return height;
+        return map->GetHeight(phaseShift, x, y, z + 2.0f, true, DEFAULT_HEIGHT_SEARCH);
     }
 
     bool FollowLineOfSight(Map const* map, float x1, float y1, float z1, float x2, float y2, float z2)
@@ -42,6 +40,7 @@ namespace
 
 bool FollowAction::Execute(Event& event)
 {
+    SetDuration(sPlayerbotAIConfig.reactDelay);
     bool moved = false;
     Unit* followTarget = AI_VALUE(Unit*, "follow target");
     Formation* formation = AI_VALUE(Formation*, "formation");
@@ -53,6 +52,21 @@ bool FollowAction::Execute(Event& event)
         bot->GetStandState() != UNIT_STAND_STATE_STAND)
         bot->SetStandState(UNIT_STAND_STATE_STAND);
 
+    // dmn-r10: the follow family (the core follow, the trail walk, both stall rescues) is the stand-leash policy's Follow source: a
+    // member holds the stand while the pack comes to it and does not follow its target out of the edge (the policy decides which).
+    if (followTarget && followTarget != bot && followTarget->IsInWorld() && followTarget->GetMapId() == bot->GetMapId())
+    {
+        StandLeashMoveVerdict const leashVerdict = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow,
+            followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ());
+        if (leashVerdict.move == StandLeashMove::Hold)
+            return false;
+        if (leashVerdict.move == StandLeashMove::ToEdge)
+        {
+            LeashSourceScope const leashScope(*this, StandLeashSource::Follow);
+            return MoveTo(bot->GetMapId(), leashVerdict.x, leashVerdict.y, leashVerdict.z);
+        }
+    }
+
     // BoostFollow: match the mount state instead of speed-hacking. A mounted
     // master outruns an unmounted bot at any speed multiplier, and UpdateSpeed
     // cheats leak into combat. The mount action already owns mounting rules;
@@ -60,7 +74,14 @@ bool FollowAction::Execute(Event& event)
     if (sPlayerbotAIConfig.boostFollow && followTarget && followTarget != bot &&
         !bot->IsMounted() && !bot->IsInCombat() &&
         sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(bot, followTarget), sPlayerbotAIConfig.reactDistance))
-        ai->DoSpecificAction("check mount state", Event(), true);
+    {
+        bool const acted = ai->DoSpecificAction("check mount state", Event(), true);
+        if (ai::FollowYieldsToMountCast(acted, bot->IsNonMeleeSpellCast(false, true, true)))
+        {
+            SetDuration(ai->GetAIInternalUpdateDelay());
+            return true;
+        }
+    }
 
     // The player's own way, his jumps included, where the navmesh has no route to him: a walk the bot's own update started.
     if (FollowOwnerSteps(followTarget, moved))
@@ -241,6 +262,9 @@ bool FollowAction::isUseful()
     if (ai::FollowBlockedByCast(bot->IsNonMeleeSpellCast(false, true, true)))
         return false;
     if (!ai->CanMove())
+        return false;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
         return false;
     // The portal-follow episode owns movement while it runs: it walks to the
     // portal, not to the master, and both would re-issue a MovePoint each tick.
@@ -774,6 +798,9 @@ bool FormationStationAction::isUseful()
         return false;
     if (!ai->CanMove())
         return false;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
+        return false;
 
     Formation* formation = AI_VALUE(Formation*, "formation");
     if (!formation)
@@ -786,6 +813,9 @@ bool FormationStationAction::isUseful()
 bool FleeToMasterAction::isUseful()
 {
     if (!ai->CanMove())
+        return false;
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
         return false;
 
     if (!ai->GetGroupMaster())

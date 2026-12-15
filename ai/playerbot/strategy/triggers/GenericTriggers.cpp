@@ -11,11 +11,14 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/GroupBuffPolicy.h"
 #include "playerbot/HealerManaPolicy.h"
+#include "playerbot/policy/heal/HealerRestPolicy.h"
 #include "playerbot/MainTankPolicy.h"
 #include "playerbot/TankAddPickupPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/policy/combat/LoseAggroPolicy.h"
+#include "playerbot/policy/combat/MeleeFacingPolicy.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/policy/travel/MountFollowPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/ReadyRebuffPolicy.h"
 #include "playerbot/SurvivePolicy.h"
@@ -100,8 +103,10 @@ bool HealerLowManaTrigger::IsActive()
 bool HighManaTrigger::IsActive()
 {
     // Refill-wanted line (mana below the high-water mark): same 0-power
-    // trap as LowManaTrigger above, fixed the same way.
-    return HasManaPool(bot) && AI_VALUE2(uint8, "mana", "self target") < 65;
+    // trap as LowManaTrigger above, fixed the same way. Shared with the
+    // healer rest-first rule so the drink trigger and the top-up deferral
+    // read the same line.
+    return HasManaPool(bot) && AI_VALUE2(uint8, "mana", "self target") < HealerRestStartManaPct;
 }
 
 bool ResumeDrinkTrigger::IsActive()
@@ -434,6 +439,12 @@ bool PanicTrigger::IsActive()
     if (AI_VALUE2(bool, "has mana", "self target") &&
         AI_VALUE2(uint8, "mana", "self target") >= sPlayerbotAIConfig.lowMana)
         return false;
+    // A run's tank holds its ground; the flee would walk it off the pack.
+    // The run answers for its own tank (a stored tank role on a class that
+    // cannot tank is no tank) and only inside the run's instance; outside it
+    // the bot fights alone and keeps the flee.
+    if (TortoiseBots::BotCommands::IsRunTankInInstance(bot))
+        return false;
     return !ai->IsInPvp();
 }
 
@@ -443,9 +454,13 @@ bool CriticalHealthNoMasterTrigger::IsActive()
     // groups) decides movement itself. Never in PvP either, like Panic.
     if (!ShouldFleeAtCriticalHealth(ai->HasRealPlayerMaster()))
         return false;
-    if (ai->IsInPvp())
+    if (AI_VALUE2(uint8, "health", "self target") >= sPlayerbotAIConfig.criticalHealth)
         return false;
-    return AI_VALUE2(uint8, "health", "self target") < sPlayerbotAIConfig.criticalHealth;
+    // Same hold as PanicTrigger, before the PvP grid scan: the run's own tank
+    // does not run at critical health either, and only inside its instance.
+    if (TortoiseBots::BotCommands::IsRunTankInInstance(bot))
+        return false;
+    return !ai->IsInPvp();
 }
 
 bool OutNumberedTrigger::IsActive()
@@ -601,13 +616,35 @@ bool ai::BuffTriggerMountGated(Player* bot, PlayerbotAI* ai)
     // one pair every ~4-5 s for whole trips). Combat casts keep firing
     // (the combat engine owns that decision); travel forms and the other
     // ride-safe lines keep theirs (cast gate still decides ride-safety,
-    // this only stops the trigger queueing a doomed attempt).
+    // this only stops the trigger queueing a doomed attempt). Also defer
+    // routine buffs while following a mounted, moving leader so followers
+    // do not dismount mid-ride.
     if (!bot || bot->IsInCombat())
         return false;
-    if (!bot->IsMounted() && !bot->GetMountDisplayId())
+    bool const botMounted = bot->IsMounted() || bot->GetMountDisplayId() != 0;
+    if (!botMounted)
         return false;
     AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
-    return context && context->GetValue<bool>("travel target traveling")->Get();
+    if (!context)
+        return false;
+    bool const traveling = context->GetValue<bool>("travel target traveling")->Get();
+    bool const followsLeader = ai->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+        ai->HasStrategy("wander", BotState::BOT_STATE_NON_COMBAT);
+    Unit* leader = nullptr;
+    Unit* masterUnit = nullptr;
+    if (followsLeader)
+    {
+        masterUnit = context->GetValue<Unit*>("master target")->Get();
+        leader = (masterUnit && masterUnit != bot) ? masterUnit : ai->GetGroupMaster();
+    }
+    bool const hasOtherLeader = leader && leader != bot;
+    bool const leaderMounted = hasOtherLeader &&
+        (leader->IsMounted() || (leader == masterUnit &&
+            context->GetValue<uint32>("current mount speed", "master target")->Get() > 0));
+    bool const leaderOrBotMoving = hasOtherLeader &&
+        (sServerFacade.isMoving(leader) || sServerFacade.isMoving(bot));
+    return ai::DeferBuffWhileMounted(bot->IsInCombat(), botMounted, traveling,
+        hasOtherLeader && followsLeader, leaderMounted, leaderOrBotMoving);
 }
 
 bool BuffTrigger::IsActive()
@@ -1009,7 +1046,7 @@ bool DebuffTrigger::IsActive()
     {
         if (!ai->HasAura(spell, target, false, checkIsOwner))
         {
-            return !HasMaxDebuffs();
+            return !HasMaxDebuffs() || IgnoresDebuffCap();
         }
     }
 
@@ -1437,9 +1474,30 @@ bool RearFlankNeededTrigger::IsActive()
     return target->HasInArc(2.0f * (float)M_PI / 2.0f, bot);
 }
 
+Event IsNotFacingTargetTrigger::Check()
+{
+    std::uint32_t const now = WorldTimer::getMSTime();
+    if (!IsAlreadyTriggered() && !melee_facing::TurnDue(turnThrottle, now))
+        return Event();
+    Event event = Trigger::Check();
+    if (!event)
+        return event;
+    melee_facing::NoteTurn(turnThrottle, now);
+    return event;
+}
+
 bool IsNotFacingTargetTrigger::IsActive()
 {
-    return !AI_VALUE2(bool, "facing", "current target");
+    Unit* target = AI_VALUE(Unit*, "current target");
+    if (!target)
+        return false;
+    bool const autoAttacking = bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING) && bot->GetVictim() == target;
+    bool const casting = bot->IsNonMeleeSpellCast(false) ||
+        bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr;
+    bool const turnInProgress = bot->movespline && !bot->movespline->Finalized();
+    return melee_facing::NeedsTurn(sServerFacade.IsAlive(target),
+        bot->IsWithinMeleeRange(target), AI_VALUE2(bool, "facing", "current target"), autoAttacking,
+        casting, bot->IsStopped(), turnInProgress);
 }
 
 bool TankFaceNeededTrigger::IsActive()
@@ -1731,16 +1789,38 @@ bool AoeThreatNearbyTrigger::IsActive()
         }
         for (ObjectGuid const& guid : keepouts)
         {
-            // A listed proximity mine (#1080): registered like a keep-out creature for every role that steps out of it, so a
-            // chase or a follow does not walk the bot back into the ring it just left (the mine blows on the first player
-            // in range once armed).
+            // A listed proximity mine (#1080): registered like a keep-out creature for every role that steps out of it (a tank
+            // too, once the mine is armed or its arming aura has less than the lead time left), so a chase or a follow does not
+            // walk the bot back into the ring it just left (the mine blows on the first player in range once armed).
             Unit* const listed = ai->GetUnit(guid);
             if (ProximityMine const* mine = listed && listed->IsCreature() ? FindProximityMine(listed->GetMapId(), listed->GetEntry()) : nullptr)
             {
+                bool armed = true;
+                std::int32_t armingLeftMs = 0;
+                if (mine->armingAura)
+                    if (Aura* const arming = listed->GetAura(mine->armingAura))
+                    {
+                        armed = false;
+                        armingLeftMs = arming->GetDuration();
+                    }
+                float const ringYd = ProximityMineRingYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());
                 if (ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),
-                        PlayerbotAI::IsTank(bot), bot->IsInCombat()))
+                        PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,
+                        ProximityMineLeadTimeMs(ringYd, bot->GetSpeed(MOVE_RUN))))
                 {
-                    Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine));
+                    // A registered ring the bot already stands in clips the
+                    // step-out itself (ClipPath cuts the route at its first
+                    // waypoint, inside the hazard), so the hazard may only block
+                    // re-entry: skip it while the bot is still inside the radius
+                    // the hazard is registered with, not the tighter detonation
+                    // ring (an escape landing in the one yard between them would
+                    // otherwise stall every ordinary move from that spot).
+                    float const hazardYd = ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());
+                    AoeHazardCircle const hazardRing{ listed->GetPositionX(), listed->GetPositionY(),
+                        listed->GetPositionZ(), hazardYd };
+                    if (InsideAoeHazard(hazardRing, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+                        continue;
+                    Hazard hazard(guid, kCreatureAuraHazardSeconds, hazardYd);
                     hazard.SetRefreshOnReAdd();
                     SET_AI_VALUE(Hazard, "add hazard", std::move(hazard));
                 }
@@ -1779,7 +1859,7 @@ bool AoeThreatNearbyTrigger::IsActive()
 
 bool ReturnToStayPositionTrigger::IsActive()
 {
-    PositionEntry stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
+    PositionEntry stayPosition = EffectiveStayPoint(ai, AI_VALUE(PositionMap&, "position")["stay"]);
     if (stayPosition.isSet() && stayPosition.mapId == bot->GetMapId())
     {
         // The walk's own question (StayWalkDueNow, PositionAction.cpp: the shared 3D rule and

@@ -8,6 +8,7 @@
 #include "TravelNode.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/SwimPathPolicy.h"
+#include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/policy/travel/TownGuardNamePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 
@@ -17,6 +18,7 @@
 #include "CellImpl.h"
 #include "ObjectAccessor.h"
 #include "playerbot/policy/death/SafeRevivePolicy.h"
+#include "playerbot/PullAggroEstimatePolicy.h"
 #include "Transport.h"
 
 #include "MMapManager.h"
@@ -225,7 +227,7 @@ namespace
     // off keeps today's routes.
     void LowerSwimRouteFor(Unit const* bot, std::vector<WorldPosition>& path)
     {
-        if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())
+        if (!bot || !ai::DungeonRunSwimOn(bot->GetMapId()) || dynamic_cast<Transport*>(bot->GetTransport()) || path.empty())
             return;
         Map* const map = bot->FindMap();
         TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
@@ -291,6 +293,25 @@ float WorldPosition::TerrainHeight(Map* map, float x, float y, float z, float ma
     if (height <= INVALID_HEIGHT)
         height = map->GetHeight(phaseShift, x, y, z + 2.0f, true, 10000.0f);
     return height;
+}
+
+float WorldPosition::BoundedTerrainHeight(Map* map, float x, float y, float z, float maxSearchDist)
+{
+    PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
+    return map->GetHeight(phaseShift, x, y, z + 2.0f, true, maxSearchDist);
+}
+
+bool WorldPosition::ResolveSameLevelFloorHeight(Map* map, float x, float y, float refZ, float& outZ, float maxStepYd)
+{
+    if (!map || !MaNGOS::IsValidMapCoord(x, y, refZ))
+        return false;
+    PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
+    return ai::ResolveFloorHeightAtLevel(refZ, x, y, outZ,
+        [map, &phaseShift](float qx, float qy, float startZ, float maxDist)
+        {
+            return map->GetHeight(phaseShift, qx, qy, startZ, true, maxDist);
+        },
+        ai::kFloorSearchHeadroomYd, maxStepYd);
 }
 
 bool WorldPosition::MapLineOfSight(Map const* map, float x1, float y1, float z1, float x2, float y2, float z2)
@@ -2014,7 +2035,10 @@ bool WorldPosition::GetReachableRandomPointOnGround(const Player* bot, const flo
         WorldPosition candidate = start;
         candidate.x += cos(angle) * distance;
         candidate.y += sin(angle) * distance;
-        candidate.z = TerrainHeight(map, candidate.x, candidate.y, start.z, DEFAULT_HEIGHT_SEARCH);
+        float floorZ = 0.0f;
+        if (!ResolveSameLevelFloorHeight(map, candidate.x, candidate.y, start.z, floorZ))
+            continue;
+        candidate.z = floorZ;
 
         // The core has no navmesh random-point query. Height plus static VMap
         // line of sight is the strongest generic terrain contract available to
@@ -2081,16 +2105,17 @@ uint32 WorldPosition::getUnitsAggro(const std::list<ObjectGuid>& units, const Pl
 
         if (!unit) continue;
 
-        // A hostile, aggressive creature pulls from its aggro radius, not from
-        // melee range: counting only melee range let a ghost revive inside the
-        // camp that killed it and die again within seconds.
-        // The core measures aggro edge to edge, so both bodies are added, plus the revive slack for a mob
-        // that wanders in while the fresh bot stands at half health (SafeRevivePolicy.h).
+        // A hostile, aggressive creature pulls from the range it wakes on, not from melee range: counting only melee range let a
+        // ghost revive inside the camp that killed it and die again within seconds. The waking range is the core's own
+        // (PullAggroEstimatePolicy.h AggroWakeRangeYd: GetAttackDistance, the creature's combat distance and both bodies'
+        // combat reaches, in every direction), plus the revive slack for a mob that wanders in while the fresh bot stands at
+        // half health (SafeRevivePolicy.h).
         float attackDistance = unit->GetMeleeRange(bot);
         if (Creature const* creature = unit->ToCreature())
             if (creature->HasReactState(REACT_AGGRESSIVE) && creature->IsHostileTo(bot))
-                attackDistance = std::max(attackDistance, creature->GetAttackDistance(bot) + creature->GetCombatReach() +
-                    bot->GetCombatReach() + TortoiseBots::kReviveAggroMarginYd);
+                attackDistance = std::max(attackDistance, ai::AggroWakeRangeYd(creature->GetAttackDistance(bot),
+                    creature->m_CombatDistance, creature->GetCombatReach(), bot->GetCombatReach()) +
+                    TortoiseBots::kReviveAggroMarginYd);
         if (this->sqDistance(unit) > attackDistance * attackDistance)
             continue;
 

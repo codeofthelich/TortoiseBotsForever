@@ -1,9 +1,9 @@
 #include "playerbot/playerbot.h"
-#include "playerbot/BoostReadinessPolicy.h"
 #include "PriestTriggers.h"
 #include "PriestActions.h"
 #include "PriestMultipliers.h"
 #include "playerbot/policy/heal/ShadowformHealPolicy.h"
+#include "playerbot/strategy/values/AoeHealReach.h"
 #include "playerbot/strategy/values/HealerCoverage.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "../../../runtime/policy/class/PriestFadePolicy.h"
@@ -25,7 +25,10 @@ bool TankRenewTrigger::IsActive()
     if (sServerFacade.GetDistance2d(bot, tank) > ai->GetRange("heal") || !sServerFacade.IsWithinLOSInMap(bot, tank))
         return false;
 
-    return HealTopUpAllowedFor(ai, bot, tank);
+    // Out of combat, the tank's Renew is a top-up like the almost-full band:
+    // a low-mana healer finishes its drink first instead of standing up for
+    // the HoT (HealerRestPolicy.h).
+    return HealTopUpAllowedFor(ai, bot, tank) && !HealerRestDefersTopUp(ai);
 }
 
 bool PrayerOfMendingTrigger::IsActive()
@@ -59,42 +62,17 @@ bool PrayerOfMendingTrigger::IsActive()
     return true;
 }
 
-// BuffTrigger proves the spell is trained and the aura missing; it cannot
-// see the capstone's cooldown, and the 5-min cooldown must not fire on the
-// first quiet combat tick. Someone must actually need healing.
-bool AscendanceTrigger::IsActive()
-{
-    if (!BuffTrigger::IsActive())
-        return false;
-
-    uint32 spellId = AI_VALUE2(uint32, "spell id", spell);
-    return ai::HealBoostReady(spellId != 0, spellId && sServerFacade.IsSpellReady(bot, spellId),
-        AI_VALUE2(bool, "trigger active", "party member critical health") ||
-        AI_VALUE2(bool, "trigger active", "party member low health") ||
-        AI_VALUE2(bool, "trigger active", "critical health") ||
-        AI_VALUE2(bool, "trigger active", "low health"),
-        AI_VALUE2(bool, "trigger active", "medium group heal setting"));
-}
-
 bool PrayerOfHealingPartyTrigger::IsActive()
 {
-    Group* group = bot->GetGroup();
-    if (!group)
+    // Forever's Prayer of Healing heals the target's party within 40 yd of
+    // the target. Count around the target, not the priest: the spell's area
+    // stays on the ally the action will cast at.
+    Unit* target = AI_VALUE(Unit*, "party member to heal");
+    if (!target || !target->IsPlayer())
         return false;
 
-    unsigned hurt = 0;
-    for (Player* member : LiveGroupMembers(group))
-    {
-        if (!member || !member->IsInWorld() || !group->SameSubGroup(bot, member))
-            continue;
-        if (!sServerFacade.IsAlive(member) || sServerFacade.GetDistance2d(bot, member) > 30.0f)
-            continue;
-        float percent = member->GetMaxHealth()
-            ? static_cast<float>(member->GetHealth()) / static_cast<float>(member->GetMaxHealth()) * 100.0f
-            : 100.0f;
-        if (percent <= sPlayerbotAIConfig.mediumHealth)
-            ++hurt;
-    }
+    unsigned hurt = CountHurtGroupMembersInReach(ai, target, 40.0f,
+        float(sPlayerbotAIConfig.mediumHealth), true);
     return PrayerOfHealingWorth(hurt);
 }
 

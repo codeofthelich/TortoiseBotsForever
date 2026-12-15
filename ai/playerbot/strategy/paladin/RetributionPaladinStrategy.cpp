@@ -464,9 +464,11 @@ void RetributionPaladinAuraStrategy::InitNonCombatTriggers(std::list<TriggerNode
 {
     PaladinAuraStrategy::InitNonCombatTriggers(triggers);
 
+    // Sanctity Aura has no learn path on Forever, so the retribution spec's
+    // own aura is Retribution Aura (the same fallback its action node names).
     triggers.push_back(new TriggerNode(
         "no paladin aura",
-        NextAction::array(0, new NextAction("sanctity aura", ACTION_NORMAL + 1), NULL)));
+        NextAction::array(0, new NextAction("retribution aura", ACTION_NORMAL + 1), NULL)));
 }
 
 void RetributionPaladinAuraPveStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)

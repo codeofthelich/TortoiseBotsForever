@@ -1,4 +1,5 @@
-#pragma once
+#ifndef TB_PLAYER_LED_POLICY_TYPES
+#define TB_PLAYER_LED_POLICY_TYPES
 
 // Player-led (hybrid) dungeon runs (owner 2026-10-23; design notes: PLAYER-LED-HYBRID-DESIGN-2026-10-23.md):
 // a real player leads his own party of bots (and up to three other players) and walks wherever he wants; the run
@@ -317,6 +318,19 @@ struct State
     std::map<std::string, std::uint32_t> straggleSummons;
 };
 
+} // namespace PlayerLed
+} // namespace TortoiseBots
+#endif // TB_PLAYER_LED_POLICY_TYPES
+
+// The body (every function after struct State). Left out when TB_RUN_POLICY_TYPES_ONLY is set
+// (runtime/PlayerLedTypes.h); a later full include still gets it.
+#if !defined(TB_RUN_POLICY_TYPES_ONLY) && !defined(TB_PLAYER_LED_POLICY_BODY)
+#define TB_PLAYER_LED_POLICY_BODY
+#include "DungeonRunPolicy.h"
+
+namespace TortoiseBots {
+namespace PlayerLed {
+
 // ---------------------------------------------------------------------------
 // S2: the player's own orders never pause a player-led run
 // ---------------------------------------------------------------------------
@@ -485,6 +499,7 @@ inline bool IsTask(const PlanStep& s)
         case PlanStepKind::UseOn:
         case PlanStepKind::Ritual:
         case PlanStepKind::Gossip:
+        case PlanStepKind::Quest:
         case PlanStepKind::WaitObject:
         case PlanStepKind::WaitClear:
         case PlanStepKind::Hold:
@@ -1095,7 +1110,7 @@ inline std::string DownOrAway(DungeonRun::Run& r, State& pl, const DungeonRun::F
 // first, the fight ceilings, the regroup and revives); this only keeps it from walking and from pulling before the
 // player stands still near his bots. Without a picked step nothing goes out.
 inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& in, const Anchor& a,
-    std::uint32_t dt = DungeonRun::kTickMs, const DungeonRun::RestLines& lines = DungeonRun::RestLines())
+    std::uint32_t dt = DungeonRun::kTickMs, const DungeonRun::RestLines& lines = DungeonRun::Tuning().restLines)
 {
     if (!pl.on)
         return DungeonRun::Tick(r, in, dt, lines);
@@ -1243,3 +1258,4 @@ inline bool SkipNearest(DungeonRun::Run& r, State& pl, const Anchor& a)
 
 } // namespace PlayerLed
 } // namespace TortoiseBots
+#endif // TB_PLAYER_LED_POLICY_BODY

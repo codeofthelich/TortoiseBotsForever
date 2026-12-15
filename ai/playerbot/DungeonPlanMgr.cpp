@@ -25,6 +25,18 @@ DungeonPlanTable& ai::GetDungeonPlans()
     return DungeonPlanHolder().Current();
 }
 
+std::shared_ptr<DungeonPlanTable const> ai::DungeonPlanSnapshot()
+{
+    return DungeonPlanHolder().Snapshot();
+}
+
+bool ai::DungeonRunSwimOn(std::uint32_t mapId)
+{
+    // The map threads call this every AI tick: only the published accepted marks, never the plan table (a reload on the
+    // world thread swaps it without any lock).
+    return PublishedSwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);
+}
+
 namespace
 {
     // A move this much longer than the one before it is logged (the exporter
@@ -197,7 +209,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     std::uint32_t& skippedSteps = counts.skippedSteps;
     if (auto result = WorldQueryCompat(
         "SELECT `plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
-        "`timeout_s`, `entries`, `comment`, `door` FROM `ai_dungeon_step`"))
+        "`timeout_s`, `entries`, `comment`, `door`, `vendor`, `vendor_item`, `vendor_count`, `object_state` FROM `ai_dungeon_step`"))
     {
         do
         {
@@ -219,6 +231,10 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
             step.timeoutS = fields[12].GetUInt16();
             step.label = fields[14].GetString();
             step.door = fields[15].GetUInt32();
+            step.vendor = fields[16].GetUInt32();
+            step.vendorItem = fields[17].GetUInt32();
+            step.vendorCount = fields[18].GetUInt32();
+            step.objectState = fields[19].GetUInt32();
             PlanStepRefusal refusal = ParsePlanEntries(fields[13].GetString(), step.entries)
                 ? table.AddStep(plan, step) : PlanStepRefusal::BadEntries;
             if (refusal != PlanStepRefusal::None)
@@ -319,6 +335,7 @@ void ai::LoadDungeonPlans()
     PlanLoadCounts counts;
     LoadBossTactics(); // the tactics first (nothing when the startup already read them): the boss steps join them
     ReadDungeonPlanRows(table, counts, GetBossTactics());
+    table.PublishSwimMaps();   // TBF #1032: the startup table is the accepted one
     sLog.outString(">> %s", PlanLoadSummary(table, counts).c_str());
     sLog.outString();
 }
@@ -368,7 +385,7 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
         {"ai_dungeon_plan", planColumns},
         {"ai_dungeon_leg", "`plan`, `leg`, `name`"},
         {"ai_dungeon_step", "`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
-            "`timeout_s`, `entries`, `comment`, `door`"},
+            "`timeout_s`, `entries`, `comment`, `door`, `vendor`, `vendor_item`, `vendor_count`, `object_state`"},
         {"ai_dungeon_leg_need", "`plan`, `leg`, `item`, `mode`, `pick`, `object`, `name`, `how`"},
         {"ai_dungeon_boss", "`map`, `entry`"},
         {"ai_boss_tactic", "`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `burn_order`, "
@@ -421,7 +438,10 @@ PlanReloadReport ai::ReloadDungeonPlans(std::vector<DungeonPlan const*> const& i
         skippedTactics, reads, inUse, reconcile ? std::function<void(const BossTacticTable&)>(reconcile) : std::function<void(const BossTacticTable&)>(),
         haveHost ? &extra : nullptr);
     if (report.outcome.swapped)
+    {
+        GetDungeonPlans().PublishSwimMaps();   // TBF #1032: the committed table (a refused candidate marks nothing)
         sLog.outString(">> %s, %u boss tactic rows (reloaded by .bot run reloadplans)", report.summary.c_str(), report.tacticRows);
+    }
     else
         sLog.outError(".bot run reloadplans refused, the old dungeon plans stay: %s", report.outcome.reason.c_str());
     return report;

@@ -99,10 +99,16 @@ class PlainFallbackKey(unittest.TestCase):
 
     def test_the_policy_pauses_unless_the_key_or_the_row_says_otherwise(self):
         policy = repo("runtime/DungeonRunPolicy.h")
-        gate = block(policy, "if (plainAfterLoop && elapsedMs >= waitMs)", "if (elapsedMs >= waitMs)")
+        # The gate asks DecideStandPull with the key and the row's flag, and pauses only on its Pause verdict.
+        facts = block(policy, "StandPullWaitFacts sf;\n    sf.sight = inShotOf(*pick)", "switch (decision.verdict)")
+        self.assertIn("sf.plainFallback = f.standPullPlainFallback;", facts)
+        self.assertIn("sf.noWalk = StandPullNoWalk(s);", facts)
+        self.assertIn("sf.resumed = r.standPullNoWalkAsked;", facts)
+        gate = block(policy, "case StandPullVerdict::Pause:", "case StandPullVerdict::Wait:")
         self.assertIn("StandPullNoWalk(s)", gate)
-        self.assertIn("!f.standPullPlainFallback", gate)
-        self.assertEqual(gate.count("Pause(r,"), 2)
+        self.assertIn("MarkStandPullSpent(r);", gate)
+        decide = block(policy, "inline StandPullDecision DecideStandPull(", "// ... and where a wait of")
+        self.assertIn("bool const pauses = f.noWalk || (!f.plainFallback && !f.walksNoPatrol);", decide)
 
 
 if __name__ == "__main__":

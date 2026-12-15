@@ -36,9 +36,14 @@ namespace ai
         }
         virtual bool IsActive() { return false; }
         virtual bool IsAlreadyTriggered() { return triggered; }
+        // Set by ExternalEventHelper for an owner's chat/command or packet
+        // while the event is live: the handler is an order, not a world
+        // observation, so a queued basket must never be revalidated away.
+        bool IsExternalEvent() const { return externalEvent; }
+        void SetExternalEvent(bool value) { externalEvent = value; }
         virtual NextAction** getHandlers() { return NULL; }
         void Update() {}  //Nonfunctional see AiObjectContext::Update() to enable.
-        virtual void Reset() { triggered = false; }
+        virtual void Reset() { triggered = false; externalEvent = false; }
         virtual Unit* GetTarget();
         virtual Value<Unit*>* GetTargetValue();
         virtual std::string GetTargetName() { return "self target"; }
@@ -78,6 +83,7 @@ namespace ai
 		time_t lastCheckTime;
         std::string param;
         bool triggered;
+        bool externalEvent = false;
         Player* owner = nullptr;
 	};
 

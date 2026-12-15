@@ -349,6 +349,7 @@ private:
         uint32 ownerLoadingMs = 0;   // how long the account's real session has been loading a character
         uint32 thinkMs = 0;
         uint32 lastTurnMs = 0;       // world time of this bot's last pass, so a budgeted bot gets the time since its last turn
+        uint32 lastPollMs = 0;       // world time of its last engine update (turn or poll): the engine clock and the poll pacing
         uint32 turnDueMs = 0;        // pool bots: when the next turn is due (0 = at once)
         TurnSituation turnSituation = TurnSituation::Normal;   // the situation that capped that wait
         std::int64_t lastSlowLogMs = 0;   // when this bot last wrote a BOTSLOW line (one per 10 s at most)
@@ -468,6 +469,7 @@ private:
     std::vector<QuestGroupEntry> _questGroups;
     uint32 _questGroupTimerMs = 0;
     uint32 _actionCountsElapsedMs = 0;   // tick time since the last action_counts.csv snapshot (5 min)
+    uint32 _reactionMetricsElapsedMs = 0; // tick time since the last [REACTION] gcd dump (1 min)
 
     std::unordered_map<ObjectGuid, Bot> _bots;
     std::unordered_set<ObjectGuid> _knownBots;

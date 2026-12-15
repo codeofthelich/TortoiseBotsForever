@@ -3,6 +3,7 @@
 #include "host/TbGuidKey.h"
 #include "AttackAction.h"
 #include "FankrissFocusActions.h"
+#include "MovementActions.h"
 #include "PatchwerkSoakerActions.h"
 #include "playerbot/FankrissGauntletPolicy.h"
 #include "MovementGenerator.h"
@@ -147,9 +148,31 @@ bool AttackMyTargetAction::Execute(Event& event)
 bool AttackRTITargetAction::Execute(Event& event)
 {
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
-    Unit* rtiTarget = AI_VALUE(Unit*, "rti target");
     context->GetValue<ObjectGuid>("explicit attack target")->Set(ObjectGuid());
 
+    // A player's attack order (the addon / `.bot attack`, TbOrders AttackThroughMark) carries the
+    // player's own target in the event. That unit IS the order: attack it directly. Read through the
+    // mark instead, the order died whenever the bot itself did not see the unit yet - "rti target"
+    // only accepts a marked unit inside SightDistance AND in the bot's line of sight - so behind a
+    // corner, a doorway or a pillar every order answered "I dont see my rti attack target" (live
+    // 2026-12-14, Shadowfang Keep: 27 of 27 attack orders to the priest, hunter and rogue refused).
+    // The bot walks to the unit through the combat reach chain like after "attack my target".
+    ObjectGuid const ordered = event.getSource() == "tb order" ? event.getObject() : ObjectGuid();
+    if (!ordered.IsEmpty())
+    {
+        Unit* unit = ai->GetUnit(ordered);
+        if (unit && unit->IsInWorld() && unit->GetMapId() == bot->GetMapId() &&
+            Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true))
+        {
+            CommitExplicitAttackTarget(ai, ordered);
+            return true;
+        }
+        if (!unit || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
+            ai->TellError(requester, "I can't reach that target");
+        return false;
+    }
+
+    Unit* rtiTarget = AI_VALUE(Unit*, "rti target");
     if (rtiTarget && rtiTarget->IsInWorld() && rtiTarget->GetMapId() == bot->GetMapId())
     {
         // Same explicit-order ceiling as "attack my target": the mark is the player's
@@ -199,6 +222,11 @@ bool AttackAction::CanPetAttack(PlayerbotAI* ai, Pet* pet, Unit* target)
     // AiPlayerbot.DungeonRunCharmYield: the pet never takes the raid's charmed member either; the owner's own attack
     // is refused on the same rule.
     if (AttackersValue::CharmedAllyOffLimits(target, bot))
+        return false;
+
+    // dmn-r10: under a stand pull's leash the pet stays at its owner in the window and goes only for a unit within the chase edge of the
+    // stand after it (the hunter's pet at Maraudon orange step 286 ran into the pack and became the healer's first out-of-range patient).
+    if (StandLeashPetHeld(ai, bot, target))
         return false;
 
     // Don't send the pet to attack if waiting for attack

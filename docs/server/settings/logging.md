@@ -40,6 +40,7 @@ The live dashboard in this build uses the Go observability daemon (`tools/observ
 | [`AiPlayerbot.RaidBossDiagnostics`](#aiplayerbotraidbossdiagnostics) | `0` | Writes boss threat samples, boss spell hits and cast cancels to `bot_events.csv`. |
 | [`AiPlayerbot.CastEvents`](#aiplayerbotcastevents) | `0` | Writes how often each bot cast each spell, per window, to `bot_events.csv`. |
 | [`AiPlayerbot.CastEventWindowSeconds`](#aiplayerbotcasteventwindowseconds) | `60` | Length of the window one `Cast` row counts. |
+| [`AiPlayerbot.ReactionMetrics`](#aiplayerbotreactionmetrics) | `0` | Logs per-role GCD reaction latency buckets once a minute. |
 | [`AiPlayerbot.RunTrace.Enabled`](#aiplayerbotruntraceenabled) | `0` | Allows a GM to record a party's run as a trace file. |
 | [`AiPlayerbot.RunTrace.IntervalMs`](#aiplayerbotruntraceintervalms) | `500` | Milliseconds between two frames of a trace. |
 | [`AiPlayerbot.RunTrace.Dir`](#aiplayerbotruntracedir) | `traces` | Folder for trace files, relative to `LogsDir`. |
@@ -228,7 +229,7 @@ Writes one `Cast` row per bot, spell, rank, target kind and combat state for eac
 <details>
 <summary>How it works in detail</summary>
 
-Only acts when `bot_events.csv` is allowed. A cast is counted when the core accepts it, so a cast that is cut short afterwards still counts. Self casts, casts on another unit and casts on a spot on the ground are counted; pet abilities, opening locks and skinning are not. Casts of the same spell, rank, target kind and combat state fold into one count, and the row is written when the window ends (or at the bot's next update after the window ended, for a bot that stopped casting). A bot's open window is dropped when it logs out. All rows of one window are written in a single file write. Each bot's window is a little longer than the setting (up to a quarter, fixed per bot), so bots that begin casting together do not all write in the same moment. The role and the talent tree are read when a window opens (a changed forced role, or a rebuild of the bot's strategies such as a respec order or a new master, closes the window at once), so a respec shows from the next window on, and the level column is the level at the moment the row is written.
+Only acts when `bot_events.csv` is allowed. A cast is counted when the core accepts it, so a cast that is cut short afterwards still counts. Self casts, casts on another unit, casts at a game object and casts on a spot on the ground are counted; pet abilities, opening locks and skinning are not. A stance or form the bot already wears when its engine starts is counted once, and a stance or form the core casts for the bot (a triggered cast, such as a Cast-When-Learned stance) is counted when it lands, so the form a warrior or druid runs in appears even though `PlayerbotAI::CastSpell` never made that cast; removing a form (caster form, remove shadowform) is an aura removal, not a cast, and is not counted. Casts of the same spell, rank, target kind and combat state fold into one count, and the row is written when the window ends (or at the bot's next update after the window ended, for a bot that stopped casting). A bot's open window is dropped when it logs out. All rows of one window are written in a single file write. Each bot's window is a little longer than the setting (up to a quarter, fixed per bot), so bots that begin casting together do not all write in the same moment. The role and the talent tree are read when a window opens (a changed forced role, or a rebuild of the bot's strategies such as a respec order or a new master, closes the window at once), so a respec shows from the next window on, and the level column is the level at the moment the row is written.
 
 The row, after the usual columns (time, bot, event, position, race, class, level):
 
@@ -251,6 +252,23 @@ Length of the window that one `Cast` row counts. Each bot's window runs from thi
 **Default:** `60` · **Values:** `10` to `3600` seconds (a value of `0` or less means `60`) · **Restart:** needed
 
 A longer window gives fewer rows and a coarser time resolution.
+
+### `AiPlayerbot.ReactionMetrics`
+Logs per-role GCD gap latency buckets (`[REACTION] gcd`) once a minute to the `tortoisebots` server log.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Measures the elapsed time from when a bot's GCD (or longer cast/channel bar) finishes in combat until its next on-GCD cast is accepted by the core. Out-of-combat transitions, combat AI turns where nothing on-GCD was castable after the GCD ended, and stale gaps past 5000 ms are excluded from the latency stats and counted separately (`nocast`, `ooc`, `long`).
+
+Once a minute, each active role (`tank`, `healer`, `dps`) with at least one measured sample writes one line:
+
+`[REACTION] gcd role=<role> n=<samples> mean=<ms> max=<ms> b50=<n> b100=<n> b150=<n> b250=<n> b500=<n> gt500=<n> nocast=<n> ooc=<n> long=<n>`
+
+Cost: when off (`0`), adds a single boolean check on accepted casts and AI turn ends with no aggregation or logging.
+
+</details>
 
 ## Run traces
 

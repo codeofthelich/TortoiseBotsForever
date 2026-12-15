@@ -510,6 +510,7 @@ namespace ai
             creators["travel target ready"] = [](PlayerbotAI* ai) { return new TravelTargetReadyValue(ai); };
             creators["travel target active"] = [](PlayerbotAI* ai) { return new TravelTargetActiveValue(ai); };
             creators["travel target traveling"] = [](PlayerbotAI* ai) { return new TravelTargetTravelingValue(ai); };
+            creators["riding lift"] = [](PlayerbotAI* ai) { return new RidingLiftValue(ai); };
             creators["travel target working"] = [](PlayerbotAI* ai) { return new TravelTargetWorkingValue(ai); };
 
             creators["future travel destinations"] = [](PlayerbotAI* ai) { return new FutureTravelDestinationsValue(ai); };

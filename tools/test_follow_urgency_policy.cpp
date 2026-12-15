@@ -2,9 +2,9 @@
 // far enough that the bot would start following, the move overrides every
 // non-combat row - buffing, drinking, eating, other downtime.
 //
-// Covers ai::FollowOverridesDowntime / ai::BuffCastHoldsFollow
-// (ai/playerbot/FollowUrgencyPolicy.h): the pure urgency predicate the
-// follow, drink/eat and buff gates share.
+// Covers ai::FollowOverridesDowntime / ai::BuffCastHoldsFollow /
+// ai::EatDrinkAllowedByMasterDistance (ai/playerbot/FollowUrgencyPolicy.h):
+// the pure urgency predicates the follow, drink/eat and buff gates share.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_follow_urgency_policy.cpp -o /tmp/test_follow_urgency
@@ -65,6 +65,29 @@ static void TestBuffCastGate()
     CHECK(!ai::BuffCastHoldsFollow(false));
 }
 
+// The meal range with a moving master: inside the in-place band
+// (EatDrinkMinDistance + follow distance), between that band and the max, and
+// at the max are all allowed; farther than max the bot follows first.
+static void TestEatDrinkDistanceRange()
+{
+    float const minDistance = 5.0f + 1.5f; // EatDrinkMinDistance + followDistance defaults
+    float const maxDistance = 1000.0f;
+    CHECK(ai::EatDrinkAllowedByMasterDistance(0.0f, maxDistance));
+    CHECK(ai::EatDrinkAllowedByMasterDistance(minDistance - 1.0f, maxDistance));
+    CHECK(ai::EatDrinkAllowedByMasterDistance(minDistance, maxDistance));
+    CHECK(ai::EatDrinkAllowedByMasterDistance((minDistance + maxDistance) / 2.0f, maxDistance));
+    CHECK(ai::EatDrinkAllowedByMasterDistance(maxDistance, maxDistance));
+    CHECK(!ai::EatDrinkAllowedByMasterDistance(maxDistance + 0.1f, maxDistance));
+
+    // Tunable tight range: the middle band is allowed, past max refuses.
+    CHECK(ai::EatDrinkAllowedByMasterDistance(8.0f, 10.0f));
+    CHECK(!ai::EatDrinkAllowedByMasterDistance(10.1f, 10.0f));
+
+    // Degenerate inputs never let a bot start a meal.
+    CHECK(!ai::EatDrinkAllowedByMasterDistance(std::nanf(""), maxDistance));
+    CHECK(!ai::EatDrinkAllowedByMasterDistance(1.0f, std::nanf("")));
+}
+
 int main()
 {
     TestInsideLeashNoOverride();
@@ -72,6 +95,7 @@ int main()
     TestWideLeashHoldsUntilExceeded();
     TestDegenerateInputsSafe();
     TestBuffCastGate();
+    TestEatDrinkDistanceRange();
     std::printf("ok %d checks\n", checks);
     return 0;
 }

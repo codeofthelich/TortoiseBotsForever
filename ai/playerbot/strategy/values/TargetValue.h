@@ -97,10 +97,23 @@ namespace ai
         // radii included) that holds a damage-breakable CC, or with
         // `includeMarks` is a held CC mark (being or about to be CC'd), or
         // is this bot's own ready CC mark while other enemies are left (the
-        // CC bot never splashes the mob it will sheep next). `skip` (may be
-        // null) is not counted (CcGuardCountsUnit): Blade Flurry passes the
-        // rogue's own victim, which its proc never hits.
-        bool ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip = nullptr);
+        // CC bot never splashes the mob it will sheep next). The group's
+        // crowd-control marks (its CC raid icons) are checked on their own
+        // too: a mark that is not fighting yet is in no attackers list, and a
+        // crowd-control order clears this bot's own `rti cc`, so only the
+        // icons still name it. A mark the burst cannot hit (a Moon on an ally)
+        // never counts, and an untouched mark stays held while other marks are
+        // finished (CcMarkBlocksArea). Whether the burst can hit a mark is the
+        // caster's attack validity with `spell` (null when the area is not a
+        // spell): the core's enemy-area selector applies the same test, which
+        // admits an attackable neutral creature the pack has not engaged yet.
+        // A mark also has to stand inside the blast's cylinder: the core bounds
+        // the height difference by the radius, so a mark on another floor never
+        // holds the burst (CcMarkInAreaCylinder).
+        // `skip` (may be null) is not counted (CcGuardCountsUnit): Blade Flurry
+        // passes the rogue's own victim, which its proc never hits.
+        bool ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip = nullptr,
+            SpellInfo const* spell = nullptr);
         // A CC mark fighting the group within `radius` of `center` whose CC
         // bot (the group bot with it as "rti cc target") can CC it now
         // (IsCcBotReadyFor), at any combat time, while other enemies are
@@ -122,12 +135,18 @@ namespace ai
         // cancelled (the spell's cast-start guard only saw the area before the
         // sheep landed). The area's centre and radius come from the spell data.
         bool CcInRunningArea(Spell const* spell);
-        // The same scan for the spell data alone: the cast-start guard reads it
-        // before a channel starts, so start and cancel never disagree (a
-        // crowd-controlled unit attacks nobody and is missing from "attackers").
-        // The area is centred on `spellTarget` (a ground area or a chain) or on
-        // this bot (a caster-centred area).
-        bool BreakableCcInArea(SpellInfo const* info, Unit* spellTarget);
+        // The verdict every enemy-area guard returns for a blast centred on
+        // `center` with `radius`: a `.tb ignore` mob near it, an enemy under
+        // damage-breakable CC in it (the "possible targets no los" list, where
+        // a sheeped or sapped mob sits), or a protected enemy in it (a held CC
+        // mark, or this bot's own mark it will CC next). The spell-data guard
+        // and actions whose burst the data does not describe both read it, so
+        // they cannot disagree about what a blast may touch. `spell` is the
+        // area spell whose blast is judged (null when it is not one): it feeds
+        // the marked-unit hit test, so a neutral mark the spell can hit counts.
+        bool AreaSpellBlocked(WorldObject* center, float radius, SpellInfo const* spell = nullptr);
+        // The breakable-CC half alone, forced to a spot and radius.
+        bool BreakableCcNear(WorldObject* center, float radius);
         // A `.tb ignore` mob near the spell: within the ignore radius of this
         // bot, or within the blast plus that radius of the blast's centre.
         bool IgnoredMobNear(WorldObject* blastCenter, float blastRadius);

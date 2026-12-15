@@ -67,41 +67,65 @@ void RestorationShamanStrategy::InitCombatTriggers(std::list<TriggerNode*> &trig
     // in the base ShamanStrategy stay: stopping a cast saves more than it
     // costs.
 
+    // Nature's Swiftness emergency chain: pop it on a critically wounded
+    // ally, then spend the aura on the instant Healing Wave. When NS is
+    // spent or on cooldown the cast is refused, so the queue falls through
+    // to the fast Lesser Healing Wave and only then the slow Healing Wave.
+    triggers.push_back(new TriggerNode(
+        "party member critical health",
+        NextAction::array(0, new NextAction("nature's swiftness", ACTION_CRITICAL_HEAL + 4), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "nature's swiftness active",
+        NextAction::array(0, new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 3), NULL)));
 
     triggers.push_back(new TriggerNode(
         "critical health",
-        NextAction::array(0, new NextAction("healing wave", ACTION_CRITICAL_HEAL + 1), NULL)));
+        NextAction::array(0, new NextAction("lesser healing wave", ACTION_CRITICAL_HEAL + 2),
+                             new NextAction("healing wave", ACTION_CRITICAL_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member critical health",
-        NextAction::array(0, new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "spirit link on party tank",
-        NextAction::array(0, new NextAction("spirit link on party tank", ACTION_CRITICAL_HEAL + 2), NULL)));
+        NextAction::array(0, new NextAction("lesser healing wave on party", ACTION_CRITICAL_HEAL + 2),
+                             new NextAction("healing wave on party", ACTION_CRITICAL_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "low health",
-        NextAction::array(0, new NextAction("riptide", ACTION_CRITICAL_HEAL + 1),
-                             new NextAction("healing wave", ACTION_CRITICAL_HEAL), NULL)));
+        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("healing wave", ACTION_MEDIUM_HEAL + 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member low health",
-        NextAction::array(0, new NextAction("riptide on party", ACTION_CRITICAL_HEAL + 1),
-                             new NextAction("healing wave on party", ACTION_CRITICAL_HEAL), NULL)));
+        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("healing wave on party", ACTION_MEDIUM_HEAL + 1), NULL)));
+
+    // Fast damage with comfortable mana (or predicted critical): Lesser
+    // Healing Wave lands before the bar drops out of its band.
+    triggers.push_back(new TriggerNode(
+        "fast damage",
+        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("lesser healing wave", ACTION_MEDIUM_HEAL + 2), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "medium aoe heal",
+        "party member fast damage",
+        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 4),
+                             new NextAction("lesser healing wave on party", ACTION_MEDIUM_HEAL + 2), NULL)));
+
+    // Chain Heal jumps from the primary target within the core jump radius
+    // and, cast on a party member, only to that party: count hurt allies in
+    // that reach, not the bot's 30-yard scan.
+    triggers.push_back(new TriggerNode(
+        "chain heal in reach",
         NextAction::array(0, new NextAction("chain heal", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
         "medium health",
-        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 1),
+        NextAction::array(0, new NextAction("riptide", ACTION_MEDIUM_HEAL + 4),
                              new NextAction("healing wave", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member medium health",
-        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 1),
+        NextAction::array(0, new NextAction("riptide on party", ACTION_MEDIUM_HEAL + 4),
                              new NextAction("healing wave on party", ACTION_MEDIUM_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
@@ -128,6 +152,13 @@ void RestorationShamanStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& t
     triggers.push_back(new TriggerNode(
         "party member critical health",
         NextAction::array(0, new NextAction("healing wave on party", ACTION_MOVE), NULL)));
+
+    // The low band (20-50%) has no non-combat row of its own in the donor
+    // kit, so a party member between critical and medium was left unhurt by
+    // the out-of-combat ladder; Healing Wave keeps it healed immediately.
+    triggers.push_back(new TriggerNode(
+        "party member low health",
+        NextAction::array(0, new NextAction("healing wave on party", ACTION_HIGH), NULL)));
 
     triggers.push_back(new TriggerNode(
         "medium health",
@@ -231,12 +262,6 @@ void RestorationShamanRaidStrategy::InitDeadTriggers(std::list<TriggerNode*>& tr
 void RestorationShamanAoeStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
     ShamanAoeStrategy::InitCombatTriggers(triggers);
-
-    // Group-size-scaled gate (mod-playerbots parity, HEAL-1): Chain Heal
-    // when enough of the group is hurt at once.
-    triggers.push_back(new TriggerNode(
-        "group heal setting",
-        NextAction::array(0, new NextAction("chain heal", ACTION_MEDIUM_HEAL), NULL)));
 }
 
 void RestorationShamanAoeStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
@@ -381,17 +406,13 @@ void RestorationShamanTotemsStrategy::InitCombatTriggers(std::list<TriggerNode*>
         NextAction::array(0, new NextAction("grounding totem", ACTION_HIGH + 2), NULL)));
 
     // Air/water by subgroup (the "air totem"/"water totem" triggers pick by
-    // census: melee -> windfury, casters -> tranquil/grace air; mana users
-    // -> mana spring). Both rows queued: the wrong one goes USELESS on its
+    // census: melee -> windfury, casters -> grace of air; mana users ->
+    // mana spring). Both rows queued: the wrong one goes USELESS on its
     // trigger and the engine falls through to the right one. Reactive rows
     // below keep their slots' priority.
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",
@@ -453,10 +474,6 @@ void RestorationShamanTotemsStrategy::InitNonCombatTriggers(std::list<TriggerNod
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",

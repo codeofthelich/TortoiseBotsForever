@@ -63,7 +63,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
 
     def test_the_held_fight_bound_reaches_the_rest_gate(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
-        tick = block(policy, "inline std::string Tick(Run& r, const Facts& raw", "inline std::string TickBody(")
+        tick = block(policy, "TB_RUN_FN std::string Tick(Run& r, const Facts& raw", "inline std::string TickBody(")
         self.assertIn("HeldCombatDropTick(r, in, dt);", tick)
         self.assertIn("constexpr std::uint32_t kHeldCombatDropMs = 30000;", policy)
         self.assertIn("constexpr std::uint32_t kHpHeldMs = 30000;", policy)
@@ -71,10 +71,21 @@ class CombatDropsReachTheHost(unittest.TestCase):
 
     def test_the_policy_lookup_carries_the_recheck(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
-        lookup = block(policy, "inline std::vector<std::string> DropCombatNames(", "// A creature guid as the traces print it")
-        self.assertIn("HeldByUnattackable(*member, &f)", lookup)
+        lookup = block(policy, "TB_RUN_FN std::vector<std::string> DropCombatNames(", "// A creature guid as the traces print it")
+        self.assertIn("HeldByUnattackable(*member, &f, &r)", lookup)
         self.assertIn("HeldByFarUnitsOnly(*member)", lookup)
         self.assertIn("WedgedDropRecheck(", lookup)
+
+
+class PetCombatReferencesAreRead(unittest.TestCase):
+    def test_the_engaged_scan_reads_the_pets_pve_references(self):
+        # #1248: a released swimmer must never clear the combat of a pet that fights something else, so the party read lists
+        # the pet's own PvE references the way it lists the bot's.
+        source = text("host/run/TbRunFacts.cpp")
+        scan = block(source, "auto visitPartner = [&](Unit* unit, bool petSide)", "fx::CombatPartners read;")
+        self.assertEqual(scan.count("GetCombatManager().GetPvECombatRefs()"), 2)
+        self.assertIn("pet->GetCombatManager().GetPvECombatRefs()", scan)
+        self.assertIn("note(other, true)", scan)
 
 
 if __name__ == "__main__":

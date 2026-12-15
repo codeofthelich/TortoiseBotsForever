@@ -42,7 +42,7 @@ The bot counts spent talent points in each of its three class trees. The tree wi
 
 A player can override the result with `.bot role <self|bot> <tank|healer|dps|clear|spec>`; a GameMaster has the same write in `.tb role <bot> <tank|healer|dps|none>` and `.tb spec <bot> <tab|spec|none>`. The forced role also picks the tree the bot's gear is scored against, so a role change re-targets stat weights and upgrade scoring without a respec; a class-spec word (or a forced spec tab) sets the tab itself and wins when set.
 Without an override, role detection uses:
-- Party composition, stance or form, and tanking gear.
+- Party composition, stance or form, and tanking gear. A warrior's stance is the tank read from level 10 (Defensive Stance); a shield alone is the starter read below that level, so a shield left from a cleared tank order does not keep a warrior a tank.
 - A feral druid plays Bear only when given the tank role; otherwise it plays Cat.
 - The shaman tank spec is Not on ForeverCore yet, so no shaman is detected as a tank from its build.
 
@@ -52,7 +52,7 @@ Without an override, role detection uses:
 
 | Subsystem | Trigger | Bot Behavior |
 | :--- | :--- | :--- |
-| **Resting & Recovery** | Out of combat, health or mana low. | Sits and eats or drinks to recover. See [Combat settings](../server/settings/combat.md). |
+| **Resting & Recovery** | Out of combat, health or mana low. | Sits and eats or drinks to recover. A low-mana healer finishes its drink to the stop line before medium/almost-full top-ups; critical and low health still heal at once. See [Combat settings](../server/settings/combat.md). |
 | **Buffs & Imbues** | Buff missing on self or party member. | Recasts class buffs, seals, auras, and weapon poisons out of combat. |
 | **Targeting & Assist** | Tank or party leader engages. | Assists the leader's target and leaves crowd-controlled mobs alone. |
 | **Finishing Runners** | Enemy mob flees below 30% health. | Ranged DPS finish within spell range; eligible melee close distance. See details below. |
@@ -113,12 +113,16 @@ Per bot, use [`.bot behavior <bot|party|raid> offheal|offdps <on|off>`](../play/
 - `/w <BotName> co +offheal` or `/w <BotName> co -offdps` (`co ?` lists active combat strategies).
 - `.tb strategy <bot> co +offdps`, or use `role:<tank|healer|dps>` in place of the bot, for one bot or every bot of a role.
 - Changes are saved per bot.
-- A spec change (`.bot role <bot> <spec>`, `.tb spec`, `.tb role <bot> <tank|healer|dps|none>`, the addon's role and spec pickers, or a talent respec) sets the new spec's default again: a healer spec gets `offdps` and loses `offheal`, a damage spec the other way round, a tank spec neither.
+- A spec change (`.bot role <bot> <spec>`, `.tb spec`, `.tb role <bot> <tank|healer|dps|none>`, the addon's role and spec pickers, or a talent respec) sets the new spec's default again: a healer spec gets `offdps` and loses `offheal`, a damage spec the other way round, a tank spec neither. A spec word is refused while a dungeon run, a group fill or the dungeon finder holds the bot's role.
 - Server admins set the default with `AiPlayerbot.EnableOffSpecStrategies` (`1` on by default; `0` leaves every bot on its spec kit only). A per-bot switch still wins for that bot.
 
 ### Spell Downranking
 
-Healing bots pick the lowest spell rank that covers the target's missing health, to save mana. Full ranks are used at or below critical health (`CriticalHealth`, 20% default). Some lines never downrank: heal-over-time spells, shields, area heals, and cooldown heals.
+Healing bots pick the lowest spell rank that covers the target's missing health, to save mana, and never a rank the healer cannot pay: when the top rank is unaffordable, the line is cast at the most expensive rank the mana covers instead of being skipped for a lower-level spell. A priest therefore keeps casting *Heal* at its affordable rank (party or self) rather than switching to *Lesser Heal* while any *Heal* rank is payable; *Lesser Heal* is only the fallback when no *Heal* rank is known or the cheapest known rank is unaffordable. Full ranks are used at or below critical health (`CriticalHealth`, 20% default). Some lines never downrank: heal-over-time spells, shields, area heals, and cooldown heals.
+
+### Healer Resting Order
+
+Out of combat, when nobody is in combat and nobody is below the low-health line, a healing bot whose mana is under the drink start line (`HighMana` 65% default) sits down to drink to the stop line (`AlmostFullHealth` 90% with the item cheat, 85% otherwise) before topping up a member in the medium or almost-full band. While the bot is drinking or resuming a cut-short drink below that stop line, those top-ups and the priest's *Renew* top-up wait instead of standing the bot up; a danger heal (critical or low health) always fires immediately. A healer with no usable drink, or whose follow/meal gate refuses the drink, falls through to its heals instead of idling.
 
 ### Healer Positioning
 

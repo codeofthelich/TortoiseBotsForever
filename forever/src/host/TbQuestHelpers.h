@@ -233,17 +233,45 @@ inline bool CanRewardWithChoice(Player* bot, Quest const* quest, uint32 rewardIn
         return bot->CanRewardQuest(quest, msg);
     if (rewardIndex >= quest->GetRewChoiceItemsCount())
         return false;
+    if (quest->RewardChoiceItemType[rewardIndex] != LootItemType::Item)
+        return false;
     return bot->CanRewardQuest(quest, LootItemType::Item, quest->RewardChoiceItemId[rewardIndex], msg);
 }
 
-inline void RewardDirect(Player* bot, Quest const* quest, uint32 rewardIndex, WorldObject* questGiver, bool announce)
+// The bag room the hand-in's rewards need together (the core's own inventory check, one destination set across every
+// reward, so two rewards cannot each fit the same last slot): every fixed reward, and the picked choice when the quest
+// offers choices. RewardQuest skips a fixed item it cannot store, so this runs before the quest is completed, not after.
+inline bool CanStoreReward(Player* bot, Quest const* quest, uint32 rewardIndex, bool msg)
 {
     if (!bot || !quest)
-        return;
+        return false;
     uint32 rewardItemId = 0;
-    if (quest->GetRewChoiceItemsCount() > 0 && rewardIndex < quest->GetRewChoiceItemsCount())
+    if (quest->GetRewChoiceItemsCount() > 0)
+    {
+        if (rewardIndex >= quest->GetRewChoiceItemsCount())
+            return false;
+        if (quest->RewardChoiceItemType[rewardIndex] != LootItemType::Item)
+            return false;
         rewardItemId = quest->RewardChoiceItemId[rewardIndex];
+    }
+    return bot->CanRewardQuest(quest, LootItemType::Item, rewardItemId, msg);
+}
+
+inline bool RewardDirect(Player* bot, Quest const* quest, uint32 rewardIndex, WorldObject* questGiver, bool announce)
+{
+    if (!bot || !quest)
+        return false;
+    uint32 rewardItemId = 0;
+    if (quest->GetRewChoiceItemsCount() > 0)
+    {
+        if (rewardIndex >= quest->GetRewChoiceItemsCount())
+            return false;
+        if (quest->RewardChoiceItemType[rewardIndex] != LootItemType::Item)
+            return false;
+        rewardItemId = quest->RewardChoiceItemId[rewardIndex];
+    }
     bot->RewardQuest(quest, LootItemType::Item, rewardItemId, questGiver, announce);
+    return true;
 }
 
 inline void PushToParty(Player* bot, uint32 questId)

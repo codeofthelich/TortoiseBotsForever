@@ -375,6 +375,62 @@ Player* PlayerbotAI::GetGroupMaster()
     return master;
 }
 
+ai::BotPartyFacts PlayerbotAI::BuildBotPartyFacts()
+{
+    ai::BotPartyFacts facts;
+    if (!bot)
+        return facts;
+
+    Group* group = bot->GetGroup();
+    facts.inGroup = group != nullptr;
+    facts.isLeader = group && group->IsLeader(bot->GetGUID());
+    facts.freeBot = sRandomBotFacade.IsFreeBot(bot);
+    facts.hasRealPlayerMaster = HasRealPlayerMaster();
+    facts.inBattleground = bot->InBattleground();
+    facts.dungeonCrew =
+        TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUID().GetCounter()) ==
+        TortoiseBots::BotActivity::Dungeon;
+    facts.inCommandedGroup = TortoiseBots::BotCommands::IsInCommandedGroup(bot);
+
+    if (group)
+    {
+        ObjectGuid const leaderGuid = group->GetLeaderGUID();
+        if (Player* leader = ObjectAccessor::FindPlayer(leaderGuid))
+            facts.leaderIsBot = !IsRealPlayer(leader);
+        else
+            facts.leaderIsBot = TortoiseBots::BotManager::Instance().IsBot(leaderGuid);
+
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+            {
+                if (IsRealPlayer(member))
+                {
+                    facts.groupHasRealPlayer = true;
+                    break;
+                }
+            }
+            else if (!TortoiseBots::BotManager::Instance().IsBot(slot.guid))
+            {
+                facts.groupHasRealPlayer = true;
+                break;
+            }
+        }
+    }
+
+    return facts;
+}
+
+bool PlayerbotAI::IsFreeBotLeadingBotParty()
+{
+    return ai::IsFreeBotLeadingBotParty(BuildBotPartyFacts());
+}
+
+bool PlayerbotAI::IsInBotLedBotParty()
+{
+    return ai::IsInBotLedBotParty(BuildBotPartyFacts());
+}
+
 // A food or drink aura, by the core's own test (SpellEntry food/drink
 // specific): the aura's spell is removed by standing up. That covers the
 // cheat meal spells (24005/24355, aura types 20/21) and real food and drink
@@ -434,6 +490,26 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // Before every engine and before any early return: a pet that reacted to the charmed member on its own, or kept
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
     UpdateCharmedAllyPetHold();
+
+    // TEMP JUMP HACK (jump tests only, disabled): uncomment to make a running bot near a real player, in combat or not, jump
+    // at every AI turn.
+    // if (bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !IsJumping() && HasPlayerNearby() &&
+    //     !bot->movespline->Finalized())
+    //     DoSpecificAction("jump", ai::Event("jump hack", "random"), true);
+
+    // The next jump of a series of random running jumps (JumpAction::Execute), once the previous one has landed. A bot that
+    // stopped, fights or cannot jump ends the series.
+    if (GetJumpChainLeft() && !IsJumping())
+    {
+        if (!bot->movespline->Finalized() && bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !bot->IsInCombat())
+        {
+            SetJumpChainLeft(GetJumpChainLeft() - 1);
+            if (!DoSpecificAction("jump", ai::Event("jump chain", "random"), true))
+                SetJumpChainLeft(0);
+        }
+        else
+            SetJumpChainLeft(0);
+    }
 
     // Action log scope (AiPlayerbot.ActionLogScope = commanded): re-read at most
     // every 15 s per bot, here because the group, binding and hire lookups are
@@ -669,7 +745,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             fallAfterJump = false;
             ResetJumpDestination();
 
-            bot->StopMoving();
+            // A move the core resumed after a moving jump is running already: the bot runs on instead of stopping.
+            if (bot->movespline->Finalized())
+                bot->StopMoving();
         }
         // falling after hitting something
         else
@@ -1075,10 +1153,13 @@ bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned)
             }
 
             if (ReactionCastBreakDue(interruptCast, reaction->YieldsToHealCast(),
-                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast))
+                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast) &&
+                reactionEngine->CastBreakAllowed(reaction->GetAction()))
             {
-                // The reaction engine's own cancel: the label splits it from the target picks and the walks.
-                InterruptSpell(true, "reaction_cast");
+                // The reaction engine's own cancel: the label splits it from the target picks and the walks, and
+                // names the reaction that broke the cast.
+                std::string const site = "reaction_cast:" + reaction->GetAction()->getName();
+                InterruptSpell(true, site.c_str());
             }
 
             if (reaction->ShouldInterruptMovement())
@@ -2988,6 +3069,8 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName().c_str() : "(null)");
 	DoNextAction(minimal);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        TickReactionMetrics();
     // After the engine has had its tick: a damaged bot that still is not
     // answering gets the throttled `NoAnswer` bot_events row (diagnostics only).
     UpdateSelfDefenceProbe();
@@ -3006,6 +3089,15 @@ void PlayerbotAI::HandleTeleportAck()
         return;
 
     StopMoving();
+    // The stored leg was planned from the old position, and StopMoving clears the spline but not the leg: the next
+    // travel or loot turn would replay it from the landing (ResolveMovePath checks only the leg's end), walking the bot
+    // away. Invalidate it before the reset/fight decision below.
+    ForgetStoredRoute();
+
+    // A near teleport in a live fight is the bot's own Blink (TrinityCore moves the caster with a near
+    // teleport) or an encounter moving it: keep the fight. The full reset dropped the target and froze the
+    // bot 1-2 s, so a mage blinked away, stood still, re-picked its target and was caught again.
+    bool const keepFight = bot->IsBeingTeleportedNear() && sServerFacade.IsAlive(bot) && sServerFacade.IsInCombat(bot);
 
 	if (bot->IsBeingTeleportedNear())
 	{
@@ -3059,7 +3151,8 @@ void PlayerbotAI::HandleTeleportAck()
         }
 
         // add delay to simulate teleport delay
-        SetAIInternalUpdateDelay(urand(1000, 2000));
+        if (!keepFight)
+            SetAIInternalUpdateDelay(urand(1000, 2000));
 	}
 	else if (bot->IsBeingTeleportedFar())
 	{
@@ -3069,7 +3162,16 @@ void PlayerbotAI::HandleTeleportAck()
         SetAIInternalUpdateDelay(urand(2000, 5000));
 	}
 
-    Reset();
+    if (!keepFight)
+        Reset();
+}
+
+void PlayerbotAI::ForgetStoredRoute()
+{
+    // ResolveMovePath reuses a stored leg whenever its end still matches the destination, with no check of where the
+    // leg starts, so a teleport leaves a route leading away from the landing point. The route only: no reset, because a
+    // near teleport in a fight (Blink, an encounter moving the bot) must keep its targets.
+    aiObjectContext->GetValue<LastMovement&>("last movement")->Get().ClearRoute();
 }
 
 void PlayerbotAI::Reset(bool full)
@@ -3132,6 +3234,7 @@ void PlayerbotAI::Reset(bool full)
 
     LastSpellCast & lastSpell = AI_VALUE(LastSpellCast&,"last spell cast");
     lastSpell.Reset();
+    m_reactionGcd.Reset();
 
     if (bot->GetTradeData())
         bot->TradeCancel(true);
@@ -3145,7 +3248,10 @@ void PlayerbotAI::Reset(bool full)
         m_partyFlightMoveMs = 0;
 
         TravelTarget* target = AI_VALUE(TravelTarget*, "travel target");
-        sTravelMgr.SetNullTravelTarget(target);
+        if (target && target->IsTbPinned())
+            target->FinishTbTravel("given-up", "reset");
+        else
+            sTravelMgr.SetNullTravelTarget(target);
         target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
         target->SetExpireIn(1000);
 
@@ -3609,6 +3715,8 @@ void PlayerbotAI::PublishChatGate()
 
 void PlayerbotAI::SpellInterrupted(uint32 spellid)
 {
+    if (sPlayerbotAIConfig.reactionMetrics)
+        m_reactionGcd.Reset();
     // Run trace (opt-in): the bot's own cast was cancelled.
     if (TortoiseBots::RunTraceService::Instance().Active())
         TortoiseBots::RunTraceService::Instance().NoteSpellInterrupted(this, spellid);
@@ -3629,6 +3737,23 @@ void PlayerbotAI::SpellInterrupted(uint32 spellid)
         SetAIInternalUpdateDelay(sPlayerbotAIConfig.reactDelay);
 
     lastSpell.id = 0;
+}
+
+void PlayerbotAI::NoteSpellDelayed(uint32 delayMs)
+{
+    if (!delayMs)
+        return;
+    IncreaseAIInternalUpdateDelay(delayMs);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        m_reactionGcd.OnCastDelayed(delayMs);
+}
+
+void PlayerbotAI::TickReactionMetrics()
+{
+    ai::reaction::Role const role = IsTank(bot) ? ai::reaction::Role::Tank
+        : (IsHeal(bot) ? ai::reaction::Role::Healer : ai::reaction::Role::Dps);
+    m_reactionGcd.OnTurnEnd(WorldTimer::getMSTime(), bot->IsInCombat(), bot->IsAlive(),
+        bot->IsNonMeleeSpellCast(true), role, ai::reaction::GlobalReactionAggregator());
 }
 
 void PlayerbotAI::NoteSpellGlobalCooldown(SpellInfo const* spellInfo)
@@ -3740,6 +3865,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             aiObjectContext->GetValue<Unit*>("dps target")->Get() != NULL)
         {
             staleCombatSinceMs_ = 0;
+            unfightableCombatSinceMs_ = 0;
             Reset();
         }
         else
@@ -3749,6 +3875,61 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             // IsInCombat waiter (travel, host order, movement) then parks the
             // bot. A live attacker is answered by self defence; past the
             // window the stale flag is ended the way a normal combat end does.
+            // Only unfightable holders keep the flag (UnfightableCombatHolder, CombatIdlePolicy.h): end their
+            // references after a short window, in dungeons too. A hidden holder (the intro Arugal of Shadowfang
+            // Keep) is taken out of combat altogether, which also frees the real player and every other member it
+            // holds; a visible one immune to players only loses its reference to this bot. Read before realFight:
+            // the members it holds all read as "in combat" to IsGroupMemberNearInCombat.
+            {
+                bool const selfFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr;
+                std::vector<std::pair<Unit*, CombatReference*>> holders;
+                bool allUnfightable = true;
+                bool allHidden = true;
+                std::size_t references = 0;
+                for (auto const& ref : bot->GetCombatManager().GetPvECombatRefs())
+                {
+                    ++references;
+                    Unit* other = ref.second ? ref.second->GetOther(bot) : nullptr;
+                    if (!other || !ai::UnfightableCombatHolder(other->IsCreature(), other->IsAlive(),
+                            other->GetVictim() != nullptr, !other->IsVisible(),
+                            other->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC), bot->IsValidAttackTarget(other),
+                            other->IsCreature() && (other->ToCreature()->IsDungeonBoss() || other->ToCreature()->isWorldBoss())))
+                    {
+                        allUnfightable = false;
+                        break;
+                    }
+                    allHidden = allHidden && !other->IsVisible();
+                    holders.emplace_back(other, ref.second);
+                }
+                uint32 const nowMs = WorldTimer::getMSTime();
+                if (!references || !allUnfightable || selfFight)
+                    unfightableCombatSinceMs_ = 0;
+                else if (!unfightableCombatSinceMs_)
+                    unfightableCombatSinceMs_ = nowMs;
+                uint32 const heldSeconds = unfightableCombatSinceMs_
+                    ? WorldTimer::getMSTimeDiff(unfightableCombatSinceMs_, nowMs) / 1000 : 0;
+                if (ai::UnfightableCombatDropDue(references, allUnfightable, allHidden, selfFight, heldSeconds))
+                {
+                    // Hidden holders first (CombatStop ends their every reference, this bot's included), then the
+                    // references of the visible ones; the pointers of the second loop are re-read, never reused.
+                    std::vector<ObjectGuid> visible;
+                    for (auto const& holder : holders)
+                    {
+                        if (!holder.first->IsVisible())
+                            holder.first->CombatStop(true);
+                        else
+                            visible.push_back(holder.first->GetGUID());
+                    }
+                    for (ObjectGuid const& guid : visible)
+                    {
+                        auto const& refs = bot->GetCombatManager().GetPvECombatRefs();
+                        auto it = refs.find(guid);
+                        if (it != refs.end() && it->second)
+                            it->second->EndCombat();
+                    }
+                    unfightableCombatSinceMs_ = 0;
+                }
+            }
             bool const realFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr ||
                 IsGroupMemberNearInCombat();
             bool const combatHeld = bot->IsInFlight() || bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) ||
@@ -3771,7 +3952,10 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         }
     }
     else
+    {
         staleCombatSinceMs_ = 0;
+        unfightableCombatSinceMs_ = 0;   // out of combat or in the combat engine: the holder window starts over
+    }
 
     bool minimal = !AllowActivity();
 
@@ -4418,8 +4602,28 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
     // A movement mode set through a strategy command (`co +stay`, `nc +follow`, the chat form and the `.tb order` one
     // alike) is the player's own hold, or its release: the run ceases to own the bot's stay, so a fight never lifts it as
     // the run's (#846).
-    if (ai::StrategyListNamesMovementMode(names))
+    bool const namesMovementMode = ai::StrategyListNamesMovementMode(names);
+    if (namesMovementMode)
+    {
         runHoldActive_ = false;
+        ++movementEpoch_;   // a newer owner of the bot's movement: a deferred cleanup that read an older epoch is not its to run (MovementEpoch)
+        // The engines a hold's owed movement lives in: an edit of the combat engine alone leaves that debt standing (a player's `co +stay` is no word on
+        // the follow the straggler was walking on), so the debt has its own count.
+        if (type != BotState::BOT_STATE_COMBAT && type != BotState::BOT_STATE_DEAD)
+            ++sightHoldEdits_;
+    }
+
+    // #1248: an installed sight hold yields to every edit of a movement mode, the combat engine's included, and the edit is applied ONCE, to the bot's
+    // own state: the hold's stay goes and what it took is put back in its engines BEFORE the edit, so a removal (`-follow`) or a toggle (`~follow`) sees
+    // the modes the bot really has, and a combat-only `-stay` never strands the non-combat and reaction stays the hold wrote. Nothing is restored after
+    // the edit: the final state is the edit's, as it would be with no hold.
+    bool const yieldsHold = namesMovementMode && !sightHoldWriting_ && sightHold_ == SightHoldState::Installed;
+    if (yieldsHold)
+    {
+        StripSightHoldStay();
+        sightHold_ = SightHoldState::None;
+        RestoreSightHoldModes(true);
+    }
 
     if(type == BotState::BOT_STATE_ALL)
     {
@@ -4441,9 +4645,167 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
         }
     }
 
+
     // "+", "-" and the "~" toggle alike: read back what the engines hold now.
     if (names.find("wait for attack") != std::string::npos)
         SyncPullWindow(type);
+}
+
+void PlayerbotAI::ChangeStrategyWithoutStayStop(std::string const& names, BotState type)
+{
+    // Engine::addStrategy calls the strategy's OnStrategyAdded, whose stop cancels any motion generator (a point move, a chase) the hold must leave
+    // alone: the caller stops the follow walk itself. One bot's change runs on the world thread, so the per-bot flag covers the two engine calls.
+    bool const wasActive = stayStopOnAdd_;
+    stayStopOnAdd_ = false;
+    ChangeStrategy(names, type);
+    stayStopOnAdd_ = wasActive;
+}
+
+void PlayerbotAI::StripSightHoldStay()
+{
+    // Only the engines the hold wrote: the combat engine never got its stay.
+    bool const wasWriting = sightHoldWriting_;
+    sightHoldWriting_ = true;
+    ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
+    ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
+    sightHoldWriting_ = wasWriting;
+}
+
+void PlayerbotAI::ForgetSightHold()
+{
+    sightHold_ = SightHoldState::None;
+    sightHoldTaken_[0].clear();
+    sightHoldTaken_[1].clear();
+}
+
+void PlayerbotAI::RestoreSightHoldModes(bool force)
+{
+    // A mode the bot has meanwhile is someone else's order (a player's edit, a newer movement order) and is left alone; a strategy edit that is about to
+    // apply (`force`) is applied to the bot's own modes instead, so they go back first whatever the engines hold now.
+    if (force || !HasActiveMovementStrategy())
+    {
+        bool const wasWriting = sightHoldWriting_;
+        bool const wasStopping = stayStopOnAdd_;
+        sightHoldWriting_ = true;
+        stayStopOnAdd_ = false;   // a stay the bot had before the hold is put back, not newly placed: it stops nothing
+        for (std::string const& mode : sightHoldTaken_[0])
+            ChangeStrategy("+" + mode, BotState::BOT_STATE_REACTION);
+        for (std::string const& mode : sightHoldTaken_[1])
+            ChangeStrategy("+" + mode, BotState::BOT_STATE_NON_COMBAT);
+        sightHoldWriting_ = wasWriting;
+        stayStopOnAdd_ = wasStopping;
+    }
+    sightHoldTaken_[0].clear();
+    sightHoldTaken_[1].clear();
+}
+
+bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)
+{
+    // The modes this hold takes the bot out of, per engine (the follow it was walking on). A hold that stands keeps what it took (the stay now is its
+    // own); an owed one hands its debt to the new hold unless the bot has a mode of its own meanwhile.
+    std::vector<std::string> now[2];
+    for (char const* mode : { "follow", "wander", "passive", "stay" })
+    {
+        if (HasStrategy(mode, BotState::BOT_STATE_REACTION))
+            now[0].push_back(mode);
+        if (HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT))
+            now[1].push_back(mode);
+    }
+    if (sightHold_ == SightHoldState::Owed && sightHoldOwedEpoch_ != sightHoldEdits_)
+    {
+        // A movement edit since the stay went owns the bot: the debt it carried is dropped, never re-owed by the new hold.
+        sightHoldTaken_[0].clear();
+        sightHoldTaken_[1].clear();
+    }
+    if (sightHold_ == SightHoldState::None || (sightHold_ == SightHoldState::Owed && (!now[0].empty() || !now[1].empty())))
+    {
+        sightHoldTaken_[0] = now[0];
+        sightHoldTaken_[1] = now[1];
+    }
+    sightHoldX_ = x;
+    sightHoldY_ = y;
+    sightHoldZ_ = z;
+    sightHoldMap_ = map;
+    // The add's own stop is off even here: it cancels any motion generator, and this hold must keep a point move it did not place.
+    sightHoldWriting_ = true;
+    ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);
+    ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);
+    sightHoldWriting_ = false;
+    if (!HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT))
+    {
+        // The engines would not take the stay: nothing stays installed and the bot gets its modes back.
+        sightHold_ = SightHoldState::None;
+        StripSightHoldStay();
+        RestoreSightHoldModes();
+        return false;
+    }
+    sightHold_ = SightHoldState::Installed;
+    return true;
+}
+
+bool PlayerbotAI::SightHoldAnchor(float& x, float& y, float& z, uint32& map) const
+{
+    if (sightHold_ != SightHoldState::Installed)
+        return false;
+    x = sightHoldX_;
+    y = sightHoldY_;
+    z = sightHoldZ_;
+    map = sightHoldMap_;
+    return true;
+}
+
+void PlayerbotAI::ReleaseSightHold(bool restoreNow)
+{
+    if (sightHold_ == SightHoldState::None)
+        return;
+    // Owed already: the debt is paid or dropped by the generation rule below; the epoch it noted is not renewed by a second release.
+    bool const wasInstalled = sightHold_ == SightHoldState::Installed;
+    bool const edited = !wasInstalled && sightHoldOwedEpoch_ != sightHoldEdits_;
+    if (wasInstalled)
+        StripSightHoldStay();
+    if (restoreNow)
+    {
+        sightHold_ = SightHoldState::None;
+        if (edited)
+            ForgetSightHold();   // a movement edit since the stay went owns the bot: nothing is given back over it
+        else
+            RestoreSightHoldModes();
+    }
+    else if (wasInstalled)
+    {
+        sightHold_ = SightHoldState::Owed;
+        sightHoldOwedEpoch_ = sightHoldEdits_;   // after the strip's own write: only a later edit takes the debt away
+    }
+}
+
+bool PlayerbotAI::ResolveOwedSightHold()
+{
+    if (sightHold_ != SightHoldState::Owed || bot->IsInCombat())
+        return false;
+    // An edit of a movement mode since the release (a player's `-follow`, a newer order) is the newer owner of the bot's movement: the debt is dropped,
+    // never paid over it (a bot left with no mode by that edit stays as the edit left it).
+    bool const untouched = sightHoldOwedEpoch_ == sightHoldEdits_;
+    sightHold_ = SightHoldState::None;
+    if (untouched)
+        RestoreSightHoldModes();
+    else
+        ForgetSightHold();
+    return true;
+}
+
+void PlayerbotAI::DropSightHold()
+{
+    if (sightHold_ == SightHoldState::Installed)
+        StripSightHoldStay();
+    ForgetSightHold();
+}
+
+void PlayerbotAI::SightHoldSnapshot(BotState type, std::vector<std::string>& names) const
+{
+    if (type != BotState::BOT_STATE_NON_COMBAT && type != BotState::BOT_STATE_REACTION)
+        return;
+    ai::SightHoldPersistable(names, sightHold_ == SightHoldState::Installed, sightHold_ != SightHoldState::None,
+        sightHoldTaken_[type == BotState::BOT_STATE_REACTION ? 0 : 1]);
 }
 
 void PlayerbotAI::PrintStrategies(Player* requester, BotState type)
@@ -4471,6 +4833,9 @@ void PlayerbotAI::PrintStrategies(Player* requester, BotState type)
 
 void PlayerbotAI::ClearStrategies(BotState type)
 {
+    // #1248: a wipe of the engines the sight hold wrote (a settings reload) takes the hold with it: its stay goes first, nothing is owed afterwards.
+    if (type == BotState::BOT_STATE_ALL || type == BotState::BOT_STATE_NON_COMBAT || type == BotState::BOT_STATE_REACTION)
+        DropSightHold();
     if (type == BotState::BOT_STATE_ALL)
     {
         for (uint8 i = 0; i < (uint8)BotState::BOT_STATE_ALL; i++)
@@ -4687,6 +5052,9 @@ void PlayerbotAI::ResetStrategies(bool autoLoad)
     // delay comes back and the anchor goes (PullJoinWindowPolicy.h).
     if (HasPullWindow())
         EndPullWindow("reset");
+
+    // #1248: the rebuild is a wipe the sight hold does not outlive (its stay goes before the engines are emptied).
+    DropSightHold();
 
     for (uint8 i = 0; i < (uint8)BotState::BOT_STATE_ALL; i++)
     {
@@ -5888,6 +6256,13 @@ void PlayerbotAI::EndStayForOrder()
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
 }
 
+void PlayerbotAI::RestoreRunHoldMovement(std::string const& replaced)
+{
+    if (HasActiveMovementStrategy())
+        return;
+    SetMovementStrategy(replaced.empty() ? GetDefaultMovementStrategy() : replaced);
+}
+
 void PlayerbotAI::LiftRunHold(bool restoreDefault)
 {
     runHoldActive_ = false;
@@ -5905,12 +6280,8 @@ void PlayerbotAI::LiftRunHold(bool restoreDefault)
     ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
     ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
-    if (restoreDefault && !HasActiveMovementStrategy())
-    {
-        std::string const movement = "+" + GetDefaultMovementStrategy();
-        ChangeStrategy(movement, BotState::BOT_STATE_REACTION);
-        ChangeStrategy(movement, BotState::BOT_STATE_NON_COMBAT);
-    }
+    if (restoreDefault)
+        RestoreRunHoldMovement(std::string());
 }
 
 std::string PlayerbotAI::HandleRemoteCommand(std::string command)

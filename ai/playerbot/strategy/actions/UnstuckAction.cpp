@@ -7,6 +7,8 @@
 #include "playerbot/policy/travel/GraveyardTeleportPolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/combat/CombatStuckPolicy.h"
+#include "playerbot/policy/combat/TrainingDummyPolicy.h"
+#include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/TravelMgr.h"
 #include "host/TbPoolHelpers.h"
 
@@ -104,8 +106,13 @@ static bool LongStuckFallbackTeleport(PlayerbotAI* ai, Player* bot, Player* mast
     TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
     if (travelTarget)
     {
-        sTravelMgr.SetNullTravelTarget(travelTarget);
-        RESET_AI_VALUE(bool, "travel target active");
+        if (travelTarget->IsTbPinned())
+            travelTarget->FinishTbTravel("given-up", "unstuck");
+        else
+        {
+            sTravelMgr.SetNullTravelTarget(travelTarget);
+            RESET_AI_VALUE(bool, "travel target active");
+        }
     }
     RESET_AI_VALUE(WorldPosition, "current position");
 
@@ -199,6 +206,9 @@ bool ai::GiveUpCombatStuckTarget(PlayerbotAI* ai, Player* bot, std::string const
     // walks it in and arms the swing, so the victim can outlive the order).
     if (!target)
         target = bot->GetVictim();
+    if (target && ExemptOrderedTrainingDummyFromGiveUp(AttackersValue::IsTrainingDummyUnit(target),
+            context->GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID()))
+        return false;
     // A target still at full health after the five-minute combat-stuck window
     // has taken no damage from this bot: the fight is a standoff (refused
     // casts, no line of sight), not a fight to finish. Such a target is given
@@ -347,6 +357,12 @@ bool UnstuckAction::Execute(Event& event)
         }
         if (stuckKeeps >= 3 && WorldPosition(bot).sqDistance(stuckAnchor) < 30.0f * 30.0f)
         {
+            if (travelTarget->IsTbPinned())
+            {
+                travelTarget->FinishTbTravel("given-up", "unstuck");
+                SET_AI_VALUE2(int32, "manual int", "stuck keep count", 0);
+                return ai->DoSpecificAction("reset", event, true);
+            }
             // No progress across 3 keeps (~15+ min stuck): retire the target
             // instead of preserving it. Null + time-boxed blacklist of the
             // purpose for 5 min so the same destination is not re-picked at
@@ -371,18 +387,33 @@ bool UnstuckAction::Execute(Event& event)
         TravelStatus status = travelTarget->GetStatus();
         std::vector<std::string> conditions = travelTarget->GetConditions();
         bool const forced = travelTarget->IsForced();
+        bool const tbPinned = travelTarget->IsTbPinned();
+        WorldPosition const tbPinnedPos = (tbPinned && pos) ? *pos : WorldPosition();
         uint32 const moveRetry = travelTarget->GetRetryCount(true);
         uint32 const extendRetry = travelTarget->GetRetryCount(false);
         uint32 const relevance = travelTarget->GetRelevance();
         GuidPosition groupCopy = travelTarget->GetGroupmember();
         std::string const keptPurpose = AI_VALUE2(std::string, "manual string", "future travel purpose");
 
+        if (tbPinned)
+            travelTarget->SetTbPinned(false);
+
         bool const reset = ai->DoSpecificAction("reset", event, true);
 
-        travelTarget->SetTarget(dest, pos);
-        travelTarget->SetStatus(status);
-        travelTarget->SetConditions(conditions);
-        travelTarget->SetForced(forced);
+        if (tbPinned && tbPinnedPos.isValid())
+        {
+            TbTravelDestination* restored = new TbTravelDestination(tbPinnedPos);
+            travelTarget->SetTarget(restored, restored->getPosition());
+            travelTarget->SetTbPinned(true);
+            travelTarget->SetForced(true);
+        }
+        else
+        {
+            travelTarget->SetTarget(dest, pos);
+            travelTarget->SetStatus(status);
+            travelTarget->SetConditions(conditions);
+            travelTarget->SetForced(forced);
+        }
         travelTarget->SetRetry(true, moveRetry);
         travelTarget->SetRetry(false, extendRetry);
         travelTarget->SetRelevance(relevance);
@@ -401,6 +432,12 @@ bool UnstuckAction::Execute(Event& event)
     // is the same wedge detected early.
     if (source.find("move long stuck") != std::string::npos || source.find("travel nopath trapped") != std::string::npos)
     {
+        if (TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+            travelTarget && ai::TbTravelSuppressesRescueTeleport(travelTarget->IsTbPinned()))
+        {
+            travelTarget->FinishTbTravel("given-up", "unstuck");
+            return false;
+        }
         ai->TellDebug(master, "Unstuck: Long move stuck detected, attempting hearthstone or repop.", "debug unstuck");
         return LongStuckRescue(ai, event, bot, master, hearthAttemptLeftBotInPlace);
     }
@@ -437,6 +474,12 @@ bool UnstuckAction::Execute(Event& event)
         }
         if (ShouldRetireStuckTravelKeep(combatKeeps, WorldPosition(bot).sqDistance(combatAnchor)))
         {
+            if (combatTarget->IsTbPinned())
+            {
+                combatTarget->FinishTbTravel("given-up", "unstuck");
+                SET_AI_VALUE2(int32, "manual int", "stuck keep count", 0);
+                return ai->DoSpecificAction("reset", event, true);
+            }
             // No progress across 3 keeps: retire the target instead of
             // preserving it, like the move-stuck path. Null + time-boxed
             // blacklist of the purpose for 5 min so the same destination is
@@ -458,21 +501,35 @@ bool UnstuckAction::Execute(Event& event)
         TravelStatus combatStatus = combatTarget->GetStatus();
         std::vector<std::string> combatConditions = combatTarget->GetConditions();
         bool const combatForced = combatTarget->IsForced();
+        bool const combatTbPinned = combatTarget->IsTbPinned();
+        WorldPosition const combatTbPinnedPos = (combatTbPinned && combatPos) ? *combatPos : WorldPosition();
         uint32 const combatMoveRetry = combatTarget->GetRetryCount(true);
         uint32 const combatExtendRetry = combatTarget->GetRetryCount(false);
         uint32 const combatRelevance = combatTarget->GetRelevance();
         GuidPosition combatGroupCopy = combatTarget->GetGroupmember();
         std::string const combatKeptPurpose = AI_VALUE2(std::string, "manual string", "future travel purpose");
+        if (combatTbPinned)
+            combatTarget->SetTbPinned(false);
         bool const combatReset = ai->DoSpecificAction("reset", event, true);
         // Reset(true) clears "future travel purpose" while this path keeps the
         // travel target: without the restore the drop would park "" while
         // requests check "quest", so the 5-min park never matched (m-stuck
         // section 5.4, 514 empty fails + 1,658 empty drops). Snapshot before
         // the reset - reading after returns the wiped value.
-        combatTarget->SetTarget(combatDest, combatPos);
-        combatTarget->SetStatus(combatStatus);
-        combatTarget->SetConditions(combatConditions);
-        combatTarget->SetForced(combatForced);
+        if (combatTbPinned && combatTbPinnedPos.isValid())
+        {
+            TbTravelDestination* restored = new TbTravelDestination(combatTbPinnedPos);
+            combatTarget->SetTarget(restored, restored->getPosition());
+            combatTarget->SetTbPinned(true);
+            combatTarget->SetForced(true);
+        }
+        else
+        {
+            combatTarget->SetTarget(combatDest, combatPos);
+            combatTarget->SetStatus(combatStatus);
+            combatTarget->SetConditions(combatConditions);
+            combatTarget->SetForced(combatForced);
+        }
         combatTarget->SetRetry(true, combatMoveRetry);
         combatTarget->SetRetry(false, combatExtendRetry);
         combatTarget->SetRelevance(combatRelevance);
@@ -489,6 +546,12 @@ bool UnstuckAction::Execute(Event& event)
     // Handle long combat stuck scenarios
     if (source.find("combat long stuck") != std::string::npos)
     {
+        if (TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+            travelTarget && ai::TbTravelSuppressesRescueTeleport(travelTarget->IsTbPinned()))
+        {
+            travelTarget->FinishTbTravel("given-up", "unstuck");
+            return false;
+        }
         ai->TellDebug(master, "Unstuck: Long combat stuck detected, attempting hearthstone or repop.", "debug unstuck");
         return LongStuckRescue(ai, event, bot, master, hearthAttemptLeftBotInPlace);
     }

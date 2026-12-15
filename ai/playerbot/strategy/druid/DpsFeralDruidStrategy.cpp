@@ -672,6 +672,8 @@ public:
             (actionName == "bg check flag") ||
             (actionName == "attack enemy flag carrier") ||
             (actionName == "attack enemy player") ||
+            // A prowling druid drowned under water in Blackfathom Deeps (bfd-full-1500): the breath watch's order must land.
+            (actionName == "surface for breath") ||
             (actionName == "update raid strats"))
         {
             return 1.0f;

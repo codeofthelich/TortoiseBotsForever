@@ -177,7 +177,6 @@ namespace ai
                 creators["polymorph"] = [](PlayerbotAI* ai) { return new PolymorphTrigger(ai); };
                 creators["counterspell on enemy healer"] = [](PlayerbotAI* ai) { return new CounterspellEnemyHealerTrigger(ai); };
                 creators["arcane power"] = [](PlayerbotAI* ai) { return new ArcanePowerTrigger(ai); };
-                creators["arcane rupture"] = [](PlayerbotAI* ai) { return new ArcaneRuptureTrigger(ai); };
                 creators["presence of mind"] = [](PlayerbotAI* ai) { return new PresenceOfMindTrigger(ai); };
                 creators["presence of mind aura"] = [](PlayerbotAI* ai) { return new PresenceOfMindAuraTrigger(ai); };
                 creators["hot streak"] = [](PlayerbotAI* ai) { return new HotStreakTrigger(ai); };
@@ -240,8 +239,6 @@ namespace ai
                 creators["counterspell"] = [](PlayerbotAI* ai) { return new CastCounterspellAction(ai); };
                 creators["remove curse"] = [](PlayerbotAI* ai) { return new CastRemoveCurseAction(ai); };
                 creators["remove curse on party"] = [](PlayerbotAI* ai) { return new CastRemoveCurseOnPartyAction(ai); };
-                creators["remove lesser curse"] = [](PlayerbotAI* ai) { return new CastRemoveLesserCurseAction(ai); };
-                creators["remove lesser curse on party"] = [](PlayerbotAI* ai) { return new CastRemoveLesserCurseOnPartyAction(ai); };
                 creators["combustion"] = [](PlayerbotAI* ai) { return new CastCombustionAction(ai); };
                 creators["ice block"] = [](PlayerbotAI* ai) { return new CastIceBlockAction(ai); };
                 creators["polymorph"] = [](PlayerbotAI* ai) { return new CastPolymorphAction(ai); };
@@ -252,7 +249,6 @@ namespace ai
                 creators["arcane wrath"] = [](PlayerbotAI* ai) { return new CastArcaneWrathAction(ai); };
                 creators["ice lance"] = [](PlayerbotAI* ai) { return new CastIceLanceAction(ai); };
                 creators["arcane barrage"] = [](PlayerbotAI* ai) { return new CastArcaneBarrageAction(ai); };
-                creators["arcane rupture"] = [](PlayerbotAI* ai) { return new CastArcaneRuptureAction(ai); };
                 creators["counterspell on enemy healer"] = [](PlayerbotAI* ai) { return new CastCounterspellOnEnemyHealerAction(ai); };
                 creators["fire ward"] = [](PlayerbotAI* ai) { return new CastFireWardAction(ai); };
                 creators["frost ward"] = [](PlayerbotAI* ai) { return new CastFrostWardAction(ai); };

@@ -20,6 +20,7 @@
 
 
 #include "host/run/TbRun.h"
+#include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunLiquid.h"
 
@@ -38,6 +39,7 @@
 #include "host/TbUnitHelpers.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/WorldPosition.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace TortoiseBots
 {
@@ -190,7 +192,7 @@ bool SearchApproachStand(RunRec const& rec, uint32 team, float& ox, float& oy, f
         if (Dist(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), step.x, step.y, step.z) <= reach)
             hostiles.push_back(StandHostile{unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetEntry()});
     std::vector<StandCandidate> candidates;
-    bool const swim = sPlayerbotAIConfig.dungeonRunSwim;
+    bool const swim = ai::DungeonRunSwimOn(lead->GetMapId());
     float const minRing = ApproachStandMinRing(step);
     for (float ring = minRing; ring <= kApproachStandYd + 0.01f; ring += 5.0f)
         for (int i = 0; i < 12; ++i)

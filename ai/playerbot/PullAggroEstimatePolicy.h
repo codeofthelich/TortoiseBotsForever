@@ -285,6 +285,20 @@ namespace ai
         return reach * aggroRate;
     }
 
+    // The centre-to-centre distance at which the core wakes one creature on one unit: Creature::CanStartAttack asks
+    // IsWithinDistInMap(who, GetAttackDistance(who) + m_CombatDistance), and IsWithinDistInMap adds both bodies' combat
+    // reaches. GetAttackDistance leaves the creature's own reach out of its 15 yd base, so a range that stops at it
+    // approves a walk the creature wakes on. `attackDistanceYd` is Creature::GetAttackDistance for that unit; 0 (or
+    // less) means it never wakes by proximity, so there is no range to keep clear of.
+    inline float AggroWakeRangeYd(float attackDistanceYd, float combatDistanceYd, float creatureReachYd,
+        float unitReachYd)
+    {
+        if (attackDistanceYd <= 0.0f)
+            return 0.0f;
+        return attackDistanceYd + std::max(combatDistanceYd, 0.0f) + std::max(creatureReachYd, 0.0f) +
+            std::max(unitReachYd, 0.0f);
+    }
+
     namespace detail
     {
         inline float Dist3(float ax, float ay, float az, float bx, float by, float bz)

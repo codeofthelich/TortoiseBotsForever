@@ -84,7 +84,7 @@ static bool EngagedWithBoss(Unit* tank)
             return false;
         Creature* creature = static_cast<Creature*>(unit);
         return creature->isWorldBoss() ||
-            ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry());
+            ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry());
     };
     if (boss(tank->GetVictim()))
         return true;

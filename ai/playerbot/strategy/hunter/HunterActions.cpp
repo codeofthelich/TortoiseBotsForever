@@ -341,15 +341,21 @@ bool HunterStepOutAction::Execute(Event& event)
         3 * M_PI_F / 8, -3 * M_PI_F / 8, M_PI_F / 2, -M_PI_F / 2 };
 
     bool moved = false;
-    bool hasBest = false;
-    float bestScore = -999999.0f;
-    WorldPosition bestCand(botPos);
+    bool hasBestLos = false;
+    float bestLosScore = -999999.0f;
+    WorldPosition bestLosCand(botPos);
+    bool hasBestAny = false;
+    float bestAnyScore = -999999.0f;
+    WorldPosition bestAnyCand(botPos);
 
     for (float const offset : offsets)
     {
         float const heading = away + offset;
-        WorldPosition cand = botPos + WorldPosition(0, step * cos(heading), step * sin(heading), 1.0f);
-        cand.setZ(cand.GetHeight());
+        WorldPosition cand = botPos + WorldPosition(0, step * cos(heading), step * sin(heading), 0.0f);
+        float candZ = 0.0f;
+        if (!cand.ResolveFloorHeight(botPos.getZ(), candZ))
+            continue;
+        cand.setZ(candZ);
 
         // A fanned step must still land outside the dead zone.
         float const landingCenter = sqrtf((cand.getX() - target->GetPositionX()) * (cand.getX() - target->GetPositionX()) +
@@ -395,17 +401,26 @@ bool HunterStepOutAction::Execute(Event& event)
             continue;
 
         float const score = ScoreShootingSpot(minEnemyDist, offset);
-        if (!hasBest || score > bestScore)
+        bool const seesTarget = target->IsWithinLOS(cand.getX(), cand.getY(),
+            cand.getZ() + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS);
+        if (seesTarget && (!hasBestLos || score > bestLosScore))
         {
-            bestScore = score;
-            bestCand = cand;
-            hasBest = true;
+            bestLosScore = score;
+            bestLosCand = cand;
+            hasBestLos = true;
+        }
+        if (!hasBestAny || score > bestAnyScore)
+        {
+            bestAnyScore = score;
+            bestAnyCand = cand;
+            hasBestAny = true;
         }
     }
 
-    if (hasBest)
+    if (hasBestLos || hasBestAny)
     {
-        moved = MoveTo(bot->GetMapId(), bestCand.getX(), bestCand.getY(), bestCand.getZ(), false, IsReaction(), false, false);
+        WorldPosition const& chosen = hasBestLos ? bestLosCand : bestAnyCand;
+        moved = MoveTo(bot->GetMapId(), chosen.getX(), chosen.getY(), chosen.getZ(), false, IsReaction(), false, false);
     }
 
     LogHunterRangedEvent(ai, "StepOut", std::string("moved=") + (moved ? "1" : "0") +
@@ -451,13 +466,14 @@ std::string OrderedAspectFor(PlayerbotAI* ai)
         ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", "choice aspect")->Get();
     if (stored.empty() || stored == "auto")
         return std::string();
+    // Aspect of the wolf has no Forever spell, so no order can map to a name for it: ".bot choice aspect wolf"
+    // stays accepted by the choice table and falls back to auto like any order the bot cannot cast.
     std::string const want = stored == "hawk" ? "aspect of the hawk" :
         stored == "monkey" ? "aspect of the monkey" :
         stored == "cheetah" ? "aspect of the cheetah" :
         stored == "pack" ? "aspect of the pack" :
         stored == "wild" ? "aspect of the wild" :
         stored == "beast" ? "aspect of the beast" :
-        stored == "wolf" ? "aspect of the wolf" :
         stored == "viper" ? "aspect of the viper" : "";
     if (want.empty() || !ai->HasSpell(want))
         return std::string();
