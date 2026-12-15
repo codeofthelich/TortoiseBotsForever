@@ -2149,6 +2149,17 @@ struct PackSpawnFact
     bool evading = false;
 };
 
+// One plan unit row (ai_dungeon_step_unit) the loot-ahead pack veto reads: where the row stands and whether its
+// matched spawn lives now.
+struct LootAheadPackUnit
+{
+    std::uint8_t leg = 0;
+    std::uint16_t seq = 0;
+    std::uint32_t entry = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool alive = true;
+};
+
 // The evidence a held event unit's wait or pause asks the glue for (Run::heldProbeDue; #959: Mograine at 1 hp and no
 // Whitemane in the run's read): the hold's own units wherever they stand, and the instance's own state of the event.
 struct HeldProbeUnit
@@ -2750,6 +2761,10 @@ struct Facts
     std::string lootAheadTurn;          // the party bot whose round-robin turn the loot-ahead corpse is ("" none)
     int lootAheadReply = 0;             // its task answer since the loot-ahead order: 0 none, 1 ACK, 2 ERR
     std::string lootAheadText;
+    // The glue's read of the plan's unit rows near a point for the loot-ahead pack veto: each ai_dungeon_step_unit
+    // row within the asked range of (x, y, z), with whether its matched spawn lives now. Null/unfilled: no unit rows
+    // are known, so the plan-row half of the veto sees none.
+    std::function<void(float, float, float, float, std::vector<LootAheadPackUnit>&)> lootAheadPackUnits;
     // quest: the party member the next buy or turn-in goes to (the lead bot first), its status for the row's quest
     // (QuestStatus numbers: 0 none, 1 complete, 3 incomplete, 5 failed, 6 rewarded), how many of the vendor's item it
     // carries, and whether every living member the read reached already has the quest rewarded. questRead false: the
@@ -30400,6 +30415,7 @@ inline bool TaskResendable(const std::string& text)
 // only within 40 yd of the lead and only while no hostile is engaged; a refusal or a gone body forgets the mark
 // and the run goes on (the real loot row later still decides as today).
 constexpr float kLootAheadLeadYd = 40.0f;
+constexpr float kLootAheadPackYd = 12.0f;
 constexpr std::int32_t kLootAheadMinRemainSec = 5;
 
 inline std::size_t LootAheadRowFor(const Run& r, std::uint32_t entry)
@@ -30427,8 +30443,6 @@ inline bool LootAheadWanted(const Run& r, const Facts& f, const OwnUnitFact& u, 
         return false;
     if (r.lootAhead.usedThisFight || r.lootAhead.pending || r.lootAhead.active)
         return false;
-    if (u.corpseRemainSec >= 0 && u.corpseRemainSec < kLootAheadMinRemainSec)
-        return false;
     if (r.corpses.count(u.entry))
         return false;
     if (f.lootAheadRead && f.lootAheadItemHeld)
@@ -30436,46 +30450,112 @@ inline bool LootAheadWanted(const Run& r, const Facts& f, const OwnUnitFact& u, 
     step = LootAheadRowFor(r, u.entry);
     if (step == static_cast<std::size_t>(-1))
         return false;
-    return ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ) <= kLootAheadLeadYd;
+    std::uint32_t const item = r.plan->steps[step].item;
+    if (u.corpseRemainSec >= 0 && u.corpseRemainSec < kLootAheadMinRemainSec)
+    {
+        r.note = "loot-ahead: item " + std::to_string(item) + " skipped (body " +
+            std::to_string(u.corpseRemainSec) + " s left)";
+        return false;
+    }
+    float const leadYd = ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ);
+    if (leadYd > kLootAheadLeadYd)
+    {
+        r.note = "loot-ahead: item " + std::to_string(item) + " skipped (lead " + Num(leadYd) + " yd away)";
+        return false;
+    }
+    return true;
 }
 
-// A live, unpulled pack stands by the loot-ahead corpse: its own live read when one matches the point, and the plan's
-// later pull/boss groups (the current step's own pack just died: its footprint is not a reason to skip the body).
-inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float y, float z)
+// A live, unpulled pack stands by the loot-ahead corpse: its own live read when one matches the point, and a live unit
+// row of a later pull/boss group (the current step's own pack just died: its footprint is not a reason to skip the body).
+// `why` (optional): the note's reason text when the veto fires.
+inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float y, float z,
+    std::string* why = nullptr)
 {
     if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, x, y, z))
         if (LiveHostileNearPoint(*live, x, y, z))
+        {
+            const StandPackReach* nearest = nullptr;
+            float best = 0.0f;
+            for (const StandPackReach& u : *live)
+            {
+                float const d = ai::PlanDistance(x, y, z, u.x, u.y, u.z);
+                if (!LiveHostileHoldsPoint(u, x, y, z) || (nearest && d >= best))
+                    continue;
+                nearest = &u;
+                best = d;
+            }
+            if (why)
+                *why = "live hostile: " +
+                    (nearest ? std::to_string(nearest->entry) + " " + Num(best) + " yd from the body"
+                             : std::string("hostile by the body"));
             return true;
-    if (!r.plan)
+        }
+    if (!r.plan || !f.lootAheadPackUnits)
         return false;
-    for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
+    std::vector<LootAheadPackUnit> rows;
+    f.lootAheadPackUnits(x, y, z, kLootAheadPackYd, rows);
+    const LootAheadPackUnit* nearest = nullptr;
+    float best = 0.0f;
+    for (const LootAheadPackUnit& u : rows)
     {
-        if (i == r.step)
+        if (!u.alive || std::fabs(u.z - z) > ai::kAggroFloorDz)
             continue;
-        const PlanStep& g = r.plan->steps[i];
-        if ((g.kind != PlanStepKind::Pull && g.kind != PlanStepKind::Boss) || !ai::StepForTeam(g, f.team) ||
-            !WalkBackPackLive(r, i) || std::fabs(g.z - z) > ai::kAggroFloorDz)
+        float const d = ai::PlanDistance(x, y, z, u.x, u.y, u.z);
+        if (d > kLootAheadPackYd || (nearest && d >= best))
             continue;
-        if (ai::PlanDistance(x, y, z, g.x, g.y, g.z) <= g.radius + kPackClearanceYd)
-            return true;
+        bool livePack = false;
+        for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
+        {
+            if (i == r.step)
+                continue;
+            const PlanStep& g = r.plan->steps[i];
+            if (g.kind != PlanStepKind::Pull && g.kind != PlanStepKind::Boss)
+                continue;
+            if (g.leg != u.leg || g.seq != u.seq)
+                continue;
+            if (!ai::StepForTeam(g, f.team) || !WalkBackPackLive(r, i))
+                continue;
+            livePack = true;
+            break;
+        }
+        if (!livePack)
+            continue;
+        nearest = &u;
+        best = d;
     }
-    return false;
+    if (!nearest)
+        return false;
+    if (why)
+        *why = "unpulled pack: " + std::to_string(nearest->entry) + " " + Num(best) + " yd from the body";
+    return true;
 }
 
-inline bool LootAheadMayAct(const Run& r, const Facts& f)
+inline bool LootAheadMayAct(const Run& r, const Facts& f, std::string* why = nullptr)
 {
     if (f.anyInCombat || f.leadInCombat || !f.engagedUnits.empty())
         return false;
     if (f.lootAheadRead && f.lootAheadItemHeld)
+    {
+        if (why)
+            *why = "item is in a party bag";
         return false;
+    }
     if (!r.plan || r.lootAhead.step >= r.plan->steps.size())
         return false;
     const PlanStep& p = r.plan->steps[r.lootAhead.step];
     if (p.kind != PlanStepKind::Loot || p.entry != r.lootAhead.entry || p.item != r.lootAhead.item)
         return false;
-    if (UnpulledPackNearCorpse(r, f, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z))
+    if (UnpulledPackNearCorpse(r, f, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z, why))
         return false;
-    return ai::PlanDistance(r.lootAhead.x, r.lootAhead.y, r.lootAhead.z, f.leadX, f.leadY, f.leadZ) <= kLootAheadLeadYd;
+    float const leadYd = ai::PlanDistance(r.lootAhead.x, r.lootAhead.y, r.lootAhead.z, f.leadX, f.leadY, f.leadZ);
+    if (leadYd > kLootAheadLeadYd)
+    {
+        if (why)
+            *why = "lead " + Num(leadYd) + " yd away";
+        return false;
+    }
+    return true;
 }
 
 inline bool NoteLootAheadDeath(Run& r, const Facts& f, const OwnUnitFact& u)
@@ -30548,11 +30628,17 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         }
         if (f.lootAheadItemHeld)
         {
+            std::string const holder = f.lootAheadHolder;
             r.lootAhead.pending = false;
+            r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " is in " +
+                (holder.empty() ? std::string("a party bag") : holder + "'s bags");
             return false;
         }
-        if (!LootAheadMayAct(r, f))
+        std::string skip;
+        if (!LootAheadMayAct(r, f, &skip))
         {
+            if (!skip.empty())
+                r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " skipped (" + skip + ")";
             r.lootAhead.pending = false;
             return false;
         }
@@ -30569,8 +30655,11 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         // orders' task replies can never be read as one another.
         if (r.orderSent)
             return false;
-        if (!LootAheadMayAct(r, f))
+        std::string skip;
+        if (!LootAheadMayAct(r, f, &skip))
         {
+            if (!skip.empty())
+                r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " skipped (" + skip + ")";
             r.corpses.erase(r.lootAhead.entry);
             r.lootAhead.active = false;
             r.lootAhead.bot.clear();

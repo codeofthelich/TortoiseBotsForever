@@ -77835,14 +77835,18 @@ static void TestLootAheadAndDecayedPause()
         Run marked = r;
         marked.corpses[9956] = CorpseMark{101, 105.0f, -462.23f, -91.935f};
         CHECK(!LootAheadWanted(marked, f, dead(101, 9956, 105.0f, -462.23f, -91.935f), none));
+        r.note.clear();
         CHECK(!LootAheadWanted(r, f, dead(101, 9956, 105.0f, -462.23f, -91.935f, 4), none));
+        CHECK(r.note == "loot-ahead: item 11885 skipped (body 4 s left)");
         CHECK(LootAheadWanted(r, f, dead(101, 9956, 105.0f, -462.23f, -91.935f, 5), step) && step == 1);
         CHECK(LootAheadWanted(r, f, dead(101, 9956, 105.0f, -462.23f, -91.935f, -1), step)); // unread remain is no skip
     }
     // Bounds: within 40 yd of the lead and out of combat only.
     {
         std::size_t none = static_cast<std::size_t>(-1);
+        r.note.clear();
         CHECK(!LootAheadWanted(r, f, dead(101, 9956, 140.1f, -462.23f, -91.935f), none)); // 40.1 yd
+        CHECK(r.note == "loot-ahead: item 11885 skipped (lead 40.1 yd away)");
         CHECK(LootAheadWanted(r, f, dead(101, 9956, 140.0f, -462.23f, -91.935f), step)); // 40.0 yd
         Run pending = r;
         pending.lootAhead.pending = true;
@@ -78013,15 +78017,69 @@ static void TestLootAheadAndDecayedPause()
         waiting.orderSent = true;
         std::string blocked;
         CHECK(!LootAheadTick(waiting, g, blocked) && blocked.empty() && waiting.lootAhead.active && !waiting.lootAhead.ordered);
-        // A later unpulled pull/boss pack lies on the corpse: no loot-ahead order.
+        auto withUnits = [](Facts facts, std::vector<LootAheadPackUnit> units)
+        {
+            facts.lootAheadPackUnits = [units](float, float, float, float, std::vector<LootAheadPackUnit>& out)
+            {
+                out = units;
+            };
+            return facts;
+        };
+        auto unitRow = [](std::uint8_t leg, std::uint16_t seq, std::uint32_t entry, float x, float y, float z,
+            bool alive = true)
+        {
+            LootAheadPackUnit u;
+            u.leg = leg;
+            u.seq = seq;
+            u.entry = entry;
+            u.x = x; u.y = y; u.z = z;
+            u.alive = alive;
+            return u;
+        };
+        // A unit row of a later live pull/boss row stands 8 yd from the corpse: vetoed with the note.
         DungeonPlan nearPack;
-        PlanStep later = PullStep(105.0f, {9001});
-        later.y = -462.23f; later.z = -91.935f;
+        PlanStep later = PullStep(118.0f, {9001});
+        later.y = -462.23f; later.z = -91.935f; later.radius = 15.0f;
+        later.leg = 0; later.seq = 2;
         nearPack.steps = {pull, row, later, Step(PlanStepKind::Move, 200.0f, -462.0f, -92.0f)};
         Run held = Start(&nearPack);
         active(held);
+        Facts nearFacts = withUnits(g, {unitRow(0, 2, 9001, 113.0f, -462.23f, -91.935f)});
         std::string heldOrder;
-        CHECK(!LootAheadTick(held, g, heldOrder) && heldOrder.empty() && !held.lootAhead.active);
+        CHECK(!LootAheadTick(held, nearFacts, heldOrder) && heldOrder.empty() && !held.lootAhead.active);
+        CHECK(held.note == "loot-ahead: item 11885 skipped (unpulled pack: 9001 8.0 yd from the body)");
+        // A dead unit row 8 yd away is no live pack: the loot-ahead goes out.
+        Run deadRow = Start(&nearPack);
+        active(deadRow);
+        Facts deadFacts = withUnits(g, {unitRow(0, 2, 9001, 113.0f, -462.23f, -91.935f, false)});
+        CHECK(LootAheadTick(deadRow, deadFacts, heldOrder) && heldOrder == "loot " + GuidArg(101) + " Stabby 11885");
+        // The keeper body 13 yd from a later r15 row's centre, 14+ yd from each of its unit rows: the loot-ahead fires.
+        DungeonPlan widePack;
+        PlanStep wide = PullStep(118.0f, {9001});
+        wide.y = -462.23f; wide.z = -91.935f; wide.radius = 15.0f;
+        wide.leg = 0; wide.seq = 2;
+        widePack.steps = {pull, row, wide, Step(PlanStepKind::Move, 200.0f, -462.0f, -92.0f)};
+        Run wideRun = Start(&widePack);
+        active(wideRun);
+        Facts wideFacts = withUnits(g, {unitRow(0, 2, 9001, 119.0f, -462.23f, -91.935f),
+            unitRow(0, 2, 9001, 121.0f, -462.23f, -91.935f)});
+        std::string wideOrder;
+        CHECK(LootAheadTick(wideRun, wideFacts, wideOrder) && wideOrder == "loot " + GuidArg(101) + " Stabby 11885");
+        // The live-read half is unchanged and also names the hostile that held the body.
+        Run liveRun = Start(&widePack);
+        active(liveRun);
+        Facts liveFacts = g;
+        liveFacts.rescueRead = true;
+        liveFacts.rescueReadX = 105.0f; liveFacts.rescueReadY = -462.23f; liveFacts.rescueReadZ = -91.935f;
+        StandPackReach liveUnit;
+        liveUnit.guid = 0x55;
+        liveUnit.entry = 8901;
+        liveUnit.x = 113.0f; liveUnit.y = -462.23f; liveUnit.z = -91.935f;
+        liveUnit.reachYd = 10.0f;
+        liveFacts.rescueReach = {liveUnit};
+        std::string liveOrder;
+        CHECK(!LootAheadTick(liveRun, liveFacts, liveOrder) && liveOrder.empty() && !liveRun.lootAhead.active);
+        CHECK(liveRun.note == "loot-ahead: item 11885 skipped (live hostile: 8901 8.0 yd from the body)");
         // The task's ERR answer on the loot rules retries the next untried bot and keeps the corpse mark; once every
         // bot is refused the mark is dropped and the run goes on.
         Run reply = Start(&packPlan);

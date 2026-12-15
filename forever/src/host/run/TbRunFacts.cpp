@@ -1964,6 +1964,40 @@ void ReadLead(Ctx& c, Facts& f)
         float const h = m ? GetHeightCompat(m, x, y, z, true, 4.0f) : INVALID_HEIGHT;
         return h > INVALID_HEIGHT ? h : std::numeric_limits<float>::quiet_NaN();
     };
+    // The loot-ahead pack veto's plan unit rows near a point: the plan's matched ai_dungeon_step_unit rows within
+    // `range`, each with whether its matched spawn lives now (the same matched spawn and alive read as the pack
+    // clear). Only called while a loot-ahead death is pending or active.
+    std::string const planName = c.rec->run.plan->name;
+    f.lootAheadPackUnits = [mapId, instanceId, planName](float x, float y, float z, float range,
+        std::vector<DungeonRun::LootAheadPackUnit>& out)
+    {
+        Map* const m = sMapMgr->FindMap(mapId, instanceId);
+        if (!m)
+            return;
+        std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(planName, m, false);
+        if (!held)
+            return;
+        std::vector<StepUnit> const& rows = UnitsOfPlan(planName);
+        std::size_t const n = std::min(rows.size(), held->units.size());
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            StepUnit const& row = rows[i];
+            UnitCheck const& check = held->units[i];
+            if (row.leg != check.leg || row.seq != check.seq || row.idx != check.idx || row.entry != check.entry)
+                continue;
+            if (ai::PlanDistance(row.x, row.y, row.z, x, y, z) > range)
+                continue;
+            DungeonRun::LootAheadPackUnit unit;
+            unit.leg = row.leg;
+            unit.seq = row.seq;
+            unit.entry = row.entry;
+            unit.x = row.x;
+            unit.y = row.y;
+            unit.z = row.z;
+            unit.alive = check.result != UnitResult::Missing && check.spawnId && SpawnAliveOnMap(m, check.spawnId);
+            out.push_back(unit);
+        }
+    };
 }
 
 // ---- the current step ----

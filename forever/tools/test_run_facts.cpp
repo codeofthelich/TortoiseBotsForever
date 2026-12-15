@@ -71,6 +71,8 @@ void NoteChanged(Facts const& f)
 #undef TB_NOTE
     if (f.pointLiquid)
         Changed().insert("pointLiquid");
+    if (f.lootAheadPackUnits)
+        Changed().insert("lootAheadPackUnits");
 }
 
 // ---- the plan, from the exported rows (forever/tools/facts_rfc_rows.py) ----
@@ -601,6 +603,7 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         lo.inWater = false; lo.casting = true; lo.moveFailed = false; lo.moveFailReason = "none";
     }
     f.pointLiquid = [](float, float, float) { return false; };       // set by the core reader (terrain liquid status)
+    f.lootAheadPackUnits = [](float, float, float, float, std::vector<DungeonRun::LootAheadPackUnit>&) {}; // set by the core reader
     // set by the core reader (TbRunFacts.cpp pointFloorZ: the walkable height under the point); the scripted dungeon is flat at the plan's z, which
     // is what a wipe's return needs to judge a landing point dry and on its floor (SkipLandingDry)
     f.pointFloorZ = [](float, float, float z) { return z; };
@@ -2697,6 +2700,7 @@ int main(int argc, char** argv)
     TB_DCAP_FIELDS_Facts(TB_DECL)
 #undef TB_DECL
     declared.insert("pointLiquid");
+    declared.insert("lootAheadPackUnits");
     if (rows.size() != declared.size())
         fail("the table has " + std::to_string(rows.size()) + " rows, Facts has " + std::to_string(declared.size()) + " fields");
     std::map<std::string, int> byStatus;

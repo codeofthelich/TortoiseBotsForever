@@ -178,6 +178,7 @@ lootAheadCarrier	2749	yes	filled	1	the default bot for the loot-ahead order (the
 lootAheadTurn	2750	yes	filled	1	the party bot whose round-robin turn the loot-ahead corpse is (CorpseObs::turn from the corpse's loot view)
 lootAheadReply	2751	yes	filled	1	the loot-ahead task answer from StateOf once the order is out (0 none, 1 ACK, 2 ERR)
 lootAheadText	2752	yes	filled	1	the loot-ahead task answer text
+lootAheadPackUnits	2767	yes	filled	0	the plan unit rows near a point for the loot-ahead pack veto (TbRunFacts.cpp ReadLead): UnitsOfPlan + CheckPlanOnMap matched spawns + SpawnAliveOnMap, read while a loot-ahead death is pending or active
 bossPatrolCycleMs	1960	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon or creature_template_addon PathId): one full round at the path speed, its node delays and a script's waypoint pause included
 bossGateStacks	1878	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
 bossGateSpell	1879	yes	forced	1	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
