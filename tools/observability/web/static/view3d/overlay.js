@@ -1,7 +1,7 @@
 "use strict";
-// The 3D view's combat HUD overlay: party frames (left), boss/target frame (top centre), DPS/HPS meters (right),
-// collapsible combat log (bottom right), and selected/target inspector frames. Every piece of text is set with
-// textContent (Core.setText): names come from a game server and are never markup.
+// The 3D view's combat HUD overlay: party frames (left), boss timeline (bottom left), boss/target frame (top centre),
+// DPS/HPS meters (right), collapsible & filterable combat log (bottom right), and fight-end banner/recap. Every piece
+// of text is set with textContent (Core.setText): names come from a game server and are never markup.
 (function (root) {
   const Core = root.View3DCore || (typeof require !== "undefined" ? require("./core.js") : null);
   const SHOWN = 8; // lines of chat the overlay keeps on screen
@@ -36,6 +36,15 @@
     const words = clean.split(/\s+/).filter(Boolean);
     if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
     return clean.slice(0, 2).toUpperCase() || "?";
+  }
+
+  function auraTitle(a, leftText) {
+    const parts = [a.name];
+    if (a.stacks > 1) parts.push(a.stacks + " stacks");
+    if (leftText) parts.push(leftText);
+    if (a.debuff) parts.push((a.dispel ? a.dispel + " " : "") + "debuff");
+    else parts.push("buff");
+    return parts.join(" · ");
   }
 
   function castView(c, text, nowMs, sampleMs) {
@@ -84,35 +93,36 @@
       hpText: formatShortNum(hp) + "/" + formatShortNum(maxHp),
       powerText: maxPw > 0 ? formatShortNum(pw) + "/" + formatShortNum(maxPw) : "",
       cast: castView(u.cast_info, u.cast, nowMs, sampleMs),
-      auras: Core.normalizeAuras(u.auras).map((a) => ({
-        id: a.id,
-        name: a.name,
-        abbr: auraAbbr(a.name),
-        stacks: a.stacks,
-        left_ms: a.left_ms,
-        leftText: formatLeftMs(a.left_ms),
-        debuff: a.debuff,
-        dispel: a.dispel,
-      })),
+      auras: Core.normalizeAuras(u.auras).map((a) => {
+        const leftText = formatLeftMs(a.left_ms);
+        return {
+          id: a.id,
+          name: a.name,
+          abbr: auraAbbr(a.name),
+          title: auraTitle(a, leftText),
+          stacks: a.stacks,
+          left_ms: a.left_ms,
+          leftText,
+          debuff: a.debuff,
+          dispel: a.dispel,
+        };
+      }),
     };
   }
 
   function formatElapsed(startedMs, nowEpochMs) {
     if (!(startedMs > 0) || !(nowEpochMs > startedMs)) return "00:00";
-    const sec = Math.floor((nowEpochMs - startedMs) / 1000);
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    return Core.formatMMSS((nowEpochMs - startedMs) / 1000);
   }
 
-  // Pure overlay view model for one frame: party frames, boss/target frame, meters, combat log, chat, and
-  // selected/target inspector frames.
+  // Pure overlay view model for one frame.
   function overlayModel(answer, selectedId, opts) {
     opts = opts || {};
     const nowMs = opts.nowMs || Date.now();
     const sampleMs = opts.sampleMs != null ? opts.sampleMs : null;
     const nowEpoch = opts.nowEpochMs || Date.now();
     const metric = opts.metric === "hps" ? "hps" : "dps";
+    const logFilter = opts.logFilter || "all";
     const units = Array.isArray(answer && answer.units) ? answer.units : [];
     const byId = new Map();
     for (const u of units) if (u && u.id != null) byId.set(String(u.id), u);
@@ -146,20 +156,29 @@
     const fight = fightRaw ? {
       name: fightRaw.name || (boss ? boss.name : "Encounter"),
       state: fightRaw.state,
+      started_ms: fightRaw.started_ms,
       elapsed: formatElapsed(fightRaw.started_ms, nowEpoch),
     } : null;
 
     const meters = Core.normalizeMeters(answer && answer.meters, units, metric);
 
-    let logLines;
+    let allEvents;
     if (Array.isArray(opts.logLines)) {
-      logLines = opts.logLines.slice(0, LOG_SHOWN);
+      allEvents = opts.logLines.slice(0, LOG_SHOWN);
     } else {
       const rawEv = Array.isArray(answer && answer.events) ? answer.events : [];
-      logLines = [];
-      for (let i = rawEv.length - 1; i >= 0 && logLines.length < LOG_SHOWN; i--) {
+      allEvents = [];
+      for (let i = rawEv.length - 1; i >= 0 && allEvents.length < LOG_SHOWN; i--) {
         const ev = rawEv[i] || {};
-        logLines.push({
+        const t = +ev.t || 0;
+        let timeText = ev.timeText || "00:00";
+        if (!ev.timeText && fightRaw && fightRaw.started_ms > 0 && t >= fightRaw.started_ms) {
+          timeText = Core.formatMMSS((t - fightRaw.started_ms) / 1000);
+        } else if (!ev.timeText && t > 0 && t < 86400) {
+          timeText = Core.formatMMSS(t);
+        }
+        allEvents.push({
+          timeText,
           kind: Core.cleanText(ev.kind || "line", 24).toLowerCase(),
           school: Core.cleanText(ev.school || "", 16).toLowerCase(),
           crit: !!ev.crit,
@@ -167,6 +186,10 @@
         });
       }
     }
+    const events = Core.filterEvents(allEvents, logFilter);
+
+    const bossTimeline = Array.isArray(opts.bossTimeline) ? opts.bossTimeline.slice(0, 8) : [];
+    const recap = opts.recap || Core.buildFightRecap(fightRaw, answer && answer.meters, allEvents, units, nowEpoch);
 
     return {
       demo: !!(answer && answer.demo),
@@ -176,8 +199,11 @@
       boss,
       fight,
       meters,
+      bossTimeline,
+      recap,
       chat: lastLines(answer && answer.chat, SHOWN),
-      events: logLines,
+      events,
+      allEventsCount: allEvents.length,
       notes: ((answer && answer.notes) || []).map((n) => Core.cleanText(n, 200)),
     };
   }
@@ -192,19 +218,6 @@
   function attr(e, k, v) { if (e && e.setAttribute) e.setAttribute(k, v); }
   function on(e, ev, fn) { if (e && e.addEventListener) e.addEventListener(ev, fn); }
 
-  function frameBlock(doc, parent, title) {
-    const box = el(doc, "div", "v3d-frame", parent);
-    const head = el(doc, "div", "v3d-frame-head", box);
-    const name = el(doc, "span", "v3d-name", head);
-    el(doc, "span", "v3d-frame-title", head).textContent = title;
-    const hpWrap = el(doc, "div", "v3d-bar v3d-hp", box);
-    const hp = el(doc, "i", "", hpWrap);
-    const powerWrap = el(doc, "div", "v3d-bar v3d-power", box);
-    const power = el(doc, "i", "", powerWrap);
-    const text = el(doc, "div", "v3d-small muted", box);
-    return { box, name, hp, power, powerWrap, text };
-  }
-
   function makeCastBar(doc, parent, compact) {
     const wrap = el(doc, "div", "v3d-cast" + (compact ? " v3d-cast-sm" : ""), parent);
     const fill = el(doc, "i", "v3d-cast-fill", wrap);
@@ -213,7 +226,7 @@
     const badge = el(doc, "span", "v3d-cast-badge", row);
     const time = el(doc, "span", "v3d-cast-time", row);
     wrap.hidden = true;
-    return { wrap, fill, spell, badge, time };
+    return { wrap, fill, spell, badge, time, compact };
   }
 
   function setCastBar(cb, cast) {
@@ -237,7 +250,11 @@
     for (let i = 0; i < max; i++) {
       const a = auras[i];
       const chip = el(doc, "span", "v3d-aura " + (a.debuff ? "is-debuff" : "is-buff") + (a.dispel ? " dispel-" + a.dispel : ""), container);
-      attr(chip, "title", a.name + (a.stacks > 1 ? " (" + a.stacks + ")" : "") + (a.leftText ? " · " + a.leftText : ""));
+      attr(chip, "title", a.title);
+      if (a.dispel) {
+        const dot = el(doc, "i", "v3d-aura-dispel", chip);
+        attr(dot, "aria-hidden", "true");
+      }
       const abbr = el(doc, "span", "v3d-aura-abbr", chip);
       abbr.textContent = a.abbr;
       if (!demo && a.id > 0 && doc.createElement) {
@@ -257,18 +274,21 @@
     }
   }
 
-  // Build the overlay inside host and return {update(answer, selectedId, opts), host, selected, target, chat, events}.
+  // Build the overlay inside host.
   function createOverlay(doc, host, handlers) {
     handlers = handlers || {};
     let metric = "dps";
+    let logFilter = "all";
     let logCollapsed = false;
+    let recapDismissed = false;
+    let lastFightEndKey = "";
     let lastAnswer = null;
     let lastSelected = "";
     let lastOpts = {};
 
     host.replaceChildren();
 
-    // Left column: Party frames + Selected/Target inspector
+    // Left column: Party frames + Boss timeline
     const leftCol = el(doc, "div", "v3d-hud-left", host);
     const partyPanel = el(doc, "section", "v3d-panel v3d-party-panel", leftCol);
     const partyHead = el(doc, "div", "v3d-panel-head", partyPanel);
@@ -276,9 +296,12 @@
     el(doc, "span", "v3d-hotkey-hint", partyHead).textContent = "1-5";
     const partyList = el(doc, "div", "v3d-party-list", partyPanel);
 
-    const frames = el(doc, "div", "v3d-frames", leftCol);
-    const selected = frameBlock(doc, frames, "selected");
-    const target = frameBlock(doc, frames, "target");
+    const timelinePanel = el(doc, "section", "v3d-panel v3d-timeline-panel", leftCol);
+    timelinePanel.hidden = true;
+    const tlHead = el(doc, "div", "v3d-panel-head", timelinePanel);
+    el(doc, "span", "v3d-panel-title", tlHead).textContent = "Boss timeline";
+    const tlCount = el(doc, "span", "v3d-win-badge", tlHead);
+    const bossTimeline = el(doc, "ol", "v3d-tl-list", timelinePanel);
 
     // Top centre: Fight banner + Boss frame
     const topCol = el(doc, "div", "v3d-hud-top", host);
@@ -309,7 +332,25 @@
     const bossCast = makeCastBar(doc, bossCard, false);
     const bossAuras = el(doc, "div", "v3d-auras", bossCard);
 
-    // Right column: DPS/HPS Meter + Collapsible Combat Log & Chat
+    // Fight-end banner & recap card (centre)
+    const endWrap = el(doc, "div", "v3d-end-wrap", host);
+    endWrap.hidden = true;
+    const endBanner = el(doc, "div", "v3d-end-banner", endWrap);
+    const endBannerText = el(doc, "span", "v3d-end-banner-text", endBanner);
+    const recapCard = el(doc, "section", "v3d-panel v3d-recap-card", endWrap);
+    const recapHead = el(doc, "div", "v3d-panel-head", recapCard);
+    const recapTitle = el(doc, "span", "v3d-panel-title", recapHead);
+    const recapDur = el(doc, "span", "v3d-win-badge", recapHead);
+    const recapClose = el(doc, "button", "v3d-collapse-btn", recapHead);
+    attr(recapClose, "type", "button");
+    attr(recapClose, "aria-label", "Dismiss recap");
+    recapClose.textContent = "×";
+    on(recapClose, "click", () => { recapDismissed = true; endWrap.hidden = true; });
+    const recapBody = el(doc, "div", "v3d-recap-body", recapCard);
+    const recapDpsList = el(doc, "div", "v3d-recap-dps", recapBody);
+    const recapDeaths = el(doc, "div", "v3d-recap-deaths", recapBody);
+
+    // Right column: DPS/HPS Meter + Collapsible Filterable Combat Log & Chat
     const rightCol = el(doc, "div", "v3d-hud-right", host);
 
     const meterPanel = el(doc, "section", "v3d-panel v3d-meter-panel", rightCol);
@@ -337,6 +378,19 @@
     logToggle.textContent = "▾";
 
     const logBody = el(doc, "div", "v3d-log-body", logPanel);
+    const logFilters = el(doc, "div", "v3d-log-filters", logBody);
+    const filterButtons = [];
+    for (const [fk, label] of [["all", "All"], ["damage", "Damage"], ["heals", "Heals"], ["casts", "Casts"], ["deaths", "Deaths"]]) {
+      const b = el(doc, "button", "v3d-filter-chip" + (fk === "all" ? " is-active" : ""), logFilters);
+      attr(b, "type", "button");
+      b.textContent = label;
+      on(b, "click", () => {
+        logFilter = fk;
+        for (const item of filterButtons) item.el.className = "v3d-filter-chip" + (item.k === logFilter ? " is-active" : "");
+        if (lastAnswer) update(lastAnswer, lastSelected, lastOpts);
+      });
+      filterButtons.push({ k: fk, el: b });
+    }
     const events = el(doc, "ol", "v3d-events", logBody);
     const chatWrap = el(doc, "div", "v3d-chat-wrap", logBody);
     el(doc, "div", "v3d-lines-title", chatWrap).textContent = "Party chat";
@@ -362,19 +416,6 @@
       logToggle.textContent = logCollapsed ? "▸" : "▾";
       logPanel.className = "v3d-panel v3d-log-panel" + (logCollapsed ? " is-collapsed" : "");
     });
-
-    function setFrame(b, f) {
-      b.box.hidden = !f;
-      if (!f) return;
-      Core.setText(b.name, f.name);
-      b.name.style.color = f.classColor || "";
-      b.hp.style.width = Math.round(f.hp * 100) + "%";
-      b.power.style.width = Math.round(f.power * 100) + "%";
-      b.power.style.background = f.powerColor || "";
-      b.powerWrap.hidden = b.powerWrap && !f.powerText;
-      b.text.textContent = f.hpText + (f.powerText && b === selected ? " · " + f.powerText : "") + (f.dead ? " · dead" : "");
-      b.box.className = "v3d-frame v3d-" + f.kind;
-    }
 
     function renderParty(party, demo) {
       partyPanel.hidden = !party.length;
@@ -411,13 +452,30 @@
 
         if (p.cast && !p.dead) {
           const cb = makeCastBar(doc, card, true);
-          cb.compact = true;
           setCastBar(cb, p.cast);
         }
         if (p.auras && p.auras.length) {
           const aurasEl = el(doc, "div", "v3d-auras", card);
           renderAuras(doc, aurasEl, p.auras, demo);
         }
+      }
+    }
+
+    function renderBossTimeline(list) {
+      timelinePanel.hidden = !list.length;
+      tlCount.textContent = list.length ? String(list.length) : "";
+      bossTimeline.replaceChildren();
+      for (const it of list) {
+        const li = el(doc, "li", "v3d-tl-row is-" + (it.state || "done"), bossTimeline);
+        const tm = el(doc, "span", "v3d-tl-time", li);
+        tm.textContent = it.timeText || "00:00";
+        const sp = el(doc, "span", "v3d-tl-spell", li);
+        Core.setText(sp, it.spell);
+        if (it.school) sp.style.color = Core.schoolColor(it.school, "");
+        const tg = el(doc, "span", "v3d-tl-tgt", li);
+        Core.setText(tg, it.targetName ? "→ " + it.targetName : "");
+        const st = el(doc, "span", "v3d-tl-state is-" + (it.state || "done"), li);
+        st.textContent = it.state === "interrupted" ? "INT" : (it.state === "casting" ? "CAST" : "DONE");
       }
     }
 
@@ -435,8 +493,7 @@
       if (!boss) return;
 
       bossCard.className = "v3d-panel v3d-boss-card" + (boss.selected ? " is-selected" : "") + (boss.dead ? " is-dead" : "");
-      const rankLabel = boss.rank ? boss.rank.toUpperCase() : "TARGET";
-      bossRank.textContent = rankLabel;
+      bossRank.textContent = boss.rank ? boss.rank.toUpperCase() : "TARGET";
       bossRank.className = "v3d-rank-badge is-" + (boss.rank || "normal");
       Core.setText(bossName, boss.name);
       bossLvl.textContent = boss.level > 0 ? "Lv " + boss.level : "";
@@ -477,13 +534,61 @@
       }
     }
 
+    function renderEnd(recap, recapAgeMs) {
+      if (!recap) {
+        lastFightEndKey = "";
+        recapDismissed = false;
+        endWrap.hidden = true;
+        return;
+      }
+      const key = recap.kind + "|" + recap.fightName;
+      if (key !== lastFightEndKey) {
+        lastFightEndKey = key;
+        recapDismissed = false;
+      }
+      if (recapDismissed) { endWrap.hidden = true; return; }
+      endWrap.hidden = false;
+      const showBanner = (recapAgeMs == null) || recapAgeMs < 4000;
+      endBanner.hidden = !showBanner;
+      recapCard.hidden = showBanner;
+      if (showBanner) {
+        endBanner.className = "v3d-end-banner is-" + recap.kind;
+        endBannerText.textContent = recap.title + " — " + recap.durationText;
+      } else {
+        recapCard.className = "v3d-panel v3d-recap-card is-" + recap.kind;
+        recapTitle.textContent = recap.title + " · " + recap.fightName;
+        recapDur.textContent = recap.durationText;
+        recapDpsList.replaceChildren();
+        el(doc, "div", "v3d-lines-title", recapDpsList).textContent = "Top DPS";
+        for (let i = 0; i < recap.topDps.length; i++) {
+          const r = recap.topDps[i];
+          const line = el(doc, "div", "v3d-recap-row", recapDpsList);
+          const nm = el(doc, "span", "", line);
+          Core.setText(nm, (i + 1) + ". " + r.name);
+          nm.style.color = Core.classColor(r.class, "party");
+          const vl = el(doc, "span", "v3d-meter-val", line);
+          vl.textContent = Math.round(r.dps).toLocaleString("en-US") + "/s";
+        }
+        recapDeaths.textContent = recap.deaths.length
+          ? "Deaths (" + recap.deaths.length + "): " + recap.deaths.join(", ")
+          : "Deaths: 0 — clean pull";
+      }
+    }
+
     function setLines(list, ol, isLog) {
       ol.replaceChildren();
       for (const line of list) {
         const cls = "v3d-" + (line.kind || "line") + (line.crit ? " is-crit" : "") + (line.school ? " school-" + line.school : "");
         const li = el(doc, "li", cls, ol);
-        if (isLog && line.school) li.style.color = line.kind === "heal" ? "#55d078" : Core.schoolColor(line.school, "");
-        li.textContent = line.text; // textContent only: a name with markup stays text
+        if (isLog) {
+          const tm = el(doc, "span", "v3d-log-time", li);
+          tm.textContent = "[" + (line.timeText || "00:00") + "] ";
+          const msg = el(doc, "span", "v3d-log-msg", li);
+          if (line.school) msg.style.color = line.kind === "heal" ? "#55d078" : Core.schoolColor(line.school, "");
+          msg.textContent = line.text;
+        } else {
+          li.textContent = line.text; // textContent only
+        }
       }
     }
 
@@ -491,20 +596,20 @@
       lastAnswer = answer;
       lastSelected = selectedId;
       lastOpts = opts || {};
-      const m = overlayModel(answer, selectedId, Object.assign({}, lastOpts, { metric }));
-      setFrame(selected, m.selected);
-      setFrame(target, m.target);
+      const m = overlayModel(answer, selectedId, Object.assign({}, lastOpts, { metric, logFilter }));
       renderParty(m.party, m.demo);
+      renderBossTimeline(m.bossTimeline);
       renderBoss(m.boss, m.fight, m.demo);
       renderMeters(m.meters);
+      renderEnd(m.recap, lastOpts.recapAgeMs);
       setLines(m.events, events, true);
-      logCount.textContent = m.events.length ? String(m.events.length) : "";
+      logCount.textContent = m.allEventsCount ? String(m.allEventsCount) : "";
       chatWrap.hidden = !m.chat.length;
       setLines(m.chat, chat, false);
-      logPanel.hidden = !m.events.length && !m.chat.length;
+      logPanel.hidden = !m.allEventsCount && !m.chat.length;
     }
 
-    return { update, host, selected, target, chat, events, partyList, bossCard, meterList };
+    return { update, host, bossTimeline, chat, events, partyList, bossCard, meterList, endWrap };
   }
 
   const api = { overlayModel, createOverlay, SHOWN, LOG_SHOWN };

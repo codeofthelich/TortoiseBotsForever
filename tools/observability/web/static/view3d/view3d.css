@@ -20,8 +20,8 @@
   color-scheme: dark;
   --bg: #070913;
   --bg-2: #0a0b16;
-  --panel: rgba(11, 13, 24, 0.80);
-  --panel-deep: rgba(7, 9, 18, 0.88);
+  --panel: rgba(11, 13, 24, 0.82);
+  --panel-deep: rgba(7, 9, 18, 0.90);
   --panel-solid: #0b0c16;
   --panel-hover: #15182b;
   --fg: #ede6d6;
@@ -109,16 +109,25 @@ body {
 
 main { position: relative; flex: 1; min-height: 0; }
 #view { display: block; width: 100%; height: 100%; touch-action: none; }
+.v3d-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 60%, rgba(4, 6, 14, 0.56) 100%);
+}
 
 footer {
+  display: flex; align-items: center; gap: 10px;
   padding: 4px 12px; border-top: 1px solid var(--border);
-  background: rgba(7, 9, 19, 0.85); color: var(--muted); font-size: 11px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: rgba(7, 9, 19, 0.88); color: var(--muted); font-size: 11px;
+  white-space: nowrap; overflow: hidden;
 }
 footer kbd {
   display: inline-block; padding: 0 4px; margin: 0 1px;
   font: 600 10px/1.4 var(--ui); color: var(--accent-light);
   background: rgba(232, 196, 106, 0.1); border: 1px solid var(--border); border-radius: 3px;
+}
+.v3d-fps {
+  font-size: 11px; font-weight: 700; color: var(--accent);
+  font-variant-numeric: tabular-nums; letter-spacing: 0.04em; flex-shrink: 0;
 }
 
 /* Spectator Combat HUD Grid */
@@ -140,7 +149,7 @@ footer kbd {
   max-height: 100%; overflow: hidden;
 }
 
-.v3d-panel, .v3d-frame {
+.v3d-panel {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -148,7 +157,9 @@ footer kbd {
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(232, 196, 106, 0.10);
   backdrop-filter: blur(8px);
 }
-.v3d-party-panel, .v3d-boss-card, .v3d-meter-panel, .v3d-log-panel { pointer-events: auto; }
+.v3d-party-panel, .v3d-timeline-panel, .v3d-boss-card, .v3d-meter-panel, .v3d-log-panel, .v3d-recap-card {
+  pointer-events: auto;
+}
 
 .v3d-panel-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -166,6 +177,21 @@ footer kbd {
   background: rgba(232, 196, 106, 0.08); border: 1px solid rgba(232, 196, 106, 0.16);
   font-variant-numeric: tabular-nums;
 }
+
+/* Base Bars (declared BEFORE boss bar override) */
+.v3d-bar {
+  position: relative; height: 7px; margin-top: 3px;
+  background: #070812; border: 1px solid rgba(232, 196, 106, 0.18);
+  border-radius: 4px; overflow: hidden;
+}
+.v3d-bar > i {
+  display: block; height: 100%; width: 0;
+  background: linear-gradient(90deg, var(--accent-deep), var(--hp));
+  transition: width 0.18s ease-out;
+}
+.v3d-bar-party { height: 8px; margin-top: 0; }
+.v3d-bar-thin { height: 4px; margin-top: 2px; border-color: rgba(255, 255, 255, 0.08); }
+.v3d-power > i { background: linear-gradient(90deg, #1c3f8f, var(--power)); }
 
 /* Fight Banner & Boss Frame */
 .v3d-fight-bar {
@@ -189,23 +215,23 @@ footer kbd {
 .v3d-fight-timer { font-size: 12px; font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
 
 .v3d-boss-card {
-  cursor: pointer; border-color: rgba(232, 196, 106, 0.36);
-  background: linear-gradient(180deg, rgba(20, 14, 24, 0.88), rgba(10, 12, 22, 0.86));
+  cursor: pointer; border-color: rgba(232, 196, 106, 0.42);
+  background: linear-gradient(180deg, rgba(24, 14, 24, 0.90), rgba(10, 12, 22, 0.88));
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .v3d-boss-card:hover { border-color: var(--accent); }
-.v3d-boss-card.is-selected { box-shadow: 0 0 0 1px var(--accent), 0 8px 24px rgba(232, 196, 106, 0.18); }
+.v3d-boss-card.is-selected { box-shadow: 0 0 0 1px var(--accent), 0 8px 24px rgba(232, 196, 106, 0.20); }
 .v3d-boss-card.is-dead { opacity: 0.68; filter: grayscale(0.5); }
 
-.v3d-boss-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.v3d-boss-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .v3d-boss-id { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .v3d-rank-badge {
   font-size: 9px; font-weight: 800; letter-spacing: 0.1em; padding: 1px 5px; border-radius: 3px;
   background: rgba(232, 196, 106, 0.16); color: var(--accent-light); border: 1px solid var(--border-strong);
   flex-shrink: 0;
 }
-.v3d-rank-badge.is-boss { background: rgba(229, 83, 75, 0.25); color: #fecaca; border-color: rgba(229, 83, 75, 0.6); }
-.v3d-rank-badge.is-elite { background: rgba(232, 196, 106, 0.2); color: var(--accent-light); }
+.v3d-rank-badge.is-boss { background: rgba(229, 83, 75, 0.28); color: #fecaca; border-color: rgba(229, 83, 75, 0.65); }
+.v3d-rank-badge.is-elite { background: rgba(232, 196, 106, 0.22); color: var(--accent-light); }
 .v3d-boss-name {
   font-family: var(--display); font-size: 14px; font-weight: 700; letter-spacing: 0.04em;
   color: #ffe4de; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -213,31 +239,32 @@ footer kbd {
 .v3d-boss-lvl { font-size: 11px; color: var(--muted); flex-shrink: 0; }
 .v3d-boss-target { font-size: 12px; font-weight: 700; white-space: nowrap; flex-shrink: 0; }
 
-.v3d-boss-hp {
-  position: relative; height: 20px; margin-top: 0;
-  background: #070811; border: 1px solid rgba(229, 83, 75, 0.42); border-radius: 5px;
+/* Boss HP Bar: higher specificity after .v3d-bar so height and crimson fill always win */
+.v3d-bar.v3d-boss-hp {
+  height: 22px; margin-top: 0;
+  background: #070811; border: 1px solid rgba(229, 83, 75, 0.52); border-radius: 5px;
 }
-.v3d-boss-hp > i {
-  background: linear-gradient(90deg, #8b1e24, #d9383a 60%, #ef5a52);
+.v3d-bar.v3d-boss-hp > i {
+  background: linear-gradient(90deg, #7f1d1d, #dc2626 60%, #f87171);
   transition: width 0.22s ease-out;
 }
 .v3d-boss-hp-text {
-  position: absolute; inset: 0; padding: 0 8px;
+  position: absolute; inset: 0; z-index: 2; padding: 0 8px;
   display: flex; align-items: center; justify-content: space-between;
-  font-size: 11px; font-weight: 700; color: #fff8f5;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-size: 11px; font-weight: 700; line-height: 1; color: #fff8f5;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
   font-variant-numeric: tabular-nums;
 }
 
 /* Cast Bars */
 .v3d-cast {
-  position: relative; height: 18px; margin-top: 5px;
-  background: rgba(6, 8, 16, 0.92); border: 1px solid rgba(232, 196, 106, 0.35);
+  position: relative; height: 18px; margin-top: 6px;
+  background: rgba(6, 8, 16, 0.94); border: 1px solid rgba(232, 196, 106, 0.35);
   border-radius: 4px; overflow: hidden;
 }
 .v3d-cast.v3d-cast-sm { height: 14px; margin-top: 4px; }
 .v3d-cast-fill {
-  display: block; height: 100%; width: 0; opacity: 0.85;
+  display: block; height: 100%; width: 0; opacity: 0.88;
   transition: width 0.08s linear;
 }
 .v3d-cast.is-pulse .v3d-cast-fill {
@@ -301,46 +328,54 @@ footer kbd {
 }
 .v3d-party-hp-txt { font-size: 11px; font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
-.v3d-bar { height: 7px; margin-top: 3px; background: #070812; border: 1px solid rgba(232, 196, 106, 0.18); border-radius: 4px; overflow: hidden; }
-.v3d-bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent-deep), var(--hp)); transition: width 0.18s ease-out; }
-.v3d-bar-party { height: 8px; margin-top: 0; }
-.v3d-bar-thin { height: 4px; margin-top: 2px; border-color: rgba(255, 255, 255, 0.08); }
-.v3d-power > i { background: linear-gradient(90deg, #1c3f8f, var(--power)); }
+/* Boss Cast Timeline (bottom-left) */
+.v3d-tl-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 3px; max-height: 170px; overflow-y: auto;
+}
+.v3d-tl-row {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 11px; padding: 2px 5px; border-radius: 4px;
+  background: rgba(7, 9, 18, 0.55); border-left: 2px solid var(--border);
+}
+.v3d-tl-row.is-casting { border-left-color: var(--accent); background: rgba(232, 196, 106, 0.10); }
+.v3d-tl-row.is-interrupted { border-left-color: #38bdf8; background: rgba(56, 189, 248, 0.10); }
+.v3d-tl-time { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.v3d-tl-spell { font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3d-tl-tgt { flex: 1; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3d-tl-state {
+  font-size: 9px; font-weight: 800; letter-spacing: 0.05em; padding: 0 4px; border-radius: 3px; flex-shrink: 0;
+  background: rgba(156, 148, 128, 0.16); color: var(--muted);
+}
+.v3d-tl-state.is-casting { background: rgba(232, 196, 106, 0.22); color: var(--accent-light); }
+.v3d-tl-state.is-interrupted { background: rgba(56, 189, 248, 0.25); color: #7dd3fc; }
 
 /* Auras */
 .v3d-auras { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
 .v3d-aura {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
-  min-width: 20px; height: 18px; padding: 0 3px; border-radius: 3px;
-  font-size: 9px; font-weight: 700; background: rgba(12, 16, 30, 0.92);
-  border: 1px solid rgba(232, 196, 106, 0.35); color: var(--fg);
-  overflow: hidden;
+  min-width: 20px; height: 18px; padding: 0 4px; border-radius: 3px;
+  font-size: 9px; font-weight: 700; background: rgba(12, 16, 30, 0.94);
+  border: 1.5px solid rgba(232, 196, 106, 0.35); color: var(--fg);
+  overflow: hidden; cursor: help;
 }
-.v3d-aura.is-buff { border-color: rgba(85, 208, 120, 0.45); }
-.v3d-aura.is-debuff { border-color: rgba(229, 83, 75, 0.8); background: rgba(58, 14, 18, 0.88); }
-.v3d-aura.is-debuff.dispel-magic { border-color: #60a5fa; }
-.v3d-aura.is-debuff.dispel-poison { border-color: #4ade80; }
-.v3d-aura.is-debuff.dispel-curse { border-color: #c084fc; }
+.v3d-aura.is-buff { border-color: rgba(85, 208, 120, 0.5); }
+.v3d-aura.is-debuff { border-color: #ef4444; background: rgba(68, 14, 18, 0.90); }
+.v3d-aura-dispel {
+  position: absolute; top: 1px; right: 1px; width: 4px; height: 4px; border-radius: 50%; z-index: 2;
+}
+.v3d-aura.dispel-magic { border-color: #3b82f6; }
+.v3d-aura.dispel-magic .v3d-aura-dispel { background: #60a5fa; }
+.v3d-aura.dispel-poison { border-color: #22c55e; }
+.v3d-aura.dispel-poison .v3d-aura-dispel { background: #4ade80; }
+.v3d-aura.dispel-curse { border-color: #a855f7; }
+.v3d-aura.dispel-curse .v3d-aura-dispel { background: #c084fc; }
+.v3d-aura.dispel-disease { border-color: #d97706; }
+.v3d-aura.dispel-disease .v3d-aura-dispel { background: #fbbf24; }
 .v3d-aura-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.85; }
 .v3d-aura-abbr { position: relative; z-index: 1; font-size: 8px; color: var(--muted); margin-right: 2px; }
 .v3d-aura-stack { position: relative; z-index: 1; font-size: 9px; font-weight: 800; color: var(--accent-light); margin-right: 2px; }
 .v3d-aura-time { position: relative; z-index: 1; font-size: 9px; font-variant-numeric: tabular-nums; color: #ffffff; }
-
-/* Selected & Target Inspector Frames */
-.v3d-frames { display: flex; flex-direction: column; gap: 6px; }
-.v3d-frame { padding: 6px 8px; }
-.v3d-frame-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.v3d-name {
-  font-family: var(--display); font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.v3d-frame-title {
-  color: var(--faint); font-family: var(--display); font-size: 9px;
-  letter-spacing: 0.16em; text-transform: uppercase;
-}
-.v3d-small { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 3px; }
-.v3d-frame.v3d-agent .v3d-name { color: var(--accent-light); }
-.v3d-frame.v3d-hostile .v3d-name { color: #ff9d94; }
 
 /* Meters */
 .v3d-tabs { display: inline-flex; gap: 3px; }
@@ -366,21 +401,30 @@ footer kbd {
 .v3d-meter-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f8fafc; }
 .v3d-meter-val { font-variant-numeric: tabular-nums; color: var(--accent-light); }
 
-/* Combat Log & Chat */
+/* Combat Log & Filter Chips */
 .v3d-collapse-btn {
   cursor: pointer; background: transparent; border: 1px solid var(--border); border-radius: 4px;
   color: var(--accent); font-size: 11px; line-height: 1; padding: 2px 6px;
 }
 .v3d-collapse-btn:hover { background: rgba(232, 196, 106, 0.14); }
 .v3d-log-panel.is-collapsed .v3d-panel-head { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
-.v3d-log-body { display: flex; flex-direction: column; gap: 6px; }
+.v3d-log-body { display: flex; flex-direction: column; gap: 5px; }
+.v3d-log-filters { display: flex; flex-wrap: wrap; gap: 3px; }
+.v3d-filter-chip {
+  cursor: pointer; border: 1px solid var(--border); border-radius: 999px;
+  background: rgba(7, 9, 18, 0.65); color: var(--muted);
+  font-size: 10px; font-weight: 600; padding: 1px 7px;
+}
+.v3d-filter-chip:hover { color: var(--fg); border-color: var(--border-strong); }
+.v3d-filter-chip.is-active { background: rgba(232, 196, 106, 0.18); color: var(--accent-light); border-color: var(--accent); }
 .v3d-events, .v3d-chat { list-style: none; margin: 0; padding: 0; }
-.v3d-events { max-height: 195px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.v3d-events { max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .v3d-events li, .v3d-chat li {
   font-size: 11px; line-height: 1.3; padding: 2px 5px; border-radius: 3px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--muted); background: rgba(7, 9, 18, 0.45);
 }
+.v3d-log-time { color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .v3d-events li.is-crit { font-weight: 700; border-left: 2px solid var(--accent); }
 .v3d-events li.v3d-heal { color: #6ee7b7; }
 .v3d-events li.v3d-interrupt { color: #38bdf8; font-weight: 700; background: rgba(56, 189, 248, 0.12); }
@@ -392,8 +436,37 @@ footer kbd {
   color: var(--accent); font-family: var(--display); font-size: 9px;
   letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 3px;
 }
-.v3d-chat { max-height: 76px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
+.v3d-chat { max-height: 70px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
 .v3d-chat li.v3d-chat { color: var(--accent-light); }
+
+/* Fight End Banner & Recap Card */
+.v3d-end-wrap {
+  position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; pointer-events: none; z-index: 6;
+}
+.v3d-end-banner {
+  padding: 12px 34px; border-radius: 10px;
+  background: linear-gradient(180deg, rgba(16, 19, 36, 0.94), rgba(8, 10, 20, 0.94));
+  border: 2px solid var(--accent);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.75), 0 0 30px rgba(232, 196, 106, 0.28);
+  backdrop-filter: blur(8px);
+}
+.v3d-end-banner.is-wipe { border-color: #e5534b; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.75), 0 0 30px rgba(229, 83, 75, 0.35); }
+.v3d-end-banner-text {
+  font-family: var(--display); font-size: 26px; font-weight: 800; letter-spacing: 0.14em;
+  color: var(--accent-light); text-transform: uppercase;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+.v3d-end-banner.is-wipe .v3d-end-banner-text { color: #fecaca; }
+.v3d-recap-card { width: 320px; }
+.v3d-recap-card.is-wipe { border-color: rgba(229, 83, 75, 0.55); }
+.v3d-recap-body { display: flex; flex-direction: column; gap: 8px; }
+.v3d-recap-dps { display: flex; flex-direction: column; gap: 3px; }
+.v3d-recap-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+.v3d-recap-deaths {
+  font-size: 11px; color: var(--muted); padding-top: 5px;
+  border-top: 1px solid rgba(232, 196, 106, 0.14);
+}
 
 /* Responsive fit for 1280x720 */
 @media (max-width: 1380px) {
@@ -401,10 +474,11 @@ footer kbd {
     grid-template-columns: minmax(202px, 232px) 1fr minmax(218px, 250px);
     gap: 8px; padding: 8px;
   }
-  .v3d-panel, .v3d-frame { padding: 6px 8px; }
+  .v3d-panel { padding: 6px 8px; }
   .v3d-party-card { padding: 4px 6px; }
-  .v3d-events { max-height: 150px; }
-  .v3d-boss-hp { height: 17px; }
+  .v3d-events { max-height: 145px; }
+  .v3d-tl-list { max-height: 120px; }
+  .v3d-bar.v3d-boss-hp { height: 19px; }
   .v3d-boss-name { font-size: 13px; }
 }
 

@@ -190,7 +190,7 @@
         power_type: u.power_type || "",
         target: u.target ? String(u.target) : "", cast: castModel(u.cast_info, u.cast), action: u.action || "", dead: !!u.dead,
         auras: normalizeAuras(u.auras), shape: normalizeShape(u.shape),
-        dps: +u.dps || 0, hps: +u.hps || 0, level: Math.trunc(+u.level) || 0,
+        dps: +u.dps || 0, hps: +u.hps || 0, level: Math.trunc(+u.level) || 0, z_approx: !!u.z_approx,
         display_id: u.display_id || 0, race: u.race || 0, gender: u.gender || 0, facing: a,
         dirX: Math.cos(a), dirZ: -Math.sin(a),
       };
@@ -269,6 +269,7 @@
         cast_info: castInfo, action: u.action || o.action,
         auras: auras || [], shape: u.shape || o.shape || null,
         dps: u.dps != null ? u.dps : (o.dps || 0), hps: u.hps != null ? u.hps : (o.hps || 0),
+        z_approx: !!(u.z_approx != null ? u.z_approx : o.z_approx),
         display_id: u.display_id || o.display_id || 0, race: u.race || o.race || 0, gender: u.gender || o.gender || 0,
         dead: !!u.dead,
       });
@@ -607,12 +608,26 @@
     }
   }
 
-  // Rolling deduplicated event store: newest on top, capped at maxLines.
+  function formatMMSS(sec) {
+    const s = Math.max(0, Math.floor(+sec || 0));
+    return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  function eventTimeText(tVal, fightStartedMs, fallbackBaseMs) {
+    const t = +tVal || 0;
+    if (fightStartedMs > 0 && t >= fightStartedMs) return formatMMSS((t - fightStartedMs) / 1000);
+    if (t > 0 && t < 86400) return formatMMSS(t);
+    if (fallbackBaseMs > 0 && t >= fallbackBaseMs) return formatMMSS((t - fallbackBaseMs) / 1000);
+    return "00:00";
+  }
+
+  // Rolling deduplicated event store: newest on top, capped at maxLines, with mm:ss fight time prefix.
   function createEventStore(maxLines) {
     const cap = Math.max(10, maxLines || 80);
     const seen = new Set();
     const lines = [];
-    function push(incoming, unitById) {
+    let baseT = 0;
+    function push(incoming, unitById, fightStartedMs) {
       const added = [];
       for (const raw of Array.isArray(incoming) ? incoming : []) {
         if (!raw || typeof raw !== "object") continue;
@@ -623,8 +638,11 @@
           const oldest = seen.values().next().value;
           seen.delete(oldest);
         }
+        const t = +raw.t || 0;
+        if (!baseT && t > 1e10) baseT = t;
         const ev = {
-          t: +raw.t || 0,
+          t,
+          timeText: eventTimeText(t, fightStartedMs || 0, baseT),
           kind: cleanText(raw.kind || "line", 24).toLowerCase(),
           src: raw.src ? String(raw.src) : "",
           dst: raw.dst ? String(raw.dst) : "",
@@ -641,8 +659,158 @@
       if (lines.length > cap) lines.length = cap;
       return { added, lines: lines.slice() };
     }
-    function clear() { seen.clear(); lines.length = 0; }
+    function clear() { seen.clear(); lines.length = 0; baseT = 0; }
     return { push, clear, get lines() { return lines.slice(); } };
+  }
+
+  function filterEvents(lines, filter) {
+    const arr = Array.isArray(lines) ? lines : [];
+    const f = String(filter || "all").toLowerCase();
+    if (f === "all" || !f) return arr;
+    if (f === "damage") return arr.filter((e) => e && e.kind === "damage");
+    if (f === "heals") return arr.filter((e) => e && e.kind === "heal");
+    if (f === "casts") return arr.filter((e) => e && (e.kind === "cast" || e.kind === "cast_start" || e.kind === "interrupt" || e.kind === "taunt"));
+    if (f === "deaths") return arr.filter((e) => e && e.kind === "death");
+    return arr;
+  }
+
+  // Extract navmesh boundary edges (edges used by exactly 1 triangle across all walkable tiles) in scene coords.
+  function extractBoundaryEdges(tiles) {
+    const edgeMap = new Map();
+    const posKey = (x, y, z) => Math.round(x * 20) + "," + Math.round(y * 20) + "," + Math.round(z * 20);
+    for (const t of Array.isArray(tiles) ? tiles : []) {
+      if (!t || t.missing || !Array.isArray(t.vertices) || !Array.isArray(t.indices)) continue;
+      const v = t.vertices, idx = t.indices;
+      for (let i = 0; i + 2 < idx.length; i += 3) {
+        const tri = [idx[i], idx[i + 1], idx[i + 2]];
+        const pts = tri.map((vi) => {
+          const j = vi * 3;
+          return j + 2 < v.length ? worldPos(v[j], v[j + 1], v[j + 2]) : null;
+        });
+        if (!pts[0] || !pts[1] || !pts[2]) continue;
+        for (let e = 0; e < 3; e++) {
+          const a = pts[e], b = pts[(e + 1) % 3];
+          const ka = posKey(a.x, a.y, a.z), kb = posKey(b.x, b.y, b.z);
+          if (ka === kb) continue;
+          const key = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+          const prev = edgeMap.get(key);
+          if (prev) prev.count++;
+          else edgeMap.set(key, { count: 1, x0: a.x, y0: a.y, z0: a.z, x1: b.x, y1: b.y, z1: b.z });
+        }
+      }
+    }
+    const out = [];
+    for (const e of edgeMap.values()) {
+      if (e.count === 1) out.push({ x0: e.x0, y0: e.y0, z0: e.z0, x1: e.x1, y1: e.y1, z1: e.z1 });
+    }
+    return out;
+  }
+
+  // Track the last ~8 boss/elite casts with fight time, spell, target and casting/done/interrupted state.
+  function createCastTimeline(maxEntries) {
+    const cap = Math.max(4, maxEntries || 8);
+    const items = [];
+    const activeByCaster = new Map(); // casterId -> entry
+    let baseEpoch = 0;
+
+    function update(units, addedEvents, fightStartedMs, nowEpochMs) {
+      const now = nowEpochMs || Date.now();
+      if (!baseEpoch) baseEpoch = fightStartedMs || now;
+      const started = fightStartedMs || baseEpoch;
+      const byId = new Map();
+      for (const u of Array.isArray(units) ? units : []) if (u && u.id != null) byId.set(String(u.id), u);
+
+      const interruptedCasters = new Set();
+      for (const ev of Array.isArray(addedEvents) ? addedEvents : []) {
+        if (ev && ev.kind === "interrupt" && ev.dst) interruptedCasters.add(String(ev.dst));
+      }
+
+      for (const id of interruptedCasters) {
+        const cur = activeByCaster.get(id);
+        if (cur && cur.state === "casting") {
+          cur.state = "interrupted";
+          activeByCaster.delete(id);
+        } else {
+          const recent = items.find((it) => it.casterId === id && it.state === "done" && (now - it.updatedMs) < 1200);
+          if (recent) recent.state = "interrupted";
+        }
+      }
+
+      for (const u of byId.values()) {
+        if (u.kind !== "hostile") continue;
+        const rk = String(u.rank || "").toLowerCase();
+        if (rk !== "boss" && rk !== "elite") continue;
+        const id = String(u.id);
+        const cast = !u.dead ? castModel(u.cast_info, u.cast) : null;
+        const cur = activeByCaster.get(id);
+        if (cast) {
+          const tgtId = cast.target || (u.target ? String(u.target) : "");
+          const tgt = tgtId ? byId.get(tgtId) : null;
+          const tgtName = tgt ? cleanText(tgt.name || "?", 24) : (tgtId ? cleanText(tgtId, 24) : "");
+          if (!cur || cur.spell !== cast.name) {
+            if (cur && cur.state === "casting") { cur.state = "done"; cur.updatedMs = now; }
+            const entry = {
+              casterId: id,
+              casterName: cleanText(u.name || "Boss", 28),
+              rank: rk,
+              spell: cleanText(cast.name, 40),
+              school: cast.school || "",
+              targetName: tgtName,
+              timeText: formatMMSS(Math.max(0, (now - started) / 1000)),
+              state: "casting",
+              updatedMs: now,
+            };
+            items.unshift(entry);
+            activeByCaster.set(id, entry);
+            if (items.length > cap) items.length = cap;
+          } else {
+            cur.updatedMs = now;
+            if (tgtName) cur.targetName = tgtName;
+          }
+        } else if (cur && cur.state === "casting") {
+          cur.state = "done";
+          cur.updatedMs = now;
+          activeByCaster.delete(id);
+        }
+      }
+      return items.slice();
+    }
+
+    function clear() { items.length = 0; activeByCaster.clear(); baseEpoch = 0; }
+    return { update, clear, get entries() { return items.slice(); } };
+  }
+
+  function buildFightRecap(fight, meters, eventLines, units, nowEpochMs) {
+    if (!fight || (fight.state !== "kill" && fight.state !== "wipe")) return null;
+    const elapsedSec = fight.started_ms > 0 && nowEpochMs > fight.started_ms ? (nowEpochMs - fight.started_ms) / 1000 : 0;
+    const normMeters = normalizeMeters(meters, units, "dps");
+    const topDps = normMeters.rows.slice(0, 3);
+    const byId = new Map((Array.isArray(units) ? units : []).filter(Boolean).map((u) => [String(u.id), u]));
+    const deathNames = [];
+    const seenDead = new Set();
+    for (const u of byId.values()) {
+      if ((u.kind === "agent" || u.kind === "party") && u.dead) {
+        const nm = cleanText(u.name || "?", 32);
+        if (!seenDead.has(nm)) { seenDead.add(nm); deathNames.push(nm); }
+      }
+    }
+    for (const ev of Array.isArray(eventLines) ? eventLines : []) {
+      if (ev && ev.kind === "death") {
+        const u = byId.get(String(ev.dst || ev.src || ""));
+        if (u && (u.kind === "agent" || u.kind === "party")) {
+          const nm = cleanText(u.name || "?", 32);
+          if (!seenDead.has(nm)) { seenDead.add(nm); deathNames.push(nm); }
+        }
+      }
+    }
+    return {
+      kind: fight.state,
+      title: fight.state === "kill" ? "VICTORY" : "WIPE",
+      fightName: fight.name || "Encounter",
+      durationText: formatMMSS(elapsedSec),
+      topDps,
+      deaths: deathNames,
+    };
   }
 
   // Normalize and sort DPS/HPS meters descending by the chosen metric.
@@ -773,8 +941,53 @@
     return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live" };
   }
 
-  // Synthetic 5-man + boss + adds fight for ?demo=1 (no server needed).
-  function createDemoFeed() {
+  // Synthetic walkable dungeon scene (corridor + ramp + pillared boss chamber + elevated dais) for ?demo=1&layout=dungeon.
+  function createDungeonDemoScene() {
+    const vertices = [];
+    const indices = [];
+    const ptIndex = new Map();
+    function addV(x, y, z) {
+      const key = x.toFixed(3) + "," + y.toFixed(3) + "," + z.toFixed(3);
+      if (ptIndex.has(key)) return ptIndex.get(key);
+      const id = vertices.length / 3;
+      vertices.push(x, y, z);
+      ptIndex.set(key, id);
+      return id;
+    }
+    function addQuad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3) {
+      const a = addV(x0, y0, z0), b = addV(x1, y1, z1), c = addV(x2, y2, z2), d = addV(x3, y3, z3);
+      indices.push(a, b, c, a, c, d);
+    }
+    // Corridor south-west: x in [-38, -22], y in [-5, 5], flat z = -1.6
+    for (let x = -38; x < -22; x += 4) addQuad(x, -5, -1.6, x + 4, -5, -1.6, x + 4, 5, -1.6, x, 5, -1.6);
+    // Ramp up into boss chamber: x in [-22, -14], y in [-5, 5], z from -1.6 to 0
+    addQuad(-22, -5, -1.6, -18, -5, -0.8, -18, 5, -0.8, -22, 5, -1.6);
+    addQuad(-18, -5, -0.8, -14, -5, 0, -14, 5, 0, -18, 5, -0.8);
+    // Boss chamber grid: x in [-14, 18], y in [-18, 18], z = 0, with two 4x4 pillar cutouts at [2..6, -10..-6] and [2..6, 6..10]
+    for (let x = -14; x < 18; x += 4) {
+      for (let y = -18; y < 18; y += 4) {
+        if (x === 2 && (y === -10 || y === 6)) continue; // interior pillar holes!
+        addQuad(x, y, 0, x + 4, y, 0, x + 4, y + 4, 0, x, y + 4, 0);
+      }
+    }
+    // North dais ramp + platform: x in [18, 26], y in [-10, 10]
+    for (let y = -10; y < 10; y += 4) {
+      addQuad(18, y, 0, 21, y, 0.9, 21, y + 4, 0.9, 18, y + 4, 0);
+      addQuad(21, y, 0.9, 26, y, 0.9, 26, y + 4, 0.9, 21, y + 4, 0.9);
+    }
+    return {
+      map: 389,
+      format: "forever-v16",
+      truncated: false,
+      tiles: [{ x: 32, y: 32, min_z: -1.6, max_z: 0.9, triangles: indices.length / 3, vertices, indices }],
+      triangles: indices.length / 3,
+      note: "",
+    };
+  }
+
+  // Synthetic 5-man + boss + adds fight for ?demo=1 (no server needed; layout="dungeon" aligns with corridor + room).
+  function createDemoFeed(opts) {
+    const dungeon = !!(opts && opts.layout === "dungeon");
     const DURATION = 45;
     const BASE_EPOCH = 1734270000000;
     let lastEmitTick = -1;
@@ -794,10 +1007,17 @@
       const add2Alive = t >= 24 && t < 38;
       const add2Dead = t >= 38 && t < 41;
 
-      const bx = Math.sin(t * 0.25) * 1.2, by = Math.cos(t * 0.2) * 1.0;
-      let bossFacing = Math.PI * 0.5 + Math.sin(t * 0.3) * 0.15;
+      const bx = (dungeon ? 8 : 0) + Math.sin(t * 0.25) * 1.2, by = Math.cos(t * 0.2) * 1.0;
+      let bossFacing = Math.PI + Math.sin(t * 0.3) * 0.18;
+      if (!dungeon) bossFacing = Math.PI * 0.5 + Math.sin(t * 0.3) * 0.15;
       let bossCast = null, bossShape = null;
       const bossTarget = "u-tank";
+
+      const tankP = unitPos(bx, by, 4.5, bossFacing + Math.sin(t * 0.6) * 0.2);
+      const rogueP = unitPos(bx, by, 3.8, bossFacing + Math.PI + Math.sin(t * 1.1) * 0.35);
+      const healP = dungeon ? { x: -11 + Math.sin(t * 0.35) * 1.2, y: 2.2 + Math.cos(t * 0.3) * 1.0 } : { x: -12 + Math.sin(t * 0.35) * 1.5, y: 10 + Math.cos(t * 0.3) * 1.2 };
+      const mageP = dungeon ? { x: -9 + Math.cos(t * 0.4) * 1.3, y: -6.5 + Math.sin(t * 0.45) * 1.2 } : { x: -14 + Math.cos(t * 0.4) * 1.4, y: -8 + Math.sin(t * 0.45) * 1.5 };
+      const lockP = dungeon ? { x: -4 + Math.sin(t * 0.3) * 1.1, y: -11 + Math.cos(t * 0.35) * 1.0 } : { x: 11 + Math.sin(t * 0.3) * 1.2, y: -11 + Math.cos(t * 0.35) * 1.2 };
 
       if (!killed) {
         if (t >= 11 && t < 14) {
@@ -811,16 +1031,10 @@
         } else if (t >= 31 && t < 33.4) {
           const left = Math.round((33.4 - t) * 1000);
           bossCast = { id: 29973, name: "Abyssal Surge", left_ms: left, total_ms: 2400, cend_ms: wall + left, target: "u-mage", interruptible: false, school: "frost" };
-          bossShape = { k: "line", w: 5, l: 24, seg: [bx, by, -14, -8] };
-          bossFacing = Math.atan2(-8 - by, -14 - bx);
+          bossShape = { k: "line", w: 5, l: 24, seg: [bx, by, mageP.x, mageP.y] };
+          bossFacing = Math.atan2(mageP.y - by, mageP.x - bx);
         }
       }
-
-      const tankP = unitPos(bx, by, 4.5, bossFacing + Math.sin(t * 0.6) * 0.2);
-      const rogueP = unitPos(bx, by, 3.8, bossFacing + Math.PI + Math.sin(t * 1.1) * 0.35);
-      const healP = { x: -12 + Math.sin(t * 0.35) * 1.5, y: 10 + Math.cos(t * 0.3) * 1.2 };
-      const mageP = { x: -14 + Math.cos(t * 0.4) * 1.4, y: -8 + Math.sin(t * 0.45) * 1.5 };
-      const lockP = { x: 11 + Math.sin(t * 0.3) * 1.2, y: -11 + Math.cos(t * 0.35) * 1.2 };
 
       const faceToward = (from, to) => Math.atan2(to.y - from.y, to.x - from.x);
 
@@ -904,19 +1118,23 @@
       ];
 
       if (add1Alive || add1Dead) {
-        const p1 = add1Dead ? { x: 8.5, y: 8.0 } : { x: 8.5 + Math.max(0, 11 - t) * 2.5, y: 8.0 - Math.sin(t) * 1.5 };
+        const p1 = dungeon
+          ? (add1Dead ? { x: -6, y: 2.0 } : { x: -6 - Math.max(0, 12 - t) * 3.0, y: 2.0 - Math.sin(t) * 1.2 })
+          : (add1Dead ? { x: 8.5, y: 8.0 } : { x: 8.5 + Math.max(0, 11 - t) * 2.5, y: 8.0 - Math.sin(t) * 1.5 });
         units.push({
           id: "u-add1", name: "Devourer Spawn", kind: "hostile", rank: "elite", level: 60, display_id: 11263,
-          x: p1.x, y: p1.y, z: 0, facing: faceToward(p1, tankP),
+          x: p1.x, y: p1.y, z: 0, z_approx: dungeon, facing: faceToward(p1, tankP),
           hp: add1Dead ? 0 : Math.max(600, Math.round(12000 * (1 - (t - 7) / 12))), max_hp: 12000,
           target: t < 9 ? "u-heal" : "u-tank", dead: add1Dead, action: add1Dead ? "" : "attack",
         });
       }
       if (add2Alive || add2Dead) {
-        const p2 = add2Dead ? { x: -7.5, y: 9.0 } : { x: -7.5 - Math.max(0, 27 - t) * 2.2, y: 9.0 + Math.cos(t) * 1.2 };
+        const p2 = dungeon
+          ? (add2Dead ? { x: -10, y: -1.5 } : { x: -10 - Math.max(0, 28 - t) * 2.5, y: -1.5 + Math.cos(t) * 1.1 })
+          : (add2Dead ? { x: -7.5, y: 9.0 } : { x: -7.5 - Math.max(0, 27 - t) * 2.2, y: 9.0 + Math.cos(t) * 1.2 });
         units.push({
           id: "u-add2", name: "Murloc Skirmisher", kind: "hostile", rank: "elite", level: 60, display_id: 1082,
-          x: p2.x, y: p2.y, z: 0, facing: faceToward(p2, tankP),
+          x: p2.x, y: p2.y, z: 0, z_approx: dungeon, facing: faceToward(p2, tankP),
           hp: add2Dead ? 0 : Math.max(400, Math.round(10000 * (1 - (t - 24) / 14))), max_hp: 10000,
           target: "u-tank", dead: add2Dead, action: add2Dead ? "" : "attack",
         });
@@ -1014,7 +1232,8 @@
     tokenColor, unitClassColor, classColor, hpColor, powerColor, schoolColor, roleKind, roleColor, ringRadius, mixHex,
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
-    cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue,
-    pickBoss, eventKey, formatEventText, createEventStore, normalizeMeters, createLiveInterpolator, feedStatus, createDemoFeed };
+    cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS,
+    pickBoss, eventKey, formatEventText, createEventStore, filterEvents, extractBoundaryEdges, createCastTimeline, buildFightRecap,
+    normalizeMeters, createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;
 })(typeof self !== "undefined" ? self : this);

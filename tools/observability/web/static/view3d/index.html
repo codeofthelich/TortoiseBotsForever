@@ -49,10 +49,13 @@
 </header>
 <main>
   <canvas id="view"></canvas>
+  <div class="v3d-vignette" aria-hidden="true"></div>
   <div id="overlay" class="v3d-overlay" aria-live="polite"></div>
 </main>
 <footer class="muted">
-  <kbd>F</kbd> Follow party · <kbd>1</kbd>-<kbd>5</kbd> Party member · <kbd>B</kbd> Boss · <kbd>Space</kbd> Pause · <kbd>Esc</kbd> Free orbit · <kbd>Tab</kbd> Next unit · Drag orbit · Wheel zoom · Right-drag pan
+  <span><kbd>F</kbd> Follow party · <kbd>1</kbd>-<kbd>5</kbd> Party · <kbd>B</kbd> Boss · <kbd>Space</kbd> Pause · <kbd>Esc</kbd> Free · <kbd>Tab</kbd> Next · Drag Orbit · Wheel Zoom</span>
+  <span class="spacer"></span>
+  <span id="fps" class="v3d-fps">-- FPS</span>
 </footer>
 <script src="core.js"></script>
 <script src="overlay.js"></script>
