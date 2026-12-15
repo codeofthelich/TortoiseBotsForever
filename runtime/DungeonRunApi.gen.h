@@ -307,6 +307,8 @@ bool HoldSweepNearDue(const Run& r);
 
 float HoldReadRadius(const ai::PlanStep& s);
 
+bool LeadEngageTargetAllowed(const Run& r, const Facts& f, const UnitFact& u);
+
 std::vector<Run::LinkedEvent> TakeLinkedEvents(Run& r);
 
 GuardRead GuardReadMode(bool leadAlive, bool leadIsTank, bool raidBoss, bool raidTrashOffTanks);
