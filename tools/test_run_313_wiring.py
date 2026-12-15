@@ -85,14 +85,18 @@ class Run313WiringTest(unittest.TestCase):
         counts = body(POLICY, "TB_RUN_FN bool LeadCountsOffMap(", "\n}\n")
         self.assertIn("if (!alive)", counts)
         self.assertIn("return leadMap != planMap;", counts)
+        self.assertIn("return teleportMap != planMap;", counts)
         running = body(RUN, "    // ---- running ----", "std::string who, verb;")
         self.assertIn("DungeonRun::LeadCountsOffMap(", running)
         self.assertIn("PauseLeadOffMap(run, plan->map);", running)
-        # The silent wait for an unreadable dead lead only while it is on the plan's map; away from it the pause goes out.
-        self.assertIn("bool const leadDeadOnPlan = lead && !lead->IsAlive() && lead->GetMapId() == plan->map;", running)
+        # #1265: the silent wait covers a living lead mid-teleport / out of the world on its way to the plan's map too;
+        # away from it the pause goes out. The lead is read connected so its teleport destination is seen out of the world.
+        self.assertIn("bool const leadUnreadableOnPlan = leadConnected && (!leadConnected->IsInWorld() || leadConnected->IsBeingTeleported()) &&", running)
+        self.assertIn("LeadTravelMap(leadConnected) == plan->map;", running)
+        self.assertIn("Player* const leadConnected = ObjectAccessor::FindConnectedPlayer(rec.leader);", RUN)
         facts = body(RUN, "    DungeonRun::Facts facts;\n    if (!ReadFacts(", "DungeonRun::ApplyPlayerFacts(facts);")
-        self.assertIn("if (leadDeadOnPlan)", facts)
-        self.assertLess(facts.index("if (leadDeadOnPlan)"), facts.index("PauseLeadOffMap(run, plan->map);"))
+        self.assertIn("if (leadUnreadableOnPlan)", facts)
+        self.assertLess(facts.index("if (leadUnreadableOnPlan)"), facts.index("PauseLeadOffMap(run, plan->map);"))
         paused = body(RUN, "        if (run.leadOffMapPaused)", "        else if (run.ceilingPaused")
         self.assertIn("!DungeonRun::LeadCountsOffMap(", paused)
 

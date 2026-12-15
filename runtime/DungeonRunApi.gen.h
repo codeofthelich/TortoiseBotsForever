@@ -108,7 +108,8 @@ bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint32_t dt);
 
 void PauseLeadOffMap(Run& r, unsigned planMap);
 
-bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
+bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool teleporting, std::uint32_t leadMap, std::uint32_t teleportMap,
+    std::uint32_t planMap);
 
 bool RenamePauseToLeadOffMap(Run& r, bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
 

@@ -463,11 +463,13 @@ The run protects itself with these rules:
   of combat in the instance, naming what it is waiting for (with the key off that line is written only at debug log level).
 - A dead lead bot is off the map only away from the plan's map: a corpse or ghost on the plan's map is what the run's own death rules (regroup, revive,
   the lead's corpse run) deal with, so it never pauses, while a lead bot that died on another map (its ghost at an overland graveyard the run's revive cannot
-  reach) pauses for `lead-off-map` (its note begins `lead off the plan map`). The pause also goes out for a living lead bot away from the plan's map, one teleporting, or one not in the world, and it
-  ends by itself once the lead bot is back on the plan's map (alive or dead there) or alive. A tick or two in which a dead lead bot on the plan's map cannot
-  be read (its release or resurrection teleport) is waited out, not paused, for at most 30 s: a dead lead bot that stays out of the world or mid-teleport past
-  that pauses the run for `lead-unreadable` (a `.tb run resume` goes on once the lead bot is back, `.tb run stop` ends the run). A dead lead bot that can be
-  read keeps the run fighting on with the others; the run says so once, as a `lead-dead` event, after 30 s of it.
+  reach) pauses for `lead-off-map` (its note begins `lead off the plan map`). The pause also goes out for a living lead bot away from the plan's map
+  (its teleport destination while a teleport is in flight, otherwise its last map), and it ends by itself once the lead bot is back on the plan's map
+  (alive or dead there) or alive. A tick or two in which a lead bot on the plan's map cannot be read (a dead lead bot's release or resurrection teleport,
+  or a living lead bot mid-teleport or not yet in the world on its way to the plan's map) is waited out, not paused, for at most 30 s: a lead bot that
+  stays out of the world or mid-teleport past that pauses the run for `lead-unreadable` (a `.tb run resume` goes on once the lead bot is back,
+  `.tb run stop` ends the run). A dead lead bot that can be read keeps the run fighting on with the others; the run says so once, as a `lead-dead`
+  event, after 30 s of it.
 - A lead bot dead 30 s into a fight is not left lying while the party fights on: with no plan boss engaged and its body reachable from the living (a member
   within 60 yd of it, on any floor), the living members within 52 yd of it (the pack scan's reach), out of a fight and farther than the resurrection spell's
   range (30 yd), are walked to its body by their own paths, one order a tick, the member walked longest ago first; a walk still carrying its member

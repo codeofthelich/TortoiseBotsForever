@@ -8,6 +8,7 @@
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
 #include "../forever/src/host/run/TbRunHoldPure.h"
+#include "../forever/src/host/run/TbRunStopPure.h"
 #include "../forever/src/host/run/TbPlanMatch.h"
 
 #include <algorithm>
@@ -38141,29 +38142,59 @@ static void TestLeadOffMapRenameOnlyForSelfResumingPauses()
 static void TestLeadCountsOffMapStates()
 {
     std::uint32_t const plan = 389;
-    // Missing or not in the world: the run waits (a pause that clears when it is back).
-    CHECK(LeadCountsOffMap(false, false, false, false, 0, plan));
-    CHECK(LeadCountsOffMap(false, false, true, false, plan, plan));
-    CHECK(LeadCountsOffMap(true, false, true, false, plan, plan));
+    // Missing or not in the world: a missing lead pauses, while a living lead not yet in the world follows its last map (#1265).
+    CHECK(LeadCountsOffMap(false, false, false, false, 0, 0, plan));
+    CHECK(LeadCountsOffMap(false, false, true, false, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, false, true, false, plan, plan, plan));
     // Dead ON the plan's map: the run's own death rules, never this pause (a corpse at the spot, mid release/resurrection too).
-    CHECK(!LeadCountsOffMap(true, true, false, false, plan, plan));
-    CHECK(!LeadCountsOffMap(true, true, false, true, plan, plan));
+    CHECK(!LeadCountsOffMap(true, true, false, false, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, true, false, true, plan, plan, plan));
     // Dead AWAY from the plan's map: off the map, the pause holds (a ghost on the graveyard's map, mid-teleport or not).
-    CHECK(LeadCountsOffMap(true, true, false, false, 1, plan));
-    CHECK(LeadCountsOffMap(true, true, false, true, 1, plan));
+    CHECK(LeadCountsOffMap(true, true, false, false, 1, 1, plan));
+    CHECK(LeadCountsOffMap(true, true, false, true, 1, 1, plan));
     // Alive and in place.
-    CHECK(!LeadCountsOffMap(true, true, true, false, plan, plan));
-    // Alive: off the plan's map, or mid-teleport, pauses.
-    CHECK(LeadCountsOffMap(true, true, true, false, 1, plan));
-    CHECK(LeadCountsOffMap(true, true, true, true, plan, plan));
-    CHECK(LeadCountsOffMap(true, true, true, true, 1, plan));
+    CHECK(!LeadCountsOffMap(true, true, true, false, plan, plan, plan));
+    // Alive: off the plan's map, or a teleport to another map, pauses.
+    CHECK(LeadCountsOffMap(true, true, true, false, 1, 1, plan));
+    CHECK(LeadCountsOffMap(true, true, true, true, plan, 1, plan));
+    CHECK(LeadCountsOffMap(true, true, true, true, 1, 1, plan));
+    // #1265: a living lead bot mid-teleport or not yet in the world on the plan's map is not off it (waited out by the glue).
+    CHECK(!LeadCountsOffMap(true, true, true, true, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, false, true, true, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, false, true, false, plan, plan, plan));
     // A dead lead bot ON the plan's map counts as back: the pause ends and the regroup runs.
     DungeonPlan resumePlan;
     resumePlan.steps = {Step(PlanStepKind::Move, 9)};
     Run r = Start(&resumePlan);
     PauseLeadOffMap(r, plan);
-    CHECK(LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, plan, plan), 10000));
+    CHECK(LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, plan, plan, plan), 10000));
     CHECK(r.state == State::Running && r.regroup);
+}
+
+// #1265: a living lead bot mid-teleport or not yet in the world whose teleport destination / last map is the plan's map is waited
+// out within the dead-lead bound (kLeadUnreadableMaxMs), never paused as lead-off-map; a real off-map lead pauses at once.
+static void TestAliveLeadMidTeleportOnPlanMap()
+{
+    namespace sp = TortoiseBots::run::stoppolicy;
+    std::uint32_t const plan = 349;
+    std::uint32_t const other = 1;
+    CHECK(!LeadCountsOffMap(true, true, true, true, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, false, true, true, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, false, true, false, plan, plan, plan));
+    sp::LeadWatch w;
+    for (std::uint32_t t = 1; t < sp::kLeadUnreadableMaxMs / 1000; ++t)
+        CHECK(sp::LeadUnreadableTick(w, 1000) == sp::LeadVerdict::Wait);
+    CHECK(sp::LeadUnreadableTick(w, 1000) == sp::LeadVerdict::PauseUnreadable);
+    CHECK(LeadCountsOffMap(true, true, true, false, other, other, plan));
+    CHECK(LeadCountsOffMap(true, true, true, true, plan, other, plan));
+    CHECK(LeadCountsOffMap(true, false, true, true, plan, other, plan));
+    CHECK(LeadCountsOffMap(true, false, true, false, other, other, plan));
+    // The dead-lead path is unchanged.
+    CHECK(LeadCountsOffMap(true, false, false, false, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, true, false, false, plan, plan, plan));
+    CHECK(!LeadCountsOffMap(true, true, false, true, plan, plan, plan));
+    CHECK(LeadCountsOffMap(true, true, false, false, other, other, plan));
+    CHECK(LeadCountsOffMap(true, true, false, true, other, other, plan));
 }
 
 // #313 point 2 (the rework): a run paused because its lead bot is ALIVE away from the plan's map stays paused when that lead bot dies away from it.
@@ -38177,14 +38208,14 @@ static void TestDeadLeadOffPlanMapStaysPaused()
     PauseLeadOffMap(r, plan);
     CHECK(r.state == State::Paused && r.leadOffMapPaused);
     // Alive on map 1: not back, the pause holds.
-    CHECK(!LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, true, false, 1, plan), 10000));
+    CHECK(!LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, true, false, 1, 1, plan), 10000));
     CHECK(r.state == State::Paused && r.leadOffMapPaused);
     // Then DEAD on map 1: still no way back, and the run must not resume with the lead's corpse on another map.
-    CHECK(!LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, 1, plan), 10000));
-    CHECK(!LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, 1, plan), 10000));
+    CHECK(!LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, 1, 1, plan), 10000));
+    CHECK(!LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, 1, 1, plan), 10000));
     CHECK(r.state == State::Paused && r.leadOffMapPaused);
     // Its ghost on the plan's map (a corpse run into the instance) is where the death rules take over: the pause ends.
-    CHECK(LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, plan, plan), 10000));
+    CHECK(LeadBackWhilePaused(r, !LeadCountsOffMap(true, true, false, false, plan, plan, plan), 10000));
     CHECK(r.state == State::Running && r.regroup);
 }
 
@@ -86117,6 +86148,7 @@ int main()
     TestDoorHoldSurvivesLeadOffMap();
     TestLeadOffMapRenameOnlyForSelfResumingPauses();
     TestLeadCountsOffMapStates();
+    TestAliveLeadMidTeleportOnPlanMap();
     TestDeadLeadOffPlanMapStaysPaused();
     TestPullHoldsHealerInPlace();
     TestPullHoldReleasesOutOfReach();
