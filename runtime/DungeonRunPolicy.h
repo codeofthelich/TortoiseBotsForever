@@ -640,6 +640,7 @@ constexpr std::uint32_t kStrandCombatSettles = 3; // ... a wipe return's landing
                                                   //     teleports again out of combat) a return
 constexpr std::uint32_t kStrandWaits = 10;        // ... "wait" answers a step, then a pause
 constexpr std::uint32_t kStrandSummonWaitMs = 120000; // ... a bot left behind in a fight is waited for this long, then a pause
+constexpr std::uint32_t kStrandSwimWaitMs = 20000; // ... a stranded lead bot waits this long for swimmers behind it before its teleport goes ahead
 constexpr float kStrandRearmYd = 100.0f;          // ... a lead bot moved this far from the point it was teleported to
                                                   //     arms the rescue again (RearmStrandIfLeadMovedAway)
 constexpr std::uint32_t kStrandRearmsPerStep = 2; // ... at most this often a step, then the latch holds (the walk
@@ -2975,6 +2976,24 @@ inline bool PointInLiquid(const Facts* f, float x, float y, float z)
     return f && f->pointLiquid && f->pointLiquid(x, y, z);
 }
 
+// A swimming member: its own water read (Player::IsInWater / IsUnderWater: MemberFact::inWater), a liquid read at its
+// spot, or its z inside the water band around a liquid surface (ForeverCore's own swim threshold: a unit is UNDER_WATER
+// when the surface is more than its collision height above it). Never judged from the lead bot's water state: a dry
+// member at the lead bot's height on the shore is no swimmer.
+constexpr float kWaterBandYd = 2.03128f;
+inline bool MemberInWater(const Facts& f, const MemberFact& m)
+{
+    if (m.inWater)
+        return true;
+    if (f.pointLiquidSurfaceZ)
+    {
+        float const surface = f.pointLiquidSurfaceZ(m.x, m.y, m.z);
+        if (surface == surface && std::fabs(m.z - surface) <= kWaterBandYd)
+            return true;
+    }
+    return false;
+}
+
 // The point stands on a floor for the skip: the glue's floor read (Facts::pointFloorZ) is within kSkipFloorBelowYd below
 // its z and kSkipFloorAboveYd above it. A floor above that band (an overhead floor the read finds first) or far below it
 // (no floor near the point) is no landing for the skip. Unread: false.
@@ -4428,8 +4447,15 @@ struct Run
     std::unordered_map<std::string, std::uint32_t> farBringDeepMs;
     // #1031: the far-bring members that came from a gather summon refused `unreachable` (OrderRefused): their teleport is
     // held, whenever it comes due, while the party is a raid, has a real player, or the lead bot is the far one
-    // (UnreachableBringHeld). Pruned with farBringDue (FarBringTick).
+    // (UnreachableBringHeld). The swimmer queue keeps an existing entry instead of dropping it (QueueSwimmerBring).
+    // Pruned with farBringDue (FarBringTick).
     std::unordered_set<std::string> farBringUnreachable;
+    // Swimmers whose walk to the lead bot was refused `unreachable`: the bring is theirs at once (QueueSwimmerBring), not
+    // gated by the revive return's key. Like farBringUnreachable, each entry is checked at every dispatch
+    // (UnreachableBringHeld, FarBringPending): a raid or real player, an unread member slot, the lead bot in another
+    // part of the instance (leadOtherPart, refreshed by FarBringTick) or the lead bot the far one hold the teleport
+    // even for a swimmer queued before the hold appeared.
+    std::unordered_set<std::string> farBringSwim;
     std::unordered_map<std::string, std::uint32_t> farBringTries;
     std::unordered_map<std::string, std::uint32_t> farBringMs;
     // The steps of the run that needed a far bring for a member (each once), the last one counted and the run of
@@ -4955,6 +4981,12 @@ struct Run
     std::set<std::string> strandArrived;                  // ... and arrived (kReturnArriveYd of the lead bot)
     std::map<std::string, std::uint32_t> strandSummonTries;
     std::uint32_t strandSummonMs = 0; // how long the summons waited for a bot left behind in a fight
+    // The stranded rescue's wait for out-of-gather swimmers before the lead bot's teleport: started on the run clock,
+    // bounded by kStrandSwimWaitMs. Once spent the teleport goes ahead as before; the summon phase pauses if the
+    // swimmers are still in the water after it.
+    bool strandSwimWaiting = false;
+    std::uint64_t strandSwimWaitFromMs = 0;
+    bool strandSwimWaitSpent = false;
     std::size_t strandCountStep = static_cast<std::size_t>(-1);
     std::uint32_t strandTries = 0;
     std::uint32_t strandWaits = 0;
@@ -6238,6 +6270,9 @@ inline bool RescueScanOpen(Run& r, float x, float y, float z)
 TB_RUN_FN void Pause(Run& r, const std::string& why)
 {
     RescueLifeDisarm(r); // a paused run owes no rescue read: a resume arms its own
+    r.strandSwimWaiting = false;
+    r.strandSwimWaitFromMs = 0;
+    r.strandSwimWaitSpent = false;
     DropFocus(r); // a pause leaves nobody's target skull-marked: a resume picks a focus again as usual
     SuspendRoute(r); // a player may move the lead bot while the run is paused
     // A paused run holds no route walk: its stall clock would otherwise carry into the resume's regroup and pause the
@@ -6255,6 +6290,7 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
     r.summonFallPendingMs.clear();
     r.routeReturnFailed.clear(); // a resume walks the route again with a fresh clock
     r.farBringDue.clear();       // ... and the far bring starts over with it
+    r.farBringSwim.clear();
     r.farBringFell.clear();
     r.farBringUnreadMs.clear();
     r.farBringDeepMs.clear();
@@ -6812,6 +6848,9 @@ TB_RUN_FN void ResetStep(Run& r)
     r.strandArrived.clear();
     r.strandSummonTries.clear();
     r.strandSummonMs = 0;
+    r.strandSwimWaiting = false;
+    r.strandSwimWaitFromMs = 0;
+    r.strandSwimWaitSpent = false;
     r.escapeFromMove = false;
     r.resendIdx = static_cast<std::size_t>(-1);
     r.resends = 0;
@@ -8899,6 +8938,8 @@ inline bool StragglerLadderPending(Run& r, const Facts& f)
     return false;
 }
 
+inline bool QueueSwimmerBring(Run& r, const Facts& f, const std::string& name, const std::string& answer);
+
 // The ladder's walk refused (no path for the bot, a bot gone or busy): its summon goes out on the next tick
 // instead of kStragglerSummonMs later. A route return's walk refused beyond ReactDistance is no pause: no walk reaches
 // that point, so the route's own stall budget sends its `bring` teleport next (kRouteReturnBringTries), and the run
@@ -8929,6 +8970,12 @@ inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::st
     }
     if (ReactTooFarAnswer(answer) && r.plan && NextRoutePoint(r, 0).found)
         r.summonRouteDue.insert(name);
+    if (facts && QueueSwimmerBring(r, *facts, name, answer))
+    {
+        r.note = "the walk of " + name + " to the lead was refused (" + answer +
+            "): the swimmer is teleported to the lead bot";
+        return true;
+    }
     auto const it = r.straggle.find(name);
     if (it != r.straggle.end() && it->second.rung == 1)
         it->second.rungMs = kStragglerSummonMs;
@@ -9047,14 +9094,46 @@ inline std::string FarBotText(const Facts& f)
     return ReadFarBot(f).text;
 }
 
-// A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party is a raid or has a real
-// player, while the lead bot stands in another part of the instance (Run::leadOtherPart, refreshed by FarBringTick), or while the lead
-// bot is the far one (ReadFarBot): the pause names the lead bot for a person to decide, and a teleport onto
-// a lead bot the party cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
+// The party holds that keep an unreachable far bring off the teleport: a raid or a real player in the party (the
+// teleport is seen), an unread member slot (no bot-only party either), the lead bot in another part of the instance
+// (Run::leadOtherPart, refreshed by FarBringTick) or the lead bot the far one (ReadFarBot).
+inline bool FarBringPartyHeld(const Run& r, const Facts& f)
+{
+    return f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart || ReadFarBot(f).leadStray;
+}
+
+// A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party holds it
+// (FarBringPartyHeld): the pause names the lead bot for a person to decide, and a teleport onto a lead bot the party
+// cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
 inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
 {
-    return r.farBringUnreachable.count(name) &&
-        (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart || ReadFarBot(f).leadStray);
+    return (r.farBringUnreachable.count(name) || r.farBringSwim.count(name)) && FarBringPartyHeld(r, f);
+}
+
+// A living party member out of combat, in the water, whose walk to the lead bot was refused `unreachable` (no navmesh
+// route reaches the lead bot: a swimmer off the mesh) is brought to the lead bot at once by the `bring` teleport instead
+// of waiting out the straggler ladder's walk and summon, which are the same refused walk. The bring's own safety gates
+// hold: same map and copy, lead bot alive and out of combat, the member out of combat and not held or frozen, no planned
+// swim leg and no raid. Every far-bring hold (FarBringPartyHeld, the same predicates UnreachableBringHeld uses: a raid
+// or real player, an unread member slot, the lead bot in another part of the instance or the lead bot the far one) keeps
+// the member off the teleport; the holds are checked directly, without needing a farBringUnreachable entry, and an
+// existing entry is neither added nor dropped. A member in a fight is waited for, and a dry member keeps the ladder's
+// order.
+inline bool QueueSwimmerBring(Run& r, const Facts& f, const std::string& name, const std::string& answer)
+{
+    if (answer.compare(0, 11, "unreachable") != 0 || !f.leadAlive || f.leadInCombat || r.legSwim ||
+        FarBringPartyHeld(r, f))
+        return false;
+    const MemberFact* m = MemberNamed(f, name);
+    if (!m || m->offPlanMap || m->otherCopy || m->inCombat || m->attackers > 0 || m->frozen || m->held ||
+        r.routeReturn.count(name) || !MemberInWater(f, *m))
+        return false;
+    r.farBringDue.insert(name);
+    r.farBringSwim.insert(name);
+    r.farBringFell.erase(name);
+    r.farBringUnreadMs.erase(name);
+    r.farBringDeepMs.erase(name);
+    return true;
 }
 
 // The ceiling of a pull's or a direct step's gather (kGatherCapMs). In order:
@@ -13532,6 +13611,11 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
         if (tooFar)
         {
             r.note = order + " refused (" + answer + "): walking the cleared route back instead";
+            return;
+        }
+        if (!busy && facts && QueueSwimmerBring(r, *facts, name, answer))
+        {
+            r.note = order + " refused (" + answer + "): the swimmer is teleported to the lead bot";
             return;
         }
         // #1031 (live Razorfen Downs step 94): the summon is a walk of the member to the lead bot on this host, and the host found
@@ -24767,6 +24851,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.rescueHoldMs = 0;
         if (wipeReturn)
         {
+            r.strandSwimWaiting = false;
+            r.strandSwimWaitFromMs = 0;
+            r.strandSwimWaitSpent = false;
             // The party stands on the point the return chose: the run goes on from that step's plan position, and a
             // pull or boss between it and the wipe's step runs as a step after the rest (never the walk back's moves).
             WipeReturnLanded(r, r.strandIdx,
@@ -24792,6 +24879,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         const MemberFact* busy = nullptr;
         const MemberFact* pending = nullptr;
         bool leadNoFloor = false;
+        std::string failedSwimmers;
         for (const MemberFact& m : f.members)
         {
             if (m.name.empty() || m.name == f.carrier || m.frozen || r.strandArrived.count(m.name))
@@ -24826,6 +24914,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 }
                 if (!failed || r.strandSummonTries[m.name] >= kStrandSummonTries)
                 {
+                    if (failed && r.strandSwimWaitSpent && r.strandSummonTries[m.name] >= kStrandSummonTries &&
+                        !m.offPlanMap && !m.otherCopy && OutOfGather(m) && MemberInWater(f, m))
+                        failedSwimmers += (failedSwimmers.empty() ? "" : ", ") + m.name;
                     if (!pending)
                         pending = &m;
                     continue;
@@ -24854,6 +24945,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             auto const triesIt = r.strandSummonTries.find(m.name);
             if (triesIt != r.strandSummonTries.end() && triesIt->second >= kStrandSummonTries)
             {
+                if (r.strandSwimWaitSpent && !m.offPlanMap && !m.otherCopy && OutOfGather(m) && MemberInWater(f, m))
+                    failedSwimmers += (failedSwimmers.empty() ? "" : ", ") + m.name;
                 if (!pending)
                     pending = &m;
                 continue;
@@ -24887,7 +24980,17 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         {
             r.strandSummon = false;
             r.strandSummonMs = 0;
+            r.strandSwimWaiting = false;
+            r.strandSwimWaitFromMs = 0;
+            r.strandSwimWaitSpent = false;
             return false;
+        }
+        if (r.strandSwimWaitSpent && !failedSwimmers.empty())
+        {
+            Pause(r, "the lead bot was teleported to " + target + ", but the swimmers " + failedSwimmers +
+                " are still in the water after " + std::to_string(kStrandSwimWaitMs / 1000) +
+                " s: bring them to the lead bot, then .bot run resume");
+            return true;
         }
         // A member the summon still has not brought at half the wait: the far bring owns it from here (its own tries,
         // kRouteReturnBringTries), so the rest of the wait is not spent on a summon that is not landing. A route or the
@@ -24929,6 +25032,41 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     {
         OffFloorRescueOff(r, OffFloorCallOffNote(f));
         return true;
+    }
+    // Never teleport the lead bot away from a member still swimming out behind it: a swimmer off the navmesh cannot walk
+    // to the lead bot, and moving the lead bot back to a dry point leaves it at the surface. The swimmer's own refused
+    // walk brings it to the lead bot first (QueueSwimmerBring). The wait is bounded on the run clock: a swimmer in a
+    // fight, or one the host never refuses, must not stall the lead bot's teleport for ever. Once spent, the teleport
+    // goes ahead as before and the summon phase summons the swimmers, pausing only if their summons fail for the
+    // retry limit and they are still in the water after it.
+    if (!r.strandApproach && !WipeSkip(r))
+    {
+        std::string swimmers;
+        for (const MemberFact& m : f.members)
+            if (!m.name.empty() && m.name != f.carrier && !m.offPlanMap && !m.otherCopy && OutOfGather(m) &&
+                MemberInWater(f, m))
+                swimmers += (swimmers.empty() ? "" : ", ") + m.name;
+        if (!swimmers.empty())
+        {
+            if (!r.strandSwimWaiting)
+            {
+                r.strandSwimWaiting = true;
+                r.strandSwimWaitFromMs = r.runMs;
+            }
+            if (r.runMs - r.strandSwimWaitFromMs < kStrandSwimWaitMs)
+            {
+                r.note = "the lead bot is stranded at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) +
+                    ": the teleport to " + target + " waits for the swimmers " + swimmers + " to come to it";
+                return true;
+            }
+            r.strandSwimWaitSpent = true;
+        }
+        else
+        {
+            r.strandSwimWaiting = false;
+            r.strandSwimWaitFromMs = 0;
+            r.strandSwimWaitSpent = false;
+        }
     }
     // An approved approach skip (its point passed the read and the guards) sends each other member's teleport, then the lead bot's,
     // one order a tick. A real player who joins stops it; a member who goes down is waited for (bounded); a fight anywhere in the
@@ -37771,22 +37909,28 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         it = r.farBringDue.count(it->first) ? std::next(it) : r.farBringUnreadMs.erase(it);
     for (auto it = r.farBringDeepMs.begin(); it != r.farBringDeepMs.end();)
         it = r.farBringDue.count(it->first) ? std::next(it) : r.farBringDeepMs.erase(it);
-    if (!r.farBringUnreachable.empty())
+    if (!r.farBringUnreachable.empty() || !r.farBringSwim.empty())
         (void)LeadInOtherPart(r, f); // the verdict UnreachableBringHeld reads, from this tick's facts
     if (r.farBringDue.empty())
         return false;
     // The revive return off: no teleport of a member back (the old follow and summon walk), as the route return reads it.
+    // A swimmer whose walk to the lead bot was refused, a member at the surface off the navmesh, is still brought at once.
     if (!f.reviveRouteReturn)
     {
-        r.farBringDue.clear();
+        for (auto it = r.farBringSwim.begin(); it != r.farBringSwim.end();)
+            it = r.farBringDue.count(*it) ? std::next(it) : r.farBringSwim.erase(it);
+        for (auto it = r.farBringDue.begin(); it != r.farBringDue.end();)
+            it = r.farBringSwim.count(*it) ? std::next(it) : r.farBringDue.erase(it);
         r.farBringFell.clear();
         r.farBringUnreadMs.clear();
         r.farBringDeepMs.clear();
-        return false;
+        if (r.farBringDue.empty())
+            return false;
     }
     if (r.state != State::Running || !r.plan)
     {
         r.farBringDue.clear();
+        r.farBringSwim.clear();
         r.farBringFell.clear();
         r.farBringUnreadMs.clear();
         r.farBringDeepMs.clear();
@@ -37808,6 +37952,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
             r.farBringFell.erase(*it);
             r.farBringUnreadMs.erase(*it);
             r.farBringDeepMs.erase(*it);
+            r.farBringSwim.erase(*it);
         }
         it = (back || fellGone) ? r.farBringDue.erase(it) : std::next(it);
     }

@@ -847,6 +847,15 @@ TortoiseBots.Pool.Enable = 1
 TortoiseBots.Pool.CreatePerMinute = 30
 
 #
+#    TortoiseBots.Pool.RecoverMissingRegistry
+#        Description: Before startup refill, recover verified local bots when both registry tables are empty.
+#                     0 skips recovery and allows normal refill, which may create replacements for surviving bots.
+#        Default:     1
+#
+
+TortoiseBots.Pool.RecoverMissingRegistry = 1
+
+#
 #    TortoiseBots.Pool.Reset
 #        Description: Rebuild the pool on world startup: delete every ready pool character one per tick, then refill to
 #                     MaxCharacters. `off` (the default) never resets. `once:<token>` resets on the next startup only while

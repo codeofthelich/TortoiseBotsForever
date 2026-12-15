@@ -100,6 +100,8 @@ class NoDirectQueries(unittest.TestCase):
         allowed[GUARD_FILE] = GUARD_CALLS
         allowed[NATIVE_GUARD_FILE] = NATIVE_GUARD_CALLS
         allowed[CHAR_GUARD_FILE] = CHAR_GUARD_CALLS
+        # Registration schema probe, candidate count and guarded read.
+        allowed["forever/src/host/TbPoolAuth.h"] = 3
         allowed[REALM_COUNT_FILE] = REALM_COUNT_CALLS
         allowed[TRAVEL_SAVE_FILE] = TRAVEL_SAVE_CALLS
         allowed[TRAVEL_NODE_FILE] = TRAVEL_NODE_CALLS
