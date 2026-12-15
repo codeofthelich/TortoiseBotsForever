@@ -834,7 +834,19 @@ namespace ai
 
         bool isUseful() override
         {
-            return UseAction::isUseful() && AI_VALUE(bool, "should drink") && !GroupIsFighting(ai);
+            if (!UseAction::isUseful() || !AI_VALUE(bool, "should drink") || GroupIsFighting(ai))
+                return false;
+
+            // The last ration is consumed when the meal starts: while the
+            // seated aura is active, keep refreshing the duration even with
+            // empty bags.
+            if (bot->IsSitState() && ai->HasSeatedMeal(true))
+                return true;
+
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
+                return false;
+            return true;
         }
 
         bool isPossible() override
@@ -948,6 +960,16 @@ namespace ai
             // not touched.
             if (AI_VALUE2(uint8, "health", "self target") >= sPlayerbotAIConfig.mediumHealth &&
                 ai->HasStrategy("cc", BotState::BOT_STATE_COMBAT) && AI_VALUE(Unit*, "rti cc target"))
+                return false;
+
+            // The last ration is consumed when the meal starts: while the
+            // seated aura is active, keep refreshing the duration even with
+            // empty bags.
+            if (bot->IsSitState() && ai->HasSeatedMeal(false))
+                return true;
+
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
                 return false;
 
             return true;

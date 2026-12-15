@@ -8,10 +8,11 @@ namespace ai
     // state (spellbook, mana) into these plain inputs, so the rule stays
     // testable in tools/test_priest_heal_line_policy.cpp without the server.
     //
-    // Automatic selection drops Lesser Heal only while the bot both knows
-    // Heal rank 2+ (level 22: 2055, 6063, 6064) and has the mana for the
-    // CHEAPEST Heal rank it knows (PriestProbedHealAffordable): the heal
-    // action cuts its rank ladder at the mana on hand before the cast check,
+    // Automatic selection drops Lesser Heal while the bot both knows any
+    // Heal rank (rank 1 at level 16: 2054, then 2055/6063/6064) and has the
+    // mana for the CHEAPEST Heal rank it knows (PriestProbedHealAffordable):
+    // the heal action cuts its rank ladder at the mana on hand before the
+    // cast check,
     // on the party and self rows alike, so any payable rank means the line
     // can cast. Pricing only the top rank (the workaround from before that
     // cut existed) let Lesser Heal through in the whole band between the
@@ -23,9 +24,9 @@ namespace ai
     // the cheapest Heal rank keeps Lesser Heal as its low-mana fallback.
     // Explicit player orders are untouched (multipliers only shape
     // automatic selection).
-    inline bool PriestSuppressLesserHeal(bool knowsHealRank2Plus, bool healAffordable)
+    inline bool PriestSuppressLesserHeal(bool knowsHeal, bool healAffordable)
     {
-        return knowsHealRank2Plus && healAffordable;
+        return knowsHeal && healAffordable;
     }
 
     // Whether the bot can pay the cheapest Heal rank it knows. `probedCost` is that rank's mana cost, as

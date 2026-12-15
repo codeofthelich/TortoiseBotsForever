@@ -123,7 +123,7 @@ class ReviveReturnWiring(unittest.TestCase):
     def test_the_recovery_rest_waits_for_the_stand_arrival(self):
         policy = text("runtime/DungeonRunPolicy.h")
         # the rest gates sit behind wipeReturnComing, which includes a stand arrival still owed off the stand
-        self.assertIn("bool const wipeReturnComing = (r.strandDue && r.strandWipe) || StandArrivalPending(r, f);", policy)
+        self.assertIn("bool const wipeReturnComing = (r.strandDue && r.strandWipe) || wipeReturnSettling || StandArrivalPending(r, f);", policy)
         self.assertEqual(policy.count("inline bool StandArrivalPending("), 1)
         self.assertEqual(policy.count("StandArrivalPending(r, f)"), 1)
 

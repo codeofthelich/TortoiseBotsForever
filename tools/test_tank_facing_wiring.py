@@ -27,7 +27,7 @@ struct Player:Unit {Group group;std::set<Unit*> attackers;
  Group* GetGroup(){return &group;}auto& getAttackers(){return attackers;}
  float GetMeleeRange(Unit*){return 6;}float GetDistance(Unit* u){return std::hypot(x-u->x,y-u->y);}
  bool IsWithinMeleeRange(Unit* u){return GetDistance(u)<=GetMeleeRange(u);}
- int GetMapId(){return 70;}float GetCollisionHeight(){return 2;}void UpdateGroundPositionZ(float,float,float&){}
+ int GetMapId(){return 70;}float GetCollisionHeight(){return 2;}
 };
 Unit* current;Player tank,member;Unit first,second;
 struct Value {Unit* Get(){return current;}};struct Context {Value value;template<class T>Value* GetValue(char const*){return &value;}};
@@ -36,10 +36,13 @@ struct PlayerbotAI {bool stay=false,runHold=false;bool RunHoldActive(){return ru
  bool HasStrategy(char const* s,int){return std::string(s)=="tank face"||(stay&&std::string(s)=="stay");}
  Context* GetAiObjectContext(){return &context;}
 };
-struct Facade {bool IsAlive(Unit* u){return u->alive;}} sServerFacade;
+struct Facade {bool IsAlive(Unit* u){return u->alive;}Unit* faced=nullptr;
+ void SetFacingTo(Player*,Unit* u){faced=u;}
+} sServerFacade;
 std::vector<Player*> LiveGroupMembers(Group*){return {&tank,&member};}
 unsigned now=100;namespace WorldTimer {unsigned getMSTime(){return now;}}
 void LineHitPosition(void*,float,float,float,float&,float&,float&,float){}
+bool SameLevelFloorHeight(void*,float,float,float,float&){return true;}
 bool clipped=false;bool ClampMoveToBossAnchor(PlayerbotAI*,Player*,float& x,float&,float&){if(clipped)x=5;return true;}
 namespace ai {
 bool TankFaceAwayNeeded(PlayerbotAI*);
@@ -54,10 +57,14 @@ int main(){
  tank.x=5;member.x=10;first.y=-1;second.y=1;first.victim=second.victim=&tank;
  tank.attackers={&first,&second};current=&first;PlayerbotAI brain;TankFaceAwayAction action{&brain};Event event;
  assert(TankFaceAwayNeeded(&brain));assert(action.Execute(event));
+ assert(sServerFacade.faced==&first);
  current=&second;assert(!action.Execute(event));assert(action.moves==1);
+ assert(sServerFacade.faced==&first);
  now=4200;assert(action.Execute(event));assert(action.moves==2);
+ assert(sServerFacade.faced==&second);
  // Endpoint resolution cannot undo the geometric safety checks.
- now=9000;clipped=true;assert(!action.Execute(event));clipped=false;
+ now=9000;clipped=true;sServerFacade.faced=nullptr;assert(!action.Execute(event));clipped=false;
+ assert(sServerFacade.faced==nullptr);
  unsigned beforeReads=reads,beforeRays=rays;
  current=&first;now=11999;assert(!action.Execute(event));
  assert(reads==beforeReads && rays==beforeRays); // backoff precedes host snapshot and LOS
