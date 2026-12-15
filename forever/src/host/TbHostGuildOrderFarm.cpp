@@ -1925,7 +1925,7 @@ bool SetTarget(Player* bot, Trip& trip, bool& routeRefused)
         return false;
     ai::Value<ai::TravelTarget*>* value = context->GetValue<ai::TravelTarget*>("travel target");
     ai::TravelTarget* target = value ? value->Get() : nullptr;
-    if (!target)
+    if (!target || target->IsTbPinned())
         return false;
     // A dead bot cannot walk or board; arm the trip after the revive so the
     // route and flight verdict is made on live ground, not from the corpse.

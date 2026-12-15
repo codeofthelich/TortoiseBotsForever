@@ -1343,13 +1343,14 @@ TravelTarget::TravelTarget(PlayerbotAI* ai) : AiObject(ai)
 }
 
 void TravelTarget::SetTarget(TravelDestination* tDestination1, WorldPosition* wPosition1) {
-    if (dynamic_cast<TemporaryTravelDestination*>(tDestination) && tDestination1 != tDestination)
-        delete tDestination;
-
+    // Release the old spot before a temporary destination is deleted: ReleaseGrindSpot reads
+    // the destination, and reading it after the delete crashed the server (a second .tb travel).
     if (tDestination != tDestination1)
     {
         sTravelMgr.ReleaseGrindSpot(tDestination);
         sTravelMgr.AcquireGrindSpot(tDestination1);
+        if (dynamic_cast<TemporaryTravelDestination*>(tDestination))
+            delete tDestination;
     }
 
     wPosition = wPosition1;
@@ -1376,15 +1377,55 @@ void TravelTarget::SetTarget(TravelDestination* tDestination1, WorldPosition* wP
 
 TravelTarget::~TravelTarget()
 {
+    if (dynamic_cast<TemporaryTravelDestination*>(tDestination))
+    {
+        delete tDestination;
+        tDestination = nullptr;
+    }
     // A bot that logs out must not leave its grind spot counted as taken, or the
     // pool would slowly fill the world with "crowded" spots nobody is on.
     sTravelMgr.ReleaseGrindSpot(tDestination);
+}
+
+void TravelTarget::FinishTbTravel(char const* status, char const* reason)
+{
+    if (!tbPinned)
+        return;
+
+    std::int32_t distYd = -1;
+    if (bot && wPosition && wPosition->GetMapId() == bot->GetMapId())
+        distYd = ai::TbTravelRoundedDistanceYd(wPosition->distance(WorldPosition(bot)));
+
+    tbPinned = false;
+    forced = false;
+
+    if (ai)
+    {
+        if (AiObjectContext* context = ai->GetAiObjectContext())
+        {
+            if (auto* lentVal = context->GetValue<bool>("manual bool", ai::kTbTravelLentStrategyKey))
+            {
+                if (lentVal->Get())
+                {
+                    ai->ChangeStrategy("-travel", BotState::BOT_STATE_NON_COMBAT);
+                    lentVal->Set(false);
+                }
+            }
+            if (auto* activeVal = context->GetValue<bool>("travel target active"))
+                activeVal->Reset();
+        }
+        sPlayerbotAIConfig.logEvent(ai, ai::kTbTravelEventName, status ? status : "",
+            std::to_string(distYd), reason ? reason : "");
+    }
+
+    sTravelMgr.SetNullTravelTarget(this);
 }
 
 void TravelTarget::CopyTarget(TravelTarget* const target) {
     SetTarget(target->tDestination, target->wPosition);
     groupMember = target->groupMember;
     forced = target->forced;
+    tbPinned = target->tbPinned;
     relevance = target->relevance;
     extendRetryCount = target->extendRetryCount;
 }
@@ -1564,8 +1605,23 @@ void TravelTarget::CheckStatus()
 
     if (!ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT) && !ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
     {
+        if (tbPinned)
+        {
+            FinishTbTravel("given-up", "strategy");
+            return;
+        }
         ai->TellDebug(ai->GetMaster(), "The target is clearing because it was a travel once destination.", "debug travel");
         sTravelMgr.SetNullTravelTarget(this);
+        return;
+    }
+
+    if (tbPinned)
+    {
+        bool const onTransport = bot && bot->GetTransport() != nullptr;
+        bool const sameMap = bot && wPosition && wPosition->GetMapId() == bot->GetMapId();
+        float const dist = sameMap ? wPosition->distance(WorldPosition(bot)) : 0.0f;
+        if (ai::TbTravelArrived(sameMap, onTransport, dist))
+            FinishTbTravel("arrived", "");
         return;
     }
 
@@ -3598,6 +3654,7 @@ void TravelMgr::SetNullTravelTarget(TravelTarget* target) const
 {
     if (target)
     {
+        target->SetTbPinned(false);
         target->SetTarget(nullTravelDestination, nullWorldPosition);
         target->SetStatus(TravelStatus::TRAVEL_STATUS_NONE);
     }

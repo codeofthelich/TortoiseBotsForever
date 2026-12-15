@@ -12,7 +12,9 @@
 
 #include "TbBotMgr.h"
 #include "host/TbH3.h"
+#include "host/TbSpellHelpers.h"
 #include "host/cmd/TbArenaPure.h"
+#include "host/cmd/TbBenchPure.h"
 
 #include "ai/playerbot/PlayerbotAI.h"
 #include "PlayerbotAIStorage.h"
@@ -36,10 +38,12 @@
 #include "UpdateFields.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,17 +85,30 @@ struct Home
 
 enum class Phase { Travel, Ready, Fight };
 
+struct PendingSpellDmg
+{
+    ObjectGuid attackerGuid;
+    uint32 damage = 0;
+    bool valid = false;
+};
+
 struct Fight
 {
     ObjectGuid botGuid;
+    ObjectGuid requesterGuid;
     std::string botName;
     uint32 classId = 0;
     uint32 level = 0;
     uint32 entry = 0;
     std::string mobName;
     uint32 mobLevel = 0;
+    uint32 mobArmor = 0;
     int count = 1;
     uint32 levelWanted = 0;
+    bool dummy = false;
+    bool dummyActive = false;
+    bool fightBack = false;
+    uint32 durationMs = 0;
     int slot = -1;
     float spawnAngle = 0.0f;
     Phase phase = Phase::Travel;
@@ -104,12 +121,74 @@ struct Fight
     Home home;
     std::vector<ObjectGuid> spawns;
     std::map<uint32, uint32> casts;
+    bench::BenchTally bench;
+    PendingSpellDmg pendingSpellDmg;
 };
+
+std::atomic<uint32> g_activeBenches{ 0 };
+
+std::mutex& FightsMutex()
+{
+    static std::mutex m;
+    return m;
+}
 
 std::map<uint64, Fight>& Fights()
 {
     static std::map<uint64, Fight> fights;
     return fights;
+}
+
+bool FindDummyTemplate(uint32& outEntry, CreatureTemplate const*& outTmpl)
+{
+    outEntry = 0;
+    outTmpl = nullptr;
+    for (uint32 candidate : bench::kDummyEntryCandidates)
+    {
+        if (CreatureTemplate const* tmpl = sObjectMgr->GetCreatureTemplate(candidate))
+        {
+            outEntry = candidate;
+            outTmpl = tmpl;
+            return true;
+        }
+    }
+    return false;
+}
+
+void OrderAttackDummy(Player* bot, Creature* dummy)
+{
+    if (!bot || !dummy || !dummy->IsAlive())
+        return;
+    bot->SetSelection(dummy->GetGUID());
+    PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!ai)
+        return;
+    ai->EndStayForOrder();
+    ai->DoSpecificAction("attack my target", ai::Event("tb arena", "", bot), true);
+    if (ai::AiObjectContext* ctx = ai->GetAiObjectContext())
+    {
+        ctx->GetValue<ObjectGuid>("explicit attack target")->Set(dummy->GetGUID());
+        ctx->GetValue<ObjectGuid>("attack target")->Set(dummy->GetGUID());
+        ctx->GetValue<Unit*>("current target")->Set(dummy);
+    }
+}
+
+void ClearDummyOrder(Player* bot)
+{
+    if (!bot)
+        return;
+    if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+    {
+        if (ai::AiObjectContext* ctx = ai->GetAiObjectContext())
+        {
+            ctx->GetValue<ObjectGuid>("explicit attack target")->Set(ObjectGuid());
+            ctx->GetValue<ObjectGuid>("attack target")->Set(ObjectGuid());
+            ctx->GetValue<Unit*>("current target")->Set(nullptr);
+        }
+        bot->CombatStopWithPets(true);
+        bot->InterruptNonMeleeSpells(false);
+        ai->Reset(false);
+    }
 }
 
 std::vector<Slot>& Slots()
@@ -334,19 +413,54 @@ bool SpawnAndEngage(Player* bot, Fight& fight)
             SetSpawnLevel(creature, uint8(fight.levelWanted));
         if (!mobLevel)
             mobLevel = creature->GetLevelForTarget(bot);
+        if (fight.dummy)
+        {
+            uint32 const targetArmor = bench::BossArmorForLevel(mobLevel);
+            // The core's own way (Creature::SelectLevel): the flat base armour, then the stat recalculation writes the field.
+            creature->SetStatFlatModifier(UNIT_MOD_ARMOR, BASE_VALUE, float(targetArmor));
+            creature->UpdateArmor();
+            if (creature->GetMaxHealth() < bench::kDummyMinMaxHealth)
+                creature->SetMaxHealth(bench::kDummyMinMaxHealth);
+            creature->SetHealth(std::max<uint64>(1, (creature->GetMaxHealth() * 9ull) / 10ull));
+            fight.mobArmor = creature->GetArmor();
+        }
         if (!creature->IsHostileTo(bot))
             creature->SetFaction(kHostileFaction);
-        if (CreatureAI* ai = creature->AI())
-            ai->AttackStart(bot);
-        if (!creature->GetVictim())
-            creature->EngageWithTarget(bot);
+        if (fight.dummy && !fight.fightBack)
+        {
+            creature->SetReactState(REACT_PASSIVE);
+        }
+        else
+        {
+            if (CreatureAI* ai = creature->AI())
+                ai->AttackStart(bot);
+            if (!creature->GetVictim())
+                creature->EngageWithTarget(bot);
+        }
         fight.spawns.push_back(creature->GetGUID());
     }
     if (fight.spawns.empty())
         return false;
     fight.mobLevel = mobLevel;
-    TC_LOG_INFO("tortoisebots", "[ARENA] start bot={} class={} level={} entry={} mob={} moblevel={} count={}",
-        fight.botName, fight.classId, fight.level, fight.entry, fight.mobName, fight.mobLevel, fight.count);
+    if (fight.dummy)
+    {
+        if (!fight.dummyActive)
+        {
+            fight.dummyActive = true;
+            g_activeBenches.fetch_add(1, std::memory_order_relaxed);
+        }
+        fight.bench.BeginMana(uint32(bot->GetPower(POWER_MANA)));
+        if (Creature* dummy = SpawnCreature(bot, fight.spawns.front()))
+            OrderAttackDummy(bot, dummy);
+        TC_LOG_INFO("tortoisebots", "[BENCH] start bot={} class={} level={} entry={} mob={} moblevel={} armor={} secs={} fightback={}",
+            fight.botName, fight.classId, fight.level, fight.entry, fight.mobName, fight.mobLevel, fight.mobArmor,
+            fight.durationMs / 1000, fight.fightBack ? 1 : 0);
+    }
+    else
+    {
+        TC_LOG_INFO("tortoisebots", "[ARENA] start bot={} class={} level={} entry={} mob={} moblevel={} count={}",
+            fight.botName, fight.classId, fight.level, fight.entry, fight.mobName, fight.mobLevel, fight.count);
+    }
     return true;
 }
 
@@ -357,23 +471,63 @@ std::map<uint64, uint32>& Returning()
     return returning;
 }
 
-void Finish(Fight& fight, Outcome outcome)
+void Finish(Fight& fight, Outcome arenaOutcome, bench::Outcome benchOutcome = bench::Outcome::Done)
 {
     Player* bot = ObjectAccessor::FindPlayer(fight.botGuid);
-    uint32 alive = 0, mobhp = 0;
-    for (ObjectGuid guid : fight.spawns)
-        if (Creature* creature = SpawnCreature(bot, guid); creature && creature->IsAlive())
+    if (fight.dummyActive)
+    {
+        fight.dummyActive = false;
+        g_activeBenches.fetch_sub(1, std::memory_order_relaxed);
+    }
+    if (fight.dummy)
+    {
+        if (bot)
+            fight.bench.SampleMana(uint32(bot->GetPower(POWER_MANA)));
+        bench::ResultMeta meta;
+        meta.botName = fight.botName;
+        meta.classId = fight.classId;
+        meta.level = fight.level;
+        meta.entry = fight.entry;
+        meta.mobName = fight.mobName;
+        meta.mobLevel = fight.mobLevel;
+        meta.armor = fight.mobArmor;
+        meta.fightBack = fight.fightBack;
+        meta.outcome = benchOutcome;
+        meta.secs = fight.fightMs / 1000.0;
+        meta.pet = fight.pet;
+        meta.kit = fight.kit;
+        meta.slot = fight.slot;
+
+        bench::BenchTally tallyCopy;
         {
-            ++alive;
-            mobhp = std::max(mobhp, HealthPct(uint32(creature->GetHealth()), uint32(creature->GetMaxHealth())));
+            std::lock_guard<std::mutex> lock(FightsMutex());
+            tallyCopy = fight.bench;
         }
-    uint32 const hp = bot ? HealthPct(uint32(bot->GetHealth()), uint32(bot->GetMaxHealth())) : 0;
-    uint32 const killed = uint32(fight.spawns.size()) - alive;
-    TC_LOG_INFO("tortoisebots",
-        "[ARENA] result bot={} class={} level={} entry={} mob={} moblevel={} count={} outcome={} secs={:.1f} hp={} mobhp={} killed={} pet={} kit={} casts={} slot={}",
-        fight.botName, fight.classId, fight.level, fight.entry, fight.mobName, fight.mobLevel, fight.count,
-        OutcomeName(outcome), fight.fightMs / 1000.0, hp, mobhp, killed, fight.pet ? 1 : 0, fight.kit,
-        CastsText(fight.casts), fight.slot);
+        TC_LOG_INFO("tortoisebots", "{}", bench::FormatResultLine(meta, tallyCopy));
+        for (bench::SpellRow const& row : tallyCopy.SortedRows())
+            TC_LOG_INFO("tortoisebots", "{}", bench::FormatSpellLine(fight.botName, row, meta.secs, tallyCopy.TotalDamage()));
+        if (!fight.requesterGuid.IsEmpty())
+            if (Player* gm = ObjectAccessor::FindPlayer(fight.requesterGuid); gm && gm->GetSession())
+                ChatHandler(gm->GetSession()).SendSysMessage(bench::FormatChatSummary(meta, tallyCopy));
+        ClearDummyOrder(bot);
+    }
+    else
+    {
+        uint32 alive = 0, mobhp = 0;
+        for (ObjectGuid guid : fight.spawns)
+            if (Creature* creature = SpawnCreature(bot, guid); creature && creature->IsAlive())
+            {
+                ++alive;
+                mobhp = std::max(mobhp, HealthPct(uint32(creature->GetHealth()), uint32(creature->GetMaxHealth())));
+            }
+        uint32 const hp = bot ? HealthPct(uint32(bot->GetHealth()), uint32(bot->GetMaxHealth())) : 0;
+        uint32 const killed = uint32(fight.spawns.size()) - alive;
+        TC_LOG_INFO("tortoisebots",
+            "[ARENA] result bot={} class={} level={} entry={} mob={} moblevel={} count={} outcome={} secs={:.1f} hp={} mobhp={} killed={} pet={} kit={} casts={} slot={}",
+            fight.botName, fight.classId, fight.level, fight.entry, fight.mobName, fight.mobLevel, fight.count,
+            OutcomeName(arenaOutcome), fight.fightMs / 1000.0, hp, mobhp, killed, fight.pet ? 1 : 0, fight.kit,
+            CastsText(fight.casts), fight.slot);
+    }
 
     for (ObjectGuid guid : fight.spawns)
         if (Creature* creature = SpawnCreature(bot, guid); creature && creature->IsAlive())
@@ -402,7 +556,7 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
     Player* bot = ObjectAccessor::FindPlayer(fight.botGuid);
     if (!bot)
     {
-        Finish(fight, Outcome::Gone);
+        Finish(fight, Outcome::Gone, bench::Outcome::Gone);
         done = true;
         return;
     }
@@ -415,7 +569,7 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
         fight.travelMs += diff;
         if (fight.travelMs >= kTravelTimeoutMs)
         {
-            Finish(fight, Outcome::Gone);
+            Finish(fight, Outcome::Gone, bench::Outcome::Gone);
             done = true;
             return;
         }
@@ -444,7 +598,7 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
             return;
         if (!SpawnAndEngage(bot, fight))
         {
-            Finish(fight, Outcome::Gone);
+            Finish(fight, Outcome::Gone, bench::Outcome::Gone);
             done = true;
             return;
         }
@@ -455,6 +609,35 @@ void TickFight(Fight& fight, uint32 diff, bool& done)
     }
 
     fight.fightMs += diff;
+    if (fight.dummy)
+    {
+        fight.bench.SampleMana(uint32(bot->GetPower(POWER_MANA)));
+        int alive = 0;
+        Creature* dummy = nullptr;
+        for (ObjectGuid guid : fight.spawns)
+            if (Creature* creature = SpawnCreature(bot, guid); creature && creature->IsAlive())
+            {
+                ++alive;
+                dummy = creature;
+                if (!fight.fightBack && creature->GetVictim())
+                    creature->AttackStop();
+            }
+        if (dummy && bot->IsAlive())
+        {
+            if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+                if (ai::AiObjectContext* ctx = ai->GetAiObjectContext())
+                    if (ctx->GetValue<ObjectGuid>("explicit attack target")->Get() != dummy->GetGUID())
+                        OrderAttackDummy(bot, dummy);
+        }
+        bench::Outcome const bOutcome = bench::JudgeBench(!bot->IsAlive(), alive, fight.fightMs, fight.durationMs);
+        if (bOutcome != bench::Outcome::Running)
+        {
+            Finish(fight, Outcome::Timeout, bOutcome);
+            done = true;
+        }
+        return;
+    }
+
     int alive = 0;
     bool contact = false;
     Unit* const victim = bot->GetVictim();
@@ -500,14 +683,20 @@ bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
     Words const args = Split(tail);
     Args const parsed = ParseArgs(args.w);
-    if (!parsed.ok || parsed.level > MAX_LEVEL)
-        return Say(handler, "usage: .tb arena <bot> <creature entry> [count 1-5] [level=<n>]");
+    if (!parsed.ok || (!parsed.dummy && parsed.level > MAX_LEVEL))
+        return Say(handler, "usage: .tb arena <bot> <creature entry> [count 1-5] [level=<n>] | .tb arena <bot> dummy [seconds=60] [level=63] [fightback=0|1]");
 
     Player* bot = ResolveBot(parsed.bot);
     if (!bot)
         return Refuse(handler, parsed.bot, "unknown-bot");
 
-    CreatureTemplate const* tmpl = sObjectMgr->GetCreatureTemplate(parsed.entry);
+    uint32 entry = parsed.entry;
+    CreatureTemplate const* tmpl = nullptr;
+    if (parsed.dummy)
+        FindDummyTemplate(entry, tmpl);
+    else
+        tmpl = sObjectMgr->GetCreatureTemplate(entry);
+
     if (!tmpl)
         return Refuse(handler, bot->GetName(), "no-creature");
     if (!bot->IsAlive())
@@ -520,7 +709,12 @@ bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return Refuse(handler, bot->GetName(), "instance");
 
     uint64 const key = bot->GetGUID().GetCounter();
-    if (Fights().count(key) || bot->IsBeingTeleported() || bot->IsInFlight())
+    {
+        std::lock_guard<std::mutex> lock(FightsMutex());
+        if (Fights().count(key))
+            return Refuse(handler, bot->GetName(), "busy");
+    }
+    if (bot->IsBeingTeleported() || bot->IsInFlight())
         return Refuse(handler, bot->GetName(), "busy");
 
     int const slot = FreeSlot();
@@ -530,13 +724,18 @@ bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 
     Fight fight;
     fight.botGuid = bot->GetGUID();
+    if (handler && handler->GetSession() && handler->GetSession()->GetPlayer())
+        fight.requesterGuid = handler->GetSession()->GetPlayer()->GetGUID();
     fight.botName = bot->GetName();
     fight.classId = bot->GetClass();
     fight.level = bot->GetLevel();
-    fight.entry = parsed.entry;
+    fight.entry = entry;
     fight.mobName = NameWithUnderscores(tmpl->Name);
     fight.count = parsed.count;
     fight.levelWanted = parsed.level;
+    fight.dummy = parsed.dummy;
+    fight.fightBack = parsed.fightBack;
+    fight.durationMs = parsed.seconds * 1000u;
     fight.slot = slot;
     fight.kit = CombatStrategies(bot);
     fight.pet = HasLivingPet(bot);
@@ -545,7 +744,13 @@ bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     if (!bot->TeleportTo(WorldLocation(kIslandMapId, spot.x, spot.y, spot.z, bot->GetOrientation()), TELE_TO_NOT_UNSUMMON_PET))
         return Refuse(handler, bot->GetName(), "busy");
     spot.taken = true;
-    Fights().emplace(key, std::move(fight));
+    {
+        std::lock_guard<std::mutex> lock(FightsMutex());
+        Fights().emplace(key, std::move(fight));
+    }
+    if (parsed.dummy)
+        return Say(handler, "started bot=" + bot->GetName() + " mode=dummy seconds=" + std::to_string(parsed.seconds) +
+            " level=" + std::to_string(parsed.level) + " slot=" + std::to_string(slot));
     return Say(handler, "started bot=" + bot->GetName() + " slot=" + std::to_string(slot));
 }
 
@@ -568,7 +773,10 @@ void Update(uint32 diff)
         bool done = false;
         TickFight(it->second, diff, done);
         if (done)
+        {
+            std::lock_guard<std::mutex> lock(FightsMutex());
             it = Fights().erase(it);
+        }
         else
             ++it;
     }
@@ -578,10 +786,90 @@ void OnSpellCast(Player* player, SpellInfo const* spellInfo)
 {
     if (!player || !spellInfo)
         return;
+    std::lock_guard<std::mutex> lock(FightsMutex());
     auto const it = Fights().find(player->GetGUID().GetCounter());
     if (it == Fights().end() || it->second.phase != Phase::Fight)
         return;
-    ++it->second.casts[spellInfo->Id];
+    if (it->second.dummy)
+        it->second.bench.RecordCast(spellInfo->Id, TbSpellHelpers::SpellName(spellInfo), false);
+    else
+        ++it->second.casts[spellInfo->Id];
+}
+
+namespace
+{
+Fight* FindDummyFightLocked(ObjectGuid victimGuid)
+{
+    for (auto& kv : Fights())
+    {
+        Fight& f = kv.second;
+        if (!f.dummy || f.phase != Phase::Fight)
+            continue;
+        for (ObjectGuid g : f.spawns)
+            if (g == victimGuid)
+                return &f;
+    }
+    return nullptr;
+}
+} // namespace
+
+void OnDamageSpell(Unit* attacker, Unit* victim, uint32 damage, SpellInfo const* spellInfo)
+{
+    if (g_activeBenches.load(std::memory_order_relaxed) == 0 || !victim || !attacker)
+        return;
+    std::lock_guard<std::mutex> lock(FightsMutex());
+    Fight* f = FindDummyFightLocked(victim->GetGUID());
+    if (!f)
+        return;
+    Player* owner = attacker->GetCharmerOrOwnerPlayerOrPlayerItself();
+    if (!owner || owner->GetGUID() != f->botGuid)
+        return;
+    bool const isPet = attacker != owner;
+    uint32 const spellId = spellInfo ? spellInfo->Id : 0;
+    char const* name = spellInfo ? TbSpellHelpers::SpellName(spellInfo) : (isPet ? "pet_melee" : "melee");
+    f->bench.RecordDamage(spellId, name, damage, isPet, false);
+    f->pendingSpellDmg = PendingSpellDmg{ attacker->GetGUID(), damage, true };
+}
+
+void OnDamage(Unit* attacker, Unit* victim, uint32& damage)
+{
+    if (g_activeBenches.load(std::memory_order_relaxed) == 0 || !victim)
+        return;
+    bool isBenchDummy = false;
+    {
+        std::lock_guard<std::mutex> lock(FightsMutex());
+        Fight* f = FindDummyFightLocked(victim->GetGUID());
+        if (!f)
+            return;
+        isBenchDummy = true;
+        if (attacker)
+        {
+            bool const consumedSpell = f->pendingSpellDmg.valid &&
+                f->pendingSpellDmg.attackerGuid == attacker->GetGUID() &&
+                f->pendingSpellDmg.damage == damage;
+            if (consumedSpell)
+            {
+                f->pendingSpellDmg.valid = false;
+            }
+            else
+            {
+                Player* owner = attacker->GetCharmerOrOwnerPlayerOrPlayerItself();
+                if (owner && owner->GetGUID() == f->botGuid)
+                {
+                    bool const isPet = attacker != owner;
+                    f->bench.RecordDamage(0, isPet ? "pet_melee" : "melee", damage, isPet, false);
+                }
+            }
+        }
+    }
+    if (isBenchDummy)
+    {
+        bench::UnkillableHitResult const guard = bench::ResolveUnkillableHit(
+            uint64(victim->GetHealth()), uint64(victim->GetMaxHealth()), damage);
+        if (guard.setHealth)
+            victim->SetHealth(guard.newHealth);
+        damage = guard.clampedDamage;
+    }
 }
 } // namespace arena
 } // namespace TortoiseBots
@@ -602,6 +890,10 @@ bool HandleArena(ChatHandler* handler, Trinity::ChatCommands::Tail args)
 void Update(uint32 /*diff*/) { }
 
 void OnSpellCast(Player* /*player*/, SpellInfo const* /*spellInfo*/) { }
+
+void OnDamageSpell(Unit* /*attacker*/, Unit* /*victim*/, uint32 /*damage*/, SpellInfo const* /*spellInfo*/) { }
+
+void OnDamage(Unit* /*attacker*/, Unit* /*victim*/, uint32& /*damage*/) { }
 } // namespace arena
 } // namespace TortoiseBots
 

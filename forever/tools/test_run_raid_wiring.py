@@ -378,13 +378,38 @@ def check_boundaries():
                "ai/playerbot/strategy/warlock/WarlockTriggers.cpp",
                "ai/playerbot/strategy/warlock/WarlockTriggers.h",
                "runtime/policy/class/WarlockCurseSlotPolicy.h",
+               # The run leader's quest row is checked against the plan data the run uses (its NPC, vendor, item
+               # and door), so the shared plan-data check grows that row's case with it.
+               "ai/playerbot/DungeonPlanDataCheck.h",
                # Files the merged dev tree changed (the merge base of this batch predates them).
                "ai/playerbot/PullAggroEstimatePolicy.h", "ai/playerbot/SurvivePolicy.h",
                "ai/playerbot/strategy/Action.h", "ai/playerbot/strategy/Engine.cpp", "ai/playerbot/strategy/Engine.h",
                "ai/playerbot/strategy/Queue.cpp", "ai/playerbot/strategy/Queue.h",
                "ai/playerbot/strategy/QueueProvenance.h",
                "runtime/DecisionCaptureCodec.h", "runtime/DecisionCaptureRecorder.h",
-               "runtime/DungeonRunTuning.h", "runtime/PlayerLedPolicy.h"}
+               "runtime/DungeonRunTuning.h", "runtime/PlayerLedPolicy.h",
+               # The merged dev tree's lift, travel and teleport work (the base predates those branches).
+               "ai/playerbot/RouteReplayPolicy.h", "ai/playerbot/TravelMgr.h",
+               "ai/playerbot/policy/move/TeleportTaxiCleanupPolicy.h",
+               "ai/playerbot/policy/travel/MesaLiftPolicy.h", "ai/playerbot/policy/travel/TbTravelPolicy.h",
+               "ai/playerbot/strategy/actions/ChooseRpgTargetAction.cpp",
+               "ai/playerbot/strategy/actions/ChooseTargetActions.cpp",
+               "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp",
+               "ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp",
+               "ai/playerbot/strategy/actions/MoveToTravelTargetAction.h",
+               "ai/playerbot/strategy/actions/StayActions.cpp", "ai/playerbot/strategy/actions/UnstuckAction.cpp",
+               "ai/playerbot/strategy/generic/FollowMasterStrategy.cpp",
+               "ai/playerbot/strategy/generic/FollowMasterStrategy.h",
+               "ai/playerbot/strategy/generic/TravelStrategy.cpp", "ai/playerbot/strategy/generic/TravelStrategy.h",
+               "ai/playerbot/strategy/values/TargetValue.cpp",
+               "ai/playerbot/strategy/values/TravelValues.cpp", "ai/playerbot/strategy/values/TravelValues.h",
+               # The class kits' own rows: the conjure rank pick (its policy and the cast that reads it) and
+               # Nature's Swiftness, which the druid and the shaman kits each declare.
+               "ai/playerbot/policy/item/ConjureYieldPolicy.h",
+               "ai/playerbot/strategy/actions/GenericActions.h", "ai/playerbot/strategy/actions/GenericSpellActions.cpp",
+               "ai/playerbot/strategy/druid/DruidActions.h", "ai/playerbot/strategy/shaman/ShamanActions.h",
+               # The run leader's split-build API header and the declarations generated from its body.
+               "runtime/DungeonRunApi.h", "runtime/DungeonRunApi.gen.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
