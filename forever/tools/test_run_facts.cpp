@@ -2963,6 +2963,23 @@ int main(int argc, char** argv)
             fail("the loot-ahead answer was read as the current step's answer");
         else
             std::printf("loot-ahead answer is kept out of the current step's taskReply: ok\n");
+        // Cancelled host task (taskCarrierKey 0) or departed carrier sets lootAheadLost.
+        Facts cancelled;
+        fx::TaskView tvCancel = v;
+        tvCancel.reply = 0;
+        tvCancel.taskCarrierKey = 0;
+        tvCancel.taskOrder.clear();
+        fx::ReadLootAheadFacts(cancelled, run, "Tanky", tvCancel);
+        if (!cancelled.lootAheadLost)
+            fail("cancelled loot-ahead host task did not set lootAheadLost");
+        Facts departed;
+        fx::TaskView tvAway = v;
+        tvAway.reply = 0;
+        tvAway.bags.clear();
+        fx::ReadLootAheadFacts(departed, run, "Tanky", tvAway);
+        if (!departed.lootAheadLost)
+            fail("departed loot-ahead carrier did not set lootAheadLost");
+        std::printf("loot-ahead lost order on cancel and carrier departure: ok\n");
     }
     // ---- handles ----
     {

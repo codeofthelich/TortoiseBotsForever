@@ -2794,6 +2794,7 @@ struct Facts
     std::string lootAheadTurn;          // the party bot whose round-robin turn the loot-ahead corpse is ("" none)
     int lootAheadReply = 0;             // its task answer since the loot-ahead order: 0 none, 1 ACK, 2 ERR
     std::string lootAheadText;
+    bool lootAheadLost = false;         // true when the ordered carrier departed or its matching host task is gone
     LootAheadBodyState lootAheadBodyState = LootAheadBodyState::Unknown; // the marked body read this tick
     std::int32_t lootAheadBodyRemainSec = -1; // its corpse time left in s (-1: unread)
     // The glue's read of the plan's unit rows near a point for the loot-ahead pack veto: each ai_dungeon_step_unit
@@ -4111,6 +4112,7 @@ struct Run
         std::vector<std::string> tried; // bots already asked for this corpse (loot-rules refusals)
         std::string order;           // the order sent, to tell its refusal from any other
         std::string waitNote;        // the last veto note written, so an unchanged wait is not rewritten every tick
+        std::uint32_t orderMs = 0;   // time elapsed waiting for the ordered loot-ahead task reply
     };
     LootAhead lootAhead;
     // Loot entries whose corpse was seen this run (or a loot-ahead mark existed): the pause names decay when it is gone.
@@ -6296,6 +6298,7 @@ inline void ClearLootAheadMark(Run& r)
     r.lootAhead.tried.clear();
     r.lootAhead.order.clear();
     r.lootAhead.waitNote.clear();
+    r.lootAhead.orderMs = 0;
 }
 
 inline void ForgetLootAhead(Run& r)
@@ -6348,6 +6351,7 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
         r.lootAhead.ordered = false;
         r.lootAhead.bot.clear();
         r.lootAhead.order.clear();
+        r.lootAhead.orderMs = 0;
     }
     r.lootAhead.waitNote.clear();
     r.corpseScanWanted = false; // a paused run holds no read
@@ -6500,6 +6504,14 @@ TB_RUN_FN void ResetStep(Run& r)
             r.plan->steps[r.lootAhead.step].leg == cur->leg && r.step <= r.lootAhead.step;
         if (!keep)
             ForgetLootAhead(r);
+        else if (r.lootAhead.ordered)
+        {
+            r.lootAhead.ordered = false;
+            r.lootAhead.bot.clear();
+            r.lootAhead.order.clear();
+            r.lootAhead.orderMs = 0;
+            r.lootAhead.waitNote.clear();
+        }
     }
     // The far bring's budget is the step's: a fresh step (or a resume) gets the teleports again.
     r.farBringTries.clear();
@@ -13311,6 +13323,7 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
             r.lootAhead.ordered = false;
             r.lootAhead.bot.clear();
             r.lootAhead.order.clear();
+            r.lootAhead.orderMs = 0;
             r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " refused on the loot rules (" +
                 FirstSentence(answer) + "): asking the next bot";
             return;
@@ -13321,6 +13334,7 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
         r.lootAhead.bot.clear();
         r.lootAhead.tried.clear();
         r.lootAhead.order.clear();
+        r.lootAhead.orderMs = 0;
         r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " refused (" + FirstSentence(answer) +
             "): the run goes on";
         return;
@@ -31741,6 +31755,7 @@ inline bool TaskResendable(const std::string& text)
 constexpr float kLootAheadLeadYd = 40.0f;
 constexpr float kLootAheadPackYd = 12.0f;
 constexpr std::int32_t kLootAheadMinRemainSec = 5;
+constexpr std::uint32_t kLootAheadOrderCapMs = 30000;
 
 inline std::size_t LootAheadRowFor(const Run& r, std::uint32_t entry)
 {
@@ -31887,6 +31902,7 @@ inline bool NoteLootAheadDeath(Run& r, const Facts& f, const OwnUnitFact& u)
     r.lootAhead.tried.clear();
     r.lootAhead.order.clear();
     r.lootAhead.waitNote.clear();
+    r.lootAhead.orderMs = 0;
     r.lootAhead.ordered = false;
     r.lootAhead.step = step;
     r.lootAhead.entry = u.entry;
@@ -31943,7 +31959,7 @@ inline void LootAheadWaitNote(Run& r, const std::string& why)
 
 // Returns true when the tick is spent (an order went out, or the loot-ahead holds the run for its answer or its
 // bag read). False: no loot-ahead, or it ended (done, refused, gone) or is vetoed for now: the run goes on.
-inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
+inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs)
 {
     if (!r.lootAhead.pending && !r.lootAhead.active)
         return false;
@@ -32043,6 +32059,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         if (std::find(r.lootAhead.tried.begin(), r.lootAhead.tried.end(), bot) == r.lootAhead.tried.end())
             r.lootAhead.tried.push_back(bot);
         r.lootAhead.ordered = true;
+        r.lootAhead.orderMs = 0;
         r.lootAhead.order = LootOrderText(r, row, bot, f);
         r.lootAhead.waitNote.clear();
         order = r.lootAhead.order;
@@ -32064,6 +32081,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
             r.lootAhead.ordered = false;
             r.lootAhead.bot.clear();
             r.lootAhead.order.clear();
+            r.lootAhead.orderMs = 0;
             r.note = "loot-ahead: item " + std::to_string(row.item) + " refused on the loot rules (" +
                 FirstSentence(text) + "): asking the next bot";
             return true;
@@ -32072,6 +32090,36 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         r.note = f.lootAheadReply == 2
             ? "loot-ahead: item " + std::to_string(row.item) + " refused (" + FirstSentence(text) + "): the run goes on"
             : "loot-ahead: item " + std::to_string(row.item) + " not in a bag after the loot: the run goes on";
+        return false;
+    }
+    if (f.lootAheadRead && f.lootAheadLost)
+    {
+        if (f.lootAheadBodyState != LootAheadBodyState::Gone && !NextLootAheadBot(r, f).empty())
+        {
+            r.lootAhead.ordered = false;
+            r.lootAhead.bot.clear();
+            r.lootAhead.order.clear();
+            r.lootAhead.orderMs = 0;
+            r.note = "loot-ahead: item " + std::to_string(row.item) +
+                " order retired (carrier gone or task cancelled): asking the next bot";
+            return true;
+        }
+        ForgetLootAhead(r);
+        r.note = "loot-ahead: item " + std::to_string(row.item) +
+            " order lost (carrier gone or task cancelled): the run goes on";
+        return false;
+    }
+    if (f.lootAheadBodyState == LootAheadBodyState::Gone)
+    {
+        ForgetLootAhead(r);
+        r.note = "loot-ahead: item " + std::to_string(row.item) + " dropped (the body is gone)";
+        return false;
+    }
+    r.lootAhead.orderMs += dt;
+    if (r.lootAhead.orderMs >= kLootAheadOrderCapMs)
+    {
+        ForgetLootAhead(r);
+        r.note = "loot-ahead: item " + std::to_string(row.item) + " timed out waiting for reply: the run goes on";
         return false;
     }
     return true;
@@ -45458,7 +45506,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
 
     // Loot-ahead: the later loot row's corpse remembered at this fight's end is looted before the rest and the next
     // row's pull (Run::LootAhead). It holds the tick while the bag read or the task answer is awaited.
-    if (LootAheadTick(r, f, order))
+    if (LootAheadTick(r, f, order, dt))
         return order;
 
     // A unit of the step that runs at low health within the leash is finished before anything else: the fight it

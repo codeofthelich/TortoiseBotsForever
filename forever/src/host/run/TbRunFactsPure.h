@@ -2330,15 +2330,27 @@ inline void ReadLootAheadFacts(Facts& f, DungeonRun::Run const& run, std::string
         }
     if (!run.lootAhead.ordered)
         return;
-    bool const sameOrder = run.lootAhead.order.empty() || v.taskOrder.empty() || v.taskOrder == run.lootAhead.order;
-    if (!sameOrder)
-        return;
+    BagObs const* carrier = nullptr;
     for (BagObs const& b : v.bags)
-        if (b.fact.name == carrierName && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
-        {
-            f.lootAheadReply = v.reply;
-            f.lootAheadText = v.replyText;
-        }
+        if (b.fact.name == carrierName)
+            carrier = &b;
+    bool const sameOrder = run.lootAhead.order.empty() || v.taskOrder.empty() || v.taskOrder == run.lootAhead.order;
+    if (carrier && sameOrder && v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
+    {
+        f.lootAheadReply = v.reply;
+        f.lootAheadText = v.replyText;
+    }
+    if (!carrier || !carrier->fact.away.empty())
+    {
+        f.lootAheadLost = true;
+        return;
+    }
+    if (f.lootAheadReply != 0)
+        return;
+    bool const orderMatches = run.lootAhead.order.empty() || v.taskOrder == run.lootAhead.order;
+    bool const carrierBusy = std::find(v.busyKeys.begin(), v.busyKeys.end(), carrier->fact.guid) != v.busyKeys.end();
+    if (!v.taskCarrierKey || v.taskCarrierKey != carrier->fact.guid || !orderMatches || !carrierBusy)
+        f.lootAheadLost = true;
 }
 
 // A gossip step's carrier and answer (WC: the Disciple of Naralex). The policy talks with the bot it reads in `carrier`; the lead bot unless an

@@ -83647,6 +83647,65 @@ static void TestLootAheadHandover()
         CHECK(q.note == "loot-ahead: item 11885 was refused for every party bot: the run goes on");
     }
 
+    // Codex 1: Skip drops an in-flight loot-ahead order; lost host tasks/departed carriers retire it; reply timeout abandons it.
+    {
+        DungeonPlan skipPlan;
+        PlanStep sPull0 = pullAt(0, 0, 100.0f, 0.0f, 0.0f, 9956);
+        PlanStep sWalk = moveRow(0, 1, 110.0f, 0.0f, 0.0f);
+        PlanStep sLoot = lootRow(0, 2, 9956, 11885, 115.0f, 0.0f, 0.0f);
+        PlanStep sTail = moveRow(0, 3, 130.0f, 0.0f, 0.0f);
+        skipPlan.steps = {sPull0, sWalk, sLoot, sTail};
+
+        Run r = Start(&skipPlan);
+        Facts f = Party(100.0f);
+        f.leadY = 0.0f; f.leadZ = 0.0f;
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+        f.lootAheadCarrier = "Tanky";
+        CHECK(NoteLootAheadDeath(r, f, dead(601, 9956, 105.0f, 0.0f, 0.0f, 30)));
+        f.lootAheadRead = true;
+        std::string first;
+        CHECK(LootAheadTick(r, f, first) && first == "loot " + GuidArg(601) + " Tanky 11885");
+        CHECK(r.lootAhead.active && r.lootAhead.ordered);
+        CHECK(Skip(r) && r.step == 1);
+        CHECK(r.lootAhead.active && !r.lootAhead.ordered && r.lootAhead.bot.empty() && r.lootAhead.order.empty());
+        std::string next;
+        CHECK(LootAheadTick(r, f, next) && next == "loot " + GuidArg(601) + " Healy 11885");
+
+        // Lost order (host task cancelled or carrier departed) retires to next bot, or abandons when none left.
+        Facts lost = f;
+        lost.lootAheadLost = true;
+        std::string waitNext;
+        CHECK(!LootAheadTick(r, lost, waitNext) && waitNext.empty());
+        CHECK(!r.lootAhead.active && !r.lootAhead.pending);
+        CHECK(r.note.find("order lost") != std::string::npos);
+
+        // Two bots: first bot's order lost retries the second bot.
+        Run two = Start(&skipPlan);
+        CHECK(NoteLootAheadDeath(two, f, dead(602, 9956, 105.0f, 0.0f, 0.0f, 30)));
+        std::string twoFirst;
+        CHECK(LootAheadTick(two, f, twoFirst) && twoFirst == "loot " + GuidArg(602) + " Tanky 11885");
+        std::string retryTick;
+        CHECK(LootAheadTick(two, lost, retryTick) && retryTick.empty());
+        CHECK(two.lootAhead.active && !two.lootAhead.ordered);
+        std::string twoSecond;
+        CHECK(LootAheadTick(two, f, twoSecond) && twoSecond == "loot " + GuidArg(602) + " Healy 11885");
+
+        // Bounded reply deadline abandons a silent ordered mark.
+        Run cap = Start(&skipPlan);
+        CHECK(NoteLootAheadDeath(cap, f, dead(603, 9956, 105.0f, 0.0f, 0.0f, 30)));
+        std::string capOrder;
+        CHECK(LootAheadTick(cap, f, capOrder) && capOrder == "loot " + GuidArg(603) + " Tanky 11885");
+        for (std::uint32_t elapsed = 0; elapsed + kTickMs < kLootAheadOrderCapMs; elapsed += kTickMs)
+        {
+            std::string hold;
+            CHECK(LootAheadTick(cap, f, hold, kTickMs) && hold.empty() && cap.lootAhead.ordered);
+        }
+        std::string timedOut;
+        CHECK(!LootAheadTick(cap, f, timedOut, kTickMs) && timedOut.empty());
+        CHECK(!cap.lootAhead.active && !cap.lootAhead.ordered);
+        CHECK(cap.note.find("timed out") != std::string::npos);
+    }
+
     // D1 cannot loop an order on a gone guid: refused or failed gone answers clear the mark and no order is sent again.
     {
         Run r = Start(&planC);
