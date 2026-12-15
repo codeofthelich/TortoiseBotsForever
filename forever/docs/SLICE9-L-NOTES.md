@@ -84,7 +84,7 @@ Rolls are announced and voted in GROUP_LOOT and NEED_BEFORE_GREED and stay silen
 the human master distributes), like TB (`LootMethodTakesRolls`). The table lives in `forever/src/host/TbRollMethodsPure.h` and both gates call it:
 `BotRollsInGroupLootCompat` (the group's method and the roll's own loot must each take rolls) and the run gate `RunLootMethodOk`. `.tb lootmethod`
 and `.tb cmd lootmethod` carry out every method now; a run goes on only under group loot and need-before-greed. Test: `test_roll_methods_pure.cpp`.
-`DungeonRunLootFfa` stays 0 (no free-for-all detour).
+`DungeonRunLootFfa` defaults to 0; the free-for-all detour runs only when the key is enabled.
 
 Forever adaptation, unchanged: `GroupLootTimerCompat` still returns 0 (the roll's end time is private), so bots vote at once instead of waiting for
 real players the way TB does. The core still resolves the roll at its own timeout, so a later human vote counts the same in a mixed human+bot group.

@@ -182,6 +182,9 @@ struct Config
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
     bool losPull = false;
+    // AiPlayerbot.DungeonRunLootFfa (default 0): a loot step whose order is refused on the loot rules switches the
+    // party to free-for-all for the carrier's loot and puts the method back after (DungeonRunPolicy.h LootFfaStep).
+    bool lootFfa = false;
     float packClearMarginYd = 0.0f;
     std::uint32_t packClearRepulls = 0;
     std::uint32_t nearWipeStop = 0;
@@ -227,8 +230,8 @@ struct Config
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
 // run on facts it never gets): the firing stand, the pull-aggro estimate, totem focus, the aura-gated skip, the respawn nest, the straggler
-// pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
-// the revive stand-still hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
+// pull, the rez hold, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return, the revive stand-still
+// hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
 inline void ApplyConfig(Facts& f, Config const& c)
 {
     f.fightForward = c.fightForward;
@@ -244,6 +247,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
     f.losPull = c.losPull;
+    f.lootFfaOn = c.lootFfa;
     f.packClearMarginYd = c.packClearMarginYd;
     f.packClearRepulls = c.packClearRepulls;
     f.linkedDeath = c.linkedDeath;
@@ -286,7 +290,6 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.dryWalk = false;
     f.teleportReturnYd = 0.0f;
     f.reviveHoldYd = 0.0f;
-    f.lootFfaOn = false;
     f.rezHold = false;
     f.botKeysForPlayers = false;
 }
@@ -2254,7 +2257,9 @@ struct TaskView
     std::vector<std::uint64_t> busyKeys;            // bots a task runs for
     int reply = 0;                                  // the task module's answer since the order: 0 none, 1 ACK, 2 ERR
     std::string replyText;
+    std::string taskOrder;                          // the raw order the newest task answer belongs to (empty: unknown)
     CorpseObs corpse;
+    CorpseObs lootAheadCorpse;                      // the remembered loot-ahead corpse (whose turn it is, item still on it)
 };
 
 // The bot an open / use_item / loot goes to, and what is read about it (Commander.cpp:12777-12836). Returns true when the order the run has out must be
@@ -2299,8 +2304,10 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
     {
         for (std::uint64_t key : v.busyKeys)
             f.carrierBusy = f.carrierBusy || key == carrier->fact.guid;
-        // The answer belongs to the bot the newest task order went to.
-        if (v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
+        // The answer belongs to the bot the newest task order went to, and never when that order is the loot-ahead's
+        // (its answer is read into lootAheadReply by ReadLootAheadFacts): a waiting step must not take it as its own.
+        bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+        if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
         {
             f.taskReply = v.reply;
             f.taskText = v.replyText;
@@ -2325,6 +2332,34 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
         }
     }
     return false;
+}
+
+// The loot-ahead read (Run::LootAhead): the later loot row's item in the party's bags, the bot the order goes to,
+// whose round-robin turn the corpse is, and the task answer of the loot-ahead order once it is out. Kept apart from
+// the current step's task fields.
+inline void ReadLootAheadFacts(Facts& f, DungeonRun::Run const& run, std::string const& leadName, TaskView const& v)
+{
+    f.lootAheadRead = true;
+    std::string const carrierName = run.lootAhead.bot.empty() ? leadName : run.lootAhead.bot;
+    f.lootAheadCarrier = carrierName;
+    f.lootAheadTurn = v.lootAheadCorpse.turn;
+    for (BagObs const& b : v.bags)
+        if (b.hasStepItem && !f.lootAheadItemHeld)
+        {
+            f.lootAheadItemHeld = true;
+            f.lootAheadHolder = b.fact.name;
+        }
+    if (!run.lootAhead.ordered)
+        return;
+    bool const sameOrder = run.lootAhead.order.empty() || v.taskOrder.empty() || v.taskOrder == run.lootAhead.order;
+    if (!sameOrder)
+        return;
+    for (BagObs const& b : v.bags)
+        if (b.fact.name == carrierName && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
+        {
+            f.lootAheadReply = v.reply;
+            f.lootAheadText = v.replyText;
+        }
 }
 
 // A gossip step's carrier and answer (WC: the Disciple of Naralex). The policy talks with the bot it reads in `carrier`; the lead bot unless an
@@ -2359,7 +2394,8 @@ inline bool ReadGossipFacts(Facts& f, DungeonRun::Run const& run, std::string co
         {
             for (std::uint64_t key : v.busyKeys)
                 f.carrierBusy = f.carrierBusy || key == b.fact.guid;
-            if (v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
+            bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+            if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
             {
                 f.taskReply = v.reply;
                 f.taskText = v.replyText;
@@ -2436,7 +2472,8 @@ inline bool ReadQuestFacts(Facts& f, DungeonRun::Run const& run, TaskView const&
     f.questItemCount = chosen->itemCount;
     for (std::uint64_t key : v.busyKeys)
         f.carrierBusy = f.carrierBusy || key == chosen->fact.guid;
-    if (v.taskCarrierKey && v.taskCarrierKey == chosen->fact.guid)
+    bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+    if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == chosen->fact.guid)
     {
         f.taskReply = v.reply;
         f.taskText = v.replyText;
@@ -3169,6 +3206,12 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // use_on is not read here; unsupported kinds remain unknown rather than claiming success.
             w.NotKnown("stepKind");
             break;
+    }
+    if ((run.lootAhead.pending || run.lootAhead.active) && run.lootAhead.step < run.plan->steps.size())
+    {
+        TaskView view;
+        if (w.TaskBags(run.plan->steps[run.lootAhead.step], view))
+            ReadLootAheadFacts(f, run, lead.name, view);
     }
     // The evidence of an event unit's wait or pause (DungeonRun::HeldProbeTick asked): the hold's units wherever they stand
     // within 250 yd, the instance's event data and, on Scarlet Monastery (map 189), the chapel's doors (#959).

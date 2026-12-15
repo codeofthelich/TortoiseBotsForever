@@ -71,6 +71,8 @@ void NoteChanged(Facts const& f)
 #undef TB_NOTE
     if (f.pointLiquid)
         Changed().insert("pointLiquid");
+    if (f.lootAheadPackUnits)
+        Changed().insert("lootAheadPackUnits");
 }
 
 // ---- the plan, from the exported rows (forever/tools/facts_rfc_rows.py) ----
@@ -604,6 +606,7 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         lo.inWater = false; lo.casting = true; lo.moveFailed = false; lo.moveFailReason = "none";
     }
     f.pointLiquid = [](float, float, float) { return false; };       // set by the core reader (terrain liquid status)
+    f.lootAheadPackUnits = [](float, float, float, float, std::vector<DungeonRun::LootAheadPackUnit>&) {}; // set by the core reader
     // set by the core reader (TbRunFacts.cpp pointFloorZ: the walkable height under the point); the scripted dungeon is flat at the plan's z, which
     // is what a wipe's return needs to judge a landing point dry and on its floor (SkipLandingDry)
     f.pointFloorZ = [](float, float, float z) { return z; };
@@ -2846,6 +2849,7 @@ int main(int argc, char** argv)
     TB_DCAP_FIELDS_Facts(TB_DECL)
 #undef TB_DECL
     declared.insert("pointLiquid");
+    declared.insert("lootAheadPackUnits");
     if (rows.size() != declared.size())
         fail("the table has " + std::to_string(rows.size()) + " rows, Facts has " + std::to_string(declared.size()) + " fields");
     std::map<std::string, int> byStatus;
@@ -2888,20 +2892,77 @@ int main(int argc, char** argv)
             std::printf(" %s", n.c_str() + 11);
     std::printf("\n");
 
-    // ---- the forcing: a conf that switches unported features on must not reach the facts ----
+    // ---- the forcing: a conf that switches unported features on must not reach the facts; the wired lootFfa knob does ----
     {
         Facts f;
         fx::Config cfg;
         fx::ApplyConfig(f, cfg);
         f.standPullPreCc = true; f.totemFocus = true; f.auraGatedTargets = true; f.packFocusSparesTacticUnits = true;
-        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.lootFfaOn = true; f.rezHold = true;
+        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.rezHold = true;
         f.botKeysForPlayers = true;
         fx::ApplyConfig(f, cfg);
         if (f.standPullPreCc || f.totemFocus || f.auraGatedTargets || f.packFocusSparesTacticUnits || f.dryWalk ||
-            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.lootFfaOn || f.rezHold || f.botKeysForPlayers)
+            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.rezHold || f.botKeysForPlayers)
             fail("ApplyConfig left a forced-off feature on");
         else
             std::printf("ApplyConfig forces the unported features off: ok\n");
+        // AiPlayerbot.DungeonRunLootFfa is read into f.lootFfaOn, default off (the shipped config sets 0).
+        if (f.lootFfaOn)
+            fail("ApplyConfig turned the loot free-for-all detour on by default");
+        fx::Config ffa;
+        ffa.lootFfa = true;
+        Facts on;
+        fx::ApplyConfig(on, ffa);
+        if (!on.lootFfaOn)
+            fail("ApplyConfig did not copy the loot free-for-all knob");
+        else
+            std::printf("ApplyConfig copies AiPlayerbot.DungeonRunLootFfa: ok\n");
+    }
+    // ---- the loot-ahead read (Run::LootAhead): the later loot row's bags and the loot-ahead task answer ----
+    {
+        DungeonRun::Run run;
+        run.lootAhead.ordered = true;
+        run.lootAhead.order = "loot 0x1 Tanky 11885";
+        Facts f;
+        fx::TaskView v;
+        fx::BagObs bag;
+        bag.fact.name = "Tanky";
+        bag.fact.guid = 1;
+        bag.hasStepItem = true;
+        v.bags.push_back(bag);
+        v.taskCarrierKey = 1;
+        v.reply = 2;
+        v.replyText = "invalid-target: The object is gone.";
+        v.lootAheadCorpse.turn = "Healy";
+        v.taskOrder = "loot 0x1 Tanky 11885";
+        fx::ReadLootAheadFacts(f, run, "Tanky", v);
+        if (!f.lootAheadRead || !f.lootAheadItemHeld || f.lootAheadHolder != "Tanky" ||
+            f.lootAheadCarrier != "Tanky" || f.lootAheadTurn != "Healy" || f.lootAheadReply != 2 ||
+            f.lootAheadText.find("gone") == std::string::npos)
+            fail("the loot-ahead read did not copy the bags, carrier, turn holder and task answer");
+        else
+            std::printf("loot-ahead read copies the bags, carrier, turn holder and task answer: ok\n");
+        // The answer of another task order is not the loot-ahead's.
+        Facts other;
+        fx::TaskView stale = v;
+        stale.taskOrder = "loot 0x2 Tanky 7741";
+        fx::ReadLootAheadFacts(other, run, "Tanky", stale);
+        if (other.lootAheadReply != 0)
+            fail("a different task order's answer was read as the loot-ahead's");
+        else
+            std::printf("loot-ahead ignores another task order's answer: ok\n");
+        // ... and the loot-ahead answer is not read as the current step's task answer either.
+        DungeonRun::Run current = run;
+        ai::PlanStep lootStep;
+        lootStep.kind = ai::PlanStepKind::Loot;
+        lootStep.entry = 9956;
+        lootStep.item = 11885;
+        Facts stepFacts;
+        fx::ReadTaskFacts(stepFacts, current, lootStep, "Tanky", v);
+        if (stepFacts.taskReply != 0)
+            fail("the loot-ahead answer was read as the current step's answer");
+        else
+            std::printf("loot-ahead answer is kept out of the current step's taskReply: ok\n");
     }
     // ---- handles ----
     {

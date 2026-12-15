@@ -157,7 +157,7 @@ std::string NameOf(Player* player)
 
 // A run takes loot under group loot or need-before-greed (TbRollMethodsPure.h), for its whole life. The run tick pauses on a changed method once a second, but a task's act comes up
 // to four times a second: the method is read again right before every act, so no loot or object use starts under rules the policy does not know.
-bool LeadGroupLoot(Player* lead, std::string& why)
+bool LeadGroupLoot(Player* lead, std::string& why, bool ffaDetour = false)
 {
     Group* group = lead ? lead->GetGroup() : nullptr;
     if (!group)
@@ -165,6 +165,8 @@ bool LeadGroupLoot(Player* lead, std::string& why)
         why = "the lead bot is not in a group";
         return false;
     }
+    if (ffaDetour && PolicyLootMethod(uint32(group->GetLootMethod())) == RC::kLootFfa)
+        return true;
     return RunLootMethodOk(PolicyLootMethod(uint32(group->GetLootMethod())), why);
 }
 
@@ -1300,7 +1302,8 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
         {
             ActResult result;
             std::string methodWhy;
-            if (task.ownerKind == OwnerKind::Run && !LeadGroupLoot(lead ? lead : bot, methodWhy))
+            if (task.ownerKind == OwnerKind::Run &&
+                !LeadGroupLoot(lead ? lead : bot, methodWhy, runRec && runRec->run.lootFfaLive))
                 result = ActFailed("loot-method", methodWhy + ": no loot or object is used while the group's loot method is not group loot or need-before-greed.");
             else if (HoldForAct(ai, bot))
                 result = ActFailed(RC::CastReasonCode("moving"), RC::OpenRefusalText("moving", 0), ActStart::Retry);
@@ -1534,6 +1537,7 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     rt.state.carrier = task.bot;
     rt.state.reply = 0;
     rt.state.text.clear();
+    rt.state.order = order.sourceOrder;
     BotTaskState& bts = rt.lastByBot[task.bot];
     bts.bot = task.bot;
     bts.botName = task.botName;
@@ -1617,6 +1621,62 @@ OrderAnswer SetLootMethodForParty(Player* lead, Player* caller, std::vector<Play
 OrderAnswer SetLootMethod(RunRec& /*rec*/, Player* lead, std::vector<Player*> const& bots, TaskOrder const& order)
 {
     return SetLootMethodForParty(lead, nullptr, bots, order);
+}
+
+bool RestoreLootMethod(RunRec& rec, uint32 nowMs)
+{
+    if (!rec.run.lootFfaLive || rec.run.lootRestore <= 0)
+        return false;
+    auto clearSaved = [&rec]()
+    {
+        rec.run.lootFfaLive = false;
+        rec.run.lootFfa = DungeonRun::LootFfa::Idle;
+        rec.run.lootRestore = -1;
+        rec.run.lootRestoreThreshold = 0;
+        rec.run.lootRestoreTries = 0;
+        rec.lootRestoreRefusedLogMs = 0;
+    };
+    std::string const text = DungeonRun::LootRestoreOrder(rec.run);
+    od::Parsed parsed;
+    std::string code, message;
+    if (!od::ParseOrder(text, parsed, code, message) || parsed.verb != od::Verb::LootMethod)
+        return false;
+    Player* leader = ObjectAccessor::FindPlayer(rec.leader);
+    if (leader && !leader->IsInWorld())
+        leader = nullptr;
+    Player* commander = rec.commander.IsEmpty() ? nullptr : ObjectAccessor::FindPlayer(rec.commander);
+    if (commander && !commander->IsInWorld())
+        commander = nullptr;
+    Player* holder = leader ? leader : commander;
+    Group* group = holder ? holder->GetGroup() : nullptr;
+    if (!group)
+        return false;
+    if (!LootRestoreStillFfa(int(group->GetLootMethod())))
+    {
+        // The group's method changed since the detour (a player's choice, or one already put back): never overwrite it.
+        clearSaved();
+        return false;
+    }
+    std::vector<Player*> bots;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+            if (member->IsInWorld())
+                bots.push_back(member);
+    OrderAnswer const answer = SetLootMethodForParty(leader ? leader : commander, commander, bots, parsed.task);
+    if (!answer.accepted)
+    {
+        uint32 const clock = nowMs ? nowMs : 1;
+        if (LootRestoreLogDue(clock, rec.lootRestoreRefusedLogMs))
+        {
+            rec.lootRestoreRefusedLogMs = clock;
+            sLog.outString("TortoiseBots run: loot method restore \"%s\" for %s refused: %s", text.c_str(),
+                rec.leaderName.c_str(), answer.text.c_str());
+        }
+        return false;
+    }
+    sLog.outString("TortoiseBots run: loot method of %s restored (%s)", rec.leaderName.c_str(), text.c_str());
+    clearSaved();
+    return true;
 }
 
 // ======================================================================================================================================================

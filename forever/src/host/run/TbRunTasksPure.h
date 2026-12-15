@@ -99,6 +99,7 @@ struct TaskOrder
     int threshold = 0;
     bool hasThreshold = false;
     GossipOrder::Request gossip;    // gossip: the NPC's entry, the bot and the menu line (index or text; both empty = list the menu)
+    std::string sourceOrder;        // the raw order text this task was parsed from (read back to tell whose task answer it is)
 };
 
 // Convert a ForeverCore GossipOptionNpc value to GossipOrder::Option. On this core a DATABASE menu item is added with sender = the menu id and action = the
@@ -317,6 +318,20 @@ inline int PolicyLootMethod(uint32_t coreMethod)
         case 4: return RC::kLootNeedBeforeGreed;
         default: return kLootNone;
     }
+}
+
+// The free-for-all detour's saved method is put back only while the group still runs free-for-all: a method a
+// player chose since (or one already put back) is never overwritten, the saved state is dropped instead.
+inline bool LootRestoreStillFfa(int coreMethod)
+{
+    return PolicyLootMethod(static_cast<uint32_t>(coreMethod)) == RC::kLootFfa;
+}
+
+// A refused restore is retried on paused ticks; its log line is throttled to the first refusal and then one per interval.
+constexpr uint32_t kLootRestoreRefusedLogMs = 30000;
+inline bool LootRestoreLogDue(uint32_t nowMs, uint32_t lastMs)
+{
+    return lastMs == 0 || static_cast<uint32_t>(nowMs - lastMs) >= kLootRestoreRefusedLogMs;
 }
 
 // The loot method a run may go on with (packages C9 and O9): group loot and need-before-greed, at the start and for the whole run (the table both gates

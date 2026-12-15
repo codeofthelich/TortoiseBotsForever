@@ -1317,6 +1317,10 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         rec.seenState = run.state;
         rec.pauseCode.clear();
     }
+    // A paused run still owes its party the group's loot method back when the detour left it on free-for-all: try again each
+    // paused observation until the group takes it (a refused restore is retried next tick; the policy keeps no running tick).
+    if (run.state == State::Paused && run.lootFfaLive)
+        tasks::RestoreLootMethod(rec, nowMs);
     if (!f)
     {
         // A paused run reads no facts but still sees who left the map: the living members of its party that stand on another map.
@@ -1478,6 +1482,7 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
 // a fight (#805): Finish defers it, Update runs it. Returns how many bots the `stay` worked on.
 uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)
 {
+    tasks::RestoreLootMethod(rec, nowMs);          // the group keeps no free-for-all detour after the run
     CancelRunWork(rec, true);               // R6: queued run orders and a run pull die before the final stay
     h3::HoldRunLead(rec.leader, false);
     RestoreStartRoles(rec.roleChanges, "run end");   // #331: SetBotRole sets follow, so the stay below must come after it
@@ -1509,6 +1514,7 @@ uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)
 uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)
 {
     Observe(rec, nowMs, nullptr);
+    tasks::RestoreLootMethod(rec, nowMs);          // a stop, a natural end or a wipe stop puts the group's loot method and threshold back
     // The end of a run ends its sight pull with it: its phase goes and its hold is released now, whatever the release below does (a stop in a
     // fight defers the party release, and an ended run never ticks again to release it).
     if (rec.run.losPhase != DungeonRun::LosPullPhase::Watch)
@@ -2431,7 +2437,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // S9 (C9): group loot or need-before-greed is the run's rule for every tick, not only at the start. A method changed under a running run would let a
     // chest or a corpse pay out under rules the policy does not know (rolls it cannot vote, items to chance). The pending loot task dies before its act,
     // and the run pauses; the resume checks the method again, so group loot or need-before-greed has to be back first.
-    if (std::string methodWhy; !tasks::RunLootMethodOk(facts.lootMethod, methodWhy))
+    bool const lootFfaDetour = facts.lootFfaOn && run.lootFfaLive && facts.lootMethod == TortoiseBots::RemoteCommander::kLootFfa;
+    if (std::string methodWhy; !lootFfaDetour && !tasks::RunLootMethodOk(facts.lootMethod, methodWhy))
     {
         tasks::Cancel(rec.leader);
         DungeonRun::Pause(run, methodWhy + ": the run waits for group loot or need-before-greed (set it, then .tb run resume)");
@@ -3497,6 +3504,10 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
             return refuse("already-running", "the party is in a run already (.tb run status " + liveNames[conflict] + "): .tb run stop " +
                 liveNames[conflict] + " first");
     }
+    // A finished earlier run of this leader whose free-for-all detour was never put back leaves its saved method and
+    // threshold with that record: restore them before the loot-method check reads the group.
+    if (RunRec* stale = Find(leader->GetGUID()); stale && stale->run.lootFfaLive)
+        tasks::RestoreLootMethod(*stale, nowMs);
     // S9 (C9): the group's loot method is group loot or need-before-greed: the bots vote both, so any other method would leave rolls un-voted
     // (master loot) or items to chance (free-for-all, round robin), and personal loot is a method the policy does not know. A new group is created in
     // group loot (Group.cpp:297), so a refusal here means someone changed it.
@@ -3701,6 +3712,8 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
             return refuse("wrong-map", std::string(bot->GetName()) + " is not in your instance of map " + std::to_string(plan->map));
         bagPicks.emplace_back();
     }
+    if (RunRec* stale = Find(tank->GetGUID()); stale && stale->run.lootFfaLive)
+        tasks::RestoreLootMethod(*stale, nowMs);
     {
         std::string methodWhy;
         if (!tasks::RunLootMethodOk(tasks::PolicyLootMethod(uint32(group->GetLootMethod())), methodWhy))

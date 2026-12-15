@@ -301,6 +301,8 @@ CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRa
 
 void RetireOrder(Run& r);
 
+std::string LootRestoreOrder(const Run& r);
+
 std::size_t EventStartStep(const Run& r);
 
 std::size_t EventGossipStartStep(const Run& r);

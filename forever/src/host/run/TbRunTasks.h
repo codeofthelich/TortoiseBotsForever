@@ -59,6 +59,13 @@ OrderAnswer BeginCommander(ObjectGuid commander, Player* lead, std::vector<Playe
 OrderAnswer SetLootMethod(RunRec& rec, Player* lead, std::vector<Player*> const& bots, TaskOrder const& order);
 OrderAnswer SetLootMethodForParty(Player* lead, Player* caller, std::vector<Player*> const& bots, TaskOrder const& order);
 
+// Restores the group's loot method and threshold saved by the policy's free-for-all detour (Run::lootFfaLive,
+// Run::lootRestore, Run::lootRestoreThreshold), only while the group still runs free-for-all: a method changed since
+// is never overwritten, the saved state is dropped instead. Called by the host when the run pauses, stops or ends;
+// nowMs throttles the refused-restore log. True when the restore was carried out; false when no restore was owed,
+// the group had moved on, or the group refused it.
+bool RestoreLootMethod(RunRec& rec, uint32 nowMs);
+
 // Called once per world tick from run::Update: looks at every running task every kTaskTickMs (never while none runs).
 void Update(uint32 diffMs);
 
@@ -79,6 +86,7 @@ struct TaskState
     bool busy = false;          // a task runs for `carrier`
     int reply = 0;              // 0 none yet, 1 ACK, 2 ERR (the policy's Facts::taskReply)
     std::string text;           // the payload of an ACK ("opened", "5397:1,copper:30") or "<code>: <message>" of an ERR
+    std::string order;          // the raw order the newest task belongs to (the policy tells a loot-ahead answer from its step's)
 };
 TaskState StateOf(ObjectGuid leader);
 

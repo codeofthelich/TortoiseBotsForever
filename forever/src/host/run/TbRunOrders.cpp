@@ -1531,6 +1531,9 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         walk.z = party.lead->GetPositionZ();
         return DoWalk(ctx, party, walk, order, nowMs);
     }
+    if (p.verb == od::Verb::Open || p.verb == od::Verb::Loot || p.verb == od::Verb::Use || p.verb == od::Verb::LootMethod ||
+        p.verb == od::Verb::Gossip || p.verb == od::Verb::Buy || p.verb == od::Verb::Quest)
+        p.task.sourceOrder = order;
     switch (p.verb)
     {
         case od::Verb::Move:

@@ -117,6 +117,9 @@ public:
         fleeDistance, tooCloseDistance, meleeDistance, followDistance, raidFollowDistance, wanderMinDistance, wanderMaxDistance, whisperDistance, contactDistance,
         aoeRadius, rpgDistance, targetPosRecalcDistance, farDistance, healDistance, healDistanceBg, aggroDistance, proximityDistance, walkDistance;
     uint32 criticalHealth, lowHealth, mediumHealth, almostFullHealth;
+    // A tank leaves a mob to the party's pet (a hunter pet, a warlock demon) while that pet is at or above this health
+    // percent, and takes it back below it (PetHoldPolicy.h). 0 = never on health; clamped to 0-100.
+    int tankTakesFromPetBelowPct = 35;
     uint32 lowMana, mediumMana, innervateManaThreshold;
 
     uint32 openGoSpell;

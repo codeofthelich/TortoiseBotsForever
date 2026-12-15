@@ -204,7 +204,7 @@ class Facts(unittest.TestCase):
     def test_the_loot_method_and_the_doors_are_read_always(self):
         self.assertIn("tasks::PolicyLootMethod(uint32(leadGroup->GetLootMethod()))", FACTS)
         self.assertIn("f.doors = InstanceDoors(rec.run.plan->map)", FACTS)
-        self.assertIn("f.lootFfaOn = false", FACTS_PURE)     # the detour stays off (spec D4)
+        self.assertIn("f.lootFfaOn = c.lootFfa", FACTS_PURE)      # the detour follows AiPlayerbot.DungeonRunLootFfa (default 0)
 
     def test_a_retired_order_drops_the_task_too(self):
         body = func(FACTS, "void RetireTask()")
