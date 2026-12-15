@@ -171,6 +171,12 @@ bossSearchCorpseZ	1872	yes	filled	6	the matched spawns of the boss entry (S5 uni
 lootCandsRead	2544	yes	filled	2	the loot row's candidate corpses: StepWorld::LootCorpses -> WorldObject::GetCreatureListWithEntryInGrid Object.h:500 and Map::GetCreatureBySpawnId; read while the row has no order out and no boss corpse is remembered
 lootCands	2545	yes	filled	3	one entry per dead body of the row's entry at the plan's point and of its own unit by the plan's spawn: handle, place, Creature::GetLootForPlayer of every party member (lootable, still holding the item), and the party members whose own PathGenerator path does not reach it (unreachableFor)
 bossPatrolRead	1959	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon.PathId): one full round at the path speed
+lootAheadRead	2746	yes	filled	1	the loot-ahead read (Run::LootAhead): TaskBags of the later loot row when a death is pending or a loot-ahead is active (TbRunFactsPure.h ReadLootAheadFacts)
+lootAheadItemHeld	2747	yes	filled	1	some party bot carries the loot-ahead row item (BagObs::hasStepItem), done when true
+lootAheadHolder	2748	yes	filled	1	the first party bot whose bags hold the loot-ahead item
+lootAheadCarrier	2749	yes	filled	1	the lead bot the loot-ahead order goes to
+lootAheadReply	2750	yes	filled	1	the loot-ahead task answer from StateOf once the order is out (0 none, 1 ACK, 2 ERR)
+lootAheadText	2751	yes	filled	1	the loot-ahead task answer text
 bossPatrolCycleMs	1960	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon or creature_template_addon PathId): one full round at the path speed, its node delays and a script's waypoint pause included
 bossGateStacks	1878	A	forced	2	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)
 bossGateSpell	1879	yes	forced	1	no pull gate: ai_boss_tactic has no row for map 389 and boss tactics are not ported (stacks -1, rest 0/empty)

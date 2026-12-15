@@ -156,7 +156,7 @@ std::string NameOf(Player* player)
 
 // A run takes loot under group loot or need-before-greed (TbRollMethodsPure.h), for its whole life. The run tick pauses on a changed method once a second, but a task's act comes up
 // to four times a second: the method is read again right before every act, so no loot or object use starts under rules the policy does not know.
-bool LeadGroupLoot(Player* lead, std::string& why)
+bool LeadGroupLoot(Player* lead, std::string& why, bool ffaDetour = false)
 {
     Group* group = lead ? lead->GetGroup() : nullptr;
     if (!group)
@@ -164,6 +164,8 @@ bool LeadGroupLoot(Player* lead, std::string& why)
         why = "the lead bot is not in a group";
         return false;
     }
+    if (ffaDetour && PolicyLootMethod(uint32(group->GetLootMethod())) == RC::kLootFfa)
+        return true;
     return RunLootMethodOk(PolicyLootMethod(uint32(group->GetLootMethod())), why);
 }
 
@@ -1266,7 +1268,8 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
         {
             ActResult result;
             std::string methodWhy;
-            if (task.ownerKind == OwnerKind::Run && !LeadGroupLoot(lead ? lead : bot, methodWhy))
+            if (task.ownerKind == OwnerKind::Run &&
+                !LeadGroupLoot(lead ? lead : bot, methodWhy, runRec && runRec->run.lootFfaOn && runRec->run.lootFfaLive))
                 result = ActFailed("loot-method", methodWhy + ": no loot or object is used while the group's loot method is not group loot or need-before-greed.");
             else if (HoldForAct(ai, bot))
                 result = ActFailed(RC::CastReasonCode("moving"), RC::OpenRefusalText("moving", 0), ActStart::Retry);

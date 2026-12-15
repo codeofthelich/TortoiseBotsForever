@@ -174,6 +174,9 @@ struct Config
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
     bool losPull = false;
+    // AiPlayerbot.DungeonRunLootFfa (default 0): a loot step whose order is refused on the loot rules switches the
+    // party to free-for-all for the carrier's loot and puts the method back after (DungeonRunPolicy.h LootFfaStep).
+    bool lootFfa = false;
     float packClearMarginYd = 0.0f;
     std::uint32_t packClearRepulls = 0;
     std::uint32_t nearWipeStop = 0;
@@ -219,8 +222,8 @@ struct Config
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
 // run on facts it never gets): the firing stand, the pull-aggro estimate, totem focus, the aura-gated skip, the respawn nest, the straggler
-// pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
-// the revive stand-still hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
+// pull, the rez hold, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return, the revive stand-still
+// hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
 inline void ApplyConfig(Facts& f, Config const& c)
 {
     f.fightForward = c.fightForward;
@@ -236,6 +239,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
     f.losPull = c.losPull;
+    f.lootFfaOn = c.lootFfa;
     f.packClearMarginYd = c.packClearMarginYd;
     f.packClearRepulls = c.packClearRepulls;
     f.linkedDeath = c.linkedDeath;
@@ -278,7 +282,6 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.dryWalk = false;
     f.teleportReturnYd = 0.0f;
     f.reviveHoldYd = 0.0f;
-    f.lootFfaOn = false;
     f.rezHold = false;
     f.botKeysForPlayers = false;
 }
@@ -2196,6 +2199,28 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
     return false;
 }
 
+// The loot-ahead read (Run::LootAhead): the later loot row's item in the party's bags, the lead bot the order goes to,
+// and the task answer of the loot-ahead order once it is out. Kept apart from the current step's task fields.
+inline void ReadLootAheadFacts(Facts& f, DungeonRun::Run const& run, std::string const& leadName, TaskView const& v)
+{
+    f.lootAheadRead = true;
+    f.lootAheadCarrier = leadName;
+    for (BagObs const& b : v.bags)
+        if (b.hasStepItem && !f.lootAheadItemHeld)
+        {
+            f.lootAheadItemHeld = true;
+            f.lootAheadHolder = b.fact.name;
+        }
+    if (!run.lootAhead.ordered)
+        return;
+    for (BagObs const& b : v.bags)
+        if (b.fact.name == leadName && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
+        {
+            f.lootAheadReply = v.reply;
+            f.lootAheadText = v.replyText;
+        }
+}
+
 // A gossip step's carrier and answer (WC: the Disciple of Naralex). The policy talks with the bot it reads in `carrier`; the lead bot unless an
 // order went to another. True when the order has to be RETIRED (its bot left, died or is off the map: the answer would never come).
 inline bool ReadGossipFacts(Facts& f, DungeonRun::Run const& run, std::string const& leadName, TaskView const& v)
@@ -3037,6 +3062,12 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // use_on is not read here; unsupported kinds remain unknown rather than claiming success.
             w.NotKnown("stepKind");
             break;
+    }
+    if ((run.lootAhead.pending || run.lootAhead.active) && run.lootAhead.step < run.plan->steps.size())
+    {
+        TaskView view;
+        if (w.TaskBags(run.plan->steps[run.lootAhead.step], view))
+            ReadLootAheadFacts(f, run, lead.name, view);
     }
     // The evidence of an event unit's wait or pause (DungeonRun::HeldProbeTick asked): the hold's units wherever they stand
     // within 250 yd, the instance's event data and, on Scarlet Monastery (map 189), the chapel's doors (#959).

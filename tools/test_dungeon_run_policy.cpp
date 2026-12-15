@@ -77737,6 +77737,203 @@ static void TestLootRowDecisionThroughTheRun()
     }
 }
 
+// Loot-ahead: a unit that dies in a fight and whose entry is the entry of a later loot row of the same leg (with
+// an item no party bag holds) is remembered at the fight's end and looted before the rest and the next row's
+// pull. One try per fight end, within 40 yd of the lead, out of combat; a refusal or a gone body forgets the mark
+// and the run goes on.
+static void TestLootAheadAndDecayedPause()
+{
+    PlanStep pull = PullStep(100.0f, {9956});
+    PlanStep loot = LootStepOf9956();
+    loot.x = 110.0f; loot.y = -462.23f; loot.z = -91.935f;
+    loot.leg = 0;
+    DungeonPlan plan;
+    plan.steps = {pull, loot, Step(PlanStepKind::Move, 200.0f, -462.0f, -92.0f)};
+    auto dead = [](std::uint64_t guid, std::uint32_t entry, float x, float y, float z, std::int32_t remain = 30)
+    {
+        OwnUnitFact u;
+        u.guid = guid;
+        u.state = OwnUnitState::Dead;
+        u.entry = entry;
+        u.x = x; u.y = y; u.z = z;
+        u.corpseRemainSec = remain;
+        return u;
+    };
+    Facts f = Party(100.0f);
+    f.leadY = -462.23f;
+    f.leadZ = -91.935f;
+    // The unit row's entry: a later loot row of the same leg, within 40 yd of the lead, and the party lacks the item.
+    Run r = Start(&plan);
+    std::size_t step = static_cast<std::size_t>(-1);
+    CHECK(LootAheadWanted(r, f, dead(101, 9956, 105.0f, -462.23f, -91.935f), step) && step == 1);
+    // Not for an earlier loot row (the current step is already past it): no later row of the entry.
+    {
+        DungeonPlan earlier;
+        earlier.steps = {loot, pull, Step(PlanStepKind::Move, 200.0f)};
+        Run q = Start(&earlier, 1);
+        std::size_t none = static_cast<std::size_t>(-1);
+        CHECK(!LootAheadWanted(q, f, dead(101, 9956, 105.0f, -462.23f, -91.935f), none));
+    }
+    // Not for another leg's loot row.
+    {
+        DungeonPlan otherLeg;
+        PlanStep later = loot;
+        later.leg = 1;
+        PlanStep walk = Step(PlanStepKind::Move, 120.0f, -462.23f, -91.935f);
+        walk.leg = 1;
+        otherLeg.steps = {pull, later, walk};
+        Run q = Start(&otherLeg);
+        std::size_t none = static_cast<std::size_t>(-1);
+        CHECK(!LootAheadWanted(q, f, dead(101, 9956, 105.0f, -462.23f, -91.935f), none));
+    }
+    // Not when a party bag holds the item, a corpse is already remembered for the entry, or under 5 s remain.
+    {
+        Facts held = f;
+        held.lootAheadRead = true;
+        held.lootAheadItemHeld = true;
+        std::size_t none = static_cast<std::size_t>(-1);
+        CHECK(!LootAheadWanted(r, held, dead(101, 9956, 105.0f, -462.23f, -91.935f), none));
+        Run marked = r;
+        marked.corpses[9956] = CorpseMark{101, 105.0f, -462.23f, -91.935f};
+        CHECK(!LootAheadWanted(marked, f, dead(101, 9956, 105.0f, -462.23f, -91.935f), none));
+        CHECK(!LootAheadWanted(r, f, dead(101, 9956, 105.0f, -462.23f, -91.935f, 4), none));
+        CHECK(LootAheadWanted(r, f, dead(101, 9956, 105.0f, -462.23f, -91.935f, 5), step) && step == 1);
+        CHECK(LootAheadWanted(r, f, dead(101, 9956, 105.0f, -462.23f, -91.935f, -1), step)); // unread remain is no skip
+    }
+    // Bounds: within 40 yd of the lead and out of combat only.
+    {
+        std::size_t none = static_cast<std::size_t>(-1);
+        CHECK(!LootAheadWanted(r, f, dead(101, 9956, 140.1f, -462.23f, -91.935f), none)); // 40.1 yd
+        CHECK(LootAheadWanted(r, f, dead(101, 9956, 140.0f, -462.23f, -91.935f), step)); // 40.0 yd
+        Run pending = r;
+        pending.lootAhead.pending = true;
+        pending.lootAhead.entry = 9956;
+        pending.lootAhead.item = 11885;
+        pending.lootAhead.step = 1;
+        pending.lootAhead.x = 105.0f; pending.lootAhead.y = -462.23f; pending.lootAhead.z = -91.935f;
+        Facts combat = f;
+        combat.anyInCombat = true;
+        std::string order;
+        CHECK(!LootAheadTick(pending, combat, order) && order.empty() && !pending.lootAhead.active);
+        Facts engaged = f;
+        engaged.engagedUnits = {Unit(0x55, 8901, 10.0f)};
+        CHECK(!LootAheadTick(pending, engaged, order) && order.empty() && !pending.lootAhead.active);
+    }
+    // Not twice per fight: one dead unit is noted; the next one in the same fight is refused.
+    {
+        Run q = Start(&plan);
+        CHECK(NoteLootAheadDeath(q, f, dead(101, 9956, 105.0f, -462.23f, -91.935f)) && q.lootAhead.pending && q.lootAhead.usedThisFight);
+        CHECK(!NoteLootAheadDeath(q, f, dead(102, 9956, 106.0f, -462.23f, -91.935f)));
+    }
+    // Through the run: death in the fight, bag read, order by guid before the rest, done when the item is in a bag,
+    // and a refusal or gone body forgets the mark and goes on.
+    {
+        Run q = Start(&plan);
+        q.restDue = true;
+        Facts g = f;
+        g.anyInCombat = true;
+        g.engagedRead = true;
+        g.engagedUnits = {Unit(0x900, 8901, 8.0f)};
+        g.ownFightRead = true;
+        g.ownFightUnits = {dead(101, 9956, 105.0f, -462.23f, -91.935f)};
+        Tick(q, g);
+        CHECK(q.lootAhead.pending && q.lootAhead.usedThisFight && !q.lootAhead.active);
+        // The fight ends: the bag read is not in these facts yet, so the tick waits for it rather than resting or pulling.
+        g.anyInCombat = false;
+        g.engagedUnits.clear();
+        g.ownFightUnits.clear();
+        g.lootAheadRead = false;
+        std::string const beforeRest = Tick(q, g);
+        CHECK(beforeRest.empty() && q.lootAhead.pending && !q.lootAhead.active && !q.corpses.count(9956));
+        // Next tick the bags are read: no item in a bag, the mark is set and the order goes out by guid.
+        g.lootAheadRead = true;
+        g.lootAheadCarrier = "Tanky";
+        std::string const order = Tick(q, g);
+        CHECK(order == "loot " + GuidArg(101) + " Tanky 11885");
+        CHECK(q.corpses.count(9956) && q.corpses[9956].guid == 101 && q.lootAhead.active && q.lootAhead.ordered);
+        CHECK(q.note.find("loot by Tanky: the corpse of 9956") != std::string::npos);
+        // Still waiting while the task runs: no rest, no next pull.
+        CHECK(Tick(q, g).empty() && q.lootAhead.active);
+        // Done when the item is in a bag: the mark is forgotten and the run goes on.
+        g.lootAheadItemHeld = true;
+        g.lootAheadHolder = "Healy";
+        Tick(q, g);
+        CHECK(!q.lootAhead.active && !q.lootAhead.ordered && !q.corpses.count(9956));
+        CHECK(q.state == State::Running);
+        // A refusal forgets the mark and goes on, never pausing.
+        Run w = Start(&plan);
+        Facts h = f;
+        h.anyInCombat = true;
+        h.engagedRead = true;
+        h.engagedUnits = {Unit(0x900, 8901, 8.0f)};
+        h.ownFightRead = true;
+        h.ownFightUnits = {dead(101, 9956, 105.0f, -462.23f, -91.935f)};
+        Tick(w, h);
+        h.anyInCombat = false;
+        h.engagedUnits.clear();
+        h.ownFightUnits.clear();
+        h.lootAheadRead = true;
+        h.lootAheadCarrier = "Tanky";
+        std::string const refusedOrder = Tick(w, h);
+        CHECK(refusedOrder == "loot " + GuidArg(101) + " Tanky 11885");
+        OrderRefused(w, refusedOrder, "busy: Tanky is carrying out an earlier order.");
+        CHECK(w.state == State::Running && !w.lootAhead.active && !w.lootAhead.ordered && !w.corpses.count(9956));
+        CHECK(w.note.find("the run goes on") != std::string::npos);
+        // A task failure ("gone") forgets the mark and goes on too.
+        Run z = Start(&plan);
+        Facts k = f;
+        k.anyInCombat = true;
+        k.engagedRead = true;
+        k.engagedUnits = {Unit(0x900, 8901, 8.0f)};
+        k.ownFightRead = true;
+        k.ownFightUnits = {dead(101, 9956, 105.0f, -462.23f, -91.935f)};
+        Tick(z, k);
+        k.anyInCombat = false;
+        k.engagedUnits.clear();
+        k.ownFightUnits.clear();
+        k.lootAheadRead = true;
+        k.lootAheadCarrier = "Tanky";
+        CHECK(Tick(z, k) == "loot " + GuidArg(101) + " Tanky 11885");
+        k.lootAheadReply = 2;
+        k.lootAheadText = "invalid-target: The object is gone.";
+        Tick(z, k);
+        CHECK(z.state == State::Running && !z.lootAhead.active && !z.corpses.count(9956));
+    }
+    // The dead unit's corpse was seen this run and is now gone: the pause names the decay instead of the 5 yd
+    // search text, with the item noted missing.
+    {
+        DungeonPlan single;
+        PlanStep row = LootStepOf9956();
+        row.leg = 0;
+        single.steps = {row, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
+        Run q = Start(&single);
+        Facts g = Party(row.x);
+        g.leadY = row.y; g.leadZ = row.z;
+        q.lootCorpseSeen.insert(9956);
+        std::string const order = Tick(q, g);
+        CHECK(order == "loot " + EntryArg(row.entry, row.x, row.y, row.z) + " Tanky 11885");
+        OrderRefused(q, order, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
+        CHECK(q.state == State::Paused);
+        CHECK(q.note == "loot 9956: its corpse decayed before the loot (normal-rank corpses last about 60 s); item 11885 missing");
+        // A gone-is-done row with no item still counts the by-entry refusal head as done, never the decay pause.
+        PlanStep gone = LootStepOf9956();
+        gone.item = 0;
+        gone.flags = ai::kPlanFlagGoneIsDone;
+        gone.leg = 0;
+        DungeonPlan donePlan;
+        donePlan.steps = {gone, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
+        Run d = Start(&donePlan);
+        Facts df = Party(gone.x);
+        df.leadY = gone.y; df.leadZ = gone.z;
+        d.lootCorpseSeen.insert(9956);
+        std::string const goneOrder = Tick(d, df);
+        OrderRefused(d, goneOrder, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
+        CHECK(d.state == State::Running && d.step == 1 && d.note.find("object gone: counted as done") != std::string::npos);
+        CHECK(GoneIsDone(&gone, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point."));
+        CHECK(!LootCorpseDecayedFor(d, gone, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point."));
+    }
+}
+
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
 // before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
 // command kills through the one-to-one plan check.
@@ -80905,6 +81102,7 @@ int main()
     TestLootTargetDecisionNamedRows();
     TestLootCandidatesOfTheFacts();
     TestLootRowDecisionThroughTheRun();
+    TestLootAheadAndDecayedPause();
     TestPrekillSelection();
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();

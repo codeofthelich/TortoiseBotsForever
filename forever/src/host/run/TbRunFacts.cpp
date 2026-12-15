@@ -626,6 +626,7 @@ fx::Config ReadConfig()
     c.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     c.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
     c.losPull = sPlayerbotAIConfig.dungeonRunLosPull;
+    c.lootFfa = sPlayerbotAIConfig.dungeonRunLootFfa;
     c.packClearMarginYd = sPlayerbotAIConfig.dungeonRunPackClearMarginYd;
     c.packClearRepulls = sPlayerbotAIConfig.dungeonRunPackClearRepulls;
     c.nearWipeStop = sPlayerbotAIConfig.dungeonRunNearWipeStop;
@@ -933,6 +934,30 @@ std::uint64_t FormationOf(Ctx& c, Creature* creature)
 
 // Whether a creature's waypoint path walks at all (defined next to PathCycleMs): a path read has to follow it.
 bool WalksWaypointPath(Creature* creature);
+
+// How many seconds a dead creature's corpse has left before the core removes it. The core keeps the removal
+// timestamp protected (m_corpseRemoveTime), but sets the public respawn time from it: in compatibility mode
+// respawnTime = death + respawnDelay + corpseDelay, otherwise respawnTime = death + respawnDelay (an instance's
+// GetClassicRespawnDelay is its own respawn delay). -1 when the timers do not answer (not a dead creature, no
+// respawn delay, respawn time in the past or the far-future sentinel): the caller keeps an unread body.
+std::int32_t CorpseRemainSec(Creature const* body)
+{
+    if (!body || body->IsAlive())
+        return -1;
+    time_t const now = GameTime::GetGameTime();
+    std::uint32_t const decay = body->GetCorpseDelay();
+    std::uint32_t const respawnDelay = body->GetRespawnDelay();
+    time_t const respawnAt = body->GetRespawnTime();
+    if (!respawnDelay || respawnAt <= now || respawnAt > now + 30 * 24 * 60 * 60)
+        return -1;
+    time_t const removeAt = body->GetRespawnCompatibilityMode()
+        ? respawnAt - time_t(respawnDelay)
+        : respawnAt - time_t(respawnDelay) + time_t(decay);
+    if (removeAt <= now)
+        return 0;
+    long long const remain = static_cast<long long>(removeAt - now);
+    return static_cast<std::int32_t>(std::min<long long>(remain, decay));
+}
 
 fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
 {
@@ -1577,6 +1602,15 @@ void ReadEngaged(Ctx& c, Facts& f)
             {
                 Unit* unit = ObjectAccessor::GetUnit(*c.lead, guid);
                 fact.state = !unit ? DungeonRun::OwnUnitState::Gone : !unit->IsAlive() ? DungeonRun::OwnUnitState::Dead : DungeonRun::OwnUnitState::Alive;
+                if (unit)
+                {
+                    fact.entry = unit->GetEntry();
+                    fact.x = unit->GetPositionX();
+                    fact.y = unit->GetPositionY();
+                    fact.z = unit->GetPositionZ();
+                    if (!unit->IsAlive() && unit->IsCreature())
+                        fact.corpseRemainSec = CorpseRemainSec(static_cast<Creature const*>(unit));
+                }
             }
             ownFight.push_back(fact);        // an unresolved handle stays Unknown: it never ends a step
         };
@@ -2579,8 +2613,9 @@ public:
                             c.hasItem = true;
                 }
             // Each member's OWN path to the body: a bot that can walk there may loot it whatever the lead's path says. A member
-            // whose path cannot be read (not in the world) is not named: unread is no verdict. No estimate of the body's
-            // removal time is read: only a body gone from the map is gone.
+            // whose path cannot be read (not in the world) is not named: unread is no verdict. This candidate list
+            // still takes only a body gone from the map as gone (no estimate excludes a candidate); the loot-ahead's
+            // dead engaged-unit read (OwnUnitFact::corpseRemainSec) reads the removal time for its own 5 s skip.
             // A member within the loot task's range of the body needs no path; a farther one is read toward the stand point the
             // task walks to (RemoteCommander::StandingPoint on the floor), not the body's centre, which may lie just off the navmesh.
             for (Player* member : members)

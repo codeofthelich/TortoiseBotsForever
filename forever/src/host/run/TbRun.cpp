@@ -2309,7 +2309,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // S9 (C9): group loot or need-before-greed is the run's rule for every tick, not only at the start. A method changed under a running run would let a
     // chest or a corpse pay out under rules the policy does not know (rolls it cannot vote, items to chance). The pending loot task dies before its act,
     // and the run pauses; the resume checks the method again, so group loot or need-before-greed has to be back first.
-    if (std::string methodWhy; !tasks::RunLootMethodOk(facts.lootMethod, methodWhy))
+    bool const lootFfaDetour = run.lootFfaOn && run.lootFfaLive && facts.lootMethod == TortoiseBots::RemoteCommander::kLootFfa;
+    if (std::string methodWhy; !lootFfaDetour && !tasks::RunLootMethodOk(facts.lootMethod, methodWhy))
     {
         tasks::Cancel(rec.leader);
         DungeonRun::Pause(run, methodWhy + ": the run waits for group loot or need-before-greed (set it, then .tb run resume)");

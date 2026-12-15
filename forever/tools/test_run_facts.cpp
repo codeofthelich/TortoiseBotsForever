@@ -2739,20 +2739,52 @@ int main(int argc, char** argv)
             std::printf(" %s", n.c_str() + 11);
     std::printf("\n");
 
-    // ---- the forcing: a conf that switches unported features on must not reach the facts ----
+    // ---- the forcing: a conf that switches unported features on must not reach the facts; the wired lootFfa knob does ----
     {
         Facts f;
         fx::Config cfg;
         fx::ApplyConfig(f, cfg);
         f.standPullPreCc = true; f.totemFocus = true; f.auraGatedTargets = true; f.packFocusSparesTacticUnits = true;
-        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.lootFfaOn = true; f.rezHold = true;
+        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.rezHold = true;
         f.botKeysForPlayers = true;
         fx::ApplyConfig(f, cfg);
         if (f.standPullPreCc || f.totemFocus || f.auraGatedTargets || f.packFocusSparesTacticUnits || f.dryWalk ||
-            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.lootFfaOn || f.rezHold || f.botKeysForPlayers)
+            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.rezHold || f.botKeysForPlayers)
             fail("ApplyConfig left a forced-off feature on");
         else
             std::printf("ApplyConfig forces the unported features off: ok\n");
+        // AiPlayerbot.DungeonRunLootFfa is read into f.lootFfaOn, default off (the shipped config sets 0).
+        if (f.lootFfaOn)
+            fail("ApplyConfig turned the loot free-for-all detour on by default");
+        fx::Config ffa;
+        ffa.lootFfa = true;
+        Facts on;
+        fx::ApplyConfig(on, ffa);
+        if (!on.lootFfaOn)
+            fail("ApplyConfig did not copy the loot free-for-all knob");
+        else
+            std::printf("ApplyConfig copies AiPlayerbot.DungeonRunLootFfa: ok\n");
+    }
+    // ---- the loot-ahead read (Run::LootAhead): the later loot row's bags and the loot-ahead task answer ----
+    {
+        DungeonRun::Run run;
+        run.lootAhead.ordered = true;
+        Facts f;
+        fx::TaskView v;
+        fx::BagObs bag;
+        bag.fact.name = "Tanky";
+        bag.fact.guid = 1;
+        bag.hasStepItem = true;
+        v.bags.push_back(bag);
+        v.taskCarrierKey = 1;
+        v.reply = 2;
+        v.replyText = "invalid-target: The object is gone.";
+        fx::ReadLootAheadFacts(f, run, "Tanky", v);
+        if (!f.lootAheadRead || !f.lootAheadItemHeld || f.lootAheadHolder != "Tanky" ||
+            f.lootAheadCarrier != "Tanky" || f.lootAheadReply != 2 || f.lootAheadText.find("gone") == std::string::npos)
+            fail("the loot-ahead read did not copy the bags, carrier and task answer");
+        else
+            std::printf("loot-ahead read copies the bags, carrier and task answer: ok\n");
     }
     // ---- handles ----
     {
