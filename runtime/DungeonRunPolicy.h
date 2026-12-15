@@ -2970,22 +2970,24 @@ inline bool PointInLiquid(const Facts* f, float x, float y, float z)
     return f && f->pointLiquid && f->pointLiquid(x, y, z);
 }
 
-// A swimming member: its own water read (Player::IsInWater / IsUnderWater: MemberFact::inWater), a liquid read at its
-// spot, or its z inside the water band around a liquid surface (ForeverCore's own swim threshold: a unit is UNDER_WATER
-// when the surface is more than its collision height above it). Never judged from the lead bot's water state: a dry
-// member at the lead bot's height on the shore is no swimmer.
+// A swimming member: its own water read (Player::IsInWater / IsUnderWater: MemberFact::inWater), or its z below the
+// liquid surface within the swim band when its spot is in liquid and deeper than shallow wading water (floor more than
+// kWaterBandYd below the surface). Never above the surface (ABOVE_WATER) or on dry ground, and never from the lead
+// bot's water state.
 constexpr float kWaterBandYd = 2.03128f;
 inline bool MemberInWater(const Facts& f, const MemberFact& m)
 {
+    float const surface = f.pointLiquidSurfaceZ ? f.pointLiquidSurfaceZ(m.x, m.y, m.z)
+                                                : std::numeric_limits<float>::quiet_NaN();
+    float const floorZ = f.pointFloorZ ? f.pointFloorZ(m.x, m.y, m.z)
+                                       : std::numeric_limits<float>::quiet_NaN();
+    if (surface == surface && floorZ == floorZ && surface - floorZ <= kWaterBandYd)
+        return false;
     if (m.inWater)
         return true;
-    if (f.pointLiquidSurfaceZ)
-    {
-        float const surface = f.pointLiquidSurfaceZ(m.x, m.y, m.z);
-        if (surface == surface && std::fabs(m.z - surface) <= kWaterBandYd)
-            return true;
-    }
-    return false;
+    if (f.pointLiquid && !PointInLiquid(&f, m.x, m.y, m.z))
+        return false;
+    return surface == surface && m.z < surface && surface - m.z <= kWaterBandYd;
 }
 
 // The point stands on a floor for the skip: the glue's floor read (Facts::pointFloorZ) is within kSkipFloorBelowYd below

@@ -85693,6 +85693,54 @@ static void TestQueuedSwimmerBringIsNotPreemptedByStrandedSummonPause()
     runCase(false);
 }
 
+// Dry ledges above water, points just above the surface (ABOVE_WATER within the liquid slack), and shallow wading
+// water (floor within kWaterBandYd of the surface) do not qualify a member as a swimmer under live callback semantics.
+static void TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 300, 0, 0)};
+    std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+    auto checkNotBrought = [&](float z, bool inWater, bool pointWet, float floorZ) {
+        Facts f = Party(0);
+        f.pointLiquidSurfaceZ = [](float, float, float) { return -56.5f; };
+        f.pointLiquid = [pointWet](float, float, float) { return pointWet; };
+        f.pointFloorZ = [floorZ](float, float, float) { return floorZ; };
+        MemberFact mag = Mem("Bfmag", 128.0f);
+        mag.x = 128.0f;
+        mag.y = 4.0f;
+        mag.z = z;
+        mag.inWater = inWater;
+        f.members = {Mem("Tanky", 0.0f), mag};
+        f.maxMemberYd = 128.0f;
+        Run r = Start(&plan);
+        OrderRefused(r, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+        CHECK(r.farBringDue.empty() && r.farBringSwim.empty());
+        CHECK(Tick(r, f).compare(0, 6, "bring ") != 0);
+    };
+    // Dry ledge 1.25 yd above water (ABOVE_WATER gives a surface, pointLiquid is false).
+    checkNotBrought(-55.25f, false, false, std::numeric_limits<float>::quiet_NaN());
+    // Just above the water surface (0.3 yd above: pointLiquid is true from the 0.6 yd slack, inWater is false).
+    checkNotBrought(-56.2f, false, true, std::numeric_limits<float>::quiet_NaN());
+    // Shallow wading water (1.0 yd deep: IsInWater is true, floor is within kWaterBandYd of the surface).
+    checkNotBrought(-57.5f, true, true, -57.5f);
+    // Swimming in deep water (floor more than kWaterBandYd below the surface): brought at once.
+    Facts deep = Party(0);
+    deep.pointLiquidSurfaceZ = [](float, float, float) { return -56.5f; };
+    deep.pointLiquid = [](float, float, float) { return true; };
+    deep.pointFloorZ = [](float, float, float) { return std::numeric_limits<float>::quiet_NaN(); };
+    MemberFact swimmer = Mem("Bfmag", 128.0f);
+    swimmer.x = 128.0f;
+    swimmer.y = 4.0f;
+    swimmer.z = -56.6f;
+    swimmer.inWater = true;
+    deep.members = {Mem("Tanky", 0.0f), swimmer};
+    deep.maxMemberYd = 128.0f;
+    Run r = Start(&plan);
+    OrderRefused(r, WalkOrder("Bfmag", deep.leadX, deep.leadY, deep.leadZ), answer, &deep);
+    CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+    CHECK(Tick(r, deep) == "bring Bfmag");
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -85709,6 +85757,7 @@ int main()
     TestQueuedSwimmerBringWaitsWhileLeadInDamagingLiquid();
     TestStrandedSwimmerWaitDoesNotRearmAcrossGatherBoundary();
     TestQueuedSwimmerBringIsNotPreemptedByStrandedSummonPause();
+    TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();
