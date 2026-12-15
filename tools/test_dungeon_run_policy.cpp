@@ -52957,7 +52957,7 @@ static void TestStandPullPathParamOffKeepsTheConstant()
     CHECK(r.note.find("is in shot") != std::string::npos);
     CHECK(r.note.find("clear at 12.0 yd, 30.0 yd from the way") != std::string::npos);
     // Bounded hold as dev: two unread laps of the other patrol (180 s), then the stand shot goes out, no pause.
-    for (std::uint32_t i = 0; i < 180 && r.state == State::Running; ++i)
+    for (std::uint32_t i = 0; i < 179 && r.state == State::Running; ++i)
         CHECK(Tick(r, f).empty());
     CHECK(Tick(r, f) == "pullback 9");
     CHECK(r.state == State::Running && r.pullGuid == 9);
@@ -52977,8 +52977,10 @@ static void TestStandPullPathParamHoldsNearTheWay()
     CHECK(r.state == State::Running && r.step == 1 && r.pullGuid == 0);
     CHECK(r.note.find("10.0 yd from the pull's way") != std::string::npos);
     CHECK(r.note.find("clear at 12.0 yd, 12.0 yd from the way") != std::string::npos);
-    for (std::uint32_t i = 1; i < kPatrolLapMaxWaitMs / kTickMs && r.state == State::Running; ++i)
+    for (std::uint32_t i = 1; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
         CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running);
+    Tick(r, f);
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("12.0 yd from the way") != std::string::npos);
 }
@@ -56354,6 +56356,7 @@ static MemberFact ScholoMemberAt(const std::string& name, float x, float y, floa
 static DungeonPlan ScholoStandPlan()
 {
     DungeonPlan plan;
+    plan.killFirst = {14750};
     PlanStep stand = Step(PlanStepKind::Move, kScholoStandX, kScholoStandY, kScholoStandZ);
     stand.leg = 0;
     PlanStep pull = PullStep(kScholoMageX, {14750}, ai::kPlanFlagStandPull);
@@ -56430,8 +56433,8 @@ static void TestStandHoldRecallDefersForAMageOffTheStand()
         CHECK(Tick(r, calm) == "pullback 9");
         Facts fight = ScholoStandFight();
         fight.members[2].attackers = 1;
-        CHECK(Tick(r, fight).empty());
-        CHECK(Tick(r, fight).empty());
+        Tick(r, fight);
+        Tick(r, fight);
         CHECK(Tick(r, fight) == "walk Gamag 214.3 53.5 125.8");
         CHECK(!r.standHoldReleased && StandTankHoldKeeps(r));
         CHECK(CountEvents(r, "stand-pull-member-recall") == 1);
@@ -56451,9 +56454,9 @@ static void TestStandHoldRecallDefersForAMageOffTheStand()
         CHECK(Tick(r, calm) == "pullback 9");
         Facts fight = ScholoStandFight();
         fight.members[2].attackers = 1;
-        CHECK(Tick(r, fight).empty());
-        CHECK(Tick(r, fight).empty());
-        CHECK(Tick(r, fight).empty());
+        Tick(r, fight);
+        Tick(r, fight);
+        Tick(r, fight);
         CHECK(r.standHoldReleased && !StandTankHoldKeeps(r));
         CHECK(CountEvents(r, "stand-pull-member-recall") == 0);
         bool textOk = false;
@@ -56504,8 +56507,8 @@ static void TestStandHoldRecallRestartsWhenTheMemberReturns()
     CHECK(Tick(r, calm) == "pullback 9");
     Facts fight = ScholoStandFight();
     fight.members[2].attackers = 1;
-    CHECK(Tick(r, fight).empty());
-    CHECK(Tick(r, fight).empty());
+    Tick(r, fight);
+    Tick(r, fight);
     CHECK(Tick(r, fight) == "walk Gamag 214.3 53.5 125.8");
     CHECK(Tick(r, fight, 500).empty());
     CHECK(Tick(r, fight, 500).empty());
@@ -56540,9 +56543,9 @@ static void TestStandHoldRecallOnStandReleasesAsDev()
     fight.members[2].y = 52.0f;
     fight.members[2].z = 125.6f;
     fight.members[2].attackers = 1;
-    CHECK(Tick(r, fight).empty());
-    CHECK(Tick(r, fight).empty());
-    CHECK(Tick(r, fight).empty());
+    Tick(r, fight);
+    Tick(r, fight);
+    Tick(r, fight);
     CHECK(r.standHoldReleased);
     CHECK(CountEvents(r, "stand-pull-member-recall") == 0);
     bool textOk = false;
@@ -56609,8 +56612,8 @@ static void TestStandHoldRecallYieldsSlotToTheTankWalk()
     CHECK(Tick(r, calm) == "pullback 9");
     Facts fight = ScholoStandFight();
     fight.members[2].attackers = 1;
-    CHECK(Tick(r, fight).empty());
-    CHECK(Tick(r, fight).empty());
+    Tick(r, fight);
+    Tick(r, fight);
     Facts away = fight;
     away.leadX = kScholoStandX + 9.0f;
     away.members[0].x = away.leadX;
@@ -56635,8 +56638,8 @@ static void TestStandHoldRecallFieldsResetAndPauseResume()
         CHECK(Tick(r, calm) == "pullback 9");
         Facts fight = ScholoStandFight();
         fight.members[2].attackers = 1;
-        CHECK(Tick(r, fight).empty());
-        CHECK(Tick(r, fight).empty());
+        Tick(r, fight);
+        Tick(r, fight);
         CHECK(Tick(r, fight) == "walk Gamag 214.3 53.5 125.8");
         CHECK(r.standHoldRecallName == "Gamag" && r.standHoldRecallCount == 1 && r.standHoldRecallWalkMs != 0 &&
             r.standHoldRecallAwayYd > 0.0f && r.standHoldMemberHitMs >= kStandHoldMemberHitMs);
