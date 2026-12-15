@@ -78322,8 +78322,8 @@ static void TestLootAheadHandover()
         f.leadY = 0.0f; f.leadZ = 0.0f;
         CHECK(NoteLootAheadDeath(r, f, dead(301, 9956, 110.0f, 0.0f, 0.0f, 30)));
         r.step = 1;
-        r.restDue = false;
         ResetStep(r);
+        r.restDue = false;
         CHECK(r.lootAhead.pending && !r.lootAhead.active);
         Facts tf = Party(110.0f);
         tf.leadY = 0.0f; tf.leadZ = 0.0f;

@@ -3208,6 +3208,21 @@ void ReadStep(Ctx& c, Facts& f)
     }
     CoreStepWorld world(c, f);
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
+    if ((run.lootAhead.pending || run.lootAhead.active) && run.plan && c.map && c.map->GetId() == run.plan->map)
+    {
+        ObjectGuid guid;
+        if (c.state->handles.Resolve(run.lootAhead.guid, guid))
+        {
+            Creature* const body = c.map->GetCreature(guid);
+            if (!body || body->IsAlive())
+                f.lootAheadBodyState = DungeonRun::LootAheadBodyState::Gone;
+            else
+            {
+                f.lootAheadBodyState = DungeonRun::LootAheadBodyState::Present;
+                f.lootAheadBodyRemainSec = CorpseRemainSec(body);
+            }
+        }
+    }
 }
 }   // namespace
 

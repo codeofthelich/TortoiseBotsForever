@@ -4016,7 +4016,8 @@ struct Run
     std::uint32_t lootFfaMs = 0;        // time since the ffa order went out (while lootFfaLive)
     // Loot-ahead (the BRD Lyceum torches): a unit whose entry is a later loot row of the same leg that names an
     // item no party bag holds dies in a fight; its corpse is remembered at the fight's end and looted before the
-    // rest and the next row's pull. One try per fight end, within 40 yd of the lead, out of combat.
+    // rest and the next row's pull. One mark per fight end; kept while vetoed and ended by the body's life or its
+    // target row.
     struct LootAhead
     {
         bool pending = false;        // a dead unit was read this fight; waiting for the fight's end and the bag read
@@ -6147,6 +6148,28 @@ inline bool RescueScanOpen(Run& r, float x, float y, float z)
     return true;
 }
 
+inline void ClearLootAheadMark(Run& r)
+{
+    r.lootAhead.pending = false;
+    r.lootAhead.active = false;
+    r.lootAhead.ordered = false;
+    r.lootAhead.step = static_cast<std::size_t>(-1);
+    r.lootAhead.entry = 0;
+    r.lootAhead.item = 0;
+    r.lootAhead.guid = 0;
+    r.lootAhead.x = r.lootAhead.y = r.lootAhead.z = 0.0f;
+    r.lootAhead.bot.clear();
+    r.lootAhead.tried.clear();
+    r.lootAhead.order.clear();
+}
+
+inline void ForgetLootAhead(Run& r)
+{
+    if (r.lootAhead.active)
+        r.corpses.erase(r.lootAhead.entry);
+    ClearLootAheadMark(r);
+}
+
 TB_RUN_FN void Pause(Run& r, const std::string& why)
 {
     RescueLifeDisarm(r); // a paused run owes no rescue read: a resume arms its own
@@ -6183,12 +6206,6 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
         r.wipeReturnStandRow = false;
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
-    r.lootAhead.pending = false;
-    r.lootAhead.active = false;
-    r.lootAhead.ordered = false;
-    r.lootAhead.bot.clear();
-    r.lootAhead.tried.clear();
-    r.lootAhead.order.clear();
     r.corpseScanWanted = false; // a paused run holds no read
     r.rezBodyScanWanted = false;
     r.rezBodyHeld.clear(); // and publishes no hold over its bodies: the run is not active to judge them (a resume reads them again)
@@ -6332,6 +6349,14 @@ inline void ClearHeldProbe(Run& r)
 TB_RUN_FN void ResetStep(Run& r)
 {
     ++r.stepPass;
+    if (r.lootAhead.pending || r.lootAhead.active)
+    {
+        const PlanStep* cur = Current(r);
+        bool const keep = cur && r.plan && r.lootAhead.step < r.plan->steps.size() &&
+            r.plan->steps[r.lootAhead.step].leg == cur->leg && r.step <= r.lootAhead.step;
+        if (!keep)
+            ForgetLootAhead(r);
+    }
     // The far bring's budget is the step's: a fresh step (or a resume) gets the teleports again.
     r.farBringTries.clear();
     r.farBringMs.clear();
@@ -9722,6 +9747,7 @@ inline bool WipeReturnSettleRow(const Run& r)
 TB_RUN_FN void EndRunEarly(Run& r, const std::string& note)
 {
     RescueLifeDisarm(r);
+    ForgetLootAhead(r);
     if (DeferRetryOn(r))
         NoteGivenUp(r, r.step);
     r.deferRetryStep = static_cast<std::size_t>(-1);
@@ -12352,6 +12378,46 @@ inline std::string LootDecayedPauseText(const PlanStep& s)
         (s.item ? "; item " + std::to_string(s.item) + " missing" : std::string());
 }
 
+// The later loot row of the same leg that can take `s`'s item over after its body is gone: same entry and item, no
+// open/use_item/use_on row between them that needs the item, and never for a NoSkip row.
+inline std::size_t LootHandoverLater(const Run& r, const PlanStep& s)
+{
+    if (!r.plan || s.kind != PlanStepKind::Loot || !s.item || (s.flags & ai::kPlanFlagNoSkip))
+        return static_cast<std::size_t>(-1);
+    for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
+    {
+        const PlanStep& p = r.plan->steps[i];
+        if (p.leg != s.leg)
+            break;
+        if ((p.kind == PlanStepKind::Open || p.kind == PlanStepKind::UseItem || p.kind == PlanStepKind::UseOn) &&
+            p.item == s.item)
+            return static_cast<std::size_t>(-1);
+        if (p.kind == PlanStepKind::Loot && p.entry == s.entry && p.item == s.item)
+            return i;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+// A loot row's gone answer with no bag holding the item: the item is left to the later loot row of the same leg and
+// the run goes on, instead of pausing on the missing corpse.
+inline bool TryLootHandover(Run& r, const Facts* f, const PlanStep& s, const std::string& answer)
+{
+    if (!f || s.kind != PlanStepKind::Loot || !s.item || !LootBodyGoneText(answer))
+        return false;
+    if (f->partyHasItem || !f->itemHolder.empty())
+        return false;
+    if ((r.lootAhead.pending || r.lootAhead.active) && r.lootAhead.entry == s.entry)
+        return false;
+    std::size_t const later = LootHandoverLater(r, s);
+    if (later == static_cast<std::size_t>(-1))
+        return false;
+    r.corpses.erase(s.entry);
+    NextStep(r, "loot " + std::to_string(s.entry) +
+        ": no corpse left (it died away from its post or decayed); item " + std::to_string(s.item) +
+        " left to the loot row at step " + std::to_string(later));
+    return true;
+}
+
 // ai::kPlanFlagGoneIsDone on a wait_object row: the object is not found now (Facts::objectState -1) and a wait step
 // read it found earlier in the run (Run::objectsSeen). An object never seen is not gone, only not there yet: the step
 // waits out its timeout as before. Shadowfang Keep's Courtyard Door 18895 is active for a few waypoints of
@@ -13819,6 +13885,8 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
     }
     if (s && (s->kind == PlanStepKind::Loot || s->kind == PlanStepKind::UseItem) && s->item)
         r.pendingMissing = s->item;
+    if (s && order.compare(0, 5, "loot ") == 0 && TryLootHandover(r, facts, *s, answer))
+        return;
     if (s && order.compare(0, 5, "loot ") == 0 && LootCorpseDecayedFor(r, *s, answer))
     {
         r.corpses.erase(s->entry);
@@ -23731,6 +23799,7 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     // counts belong to this return, and a later wipe at the same step would otherwise run out of teleports (#1044 review).
     r.strandTries = 0;
     r.strandWaits = 0;
+    ForgetLootAhead(r);
     r.step = target;
     // #1104 follow-up (1212 review): a landing at or past the stand a return settled short of was read clear there, so
     // that guard is done. A landing short of it keeps it (StandRefusedWalkTick): the route still has to walk the
@@ -30421,9 +30490,11 @@ inline bool TaskResendable(const std::string& text)
 // ---- loot-ahead: a later loot row's corpse remembered at the fight's end ----
 // A unit that dies in a fight and whose entry is the entry of a later loot row of the same leg (with an item no
 // party bag holds) is remembered for that row's corpse (Run::lootAhead) and looted before the rest and the next
-// row's pull, so a normal-rank body (about 60 s) does not decay before its row comes up. One try per fight end,
-// only within 40 yd of the lead and only while no hostile is engaged; a refusal or a gone body forgets the mark
-// and the run goes on (the real loot row later still decides as today).
+// row's pull, so a normal-rank body (about 60 s) does not decay before its row comes up. One mark per fight end;
+// the mark is kept while the lead is far or an unpulled pack stands by the body, and ends when the item is in a
+// bag, the body is gone or nearly decayed, the run reaches the row, or the run resets/changes leg. The act itself
+// still requires out of combat, no live hostile by the body, and the lead within 40 yd; a refusal or a gone body
+// ends the mark and the run goes on.
 constexpr float kLootAheadLeadYd = 40.0f;
 constexpr float kLootAheadPackYd = 12.0f;
 constexpr std::int32_t kLootAheadMinRemainSec = 5;
@@ -30465,12 +30536,6 @@ inline bool LootAheadWanted(Run& r, const Facts& f, const OwnUnitFact& u, std::s
     {
         r.note = "loot-ahead: item " + std::to_string(item) + " skipped (body " +
             std::to_string(u.corpseRemainSec) + " s left)";
-        return false;
-    }
-    float const leadYd = ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ);
-    if (leadYd > kLootAheadLeadYd)
-    {
-        r.note = "loot-ahead: item " + std::to_string(item) + " skipped (lead " + Num(leadYd) + " yd away)";
         return false;
     }
     return true;
@@ -30622,25 +30687,59 @@ inline std::string NextLootAheadBot(const Run& r, const Facts& f)
 }
 
 // Returns true when the tick is spent (an order went out, or the loot-ahead holds the run for its answer or its
-// bag read). False: no loot-ahead, or it ended (done, refused, gone): the run goes on.
+// bag read). False: no loot-ahead, or it ended (done, refused, gone) or is vetoed for now: the run goes on.
 inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
 {
     if (!r.lootAhead.pending && !r.lootAhead.active)
         return false;
+    if (!r.plan || r.lootAhead.step >= r.plan->steps.size())
+    {
+        ForgetLootAhead(r);
+        return false;
+    }
+    const PlanStep& row = r.plan->steps[r.lootAhead.step];
+    if (row.kind != PlanStepKind::Loot || row.entry != r.lootAhead.entry || row.item != r.lootAhead.item)
+    {
+        ForgetLootAhead(r);
+        return false;
+    }
+    // The run reached the mark's target loot row: the row takes the corpse by guid.
+    if (r.step == r.lootAhead.step)
+    {
+        r.corpses[r.lootAhead.entry] = CorpseMark{r.lootAhead.guid, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z};
+        r.lootCorpseSeen.insert(r.lootAhead.entry);
+        ClearLootAheadMark(r);
+        return false;
+    }
     if (f.anyInCombat || f.leadInCombat || !f.engagedUnits.empty())
         return false;
+    if (!(r.lootAhead.active && r.lootAhead.ordered))
+    {
+        bool const gone = f.lootAheadBodyState == LootAheadBodyState::Gone;
+        bool const nearly = f.lootAheadBodyState == LootAheadBodyState::Present &&
+            f.lootAheadBodyRemainSec >= 0 && f.lootAheadBodyRemainSec < kLootAheadMinRemainSec;
+        if (gone || nearly)
+        {
+            std::string const item = std::to_string(row.item);
+            ForgetLootAhead(r);
+            r.note = gone
+                ? "loot-ahead: item " + item + " dropped (the body is gone)"
+                : "loot-ahead: item " + item + " skipped (body " + std::to_string(f.lootAheadBodyRemainSec) + " s left)";
+            return false;
+        }
+    }
     if (r.lootAhead.pending && !r.lootAhead.active)
     {
         if (!f.lootAheadRead)
         {
-            r.note = "loot-ahead: checking the party's bags for item " + std::to_string(r.lootAhead.item);
+            r.note = "loot-ahead: checking the party's bags for item " + std::to_string(row.item);
             return true;
         }
         if (f.lootAheadItemHeld)
         {
             std::string const holder = f.lootAheadHolder;
-            r.lootAhead.pending = false;
-            r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " is in " +
+            ClearLootAheadMark(r);
+            r.note = "loot-ahead: item " + std::to_string(row.item) + " is in " +
                 (holder.empty() ? std::string("a party bag") : holder + "'s bags");
             return false;
         }
@@ -30648,8 +30747,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         if (!LootAheadMayAct(r, f, &skip))
         {
             if (!skip.empty())
-                r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " skipped (" + skip + ")";
-            r.lootAhead.pending = false;
+                r.note = "loot-ahead: item " + std::to_string(row.item) + " waits (" + skip + ")";
             return false;
         }
         r.corpses[r.lootAhead.entry] = CorpseMark{r.lootAhead.guid, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z};
@@ -30665,28 +30763,26 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         // orders' task replies can never be read as one another.
         if (r.orderSent)
             return false;
+        if (f.lootAheadRead && f.lootAheadItemHeld)
+        {
+            std::string const holder = f.lootAheadHolder;
+            ForgetLootAhead(r);
+            r.note = "loot-ahead: item " + std::to_string(row.item) + " is in " +
+                (holder.empty() ? std::string("a party bag") : holder + "'s bags");
+            return false;
+        }
         std::string skip;
         if (!LootAheadMayAct(r, f, &skip))
         {
             if (!skip.empty())
-                r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " skipped (" + skip + ")";
-            r.corpses.erase(r.lootAhead.entry);
-            r.lootAhead.active = false;
-            r.lootAhead.bot.clear();
-            r.lootAhead.tried.clear();
-            r.lootAhead.order.clear();
+                r.note = "loot-ahead: item " + std::to_string(row.item) + " waits (" + skip + ")";
             return false;
         }
-        const PlanStep& row = r.plan->steps[r.lootAhead.step];
         std::string const bot = NextLootAheadBot(r, f);
         if (bot.empty())
         {
-            r.corpses.erase(r.lootAhead.entry);
-            r.lootAhead.active = false;
-            r.lootAhead.bot.clear();
-            r.lootAhead.tried.clear();
-            r.lootAhead.order.clear();
-            r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) +
+            ForgetLootAhead(r);
+            r.note = "loot-ahead: item " + std::to_string(row.item) +
                 " was refused for every party bot: the run goes on";
             return false;
         }
@@ -30701,13 +30797,8 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
     if (f.lootAheadRead && f.lootAheadItemHeld)
     {
         std::string const holder = f.lootAheadHolder;
-        r.corpses.erase(r.lootAhead.entry);
-        r.lootAhead.active = false;
-        r.lootAhead.ordered = false;
-        r.lootAhead.bot.clear();
-        r.lootAhead.tried.clear();
-        r.lootAhead.order.clear();
-        r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " is in " +
+        ForgetLootAhead(r);
+        r.note = "loot-ahead: item " + std::to_string(row.item) + " is in " +
             (holder.empty() ? std::string("a party bag") : holder + "'s bags");
         return false;
     }
@@ -30719,19 +30810,14 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
             r.lootAhead.ordered = false;
             r.lootAhead.bot.clear();
             r.lootAhead.order.clear();
-            r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " refused on the loot rules (" +
+            r.note = "loot-ahead: item " + std::to_string(row.item) + " refused on the loot rules (" +
                 FirstSentence(text) + "): asking the next bot";
             return true;
         }
-        r.corpses.erase(r.lootAhead.entry);
-        r.lootAhead.active = false;
-        r.lootAhead.ordered = false;
-        r.lootAhead.bot.clear();
-        r.lootAhead.tried.clear();
-        r.lootAhead.order.clear();
+        ForgetLootAhead(r);
         r.note = f.lootAheadReply == 2
-            ? "loot-ahead: item " + std::to_string(r.lootAhead.item) + " refused (" + FirstSentence(text) + "): the run goes on"
-            : "loot-ahead: item " + std::to_string(r.lootAhead.item) + " not in a bag after the loot: the run goes on";
+            ? "loot-ahead: item " + std::to_string(row.item) + " refused (" + FirstSentence(text) + "): the run goes on"
+            : "loot-ahead: item " + std::to_string(row.item) + " not in a bag after the loot: the run goes on";
         return false;
     }
     return true;
@@ -31048,6 +31134,8 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                 " of " + std::to_string(kTaskResends) + ")";
             return;
         }
+        if (s.kind == PlanStepKind::Loot && s.item && TryLootHandover(r, &f, s, f.taskText))
+            return;
         if (LootCorpseDecayedFor(r, s, f.taskText))
         {
             r.corpses.erase(s.entry);
