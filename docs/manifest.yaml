@@ -172,6 +172,10 @@ nodes:
     path: play/dungeons/maraudon-purple.md
     category: play
     summary: The proven Maraudon purple-side route for the run leader, with its six legs, 135 pulls, five bosses, the level-50 full-run proof, its keys, its known gaps and its limits.
+  - id: play-dungeons-dire-maul-west
+    path: play/dungeons/dire-maul-west.md
+    category: play
+    summary: The cleared Dire Maul West route for the run leader, with its six legs, 112 pulls, five bosses, the pylon and crystal event holds, the level-60 full-run proof, its keys, its known spots and its limits.
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play
