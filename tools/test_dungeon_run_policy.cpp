@@ -83799,6 +83799,43 @@ static void TestLootAheadHandover()
         CHECK(!r.lootAhead.scanWanted && r.lootAhead.active && r.lootAhead.ordered);
     }
 
+    // Codex 3: a keeper alive on the last combat tick and dead on the first quiet tick (ownFightRead with anyInCombat false)
+    // is still captured by NoteLootAheadDeath before fighting ends.
+    {
+        DungeonPlan singleKeeper;
+        PlanStep pullKeeper = pullAt(8, 37, 1302.93f, -427.47f, -92.0f, 9956);
+        PlanStep walk = moveRow(8, 38, 1320.0f, -440.0f, -91.9f);
+        PlanStep loot = lootRow(8, 44, 9956, 11885, 1331.28f, -462.23f, -91.935f);
+        PlanStep tail = moveRow(8, 45, 1350.0f, -470.0f, -91.9f);
+        singleKeeper.steps = {pullKeeper, walk, loot, tail};
+        Run r = Start(&singleKeeper);
+        Facts combat = Party(1302.93f);
+        combat.leadY = -427.47f; combat.leadZ = -92.0f;
+        combat.anyInCombat = true;
+        combat.engagedRead = true;
+        UnitFact aliveKeeper = Unit(0x956, 9956, 5.0f);
+        aliveKeeper.x = 1305.0f; aliveKeeper.y = -426.387f; aliveKeeper.z = -91.953f;
+        aliveKeeper.health = 50; aliveKeeper.maxHealth = 1000;
+        combat.engagedUnits = {aliveKeeper};
+        combat.ownFightRead = true;
+        OwnUnitFact aliveOwn;
+        aliveOwn.guid = 0x956; aliveOwn.state = OwnUnitState::Alive; aliveOwn.entry = 9956;
+        aliveOwn.x = 1305.0f; aliveOwn.y = -426.387f; aliveOwn.z = -91.953f;
+        combat.ownFightUnits = {aliveOwn};
+        Tick(r, combat);
+        CHECK(r.fighting && r.fightEngagedGuids.count(0x956) && !r.lootAhead.pending);
+
+        // First quiet tick: combat dropped between ticks, ownFightRead reports the keeper dead.
+        Facts quiet = Party(1302.93f);
+        quiet.leadY = -427.47f; quiet.leadZ = -92.0f;
+        quiet.anyInCombat = false;
+        quiet.ownFightRead = true;
+        quiet.ownFightUnits = {dead(0x956, 9956, 1305.0f, -426.387f, -91.953f, 55)};
+        Tick(r, quiet);
+        CHECK(r.lootAhead.pending && r.lootAhead.guid == 0x956 && r.lootAhead.step == 2);
+        CHECK(!r.fighting);
+    }
+
     // D2: plan shape of BRD leg 8 around the two torch rows (step 2 is the later row of the same entry+item).
     PlanStep d807 = lootRow(0, 38, 9956, 11885, 1305.0f, -426.387f, -91.953f);
     PlanStep dWalk = moveRow(0, 39, 1330.0f, -480.0f, -91.94f);

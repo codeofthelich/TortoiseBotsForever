@@ -1463,6 +1463,56 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     out.push_back(e);
 }
 
+bool ReadOwnFightUnits(Ctx& c, std::vector<DungeonRun::OwnUnitFact>& ownFight)
+{
+    ai::DungeonPlan const* plan = c.rec->run.plan;
+    if (!c.map || !plan || c.map->GetId() != plan->map)
+        return false;
+    // The fight's own units and every unit it engaged (the kill count's watch: a death within the fight-end's
+    // grace counts for the step, whatever killed it), one object lookup each and each handle once.
+    std::unordered_set<std::uint64_t> seenOwn;
+    auto resolve = [&](std::uint64_t handle)
+    {
+        if (!seenOwn.insert(handle).second)
+            return;
+        DungeonRun::OwnUnitFact fact;
+        fact.guid = handle;
+        ObjectGuid guid;
+        if (c.state->handles.Resolve(handle, guid))
+        {
+            Unit* unit = ObjectAccessor::GetUnit(*c.lead, guid);
+            fact.state = !unit ? DungeonRun::OwnUnitState::Gone : !unit->IsAlive() ? DungeonRun::OwnUnitState::Dead : DungeonRun::OwnUnitState::Alive;
+            if (unit)
+            {
+                fact.entry = unit->GetEntry();
+                fact.x = unit->GetPositionX();
+                fact.y = unit->GetPositionY();
+                fact.z = unit->GetPositionZ();
+                if (!unit->IsAlive() && unit->IsCreature())
+                    fact.corpseRemainSec = CorpseRemainSec(static_cast<Creature const*>(unit));
+            }
+        }
+        ownFight.push_back(fact);            // an unresolved handle stays Unknown: it never ends a step
+    };
+    for (std::uint64_t handle : c.rec->run.ownFightGuids)
+        resolve(handle);
+    for (std::uint64_t handle : c.rec->run.fightEngagedGuids)
+        resolve(handle);
+    for (std::uint64_t handle : c.rec->run.fightGraceGuids)
+        resolve(handle);
+    // A joiner skirmish's stragglers: no round of the row waits on them, but a corpse inside their watch's window
+    // is still the step's kill (Run::skirmishWatch*), whatever fight takes the tick.
+    for (auto const& watched : c.rec->run.skirmishWatchSince)
+        resolve(watched.first);
+    // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
+    // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
+    if (c.rec->run.fighting)
+        for (auto const& shapeUnit : c.rec->run.fightShape.units)
+            if (shapeUnit.guid)
+                resolve(shapeUnit.guid);
+    return true;
+}
+
 void ReadEngaged(Ctx& c, Facts& f)
 {
     // victim -> the handles of the bots and pets that have it as their victim (UnitFact::partyHitters)
@@ -1584,55 +1634,8 @@ void ReadEngaged(Ctx& c, Facts& f)
             break;
     }
     std::vector<DungeonRun::OwnUnitFact> ownFight;
-    bool ownFightRead = false;
+    bool const ownFightRead = ReadOwnFightUnits(c, ownFight);
     ai::DungeonPlan const* plan = c.rec->run.plan;
-    // The fight's own units, one object lookup each (Commander.cpp:8992).
-    if (c.map && plan && c.map->GetId() == plan->map)
-    {
-        // The fight's own units and every unit it engaged (the kill count's watch: a death within the fight-end's
-        // grace counts for the step, whatever killed it), one object lookup each and each handle once.
-        std::unordered_set<std::uint64_t> seenOwn;
-        auto resolve = [&](std::uint64_t handle)
-        {
-            if (!seenOwn.insert(handle).second)
-                return;
-            DungeonRun::OwnUnitFact fact;
-            fact.guid = handle;
-            ObjectGuid guid;
-            if (c.state->handles.Resolve(handle, guid))
-            {
-                Unit* unit = ObjectAccessor::GetUnit(*c.lead, guid);
-                fact.state = !unit ? DungeonRun::OwnUnitState::Gone : !unit->IsAlive() ? DungeonRun::OwnUnitState::Dead : DungeonRun::OwnUnitState::Alive;
-                if (unit)
-                {
-                    fact.entry = unit->GetEntry();
-                    fact.x = unit->GetPositionX();
-                    fact.y = unit->GetPositionY();
-                    fact.z = unit->GetPositionZ();
-                    if (!unit->IsAlive() && unit->IsCreature())
-                        fact.corpseRemainSec = CorpseRemainSec(static_cast<Creature const*>(unit));
-                }
-            }
-            ownFight.push_back(fact);        // an unresolved handle stays Unknown: it never ends a step
-        };
-        for (std::uint64_t handle : c.rec->run.ownFightGuids)
-            resolve(handle);
-        for (std::uint64_t handle : c.rec->run.fightEngagedGuids)
-            resolve(handle);
-        for (std::uint64_t handle : c.rec->run.fightGraceGuids)
-            resolve(handle);
-        // A joiner skirmish's stragglers: no round of the row waits on them, but a corpse inside their watch's window
-        // is still the step's kill (Run::skirmishWatch*), whatever fight takes the tick.
-        for (auto const& watched : c.rec->run.skirmishWatchSince)
-            resolve(watched.first);
-        // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
-        // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
-        if (c.rec->run.fighting)
-            for (auto const& shapeUnit : c.rec->run.fightShape.units)
-                if (shapeUnit.guid)
-                    resolve(shapeUnit.guid);
-        ownFightRead = true;
-    }
     size_t cut = 0;
     bool const complete = budget.Complete();
     // A complete read whose every partner is an ambient unit: the party's combat flag is a critter's, not a fight.
@@ -3466,6 +3469,11 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     {
         ReadEngaged(c, f);
         ReadGuard(c, f);
+    }
+    else if (c.rec->run.fighting || !c.rec->run.ownFightGuids.empty() || !c.rec->run.fightEngagedGuids.empty() ||
+        !c.rec->run.fightGraceGuids.empty() || !c.rec->run.skirmishWatchSince.empty())
+    {
+        f.ownFightRead = ReadOwnFightUnits(c, f.ownFightUnits);
     }
     fx::ReadLeadFacts(f, c.lo);
     // A walk point over deep water swims at the surface (AiPlayerbot.DungeonRunSwim, Facts::walkSwim): the plan points in a pool

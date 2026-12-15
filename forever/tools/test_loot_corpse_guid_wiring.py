@@ -228,6 +228,11 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("body->IsAlive()", body, "only a dead body is a corpse")
         self.assertIn("LootSpawnOfStep(_c, step)", body, "the row's own unit by its plan spawn")
         self.assertIn("GetCreatureBySpawnId(spawnId)", body)
+
+    def test_the_host_resolves_own_fight_units_on_the_first_quiet_tick(self):
+        read_facts = function_body(FACTS_GLUE, r"void ReadFacts\(Ctx& c, Facts& f\)")
+        self.assertIn("ReadOwnFightUnits(c, f.ownFightUnits)", read_facts)
+        self.assertIn("c.rec->run.fighting", read_facts)
         self.assertIn("for (Player* member : members)", body, "every party member's loot view, not one bot's")
         self.assertIn("body->GetLootForPlayer(member)", body)
         self.assertIn("loot->isLooted()", body)
