@@ -45,7 +45,7 @@ class LootFfaWiring(unittest.TestCase):
         self.assertIn("dungeonRunLootFfa", lines[int(m.group(2)) - 1])
 
     def test_the_tick_and_task_gates_allow_ffa_only_for_the_live_detour(self):
-        self.assertIn("run.lootFfaOn && run.lootFfaLive && facts.lootMethod", RUNCPP)
+        self.assertIn("facts.lootFfaOn && run.lootFfaLive && facts.lootMethod", RUNCPP)
         self.assertIn("kLootFfa", RUNCPP)
         self.assertIn("ffaDetour && PolicyLootMethod(uint32(group->GetLootMethod())) == RC::kLootFfa", TASKS)
         self.assertIn("runRec && runRec->run.lootFfaOn && runRec->run.lootFfaLive", TASKS)
