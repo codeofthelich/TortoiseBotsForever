@@ -7719,7 +7719,7 @@ MP_GROUP55_PINS = {(0, 162, 'pack', 20054662): 23.0, (0, 193, 'join', 800545800)
 # 150/151, and 154-571 are the old 152-569.
 MP_GROUP55_REMAP = {seq: seq - 2 for seq in range(152, 572)}
 MP_GROUP55_SIGHT = '2026_12_14_90_tortoisebots_plan_maraudon_purple_group55_sight_stand.sql'
-MP_CROSSROADS = '2026_12_15_05_tortoisebots_plan_maraudon_purple_crossroads_packs.sql'
+MP_CROSSROADS_PACKS = '2026_12_15_05_tortoisebots_plan_maraudon_purple_crossroads_packs.sql'
 MP_GROUP55_SIGHT_POINT = (622.667, -141.867, -54.261)
 MP_GROUP55_SIGHT_COMMENT = ('pull stand for group 55: walk point 622.667 -141.867 (seq 157, mesh 0.00 yd), in sight of both '
                             'sludges (marap-full4-1718 step 153: none from 629.0 -147.9); 42.2 yd from lurker 20054662, 45.5 '
@@ -8320,7 +8320,7 @@ def test_maraudon_purple_crossroads_packs(mig=None):
     122 and 123 walk points go), and turns old seq 416, 417 and 419 into moves on their pull points. Counts stay 6 legs, 1513
     steps, 135 pull groups, 392 unit rows; idempotent."""
     errors = []
-    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_CROSSROADS)
+    mig = mig or os.path.join(ROOT, 'sql', 'world', MP_CROSSROADS_PACKS)
     if not os.path.exists(mig):
         return [f'{os.path.basename(mig)} is missing']
     text = open(mig, encoding='utf-8').read()
@@ -8353,7 +8353,7 @@ def test_maraudon_purple_crossroads_packs(mig=None):
     new_amb, old_amb = steps.get((0, 123)), before.get((0, 121))
     if new_amb is None or old_amb is None:
         errors.append('leg 0 seq 123 or the old seq 121 ambush is missing')
-    elif new_amb != old_amb:
+    elif any(new_amb.get(k) != old_amb.get(k) for k in set(new_amb) | set(old_amb) if k != 'seq'):
         errors.append(f'leg 0 seq 123 is not the old seq 121 ambush row: {new_amb} != {old_amb}')
     for seq in (416, 417, 419):
         new, old = steps.get((0, seq)), before.get((0, seq))
