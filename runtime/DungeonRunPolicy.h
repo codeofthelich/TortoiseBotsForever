@@ -2090,6 +2090,14 @@ enum class OwnUnitState : std::uint8_t
     Gone = 3, // not on the map any more: despawned
 };
 
+// The glue's read of the marked loot-ahead body each tick while a mark exists (Run::LootAhead).
+enum class LootAheadBodyState : std::uint8_t
+{
+    Unknown = 0, // no mark or unread (the mark is kept)
+    Present = 1, // the dead body is on the map
+    Gone = 2,    // the body is not on the map any more (or reads alive)
+};
+
 struct OwnUnitFact
 {
     std::uint64_t guid = 0;
@@ -2761,6 +2769,8 @@ struct Facts
     std::string lootAheadTurn;          // the party bot whose round-robin turn the loot-ahead corpse is ("" none)
     int lootAheadReply = 0;             // its task answer since the loot-ahead order: 0 none, 1 ACK, 2 ERR
     std::string lootAheadText;
+    LootAheadBodyState lootAheadBodyState = LootAheadBodyState::Unknown; // the marked body read this tick
+    std::int32_t lootAheadBodyRemainSec = -1; // its corpse time left in s (-1: unread)
     // The glue's read of the plan's unit rows near a point for the loot-ahead pack veto: each ai_dungeon_step_unit
     // row within the asked range of (x, y, z), with whether its matched spawn lives now. Null/unfilled: no unit rows
     // are known, so the plan-row half of the veto sees none.
