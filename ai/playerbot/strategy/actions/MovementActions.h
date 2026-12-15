@@ -57,6 +57,12 @@ namespace ai
     // True while SurfaceForBreath owns the bot's movement: other movement orders wait until the surfacing ends.
     bool SurfacingForBreath(PlayerbotAI* ai);
 
+    // Whether `target` is this bot's explicit attack target and the order is not the run's own (its automated mark is different or
+    // empty): player control first. The reach, chase dispatch and route supervision carry this identity so only movement serving
+    // that unit is exempt from the stand-pull leash.
+    bool StandPullPlayerOrdered(PlayerbotAI* ai, Unit* target);
+    bool StandPullPlayerOrdered(PlayerbotAI* ai, ObjectGuid const& target);
+
     // dmn-r10: the ONE stand-leash movement policy's glue (StandPullLeashPolicy.h StandLeashJudgeMove; defined in ReachTargetActions.cpp).
     // Every movement source of a run member asks here while a stand pull's leash holds it (the window from the pull order until the
     // pack is in melee at the stand, then the fight). All of them are false / Allow for the run's lead bot, with no leash, and for
@@ -66,9 +72,11 @@ namespace ai
     // The route guard rides this member's move dispatch (MoveTo2's supportWalkRouteGuard).
     bool StandLeashRouteGuardOn(PlayerbotAI* ai, Player* bot, StandLeashSource source);
     // The destination rule: Allow, Hold (the move is not made) or ToEdge (made to the returned point inside the edge).
-    StandLeashMoveVerdict StandLeashJudgeDestination(PlayerbotAI* ai, Player* bot, StandLeashSource source, float x, float y, float z);
+    StandLeashMoveVerdict StandLeashJudgeDestination(PlayerbotAI* ai, Player* bot, StandLeashSource source, float x, float y, float z,
+        ObjectGuid const& servedTarget = ObjectGuid());
     // The route rule: whether the move along `route` (the member first, the destination last, 3D) passes an idle pack's aggro range.
-    bool StandLeashRouteVetoed(PlayerbotAI* ai, Player* bot, StandLeashSource source, std::vector<WorldPosition> const& route);
+    bool StandLeashRouteVetoed(PlayerbotAI* ai, Player* bot, StandLeashSource source, std::vector<WorldPosition> const& route,
+        ObjectGuid const& servedTarget = ObjectGuid());
     // A move that cannot state its route (the core chase) with an idle unit in the read: no walk.
     bool StandLeashRouteUnstated(PlayerbotAI* ai, Player* bot, StandLeashSource source);
     // A friendly reach's chase under the leash: Free (no leash: the core chase as before), Held, or Point (a point move to x y z, the
@@ -83,6 +91,7 @@ namespace ai
     // The one guarded route object: a guarded launch's spline id is recorded; the per-tick supervision (the host's engine tick) judges
     // any other spline that replaces it with the same guard and stops one that fails it.
     void StandLeashRouteRemember(Player* bot, StandLeashSource source);
+    void StandLeashRouteForget(Player* bot);
     void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot);
     // The host's walk-backs (TbOrders.cpp): refused when the route to the point passes an idle pack; the move they start is recorded.
     bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z);
@@ -127,6 +136,8 @@ namespace ai
 
         // dmn-r10: which movement source this action's moves are (the stand-leash policy's row). PointMove unless an action names it.
         StandLeashSource leashSource = StandLeashSource::PointMove;
+        // The player-issued attack target this action's movement serves (empty: none). Only the reach/chase of that unit sets it.
+        ObjectGuid leashOrderedTarget;
         // The source for the length of a scope: an action names what it is doing before its moves, and the name is put back after.
         struct LeashSourceScope
         {
@@ -137,6 +148,20 @@ namespace ai
         private:
             MovementAction& action;
             StandLeashSource previous;
+        };
+        // The ordered target for the length of a scope: the moves inside serve that unit, and the stand leash lets them through.
+        struct LeashOrderScope
+        {
+            LeashOrderScope(MovementAction& a, ObjectGuid const& target) : action(a), previous(a.leashOrderedTarget)
+            {
+                a.leashOrderedTarget = target;
+            }
+            ~LeashOrderScope() { action.leashOrderedTarget = previous; }
+            LeashOrderScope(LeashOrderScope const&) = delete;
+            LeashOrderScope& operator=(LeashOrderScope const&) = delete;
+        private:
+            MovementAction& action;
+            ObjectGuid previous;
         };
 
         // The FAILED line's detail: the move's fail reason, the bot's water state

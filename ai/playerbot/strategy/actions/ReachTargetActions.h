@@ -482,6 +482,11 @@ namespace ai
                     ai->TellPlayerNoFacing(GetMaster(), out);
                 }
 
+                // Player control first: a reach for the bot's player-issued attack target carries that identity into its moves,
+                // so the stand-pull leash lets the walk and chase through while the party's own reaches keep it.
+                ObjectGuid const orderedTarget = !isFriend && StandPullPlayerOrdered(ai, target->GetGUID()) ? target->GetGUID() : ObjectGuid();
+                LeashOrderScope const leashOrderScope(*this, orderedTarget);
+
                 // Inside a dungeon a bot on a navmesh island (a raised dais the
                 // mesh does not link to the floor) has only a partial path that
                 // ends at its feet: the chase stands still and the walk below

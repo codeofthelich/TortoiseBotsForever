@@ -3742,7 +3742,7 @@ struct Run
     std::uint32_t standLeashFightMs = 0;
     bool standLeashFought = false;
     std::uint32_t standLeashWaitMs = 0;
-    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp, capped at the give-up; it runs past the release too, so damage since it answers the give-up (the leash's giveUpMs)
+    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit lost hp, capped at the give-up; it runs at the stand too and past the release, answering the stall read and the give-up (the leash's giveUpMs)
     bool standLeashReleased = false;      // the tank's hold is released (ai::kStandPullTankGiveUpMs of that)
     bool standLeashArrived = false;       // dmn-r10: a unit of the pulled pack came within ai::kStandPullChaseYd of the stand (StandLeashAwayTick); ends the leash's pull window
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
@@ -17439,9 +17439,11 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
 }
 
 // The tank's give-up (lead 12-06, after dme-10b): its hold at the stand (ai::StandPullTankReach) waits for the pulled units to
-// come. When no engaged hostile came within ai::kStandPullChaseYd of the stand for ai::kStandPullTankGiveUpMs in a row, and the
-// engaged units lost no hp in that time (the party hit nothing), the hold is released and the tank goes to the unit; a unit
-// that comes within the chase edge ends the release and starts the count over. The counter never runs with nothing engaged.
+// come. Once the engaged units lost no hp for ai::kStandPullTankGiveUpMs in a row (the party hit nothing), a unit outside the chase
+// edge releases the hold and the tank goes to it. A unit coming within the edge ends the release and starts the count over, and a
+// hurt unit there is progress. A unit at the stand that nobody hurts is no progress either (an idle pack can hold the tank off it),
+// so the clock keeps running there, but the release stays off for units inside the edge: only its clock answers the stall read and
+// the members' leash is not suspended. The counter never runs with nothing engaged.
 inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     float nearest = -1.0f;
@@ -17500,19 +17502,26 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
     r.standLeashHpKnown = any;
     if (!any)
         return;
-    if (nearest <= ai::kStandPullChaseYd)
+    bool const atEdge = nearest <= ai::kStandPullChaseYd;
+    if (atEdge)
     {
-        // The nearest unit within the edge resets the tank's give-up; it ends the party's window only with the whole pack settled (or, with
-        // no engaged unit listed, as before: the nearest hostile of any list).
-        r.standLeashAwayMs = 0;
-        r.standLeashReleased = false;
+        // A unit at the stand is no give-up while the party hurts it: that fight is progressing where the party stands, so it ends
+        // the release and starts the count over. With nothing hurt it is no progress either: an idle pack can hold the tank off a
+        // unit inside the edge as it does one farther out, so the give-up's clock keeps running for the stall read
+        // (ai::StandPullHoldStallsPull), but the release stays off for a unit inside the edge (any release from the count before it
+        // ends here and the count starts over, and the release never fires the members' suspension). It ends the party's window only
+        // with the whole pack settled (or, with no engaged unit listed, as before: the nearest hostile of any list).
+        if (hurt || r.standLeashReleased)
+        {
+            r.standLeashAwayMs = 0;
+            r.standLeashReleased = false;
+        }
         if (f.engagedRead && (!haveEngaged || allSettled)) // Codex r17: a partial combat read is "unknown": keep waiting (the 20 s cap still ends it)
             r.standLeashArrived = true; // dmn-r10: the pulled pack is at the stand: the leash's pull window is over (latched for the fight)
-        return;
     }
     // dmn-r11 (Opus F3): a pack that stopped short of the edge (casters at their range, terrain) is at the stand too: the window ends
     // when every engaged unit is settled, so the join delay and the tank's reach do not wait out the 20 s cap for units that will not come.
-    if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)
+    else if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)
         r.standLeashArrived = true; // the tank's own give-up below (20 s) is a separate clock and still runs
     // The clock does not stop at the release: damage since it answers the release (the tank walked out to a unit it now hits, a ranged
     // member's casts), so a stalled hold is only reported while nothing has been hurt for the give-up's own time
@@ -17523,15 +17532,15 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
         return;
     }
     r.standLeashAwayMs = std::min(r.standLeashAwayMs + dt, ai::kStandPullTankGiveUpMs);
-    if (r.standLeashReleased)
+    if (r.standLeashReleased || atEdge)
         return;
     if (r.standLeashAwayMs >= ai::kStandPullTankGiveUpMs)
     {
         r.standLeashReleased = true;
         Run::EventNote event;
         event.name = "stand-pull-hold-released";
-        event.why = "stand-pull hold released: " + std::to_string(nearestEntry) + " stayed away " +
-            std::to_string(ai::kStandPullTankGiveUpMs / 1000) + " s";
+        event.why = "stand-pull hold released after " + std::to_string(ai::kStandPullTankGiveUpMs / 1000) +
+            " s without damage (nearest " + std::to_string(nearestEntry) + ")";
         r.runEvents.push_back(event);
     }
 }

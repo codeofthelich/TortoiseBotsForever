@@ -58,6 +58,7 @@
 #include "playerbot/BossTacticsStand.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/PullAggroEstimatePolicy.h"
 #include "playerbot/strategy/Event.h"
 #include "playerbot/strategy/actions/LootRollAction.h"
 #include "playerbot/policy/gear/BetweenRunsVendorPolicy.h"
@@ -120,6 +121,7 @@ struct PendingStandPullHoldNote
 {
     ObjectGuid tank;
     ObjectGuid target;
+    ObjectGuid blocker;
 };
 
 std::mutex& StandPullHoldNoteMutex()
@@ -2073,11 +2075,33 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
     return false;
 }
 
+// The idle unit a queued hold named, read again on the tick that decides the report: still in the world, alive, hostile to the
+// tank, aggressive, not neutral to all, and idle (no victim, out of combat, not evading: the bot read's own test), with its waking
+// range still reaching the unit (the bot read's margin is the tank's melee reach). A patrol that walked off the unit's spot no
+// longer covers it and the tank is free to reach the unit: the pause would wait for a pack that is not there.
+bool StandPullBlockerStill(Player* tank, ObjectGuid const& blockerGuid, Unit* target)
+{
+    if (!tank || blockerGuid.IsEmpty() || !target)
+        return false;
+    Unit* const unit = ObjectAccessor::GetUnit(*tank, blockerGuid);
+    Creature* const creature = unit && unit->IsInWorld() ? unit->ToCreature() : nullptr;
+    if (!creature || !creature->IsAlive())
+        return false;
+    bool const qualifies = tank->IsHostileTo(creature) && creature->HasReactState(REACT_AGGRESSIVE) &&
+        !creature->IsNeutralToAll() &&
+        ai::StandLeashUnitIsIdle(creature->GetVictim() != nullptr, creature->IsInCombat(), false, creature->IsInEvadeMode());
+    float const wake = ai::AggroWakeRangeYd(creature->GetAttackDistance(tank), creature->m_CombatDistance,
+        creature->GetCombatReach(), tank->GetCombatReach());
+    float const fromBlocker = ai::StandPullLeashDistance(target->GetPositionX(), target->GetPositionY(),
+        target->GetPositionZ(), creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ());
+    return ai::StandPullHoldPackStill(qualifies, fromBlocker, wake, tank->GetMeleeRange(target));
+}
+
 // The tank's reach queued a stand-hold stall between ticks (NoteStandPullHold); this reads it on the run's own tick, after the
 // policy refreshed the leash's clocks with the tick's own damage and engaged units. A report decides nothing unless it still
-// describes this fight: the hold stood and is released (a unit that came within the chase edge, or damage since, resets the leash's
-// give-up), the step and its pass are the ones it was queued for, the party is in the fight, and the unit is alive, still past the
-// chase edge and still outside the tank's own reach. Its distance is read now, not carried: that is the pause's number.
+// describes this fight: the hold stood and is released (damage since resets the leash's give-up), the step and its pass are the
+// ones it was queued for, the party is in the fight, the idle unit that held the walk still stands by the unit, and the unit is
+// alive and outside the tank's own melee reach. Its distance is read now, not carried: that is the pause's number.
 bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)
 {
     RunRec::StandHoldStallReport const report = rec.standHoldStall;
@@ -2101,11 +2125,12 @@ bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)
     Player* const tank = report.tank == lead->GetGUID() ? lead : ObjectAccessor::GetPlayer(*lead, report.tank);
     if (!tank || !tank->IsInWorld() || !tank->IsAlive())
         return false;
+    // The blocker is read again, not carried: a patrol that walked off the unit's spot no longer holds the tank's walk.
+    if (!StandPullBlockerStill(tank, report.blocker, target))
+        return false;
     float const fromStand = ai::StandPullLeashDistance(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
         leash.x, leash.y, leash.z);
-    float const fromTank = ai::StandPullLeashDistance(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
-        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
-    if (!ai::StandPullHoldStallStill(leash, true, fromStand, fromTank, sPlayerbotAIConfig.meleeDistance))
+    if (!ai::StandPullHoldStallStill(leash, true, tank->IsWithinMeleeRange(target), true))
         return false;
     DungeonRun::Pause(run, "held: target stands by an idle pack (" + std::to_string(static_cast<int>(fromStand + 0.5f)) +
         " yd off the stand). Pull it away from the pack, then .bot run resume");
@@ -3040,6 +3065,7 @@ void DrainStandPullHoldNotes()
             rec->standHoldStall.read = true;
             rec->standHoldStall.tank = note.tank;
             rec->standHoldStall.target = note.target;
+            rec->standHoldStall.blocker = note.blocker;
             rec->standHoldStall.step = rec->run.step;
             rec->standHoldStall.stepPass = rec->run.stepPass;
             break;
@@ -4434,7 +4460,7 @@ void NoteInterrupt(Player* caster, uint32 spellId, uint32 targetEntry, int rank)
     notes.push_back(note);
 }
 
-void NoteStandPullHold(Player* tank, Unit* target)
+void NoteStandPullHold(Player* tank, Unit* target, ObjectGuid const& blocker)
 {
     if (!tank || !target)
         return;
@@ -4447,6 +4473,7 @@ void NoteStandPullHold(Player* tank, Unit* target)
     PendingStandPullHoldNote note;
     note.tank = tank->GetGUID();
     note.target = target->GetGUID();
+    note.blocker = blocker;
     notes.push_back(note);
 }
 }
