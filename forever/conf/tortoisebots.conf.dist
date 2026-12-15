@@ -1168,7 +1168,7 @@ TortoiseBots.Run.RestCapExtend = 1
 #
 #    TortoiseBots.Run.PatrolWaitSec
 #        Description: How long a pull step waits for a hostile patrol of its entries that stands outside its radius, in
-#                     seconds (5-600). A shorter timeout_s on the row still caps it, and so does the PatrolWaitCapSec
+#                     seconds (5-600). A shorter authored timeout_s on the row still caps it, and so does the PatrolWaitCapSec
 #                     ceiling. Re-read by .reload config; a running run uses the new value on its next tick.
 #        Default:     60
 #
@@ -1187,9 +1187,9 @@ TortoiseBots.Run.PatrolLapSec = 90
 
 #
 #    TortoiseBots.Run.PatrolWaitCapSec
-#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait or stand pull holds past it,
-#                     and at it every wait there is expired. Re-read by .reload config; a running run uses the new value on
-#                     its next tick.
+#        Description: The hard ceiling of a patrol wait, in seconds (60-3600): no lap wait, stand pull or patroller hold
+#                     goes past it, and at it every wait there is expired. Re-read by .reload config; a running run uses the
+#                     new value on its next tick, a lower value ends a wait that is already running.
 #        Default:     1800
 #
 
