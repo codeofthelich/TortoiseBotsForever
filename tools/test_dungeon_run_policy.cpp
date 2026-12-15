@@ -78022,6 +78022,50 @@ static void TestLootAheadAndDecayedPause()
         active(held);
         std::string heldOrder;
         CHECK(!LootAheadTick(held, g, heldOrder) && heldOrder.empty() && !held.lootAhead.active);
+        // The task's ERR answer on the loot rules retries the next untried bot and keeps the corpse mark; once every
+        // bot is refused the mark is dropped and the run goes on.
+        Run reply = Start(&packPlan);
+        active(reply);
+        std::string first;
+        CHECK(LootAheadTick(reply, g, first));
+        CHECK(first == "loot " + GuidArg(101) + " Stabby 11885");
+        Facts refused = g;
+        refused.lootAheadReply = 2;
+        refused.lootAheadText = kFfaRights;
+        std::string none;
+        CHECK(LootAheadTick(reply, refused, none) && none.empty());
+        CHECK(reply.lootAhead.active && !reply.lootAhead.ordered && reply.corpses.count(9956));
+        CHECK(reply.note.find("asking the next bot") != std::string::npos);
+        std::string second;
+        CHECK(LootAheadTick(reply, g, second));
+        CHECK(second == "loot " + GuidArg(101) + " Tanky 11885");
+        CHECK(LootAheadTick(reply, refused, none) && none.empty());
+        CHECK(reply.lootAhead.active && !reply.lootAhead.ordered && reply.corpses.count(9956));
+        std::string third;
+        CHECK(LootAheadTick(reply, g, third));
+        CHECK(third == "loot " + GuidArg(101) + " Healy 11885");
+        CHECK(!LootAheadTick(reply, refused, none) && none.empty());
+        CHECK(reply.state == State::Running && !reply.lootAhead.active && !reply.lootAhead.ordered && !reply.corpses.count(9956));
+        CHECK(reply.note.find("the run goes on") != std::string::npos);
+        // A human party member is never asked for the corpse, even when the turn or the carrier fallback names him.
+        Run human = Start(&packPlan);
+        active(human);
+        Facts hp = g;
+        PlayerFact hyp;
+        hyp.name = "Hypeer";
+        hp.players = { hyp };
+        hp.members = { Mem("Hypeer", 3), Mem("Tanky", 0) };
+        hp.lootAheadTurn = "Hypeer";
+        hp.lootAheadCarrier = "Hypeer";
+        std::string humanOrder;
+        CHECK(LootAheadTick(human, hp, humanOrder));
+        CHECK(humanOrder == "loot " + GuidArg(101) + " Tanky 11885");
+        CHECK(human.lootAhead.bot == "Tanky");
+        CHECK(NextLootAheadBot(human, hp).empty());
+        Facts carrierHuman = hp;
+        carrierHuman.members.clear();
+        carrierHuman.lootAheadTurn.clear();
+        CHECK(NextLootAheadBot(human, carrierHuman).empty());
     }
     // An emptied-but-existing body is not a gone body; the gone answers still are.
     CHECK(LootBodyGoneText("invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point."));

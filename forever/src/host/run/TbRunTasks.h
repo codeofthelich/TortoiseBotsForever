@@ -60,9 +60,11 @@ OrderAnswer SetLootMethod(RunRec& rec, Player* lead, std::vector<Player*> const&
 OrderAnswer SetLootMethodForParty(Player* lead, Player* caller, std::vector<Player*> const& bots, TaskOrder const& order);
 
 // Restores the group's loot method and threshold saved by the policy's free-for-all detour (Run::lootFfaLive,
-// Run::lootRestore, Run::lootRestoreThreshold). Called by the host when the run pauses, stops or ends. True when the
-// restore was carried out and the saved state cleared; false when no restore was owed or the group refused it.
-bool RestoreLootMethod(RunRec& rec);
+// Run::lootRestore, Run::lootRestoreThreshold), only while the group still runs free-for-all: a method changed since
+// is never overwritten, the saved state is dropped instead. Called by the host when the run pauses, stops or ends;
+// nowMs throttles the refused-restore log. True when the restore was carried out; false when no restore was owed,
+// the group had moved on, or the group refused it.
+bool RestoreLootMethod(RunRec& rec, uint32 nowMs);
 
 // Called once per world tick from run::Update: looks at every running task every kTaskTickMs (never while none runs).
 void Update(uint32 diffMs);

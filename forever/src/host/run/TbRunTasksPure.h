@@ -317,6 +317,20 @@ inline int PolicyLootMethod(uint32_t coreMethod)
     }
 }
 
+// The free-for-all detour's saved method is put back only while the group still runs free-for-all: a method a
+// player chose since (or one already put back) is never overwritten, the saved state is dropped instead.
+inline bool LootRestoreStillFfa(int coreMethod)
+{
+    return PolicyLootMethod(static_cast<uint32_t>(coreMethod)) == RC::kLootFfa;
+}
+
+// A refused restore is retried on paused ticks; its log line is throttled to the first refusal and then one per interval.
+constexpr uint32_t kLootRestoreRefusedLogMs = 30000;
+inline bool LootRestoreLogDue(uint32_t nowMs, uint32_t lastMs)
+{
+    return lastMs == 0 || static_cast<uint32_t>(nowMs - lastMs) >= kLootRestoreRefusedLogMs;
+}
+
 // The loot method a run may go on with (packages C9 and O9): group loot and need-before-greed, at the start and for the whole run (the table both gates
 // read, TbRollMethodsPure.h). Others are named, so the supervisor can set it back. A method changed under a running run leaves a chest or corpse to rules
 // the policy does not know (rolls it cannot vote, items to chance), so the run pauses and no loot or object act starts until it is group loot or

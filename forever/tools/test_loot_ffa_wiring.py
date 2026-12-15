@@ -61,9 +61,18 @@ class LootFfaWiring(unittest.TestCase):
         self.assertIn("SetLootMethodForParty(leader ? leader : commander, commander, bots, parsed.task)", TASKS)
         self.assertIn("rec.run.lootFfaLive = false;", TASKS)
         self.assertIn("run.state == State::Paused && run.lootFfaLive", RUNCPP)
-        self.assertGreaterEqual(RUNCPP.count("tasks::RestoreLootMethod(rec);"), 3)
+        self.assertGreaterEqual(RUNCPP.count("tasks::RestoreLootMethod(rec, nowMs);"), 3)
         self.assertEqual(RUNCPP.count("stale && stale->run.lootFfaLive"), 2)
-        self.assertIn("tasks::RestoreLootMethod(*stale);", RUNCPP)
+        self.assertIn("tasks::RestoreLootMethod(*stale, nowMs);", RUNCPP)
+
+    def test_restore_never_overwrites_a_method_changed_since_the_detour_and_throttles_refusals(self):
+        self.assertIn("LootRestoreStillFfa(int(group->GetLootMethod()))", TASKS)
+        self.assertIn("LootRestoreLogDue(clock, rec.lootRestoreRefusedLogMs)", TASKS)
+        start = TASKS.index("bool RestoreLootMethod(RunRec& rec, uint32 nowMs)")
+        end = TASKS.index("// ====", start)
+        body = TASKS[start:end]
+        self.assertLess(body.index("LootRestoreStillFfa"), body.index("SetLootMethodForParty"))
+        self.assertIn("rec.run.lootFfaLive = false;", body)
 
 
 if __name__ == "__main__":

@@ -105,6 +105,13 @@ static void TestMethod()
     CHECK(tk::PolicyLootMethod(0) == RC::kLootFfa && tk::PolicyLootMethod(1) == RC::kLootRoundRobin && tk::PolicyLootMethod(2) == RC::kLootMaster);
     CHECK(tk::PolicyLootMethod(3) == RC::kLootGroup && tk::PolicyLootMethod(4) == RC::kLootNeedBeforeGreed);
     CHECK(tk::PolicyLootMethod(5) == -1 && tk::PolicyLootMethod(6) == -1 && tk::PolicyLootMethod(200) == -1);
+    // The detour's saved method is restored only while the group still runs free-for-all: a method a player chose since is never overwritten.
+    CHECK(tk::LootRestoreStillFfa(0));
+    CHECK(!tk::LootRestoreStillFfa(1) && !tk::LootRestoreStillFfa(2) && !tk::LootRestoreStillFfa(3) &&
+        !tk::LootRestoreStillFfa(4) && !tk::LootRestoreStillFfa(5) && !tk::LootRestoreStillFfa(200));
+    CHECK(tk::LootRestoreLogDue(1000, 0));
+    CHECK(!tk::LootRestoreLogDue(1000 + tk::kLootRestoreRefusedLogMs - 1, 1000));
+    CHECK(tk::LootRestoreLogDue(1000 + tk::kLootRestoreRefusedLogMs, 1000));
     std::string why;
     CHECK(tk::RunLootMethodOk(RC::kLootGroup, why));
     CHECK(tk::RunLootMethodOk(RC::kLootNeedBeforeGreed, why));

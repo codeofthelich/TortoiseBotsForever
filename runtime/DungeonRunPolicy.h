@@ -30500,22 +30500,33 @@ inline bool NoteLootAheadDeath(Run& r, const Facts& f, const OwnUnitFact& u)
 }
 
 // The bot the loot-ahead order goes to: the corpse's round-robin turn holder first, then each living party bot not asked
-// for this corpse yet; the lead/default carrier when the party is not in the facts. "" for none left.
+// for this corpse yet; the lead/default carrier when the party is not in the facts. A real player (Facts::players) is
+// never asked: a player-led run's human members stay out of the roster and the carrier fallback. "" for none left.
 inline std::string NextLootAheadBot(const Run& r, const Facts& f)
 {
     auto tried = [&](const std::string& name)
     {
         return std::find(r.lootAhead.tried.begin(), r.lootAhead.tried.end(), name) != r.lootAhead.tried.end();
     };
-    auto ok = [](const MemberFact& m) { return !m.name.empty() && !m.frozen && m.yd < 1000.0f; };
-    if (!f.lootAheadTurn.empty() && !tried(f.lootAheadTurn))
+    auto human = [&](const std::string& name)
+    {
+        for (const PlayerFact& p : f.players)
+            if (p.name == name)
+                return true;
+        return false;
+    };
+    auto ok = [&](const MemberFact& m)
+    {
+        return !m.name.empty() && !human(m.name) && !m.frozen && m.yd < 1000.0f;
+    };
+    if (!f.lootAheadTurn.empty() && !tried(f.lootAheadTurn) && !human(f.lootAheadTurn))
         for (const MemberFact& m : f.members)
             if (m.name == f.lootAheadTurn && ok(m))
                 return f.lootAheadTurn;
     for (const MemberFact& m : f.members)
         if (ok(m) && !tried(m.name))
             return m.name;
-    if (!f.lootAheadCarrier.empty() && !tried(f.lootAheadCarrier))
+    if (!f.lootAheadCarrier.empty() && !tried(f.lootAheadCarrier) && !human(f.lootAheadCarrier))
         return f.lootAheadCarrier;
     return std::string();
 }

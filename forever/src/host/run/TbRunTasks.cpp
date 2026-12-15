@@ -1589,10 +1589,19 @@ OrderAnswer SetLootMethod(RunRec& /*rec*/, Player* lead, std::vector<Player*> co
     return SetLootMethodForParty(lead, nullptr, bots, order);
 }
 
-bool RestoreLootMethod(RunRec& rec)
+bool RestoreLootMethod(RunRec& rec, uint32 nowMs)
 {
     if (!rec.run.lootFfaLive || rec.run.lootRestore <= 0)
         return false;
+    auto clearSaved = [&rec]()
+    {
+        rec.run.lootFfaLive = false;
+        rec.run.lootFfa = DungeonRun::LootFfa::Idle;
+        rec.run.lootRestore = -1;
+        rec.run.lootRestoreThreshold = 0;
+        rec.run.lootRestoreTries = 0;
+        rec.lootRestoreRefusedLogMs = 0;
+    };
     std::string const text = DungeonRun::LootRestoreOrder(rec.run);
     od::Parsed parsed;
     std::string code, message;
@@ -1608,6 +1617,12 @@ bool RestoreLootMethod(RunRec& rec)
     Group* group = holder ? holder->GetGroup() : nullptr;
     if (!group)
         return false;
+    if (!LootRestoreStillFfa(int(group->GetLootMethod())))
+    {
+        // The group's method changed since the detour (a player's choice, or one already put back): never overwrite it.
+        clearSaved();
+        return false;
+    }
     std::vector<Player*> bots;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
         if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
@@ -1616,16 +1631,17 @@ bool RestoreLootMethod(RunRec& rec)
     OrderAnswer const answer = SetLootMethodForParty(leader ? leader : commander, commander, bots, parsed.task);
     if (!answer.accepted)
     {
-        sLog.outString("TortoiseBots run: loot method restore \"%s\" for %s refused: %s", text.c_str(),
-            rec.leaderName.c_str(), answer.text.c_str());
+        uint32 const clock = nowMs ? nowMs : 1;
+        if (LootRestoreLogDue(clock, rec.lootRestoreRefusedLogMs))
+        {
+            rec.lootRestoreRefusedLogMs = clock;
+            sLog.outString("TortoiseBots run: loot method restore \"%s\" for %s refused: %s", text.c_str(),
+                rec.leaderName.c_str(), answer.text.c_str());
+        }
         return false;
     }
     sLog.outString("TortoiseBots run: loot method of %s restored (%s)", rec.leaderName.c_str(), text.c_str());
-    rec.run.lootFfaLive = false;
-    rec.run.lootFfa = DungeonRun::LootFfa::Idle;
-    rec.run.lootRestore = -1;
-    rec.run.lootRestoreThreshold = 0;
-    rec.run.lootRestoreTries = 0;
+    clearSaved();
     return true;
 }
 
