@@ -38654,7 +38654,7 @@ constexpr std::size_t kEngagedNoteMax = 6;
 
 // The name a combat-drop note gives one engaged unit: a possessed party member by its name and charmer entry
 // (UnitFact::charmedAllyName), every hostile by its entry.
-inline std::string UnitDropName(const UnitFact& u)
+TB_RUN_FN std::string UnitDropName(const UnitFact& u)
 {
     if (!u.charmedAllyName.empty())
         return "possessed by " + std::to_string(u.charmedByEntry) + ": " + u.charmedAllyName;
