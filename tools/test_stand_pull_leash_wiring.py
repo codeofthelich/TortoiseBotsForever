@@ -80,8 +80,8 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # #949 review H1: the run's give-up (tankReleased) and the members' suspension are fields of the leash the run builds
         # (StandLeashFor); the bridge hands the leash whole to every reader, never field by field (a copy of x/y/z/fightMs alone
         # left the release in the run: it logged `hold released` while the tank kept holding).
-        self.assertIn("l.tankReleased = r.standLeashReleased;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
-        self.assertIn("l.membersSuspended =", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
+        self.assertIn("l.tankReleased = r.standLeashReleased;", body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor("))
+        self.assertIn("l.membersSuspended =", body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor("))
         bridge = body(RUN, "bool StandLeashOfMember(")
         self.assertIn("out = leash;", bridge)
         self.assertNotRegex(bridge, r"fightMs\s*=")
@@ -159,7 +159,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("rec->chaseRowOwn.count(target->GetGUID())", fn)
         self.assertIn("DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, rowSurvivor,", fn)
         self.assertIn("DungeonRun::KeepChaseOwnSpawns(rec.run, f);", FACTS)
-        store = body(RUN_POLICY, "inline void KeepChaseOwnSpawns(", "\n}\n")
+        store = body(RUN_POLICY, "TB_RUN_FN void KeepChaseOwnSpawns(", "\n}\n")
         self.assertIn("r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);", store)
         self.assertIn("r.standChaseOwnFormations = std::move(f.standPullOwnFormations);", store)
         self.assertIn("r.standChaseOwnStep = r.step;", store)
@@ -198,13 +198,13 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # would refuse the tank the approach to the row's ordered pull: it is off until the party is in the fight on this step.
         fn = body(FACTS, "bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* report)", "\n}\n")
         self.assertIn("DungeonRun::KeepChaseFightStarted(rec.run, f);", fn)
-        keep = body(RUN_POLICY, "inline void KeepChaseFightStarted(", "\n}\n")
+        keep = body(RUN_POLICY, "TB_RUN_FN void KeepChaseFightStarted(", "\n}\n")
         self.assertIn("if (f.anyInCombat)", keep)
         self.assertIn("r.standChaseFightStep = r.step;", keep)
-        veto = body(RUN_POLICY, "inline ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
+        veto = body(RUN_POLICY, "TB_RUN_FN ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
         self.assertIn("r.standChaseFightStep != r.step", veto)
         self.assertNotIn("standLeashFought", veto)  # the marker outlives the leash it armed the veto with
-        reset = body(RUN_POLICY, "inline void ResetStep(", "\n}\n")
+        reset = body(RUN_POLICY, "TB_RUN_FN void ResetStep(", "\n}\n")
         self.assertIn("r.standChaseFightStep = static_cast<std::size_t>(-1);", reset)
 
     def test_sight_helper_uses_the_compat_line_of_sight(self):
@@ -261,6 +261,16 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertIn("std::uint32_t const leadMs = ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN));", sensor)
         self.assertIn("armed, armingLeftMs, leadMs))", sensor)
         self.assertIn("InsideAoeHazard(circle,", sensor)
+
+    def test_the_avoid_trigger_scan_passes_an_owned_ring_and_keeps_looking(self):
+        # Codex r2: a creature keep-out ring a stand pull's leash owns is passed over, not returned as the hazard, so a mine or a
+        # spin further down the list still moves the member. The order rule is the pure predicate the plan tests pin in both orders.
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        sensor = body(move, "bool AvoidAoeAction::AvoidTriggerNpc(", "\n}\n")
+        # The cheap flags come first: the leash read runs only for a member in the fight that is not the tank.
+        owned = sensor.index("bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot)")
+        self.assertIn("continue;", sensor[owned:sensor.index("keepoutSource = guid;", owned)])
+        self.assertLess(owned, sensor.index("keepoutSource = guid;"))  # passed over, never returned as the hazard
 
     def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):
         # Codex review of #1083: a melee bot that stepped out must not be chased back into the ring.
@@ -545,7 +555,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_the_run_latches_the_arrival_and_resets_it_with_the_leash(self):
         self.assertIn("r.standLeashArrived = true;", RUN_POLICY)
         self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 4)  # ResetStep, ArmStandLeash x2, StandLeashTick drop
-        fn = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(const Run& r)")
+        fn = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("l.packArrived = r.standLeashArrived;", fn)
         away = body(RUN_POLICY, "inline void StandLeashAwayTick(")
         self.assertIn("if (nearest <= ai::kStandPullChaseYd)", away)
@@ -872,7 +882,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_emergency_release_frees_only_the_tank(self):
         # Maraudon orange step 286: members keep the stand-edge leash when the tank hold is lifted by an emergency.
-        leash = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(const Run& r)")
+        leash = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;", leash)
         self.assertIn("routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
         self.assertIn("bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;", leash)
@@ -942,7 +952,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("StandHoldTargetPoint(r, f, *st, hx, hy, hz);", hold)
         self.assertIn("r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);", hold)
         self.assertIn("if (holdAway <= kHoldReturnYd)", hold)
-        pick = body(RUN_POLICY, "inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)")
+        pick = body(RUN_POLICY, "inline bool StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)")
         self.assertIn("ai::FindCreatureAuraKeepout(r.plan->map, u.entry)", pick)
         self.assertIn("ai::StandHoldInterceptPoint(", pick)
         self.assertIn("r.standHoldInterceptOn = true;", pick)
@@ -956,7 +966,8 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # every leash ring check goes through it (the reach verdict, the destination's end point, the point substituted for it)
         self.assertEqual(glue.count("ai::StandLeashEndRinged(ai,"), 3)
         step = body(glue, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)")
-        self.assertIn("PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot)", step)
+        self.assertIn("StandLeashFacts(ai, bot, ai::StandLeashSource::PointMove, leash, facts)", step)
+        self.assertIn("StandLeashIdlePacksOf(ai, bot, idle)", step)
         self.assertIn("StandLeashRingStepOutPoint(", step)
         orders = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
         sup = body(orders, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
@@ -978,18 +989,32 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertNotIn("ai::StandLeashEndRinged(ai, wx, wy, wz)", tether)
 
     def test_the_ring_step_out_point_needs_the_mesh_and_sight(self):
-        # The step-out pushes answer a 2D point; the member walks to it, so it must stand on the loaded mesh, on a floor near its own
-        # height, and in its sight. None: it holds where it stands, and the attempt has taken the step clock slot.
+        # The step-out pushes answer a 2D point; the member walks to it, so every candidate the search would take must stand on the
+        # loaded mesh, on a floor near its own height, and in its sight. The search is handed the member's read and asks it of each
+        # heading, so a point that fails is passed over for another instead of leaving the member in the aura.
         step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
         self.assertIn("point.isMmapLoaded(bot->GetInstanceId())", step)
         self.assertIn("std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd", step)
         self.assertIn("IsInLineOfSightCompat(bot->GetMap()", step)
-        self.assertIn("wz = groundZ;", step)                            # the walk goes to the floor the check found
-        # The clock is stamped before the point search and its probes: a blind or unlandable point costs one attempt per slot,
-        # never one sight ray per engine tick.
-        self.assertLess(step.index("lastStep[key] = now;"), step.index("StandLeashRingStepOutPoint("))
-        self.assertLess(step.index("lastStep[key] = now;"), step.index("groundZ"))
-        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 2)
+        self.assertIn("z = groundZ;", step)                              # the read reports the floor it found
+        self.assertIn("units, idle, walkable, ox, oy, outZ)", step)
+        self.assertIn("wz = outZ;", step)                                # the walk goes to the floor the read found
+        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 3)
+        take = body(POLICY, "inline bool StandLeashRingStepOutPoint(", "\n    }\n")
+        self.assertIn("return walk(px, py, pz);", take)                  # the read is the last test of every candidate
+        self.assertIn("if (!takeable(qx, qy, qz))", take)                # ... and it is asked on every heading
+        self.assertIn("takeable(px, py, pz)", take)                      # ... not only on the pushed-out point
+
+    def test_the_ring_step_out_search_is_throttled_before_it_runs(self):
+        # The search can make 16 headings x 40 steps of mmap-height and line-of-sight reads; with no walkable landing a member would
+        # run it every tick. The step clock is read and stamped before the search, so an attempt (found or not) is made at most once
+        # per kStandPullWalkBackMs.
+        step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
+        search = step.index("StandLeashRingStepOutPoint(")
+        self.assertLess(step.index("now - last->second < kStandPullWalkBackMs"), search)
+        self.assertLess(step.index("lastStep[key] = now;"), search)      # every attempt stamps, not only a found point
+        self.assertLess(search, step.index("wx = ox;"))
+        self.assertEqual(step.count("lastStep[key] = now;"), 1)
 
     def test_guarded_follow_walks_to_the_formation_slot(self):
         # The native follow is refused while a pack sits on its line; the walk that takes its place went to the point on the member's

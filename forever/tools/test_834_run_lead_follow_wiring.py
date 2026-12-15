@@ -142,8 +142,8 @@ class RunLeadFollow(unittest.TestCase):
         self.assertIn("PauseWith(rec, \"lead-off-map\")", block)
         policy = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
         self.assertIn("inline bool PauseGoesOnByItself(", policy)
-        self.assertIn("inline bool RenamePauseToLeadOffMap(", policy)
-        rename = func(policy, "inline bool RenamePauseToLeadOffMap(")
+        self.assertIn("TB_RUN_FN bool RenamePauseToLeadOffMap(", policy)
+        rename = func(policy, "TB_RUN_FN bool RenamePauseToLeadOffMap(")
         self.assertIn("PauseGoesOnByItself(r)", rename)
         self.assertIn("LeadStandsOffPlanMap(", rename)
         self.assertIn("PauseLeadOffMap(r, planMap)", rename)
@@ -152,9 +152,9 @@ class RunLeadFollow(unittest.TestCase):
         self.assertIn("leadOffMapPaused = false; // PauseLeadOffMap sets it after", policy)
         # A door hold renamed to the off-map name keeps its own resume condition, so the lead's return does not resume
         # a run still at a closed door.
-        lead_pause = func(policy, "inline void PauseLeadOffMap(")
+        lead_pause = func(policy, "TB_RUN_FN void PauseLeadOffMap(")
         self.assertIn("r.doorPaused = true;", lead_pause)
-        lead_back = func(policy, "inline bool LeadBackWhilePaused(")
+        lead_back = func(policy, "TB_RUN_FN bool LeadBackWhilePaused(")
         self.assertIn("if (r.doorPaused)", lead_back)
 
 

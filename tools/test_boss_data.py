@@ -954,16 +954,16 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        self.assertEqual(len(doc["bosses"]), 403)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
 
 
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        self.assertEqual(len(doc["bosses"]), 403)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
 
 
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        self.assertEqual(len(doc["bosses"]), 403)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
 
     def test_committed_anchored_timers(self):
         rows = boss_data.read_rows(boss_data.DEFAULT_CSV)
@@ -1382,8 +1382,8 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names, extra_maps=TRASH_MAPS)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 397)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
+        self.assertEqual(len(doc["bosses"]), 403)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
 
 
     def test_every_panel_name_is_present(self):
@@ -2421,6 +2421,18 @@ EXPECTED_SOURCE_PROBLEMS = {
     # Jeklik's self Great Heal is cast on himself but applies no aura: the
     # `self` flag overstates it. Pre-existing ZG data.
     ("self-no-aura", 23954): "Jeklik Great Heal heals himself, no aura",
+    # Krol'dok Stronghold's spells are ForeverCore custom entries (added by the
+    # core's own sql/custom/world): the Turtle core's spell_template has no row
+    # for any of them.
+    ("ability-missing", 1280011): "Krol'dok Zarmok Rending Whirl, a Forever core spell",
+    ("ability-missing", 1280259): "Krol'dok Nar'gurk Convert, a Forever core spell",
+    ("ability-missing", 1280356): "Krol'dok Nar'gurk Shadow Bolt Volley, a Forever core spell",
+    ("ability-missing", 1282076): "Krol'dok Ashka Command: Kill!, a Forever core spell",
+    ("ability-missing", 1282386): "Krol'dok Mugg's Fury, a Forever core spell",
+    ("ability-missing", 1282393): "Krol'dok Mugg Set of Maces, a Forever core spell",
+    ("ability-missing", 1282394): "Krol'dok Mugg Set of Mauls, a Forever core spell",
+    ("ability-missing", 1282397): "Krol'dok Mugg Crushing Slam, a Forever core spell",
+    ("ability-missing", 1284435): "Krol'dok Mugg Enrage, a Forever core spell",
 }
 
 

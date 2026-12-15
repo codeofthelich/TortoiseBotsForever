@@ -116,7 +116,9 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("if (slot.answeredMs && !OriginStillHolds(bot, slot.origin, slot.requestedMs, nowMs))", need)
         collect = need[need.index("case ProbeStep::Collect:"):need.index("case ProbeStep::Launch:")]
         self.assertIn("bool const held = OriginStillHolds(bot, origin, requestedMs, nowMs);", collect)
-        self.assertIn("slot.answeredMs = held && !ReaskAfterAreaFill(answer, areaKeysRead) ? nowMs : 0;", collect)
+        self.assertIn("bool const answerKept = CollectedResultKept(held, ReaskAfterAreaFill(answer, areaKeysRead));", collect)
+        self.assertIn("slot.answeredMs = answerKept ? nowMs : 0;", collect)
+        self.assertIn("slot.retryAfterMs = answerKept ? 0 : nowMs + kGatherSearchBackoffMs;", collect)
         self.assertIn("SweepGatherProbes(nowMs);", need)
         self.assertIn("long long const nowMs = SteadyMs();", need)
         origin = function(HOST, "GatherProbeOrigin OriginOf(Player const* bot)")
@@ -213,7 +215,7 @@ class TravelGatherWiring(unittest.TestCase):
         order = order[:order.index("\n}\n")]
         self.assertLess(order.index("parked() || empty()"), order.index("seen()"))
         self.assertIn("bool const collectAllowed = done && TakeCollectSlot(GatherCollectWindow(), nowMs);", need)
-        self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed))", need)
+        self.assertIn("GatherProbesInFlight().load(), kGatherProbeBudget, collectAllowed, backoffActive))", need)
         self.assertNotIn("kGatherCollectPointBudget", PLAN)   # no fixed prefix (review of a024157fd)
         self.assertIn("constexpr uint32_t kGatherCollectsPerWindow = 4;", PLAN)
 

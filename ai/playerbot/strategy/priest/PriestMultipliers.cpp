@@ -9,9 +9,11 @@ using namespace ai;
 
 namespace
 {
-    // Heal ranks 2-4 (levels 22, 28, 34); rank 1 alone means the bot never
-    // outgrew Lesser Heal, so it does not arm the suppression.
-    constexpr uint32 kHealRank2Plus[] = {2055, 6063, 6064};
+    // Every Heal rank (rank 1 at level 16: 2054, then 2055/6063/6064):
+    // the proper Heal line is preferred over Lesser Heal as soon as any
+    // rank is known and the cheapest known rank is affordable. Lesser Heal
+    // stays the fallback when Heal is not known or cannot be paid.
+    constexpr uint32 kHealRanks[] = {2054, 2055, 6063, 6064};
 
     // The cheapest rank of the Heal line the bot knows, priced by the same
     // core calculation the cast check charges. The Heal action now cuts its
@@ -53,10 +55,10 @@ bool ai::PriestShouldSuppressLesserHeal(PlayerbotAI* ai)
     Player* bot = ai->GetBot();
     if (!bot)
         return false;
-    bool knowsRank2Plus = false;
-    for (uint32 spellId : kHealRank2Plus)
-        knowsRank2Plus = knowsRank2Plus || bot->HasSpell(spellId);
-    if (!knowsRank2Plus)
+    bool knowsHeal = false;
+    for (uint32 spellId : kHealRanks)
+        knowsHeal = knowsHeal || bot->HasSpell(spellId);
+    if (!knowsHeal)
         return false;
     // Price the cheapest Heal rank the bot knows, not the top rank "heal"
     // resolves to. The heal action cuts the line's rank ladder at the mana on

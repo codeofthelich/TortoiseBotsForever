@@ -107,11 +107,16 @@ class HolyPaladinHealBandWiringTest(unittest.TestCase):
             start = "class %s : public CastSelfHealAction" % cls
             self.assertIn(start, actions, cls)
 
-    def test_non_combat_medium_stays_flash_of_light(self):
-        noncombat = rows(method_body(STRATEGY, "HolyPaladinStrategy", "InitNonCombatTriggers"))
-        self.assertIn(("medium health", "flash of light", "ACTION_HIGH"), noncombat)
-        self.assertIn(("party member medium health", "flash of light on party",
-                       "ACTION_HIGH"), noncombat)
+    def test_non_combat_medium_prefers_holy_light_with_flash_fallback(self):
+        noncombat = ranked_actions(method_body(STRATEGY, "HolyPaladinStrategy", "InitNonCombatTriggers"))
+        for trigger, efficient, fallback in (
+                ("medium health", "holy light", "flash of light"),
+                ("party member medium health", "holy light on party", "flash of light on party")):
+            relevance = {action: value for t, action, value in noncombat if t == trigger}
+            self.assertIn(efficient, relevance, trigger)
+            self.assertIn(fallback, relevance, trigger)
+            self.assertEqual(relevance[efficient], ACTION_VALUE["ACTION_HIGH"], trigger)
+            self.assertEqual(relevance[fallback], ACTION_VALUE["ACTION_HIGH"] - 1, trigger)
 
     def test_holy_seal_row_needs_melee(self):
         combat = rows(method_body(STRATEGY, "HolyPaladinStrategy", "InitCombatTriggers"))

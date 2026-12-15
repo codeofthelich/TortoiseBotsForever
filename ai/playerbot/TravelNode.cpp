@@ -3455,6 +3455,9 @@ void TravelNodeMap::classifyTravelZoneNodes()
     for (uint32 zone : anchorZones)
         addZoneMap(zone);
 
+    // Held for the whole pass: GetArea below resolves the terrain per node (see TerrainHoldScope).
+    tbhost::travel::TerrainHoldScope terrains(std::vector<uint32>(maps.begin(), maps.end()));
+
     for (uint32 mapId : maps)
     {
         for (TravelNode* node : m_map_nodes[mapId])
@@ -3464,7 +3467,8 @@ void TravelNodeMap::classifyTravelZoneNodes()
                 continue;
 
             uint32 const zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
-            bool const excluded = isExcludedZoneNode(node);
+            bool const excluded = sPlayerbotAIConfig.IsExcludedZone(zoneId) ||
+                sPlayerbotAIConfig.IsExcludedZone(area->ID);
             node->setExcludedZone(excluded);
 
             bool const bridge = ai::travel_zone::Contains(bridgeZones, zoneId) ||

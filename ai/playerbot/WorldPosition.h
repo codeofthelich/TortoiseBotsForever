@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <vector>
 #include "playerbot/SteepSlopePolicy.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 #include "WeightedShufflePolicy.h"
 
 namespace G3D
@@ -265,7 +266,8 @@ namespace ai
         // The bot's `swim` parameter is not part of the core's height read; the bot walks on the map's vmap height.
         float getHeight(bool swim = false) const { return getMap(getFirstInstanceId()) ? TerrainHeight(getMap(getFirstInstanceId()), x, y, z, DEFAULT_HEIGHT_SEARCH) : z; }
         float GetHeight(bool swim = false) const { return getHeight(swim); }
-        float GetHeightInRange(float maxSearchDist = 4.0f) const { return getMap(getFirstInstanceId()) ? TerrainHeight(getMap(getFirstInstanceId()), x, y, z, maxSearchDist) : z; }
+        float GetHeightInRange(float maxSearchDist = 4.0f) const { return getMap(getFirstInstanceId()) ? BoundedTerrainHeight(getMap(getFirstInstanceId()), x, y, z, maxSearchDist) : z; }
+        bool ResolveFloorHeight(float refZ, float& outZ, float maxStepYd = ai::kFloorMaxStepYd) const { return getMap(getFirstInstanceId()) ? ResolveSameLevelFloorHeight(getMap(getFirstInstanceId()), x, y, refZ, outZ, maxStepYd) : false; }
 
         float currentHeight() const { return z - getHeight(); }
 
@@ -535,6 +537,9 @@ namespace ai
         static void EnsurePointDangerIndex();
         static std::once_flag s_pointDangerOnceFlag;
         static std::unordered_map<PointDangerCellKey, std::vector<PointDangerSpawn>, PointDangerCellKeyHash> s_pointDangerCells;
+    public:
+        // Floor at the caller's own level (FloorLevelPolicy.h): used by actions that hold a raw Map.
+        static bool ResolveSameLevelFloorHeight(Map* map, float x, float y, float refZ, float& outZ, float maxStepYd = ai::kFloorMaxStepYd);
     private:
         //The core reads behind the position helpers. Bodies: WorldPosition.cpp.
         static TerrainInfo const* TerrainOf(Map const* map, uint32 mapId);
@@ -542,6 +547,7 @@ namespace ai
         static bool TerrainUnderWater(TerrainInfo const* terrain, float x, float y, float z);
         static float TerrainWaterOrGroundLevel(TerrainInfo const* terrain, float x, float y, float z, float* ground = nullptr);
         static float TerrainHeight(Map* map, float x, float y, float z, float maxSearchDist);
+        static float BoundedTerrainHeight(Map* map, float x, float y, float z, float maxSearchDist);
         static bool MapLineOfSight(Map const* map, float x1, float y1, float z1, float x2, float y2, float z2);
         static bool MapLineOfSightHit(Map* map, float x1, float y1, float z1, float& x2, float& y2, float& z2);
         static uint32 FirstInstanceId(uint32 mapId);
