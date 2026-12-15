@@ -164,7 +164,7 @@ func TestApplyView3DCombatWithoutWindow(t *testing.T) {
 		Bots: []model.CommanderBot{{GUID: 11, Name: "Rogue"}}}}}
 	live := fakeLive{d: combat.LiveDelta{StartMs: 1000, FightMs: 4200, Summary: combat.FightSummary{Leg: "rethilgore"}}}
 	applyView3DCombat(&frame, view, live)
-	if frame.Fight == nil || frame.Fight.FightMS != 4200 || frame.Fight.Name != "rethilgore" {
+	if frame.Fight == nil || frame.Fight.FightMS != 4200 || frame.Fight.Name != "Rethilgore" {
 		t.Fatalf("fight = %+v", frame.Fight)
 	}
 }
