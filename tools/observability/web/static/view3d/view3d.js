@@ -325,7 +325,8 @@ bpGridPlane.position.y = -0.6;
 bpGridPlane.renderOrder = -2;
 bpGroup.add(bpGridPlane);
 
-const BP_EDGE_ICE = new THREE.Color(0x9bd3ff);
+const BP_EDGE_ICE = new THREE.Color(0x6eb8f0);
+const BP_EDGE_FAINT = new THREE.Color(0x274772);
 const BP_EDGE_GOLD = new THREE.Color(0xfbbf24);
 
 function clearNavTiles() {
@@ -504,7 +505,7 @@ function buildBlueprintScene(sc, edges) {
   const vert = Core.extractVerticalLevels(sc.tiles, 6);
   const levels = vert.levels.length ? vert.levels : [{ index: 0, minY: sc.low, maxY: sc.high, midY: (sc.low + sc.high) * 0.5 }];
 
-  // Group walkable triangles by vertical level cluster so upper floors fade independently above camera focus.
+  // Group walkable triangles by vertical level cluster. depthWrite=true with uniform opacity eliminates stacked moire.
   const levelVerts = levels.map(() => []);
   for (const t of sc.tiles) {
     if (t.missing || !t.vertices.length || !t.indices.length) continue;
@@ -530,36 +531,34 @@ function buildBlueprintScene(sc, edges) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(arr), 3));
     geo.computeVertexNormals();
-    const tint = Math.min(1, li / Math.max(1, levels.length - 1));
-    const colHex = new THREE.Color(0x5ea9ff).lerp(new THREE.Color(0x93d5ff), tint * 0.45);
     const mat = new THREE.MeshBasicMaterial({
-      color: colHex, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide,
+      color: 0x16396b, transparent: true, opacity: 0.42, depthWrite: true, side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.userData.midY = levels[li].midY;
-    mesh.userData.baseOpacity = 0.25;
     mesh.renderOrder = 0;
     state.bpLevels.push(mesh);
     bpGroup.add(mesh);
   }
 
-  // Boundary edges + short glassy blueprint walls (1.2 yd, 0.30 opacity) + bright top & bottom edge outlines
-  if (edges.length) {
-    const WALL_H_BP = 1.2;
-    const wPos = new Float32Array(edges.length * 18);
-    const ePos = new Float32Array(edges.length * 12);
-    const eCol = new Float32Array(edges.length * 12);
+  // Merge collinear wall boundaries and drop < 1.0 yd segments so Blueprint outlines read calmly.
+  const bpEdges = Core.mergeCollinearEdges(edges, 1.0);
+  if (bpEdges.length) {
+    const WALL_H_BP = 1.15;
+    // Spatial-vertical chunking (16 yd XZ x 4 yd Y) so walls render ONLY on the party's current floor +-4 yd.
+    const wChunks = new Map();
+    const ePos = new Float32Array(bpEdges.length * 12);
+    const eCol = new Float32Array(bpEdges.length * 12);
     const eMeta = [];
-    let wi = 0, ei = 0;
-    for (const e of edges) {
-      const y0Top = e.y0 + WALL_H_BP, y1Top = e.y1 + WALL_H_BP;
-      wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
-      wPos[wi++] = e.x1; wPos[wi++] = e.y1; wPos[wi++] = e.z1;
-      wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
-      wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
-      wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
-      wPos[wi++] = e.x0; wPos[wi++] = y0Top; wPos[wi++] = e.z0;
+    let ei = 0;
+    for (const e of bpEdges) {
+      const mx = (e.x0 + e.x1) * 0.5, my = (e.y0 + e.y1) * 0.5, mz = (e.z0 + e.z1) * 0.5;
+      const ck = Math.floor(mx / 16) + ":" + Math.floor(my / 4) + ":" + Math.floor(mz / 16);
+      let list = wChunks.get(ck);
+      if (!list) { list = []; wChunks.set(ck, list); }
+      list.push(e);
 
+      const y0Top = e.y0 + WALL_H_BP, y1Top = e.y1 + WALL_H_BP;
       ePos[ei] = e.x0; ePos[ei + 1] = e.y0 + 0.03; ePos[ei + 2] = e.z0;
       ePos[ei + 3] = e.x1; ePos[ei + 4] = e.y1 + 0.03; ePos[ei + 5] = e.z1;
       ePos[ei + 6] = e.x0; ePos[ei + 7] = y0Top; ePos[ei + 8] = e.z0;
@@ -570,22 +569,39 @@ function buildBlueprintScene(sc, edges) {
         eCol[ei + k * 3 + 2] = BP_EDGE_ICE.b;
       }
       ei += 12;
-      eMeta.push({ mx: (e.x0 + e.x1) * 0.5, mz: (e.z0 + e.z1) * 0.5, my: (e.y0 + e.y1) * 0.5 });
+      eMeta.push({ mx, mz, my });
     }
-    const wGeo = new THREE.BufferGeometry();
-    wGeo.setAttribute("position", new THREE.BufferAttribute(wPos, 3));
-    const wMat = new THREE.MeshBasicMaterial({
-      color: 0x60a5fa, transparent: true, opacity: 0.30, depthWrite: false, side: THREE.DoubleSide,
-    });
-    const wMesh = new THREE.Mesh(wGeo, wMat);
-    wMesh.renderOrder = 1;
-    state.bpWalls.push(wMesh);
-    bpGroup.add(wMesh);
+    for (const list of wChunks.values()) {
+      const wPos = new Float32Array(list.length * 18);
+      let wi = 0, sx = 0, sy = 0, sz = 0;
+      for (const e of list) {
+        sx += (e.x0 + e.x1) * 0.5; sy += (e.y0 + e.y1) * 0.5; sz += (e.z0 + e.z1) * 0.5;
+        const y0Top = e.y0 + WALL_H_BP, y1Top = e.y1 + WALL_H_BP;
+        wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
+        wPos[wi++] = e.x1; wPos[wi++] = e.y1; wPos[wi++] = e.z1;
+        wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
+        wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
+        wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
+        wPos[wi++] = e.x0; wPos[wi++] = y0Top; wPos[wi++] = e.z0;
+      }
+      const wGeo = new THREE.BufferGeometry();
+      wGeo.setAttribute("position", new THREE.BufferAttribute(wPos, 3));
+      const wMat = new THREE.MeshBasicMaterial({
+        color: 0x3b82f6, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide,
+      });
+      const wMesh = new THREE.Mesh(wGeo, wMat);
+      wMesh.userData.cx = sx / list.length;
+      wMesh.userData.cy = sy / list.length;
+      wMesh.userData.cz = sz / list.length;
+      wMesh.renderOrder = 1;
+      state.bpWalls.push(wMesh);
+      bpGroup.add(wMesh);
+    }
 
     const eGeo = new THREE.BufferGeometry();
     eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
     eGeo.setAttribute("color", new THREE.BufferAttribute(eCol, 3));
-    const eMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.90 });
+    const eMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 });
     const eLines = new THREE.LineSegments(eGeo, eMat);
     eLines.userData.eMeta = eMeta;
     eLines.renderOrder = 2;
@@ -939,25 +955,33 @@ function fadeOccluders(now) {
     bpGridPlane.position.x = Math.round(state.focus.x / 10) * 10;
     bpGridPlane.position.z = Math.round(state.focus.z / 10) * 10;
     if (state.scene) bpGridPlane.position.y = Math.min(state.scene.low - 0.65, state.focus.y - 4);
-    for (const m of state.bpLevels) {
-      const above = m.userData.midY - state.focus.y;
-      m.material.opacity = above > 7 ? Math.max(0.06, 0.25 - (above - 7) * 0.025) : 0.25;
-    }
-    let px = state.focus.x, pz = state.focus.z, pn = 0, sx = 0, sz = 0;
+    let px = state.focus.x, py = state.focus.y - 1.5, pz = state.focus.z, pn = 0, sx = 0, sy = 0, sz = 0;
     for (let i = 0; i < sceneUnitsArr.length; i++) {
       const u = sceneUnitsArr[i];
-      if (u.kind === "agent" || u.kind === "party") { sx += u.x; sz += u.z; pn++; }
+      if (u.kind === "agent" || u.kind === "party") { sx += u.x; sy += u.y; sz += u.z; pn++; }
     }
-    if (pn > 0) { px = sx / pn; pz = sz / pn; }
-    if (Number.isNaN(state.bpLastPartyX) || Math.hypot(px - state.bpLastPartyX, pz - state.bpLastPartyZ) > 0.8) {
+    if (pn > 0) { px = sx / pn; py = sy / pn; pz = sz / pn; }
+
+    // Plates only on the party's current vertical tier (single opacity + depthWrite avoids translucency moire)
+    for (const m of state.bpLevels) {
+      m.visible = Math.abs(m.userData.midY - py) <= 5.5;
+    }
+    // Glass walls ONLY on the party's level +-4 yd and near party
+    for (const w of state.bpWalls) {
+      const dh = Math.abs(w.userData.cy - py);
+      const dd = Math.hypot(w.userData.cx - px, w.userData.cz - pz);
+      w.visible = dh <= 4.0 && dd <= 55;
+    }
+    if (Number.isNaN(state.bpLastPartyX) || Math.hypot(px - state.bpLastPartyX, pz - state.bpLastPartyZ) > 1.2) {
       state.bpLastPartyX = px; state.bpLastPartyZ = pz;
       for (const eLines of state.bpEdgeMeshes) {
         const meta = eLines.userData.eMeta;
         const col = eLines.geometry.attributes.color;
         if (!meta || !col) continue;
         for (let i = 0; i < meta.length; i++) {
-          const inArea = Math.hypot(meta[i].mx - px, meta[i].mz - pz) <= 25;
-          const c = inArea ? BP_EDGE_GOLD : BP_EDGE_ICE;
+          const sameLvl = Math.abs(meta[i].my - py) <= 4.0;
+          const d2 = Math.hypot(meta[i].mx - px, meta[i].mz - pz);
+          const c = (sameLvl && d2 <= 20) ? BP_EDGE_GOLD : (sameLvl && d2 <= 55 ? BP_EDGE_ICE : BP_EDGE_FAINT);
           const vi = i * 4;
           for (let k = 0; k < 4; k++) col.setXYZ(vi + k, c.r, c.g, c.b);
         }
@@ -2325,7 +2349,8 @@ const THREAT_MAX_LINES = 128;
 
 // 1) Floating Combat Text pool (48 pre-allocated sprites & canvases: zero allocations in combat).
 const fctPool = [];
-const fctStagger = new Map();
+const fctMedian = { amounts: [], median: 100 };
+const fctUsedLanes = new Uint8Array(8);
 for (let i = 0; i < FCT_POOL_SIZE; i++) {
   const c = document.createElement("canvas");
   c.width = 256; c.height = 96;
@@ -2336,80 +2361,147 @@ for (let i = 0; i < FCT_POOL_SIZE; i++) {
   sprite.visible = false;
   sprite.renderOrder = 14;
   fxGroup.add(sprite);
-  fctPool.push({ sprite, canvas: c, ctx: c.getContext("2d"), tex, active: false, unitId: "", lane: 0, age: 0, dur: 1.35, baseScale: 1, x0: 0, y0: 0, z0: 0, vx: 0, vy: 2.6 });
+  fctPool.push({
+    sprite, canvas: c, ctx: c.getContext("2d"), tex, active: false,
+    unitId: "", mergeKey: "", isHeal: false, isPartyVictim: false,
+    amount: 0, count: 1, crit: false, school: "",
+    lane: 0, age: 0, dur: 1.05, baseScale: 1, x0: 0, y0: 0, z0: 0, vx: 0, vy: 2.3,
+  });
 }
 
 function clearEffects() {
-  for (const s of fctPool) { s.active = false; s.sprite.visible = false; s.unitId = ""; }
+  for (const s of fctPool) { s.active = false; s.sprite.visible = false; s.unitId = ""; s.mergeKey = ""; }
   for (const a of arcPool) { a.line.visible = false; a.orb.visible = false; }
   for (const sh of shapePool) { sh.group.visible = false; }
   threatLines.geometry.setDrawRange(0, 0);
-  fctStagger.clear();
+  fctMedian.amounts.length = 0;
+  fctMedian.median = 100;
+}
+
+function drawFCTSlot(slot) {
+  const isHeal = slot.isHeal;
+  const isPartyVictim = slot.isPartyVictim;
+  const isCrit = slot.crit;
+  const color = isHeal
+    ? "#4ade80"
+    : (isPartyVictim ? "#ff4d4f" : (slot.school ? Core.schoolColor(slot.school, "#ffffff") : "#ffffff"));
+  const label = (isHeal ? "+" : (isPartyVictim ? "-" : "")) + Math.round(slot.amount).toLocaleString("en-US") + (isCrit ? "!" : "");
+  const countTag = slot.count > 1 ? " ×" + slot.count : "";
+
+  const g = slot.ctx;
+  g.clearRect(0, 0, 256, 96);
+  const fam = getComputedStyle(document.body).fontFamily;
+  g.font = (isCrit ? "900 58px " : "800 46px ") + fam;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  const mainW = g.measureText(label).width;
+  const cx = countTag ? 128 - 14 : 128;
+
+  g.lineWidth = isCrit ? 10 : 8;
+  g.lineJoin = "round";
+  g.strokeStyle = "rgba(4, 6, 14, 0.96)";
+  g.strokeText(label, cx, 48);
+  if (isCrit) {
+    g.lineWidth = 3;
+    g.strokeStyle = isHeal ? "#bbf7d0" : (isPartyVictim ? "#fecaca" : "#fff3cc");
+    g.strokeText(label, cx, 48);
+  }
+  g.fillStyle = color;
+  g.fillText(label, cx, 48);
+
+  if (countTag) {
+    g.font = "700 26px " + fam;
+    g.textAlign = "left";
+    g.lineWidth = 6;
+    g.strokeStyle = "rgba(4, 6, 14, 0.96)";
+    const tx = cx + mainW * 0.5 + 3;
+    g.strokeText(countTag, tx, 54);
+    g.fillStyle = "#fde68a";
+    g.fillText(countTag, tx, 54);
+  }
+  slot.tex.needsUpdate = true;
 }
 
 function spawnFCTBatch(events) {
   if (!events || !events.length) return;
-  const combat = events.filter((e) => (e.kind === "damage" || e.kind === "heal") && e.amount > 0);
-  if (!combat.length) return;
-  if (combat.length > 14) {
-    combat.sort((a, b) => ((b.crit ? 1 : 0) - (a.crit ? 1 : 0)) || ((b.kind === "heal" ? 1 : 0) - (a.kind === "heal" ? 1 : 0)) || (b.amount - a.amount));
-    combat.length = 14;
-  }
-  for (const ev of combat) {
-    const slot = fctPool.find((s) => !s.active);
-    if (!slot) break;
-    const unit = state.unitsById.get(ev.dst) || state.unitsById.get(ev.src);
+  const items = Core.planFCTBatch(events, state.unitsById, fctMedian);
+  if (!items.length) return;
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const unit = it.unit;
     if (!unit) continue;
+
+    // 1) Merge into any very recent active slot for the same src->dst within ~400 ms
+    let merged = null;
+    for (let j = 0; j < fctPool.length; j++) {
+      const s = fctPool[j];
+      if (s.active && s.mergeKey === it.mergeKey && s.age < 0.40) { merged = s; break; }
+    }
+    if (merged) {
+      merged.amount += it.amount;
+      merged.count += it.count;
+      merged.crit = merged.crit || it.crit;
+      if (it.school) merged.school = it.school;
+      merged.age = 0;
+      merged.dur = merged.crit ? 1.25 : 1.05;
+      merged.baseScale = Math.max(merged.baseScale, it.relScale);
+      drawFCTSlot(merged);
+      continue;
+    }
+
+    // 2) Enforce max ~4 live numbers per unit (drop the smallest active number)
+    let unitCount = 0;
+    let smallest = null;
+    fctUsedLanes.fill(0);
+    for (let j = 0; j < fctPool.length; j++) {
+      const s = fctPool[j];
+      if (!s.active || s.unitId !== it.unitId) continue;
+      unitCount++;
+      if (s.age < 0.75 && s.lane < 8) fctUsedLanes[s.lane] = 1;
+      if (!smallest || ((s.crit ? 1 : 0) < (smallest.crit ? 1 : 0)) || (s.crit === smallest.crit && s.amount < smallest.amount)) {
+        smallest = s;
+      }
+    }
+    let slot = null;
+    if (unitCount >= 4 && smallest) {
+      if (smallest.crit && !it.crit && it.amount <= smallest.amount) continue;
+      slot = smallest;
+    } else {
+      for (let j = 0; j < fctPool.length; j++) {
+        if (!fctPool[j].active) { slot = fctPool[j]; break; }
+      }
+    }
+    if (!slot) continue;
+
     const rec = markers.get(unit.id);
     const ox = rec ? rec.vis.x : 0, oz = rec ? rec.vis.z : 0;
     const top = rec ? Math.max(rec.top, rec.height || 0) : 2.2;
-
-    // Pick a free stacking lane on this unit so concurrent numbers never overlap
-    const usedLanes = new Set();
-    for (const s of fctPool) if (s.active && s.unitId === unit.id && s.age < 0.75) usedLanes.add(s.lane);
     let lane = 0;
-    while (usedLanes.has(lane) && lane < 8) lane++;
-    const st = (fctStagger.get(unit.id) || 0) + 1;
-    fctStagger.set(unit.id, st % 8);
-
-    const isHeal = ev.kind === "heal";
-    const isPartyVictim = !isHeal && (unit.kind === "agent" || unit.kind === "party");
-    const isCrit = !!ev.crit;
-    const color = isHeal
-      ? "#4ade80"
-      : (isPartyVictim ? "#ff4d4f" : (ev.school ? Core.schoolColor(ev.school, "#ffffff") : "#ffffff"));
-    const label = (isHeal ? "+" : (isPartyVictim ? "-" : "")) + Math.round(ev.amount).toLocaleString("en-US") + (isCrit ? "!" : "");
-
-    const g = slot.ctx;
-    g.clearRect(0, 0, 256, 96);
-    g.font = (isCrit ? "900 64px " : "800 48px ") + getComputedStyle(document.body).fontFamily;
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.lineWidth = isCrit ? 11 : 8;
-    g.lineJoin = "round";
-    g.strokeStyle = "rgba(4, 6, 14, 0.96)";
-    g.strokeText(label, 128, 48);
-    if (isCrit) {
-      g.lineWidth = 3;
-      g.strokeStyle = isHeal ? "#bbf7d0" : (isPartyVictim ? "#fecaca" : "#fff3cc");
-      g.strokeText(label, 128, 48);
-    }
-    g.fillStyle = color;
-    g.fillText(label, 128, 48);
-    slot.tex.needsUpdate = true;
+    while (lane < 7 && fctUsedLanes[lane]) lane++;
 
     slot.active = true;
-    slot.unitId = unit.id;
+    slot.unitId = it.unitId;
+    slot.mergeKey = it.mergeKey;
+    slot.isHeal = it.isHeal;
+    slot.isPartyVictim = it.isPartyVictim;
+    slot.amount = it.amount;
+    slot.count = it.count;
+    slot.crit = it.crit;
+    slot.school = it.school;
     slot.lane = lane;
     slot.age = 0;
-    slot.dur = isCrit ? 1.6 : 1.3;
-    slot.baseScale = isCrit ? 1.42 : 1.05;
-    const sideX = isHeal ? (-0.95 - (lane % 2) * 0.45) : (((lane % 2) ? 0.75 : -0.45) + (lane * 0.14));
+    slot.dur = it.crit ? 1.25 : 1.05;
+    slot.baseScale = it.relScale;
+
+    drawFCTSlot(slot);
+
+    const sideX = it.isHeal ? (-0.85 - (lane % 2) * 0.42) : (((lane % 2) ? 0.65 : -0.45) + (lane * 0.14));
     slot.x0 = unit.x + ox + sideX;
-    slot.y0 = unit.y + top + 0.55 + lane * 0.72;
-    slot.z0 = unit.z + oz + (isHeal ? -0.35 : 0.35);
-    slot.vx = isHeal ? -0.35 : (((lane % 2) ? 0.45 : -0.3));
-    slot.vy = isCrit ? 3.1 : 2.55;
+    slot.y0 = unit.y + top + 0.50 + lane * 0.65;
+    slot.z0 = unit.z + oz + (it.isHeal ? -0.35 : 0.35);
+    slot.vx = it.isHeal ? -0.32 : (((lane % 2) ? 0.40 : -0.28));
+    slot.vy = it.crit ? 2.75 : 2.25;
     slot.sprite.position.set(slot.x0, slot.y0, slot.z0);
     slot.sprite.material.opacity = 1;
     slot.sprite.visible = true;
@@ -2419,26 +2511,28 @@ function spawnFCTBatch(events) {
 function updateFCT(dt) {
   const h = canvas.clientHeight || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  for (const s of fctPool) {
+  for (let i = 0; i < fctPool.length; i++) {
+    const s = fctPool[i];
     if (!s.active) continue;
     s.age += dt;
     if (s.age >= s.dur) {
       s.active = false;
       s.unitId = "";
+      s.mergeKey = "";
       s.sprite.visible = false;
       continue;
     }
     const p = s.age / s.dur;
     s.sprite.position.set(s.x0 + s.vx * s.age, s.y0 + s.vy * s.age - 0.65 * s.age * s.age, s.z0);
-    const pop = s.baseScale > 1.2
-      ? (p < 0.12 ? (0.55 + 0.9 * (p / 0.12)) : (p < 0.28 ? 1.45 - 0.45 * ((p - 0.12) / 0.16) : 1.0))
-      : (p < 0.12 ? (0.75 + 0.3 * (p / 0.12)) : 1.0);
+    const pop = s.crit
+      ? (p < 0.14 ? (0.65 + 0.72 * (p / 0.14)) : (p < 0.32 ? 1.37 - 0.37 * ((p - 0.14) / 0.18) : 1.0))
+      : (p < 0.12 ? (0.80 + 0.22 * (p / 0.12)) : 1.0);
     const d = Math.max(1, camera.position.distanceTo(s.sprite.position));
     const ppy = perYard / d;
-    const px = Math.max(76, Math.min(165, 5.2 * ppy)) * s.baseScale * pop;
+    const px = Math.max(58, Math.min(138, 4.4 * ppy)) * s.baseScale * pop;
     const w = px / ppy;
     s.sprite.scale.set(w, w * (96 / 256), 1);
-    s.sprite.material.opacity = p > 0.68 ? Math.max(0, 1 - (p - 0.68) / 0.32) : 1;
+    s.sprite.material.opacity = p > 0.62 ? Math.max(0, 1 - (p - 0.62) / 0.38) : 1;
   }
 }
 
@@ -3129,6 +3223,23 @@ function setCameraMode(mode) {
   $("camera").value = next;
 }
 
+// Critically damped scalar spring (zero overshoot, smooth ~1.4-1.6 s transition)
+const camVel = { fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, r: 0 };
+function dampScalar(cur, target, vel, key, smoothTime, dt) {
+  const stepDt = Math.min(0.1, Math.max(0.001, dt || 0.016));
+  const omega = 2 / Math.max(0.05, smoothTime);
+  const x = omega * stepDt;
+  const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const change = cur - target;
+  const temp = (vel[key] + omega * change) * stepDt;
+  vel[key] = (vel[key] - omega * temp) * exp;
+  return target + (change + temp) * exp;
+}
+
+function resetCamVel() {
+  camVel.fx = camVel.fy = camVel.fz = camVel.tx = camVel.ty = camVel.tz = camVel.r = 0;
+}
+
 // updateCamera pulls the focus to the party+engaged pull (when followMode === "party") or the chosen unit
 // (when followMode === "unit", or in third-person/top-down). Esc / unchecking Follow gives free orbit.
 function updateCamera(dt) {
@@ -3142,7 +3253,7 @@ function updateCamera(dt) {
           const rec = markers.get(unit.id);
           const ox = rec ? rec.vis.x : 0, oz = rec ? rec.vis.z : 0;
           camScratchFocus.set(unit.x + ox, unit.y + 1.6, unit.z + oz);
-          if (!state.focusSet) { state.focus.copy(camScratchFocus); cam.target.copy(camScratchFocus); }
+          if (!state.focusSet) { state.focus.copy(camScratchFocus); cam.target.copy(camScratchFocus); resetCamVel(); }
           else state.focus.lerp(camScratchFocus, Math.min(1, dt * 6));
           state.focusSet = true;
         }
@@ -3150,21 +3261,27 @@ function updateCamera(dt) {
         const frame = Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset);
         if (frame) {
           camScratchFocus.set(frame.focus.x, frame.focus.y, frame.focus.z);
+          const wantR = Math.max(25, Math.min(60, frame.radius));
           if (!state.focusSet) {
             state.focus.copy(camScratchFocus);
             cam.target.copy(camScratchFocus);
-            if (performance.now() - state.lastZoom > 2500) cam.radius = frame.radius;
+            resetCamVel();
+            if (performance.now() - state.lastZoom > 2500) cam.radius = wantR;
           } else {
-            state.focus.lerp(camScratchFocus, Math.min(1, dt * 3));
+            state.focus.x = dampScalar(state.focus.x, camScratchFocus.x, camVel, "fx", 1.45, dt);
+            state.focus.y = dampScalar(state.focus.y, camScratchFocus.y, camVel, "fy", 1.45, dt);
+            state.focus.z = dampScalar(state.focus.z, camScratchFocus.z, camVel, "fz", 1.45, dt);
             if (performance.now() - state.lastZoom > 2500) {
-              cam.radius += (frame.radius - cam.radius) * Math.min(1, dt * 1.4);
+              cam.radius = Math.min(60, dampScalar(cam.radius, wantR, camVel, "r", 1.55, dt));
             }
           }
           state.focusSet = true;
         }
       }
     }
-    cam.target.lerp(state.focus, Math.min(1, dt * 6));
+    cam.target.x = dampScalar(cam.target.x, state.focus.x, camVel, "tx", 0.35, dt);
+    cam.target.y = dampScalar(cam.target.y, state.focus.y, camVel, "ty", 0.35, dt);
+    cam.target.z = dampScalar(cam.target.z, state.focus.z, camVel, "tz", 0.35, dt);
     return;
   }
   const unit = selectedModel();
@@ -3172,7 +3289,7 @@ function updateCamera(dt) {
     const rec = markers.get(unit.id);
     const ox = rec ? rec.vis.x : 0, oz = rec ? rec.vis.z : 0;
     camScratchFocus.set(unit.x + ox, unit.y + 1.6, unit.z + oz);
-    if (!state.focusSet) { state.focus.copy(camScratchFocus); cam.target.copy(camScratchFocus); }
+    if (!state.focusSet) { state.focus.copy(camScratchFocus); cam.target.copy(camScratchFocus); resetCamVel(); }
     else state.focus.lerp(camScratchFocus, Math.min(1, dt * 10));
     state.focusSet = true;
   }

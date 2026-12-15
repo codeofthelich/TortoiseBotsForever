@@ -75,6 +75,7 @@
     const hpFrac = Core.fraction(hp, maxHp);
     const pwFrac = Core.fraction(pw, maxPw);
     const klass = Core.cleanText(u.class || "", 24).toLowerCase();
+    const isPct = (u.kind === "hostile" || u.kind === "neutral") && maxHp === 100;
     return {
       id: String(u.id || ""),
       name: Core.cleanText(u.name || "?", 48),
@@ -86,11 +87,12 @@
       level: Math.trunc(+u.level) || 0,
       hp: hpFrac,
       hpPct: maxHp > 0 ? Math.round(hpFrac * 100) + "%" : "",
+      isPct,
       power: pwFrac,
       powerColor: Core.powerColor(u.power_type),
       powerType: Core.cleanText(u.power_type || "", 16),
       dead: !!u.dead,
-      hpText: formatShortNum(hp) + "/" + formatShortNum(maxHp),
+      hpText: isPct ? Math.round(hp) + "%" : (formatShortNum(hp) + "/" + formatShortNum(maxHp)),
       powerText: maxPw > 0 ? formatShortNum(pw) + "/" + formatShortNum(maxPw) : "",
       cast: castView(u.cast_info, u.cast, nowMs, sampleMs),
       auras: Core.normalizeAuras(u.auras).map((a) => {
@@ -131,7 +133,12 @@
     if (selectedId) selected = byId.get(String(selectedId)) || null;
     if (!selected) for (const u of units) if (u && u.kind === "agent") { selected = u; break; }
     if (selected && selected.target) {
-      target = Core.resolveTarget(selected, units, byId) || { id: selected.target, name: selected.target, kind: "neutral", hp: 0, max_hp: 0 };
+      const st = Core.resolveTarget(selected, units, byId);
+      if (st) target = st;
+      else {
+        const safe = Core.safeUnitName(selected.target, byId, null, true);
+        if (safe) target = { id: selected.target, name: safe, kind: "neutral", hp: 0, max_hp: 0 };
+      }
     }
 
     const partyRaw = units.filter((u) => u && (u.kind === "agent" || u.kind === "party"));
@@ -147,7 +154,7 @@
       const bt = bossRaw.target ? Core.resolveTarget(bossRaw, units, byId) : null;
       boss = Object.assign(bf, {
         selected: selected && String(selected.id) === String(bossRaw.id),
-        targetName: bt ? Core.cleanText(bt.name || "?", 32) : (bossRaw.target ? Core.cleanText(bossRaw.target, 32) : ""),
+        targetName: bt ? Core.cleanText(bt.name || "?", 32) : (bossRaw.target ? Core.safeUnitName(bossRaw.target, byId, null, true) : ""),
         targetColor: bt ? Core.classColor(bt.class, bt.kind) : "#ede6d6",
       });
     }
@@ -520,7 +527,7 @@
       const pctNum = boss.hp * 100;
       bossHpFill.style.width = pctNum.toFixed(1) + "%";
       bossHpVal.textContent = boss.hpText;
-      bossHpPct.textContent = boss.dead ? "DEAD" : pctNum.toFixed(1) + "%";
+      bossHpPct.textContent = boss.dead ? "DEAD" : (boss.isPct ? "" : pctNum.toFixed(1) + "%");
 
       setCastBar(bossCast, boss.dead ? null : boss.cast);
       renderAuras(doc, bossAuras, boss.auras, demo);

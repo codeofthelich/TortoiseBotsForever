@@ -143,94 +143,6 @@
     return out;
   }
 
-  // Cluster navigable mesh triangles by height (gap > ~6 yd) and find vertical ramp/stair connectors spanning gaps.
-  function extractVerticalLevels(tiles, gapYd) {
-    const gap = gapYd == null ? 6 : Math.max(2, +gapYd || 6);
-    const tris = [];
-    const edgeCounts = new Map();
-    const posKey = (x, y, z) => Math.round(x * 20) + "," + Math.round(y * 20) + "," + Math.round(z * 20);
-    for (const t of Array.isArray(tiles) ? tiles : []) {
-      if (!t || t.missing || !Array.isArray(t.vertices) || !Array.isArray(t.indices)) continue;
-      const v = t.vertices, idx = t.indices;
-      for (let i = 0; i + 2 < idx.length; i += 3) {
-        const pts = [];
-        let ok = true;
-        for (let k = 0; k < 3; k++) {
-          const j = idx[i + k] * 3;
-          if (j + 2 >= v.length) { ok = false; break; }
-          pts.push(worldPos(v[j], v[j + 1], v[j + 2]));
-        }
-        if (!ok) continue;
-        const cx = (pts[0].x + pts[1].x + pts[2].x) / 3;
-        const cy = (pts[0].y + pts[1].y + pts[2].y) / 3;
-        const cz = (pts[0].z + pts[1].z + pts[2].z) / 3;
-        const minY = Math.min(pts[0].y, pts[1].y, pts[2].y);
-        const maxY = Math.max(pts[0].y, pts[1].y, pts[2].y);
-        let shared = true;
-        const keys = [];
-        for (let e = 0; e < 3; e++) {
-          const a = pts[e], b = pts[(e + 1) % 3];
-          const ka = posKey(a.x, a.y, a.z), kb = posKey(b.x, b.y, b.z);
-          if (ka === kb) continue;
-          const ek = ka < kb ? ka + "|" + kb : kb + "|" + ka;
-          keys.push(ek);
-          edgeCounts.set(ek, (edgeCounts.get(ek) || 0) + 1);
-        }
-        tris.push({ cx, cy, cz, minY, maxY, keys, shared });
-      }
-    }
-    if (!tris.length) return { levels: [], connectors: [] };
-
-    const floorYs = [];
-    for (const t of tris) {
-      if ((t.maxY - t.minY) < 1.5) floorYs.push(t.cy);
-    }
-    const sortedY = (floorYs.length ? floorYs : tris.map((t) => t.cy)).sort((a, b) => a - b);
-    const breaks = [];
-    for (let i = 1; i < sortedY.length; i++) {
-      if (sortedY[i] - sortedY[i - 1] > gap) breaks.push((sortedY[i - 1] + sortedY[i]) * 0.5);
-    }
-    const levels = [];
-    const nLevels = breaks.length + 1;
-    for (let l = 0; l < nLevels; l++) levels.push({ index: l, minY: Infinity, maxY: -Infinity, sumY: 0, count: 0 });
-    for (const t of tris) {
-      let li = 0;
-      while (li < breaks.length && t.cy > breaks[li]) li++;
-      const lv = levels[li];
-      if ((t.maxY - t.minY) < 1.5 || floorYs.length === 0) {
-        lv.minY = Math.min(lv.minY, t.minY);
-        lv.maxY = Math.max(lv.maxY, t.maxY);
-        lv.sumY += t.cy;
-        lv.count++;
-      }
-      t.level = li;
-    }
-    for (const lv of levels) lv.midY = lv.count ? lv.sumY / lv.count : 0;
-
-    // Boundary-less triangles (all edges shared) whose height crosses a cluster break or spans steeply mark stairs/ramps.
-    const connectors = [];
-    const seenCell = new Set();
-    for (const t of tris) {
-      if (breaks.length === 0) break;
-      const sharedCount = t.keys.reduce((n, k) => n + ((edgeCounts.get(k) || 0) >= 2 ? 1 : 0), 0);
-      const crossesBreak = breaks.some((by) => t.minY <= by + 0.5 && t.maxY >= by - 0.5);
-      const steep = (t.maxY - t.minY) >= 1.8;
-      if (sharedCount < 2 || (!crossesBreak && !steep)) continue;
-      let lower = null, upper = null;
-      for (const lv of levels) {
-        if (!lv.count) continue;
-        if (lv.midY <= t.cy + 0.5 && (!lower || lv.midY > lower.midY)) lower = lv;
-        if (lv.midY > t.cy - 0.5 && (!upper || lv.midY < upper.midY)) upper = lv;
-      }
-      if (!lower || !upper || lower.index === upper.index || (upper.midY - lower.midY) < gap * 0.5) continue;
-      const ck = Math.round(t.cx / 6) + ":" + Math.round(t.cz / 6) + ":" + lower.index + ":" + upper.index;
-      if (seenCell.has(ck)) continue;
-      seenCell.add(ck);
-      connectors.push({ x: t.cx, z: t.cz, y0: lower.midY, y1: upper.midY, fromLevel: lower.index, toLevel: upper.index });
-    }
-    return { levels, connectors };
-  }
-
   function normalizeShape(shape) {
     if (!shape || typeof shape !== "object") return null;
     let k = String(shape.k || "").toLowerCase();
@@ -612,94 +524,6 @@
     return out;
   }
 
-  // Cluster navigable mesh triangles by height (gap > ~6 yd) and find vertical ramp/stair connectors spanning gaps.
-  function extractVerticalLevels(tiles, gapYd) {
-    const gap = gapYd == null ? 6 : Math.max(2, +gapYd || 6);
-    const tris = [];
-    const edgeCounts = new Map();
-    const posKey = (x, y, z) => Math.round(x * 20) + "," + Math.round(y * 20) + "," + Math.round(z * 20);
-    for (const t of Array.isArray(tiles) ? tiles : []) {
-      if (!t || t.missing || !Array.isArray(t.vertices) || !Array.isArray(t.indices)) continue;
-      const v = t.vertices, idx = t.indices;
-      for (let i = 0; i + 2 < idx.length; i += 3) {
-        const pts = [];
-        let ok = true;
-        for (let k = 0; k < 3; k++) {
-          const j = idx[i + k] * 3;
-          if (j + 2 >= v.length) { ok = false; break; }
-          pts.push(worldPos(v[j], v[j + 1], v[j + 2]));
-        }
-        if (!ok) continue;
-        const cx = (pts[0].x + pts[1].x + pts[2].x) / 3;
-        const cy = (pts[0].y + pts[1].y + pts[2].y) / 3;
-        const cz = (pts[0].z + pts[1].z + pts[2].z) / 3;
-        const minY = Math.min(pts[0].y, pts[1].y, pts[2].y);
-        const maxY = Math.max(pts[0].y, pts[1].y, pts[2].y);
-        let shared = true;
-        const keys = [];
-        for (let e = 0; e < 3; e++) {
-          const a = pts[e], b = pts[(e + 1) % 3];
-          const ka = posKey(a.x, a.y, a.z), kb = posKey(b.x, b.y, b.z);
-          if (ka === kb) continue;
-          const ek = ka < kb ? ka + "|" + kb : kb + "|" + ka;
-          keys.push(ek);
-          edgeCounts.set(ek, (edgeCounts.get(ek) || 0) + 1);
-        }
-        tris.push({ cx, cy, cz, minY, maxY, keys, shared });
-      }
-    }
-    if (!tris.length) return { levels: [], connectors: [] };
-
-    const floorYs = [];
-    for (const t of tris) {
-      if ((t.maxY - t.minY) < 1.5) floorYs.push(t.cy);
-    }
-    const sortedY = (floorYs.length ? floorYs : tris.map((t) => t.cy)).sort((a, b) => a - b);
-    const breaks = [];
-    for (let i = 1; i < sortedY.length; i++) {
-      if (sortedY[i] - sortedY[i - 1] > gap) breaks.push((sortedY[i - 1] + sortedY[i]) * 0.5);
-    }
-    const levels = [];
-    const nLevels = breaks.length + 1;
-    for (let l = 0; l < nLevels; l++) levels.push({ index: l, minY: Infinity, maxY: -Infinity, sumY: 0, count: 0 });
-    for (const t of tris) {
-      let li = 0;
-      while (li < breaks.length && t.cy > breaks[li]) li++;
-      const lv = levels[li];
-      if ((t.maxY - t.minY) < 1.5 || floorYs.length === 0) {
-        lv.minY = Math.min(lv.minY, t.minY);
-        lv.maxY = Math.max(lv.maxY, t.maxY);
-        lv.sumY += t.cy;
-        lv.count++;
-      }
-      t.level = li;
-    }
-    for (const lv of levels) lv.midY = lv.count ? lv.sumY / lv.count : 0;
-
-    // Boundary-less triangles (all edges shared) whose height crosses a cluster break or spans steeply mark stairs/ramps.
-    const connectors = [];
-    const seenCell = new Set();
-    for (const t of tris) {
-      if (breaks.length === 0) break;
-      const sharedCount = t.keys.reduce((n, k) => n + ((edgeCounts.get(k) || 0) >= 2 ? 1 : 0), 0);
-      const crossesBreak = breaks.some((by) => t.minY <= by + 0.5 && t.maxY >= by - 0.5);
-      const steep = (t.maxY - t.minY) >= 1.8;
-      if (sharedCount < 2 || (!crossesBreak && !steep)) continue;
-      let lower = null, upper = null;
-      for (const lv of levels) {
-        if (!lv.count) continue;
-        if (lv.midY <= t.cy + 0.5 && (!lower || lv.midY > lower.midY)) lower = lv;
-        if (lv.midY > t.cy - 0.5 && (!upper || lv.midY < upper.midY)) upper = lv;
-      }
-      if (!lower || !upper || lower.index === upper.index || (upper.midY - lower.midY) < gap * 0.5) continue;
-      const ck = Math.round(t.cx / 6) + ":" + Math.round(t.cz / 6) + ":" + lower.index + ":" + upper.index;
-      if (seenCell.has(ck)) continue;
-      seenCell.add(ck);
-      connectors.push({ x: t.cx, z: t.cz, y0: lower.midY, y1: upper.midY, fromLevel: lower.index, toLevel: upper.index });
-    }
-    return { levels, connectors };
-  }
-
   // The selected tiles that index.json says were exported: only those have a terrain GLB to load.
   function availableTiles(index, tiles) {
     if (!index || !Array.isArray(index.tiles)) return [];
@@ -865,7 +689,8 @@
     const engagedBosses = bosses.filter((u) => engaged.has(String(u.id)));
     if (engagedBosses.length) return pickFrom(engagedBosses);
 
-    const nearBosses = bosses.filter((u) => !u.dead && dist(u) <= 35);
+    const anyEngaged = engaged.size > 0;
+    const nearBosses = bosses.filter((u) => !u.dead && dist(u) <= 25);
     if (nearBosses.length) return pickFrom(nearBosses);
 
     const elites = hostiles.filter((u) => String(u.rank || "").toLowerCase() === "elite");
@@ -874,14 +699,19 @@
 
     const tank = party.find((u) => roleKind(u.role, u.class) === "tank") || party.find((u) => u.kind === "agent") || party[0];
     const tankTgt = tank ? resolveTarget(tank, list, byId) : null;
-    if (tankTgt && tankTgt.kind === "hostile") return tankTgt;
+    if (tankTgt && tankTgt.kind === "hostile" && !tankTgt.dead) return tankTgt;
 
     const engagedAny = hostiles.filter((u) => !u.dead && engaged.has(String(u.id)) && dist(u) <= 35);
     if (engagedAny.length) return pickFrom(engagedAny);
+
+    if (!anyEngaged) {
+      const idleBoss = bosses.filter((u) => !u.dead && dist(u) <= 35);
+      if (idleBoss.length) return pickFrom(idleBoss);
+    }
     return null;
   }
 
-  // Compute auto-frame centroid & camera radius in scene coords over party + engaged/near hostiles (min radius ~25 yd).
+  // Compute auto-frame centroid & camera radius centered on the party, bounded [25, 60] yd.
   function computeAutoFrame(sceneUnits, offsetFn) {
     const list = Array.isArray(sceneUnits) ? sceneUnits : [];
     const party = list.filter((u) => u && (u.kind === "agent" || u.kind === "party"));
@@ -897,42 +727,63 @@
     let px = 0, py = 0, pz = 0;
     for (const u of party) {
       const o = off(u);
-      px += (+u.x || 0) + o.x;
+      px += (+u.x || 0) + (o ? o.x : 0);
       py += (+u.y || 0);
-      pz += (+u.z || 0) + o.z;
+      pz += (+u.z || 0) + (o ? o.z : 0);
     }
     px /= party.length; py /= party.length; pz /= party.length;
 
     const framed = party.slice();
+    let ex = 0, ez = 0, ec = 0;
     for (const u of list) {
       if (!u || u.kind !== "hostile" || u.dead) continue;
       const o = off(u);
-      const d = Math.hypot((+u.x || 0) + o.x - px, (+u.z || 0) + o.z - pz);
+      const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
+      const d = Math.hypot(ux - px, uz - pz);
       const eng = isHostileEngaged(u, list, byId, partyIds, partyTargets);
-      if ((eng && d <= 32) || d <= 18) framed.push(u);
+      if ((eng && d <= 28) || d <= 16) {
+        framed.push(u);
+        ex += ux; ez += uz; ec++;
+      }
     }
 
-    let cx = 0, cy = 0, cz = 0;
-    for (const u of framed) {
-      const o = off(u);
-      cx += (+u.x || 0) + o.x;
-      cy += (+u.y || 0);
-      cz += (+u.z || 0) + o.z;
+    // Keep the party centred: nudge at most 20% (max 6 yd) toward the engaged pack.
+    let cx = px, cz = pz;
+    if (ec > 0) {
+      const mx = ex / ec, mz = ez / ec;
+      const dx = (mx - px) * 0.22, dz = (mz - pz) * 0.22;
+      const shift = Math.hypot(dx, dz);
+      const lim = shift > 6 ? 6 / shift : 1;
+      cx += dx * lim;
+      cz += dz * lim;
     }
-    cx /= framed.length; cy /= framed.length; cz /= framed.length;
 
     let maxD = 4;
     for (const u of framed) {
       const o = off(u);
-      const d = Math.hypot((+u.x || 0) + o.x - cx, (+u.z || 0) + o.z - cz);
+      const d = Math.hypot((+u.x || 0) + (o ? o.x : 0) - cx, (+u.z || 0) + (o ? o.z : 0) - cz);
       if (d > maxD) maxD = d;
     }
-    const radius = Math.max(25, Math.min(50, (maxD + 2.0) * 1.55 + 5));
-    return { focus: { x: cx, y: cy + 1.5, z: cz }, radius, count: framed.length };
+    const radius = Math.max(25, Math.min(60, (maxD + 2.0) * 1.48 + 5));
+    return { focus: { x: cx, y: py + 1.5, z: cz }, radius, count: framed.length, partyCenter: { x: px, y: py, z: pz } };
   }
 
   function isBeastName(name) {
     return /\b(worg|wolf|wolves|hound|dog|bat|spider|bear|rat|boar|cat|tiger|lion|panther|scorpid|crab|crocolisk|raptor|hyena|crawler|stag)\b/i.test(String(name || ""));
+  }
+
+  // Safely resolve an event/target id into a readable name without ever exposing raw numeric/hex entity IDs.
+  function safeUnitName(rawId, unitById, nameCache, fallbackPet) {
+    if (rawId == null || rawId === "") return "";
+    const key = String(rawId);
+    const u = unitById && typeof unitById.get === "function" ? unitById.get(key) : null;
+    if (u && u.name) return cleanText(u.name, 32);
+    if (nameCache && typeof nameCache.get === "function" && nameCache.has(key)) return cleanText(nameCache.get(key), 32);
+    if (/^(\d+|0x[0-9a-f]+)$/i.test(key)) {
+      if (fallbackPet !== false && (key.length >= 9 || /^0x/i.test(key))) return "pet";
+      return "";
+    }
+    return cleanText(key, 32);
   }
 
   // Unique deduplication key for combat events across consecutive frames.
@@ -941,16 +792,11 @@
     return [ev.t || 0, ev.kind || "", ev.src || "", ev.dst || "", ev.spell_id || 0, ev.amount || 0].join("|");
   }
 
-  function formatEventText(ev, unitById) {
+  function formatEventText(ev, unitById, nameCache) {
     if (!ev) return "";
     if (ev.text) return cleanText(ev.text, 200);
-    const nameOf = (id) => {
-      if (!id) return "";
-      const u = unitById && typeof unitById.get === "function" ? unitById.get(String(id)) : null;
-      return cleanText((u && u.name) || String(id), 32);
-    };
-    const src = nameOf(ev.src);
-    const dst = nameOf(ev.dst);
+    const src = safeUnitName(ev.src, unitById, nameCache, true);
+    const dst = safeUnitName(ev.dst, unitById, nameCache, true);
     const spell = cleanText(ev.spell || "", 40);
     const amt = +ev.amount || 0;
     const amtStr = amt > 0 ? amt.toLocaleString("en-US") : "";
@@ -990,37 +836,62 @@
     return "00:00";
   }
 
-  // Rolling deduplicated event store: newest on top, capped at maxLines, with mm:ss fight time prefix.
+  // Rolling deduplicated event store: newest on top, capped at maxLines, handles poll-time jitter (120ms window)
+  // and remembers seen unit names across frames so despawned/dead targets still format cleanly.
   function createEventStore(maxLines) {
     const cap = Math.max(10, maxLines || 80);
-    const seen = new Set();
+    const seenBySig = new Map(); // sig -> recent timestamps[]
+    const nameCache = new Map();
     const lines = [];
     let baseT = 0;
+
+    function learnNames(unitById) {
+      if (!unitById) return;
+      if (typeof unitById.forEach === "function") {
+        unitById.forEach((u, k) => { if (u && u.name) nameCache.set(String(u.id || k), cleanText(u.name, 32)); });
+      }
+      if (nameCache.size > 400) nameCache.delete(nameCache.keys().next().value);
+    }
+
     function push(incoming, unitById, fightStartedMs) {
+      learnNames(unitById);
       const added = [];
       for (const raw of Array.isArray(incoming) ? incoming : []) {
         if (!raw || typeof raw !== "object") continue;
-        const key = eventKey(raw);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (seen.size > 2500) {
-          const oldest = seen.values().next().value;
-          seen.delete(oldest);
-        }
         const t = +raw.t || 0;
+        const kind = cleanText(raw.kind || "line", 24).toLowerCase();
+        const src = raw.src ? String(raw.src) : "";
+        const dst = raw.dst ? String(raw.dst) : "";
+        const spell = cleanText(raw.spell || "", 48);
+        const spellId = Math.trunc(+raw.spell_id) || 0;
+        const amount = +raw.amount || 0;
+        const crit = !!raw.crit;
+        const textKey = raw.text ? cleanText(raw.text, 64) : "";
+        const sig = [kind, src, dst, spellId, spell, amount, crit ? 1 : 0, textKey].join("|");
+
+        let times = seenBySig.get(sig);
+        if (times && times.some((pt) => Math.abs(pt - t) <= 120)) continue;
+        if (!times) {
+          times = [];
+          seenBySig.set(sig, times);
+          if (seenBySig.size > 2000) seenBySig.delete(seenBySig.keys().next().value);
+        }
+        times.push(t);
+        if (times.length > 8) times.shift();
+
         if (!baseT && t > 1e10) baseT = t;
         const ev = {
           t,
           timeText: eventTimeText(t, fightStartedMs || 0, baseT),
-          kind: cleanText(raw.kind || "line", 24).toLowerCase(),
-          src: raw.src ? String(raw.src) : "",
-          dst: raw.dst ? String(raw.dst) : "",
-          spell: cleanText(raw.spell || "", 48),
-          spell_id: Math.trunc(+raw.spell_id) || 0,
-          amount: +raw.amount || 0,
-          crit: !!raw.crit,
+          kind,
+          src,
+          dst,
+          spell,
+          spell_id: spellId,
+          amount,
+          crit,
           school: cleanText(raw.school || "", 16).toLowerCase(),
-          text: formatEventText(raw, unitById),
+          text: formatEventText(raw, unitById, nameCache),
         };
         added.push(ev);
         lines.unshift(ev);
@@ -1028,8 +899,77 @@
       if (lines.length > cap) lines.length = cap;
       return { added, lines: lines.slice() };
     }
-    function clear() { seen.clear(); lines.length = 0; baseT = 0; }
-    return { push, clear, get lines() { return lines.slice(); } };
+    function clear() { seenBySig.clear(); nameCache.clear(); lines.length = 0; baseT = 0; }
+    return { push, clear, get lines() { return lines.slice(); }, nameCache };
+  }
+
+  // Convert freshly added events into merged/filtered FCT spawn items (pure helper so live & Node tests match 1:1).
+  // Merges src->dst hits within 400 ms, skips hostile->hostile and unresolved pet noise, and computes median-relative scale.
+  function planFCTBatch(addedEvents, unitById, medianState) {
+    const out = [];
+    if (!Array.isArray(addedEvents) || !addedEvents.length || !unitById) return out;
+    const recent = medianState && Array.isArray(medianState.amounts) ? medianState.amounts : [];
+    const byMergeKey = new Map();
+
+    for (let i = 0; i < addedEvents.length; i++) {
+      const ev = addedEvents[i];
+      if (!ev || (ev.kind !== "damage" && ev.kind !== "heal") || !(ev.amount > 0)) continue;
+      const isHeal = ev.kind === "heal";
+      const srcU = ev.src ? unitById.get(String(ev.src)) : null;
+      const dstU = ev.dst ? unitById.get(String(ev.dst)) : null;
+      if (!srcU || !dstU) continue; // skip unresolved pet noise
+      if (!isHeal && srcU.kind === "hostile" && dstU.kind === "hostile") continue; // skip mob infighting
+
+      recent.push(ev.amount);
+      if (recent.length > 48) recent.shift();
+
+      const mergeKey = (ev.src || "") + "|" + (ev.dst || "") + "|" + (isHeal ? "1" : "0");
+      const curT = +ev.t || 0;
+      const prev = byMergeKey.get(mergeKey);
+      if (prev && Math.abs(curT - prev.t) <= 400) {
+        prev.amount += ev.amount;
+        prev.count += 1;
+        if (ev.crit) prev.crit = true;
+        if (ev.amount >= prev.maxSingle) {
+          prev.maxSingle = ev.amount;
+          if (ev.school) prev.school = ev.school;
+        }
+        continue;
+      }
+      const isPartyVictim = !isHeal && (dstU.kind === "agent" || dstU.kind === "party");
+      const item = {
+        mergeKey,
+        t: curT,
+        unit: dstU,
+        unitId: String(dstU.id),
+        isHeal,
+        isPartyVictim,
+        amount: ev.amount,
+        maxSingle: ev.amount,
+        count: 1,
+        crit: !!ev.crit,
+        school: ev.school || "",
+      };
+      byMergeKey.set(mergeKey, item);
+      out.push(item);
+    }
+
+    let med = 100;
+    if (recent.length) {
+      const sorted = recent.slice().sort((a, b) => a - b);
+      med = Math.max(1, sorted[Math.floor(sorted.length * 0.5)]);
+    }
+    if (medianState) medianState.median = med;
+
+    for (let i = 0; i < out.length; i++) {
+      const item = out[i];
+      const ratio = item.amount / med;
+      const clamped = Math.max(0.55, Math.min(2.2, ratio));
+      item.relScale = item.crit
+        ? Math.max(1.28, Math.min(1.52, 1.24 + 0.16 * clamped))
+        : Math.max(0.76, Math.min(1.24, 0.72 + 0.28 * clamped));
+    }
+    return out;
   }
 
   function filterEvents(lines, filter) {
@@ -1167,6 +1107,74 @@
     return { levels, connectors };
   }
 
+  // Merge nearly-collinear degree-2 boundary segments (dot >= 0.985, |dy| <= 0.35 yd) and drop segments < minLen.
+  function mergeCollinearEdges(edges, minLen) {
+    const minL = minLen == null ? 1.0 : Math.max(0, +minLen || 0);
+    if (!Array.isArray(edges) || !edges.length) return [];
+    const kOf = (x, y, z) => Math.round(x * 5) + "," + Math.round(y * 3) + "," + Math.round(z * 5);
+    const active = new Map();
+    const adj = new Map();
+    let seq = 0;
+
+    const addAdj = (vk, eid) => {
+      let s = adj.get(vk);
+      if (!s) { s = new Set(); adj.set(vk, s); }
+      s.add(eid);
+    };
+    const delAdj = (vk, eid) => {
+      const s = adj.get(vk);
+      if (s) s.delete(eid);
+    };
+
+    for (const e of edges) {
+      if (!e) continue;
+      const ka = kOf(e.x0, e.y0, e.z0), kb = kOf(e.x1, e.y1, e.z1);
+      if (ka === kb) continue;
+      const id = ++seq;
+      active.set(id, { id, ka, kb, x0: e.x0, y0: e.y0, z0: e.z0, x1: e.x1, y1: e.y1, z1: e.z1 });
+      addAdj(ka, id);
+      addAdj(kb, id);
+    }
+
+    for (const vk of [...adj.keys()]) {
+      const s = adj.get(vk);
+      if (!s || s.size !== 2) continue;
+      const it = s.values();
+      const e1 = active.get(it.next().value);
+      const e2 = active.get(it.next().value);
+      if (!e1 || !e2 || e1 === e2) continue;
+      // Orient so a -> vk and vk -> b
+      const a = e1.kb === vk ? { k: e1.ka, x: e1.x0, y: e1.y0, z: e1.z0 } : { k: e1.kb, x: e1.x1, y: e1.y1, z: e1.z1 };
+      const v = e1.kb === vk ? { x: e1.x1, y: e1.y1, z: e1.z1 } : { x: e1.x0, y: e1.y0, z: e1.z0 };
+      const b = e2.ka === vk ? { k: e2.kb, x: e2.x1, y: e2.y1, z: e2.z1 } : { k: e2.ka, x: e2.x0, y: e2.y0, z: e2.z0 };
+      if (a.k === b.k) continue;
+      const dx1 = v.x - a.x, dz1 = v.z - a.z, len1 = Math.hypot(dx1, dz1);
+      const dx2 = b.x - v.x, dz2 = b.z - v.z, len2 = Math.hypot(dx2, dz2);
+      if (len1 < 1e-4 || len2 < 1e-4) continue;
+      const dot = (dx1 * dx2 + dz1 * dz2) / (len1 * len2);
+      if (dot < 0.985) continue;
+      const t = len1 / (len1 + len2);
+      const expY = a.y + (b.y - a.y) * t;
+      if (Math.abs(v.y - expY) > 0.35) continue;
+
+      active.delete(e1.id); active.delete(e2.id);
+      delAdj(e1.ka, e1.id); delAdj(e1.kb, e1.id);
+      delAdj(e2.ka, e2.id); delAdj(e2.kb, e2.id);
+      const id = ++seq;
+      active.set(id, { id, ka: a.k, kb: b.k, x0: a.x, y0: a.y, z0: a.z, x1: b.x, y1: b.y, z1: b.z });
+      addAdj(a.k, id);
+      addAdj(b.k, id);
+    }
+
+    const out = [];
+    for (const e of active.values()) {
+      if (Math.hypot(e.x1 - e.x0, e.z1 - e.z0) >= minL) {
+        out.push({ x0: e.x0, y0: e.y0, z0: e.z0, x1: e.x1, y1: e.y1, z1: e.z1 });
+      }
+    }
+    return out;
+  }
+
   // Track the last ~8 boss/elite casts with fight time, spell, target and casting/done/interrupted state.
   function createCastTimeline(maxEntries) {
     const cap = Math.max(4, maxEntries || 8);
@@ -1207,7 +1215,7 @@
         if (cast) {
           const tgtId = cast.target || (u.target ? String(u.target) : "");
           const tgt = tgtId ? resolveTarget(Object.assign({}, u, { target: tgtId }), units, byId) : null;
-          const tgtName = tgt ? cleanText(tgt.name || "?", 24) : (tgtId ? cleanText(tgtId, 24) : "");
+          const tgtName = tgt ? cleanText(tgt.name || "?", 24) : safeUnitName(tgtId, byId, null, true);
           if (!cur || cur.spell !== cast.name) {
             if (cur && cur.state === "casting") { cur.state = "done"; cur.updatedMs = now; }
             const entry = {
@@ -1744,7 +1752,7 @@
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS,
-    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, eventKey, formatEventText, createEventStore, filterEvents, extractBoundaryEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
     normalizeMeters, createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;
 })(typeof self !== "undefined" ? self : this);

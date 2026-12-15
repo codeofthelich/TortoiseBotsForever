@@ -445,7 +445,8 @@ footer kbd {
 .v3d-events, .v3d-chat { list-style: none; margin: 0; padding: 0; }
 .v3d-events { max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .v3d-events li, .v3d-chat li {
-  font-size: 11px; line-height: 1.3; padding: 2px 5px; border-radius: 3px;
+  flex-shrink: 0;
+  font-size: 11px; line-height: 1.35; padding: 2px 5px; border-radius: 3px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--muted); background: rgba(7, 9, 18, 0.45);
 }
