@@ -20,6 +20,8 @@
 #include <limits>
 #include <memory>
 #include <iostream>
+#include <fstream>
+#include <sstream>
 
 #define CHECK(x) do { \
     if (!(x)) { \
@@ -84098,6 +84100,153 @@ static void TestLootAheadHandover()
     }
 }
 
+// Shipped BRD route + 2026_12_15_10 migration: pull 37 drops the torch at seq 38, and if seq 38's
+// corpse is missing/decayed, handover passes to seq 45 without crossing open 174744 (seq 47), while
+// seq 45 still pauses because seq 47 needs item 11885.
+static void TestBrdLyceumTorchMigrationHandover()
+{
+    std::string root;
+    {
+        std::string const src = __FILE__;
+        std::size_t const slash = src.find_last_of("/\\");
+        std::string base = (slash == std::string::npos ? std::string(".") : src.substr(0, slash)) + "/..";
+        for (int up = 0; up < 8 && root.empty(); ++up, base += "/..")
+            if (std::ifstream(base + "/forever/sql/world/2026_12_03_96_tortoisebots_plan_blackrock_depths.sql"))
+                root = base;
+    }
+    CHECK(!root.empty());
+
+    std::map<std::uint16_t, PlanStep> leg8BySeq;
+    auto applySql = [&](std::string const& relPath, bool removeFrom38)
+    {
+        std::ifstream in(root + "/" + relPath);
+        CHECK(bool(in));
+        if (removeFrom38)
+        {
+            for (auto it = leg8BySeq.begin(); it != leg8BySeq.end();)
+                it = it->first >= 38 ? leg8BySeq.erase(it) : std::next(it);
+        }
+        bool inStepInsert = false;
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (line.find("INSERT INTO `ai_dungeon_step_unit`") != std::string::npos)
+                inStepInsert = false;
+            else if (line.find("INSERT INTO `ai_dungeon_step`") != std::string::npos)
+                inStepInsert = true;
+            if (!inStepInsert || line.compare(0, 21, "('blackrock_depths', ") != 0)
+                continue;
+            std::istringstream ss(line.substr(21));
+            std::uint32_t leg = 0, seq = 0, entry = 0, item = 0, param = 0, flags = 0, timeoutS = 0;
+            float x = 0.0f, y = 0.0f, z = 0.0f, radius = 0.0f;
+            char comma = 0, quote = 0;
+            if (!(ss >> leg >> comma >> seq >> comma >> quote) || leg != 8)
+                continue;
+            std::string kindText;
+            std::getline(ss, kindText, '\'');
+            ss >> comma >> entry >> comma >> x >> comma >> y >> comma >> z >> comma >> radius
+               >> comma >> item >> comma >> param >> comma >> flags >> comma >> timeoutS >> comma >> quote;
+            std::string entriesText;
+            std::getline(ss, entriesText, '\'');
+            PlanStep st;
+            st.leg = static_cast<std::uint8_t>(leg);
+            st.seq = static_cast<std::uint16_t>(seq);
+            ai::ParsePlanStepRowKind(kindText, st.kind, st.exactLaunch, st.openProof);
+            CHECK(st.kind != PlanStepKind::None);
+            st.entry = entry;
+            st.x = x;
+            st.y = y;
+            st.z = z;
+            st.radius = radius;
+            st.item = item;
+            st.param = param;
+            st.flags = flags;
+            st.timeoutS = timeoutS;
+            if (!entriesText.empty())
+            {
+                std::istringstream es(entriesText);
+                std::string tok;
+                while (std::getline(es, tok, ','))
+                    if (!tok.empty())
+                        st.entries.push_back(static_cast<std::uint32_t>(std::stoul(tok)));
+            }
+            ai::NormalizePlanStep(st);
+            leg8BySeq[st.seq] = st;
+        }
+    };
+
+    applySql("forever/sql/world/2026_12_03_96_tortoisebots_plan_blackrock_depths.sql", false);
+    applySql("forever/sql/world/2026_12_15_10_tortoisebots_plan_blackrock_depths_torch_loot.sql", true);
+
+    DungeonPlan brdLeg8;
+    std::size_t idx37 = static_cast<std::size_t>(-1);
+    std::size_t idx38 = static_cast<std::size_t>(-1);
+    std::size_t idx45 = static_cast<std::size_t>(-1);
+    std::size_t idx47 = static_cast<std::size_t>(-1);
+    for (const auto& kv : leg8BySeq)
+    {
+        if (kv.first == 37) idx37 = brdLeg8.steps.size();
+        else if (kv.first == 38) idx38 = brdLeg8.steps.size();
+        else if (kv.first == 45) idx45 = brdLeg8.steps.size();
+        else if (kv.first == 47) idx47 = brdLeg8.steps.size();
+        brdLeg8.steps.push_back(kv.second);
+    }
+    CHECK(idx37 != static_cast<std::size_t>(-1) && idx38 == idx37 + 1);
+    CHECK(idx45 != static_cast<std::size_t>(-1) && idx47 != static_cast<std::size_t>(-1) && idx45 < idx47);
+    CHECK(brdLeg8.steps[idx37].kind == PlanStepKind::Pull);
+    CHECK(std::find(brdLeg8.steps[idx37].entries.begin(), brdLeg8.steps[idx37].entries.end(), 9956u)
+        != brdLeg8.steps[idx37].entries.end());
+    CHECK(brdLeg8.steps[idx38].kind == PlanStepKind::Loot && brdLeg8.steps[idx38].entry == 9956
+        && brdLeg8.steps[idx38].item == 11885);
+    CHECK(brdLeg8.steps[idx45].kind == PlanStepKind::Loot && brdLeg8.steps[idx45].entry == 9956
+        && brdLeg8.steps[idx45].item == 11885);
+    CHECK(brdLeg8.steps[idx47].kind == PlanStepKind::Open && brdLeg8.steps[idx47].entry == 174744
+        && brdLeg8.steps[idx47].item == 11885);
+
+    // At pull 37, loot-ahead targets seq 38 (not seq 45).
+    {
+        Run r = Start(&brdLeg8);
+        r.step = idx37;
+        ResetStep(r);
+        CHECK(LootAheadRowFor(r, 9956) == idx38);
+    }
+    // Missing/decayed corpse at seq 38 hands over directly to seq 45 on the shipped BRD route.
+    std::string const goneByEntry =
+        "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.";
+    {
+        Run r = Start(&brdLeg8);
+        r.step = idx38;
+        ResetStep(r);
+        const PlanStep& s38 = brdLeg8.steps[idx38];
+        Facts f = Party(s38.x);
+        f.leadY = s38.y;
+        f.leadZ = s38.z;
+        f.members = {MemberAt("Tanky", s38.x, s38.y, s38.z, 0.0f)};
+        std::string const order = Tick(r, f);
+        CHECK(order == "loot " + EntryArg(9956, s38.x, s38.y, s38.z) + " Tanky 11885");
+        OrderRefused(r, order, goneByEntry, &f);
+        CHECK(r.state == State::Running && r.step == idx38 + 1);
+        CHECK(r.note == "loot 9956: no corpse left (it died away from its post or decayed); item 11885 left to the loot row at step " + std::to_string(idx45));
+    }
+    // Missing/decayed corpse at seq 45 cannot hand over because open 174744 (seq 47) needs 11885.
+    {
+        Run r = Start(&brdLeg8);
+        r.step = idx45;
+        ResetStep(r);
+        r.lootCorpseSeen.insert(9956);
+        const PlanStep& s45 = brdLeg8.steps[idx45];
+        Facts f = Party(s45.x);
+        f.leadY = s45.y;
+        f.leadZ = s45.z;
+        f.members = {MemberAt("Tanky", s45.x, s45.y, s45.z, 0.0f)};
+        std::string const order = Tick(r, f);
+        CHECK(order == "loot " + EntryArg(9956, s45.x, s45.y, s45.z) + " Tanky 11885");
+        OrderRefused(r, order, goneByEntry, &f);
+        CHECK(r.state == State::Paused && r.step == idx45);
+        CHECK(r.note == LootDecayedPauseText(s45));
+    }
+}
+
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
 // before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
 // command kills through the one-to-one plan check.
@@ -88018,6 +88167,7 @@ int main()
     TestLootRowDecisionThroughTheRun();
     TestLootAheadAndDecayedPause();
     TestLootAheadHandover();
+    TestBrdLyceumTorchMigrationHandover();
     TestPrekillSelection();
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();
