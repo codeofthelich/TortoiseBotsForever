@@ -83273,6 +83273,15 @@ static void TestLootAheadAndDecayedPause()
         std::string heldOrder;
         CHECK(!LootAheadTick(held, nearFacts, heldOrder) && heldOrder.empty() && held.lootAhead.active && held.corpses.count(9956));
         CHECK(held.note == "loot-ahead: item 11885 waits (unpulled pack: 9001 8.0 yd from the body)");
+        // Ten vetoed ticks with the same reason write the note once: a later tick's note is not overwritten.
+        held.note = "a later note";
+        for (int i = 0; i < 9; ++i)
+            CHECK(!LootAheadTick(held, nearFacts, heldOrder) && heldOrder.empty());
+        CHECK(held.note == "a later note");
+        // A changed wait reason is written.
+        Facts farther = withUnits(g, {unitRow(0, 2, 9001, 114.0f, -462.23f, -91.935f)});
+        CHECK(!LootAheadTick(held, farther, heldOrder) && heldOrder.empty());
+        CHECK(held.note == "loot-ahead: item 11885 waits (unpulled pack: 9001 9.0 yd from the body)");
         // A dead unit row 8 yd away is no live pack: the loot-ahead goes out.
         Run deadRow = Start(&nearPack);
         active(deadRow);
@@ -83597,6 +83606,45 @@ static void TestLootAheadHandover()
         gone.lootAheadBodyState = LootAheadBodyState::Gone;
         std::string order;
         CHECK(!LootAheadTick(paused, gone, order) && !paused.lootAhead.pending && !paused.lootAhead.active);
+    }
+
+    // (l) pause+resume keeps the mark but drops an in-flight order: the lost reply never holds the resumed run; the tick
+    // re-issues to the next bot, and with none left gives up and goes on.
+    {
+        Run r = Start(&planC);
+        Facts f = Party(123.0f);
+        f.leadY = 0.0f; f.leadZ = 0.0f;
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+        f.lootAheadCarrier = "Tanky";
+        CHECK(NoteLootAheadDeath(r, f, dead(501, 9956, 148.0f, 0.0f, 0.0f, 30)));
+        f.lootAheadRead = true;
+        std::string first;
+        CHECK(LootAheadTick(r, f, first) && first == "loot " + GuidArg(501) + " Tanky 11885");
+        CHECK(r.lootAhead.active && r.lootAhead.ordered);
+        Pause(r, "paused by a test");
+        CHECK(r.state == State::Paused && r.lootAhead.active && !r.lootAhead.ordered &&
+            r.lootAhead.bot.empty() && r.lootAhead.order.empty());
+        CHECK(Resume(r));
+        CHECK(r.state == State::Running && r.lootAhead.active);
+        std::string again;
+        CHECK(LootAheadTick(r, f, again) && again == "loot " + GuidArg(501) + " Healy 11885");
+        CHECK(r.lootAhead.ordered && r.lootAhead.bot == "Healy");
+
+        Run q = Start(&planC);
+        Facts g = Party(123.0f);
+        g.leadY = 0.0f; g.leadZ = 0.0f;
+        g.members = {Mem("Tanky", 0)};
+        g.lootAheadCarrier = "Tanky";
+        CHECK(NoteLootAheadDeath(q, g, dead(502, 9956, 148.0f, 0.0f, 0.0f, 30)));
+        g.lootAheadRead = true;
+        std::string single;
+        CHECK(LootAheadTick(q, g, single) && single == "loot " + GuidArg(502) + " Tanky 11885");
+        Pause(q, "paused by a test");
+        CHECK(Resume(q));
+        std::string none;
+        CHECK(!LootAheadTick(q, g, none) && none.empty());
+        CHECK(!q.lootAhead.active && !q.lootAhead.pending && !q.corpses.count(9956));
+        CHECK(q.note == "loot-ahead: item 11885 was refused for every party bot: the run goes on");
     }
 
     // D1 cannot loop an order on a gone guid: refused or failed gone answers clear the mark and no order is sent again.

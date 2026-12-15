@@ -4110,6 +4110,7 @@ struct Run
         std::string bot;             // the bot the last/next order goes to
         std::vector<std::string> tried; // bots already asked for this corpse (loot-rules refusals)
         std::string order;           // the order sent, to tell its refusal from any other
+        std::string waitNote;        // the last veto note written, so an unchanged wait is not rewritten every tick
     };
     LootAhead lootAhead;
     // Loot entries whose corpse was seen this run (or a loot-ahead mark existed): the pause names decay when it is gone.
@@ -6294,6 +6295,7 @@ inline void ClearLootAheadMark(Run& r)
     r.lootAhead.bot.clear();
     r.lootAhead.tried.clear();
     r.lootAhead.order.clear();
+    r.lootAhead.waitNote.clear();
 }
 
 inline void ForgetLootAhead(Run& r)
@@ -6339,6 +6341,15 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
         r.wipeReturnStandRow = false;
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
+    // A paused run keeps its loot-ahead mark, but an in-flight loot order loses its task answer across the pause:
+    // dropping it lets the resumed tick ask again (or give up) instead of waiting on a reply that can never come.
+    if (r.lootAhead.ordered)
+    {
+        r.lootAhead.ordered = false;
+        r.lootAhead.bot.clear();
+        r.lootAhead.order.clear();
+    }
+    r.lootAhead.waitNote.clear();
     r.corpseScanWanted = false; // a paused run holds no read
     r.rezBodyScanWanted = false;
     r.rezBodyHeld.clear(); // and publishes no hold over its bodies: the run is not active to judge them (a resume reads them again)
@@ -12570,6 +12581,7 @@ inline bool TryLootHandover(Run& r, const Facts* f, const PlanStep& s, const std
         return false;
     if (f->partyHasItem || !f->itemHolder.empty())
         return false;
+    // A pending loot-ahead mark for a later row of this entry blocks the hand-over on purpose: the mark is tried first.
     if ((r.lootAhead.pending || r.lootAhead.active) && r.lootAhead.entry == s.entry)
         return false;
     std::size_t const later = LootHandoverLater(r, s);
@@ -31874,6 +31886,7 @@ inline bool NoteLootAheadDeath(Run& r, const Facts& f, const OwnUnitFact& u)
     r.lootAhead.bot.clear();
     r.lootAhead.tried.clear();
     r.lootAhead.order.clear();
+    r.lootAhead.waitNote.clear();
     r.lootAhead.ordered = false;
     r.lootAhead.step = step;
     r.lootAhead.entry = u.entry;
@@ -31915,6 +31928,17 @@ inline std::string NextLootAheadBot(const Run& r, const Facts& f)
     if (!f.lootAheadCarrier.empty() && !tried(f.lootAheadCarrier) && !human(f.lootAheadCarrier))
         return f.lootAheadCarrier;
     return std::string();
+}
+
+inline void LootAheadWaitNote(Run& r, const std::string& why)
+{
+    if (why.empty())
+        return;
+    std::string const text = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " waits (" + why + ")";
+    if (text == r.lootAhead.waitNote)
+        return;
+    r.lootAhead.waitNote = text;
+    r.note = text;
 }
 
 // Returns true when the tick is spent (an order went out, or the loot-ahead holds the run for its answer or its
@@ -31977,8 +32001,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         std::string skip;
         if (!LootAheadMayAct(r, f, &skip))
         {
-            if (!skip.empty())
-                r.note = "loot-ahead: item " + std::to_string(row.item) + " waits (" + skip + ")";
+            LootAheadWaitNote(r, skip);
             return false;
         }
         r.corpses[r.lootAhead.entry] = CorpseMark{r.lootAhead.guid, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z};
@@ -32005,8 +32028,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
         std::string skip;
         if (!LootAheadMayAct(r, f, &skip))
         {
-            if (!skip.empty())
-                r.note = "loot-ahead: item " + std::to_string(row.item) + " waits (" + skip + ")";
+            LootAheadWaitNote(r, skip);
             return false;
         }
         std::string const bot = NextLootAheadBot(r, f);
@@ -32022,6 +32044,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order)
             r.lootAhead.tried.push_back(bot);
         r.lootAhead.ordered = true;
         r.lootAhead.order = LootOrderText(r, row, bot, f);
+        r.lootAhead.waitNote.clear();
         order = r.lootAhead.order;
         return true;
     }
