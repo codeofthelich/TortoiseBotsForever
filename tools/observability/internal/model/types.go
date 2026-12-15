@@ -652,6 +652,8 @@ type View3DUnit struct {
 	Kind    string `json:"kind"`
 	Faction string `json:"faction,omitempty"`
 	Class   string `json:"class,omitempty"`
+	Owner   string `json:"owner,omitempty"`
+	Summon  string `json:"summon,omitempty"`
 	Level   uint32 `json:"level,omitempty"`
 	Player  bool   `json:"player,omitempty"`
 	// Race and Gender are the character table's ids, joined from the slow
@@ -992,6 +994,7 @@ type CommanderBinding struct {
 	CommanderPos *CommanderPos    `json:"commander_pos,omitempty"` // where the commander stands, when online and in the world
 	MobsMap      uint32           `json:"mobs_map,omitempty"`      // the map the mobs are on (the lead's)
 	Mobs         []CommanderMob   `json:"mobs"`                    // hostile units near the lead; null = not reported, [] = reported, none near
+	Owned        []CommanderOwned `json:"owned,omitempty"`         // pets, totems and other summons of the binding; absent from an older module
 	BoundAt      int64            `json:"bound_at,omitempty"`      // unix seconds the binding was first seen standing (the run timer starts here); absent from an older module
 	Run          *CommanderRun    `json:"run,omitempty"`           // the run leader's run of this binding ("observe" mode); absent when it has none or from an older module
 	Layout       *CommanderLayout `json:"layout,omitempty"`        // the raid layout the module applied to the group; absent when it applied none or from an older module
@@ -1083,19 +1086,20 @@ type CommanderAura struct {
 // CommanderMob is a unit near the lead of a binding. IDs are decimal strings: a creature guid is 64 bits, more than a JSON
 // number holds in a browser.
 type CommanderMob struct {
-	ID       string  `json:"id"`
-	Entry    uint32  `json:"entry"`
-	Name     string  `json:"name"`
-	HP       uint32  `json:"hp"` // percent
-	X        float64 `json:"x"`
-	Y        float64 `json:"y"`
-	Victim   string  `json:"victim,omitempty"` // guid of the unit it targets; matches a bot's id
-	Reaction string  `json:"reaction"`         // h hostile, n neutral, f friendly (to the bound bots)
-	Kind     string  `json:"kind,omitempty"`   // k critter, v civilian, g guard, u unattackable; empty: an ordinary unit
-	Level    uint32  `json:"lvl,omitempty"`    // absent: unknown
-	Rank     string  `json:"rank,omitempty"`   // b boss, e elite, r rare; empty: an ordinary unit
-	CC       string  `json:"cc,omitempty"`     // s stunned, c confused (polymorph, sleep), f fleeing, r rooted; empty: free
-	Cast     string  `json:"cast,omitempty"`   // the spell it is casting right now
+	ID       string   `json:"id"`
+	Entry    uint32   `json:"entry"`
+	Name     string   `json:"name"`
+	HP       uint32   `json:"hp"` // percent
+	X        float64  `json:"x"`
+	Y        float64  `json:"y"`
+	Z        *float64 `json:"z,omitempty"`      // real height when the module reports it; nil falls back to the guessed height
+	Victim   string   `json:"victim,omitempty"` // guid of the unit it targets; matches a bot's id
+	Reaction string   `json:"reaction"`         // h hostile, n neutral, f friendly (to the bound bots)
+	Kind     string   `json:"kind,omitempty"`   // k critter, v civilian, g guard, u unattackable; empty: an ordinary unit
+	Level    uint32   `json:"lvl,omitempty"`    // absent: unknown
+	Rank     string   `json:"rank,omitempty"`   // b boss, e elite, r rare; empty: an ordinary unit
+	CC       string   `json:"cc,omitempty"`     // s stunned, c confused (polymorph, sleep), f fleeing, r rooted; empty: free
+	Cast     string   `json:"cast,omitempty"`   // the spell it is casting right now
 
 	// The boss overlay (fight debugger phase 2), from a module that reports it and only on boss and elite units: where the
 	// unit faces, the cast it runs and the area that spell covers.
@@ -1112,6 +1116,22 @@ type CommanderMob struct {
 	// the letters n not selectable, i not attackable, h hovering or flying, d dead (feigning), e evading, in that order.
 	Auras []CommanderAura `json:"au,omitempty"`
 	Flags string          `json:"uf,omitempty"` // absent: none of the flags above
+}
+
+// CommanderOwned is one unit owned or controlled by a bound bot or the binding's commander: a pet (k p), a totem
+// (k t) or a guardian/minion/other summon (k g). ID is the raw guid as a decimal string; Owner is the owner's guid
+// counter (the bot/commander frame id).
+type CommanderOwned struct {
+	ID    string  `json:"id"`
+	Owner uint32  `json:"owner"`
+	Entry uint32  `json:"entry"`
+	Name  string  `json:"name"`
+	Kind  string  `json:"k"`
+	HP    uint32  `json:"hp"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	Z     float64 `json:"z"`
+	O     float64 `json:"o"`
 }
 
 // CommanderShape is the area a boss or elite spell covers, as the module's committed shape table knows it: k is cone (in
@@ -1498,18 +1518,19 @@ type DungeonsView struct {
 // report while they fight. Additive to protocol v12; fmt 1 is the only
 // layout this daemon reads, and an older daemon drops the unknown type.
 type CommanderPosPayload struct {
-	V             int      `json:"v"`
-	FMT           int      `json:"fmt"`
-	Session       uint64   `json:"session"`
-	Seq           uint64   `json:"seq"`
-	TS            int64    `json:"ts"`
-	TSMs          int64    `json:"ts_ms"`
-	Type          string   `json:"type"`
-	Commander     string   `json:"commander"`
-	CommanderGUID uint32   `json:"commander_guid"`
-	Combat        bool     `json:"combat"`
-	Bots          []PosBot `json:"bots"`
-	Mobs          []PosMob `json:"mobs"`
+	V             int        `json:"v"`
+	FMT           int        `json:"fmt"`
+	Session       uint64     `json:"session"`
+	Seq           uint64     `json:"seq"`
+	TS            int64      `json:"ts"`
+	TSMs          int64      `json:"ts_ms"`
+	Type          string     `json:"type"`
+	Commander     string     `json:"commander"`
+	CommanderGUID uint32     `json:"commander_guid"`
+	Combat        bool       `json:"combat"`
+	Bots          []PosBot   `json:"bots"`
+	Mobs          []PosMob   `json:"mobs"`
+	Owned         []PosOwned `json:"owned,omitempty"`
 }
 
 // PosBot is one bot's place in a COMMANDER_POS datagram; M is the map, A is
@@ -1535,19 +1556,32 @@ type PosMob struct {
 	ID string   `json:"id"`
 	X  float64  `json:"x"`
 	Y  float64  `json:"y"`
+	Z  *float64 `json:"z,omitempty"`
 	HP uint32   `json:"hp"`
 	V  string   `json:"v"`
 	O  *float64 `json:"o,omitempty"`
 }
 
+// PosOwned is one owned unit's place in a COMMANDER_POS datagram: its raw guid as a decimal string, place, facing
+// and health percent.
+type PosOwned struct {
+	ID string  `json:"id"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+	Z  float64 `json:"z"`
+	O  float64 `json:"o"`
+	HP uint32  `json:"hp"`
+}
+
 // CommanderPosFrame is one accepted position datagram as the live stream
 // carries it.
 type CommanderPosFrame struct {
-	Commander string   `json:"commander"`
-	TSMs      int64    `json:"ts_ms"`
-	Combat    bool     `json:"combat"`
-	Bots      []PosBot `json:"bots"`
-	Mobs      []PosMob `json:"mobs"`
+	Commander string     `json:"commander"`
+	TSMs      int64      `json:"ts_ms"`
+	Combat    bool       `json:"combat"`
+	Bots      []PosBot   `json:"bots"`
+	Mobs      []PosMob   `json:"mobs"`
+	Owned     []PosOwned `json:"owned,omitempty"`
 }
 
 // BotTrailItem is one recent item, trade or death event of a bot, kept per

@@ -180,17 +180,49 @@ func TestApplyView3DCombatWithoutWindow(t *testing.T) {
 }
 
 // A hit names the creature by the low 32 bits of its key; the frame's event carries the whole key of the unit drawn.
+// A pet is looked up the same way on either side, while the member lookup keeps the meter on the owner.
 func TestResolveView3DHitSides(t *testing.T) {
 	members := map[string]bool{"4998": true, "4845": true}
 	hostiles := map[string]string{"66": "8796093022274", "4998": "8796093027206"}
+	pets := map[string]string{"193": "17383894561650114753"}
 	out := model.View3DEvent{Kind: "damage", Src: "4998", Dst: "66"}
-	resolveView3DHitSides(&out, members, hostiles)
+	resolveView3DHitSides(&out, members, hostiles, pets)
 	in := model.View3DEvent{Kind: "damage", Src: "66", Dst: "4845"}
-	resolveView3DHitSides(&in, members, hostiles)
+	resolveView3DHitSides(&in, members, hostiles, pets)
 	heal := model.View3DEvent{Kind: "heal", Src: "4998", Dst: "4845"}
-	resolveView3DHitSides(&heal, members, hostiles)
+	resolveView3DHitSides(&heal, members, hostiles, pets)
+	petOut := model.View3DEvent{Kind: "damage", Src: "193", Dst: "66"}
+	resolveView3DHitSides(&petOut, members, hostiles, pets)
+	petIn := model.View3DEvent{Kind: "damage", Src: "66", Dst: "193"}
+	resolveView3DHitSides(&petIn, members, hostiles, pets)
 	if out.Src != "4998" || out.Dst != "8796093022274" || in.Src != "8796093022274" || in.Dst != "4845" || heal.Dst != "4845" {
 		t.Fatalf("out=%+v in=%+v heal=%+v", out, in, heal)
+	}
+	if petOut.Src != "17383894561650114753" || petOut.Dst != "8796093022274" ||
+		petIn.Src != "8796093022274" || petIn.Dst != "17383894561650114753" {
+		t.Fatalf("pet out=%+v in=%+v", petOut, petIn)
+	}
+}
+
+// The frame's pet units are looked up by their low key for targets too, and a pet's hit damage in the fallback meter
+// stays on its owner.
+func TestView3DPetTargetsAndMeter(t *testing.T) {
+	petID := "17383894561650114753"
+	frame := model.View3DFrame{Units: []model.View3DUnit{
+		{ID: "1", Name: "Warlock", Kind: "party"},
+		{ID: petID, Name: "Imp", Kind: "pet", Owner: "1", Summon: "pet"},
+		{ID: "9", Name: "Boss", Kind: "hostile", Target: "193", CastInfo: &model.View3DCast{Target: "193"}},
+	}, Events: []model.View3DEvent{
+		{T: 25000, Kind: "damage", Src: petID, Dst: "9", Amount: 100},
+		{T: 26000, Kind: "damage", Src: "9", Dst: petID, Amount: 40},
+	}}
+	resolveView3DTargets(&frame)
+	if frame.Units[2].Target != petID || frame.Units[2].CastInfo.Target != petID {
+		t.Fatalf("targets = %q / %q", frame.Units[2].Target, frame.Units[2].CastInfo.Target)
+	}
+	meters, _ := view3DMetersFromEvents(&frame, 10)
+	if len(meters) != 1 || meters[0].ID != "1" || meters[0].DPS != 10 {
+		t.Fatalf("pet meter should stay on the owner: %+v", meters)
 	}
 }
 
@@ -251,6 +283,31 @@ func TestApplyView3DCombatFightMeter(t *testing.T) {
 	if len(f.Units) != 2 || f.Units[0].Name != "Rogue" || f.Units[0].DPS != 100 || f.Units[1].Taken != 900 ||
 		f.Units[0].DmgSpells[0].School != "physical" || f.Units[0].DmgSpells[0].Crits != 2 {
 		t.Fatalf("fight meter = %+v", f)
+	}
+}
+
+// The whole-fight meter keeps a pet's damage on its owner's row, while the log names the pet itself.
+func TestApplyView3DCombatFightMeterPetOwner(t *testing.T) {
+	petID := "17383894561650114753"
+	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{
+		{ID: "11", Name: "Warlock", Kind: "party", Class: "warlock"},
+		{ID: petID, Name: "Imp", Kind: "pet", Owner: "11", Summon: "pet", Class: "warlock"},
+	}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{Commander: "Lead",
+		Bots: []model.CommanderBot{{GUID: 11, Name: "Warlock", Class: "warlock"}}}}}
+	tot := combat.LiveTotals{Key: "k1", FightMs: 20000, Units: []combat.LiveUnitTotal{
+		{ID: "11", Damage: 2000, DmgSpells: []combat.LiveSpellTotal{{Spell: "Shadow Bolt", School: 32, Amount: 2000, Hits: 5}}},
+		{ID: "193", Damage: 500, Taken: 100, DmgSpells: []combat.LiveSpellTotal{{Spell: "Firebolt", School: 4, Amount: 500, Hits: 10}}},
+	}}
+	live := fakeLive{d: combat.LiveDelta{Key: "k1", FightMs: 20000}, t: &tot}
+	applyView3DCombat(&frame, view, live)
+	if frame.Meters == nil || frame.Meters.Fight == nil || len(frame.Meters.Fight.Units) != 1 {
+		t.Fatalf("meters = %+v", frame.Meters)
+	}
+	row := frame.Meters.Fight.Units[0]
+	if row.ID != "11" || row.Damage != 2500 || row.Taken != 100 || row.DPS != 125 ||
+		len(row.DmgSpells) != 2 || row.DmgSpells[0].Spell == "" {
+		t.Fatalf("pet totals not merged onto the owner: %+v", row)
 	}
 }
 

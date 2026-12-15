@@ -1069,6 +1069,39 @@ static void TestEventsJsonBoundsHugeNames()
     CHECK(Contains(keepalive, "\"fight\":{"));
 }
 
+// A pet's hit names the pet by its low key while the totals stay on the owner, and a hit on the pet names the pet as
+// the target.
+static void TestPetHitKeepsPetKey()
+{
+    Book b;
+    b.SetLiveHits(true);
+    b.SetMembers(Trio());
+    b.Start(1000, 1700000000, BossCtx(), 1);
+    b.OnDamage(1, 0, 100, "Imp", 11502, 777, "Magmadar", 1100, 3110, "Firebolt", 4, false, 99, 777);
+    b.OnDamage(0, 1, 50, "Magmadar", 11502, 777, "Magmadar", 1200, 0, "", 1, false, 777, 99);
+    std::vector<LiveEvent> events;
+    uint32_t dropped = 0;
+    b.TakeEvents(events, dropped);
+    LiveEvent const* out = nullptr;
+    LiveEvent const* in = nullptr;
+    for (LiveEvent const& e : events)
+        if (e.kind == EventKind::Hit)
+        {
+            if (e.guid == 99 && !e.heal)
+                out = &e;
+            else if (e.target == 99 && !e.heal)
+                in = &e;
+        }
+    CHECK(out && in);
+    if (out)
+    {
+        CHECK(out->guid == 99 && out->target == 777);
+        CHECK(out->amount == 100 && out->spell == "Firebolt");
+    }
+    if (in)
+        CHECK(in->guid == 777 && in->target == 99 && in->amount == 50);
+}
+
 // A boss cast carries its spell id and the unit it is aimed at, so the dashboard matches the ability by id (a renamed
 // spell still matches) and names the target; a cast read without them keeps the old shape.
 static void TestEnemyCastCarriesSpellAndTarget()
@@ -1804,6 +1837,7 @@ int main()
     TestEventsJsonBoundsHugeNames();
     TestEnemyCastCarriesSpellAndTarget();
     TestEventsRequeueKeepsOrder();
+    TestPetHitKeepsPetKey();
     TestSelfKillNamesLastAttacker();
     TestTimelineHpCadence();
     TestTimelineCaps();

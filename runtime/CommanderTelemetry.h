@@ -84,6 +84,7 @@ constexpr size_t kMaxBotsPerBinding = 40;   // a raid binding is the only bound 
 constexpr size_t kMaxBotsPerPayload = 64;   // all bindings together: the heaviest raid plus a party, or four parties
 constexpr size_t kMaxMobsPerBinding = 24; // the perception feed's own cap (kMaxHostiles)
 constexpr size_t kMaxMobsPerPayload = 64; // all bindings together: the datagram stays well under 64 KiB
+constexpr size_t kMaxOwnedPerBinding = 24; // a binding's pets, totems and other summons
 constexpr size_t kMaxMobOverlaysPerPayload = 16; // boss/elite rows carrying facing, cast and shape: keeps the worst datagram under the UDP limit
 constexpr size_t kMaxMobAuras = 8;   // the auras an overlay row carries (a boss's forms and buffs)
 constexpr size_t kMaxBotDebuffs = 4; // the boss debuffs a bot row carries
@@ -352,6 +353,34 @@ private:
     std::deque<uint64_t> m_arrival; // commanders in the order they first noted an order
 };
 
+// One unit owned or controlled by a bound bot or the binding's commander. `owner` is the owner's guid counter
+// (the low guid a bot row carries).
+struct OwnedInfo
+{
+    uint64_t id = 0;       // raw guid (decimal string on the wire)
+    uint32_t owner = 0;    // owner's guid counter
+    uint32_t entry = 0;
+    std::string name;
+    char kind = 'p';       // 'p' pet, 't' totem, 'g' guardian/minion/other summon
+    uint32_t hpPct = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float o = 0.0f;        // facing, radians
+};
+
+// The kind of an owned unit: pet first, then totem, else a guardian or other summon; 0 when none of these holds.
+inline char OwnedKind(bool isPet, bool isTotem, bool isGuardian, bool isSummon)
+{
+    if (isPet)
+        return 'p';
+    if (isTotem)
+        return 't';
+    if (isGuardian || isSummon)
+        return 'g';
+    return 0;
+}
+
 // One hostile-ish unit near the lead, as the dashboard shows it.
 struct MobInfo
 {
@@ -361,6 +390,7 @@ struct MobInfo
     uint32_t hpPct = 0;
     float x = 0.0f;
     float y = 0.0f;
+    float z = 0.0f;
     uint64_t victim = 0;   // who the unit targets (raw guid), 0 = nobody
     char reaction = 'h';   // h hostile, n neutral, f friendly (to the bound bots)
     char kind = 0;         // 0 ordinary, 'k' critter, 'v' civilian, 'g' guard, 'u' unattackable
@@ -668,6 +698,8 @@ struct BindingRef
     bool mobsReported = false;    // the mob list was read (it may be empty)
     uint32_t mobsMap = 0;         // the map the mobs are on (the lead's)
     std::vector<MobInfo> mobs;
+    bool ownedReported = false;   // the owned list was read (it may be empty)
+    std::vector<OwnedInfo> owned;
     std::vector<BotExtra> botExtras; // one per bot read from the view snapshot, matched by id
     int64_t boundAt = 0;             // unix seconds the binding was first seen standing, 0 = unknown
     RunInfo run;                     // the run leader's run of this binding, when it has one
@@ -726,6 +758,8 @@ struct BindingInfo
     bool mobsReported = false;
     uint32_t mobsMap = 0;
     std::vector<MobInfo> mobs;
+    bool ownedReported = false;
+    std::vector<OwnedInfo> owned;
     int64_t boundAt = 0;
     RunInfo run;
     RaidLayoutInfo layout;
@@ -838,7 +872,7 @@ inline void AppendMobJson(std::ostringstream& ss, MobInfo const& m, bool overlay
     ss << "{\"id\":\"" << m.id << "\",\"entry\":" << m.entry
        << ",\"name\":\"" << JsonEscape(Clip(m.name, kMaxMobName)) << "\""
        << ",\"hp\":" << m.hpPct
-       << ",\"x\":" << m.x << ",\"y\":" << m.y;
+       << ",\"x\":" << m.x << ",\"y\":" << m.y << ",\"z\":" << m.z;
     if (m.victim)
         ss << ",\"victim\":\"" << m.victim << "\"";
     ss << ",\"reaction\":\"" << (m.reaction == 'n' || m.reaction == 'f' ? m.reaction : 'h') << "\"";
@@ -896,6 +930,19 @@ inline void AppendMobJson(std::ostringstream& ss, MobInfo const& m, bool overlay
             ss << "]";
     }
     ss << "}";
+}
+
+// One owned unit as COMMANDERS writes it: the stream must be set to fixed, precision 1.
+inline void AppendOwnedJson(std::ostringstream& ss, OwnedInfo const& u)
+{
+    char const kind = u.kind == 'p' || u.kind == 't' || u.kind == 'g' ? u.kind : 'g';
+    ss << "{\"id\":\"" << u.id << "\",\"owner\":" << u.owner
+       << ",\"entry\":" << u.entry
+       << ",\"name\":\"" << JsonEscape(Clip(u.name, kMaxMobName)) << "\""
+       << ",\"k\":\"" << kind << "\""
+       << ",\"hp\":" << u.hpPct
+       << ",\"x\":" << u.x << ",\"y\":" << u.y << ",\"z\":" << u.z
+       << ",\"o\":" << Fixed2(u.o) << "}";
 }
 
 // The COMMANDERS datagram. An empty list is a valid payload: it tells the
@@ -1151,6 +1198,18 @@ inline std::string BuildPayloadOf(int protocolVersion, uint64_t session, uint64_
             }
             ss << "]";
         }
+        if (b.ownedReported)
+        {
+            ss << ",\"owned\":[";
+            size_t const listed = std::min(b.owned.size(), kMaxOwnedPerBinding);
+            for (size_t i = 0; i < listed; ++i)
+            {
+                if (i)
+                    ss << ",";
+                AppendOwnedJson(ss, b.owned[i]);
+            }
+            ss << "]";
+        }
         if (b.objectsReported && trim < 3)
         {
             ss << ",\"objects\":[";
@@ -1370,11 +1429,23 @@ struct PosMob
     uint64_t id = 0;
     float x = 0.0f;
     float y = 0.0f;
+    float z = 0.0f;
     uint32_t hpPct = 0;
     uint64_t victim = 0;
 };
 
-// One binding's positions: the COMMANDERS name, whether the group fights, and its bots and enemies.
+// One owned unit's place in the position report: the raw guid as a decimal string, place, facing and health percent.
+struct PosOwned
+{
+    uint64_t id = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float o = 0.0f;
+    uint32_t hpPct = 0;
+};
+
+// One binding's positions: the COMMANDERS name, whether the group fights, and its bots, enemies and owned units.
 struct PosRef
 {
     std::string commander;
@@ -1382,10 +1453,12 @@ struct PosRef
     bool combat = false;
     std::vector<PosBot> bots;
     std::vector<PosMob> mobs;
+    std::vector<PosOwned> owned;
 };
 
 constexpr size_t kMaxPosBots = 40;     // a raid binding's cap, as in COMMANDERS
 constexpr size_t kMaxPosMobs = 24;     // the perception feed's own cap (kMaxMobsPerBinding)
+constexpr size_t kMaxPosOwned = 24;    // kMaxOwnedPerBinding
 constexpr size_t kPosByteBudget = 16000; // one datagram's share of the 16 KiB UDP budget
 constexpr size_t kMaxPosBindings = 20; // one datagram per commander, 1..20 commanders
 
@@ -1396,6 +1469,7 @@ inline std::string BuildPosPayload(int protocolVersion, uint64_t session, uint64
 {
     size_t bots = std::min(ref.bots.size(), kMaxPosBots);
     size_t mobs = std::min(ref.mobs.size(), kMaxPosMobs);
+    size_t owned = std::min(ref.owned.size(), kMaxPosOwned);
     for (;;)
     {
         std::ostringstream ss;
@@ -1420,14 +1494,25 @@ inline std::string BuildPosPayload(int protocolVersion, uint64_t session, uint64
             PosMob const& mob = ref.mobs[i];
             if (i)
                 ss << ",";
-            ss << "{\"id\":\"" << mob.id << "\",\"x\":" << mob.x << ",\"y\":" << mob.y << ",\"hp\":" << mob.hpPct
-               << ",\"v\":\"" << (mob.victim ? std::to_string(mob.victim) : std::string()) << "\"}";
+            ss << "{\"id\":\"" << mob.id << "\",\"x\":" << mob.x << ",\"y\":" << mob.y << ",\"z\":" << mob.z
+               << ",\"hp\":" << mob.hpPct << ",\"v\":\"" << (mob.victim ? std::to_string(mob.victim) : std::string()) << "\"}";
+        }
+        ss << "],\"owned\":[";
+        for (size_t i = 0; i < owned; ++i)
+        {
+            PosOwned const& u = ref.owned[i];
+            if (i)
+                ss << ",";
+            ss << "{\"id\":\"" << u.id << "\",\"x\":" << u.x << ",\"y\":" << u.y << ",\"z\":" << u.z
+               << ",\"o\":" << Fixed2(u.o) << ",\"hp\":" << u.hpPct << "}";
         }
         ss << "]}";
         std::string out = ss.str();
         if (out.size() <= kPosByteBudget)
             return out;
-        if (mobs)
+        if (owned)
+            --owned;
+        else if (mobs)
             --mobs;
         else if (bots)
             --bots;

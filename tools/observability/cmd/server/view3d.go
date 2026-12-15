@@ -313,9 +313,18 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 		return
 	}
 	bots := make(map[uint32]model.CommanderBot)
+	ownerClass := make(map[string]string)
+	for _, u := range frame.Units {
+		if u.Class != "" {
+			ownerClass[u.ID] = u.Class
+		}
+	}
 	for _, binding := range view.Commanders {
 		for _, bot := range binding.Bots {
 			bots[bot.GUID] = bot
+			if bot.Class != "" {
+				ownerClass[strconv.FormatUint(uint64(bot.GUID), 10)] = bot.Class
+			}
 		}
 	}
 	inFrame := make(map[uint32]bool, len(frame.Units))
@@ -396,11 +405,15 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 			if mob.Reaction == "h" {
 				kind = "hostile"
 			}
+			z, zApprox := anchorZ, true
+			if mob.Z != nil {
+				z, zApprox = *mob.Z, false
+			}
 			unit := model.View3DUnit{
 				ID: mob.ID, Name: mob.Name, Kind: kind, Level: mob.Level,
-				X: mob.X, Y: mob.Y, Z: anchorZ, HP: mob.HP, MaxHP: 100,
+				X: mob.X, Y: mob.Y, Z: z, HP: mob.HP, MaxHP: 100,
 				Target: mob.Victim, Action: mob.Cast, Dead: strings.Contains(mob.Flags, "d"),
-				Rank: view3DRank(mob.Rank), Shape: mob.Shape, ZApprox: true,
+				Rank: view3DRank(mob.Rank), Shape: mob.Shape, ZApprox: zApprox,
 			}
 			for _, a := range mob.Auras {
 				unit.Auras = append(unit.Auras, view3DAura(a, false))
@@ -420,6 +433,18 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 				unit.Cast = mob.Cast
 				unit.CastInfo = &model.View3DCast{ID: mob.CastID, Name: mob.Cast, LeftMS: left, TotalMS: mob.CastTotalMS,
 					Target: mob.CastTarget, EndMS: mob.CastEndMS, Channel: mob.Channel == 1}
+			}
+			dx, dy := unit.X-focusX, unit.Y-focusY
+			mobs = append(mobs, nearby{unit: unit, d2: dx*dx + dy*dy})
+		}
+		for _, own := range binding.Owned {
+			if own.ID == "" {
+				continue
+			}
+			ownerID := strconv.FormatUint(uint64(own.Owner), 10)
+			unit := model.View3DUnit{
+				ID: own.ID, Name: own.Name, Kind: "pet", Owner: ownerID, Summon: view3DSummon(own.Kind),
+				Class: ownerClass[ownerID], X: own.X, Y: own.Y, Z: own.Z, Facing: own.O, HP: own.HP, MaxHP: 100,
 			}
 			dx, dy := unit.X-focusX, unit.Y-focusY
 			mobs = append(mobs, nearby{unit: unit, d2: dx*dx + dy*dy})
@@ -451,11 +476,15 @@ func applyView3DCommanderData(frame *model.View3DFrame, view model.CommandersVie
 func resolveView3DTargets(frame *model.View3DFrame) {
 	ids := make(map[string]bool, len(frame.Units))
 	players := make(map[uint64]string)
+	pets := make(map[uint64]string)
 	for _, u := range frame.Units {
 		ids[u.ID] = true
-		if u.Kind == "agent" || u.Kind == "party" {
-			if g, err := strconv.ParseUint(u.ID, 10, 64); err == nil {
+		if g, err := strconv.ParseUint(u.ID, 10, 64); err == nil {
+			if u.Kind == "agent" || u.Kind == "party" {
 				players[g] = u.ID
+			}
+			if u.Kind == "pet" {
+				pets[g&0xffffffff] = u.ID
 			}
 		}
 	}
@@ -468,6 +497,9 @@ func resolveView3DTargets(frame *model.View3DFrame) {
 			return t
 		}
 		if id, ok := players[key&0xffffffff]; ok {
+			return id
+		}
+		if id, ok := pets[key&0xffffffff]; ok {
 			return id
 		}
 		return t
@@ -490,6 +522,18 @@ func view3DRun(r *model.CommanderRun, commander string) *model.View3DRun {
 			Radius: st.Radius, Entry: st.Entry, Name: st.Name, Label: st.Label, Skipped: st.Skipped})
 	}
 	return out
+}
+
+func view3DSummon(k string) string {
+	switch k {
+	case "p":
+		return "pet"
+	case "t":
+		return "totem"
+	case "g":
+		return "guardian"
+	}
+	return "guardian"
 }
 
 // view3DRank spells the module's one-letter creature rank out.

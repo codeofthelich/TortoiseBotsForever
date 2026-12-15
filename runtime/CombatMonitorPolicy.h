@@ -708,8 +708,11 @@ public:
         if (watchedAtk == watchedVic)
             return;   // both watched is friendly damage, neither is unrelated
         if (watchedAtk)
-            AddHit(nowMs, attackerMember, targetKey ? targetKey : enemyGuid, amount, false, crit, spellId, spell,
-                   schoolMask);
+        {
+            // The totals stay on the owner member; the hit row names the pet itself when the attacker differs.
+            uint32_t const source = attackerKey ? static_cast<uint32_t>(attackerKey) : attackerMember;
+            AddHit(nowMs, source, targetKey ? targetKey : enemyGuid, amount, false, crit, spellId, spell, schoolMask);
+        }
         else
         {
             uint32_t const source = attackerKey ? static_cast<uint32_t>(attackerKey)

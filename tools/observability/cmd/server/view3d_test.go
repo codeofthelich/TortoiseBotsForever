@@ -209,3 +209,70 @@ func TestApplyView3DCommanderData(t *testing.T) {
 		t.Fatalf("nearest mobs first: %+v", frame.Units[2])
 	}
 }
+
+// A mob with a reported z stands at its own height without z_approx; a mob without one still uses the lead's height.
+func TestApplyView3DCommanderDataMobZ(t *testing.T) {
+	realZ := -12.5
+	frame := model.View3DFrame{State: "live", MapID: 70, Units: []model.View3DUnit{{ID: "10", Name: "Tank", Z: 3}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{
+		Commander: "Lead", Lead: "Tank",
+		Bots: []model.CommanderBot{{GUID: 10, Name: "Tank", Lead: true, MapID: 70, Z: 3}},
+		Mobs: []model.CommanderMob{
+			{ID: "900001", Name: "Wolf", Reaction: "h", X: 1, Y: 2, Z: &realZ},
+			{ID: "900002", Name: "Rat", Reaction: "n", X: 4, Y: 5},
+		},
+	}}}
+	applyView3DCommanderData(&frame, view)
+	if len(frame.Units) != 3 {
+		t.Fatalf("units: %+v", frame.Units)
+	}
+	byName := map[string]model.View3DUnit{}
+	for _, u := range frame.Units {
+		byName[u.Name] = u
+	}
+	if wolf := byName["Wolf"]; wolf.Z != -12.5 || wolf.ZApprox {
+		t.Fatalf("a reported z must clear z_approx: %+v", wolf)
+	}
+	if rat := byName["Rat"]; rat.Z != 3 || !rat.ZApprox {
+		t.Fatalf("a mob without z keeps the lead-height guess: %+v", rat)
+	}
+}
+
+// Owned pets, totems and guardians are frame units of kind pet, with their owner's frame id and class, and their
+// real height and facing.
+func TestApplyView3DCommanderDataOwned(t *testing.T) {
+	frame := model.View3DFrame{State: "live", MapID: 70, Total: 1, Shown: 1,
+		Units: []model.View3DUnit{{ID: "1", Name: "Warlock", Class: "warlock", X: 0, Y: 0, Z: 10}}}
+	view := model.CommandersView{Commanders: []model.CommanderBinding{{
+		Commander: "Lead", Lead: "Tank",
+		Bots: []model.CommanderBot{
+			{GUID: 1, Name: "Warlock", Class: "warlock", MapID: 70},
+			{GUID: 2, Name: "Shaman", Class: "shaman", MapID: 70},
+		},
+		Owned: []model.CommanderOwned{
+			{ID: "17383894561650114753", Owner: 1, Entry: 416, Name: "Imp", Kind: "p", HP: 80, X: 1, Y: 2, Z: 3, O: 0.5},
+			{ID: "17379391094613082370", Owner: 2, Entry: 5920, Name: "Stoneclaw Totem", Kind: "t", HP: 100, X: 3, Y: 4, Z: 5, O: 1.5},
+			{ID: "17379391094613082371", Owner: 2, Entry: 18540, Name: "Infernal", Kind: "g", HP: 60, X: 5, Y: 6, Z: 7, O: 2.5},
+		},
+	}}}
+	applyView3DCommanderData(&frame, view)
+	if len(frame.Units) != 4 {
+		t.Fatalf("owned units not added: %+v", frame.Units)
+	}
+	pets := map[string]model.View3DUnit{}
+	for _, u := range frame.Units[1:] {
+		pets[u.ID] = u
+	}
+	imp := pets["17383894561650114753"]
+	if imp.Kind != "pet" || imp.Owner != "1" || imp.Summon != "pet" || imp.Class != "warlock" || imp.Z != 3 ||
+		imp.Facing != 0.5 || imp.HP != 80 || imp.MaxHP != 100 || imp.ZApprox {
+		t.Fatalf("imp unit: %+v", imp)
+	}
+	totem := pets["17379391094613082370"]
+	if totem.Owner != "2" || totem.Summon != "totem" || totem.Class != "shaman" || totem.ZApprox {
+		t.Fatalf("totem unit: %+v", totem)
+	}
+	if guardian := pets["17379391094613082371"]; guardian.Summon != "guardian" {
+		t.Fatalf("guardian unit: %+v", guardian)
+	}
+}

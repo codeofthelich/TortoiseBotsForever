@@ -162,12 +162,18 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 	// The module's hit rows name a creature by the low 32 bits of its key, the frame by the whole key: index the
 	// frame's hostiles by those bits so a hit lands on the unit drawn.
 	hostiles := make(map[string]string)
+	pets := make(map[string]string)
 	for _, u := range frame.Units {
-		if u.Kind != "hostile" && u.Kind != "neutral" {
+		key, err := strconv.ParseUint(u.ID, 10, 64)
+		if err != nil {
 			continue
 		}
-		if key, err := strconv.ParseUint(u.ID, 10, 64); err == nil {
-			hostiles[strconv.FormatUint(key&0xffffffff, 10)] = u.ID
+		low := strconv.FormatUint(key&0xffffffff, 10)
+		switch u.Kind {
+		case "hostile", "neutral":
+			hostiles[low] = u.ID
+		case "pet":
+			pets[low] = u.ID
 		}
 	}
 	var meters []model.View3DMeterUnit
@@ -247,7 +253,7 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 		}
 		for _, le := range events {
 			if ev, ok := view3DEvent(le.E, delta.StartMs); ok {
-				resolveView3DHitSides(&ev, members, hostiles)
+				resolveView3DHitSides(&ev, members, hostiles, pets)
 				frame.Events = append(frame.Events, ev)
 			}
 		}
@@ -275,6 +281,17 @@ func applyView3DCombat(frame *model.View3DFrame, view model.CommandersView, live
 	sort.SliceStable(frame.Events, func(i, j int) bool { return frame.Events[i].T < frame.Events[j].T })
 }
 
+// recordPetOwner indexes a frame pet by its full frame id and by the low 32 bits of its key, the id hit rows use.
+func recordPetOwner(petOwner map[string]string, id, owner string) {
+	if id == "" || owner == "" {
+		return
+	}
+	petOwner[id] = owner
+	if key, err := strconv.ParseUint(id, 10, 64); err == nil {
+		petOwner[strconv.FormatUint(key&0xffffffff, 10)] = owner
+	}
+}
+
 // view3DMeterWindowS is the window of the meters the view derives from the hit events when the module's combat window
 // is absent (between two of its reports, or an older module): the same 10 s the module's window has by default.
 const view3DMeterWindowS = 10
@@ -286,9 +303,13 @@ func view3DMetersFromEvents(frame *model.View3DFrame, windowS uint32) ([]model.V
 		return nil, 0
 	}
 	party := make(map[string]int)
+	petOwner := make(map[string]string)
 	for i, u := range frame.Units {
 		if u.Kind == "agent" || u.Kind == "party" {
 			party[u.ID] = i
+		}
+		if u.Kind == "pet" && u.Owner != "" {
+			recordPetOwner(petOwner, u.ID, u.Owner)
 		}
 	}
 	newest := int64(0)
@@ -303,16 +324,22 @@ func view3DMetersFromEvents(frame *model.View3DFrame, windowS uint32) ([]model.V
 		if ev.T < from {
 			continue
 		}
-		if _, ok := party[ev.Src]; !ok {
+		src := ev.Src
+		if owner, ok := petOwner[src]; ok {
+			src = owner
+		}
+		if _, ok := party[src]; !ok {
 			continue
 		}
 		switch ev.Kind {
 		case "damage":
-			if _, friendly := party[ev.Dst]; !friendly {
-				dmg[ev.Src] += float64(ev.Amount)
+			_, friendly := party[ev.Dst]
+			_, friendlyPet := petOwner[ev.Dst]
+			if !friendly && !friendlyPet {
+				dmg[src] += float64(ev.Amount)
 			}
 		case "heal":
-			heal[ev.Src] += float64(ev.Amount)
+			heal[src] += float64(ev.Amount)
 		}
 	}
 	var out []model.View3DMeterUnit
@@ -333,8 +360,12 @@ func view3DMetersFromEvents(frame *model.View3DFrame, windowS uint32) ([]model.V
 // over the fight's length (at least one second, so the first hit does not read as a burst).
 func view3DFightMeter(frame *model.View3DFrame, tot combat.LiveTotals, members map[string]bool, fightMS uint32) *model.View3DFightMeter {
 	units := make(map[string]model.View3DUnit, len(frame.Units))
+	petOwner := make(map[string]string)
 	for _, u := range frame.Units {
 		units[u.ID] = u
+		if u.Kind == "pet" && u.Owner != "" {
+			recordPetOwner(petOwner, u.ID, u.Owner)
+		}
 	}
 	secs := float64(fightMS) / 1000
 	if secs < 1 {
@@ -348,18 +379,61 @@ func view3DFightMeter(frame *model.View3DFrame, tot combat.LiveTotals, members m
 		}
 		return out
 	}
+	mergeSpells := func(dst, add []model.View3DSpellTotal) []model.View3DSpellTotal {
+		for _, sp := range add {
+			found := false
+			for i := range dst {
+				if dst[i].Spell == sp.Spell && dst[i].School == sp.School {
+					dst[i].Amount += sp.Amount
+					dst[i].Hits += sp.Hits
+					dst[i].Crits += sp.Crits
+					found = true
+					break
+				}
+			}
+			if !found {
+				dst = append(dst, sp)
+			}
+		}
+		return dst
+	}
+	type acc struct {
+		damage, healing, taken uint64
+		deaths                 int
+		dmg, heal              []model.View3DSpellTotal
+	}
+	byID := make(map[string]*acc)
+	var order []string
+	for _, t := range tot.Units {
+		id := t.ID
+		if owner, ok := petOwner[id]; ok {
+			id = owner
+		}
+		if !members[id] {
+			continue
+		}
+		a := byID[id]
+		if a == nil {
+			a = &acc{}
+			byID[id] = a
+			order = append(order, id)
+		}
+		a.damage += t.Damage
+		a.healing += t.Healing
+		a.taken += t.Taken
+		a.deaths += t.Deaths
+		a.dmg = mergeSpells(a.dmg, spells(t.DmgSpells))
+		a.heal = mergeSpells(a.heal, spells(t.HealSpells))
+	}
 	m := &model.View3DFightMeter{FightMS: fightMS, State: "live", Name: view3DPrettyName(tot.Name), Units: []model.View3DFightMeterUnit{}}
 	if tot.Ended {
 		m.State = "ended"
 	}
-	for _, t := range tot.Units {
-		if !members[t.ID] {
-			continue
-		}
-		row := model.View3DFightMeterUnit{ID: t.ID, Damage: t.Damage, Healing: t.Healing, Taken: t.Taken, Deaths: t.Deaths,
-			DPS: float64(t.Damage) / secs, HPS: float64(t.Healing) / secs,
-			DmgSpells: spells(t.DmgSpells), HealSpells: spells(t.HealSpells)}
-		if u, ok := units[t.ID]; ok {
+	for _, id := range order {
+		a := byID[id]
+		row := model.View3DFightMeterUnit{ID: id, Damage: a.damage, Healing: a.healing, Taken: a.taken, Deaths: a.deaths,
+			DPS: float64(a.damage) / secs, HPS: float64(a.healing) / secs, DmgSpells: a.dmg, HealSpells: a.heal}
+		if u, ok := units[id]; ok {
 			row.Name, row.Class, row.Role = u.Name, u.Class, u.Role
 		}
 		m.Units = append(m.Units, row)
@@ -380,22 +454,40 @@ func view3DPrettyName(slug string) string {
 	return strings.Join(words, " ")
 }
 
-// resolveView3DHitSides puts the frame's ids on a damage or heal event: a member side keeps the player guid, the other
-// side of a damage row is a creature and gets its whole key (a heal goes member to member and is left alone).
-func resolveView3DHitSides(ev *model.View3DEvent, members map[string]bool, hostiles map[string]string) {
-	if ev.Kind != "damage" {
+// resolveView3DHitSides puts the frame's ids on a damage or heal event: a member side keeps the player guid, a creature
+// side gets its whole key (hostiles and pets are looked up by the low 32 bits of the key the hit row carries).
+func resolveView3DHitSides(ev *model.View3DEvent, members map[string]bool, hostiles map[string]string, petMaps ...map[string]string) {
+	if ev.Kind != "damage" && ev.Kind != "heal" {
 		return
 	}
-	switch {
-	case members[ev.Src] && !members[ev.Dst]:
-		if id, ok := hostiles[ev.Dst]; ok {
-			ev.Dst = id
-		}
-	case members[ev.Dst] && !members[ev.Src]:
-		if id, ok := hostiles[ev.Src]; ok {
-			ev.Src = id
-		}
+	var pets map[string]string
+	if len(petMaps) > 0 {
+		pets = petMaps[0]
 	}
+	fix := func(side string) string {
+		if side == "" || members[side] {
+			return side
+		}
+		lookup := func(key string) string {
+			if id, ok := pets[key]; ok {
+				return id
+			}
+			if id, ok := hostiles[key]; ok {
+				return id
+			}
+			return ""
+		}
+		if id := lookup(side); id != "" {
+			return id
+		}
+		if key, err := strconv.ParseUint(side, 10, 64); err == nil {
+			if id := lookup(strconv.FormatUint(key&0xffffffff, 10)); id != "" {
+				return id
+			}
+		}
+		return side
+	}
+	ev.Src, ev.Dst = fix(ev.Src), fix(ev.Dst)
 }
 
 // view3DRole maps the module's role words onto the component's three.

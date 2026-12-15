@@ -25,6 +25,7 @@ const (
 	maxCommanderParts    = 20 // a part per binding at most: a binding is never split across parts
 	maxCommanderBots     = 40
 	maxCommanderMobs     = 24
+	maxCommanderOwned    = 24
 	maxCommanderOrders   = 16
 	maxCommanderObjects  = 24
 	maxCommanderSteps    = 24
@@ -226,6 +227,9 @@ func (st *commandersState) applyListLocked(list []model.CommanderBinding, p *mod
 		}
 		if len(b.Mobs) > maxCommanderMobs {
 			b.Mobs = b.Mobs[:maxCommanderMobs]
+		}
+		if len(b.Owned) > maxCommanderOwned {
+			b.Owned = b.Owned[:maxCommanderOwned]
 		}
 		// The module sends the time left of a cast; the API and the fight track give the moment it ends, so a replayed frame
 		// needs no arithmetic of its own. The report's ts is milliseconds when the module sends TSMs and whole seconds otherwise.
