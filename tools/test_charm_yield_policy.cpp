@@ -297,6 +297,35 @@ int main()
     CHECK(!MemberHoldsPetHold(true, true, true, false, false));
     CHECK(!MemberHoldsPetHold(true, true, true, true, true));
 
+    // Ongoing melee swings, Auto Shot / wand repeats and casts already running when a possessed ally crosses 40 % or
+    // 30 %: above 40 % every damage dealer keeps shooting/casting (tanks/healers stop); below 40 % non-sole-attackers
+    // stop all attacks (including Auto Shot / Shoot) and even the sole attacker stops casts/abilities while keeping
+    // its auto-attack (melee swing, Shoot, Auto Shot); below 30 % everyone stops, sole attacker's repeat included.
+    // General creature charms stop harmful attacks when the key is on, while leaving positive heals running.
+    auto stopOngoing = [](bool keyOn, std::uint32_t breakPct, std::uint32_t hpPct, bool dealer, bool sole,
+        bool autoAttack, bool harmful = true)
+    {
+        return CharmedAllyStopOngoingAttack(keyOn, true, true, false, breakPct, hpPct, dealer, sole,
+            autoAttack, harmful);
+    };
+    CHECK(!stopOngoing(true, 25u, 40u, true, false, true));        // >= 40 %: non-sole hunter/wand keeps shooting
+    CHECK(!stopOngoing(true, 25u, 40u, true, false, false));       // >= 40 %: non-sole caster keeps casting
+    CHECK(stopOngoing(true, 25u, 40u, false, false, true));        // tank/healer stops even >= 40 %
+    CHECK(stopOngoing(true, 25u, 39u, true, false, true));         // < 40 %: non-sole Auto Shot / wand / melee stops
+    CHECK(stopOngoing(false, 25u, 39u, true, false, true));        // ... key off too
+    CHECK(stopOngoing(true, 25u, 39u, true, false, false));        // < 40 %: non-sole cast stops
+    CHECK(!stopOngoing(true, 25u, 39u, true, true, true));         // < 40 %: sole attacker keeps Auto Shot / Shoot / swing
+    CHECK(stopOngoing(true, 25u, 39u, true, true, false));         // < 40 %: sole attacker stops running cast/ability
+    CHECK(!stopOngoing(true, 25u, 30u, true, true, true));         // == 30 %: sole attacker still keeps repeat/swing
+    CHECK(stopOngoing(true, 25u, 29u, true, true, true));          // < 30 %: sole attacker's Auto Shot / Shoot / swing stops
+    CHECK(stopOngoing(false, 25u, 29u, true, true, true));         // ... key off too
+    CHECK(stopOngoing(true, 0u, 80u, true, false, true, true));    // Hakkar (key on): ongoing auto/repeat stops
+    CHECK(!stopOngoing(true, 0u, 80u, false, false, false, false)); // Hakkar (key on): ongoing heal is not stopped
+    CHECK(!stopOngoing(false, 0u, 80u, true, false, true, true));  // Hakkar (key off): unchanged
+    CHECK(!CharmedAllyStopOngoingAttack(true, false, true, false, 25u, 20u, true, false, true, true)); // non-group
+    CHECK(!CharmedAllyStopOngoingAttack(true, true, false, false, 25u, 20u, true, false, true, true)); // uncharmed
+    CHECK(!CharmedAllyStopOngoingAttack(true, true, true, true, 25u, 20u, true, false, true, true));   // player charmer
+
     std::cout << "All charm-yield policy tests passed.\n";
     return 0;
 }

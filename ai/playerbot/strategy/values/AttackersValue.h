@@ -39,6 +39,9 @@ namespace ai
         // A damage-break charm (Possess 17244) overrides this inside its attack window for a damage dealer (and the
         // sole attacker inside the sole-attacker band), key on or off; below the stopping margin it is off limits.
         static bool CharmedAllyOffLimits(Unit* target, Player* player);
+        // Whether an already-running attack (`autoAttack`: melee swing, wand Shoot, hunter Auto Shot; otherwise a
+        // spell, channel or queued melee strike) aimed at `target` must stop now.
+        static bool CharmedAllyShouldStopAttack(Unit* target, Player* player, bool autoAttack, bool harmful = true);
         // A same-group member held by a damage-break charm, at or above its stopping margin and allowed for this bot
         // (a damage dealer, and the sole attacker below the sole-attacker line): the party's single-target damage
         // target, key on or off.

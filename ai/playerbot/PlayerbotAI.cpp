@@ -490,6 +490,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // Before every engine and before any early return: a pet that reacted to the charmed member on its own, or kept
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
     UpdateCharmedAllyPetHold();
+    UpdateCharmedAllyAttackHold();
 
     // TEMP JUMP HACK (jump tests only, disabled): uncomment to make a running bot near a real player, in combat or not, jump
     // at every AI turn.
@@ -6205,6 +6206,41 @@ void PlayerbotAI::UpdateCharmedAllyPetHold()
         for (Unit* unit : snapshot)
             if (unit && unit->HasUnitTypeMask(UNIT_MASK_GUARDIAN) && !unit->IsPet() && !unit->IsTotem())
                 ParkGuardian{charmHoldGuardianStances_}(unit);
+    }
+}
+
+void PlayerbotAI::UpdateCharmedAllyAttackHold()
+{
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || !bot->GetGroup() ||
+        !bot->GetCharmerGUID().IsEmpty())
+        return;
+
+    if (Unit* const victim = bot->GetVictim())
+    {
+        if (victim->IsPlayer() && AttackersValue::CharmedAllyShouldStopAttack(victim, bot, true))
+            bot->AttackStop();
+    }
+
+    for (CurrentSpellTypes const slot :
+        {CURRENT_AUTOREPEAT_SPELL, CURRENT_MELEE_SPELL, CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
+    {
+        Spell* const spell = bot->GetCurrentSpell(slot);
+        if (!spell || !spell->m_spellInfo)
+            continue;
+        ObjectGuid const targetGuid = spell->m_targets.GetUnitTargetGUID();
+        if (!targetGuid.IsPlayer())
+            continue;
+        Unit* const target = ObjectAccessor::GetUnit(*bot, targetGuid);
+        if (!target)
+            continue;
+        bool const autoAttack = slot == CURRENT_AUTOREPEAT_SPELL;
+        bool const harmful = slot == CURRENT_AUTOREPEAT_SPELL || slot == CURRENT_MELEE_SPELL ||
+            !spell->m_spellInfo->IsPositive();
+        if (AttackersValue::CharmedAllyShouldStopAttack(target, bot, autoAttack, harmful))
+        {
+            ai::LogCastCancel(this, "charm_hold", slot);
+            bot->InterruptSpell(slot);
+        }
     }
 }
 

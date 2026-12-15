@@ -452,7 +452,12 @@ bool WieldsWand(Player* member)
 
 bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
 {
-    if (!target || !player)
+    return CharmedAllyShouldStopAttack(target, player, true, true);
+}
+
+bool AttackersValue::CharmedAllyShouldStopAttack(Unit* target, Player* player, bool autoAttack, bool harmful)
+{
+    if (!harmful || !target || !player)
         return false;
     Player* ally = dynamic_cast<Player*>(target);
     if (!ally || ally == player)
@@ -466,8 +471,9 @@ bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
     std::uint32_t const breakBelowPct = hasCharmer && !charmerIsPlayer ? CharmerAuraBreakBelowPct(ally) : 0;
     Player* const sole = ai::CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct)
         ? CharmedAllyDamageBreakSoleAttacker(target, player) : nullptr;
-    return ai::CharmedAllyOffLimitsWithBreak(sPlayerbotAIConfig.dungeonRunCharmYield, sameGroup, hasCharmer,
-        charmerIsPlayer, breakBelowPct, UnitHealthPct(ally), DamageDealerRole(player), sole == player);
+    return ai::CharmedAllyStopOngoingAttack(sPlayerbotAIConfig.dungeonRunCharmYield, sameGroup, hasCharmer,
+        charmerIsPlayer, breakBelowPct, UnitHealthPct(ally), DamageDealerRole(player), sole == player,
+        autoAttack, harmful);
 }
 
 Player* AttackersValue::CharmedAllyDamageBreakSoleAttacker(Unit* target, Player* player)

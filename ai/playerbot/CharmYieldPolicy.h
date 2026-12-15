@@ -277,6 +277,24 @@ namespace ai
         return CharmedAllyIsOffLimits(keyOn, sameGroup, hasCharmer, charmerIsPlayer);
     }
 
+    // Whether an already-running attack or cast aimed at a group member must stop now. An auto-attack (melee swing,
+    // wand Shoot, hunter Auto Shot) stops whenever the member becomes off limits (below the stop line for all, below
+    // the sole-attacker line for everyone else, or any creature charm when the yield key is on). A non-auto-attack
+    // harmful spell or ability (generic cast, channel, queued melee strike) also stops below the sole-attacker line,
+    // because only auto-attacks may land in that band.
+    inline bool CharmedAllyStopOngoingAttack(bool keyOn, bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct, std::uint32_t healthPct, bool damageDealer, bool soleAttacker,
+        bool autoAttack, bool harmful = true)
+    {
+        if (!harmful)
+            return false;
+        if (CharmedAllyOffLimitsWithBreak(keyOn, sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct,
+                healthPct, damageDealer, soleAttacker))
+            return true;
+        return !autoAttack && CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct) &&
+            healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct);
+    }
+
     // Whether a pet stands down: while a creature is charming a group member, the pet cannot be trusted to stay off
     // that member. The core's PetAI attacks back on its own when the charmed member hits the pet or its owner, and it
     // keeps an attack it already started; refusing the PlayerbotAI's pet order is not enough, and the swing timer is
