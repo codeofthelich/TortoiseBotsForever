@@ -12300,8 +12300,10 @@ def test_dire_maul_north_fengus_first_formations():
         problems.append(f'leg 1 seq 15 pulls from {dmn_xyz(rows[(1, 15)])}, not the lane\'s east turn {DMN_FENGUS_TURN}')
     if str(rows[(1, 15)]['comment']) != want_rows[15][7]:
         problems.append('leg 1 seq 15 does not say why Fengus is pulled first')
-    if [tuple((c, u[c]) for c in sorted(u) if c != 'seq') for u in after_by.get((1, 15), [])] != \
-            [tuple((c, u[c]) for c in sorted(u) if c != 'seq') for u in old_by.get((1, 17), [])]:
+    if [tuple((c, int(u[c]) if c == 'entry' else u[c]) for c in sorted(u) if c != 'seq')
+            for u in after_by.get((1, 15), [])] != \
+            [tuple((c, int(u[c]) if c == 'entry' else u[c]) for c in sorted(u) if c != 'seq')
+             for u in old_by.get((1, 17), [])]:
         problems.append('the unit row of leg 1 seq 15 is not the old Fengus row\'s')
     if rows[(1, 14)]['kind'] != 'move' or int(rows[(1, 14)]['flags']) != 0:
         problems.append(f'leg 1 seq 14 is {rows[(1, 14)]["kind"]} flags {rows[(1, 14)]["flags"]}, not a plain move')
