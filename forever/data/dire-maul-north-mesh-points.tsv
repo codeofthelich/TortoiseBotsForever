@@ -24,6 +24,7 @@
 # 2026_12_15_22 (formation_foot) moves the Brute 20134821 formation's fight point to the ramp foot 393.067 336.0 2.971
 # (already listed, off 0.00); its hops to the T stand 393.333 320.0 9.905 and back are complete, 17.4 yd each (1.00x their
 # 17.4 yd straight line), and the r5a pull spot 397.4 315.5 11.2 -> the ramp foot 26.0 yd (1.16x its 22.5 yd straight line).
+# 2026_12_15_31 (group1_deep_fight) moves the fight points (1,7)/(1,10) (rest rows) to (1,5)'s point 439.642 134.562 -2.499; no new move point.
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
