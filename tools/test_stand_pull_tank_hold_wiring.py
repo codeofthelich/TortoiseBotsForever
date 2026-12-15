@@ -169,6 +169,51 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("sServerFacade.GetChaseTarget(bot) == target", held)
         self.assertIn("mm.Clear();", held)
 
+    def test_stand_hold_recall_key_ships_off_and_reads_live(self):
+        tb = (ROOT / "forever/conf/tortoisebots.conf.dist").read_text()
+        self.assertRegex(tb, r"(?m)^TortoiseBots\.Run\.StandHoldRecallSec = 0$")
+        block = tb[:tb.index("TortoiseBots.Run.StandHoldRecallSec = 0")]
+        block = block[block.rindex("#    TortoiseBots.Run.StandHoldRecallSec"):]
+        self.assertIn(".reload config", block)
+        self.assertIn("next tick", block)
+        loader = (ROOT / "forever/src/host/run/TbRunTuning.cpp").read_text()
+        self.assertIn('SecondsOf("TortoiseBots.Run.StandHoldRecallSec", defaults.standHoldRecallMs, 0, 20, clamped)', loader)
+        tuning = (ROOT / "runtime/DungeonRunTuning.h").read_text()
+        self.assertIn("std::uint32_t standHoldRecallMs = 0;", tuning)
+
+    def test_the_recall_walks_a_bot_member_in_the_empty_order_slot(self):
+        hold = body(POLICY, "inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)")
+        self.assertIn("kStandHoldRecallDz", POLICY)
+        self.assertIn("Tuning().standHoldRecallMs > 0", hold)
+        self.assertIn("f.players.empty()", hold)
+        self.assertIn("WalkOrder(hitMember->name, st->x, st->y, st->z)", hold)
+        self.assertIn('event.name = "stand-pull-member-recall";', POLICY)
+        commit = body(POLICY, "inline void StandHoldRecallCommit(Run& r, std::string& order)")
+        self.assertIn("if (!order.empty() || r.state != State::Running || !StandTankHoldKeeps(r))", commit)
+        tick = POLICY[POLICY.index("inline std::string TickBody("):]
+        self.assertLess(tick.index("StandHoldWalkCommit(r, order);"), POLICY.index("StandHoldRecallCommit(r, order);"))
+
+    def test_every_recall_field_is_cleared_on_hold_clear_and_step_reset(self):
+        fields = ("standHoldRecallMs", "standHoldRecallName", "standHoldRecallWalkMs", "standHoldRecallAwayYd",
+            "standHoldRecallCount", "standHoldRecallOrder", "standHoldRecallWhy", "standHoldRecallSentWalk")
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
+        step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
+        for f in fields:
+            self.assertIn(f, cleared)
+            self.assertIn(f, step_reset)
+
+    def test_per_row_way_clearance_uses_the_row_value_and_never_widens(self):
+        plan_policy = (ROOT / "ai/playerbot/DungeonPlanPolicy.h").read_text()
+        self.assertIn("constexpr std::uint32_t kPlanFlagStandPullPathParam = 134217728;", plan_policy)
+        helper = body(POLICY, "inline float StandPullPathClearYdOf(const PlanStep& s)")
+        self.assertIn("std::min(static_cast<float>(s.param), kStandPullPathClearYd)", helper)
+        gate = body(POLICY, "inline const UnitFact* PatrolStandPullGate(", "\n}\n\n")
+        self.assertIn("float const pathClearYd = StandPullPathClearYdOf(s);", gate)
+        self.assertIn("py <= pathClearYd", gate)
+        self.assertIn("otherPathYd <= pathClearYd", gate)
+        self.assertEqual(gate.count("Num(pathClearYd)"), 2)
+        self.assertNotIn("Num(kStandPullPathClearYd)", gate)
+
 
 if __name__ == "__main__":
     unittest.main()
