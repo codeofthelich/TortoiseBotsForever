@@ -84965,6 +84965,27 @@ static void TestQuestDoorWaitResetsPreExistingWaitTimer()
     CHECK(r.note.find("did not open") != std::string::npos);
 }
 
+// A buying bot without enough money: the row pauses with the task's no-money text and does not wait for a restock.
+static void TestQuestNoMoneyPausesWithText()
+{
+    DungeonPlan plan;
+    plan.steps = {QuestRow(1), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = QuestParty();
+    CHECK(Tick(r, f) == "hold");
+    std::string const buy = Tick(r, f);
+    CHECK(buy.compare(0, 4, "buy ") == 0);
+    f.carrierBusy = true;
+    f.taskReply = 2;
+    f.taskText = "failed: no-money: Rnwar carries 340 copper; 2 x item 11325 cost 1200 copper at this vendor. "
+        "Give the bot money, then .bot run resume.";
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(r.quest.stockMs == 0);
+    CHECK(r.note.find("no-money") != std::string::npos);
+    CHECK(r.note.find("Rnwar carries 340 copper") != std::string::npos);
+}
+
 int main()
 {
     TestRunTuningDefaults();
@@ -86833,6 +86854,7 @@ int main()
     TestQuestRewardedAfterTurnInsStillWaitsForDoor();
     TestQuestDoorNeverOpensPauses();
     TestQuestDoorWaitResetsPreExistingWaitTimer();
+    TestQuestNoMoneyPausesWithText();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }
