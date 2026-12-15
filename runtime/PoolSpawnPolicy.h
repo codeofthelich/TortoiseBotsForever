@@ -80,20 +80,19 @@ inline bool ScatterFreshPoolBotAllowed(bool due, bool headless, bool isPoolBot, 
     return level >= scatterMinLevel;
 }
 
-// A pool bot standing in a zone rated this many levels or more below its own, or on an island start map, is misplaced:
-// its spawn scatter never landed (an island start has no destination on its own map) or the move failed before it
-// became one-shot. A zone level of 0 is unrated, so only the map decides then.
+// A pool bot at or above the scatter floor standing in a zone rated this many levels or more below its own, or on an
+// island start map, is misplaced: its spawn scatter never landed (an island start has no destination on its own map) or
+// the move failed before it became one-shot. A zone level of 0 is unrated, so only the map decides then. Below the
+// floor the racial start keeps the bot, island starts included.
 inline constexpr std::int32_t kMisplacedZoneSlack = 10;
 
 inline bool PoolBotZoneMisplaced(std::int32_t zoneLevel, std::uint32_t botLevel, bool overworldMap,
                                  std::uint32_t scatterMinLevel = kScatterMinLevel)
 {
-    // An island start has no destination and no way off, so a bot left there cannot level up to the scatter floor:
-    // the floor only makes sense on a mainland racial start, where the low-level quests are.
-    if (!overworldMap)
-        return true;
     if (botLevel < scatterMinLevel)
         return false;
+    if (!overworldMap)
+        return true;
     return zoneLevel > 0 && zoneLevel + kMisplacedZoneSlack <= std::int32_t(botLevel);
 }
 
