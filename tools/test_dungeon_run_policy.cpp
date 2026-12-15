@@ -5931,7 +5931,7 @@ static void TestReleasedPullFactsUseEngagedRead()
     Facts view;
     CHECK(WaterReleaseView(next, after, view));
     CHECK(!view.units.empty() && !view.units[0].attackable);
-    CHECK(PickPull(next, view.units, 0) == nullptr);
+    CHECK(PickPull(next, view, view.units, 0) == nullptr);
 }
 
 // A pull row's own swimmer is not the joined-unit exception: once a member enters the water during rest it is back in
@@ -6105,7 +6105,7 @@ static void TestHopReadKeepsReleasedSurfaceSwimmerProtected()
     Facts view;
     CHECK(WaterReleaseView(probe, hop, view));
     CHECK(!view.hopUnits.empty() && !view.hopUnits[0].attackable);
-    CHECK(PickPull(probe, HopUnitsAtReach(view), 0, true) == nullptr);
+    CHECK(PickPull(probe, view, HopUnitsAtReach(view), 0, true) == nullptr);
     for (int i = 0; i < 6 && r.state == State::Running && r.step == 0; ++i)
     {
         std::string const order = Tick(r, hop);
