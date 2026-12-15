@@ -84304,6 +84304,75 @@ static void TestBrdLyceumTorchMigrationHandover()
     }
 }
 
+// `untilStep` / `untilHit`: neither loot-ahead nor loot handover may pull a loot row at or past the stop boundary
+// into execution, and any retained loot-ahead mark beyond the stop boundary is cleared on tick or step reset.
+static void TestLootAheadAndHandoverRespectUntilStop()
+{
+    PlanStep sPull = Step(PlanStepKind::Pull, 1300.0f, -420.0f, -92.0f);
+    sPull.leg = 0; sPull.seq = 1; sPull.radius = 8.0f; sPull.entries = {9956};
+    ai::NormalizePlanStep(sPull);
+    PlanStep sLoot1 = Step(PlanStepKind::Loot, 1305.0f, -426.387f, -91.953f);
+    sLoot1.leg = 0; sLoot1.seq = 2; sLoot1.entry = 9956; sLoot1.item = 11885;
+    ai::NormalizePlanStep(sLoot1);
+    PlanStep sLoot2 = Step(PlanStepKind::Loot, 1331.28f, -462.23f, -91.935f);
+    sLoot2.leg = 0; sLoot2.seq = 3; sLoot2.entry = 9956; sLoot2.item = 11885;
+    ai::NormalizePlanStep(sLoot2);
+    DungeonPlan plan;
+    plan.steps = {sPull, sLoot1, sLoot2};
+
+    // 1) LootAheadRowFor ignores rows at or past untilStep, and allows rows strictly before it.
+    {
+        Run r = Start(&plan);
+        r.untilStep = 1; // stop before step 1 (sLoot1)
+        CHECK(LootAheadRowFor(r, 9956) == static_cast<std::size_t>(-1));
+        r.untilStep = 2; // stop before step 2 (sLoot2), so sLoot1 is in range
+        CHECK(LootAheadRowFor(r, 9956) == 1);
+        r.untilHit = true;
+        CHECK(LootAheadRowFor(r, 9956) == static_cast<std::size_t>(-1));
+    }
+    // 2) Retained mark beyond untilStep (or once untilHit is set) is dropped before issuing a loot order.
+    {
+        Run r = Start(&plan);
+        r.lootAhead.pending = true;
+        r.lootAhead.step = 1;
+        r.lootAhead.entry = 9956;
+        r.lootAhead.item = 11885;
+        r.lootAhead.guid = 777;
+        r.lootAhead.x = sLoot1.x; r.lootAhead.y = sLoot1.y; r.lootAhead.z = sLoot1.z;
+        r.untilStep = 1;
+        Facts f = Party(sPull.x);
+        f.leadY = sPull.y; f.leadZ = sPull.z;
+        f.lootAheadRead = true;
+        f.rescueRead = true;
+        std::string order;
+        CHECK(!LootAheadTick(r, f, order));
+        CHECK(order.empty() && !r.lootAhead.pending && !r.lootAhead.active);
+
+        r.lootAhead.pending = true;
+        r.lootAhead.step = 1;
+        r.untilStep = 3;
+        r.untilHit = true;
+        ResetStep(r);
+        CHECK(!r.lootAhead.pending && !r.lootAhead.active);
+    }
+    // 3) LootHandoverLater and TryLootHandover refuse to hand over into a loot row at or past untilStep.
+    {
+        Run r = Start(&plan);
+        r.step = 1; // at sLoot1
+        ResetStep(r);
+        r.untilStep = 2; // stop before sLoot2 -> cannot hand over to step 2
+        CHECK(LootHandoverLater(r, sLoot1) == static_cast<std::size_t>(-1));
+        Facts f = Party(sLoot1.x);
+        f.leadY = sLoot1.y; f.leadZ = sLoot1.z;
+        f.members = {MemberAt("Tanky", sLoot1.x, sLoot1.y, sLoot1.z, 0.0f)};
+        std::string const order = Tick(r, f);
+        std::string const gone =
+            "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.";
+        OrderRefused(r, order, gone, &f);
+        CHECK(r.state == State::Paused && r.step == 1);
+    }
+}
+
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
 // before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
 // command kills through the one-to-one plan check.
@@ -88226,6 +88295,7 @@ int main()
     TestLootAheadAndDecayedPause();
     TestLootAheadHandover();
     TestBrdLyceumTorchMigrationHandover();
+    TestLootAheadAndHandoverRespectUntilStop();
     TestPrekillSelection();
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();

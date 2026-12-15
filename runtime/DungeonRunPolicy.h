@@ -6508,13 +6508,27 @@ inline void ClearHeldProbe(Run& r)
     r.heldProbeEmitMs = 0;
 }
 
+// Exclusive stop index imposed by `untilStep`: `r.plan->steps.size()` when unset, or `min(r.untilStep, size)`.
+inline std::size_t UntilStopBound(const Run& r)
+{
+    if (!r.plan)
+        return 0;
+    std::size_t const n = r.plan->steps.size();
+    return (r.untilStep != static_cast<std::size_t>(-1) && r.untilStep < n) ? r.untilStep : n;
+}
+
+inline bool StepWithinUntilStop(const Run& r, std::size_t step)
+{
+    return !r.untilHit && step < UntilStopBound(r);
+}
+
 TB_RUN_FN void ResetStep(Run& r)
 {
     ++r.stepPass;
     if (r.lootAhead.pending || r.lootAhead.active)
     {
         const PlanStep* cur = Current(r);
-        bool const keep = cur && r.plan && r.lootAhead.step < r.plan->steps.size() &&
+        bool const keep = cur && r.plan && StepWithinUntilStop(r, r.lootAhead.step) &&
             r.plan->steps[r.lootAhead.step].leg == cur->leg && r.step <= r.lootAhead.step;
         if (!keep)
             ForgetLootAhead(r);
@@ -12594,13 +12608,14 @@ inline bool StepNeedsItem(const PlanStep& s, std::uint32_t item)
         ((usesItem || s.kind == PlanStepKind::UseItem) && s.param == item);
 }
 
-// The later loot row of the same leg that can take `s`'s item over after its body is gone: same entry and item, no
-// open/use_item/use_on row between them that needs the item, and never for a NoSkip row.
+// The later loot row of the same leg that can take `s`'s item over after its body is gone: same entry and item,
+// strictly before `untilStep`, no open/use_item/use_on row between them that needs the item, and never for a NoSkip row.
 inline std::size_t LootHandoverLater(const Run& r, const PlanStep& s)
 {
-    if (!r.plan || s.kind != PlanStepKind::Loot || !s.item || (s.flags & ai::kPlanFlagNoSkip))
+    if (!r.plan || r.untilHit || s.kind != PlanStepKind::Loot || !s.item || (s.flags & ai::kPlanFlagNoSkip))
         return static_cast<std::size_t>(-1);
-    for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
+    std::size_t const stop = UntilStopBound(r);
+    for (std::size_t i = r.step + 1; i < stop; ++i)
     {
         const PlanStep& p = r.plan->steps[i];
         if (p.leg != s.leg)
@@ -31816,9 +31831,10 @@ constexpr std::uint32_t kLootAheadOrderCapMs = 30000;
 inline std::size_t LootAheadRowFor(const Run& r, std::uint32_t entry)
 {
     const PlanStep* cur = Current(r);
-    if (!r.plan || !cur || !entry)
+    if (!r.plan || r.untilHit || !cur || !entry)
         return static_cast<std::size_t>(-1);
-    for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
+    std::size_t const stop = UntilStopBound(r);
+    for (std::size_t i = r.step + 1; i < stop; ++i)
     {
         const PlanStep& p = r.plan->steps[i];
         if (p.leg != cur->leg)
@@ -31834,7 +31850,7 @@ inline std::size_t LootAheadRowFor(const Run& r, std::uint32_t entry)
 
 inline bool LootAheadWanted(Run& r, const Facts& f, const OwnUnitFact& u, std::size_t& step)
 {
-    if (!r.plan || !Current(r) || u.state != OwnUnitState::Dead || !u.guid || !u.entry)
+    if (!r.plan || r.untilHit || !Current(r) || u.state != OwnUnitState::Dead || !u.guid || !u.entry)
         return false;
     if (r.lootAhead.usedThisFight || r.lootAhead.pending || r.lootAhead.active)
         return false;
@@ -32024,7 +32040,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
 {
     if (!r.lootAhead.pending && !r.lootAhead.active)
         return false;
-    if (!r.plan || r.lootAhead.step >= r.plan->steps.size())
+    if (!r.plan || !StepWithinUntilStop(r, r.lootAhead.step))
     {
         ForgetLootAhead(r);
         return false;
