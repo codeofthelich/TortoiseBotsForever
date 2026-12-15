@@ -79175,14 +79175,15 @@ static void TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused()
     OrderRefused(r, WalkOrder("Bfhun", f.leadX, f.leadY, f.leadZ), answer, &f);
     CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringDue.count("Bfhun") == 1);
     CHECK(r.farBringSwim.count("Bfmag") == 1 && r.farBringSwim.count("Bfhun") == 1);
-    CHECK(r.farBringUnreachable.empty());
+    CHECK(r.farBringUnreachable.count("Bfmag") == 1 && r.farBringUnreachable.count("Bfhun") == 1);
     CHECK(r.note.find("the swimmer is teleported to the lead bot") != std::string::npos);
     CHECK(Tick(r, f) == "bring Bfmag");
     CHECK(Tick(r, f) == "bring Bfhun");
     // The run's own summon is a navmesh walk too: refused unreachable for a swimmer, the bring goes out at once.
     Run s = Start(&plan);
     OrderRefused(s, "summon Bfmag", answer, &f);
-    CHECK(s.farBringDue.count("Bfmag") == 1 && s.farBringSwim.count("Bfmag") == 1 && s.farBringUnreachable.empty());
+    CHECK(s.farBringDue.count("Bfmag") == 1 && s.farBringSwim.count("Bfmag") == 1 &&
+        s.farBringUnreachable.count("Bfmag") == 1);
     CHECK(Tick(s, f) == "bring Bfmag");
 }
 
@@ -79250,6 +79251,134 @@ static void TestDryMemberWalkRefusalKeepsTodaysBehaviour()
     CHECK(Tick(r, f).compare(0, 6, "bring ") != 0);
 }
 
+// A swimmer's bring keeps every hold the far bring has (#1031): a raid, a real player, an unread member slot, the lead
+// bot in another part of the instance or the lead bot the far one (ReadFarBot). The farBringUnreachable entry that
+// records the hold is never dropped by the swimmer queue.
+static void TestSwimmerBringRespectsFarBringHolds()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 300, 0, 0)};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.leadZ = -57.0f;
+    f.leadInWater = true;
+    MemberFact mag = Mem("Bfmag", 128.0f);
+    mag.x = 128.0f;
+    mag.y = 4.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {mag};
+    f.maxMemberYd = 128.0f;
+    std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+    Run r = Start(&plan);
+    r.farBringUnreachable.insert("Bfmag");
+    f.raid.on = true;
+    OrderRefused(r, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(r.farBringUnreachable.count("Bfmag") == 1);
+    CHECK(r.farBringDue.empty() && r.farBringSwim.empty());
+    f.raid.on = false;
+    OrderRefused(r, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(r.farBringUnreachable.count("Bfmag") == 1);
+    CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+    CHECK(Tick(r, f) == "bring Bfmag");
+    // The lead bot is the far one (two swimmers stand together away from it): no teleport onto the stranded lead.
+    Facts stray = f;
+    stray.members = {Mem("Bfmag", 40.0f), Mem("Bfhun", 40.0f)};
+    stray.members[0].x = 40.0f;
+    stray.members[0].y = 0.0f;
+    stray.members[0].inWater = true;
+    stray.members[1].x = 41.0f;
+    stray.members[1].y = 0.0f;
+    stray.members[1].inWater = true;
+    stray.maxMemberYd = 40.0f;
+    Run s = Start(&plan);
+    OrderRefused(s, WalkOrder("Bfmag", stray.leadX, stray.leadY, stray.leadZ), answer, &stray);
+    CHECK(s.farBringDue.empty() && s.farBringSwim.empty());
+    // The lead bot stands in another part of the instance: same hold.
+    Run o = Start(&plan);
+    o.leadOtherPart = true;
+    OrderRefused(o, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(o.farBringDue.empty() && o.farBringSwim.empty());
+    // A real player in the party or an unread member slot: neither gets a teleport they would see.
+    Run p = Start(&plan);
+    Facts withPlayer = f;
+    PlayerFact pl;
+    pl.name = "Player";
+    withPlayer.players = {pl};
+    OrderRefused(p, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &withPlayer);
+    CHECK(p.farBringDue.empty() && p.farBringSwim.empty());
+    Run u = Start(&plan);
+    Facts unread = f;
+    unread.unreadMemberSlots = 1;
+    OrderRefused(u, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &unread);
+    CHECK(u.farBringDue.empty() && u.farBringSwim.empty());
+}
+
+// A planned swim leg and a raid are no swimmer bring: the water crossing has its own move rule, and a raid does not
+// take a teleport. A fresh unlock queues the bring as usual.
+static void TestSwimmerBringExcludedOnPlannedSwimAndRaids()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 300, 0, 0)};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.leadZ = -57.0f;
+    f.leadInWater = true;
+    MemberFact mag = Mem("Bfmag", 128.0f);
+    mag.x = 128.0f;
+    mag.y = 4.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {mag};
+    f.maxMemberYd = 128.0f;
+    std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+    Run swim = Start(&plan);
+    swim.legSwim = true;
+    OrderRefused(swim, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(swim.farBringDue.empty() && swim.farBringSwim.empty());
+    Run raid = Start(&plan);
+    Facts raidF = f;
+    raidF.raid.on = true;
+    OrderRefused(raid, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &raidF);
+    CHECK(raid.farBringDue.empty() && raid.farBringSwim.empty());
+}
+
+// A dry member at the lead bot's own height on the shore is no swimmer: its walk refusal keeps the ladder's order,
+// and the stranded lead bot does not wait for it.
+static void TestDryShoreMemberAtLeadHeightIsNotASwimmer()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 300, 0, 0)};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.leadZ = -57.0f;
+    f.leadInWater = true;
+    MemberFact dry = Mem("Shore", 50.0f);
+    dry.x = 50.0f;
+    dry.y = 0.0f;
+    dry.z = -57.0f;
+    dry.dz = 0.0f;
+    dry.inWater = false;
+    f.members = {dry};
+    f.maxMemberYd = 50.0f;
+    std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+    Run r = Start(&plan);
+    OrderRefused(r, WalkOrder("Shore", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(r.farBringDue.empty() && r.farBringSwim.empty());
+    CHECK(Tick(r, f).compare(0, 6, "bring ") != 0);
+    Run s = Start(&plan);
+    s.strandDue = true;
+    s.strandIdx = 0;
+    s.strandX = f.leadX;
+    s.strandY = f.leadY;
+    s.strandZ = f.leadZ;
+    RescueReadClear(f, s);
+    std::string order;
+    CHECK(StrandedTeleportTick(s, f, kTickMs, order));
+    CHECK(order.find("rescue from ") == 0);
+    CHECK(s.strandOn);
+}
+
 // The lead bot's stranded rescue never teleports it away from a member still swimming out behind it (the dry landing
 // would leave the swimmer at the surface); the swimmer's own walk refusal brings it to the lead bot first.
 static void TestStrandedLeadIsNotTeleportedAwayFromSwimmers()
@@ -79280,12 +79409,58 @@ static void TestStrandedLeadIsNotTeleportedAwayFromSwimmers()
     CHECK(r.note.find("waits for the swimmers Bfmag to come to it") != std::string::npos);
 }
 
+// The wait for swimmers behind the stranded lead bot ENDS: after kStrandSwimWaitMs the lead bot's teleport goes ahead
+// as before, and the summon phase pauses with clear text if the swimmer is still in the water after it.
+static void TestStrandedSwimmerWaitEnds()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 200, 0, 0)};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.leadZ = -57.0f;
+    f.leadInWater = true;
+    MemberFact mag = Mem("Bfmag", 128.0f);
+    mag.x = 128.0f;
+    mag.y = 4.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {mag};
+    f.maxMemberYd = 128.0f;
+    Run r = Start(&plan);
+    r.strandDue = true;
+    r.strandIdx = 0;
+    r.strandX = f.leadX;
+    r.strandY = f.leadY;
+    r.strandZ = f.leadZ;
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, kTickMs, order));
+    CHECK(order.empty() && r.note.find("waits for the swimmers") != std::string::npos);
+    r.runMs = kStrandSwimWaitMs;
+    RescueReadClear(f, r);
+    CHECK(StrandedTeleportTick(r, f, kTickMs, order));
+    CHECK(order.find("rescue from ") == 0);
+    CHECK(r.strandOn);
+    // The teleport lands: the summon phase pauses naming the swimmer still in the water.
+    f.leadZ = 0.0f;
+    order.clear();
+    CHECK(StrandedTeleportTick(r, f, kStrandSettleMs, order));
+    CHECK(r.strandSummon);
+    order.clear();
+    CHECK(StrandedTeleportTick(r, f, kTickMs, order));
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the swimmers Bfmag are still in the water") != std::string::npos);
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
     TestSwimmerInCombatIsNotTeleported();
     TestDryMemberWalkRefusalKeepsTodaysBehaviour();
+    TestSwimmerBringRespectsFarBringHolds();
+    TestSwimmerBringExcludedOnPlannedSwimAndRaids();
+    TestDryShoreMemberAtLeadHeightIsNotASwimmer();
     TestStrandedLeadIsNotTeleportedAwayFromSwimmers();
+    TestStrandedSwimmerWaitEnds();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();
