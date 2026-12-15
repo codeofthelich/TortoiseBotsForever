@@ -2301,6 +2301,14 @@ void TickRun(RunRec& rec, uint32 nowMs)
             if (DungeonRun::CeilingFightOverWhilePaused(run, PartyInCombat(rec), dt))
                 BaselineOrders(rec);
         }
+        else if (run.leadOffFloorPaused && lead && lead->IsInWorld() && !lead->IsBeingTeleported() &&
+                 lead->GetMapId() == plan->map)
+        {
+            LeadFloorNow const now = ReadLeadFloorNow(lead);
+            if (DungeonRun::LeadOffFloorBackWhilePaused(run, now.inWorld, now.alive, now.offFloor, now.floorUnread,
+                    now.z, now.floorZ, dt))
+                BaselineOrders(rec);
+        }
         else if (DungeonRun::RenamePauseToLeadOffMap(run, lead != nullptr, lead && lead->IsInWorld(),
                      lead && lead->IsBeingTeleported(), lead ? lead->GetMapId() : 0u, plan->map))
         {

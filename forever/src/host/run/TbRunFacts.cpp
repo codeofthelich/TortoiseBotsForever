@@ -1898,6 +1898,25 @@ void ReadGuard(Ctx& c, Facts& f)
 }
 
 // ---- the lead's own state ----
+fx::LeadGround ReadLeadGroundOf(Player* lead, Map* map, float leadZ)
+{
+    fx::LeadGround g;
+    g.mapFloorZ = leadZ;
+    if (map)
+    {
+        float const height = GetHeightCompat(map, lead->GetPositionX(), lead->GetPositionY(), leadZ + 0.5f);
+        g.surfaceFound = height > INVALID_HEIGHT + 1.0f;
+        g.surfaceZ = height;
+        if (g.surfaceFound)
+            g.mapFloorZ = height;
+        ai::WorldPosition feet(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), leadZ);
+        g.mmapLoaded = feet.isMmapLoaded(lead->GetInstanceId());
+    }
+    g.onTransport = lead->GetTransport() != nullptr;
+    g.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+    return g;
+}
+
 void ReadLead(Ctx& c, Facts& f)
 {
     Player* const lead = c.lead;
@@ -1931,20 +1950,9 @@ void ReadLead(Ctx& c, Facts& f)
     // The floor under the lead (Commander.cpp:11796): the map's height read; no navmesh feet probe on ForeverCore (leadFloorZ is the height read).
     fx::LeadGround& g = lo.ground;
     float const leadZ = lead->GetPositionZ();
-    g.mapFloorZ = leadZ;
     if (map)
-    {
         ++c.R().heightQueries;
-        float const height = GetHeightCompat(map, lead->GetPositionX(), lead->GetPositionY(), leadZ + 0.5f);
-        g.surfaceFound = height > INVALID_HEIGHT + 1.0f;
-        g.surfaceZ = height;
-        if (g.surfaceFound)
-            g.mapFloorZ = height;
-        ai::WorldPosition feet(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), leadZ);
-        g.mmapLoaded = feet.isMmapLoaded(lead->GetInstanceId());
-    }
-    g.onTransport = lead->GetTransport() != nullptr;
-    g.inWater = lo.inWater;
+    g = ReadLeadGroundOf(lead, map, leadZ);
     // The group's raid icons (Group.h:365): a mark is a handle.
     if (Group* group = lead->GetGroup())
     {
@@ -3195,6 +3203,22 @@ void ReadStep(Ctx& c, Facts& f)
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
 }
 }   // namespace
+
+LeadFloorNow ReadLeadFloorNow(Player* lead)
+{
+    LeadFloorNow out;
+    if (!InWorldPlayer(lead))
+        return out;
+    out.inWorld = true;
+    out.alive = lead->IsAlive();
+    out.z = lead->GetPositionZ();
+    fx::LeadGround const g = ReadLeadGroundOf(lead, lead->FindMap(), out.z);
+    fx::LeadGroundRead const read = fx::JudgeLeadGround(out.z, g);
+    out.floorZ = read.floorZ;
+    out.offFloor = read.offFloor;
+    out.floorUnread = read.floorUnread;
+    return out;
+}
 
 // The flee read the stand-pull leash's tank hold takes (ReachTargetActions.cpp, #949): the same as UnitFact::fleeing.
 bool UnitIsFleeing(Unit* unit)

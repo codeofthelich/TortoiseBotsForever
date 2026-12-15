@@ -1327,15 +1327,32 @@ struct LeadGround
     bool inWater = false;
 };
 
-inline void ReadLeadGround(Facts& f, float leadZ, LeadGround const& g)
+struct LeadGroundRead
 {
-    f.leadFloorZ = DungeonRun::LeadFloorZ(g.mapFloorZ, g.probeFound, g.probeZ);
-    f.leadOffFloor = DungeonRun::LeadOffFloorRead(leadZ, g.mmapLoaded, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater,
+    bool offFloor = false;
+    float floorZ = 0.0f;
+    bool floorUnread = true;
+};
+
+inline LeadGroundRead JudgeLeadGround(float leadZ, LeadGround const& g)
+{
+    LeadGroundRead out;
+    out.floorZ = DungeonRun::LeadFloorZ(g.mapFloorZ, g.probeFound, g.probeZ);
+    out.offFloor = DungeonRun::LeadOffFloorRead(leadZ, g.mmapLoaded, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater,
         g.onTransport, g.surfaceFound, g.surfaceZ);
-    f.leadOnTransport = g.onTransport;
     // No navmesh, or no height at all (the floor fell back to the lead's own Z): leadOffFloor false is then "not judged", not "on its floor".
     // Water and a transport are judged states (the lead bot is not hovering), so they stay valid readings.
-    f.leadFloorUnread = !g.mmapLoaded || (!g.surfaceFound && !g.probeFound && !g.inWater && !g.onTransport);
+    out.floorUnread = !g.mmapLoaded || (!g.surfaceFound && !g.probeFound && !g.inWater && !g.onTransport);
+    return out;
+}
+
+inline void ReadLeadGround(Facts& f, float leadZ, LeadGround const& g)
+{
+    LeadGroundRead const read = JudgeLeadGround(leadZ, g);
+    f.leadFloorZ = read.floorZ;
+    f.leadOffFloor = read.offFloor;
+    f.leadOnTransport = g.onTransport;
+    f.leadFloorUnread = read.floorUnread;
 }
 
 // ---- the lead and the guard reads ----

@@ -41,6 +41,8 @@ class OffFloorRescueWiring(unittest.TestCase):
     policy = read("runtime/DungeonRunPolicy.h")
     facts_pure = read("forever/src/host/run/TbRunFactsPure.h")
     facts = read("forever/src/host/run/TbRunFacts.cpp")
+    facts_h = read("forever/src/host/run/TbRunFacts.h")
+    run_cpp = read("forever/src/host/run/TbRun.cpp")
 
     def test_the_executor_judges_the_landing_with_the_policys_pure_function(self):
         for sig in ("OrderAnswer DoRescueMember(", "OrderAnswer DoRescue(Party const& ctx"):
@@ -94,6 +96,22 @@ class OffFloorRescueWiring(unittest.TestCase):
         # the throttle gates both asks
         self.assertIn("RescueScanOpen(r, x, y, z)", body_of(self.policy, "inline bool RequestRescueScan(Run& r, std::size_t idx, bool forGate)"))
         self.assertIn("RescueScanOpen(r, x, y, z)", body_of(self.policy, "inline bool RequestRescueScanAt("))
+
+    def test_the_paused_off_floor_pause_rereads_the_lead_floor(self):
+        self.assertIn("LeadFloorNow const now = ReadLeadFloorNow(lead);", self.run_cpp)
+        self.assertIn("DungeonRun::LeadOffFloorBackWhilePaused(run, now.inWorld, now.alive, now.offFloor, now.floorUnread,", self.run_cpp)
+        self.assertIn("LeadFloorNow ReadLeadFloorNow(Player* lead);", self.facts_h)
+        fn = body_of(self.facts, "LeadFloorNow ReadLeadFloorNow(Player* lead)")
+        self.assertIn("out.z = lead->GetPositionZ();", fn)
+        self.assertIn("fx::JudgeLeadGround(out.z, g)", fn)
+        off_floor = body_of(self.policy, "TB_RUN_FN bool LeadOffFloorBackWhilePaused(")
+        self.assertIn("Resume(r, ResumeKind::Automatic)", off_floor)
+        self.assertIn("the off-floor pause cleared", off_floor)
+        self.assertIn("if (!inWorld || !leadAlive || floorUnread || offFloor)", off_floor)
+        self.assertIn("r.leadFloorBackMs += dt;", off_floor)
+        self.assertIn("r.leadFloorBackMs < kLeadFloorBackSettleMs", off_floor)
+        self.assertIn("r.leadFloorBackMs = 0;", off_floor)
+        self.assertIn("now.z, now.floorZ, dt", self.run_cpp)
 
 
 if __name__ == "__main__":
