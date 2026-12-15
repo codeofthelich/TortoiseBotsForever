@@ -26,8 +26,6 @@ class AttackRelease(unittest.TestCase):
         movement = (ROOT / 'ai/playerbot/strategy/actions/MovementActions.cpp').read_text()
         pure = (ROOT / 'forever/src/host/TbOrderQueuePure.h').read_text()
         dispatch = block(orders, 'if (o.verb == "attack" || o.verb == "assist")')
-        attack_target = ('bool RunAttackTarget(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid unit, bool fromRun, bool autonomous = false) '
-                         + block(orders, 'bool RunAttackTarget('))
         # The Run wrapper clears an ordinary order's hold before the verb runs (RunVerb).
         ownership = orders[orders.index('bool const holdOrder ='):orders.index('std::string const result = RunVerb(', orders.index('bool const holdOrder ='))]
         release = block(player, 'void PlayerbotAI::EndStayForOrder()')
@@ -56,12 +54,10 @@ struct Player {
 };
 Player* assistPlayer=nullptr;
 namespace ObjectAccessor { Player* FindPlayer(int){return assistPlayer;} Unit* GetUnit(Player&,int){return nullptr;} }
-int ignoreNotes=0;
 struct PlayerbotAI {
- std::set<std::string> modes[3]; bool runHold=false, dropped=false; int selected=0; int strategyEdits=0;
+ std::set<std::string> modes[3]; bool runHold=false, dropped=false; int selected=0;
  bool HasStrategy(std::string const& s, int state){return modes[state].count(s);}
  void ChangeStrategy(std::string const& names, int state) {
-  ++strategyEdits;
   std::istringstream input(names); std::string word;
   while(std::getline(input,word,',')) {if(word[0]=='+') modes[state].insert(word.substr(1)); else modes[state].erase(word.substr(1));}
   // Production ChangeStrategy revokes movement ownership on movement changes.
@@ -79,7 +75,7 @@ struct PlayerbotAI {
  void EndStayForOrder();
 };
 namespace ai { constexpr char const* kMovementModeStrategies[]={"stay","follow","guard","free","passive","wander"}; struct PullStrategy { static PullStrategy* Get(PlayerbotAI*){return nullptr;} bool HasPullStarted(){return false;} bool IsCommandActive(){return false;} }; }
-namespace TortoiseBots { namespace i13 { void NoteExplicitTarget(Player*,int){++ignoreNotes;} } }
+namespace TortoiseBots { namespace i13 { void NoteExplicitTarget(Player*,int){} } }
 std::set<int> leads{1};
 auto& RunLeads(){return leads;}
 std::map<int,int> holds;
@@ -87,7 +83,6 @@ auto& RunHolds(){return holds;}
 void WriteStay(PlayerbotAI*,float,float,float,int){}
 void RememberLeadStand(Player*){holds[1]=1;}
 bool AttackThroughMark(Player*,PlayerbotAI* ai,Player*,int unit,char const*) {ai->selected=unit; return true;}
-ATTACK_TARGET
 struct Order {std::string verb="attack"; bool fromRun=true; int unit=2,who=0;};
 bool ShouldHoldLead(bool following,bool inCombat,bool pullActive) SHOULD_HOLD
 void Park(Player* bot, PlayerbotAI* ai) { PARK }
@@ -143,29 +138,11 @@ int main(){
  // Rejected no-party command does not clear a player's stay.
  tank.group=false; brain.SetMovementStrategy("stay");
  CHECK(Dispatch(&tank,&brain,&tank,order)=="fail:no-party"); CHECK(!CanReach(&brain));
- // Autonomous out-of-fight lead defence (the lift's own engagement) must not drop a same-tick player stay/flee order
- // or remove the commander's ignore entry, and must not rewrite the bot's movement modes (its saved epoch).
- Player lead; PlayerbotAI leadBrain; leadBrain.SetMovementStrategy("stay");
- int editsBefore = leadBrain.strategyEdits;
- int ignoreBefore = ignoreNotes;
- CHECK(RunAttackTarget(&lead,&leadBrain,&lead,2,true,true));
- CHECK(leadBrain.selected==2);
- CHECK(leadBrain.HasStrategy("stay",BOT_STATE_NON_COMBAT));
- CHECK(!leadBrain.dropped);
- CHECK(leadBrain.strategyEdits==editsBefore);
- CHECK(ignoreNotes==ignoreBefore);
- // An explicit order still takes the mob off the ignore list, drops stale movement orders and ends a stay.
- PlayerbotAI explicitBrain;
- int explicitIgnoreBefore = ignoreNotes;
- CHECK(RunAttackTarget(&lead,&explicitBrain,&lead,2,true,false));
- CHECK(ignoreNotes==explicitIgnoreBefore+1);
- CHECK(explicitBrain.dropped);
- CHECK(!explicitBrain.HasStrategy("stay",BOT_STATE_NON_COMBAT));
  std::cout<<"between-Keeper host regression: "<<failures<<" failures\n";
  return failures ? 1 : 0;
 }
 '''
-        for key, value in [('SHOULD_HOLD',should_hold),('PARK',park),('ACTIVE',active),('RELEASE',release),('USEFUL',useful),('OWNERSHIP',ownership),('DISPATCH',dispatch),('ATTACK_TARGET',attack_target)]:
+        for key, value in [('SHOULD_HOLD',should_hold),('PARK',park),('ACTIVE',active),('RELEASE',release),('USEFUL',useful),('OWNERSHIP',ownership),('DISPATCH',dispatch)]:
             code = code.replace(key, value)
         with tempfile.TemporaryDirectory(prefix='tb-attack-release-') as tmp:
             src = Path(tmp)/'test.cpp'; src.write_text(code)
