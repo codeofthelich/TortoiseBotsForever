@@ -18,6 +18,9 @@
 # 2026_12_14_79 (fengus_first) adds the stand F 480.0 322.0 2.97 (off 0.00, mesh 2.97); its four hops are complete, at most 1.00x
 # their straight line: 477.83 340.6 2.85 (group 5's pull point) -> F 18.7 yd (18.7), F -> 444.62 353.23 3.38 (group 6) 47.2 yd
 # (47.2), S2b 393.3 324.0 8.17 -> R 393.6 315.467 11.238 9.1 yd (9.1) and R -> S2b 9.1 yd (9.1).
+# 2026_12_15_19 (group1_split) adds the stand B1b 473.0 157.0 3.5 (off 0.46, mesh 3.96) for the Mage-Lord 20134862 of pull
+# group 1; its two hops from the fight point 458.133 152.8 4.038 to B1b and B1b back to it are complete, 16.4 yd each
+# (1.06x their 15.5 yd straight line).
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
@@ -114,3 +117,4 @@
 4	5	move	761.809	474.034	28.305	0.00	28.30
 4	6	move	761.867	474.133	28.305	0.00	28.31
 4	7	move	800.13	478.19	37.51	0.00	37.51
+1	11	move	473.0	157.0	3.5	0.46	3.96
