@@ -13493,12 +13493,13 @@ def test_dire_maul_north_formation_foot():
         pt = dmn_xyz(r32)
         spawns, paths = P.read_spawns(429)
         lanes = {pid: PC._segments(nodes, closed=True) for pid, nodes in paths.items() if nodes}
+        # 2D: the ramp foot lies 8.3 yd below the ledge lanes, outside _seg_point_z's 8 yd height clip.
         for pid, floor in ((801348210, 35.0), (802016150, 35.0), (802016170, 35.0),
                            (802016190, 45.0), (802016210, 45.0)):
             if pid not in lanes:
                 problems.append(f'the patrol lane {pid} is not on map 429')
                 continue
-            d = min(PC._seg_point_z(pt, a, b, 8.0) for a, b in lanes[pid])
+            d = min(PC._seg_point(pt, a, b)[0] for a, b in lanes[pid])
             print(f'   leg 1 seq 32 fight point: {d:.1f} yd (flat) from lane {pid}')
             if d < floor:
                 problems.append(f'leg 1 seq 32 is {d:.2f} yd (flat) from lane {pid} (under {floor:.1f})')
