@@ -12,6 +12,7 @@
 //   /tmp/test_taunt_held_target_policy
 
 #include "../ai/playerbot/policy/combat/TauntHeldTargetPolicy.h"
+#include "../ai/playerbot/policy/combat/PetHoldPolicy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,12 +28,13 @@ static int checks = 0;
     } \
 } while (0)
 
-static TauntHeldInputs Inputs(bool player, bool self, bool tank)
+static TauntHeldInputs Inputs(bool player, bool self, bool tank, bool pet = false)
 {
     TauntHeldInputs in;
     in.victimIsPlayer = player;
     in.victimIsSelf = self;
     in.victimIsTank = tank;
+    in.petHoldsMob = pet;
     return in;
 }
 
@@ -46,12 +48,31 @@ int main()
     CHECK(!TauntStandsDownForTank(Inputs(true, false, false)));
     // The bot itself holds it: go.
     CHECK(!TauntStandsDownForTank(Inputs(true, true, true)));
-    // On a pet / NPC (not a player): go.
+    // The party's pet holds it (a hunter pet or warlock demon is an off-tank): stand down.
+    CHECK(TauntStandsDownForTank(Inputs(false, false, false, true)));
+    CHECK(TauntStandsDownForTank(Inputs(false, false, true, true)));
+    // A dying pet or a boss on the pet is no hold: the queued taunt goes.
+    PetHoldFacts hold;
+    hold.friendlyPet = true;
+    hold.petHealthPct = 20.0f;
+    CHECK(!TauntStandsDownForTank(Inputs(false, false, false, PetHoldStandsTankDown(hold))));
+    hold.petHealthPct = 90.0f;
+    hold.mobIsBoss = true;
+    CHECK(!TauntStandsDownForTank(Inputs(false, false, false, PetHoldStandsTankDown(hold))));
+    hold.planLeavesMobToPet = true;
+    CHECK(TauntStandsDownForTank(Inputs(false, false, false, PetHoldStandsTankDown(hold))));
+    // Any other NPC victim: go.
     CHECK(!TauntStandsDownForTank(Inputs(false, false, false)));
     // A non-player reported as a tank is not a tank victim: go.
     CHECK(!TauntStandsDownForTank(Inputs(false, false, true)));
     // No victim yet (fresh mob): go.
     CHECK(!TauntStandsDownForTank(Inputs(false, false, false)));
+
+    // The flat overload takes the pet fact last and requires it (no default): same answers positionally.
+    CHECK(TauntStandsDownForTank(false, false, false, true));
+    CHECK(!TauntStandsDownForTank(true, false, false, false));
+    CHECK(TauntStandsDownForTank(true, false, true, false));
+    CHECK(!TauntStandsDownForTank(true, true, true, false));
 
     std::printf("OK test_taunt_held_target_policy (%d checks)\n", checks);
     return 0;
