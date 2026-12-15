@@ -17,6 +17,7 @@
 #include "playerbot/RaidTankHealing.h"
 #include "playerbot/GroupBuffPolicy.h"
 #include "playerbot/policy/item/MissingReagentPolicy.h"
+#include "playerbot/policy/item/ConjureYieldPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/WandPolicy.h"
@@ -268,7 +269,9 @@ bool CastSpellAction::Execute(Event& event)
     uint32 spellDuration = sPlayerbotAIConfig.globalCoolDown;
     if (spellName == "conjure food" || spellName == "conjure water")
     {
-        uint32 castId = 0;
+        // The rank is picked by what one cast makes for this bot's level, not by the highest id: the newest rank
+        // makes 2 items on the level it is learned (ConjureYieldPolicy.h).
+        std::vector<ai::ConjureCandidate> candidates;
         for (PlayerSpellMap::iterator itr = bot->GetSpellMap().begin(); itr != bot->GetSpellMap().end(); ++itr)
         {
             uint32 spellId = itr->first;
@@ -295,10 +298,11 @@ bool CastSpellAction::Execute(Event& event)
             if (bot->CanUseItem(proto) != EQUIP_ERR_OK)
                 continue;
 
-            if (pSpellInfo->Id > castId)
-                castId = pSpellInfo->Id;
+            candidates.push_back({ pSpellInfo->Id,
+                ai::ConjureItemsPerCast(effects[0].CalcValueAsInt(bot), proto->GetMaxStackSize()) });
         }
 
+        uint32 const castId = ai::PickConjureSpell(candidates.data(), uint32(candidates.size()));
         executed = ai->CastSpell(castId, bot, nullptr, false, &spellDuration);
     }
     else

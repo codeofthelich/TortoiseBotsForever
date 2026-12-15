@@ -322,7 +322,10 @@ namespace ai
                 standDist,
                 std::max(15.0f, standDist + 10.0f));
             WorldPosition stand(target->GetMapId(), dest.x, dest.y, target->GetPositionZ());
-            stand.setZ(stand.GetHeight());
+            float standZ = 0.0f;
+            if (!stand.ResolveFloorHeight(target->GetPositionZ(), standZ))
+                return false;
+            stand.setZ(standZ);
             return MoveTo(stand.GetMapId(), stand.getX(), stand.getY(), stand.getZ());
         }
 
