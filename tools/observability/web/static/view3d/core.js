@@ -203,7 +203,7 @@
       return {
         id: String(u.id || ""), name: u.name || "?", kind: KINDS[u.kind] ? u.kind : "neutral", color: KINDS[u.kind] || KINDS.neutral,
         class: u.class || "", token: tokenColor(u.kind, u.class), role: u.role || "",
-        role_kind: roleKind(u.role, u.class), rank: cleanText(u.rank || "", 16).toLowerCase(),
+        role_kind: (u.kind === "agent" && !cleanText(u.role || "", 16)) ? "" : roleKind(u.role, u.class), rank: cleanText(u.rank || "", 16).toLowerCase(),
         owner: u.owner ? String(u.owner) : "",
         summon: cleanText(u.summon || (u.kind === "pet" ? "pet" : ""), 16).toLowerCase(),
         x: p.x, y: p.y, z: p.z, hp: +u.hp || 0, max_hp: +u.max_hp || 0, power: +u.power || 0, max_power: +u.max_power || 0,
@@ -567,15 +567,21 @@
   }
 
   // The spell in hand, as the page draws it: id, readable name, and the timing when the frame carries it.
+  // Accepts either raw unit fields or an already-normalized cast object passed via fallback argument.
   function castModel(c, text) {
     if (!c && !text) return null;
-    c = c || {};
+    if ((!c || typeof c !== "object") && text && typeof text === "object") {
+      c = text;
+      text = "";
+    }
+    c = c && typeof c === "object" ? c : {};
     const id = Math.trunc(+c.id) || 0;
-    const name = c.name ? String(c.name) : (text ? String(text) : "");
-    const total = Math.max(0, Math.trunc(+c.total_ms) || 0);
-    const left = Math.max(0, Math.min(total || Infinity, Math.trunc(+c.left_ms) || 0));
+    const rawName = c.name ? String(c.name) : (typeof text === "string" ? text : "");
+    const total = Math.max(0, Math.trunc(c.total_ms != null ? +c.total_ms : +c.total) || 0);
+    const rawLeft = c.left_ms != null ? +c.left_ms : +c.left;
+    const left = Math.max(0, Math.min(total || Infinity, Math.trunc(rawLeft) || 0));
     return {
-      id, name: name || "Casting", left, total, target: c.target ? String(c.target) : "",
+      id, name: rawName || "Casting", left, total, target: c.target ? String(c.target) : "",
       cend_ms: numberOrNull(c.cend_ms) || 0, channel: !!c.channel,
       interruptible: !!c.interruptible, school: cleanText(c.school || "", 16).toLowerCase(),
     };
@@ -658,7 +664,7 @@
   }
 
   // Pick the primary boss or engaged hostile for the top-centre Boss/Target frame:
-  // engaged boss > boss within 35 yd > engaged elite > tank's current hostile target > null (no idle far bosses).
+  // Engaged enemies always beat idle ones; an idle boss never owns the bar while another pack is engaged.
   function pickBoss(units, selectedId) {
     const list = Array.isArray(units) ? units : [];
     const hostiles = list.filter((u) => u && u.kind === "hostile");
@@ -699,21 +705,18 @@
     const engagedBosses = bosses.filter((u) => engaged.has(String(u.id)));
     if (engagedBosses.length) return pickFrom(engagedBosses);
 
-    const anyEngaged = engaged.size > 0;
-    const nearBosses = bosses.filter((u) => !u.dead && dist(u) <= 25);
-    if (nearBosses.length) return pickFrom(nearBosses);
-
     const elites = hostiles.filter((u) => String(u.rank || "").toLowerCase() === "elite");
     const engagedElites = elites.filter((u) => !u.dead && engaged.has(String(u.id)) && dist(u) <= 45);
     if (engagedElites.length) return pickFrom(engagedElites);
+
+    const engagedAny = hostiles.filter((u) => !u.dead && engaged.has(String(u.id)) && dist(u) <= 40);
+    if (engagedAny.length) return pickFrom(engagedAny);
 
     const tank = party.find((u) => roleKind(u.role, u.class) === "tank") || party.find((u) => u.kind === "agent") || party[0];
     const tankTgt = tank ? resolveTarget(tank, list, byId) : null;
     if (tankTgt && tankTgt.kind === "hostile" && !tankTgt.dead) return tankTgt;
 
-    const engagedAny = hostiles.filter((u) => !u.dead && engaged.has(String(u.id)) && dist(u) <= 35);
-    if (engagedAny.length) return pickFrom(engagedAny);
-
+    const anyEngaged = engaged.size > 0;
     if (!anyEngaged) {
       const idleBoss = bosses.filter((u) => !u.dead && dist(u) <= 35);
       if (idleBoss.length) return pickFrom(idleBoss);
@@ -721,8 +724,8 @@
     return null;
   }
 
-  // Compute auto-frame bounding box & camera radius for Fight (party + boss + engaged hostiles) or Party mode.
-  // Excludes a separated observer agent on another floor/wing so bots in combat remain the frame's focus.
+  // Compute auto-frame bounding box & camera radius [18, 40] yd centered on active combat cluster.
+  // Excludes separated off-level observer agents or distant stragglers so the fight remains centered.
   function computeAutoFrame(sceneUnits, offsetFn, opts) {
     const list = Array.isArray(sceneUnits) ? sceneUnits : [];
     const mode = opts && opts.mode === "party" ? "party" : "fight";
@@ -748,7 +751,7 @@
         if (u.kind !== "agent") return true;
         const o = off(u);
         const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
-        return Math.abs((+u.y || 0) - medPy) <= 8 && Math.hypot(ux - spx, uz - spz) <= 42;
+        return Math.abs((+u.y || 0) - medPy) <= 8 && Math.hypot(ux - spx, uz - spz) <= 38;
       });
       if (filtered.length) party = filtered;
     }
@@ -761,20 +764,36 @@
       if (t) partyTargets.add(String(t.id));
     }
 
+    // Weight center toward actively fighting party members (casting/injured/targeting hostiles) when spread across floors.
+    const activeParty = party.filter((u) => {
+      if (u.dead) return false;
+      if (u.cast || u.cast_info) return true;
+      if (+u.max_hp > 0 && +u.hp < +u.max_hp) return true;
+      const t = resolveTarget(u, list, byId);
+      return !!(t && t.kind === "hostile");
+    });
+    const coreParty = activeParty.length >= 2 ? activeParty : party;
+
     let px = 0, py = 0, pz = 0;
     const partyYs = [];
-    for (const u of party) {
+    for (const u of coreParty) {
       const o = off(u);
       px += (+u.x || 0) + (o ? o.x : 0);
       py += (+u.y || 0);
       pz += (+u.z || 0) + (o ? o.z : 0);
       partyYs.push(+u.y || 0);
     }
-    px /= party.length; py /= party.length; pz /= party.length;
+    px /= coreParty.length; py /= coreParty.length; pz /= coreParty.length;
     partyYs.sort((a, b) => a - b);
     const partyMedY = partyYs[Math.floor(partyYs.length * 0.5)];
 
-    const framed = party.slice();
+    const sameWingParty = party.filter((u) => {
+      const o = off(u);
+      const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
+      return Math.abs((+u.y || 0) - partyMedY) <= 8 && Math.hypot(ux - px, uz - pz) <= 34;
+    });
+    const framed = (sameWingParty.length ? sameWingParty : coreParty).slice();
+
     if (mode === "fight") {
       const boss = pickBoss(list);
       const bossEng = !!(boss && !boss.dead && isHostileEngaged(boss, list, byId, partyIds, partyTargets));
@@ -783,9 +802,10 @@
         const o = off(u);
         const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
         const d = Math.hypot(ux - px, uz - pz);
+        const dy = Math.abs((+u.y || 0) - partyMedY);
         const eng = isHostileEngaged(u, list, byId, partyIds, partyTargets);
-        const keepBoss = bossEng && boss && String(u.id) === String(boss.id) && d <= 48;
-        if (keepBoss || (eng && d <= 29) || d <= 16) framed.push(u);
+        const keepBoss = bossEng && boss && String(u.id) === String(boss.id) && d <= 42 && dy <= 10;
+        if (keepBoss || (eng && d <= 28 && dy <= 8) || (d <= 16 && dy <= 6)) framed.push(u);
       }
     }
 
@@ -810,7 +830,7 @@
     const halfY = (maxY - minY) * 0.5 + 1.2;
     const halfExtent = Math.max(5.5, halfX, halfZ);
     const maxReach = Math.max(halfX, halfZ, halfY);
-    const radius = Math.max(25, Math.min(60, (maxReach + 1.5) * 1.52 + 5));
+    const radius = Math.max(18, Math.min(40, maxReach * 1.48 + 4));
     return {
       focus: { x: cx, y: cy, z: cz },
       radius,
@@ -1920,8 +1940,8 @@
     const elapsed = Math.max(0, nowMs - lastFrameMs);
     const baseAge = (Number.isFinite(frameAgeMs) && frameAgeMs >= 0) ? frameAgeMs : 0;
     const totalAge = elapsed + baseAge;
-    if (totalAge > 5000) {
-      const s = Math.max(5, Math.round(totalAge / 1000));
+    if (totalAge > 8000) {
+      const s = Math.max(8, Math.round(totalAge / 1000));
       return { kind: "stale", label: "Stale " + s + "s", staleSec: s };
     }
     return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live", staleSec: 0 };

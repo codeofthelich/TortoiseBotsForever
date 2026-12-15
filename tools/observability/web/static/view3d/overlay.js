@@ -33,11 +33,12 @@
     return s > 0 ? Math.max(1, Math.round(s)) + "s" : "";
   }
 
-  function auraAbbr(name) {
+  function auraShortName(name) {
     const clean = Core.cleanText(name || "?", 24);
+    if (clean.length <= 10) return clean;
     const words = clean.split(/\s+/).filter(Boolean);
-    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
-    return clean.slice(0, 2).toUpperCase() || "?";
+    if (words.length >= 2 && words[0].length <= 8) return words[0] + "…";
+    return clean.slice(0, 9) + "…";
   }
 
   function auraTitle(a, leftText) {
@@ -49,7 +50,7 @@
     return parts.join(" · ");
   }
 
-  function castView(c, text, nowMs, sampleMs) {
+  function castView(c, text, nowMs, sampleMs, targetName) {
     const cm = Core.castModel(c, text);
     if (!cm) return null;
     const progress = Core.castProgress(cm, nowMs, sampleMs);
@@ -57,6 +58,7 @@
     return {
       id: cm.id,
       name: Core.cleanText(cm.name, 48),
+      targetName: targetName ? Core.cleanText(targetName, 24) : "",
       total: cm.total,
       leftMs,
       leftText: cm.total > 0 ? (leftMs / 1000).toFixed(1) + "s" : "…",
@@ -69,7 +71,7 @@
     };
   }
 
-  function frameOf(u, nowMs, sampleMs) {
+  function frameOf(u, nowMs, sampleMs, byId, allUnits) {
     const maxHp = Math.max(0, +u.max_hp || 0);
     const hp = Math.max(0, +u.hp || 0);
     const maxPw = Math.max(0, +u.max_power || 0);
@@ -79,6 +81,15 @@
     const klass = Core.cleanText(u.class || "", 24).toLowerCase();
     const isPct = (u.kind === "hostile" || u.kind === "neutral" || u.kind === "pet") && maxHp === 100;
     const raceName = RACES[Math.trunc(+u.race) || 0] || "";
+    const roleStr = Core.cleanText(u.role || "", 16);
+    const roleKind = (u.kind === "agent" && !roleStr) ? "" : Core.roleKind(u.role, klass);
+    let castTarget = "";
+    const cRaw = u.cast_info || (typeof u.cast === "object" ? u.cast : null);
+    const rawTgtId = (cRaw && cRaw.target) || u.target || "";
+    if (rawTgtId && byId) {
+      const resolved = Core.resolveTarget(Object.assign({}, u, { target: rawTgtId }), allUnits, byId);
+      castTarget = resolved ? resolved.name : Core.safeUnitName(rawTgtId, byId, null, true);
+    }
     return {
       id: String(u.id || ""),
       name: Core.cleanText(u.name || "?", 48),
@@ -86,7 +97,7 @@
       class: klass,
       classColor: Core.classColor(klass, u.kind || "neutral"),
       race: raceName,
-      role_kind: Core.roleKind(u.role, klass),
+      role_kind: roleKind,
       rank: Core.cleanText(u.rank || "", 16).toLowerCase(),
       level: Math.trunc(+u.level) || 0,
       hp: hpFrac,
@@ -99,13 +110,13 @@
       dead: !!u.dead,
       hpText: isPct ? Math.round(hp) + "%" : (formatShortNum(hp) + "/" + formatShortNum(maxHp)),
       powerText: maxPw > 0 ? formatShortNum(pw) + "/" + formatShortNum(maxPw) : "",
-      cast: castView(u.cast_info, u.cast, nowMs, sampleMs),
+      cast: castView(u.cast_info, u.cast, nowMs, sampleMs, castTarget),
       auras: Core.normalizeAuras(u.auras).map((a) => {
         const leftText = formatLeftMs(a.left_ms);
         return {
           id: a.id,
           name: a.name,
-          abbr: auraAbbr(a.name),
+          abbr: auraShortName(a.name),
           title: auraTitle(a, leftText),
           stacks: a.stacks,
           left_ms: a.left_ms,
@@ -156,13 +167,17 @@
     let boss = null;
     let bossTargetId = "";
     if (bossRaw) {
-      const bf = frameOf(bossRaw, nowMs, sampleMs);
+      const bf = frameOf(bossRaw, nowMs, sampleMs, byId, units);
       const bt = bossRaw.target ? Core.resolveTarget(bossRaw, units, byId) : null;
       bossTargetId = bt ? String(bt.id) : "";
       const engaged = Core.isHostileEngaged(bossRaw, units, byId, partyIds, partyTargets);
+      const samePackCount = (!bf.rank || bf.rank === "elite")
+        ? units.filter((u) => u && u.kind === "hostile" && !u.dead && u.name === bossRaw.name && Core.isHostileEngaged(u, units, byId, partyIds, partyTargets)).length
+        : 1;
       boss = Object.assign(bf, {
         selected: selected && String(selected.id) === String(bossRaw.id),
         engaged,
+        packCount: samePackCount,
         targetName: bt ? Core.cleanText(bt.name || "?", 32) : (bossRaw.target ? Core.safeUnitName(bossRaw.target, byId, null, true) : ""),
         targetColor: bt ? Core.classColor(bt.class, bt.kind) : "#eef2f6",
       });
@@ -202,7 +217,7 @@
 
     const followMode = opts.followMode || "fight";
     const followUnitId = opts.followUnitId ? String(opts.followUnitId) : "";
-    const party = partyRaw.map((u, idx) => Object.assign(frameOf(u, nowMs, sampleMs), {
+    const party = partyRaw.map((u, idx) => Object.assign(frameOf(u, nowMs, sampleMs, byId, units), {
       slot: idx + 1,
       selected: selected && String(selected.id) === String(u.id),
       followed: followMode === "unit" && String(u.id) === followUnitId,
@@ -250,7 +265,22 @@
     const events = Core.filterEvents(allEvents, logFilter);
     const importantEvents = Core.filterEvents(allEvents, "important");
 
-    const bossTimeline = inCombat && Array.isArray(opts.bossTimeline) ? opts.bossTimeline.slice(0, 4) : [];
+    const rawBossTimeline = inCombat && Array.isArray(opts.bossTimeline) ? opts.bossTimeline : [];
+    const bossTimeline = [];
+    const chipMap = new Map();
+    for (const entry of rawBossTimeline) {
+      if (!entry) continue;
+      const key = (entry.timeText || "") + "|" + entry.spell;
+      const prev = chipMap.get(key);
+      if (prev) {
+        prev.count = (prev.count || 1) + 1;
+        if (entry.state === "casting") prev.state = "casting";
+      } else if (bossTimeline.length < 4) {
+        const clone = Object.assign({}, entry, { count: 1 });
+        chipMap.set(key, clone);
+        bossTimeline.push(clone);
+      }
+    }
     const recap = opts.recap || Core.buildFightRecap(fightRaw, answer && answer.meters, allEvents, units, nowEpoch);
     const run = Core.normalizeRun(answer && answer.run);
 
@@ -258,9 +288,9 @@
       demo: !!(answer && answer.demo),
       hasUnits: units.length > 0,
       inCombat,
-      selected: selected && frameOf(selected, nowMs, sampleMs),
-      popover: popoverUnit && frameOf(popoverUnit, nowMs, sampleMs),
-      target: target && frameOf(target, nowMs, sampleMs),
+      selected: selected && frameOf(selected, nowMs, sampleMs, byId, units),
+      popover: popoverUnit && frameOf(popoverUnit, nowMs, sampleMs, byId, units),
+      target: target && frameOf(target, nowMs, sampleMs, byId, units),
       party,
       boss,
       trash,
@@ -288,22 +318,37 @@
 
   function renderDebuffs(doc, container, auras) {
     container.replaceChildren();
-    const debuffs = Array.isArray(auras) ? auras.filter((a) => a && a.debuff) : [];
-    container.hidden = !debuffs.length;
-    if (!debuffs.length) return;
-    const shown = Math.min(3, debuffs.length);
+    const raw = Array.isArray(auras) ? auras.filter((a) => a && a.debuff) : [];
+    const dedup = [];
+    const byKey = new Map();
+    for (const a of raw) {
+      const k = (a.id > 0 ? String(a.id) : a.name.toLowerCase());
+      const prev = byKey.get(k);
+      if (prev) {
+        prev.dupCount++;
+        if (a.left_ms > prev.left_ms) { prev.left_ms = a.left_ms; prev.leftText = a.leftText; }
+      } else {
+        const item = Object.assign({}, a, { dupCount: 1 });
+        byKey.set(k, item);
+        dedup.push(item);
+      }
+    }
+    container.hidden = !dedup.length;
+    if (!dedup.length) return;
+    const shown = Math.min(3, dedup.length);
     for (let i = 0; i < shown; i++) {
-      const a = debuffs[i];
+      const a = dedup[i];
       const badge = el(doc, "span", "v3d-aura" + (a.dispel ? " dispel-" + a.dispel : ""), container);
       attr(badge, "title", a.title);
       const txt = el(doc, "span", "", badge);
+      const stkN = Math.max(a.stacks || 1, a.dupCount || 1);
       const timePart = a.leftText ? " " + a.leftText : "";
-      const stkPart = a.stacks > 1 ? "×" + a.stacks : "";
+      const stkPart = stkN > 1 ? "×" + stkN : "";
       txt.textContent = a.abbr + stkPart + timePart;
     }
-    if (debuffs.length > 3) {
+    if (dedup.length > 3) {
       const more = el(doc, "span", "v3d-aura-more", container);
-      more.textContent = "+" + (debuffs.length - 3);
+      more.textContent = "+" + (dedup.length - 3);
     }
   }
 
@@ -402,7 +447,7 @@
     const meterMeta = el(doc, "div", "v3d-meter-meta", meterBody);
     const meterList = el(doc, "div", "v3d-meter-list", meterBody);
 
-    // 3b. Compact Camera Follow & Perspective Controls (top-right under Meter, always visible)
+    // 3b. Compact Camera Follow & Perspective Controls (top-right under Meter, single Follow selector)
     const camPanel = el(doc, "section", "v3d-panel v3d-cam-panel", rightCol);
     attr(camPanel, "aria-label", "Camera follow and perspective");
     const followRow = el(doc, "div", "v3d-cam-row", camPanel);
@@ -413,11 +458,6 @@
     followFightBtn.textContent = "Fight";
     attr(followFightBtn, "title", "Frame active fight (F)");
     on(followFightBtn, "click", () => { if (handlers.onSetFollow) handlers.onSetFollow("fight", ""); });
-    const followPartyBtn = el(doc, "button", "v3d-cam-btn", followBtnsBox);
-    followPartyBtn.type = "button";
-    followPartyBtn.textContent = "Party";
-    attr(followPartyBtn, "title", "Frame party members only");
-    on(followPartyBtn, "click", () => { if (handlers.onSetFollow) handlers.onSetFollow("party", ""); });
     const followSelect = el(doc, "select", "v3d-cam-select", followBtnsBox);
     attr(followSelect, "aria-label", "Follow one party member");
     on(followSelect, "change", () => {
@@ -546,8 +586,8 @@
       const idBox = el(doc, "div", "v3d-party-id", top);
       const role = el(doc, "span", "v3d-role-ico", idBox);
       const nm = el(doc, "span", "v3d-party-name", idBox);
-      const cross = el(doc, "span", "v3d-aggro-cross", idBox);
-      cross.textContent = "⌖";
+      const cross = el(doc, "span", "v3d-aggro-pill", idBox);
+      cross.textContent = "AGGRO";
       attr(cross, "title", "Targeted by boss");
       cross.hidden = true;
       const hpTxt = el(doc, "span", "v3d-party-hp-txt", top);
@@ -593,20 +633,26 @@
         c.card.className = "v3d-party-card" + (p.followed ? " is-followed" : (p.selected ? " is-selected" : "")) + (p.dead ? " is-dead" : "") + (lowHp ? " is-low-hp" : "");
         c.card.style.borderLeftColor = p.classColor;
 
-        c.role.className = "v3d-role-ico is-" + p.role_kind;
-        c.role.textContent = p.role_kind === "tank" ? "T" : (p.role_kind === "heal" ? "+" : "D");
+        if (p.role_kind) {
+          c.role.hidden = false;
+          c.role.className = "v3d-role-ico";
+          c.role.textContent = p.role_kind === "tank" ? "T" : (p.role_kind === "heal" ? "+" : "D");
+        } else {
+          c.role.hidden = true;
+          c.role.textContent = "";
+        }
         Core.setText(c.nm, p.name);
         c.cross.hidden = !p.isBossTarget;
 
         if (p.dead) {
           const dSec = Math.max(0, Math.round((nowEpoch - (deadSinceMs.get(p.id) || nowEpoch)) / 1000));
-          c.hpTxt.textContent = "☠ " + Core.formatMMSS(dSec);
+          c.hpTxt.textContent = "DEAD " + Core.formatMMSS(dSec);
         } else {
-          c.hpTxt.textContent = p.hpPct;
+          c.hpTxt.textContent = (lowHp ? "! " : "") + p.hpPct;
         }
 
         c.hpFill.style.width = Math.round(p.hp * 100) + "%";
-        c.hpFill.style.backgroundColor = Core.hpColor(p.hp);
+        c.hpFill.style.backgroundColor = p.dead ? "#6b7280" : Core.hpColor(p.hp);
 
         const hasMana = p.powerType === "mana" && p.maxPower > 0;
         c.mpBar.hidden = !hasMana;
@@ -614,9 +660,12 @@
 
         const hasCast = !!(p.cast && !p.dead);
         c.cst.hidden = !hasCast;
-        if (hasCast) Core.setText(c.cst, p.cast.name + " · " + p.cast.leftText);
+        if (hasCast) {
+          const tgtTxt = p.cast.targetName && p.cast.targetName !== p.name ? " → " + p.cast.targetName : "";
+          Core.setText(c.cst, p.cast.name + tgtTxt + " · " + p.cast.leftText);
+        }
 
-        const auraSig = (p.auras || []).filter((a) => a && a.debuff).slice(0, 4).map((a) => a.abbr + a.stacks + a.leftText).join("|");
+        const auraSig = (p.auras || []).filter((a) => a && a.debuff).slice(0, 6).map((a) => a.name + a.stacks + a.leftText).join("|");
         if (auraSig !== c.auraSig) {
           c.auraSig = auraSig;
           renderDebuffs(doc, c.debuffWrap, p.auras);
@@ -631,6 +680,7 @@
       }
     }
 
+    let lastAbilitySig = "";
     function renderEncounter(m) {
       const showBoss = !!(m.boss && (m.boss.engaged || (m.fight && m.fight.state !== "ended")));
       const showTrash = !showBoss && !!m.trash;
@@ -643,11 +693,11 @@
         bossCard.className = "v3d-panel v3d-boss-card" + (b.selected ? " is-selected" : "") + (b.dead ? " is-dead" : "");
         bossRank.textContent = b.rank === "boss" ? "Boss" : (b.rank === "elite" ? "Elite" : "Target");
         bossRank.className = "v3d-rank-badge" + (b.rank === "boss" ? " is-boss" : "");
-        Core.setText(bossName, b.name);
+        Core.setText(bossName, b.name + (b.packCount > 1 ? " ×" + b.packCount : ""));
         fightTimer.textContent = m.fight ? m.fight.elapsed : "";
         const pct = Math.round(b.hp * 100);
         bossHpFill.style.width = pct + "%";
-        bossHpVal.textContent = b.dead ? "0%" : b.hpText;
+        bossHpVal.textContent = (b.dead || b.isPct) ? "" : b.hpText;
         bossHpPct.textContent = b.dead ? "DEAD" : pct + "%";
         const casting = b.cast && !b.dead;
         bossCastWrap.hidden = !casting;
@@ -656,7 +706,8 @@
           bossCastFill.style.width = (b.cast.pulse ? 100 : Math.round(b.cast.progress * 100)) + "%";
           bossCastFill.style.backgroundColor = b.cast.color;
           bossCastWrap.className = "v3d-boss-cast" + (b.cast.interruptible ? " is-interruptible" : "");
-          Core.setText(bossCastName, (b.cast.interruptible ? "[INT] " : "") + b.cast.name);
+          const bTgt = (b.cast.targetName || b.targetName) ? " → " + (b.cast.targetName || b.targetName) : "";
+          Core.setText(bossCastName, (b.cast.interruptible ? "[INT] " : "") + b.cast.name + bTgt);
           bossCastTime.textContent = b.cast.leftText;
         }
       } else {
@@ -675,16 +726,47 @@
         bossCastLabel.hidden = true;
       }
 
-      abilityStrip.replaceChildren();
       const chips = m.bossTimeline.slice(0, 4);
       abilityStrip.hidden = !chips.length;
-      for (const c of chips) {
-        const chip = el(doc, "span", "v3d-ability-chip is-" + (c.state || "done"), abilityStrip);
-        const tm = el(doc, "span", "", chip);
-        tm.textContent = c.timeText || "00:00";
-        const sp = el(doc, "span", "v3d-ability-chip-spell", chip);
-        Core.setText(sp, c.spell);
+      const abSig = chips.map((c) => (c.timeText || "") + ":" + c.spell + ":" + (c.count || 1) + ":" + (c.state || "")).join("|");
+      if (abSig !== lastAbilitySig) {
+        lastAbilitySig = abSig;
+        abilityStrip.replaceChildren();
+        for (const c of chips) {
+          const chip = el(doc, "span", "v3d-ability-chip is-" + (c.state || "done"), abilityStrip);
+          const tm = el(doc, "span", "", chip);
+          tm.textContent = c.timeText || "00:00";
+          const sp = el(doc, "span", "v3d-ability-chip-spell", chip);
+          Core.setText(sp, c.spell + (c.count > 1 ? " ×" + c.count : ""));
+        }
       }
+    }
+
+    const meterRows = new Map();
+    let lastMeterOrderSig = "";
+
+    function ensureMeterEntry(id) {
+      let c = meterRows.get(id);
+      if (c) return c;
+      const entry = el(doc, "div", "v3d-meter-entry");
+      const row = el(doc, "div", "v3d-meter-row", entry);
+      on(row, "click", () => {
+        expandedMeterId = expandedMeterId === id ? "" : id;
+        if (id && handlers.onSelect) handlers.onSelect(id);
+        if (lastAnswer) update(lastAnswer, lastSelected, lastOpts);
+      });
+      const fill = el(doc, "i", "v3d-meter-fill", row);
+      const rank = el(doc, "span", "v3d-meter-rank", row);
+      const nm = el(doc, "span", "v3d-meter-name", row);
+      const mainCol = el(doc, "span", "v3d-meter-main", row);
+      const rateCol = el(doc, "span", "v3d-meter-rate", row);
+      const rateUnit = el(doc, "span", "v3d-meter-unit");
+      const shareCol = el(doc, "span", "v3d-meter-share", row);
+      const spBox = el(doc, "div", "v3d-meter-spells", entry);
+      spBox.hidden = true;
+      c = { entry, row, fill, rank, nm, mainCol, rateCol, rateUnit, shareCol, spBox, spellSig: "" };
+      meterRows.set(id, c);
+      return c;
     }
 
     function renderMeters(m, rawAnswer) {
@@ -722,75 +804,84 @@
         meterMeta.textContent = "";
       }
 
-      meterList.replaceChildren();
       if (!rows.length || !hasAnyVal) {
-        const empty = el(doc, "div", "v3d-meter-empty", meterList);
+        lastMeterOrderSig = "";
+        const empty = el(doc, "div", "v3d-meter-empty");
         empty.textContent = !m.inCombat
           ? "No fight yet"
           : (effectiveMeters.tab === "heal" ? "No healing yet" : (effectiveMeters.tab === "taken" ? "No damage taken yet" : "No damage yet"));
+        meterList.replaceChildren(empty);
         return;
       }
 
       const shown = Math.min(5, rows.length);
+      const topRows = rows.slice(0, shown);
+      const orderSig = topRows.map((r) => r.id).join("|");
+      if (orderSig !== lastMeterOrderSig) {
+        lastMeterOrderSig = orderSig;
+        meterList.replaceChildren(...topRows.map((r) => ensureMeterEntry(r.id).entry));
+      }
+
       for (let i = 0; i < shown; i++) {
-        const r = rows[i];
+        const r = topRows[i];
         if (!colorByUnitId.has(r.id)) colorByUnitId.set(r.id, Core.classColor(r.class, "party"));
-        const barColor = colorByUnitId.get(r.id);
+        const rawColor = colorByUnitId.get(r.id);
+        const barColor = Core.mixHex(rawColor, "#0f1420", 0.25);
         const isZero = !(r.value > 0);
-        const open = expandedMeterId && expandedMeterId === r.id;
-        const entry = el(doc, "div", "v3d-meter-entry" + (open ? " is-open" : "") + (isZero ? " is-zero" : ""), meterList);
-        const row = el(doc, "div", "v3d-meter-row", entry);
-        attr(row, "title", isZero ? (r.name + " · no activity yet") : (r.name + " · " + r.displayValue + " (" + r.sharePct + "% share)"));
-        on(row, "click", () => {
-          expandedMeterId = expandedMeterId === r.id ? "" : r.id;
-          if (r.id && handlers.onSelect) handlers.onSelect(r.id);
-          if (lastAnswer) update(lastAnswer, lastSelected, lastOpts);
-        });
-        const fill = el(doc, "i", "v3d-meter-fill", row);
-        fill.style.width = (isZero ? 0 : Math.round(r.pct)) + "%";
-        fill.style.backgroundColor = barColor;
-        const rank = el(doc, "span", "v3d-meter-rank", row);
-        rank.textContent = String(i + 1);
-        const nm = el(doc, "span", "v3d-meter-name", row);
-        Core.setText(nm, r.name);
-        const mainCol = el(doc, "span", "v3d-meter-main", row);
-        const rateCol = el(doc, "span", "v3d-meter-rate", row);
+        const open = !!(expandedMeterId && expandedMeterId === r.id);
+        const c = ensureMeterEntry(r.id);
+
+        c.entry.className = "v3d-meter-entry" + (open ? " is-open" : "") + (isZero ? " is-zero" : "");
+        attr(c.row, "title", isZero ? (r.name + " · no activity yet") : (r.name + " · " + r.displayValue + " (" + r.sharePct + "% share)"));
+        c.fill.style.width = (isZero ? 0 : Math.round(r.pct)) + "%";
+        c.fill.style.backgroundColor = barColor;
+        c.rank.textContent = String(i + 1);
+        Core.setText(c.nm, r.name);
+
         if (isZero) {
-          mainCol.textContent = "—";
+          c.mainCol.textContent = "—";
+          c.rateCol.textContent = "";
+          c.shareCol.textContent = "";
         } else if (effectiveMeters.scope === "now" && effectiveMeters.tab !== "taken") {
-          const rateNum = Core.formatCompactNum(isHeal ? r.hps : r.dps);
-          mainCol.textContent = rateNum;
-          const u = el(doc, "span", "v3d-meter-unit", mainCol);
-          u.textContent = "/s";
-          rateCol.textContent = "";
+          c.mainCol.textContent = Core.formatCompactNum(isHeal ? r.hps : r.dps);
+          c.rateUnit.textContent = "/s";
+          if (!c.mainCol.children.length) c.mainCol.appendChild(c.rateUnit);
+          c.rateCol.textContent = "";
+          c.shareCol.textContent = r.sharePct + "%";
         } else if (effectiveMeters.tab === "taken") {
-          mainCol.textContent = Core.formatCompactNum(r.taken);
-          rateCol.textContent = "";
+          c.mainCol.textContent = Core.formatCompactNum(r.taken);
+          c.rateCol.textContent = "";
+          c.shareCol.textContent = r.sharePct + "%";
         } else {
-          mainCol.textContent = r.primaryText;
-          const rateNum = Core.formatCompactNum(isHeal ? r.hps : r.dps);
-          rateCol.textContent = rateNum;
-          const u = el(doc, "span", "v3d-meter-unit", rateCol);
-          u.textContent = "/s";
+          c.mainCol.textContent = r.primaryText;
+          c.rateCol.textContent = Core.formatCompactNum(isHeal ? r.hps : r.dps);
+          c.rateUnit.textContent = "/s";
+          if (!c.rateCol.children.length) c.rateCol.appendChild(c.rateUnit);
+          c.shareCol.textContent = r.sharePct + "%";
         }
 
+        c.spBox.hidden = !open;
         if (open) {
           const spells = isHeal ? r.heal_spells : r.dmg_spells;
-          const spBox = el(doc, "div", "v3d-meter-spells", entry);
-          if (!spells || !spells.length) {
-            const se = el(doc, "div", "v3d-spell-empty", spBox);
-            se.textContent = "No spell breakdown recorded";
-          } else {
-            const topSp = Math.max(1, spells[0].amount || 1);
-            for (const sp of spells.slice(0, 5)) {
-              const srow = el(doc, "div", "v3d-spell-row", spBox);
-              const sfill = el(doc, "i", "v3d-spell-fill", srow);
-              sfill.style.width = Math.round((sp.amount / topSp) * 100) + "%";
-              sfill.style.backgroundColor = sp.color || "#cbd5e1";
-              const snm = el(doc, "span", "v3d-spell-name", srow);
-              Core.setText(snm, sp.spell);
-              const meta = el(doc, "span", "v3d-spell-meta", srow);
-              meta.textContent = Core.formatCompactNum(sp.amount) + (sp.hits > 0 ? " · " + sp.hits + "h " + sp.critPct + "%c" : "");
+          const spSig = (spells || []).slice(0, 5).map((sp) => sp.spell + ":" + sp.amount + ":" + sp.hits + ":" + sp.critPct).join("|");
+          if (spSig !== c.spellSig) {
+            c.spellSig = spSig;
+            c.spBox.replaceChildren();
+            if (!spells || !spells.length) {
+              const se = el(doc, "div", "v3d-spell-empty", c.spBox);
+              se.textContent = "No spell breakdown recorded";
+            } else {
+              const topSp = Math.max(1, spells[0].amount || 1);
+              for (const sp of spells.slice(0, 5)) {
+                const srow = el(doc, "div", "v3d-spell-row", c.spBox);
+                const sfill = el(doc, "i", "v3d-spell-fill", srow);
+                sfill.style.width = Math.round((sp.amount / topSp) * 100) + "%";
+                sfill.style.backgroundColor = sp.color || "#cbd5e1";
+                const snm = el(doc, "span", "v3d-spell-name", srow);
+                Core.setText(snm, sp.spell);
+                const meta = el(doc, "span", "v3d-spell-meta", srow);
+                meta.textContent = Core.formatCompactNum(sp.amount) + (sp.hits > 0 ? " · " + sp.hits + " hits · " + sp.critPct + "% crit" : "");
+              }
             }
           }
         }
@@ -830,32 +921,43 @@
       endBannerText.textContent = recap.title + " · " + recap.fightName + " · " + recap.durationText;
     }
 
+    let lastLogSig = "";
+    let lastChatSig = "";
     function renderLogDrawer(m) {
       logBadge.textContent = String(m.importantEvents.length || m.allEventsCount || 0);
-      events.replaceChildren();
-      for (const line of m.events) {
-        const cls = "v3d-" + (line.kind || "line") + (line.crit ? " is-crit" : "");
-        const li = el(doc, "li", cls, events);
-        const tm = el(doc, "span", "v3d-log-time", li);
-        tm.textContent = "[" + (line.timeText || "00:00") + "] ";
-        const msg = el(doc, "span", "", li);
-        if (line.school) msg.style.color = line.kind === "heal" ? "#4ade80" : Core.schoolColor(line.school, "");
-        Core.setText(msg, line.text);
+      const lSig = m.events.map((l) => (l.timeText || "") + ":" + (l.kind || "") + ":" + l.text).join("\n");
+      if (lSig !== lastLogSig) {
+        lastLogSig = lSig;
+        events.replaceChildren();
+        for (const line of m.events) {
+          const cls = "v3d-" + (line.kind || "line") + (line.crit ? " is-crit" : "");
+          const li = el(doc, "li", cls, events);
+          const tm = el(doc, "span", "v3d-log-time", li);
+          tm.textContent = "[" + (line.timeText || "00:00") + "] ";
+          const msg = el(doc, "span", "", li);
+          if (line.school) msg.style.color = line.kind === "heal" ? "#4ade80" : Core.schoolColor(line.school, "");
+          Core.setText(msg, line.text);
+        }
       }
       chatWrap.hidden = !m.chat.length;
-      chat.replaceChildren();
-      for (const c of m.chat) {
-        el(doc, "li", "", chat).textContent = c.text;
+      const cSig = m.chat.map((c) => c.text).join("\n");
+      if (cSig !== lastChatSig) {
+        lastChatSig = cSig;
+        chat.replaceChildren();
+        for (const c of m.chat) {
+          el(doc, "li", "", chat).textContent = c.text;
+        }
       }
     }
 
     function renderCameraPanel(m, opts) {
+      camPanel.hidden = !m.hasUnits;
+      if (!m.hasUnits) return;
       const fMode = opts.followMode || "fight";
       const fId = opts.followUnitId ? String(opts.followUnitId) : "";
       const preset = opts.camPreset || "iso";
       const isUnit = fMode === "unit" && !!fId;
       followFightBtn.className = "v3d-cam-btn" + (fMode === "fight" ? " is-active" : "");
-      followPartyBtn.className = "v3d-cam-btn" + (fMode === "party" ? " is-active" : "");
       followSelect.className = "v3d-cam-select" + (isUnit ? " is-active" : "");
       const sig = m.party.map((p) => p.id + ":" + p.name).join("|");
       if (sig !== lastFollowSig) {
@@ -875,7 +977,7 @@
       }
       followSelect.value = isUnit ? fId : "";
       for (const [vk, vb] of viewButtons) {
-        if (vk === "shoulder") vb.disabled = !isUnit;
+        vb.disabled = false;
         vb.className = "v3d-cam-btn" + (vk === preset ? " is-active" : "");
       }
       resetViewChip.hidden = preset !== "free";

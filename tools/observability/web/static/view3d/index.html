@@ -48,31 +48,12 @@
           <option value="stone">Stone</option>
         </select>
       </label>
-      <label class="v3d-pop-row"><span>Perspective</span>
-        <select id="camera" aria-label="Tactical, Isometric, Over-shoulder or Free camera preset">
-          <option value="tactical">1 · Tactical (80°)</option>
-          <option value="iso" selected>2 · Isometric (55°)</option>
-          <option value="shoulder">3 · Over-shoulder</option>
-          <option value="free">4 · Free orbit</option>
-        </select>
-      </label>
       <label class="v3d-pop-row"><span>Numbers</span>
         <select id="numbers" aria-label="Floating combat numbers density">
           <option value="important" selected>Important</option>
           <option value="all">All</option>
           <option value="off">Off</option>
         </select>
-      </label>
-      <div class="v3d-pop-row"><span>Walls</span>
-        <div id="wallsSeg" class="v3d-seg" role="group" aria-label="Walls display mode (hotkey W)">
-          <button type="button" data-walls="cut" title="Cut roofs 6 yd above party (W)">Cut</button>
-          <button type="button" data-walls="solid" title="Opaque full height walls (W)">Solid</button>
-          <button type="button" data-walls="ghost" title="Transparent walls &amp; outlines (W)">Ghost</button>
-          <button type="button" data-walls="floor" title="Walkable stone floor &amp; ledges only (W)">Floor</button>
-        </div>
-      </div>
-      <label id="cutHeightRow" class="v3d-pop-row"><span>Cut <em id="cutHeightVal">6 yd</em></span>
-        <input id="cutHeight" type="range" min="2" max="15" step="0.5" value="6" aria-label="Cut-away ceiling height">
       </label>
       <div class="v3d-pop-sep"></div>
       <label class="check"><input id="follow" type="checkbox" checked> Auto-follow framing</label>
@@ -108,11 +89,17 @@
 <main id="stage">
   <canvas id="view"></canvas>
   <div id="overlay" class="v3d-overlay" aria-live="polite"></div>
-  <div id="wallsBar" class="v3d-walls-bar" role="group" aria-label="Walls look (W)" hidden>
-    <button type="button" data-walls="cut" title="Cut-away walls above focus (W)">✂ Cut</button>
-    <button type="button" data-walls="solid" title="Opaque full-height walls (W)">◼ Solid</button>
-    <button type="button" data-walls="ghost" title="Transparent walls (W)">◌ Ghost</button>
-    <button type="button" data-walls="floor" title="Walkable floor &amp; drop-offs only (W)">▤ Floor</button>
+  <div id="wallsDock" class="v3d-walls-dock" hidden>
+    <div id="wallsBar" class="v3d-walls-bar" role="group" aria-label="Walls look (W)">
+      <button type="button" data-walls="cut" title="Cut-away walls above focus (W)">✂ Cut</button>
+      <button type="button" data-walls="solid" title="Opaque full-height walls (W)">◼ Solid</button>
+      <button type="button" data-walls="ghost" title="Transparent walls (W)">◌ Ghost</button>
+      <button type="button" data-walls="floor" title="Walkable floor &amp; drop-offs only (W)">▤ Floor</button>
+    </div>
+    <label id="cutHeightRow" class="v3d-cut-chip">
+      <span>Cut <em id="cutHeightVal">6 yd</em></span>
+      <input id="cutHeight" type="range" min="2" max="15" step="0.5" value="6" aria-label="Cut-away ceiling height">
+    </label>
   </div>
 </main>
 <script src="core.js"></script>
