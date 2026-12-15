@@ -48,6 +48,8 @@
 #include "host/TbHostTransport.h"
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
+#include "playerbot/policy/move/PathTurnSmoothingPolicy.h"
+#include "playerbot/policy/move/NaturalWalkVariationPolicy.h"
 #include "SpellAuraDefines.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
@@ -75,7 +77,9 @@
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <unordered_map>
@@ -744,6 +748,111 @@ private:
     float _x, _y, _z;
 };
 
+// A rounded-corner point must still be on walkable ground: nearest navmesh polygon within a short offset, at roughly
+// the expected height. The probe also snaps the point onto the navmesh surface when it is accepted.
+bool PathTurnPointOnMesh(Player* bot, G3D::Vector3& point)
+{
+    if (!bot || !bot->FindMap())
+        return false;
+    WorldPosition probe(bot->GetMapId(), point.x, point.y, point.z);
+    if (!probe.isMmapLoaded(bot->GetInstanceId()))
+        return false;
+    if (!probe.ClosestCorrectPoint(0.7f, 1.2f, bot->GetInstanceId()))
+        return false;
+    if (std::hypot(probe.getX() - point.x, probe.getY() - point.y) > 0.2f)
+        return false;
+    if (std::fabs(probe.getZ() - point.z) > 0.8f)
+        return false;
+    point.z = probe.getZ();
+    return true;
+}
+
+// Adds subtle natural left-right drift to the long straight parts of an open-world walking path (random step length and
+// lateral offset, sometimes straight). Every varied point is checked on the navmesh; if any leaves it, the untouched
+// path is kept. The rounded corner smoothing below then turns those direction changes into arcs.
+void ApplyNaturalWalkVariation(Player* bot, std::vector<G3D::Vector3>& points)
+{
+    // Combat positioning stays on its precise path; the natural drift is for ordinary travel and errands.
+    if (!bot || points.size() < 2 || bot->IsInCombat())
+        return;
+    std::vector<ai::PathTurnPoint> original;
+    original.reserve(points.size());
+    for (G3D::Vector3 const& p : points)
+        original.push_back(ai::PathTurnPoint{p.x, p.y, p.z});
+    std::uint32_t const seed = static_cast<std::uint32_t>(bot->GetGUID().GetCounter()) * 2654435761u ^
+        WorldTimer::getMSTime();
+    std::vector<ai::PathTurnPoint> varied = ai::VaryNaturalWalkPath(original, seed);
+    if (varied.size() == original.size())
+        return;
+    std::vector<G3D::Vector3> candidate;
+    candidate.reserve(varied.size());
+    for (ai::PathTurnPoint const& p : varied)
+    {
+        G3D::Vector3 point(p.x, p.y, p.z);
+        if (!PathTurnPointOnMesh(bot, point))
+            return;
+        candidate.push_back(point);
+    }
+    points.swap(candidate);
+}
+
+// Replaces a path's sharp waypoint corners with small circular arcs, at the radius a player's turn speed gives for
+// the bot's movement speed (speed / MOVE_TURN_RATE, ~2.2 yd running). Any corner whose arc leaves the navmesh or
+// cuts a height step is left exactly as it was. Instances and battlegrounds keep their raw checked routes.
+void SmoothGroundPathTurns(Player* bot, std::vector<G3D::Vector3>& points, float moveSpeed)
+{
+    Map* const map = bot ? bot->FindMap() : nullptr;
+    if (!bot || !map || points.size() < 3 || moveSpeed <= 0.1f || bot->IsFlying() || bot->IsInFlight() ||
+        bot->GetTransport() || bot->IsInWater() || bot->IsUnderWater() ||
+        bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) || map->IsDungeon() || bot->InBattleground())
+        return;
+    float const turnSpeed = bot->GetSpeed(MOVE_TURN_RATE);
+    float const turnRate = turnSpeed > 0.05f ? turnSpeed : 3.141594f;
+    float const radius = std::clamp(moveSpeed / turnRate, 0.35f, 4.5f);
+
+    ApplyNaturalWalkVariation(bot, points);
+
+    std::vector<G3D::Vector3> smoothed;
+    smoothed.reserve(points.size() + 8);
+    smoothed.push_back(points.front());
+    for (std::size_t i = 1; i + 1 < points.size(); ++i)
+    {
+        G3D::Vector3 const& prev = points[i - 1];
+        G3D::Vector3 const& cur = points[i];
+        G3D::Vector3 const& next = points[i + 1];
+        ai::PathTurnCorner corner = ai::RoundPathTurn(
+            ai::PathTurnPoint{prev.x, prev.y, prev.z},
+            ai::PathTurnPoint{cur.x, cur.y, cur.z},
+            ai::PathTurnPoint{next.x, next.y, next.z}, radius);
+        if (!corner.rounded)
+        {
+            smoothed.push_back(cur);
+            continue;
+        }
+        std::vector<G3D::Vector3> rounded;
+        rounded.reserve(corner.points.size());
+        bool ok = true;
+        for (ai::PathTurnPoint const& p : corner.points)
+        {
+            G3D::Vector3 candidate(p.x, p.y, p.z);
+            if (!PathTurnPointOnMesh(bot, candidate))
+            {
+                ok = false;
+                break;
+            }
+            rounded.push_back(candidate);
+        }
+        if (!ok)
+        {
+            smoothed.push_back(cur);
+            continue;
+        }
+        smoothed.insert(smoothed.end(), rounded.begin(), rounded.end());
+    }
+    smoothed.push_back(points.back());
+    points.swap(smoothed);
+}
+
 bool MovementAction::isPossible()
 {
     return ai->CanMove();
@@ -794,8 +903,10 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
 
     bot->GetMotionMaster()->Add(new DispatchedPathPointGenerator(endPos.GetMapId(), reachedX, reachedY, reachedZ,
         walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun));
+    std::vector<G3D::Vector3> points = WorldPosition().toPointsArray(path);
+    SmoothGroundPathTurns(bot, points, walk ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeed(MOVE_RUN));
     Movement::MoveSplineInit init(bot);
-    init.MovebyPath(WorldPosition().toPointsArray(path));
+    init.MovebyPath(points);
     init.SetWalk(walk);
     init.Launch();
     return true;
@@ -1707,6 +1818,15 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 }
             }
         }
+    }
+
+    SmoothGroundPathTurns(bot, pointPath,
+        (moveMode == FORCED_MOVEMENT_WALK) ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeed(MOVE_RUN));
+    if (pointPath.size() >= 2)
+    {
+        size = 0.0f;
+        for (std::size_t i = 1; i < pointPath.size(); ++i)
+            size += (pointPath[i] - pointPath[i - 1]).length();
     }
 
     // dmn-r9c: a support walk's guard reads the route this spline walks, not the point the reach aimed at: on a switchback an
