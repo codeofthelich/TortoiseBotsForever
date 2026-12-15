@@ -85791,6 +85791,49 @@ static void TestSwimmerReachingDryLandIsNotBrought()
     runCase(true, true);
 }
 
+// Waiting for swimmers closes the rescue scan during the wait and requests a fresh landing read once the wait ends,
+// instead of running ReadRescueFacts on every wait tick.
+static void TestStrandedSwimmerWaitClosesRescueScan()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 200, 0, 0)};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.leadZ = -57.0f;
+    f.leadInWater = true;
+    MemberFact mag = Mem("Bfmag", 128.0f);
+    mag.x = 128.0f;
+    mag.y = 4.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {Mem("Tanky", 0.0f), mag};
+    f.maxMemberYd = 128.0f;
+    Run r = Start(&plan, 1);
+    RescueDue(r, f, 0);
+    std::uint32_t scans = 0;
+    std::string order;
+    for (int i = 0; i < 30; ++i)
+    {
+        if (r.rescueScanWanted)
+        {
+            ++scans;
+            RescueReadClear(f, r);
+        }
+        else
+        {
+            f.rescueRead = false;
+            f.rescueReach.clear();
+        }
+        order = Tick(r, f, kTickMs);
+        if (i < 20)
+            CHECK(!r.rescueScanWanted);
+        if (order.find("rescue from ") == 0)
+            break;
+    }
+    CHECK(order.find("rescue from ") == 0);
+    CHECK(scans == 2);
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -85809,6 +85852,7 @@ int main()
     TestQueuedSwimmerBringIsNotPreemptedByStrandedSummonPause();
     TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers();
     TestSwimmerReachingDryLandIsNotBrought();
+    TestStrandedSwimmerWaitClosesRescueScan();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();

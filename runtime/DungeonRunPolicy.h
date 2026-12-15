@@ -25002,6 +25002,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             }
             if (!r.strandSwimWaitSpent && r.runMs - r.strandSwimWaitFromMs < kStrandSwimWaitMs)
             {
+                r.rescueScanWanted = false;
+                r.rescueScanMs = 0;
                 r.note = "the lead bot is stranded at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) +
                     ": the teleport to " + target + " waits for the swimmers " + swimmers + " to come to it";
                 return true;
