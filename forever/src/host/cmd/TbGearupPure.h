@@ -8,6 +8,7 @@
 // armour, weapon damage, a caster weapon's implicit power), the blue-before-green quality order and the item-level/item-id tie-breaks, so
 // the same character, level and role always get the same piece.
 
+#include "ai/playerbot/policy/gear/RogueWeaponPolicy.h"
 #include "ai/playerbot/policy/item/GearSetPolicy.h"
 #include "runtime/GearEffectiveLevelPolicy.h"
 
@@ -222,7 +223,9 @@ inline Role ResolveRole(uint8_t playerClass, Role asked, Role forced, int specTa
 
 // The canonical spec the PROFICIENCY rules are read under for this class and role (ai::CanonicalSpecName words). The spec decides which
 // armour subclass the character may wear at its level and which weapons and off-hand (shield, frill, second one-hander) fit the role.
-inline std::string_view SpecForRole(uint8_t playerClass, Role role)
+// `specTab` is the combat kit's talent tab (-1 for none); a rogue's tree picks its weapon set (Assassination and Subtlety need daggers,
+// Combat does not).
+inline std::string_view SpecForRole(uint8_t playerClass, Role role, int specTab = -1)
 {
     switch (playerClass)
     {
@@ -234,8 +237,8 @@ inline std::string_view SpecForRole(uint8_t playerClass, Role role)
         return "retrib";
     case 3: // Hunter
         return "marks";
-    case 4: // Rogue
-        return "combat";
+    case 4: // Rogue: Assassination, Combat, Subtlety
+        return specTab == 0 ? "assas" : specTab == 2 ? "subtle" : "combat";
     case 5: // Priest
         if (role == Role::Healer) return "holy";
         if (role == Role::Caster) return "shadow";
@@ -476,6 +479,7 @@ struct Context
 {
     uint8_t playerClass = 0;
     Role role = Role::None;
+    int specTab = -1;   // the combat kit's talent tab, -1 when the character has no spec
     uint32_t level = 0;
     uint8_t slot = 0;
     bool canDualWield = false;
@@ -556,8 +560,18 @@ inline bool ArmorFallbackFits(Candidate const& candidate, Context const& context
         return false;
     if (!ai::InventoryTypeFitsSlot(candidate.inventoryType, context.slot))
         return false;
-    return ClassCanWearAnyArmorSubClass(context.playerClass, SpecForRole(context.playerClass, context.role),
+    return ClassCanWearAnyArmorSubClass(context.playerClass, SpecForRole(context.playerClass, context.role, context.specTab),
         context.level, context.slot, candidate.subClass);
+}
+
+// Assassination and Subtlety need a dagger: Mutilate wants one in each hand, and Backstab/Ambush refuse any other main hand. The random
+// gear pass reads the same per-spec rule (ai::RogueWeaponPolicy.h); combat keeps every one-hander its proficiency allows.
+inline bool RogueWeaponFitsSpec(Candidate const& candidate, Context const& context, std::string_view specName)
+{
+    if (context.playerClass != 4 || candidate.itemClass != 2 /* ITEM_CLASS_WEAPON */ ||
+        (context.slot != 15 && context.slot != 16) /* main hand / off hand */)
+        return true;
+    return !ai::RogueSpecWantsDaggers(specName) || candidate.subClass == 15 /* ITEM_SUBCLASS_WEAPON_DAGGER */;
 }
 
 // The class/level/role gate: the same policy the gear passes read (armour subclass, weapon subclass, shield, two-hand and off-hand rules).
@@ -582,7 +596,10 @@ inline bool Eligible(Candidate const& candidate, Context const& context, bool ar
     policy.subClass = candidate.subClass;
     policy.score = candidate.score;
 
-    if (ai::CandidateFitsSlotPolicy(policy, context.playerClass, SpecForRole(context.playerClass, context.role),
+    std::string_view const specName = SpecForRole(context.playerClass, context.role, context.specTab);
+    if (!RogueWeaponFitsSpec(candidate, context, specName))
+        return false;
+    if (ai::CandidateFitsSlotPolicy(policy, context.playerClass, specName,
         context.level, context.slot, kQualityRare, context.canDualWield, context.mainHandIsTwoHanded))
         return true;
     return armorFallback && ArmorFallbackFits(candidate, context);

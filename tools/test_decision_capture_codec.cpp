@@ -11,6 +11,7 @@
 // bounds are report-only, the measured times are printed as "not enforced", and
 // the rest of the test still runs.
 #include "../runtime/DecisionCaptureRecorder.h"
+#include "../runtime/DungeonRunPolicy.h" // DungeonRun::Start and Tick (the recorder header takes the run leader's types only)
 
 #include <algorithm>
 #include <chrono>
@@ -22,6 +23,7 @@
 #include <limits>
 #include <new>
 #include <string>
+#include <vector>
 
 #define CHECK(x) do { \
     if (!(x)) { \
@@ -482,24 +484,30 @@ static void TestRecorderTickTime()
     int const ticks = 1000;
     auto const start = ThreadCpuUs();
     std::uint64_t minCapUs = std::numeric_limits<std::uint64_t>::max();
-    std::uint64_t minHashUs = std::numeric_limits<std::uint64_t>::max();
+    std::vector<std::uint64_t> hashSamples;
+    std::vector<std::uint64_t> planPointerSamples;
     std::size_t hashBytes = 0;
     for (int i = 0; i < ticks; ++i)
     {
         // A live run's facts churn every tick: members and units move.
         facts.members[i % 20].yd = 4.0f + static_cast<float>(i % 7);
         facts.units[i % 30].distLead = 30.0f + static_cast<float>(i % 11);
-        // Hashing the 400-step plan costs about as much as a tick's encodes, and the hash is cached per
-        // plan: the cheapest tick does no hashing. The hash is sampled among the ticks (a counter's minimum
-        // on both, so the same machine speed and load apply to each) and the cheapest tick must undercut it.
-        // A missing per-segment cache makes every tick at least a hash long.
+        // Compare the cached plan-pointer encoding with hashing the same plan,
+        // not with encoding two entire snapshots: their costs are unrelated.
+        // Batch CPU-time samples and use medians to resist scheduler noise and
+        // timer rounding. A missing hash cache makes pointer encoding at least
+        // as expensive as hashing the plan itself. Require a twofold speedup
+        // so noise cannot make an uncached path look like a cache hit.
         if (i % 50 == 0)
         {
-            auto const hashStart = std::chrono::steady_clock::now();
-            hashBytes += PlanHash(plan).size();
-            minHashUs = std::min(minHashUs, static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - hashStart)
-                    .count()));
+            auto const hashStart = ThreadCpuUs();
+            for (int sample = 0; sample < 10; ++sample)
+                hashBytes += PlanHash(plan).size();
+            hashSamples.push_back(ThreadCpuUs() - hashStart);
+            auto const pointerStart = ThreadCpuUs();
+            for (int sample = 0; sample < 10; ++sample)
+                hashBytes += EncodePlanPointer(&plan).size();
+            planPointerSamples.push_back(ThreadCpuUs() - pointerStart);
         }
         recorder.BeforeTick(run, facts, 1000, 2000 + static_cast<std::uint64_t>(i));
         recorder.AfterTick(run, "move 40,0 0,0");
@@ -508,9 +516,14 @@ static void TestRecorderTickTime()
     // The budget is a CPU budget: a wall clock here would also count the build machine's other load
     // (and a VM's steal time).
     double const perTick = static_cast<double>(ThreadCpuUs() - start) / ticks;
+    std::sort(hashSamples.begin(), hashSamples.end());
+    std::sort(planPointerSamples.begin(), planPointerSamples.end());
+    double const medianHashUs = hashSamples[hashSamples.size() / 2] / 10.0;
+    double const medianPointerUs = planPointerSamples[planPointerSamples.size() / 2] / 10.0;
     std::cout << "400-step plan, 20 members, 30 units: recorder tick " << perTick << " us ("
               << sink.bytes / static_cast<std::uint64_t>(ticks) << " B/tick, cheapest encode " << minCapUs
-              << " us, cheapest plan hash " << minHashUs << " us, " << hashBytes << " B)\n";
+              << " us, median cached plan pointer " << medianPointerUs
+              << " us, median plan hash " << medianHashUs << " us, " << hashBytes << " B)\n";
     bool const relaxTiming = [] {
         char const* const value = std::getenv("TB_RELAX_TIMING");
         return value != nullptr && std::strcmp(value, "1") == 0;
@@ -518,13 +531,13 @@ static void TestRecorderTickTime()
     if (!relaxTiming)
     {
         CHECK(perTick < 2000.0);
-        CHECK(minCapUs < minHashUs);
+        CHECK(medianPointerUs * 2 < medianHashUs);
     }
-    else if (!(perTick < 2000.0) || !(minCapUs < minHashUs))
+    else if (!(perTick < 2000.0) || !(medianPointerUs * 2 < medianHashUs))
     {
         std::cout << "timing over budget (not enforced): tick " << perTick
-                  << " us (budget 2000), cheapest encode " << minCapUs
-                  << " us of a " << minHashUs << " us plan hash; TB_RELAX_TIMING=1 is set\n";
+                  << " us (budget 2000), median cached plan pointer " << medianPointerUs
+                  << " us of a " << medianHashUs << " us plan hash (requires 2x speedup); TB_RELAX_TIMING=1 is set\n";
     }
 }
 

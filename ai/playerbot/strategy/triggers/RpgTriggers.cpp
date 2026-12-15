@@ -18,6 +18,7 @@
 #include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/CampMgr.h"
 #include "playerbot/policy/rpg/CampPolicy.h"
+#include "playerbot/policy/travel/TravelInstancePolicy.h"
 #include "Timer.h"
 #include "RestMgr.h"
 #include "World.h"
@@ -146,6 +147,9 @@ bool RpgTrigger::IsActive()
 
 bool RpgTaxiTrigger::IsActive()
 {
+    if (ai->IsInBotLedBotParty())
+        return false;
+
     GuidPosition guidP(getGuidP());
 
     if (!guidP.HasNpcFlag(UNIT_NPC_FLAG_FLIGHTMASTER))
@@ -441,6 +445,12 @@ bool RpgTrainTrigger::TeachesAffordableSpell(PlayerbotAI* ai, GuidPosition guidP
 
 bool RpgTrainTrigger::IsActive()
 {
+    // A bot following a real player in a dungeon or raid follows its player, never a passing trainer.
+    Map* map = bot->GetMap();
+    bool const inInstance = map && (map->IsDungeon() || map->IsRaid());
+    if (ai::TravelSelectionBlockedByInstance(ai->HasRealPlayerMaster(), inInstance))
+        return false;
+
     GuidPosition guidP(getGuidP());
 
     if (!guidP.HasNpcFlag(UNIT_NPC_FLAG_TRAINER))

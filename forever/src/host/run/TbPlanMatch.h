@@ -9,6 +9,7 @@
 #include "../../../../ai/playerbot/DungeonPlanPolicy.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -35,6 +36,22 @@ struct StepUnit
     float x = 0.0f, y = 0.0f, z = 0.0f;
     std::string role;
 };
+
+// Two reads of one plan's rows hand over the same packs: same count, and every row the same, in the (leg, seq, idx) order the store keeps. A reload
+// that changes nothing installs exactly these, so `.tb run replan` can refuse a swap that would change what another live run reads.
+inline bool SameUnitRows(std::vector<StepUnit> const& a, std::vector<StepUnit> const& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        StepUnit const& x = a[i];
+        StepUnit const& y = b[i];
+        if (x.leg != y.leg || x.seq != y.seq || x.idx != y.idx || x.entry != y.entry || x.role != y.role || x.x != y.x || x.y != y.y || x.z != y.z)
+            return false;
+    }
+    return true;
+}
 
 // What the last load of the unit rows saw.
 struct StepUnitLoad
@@ -381,6 +398,153 @@ inline std::set<std::uint32_t> PrekillProtectedSpawns(ai::DungeonPlan const& pla
     return out;
 }
 
+// The check's read of a row, or null when the check has no row for it.
+inline UnitCheck const* PrekillUnitRead(PlanCheck const& check, StepUnit const& row)
+{
+    for (UnitCheck const& candidate : check.units)
+        if (candidate.leg == row.leg && candidate.seq == row.seq && candidate.idx == row.idx)
+            return &candidate;
+    return nullptr;
+}
+
+// The spawns a prekill must have on the map before it selects: the spawns the rows before N bind exactly (the targets it
+// may kill) and the spawns the rows at or after N list (the spawns and the encounters that protect them). A creature's
+// encounter is the instance's own boss AI, known only while the map holds the creature: loading both sides' grids first
+// keeps a target from being recorded without the encounter a later row protects it by.
+inline std::set<std::uint32_t> PrekillSpawnsToRead(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    PlanCheck const& check, SpawnLookup const& spawnsOf, std::size_t beforeStep)
+{
+    std::set<std::uint32_t> out = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
+    for (StepUnit const& row : PrekillUnitRows(plan, units, beforeStep))
+        if (UnitCheck const* unit = PrekillUnitRead(check, row))
+            if (unit->result == UnitResult::Matched && unit->spawnId)
+                out.insert(unit->spawnId);
+    return out;
+}
+
+// A row before a placed start that opens a door or an object: `gossip` opens the game object of its own `door` column, a
+// `quest` row's hand-in opens its `door` to the state `object_state` names, and `open` and `use_on` use the game object of
+// their `entry`. The wanted state of the other rows is the plan's own: the first `wait_object` row after the opener that
+// reads the same object decides it (`param`: 0 ready, 1 active, 2 active_alt), and a row without one wants it active, which
+// is what the object's own use does. That wait row also names where the object stands (the gossip or quest row's point is
+// the NPC, which can be far from the door it opens), so `x`, `y`, `z` and the search radius are the wait row's own when
+// there is one.
+struct PrekillDoorRow
+{
+    std::uint8_t leg = 0;
+    std::uint16_t seq = 0;
+    ai::PlanStepKind kind = ai::PlanStepKind::None;
+    std::uint32_t entry = 0;          // the game object the row opens
+    std::uint32_t state = 1;          // the plan's wanted state: 1 active (open), 2 active_alt (a quest row's object_state)
+    float x = 0.0f, y = 0.0f, z = 0.0f;  // where the object is searched for
+    float radius = 5.0f;              // the row's own object search (tasks::kEntrySearchYd)
+    std::string label;
+};
+
+// The game object a row USES (0 = none): every kind that reads, orders or holds an object, so a prekill never opens an
+// object a row at or after the start still uses (a wait_object would pass at once, a hold's event would start early, a chest
+// would be emptied, a ritual would find its altar lit, a quest row would find its door open and skip its hand-in).
+inline std::uint32_t PlanStepObjectUse(ai::PlanStep const& step)
+{
+    switch (step.kind)
+    {
+        case ai::PlanStepKind::Gossip:
+        case ai::PlanStepKind::Quest: return step.door;
+        case ai::PlanStepKind::Open:
+        case ai::PlanStepKind::UseOn:
+        case ai::PlanStepKind::WaitObject:
+        case ai::PlanStepKind::Loot:
+        case ai::PlanStepKind::Ritual: return step.entry;
+        case ai::PlanStepKind::Hold: return (step.flags & ai::kPlanFlagDoneObject) ? step.entry : 0;
+        default: return 0;
+    }
+}
+
+// What a prekill opens before a placed start and what it must leave alone.
+struct PrekillDoors
+{
+    std::vector<PrekillDoorRow> rows;          // the opening rows before N, in plan order
+    std::set<std::uint32_t> protectedEntries;  // the objects a row at or after N uses: never opened
+};
+
+inline PrekillDoors PrekillDoorsToOpen(ai::DungeonPlan const& plan, std::size_t beforeStep)
+{
+    PrekillDoors out;
+    auto openerEntry = [](ai::PlanStep const& step) -> std::uint32_t
+    {
+        switch (step.kind)
+        {
+            case ai::PlanStepKind::Gossip:
+            case ai::PlanStepKind::Quest: return step.door;
+            // An open_proof row uses a statue or a shrine whose use changes no state: there is no door to set.
+            case ai::PlanStepKind::Open: return step.openProof ? 0 : step.entry;
+            case ai::PlanStepKind::UseOn: return step.entry;
+            default: return 0;
+        }
+    };
+    // The last opener row of each object: the state the plan expects after it is the first wait_object row that follows it
+    // and still stands before the start. A wait before the opener describes the state the opener replaces, not this one.
+    std::map<std::uint32_t, std::size_t> lastOpener;
+    for (std::size_t i = 0; i < plan.steps.size() && i < beforeStep; ++i)
+        if (std::uint32_t const entry = openerEntry(plan.steps[i]))
+            lastOpener[entry] = i;
+    // The wait row's state and point, per object.
+    struct ReadAt
+    {
+        std::uint32_t state = 1;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+    std::map<std::uint32_t, ReadAt> readAt;
+    for (auto const& [entry, from] : lastOpener)
+        for (std::size_t j = from + 1; j < plan.steps.size() && j < beforeStep; ++j)
+            if (plan.steps[j].kind == ai::PlanStepKind::WaitObject && plan.steps[j].entry == entry)
+            {
+                ai::PlanStep const& wait = plan.steps[j];
+                readAt[entry] = ReadAt{ wait.param, wait.x, wait.y, wait.z };
+                break;
+            }
+    for (std::size_t i = 0; i < plan.steps.size(); ++i)
+    {
+        ai::PlanStep const& step = plan.steps[i];
+        if (i >= beforeStep)
+        {
+            if (std::uint32_t const entry = PlanStepObjectUse(step))
+                out.protectedEntries.insert(entry);
+            continue;
+        }
+        std::uint32_t const entry = openerEntry(step);
+        if (!entry)
+            continue;
+        PrekillDoorRow row;
+        row.leg = step.leg;
+        row.seq = step.seq;
+        row.kind = step.kind;
+        row.entry = entry;
+        row.x = step.x;
+        row.y = step.y;
+        row.z = step.z;
+        // Both gossip and quest rows point at the NPC, not the door it opens.
+        row.radius = step.kind == ai::PlanStepKind::Gossip ? ai::kPlanDoorSearchYd
+            : step.kind == ai::PlanStepKind::Quest ? ai::kQuestDoorSearchYd : 5.0f;
+        row.label = step.label;
+        // The quest row's own `object_state` is what the door must read after its hand-ins.
+        if (step.kind == ai::PlanStepKind::Quest)
+            row.state = step.objectState;
+        if (auto const hit = readAt.find(entry); hit != readAt.end())
+        {
+            row.state = hit->second.state;
+            row.x = hit->second.x;
+            row.y = hit->second.y;
+            row.z = hit->second.z;
+            // A door read by its own wait_object row stands at that row's point (kPlanDoorSearchYd: the door can stand
+            // farther from the NPC than a row's own object).
+            row.radius = ai::kPlanDoorSearchYd;
+        }
+        out.rows.push_back(row);
+    }
+    return out;
+}
+
 // One spawn a prekill kills, with the entry its own row names and the encounter it belongs to (0 = none).
 struct PrekillTarget
 {
@@ -388,6 +552,107 @@ struct PrekillTarget
     std::uint32_t entry = 0;
     std::uint64_t encounter = 0;
 };
+
+// A spawn the command must read that the map has no creature for, with its spawn point and whether the map holds a
+// pending respawn for it: a dead creature's body is gone but its respawn is still to come, which is a creature the prekill
+// read, not one to load for.
+struct PrekillMissingSpawn
+{
+    float x = 0.0f, y = 0.0f;
+    bool respawnPending = false;
+};
+
+// The grid cell of a point, as the core's own grid maths gives it (the host passes Trinity::ComputeGridCoord).
+struct PrekillGridCell
+{
+    std::uint32_t x = 0, y = 0;
+    bool operator<(PrekillGridCell const& o) const { return std::tie(x, y) < std::tie(o.x, o.y); }
+};
+using PrekillGridCellOf = std::function<PrekillGridCell(float x, float y)>;
+
+// One grid to load, at the first missing spawn's own point inside it.
+struct PrekillGridLoad
+{
+    PrekillGridCell cell;
+    float x = 0.0f, y = 0.0f;
+};
+
+// The grids a prekill loads before it selects: one per distinct cell of the missing spawns whose respawn is not pending
+// (its grid already holds the spawn, so loading it cannot bring the creature back). A spawn with no creature data is left
+// out and stays `not loaded`: the map has no spawn point to load.
+inline std::vector<PrekillGridLoad> PrekillGridsToLoad(std::vector<PrekillMissingSpawn> const& missing,
+    PrekillGridCellOf const& cellOf)
+{
+    std::set<PrekillGridCell> seen;
+    std::vector<PrekillGridLoad> out;
+    for (PrekillMissingSpawn const& spawn : missing)
+    {
+        if (spawn.respawnPending)
+            continue;
+        PrekillGridCell const cell = cellOf(spawn.x, spawn.y);
+        if (!seen.insert(cell).second)
+            continue;
+        out.push_back(PrekillGridLoad{ cell, spawn.x, spawn.y });
+    }
+    return out;
+}
+
+// A creature loaded on the map, with its spawn record's pool (0 = not pooled), spawn point and whether it is alive.
+struct PrekillPoolCandidate
+{
+    std::uint32_t spawnId = 0;
+    std::uint32_t poolId = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool alive = false;
+};
+
+constexpr float kPrekillPoolSpotYd = 1.0f;
+
+struct PrekillPoolPick
+{
+    std::uint32_t spawnId = 0;   // the live pool member standing at the point
+    bool kept = false;           // a protected creature stands there instead: the run still meets it
+};
+
+// The live pool member standing at a pooled-out spawn's point: alive, of the same pool (poolId != 0, and equal to
+// `poolId`), its spawn point within kPrekillPoolSpotYd (3D) of `at`; nearest first, ties by lower spawnId. 0 = none. Never
+// a spawn in `protectedIds`, and never one whose point is within kPrekillPoolSpotYd of any point in `protectedPoints` (a
+// row at or after N meets that spot): such a creature is `kept`, never a stand-in.
+inline PrekillPoolPick PrekillPoolStandIn(std::uint32_t poolId, float x, float y, float z,
+    std::vector<PrekillPoolCandidate> const& loaded, std::set<std::uint32_t> const& protectedIds,
+    std::vector<std::array<float, 3>> const& protectedPoints)
+{
+    PrekillPoolPick out;
+    if (!poolId)
+        return out;
+    float bestYd = 0.0f;
+    bool protectedSpot = false;
+    for (PrekillPoolCandidate const& candidate : loaded)
+    {
+        if (!candidate.alive || candidate.poolId != poolId)
+            continue;
+        float const yd = Dist3(x, y, z, candidate.x, candidate.y, candidate.z);
+        if (yd > kPrekillPoolSpotYd)
+            continue;
+        bool protectedCandidate = protectedIds.count(candidate.spawnId) != 0;
+        for (std::array<float, 3> const& point : protectedPoints)
+            if (Dist3(candidate.x, candidate.y, candidate.z, point[0], point[1], point[2]) <= kPrekillPoolSpotYd)
+                protectedCandidate = true;
+        if (protectedCandidate)
+        {
+            protectedSpot = true;
+            continue;
+        }
+        if (!out.spawnId || yd < bestYd || (yd == bestYd && candidate.spawnId < out.spawnId))
+        {
+            out.spawnId = candidate.spawnId;
+            bestYd = yd;
+        }
+    }
+    if (!out.spawnId)
+        out.kept = protectedSpot;
+    return out;
+}
 
 // The encounter of a creature (0 = none). A plan boss step is keyed by its step index + 1: its own boss and the entries
 // it names are one encounter (the Twin Emperors). A boss the plan names nowhere is keyed by the caller from the instance
@@ -457,6 +722,7 @@ using BossLookup = std::function<bool(std::uint32_t spawnId, std::uint32_t entry
 struct PrekillSelection
 {
     std::vector<PrekillTarget> targets;
+    std::set<std::uint32_t> later;    // the spawns the rows at or after N list: no encounter holding one of them dies
     std::set<std::uint32_t> kept;     // a spawn of a row before N that a row at or after N also lists: the run still meets it
     std::uint32_t notLoaded = 0;      // rows before N whose spawn the check could not bind exactly
     std::uint32_t encounterLater = 0; // rows before N of an encounter a row at or after N lists: linked deaths would reach it
@@ -468,18 +734,12 @@ inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::v
     BossLookup const& bossOf = {})
 {
     PrekillSelection out;
-    std::set<std::uint32_t> const later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
+    out.later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
     std::set<std::uint64_t> const laterEncounters = PrekillLaterEncounterKeys(plan, units, spawnsOf, encounterOf, beforeStep);
     std::set<std::uint32_t> seen;
     for (StepUnit const& row : PrekillUnitRows(plan, units, beforeStep))
     {
-        UnitCheck const* unit = nullptr;
-        for (UnitCheck const& candidate : check.units)
-            if (candidate.leg == row.leg && candidate.seq == row.seq && candidate.idx == row.idx)
-            {
-                unit = &candidate;
-                break;
-            }
+        UnitCheck const* unit = PrekillUnitRead(check, row);
         if (!unit || unit->result != UnitResult::Matched || !unit->spawnId)
         {
             ++out.notLoaded;
@@ -500,7 +760,7 @@ inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::v
             ++out.encounterLater;
             continue;
         }
-        if (later.count(unit->spawnId))
+        if (out.later.count(unit->spawnId))
         {
             out.kept.insert(unit->spawnId);
             continue;
@@ -533,6 +793,22 @@ private:
     bool raid_ = false;
     std::set<std::uint64_t> claimed_;
 };
+
+// `.tb run prekill` refuses only while a run is active in the same instance: a prekill changes only its own instance, so a
+// run in another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start
+// even after its leader steps out (a paused run resumes there), and the instance its leader stands in now. A run whose
+// leader is out of the world cannot say where it stands, so it blocks.
+inline bool PrekillBlockedByRun(bool ended, bool leaderInWorld, std::uint32_t boundInstance, std::uint32_t leaderMap,
+    std::uint32_t leaderInstance, std::uint32_t map, std::uint32_t instance)
+{
+    if (ended)
+        return false;
+    if (!leaderInWorld)
+        return true;
+    if (boundInstance && boundInstance == instance)
+        return true;
+    return leaderMap == map && leaderInstance == instance;
+}
 
 // ---- the cache ----
 struct PlanCheckKey

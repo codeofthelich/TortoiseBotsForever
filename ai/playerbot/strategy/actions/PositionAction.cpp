@@ -1,9 +1,11 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/TravelMgr.h"
 #include "playerbot/strategy/generic/PullStrategy.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "PositionAction.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 #include "BossTacticsActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/strategy/values/NearestGameObjects.h"
@@ -119,6 +121,9 @@ bool MoveToPositionAction::Execute(Event& event)
 
 bool MoveToPositionAction::isUseful()
 {
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
+        return false;
     ai::PositionEntry pos = context->GetValue<ai::PositionMap&>("position")->Get()[qualifier];
     float distance = AI_VALUE2(float, "distance", std::string("position_") + qualifier);
     return pos.isSet() && distance > ai->GetRange("follow") && ai->CanMove();
@@ -146,6 +151,9 @@ bool GuardAction::isUseful()
     }
     else
     {
+        TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+        if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
+            return false;
         if (AI_VALUE(GuidPosition, "rpg target") && CanFreeMoveValue::CanFreeMoveTo(ai, AI_VALUE(GuidPosition, "rpg target")))
         {
             return false;
@@ -166,8 +174,18 @@ bool SetReturnPositionAction::Execute(Event& event)
         float dist = ai->GetRange("follow") * urand(0, 1000) / 1000.0f;
         float x = returnPos.x + cos(angle) * dist,
              y = returnPos.y + sin(angle) * dist,
-             z = bot->GetPositionZ();
-        bot->UpdateAllowedPositionZ(x, y, z);
+             z = returnPos.z;
+        bool const floorExempt = bot->IsFlying() || bot->IsInFlight() || bot->GetTransport() ||
+            bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+        if (!floorExempt)
+        {
+            if (!WorldPosition::ResolveSameLevelFloorHeight(bot->GetMap(), x, y, returnPos.z, z))
+            {
+                bot->UpdateAllowedPositionZ(x, y, z);
+                if (!ai::FloorHeightOnSameLevel(returnPos.z, z))
+                    return false;
+            }
+        }
 
         if (!bot->IsWithinLOS(x, y, z, LINEOFSIGHT_ALL_CHECKS))
             return false;
@@ -289,6 +307,9 @@ bool ai::StayWalkDueNow(PlayerbotAI* ai, Player* bot, PositionEntry const& stayP
 
 bool ReturnToStayPositionAction::isUseful()
 {
+    TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+    if (travelTarget && ai::TbTravelSuppressesGroupMovement(travelTarget->IsTbPinned()))
+        return false;
     PositionEntry stayPosition = EffectiveStayPoint(ai, AI_VALUE(PositionMap&, "position")["stay"]);
     if (!stayPosition.isSet() || stayPosition.mapId != bot->GetMapId() || !ai->CanMove())
         return false;

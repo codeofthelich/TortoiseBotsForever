@@ -375,6 +375,62 @@ Player* PlayerbotAI::GetGroupMaster()
     return master;
 }
 
+ai::BotPartyFacts PlayerbotAI::BuildBotPartyFacts()
+{
+    ai::BotPartyFacts facts;
+    if (!bot)
+        return facts;
+
+    Group* group = bot->GetGroup();
+    facts.inGroup = group != nullptr;
+    facts.isLeader = group && group->IsLeader(bot->GetGUID());
+    facts.freeBot = sRandomBotFacade.IsFreeBot(bot);
+    facts.hasRealPlayerMaster = HasRealPlayerMaster();
+    facts.inBattleground = bot->InBattleground();
+    facts.dungeonCrew =
+        TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUID().GetCounter()) ==
+        TortoiseBots::BotActivity::Dungeon;
+    facts.inCommandedGroup = TortoiseBots::BotCommands::IsInCommandedGroup(bot);
+
+    if (group)
+    {
+        ObjectGuid const leaderGuid = group->GetLeaderGUID();
+        if (Player* leader = ObjectAccessor::FindPlayer(leaderGuid))
+            facts.leaderIsBot = !IsRealPlayer(leader);
+        else
+            facts.leaderIsBot = TortoiseBots::BotManager::Instance().IsBot(leaderGuid);
+
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+            {
+                if (IsRealPlayer(member))
+                {
+                    facts.groupHasRealPlayer = true;
+                    break;
+                }
+            }
+            else if (!TortoiseBots::BotManager::Instance().IsBot(slot.guid))
+            {
+                facts.groupHasRealPlayer = true;
+                break;
+            }
+        }
+    }
+
+    return facts;
+}
+
+bool PlayerbotAI::IsFreeBotLeadingBotParty()
+{
+    return ai::IsFreeBotLeadingBotParty(BuildBotPartyFacts());
+}
+
+bool PlayerbotAI::IsInBotLedBotParty()
+{
+    return ai::IsInBotLedBotParty(BuildBotPartyFacts());
+}
+
 // A food or drink aura, by the core's own test (SpellEntry food/drink
 // specific): the aura's spell is removed by standing up. That covers the
 // cheat meal spells (24005/24355, aura types 20/21) and real food and drink
@@ -434,6 +490,26 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // Before every engine and before any early return: a pet that reacted to the charmed member on its own, or kept
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
     UpdateCharmedAllyPetHold();
+
+    // TEMP JUMP HACK (jump tests only, disabled): uncomment to make a running bot near a real player, in combat or not, jump
+    // at every AI turn.
+    // if (bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !IsJumping() && HasPlayerNearby() &&
+    //     !bot->movespline->Finalized())
+    //     DoSpecificAction("jump", ai::Event("jump hack", "random"), true);
+
+    // The next jump of a series of random running jumps (JumpAction::Execute), once the previous one has landed. A bot that
+    // stopped, fights or cannot jump ends the series.
+    if (GetJumpChainLeft() && !IsJumping())
+    {
+        if (!bot->movespline->Finalized() && bot->IsInWorld() && bot->IsAlive() && !bot->IsInFlight() && !bot->IsInCombat())
+        {
+            SetJumpChainLeft(GetJumpChainLeft() - 1);
+            if (!DoSpecificAction("jump", ai::Event("jump chain", "random"), true))
+                SetJumpChainLeft(0);
+        }
+        else
+            SetJumpChainLeft(0);
+    }
 
     // Action log scope (AiPlayerbot.ActionLogScope = commanded): re-read at most
     // every 15 s per bot, here because the group, binding and hire lookups are
@@ -669,7 +745,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             fallAfterJump = false;
             ResetJumpDestination();
 
-            bot->StopMoving();
+            // A move the core resumed after a moving jump is running already: the bot runs on instead of stopping.
+            if (bot->movespline->Finalized())
+                bot->StopMoving();
         }
         // falling after hitting something
         else
@@ -2991,6 +3069,8 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName().c_str() : "(null)");
 	DoNextAction(minimal);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        TickReactionMetrics();
     // After the engine has had its tick: a damaged bot that still is not
     // answering gets the throttled `NoAnswer` bot_events row (diagnostics only).
     UpdateSelfDefenceProbe();
@@ -3154,6 +3234,7 @@ void PlayerbotAI::Reset(bool full)
 
     LastSpellCast & lastSpell = AI_VALUE(LastSpellCast&,"last spell cast");
     lastSpell.Reset();
+    m_reactionGcd.Reset();
 
     if (bot->GetTradeData())
         bot->TradeCancel(true);
@@ -3167,7 +3248,10 @@ void PlayerbotAI::Reset(bool full)
         m_partyFlightMoveMs = 0;
 
         TravelTarget* target = AI_VALUE(TravelTarget*, "travel target");
-        sTravelMgr.SetNullTravelTarget(target);
+        if (target && target->IsTbPinned())
+            target->FinishTbTravel("given-up", "reset");
+        else
+            sTravelMgr.SetNullTravelTarget(target);
         target->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
         target->SetExpireIn(1000);
 
@@ -3631,6 +3715,8 @@ void PlayerbotAI::PublishChatGate()
 
 void PlayerbotAI::SpellInterrupted(uint32 spellid)
 {
+    if (sPlayerbotAIConfig.reactionMetrics)
+        m_reactionGcd.Reset();
     // Run trace (opt-in): the bot's own cast was cancelled.
     if (TortoiseBots::RunTraceService::Instance().Active())
         TortoiseBots::RunTraceService::Instance().NoteSpellInterrupted(this, spellid);
@@ -3651,6 +3737,23 @@ void PlayerbotAI::SpellInterrupted(uint32 spellid)
         SetAIInternalUpdateDelay(sPlayerbotAIConfig.reactDelay);
 
     lastSpell.id = 0;
+}
+
+void PlayerbotAI::NoteSpellDelayed(uint32 delayMs)
+{
+    if (!delayMs)
+        return;
+    IncreaseAIInternalUpdateDelay(delayMs);
+    if (sPlayerbotAIConfig.reactionMetrics)
+        m_reactionGcd.OnCastDelayed(delayMs);
+}
+
+void PlayerbotAI::TickReactionMetrics()
+{
+    ai::reaction::Role const role = IsTank(bot) ? ai::reaction::Role::Tank
+        : (IsHeal(bot) ? ai::reaction::Role::Healer : ai::reaction::Role::Dps);
+    m_reactionGcd.OnTurnEnd(WorldTimer::getMSTime(), bot->IsInCombat(), bot->IsAlive(),
+        bot->IsNonMeleeSpellCast(true), role, ai::reaction::GlobalReactionAggregator());
 }
 
 void PlayerbotAI::NoteSpellGlobalCooldown(SpellInfo const* spellInfo)
@@ -3762,6 +3865,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             aiObjectContext->GetValue<Unit*>("dps target")->Get() != NULL)
         {
             staleCombatSinceMs_ = 0;
+            unfightableCombatSinceMs_ = 0;
             Reset();
         }
         else
@@ -3771,6 +3875,61 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             // IsInCombat waiter (travel, host order, movement) then parks the
             // bot. A live attacker is answered by self defence; past the
             // window the stale flag is ended the way a normal combat end does.
+            // Only unfightable holders keep the flag (UnfightableCombatHolder, CombatIdlePolicy.h): end their
+            // references after a short window, in dungeons too. A hidden holder (the intro Arugal of Shadowfang
+            // Keep) is taken out of combat altogether, which also frees the real player and every other member it
+            // holds; a visible one immune to players only loses its reference to this bot. Read before realFight:
+            // the members it holds all read as "in combat" to IsGroupMemberNearInCombat.
+            {
+                bool const selfFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr;
+                std::vector<std::pair<Unit*, CombatReference*>> holders;
+                bool allUnfightable = true;
+                bool allHidden = true;
+                std::size_t references = 0;
+                for (auto const& ref : bot->GetCombatManager().GetPvECombatRefs())
+                {
+                    ++references;
+                    Unit* other = ref.second ? ref.second->GetOther(bot) : nullptr;
+                    if (!other || !ai::UnfightableCombatHolder(other->IsCreature(), other->IsAlive(),
+                            other->GetVictim() != nullptr, !other->IsVisible(),
+                            other->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC), bot->IsValidAttackTarget(other),
+                            other->IsCreature() && (other->ToCreature()->IsDungeonBoss() || other->ToCreature()->isWorldBoss())))
+                    {
+                        allUnfightable = false;
+                        break;
+                    }
+                    allHidden = allHidden && !other->IsVisible();
+                    holders.emplace_back(other, ref.second);
+                }
+                uint32 const nowMs = WorldTimer::getMSTime();
+                if (!references || !allUnfightable || selfFight)
+                    unfightableCombatSinceMs_ = 0;
+                else if (!unfightableCombatSinceMs_)
+                    unfightableCombatSinceMs_ = nowMs;
+                uint32 const heldSeconds = unfightableCombatSinceMs_
+                    ? WorldTimer::getMSTimeDiff(unfightableCombatSinceMs_, nowMs) / 1000 : 0;
+                if (ai::UnfightableCombatDropDue(references, allUnfightable, allHidden, selfFight, heldSeconds))
+                {
+                    // Hidden holders first (CombatStop ends their every reference, this bot's included), then the
+                    // references of the visible ones; the pointers of the second loop are re-read, never reused.
+                    std::vector<ObjectGuid> visible;
+                    for (auto const& holder : holders)
+                    {
+                        if (!holder.first->IsVisible())
+                            holder.first->CombatStop(true);
+                        else
+                            visible.push_back(holder.first->GetGUID());
+                    }
+                    for (ObjectGuid const& guid : visible)
+                    {
+                        auto const& refs = bot->GetCombatManager().GetPvECombatRefs();
+                        auto it = refs.find(guid);
+                        if (it != refs.end() && it->second)
+                            it->second->EndCombat();
+                    }
+                    unfightableCombatSinceMs_ = 0;
+                }
+            }
             bool const realFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr ||
                 IsGroupMemberNearInCombat();
             bool const combatHeld = bot->IsInFlight() || bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) ||
@@ -3793,7 +3952,10 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         }
     }
     else
+    {
         staleCombatSinceMs_ = 0;
+        unfightableCombatSinceMs_ = 0;   // out of combat or in the combat engine: the holder window starts over
+    }
 
     bool minimal = !AllowActivity();
 

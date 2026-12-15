@@ -32,7 +32,7 @@ namespace
         if (!creature)
             return false;
         return WarriorGapCloserBossUnit(creature->isWorldBoss(),
-            GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+            DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
     }
 
     // The tank is the victim of a boss among the fight's attackers (it holds one).

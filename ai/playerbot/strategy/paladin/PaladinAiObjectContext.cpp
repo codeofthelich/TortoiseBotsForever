@@ -1,6 +1,7 @@
 #include "playerbot/playerbot.h"
 #include "PaladinActions.h"
 #include "PaladinTriggers.h"
+#include "playerbot/strategy/triggers/HealthTriggers.h"
 #include "PaladinAiObjectContext.h"
 #include "playerbot/strategy/NamedObjectContext.h"
 #include "PaladinBuffStrategies.h"
@@ -321,19 +322,17 @@ namespace ai
                 creators["swift judgement"] = [](PlayerbotAI* ai) { return new SwiftJudgementTrigger(ai); };
                 creators["light's vigil on tank"] = [](PlayerbotAI* ai) { return new LightsVigilTrigger(ai); };
                 creators["oath of light on tank"] = [](PlayerbotAI* ai) { return new OathOfLightTrigger(ai); };
-                // Tortoise Holy Paladin Daybreak target-prioritization:
-                creators["party member has daybreak"] = [](PlayerbotAI* ai) { return new PartyMemberHasDaybreakTrigger(ai); };
+                creators["medium fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "medium fast damage", "self target", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.lowHealth, 2.5f); };
+                creators["party member medium fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "party member medium fast damage", "party member to heal", sPlayerbotAIConfig.mediumHealth, sPlayerbotAIConfig.lowHealth, 2.5f); };
+                creators["almost full fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "almost full fast damage", "self target", sPlayerbotAIConfig.almostFullHealth, sPlayerbotAIConfig.mediumHealth, 2.5f); };
+                creators["party member almost full fast damage"] = [](PlayerbotAI* ai) { return new FastDamageHealTrigger(ai, "party member almost full fast damage", "party member to heal", sPlayerbotAIConfig.almostFullHealth, sPlayerbotAIConfig.mediumHealth, 2.5f, true); };
             }
         };
 
         class ValueFactoryInternal : public NamedObjectContext<UntypedValue>
         {
         public:
-            ValueFactoryInternal()
-            {
-                // Tortoise Holy Paladin Daybreak target-prioritization:
-                creators["party member with daybreak"] = [](PlayerbotAI* ai) { return new PartyMemberWithDaybreakValue(ai); };
-            }
+            ValueFactoryInternal() = default;
         };
 
         class AiObjectContextInternal : public NamedObjectContext<Action>
@@ -449,6 +448,7 @@ namespace ai
                 creators["repentance on cc"] = [](PlayerbotAI* ai) { return new CastRepentanceOnCcAction(ai); };
                 creators["holy shock"] = [](PlayerbotAI* ai) { return new CastHolyShockAction(ai); };
                 creators["holy shock on party"] = [](PlayerbotAI* ai) { return new CastHolyShockOnPartyAction(ai); };
+                creators["holy shock on self"] = [](PlayerbotAI* ai) { return new CastHolyShockOnSelfAction(ai); };
                 creators["blessing of freedom"] = [](PlayerbotAI* ai) { return new CastBlessingOfFreedomAction(ai); };
                 creators["blessing of sacrifice"] = [](PlayerbotAI* ai) { return new CastBlessingOfSacrificeAction(ai); };
                 creators["hand of reckoning"] = [](PlayerbotAI* ai) { return new CastHandOfReckoningAction(ai); };

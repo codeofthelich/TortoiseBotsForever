@@ -71,7 +71,15 @@ std::vector<SpawnAround> SpawnsAroundOnMap(Map const* map, float x, float y, flo
 // For `.tb plan reload`: fills `host` (ai::ReloadDungeonPlans) so the unit rows are read, checked against the NEW plan table and indexed into temporaries, and
 // installed (with the cache cleared) only when the plan tables, the tactics and the units all pass: otherwise nothing changes. host.table stays empty when
 // there is nothing to do (the unit table was never read and still does not exist).
-void FillUnitReloadHost(ai::PlanReloadHost& host);
+//
+// `veto`: called with the staged rows once every row checked and before anything is installed; a non-empty answer refuses the whole reload (nothing is
+// installed) and is its `why`. `.tb run replan` uses it to keep the rows a live run reads as they are: the installed table is what every run's pack matches
+// and every wait_clear step's guard spawns come from.
+//
+// `keepEntries`: creature entries the plan snapshots of the runs in progress still reference (their boss and pull steps). The new spawn index keeps them
+// indexed even when the incoming table drops the step: such a run searches its boss's spawns through this index, and a dropped entry reads as absent.
+using UnitVeto = std::function<std::string(std::unordered_map<std::string, std::vector<StepUnit>> const& staged)>;
+void FillUnitReloadHost(ai::PlanReloadHost& host, UnitVeto const& veto = UnitVeto(), std::vector<uint32> const& keepEntries = {});
 
 // The records of `.tb plan` (one writer each, so the command and `.tb grammar selftest` cannot disagree).
 // `plan plan= map= legs= steps= moves= pulls= bosses= [units=] cc_priority= kill_first= [source=]`: `units` (the unit rows the plan has) and `source` are omitted when -1 / null

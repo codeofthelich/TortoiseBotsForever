@@ -49,6 +49,7 @@
 #include "playerbot/WorldPosition.h"
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
+#include "runtime/DungeonRunPolicy.h"
 
 namespace TortoiseBots
 {
@@ -1118,23 +1119,24 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
-    // Every rescue lands on the floor under the order's coordinates plus 0.5 yd, and the policy judges its destination at
-    // that landing (DungeonRun::RescueLandingOk: the point's floor from the same 4-yd search, dry at the point and at the
-    // landing; an approach skip may land in water the swim mode allows, SkipLandingSwim). The order's coordinates are
-    // rounded to 0.1 yd and the host resolves the floor itself, so the same checks are made here and a floor outside the
-    // point's band (a stacked landing) is refused instead of teleporting onto ground the policy never checked.
-    float const floor = GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f);
+    // Every rescue lands on a position the policy judged: the order's own coordinates for a plain rescue (the position
+    // the policy read for hostiles and liquid), the floor under them for an approach skip, and the policy's rescue-spot
+    // judgement is repeated here on the numbers the teleport goes to (DungeonRun::RescueSpotJudge). The order's
+    // coordinates are rounded to 0.1 yd and the host resolves the floor itself, so a floor outside the point's band (a
+    // stacked landing) is refused instead of teleporting onto ground the policy never checked. A plain rescue never
+    // re-derives its height: another floor of the same column (a platform, a lower level) was then never read.
+    float const floor = p.skip ? GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f) : INVALID_HEIGHT;
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
-    bool const swim = p.skip && SwimOrder(ctx);
-    float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
+    bool const swim = SwimOrder(ctx);
+    float const landingZ = p.skip ? ground + DungeonRun::kSkipFloorAboveYd : p.z + 0.5f;
     bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
     bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
     bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
     bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
-    if (DungeonRun::RescueSpotJudge(floor > INVALID_HEIGHT, floor, p.z, wetPoint, wetLanding, swim, swimPoint, swimLanding) !=
-        DungeonRun::RescueSpotVerdict::Ok)
+    if (DungeonRun::RescueSpotJudge(p.skip ? floor > INVALID_HEIGHT : true, p.skip ? floor : p.z, p.z, wetPoint, wetLanding, swim,
+            swimPoint, swimLanding) != DungeonRun::RescueSpotVerdict::Ok)
         return Refuse("landing", p.skip ? "The approach skip's landing is off its floor band or in liquid."
-                                        : "The rescue's landing is off its floor band or in liquid.");
+                                        : "The rescue's landing is in liquid.");
     lead->NearTeleportTo(p.x, p.y, ground + 0.5f, lead->GetOrientation());
     ai->DropQueuedMovementOrders();
     ai->Reset();
@@ -1428,6 +1430,17 @@ bool FarRescueOwnsBody(Party const& ctx, Player* bot)
     return std::find(owned.begin(), owned.end(), bot->GetName()) != owned.end();
 }
 
+// A dead bot whose body a live, unpulled pack holds (RunRec::rezBodyHeld, DungeonRunPolicy.h SyncRezBodyHeld): its
+// release would revive it on the spot, in that pack, and it would die there again. Left down like a ghost; the run's own
+// far-body rescue raises it at the lead bot where its rules allow, and the run's note says what it waits for meanwhile.
+bool RezBodyHeldByRun(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec)
+        return false;
+    std::vector<std::string> const& held = ctx.runRec->rezBodyHeld;
+    return std::find(held.begin(), held.end(), bot->GetName()) != held.end();
+}
+
 // `revive party`: every dead bot releases its spirit (slice 4: inside the instance the core revives it at the entrance, D2), every living member follows the
 // lead. A bot that already released (a ghost) is on its own way back and is left alone. Nothing dead: refused not-dead.
 OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::string const& order, uint32 nowMs)
@@ -1454,8 +1467,9 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
             continue;
         }
         // #1045: a body the run's far-body rescue is raising by the teleport to the lead bot (this tick, or a try it still has): a
-        // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
-        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot))
+        // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost. A body a live, unpulled
+        // pack still holds goes the same way: a release would revive it in that pack before any rule sees it.
+        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot) || RezBodyHeldByRun(ctx, bot))
         {
             ++ghosts;
             continue;
@@ -1560,6 +1574,10 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         case od::Verb::Gossip:
             return ctx.runRec ? tasks::BeginGossip(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
                               : Refuse("unsupported", "The order `gossip` is not carried out by `.tb cmd` (the run's own gossip steps are).");
+        case od::Verb::Buy:
+        case od::Verb::Quest:
+            return ctx.runRec ? tasks::Begin(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
+                              : Refuse("unsupported", "The order `" + p.word + "` is not carried out by `.tb cmd` (the run's own quest steps are).");
         case od::Verb::Ritual:
             return ctx.runRec ? tasks::BeginRitual(*ctx.runRec, party.lead, party.bots, p.ritual, nowMs)
                               : Refuse("unsupported", "ritual is a run-owned group task.");

@@ -17,6 +17,7 @@ using ai::OriginObservesWorld;
 using ai::BasketSurvivesRevalidation;
 using ai::BasketExpired;
 using ai::IsChainOrigin;
+using ai::IsOrderOrigin;
 using ai::ChainTakesEntry;
 using ai::EntryKeepsChainOwnership;
 
@@ -113,6 +114,19 @@ int main()
         CHECK(!ChainTakesEntry(Origin::Trigger, Origin::Default));
         CHECK(!ChainTakesEntry(Origin::Default, Origin::Trigger));
         CHECK(!BasketSurvivesRevalidation(Origin::Trigger, false, false));
+    }
+
+    // 3c. An order is a command or an explicit order, and nothing else: a borrowed boost must not displace it.
+    {
+        CHECK(IsOrderOrigin(Origin::Command));
+        CHECK(IsOrderOrigin(Origin::Explicit));
+        CHECK(!IsOrderOrigin(Origin::Trigger));
+        CHECK(!IsOrderOrigin(Origin::Default));
+        CHECK(!IsOrderOrigin(Origin::Prerequisite));
+        CHECK(!IsOrderOrigin(Origin::Alternative));
+        CHECK(!IsOrderOrigin(Origin::Continuer));
+        CHECK(!IsOrderOrigin(Origin::Again));
+        CHECK(!IsOrderOrigin(Origin::TotemRerun));
     }
 
     // 4. Expiry is precise to the millisecond and wrap-safe.

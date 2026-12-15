@@ -102,7 +102,7 @@ class InterruptAllowStun(unittest.TestCase):
         self.assertIn("ai::StunMechanicImmune(mechanicMask)", immunity)
         # 4. A boss counts as unstunnable without the bit: world boss or plan boss.
         self.assertIn("creature->isWorldBoss()", immunity)
-        self.assertIn("ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry())", immunity)
+        self.assertIn("ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry())", immunity)
         # 5. An existing stun aura or stun diminishing return at immune.
         self.assertIn("!target->GetAuraEffectsByType(SPELL_AURA_MOD_STUN).empty()", immunity)
         self.assertIn("stunDiminished = StunDiminished(target, spellInfo, false);", immunity)

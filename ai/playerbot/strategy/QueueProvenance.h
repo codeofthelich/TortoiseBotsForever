@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -60,6 +61,13 @@ namespace ai
                origin == Origin::Continuer || origin == Origin::Again;
     }
 
+    // An owner command or an explicit order. It is not an observation of the world, and a request that reaches the
+    // entry only on a borrowed rank must not displace it on that inflated rank (Queue::Push, Queue::MarkLoan).
+    inline bool IsOrderOrigin(Origin origin)
+    {
+        return origin == Origin::Command || origin == Origin::Explicit;
+    }
+
     // A chain request merging into an entry that only a trigger or default observation holds makes the entry the
     // chain's, whatever the relevance: the chain asked for that action, so it stays until expiry even when the
     // trigger that first queued it has gone quiet (the pull trigger clears its own condition when "pull start"
@@ -87,6 +95,16 @@ namespace ai
         if (origin == Origin::Trigger)
             return sourceActive;
         return origin != Origin::Default;
+    }
+
+    // A queue entry's identity, for a push record that outlives the push: a fold can free an entry mid-batch (the
+    // school switch flipped) and a later basket of the same batch can be handed its address, so the record names the
+    // entry by this id, never by its address alone (Queue::Push, Queue::MarkLoan).
+    inline uint64_t NextEntryId()
+    {
+        // Engines on different map threads push at the same time: one shared counter, so every entry id is unique.
+        static std::atomic<uint64_t> next{0};
+        return next.fetch_add(1, std::memory_order_relaxed) + 1;
     }
 
     // Wrap-safe millisecond expiry: the unsigned difference is the core's getMSTimeDiff rule.

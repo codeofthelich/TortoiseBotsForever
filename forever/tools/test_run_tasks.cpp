@@ -43,6 +43,14 @@ static void TestGrammar()
     CHECK(p.task.itemId == 5397 && p.task.bot == "Mtank");
     p = Parse("loot " + DR::EntryArg(17155, -96.0f, -722.0f, 18.0f) + " Mtank 5397");
     CHECK(p.task.spec.entry == 17155 && p.task.itemId == 5397);
+    // The plan-point retry after the row's own corpse answered gone or empty (DungeonRunPolicy.h LootOrderText): the order
+    // leaves that body out of the task half's corpse search, with and without the item, and carries every handle named.
+    p = Parse("loot " + DR::EntryArg(17155, -96.0f, -722.0f, 18.0f) + " Mtank 5397 skip:" + DR::GuidArg(3));
+    CHECK(p.task.spec.entry == 17155 && p.task.spec.hasPoint && p.task.itemId == 5397 && p.task.skip.size() == 1 && p.task.skip[0] == 3);
+    p = Parse("loot " + DR::EntryArg(17155, -96.0f, -722.0f, 18.0f) + " Mtank skip:" + DR::GuidArg(3) + "+" + DR::GuidArg(4));
+    CHECK(p.task.itemId == 0 && p.task.skip.size() == 2 && p.task.skip[0] == 3 && p.task.skip[1] == 4);
+    p = Parse("loot " + DR::GuidArg(12) + " Mtank skip:" + DR::GuidArg(3));
+    CHECK(!p.task.spec.ByEntry() && p.task.skip.size() == 1 && p.task.skip[0] == 3);
     // the free-for-all detour and its restore (the policy builds them from RemoteCommander::LootMethodName)
     p = Parse("lootmethod ffa");
     CHECK(p.verb == od::Verb::LootMethod && p.task.method == RC::kLootFfa && !p.task.hasThreshold);
@@ -56,7 +64,10 @@ static void TestGrammar()
     p = Parse("use 5397 Mtank");
     CHECK(p.verb == od::Verb::Use && p.task.itemId == 5397 && p.task.bot == "Mtank");
     // broken ones are `invalid`, never accepted
-    for (char const* bad : { "loot", "loot 12", "loot entry:0 Mtank", "loot 12 Mtank x", "open", "open 12", "open entry:1@1,2 Mtank", "lootmethod", "lootmethod sideways", "lootmethod group 9 9", "use 5397", "use abc Mtank" })
+    for (char const* bad : { "loot", "loot 12", "loot entry:0 Mtank", "loot 12 Mtank x", "open", "open 12", "open entry:1@1,2 Mtank", "lootmethod", "lootmethod sideways", "lootmethod group 9 9", "use 5397", "use abc Mtank",
+             "loot entry:1@1,2,3 Mtank skip:", "loot entry:1@1,2,3 Mtank skip:0xzz", "loot entry:1@1,2,3 Mtank 5397 5398",
+             "loot entry:1@1,2,3 Mtank skip:0x1 skip:0x2", "loot entry:1@1,2,3 Mtank 5397 5398 5399",
+             "loot entry:1@1,2,3 Mtank skip:0x1,0x2", "loot entry:1@1,2,3 Mtank skip:0x1+" })
     {
         od::Parsed q;
         std::string code, message;
@@ -877,6 +888,30 @@ static void TestRitualEndReleasesTheWalk()
     CHECK(!R::EndRelease(true, false, 7, 7).interruptCast);
 }
 
+// The quest step's two orders (DungeonRunPolicy.h QuestStep): the vendor buy and the hand-in, read by the same executor.
+static void TestQuestGrammar()
+{
+    od::Parsed p = Parse("buy 9499 Mtank 11325 2");
+    CHECK(p.verb == od::Verb::Buy && p.task.verb == tk::Verb::Buy && p.task.bot == "Mtank");
+    CHECK(p.task.spec.ByEntry() && p.task.spec.entry == 9499 && !p.task.spec.hasPoint);
+    CHECK(p.task.itemId == 11325 && p.task.count == 2);
+    Parse("buy 9499 Mtank 11325 0", false);
+    Parse("buy 9499 Mtank 11325 256", false);
+    Parse("buy 9499 Mtank 0 2", false);
+    Parse("buy 9499 Mtank", false);
+    p = Parse("quest 9503 Mtank 4295");
+    CHECK(p.verb == od::Verb::Quest && p.task.verb == tk::Verb::Quest && p.task.bot == "Mtank");
+    CHECK(p.task.spec.ByEntry() && p.task.spec.entry == 9503 && p.task.itemId == 4295);
+    Parse("quest 9503 Mtank", false);
+    Parse("quest 0 Mtank 4295", false);
+    Parse("quest 9503 Mtank 0", false);
+    CHECK(std::string(tk::VerbName(tk::Verb::Buy)) == "buy");
+    CHECK(std::string(tk::VerbName(tk::Verb::Quest)) == "quest");
+    // Both walk around an NPC and answer Done inside BeginAct: the object task's walk machine carries them.
+    CHECK(tk::MakeRec(tk::Kind::Buy, false, false, 11325, 3.0f).state.kind == RC::TaskKind::Open);
+    CHECK(tk::MakeRec(tk::Kind::Quest, false, false, 4295, 3.0f).state.kind == RC::TaskKind::Open);
+}
+
 int main()
 {
     TestRunRitual();
@@ -900,6 +935,7 @@ int main()
     TestExecutorTexts();
     TestGossip();
     TestGossipAndCommanderP6();
+    TestQuestGrammar();
     std::printf("test_run_tasks: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

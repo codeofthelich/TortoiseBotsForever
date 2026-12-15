@@ -27,8 +27,10 @@ The shaman tank spec is Not on ForeverCore yet.
 ## What the bot does in combat
 
 ### Restoration (Healer)
-- Casts *Chain Heal* when several nearby allies are injured.
-- Opens the low and medium wound bands with an instant *Riptide* (heal plus HoT) before the *Healing Wave* cast, and keeps *Riptide* on a wounded ally so its *Chain Heal* gets the bonus.
+- Casts *Chain Heal* when at least two hurt allies stand within the chain's 12.5-yard jump reach of the primary target; cast on a party member it only jumps to that party.
+- Opens the low and medium wound bands (20–50% and 50–70%, party and self) with an instant *Riptide* (heal plus HoT), then chooses the direct cast by damage pace: *Lesser Healing Wave* when incoming melee damage would drop the target out of its band before *Healing Wave* lands (while healer mana is comfortable, or when predicted to hit critical health), and downranked *Healing Wave* otherwise. Keeps *Riptide* on a wounded ally so its *Chain Heal* gets the bonus.
+- On a critically wounded ally, pops *Nature's Swiftness* and follows with an instant *Healing Wave*; when it is spent or on cooldown the fast *Lesser Healing Wave* lands before the slow *Healing Wave*.
+- Out of combat, heals the party's low (20–50%) and medium (50–70%) bands with *Healing Wave* and nearly full members with *Lesser Healing Wave*; a low-mana shaman finishes its drink to the stop line before medium/almost-full top-ups (see [healer resting order](overview.md#healer-resting-order)).
 - Deals off-spec damage (*Flame Shock*, *Lightning Bolt*, *Chain Lightning* into packs) per [healer off-DPS rules](overview.md#shared-bot-behaviors) (the `offdps` default kit, `AiPlayerbot.EnableOffSpecStrategies`).
 
 ### Enhancement (Melee DPS)
@@ -75,7 +77,7 @@ Shamans maintain 4-element totem sets tailored to group composition:
 - **Lightning Strike:** Not on ForeverCore yet; no class can learn it there, so the Enhancement and tank kits have no row.
 - **Elemental Mastery:** Not on ForeverCore yet; no shaman ability carries the name, so the kit has no row.
 - **Totemic Slam:** Not on ForeverCore yet; the name is absent, so there is no row or action node.
-- **Ancestral Swiftness:** Not on ForeverCore yet; the name is absent, so the Restoration kit has no row.
+- **Nature's Swiftness:** a Restoration talent: the next nature spell with a cast time under 10 s is instant. The kit pops it on a critically wounded ally and spends the aura on an instant *Healing Wave*. TBC's *Ancestral Swiftness* is not on ForeverCore and has no row.
 - **Bloodlust:** Not on ForeverCore yet.
 - **Earthshaker Slam:** Not on ForeverCore yet; the shaman tank kit has no taunt, so its lost-aggro answer is *Earth Shock*.
 

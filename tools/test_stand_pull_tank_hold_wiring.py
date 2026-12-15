@@ -52,9 +52,16 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertLess(POLICY.index("order = TickBody(r, f, dt, lines, combatForRounds);"), after)
         pull = body(POLICY, "inline void PullUnit(", "\n}\n\n// The step's pull is out")
         self.assertLess(pull.index("ArmStandLeash(r, f,"), pull.index("ArmStandTankHold(r, f,"))
-        self.assertIn("StandPullNoLosCheck(r, f, u, hop, body)", pull)
+        self.assertIn("StandPullNoLosCheck(r, f, u, hop, body, dt, order)", pull)
         self.assertLess(pull.index("StandPullNoLosCheck("), pull.index("HoldForShot(r, f, u, dt, order, hop)"))
         self.assertLess(pull.index("StandPullNoLosCheck("), pull.index('order = body ? "pull "'))
+        # #1057: the run walks the tank to the point the stand's sight needs itself, and only the pause is remembered: the sight is
+        # read on every attempt, never skipped from an earlier one's answer (a deferred pull judged on the read that goes out).
+        check = body(POLICY, "inline bool StandPullNoLosCheck(", "\n}\n\nTB_RUN_FN ai::StandPullLeash StandLeashFor(")
+        self.assertIn("WalkTo(r, f, u.stepOffX, u.stepOffY, u.stepOffZ, false, dt, order, kStandPullStepOffArriveYd)", check)
+        self.assertIn("if (r.standNoLosPaused.count(u.guid))", check)
+        self.assertNotIn("standNoLosSeen.insert(u.guid).second)\n        return false", check)
+        self.assertIn("bool const sighted = u.losLead && fromStand <= kStandPullStepOffYd;", check)
 
     def test_the_host_lift_keeps_the_stand_hold(self):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
@@ -65,7 +72,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertLess(lift.index("run::RunHoldLifted(true, inCombat, mobOnPartyMember)"), lift.index("RunOf(bot)"))
 
     def test_the_hold_is_kept_only_while_running_and_not_released(self):
-        fn = body(POLICY, "inline bool StandTankHoldKeeps(const Run& r)")
+        fn = body(POLICY, "TB_RUN_FN bool StandTankHoldKeeps(const Run& r)")
         for part in ("State::Running", "r.standHoldKeeps", "!r.standHoldReleased", "r.standHoldStep == r.step"):
             self.assertIn(part, fn)
 
@@ -130,7 +137,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
         self.assertNotIn("standHoldLastWalk", cleared)
         # a step change drops the hold but not its last walk: that walk may still be queued, and its late drop must settle as the stand's
-        step_reset = body(POLICY, "inline void ResetStep(Run& r)")
+        step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
         self.assertNotIn("standHoldLastWalk", step_reset)
 
     def test_the_hold_leash_is_asked_in_both_tank_paths(self):

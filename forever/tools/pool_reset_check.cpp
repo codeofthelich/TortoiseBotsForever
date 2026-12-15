@@ -50,6 +50,10 @@ char const* const kStampTwo = "FEDCBA9876543210";
 
 void Reset()
 {
+    // A completed reset starts its rebuild as a creation job that fills the pool on world ticks; the next case starts
+    // from a clean module, so finish that job against the database it was started on before replacing it.
+    for (int i = 0; i < 400 && pool::Creating(); ++i)
+        pool::CreateUpdate(1000000);
     CharacterDatabase = FakePoolDatabase();
     fakeAccounts.clear();
     fakeNextAccountId = 1;
@@ -75,7 +79,7 @@ void Reset()
     fakeConfig.ints["TortoiseBots.Pool.CreatePerMinute"] = 600;
     fakeConfig.ints["TortoiseBots.Pool.MaxCharacters"] = 6;
     fakeConfig.strings["TortoiseBots.Pool.Reset"] = "off";
-    CharacterDatabase.extraTables["tb_pool_state"] = { "pool_name", "applied_generation", "completed_at" };
+    CharacterDatabase.extraTables["tb_pool_state"] = { "pool_name", "applied_generation", "completed_at", "pool_paused" };
     CharacterDatabase.extraTables["ai_playerbot_db_store"] = { "guid" };
     CharacterDatabase.extraTables["ai_playerbot_custom_strategy"] = { "owner" };
     CharacterDatabase.extraTables["tb_commander_binding"] = { "commander_guid" };
@@ -502,6 +506,192 @@ void TestAGuildBotSurvivesTheReset()
     TortoiseBots::fakeClaimedBots.clear();
 }
 
+bool PauseStored()
+{
+    for (FakePoolDatabase::StateRow const& row : CharacterDatabase.stateRows)
+        if (row.poolName == "random" && row.paused)
+            return true;
+    return false;
+}
+
+void TestPurgePreviewIsReadOnly()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    CharacterDatabase.coreCharacters.push_back(FakePoolDatabase::CoreCharacterRow{ "Untracked", 103, 1, false });
+    std::size_t const eventsBefore = fakePoolEvents.size();
+
+    pool::Reset::PurgeReport const report = pool::Reset::PreviewPurge();
+    CHECK(report.poolOn);
+    CHECK(report.clear);
+    CHECK(!report.started);
+    CHECK(report.targets == 2);
+    CHECK(report.kept == 1);                      // the character on pool account 1 that no ready row names
+    CHECK(fakeDeletes.empty());
+    CHECK(CharacterDatabase.stateRows.empty());   // no pause stored, no generation: the preview writes no row
+    for (std::size_t i = eventsBefore; i < fakePoolEvents.size(); ++i)
+        CHECK(fakePoolEvents[i].rfind("CREATE tb_pool_", 0) == 0);   // only the pool's own missing-table CREATE
+    CHECK(!pool::Reset::Active());
+    CHECK(pool::Reset::PoolAvailable());
+    CHECK(!pool::Reset::PurgePaused());           // no pause was stored by a preview
+}
+
+void TestPurgePreviewShowsGuildClaimedBotsAndBlocks()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    TortoiseBots::fakeClaimedBots = { 102 };
+
+    pool::Reset::PurgeReport const report = pool::Reset::PreviewPurge();
+    CHECK(report.poolOn);
+    CHECK(!report.clear);                         // a player's guild bot is a guild obligation
+    CHECK(report.targets == 2);                   // the claimed bot is shown, not hidden
+    CHECK(report.claimed == 1);
+    bool named = false;
+    for (std::string const& line : report.lines)
+        if (line.find("guild-claimed") != std::string::npos && line.find("Pooltwo") != std::string::npos)
+            named = true;
+    CHECK(named);
+    CHECK(fakeDeletes.empty());
+    TortoiseBots::fakeClaimedBots.clear();
+}
+
+void TestPurgeConfirmRefusesBlockersAndWritesNothing()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    CharacterDatabase.auctionOwners = { 101 };
+
+    pool::Reset::PurgeReport const report = pool::Reset::StartPurge();
+    CHECK(report.poolOn);
+    CHECK(!report.clear);
+    CHECK(!report.started);
+    CHECK(!pool::Reset::Active());
+    CHECK(!PauseStored());                        // a blocked confirm stores no pause
+    CHECK(fakeDeletes.empty());
+    CHECK(HasCoreCharacter(101) && HasCoreCharacter(102));
+}
+
+void TestPurgeRefusesAnUnreadableAuctionCount()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    CharacterDatabase.failAuctionReads = true;
+
+    pool::Reset::PurgeReport const report = pool::Reset::StartPurge();
+    CHECK(!report.clear && !report.started);
+    CHECK(fakeDeletes.empty());
+    CHECK(!PauseStored());
+}
+
+void TestPurgeRefusesWithoutThePauseColumn()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    CharacterDatabase.extraTables["tb_pool_state"] = { "pool_name", "applied_generation", "completed_at" };
+
+    pool::Reset::PurgeReport const report = pool::Reset::StartPurge();
+    CHECK(!report.clear && !report.started);
+    CHECK(fakeDeletes.empty());
+    bool named = false;
+    for (std::string const& line : report.lines)
+        if (line.find("2026_12_10_00_tb_pool_pause.sql") != std::string::npos)
+            named = true;
+    CHECK(named);
+}
+
+void TestPurgeConfirmDeletesThePoolAndStaysPaused()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    CharacterDatabase.coreCharacters.push_back(FakePoolDatabase::CoreCharacterRow{ "Untracked", 103, 1, false });
+    std::size_t const accountsBefore = CharacterDatabase.accounts.size();
+    CharacterDatabase.moduleDbStoreGuids = { 101 };
+
+    pool::Reset::PurgeReport const report = pool::Reset::StartPurge();
+    CHECK(report.poolOn && report.clear && report.started);
+    CHECK(report.targets == 2);
+    CHECK(pool::Reset::Active());
+    CHECK(!pool::Reset::PoolAvailable());         // maintenance: the scheduler and creation wait
+    CHECK(PauseStored());                         // stored before the first deletion
+
+    RunToCompletion();
+    CHECK(!pool::Reset::Active());
+    CHECK(pool::Reset::StatusLine().find("phase=complete") != std::string::npos);
+    CHECK(fakeDeletes.size() == 2);
+    CHECK(!HasCoreCharacter(101) && !HasCoreCharacter(102));
+    CHECK(HasCoreCharacter(103));                 // not a pool row: kept
+    CHECK(HasCoreCharacter(900));                 // the real player's character
+    CHECK(CharacterDatabase.accounts.size() == accountsBefore);   // accounts stay
+    CHECK(CharacterDatabase.moduleDbStoreGuids.empty());
+    CHECK(pool::PoolCharacters() == 1);           // no rebuild: only the kept character is left
+    CHECK(pool::Reset::StatusLine().find("applied=") != std::string::npos);
+    for (FakePoolDatabase::StateRow const& row : CharacterDatabase.stateRows)
+        CHECK(row.appliedGeneration.empty());     // a purge records no generation
+    CHECK(pool::Reset::PoolAvailable());
+    CHECK(pool::Reset::PurgePaused());            // still retired
+
+    // A restart: the reset (configured `always`) and the startup refill both skip the retired pool.
+    pool::Reset::Shutdown();
+    pool::LoadConfig();
+    pool::LoadConfig();
+    std::size_t const deletesBefore = fakeDeletes.size();
+    pool::Reset::PlanAtStartup("always");
+    CHECK(!pool::Reset::Active());
+    RunToCompletion();
+    CHECK(fakeDeletes.size() == deletesBefore);
+    CHECK(!pool::RefillAtStartup(6).started);
+    CHECK(pool::Reset::PurgePaused());
+
+    // `.tb pool start` clears the latch; the pool may refill again.
+    std::string why;
+    CHECK(pool::Reset::ClearPurgePause(why));
+    CHECK(!pool::Reset::PurgePaused());
+    CHECK(PauseStored() == false);
+}
+
+void TestPurgeRefusesWhileAResetIsRunning()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    pool::Reset::PlanAtStartup("once:t-running");
+    CHECK(pool::Reset::Active());
+    std::size_t const deletesBefore = fakeDeletes.size();
+
+    pool::Reset::PurgeReport const report = pool::Reset::StartPurge();
+    CHECK(report.poolOn);
+    CHECK(!report.clear && !report.started);
+    CHECK(fakeDeletes.size() == deletesBefore);
+}
+
+// A `.tb pool create` job would resume after `.tb pool start` and refill the pool the purge retired, so both words
+// refuse while it runs (prune refuses the same state).
+void TestPurgeRefusesWhileACreationRuns()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    RefillNames(8);
+    pool::CreateStart const start = pool::StartCreate(2);
+    CHECK(start.started);
+    CHECK(pool::Creating());
+    std::size_t const deletesBefore = fakeDeletes.size();
+
+    pool::Reset::PurgeReport const preview = pool::Reset::PreviewPurge();
+    CHECK(preview.poolOn);
+    CHECK(!preview.clear);
+    bool named = false;
+    for (std::string const& line : preview.lines)
+        if (line.find("creation is running") != std::string::npos)
+            named = true;
+    CHECK(named);                                 // the reply says why, not just that the purge is refused
+    CHECK(fakeDeletes.empty());
+
+    pool::Reset::PurgeReport const confirm = pool::Reset::StartPurge();
+    CHECK(!confirm.clear && !confirm.started);
+    CHECK(!PauseStored());                        // a refused confirm stores no pause and deletes nothing
+    CHECK(fakeDeletes.size() == deletesBefore);
+}
+
 int main()
 {
     TestStartupRefillResumesAShortPool();
@@ -519,6 +709,14 @@ int main()
     TestMovedAccountRefuses();
     TestOnceResetRunsOnceAndKeepsUntrackedCharacters();
     TestAGuildBotSurvivesTheReset();
+    TestPurgePreviewIsReadOnly();
+    TestPurgePreviewShowsGuildClaimedBotsAndBlocks();
+    TestPurgeConfirmRefusesBlockersAndWritesNothing();
+    TestPurgeRefusesAnUnreadableAuctionCount();
+    TestPurgeRefusesWithoutThePauseColumn();
+    TestPurgeConfirmDeletesThePoolAndStaysPaused();
+    TestPurgeRefusesWhileAResetIsRunning();
+    TestPurgeRefusesWhileACreationRuns();
     TestAnEmptyPoolStillRecordsTheGeneration();
     TestAReconciledLineageClaimRecordsItsLineageRow();
     TestAnOldCharacterTableGetsTheClaimColumns();

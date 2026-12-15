@@ -242,7 +242,11 @@ def check_boundaries():
     # runner's chase is bounded where its movement is decided, so it changes with
     # its policy, its value glue and the fight anchor.
     # The swim mode of a map (TBF #1032): the plan loader's one query, ai::DungeonRunSwimOn, beside the plan table it reads.
+    # The breath watch's order has to reach a bot the stealth, prowl and wait-for-attack multipliers hold back, so their
+    # three allow-lists change with it (one action name each); nothing else in those files belongs to the run.
     settled = {"ai/playerbot/DungeonPlanMgr.cpp", "ai/playerbot/DungeonPlanMgr.h",
+               "ai/playerbot/strategy/rogue/RogueStrategy.cpp", "ai/playerbot/strategy/druid/DpsFeralDruidStrategy.cpp",
+               "ai/playerbot/strategy/generic/CombatStrategy.cpp",
                "ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "ai/playerbot/DungeonPlanPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
@@ -311,6 +315,11 @@ def check_boundaries():
                "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
                "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
                "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h",
+               # The pull window's queued safe-distance walk rechecks the hold inside the wait action that would dispatch it,
+               # so that action changes with the window.
+               "ai/playerbot/strategy/actions/WaitForAttackAction.cpp",
+               # The window's exemption is the wait multiplier, which lives in the combat strategy beside ShouldWait.
+               "ai/playerbot/strategy/generic/CombatStrategy.cpp",
                # The stand-pull leash and the fight tether (#945/#1049) are that feature's own engine code: its leash and tether
                # policies, the run-to-AI bridge, the reach that asks them, the ranged approach whose firing point the bound
                # constrains, and the hunter's kite landing behind the bound.
@@ -368,11 +377,49 @@ def check_boundaries():
                "ai/playerbot/strategy/warlock/WarlockStrategy.cpp",
                "ai/playerbot/strategy/warlock/WarlockTriggers.cpp",
                "ai/playerbot/strategy/warlock/WarlockTriggers.h",
-               "runtime/policy/class/WarlockCurseSlotPolicy.h"}
+               "runtime/policy/class/WarlockCurseSlotPolicy.h",
+               # The run leader's quest row is checked against the plan data the run uses (its NPC, vendor, item
+               # and door), so the shared plan-data check grows that row's case with it.
+               "ai/playerbot/DungeonPlanDataCheck.h",
+               # Files the merged dev tree changed (the merge base of this batch predates them).
+               "ai/playerbot/PullAggroEstimatePolicy.h", "ai/playerbot/SurvivePolicy.h",
+               "ai/playerbot/strategy/Action.h", "ai/playerbot/strategy/Engine.cpp", "ai/playerbot/strategy/Engine.h",
+               "ai/playerbot/strategy/Queue.cpp", "ai/playerbot/strategy/Queue.h",
+               "ai/playerbot/strategy/QueueProvenance.h",
+               "runtime/DecisionCaptureCodec.h", "runtime/DecisionCaptureRecorder.h",
+               "runtime/DungeonRunTuning.h", "runtime/PlayerLedPolicy.h",
+               # The merged dev tree's lift, travel and teleport work (the base predates those branches).
+               "ai/playerbot/RouteReplayPolicy.h", "ai/playerbot/TravelMgr.h",
+               "ai/playerbot/policy/move/TeleportTaxiCleanupPolicy.h",
+               "ai/playerbot/policy/travel/MesaLiftPolicy.h", "ai/playerbot/policy/travel/TbTravelPolicy.h",
+               "ai/playerbot/strategy/actions/ChooseRpgTargetAction.cpp",
+               "ai/playerbot/strategy/actions/ChooseTargetActions.cpp",
+               "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp",
+               "ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp",
+               "ai/playerbot/strategy/actions/MoveToTravelTargetAction.h",
+               "ai/playerbot/strategy/actions/StayActions.cpp", "ai/playerbot/strategy/actions/UnstuckAction.cpp",
+               "ai/playerbot/strategy/generic/FollowMasterStrategy.cpp",
+               "ai/playerbot/strategy/generic/FollowMasterStrategy.h",
+               "ai/playerbot/strategy/generic/TravelStrategy.cpp", "ai/playerbot/strategy/generic/TravelStrategy.h",
+               "ai/playerbot/strategy/values/TargetValue.cpp",
+               "ai/playerbot/strategy/values/TravelValues.cpp", "ai/playerbot/strategy/values/TravelValues.h",
+               # The class kits' own rows: the conjure rank pick (its policy and the cast that reads it) and
+               # Nature's Swiftness, which the druid and the shaman kits each declare.
+               "ai/playerbot/policy/item/ConjureYieldPolicy.h",
+               "ai/playerbot/strategy/actions/GenericActions.h", "ai/playerbot/strategy/actions/GenericSpellActions.cpp",
+               "ai/playerbot/strategy/druid/DruidActions.h", "ai/playerbot/strategy/shaman/ShamanActions.h",
+               # The run leader's split-build API header and the declarations generated from its body.
+               "runtime/DungeonRunApi.h", "runtime/DungeonRunApi.gen.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
-    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h"}
+    # TbPlanCommands.cpp: the plan verb's own two reads (`CountPlanRows`, `ReadPlanSource`) already
+    # escaped their plan name with the world pool before this boundary rule and go through the
+    # TbSqlNames guard; `.tb plan reload`'s body moved into the one shared function `.tb run replan`
+    # also calls, so the file is edited without touching those reads. Only added lines are checked,
+    # so a new direct database touch in it still fails.
+    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h",
+                               "forever/src/host/run/TbPlanCommands.cpp"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""

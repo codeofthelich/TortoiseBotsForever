@@ -7,6 +7,7 @@
 
 #include "ai/playerbot/BossTacticsMgr.h"
 #include "ai/playerbot/DungeonPlanMgr.h"
+#include "ai/playerbot/SurvivePolicy.h"
 #include "host/TbBackpackSlots.h"
 #include "host/TbCc.h"
 #include "host/TbCcPure.h"
@@ -28,6 +29,7 @@
 #include "host/run/TbRunRaidPure.h"
 #include "host/run/TbRunRolesPure.h"
 #include "host/run/TbRunRelogPure.h"
+#include "host/run/TbRunReplanPure.h"
 #include "host/run/TbRunStartPure.h"
 #include "host/TbOrdersApi.h"
 #include "host/TbH4.h"
@@ -62,6 +64,8 @@
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/BotManager.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
 #include <chrono>
@@ -535,6 +539,26 @@ combat::FightRead FightReadOf(Player* unit)
         read.petHasAttackers = !pet->getAttackers().empty();
     }
     return read;
+}
+
+// The fight of the party as the group stands now, not as the run bound it: an ended run gave its bindings back and its members are free bots
+// again, so PartyInCombat sees only the leader. A retry must not bind a member that is in a fight of its own: the start resets its role and
+// strategy under it. The read is the skip's (a victim or an attacker), so the bare flag a failed pull leaves holds nothing.
+bool PartyGroupInCombat(Player* leader)
+{
+    if (!leader)
+        return false;
+    auto const fighting = [](Player* unit) { return combat::InFight(FightReadOf(unit)); };
+    if (fighting(leader))
+        return true;
+    Group* group = leader->GetGroup();
+    if (!group)
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (slot.guid != leader->GetGUID())
+            if (fighting(InWorld(slot.guid)))
+                return true;
+    return false;
 }
 
 // A member or its pet in a fight: it has a victim, or something is attacking it. A combat flag with neither is a
@@ -1539,6 +1563,13 @@ void SnapshotStepFacts(RunRec& rec, DungeonRun::Facts const& f)
             rec.preObjState = f.objectState;
             rec.objKey = std::to_string(step.entry) + ":" + ObjectWord(f.objectState);
             break;
+        case ai::PlanStepKind::Quest:
+            if (step.door)
+            {
+                rec.preObjState = f.objectState;
+                rec.objKey = std::to_string(step.door) + ":" + ObjectWord(f.objectState);
+            }
+            break;
         case ai::PlanStepKind::WaitClear:
             rec.preClearNear = DungeonRun::WaitClearCount(step, f);
             break;
@@ -1574,6 +1605,10 @@ void NoteStepEnd(RunRec& rec, uint32 nowMs, size_t stepIndex)
         case ai::PlanStepKind::WaitObject:
             if (rec.preObjState >= 0 && uint32(rec.preObjState) == step.param)
                 NoteStepEvent(rec, nowMs, "object", stepIndex, int32(step.entry), std::to_string(step.entry) + ":" + ObjectWord(rec.preObjState));
+            break;
+        case ai::PlanStepKind::Quest:
+            if (step.door && rec.preObjState >= 0 && uint32(rec.preObjState) == step.objectState)
+                NoteStepEvent(rec, nowMs, "object", stepIndex, int32(step.door), std::to_string(step.door) + ":" + ObjectWord(rec.preObjState));
             break;
         case ai::PlanStepKind::WaitClear:
             if (rec.preClearNear == 0)
@@ -2329,6 +2364,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     PublishChaseRowOwn(rec);
     // The far-body rescue's owned dead (the glue's party revive reads them, TbRunOrders.cpp): the policy's own rule on this tick's facts.
     rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);
+    // The dead whose bodies a live, unpulled pack holds (DungeonRunPolicy.h SyncRezBodyHeld): the glue's `revive party`
+    // leaves them down (TbRunOrders.cpp) and a resurrection offered to one is declined (TbOrders.cpp), until the pack
+    // is cleared; the far-body rescue raises them at the lead bot meanwhile.
+    rec.rezBodyHeld = run.rezBodyHeld;
     // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
     // cannot finish (an unfought flag, a unit the watch proved held, far units, another floor), and every party bot
     // when the held fight's bound is due. Both drivers carry them out at once, bots only (a player-led run's real
@@ -2575,6 +2614,14 @@ void ReleasePendingOver(std::vector<std::uint64_t> const& party, uint32 nowMs)
         uint32 const stayed = ReleaseParty(*other, nowMs);
         NoteTaskEvent(*other, nowMs, "release", -1, "released early: a new run took the party (stay=" + std::to_string(stayed) + ")");
     }
+}
+
+// `.tb run replan`: declared in TbRun.h and called from TbRunCommands.cpp, so it must sit outside the anonymous namespace NoteWithUnit lives in
+// (inside it the function is internal and the worldserver link fails with an undefined reference).
+void NoteReplan(RunRec& rec, uint32 nowMs, int32 step, std::string const& why)
+{
+    // The step the run restarted at, with no unit: the event is about the plan rows, not about a pack.
+    NoteWithUnit(rec, nowMs, "replan", step, -1, why);
 }
 
 // #809: a member of a live run that logs out. The run tick cannot see it: BotMgr::OnPlayerLogout takes the bot out of the group right
@@ -2847,7 +2894,7 @@ void TankStillNote(RunRec& rec, uint32 nowMs)
             }
             members.push_back(std::move(m));
         }
-    DungeonRun::RestLines const rest;
+    DungeonRun::RestLines const rest = DungeonRun::Tuning().restLines;
     ai::stall::TankStillLimits lim;
     lim.lowHpPct = int(rest.endHealth);
     lim.healerFarYd = DungeonRun::kPullHealerMaxYd;
@@ -3108,6 +3155,47 @@ bool PreflightRunControl(ChatHandler* handler, RunRec* rec, std::string const& l
         return false;
     }
     return h3::CheckRunObserverAccess(handler, rec->leader, code, detail);
+}
+
+ReplanPreflight PreflightReplan(RunRec* rec)
+{
+    ReplanPreflight out;
+    replanpolicy::Obs obs;
+    obs.haveRun = rec != nullptr;
+    std::string peer;       // the other live run that holds the same plan
+    if (rec)
+    {
+        obs.playerLed = IsPlayerLed(*rec);
+        // The run's own party (its bindings, still in place for a release that waits) AND the group as it stands: a stopped run released its
+        // members, and a retry must see the follower that has picked a fight of its own since.
+        obs.inCombat = PartyInCombat(*rec) || rec->releasePending || PartyGroupInCombat(InWorld(rec->leader));
+        for (RunRec const* other : All())
+            if (other != rec && !Ended(*other))
+            {
+                // A plan is matched by its name and its rows by (leg, seq): a second live run of the name would read the swapped rows under itself.
+                if (other->planName == rec->planName && !obs.planShared)
+                {
+                    obs.planShared = true;
+                    peer = other->leaderName;
+                }
+                // Any other live run at all reads the one unit table the swap installs.
+                if (other->planName != rec->planName && out.unitKeeper.empty())
+                    out.unitKeeper = other->leaderName;
+            }
+    }
+    replanpolicy::Verdict const verdict = replanpolicy::DecideReplan(obs);
+    out.code = verdict.code;
+    if (out.code == "player-led")
+        out.detail = rec->leaderName + " leads a player-led run: a replan restarts a bot-led run, and only that takes a placed start";
+    else if (out.code == "in-combat")
+        out.detail = "the party is in a fight, or the run's party release still waits for one: replan once it is over, or end a waiting release with a second "
+            ".tb run stop " + (rec ? rec->leaderName : std::string());
+    else if (out.code == "plan-shared")
+        out.detail = "another run (" + peer + ") uses plan " + rec->planName + ": .tb run stop " + peer +
+            " first (a plan's rows are matched by leg and seq, under both runs)";
+    else if (out.code == "no-run")
+        out.detail = "the leader has no run";
+    return out;
 }
 
 StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs, size_t fromStep, size_t untilStep,
@@ -3743,6 +3831,16 @@ bool BotInRunningRun(Player* bot)
     return rec && rec->run.state == State::Running;
 }
 
+bool BotRunTankInInstance(Player* bot)
+{
+    RunRec* rec = RunOfBot(bot);
+    if (!rec || rec->run.state != State::Running || !rec->run.plan || !bot || !bot->IsInWorld())
+        return false;
+    // The run's own tank read (IsTankMember, never the stored role bit), and only in the copy of the plan's map the run
+    // started in: back at the entrance the bot is in an ordinary fight and keeps its flee.
+    return ai::InRunInstance(bot->GetMapId(), bot->GetInstanceId(), rec->run.plan->map, rec->instanceId) && IsTankMember(bot);
+}
+
 bool BotRunKillFirst(Player* bot, uint32_t entry)
 {
     RunRec* rec = RunOfBot(bot);
@@ -3950,6 +4048,25 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
         Unit* const victim = lead ? lead->GetVictim() : nullptr;
         tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
         return true;
+    }
+    return false;
+}
+
+bool StandLeashLeadOfMember(Player* member)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        if (!DungeonRun::StandLeashFor(rec->run).on)
+            return false;
+        return rec->leader == guid;
     }
     return false;
 }

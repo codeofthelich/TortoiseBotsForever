@@ -104,6 +104,16 @@ namespace ai
                     if (step.door && !world.hasGameObject(step.door))
                         return PlanCheckPoint(step, "door game object " + std::to_string(step.door) + " does not exist");
                     break;
+                case PlanStepKind::Quest:
+                    if (!step.entry || !world.hasCreature(step.entry))
+                        return PlanCheckPoint(step, "quest giver " + std::to_string(step.entry) + " does not exist");
+                    if (step.door && !world.hasGameObject(step.door))
+                        return PlanCheckPoint(step, "door game object " + std::to_string(step.door) + " does not exist");
+                    if (step.vendor && !world.hasCreature(step.vendor))
+                        return PlanCheckPoint(step, "vendor " + std::to_string(step.vendor) + " does not exist");
+                    if (step.vendorItem && !world.hasItem(step.vendorItem))
+                        return PlanCheckPoint(step, "vendor item " + std::to_string(step.vendorItem) + " does not exist");
+                    break;
                 case PlanStepKind::Open:
                     if (!step.entry || !world.hasGameObject(step.entry))
                         return PlanCheckPoint(step, "game object " + std::to_string(step.entry) + " does not exist");

@@ -189,6 +189,8 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 2);
     CHECK(sel.targets.size() == 2 && sel.targets[0].spawnId == 10 && sel.targets[1].spawnId == 12);
     CHECK(sel.targets[0].entry == 11 && sel.notLoaded == 0 && sel.kept.empty() && sel.encounterLater == 0);
+    // The selection carries the spawns the later rows list: the kill loop checks an encounter's whole group against them.
+    CHECK(sel.later.count(20) == 1 && sel.later.count(30) == 1 && sel.later.count(10) == 0);
     // a start at step 0 kills nothing; past the last step every pull and boss row is killed
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 0).targets.empty());
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, plan.steps.size()).targets.size() == 4);
@@ -212,6 +214,227 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     CHECK(PrekillProtectedSpawns(plan, far, farLookup, 2).empty());
     PrekillSelection const farSel = SelectPrekillTargets(plan, far, farCheck, farLookup, encounterOf, 4);
     CHECK(farSel.targets.size() == 1 && farSel.targets[0].spawnId == 10 && farSel.notLoaded == 1);
+}
+
+// The grids a prekill loads: one per distinct cell of the targets the map has no creature for, at the first missing
+// spawn's own point, and none for a spawn whose respawn is pending (its grid already holds the spawn, so a load cannot
+// bring the creature back).
+static void PrekillLoadsTheGridsOfItsMissingTargets()
+{
+    PrekillGridCellOf const cellOf = [](float x, float y)
+    {
+        return PrekillGridCell{ x < 100.0f ? 0u : 1u, y < 0.0f ? 0u : 1u };
+    };
+    std::vector<PrekillMissingSpawn> const missing{
+        { 10.0f, 5.0f, false },     // cell (0, 1)
+        { 20.0f, -5.0f, false },    // cell (0, 0)
+        { 150.0f, 5.0f, true },     // a pending respawn: its cell is not loaded
+        { 30.0f, -5.0f, false } };  // cell (0, 0) again: one load for both
+    std::vector<PrekillGridLoad> const loads = PrekillGridsToLoad(missing, cellOf);
+    CHECK(loads.size() == 2);
+    CHECK(loads[0].cell.x == 0 && loads[0].cell.y == 1 && loads[0].x == 10.0f && loads[0].y == 5.0f);
+    CHECK(loads[1].cell.x == 0 && loads[1].cell.y == 0 && loads[1].x == 20.0f && loads[1].y == -5.0f);
+    // The pending respawn alone loads nothing, and no missing spawn loads nothing.
+    std::vector<PrekillMissingSpawn> const pendingOnly{ { 10.0f, 5.0f, true } };
+    CHECK(PrekillGridsToLoad(pendingOnly, cellOf).empty());
+    CHECK(PrekillGridsToLoad({}, cellOf).empty());
+}
+
+// The live pool member standing at a pooled-out spawn's point (PrekillPoolStandIn): only an alive creature of the same
+// pool within 1 yd, nearest first, ties by lower spawn id; a protected creature or a protected point makes the spot the
+// run's, and a member of another pool is never a stand-in.
+static void PrekillFindsThePoolStandInAtTheSpot()
+{
+    // Two alternates at one point, only the higher spawn id alive: the pool picked it.
+    std::vector<PrekillPoolCandidate> const alternates{
+        { 300, 10, 100.0f, 20.0f, 3.0f, false },
+        { 301, 10, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, alternates, {}, {}).spawnId == 301);
+
+    // 1.5 yd away is another spot, and a non-pooled creature is no alternate.
+    std::vector<PrekillPoolCandidate> const far{ { 40, 10, 101.5f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, far, {}, {}).spawnId == 0);
+    std::vector<PrekillPoolCandidate> const notPooled{ { 41, 0, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, notPooled, {}, {}).spawnId == 0);
+
+    // A live member of a different pool at the point is another pool's, never this row's stand-in.
+    std::vector<PrekillPoolCandidate> const otherPool{ { 43, 11, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, otherPool, {}, {}).spawnId == 0);
+
+    std::vector<PrekillPoolCandidate> const one{ { 42, 10, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(0, 100.0f, 20.0f, 3.0f, one, {}, {}).spawnId == 0);
+    PrekillPoolPick const byId = PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, one, { 42 }, {});
+    CHECK(byId.spawnId == 0 && byId.kept);
+    PrekillPoolPick const byPoint = PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, one, {},
+        { std::array<float, 3>{ 100.5f, 20.0f, 3.0f } });
+    CHECK(byPoint.spawnId == 0 && byPoint.kept);
+
+    // Two alive at the point: the lower spawn id wins the tie.
+    std::vector<PrekillPoolCandidate> const pair{
+        { 51, 10, 100.0f, 20.0f, 3.0f, true },
+        { 50, 10, 100.0f, 20.0f, 3.0f, true } };
+    CHECK(PrekillPoolStandIn(10, 100.0f, 20.0f, 3.0f, pair, {}, {}).spawnId == 50);
+}
+
+// The door rows a prekill opens: a gossip row's `door`, an `open` row's object and a `use_on` row's object, each at the
+// state the plan's own wait_object row before the start reads (2 = the alternative open), and none of the objects a row at
+// or after the start still uses.
+static void PrekillPicksTheDoorRowsBeforeTheStart()
+{
+    ai::DungeonPlan plan;
+    plan.name = "prekill-doors";
+    plan.map = 429;
+    auto add = [&plan](int leg, int seq, ai::PlanStepKind kind, unsigned entry, unsigned door = 0, unsigned param = 0,
+        unsigned flags = 0, char const* label = "")
+    {
+        ai::PlanStep step;
+        step.leg = std::uint8_t(leg);
+        step.seq = std::uint16_t(seq);
+        step.kind = kind;
+        step.entry = entry;
+        step.door = door;
+        step.param = param;
+        step.flags = flags;
+        step.x = 10.0f * seq;
+        step.y = -20.0f * seq;
+        step.z = 3.0f;
+        step.label = label;
+        plan.steps.push_back(step);
+    };
+    add(1, 0, ai::PlanStepKind::Move, 0);
+    add(1, 1, ai::PlanStepKind::Gossip, 14241, 176907, 1, 0, "Ironbark opens the Conservatory");
+    add(1, 2, ai::PlanStepKind::WaitObject, 176907, 0, 1);
+    add(1, 3, ai::PlanStepKind::Open, 124371);
+    add(1, 4, ai::PlanStepKind::WaitObject, 124371, 0, 2);                    // the door wants the alternative open
+    add(1, 5, ai::PlanStepKind::UseOn, 16398);
+    add(1, 6, ai::PlanStepKind::WaitObject, 16397, 0, 2);                     // a door no opener row here names
+    add(1, 7, ai::PlanStepKind::Hold, 170571, 0, 0, ai::kPlanFlagDoneObject, "the event's object");
+    add(1, 8, ai::PlanStepKind::Open, 600);
+    add(1, 9, ai::PlanStepKind::Gossip, 3849, 600, 1, 0, "the run's other opener");
+    add(1, 10, ai::PlanStepKind::Loot, 700);
+    add(1, 11, ai::PlanStepKind::Boss, 11492);
+
+    // A start at 7: only the three opening rows before it, in plan order, and every object a later row uses is kept.
+    PrekillDoors const doors = PrekillDoorsToOpen(plan, 7);
+    CHECK(doors.rows.size() == 3);
+    CHECK(doors.rows[0].entry == 176907 && doors.rows[0].state == 1 && doors.rows[0].kind == ai::PlanStepKind::Gossip);
+    CHECK(doors.rows[0].leg == 1 && doors.rows[0].seq == 1);
+    // The wait row names where the object stands: the gossip row's point is the NPC, which can be far from the door.
+    CHECK(doors.rows[0].x == 20.0f && doors.rows[0].y == -40.0f && doors.rows[0].radius == ai::kPlanDoorSearchYd);
+    CHECK(doors.rows[0].label == "Ironbark opens the Conservatory");
+    CHECK(doors.rows[1].entry == 124371 && doors.rows[1].state == 2 && doors.rows[1].kind == ai::PlanStepKind::Open);
+    CHECK(doors.rows[1].x == 40.0f && doors.rows[1].y == -80.0f && doors.rows[1].radius == ai::kPlanDoorSearchYd);
+    // No wait row: the opener's own point and its own 5 yd object search.
+    CHECK(doors.rows[2].entry == 16398 && doors.rows[2].state == 1 && doors.rows[2].kind == ai::PlanStepKind::UseOn);
+    CHECK(doors.rows[2].x == 50.0f && doors.rows[2].y == -100.0f && doors.rows[2].radius == 5.0f);
+    CHECK(doors.protectedEntries == (std::set<std::uint32_t>{ 170571, 600, 700 }));
+
+    // A start at the first step opens nothing and keeps every object the plan uses.
+    PrekillDoors const none = PrekillDoorsToOpen(plan, 0);
+    CHECK(none.rows.empty());
+    CHECK(none.protectedEntries == (std::set<std::uint32_t>{ 176907, 124371, 16398, 16397, 170571, 600, 700 }));
+
+    // A start past the last step: every opener row is read, two rows of object 600 included (the executor opens it once).
+    PrekillDoors const all = PrekillDoorsToOpen(plan, plan.steps.size());
+    CHECK(all.rows.size() == 5 && all.protectedEntries.empty());
+    CHECK(all.rows[3].entry == 600 && all.rows[4].entry == 600 && all.rows[4].state == 1);
+
+    // A gossip row without a `door` opens nothing, and a wait_object row is never an opener of its own.
+    ai::DungeonPlan other;
+    other.name = "prekill-doors-none";
+    ai::PlanStep gossip;
+    gossip.kind = ai::PlanStepKind::Gossip;
+    gossip.entry = 3849;
+    ai::PlanStep wait;
+    wait.kind = ai::PlanStepKind::WaitObject;
+    wait.entry = 18895;
+    wait.param = 1;
+    other.steps = { gossip, wait };
+    CHECK(PrekillDoorsToOpen(other, 2).rows.empty());
+    CHECK(PrekillDoorsToOpen(other, 1).rows.empty());
+    CHECK(PrekillDoorsToOpen(other, 1).protectedEntries == (std::set<std::uint32_t>{ 18895 }));
+
+    // An open_proof row uses a statue whose use changes no state: it is no door row.
+    ai::DungeonPlan proof;
+    ai::PlanStep statue;
+    statue.kind = ai::PlanStepKind::Open;
+    statue.openProof = true;
+    statue.entry = 148830;
+    proof.steps = { statue };
+    CHECK(PrekillDoorsToOpen(proof, 1).rows.empty());
+
+    // The wait that decides the wanted state is the one AFTER the opener: a wait before it reads the state the opener
+    // replaces and is not the plan's expectation.
+    ai::DungeonPlan sequence;
+    sequence.name = "prekill-doors-state";
+    ai::PlanStep waitClosed;
+    waitClosed.kind = ai::PlanStepKind::WaitObject;
+    waitClosed.entry = 600;
+    waitClosed.param = 0;
+    waitClosed.x = 5.0f;
+    ai::PlanStep open;
+    open.kind = ai::PlanStepKind::Open;
+    open.entry = 600;
+    open.x = 10.0f;
+    ai::PlanStep waitAlt;
+    waitAlt.kind = ai::PlanStepKind::WaitObject;
+    waitAlt.entry = 600;
+    waitAlt.param = 2;
+    waitAlt.x = 20.0f;
+    sequence.steps = { waitClosed, open, waitAlt };
+    PrekillDoors const state = PrekillDoorsToOpen(sequence, 3);
+    CHECK(state.rows.size() == 1 && state.rows[0].entry == 600 && state.rows[0].state == 2);
+    CHECK(state.rows[0].x == 20.0f && state.rows[0].radius == ai::kPlanDoorSearchYd);
+
+    // A quest row's hand-in opens its own `door` to the state `object_state` names: a start past it opens the door there,
+    // and a start before it keeps an earlier opener's row off the door the hand-in has to set.
+    ai::DungeonPlan quests;
+    quests.name = "prekill-doors-quest";
+    ai::PlanStep questGossip;
+    questGossip.kind = ai::PlanStepKind::Gossip;
+    questGossip.entry = 3849;
+    questGossip.door = 176000;
+    ai::PlanStep turnIn;
+    turnIn.kind = ai::PlanStepKind::Quest;
+    turnIn.entry = 8880;
+    turnIn.item = 4295;
+    turnIn.param = 3;
+    turnIn.door = 176001;
+    turnIn.objectState = 2;
+    turnIn.x = 30.0f;
+    turnIn.y = -60.0f;
+    turnIn.z = 5.0f;
+    quests.steps = { questGossip, turnIn };
+    PrekillDoors const afterQuest = PrekillDoorsToOpen(quests, 2);
+    CHECK(afterQuest.rows.size() == 2 && afterQuest.protectedEntries.empty());
+    CHECK(afterQuest.rows[1].entry == 176001 && afterQuest.rows[1].kind == ai::PlanStepKind::Quest);
+    CHECK(afterQuest.rows[1].state == 2 && afterQuest.rows[1].x == 30.0f && afterQuest.rows[1].y == -60.0f);
+    CHECK(afterQuest.rows[1].radius == ai::kQuestDoorSearchYd);
+    // Before the start the quest row still uses its door: the earlier gossip row is kept off it.
+    PrekillDoors const beforeQuest = PrekillDoorsToOpen(quests, 1);
+    CHECK(beforeQuest.rows.size() == 1 && beforeQuest.rows[0].kind == ai::PlanStepKind::Gossip);
+    CHECK(beforeQuest.protectedEntries == (std::set<std::uint32_t>{ 176001 }));
+    // A quest row that wants the door closed opens nothing (the executor skips a state 0 row).
+    quests.steps[1].objectState = 0;
+    PrekillDoors const closedQuest = PrekillDoorsToOpen(quests, 2);
+    CHECK(closedQuest.rows.size() == 2 && closedQuest.rows[1].state == 0);
+}
+// The spawns a prekill has to read before it selects: the rows before N it may kill (only the ones the check bound
+// exactly) and the rows at or after N that protect them, read from the raw rows and their positions.
+static void PrekillReadsTheSpawnsOfBothSides()
+{
+    ai::DungeonPlan const plan = PrekillLayout();
+    std::vector<StepUnit> const rows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 1, 1, 11, 5, 0, 0, "pack"),
+        Row(1, 1, 2, 44, 520, 0, 0, "pack"), Row(1, 3, 0, 22, 0, 0, 0, "pack"), Row(1, 4, 0, 33, 0, 0, 0, "boss") };
+    Spawns const spawns{ { 11, { { 10, 0, 0, 0 }, { 12, 5, 0, 0 } } }, { 44, { { 40, 510, 0, 0 } } },
+        { 22, { { 20, 0, 0, 0 } } }, { 33, { { 30, 0, 0, 0 } } } };
+    SpawnLookup const lookup = Lookup(spawns);
+    PlanCheck const check = MatchPlanUnits(rows, lookup);
+    CHECK(At(check, 1, 1, 2).result == UnitResult::Near);   // 10 yd from the row: no target, so not read for a kill
+    // The two earlier targets and the spawns of every later row; the row the check could only read as near is left out.
+    CHECK(PrekillSpawnsToRead(plan, rows, check, lookup, 2) == (std::set<std::uint32_t>{ 10, 12, 20, 30 }));
+    // With the start at the first step every row protects: the row list comes from the raw rows, not the check.
+    CHECK(PrekillSpawnsToRead(plan, rows, check, lookup, 0) == (std::set<std::uint32_t>{ 10, 12, 20, 30 }));
 }
 
 // A plan boss step names its whole encounter (the step's own entry and its `entries`): a prekill kills it whole or not at
@@ -372,6 +595,30 @@ static void PrekillClaimsAnEncounterOnlyAfterARowDecidedIt()
     CHECK(raid.Acts(encounter));
 }
 
+// `.tb run prekill` refuses only while a run is active in the same instance: a prekill changes only its own instance, so a
+// run in another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start
+// even after its leader steps out (a paused run resumes there), and the instance its leader stands in now. A run whose
+// leader is out of the world cannot say where it stands, so it blocks.
+static void PrekillBlocksOnlyARunInTheSameInstance()
+{
+    // a run bound to another instance, its leader standing nowhere near: no block (prekill in instance 1 of map 33)
+    CHECK(!PrekillBlockedByRun(false, true, 2, 0, 0, 33, 1));
+    // a run bound elsewhere whose leader stands in another map whose instance id matches: no block either
+    CHECK(!PrekillBlockedByRun(false, true, 2, 36, 1, 33, 1));
+    // the run is bound to this instance, its leader out of the dungeon (in the world, on another map): the paused run
+    // still owns it
+    CHECK(PrekillBlockedByRun(false, true, 1, 0, 0, 33, 1));
+    CHECK(PrekillBlockedByRun(false, true, 1, 33, 1, 33, 1));
+    // the run is bound elsewhere but its leader stands in this instance now
+    CHECK(PrekillBlockedByRun(false, true, 2, 33, 1, 33, 1));
+    // a run with no bound instance blocks only through its leader's position
+    CHECK(!PrekillBlockedByRun(false, true, 0, 0, 0, 33, 1));
+    // a run whose leader is out of the world blocks: its position cannot be read; an ended run never does
+    CHECK(PrekillBlockedByRun(false, false, 2, 0, 0, 33, 1));
+    CHECK(!PrekillBlockedByRun(true, false, 1, 0, 0, 33, 1));
+    CHECK(!PrekillBlockedByRun(true, true, 1, 33, 1, 33, 1));
+}
+
 static void MakePlans(ai::DungeonPlanTable& plans)
 {
     CHECK(plans.AddPlan("rfc", 389));
@@ -414,6 +661,35 @@ static void StageRefusesBadRows()
     CHECK(staged.load.refused == 30 && staged.refusals.size() == kMaxLoggedRefusals);
 }
 
+static void UnitRowsCompare()
+{
+    // A reload that changes nothing installs the rows already in place: `.tb run replan` compares the staged table with the installed one row
+    // for row, so an empty answer is only for exactly these rows, in the store's (leg, seq, idx) order.
+    std::vector<StepUnit> rows{ Row(0, 1, 0, 11318, 1, 2, 3, "pack"), Row(0, 1, 1, 11318, 4, 5, 6, "patrol") };
+    CHECK(SameUnitRows(rows, rows));
+    std::vector<StepUnit> same = rows;
+    CHECK(SameUnitRows(rows, same));
+    // one row dropped or added
+    std::vector<StepUnit> shorter{ rows[0] };
+    CHECK(!SameUnitRows(rows, shorter));
+    CHECK(!SameUnitRows(shorter, rows));
+    // one field of one row moved: the pack would be matched elsewhere
+    std::vector<StepUnit> moved = rows;
+    moved[0].x = 1.5f;
+    CHECK(!SameUnitRows(rows, moved));
+    moved = rows;
+    moved[1].role = "pack";
+    CHECK(!SameUnitRows(rows, moved));
+    moved = rows;
+    moved[1].entry = 11317;
+    CHECK(!SameUnitRows(rows, moved));
+    // the order is the store's: a swap of two rows is a different table read
+    std::vector<StepUnit> swapped{ rows[1], rows[0] };
+    CHECK(!SameUnitRows(rows, swapped));
+    // two empty lists are the same (a plan with no unit rows)
+    CHECK(SameUnitRows(std::vector<StepUnit>(), std::vector<StepUnit>()));
+}
+
 static void SqlNames()
 {
     std::string table;
@@ -444,11 +720,17 @@ int main()
     MatchedSpawnsOfAStep();
     CacheHoldsAcrossReloadAndEviction();
     PrekillSelectsOnlyTheListedEarlierRows();
+    PrekillLoadsTheGridsOfItsMissingTargets();
+    PrekillFindsThePoolStandInAtTheSpot();
+    PrekillPicksTheDoorRowsBeforeTheStart();
+    PrekillReadsTheSpawnsOfBothSides();
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();
     PrekillStopsAtTheStartStep();
     PrekillClaimsAnEncounterOnlyAfterARowDecidedIt();
+    PrekillBlocksOnlyARunInTheSameInstance();
     StageRefusesBadRows();
+    UnitRowsCompare();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";
     return 0;

@@ -87,6 +87,12 @@ void PaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "critical health",
         NextAction::array(0, new NextAction("lay on hands", ACTION_EMERGENCY + 2), NULL)));
 
+    // The shared protection pick, in every spec's kit (Protection included): a non-tank ally under attack at or below
+    // the protect health, never the tank or a target under Forbearance. The action rechecks the cached pick at cast time.
+    triggers.push_back(new TriggerNode(
+        "blessing of protection target",
+        NextAction::array(0, new NextAction("blessing of protection on party", ACTION_CRITICAL_HEAL), NULL)));
+
     // Judgement upkeep (opt-in, AiPlayerbot.PaladinJudgementUpkeep): the group's
     // Judgement of Wisdom / Light owner swaps to the matching Seal and judges
     // as the debuff on the boss runs out (runtime/JudgementUpkeepPolicy.h).
@@ -479,10 +485,6 @@ void PaladinOffhealStrategy::InitCombatTriggers(std::list<TriggerNode*>& trigger
     triggers.push_back(new TriggerNode(
         "party member critical health",
         NextAction::array(0, new NextAction("lay on hands on party", ACTION_CRITICAL_HEAL), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "blessing of protection target",
-        NextAction::array(0, new NextAction("blessing of protection on party", ACTION_CRITICAL_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
         "party member low health",

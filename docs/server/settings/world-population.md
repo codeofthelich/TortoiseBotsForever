@@ -287,7 +287,7 @@ The random pause, in seconds, before a free bot releases its spirit.
 How long a pool or autonomous bot may stay in a dungeon or raid that no real player is in before the server brings it home.
 **Default:** `90` · **Values:** seconds, `0` disables · **Restart:** needed
 
-The server sweeps these instances every 15 seconds. After the grace the bot leaves its bot-only party, is revived if dead, and teleports to its home bind with its travel target cleared, so the instance copy can close. A party with no real player is disbanded over the same grace. When a real player walks out of an instance, the owned bots still inside follow through the ordinary catch-up; a remotely commanded bot stays with its commander, and a bot in a running dungeon party stays with the run.
+The server sweeps these instances every 15 seconds. After the grace the bot leaves its bot-only party, is revived if dead, and teleports to its home bind with its travel target cleared, so the instance copy can close. A party with no real player is disbanded over the same grace, except bot-only parties formed explicitly with `.tb party` (kept until disbanded or a real player joins or leaves). When a real player walks out of an instance, the owned bots still inside follow through the ordinary catch-up; a remotely commanded bot stays with its commander, and a bot in a running dungeon party stays with the run.
 
 ## Questing
 
@@ -471,7 +471,7 @@ These switch the host-side life of free bots. `.reload config` re-reads them.
 | `TortoiseBots.AutoProfessions` | `1` | Level-5 pool bots learn a class-sensible pair of primary professions plus First Aid and Cooking. A trainer a pool bot passes starts only a profession from that pair, never a third primary; a free bot may learn any profession the trainer offers. |
 | `AiPlayerbot.BotProfessionSpecializations` | `2` | Pool bots at the profession's specialization gate learn its branch spells and the recipes they gate. `0` off, `1` one branch per bot (even/odd guid, never flips), `2` every branch. |
 | `TortoiseBots.AutoTools` | `1` | Missing profession tools are granted in a free bag slot. |
-| `TortoiseBots.AutoFood` | `1` | Level-fitting vendor food and water are granted on login and level-up. |
+| `TortoiseBots.AutoFood` | `1` | Level-fitting vendor food and water are granted on login and level-up to pool bots, free bots, hired companions and owned companion bots with a real-player master, and topped up when they run low. |
 | `TortoiseBots.AutoHunterPet` | `1` | Level-10 hunters receive their race's starter pet and its spells. |
 | `TortoiseBots.World.Professions` | `1` | Bots gather herb and ore nodes they pass: a free bot for itself, a commanded bot for the party as it walks. A bot needs the matching gathering skill and tool and only picks up nodes within reach, never through a hostile pack. Off, no bot picks a node up on its own. |
 | `TortoiseBots.World.GatherTrips` | `0` | With it on (and `TortoiseBots.World.Professions` on), a free bot of level 10 or more with Mining or Herbalism that can still skill up (below its rank's maximum) and carries the tool travels to a herb or ore node up to 2500 yards away; it gathers there like any node it passes. Turning it on needs a restart (the node list and every node's area are read at start, about 2.5 s for the two continents); turning it off stops the trips on reload. Each decision is logged as a `[W7] gather-need` line. |

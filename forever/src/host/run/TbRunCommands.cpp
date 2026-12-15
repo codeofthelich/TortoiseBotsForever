@@ -11,27 +11,38 @@
 
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/TbH3.h"
+#include "host/run/TbPlanCommands.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunPlayerLedPure.h"
+#include "host/run/TbRunReplanPure.h"
 #include "host/run/TbRunStands.h"
 #include "runtime/DecisionCapture.h"
 
 #include "GameTime.h"
 #include "Creature.h"
+#include "DB2Stores.h"
+#include "DB2Structure.h"
+#include "GameObject.h"
+#include "GameObjectData.h"
 #include "Group.h"
 #include "InstanceScript.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "WorldSession.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace TortoiseBots
@@ -117,6 +128,49 @@ std::vector<Creature*> EncounterCreatures(Map* map, Creature* creature)
     return out;
 }
 
+// The spawned game object of `entry` nearest to a point in this instance, within `radius`: the by-entry read an `open` row
+// makes (TbRunTasks.cpp FindByEntry), over the map's own objects so a door far from the leader is still found.
+GameObject* FindGameObjectNear(Map* map, uint32 entry, float x, float y, float z, float radius)
+{
+    GameObject* best = nullptr;
+    float bestYd = 0.0f;
+    for (auto const& loaded : map->GetGameObjectBySpawnIdStore())
+    {
+        GameObject* const go = loaded.second;
+        if (!go || !go->isSpawned() || go->GetEntry() != entry)
+            continue;
+        float const yd = go->GetDistance(x, y, z);
+        if (yd > radius)
+            continue;
+        if (!best || yd < bestYd)
+        {
+            best = go;
+            bestYd = yd;
+        }
+    }
+    return best;
+}
+
+// The key or lock skill the object's own lock row asks for: the plan's row carries the item or the skill, so the prekill
+// leaves that door to the run instead of skipping the gate with a GM state change. Empty = no such gate.
+std::string ObjectLockGate(GameObject* go)
+{
+    GameObjectTemplate const* const info = go ? go->GetGOInfo() : nullptr;
+    if (!info)
+        return "no template";
+    LockEntry const* const lock = sLockStore.LookupEntry(info->GetLockId());
+    if (!lock)
+        return {};
+    for (uint32 i = 0; i < MAX_LOCK_CASE; ++i)
+    {
+        if (lock->Type[i] == LOCK_KEY_ITEM && lock->Index[i] > 0)
+            return "needs key item " + std::to_string(lock->Index[i]);
+        if (lock->Type[i] == LOCK_KEY_SKILL && lock->Index[i] > 0)
+            return "needs lock skill " + std::to_string(lock->Index[i]);
+    }
+    return {};
+}
+
 }
 
 // TBF-B2 (SPEC-forever-lua-bot-api.md section 7, item 4): the plan lookup `.tb run start` makes (the exact name, then lower case),
@@ -133,7 +187,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     Words const args = Split(tail);
     if (!RequireBuilt(handler, args, "run"))
         return false;
-    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] [lead=player] | prekill <leader> <plan> before <N> | stop <leader> [reason] | pause <leader> | resume <leader> | skip <leader> | status <leader|all> | events <leader> [since=<seq>] | decisions <leader|run> [since=<seq>] [limit=<n>] | list [<leader>] | mode <leader> | here [<leader>]";
+    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] [lead=player] | replan <leader> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] | prekill <leader> <plan> before <N> | stop <leader> [reason] | pause <leader> | resume <leader> | skip <leader> | status <leader|all> | events <leader> [since=<seq>] | decisions <leader|run> [since=<seq>] [limit=<n>] | list [<leader>] | mode <leader> | here [<leader>]";
     if (args.w.empty())
         return Fail(handler, args, "run", "missing-argument", usage);
     std::string const verb = Lower(args.w[0]);
@@ -144,7 +198,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return Fail(handler, args, "run", "bad-argument", "lead= takes player or bot (once): .tb run start <tank> <plan> lead=player");
 
     // ---- syntax first: nothing is read or changed before the words are known to be well formed ----
-    if (verb != "start" && verb != "prekill" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "skip" && verb != "status" &&
+    if (verb != "start" && verb != "replan" && verb != "prekill" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "skip" && verb != "status" &&
         verb != "events" && verb != "decisions" && verb != "list" && verb != "mode" && verb != "here")
         return Fail(handler, args, "run", "unknown-verb", args.w[0]);
     // `.tb run list [<leader>]`: the loaded plans, and with a leader the legs of its run's plan. No run (and no leader) is needed.
@@ -189,6 +243,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     DungeonRun::StartFrom startFrom = DungeonRun::StartFrom::Beginning;
     std::string startFromValue;
     DungeonRun::UntilArgs untilArgs;
+    std::string replanRest;     // `.tb run replan <leader> ...`: the words after the leader, `until` taken out (the start's own helpers read them)
     if (verb == "start")
     {
         if (startWords.size() < 3)
@@ -283,6 +338,19 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (!ParseSeq(args.w[4], prekillBefore))
             return Fail(handler, args, "run", "bad-argument", "before takes the step number a start from step takes (0 to the plan's last step)");
     }
+    else if (verb == "replan")
+    {
+        // The words after the leader are the start's own: `until ...` anywhere (TakeUntil), the rest for ParseStartArgs (given the run's plan
+        // name in the handler, so a placed start reads exactly as `.tb run start` reads it). Nothing of the world is read here.
+        std::string joined;
+        for (size_t i = 2; i < args.w.size(); ++i)
+            joined += (joined.empty() ? "" : " ") + Lower(args.w[i]);
+        untilArgs = DungeonRun::TakeUntil(joined);
+        if (!untilArgs.ok)
+            return Fail(handler, args, "run", "bad-until", "until takes boss, step <N> or leg <name|N>: .tb run replan " + leaderName +
+                " [from step <N>] until boss");
+        replanRest = untilArgs.rest;
+    }
     else if (args.w.size() > 2)
         return Fail(handler, args, "run", "unexpected-argument", args.w[2]);
 
@@ -329,6 +397,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // N6: the stand searches (once per request of the policy): ring points tested, navmesh queries, the worst single search.
         StandCost const& stands = StandTotals();
         end.N("stand_candidates", int64(stands.candidates)).N("stand_paths", int64(stands.pathQueries)).N("stand_max_us", stands.costUs);
+        end.S("tuning", DungeonRun::IsDefault(DungeonRun::Tuning()) ? "default" : "custom");
         reply.End(end);
         return true;
     }
@@ -416,11 +485,23 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // to the step that starts it. Every step strictly before that index is the prekill's, and the start step's own units
         // are never touched, whatever the raw `before <N>` word says.
         std::size_t const beforeStep = check.fromStep;
-        // A dungeon run is going anywhere on the server: its tick reads packs and instances, and a kill under it is a
-        // change no run made. A test setup waits for it to end (the simplest rule that cannot be wrong).
+        // A prekill changes its own instance (the packs, bosses and doors of the instance it stands in), so a run in
+        // another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start,
+        // whether or not its leader still stands there (a paused run whose leader stepped out resumes there), and the one
+        // its leader stands in now; a run whose leader is out of the world cannot say where it stands: it blocks.
         for (RunRec const* rec : All())
-            if (!Ended(*rec))
-                return Fail(handler, args, "run", "already-running", "prekill: refused, a run is active");
+        {
+            Player const* const other = ObjectAccessor::FindPlayer(rec->leader);
+            bool const otherInWorld = other && other->IsInWorld();
+            if (!PrekillBlockedByRun(Ended(*rec), otherInWorld, rec->instanceId,
+                    otherInWorld ? other->GetMapId() : 0, otherInWorld ? other->GetInstanceId() : 0,
+                    leader->GetMapId(), leader->GetInstanceId()))
+                continue;
+            return Fail(handler, args, "run", "already-running",
+                rec->leader == leader->GetGUID()
+                    ? "prekill: refused, " + rec->leaderName + " has an active run (.tb run stop " + rec->leaderName + " first)"
+                    : "prekill: refused, " + rec->leaderName + " is running in this instance (.tb run stop " + rec->leaderName + " first)");
+        }
         if (!LastStepUnitLoad().read)
             return Fail(handler, args, "run", "no-units", "ai_dungeon_step_unit was not read at boot (or is missing in the world database): the packs of the plan are not known");
         std::vector<StepUnit> const units = UnitsOfPlan(plan->name);
@@ -468,14 +549,68 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 Creature const* const creature = spawnId ? map->GetCreatureBySpawnId(spawnId) : nullptr;
                 return creature && (creature->IsDungeonBoss() || creature->isWorldBoss());
             };
+        // The grids of every row the command reads are loaded before the selection: the rows before the start it may kill
+        // and the rows at or after it that protect them. A creature's encounter is the instance's own boss AI, known only
+        // while the map holds the creature, so selecting first would record an unloaded target without the encounter a
+        // later row protects it by and then kill it through the single-creature path; loading last would leave a pack in
+        // a grid nobody loaded for the run to walk into.
+        // The door rows are read the same way: their objects are opened after the kills, and an unloaded grid would read a
+        // door the segment needs open as missing.
+        PrekillDoors const doors = PrekillDoorsToOpen(*plan, beforeStep);
+        std::set<std::uint32_t> const readSpawns = PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep);
+        std::vector<PrekillMissingSpawn> missing;
+        for (std::uint32_t const spawnId : readSpawns)
+        {
+            if (map->GetCreatureBySpawnId(spawnId))
+                continue;
+            CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId);
+            if (!data)
+                continue;   // no spawn point to load: its row still reads `not loaded`
+            missing.push_back(PrekillMissingSpawn{ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(),
+                map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime() });
+        }
+        for (PrekillDoorRow const& door : doors.rows)
+            if (!doors.protectedEntries.count(door.entry))
+                missing.push_back(PrekillMissingSpawn{ door.x, door.y, false });
+        PrekillGridCellOf const cellOf = [](float x, float y)
+        {
+            GridCoord const cell = Trinity::ComputeGridCoord(x, y);
+            return PrekillGridCell{ cell.x_coord, cell.y_coord };
+        };
+        std::vector<PrekillGridLoad> const grids = PrekillGridsToLoad(missing, cellOf);
+        uint32 gridsLoaded = 0;
+        for (PrekillGridLoad const& grid : grids)
+            if (!map->IsGridLoaded(grid.x, grid.y))
+            {
+                map->LoadGrid(grid.x, grid.y);
+                ++gridsLoaded;
+            }
         // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
         // the start step, minus a spawn a later row also lists, and minus every creature of an encounter a later row lists
         // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
         // without a row of its own stays alive.
         PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, beforeStep, bossOf);
+        // A row bound to one member of a spawn pool can have no creature at its spawn id after the load: the core's grid
+        // loader skips every spawn its pool did not pick. The pool's pick stands at the same point, so the kill loop kills
+        // that live stand-in instead; a creature the run still meets is protected by its spawn id or by its point.
+        std::vector<PrekillPoolCandidate> loaded;
+        for (auto const& loadedEntry : map->GetCreatureBySpawnIdStore())
+            if (Creature* const creature = loadedEntry.second)
+            {
+                uint32 const loadedSpawnId = uint32(loadedEntry.first);
+                CreatureData const* const data = sObjectMgr->GetCreatureData(loadedSpawnId);
+                if (data && data->poolId)
+                    loaded.push_back(PrekillPoolCandidate{ loadedSpawnId, data->poolId, data->spawnPoint.GetPositionX(),
+                        data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ(), creature->IsAlive() });
+            }
+        std::vector<std::array<float, 3>> protectedPoints;
+        for (uint32 const spawnId : selection.later)
+            if (CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId))
+                protectedPoints.push_back({ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ() });
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 raidBoss = selection.raidBoss;
-        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
+        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0, poolStandIns = 0, pooledOut = 0;
+        std::set<uint32> usedStandIns;
         PrekillEncounterClaims claims(raid);
         for (PrekillTarget const& target : selection.targets)
         {
@@ -489,6 +624,40 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             {
                 if (map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
                     ++alreadyDead;   // dead, its body gone: the respawn is pending
+                else if (CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId); data && data->poolId)
+                {
+                    // The row bound a pool alternate the pool did not pick: kill the live member of that pool at its point.
+                    PrekillPoolPick const pick = PrekillPoolStandIn(data->poolId, data->spawnPoint.GetPositionX(),
+                        data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ(), loaded, selection.later, protectedPoints);
+                    if (pick.kept)
+                        ++keptForRun;   // the creature at that spot is the run's own
+                    else if (!pick.spawnId || usedStandIns.count(pick.spawnId))
+                        ++pooledOut;    // no live member at the spot, or it was already taken by another row
+                    else
+                    {
+                        Creature* const standIn = map->GetCreatureBySpawnId(pick.spawnId);
+                        if (!standIn)
+                            ++pooledOut;
+                        else if (!standIn->IsAlive())
+                            ++alreadyDead;
+                        else if (bossOf && bossOf(pick.spawnId, standIn->GetEntry()))
+                            ++raidBoss;   // a raid's boss is left for the run or the operator
+                        else if (target.encounter || encounterOf(pick.spawnId, standIn->GetEntry()))
+                            ++pooledOut;   // a boss-linked creature is not the test setup's to take
+                        else
+                        {
+                            usedStandIns.insert(pick.spawnId);
+                            Unit::Kill(standIn, standIn, false);
+                            if (standIn->IsAlive())
+                                ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp)
+                            else
+                            {
+                                ++killed;
+                                ++poolStandIns;
+                            }
+                        }
+                    }
+                }
                 else
                     ++notLoaded;     // not spawned now (unloaded or never loaded): unread, never dead
                 continue;            // no decision for its encounter
@@ -531,8 +700,17 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 for (Creature* member : members)
                     if (member->IsAlive() && member->IsInCombat())
                         fight = true;
+                // The encounter key alone cannot say it: a plan-named boss reads its plan step's key there and an unlisted
+                // member of the same core encounter reads the instance's own key, so the two never meet. A member a row
+                // at or after the start lists is the run's, and killing the group would take it.
+                bool held = false;
+                for (Creature* member : members)
+                    if (selection.later.count(uint32(member->GetSpawnId())))
+                        held = true;
                 if (fight)
                     ++skippedCombat;
+                else if (held)
+                    ++encounterLater;
                 else
                 {
                     std::vector<Creature*> alive;
@@ -554,10 +732,59 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             // Every path that reaches here decided the encounter: killed or skipped whole.
             claims.Claim(target.encounter);
         }
-        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u)",
+        // ---- the doors the earlier rows would open ----
+        // A segment start has no pack left to clear, but a door an earlier row opens stays shut (Dire Maul East's
+        // Conservatory is opened only by Ironbark's gossip row before the start). Each door row before the start is set to
+        // the state the plan's own wait_object row expects through the core's GM state, on the leader's own instance; a door
+        // a row at or after the start still uses is never touched, and neither is one whose lock asks for a key or a skill.
+        uint32 doorsOpened = 0, doorRowsSkipped = 0;
+        std::string doorSkips;
+        std::set<uint32> doorsDone;
+        for (PrekillDoorRow const& row : doors.rows)
+        {
+            if (doorsDone.count(row.entry))
+                continue;   // another row of the same object already brought it to its state
+            std::string why;
+            GameObject* go = nullptr;
+            if (doors.protectedEntries.count(row.entry))
+                why = "a row at or after the start uses it";
+            else if (row.state != 1 && row.state != 2)
+                why = "its row wants it closed";
+            else if (!(go = FindGameObjectNear(map, row.entry, row.x, row.y, row.z, row.radius)))
+                why = "not found on the instance";
+            else if (go->GetGoType() != GAMEOBJECT_TYPE_DOOR && go->GetGoType() != GAMEOBJECT_TYPE_BUTTON)
+                why = "not a door or a lever";
+            else if (std::string const gate = ObjectLockGate(go); !gate.empty())
+                why = gate;
+            else
+            {
+                // The plan's state as the core's: 1 active (a door open), 2 the alternative open (a door a blast holds).
+                GOState const wantedState = row.state == 2 ? GO_STATE_DESTROYED : GO_STATE_ACTIVE;
+                if (go->GetGoState() != wantedState)
+                    go->SetGoState(wantedState);
+                if (go->GetGoState() == wantedState)
+                    doorsDone.insert(row.entry);
+                else
+                    why = "the state did not take";
+            }
+            if (why.empty())
+                ++doorsOpened;
+            else
+            {
+                ++doorRowsSkipped;
+                doorSkips += (doorSkips.empty() ? "" : "; ") + (row.label.empty()
+                    ? std::string(ai::PlanStepKindName(row.kind)) + " row" : row.label) +
+                    " (object " + std::to_string(row.entry) + ", step " + std::to_string(row.leg) + "/" +
+                    std::to_string(row.seq) + "): " + why;
+            }
+        }
+        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, pool stand-ins %u, pooled out %u, already dead %u, kept for the run %u), doors opened %u, door rows skipped %u",
             plan->name.c_str(), beforeStep, killed,
-            killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun,
-            skippedCombat, encounterLater, raidBoss, notLoaded, alreadyDead, keptForRun);
+            killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut,
+            skippedCombat, encounterLater, raidBoss, notLoaded, gridsLoaded, poolStandIns, pooledOut, alreadyDead, keptForRun,
+            doorsOpened, doorRowsSkipped);
+        if (!doorSkips.empty())
+            handler->PSendSysMessage("prekill: door rows skipped: %s", doorSkips.c_str());
         return true;
     }
 
@@ -688,10 +915,97 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         reply.End(end);
         return true;
     }
-    // One preflight for every verb that changes an existing run (stop, pause, resume, skip): no-run or the leader's access rule.
+    // One preflight for every verb that changes an existing run (stop, pause, resume, skip, replan): no-run or the leader's access rule.
     std::string code, detail;
     if (!PreflightRunControl(handler, rec, leaderName, code, detail))
         return Fail(handler, args, "run", code, detail);
+    // ---- replan: stop, swap the plan rows, start again at step N where the party stands (never a teleport) ----
+    if (verb == "replan")
+    {
+        // The placed start's words, read against the run's own plan name: ParseStartArgs and the start's preflight are the ones `.tb run start`
+        // uses, so `from step N` means exactly what it means there.
+        DungeonRun::StartArgs const parsed = DungeonRun::ParseStartArgs(Lower(rec->planName) + (replanRest.empty() ? "" : " " + replanRest));
+        if (!parsed.ok)
+            return Fail(handler, args, "run", "unexpected-argument", args.w.size() > 2 ? args.w[2] : replanRest);
+        ReplanPreflight const may = PreflightReplan(rec);
+        if (!may.code.empty())
+            return Fail(handler, args, "run", may.code, may.detail);
+        // No `from`: the step the run stands on. The reload may move that row, so the old list's size and the row's (leg, seq) are kept before the
+        // stop replaces the record's plan and index.
+        size_t const requested = rec->run.step;
+        std::size_t const oldSize = rec->run.plan ? rec->run.plan->steps.size() : 0;
+        std::uint8_t const oldLeg = rec->run.plan && requested < oldSize ? rec->run.plan->steps[requested].leg : 0;
+        std::uint16_t const oldSeq = rec->run.plan && requested < oldSize ? rec->run.plan->steps[requested].seq : 0;
+        if (!Ended(*rec))
+        {
+            StopOutcome const stopped = StopRun(*rec, nowMs, "replan");
+            if (!stopped.code.empty())
+                return Fail(handler, args, "run", stopped.code, stopped.detail);
+            // The in-combat check above reads the same flags in the same call, so the party release never waits here; a start over a record whose
+            // release still waited would remove the record and pay that release in the fight.
+            if (stopped.pending)
+                return Fail(handler, args, "run", "in-combat", "the stop's party release is waiting for the fight: replan again once it is over");
+        }
+        // The swap installs the one unit table every run reads: with another live run it may only install the rows already in place (`may.unitKeeper`).
+        PlanSwap const swap = ReloadPlansNow(may.unitKeeper);
+        if (!swap.swapped)
+        {
+            // Nothing was swapped: the run stays stopped, the operator fixes the rows and types replan again.
+            Rec end("run");
+            end.S("verb", "replan").B("swapped", false).B("restarted", false).T("why", swap.why);
+            ReplyRun(handler, args, *rec, nowMs, end);
+            handler->SetSentErrorMessage(true);
+            return true;
+        }
+        // The swap stands from here on: a refused start leaves the run stopped on the new rows and names why.
+        auto const notRestarted = [&](char const* startCode, std::string const& why, RunRec const& shown)
+        {
+            Rec end("run");
+            end.S("verb", "replan").B("swapped", true).N("changes", int64(swap.changes)).B("restarted", false).S("code", startCode).T("why", why);
+            ReplyRun(handler, args, shown, nowMs, end);
+            handler->SetSentErrorMessage(true);
+            return true;
+        };
+        ai::DungeonPlan const* plan = FindPlan(ai::GetDungeonPlans(), rec->planName);
+        if (!plan || plan->steps.empty())
+            return notRestarted("no-plan", rec->planName + " is not a loaded plan with steps after the reload", *rec);
+        bool const placed = parsed.from != DungeonRun::StartFrom::Beginning;
+        std::size_t current = requested;
+        if (!placed)
+        {
+            // No `from`: restart the row, not the index. A changed list size, or a missing (leg, seq), would restart at another step and report a
+            // success for a route the party never walked.
+            std::vector<replanpolicy::StepKey> steps;
+            steps.reserve(plan->steps.size());
+            for (ai::PlanStep const& step : plan->steps)
+                steps.push_back(replanpolicy::StepKey{ step.leg, step.seq });
+            replanpolicy::RestartStep const settled = replanpolicy::DefaultRestartStep(steps, oldSize, replanpolicy::StepKey{ oldLeg, oldSeq });
+            if (settled.code[0] != '\0')
+                return notRestarted(settled.code, "the reload changed the step list: pass from step " + std::to_string(requested) + " or from leg " +
+                    std::to_string(int(oldLeg)), *rec);
+            current = settled.index;
+        }
+        DungeonRun::StartFrom const from = placed ? parsed.from : DungeonRun::StartFrom::Step;
+        std::string const fromValue = placed ? parsed.value : std::to_string(current);
+        // The start's own preflight against the NEW table (the access rules, the plan, the step N), then the start: it removes the ended record and
+        // binds the party. `rec` is gone after StartRun; a refused start replies from the copy taken before it.
+        Player* const leader = FindOnline(leaderName);
+        StartPreflight const check = PreflightStart(handler, leader, rec->leaderName, rec->planName, from, fromValue, untilArgs);
+        if (!check.code.empty())
+            return notRestarted(check.code.c_str(), check.detail, *rec);
+        RunRec const replyRec = *rec;
+        StartOutcome const started = StartRun(leader, check.plan, nowMs, check.fromStep, check.untilStep, check.untilText);
+        if (!started.code.empty())
+            return notRestarted(started.code.c_str(), started.detail, replyRec);
+        NoteReplan(*started.rec, nowMs, int32(check.fromStep), "plan rows reloaded: " + std::to_string(swap.changes) + " changes; restarted at step " +
+            std::to_string(check.fromStep));
+        Rec end("run");
+        end.S("verb", "replan").B("swapped", true).N("changes", int64(swap.changes)).B("restarted", true);
+        if (!started.warn.empty())
+            end.T("warn", started.warn);
+        ReplyRun(handler, args, *started.rec, nowMs, end);
+        return true;
+    }
     if (verb == "skip")
     {
         SkipOutcome const skipped = SkipRun(*rec, nowMs);
