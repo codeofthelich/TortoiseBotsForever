@@ -25,6 +25,7 @@
 # (already listed, off 0.00); its hops to the T stand 393.333 320.0 9.905 and back are complete, 17.4 yd each (1.00x their
 # 17.4 yd straight line), and the r5a pull spot 397.4 315.5 11.2 -> the ramp foot 26.0 yd (1.16x its 22.5 yd straight line).
 # 2026_12_15_31 (group1_deep_fight) moves the fight points (1,7)/(1,10) (rest rows) to (1,5)'s point 439.642 134.562 -2.499; no new move point.
+# 2026_12_15_35 (fengus_stand_in) moves the stand (1,17) to F' 479.0 325.0 2.97 (off 0.00, mesh 2.97); its hops are complete, at most 1.00x their straight line: 477.83 340.6 2.85 (group 5's pull point) -> F' 15.6 yd (15.6), F' -> 444.62 353.23 3.38 (group 6) 44.5 yd (44.5), F' -> 470.633 340.428 2.852 17.6 yd (17.6) and back 17.6 yd (17.6).
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
@@ -122,3 +123,4 @@
 4	6	move	761.867	474.133	28.305	0.00	28.31
 4	7	move	800.13	478.19	37.51	0.00	37.51
 1	11	move	473.0	157.0	3.5	0.46	3.96
+1	17	move	479.0	325.0	2.97	0.00	2.97
