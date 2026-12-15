@@ -888,6 +888,30 @@ static void TestRitualEndReleasesTheWalk()
     CHECK(!R::EndRelease(true, false, 7, 7).interruptCast);
 }
 
+// The quest step's two orders (DungeonRunPolicy.h QuestStep): the vendor buy and the hand-in, read by the same executor.
+static void TestQuestGrammar()
+{
+    od::Parsed p = Parse("buy 9499 Mtank 11325 2");
+    CHECK(p.verb == od::Verb::Buy && p.task.verb == tk::Verb::Buy && p.task.bot == "Mtank");
+    CHECK(p.task.spec.ByEntry() && p.task.spec.entry == 9499 && !p.task.spec.hasPoint);
+    CHECK(p.task.itemId == 11325 && p.task.count == 2);
+    Parse("buy 9499 Mtank 11325 0", false);
+    Parse("buy 9499 Mtank 11325 256", false);
+    Parse("buy 9499 Mtank 0 2", false);
+    Parse("buy 9499 Mtank", false);
+    p = Parse("quest 9503 Mtank 4295");
+    CHECK(p.verb == od::Verb::Quest && p.task.verb == tk::Verb::Quest && p.task.bot == "Mtank");
+    CHECK(p.task.spec.ByEntry() && p.task.spec.entry == 9503 && p.task.itemId == 4295);
+    Parse("quest 9503 Mtank", false);
+    Parse("quest 0 Mtank 4295", false);
+    Parse("quest 9503 Mtank 0", false);
+    CHECK(std::string(tk::VerbName(tk::Verb::Buy)) == "buy");
+    CHECK(std::string(tk::VerbName(tk::Verb::Quest)) == "quest");
+    // Both walk around an NPC and answer Done inside BeginAct: the object task's walk machine carries them.
+    CHECK(tk::MakeRec(tk::Kind::Buy, false, false, 11325, 3.0f).state.kind == RC::TaskKind::Open);
+    CHECK(tk::MakeRec(tk::Kind::Quest, false, false, 4295, 3.0f).state.kind == RC::TaskKind::Open);
+}
+
 int main()
 {
     TestRunRitual();
@@ -911,6 +935,7 @@ int main()
     TestExecutorTexts();
     TestGossip();
     TestGossipAndCommanderP6();
+    TestQuestGrammar();
     std::printf("test_run_tasks: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
