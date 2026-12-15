@@ -345,7 +345,7 @@ class Registry(unittest.TestCase):
         body = func(REG, "std::uint32_t PoolCharacters(")
         # The characters the database holds on the accounts the registry names (any row state), and the non-ready rows whose
         # character is not there; no answer is unknown, never zero.
-        self.assertIn("TbPoolDb::CharactersOnAccounts(ids, total)", body)
+        self.assertIn("TbPoolDb::CharactersOnAccounts(ids, total, true)", body)
         self.assertIn("return kPoolCountUnknown;", body)
         self.assertIn("character.state == world::PoolRowState::Ready", body)
         self.assertNotIn("s.characters.size()", body)
@@ -480,7 +480,7 @@ class Behaviour(unittest.TestCase):
                     "forever/src/host/gear/TbGearMode.h", "forever/src/host/gear/TbGearMode.cpp",
                     "runtime/policy/gear/GearRefitPolicy.h",
                     "forever/src/host/pool/TbPoolDb.h",
-                    "forever/src/host/TbCharStore.h", "forever/src/host/TbSqlNames.h", "forever/src/host/TbSqlNamesPure.h",
+                    "forever/src/host/TbPoolAuth.h", "forever/src/host/TbCharStore.h", "forever/src/host/TbSqlNames.h", "forever/src/host/TbSqlNamesPure.h",
                     "forever/src/host/TbPoolNameHelpers.h",
                     "ai/playerbot/policy/world/PoolRegistryPolicy.h", "ai/playerbot/policy/world/PoolCompositionPolicy.h",
                     "ai/playerbot/policy/world/PoolPurgePolicy.h",
@@ -893,7 +893,7 @@ MUTATIONS = {
     ), "create"),
     # (r3-2) the cap no longer counts the characters the database holds, or the rows that have no character yet.
     "cap-ignores-the-database-count": ((
-        "    if (!TbPoolDb::CharactersOnAccounts(ids, total))\n        return kPoolCountUnknown;",
+        "    if (!TbPoolDb::CharactersOnAccounts(ids, total, true))\n        return kPoolCountUnknown;",
         "    total = 0;",
     ), "registry"),
     "cap-ignores-unfinished-rows": ((
