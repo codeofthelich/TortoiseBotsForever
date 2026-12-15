@@ -408,10 +408,7 @@ bool RunAttackTarget(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid uni
         ai->ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT);
         ai->ChangeStrategy("-follow", BotState::BOT_STATE_REACTION);
     }
-    bool const ok = AttackThroughMark(bot, ai, owner ? owner : bot, unit, "attack rti target");
-    if (ok)
-        MarkRunAttackTarget(ai, fromRun, unit);
-    return ok;
+    return AttackThroughMark(bot, ai, owner ? owner : bot, unit, "attack rti target");
 }
 
 // O6: the stay position written the way `come` writes it (below): the entry "stay" of the position value. The facts' leadStayKnown reads this entry.
@@ -1689,7 +1686,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         if (!bot->GetGroup())
             return "fail:no-party";
         // I13: an explicit order wins over `.tb ignore`: the mob leaves the commander's list before the attack runs.
-        return RunAttackTarget(bot, ai, owner, unit, o.fromRun) ? "ok" : "fail:attack";
+        if (!RunAttackTarget(bot, ai, owner, unit, o.fromRun))
+            return "fail:attack";
+        MarkRunAttackTarget(ai, o.fromRun, unit);
+        return "ok";
     }
     if (o.verb == "pull")
     {
