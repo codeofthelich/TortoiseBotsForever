@@ -44,7 +44,6 @@ unsigned now=100;namespace WorldTimer {unsigned getMSTime(){return now;}}
 void LineHitPosition(void*,float,float,float,float&,float&,float&,float){}
 bool SameLevelFloorHeight(void*,float,float,float,float&){return true;}
 bool clipped=false;bool ClampMoveToBossAnchor(PlayerbotAI*,Player*,float& x,float&,float&){if(clipped)x=5;return true;}
-bool SameLevelFloorHeight(void*,float,float,float,float&){return true;}
 namespace ai {
 bool TankFaceAwayNeeded(PlayerbotAI*);
 struct TankFaceAwayAction {PlayerbotAI* ai;Player* bot=&tank;tankface::Memory facingMemory;int moves=0;float x=0,y=0;
