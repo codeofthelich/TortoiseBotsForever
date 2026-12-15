@@ -39,9 +39,9 @@ namespace ai
     constexpr std::uint32_t kCharmBreakSoleAttackerMarginPct = 15u;
     constexpr std::uint32_t kCharmBreakStopMarginPct = 5u;
 
-    // A candidate damage dealer for the sole-attacker band: the caller fills one entry per same-group bot. The
-    // preference is by role and class (a steady wand shot or melee auto-attack, not a damage estimate that moves
-    // with buffs and procs); the guid makes the pick deterministic across every bot's copy of the group.
+    // A candidate for the sole-attacker band: the caller fills one entry per same-group member. The pick below 40 %
+    // is a pure function of these entries (role and class, never a damage estimate that moves with buffs and procs),
+    // so every bot that asks the same group gets the same answer and no shared book is needed.
     struct CharmedAllyAttackerCandidate
     {
         bool alive = false;
@@ -53,61 +53,10 @@ namespace ai
         bool charmed = false;
         bool wandUser = false;
         bool melee = false;
-        bool warrior = false;
-        bool rogueOrHunterMelee = false;
+        bool hunter = false;
+        bool rogue = false;
         std::uint64_t guidLo = 0;
         std::uint64_t guidHi = 0;
-    };
-
-    // The identity of one charm for keeping its sole attacker fixed: the charmed member's guid and the charm start
-    // (the charmer's guid). One book is shared by every bot in the process, so all of them read the same pick.
-    struct CharmedAllyPickKey
-    {
-        std::uint64_t memberLo = 0;
-        std::uint64_t memberHi = 0;
-        std::uint64_t charmStartLo = 0;
-        std::uint64_t charmStartHi = 0;
-    };
-
-    inline bool SameCharmedAllyPickKey(CharmedAllyPickKey const& left, CharmedAllyPickKey const& right)
-    {
-        return left.memberLo == right.memberLo && left.memberHi == right.memberHi &&
-            left.charmStartLo == right.charmStartLo && left.charmStartHi == right.charmStartHi;
-    }
-
-    struct CharmedAllyPickEntry
-    {
-        CharmedAllyPickKey key;
-        std::uint64_t pickLo = 0;
-        std::uint64_t pickHi = 0;
-        bool valid = false;
-    };
-
-    struct CharmedAllyPickBook
-    {
-        CharmedAllyPickEntry entry;
-
-        void Clear() { entry = CharmedAllyPickEntry(); }
-
-        // The remembered pick for this charm, 0/0 when none is stored or the key is from an earlier charm.
-        void KeptPick(CharmedAllyPickKey const& key, std::uint64_t& lo, std::uint64_t& hi) const
-        {
-            lo = 0;
-            hi = 0;
-            if (entry.valid && SameCharmedAllyPickKey(entry.key, key))
-            {
-                lo = entry.pickLo;
-                hi = entry.pickHi;
-            }
-        }
-
-        void Remember(CharmedAllyPickKey const& key, std::uint64_t lo, std::uint64_t hi)
-        {
-            entry.key = key;
-            entry.pickLo = lo;
-            entry.pickHi = hi;
-            entry.valid = lo != 0 || hi != 0;
-        }
     };
 
     // A spell described by the shape the damage-break rule reads: only a direct, single-target, non-periodic,
@@ -230,21 +179,20 @@ namespace ai
             !candidate.tank && !candidate.healer && !candidate.charmed;
     }
 
-    // Lower rank is preferred: a wand user first (its auto-shot is the smallest steady hit), then melee auto-attacks
-    // (a warrior before other non-rogue melee, rogue/hunter melee last among melee), then any remaining dealer.
+    // Lower rank is preferred; -1 cannot auto-attack and is never the pick. Below 40 % the sole attacker only
+    // auto-attacks (melee white swings, a wand's Shoot, a hunter's Auto Shot): a melee non-rogue first (warrior,
+    // paladin, shaman), then a wand user, then a hunter's ranged shot, then a rogue's white swings.
     inline int CharmedAllyAttackerRank(CharmedAllyAttackerCandidate const& candidate)
     {
-        if (candidate.wandUser)
-            return 0;
-        if (candidate.melee)
-        {
-            if (candidate.warrior)
-                return 1;
-            if (!candidate.rogueOrHunterMelee)
-                return 2;
+        if (candidate.hunter)
+            return 2;
+        if (candidate.rogue)
             return 3;
-        }
-        return 4;
+        if (candidate.melee)
+            return 0;
+        if (candidate.wandUser)
+            return 1;
+        return -1;
     }
 
     inline bool CharmedAllyAttackerBetter(CharmedAllyAttackerCandidate const& left,
@@ -259,32 +207,37 @@ namespace ai
         return left.guidHi < right.guidHi;
     }
 
-    // The sole attacker in the low-health band: the kept pick while it is still eligible, else the best eligible bot
-    // by role/class (never a tank, a healer, a dead or off-map member, or a charmed one). Ties break on the guid, so
-    // every bot picks the same one. Returns -1 when no eligible bot is left: the band then allows nobody below 40 %.
-    inline int CharmedAllySoleAttackerIndex(CharmedAllyAttackerCandidate const* candidates, std::size_t count,
-        std::uint64_t keptLo = 0, std::uint64_t keptHi = 0)
+    // The sole attacker in the low-health band: the best eligible member by (rank, guid), never a tank, a healer, a
+    // dead or off-map member, a charmed one or one with nothing to auto-attack with. A pure function of the group:
+    // every bot gets the same pick on every tick. Returns -1 when no eligible member is left: the band then allows
+    // nobody below 40 %.
+    inline int CharmedAllySoleAttackerIndex(CharmedAllyAttackerCandidate const* candidates, std::size_t count)
     {
         if (!candidates)
             return -1;
-        if (keptLo != 0 || keptHi != 0)
-        {
-            for (std::size_t i = 0; i < count; ++i)
-            {
-                if (CharmedAllyAttackerEligible(candidates[i]) &&
-                    candidates[i].guidLo == keptLo && candidates[i].guidHi == keptHi)
-                    return static_cast<int>(i);
-            }
-        }
         int best = -1;
         for (std::size_t i = 0; i < count; ++i)
         {
-            if (!CharmedAllyAttackerEligible(candidates[i]))
+            if (!CharmedAllyAttackerEligible(candidates[i]) || CharmedAllyAttackerRank(candidates[i]) < 0)
                 continue;
             if (best < 0 || CharmedAllyAttackerBetter(candidates[i], candidates[best]))
                 best = static_cast<int>(i);
         }
         return best;
+    }
+
+    // Whether one single-target damage action may land on the possessed member now: inside the sole-attacker band
+    // (below the sole-attacker line) only an auto-attack, above it any direct single-target damage.
+    inline bool CharmedAllyDamageActionShapeAllowed(bool autoAttackAction, bool directDamageAction, bool soleBand)
+    {
+        return soleBand ? autoAttackAction : (autoAttackAction || directDamageAction);
+    }
+
+    // Whether a possessed-group-member check is worth any scan at all: a possessed member of the table's charms.
+    inline bool CharmedAllyIsPossessedMember(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct)
+    {
+        return sameGroup && hasCharmer && !charmerIsPlayer && breakBelowPct != 0;
     }
 
     // Whether a group member a creature is charming is off limits to this bot: never a target pick, an attack, a

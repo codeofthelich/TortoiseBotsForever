@@ -448,14 +448,6 @@ bool WieldsWand(Player* member)
     Item* const ranged = member->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
     return ranged && ranged->GetTemplate() && ranged->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_WEAPON_WAND;
 }
-
-// One pick book per charmed member, shared by every bot in the process: the key carries the member's guid and the
-// charm start (its charmer) so every bot reads the same fixed pick for the whole charm.
-std::map<ObjectGuid, ai::CharmedAllyPickBook>& CharmedAllyPickBooks()
-{
-    static std::map<ObjectGuid, ai::CharmedAllyPickBook> books;
-    return books;
-}
 }
 
 bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
@@ -470,8 +462,10 @@ bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
     ObjectGuid const charmer = ally->GetCharmerGUID();
     bool const hasCharmer = !charmer.IsEmpty();
     bool const charmerIsPlayer = charmer.IsPlayer();
-    std::uint32_t const breakBelowPct = CharmerAuraBreakBelowPct(ally);
-    Player* const sole = CharmedAllyDamageBreakSoleAttacker(target, player);
+    // The aura table read comes first: the 64-member sole-attacker scan is for a possessed member only.
+    std::uint32_t const breakBelowPct = hasCharmer && !charmerIsPlayer ? CharmerAuraBreakBelowPct(ally) : 0;
+    Player* const sole = ai::CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct)
+        ? CharmedAllyDamageBreakSoleAttacker(target, player) : nullptr;
     return ai::CharmedAllyOffLimitsWithBreak(sPlayerbotAIConfig.dungeonRunCharmYield, sameGroup, hasCharmer,
         charmerIsPlayer, breakBelowPct, UnitHealthPct(ally), DamageDealerRole(player), sole == player);
 }
@@ -483,23 +477,15 @@ Player* AttackersValue::CharmedAllyDamageBreakSoleAttacker(Unit* target, Player*
     Player* ally = dynamic_cast<Player*>(target);
     if (!ally || ally == player)
         return nullptr;
-    Group* group = player->GetGroup();
-    if (!group || ally->GetGroup() != group)
-        return nullptr;
-    ObjectGuid const memberGuid = ally->GetGUID();
     ObjectGuid const charmer = ally->GetCharmerGUID();
-    if (charmer.IsEmpty() || charmer.IsPlayer() || CharmerAuraBreakBelowPct(ally) == 0)
-    {
-        CharmedAllyPickBooks().erase(memberGuid);
+    if (charmer.IsEmpty() || charmer.IsPlayer())
         return nullptr;
-    }
+    Group* group = player->GetGroup();
+    if (!group || ally->GetGroup() != group || CharmerAuraBreakBelowPct(ally) == 0)
+        return nullptr;
 
-    ai::CharmedAllyPickKey key;
-    key.memberLo = memberGuid.GetRawValue(0);
-    key.memberHi = memberGuid.GetRawValue(1);
-    key.charmStartLo = charmer.GetRawValue(0);
-    key.charmStartHi = charmer.GetRawValue(1);
-
+    // No shared state: the pick is a pure function of the group (ai::CharmedAllySoleAttackerIndex), so every bot,
+    // on every map thread and every tick, reads the same member.
     constexpr std::size_t kMaxCandidates = 64;
     ai::CharmedAllyAttackerCandidate candidates[kMaxCandidates];
     Player* members[kMaxCandidates] = {};
@@ -519,24 +505,16 @@ Player* AttackersValue::CharmedAllyDamageBreakSoleAttacker(Unit* target, Player*
         candidate.charmed = !member->GetCharmerGUID().IsEmpty();
         candidate.wandUser = WieldsWand(member);
         candidate.melee = candidate.bot && memberAi->IsMelee(member);
-        candidate.warrior = member->GetClass() == CLASS_WARRIOR;
-        candidate.rogueOrHunterMelee = member->GetClass() == CLASS_ROGUE || member->GetClass() == CLASS_HUNTER;
+        candidate.hunter = member->GetClass() == CLASS_HUNTER;
+        candidate.rogue = member->GetClass() == CLASS_ROGUE;
         candidate.guidLo = member->GetGUID().GetRawValue(0);
         candidate.guidHi = member->GetGUID().GetRawValue(1);
         members[count] = member;
         ++count;
     }
-    ai::CharmedAllyPickBook& book = CharmedAllyPickBooks()[memberGuid];
-    std::uint64_t keptLo = 0;
-    std::uint64_t keptHi = 0;
-    book.KeptPick(key, keptLo, keptHi);
-    int const best = ai::CharmedAllySoleAttackerIndex(candidates, count, keptLo, keptHi);
+    int const best = ai::CharmedAllySoleAttackerIndex(candidates, count);
     if (best < 0)
-    {
-        book.Clear();
         return nullptr;
-    }
-    book.Remember(key, candidates[best].guidLo, candidates[best].guidHi);
     return members[best];
 }
 
@@ -550,7 +528,9 @@ bool AttackersValue::CharmedAllyDamageBreakOpen(Unit* target, Player* player)
     Group* group = player->GetGroup();
     bool const sameGroup = group && ally->GetGroup() == group;
     ObjectGuid const charmer = ally->GetCharmerGUID();
-    std::uint32_t const breakBelowPct = CharmerAuraBreakBelowPct(ally);
+    std::uint32_t const breakBelowPct = !charmer.IsEmpty() && !charmer.IsPlayer() ? CharmerAuraBreakBelowPct(ally) : 0;
+    if (!ai::CharmedAllyIsPossessedMember(sameGroup, !charmer.IsEmpty(), charmer.IsPlayer(), breakBelowPct))
+        return false;
     Player* const sole = CharmedAllyDamageBreakSoleAttacker(target, player);
     return ai::CharmedAllyMayAttackWithBreak(sameGroup, !charmer.IsEmpty(), charmer.IsPlayer(),
         DamageDealerRole(player), sole == player, breakBelowPct, UnitHealthPct(ally));

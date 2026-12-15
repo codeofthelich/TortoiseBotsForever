@@ -34,8 +34,9 @@ fire no rule until their rows land.
   (`AiPlayerbot.DungeonRunCharmYield`). A member possessed by a damage-breaking possess (Baroness Anastari's Possess)
   is the exception: damage dealers hit it with direct single-target damage only (no area damage, crowd control,
   interrupts, damage-over-time, channels or big finishers); below 40 % health only one damage dealer attacks it —
-  the same pick for the whole charm: a wand user, else a warrior, else other non-rogue melee, else rogue/hunter
-  melee, never the tank or a healer — and below 30 % everyone stops. With no eligible damage dealer nobody attacks
+  the same pick for every bot, from the group alone: a melee non-rogue (warrior, paladin, shaman), else a wand user,
+  else a hunter, else a rogue, never the tank or a healer — and it only auto-attacks (melee swings, Shoot, Auto
+  Shot), no spell or ability. Below 30 % everyone stops. With no eligible damage dealer nobody attacks
   it below 40 % and the party stays on the boss. Healers stay off it and the tank keeps the boss. Damage-over-time
   procs from allowed hits (Deadly Poison, Deep Wounds, Ignite) can still tick on it. This works whether the setting
   is on or off.

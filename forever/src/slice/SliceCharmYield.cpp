@@ -146,6 +146,18 @@ bool IsSingleTargetDamageAction(PlayerbotAI* ai, Action* action)
         SpellDamageShape(sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE), cast->GetSpellName()));
 }
 
+// Whether an action is only an auto-attack: a melee swing (the melee and attack actions), a wand's Shoot or a hunter's
+// Auto Shot. These are the only actions the sole attacker takes below the sole-attacker line.
+bool IsAutoAttackAction(Action* action)
+{
+    if (!action)
+        return false;
+    if (dynamic_cast<AttackAction*>(action) != nullptr || dynamic_cast<CastShootAction*>(action) != nullptr)
+        return true;
+    CastSpellAction* const cast = dynamic_cast<CastSpellAction*>(action);
+    return cast && cast->GetSpellName() == "auto shot";
+}
+
 // The creature-charmed members of the bot's group, read once per AI update: the hold multiplier asks for every action
 // the engine weighs, and the roster cannot change inside one update. The charmer GUID stays the cheap filter; only
 // charmed members pay the small damage-break aura table lookup.
@@ -187,14 +199,9 @@ const CharmedAllyCache& CharmedAllies(PlayerbotAI* ai, Player* bot)
         // A player charmer is the core's business (it installs its own AI); only a creature's charm leaves the bot's
         // own AI running beside the charmer's control.
         if (charmer.IsEmpty() || charmer.IsPlayer())
-        {
-            AttackersValue::CharmedAllyDamageBreakSoleAttacker(member, bot);
             continue;
-        }
         std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
             [member](std::uint32_t spellId) { return member->HasAura(spellId); });
-        if (!breakBelowPct)
-            AttackersValue::CharmedAllyDamageBreakSoleAttacker(member, bot);
         t_charmedAllies.members[t_charmedAllies.count] = member;
         t_charmedAllies.breakBelowPct[t_charmedAllies.count] = breakBelowPct;
         t_charmedAllies.soleAttacker[t_charmedAllies.count] = breakBelowPct != 0 &&
@@ -247,7 +254,10 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
                 bool const damageDealer = !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
                 damageBreakAttackAllowed = CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
                     charmed.soleAttacker[i], breakBelowPct, healthPct);
-                singleTargetDamage = IsSingleTargetDamageAction(ai, action);
+                // Below the sole-attacker line the one attacker only auto-attacks: no spell, no ability.
+                singleTargetDamage = CharmedAllyDamageActionShapeAllowed(IsAutoAttackAction(action),
+                    IsSingleTargetDamageAction(ai, action),
+                    healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct));
             }
             return CharmedAllyAimedActionVeto(keyOn, breakBelowPct != 0, healingBuffOrProtect, harmful,
                 singleTargetDamage, damageBreakAttackAllowed);
