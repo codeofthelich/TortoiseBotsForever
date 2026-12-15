@@ -1260,8 +1260,6 @@ struct Run
   standArrivalOwed: bool
   standArrivalMs: std::uint32_t
   standArrivalSendDue: bool
-  standRefusedIdx: std::size_t
-  wipeReturnSettleIdx: std::size_t
   wipeUpMs: std::uint32_t
   wipeClockResetDue: bool
   otherPartWaitOn: bool
