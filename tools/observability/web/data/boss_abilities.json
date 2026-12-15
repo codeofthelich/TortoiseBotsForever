@@ -689,6 +689,19 @@
         250631,
         256097
       ]
+    },
+    {
+      "key": "kroldok_stronghold",
+      "mapId": 3039,
+      "name": "Krol'dok Stronghold",
+      "bosses": [
+        258966,
+        258972,
+        259281,
+        258964,
+        264773,
+        258968
+      ]
     }
   ],
   "bosses": {
@@ -41952,6 +41965,509 @@
       "aliases": [],
       "notes": [
         "Bjork has no SmartAI casts at the pin: a melee elite who patrols a 906 yd loop (path 213002940 / about 6 min a round). The boss step waits up to 300 s for him."
+      ]
+    },
+    "258966": {
+      "entry": 258966,
+      "name": "Slavecrusher Grox",
+      "map": "kroldok_stronghold",
+      "order": 398,
+      "abilities": [
+        {
+          "sid": 11428,
+          "name": "Knockdown",
+          "castMs": 0,
+          "a": 8000,
+          "b": 30000,
+          "c": 35000,
+          "phase": "",
+          "target": "victim",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 21049,
+          "name": "Bloodlust",
+          "castMs": 0,
+          "a": 15000,
+          "b": 45000,
+          "c": 50000,
+          "phase": "",
+          "target": "self",
+          "aura": false,
+          "self": true,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        }
+      ],
+      "phases": [],
+      "adds": [],
+      "aliases": [],
+      "notes": [
+        "Knockdown on the tank and Bloodlust on himself; all timers are INFERRED (no sniff; the live casts show each spell once or twice a pull)."
+      ]
+    },
+    "258972": {
+      "entry": 258972,
+      "name": "Twilight Commander Zarmok",
+      "map": "kroldok_stronghold",
+      "order": 399,
+      "abilities": [
+        {
+          "sid": 12057,
+          "name": "Strike",
+          "castMs": 0,
+          "a": 6000,
+          "b": 30000,
+          "c": 35000,
+          "phase": "",
+          "target": "victim",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 1280011,
+          "name": "Rending Whirl",
+          "castMs": 0,
+          "a": 15000,
+          "b": 35000,
+          "c": 40000,
+          "phase": "",
+          "target": "aoe",
+          "aura": true,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 8599,
+          "name": "Enrage",
+          "castMs": 0,
+          "a": 0,
+          "b": 0,
+          "c": 0,
+          "phase": "below",
+          "target": "self",
+          "aura": false,
+          "self": true,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        }
+      ],
+      "phases": [
+        {
+          "name": "below",
+          "order": 1,
+          "rule": {
+            "kind": "hp",
+            "hp": 30
+          }
+        }
+      ],
+      "adds": [],
+      "aliases": [],
+      "notes": [
+        "Strike on the tank and a bleed around him; he enrages at 30 percent (a health threshold that is INFERRED, like the timers)."
+      ]
+    },
+    "259281": {
+      "entry": 259281,
+      "name": "War Handler Ashka",
+      "map": "kroldok_stronghold",
+      "order": 400,
+      "abilities": [
+        {
+          "sid": 12057,
+          "name": "Strike",
+          "castMs": 0,
+          "a": 4000,
+          "b": 14000,
+          "c": 16000,
+          "phase": "",
+          "target": "victim",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 9128,
+          "name": "Battle Shout",
+          "castMs": 0,
+          "a": 1000,
+          "b": 60000,
+          "c": 60000,
+          "phase": "",
+          "target": "self",
+          "aura": false,
+          "self": true,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 1282076,
+          "name": "Command: Kill!",
+          "castMs": 0,
+          "a": 12000,
+          "b": 25000,
+          "c": 30000,
+          "phase": "",
+          "target": "random",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "script",
+          "okNeeds": {},
+          "radius": null
+        }
+      ],
+      "phases": [],
+      "adds": [
+        {
+          "entry": 259283,
+          "name": "Snarlfang",
+          "role": "linked",
+          "priority": 0
+        },
+        {
+          "entry": 259285,
+          "name": "Terrorhowl",
+          "role": "linked",
+          "priority": 0
+        }
+      ],
+      "aliases": [],
+      "notes": [
+        "Snarlfang and Terrorhowl fight with her. Command: Kill! is a live dummy: the script sends both wolves at one player; the timers are INFERRED."
+      ]
+    },
+    "258964": {
+      "entry": 258964,
+      "name": "Nar'gurk",
+      "map": "kroldok_stronghold",
+      "order": 401,
+      "abilities": [
+        {
+          "sid": 1280356,
+          "name": "Shadow Bolt Volley",
+          "castMs": 0,
+          "a": 10000,
+          "b": 30000,
+          "c": 35000,
+          "phase": "",
+          "target": "aoe",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 1280259,
+          "name": "Convert",
+          "castMs": 0,
+          "a": 18000,
+          "b": 30000,
+          "c": 35000,
+          "phase": "",
+          "target": "random",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        }
+      ],
+      "phases": [],
+      "adds": [],
+      "aliases": [],
+      "notes": [
+        "Convert charms a random non-tank for a while: the party must not kill the charmed member (the module has no rule for it yet). Timers are INFERRED."
+      ]
+    },
+    "264773": {
+      "entry": 264773,
+      "name": "Bossman Toof",
+      "map": "kroldok_stronghold",
+      "order": 402,
+      "abilities": [
+        {
+          "sid": 16856,
+          "name": "Mortal Strike",
+          "castMs": 0,
+          "a": 5000,
+          "b": 15000,
+          "c": 20000,
+          "phase": "",
+          "target": "victim",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 16244,
+          "name": "Demoralizing Shout",
+          "castMs": 0,
+          "a": 2000,
+          "b": 25000,
+          "c": 30000,
+          "phase": "",
+          "target": "aoe",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        }
+      ],
+      "phases": [],
+      "adds": [
+        {
+          "entry": 257888,
+          "name": "Krol'dok Shaman",
+          "role": "linked",
+          "priority": 0
+        }
+      ],
+      "aliases": [],
+      "notes": [
+        "Bossman Toof has no encounter of his own: he guards the way to Mugg, and the five Krol'dok Shamans who stand with him join the fight."
+      ]
+    },
+    "258968": {
+      "entry": 258968,
+      "name": "Overlord Mugg",
+      "map": "kroldok_stronghold",
+      "order": 403,
+      "abilities": [
+        {
+          "sid": 1282393,
+          "name": "Set of Maces",
+          "castMs": 0,
+          "a": 0,
+          "b": 0,
+          "c": 0,
+          "phase": "",
+          "target": "self",
+          "aura": false,
+          "self": true,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "script",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 1282394,
+          "name": "Set of Mauls",
+          "castMs": 0,
+          "a": 0,
+          "b": 0,
+          "c": 0,
+          "phase": "fury",
+          "target": "self",
+          "aura": false,
+          "self": true,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 1282386,
+          "name": "Mugg's Fury",
+          "castMs": 0,
+          "a": 0,
+          "b": 0,
+          "c": 0,
+          "phase": "fury",
+          "target": "self",
+          "aura": false,
+          "self": true,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 1284435,
+          "name": "Enrage",
+          "castMs": 0,
+          "a": 0,
+          "b": 0,
+          "c": 0,
+          "phase": "fury",
+          "target": "self",
+          "aura": false,
+          "self": true,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        },
+        {
+          "sid": 1282397,
+          "name": "Crushing Slam",
+          "castMs": 0,
+          "a": 10000,
+          "b": 15000,
+          "c": 18000,
+          "phase": "",
+          "target": "aoe",
+          "aura": false,
+          "self": false,
+          "mark": false,
+          "ground": false,
+          "cone": false,
+          "tail": false,
+          "int": false,
+          "summon": 0,
+          "hp": 0,
+          "ok": "",
+          "okNeeds": {},
+          "radius": null
+        }
+      ],
+      "phases": [
+        {
+          "name": "fury",
+          "order": 1,
+          "rule": {
+            "kind": "hp",
+            "hp": 50
+          }
+        }
+      ],
+      "adds": [
+        {
+          "entry": 257885,
+          "name": "Krol'dok Centurion",
+          "role": "linked",
+          "priority": 0
+        }
+      ],
+      "aliases": [],
+      "notes": [
+        "He fights with the set of maces, leaps every 15-18 s (Crushing Slam at the landing point) and at 50 percent takes up the mauls (Mugg's Fury, Enrage). The two Krol'dok Centurions who stand with him join the fight. Timers are INFERRED."
       ]
     }
   },
