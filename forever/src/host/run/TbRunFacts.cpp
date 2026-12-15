@@ -422,6 +422,7 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f, bo
     f.rescueReadX = x;
     f.rescueReadY = y;
     f.rescueReadZ = z;
+    f.rescueReadGate = loneTrashGate;
 }
 
 // The flee chase's pack read (Run::fleeScanWanted): the living, not friendly creatures within kFleeScanYd of the
@@ -614,11 +615,13 @@ fx::Config ReadConfig()
     c.linkedDeath = sPlayerbotAIConfig.dungeonRunLinkedDeath;
     c.fightForward = sPlayerbotAIConfig.dungeonRunFightForward;
     c.lightRest = sPlayerbotAIConfig.dungeonRunLightRest;
+    c.restCapExtend = sConfigMgr->GetBoolDefault("TortoiseBots.Run.RestCapExtend", true);
     c.reviveRouteReturn = sPlayerbotAIConfig.dungeonRunReviveRouteReturn;
     c.routeReturnStallSec = sPlayerbotAIConfig.dungeonRunRouteReturnStallSec;
     c.routeReturnFarYd = sPlayerbotAIConfig.dungeonRunRouteReturnFarYd;
     c.moveReachYd = sPlayerbotAIConfig.reactDistance;
     c.followYd = sPlayerbotAIConfig.raidFollowDistance;
+    c.questSteps = sConfigMgr->GetBoolDefault("TortoiseBots.Run.QuestSteps", true);
     c.routeReturnFightCeilingSec = sPlayerbotAIConfig.dungeonRunRouteReturnFightCeilingSec;
     c.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     c.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
@@ -2981,7 +2984,7 @@ public:
         Group* group = lead->GetGroup();
         if (!group)
             return false;
-        if (step.kind != ai::PlanStepKind::Ritual)
+        if (step.kind != ai::PlanStepKind::Ritual && step.kind != ai::PlanStepKind::Quest)
         {
             out.inputs.push_back(step.kind == ai::PlanStepKind::Open || step.kind == ai::PlanStepKind::UseOn ? step.item : step.entry);
             if (step.param) out.inputs.push_back(step.param);
@@ -3007,6 +3010,12 @@ public:
                     b.fact.held.push_back(item);
             b.hasStepItem = step.item && bot->HasItemCount(step.item);
             b.hasEntryItem = step.kind == ai::PlanStepKind::UseItem && bot->HasItemCount(step.entry);
+            b.hostBot = h3::IsHostBot(bot);
+            if (step.kind == ai::PlanStepKind::Quest)
+            {
+                b.questStatus = uint32(bot->GetQuestStatus(step.item));
+                b.itemCount = step.vendorItem ? bot->GetItemCount(step.vendorItem, false) : 0;
+            }
             if (tasks::Busy(_c.rec->leader, guid))
                 out.busyKeys.push_back(b.fact.guid);
             out.bags.push_back(b);
@@ -3393,6 +3402,59 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // after the read; #942): units, residue and patrollers of another formation are dropped, the pack's formations are
     // kept for the step. Every other row is left as read.
     DungeonRun::ScopeStandPullFacts(rec.run, f);
+    // The rest cap extension (TortoiseBots.Run.RestCapExtend): on a full-flag rest row within a window of its cap
+    // (TortoiseBots.Run.RestCapSec) or past it, one grid scan for the living hostiles near the party. One holding the lead
+    // bot or a living member within its own aggro reach keeps the old cap and pause; a clear read lets a still-rising rest
+    // wait on. Not read (no key, no full rest row, a rest far from its cap): the policy never extends on an unread party.
+    ai::PlanStep const* const restStep = DungeonRun::Current(rec.run);
+    if (f.restCapExtend && c.lead->IsAlive() && rec.run.phase == DungeonRun::Phase::Rest && restStep &&
+        restStep->kind == ai::PlanStepKind::Rest && (restStep->flags & ai::kPlanFlagRestFull) &&
+        rec.run.restRowMs + DungeonRun::kRestCapExtendWindowMs >= DungeonRun::Tuning().restCapMs)
+    {
+        // The party's own spread (a member may stand a walk behind) plus one aggro reach, around the lead bot and
+        // around every living member that stands farther out than the spread the lead bot's scan already covers
+        // (kSeeYd + 30 within kSeeYd of it): a member beyond it is scanned at its own spot, so no member is left unscanned.
+        float const restScanYd = DungeonRun::kSeeYd + 30.0f;
+        float const restCoveredYd = restScanYd - DungeonRun::kSeeYd;
+        std::list<Unit*> around;
+        auto scanAround = [&](WorldObject const* centre)
+        {
+            Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(centre, c.lead, restScanYd);
+            Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);
+            ++c.R().gridScans;
+            Cell::VisitAllObjects(centre, searcher, restScanYd);
+        };
+        scanAround(c.lead);
+        for (Player* bot : c.bots)
+            if (bot != c.lead && bot->GetDistance(c.lead) > restCoveredYd)
+                scanAround(bot);
+        f.restHostileRead = true;
+        for (Unit* unit : around)
+        {
+            if (!unit->IsCreature() || !unit->IsAlive() || !unit->GetOwnerGUID().IsEmpty() || !c.lead->IsHostileTo(unit))
+                continue;
+            Creature* const creature = static_cast<Creature*>(unit);
+            auto const holds = [creature](Player* bot)
+            {
+                float const aggroReach = creature->GetAttackDistance(bot);
+                return fx::Dist3(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ(),
+                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()) <= aggroReach;
+            };
+            if (holds(c.lead))
+            {
+                f.restHostileNear = true;
+                break;
+            }
+            for (Player* bot : c.bots)
+                if (bot != c.lead && holds(bot))
+                {
+                    f.restHostileNear = true;
+                    break;
+                }
+            if (f.restHostileNear)
+                break;
+        }
+    }
     // The rescue's own point read, only while the run asks for it (one grid scan per request, never per tick). An approach skip
     // whose point is in sight by now is dropped by the policy before any read (StrandedTeleportTick) only until it is approved:
     // once its members are moving the skip goes on, and the lead bot's own send is judged on this read, so it is serviced then.

@@ -45,6 +45,8 @@ enum class Verb : uint8_t
     LootMethod,     // S9 (O9): lootmethod <ffa|group|rr|master|nbg> [threshold]
     Use,            // S9 (O9): use <item> <bot>: parsed, refused `unsupported` by the executor (the item-use path is not ported)
     Gossip,         // WC: gossip <npc entry> <bot> <option>: the plan's own gossip step (TbRunTasks, GossipOrder)
+    Buy,            // quest step: buy <vendor entry> <bot> <item> <count>: the run's own quest row buys its turn-in items
+    Quest,          // quest step: quest <npc entry> <bot> <questId>: accept and turn in the run's own quest row
     Rescue,         // rescue from <x> <y> <z> to <x> <y> <z>: the stranded lead bot's own teleport (the run's, never a `cmd`)
     Bring,          // bring <bot>: the run's own teleport of one member to the lead bot (the route return, never a `cmd`)
     Ritual,         // ritual <object> <bot1> <bot2> ... (run-owned aggregate task)
@@ -344,13 +346,14 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             out.family = DungeonRun::CcFamilyTokenNorm(args[3]);
         return true;
     }
-    // S9 (O9): the four task verbs have a grammar and an executor (TbRunTasks); `use` is parsed and then refused by the executor with its own reason.
-    if (verb == "loot" || verb == "open" || verb == "lootmethod" || verb == "use" || verb == "gossip")
+    // S9 (O9): the task verbs have a grammar and an executor (TbRunTasks); `use` is parsed and then refused by the executor with its own reason.
+    // `buy` and `quest` are the run's own quest step's orders and are refused for a `.tb cmd` by the executor.
+    if (verb == "loot" || verb == "open" || verb == "lootmethod" || verb == "use" || verb == "gossip" || verb == "buy" || verb == "quest")
     {
         if (!tasks::ParseTaskOrder(verb, args, out.task, code, message))
             return false;
         out.verb = verb == "loot" ? Verb::Loot : verb == "open" ? Verb::Open : verb == "lootmethod" ? Verb::LootMethod
-                 : verb == "gossip" ? Verb::Gossip : Verb::Use;
+                 : verb == "gossip" ? Verb::Gossip : verb == "buy" ? Verb::Buy : verb == "quest" ? Verb::Quest : Verb::Use;
         out.bot = out.task.bot;
         return true;
     }
