@@ -49,9 +49,11 @@
 #include "WorldSession.h"
 
 #include "TbBotMgr.h"
+#include "host/TbHostTown.h"
 #include "host/TbItemCast.h"
 #include "host/TbLootActionHelpers.h"
 #include "host/TbLootRollHelpers.h"
+#include "host/TbQuestHelpers.h"
 #include "host/TbUnitHelpers.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAI.h"
@@ -83,6 +85,7 @@ struct Task
     ObjectGuid target;
     TaskRec rec;
     uint32 entry = 0;               // the target's entry (for the events and the texts)
+    uint32 count = 0;               // Buy: how many to buy
     uint32 spellId = 0;             // Use: the item's on-use spell, so only its own cast counts as the act
     uint64 failureSerial = 0;       // Use: the bot's failed-cast serial when the cast started (an older failure is not this cast's)
     bool castBroken = false;        // Use: the core reported this cast broken
@@ -353,6 +356,7 @@ void Finish(ObjectGuid owner, RunTasks& rt, Task const& task, bool ok, std::stri
     if (task.ownerKind == OwnerKind::Run)
         if (RunRec* rec = Find(owner))
             NoteTaskEvent(*rec, nowMs, task.rec.kind == Kind::Gossip ? "gossip" : task.rec.kind == Kind::Use ? "use"
+                    : task.rec.kind == Kind::Buy ? "buy" : task.rec.kind == Kind::Quest ? "quest"
                     : task.rec.lootLike ? "loot" : "open",
                 int32(task.entry), (ok ? "done: " : "failed: ") + text);
 }
@@ -380,6 +384,15 @@ ActResult Started()
 {
     ActResult r;
     r.how = ActStart::Started;
+    return r;
+}
+
+// The act is over inside this call (a purchase, a quest hand-in): the payload is the answer's text.
+ActResult ActDone(std::string payload)
+{
+    ActResult r;
+    r.how = ActStart::Done;
+    r.payload = std::move(payload);
     return r;
 }
 
@@ -608,6 +621,184 @@ ActResult BeginGossipAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc
     ActResult r;
     r.how = ActStart::Started;      // the core runs the choice inside the select handler: the act is over at the next look
     return r;
+}
+
+// The vendor's slot carrying `item`, from the vendor's own list (the row names the item; the slot is the core's).
+bool VendorSlotOf(Creature* vendor, uint32_t item, uint32_t& slot)
+{
+    VendorItemData const* items = vendor ? vendor->GetVendorItems() : nullptr;
+    if (!items)
+        return false;
+    for (uint32_t i = 0; i < items->GetItemCount(); ++i)
+    {
+        VendorItem const* vItem = items->GetItem(i);
+        if (vItem && vItem->item == item)
+        {
+            slot = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The restock line of an out-of-stock vendor item: its own incrtime, so the pause says how long the row would have to wait.
+std::string VendorRestockText(Creature* vendor, uint32_t item)
+{
+    uint32_t slot = 0;
+    VendorItemData const* items = vendor ? vendor->GetVendorItems() : nullptr;
+    if (!items || !VendorSlotOf(vendor, item, slot) || !items->GetItem(slot))
+        return std::string();
+    VendorItem const* vItem = items->GetItem(slot);
+    return vItem->incrtime ? " (" + std::to_string(vItem->incrtime) + " s per restock)" : std::string();
+}
+
+// buy: the run's own quest step walks the bot to the vendor and buys what one turn-in needs. The purchase is the act: the
+// vendor's stock is read from its own list, sold out is a resendable answer (the row waits for the restock), and the bags
+// are the proof (the core's return value is "the row has a limited stock", not "the purchase went through").
+ActResult BeginBuyAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
+{
+    if (!npc || !npc->IsAlive())
+        return ActFailed(GossipOrder::kCodeNoNpc, "The vendor is gone or dead.");
+    if (!npc->IsWithinDistInMap(bot, INTERACTION_DISTANCE))
+        return ActFailed(RC::kCodeUnreachable, "The bot is not within the vendor's interaction range.", ActStart::Retry);
+    if (!tbhost::town::NpcIfCanInteract(bot, npc->GetGUID(), UNIT_NPC_FLAG_VENDOR))
+        return ActFailed(GossipOrder::kCodeNpcBusy, "The bot cannot trade with that NPC (not a vendor, hostile, or busy).");
+    uint32_t slot = 0;
+    if (!VendorSlotOf(npc, task.rec.itemId, slot))
+        return ActFailed("not-sold", "The vendor does not sell item " + std::to_string(task.rec.itemId) + ".");
+    if (bot->IsMounted())
+        ai->Unmount();
+    uint32_t const before = bot->GetItemCount(task.rec.itemId, false);
+    uint32_t bought = 0;
+    while (bought < task.count)
+    {
+        VendorItemData const* items = npc->GetVendorItems();
+        VendorItem const* vItem = items && slot < items->GetItemCount() ? items->GetItem(slot) : nullptr;
+        if (!vItem || vItem->item != task.rec.itemId)
+            break;
+        if (vItem->maxcount != 0 && npc->GetVendorItemCurrentCount(vItem) < 1)
+        {
+            std::string const restock = VendorRestockText(npc, task.rec.itemId);
+            // A partial purchase is kept (the bags hold it); the order asks only for the rest on the next try.
+            if (bought)
+                return ActFailed("out-of-stock", "The vendor sold " + std::to_string(bought) + " of the " + std::to_string(task.count) +
+                    " " + std::to_string(task.rec.itemId) + " asked for and has no more in stock right now" + restock +
+                    "; the rest waits for a restock.", ActStart::Failed);
+            return ActFailed("out-of-stock", "The vendor has no " + std::to_string(task.rec.itemId) + " in stock right now" +
+                restock + "; waiting for a restock.", ActStart::Retry);
+        }
+        std::string why;
+        if (!tbhost::town::BuyItemFromVendorSlot(bot, npc, slot, task.rec.itemId, 1, &why))
+        {
+            if (why == "sold-out")
+                return ActFailed("out-of-stock", "The vendor has no " + std::to_string(task.rec.itemId) + " in stock right now" +
+                    VendorRestockText(npc, task.rec.itemId) + "; waiting for a restock.", bought ? ActStart::Failed : ActStart::Retry);
+            return ActFailed(RC::kCodeFailed, "The vendor refused the purchase of item " + std::to_string(task.rec.itemId) +
+                " (" + (why.empty() ? std::string("no answer") : why) + ")" +
+                (why == "buy-failed" ? ": the bot may lack the money or the bag room" : std::string()) + ".");
+        }
+        ++bought;
+    }
+    uint32_t const after = bot->GetItemCount(task.rec.itemId, false);
+    if (after <= before && task.count)
+        return ActFailed(RC::kCodeFailed, "The purchase left no " + std::to_string(task.rec.itemId) + " in the bot's bags (the core refused it).");
+    return ActDone("bought " + std::to_string(bought) + " x " + std::to_string(task.rec.itemId) + " (carrying " + std::to_string(after) + ")");
+}
+
+// quest: accept the row's quest from its NPC when the bot has not taken it, then turn it in, and read the result back: the
+// ACK is the core's own quest log (rewarded, or gone for a repeatable quest) and every required item the objective names,
+// never the first reply. A quest that cannot be taken or is not ready is an answer, not a silent success.
+ActResult BeginQuestAct(Task& task, Player* bot, PlayerbotAI* ai, Creature* npc)
+{
+    uint32_t const questId = task.rec.itemId;
+    if (!npc || !npc->IsAlive())
+        return ActFailed(GossipOrder::kCodeNoNpc, "The quest giver is gone or dead.");
+    if (!npc->IsWithinDistInMap(bot, INTERACTION_DISTANCE))
+        return ActFailed(RC::kCodeUnreachable, "The bot is not within the quest giver's interaction range.", ActStart::Retry);
+    if (!tbhost::town::NpcIfCanInteract(bot, npc->GetGUID(), UNIT_NPC_FLAG_QUESTGIVER))
+        return ActFailed(GossipOrder::kCodeNpcBusy, "The bot cannot interact with that NPC (not a quest giver, hostile, or busy).");
+    Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+    if (!quest)
+        return ActFailed("bad-quest", "No quest " + std::to_string(questId) + " exists on this server.");
+    if (bot->IsMounted())
+        ai->Unmount();
+    bot->SetFacingToObject(npc);
+    QuestStatus status = bot->GetQuestStatus(questId);
+    if (status == QUEST_STATUS_REWARDED)
+        return ActFailed("already-rewarded", "Quest " + std::to_string(questId) + " is rewarded already for " + task.botName + ".");
+    // The core's normal turn-in path requires the NPC's quest-involved relation (the creature that ends this quest)
+    // unless the quest auto-completes. The bot both takes and hands the quest in at this one NPC, so a row pointing at a
+    // giver that cannot finish it refuses here, before the accept, instead of doing half the errand.
+    if (!quest->HasFlag(QUEST_FLAGS_AUTO_COMPLETE) && !npc->hasInvolvedQuest(questId))
+        return ActFailed("not-ender", "The NPC does not end quest " + std::to_string(questId) +
+            " (it is not the quest's turn-in NPC).");
+    bool accepted = false;
+    if (status == QUEST_STATUS_NONE)
+    {
+        if (!npc->hasQuest(questId))
+            return ActFailed("not-offered", "The NPC does not offer quest " + std::to_string(questId) + ".");
+        if (!bot->CanTakeQuest(quest, false))
+            return ActFailed("cannot-take", "The bot cannot take quest " + std::to_string(questId) +
+                " (its prerequisites, level, class or a rewarded copy).");
+        if (!tbhost::quest::AcceptDirect(bot, quest, npc))
+            return ActFailed("accept-failed", "The core refused to give quest " + std::to_string(questId) + " to " + task.botName + ".");
+        status = bot->GetQuestStatus(questId);
+        accepted = status != QUEST_STATUS_NONE;
+        if (!accepted)
+            return ActFailed("accept-failed", "Quest " + std::to_string(questId) + " is still not in " + task.botName + "'s log after the accept.");
+    }
+    if (!bot->CanRewardQuest(quest, false))
+    {
+        std::string needs;
+        for (auto const& item : tbhost::quest::RequiredItems(quest))
+        {
+            if (!needs.empty())
+                needs += ", ";
+            needs += std::to_string(item.second) + " x item " + std::to_string(item.first) + " (carrying " +
+                std::to_string(bot->GetItemCount(item.first, false)) + ")";
+        }
+        return ActFailed("not-ready", "Quest " + std::to_string(questId) + " is not ready to turn in" +
+            (needs.empty() ? std::string(" (its objectives are not complete)") : ": it needs " + needs) + ".");
+    }
+    // The bag room the hand-in needs, checked before the quest is completed and for the chosen choice AND every fixed
+    // reward together (the core's RewardQuest stores the fixed items one by one and skips any it cannot store, so a
+    // check per reward would let two rewards each pass against the same last free slot). No choice fits: refused.
+    uint32_t choice = 0;
+    if (quest->GetRewChoiceItemsCount() > 0)
+    {
+        bool hasItemChoice = false;
+        bool found = false;
+        for (uint32_t i = 0; i < quest->GetRewChoiceItemsCount(); ++i)
+        {
+            if (quest->RewardChoiceItemType[i] != LootItemType::Item)
+                continue;
+            hasItemChoice = true;
+            if (tbhost::quest::CanStoreReward(bot, quest, i, false))
+            {
+                choice = i;
+                found = true;
+                break;
+            }
+        }
+        if (!hasItemChoice)
+            return ActFailed("currency-reward", "Quest " + std::to_string(questId) +
+                " only offers non-item reward choices (skipped instead of handing out as an item).");
+        if (!found)
+            return ActFailed("bags-full", "The bot cannot store any of quest " + std::to_string(questId) +
+                "'s reward choices (a full bag or a unique-item limit).");
+    }
+    else if (!tbhost::quest::CanStoreReward(bot, quest, 0, false))
+        return ActFailed("bags-full", "The bot cannot store quest " + std::to_string(questId) +
+            "'s reward (a full bag or a unique-item limit).");
+    if (!tbhost::quest::RewardDirect(bot, quest, choice, npc, true))
+        return ActFailed("currency-reward", "Quest " + std::to_string(questId) +
+            "'s reward choice is not an item reward (skipped instead of handing out as an item).");
+    QuestStatus const after = bot->GetQuestStatus(questId);
+    bool const rewarded = after == QUEST_STATUS_REWARDED || (quest->IsRepeatable() && after == QUEST_STATUS_NONE);
+    if (!rewarded)
+        return ActFailed("reward-failed", "The core did not reward quest " + std::to_string(questId) + " for " + task.botName +
+            " (its status is still " + std::to_string(uint32(after)) + ").");
+    return ActDone("rewarded quest " + std::to_string(questId) + (accepted ? " (accepted and turned in)" : " (turned in)"));
 }
 
 // Before each start the bot stands still: it stopped at its stand already (the stay position is the stand), a bot still on the last yards is stopped and the
@@ -1086,6 +1277,20 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
                 else
                     result = ActFailed(GossipOrder::kCodeNoNpc, "The NPC is gone.");
             }
+            else if (task.rec.kind == Kind::Buy)
+            {
+                if (target.npc)
+                    result = BeginBuyAct(task, bot, ai, target.npc);
+                else
+                    result = ActFailed(GossipOrder::kCodeNoNpc, "The vendor is gone.");
+            }
+            else if (task.rec.kind == Kind::Quest)
+            {
+                if (target.npc)
+                    result = BeginQuestAct(task, bot, ai, target.npc);
+                else
+                    result = ActFailed(GossipOrder::kCodeNoNpc, "The quest giver is gone.");
+            }
             else if (task.rec.kind == Kind::Use)
                 result = BeginItemUseAct(task, bot, ai);
             else if (task.rec.lootLike)
@@ -1168,6 +1373,11 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
 {
     bool const isLoot = order.verb == Verb::Loot;
     bool const isGossip = order.verb == Verb::Gossip;
+    bool const isBuy = order.verb == Verb::Buy;
+    bool const isQuest = order.verb == Verb::Quest;
+    bool const isNpc = isGossip || isBuy || isQuest;
+    if ((isBuy || isQuest) && ownerKind != OwnerKind::Run)
+        return Refuse("unsupported", "buy and quest orders are the run's own quest step, not a `.tb cmd` order.");
     Player* bot = nullptr;
     for (Player* candidate : bots)
         if (candidate && StringEqualI(candidate->GetName(), order.bot))
@@ -1188,6 +1398,20 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
         return Refuse(RC::kCodeInCombat, NameOf(bot) + " is in combat.");
     if (ownerKind == OwnerKind::Run && bot != lead && h3::CommanderGuid(bot->GetGUID()) != owner)
         return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`).");
+    if (isBuy || isQuest)
+    {
+        // Only the run's own quest row may be served: the vendor, item and NPC the order names are the row's, so a stray
+        // order cannot make a bot buy or hand in anything the plan did not choose.
+        PlanStep const* step = runRec ? DungeonRun::RunQuestStepOf(&runRec->run) : nullptr;
+        if (!step)
+            return Refuse("not-allowed", "buy and quest orders are the run's own quest step, and no quest step is current.");
+        if (isBuy && (step->vendor != order.spec.entry || step->vendorItem != order.itemId))
+            return Refuse("not-allowed", "The run's quest step does not buy item " + std::to_string(order.itemId) + " from entry " +
+                std::to_string(order.spec.entry) + ".");
+        if (isQuest && (step->entry != order.spec.entry || step->item != order.itemId))
+            return Refuse("not-allowed", "The run's quest step does not hand in quest " + std::to_string(order.itemId) + " at entry " +
+                std::to_string(order.spec.entry) + ".");
+    }
 
     // A use with no target is the run's use_item step: the item is cast from the carrier's bags, no walk and no object.
     bool const itemUse = order.verb == Verb::Use && resolvedTarget.IsEmpty() && order.spec.guid == 0 && !order.spec.ByEntry();
@@ -1218,12 +1442,12 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
                 float const pz = order.spec.hasPoint ? order.spec.point.z : bot->GetPositionZ();
                 if (!RC::EntryPointInReach(bot->GetDistance(px, py, pz), sPlayerbotAIConfig.reactDistance))
                     return Refuse(RC::kCodeTooFar, "That point is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
-                if (isGossip)
+                if (isNpc)
                 {
                     if (!FindNpcByEntry(bot, order.spec.entry, GossipOrder::kSearchYards, guid))
                         return Refuse(GossipOrder::kCodeNoNpc, "No living NPC of entry " + std::to_string(order.spec.entry) +
                             " is within " + std::to_string(int(GossipOrder::kSearchYards)) + " yd of " + NameOf(bot) + "." +
-                            GossipNpcWhereabouts(bot, order.spec.entry));
+                            (isGossip ? GossipNpcWhereabouts(bot, order.spec.entry) : std::string()));
                 }
                 else if (!FindByEntry(bot, order.spec, isLoot, guid, skipKeys))
                     return Refuse(RC::kCodeInvalidTarget, NotFoundText(order.spec.entry));
@@ -1232,10 +1456,10 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
                 return Refuse(RC::kCodeInvalidTarget, "No corpse or game object with that handle is on the group's map (the handle came from an earlier read and no longer resolves).");
         }
 
-        target = TargetOf(bot, guid, isLoot, isGossip);
+        target = TargetOf(bot, guid, isLoot, isNpc);
         if (!target.object())
         {
-            if (isGossip)
+            if (isNpc)
                 return Refuse(GossipOrder::kCodeNoNpc, "No living NPC with that GUID is on the bot's map.");
             return Refuse(RC::kCodeInvalidTarget, isLoot ? "No corpse or game object with that GUID is on the bot's map." : "No game object with that GUID is on the bot's map.");
         }
@@ -1264,10 +1488,12 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     task.goTarget = target.go != nullptr;
     task.npcTarget = target.npc != nullptr;
     bool const chest = target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_CHEST;
-    bool const lootLike = !isGossip && (isLoot || chest);
-    Kind const kind = itemUse ? Kind::Use : isGossip ? Kind::Gossip : (isLoot ? Kind::Loot : Kind::Open);
-    task.rec = MakeRec(kind, lootLike, target.corpse != nullptr, isLoot ? order.itemId : 0, distance,
+    bool const lootLike = !isNpc && (isLoot || chest);
+    Kind const kind = itemUse ? Kind::Use : isGossip ? Kind::Gossip : isBuy ? Kind::Buy : isQuest ? Kind::Quest
+        : (isLoot ? Kind::Loot : Kind::Open);
+    task.rec = MakeRec(kind, lootLike, target.corpse != nullptr, (isLoot || isBuy || isQuest) ? order.itemId : 0, distance,
         target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_GOOBER && !lootLike);
+    task.count = order.count;
     task.gossip = order.gossip;
     task.startedMs = nowMs;
     rt.byBot[task.bot] = task;

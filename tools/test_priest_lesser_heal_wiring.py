@@ -1,13 +1,13 @@
-"""A priest that knows Heal rank 2+ picks it over Lesser Heal on its own.
+"""A priest that knows any Heal rank picks it over Lesser Heal on its own.
 
 The suppression is a multiplier, not an action gate: it only shapes
-automatic selection while the bot knows Heal rank 2+ (level 22: 2055, 6063,
-6064) and has the mana for the cheapest Heal rank it knows (the heal action
-cuts the rank ladder at the mana on hand before the cast check, on the party
-and self rows alike; a busy Heal does not let Lesser Heal through). Explicit
-`do lesser heal` orders and the below-the-cheapest-rank fallback still use
-Lesser Heal. The wand probe picks the same spell the multiplier would allow
-through a shared helper.
+automatic selection while the bot knows any Heal rank (rank 1 at level 16:
+2054, rank 2+ at level 22: 2055, 6063, 6064) and has the mana for the
+cheapest Heal rank it knows (the heal action cuts the rank ladder at the mana
+on hand before the cast check, on the party and self rows alike; a busy Heal
+does not let Lesser Heal through). Explicit `do lesser heal` orders and the
+below-the-cheapest-rank fallback still use Lesser Heal. The wand probe picks
+the same spell the multiplier would allow through a shared helper.
 
 Run: python3 -m unittest tools/test_priest_lesser_heal_wiring.py
 """
@@ -47,11 +47,12 @@ class PriestLesserHealWiringTest(unittest.TestCase):
     def test_multiplier_prices_the_cheapest_heal_rank(self):
         source = (PRIEST / "PriestMultipliers.cpp").read_text()
         fn = source[source.index("bool ai::PriestShouldSuppressLesserHeal"):source.index("float PriestLesserHealMultiplier")]
-        for rank in ("2055", "6063", "6064"):
+        for rank in ("2054", "2055", "6063", "6064"):
             self.assertIn(rank, source)
-        # The cheap rank is priced even though only rank 2+ arms the suppression: pricing the top rank let Lesser Heal
-        # win the whole band between the cheapest and the top Heal rank (live 5-man: Lesser Heal rank 3 at 75 mana while
-        # Heal rank 1 at 155 was payable).
+        self.assertIn("kHealRanks", source)
+        self.assertNotIn("kHealRank2Plus", source)
+        # The cheap rank is priced: pricing the top rank let Lesser Heal win the whole band between the cheapest and
+        # the top Heal rank (live 5-man: Lesser Heal rank 3 at 75 mana while Heal rank 1 at 155 was payable).
         self.assertIn("CheapestKnownHealRankCost", source)
         self.assertIn("TortoiseBots::spells::FirstRank", source)
         self.assertIn("TortoiseBots::spells::NextRank", source)

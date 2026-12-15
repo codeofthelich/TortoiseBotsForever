@@ -190,6 +190,48 @@ int main()
     }
     std::cout << "  [PASS] a sheer shaft segment cuts the walk\n";
 
+    {
+        // Real spiral stairs on a live navmesh path (SFK 87.5 -> 94.0 over a tight
+        // horizontal turn) pass, while non-navmesh stored legs still cut them and
+        // large drops (SFK 76.2 -> 0.0 or 5.5, Undercity 60.6 -> 46.4) still stop.
+        CHECK(ai::SegmentIsShaft(-136.4f, 2169.1f, 87.5f, -137.4f, 2170.1f, 94.0f, false));
+        CHECK(!ai::SegmentIsShaft(-136.4f, 2169.1f, 87.5f, -137.4f, 2170.1f, 94.0f, true));
+        CHECK(ai::SegmentIsShaft(-276.5f, 2292.9f, 76.2f, -276.5f, 2294.9f, 0.0f, true));
+        CHECK(ai::SegmentIsShaft(-276.5f, 2292.9f, 76.2f, -276.5f, 2294.9f, 5.5f, true));
+        CHECK(ai::SegmentIsShaft(1570.7f, 264.7f, 60.6f, 1570.2f, 264.9f, 46.4f, true));
+
+        float const stairAndTail[][3] = {
+            {-136.4f, 2169.1f, 87.5f},
+            {-137.4f, 2170.1f, 94.0f},
+            {-137.5f, 2170.2f, 76.0f}
+        };
+        std::size_t const cutTail = ai::FirstShaftIndex(3, [&](std::size_t i, float& x, float& y, float& z)
+            { x = stairAndTail[i][0]; y = stairAndTail[i][1]; z = stairAndTail[i][2]; }, 2);
+        CHECK(cutTail == 2);
+        std::size_t const stairOk = ai::FirstShaftIndex(2, [&](std::size_t i, float& x, float& y, float& z)
+            { x = stairAndTail[i][0]; y = stairAndTail[i][1]; z = stairAndTail[i][2]; }, 2);
+        CHECK(stairOk == 2);
+    }
+    std::cout << "  [PASS] navmesh stair segments pass while shafts still stop\n";
+
+    {
+        // Shaft refusal back-off: same destination + origin cell backs off for
+        // kShaftRefusalMs, expires afterwards, and does not block a different
+        // destination or moved origin.
+        ai::ShaftRefusal r = ai::ShaftRefusalFor(33, -276.5f, 2292.9f, 0.0f, -276.5f, 2292.9f, 76.2f, 1000u);
+        CHECK(ai::ShaftRefusalActive(r, 33, -276.3f, 2292.7f, 0.2f, -276.5f, 2292.9f, 76.2f, 1000u + ai::kShaftRefusalMs - 1));
+        CHECK(!ai::ShaftRefusalActive(r, 33, -276.5f, 2292.9f, 0.0f, -276.5f, 2292.9f, 76.2f, 1000u + ai::kShaftRefusalMs));
+        CHECK(!ai::ShaftRefusalActive(r, 33, -270.0f, 2292.9f, 0.0f, -276.5f, 2292.9f, 76.2f, 2000u));
+        CHECK(!ai::ShaftRefusalActive(r, 33, -276.5f, 2292.9f, 0.0f, -270.0f, 2292.9f, 76.2f, 2000u));
+        CHECK(!ai::ShaftRefusalActive(r, 34, -276.5f, 2292.9f, 0.0f, -276.5f, 2292.9f, 76.2f, 2000u));
+
+        // Wrap-safe uint32 timing across UINT32_MAX rollover.
+        ai::ShaftRefusal wrap = ai::ShaftRefusalFor(33, -276.5f, 2292.9f, 0.0f, -276.5f, 2292.9f, 76.2f, 0xFFFFFF00u);
+        CHECK(ai::ShaftRefusalActive(wrap, 33, -276.5f, 2292.9f, 0.0f, -276.5f, 2292.9f, 76.2f, 0x00000100u));
+        CHECK(!ai::ShaftRefusalActive(wrap, 33, -276.5f, 2292.9f, 0.0f, -276.5f, 2292.9f, 76.2f, 0x00002000u));
+    }
+    std::cout << "  [PASS] shaft refusal back-off\n";
+
     std::cout << "All TortoiseBots route replay policy tests passed.\n";
     return 0;
 }

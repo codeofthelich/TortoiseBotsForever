@@ -86,6 +86,25 @@ int main()
     assert(FoodMayStock(true, false, 0));      // a no-mana bot is not held by water
     assert(FoodMayStock(false, false, 0));
 
+    // Ration gate: pool/free/hired keep their existing path; an owned companion with a live real-player master also
+    // gets rations, while an owned bot without a real master or a non-owned bot with only a real master does not.
+    RationBotFacts facts;
+    assert(!RationBot(facts));
+    facts.pool = true;
+    assert(RationBot(facts));
+    facts.pool = false; facts.free = true;
+    assert(RationBot(facts));
+    facts.free = false; facts.hired = true;
+    assert(RationBot(facts));
+    facts.hired = false; facts.owned = true;
+    assert(!RationBot(facts));                 // owned but master not live real player
+    facts.masterIsRealPlayer = true;
+    assert(RationBot(facts));                  // owned companion of a real player
+    facts.owned = false;
+    assert(!RationBot(facts));                 // non-owned bot stays outside the gate
+    facts.owned = true; facts.free = true; facts.masterIsRealPlayer = false;
+    assert(RationBot(facts));                  // free path unchanged (includes owned alts playing free)
+
     std::cout << "PASS: test_auto_food\n";
     return 0;
 }

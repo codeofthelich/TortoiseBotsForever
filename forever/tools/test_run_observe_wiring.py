@@ -45,7 +45,7 @@ class RunObserveWiring(unittest.TestCase):
         scripts = read("forever/src/TbScripts.cpp")
         self.assertEqual(scripts.count("tbhost::botai::NoteKiller(victim, killer);"), 1)
         self.assertLess(scripts.index("tbhost::botai::NoteKiller(victim, killer);"),
-                        scripts.index("TortoiseBots::cmd::NoteDeath(victim->ToPlayer());"))
+                        scripts.index("TortoiseBots::cmd::NoteDeath(player);"))
 
     def test_tick_takes_the_cause_once_per_death(self):
         run = read("forever/src/host/run/TbRun.cpp")

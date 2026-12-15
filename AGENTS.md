@@ -83,6 +83,17 @@ GitLab. `disco-murloc` is the ForeverCore integration line and is never pushed t
    `git diff --stat gitlab-fork/dev` lists only the files of the change.
 4. The maintainer pushes it and opens the merge request into `dev`: `git push -u gitlab-fork fix/<topic>`.
 
+## Merging upstream GitLab `dev` into `disco-murloc`
+
+`gitlab/dev` is the maintainer's upstream repository; `disco-murloc` is our ForeverCore integration branch and keeps
+the features we have committed. When updating it from upstream (`git merge gitlab/dev`):
+
+- Resolve every conflict by keeping both changes: the upstream change and our feature from the commits on
+  `disco-murloc`, without dropping or rewriting our changes.
+- Keep the merge resolution simple; do not refactor or add cleanup beyond what resolving the conflict needs.
+- Check after the merge that our prior features and the upstream changes are both intact, and run the relevant
+  checks before committing.
+
 ## Validation
 
 Use the smallest check that proves the change, and never report runtime behaviour you only read in code.

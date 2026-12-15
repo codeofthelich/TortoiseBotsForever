@@ -45,6 +45,8 @@ OrderAnswer BeginRitual(RunRec& rec, Player* lead, std::vector<Player*> const& b
 
 // `gossip`: the bot talks to the NPC through the two packets a client sends (hello, then the option), the choice judged on the menu the core built
 // (GossipOrder). Only the NPC a gossip step of the run's own plan names, or one of AiPlayerbot.BotGossipNpcs, may be talked to.
+// `buy` and `quest`: the run's own quest step's errands. The bot walks to the row's vendor and buys the item (the bags are the proof), or walks to
+// the row's quest giver, accepts the quest when it is not in the log and turns it in, reading the core's own quest log back before it answers.
 OrderAnswer BeginGossip(RunRec& rec, Player* lead, std::vector<Player*> const& bots, TaskOrder const& order, uint32 nowMs);
 
 // Commander P6: shared task entry points for `.tb cmd loot|open|use|gossip|lootmethod|state` on the same task engine.
@@ -87,7 +89,7 @@ struct BotTaskState
     std::string botName;
     bool busy = false;
     int reply = 0;              // 0 none, 1 ok (done), 2 err (failed)
-    std::string verb;           // open | loot | use | gossip
+    std::string verb;           // open | loot | use | gossip | buy | quest
     uint32_t entry = 0;
     std::string text;
 };
