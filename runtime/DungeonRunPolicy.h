@@ -17586,7 +17586,7 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
 // fight over (out of combat after it fought), or no fight at all kPullNoFightMs after the pull. A later fight inherits nothing:
 // the leash is one fight's, and a paused run that keeps it would hold the members for good (a pause before the fight leaves
 // StandPullTankHolds treating the tank as active for ever).
-inline void StandLeashPausedTick(Run& r, bool leadAlive, float leadX, float leadY, float leadZ, bool anyInCombat,
+TB_RUN_FN void StandLeashPausedTick(Run& r, bool leadAlive, float leadX, float leadY, float leadZ, bool anyInCombat,
     std::uint32_t dt)
 {
     if (!r.standLeashOn)

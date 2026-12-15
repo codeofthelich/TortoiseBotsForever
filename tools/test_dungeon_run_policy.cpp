@@ -55945,9 +55945,8 @@ static void TestStandPullHeldPauseCreditsThePairThatHeldIt()
 }
 
 // A held pass never lifts a BOUNDED blocker's deadline to the hard ceiling: a bounded hold ends in the stand shot at the
-// blocker's own bound. Two bounded blockers take the hold in turn, each with a fresh allowance (#1028), so neither reaches
-// its own bound: the row's ceiling stays the blocker deadline it would have had without the hold, not the held pass's
-// 30 min, and the row's own end still sends the stand shot, never a pause.
+// time any other patrol held the row (one obstacle, whichever patrol is nearest), and the row's ceiling stays the gate's
+// own, not the held pass's 30 min, and the row's own end still sends the stand shot, never a pause.
 static void TestStandPullHeldPassKeepsABoundedBlockersDeadline()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -55973,7 +55972,8 @@ static void TestStandPullHeldPassKeepsABoundedBlockersDeadline()
     CHECK(r.standPullHeldMs == 60000);    // every tick a held pass
     CHECK(r.standPullBlockerMs == 60000); // the first blocker held it throughout
     CHECK(StandPullCapMs(r) == kStandPullWaitMs); // the blocker deadline, never the 1,800 s hard ceiling
-    // The other blocker takes the hold, then they alternate every minute: each starts afresh, neither reaches its bound.
+    // The other blocker takes the hold, then they alternate every minute: the bound is the time any patrol held the row,
+    // so the swap does not reset it, and the held pass still never lifts the ceiling.
     std::uint64_t holder = 21;
     auto alternate = [&](std::uint32_t i)
     {
@@ -55982,21 +55982,15 @@ static void TestStandPullHeldPassKeepsABoundedBlockersDeadline()
         setHolder(holder);
         holder = holder == 21 ? 20 : 21;
     };
-    for (std::uint32_t i = 60; i < 600 && r.state == State::Running; ++i)
+    std::uint32_t const boundMs = 2 * kPatrolPullCycleMs;
+    for (std::uint32_t i = 60; i < boundMs / kTickMs && r.state == State::Running; ++i)
     {
         alternate(i);
         CHECK(Tick(r, f).empty());
     }
     CHECK(r.state == State::Running && r.step == 1);
-    CHECK(r.standPullMs == 600000);
-    CHECK(StandPullCapMs(r) < kPatrolLapMaxWaitMs); // still the blocker deadline, not 30 min
-    for (std::uint32_t i = 600; i < kPatrolLapMaxWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
-    {
-        alternate(i);
-        CHECK(Tick(r, f).empty());
-    }
-    CHECK(r.state == State::Running && r.step == 1);
-    CHECK(r.standPullMs == kPatrolLapMaxWaitMs - kTickMs);
+    CHECK(r.standPullMs == boundMs);
+    CHECK(StandPullCapMs(r) == kStandPullWaitMs); // still the gate's own ceiling, not 30 min
     CHECK(Tick(r, f) == "pullback 9"); // the row's end: the stand shot, never a pause on the held pass
     CHECK(r.state == State::Running && r.step == 1);
 }

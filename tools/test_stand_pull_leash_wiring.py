@@ -172,7 +172,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         bridge = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(", "\n}\n")
         self.assertIn("(r.state != State::Running && r.state != State::Paused)", bridge)
         # The chase veto and the fight tether are not the idle pack's guard: their pause behaviour is unchanged.
-        veto = body(RUN_POLICY, "inline ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
+        veto = body(RUN_POLICY, "TB_RUN_FN ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
         self.assertIn("if (r.state != State::Running ||", veto)
         self.assertIn("rec->run.state != State::Running", body(RUN, "bool FightTetherOfMember(", "\n}\n"))
 
@@ -1179,7 +1179,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertLess(call, paused.index("run.leadOffMapPaused"))
         self.assertIn("lead && lead->IsInWorld() && !lead->IsBeingTeleported()", paused[:call])
         self.assertIn("PartyInCombat(rec), dt);", paused[call:call + 400])
-        end = body(RUN_POLICY, "inline void StandLeashPausedTick(", "\n}\n")
+        end = body(RUN_POLICY, "TB_RUN_FN void StandLeashPausedTick(", "\n}\n")
         self.assertIn("if (r.standLeashStep != r.step || !leadAlive)", end)
         self.assertIn("if (r.standLeashFought)", end)
         self.assertIn("drop(); // the fight it was armed for is over", end)
