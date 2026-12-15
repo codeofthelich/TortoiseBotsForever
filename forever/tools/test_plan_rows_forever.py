@@ -1669,6 +1669,42 @@ def _where_clauses(where):
     return out
 
 
+def _parse_seq_condition(clause):
+    """('op', value) for one `seq` comparison clause, or None when it is not one."""
+    if (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
+        return ('eq', int(mc.group(1)))
+    if (mc := re.fullmatch(r"`?seq`?\s*>=\s*(\d+)", clause, re.I)):
+        return ('ge', int(mc.group(1)))
+    if (mc := re.fullmatch(r"`?seq`?\s*<\s*(\d+)", clause, re.I)):
+        return ('lt', int(mc.group(1)))
+    if (mc := re.fullmatch(r"`?seq`?\s*<=\s*(\d+)", clause, re.I)):
+        return ('le', int(mc.group(1)))
+    if (mc := re.fullmatch(r"`?seq`?\s*>\s*(\d+)", clause, re.I)):
+        return ('gt', int(mc.group(1)))
+    if (mc := re.fullmatch(r"`?seq`?\s+BETWEEN\s+(\d+)\s+AND\s+(\d+)", clause, re.I)):
+        return ('between', (int(mc.group(1)), int(mc.group(2))))
+    if (mc := re.fullmatch(r"`?seq`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+        return ('in', {int(x) for x in mc.group(1).split(',') if x.strip()})
+    return None
+
+
+def _seq_condition_matches(cond, seq):
+    op, val = cond
+    if op == 'eq':
+        return seq == val
+    if op == 'ge':
+        return seq >= val
+    if op == 'lt':
+        return seq < val
+    if op == 'le':
+        return seq <= val
+    if op == 'gt':
+        return seq > val
+    if op == 'between':
+        return val[0] <= seq <= val[1]
+    return seq in val
+
+
 def apply_migration(rows, units, text, name, source='<migration>'):
     """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`.
 
@@ -1702,7 +1738,7 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             tbl, where = m_del.group(1), m_del.group(2)
             if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
                 continue
-            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = seq_between = idx_eq = None
+            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = seq_between = idx_eq = seq_or = None
             for clause in _where_clauses(where):
                 if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
                     plan_val = mc.group(1)
@@ -1724,6 +1760,12 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     seq_between = (int(mc.group(1)), int(mc.group(2)))
                 elif (mc := re.fullmatch(r"`?idx`?\s*=\s*(\d+)", clause, re.I)):
                     idx_eq = int(mc.group(1))
+                elif clause.startswith('(') and clause.endswith(')'):
+                    alts = _split_outside(clause[1:-1].strip(), r"\s+OR\s+")
+                    conds = [_parse_seq_condition(alt) for alt in alts] if len(alts) > 1 else []
+                    if not conds or any(c is None for c in conds):
+                        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                    seq_or = conds
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if plan_val is None:
@@ -1747,6 +1789,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                 if seq_gt is not None and rq <= seq_gt:
                     return False
                 if seq_between is not None and not seq_between[0] <= rq <= seq_between[1]:
+                    return False
+                if seq_or is not None and not any(_seq_condition_matches(c, rq) for c in seq_or):
                     return False
                 return True
 
