@@ -63210,6 +63210,54 @@ static void TestFightWithNoHpLossPastTheCeilingPauses()
     CHECK(c.fightHp.empty() && c.fightHpMs == 0);
 }
 
+// A possessed party member (Baroness Anastari's Possess 17244) is listed among the engaged units while the boss is
+// immune and untargetable: its hp loss counts as fight progress, so the fight ceiling holds instead of pausing on the
+// boss's flat hp, and the note names the possession.
+static void TestPossessedMemberHpLossHoldsTheFightCeiling()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    std::uint32_t const maxHp = 1000000;
+    auto hpAt = [&](std::uint32_t s) { return maxHp - (s / 40) * (maxHp / 100); }; // 1 % every 40 s
+    Run r = Start(&plan);
+    std::uint32_t s = 0;
+    for (; s < 195 && r.state == State::Running; ++s)
+    {
+        UnitFact boss = Unit(0xF13000F27800A001ull, 10436, 5);
+        boss.health = maxHp;
+        boss.maxHealth = maxHp;
+        boss.attackable = false;
+        boss.partyHits = false;
+        boss.engaged = true;
+        UnitFact possessed = Unit(0x9001, 0, 5);
+        possessed.health = hpAt(s);
+        possessed.maxHealth = maxHp;
+        possessed.attackable = true;
+        possessed.partyHits = true;
+        possessed.charmedByEntry = 10436;
+        possessed.charmedAllyName = "Gamag";
+        possessed.engaged = true;
+        Tick(r, FightFacts({boss, possessed}));
+        if (s == 180 || s == 185)
+            CHECK(r.state == State::Running);
+    }
+    CHECK(r.state == State::Running && s == 195);
+    CHECK(r.note.find("past the 180 s ceiling: an engaged unit lost hp") != std::string::npos);
+
+    Facts named = FightFacts({});
+    UnitFact ally = Unit(0x9001, 0, 5);
+    ally.health = 620;
+    ally.maxHealth = 1000;
+    ally.charmedByEntry = 10436;
+    ally.charmedAllyName = "Gamag";
+    ally.engaged = true;
+    named.engagedUnits = {ally};
+    CHECK(EngagedUnitsNote(named, true) == "possessed by 10436: Gamag at 62 %");
+    CHECK(UnitDropName(ally) == "possessed by 10436: Gamag");
+    UnitFact hostile = Unit(0x9002, 7897, 5);
+    CHECK(UnitDropName(hostile) == "entry 7897");
+}
+
 static void TestPlanBossOnAMoveStepGetsTheBossCeiling()
 {
     DungeonPlan plan;
@@ -86878,6 +86926,7 @@ int main()
     TestCombatDropNamesRecheckTheRead();
     TestSlowSteadyBossFightNeverPausesBeforeTheHardCap();
     TestFightWithNoHpLossPastTheCeilingPauses();
+    TestPossessedMemberHpLossHoldsTheFightCeiling();
     TestPlanBossOnAMoveStepGetsTheBossCeiling();
     TestRaidBossFightSurvivesItsDeaths();
     TestBossFightDeathsPauseOutsideARaid();

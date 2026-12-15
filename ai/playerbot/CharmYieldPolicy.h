@@ -1,8 +1,8 @@
 #pragma once
 
-// Rules for a bot a creature has charmed (Hakkar's Cause Insanity 24327, Will of Hakkar 24178) and for the area
-// actions the raid must not put on such a member. Tested in tools/test_charm_yield_policy.cpp; callers pass plain
-// numbers, so this header stays free of core includes.
+// Rules for a bot a creature has charmed (Hakkar's Cause Insanity 24327, Will of Hakkar 24178, Baroness Anastari's
+// Possess 17244) and for the actions the party must not put on such a member. Tested in
+// tools/test_charm_yield_policy.cpp; callers pass plain numbers, so this header stays free of core includes.
 //
 // Why a creature's charm is different from a player's: the core's charm handler (SpellAuras.cpp HandleModCharm)
 // installs a PlayerControlledAI as i_AI for both (SetControlledBy, Player.cpp:23109-23113, for a creature; a direct
@@ -11,7 +11,9 @@
 // control is a PvP case outside them. ServerFacade::IsCharmed cannot answer it: its MANGOS branch counts player
 // charmers only, and other callers depend on that.
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace ai
 {
@@ -19,10 +21,223 @@ namespace ai
     // on a 5.8 k hp charmed tank is what the veto exists for.
     constexpr float kCharmedAllyAreaYd = 10.0f;
 
+    // A creature charm that the charmer releases when the member drops below a health percentage. The member is
+    // then the party's target: direct single-target damage only, above a stopping margin. The list is the whole
+    // registry; other possess or damage-break charms are added here as one row each.
+    struct CharmBreakRule
+    {
+        std::uint32_t spellId;
+        std::uint32_t breakBelowPct;
+    };
+    constexpr CharmBreakRule kCharmBreakRules[] = {
+        { 17244u, 25u }, // Possess, Baroness Anastari 10436
+    };
+
+    // The core checks the escaped member's health only on its next 1 s tick and on its own UpdateAI, so damage
+    // heading for the break line needs a margin: below the sole-attacker line one damage dealer attacks, below the
+    // stop line nobody does. For the 25 % Possess break that is 40 % and 30 %.
+    constexpr std::uint32_t kCharmBreakSoleAttackerMarginPct = 15u;
+    constexpr std::uint32_t kCharmBreakStopMarginPct = 5u;
+
+    // A candidate for the sole-attacker band: the caller fills one entry per same-group member. The pick below 40 %
+    // is a pure function of these entries (role and class, never a damage estimate that moves with buffs and procs),
+    // so every bot that asks the same group gets the same answer and no shared book is needed.
+    struct CharmedAllyAttackerCandidate
+    {
+        bool alive = false;
+        bool inWorld = false;
+        bool sameMap = false;
+        bool bot = false;
+        bool tank = false;
+        bool healer = false;
+        bool charmed = false;
+        bool wandUser = false;
+        bool melee = false;
+        bool hunter = false;
+        bool rogue = false;
+        std::uint64_t guidLo = 0;
+        std::uint64_t guidHi = 0;
+    };
+
+    // A spell described by the shape the damage-break rule reads: only a direct, single-target, non-periodic,
+    // non-channeled damage spell that is not an execute-type finisher may hit a possessed member.
+    struct CharmedAllySpellShape
+    {
+        bool positive = false;
+        bool area = false;
+        bool channeled = false;
+        bool controlOrInterruptMechanic = false;
+        bool interruptCast = false;
+        bool directDamage = false;
+        bool periodicDamage = false;
+        bool finisher = false;
+    };
+
+    // Whether a spell is one of the execute-type finishers: big hits held off a possessed member even in the
+    // single-target damage window. Spell names are the action names the class rotations use.
+    inline bool CharmedAllyFinisherSpell(std::string const& spellName)
+    {
+        static char const* const names[] = {
+            "execute", "eviscerate", "envenom", "pyroblast", "fire blast", "ferocious bite",
+            "hammer of wrath", "shadow word: death", "soul fire", "earth shock", "aimed shot",
+            "kill shot", "arcane blast", "conflagrate", "mortal strike", "bloodthirst",
+        };
+        for (char const* name : names)
+            if (spellName == name)
+                return true;
+        return false;
+    }
+
+    // The break line of one spell, 0 for a charm that does not break on damage.
+    inline std::uint32_t CharmBreakBelowPct(std::uint32_t spellId)
+    {
+        for (CharmBreakRule const& rule : kCharmBreakRules)
+            if (rule.spellId == spellId)
+                return rule.breakBelowPct;
+        return 0;
+    }
+
+    // The break line of the first damage-break charm on a unit; `hasAura(spellId)` tells which posses it holds.
+    template <class HasAura>
+    inline std::uint32_t HeldCharmBreakBelowPct(HasAura const& hasAura)
+    {
+        for (CharmBreakRule const& rule : kCharmBreakRules)
+            if (hasAura(rule.spellId))
+                return rule.breakBelowPct;
+        return 0;
+    }
+
+    // The health percentage below which all damage on the member stops, and below which only the sole attacker
+    // continues.
+    inline std::uint32_t CharmedAllyStopBelowPct(std::uint32_t breakBelowPct)
+    {
+        if (!breakBelowPct)
+            return 0;
+        std::uint32_t const pct = breakBelowPct + kCharmBreakStopMarginPct;
+        return pct > 100u ? 100u : pct;
+    }
+
+    inline std::uint32_t CharmedAllySoleAttackerBelowPct(std::uint32_t breakBelowPct)
+    {
+        if (!breakBelowPct)
+            return 0;
+        std::uint32_t const pct = breakBelowPct + kCharmBreakSoleAttackerMarginPct;
+        return pct > 100u ? 100u : pct;
+    }
+
     // Whether the bot's own AI yields this update: the key is on, a creature charmed it, and a player did not.
     inline bool CreatureCharmYields(bool keyOn, bool hasCharmer, bool charmerIsPlayer)
     {
         return keyOn && hasCharmer && !charmerIsPlayer;
+    }
+
+    // Whether a group member held by a creature's damage-break charm may be attacked now: the charm is on the table
+    // and the member is at or above its stopping margin. The key does not gate this: the boss is untargetable until
+    // the member drops, so the party has to break it whether or not DungeonRunCharmYield is on.
+    inline bool CharmedAllyBreaksByDamage(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct, std::uint32_t healthPct)
+    {
+        return sameGroup && hasCharmer && !charmerIsPlayer && breakBelowPct != 0 &&
+            healthPct >= CharmedAllyStopBelowPct(breakBelowPct);
+    }
+
+    // Whether this bot may attack the damage-break member at this health: a damage dealer (never the tank or a
+    // healer), at or above the stopping margin, and inside the sole-attacker margin only when it is the pick.
+    inline bool CharmedAllyMayAttackWithBreak(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        bool damageDealer, bool soleAttacker, std::uint32_t breakBelowPct, std::uint32_t healthPct)
+    {
+        if (!CharmedAllyBreaksByDamage(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct, healthPct))
+            return false;
+        if (!damageDealer)
+            return false;
+        return healthPct >= CharmedAllySoleAttackerBelowPct(breakBelowPct) || soleAttacker;
+    }
+
+    // Whether one action aimed at that member is allowed: direct single-target damage only, inside the attack
+    // window, by a damage dealer (and the sole attacker inside the sole-attacker band). Area damage, crowd control,
+    // an interrupt, a taunt, a healer's spell and a damage-over-time or finisher spell are never allowed on it.
+    inline bool CharmedAllyDamageBreakActionAllowed(bool singleTargetDirectDamage, bool damageDealer,
+        bool soleAttacker, std::uint32_t breakBelowPct, std::uint32_t healthPct)
+    {
+        return singleTargetDirectDamage && CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
+            soleAttacker, breakBelowPct, healthPct);
+    }
+
+    // Whether a spell shape may be cast at a possessed member: direct single-target damage only. A periodic-damage
+    // aura ticks below the stop line and after the charm ends, a channel keeps ticking, and an execute-type finisher
+    // can overshoot the margin in one hit.
+    inline bool CharmedAllyDirectDamageSpellShape(CharmedAllySpellShape const& shape)
+    {
+        return !shape.positive && !shape.area && !shape.channeled &&
+            !shape.controlOrInterruptMechanic && !shape.interruptCast &&
+            shape.directDamage && !shape.periodicDamage && !shape.finisher;
+    }
+
+    inline bool CharmedAllyAttackerEligible(CharmedAllyAttackerCandidate const& candidate)
+    {
+        return candidate.alive && candidate.inWorld && candidate.sameMap && candidate.bot &&
+            !candidate.tank && !candidate.healer && !candidate.charmed;
+    }
+
+    // Lower rank is preferred; -1 cannot auto-attack and is never the pick. Below 40 % the sole attacker only
+    // auto-attacks (melee white swings, a wand's Shoot, a hunter's Auto Shot): a melee non-rogue first (warrior,
+    // paladin, shaman), then a wand user, then a hunter's ranged shot, then a rogue's white swings.
+    inline int CharmedAllyAttackerRank(CharmedAllyAttackerCandidate const& candidate)
+    {
+        if (candidate.hunter)
+            return 2;
+        if (candidate.rogue)
+            return 3;
+        if (candidate.melee)
+            return 0;
+        if (candidate.wandUser)
+            return 1;
+        return -1;
+    }
+
+    inline bool CharmedAllyAttackerBetter(CharmedAllyAttackerCandidate const& left,
+        CharmedAllyAttackerCandidate const& right)
+    {
+        int const leftRank = CharmedAllyAttackerRank(left);
+        int const rightRank = CharmedAllyAttackerRank(right);
+        if (leftRank != rightRank)
+            return leftRank < rightRank;
+        if (left.guidLo != right.guidLo)
+            return left.guidLo < right.guidLo;
+        return left.guidHi < right.guidHi;
+    }
+
+    // The sole attacker in the low-health band: the best eligible member by (rank, guid), never a tank, a healer, a
+    // dead or off-map member, a charmed one or one with nothing to auto-attack with. A pure function of the group:
+    // every bot gets the same pick on every tick. Returns -1 when no eligible member is left: the band then allows
+    // nobody below 40 %.
+    inline int CharmedAllySoleAttackerIndex(CharmedAllyAttackerCandidate const* candidates, std::size_t count)
+    {
+        if (!candidates)
+            return -1;
+        int best = -1;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (!CharmedAllyAttackerEligible(candidates[i]) || CharmedAllyAttackerRank(candidates[i]) < 0)
+                continue;
+            if (best < 0 || CharmedAllyAttackerBetter(candidates[i], candidates[best]))
+                best = static_cast<int>(i);
+        }
+        return best;
+    }
+
+    // Whether one single-target damage action may land on the possessed member now: inside the sole-attacker band
+    // (below the sole-attacker line) only an auto-attack, above it any direct single-target damage.
+    inline bool CharmedAllyDamageActionShapeAllowed(bool autoAttackAction, bool directDamageAction, bool soleBand)
+    {
+        return soleBand ? autoAttackAction : (autoAttackAction || directDamageAction);
+    }
+
+    // Whether a possessed-group-member check is worth any scan at all: a possessed member of the table's charms.
+    inline bool CharmedAllyIsPossessedMember(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct)
+    {
+        return sameGroup && hasCharmer && !charmerIsPlayer && breakBelowPct != 0;
     }
 
     // Whether a group member a creature is charming is off limits to this bot: never a target pick, an attack, a
@@ -36,14 +251,40 @@ namespace ai
         return keyOn && sameGroup && hasCharmer && !charmerIsPlayer;
     }
 
+    // The same question for a member carrying one of the table's charms: while this bot may attack it under the
+    // damage-break rule the veto is overridden (key on or off); outside the stop margin, inside the sole-attacker
+    // band for a bot that is not the pick, or for a tank or healer, it is off limits. Every other charm keeps
+    // CharmedAllyIsOffLimits.
+    inline bool CharmedAllyOffLimitsWithBreak(bool keyOn, bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct, std::uint32_t healthPct, bool damageDealer, bool soleAttacker)
+    {
+        if (CharmedAllyMayAttackWithBreak(sameGroup, hasCharmer, charmerIsPlayer, damageDealer, soleAttacker,
+                breakBelowPct, healthPct))
+            return false;
+        if (breakBelowPct != 0 && sameGroup && hasCharmer && !charmerIsPlayer)
+            return true;
+        return CharmedAllyIsOffLimits(keyOn, sameGroup, hasCharmer, charmerIsPlayer);
+    }
+
+    // Whether the member forbids a harmful action that is not the allowed single-target damage (area damage, CC,
+    // interrupt, snare, taunt, pet attack): the damage-break charm is one regardless of the key; every other charm
+    // keeps the key. A heal is not harm and the heal pick has its own rule.
+    inline bool CharmedAllyForbidsHarmful(bool keyOn, bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct)
+    {
+        if (breakBelowPct != 0 && sameGroup && hasCharmer && !charmerIsPlayer)
+            return true;
+        return CharmedAllyIsOffLimits(keyOn, sameGroup, hasCharmer, charmerIsPlayer);
+    }
+
     // Whether a pet stands down: while a creature is charming a group member, the pet cannot be trusted to stay off
     // that member. The core's PetAI attacks back on its own when the charmed member hits the pet or its owner, and it
     // keeps an attack it already started; refusing the PlayerbotAI's pet order is not enough, and the swing timer is
     // not reset by AttackStop, so a per-tick stop alone would still let a swing through on every re-acquire. The pet
     // (and the guardians) are therefore parked passive and their combat cleared for as long as such a member is up.
-    inline bool CharmedAllyParksPet(bool keyOn, bool charmedAllyUp)
+    inline bool CharmedAllyParksPet(bool keyOn, bool charmedAllyUp, bool damageBreakAllyUp = false)
     {
-        return keyOn && charmedAllyUp;
+        return charmedAllyUp && (keyOn || damageBreakAllyUp);
     }
 
     // Whether one group member (the bot itself included) holds the pet hold up: it is alive, in the world, on the
@@ -69,5 +310,36 @@ namespace ai
     inline bool CharmedAllyVetoes(bool keyOn, bool areaReachesMember, bool harmfulAimedAtMember)
     {
         return keyOn && (areaReachesMember || harmfulAimedAtMember);
+    }
+
+    // Whether an area action (a class blast, a thrown explosive, a tank area, the Sweeping Strikes / Blade Flurry
+    // cleave toggles) stands down for one charmed member. The general charm is gated by the key; a damage-break
+    // charm vetoes its member's area reach whether the key is on or off. A cleave toggle copies the bot's melee hits
+    // within kCharmedAllyAreaYd of the bot, so it is judged from the bot.
+    inline bool CharmedAllyAreaActionVeto(bool keyOn, bool damageBreakCharm, bool cleave, float allyToPointYd,
+        float allyToBotYd, bool selfCentred)
+    {
+        if (!keyOn && !damageBreakCharm)
+            return false;
+        if (cleave)
+            return allyToBotYd <= kCharmedAllyAreaYd;
+        return CharmedAllyInArea(allyToPointYd, allyToBotYd, selfCentred);
+    }
+
+    // Whether a single-target action aimed at one charmed member stands down. On a damage-break charm healing,
+    // buffing and protecting the member are kept off it, as are all harmful actions except the allowed direct
+    // single-target damage; on every other charm the key gates a harmful targeted action (healing stays allowed).
+    inline bool CharmedAllyAimedActionVeto(bool keyOn, bool damageBreakCharm, bool healingBuffOrProtect,
+        bool harmfulTargeted, bool singleTargetDirectDamage, bool damageBreakAttackAllowed)
+    {
+        if (damageBreakCharm)
+        {
+            if (healingBuffOrProtect)
+                return true;
+            if (!harmfulTargeted)
+                return false;
+            return !(damageBreakAttackAllowed && singleTargetDirectDamage);
+        }
+        return keyOn && harmfulTargeted;
     }
 }

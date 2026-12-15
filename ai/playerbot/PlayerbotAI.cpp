@@ -6159,30 +6159,27 @@ void PlayerbotAI::UpdateCharmedAllyPetHold()
         return;
 
     bool charmedAllyUp = false;
-    if (sPlayerbotAIConfig.dungeonRunCharmYield)
+    bool damageBreakAllyUp = false;
+    // The key gates the general Hakkar charm; a damage-break charm (Possess 17244) parks the pet whichever way the
+    // key is set, because the pet must not add damage the party is holding at the member's break line.
+    auto noteMember = [&](Player* member, bool sameMap)
     {
-        // The bot itself counts: when a creature charms this bot, its own pet and guardians must stand down too.
-        ObjectGuid const ownCharmer = bot->GetCharmerGUID();
-        charmedAllyUp = MemberHoldsPetHold(bot->IsAlive(), bot->IsInWorld(), true, !ownCharmer.IsEmpty(),
-                                           ownCharmer.IsPlayer());
-        if (!charmedAllyUp && bot->GetGroup())
-        {
-            for (Player* member : LiveGroupMembers(bot->GetGroup()))
-            {
-                if (!member)
-                    continue;
-                ObjectGuid const charmer = member->GetCharmerGUID();
-                if (MemberHoldsPetHold(member->IsAlive(), member->IsInWorld(), member->GetMap() == bot->GetMap(),
-                                       !charmer.IsEmpty(), charmer.IsPlayer()))
-                {
-                    charmedAllyUp = true;
-                    break;
-                }
-            }
-        }
-    }
+        if (!member)
+            return;
+        ObjectGuid const charmer = member->GetCharmerGUID();
+        if (!MemberHoldsPetHold(member->IsAlive(), member->IsInWorld(), sameMap, !charmer.IsEmpty(), charmer.IsPlayer()))
+            return;
+        charmedAllyUp = true;
+        if (ai::HeldCharmBreakBelowPct([member](std::uint32_t spellId) { return member->HasAura(spellId); }) != 0)
+            damageBreakAllyUp = true;
+    };
+    // The bot itself counts: when a creature charms this bot, its own pet and guardians must stand down too.
+    noteMember(bot, true);
+    if (bot->GetGroup())
+        for (Player* member : LiveGroupMembers(bot->GetGroup()))
+            noteMember(member, member && member->GetMap() == bot->GetMap());
 
-    if (!CharmedAllyParksPet(sPlayerbotAIConfig.dungeonRunCharmYield, charmedAllyUp))
+    if (!CharmedAllyParksPet(sPlayerbotAIConfig.dungeonRunCharmYield, charmedAllyUp, damageBreakAllyUp))
     {
         if (!charmHoldActive_)
             return;

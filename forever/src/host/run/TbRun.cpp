@@ -1803,7 +1803,7 @@ void ApplyCombatDrops(RunRec& rec, DungeonRun::Facts const& facts, uint32 nowMs)
     {
         if (u.attackable && !DungeonRun::CannotDieNow(run, u.guid))
             return;
-        std::string const one = "entry " + std::to_string(u.entry) +
+        std::string const one = DungeonRun::UnitDropName(u) +
             (u.attackable ? " (held at low health)" : " (cannot be attacked)");
         if (why.find(one) == std::string::npos)
             why += (why.empty() ? "" : ", ") + one;

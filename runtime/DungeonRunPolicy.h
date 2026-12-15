@@ -1609,6 +1609,11 @@ struct UnitFact
     // cycle's time at its walk speed, rounded up (0: not read: the run then waits kPatrolPullCycleMs).
     std::vector<ai::ApproachPoint> loop;
     std::uint32_t cycleMs = 0;
+    // Facts::engagedUnits only: a same-group party member a creature holds with a damage-break charm (Possess 17244,
+    // CharmYieldPolicy.h). The member's entry is left 0 so no plan row matches it; the charmer's entry names the
+    // possession in notes and the member's name is carried for EngagedUnitsNote ("possessed by 10436: Gamag at 62 %").
+    std::uint32_t charmedByEntry = 0;
+    std::string charmedAllyName;
 };
 
 // The pack a pull step takes, as the firing stand's clearance reads it (AiPlayerbot.DungeonRunStandClearance): the
@@ -40214,6 +40219,15 @@ inline bool CannotDieView(const Run& r, const Facts& f, Facts& out)
 // How many engaged units a note names; the rest are counted.
 constexpr std::size_t kEngagedNoteMax = 6;
 
+// The name a combat-drop note gives one engaged unit: a possessed party member by its name and charmer entry
+// (UnitFact::charmedAllyName), every hostile by its entry.
+TB_RUN_FN std::string UnitDropName(const UnitFact& u)
+{
+    if (!u.charmedAllyName.empty())
+        return "possessed by " + std::to_string(u.charmedByEntry) + ": " + u.charmedAllyName;
+    return "entry " + std::to_string(u.entry);
+}
+
 // The units that keep the party in combat (Facts::engagedUnits), for a note: "entry 7897 (0xF130001ED90075B6)
 // cannot be attacked, entry 6206 (0x...) attackable". Read and none engaged: "nothing hostile engaged". Not
 // read: empty.
@@ -40238,6 +40252,15 @@ inline std::string EngagedUnitsNote(const Facts& f, bool withHp = false)
         {
             note += ", " + std::to_string(f.engagedUnits.size() - n) + " more";
             break;
+        }
+        if (!u.charmedAllyName.empty())
+        {
+            note += (n ? ", " : "") + std::string("possessed by ") + std::to_string(u.charmedByEntry) + ": " +
+                u.charmedAllyName;
+            if (withHp && u.health && u.maxHealth)
+                note += " at " + std::to_string(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) + " %";
+            ++n;
+            continue;
         }
         note += (n ? ", entry " : "entry ") + std::to_string(u.entry) + " (" + GuidHex(u.guid) + ") " +
             (u.attackable ? "attackable" : "cannot be attacked");

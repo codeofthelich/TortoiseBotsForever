@@ -518,7 +518,11 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 - A unit held at 1 hp (or 1 % or less) for 30 s with a party member on it cannot die now: it is no kill target, is never pulled, is left out of the pack, and each party bot's combat with it is dropped, the leader included; the run's event log names the unit. The watch carries across the steps of a leg and stands while the party is out of combat with it after that stop, so a unit that attacks a bot again is held at once; it starts over with a new leg or the run's end. A fight of only such units is let go like an unattackable-only one, and an only-unattackable fight whose flags still stand drops the party's combat after 30 s too, so a rest never waits on a flag a bot only carries from a threat list: the step goes on and the run does not pause for it. That whole-party drop stops only the bots in the fight, never one that is out of it (a healer drinking, the tank walking the next step), and the same fight is dropped again at most once per 30 s, so a bot put back in it by a re-aggro is not reset every tick. On a boss step, in an event or with a plan boss engaged the fight is the plan's: the run pauses and names the unit instead.
 - An event unit held at 1 hp (a hold's entry: Scarlet Cathedral's Mograine until Whitemane raises him) does not pause the run while another unit of the fight can still be hurt (Whitemane fighting; a unit nobody fights for 10 s, or one more than 60 yd from the lead bot, does not count), and waits 60 s more than the 30 s above while the hold's other entry has not come into the fight at all (the run's events carry an `event-partner-wait` line); the pause then names that entry ("did not join the fight") and `skip` is allowed in the fight. While the run waits or sits paused on such a unit it records an `event-probe` run event (at the first read, every 30 s and at the pause): the instance's event data (Scarlet Monastery: id 1, 0 not started, 1 in progress, 2 died once, 3 revived, 4 done), each unit of the hold with its position, alive, attackable, hp and evade state, the chapel's doors' states, and whether any read saw a hold unit evade (SmartAI's own phase is not readable: attackable and hp stand in for it).
 - A pause for the fight ceiling goes on by itself only when every engaged unit cannot be attacked or cannot die now; respawn-nest units are real fights on ForeverCore.
-- Charmed and fake-death units read as cannot-attack.
+- Charmed and fake-death units read as cannot-attack. A party member possessed by a damage-break possess (Baroness
+  Anastari's Possess 17244) is listed as an engaged unit while charmed ("possessed by entry: name at hp %"), so its
+  health loss counts as fight progress while the boss is untargetable; the party damages it with direct single-target
+  damage, one fixed role/class pick below 40 % health and nobody below 30 % (damage-over-time procs such as Deadly
+  Poison, Deep Wounds and Ignite from allowed hits can still tick on it).
 - A game-event-gated boss is skipped, not paused.
 - Off-plan-map bots never hold fights, and bots never leave the plan map by follow, flee, or trigger.
 - An alive-by-spot-but-unpulled boss pauses at once with distance and height.
@@ -562,7 +566,11 @@ During an escort event the rest waits while the escort NPC walks on: it starts o
 During a crew-guard event (the party defends a freed crew, Zul'Farrak's pyramid among them) the rest also waits while the event's key NPC is in a fight: a rest that is due, or one cut short, stays owed until he leaves combat, and the plan's next rows take the party to him.
 - Walking to and pulling a waited-for unit that never comes (`AiPlayerbot.DungeonRunStragglerPull`) is **Not on ForeverCore yet**.
 - A fight held open only by the run's own crowd control is broken one held unit at a time, without re-applying the hold.
-- A charmed group member is never a fight's unit: orders at it are refused and the reads leave it out.
+- A charmed group member is never a fight's unit: orders at it are refused and the reads leave it out. The exception
+  is a member possessed by a damage-break possess (Possess 17244): it is listed as an engaged unit ("possessed by
+  entry: name at hp %") so its health loss holds the fight ceiling's progress watch while the boss is untargetable,
+  and the damage dealers take it with direct single-target damage, one fixed role/class pick below 40 % health and
+  nobody below 30 %.
 
 ### Aggro estimate
 

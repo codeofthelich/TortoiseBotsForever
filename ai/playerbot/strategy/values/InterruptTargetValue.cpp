@@ -232,8 +232,8 @@ Unit* InterruptTargetValue::Calculate()
             if (!CcEnemyHealerPickAllowed(ccGuard.IsHeldCcMark(unit)))
                 continue;
             // A charmed group member's cast is never interrupted, listed or not
-            // (AiPlayerbot.DungeonRunCharmYield).
-            if (AttackersValue::CharmedAllyOffLimits(unit, bot))
+            // (AiPlayerbot.DungeonRunCharmYield, and a damage-break Possess ally either way).
+            if (AttackersValue::CharmedAllyForbidsHarmful(unit, bot))
                 continue;
             Spell* cast = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
             if (!cast || !cast->m_spellInfo)
@@ -316,8 +316,9 @@ Unit* InterruptTargetValue::Calculate()
         bool const claimed = bot->GetGroup() &&
             BuffClaimRegistry::IsClaimedByOther(bot->GetGUID(), unit->GetGUID(), InterruptClaimKey());
         // AiPlayerbot.DungeonRunCharmYield: a charmed group member's cast is never interrupted (Counterspell, Shield
-        // Bash, Pummel on the ally are what killed four damage dealers in 109 s).
-        bool const offLimits = AttackersValue::CharmedAllyOffLimits(unit, bot);
+        // Bash, Pummel on the ally are what killed four damage dealers in 109 s); a damage-break Possess ally counts
+        // whichever way the key is set.
+        bool const offLimits = AttackersValue::CharmedAllyForbidsHarmful(unit, bot);
         // The rotation's designated kicker owns every listed cast this tick:
         // another member keeps its ready kick for a cast nobody lists instead
         // of spending it on the way (or dropping it entirely).

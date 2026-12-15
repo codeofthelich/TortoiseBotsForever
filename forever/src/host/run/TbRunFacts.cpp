@@ -63,6 +63,7 @@
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/PullAggroEstimatePolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
+#include "playerbot/CharmYieldPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/WorldPosition.h"
@@ -1438,6 +1439,54 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     out.push_back(e);
 }
 
+// A party member a creature holds with a damage-break charm (Possess 17244): it is the party's single-target damage
+// target until its hp reaches the break line, so its hp loss is fight progress even while the charmer is immune and
+// untargetable. It is listed among the engaged units with the charmer's entry and its own name for the note.
+void AddCharmedAlly(Ctx& c, Player* ally, std::unordered_set<ObjectGuid>& seen, std::vector<fx::EngagedObs>& out,
+    std::unordered_map<ObjectGuid, std::vector<uint64>> const& victims)
+{
+    if (!ally || !h3::IsHostBot(ally) || !ally->IsAlive() || !c.partyGuids.count(ally->GetGUID()) ||
+        !seen.insert(ally->GetGUID()).second)
+        return;
+    ObjectGuid const charmerGuid = ally->GetCharmerGUID();
+    if (charmerGuid.IsEmpty() || charmerGuid.IsPlayer())
+        return;
+    std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+        [ally](std::uint32_t spellId) { return ally->HasAura(spellId); });
+    if (!breakBelowPct)
+        return;
+    fx::EngagedObs e;
+    e.handle = c.H(ally->GetGUID());
+    e.entry = 0;
+    e.x = ally->GetPositionX();
+    e.y = ally->GetPositionY();
+    e.z = ally->GetPositionZ();
+    e.distLead = ally->GetMap() == c.lead->GetMap() ? c.lead->GetDistance(ally) : 1000.0f;
+    e.attackable = !c.judge || c.judge->IsValidAttackTarget(ally);
+    e.health = ally->GetHealth();
+    e.maxHealth = ally->GetMaxHealth();
+    if (auto const hit = victims.find(ally->GetGUID()); hit != victims.end())
+    {
+        e.partyHits = true;
+        e.partyHitters = hit->second;
+        std::sort(e.partyHitters.begin(), e.partyHitters.end());
+    }
+    if (Unit* victim = ally->GetVictim())
+    {
+        e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
+        e.victimPet = e.hitsParty && !victim->IsPlayer();
+        if (e.hitsParty && victim->IsPlayer())
+            e.victimBot = victim->GetName();
+    }
+    e.creature = false;
+    e.creatureType = ally->GetCreatureType();
+    e.level = ally->GetLevel();
+    if (Unit* charmer = ObjectAccessor::GetUnit(*ally, charmerGuid))
+        e.charmedByEntry = charmer->GetEntry();
+    e.charmedAllyName = ally->GetName();
+    out.push_back(e);
+}
+
 void ReadEngaged(Ctx& c, Facts& f)
 {
     // victim -> the handles of the bots and pets that have it as their victim (UnitFact::partyHitters)
@@ -1558,6 +1607,10 @@ void ReadEngaged(Ctx& c, Facts& f)
         if (!ok)
             break;
     }
+    // A party member under a damage-break possession is not on the hostile attacker read above (the party guid set
+    // filters it out): list it explicitly so its hp loss counts as fight progress and the note names it.
+    for (Player* bot : c.bots)
+        AddCharmedAlly(c, bot, seen, obs, victims);
     std::vector<DungeonRun::OwnUnitFact> ownFight;
     bool ownFightRead = false;
     ai::DungeonPlan const* plan = c.rec->run.plan;

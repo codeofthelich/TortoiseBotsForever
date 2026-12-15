@@ -33,7 +33,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunAutoCcAbove`](#aiplayerbotdungeonrunautoccabove) | `2` | Bodies a pull may bring before the automatic crowd control starts. |
 | [`AiPlayerbot.DungeonRunAutoCcRisky`](#aiplayerbotdungeonrunautoccrisky) | `0` | The automatic crowd control may also use Fear and Scare Beast. |
 | [`AiPlayerbot.DungeonRunCarrierHold`](#aiplayerbotdungeonruncarrierhold) | `0` | A cursed bot keeps its own Shade instead of switching to the raid's focus. |
-| [`AiPlayerbot.DungeonRunCharmYield`](#aiplayerbotdungeonruncharmyield) | `0` | A charmed bot stops playing, and the party leaves charmed members alone. |
+| [`AiPlayerbot.DungeonRunCharmYield`](#aiplayerbotdungeonruncharmyield) | `0` | A charmed bot stops playing, and the party leaves charmed members alone; a damage-break possess is fought with direct damage, one attacker below 40 % and stopped below 30 % health. |
 | [`AiPlayerbot.DungeonRunCureIgnoresThreat`](#aiplayerbotdungeonruncureignoresthreat) | `0` | Party cures and dispels are not held back by the damage threat limit. |
 | [`AiPlayerbot.DungeonRunFightForward`](#aiplayerbotdungeonrunfightforward) | `1` | After a won fight the next pack close by is pulled from where the tank stands. |
 | [`AiPlayerbot.DungeonRunFightWalkerWaitSec`](#aiplayerbotdungeonrunfightwalkerwaitsec) | `600` | The fight's progress ceiling does not count the time a member is still walking back from the graveyard. |
@@ -278,7 +278,7 @@ While the bot carries the aura and the Shade it is on needs that aura, the "dps 
 </details>
 
 ### `AiPlayerbot.DungeonRunCharmYield`
-A bot a creature charms stops playing, and the party leaves a charmed member alone.
+A bot a creature charms stops playing, and the party leaves a charmed member alone; a damage-break possess is fought with direct damage, one attacker below 40 % and stopped below 30 % health.
 
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
 
@@ -289,8 +289,17 @@ A bot a creature charms stops playing, and the party leaves a charmed member alo
 - No attack, pet attack, interrupt or spell lands on a charmed group member, and an attack order on one is refused.
 - Pets are set passive while a charmed member is up, and their stance is restored when the charm ends.
 - A charm cast by a player keeps the old behaviour.
+- Baroness Anastari's Possess 17244 is the exception: a possessed member is attacked with direct single-target damage
+  only (no area damage, crowd control, interrupt, pet attack, damage-over-time, channeled spell or execute-type
+  finisher); below 40 % health only one damage dealer attacks it — the same pick for every bot, from the group
+  alone: a melee non-rogue (warrior, paladin, shaman), else a wand user, else a hunter, else a rogue, never the tank
+  or a healer — and it only auto-attacks (melee swings, Shoot, Auto Shot), no spell or ability. Below 30 % the
+  attack stops. With no eligible damage dealer nobody attacks it below 40 % and the party stays on the boss.
+  Damage-over-time procs from allowed hits (Deadly Poison, Deep Wounds, Ignite) can still tick on it. Healers stay
+  off it, the tank keeps the boss, and its health loss counts as run fight progress. This happens whether the
+  setting is on or off.
 
-Off: bots play as before.
+Off: the general charm hold is off, except the damage-break Possess 17244 rule above.
 
 </details>
 

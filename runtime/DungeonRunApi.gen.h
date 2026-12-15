@@ -334,6 +334,8 @@ std::vector<std::string> DropCombatNames(const Run& r, const Facts& f);
 
 const PlanStep* HeldProbeHold(const Run& r);
 
+std::string UnitDropName(const UnitFact& u);
+
 std::uint32_t PartyDead(const Facts& f);
 
 void ApplyPlayerFacts(Facts& f);
