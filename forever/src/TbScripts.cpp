@@ -1669,28 +1669,48 @@ public:
             o = requester->GetOrientation();
         }
 
-        uint32 sent = 0;
-        for (ObjectGuid const& guid : BotMgr::Instance().BotGuids())
+        static std::unordered_set<ObjectGuid> recentlySent;
+        auto send = [&](ObjectGuid const& guid) -> bool
         {
-            if (sent >= count)
-                break;
             Player* bot = ObjectAccessor::FindPlayer(guid);
             if (!bot || bot == requester || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() ||
-                bot->GetTransport() || bot->GetGroup() || !BotMgr::Instance().MasterOf(guid).IsEmpty())
-                continue;
+                bot->GetTransport() || bot->GetGroup() || !BotMgr::Instance().MasterOf(guid).IsEmpty() ||
+                bot->IsInFlight() || bot->IsFlying() || bot->HasUnitMovementFlag(MOVEMENTFLAG_CAN_FLY))
+                return false;
             // The GM's own faction only: the other one lands among guards and fights instead of testing.
             if (requester && bot->GetTeam() != requester->GetTeam())
-                continue;
+                return false;
             if (TortoiseBots::HireLifecycle::Instance().IsHired(guid))
-                continue;
+                return false;
             // The same spot for everyone, a hand's width apart so they do not stand in one body.
             float const angle = float(urand(0, 15)) * 0.39269908f;
             float const radius = float(urand(0, 6)) / 10.0f;
             if (!bot->TeleportTo(mapId, x + radius * std::cos(angle), y + radius * std::sin(angle), z, o))
-                continue;
+                return false;
             StartLiftTestTrip(bot, requester, destination);
-            ++sent;
+            return true;
+        };
+
+        uint32 sent = 0;
+        std::unordered_set<ObjectGuid> picked;
+        // Unused bots first; once none are left, wrap around to the ones sent before.
+        for (int pass = 0; pass < 2 && sent < count; ++pass)
+        {
+            for (ObjectGuid const& guid : BotMgr::Instance().BotGuids())
+            {
+                if (sent >= count)
+                    break;
+                if (picked.contains(guid) || (pass == 0 && recentlySent.contains(guid)))
+                    continue;
+                if (send(guid))
+                {
+                    picked.insert(guid);
+                    ++sent;
+                }
+            }
         }
+        if (sent)
+            recentlySent = std::move(picked);
         handler->PSendSysMessage("TortoiseBots: %u bot(s) sent from here to %s.", sent, destination.c_str());
         return sent > 0;
     }
