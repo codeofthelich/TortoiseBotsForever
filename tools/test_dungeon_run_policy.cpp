@@ -85735,8 +85735,75 @@ static void TestRunTuningUnreadPatrolLapsFollowLaps()
     SetTuning(RunTuning{});
 }
 
+// A healer dies on the killing blow. The final row has no next pull to gather for.
+static void TestFinalBossWithFallenMember()
+{
+    DungeonPlan plan;
+    plan.map = 2974;
+    PlanStep boss = Step(PlanStepKind::Boss, 10);
+    boss.entry = 247234;
+    boss.flags = ai::kPlanFlagNoSkip;
+    boss.radius = 40;
+    plan.steps = {boss};
+    Facts quiet = Party(10);
+    quiet.dead = 1;
+    quiet.alive = 4;
+    quiet.bossOwnDead = true;
+    quiet.bossOwnDeadEntry = boss.entry;
+    quiet.bossCorpseGuid = 123;
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts fight = quiet;
+    fight.bossOwnDead = false;
+    fight.bossCorpseGuid = 0;
+    fight.anyInCombat = fight.engagedRead = true;
+    fight.units = fight.engagedUnits = {Unit(123, boss.entry, 2)};
+    fight.units.front().hostile = fight.units.front().attackable = true;
+    Tick(r, fight);
+    CHECK(r.state == State::Running && !r.regroup);
+    CHECK(Tick(r, quiet).empty());
+    CHECK(r.state == State::Done && !r.regroup && r.step == 1);
+    CHECK(r.corpses.count(boss.entry) && r.corpses.at(boss.entry).guid == 123);
+    CHECK(Tick(r, quiet).empty() && r.state == State::Done);
+
+    // Delayed proof arrives after the ordinary regroup has already started.
+    Run late = Start(&plan);
+    Facts gap = quiet;
+    gap.bossOwnDead = false;
+    gap.bossCorpseGuid = 0;
+    Tick(late, gap);
+    CHECK(late.regroup && late.state == State::Running);
+    CHECK(Tick(late, quiet).empty() && late.state == State::Done && !late.regroup);
+
+    for (int blocked = 0; blocked < 4; ++blocked)
+    {
+        Run guard = Start(&plan);
+        Facts f = quiet;
+        if (blocked == 0) f.seen = false;
+        if (blocked == 1) f.units = fight.units;
+        if (blocked == 2) { f.dead = 5; f.alive = 0; f.leadAlive = false; }
+        if (blocked == 3) plan.steps.front().flags |= ai::kPlanFlagAmbush;
+        Tick(guard, f);
+        CHECK(guard.state != State::Done);
+    }
+    plan.steps.front() = boss;
+    plan.steps.push_back(Step(PlanStepKind::Move, 20));
+    Run more = Start(&plan);
+    Tick(more, quiet);
+    CHECK(more.regroup && more.step == 0 && more.state == State::Running);
+
+    // The facts still describe the previous row during a walk-back.
+    plan.steps.back() = boss;
+    Run replay = Start(&plan, 1);
+    replay.walkBack = true;
+    replay.walkBackIdx = 0;
+    Tick(replay, quiet);
+    CHECK(replay.state != State::Done);
+}
+
 int main()
 {
+    TestFinalBossWithFallenMember();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();

@@ -19,6 +19,7 @@ def put(names, status, src):
         T[n] = (status, src)
 
 # ---- A (read in the simulated run) ----
+put("checkpointRoster", F, "ReadParty captures original group slot GUIDs before filtering for party bring and manual landing checkpoints")
 put("players", F, "slots of the lead's group that are not host bots (Group.h:341, ObjectAccessor::FindPlayer)")
 put("raid", F, "a raid run only (Rec::raid and the group still a raid): RollUpRaid sets raid.on, the tank/healer totals, the raid rest floor and the near-wipe stop; every other raid sub-rule is forced off")
 put("raidIcons raidIconsRead", F, "Group::GetTargetIcon Group.h:365, each mark a guid handle")

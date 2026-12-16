@@ -137,6 +137,9 @@ struct RunRec
     std::string seenHold;                        // the step hold the last `hold` event named (DungeonRun::StepHoldText); empty: none
     size_t seenHoldStep = 0;                     // ... and the step it held
     bool seenCombat = false;
+    DungeonRun::Run::FightShape observedFight; // bounded host fallback if regroup preempts the policy fight end
+    bool clawbertEatCast = false;
+    bool clawbertEatLogged = false;
     // A fight-end event the kill grace still holds: its line goes out when the grace ends, so a kill that lands a
     // second after the fight is in it (Run::fightGraceOn).
     bool fightEndPending = false;

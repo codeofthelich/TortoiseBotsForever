@@ -29775,6 +29775,23 @@ inline void BossSearchDown(Run& r, const Facts& f, const PlanStep& s, std::uint3
         " yd from his spot" + after);
 }
 
+inline void FinishBossRow(Run& r, const Facts& f, const PlanStep& s)
+{
+    // Remember where he fell: a later `loot` step for this entry goes to the
+    // corpse by its guid (TaskStep), not to the plan's spawn point.
+    if (f.bossCorpseGuid)
+        r.corpses[s.entry] = CorpseMark{f.bossCorpseGuid, f.bossCorpseX, f.bossCorpseY, f.bossCorpseZ};
+    // The step's own spawn died in an entry a script changed it to: the note names it, so the pause line and the
+    // walk's report say what the fight's last frames showed.
+    std::string const diedAs = f.bossOwnDead && f.bossOwnDeadEntry && f.bossOwnDeadEntry != s.entry
+        ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
+    bool const fought = r.pulls > 0;
+    ClearDeathRoundAreaWon(r);
+    r.stealthPassed.erase(r.step);
+    NextStep(r, "boss down" + diedAs);
+    r.fightForwardDue = fought; // FightForwardTick
+}
+
 // pull and boss steps: approach until seen, then pull in order until nothing
 // hostile of the step is left. `order` lists the entries in kill order (empty:
 // any entry, nearest first).
@@ -30322,21 +30339,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         r.fightForwardDue = fought; // FightForwardTick
     }
     else if (end == FightEnd::BossDown)
-    {
-        // Remember where he fell: a later `loot` step for this entry goes to the
-        // corpse by its guid (TaskStep), not to the plan's spawn point.
-        if (f.bossCorpseGuid)
-            r.corpses[s.entry] = CorpseMark{f.bossCorpseGuid, f.bossCorpseX, f.bossCorpseY, f.bossCorpseZ};
-        // The step's own spawn died in an entry a script changed it to: the note names it, so the pause line and the
-        // walk's report say what the fight's last frames showed.
-        std::string const diedAs = f.bossOwnDead && f.bossOwnDeadEntry && f.bossOwnDeadEntry != s.entry
-            ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
-        bool const fought = r.pulls > 0;
-        ClearDeathRoundAreaWon(r);
-        r.stealthPassed.erase(r.step);
-        NextStep(r, "boss down" + diedAs);
-        r.fightForwardDue = fought; // FightForwardTick
-    }
+        FinishBossRow(r, f, s);
     else
     {
         // Alive in sight by his spot, but passed: the pulls drew no fight with him (AwaitPull, kPullTriesPerUnit).
@@ -43556,6 +43559,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fighting = false;
         RearmRescueAfterDeath(r);
         Pause(r, NearWipeStopNote(r, f, partyDead));
+        return order;
+    }
+
+    // A fallen bot can otherwise put the last boss into regroup before FightStep
+    // ever sees the corpse. There is no next pull to gather for. Use the normal
+    // boss verdict, including sight, remaining enemies and the ambush gate.
+    if (s->kind == PlanStepKind::Boss && r.step + 1 == r.plan->steps.size() && FactStep(r) == s &&
+        f.dead > f.absentNames.size() && f.alive && !f.anyInCombat && !f.leadInCombat && !combatForRounds &&
+        !wipeNow && !WipeReturnInFlight(r) && !r.escortWait && !EscortWaitDue(r) &&
+        FightStepEnd(r, f, *s) == FightEnd::BossDown)
+    {
+        r.regroup = false;
+        r.fighting = false;
+        FinishBossRow(r, f, *s);
         return order;
     }
 

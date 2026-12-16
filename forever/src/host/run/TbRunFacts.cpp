@@ -1446,8 +1446,15 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     bool castsAtParty = false;
     for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL, CURRENT_AUTOREPEAT_SPELL})
         if (Spell const* cast = other->GetCurrentSpell(type))
+        {
             if (c.partyGuids.count(SpellUnitTargetGuidCompat(cast)))
                 castsAtParty = true;
+            // Best Served Cold is a self-cast. Clawbert at 1 HP alone cannot
+            // prove the Behemoth was alive and close enough to start eating.
+            if (e.entry == 247207 && other->GetMapId() == 2974 && type == CURRENT_GENERIC_SPELL &&
+                cast->GetSpellInfo() && cast->GetSpellInfo()->Id == 1245095)
+                c.rec->clawbertEatCast = true;
+        }
     // Or it hurt the party in the last kHurtPartyWindowMs: the instant casts (a creature's Shoot or Throw) never show as a current spell.
     e.reachesTarget = fx::UnitReachesTarget(inMeleeReach, castsAtParty,
         run::hurtlog::Within(c.lead->GetInstanceId(), GuidKeyCompat(other->GetGUID()), GameTime::GetGameTimeMS()));

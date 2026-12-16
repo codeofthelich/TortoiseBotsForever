@@ -1321,11 +1321,48 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
     if (run.phase == Phase::Rest && rec.seenPhase != Phase::Rest)
         Note(rec, nowMs, "rest", current);
     rec.seenPhase = run.phase;
+    if (f->anyInCombat && !rec.seenCombat)
+        rec.observedFight = {};
+    if (f->anyInCombat || rec.seenCombat)
+        DungeonRun::NoteFightShapeFacts(rec.observedFight, *f);
+    // ReadEngaged only runs in combat. The first quiet tick can still
+    // prove the sampled GUID dead via the row lookup or the actual corpse.
+    // A despawn (including Clawbert) or a boss-list entry earns no kill.
+    if (f->anyInCombat || rec.seenCombat)
+    {
+        auto dead = [&](std::uint64_t guid)
+        {
+            for (auto& unit : rec.observedFight.units)
+                if (unit.guid == guid && rec.observedFight.killed.insert(guid).second)
+                {
+                    unit.hpPct = 0;
+                    ++rec.observedFight.kills;
+                }
+        };
+        if (f->bossCorpseGuid)
+            dead(f->bossCorpseGuid);
+        if (f->stepFightRead)
+            for (auto const& proof : f->stepFightUnits)
+                if (proof.state == DungeonRun::OwnUnitState::Dead)
+                    dead(proof.guid);
+        if (f->ownFightRead)
+            for (auto const& proof : f->ownFightUnits)
+                if (proof.state == DungeonRun::OwnUnitState::Dead)
+                    dead(proof.guid);
+    }
+    if (rec.clawbertEatCast && !rec.clawbertEatLogged)
+    {
+        Note(rec, nowMs, "clawbert-eat", current, "Blackmaw Behemoth 247207 eats Clawbert 247996: Best Served Cold 1245095 cast started");
+        rec.clawbertEatLogged = true;
+    }
+    rec.clawbertEatCast = false;
+    if (!f->anyInCombat)
+        rec.clawbertEatLogged = false;
     if (rec.seenCombat && !f->anyInCombat)
     {
-        // The fight's shape: what it engaged, the party's lowest hp and its kills, so a run's events prove the
-        // shape the fight had. The policy latched it over the fight's ticks (the fight-end tick reads nothing
-        // engaged); a fight it did not see end (a paused or a player-led run) takes this tick's reads instead.
+        // A fallen member can start regroup before the policy settles the fight.
+        // The quiet tick alone has no attackers. Keep the policy/grace verdict
+        // first and use the host's samples only when that verdict is missing.
         auto fightEndLine = [&]()
         {
             if (rec.run.fightShapeReady)
@@ -1335,9 +1372,7 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
             }
             if (rec.fightEndPending)
                 return rec.fightEndWhy;
-            DungeonRun::Run::FightShape shape;
-            DungeonRun::NoteFightShapeFacts(shape, *f);
-            return DungeonRun::FightShapeText(shape);
+            return DungeonRun::FightShapeText(rec.observedFight);
         };
         // A fight whose round the kill grace still holds has not ended in the run's eyes: an enemy at 3 % dies a
         // second later, so the line waits for the grace and names the kill. One line per fight, unchanged format.
