@@ -551,7 +551,7 @@ class PullWindowWiringTest(unittest.TestCase):
         # segment, so a prefix can skip the bends the walk really takes.
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
-        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard,", move)
         guard = dispatch.rindex("if (supportWalkRouteGuard)\n    {\n        std::vector<WorldPosition> walkedRoute;")
         self.assertGreater(guard, dispatch.index("std::size_t const airAt"))          # after the rewrites
         point_path = dispatch.index("std::vector<G3D::Vector3> pointPath =")
@@ -592,10 +592,10 @@ class PullWindowWiringTest(unittest.TestCase):
         # supportWalkRouteGuard, so the support-walk flag stays last and defaults off.
         header = (ROOT / "ai/playerbot/strategy/actions/MovementActions.h").read_text()
         self.assertIn("bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, "
-                      "bool exactRoute = false, bool supportWalkRouteGuard = false);", header)
+                      "bool exactRoute = false, bool supportWalkRouteGuard = false, bool travelDispatch = false);", header)
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         self.assertEqual(move.count("DispatchMovement("), 2)  # the definition and MoveTo2's one call
-        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard,", move)
 
     def test_swim_handoff_runs_the_support_route_guard(self):
         # Codex r6: a support walk in water could hand its move to the swim hand-off, which launched its own spline (or let
@@ -848,7 +848,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Codex r10 medium: the guarded walk's cast interrupt waits for the dispatch to launch; a refused walk returns without it.
         fn = body(self.MOVE, "bool MovementAction::MoveTo2(", "\n}\n")
         before = fn.index("if (!supportWalkRouteGuard && bot->IsNonMeleeSpellCast(true, false, true))")
-        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))")
+        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard,")
         after = fn.index("if (supportWalkRouteGuard && bot == mover && bot->IsNonMeleeSpellCast(true, false, true))")
         refused = fn.index("return false; // nowhere to go", dispatch)
         self.assertLess(before, dispatch)

@@ -97,6 +97,7 @@ namespace ai
             movePathType = other.movePathType;
             splineId = other.splineId;
             splineTravel = other.splineTravel;
+            splineWalk = other.splineWalk;
             travelDestSet = other.travelDestSet;
             travelDestMapId = other.travelDestMapId;
             travelDestX = other.travelDestX;
@@ -147,6 +148,7 @@ namespace ai
             movePathType = 0;
             splineId = 0;
             splineTravel = false;
+            splineWalk = false;
             travelDestSet = false;
             travelDestMapId = 0;
             travelDestX = 0.0f;
@@ -230,6 +232,8 @@ namespace ai
         // True when the stamped spline was launched by an actual travel dispatch (MoveToTravelTargetAction):
         // only such a leg may be chained (TravelLegChainDue); other module legs keep splineId above for swim state.
         bool splineTravel = false;
+        // Walk/run mode the stamped spline was launched with: a dispatch that wants the other mode never retains it.
+        bool splineWalk = false;
         // Destination of the last travel dispatch, recorded by MoveToTravelTargetAction::Execute, so a replacement
         // travel order (a new destination) can interrupt the leg still walking to the previous one.
         bool travelDestSet = false;

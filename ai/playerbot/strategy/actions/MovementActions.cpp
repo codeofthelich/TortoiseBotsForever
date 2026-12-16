@@ -1343,22 +1343,6 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 // marks a walk in flight and re-paths in the core when the bot's speed changes.
 bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk, uint32* pathTypeOut)
 {
-    // Already walking our own spline to this destination: keep it instead of relaunching every turn.
-    if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot))
-        if (AiObjectContext* context = botAi->GetAiObjectContext())
-        {
-            LastMovement const& lastMove = context->GetValue<LastMovement&>("last movement")->Get();
-            if (bot->movespline && lastMove.splineId != 0 && bot->movespline->Initialized() && !bot->movespline->Finalized() &&
-                bot->movespline->GetId() == lastMove.splineId)
-            {
-                G3D::Vector3 const& fin = bot->movespline->FinalDestination();
-                float const dx = fin.x - endPos.getX(), dy = fin.y - endPos.getY(), dz = fin.z - endPos.getZ();
-                if (endPos.GetMapId() == bot->GetMapId() && dx * dx + dy * dy + dz * dz < 1.0f)
-                {
-                    return true;
-                }
-            }
-        }
     WorldPosition botPos(bot);
     std::vector<WorldPosition> path = endPos.getPathStepFrom(botPos, bot);
     uint32 const type = WorldPosition::LastPathStepType();
@@ -1420,6 +1404,19 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
             p.z = navZ;
     }
 
+    // Already walking our own spline to this destination in the same walk/run mode: keep it instead of
+    // relaunching every turn. (The classify, shaft, airborne and magma checks above have already run for
+    // this call, so retaining the checked spline here skips none of them.)
+    if (bot->movespline && lastMove.splineId != 0 && lastMove.splineWalk == walk &&
+        bot->movespline->Initialized() && !bot->movespline->Finalized() &&
+        bot->movespline->GetId() == lastMove.splineId)
+    {
+        G3D::Vector3 const& fin = bot->movespline->FinalDestination();
+        float const dx = fin.x - endPos.getX(), dy = fin.y - endPos.getY(), dz = fin.z - endPos.getZ();
+        if (endPos.GetMapId() == bot->GetMapId() && dx * dx + dy * dy + dz * dz < 1.0f)
+            return true;
+    }
+
     bot->GetMotionMaster()->Add(new DispatchedPathPointGenerator(endPos.GetMapId(), reachedX, reachedY, reachedZ,
         walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun));
     SmoothGroundPathTurns(bot, points);
@@ -1427,6 +1424,9 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
     init.MovebyPath(points);
     init.SetWalk(walk);
     init.Launch();
+    lastMove.splineId = bot->movespline->GetId();
+    lastMove.splineWalk = walk;
+    lastMove.splineTravel = false;
     return true;
 }
 
@@ -1971,7 +1971,7 @@ void MovementAction::UpdateFlyingState(
 {
 }
 
-bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute, bool supportWalkRouteGuard)
+bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute, bool supportWalkRouteGuard, bool travelDispatch)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
@@ -1982,10 +1982,15 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     if (swimExitChain)
         oldSwimEnd = bot->movespline->FinalDestination();
 
+    bool const desiredWalk = ai::WalkModePolicy::DispatchWalks(masterWalking, bot->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_WALKING));
+
     // Already walking our own spline to this very destination (a loot/service/combat action re-issuing its
     // MoveTo every turn): keep the flying spline instead of clearing and relaunching it each turn, which read
-    // as the bot stepping back and forth in place. A swim-exit takeover above is the deliberate exception.
-    if (!swimExitChain && !movePath.GetPath().empty() && bot->movespline && dispatchMove.splineId != 0 &&
+    // as the bot stepping back and forth in place. A walk/run mode change since launch, or a destination the
+    // magma verdict no longer accepts as-is, always falls through to a fresh checked dispatch below. (A
+    // swim-exit takeover dispatches a different destination than the swim spline's, so it never matches here.)
+    if (!movePath.GetPath().empty() && bot->movespline && dispatchMove.splineId != 0 &&
+        dispatchMove.splineWalk == desiredWalk &&
         bot->movespline->Initialized() && !bot->movespline->Finalized() &&
         bot->movespline->GetId() == dispatchMove.splineId)
     {
@@ -1994,7 +1999,11 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         float const dx = fin.x - dest.getX(), dy = fin.y - dest.getY(), dz = fin.z - dest.getZ();
         if (dest.GetMapId() == bot->GetMapId() && dx * dx + dy * dy + dz * dz < 1.0f)
         {
-            return true;
+            float checkedX = dest.getX(), checkedY = dest.getY(), checkedZ = dest.getZ();
+            if (DispatchPointMagmaChecked(bot, dispatchMove, checkedX, checkedY, checkedZ, "dispatch point") &&
+                std::fabs(checkedX - dest.getX()) < 0.01f && std::fabs(checkedY - dest.getY()) < 0.01f &&
+                std::fabs(checkedZ - dest.getZ()) < 0.01f)
+                return true;
         }
     }
 
@@ -2007,7 +2016,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // until they reload. Leftover flags are cleared before the next tick's
     // moves are dispatched (PlayerbotAI::DoNextAction); the master's walking is
     // mimicked only through the walkDistance gate above.
-    ForcedMovement moveMode = ai::WalkModePolicy::DispatchWalks(masterWalking, bot->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_WALKING)) ? FORCED_MOVEMENT_WALK : FORCED_MOVEMENT_RUN;
+    ForcedMovement moveMode = desiredWalk ? FORCED_MOVEMENT_WALK : FORCED_MOVEMENT_RUN;
 
     std::vector<WorldPosition> path = movePath.GetPointPath();
 
@@ -2557,7 +2566,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     dispatchMove.splineId = bot->movespline->GetId();
     // Spline ownership for travel chaining (TravelLegChainDue) belongs to actual travel dispatches only; the
     // splineId stamp itself stays for every module leg (swim-state preservation reads it for all of them).
-    dispatchMove.splineTravel = dynamic_cast<MoveToTravelTargetAction*>(this) != nullptr;
+    // Travel ownership follows the dispatch's origin (the travel site passed by MoveTo2), not the action type:
+    // a travel action's support walk is not a travel leg, and a travel leg dispatched through a helper is one.
+    dispatchMove.splineTravel = travelDispatch;
+    dispatchMove.splineWalk = moveMode == FORCED_MOVEMENT_WALK;
 
     if (ai::StandPullPlayerOrdered(ai, leashOrderedTarget))
         ai::StandLeashRouteForget(bot);
@@ -2577,7 +2589,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // A travel leg shorter than the margin waits for its whole walk instead of waking at once in the tail window;
     // any other movement keeps the immediate wake it had before chaining existed.
     float const chainWait = size > chainMarginDist ? size - chainMarginDist
-        : (dispatchMove.splineTravel ? size : 0.0f);
+        : (travelDispatch ? size : 0.0f);
     WaitForReach(chainWait);
     return true;
 }
@@ -3618,7 +3630,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
     bool const prevShaftSet = lastMove.shaftRefusal.set;
     uint32 const prevShaftSinceMs = lastMove.shaftRefusal.sinceMs;
-    if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))
+    if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard,
+            castCancelSite && std::strcmp(castCancelSite, "move_travel") == 0))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
         // If it refused at a shaft, index the refusal by the requested endPos

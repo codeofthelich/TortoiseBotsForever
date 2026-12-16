@@ -2266,7 +2266,12 @@ bool MoveToTravelTargetAction::isUseful()
     if (bot->isMoving() && !legChainDue)
     {
         LastMovement const& lastMove = AI_VALUE(LastMovement&, "last movement");
-        if (lastMove.travelDestSet)
+        // Only the travel leg this order replaces may be interrupted: a spline another action launched
+        // (loot, service, combat) is not this leg, whatever destination it was dispatched to.
+        bool const onTravelLeg = lastMove.splineTravel && lastMove.splineId != 0 && bot->movespline &&
+            bot->movespline->Initialized() && !bot->movespline->Finalized() &&
+            bot->movespline->GetId() == lastMove.splineId;
+        if (onTravelLeg && lastMove.travelDestSet)
         {
             TravelTarget* target = AI_VALUE(TravelTarget*, "travel target");
             WorldPosition const& dest = *target->getPosition();
