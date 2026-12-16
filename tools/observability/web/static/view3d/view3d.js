@@ -28,10 +28,13 @@ const wantLookInit = wantParamsInit.get("look") || "";
 const wantOocInit = wantParamsInit.get("ooc") === "1";
 const wantWallsParam = (wantParamsInit.get("walls") || "").toLowerCase();
 const wantFollowParam = (wantParamsInit.get("follow") || "").trim();
+const wantQualityParam = (wantParamsInit.get("quality") || "").toLowerCase().trim();
 const wantViewRaw = (wantParamsInit.get("view") || "").toLowerCase();
 const VIEW_ALIASES = { overlook: "iso", top: "tactical", third: "shoulder" };
 const wantViewNorm = VIEW_ALIASES[wantViewRaw] || wantViewRaw;
 function savedPref(k, def) { try { return localStorage.getItem(k) || def; } catch (_) { return def; } }
+const initQualityPref = Core.normalizeQuality(wantQualityParam || savedPref("fa-dash3d-quality", "auto"));
+const initQuality = initQualityPref === "auto" ? "medium" : initQualityPref;
 const VALID_WALLS = ["cut", "solid", "ghost", "floor"];
 const initWalls = VALID_WALLS.includes(wantWallsParam) ? wantWallsParam : (VALID_WALLS.includes(savedPref("fa-dash3d-walls", "cut")) ? savedPref("fa-dash3d-walls", "cut") : "cut");
 const initCutH = Math.max(2, Math.min(15, parseFloat(savedPref("fa-dash3d-cutheight", "6")) || 6));
@@ -71,9 +74,22 @@ const state = {
   cutPlaneInit: false,
   numbersMode: "important",
   showNames: true,
+  qualityPref: initQualityPref,
+  quality: initQuality,
+  qualityLocked: wantQualityParam === "low" || wantQualityParam === "medium" || wantQualityParam === "high",
   bpLevels: [], bpEdgeMeshes: [], bpWalls: [], bpConnectors: null, bpLastPartyX: NaN, bpLastPartyZ: NaN,
   partyMedianY: 0,
 };
+const QUALITY_TIERS = {
+  low: { label: "Low", tier: 0, shadowSize: 512, maxDpr: 1.25 },
+  medium: { label: "Med", tier: 1, shadowSize: 1024, maxDpr: 1.5 },
+  high: { label: "High", tier: 2, shadowSize: 2048, maxDpr: 2.0 },
+};
+const perfStats = { samples: [], avgMs: 16, medianMs: 16, decided: false, slowStreak: 0, frameCount: 0, lastRenderMs: 16 };
+const aoState = { worker: null, vmapBakedKey: "", floorBakedKey: "", status: "idle" };
+if (typeof Worker !== "undefined") {
+  try { aoState.worker = new Worker("ao_worker.js"); } catch (_) { aoState.worker = null; }
+}
 const liveInterp = Core.createLiveInterpolator();
 const eventStore = Core.createEventStore(80);
 const castTimeline = Core.createCastTimeline(8);
@@ -83,18 +99,24 @@ const zSnapCache = new Map(); // unitId -> { x, z, y }
 // ---------------------------------------------------------------- renderer, camera, lights
 
 const canvas = $("view");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY_TIERS[state.quality].maxDpr));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.10;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.localClippingEnabled = true;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x070913);
-// Exponential atmospheric fog keeps far dungeon corridors moody in deep navy while foreground stays crisp.
-scene.fog = new THREE.FogExp2(0x070913, 0.0042);
+// Linear distance fog fades distant architecture into background navy without washing out units (.fog = false on units).
+scene.fog = new THREE.Fog(0x070913, 38, 108);
+
+const hudScene = new THREE.Scene();
+const hudUnitsGroup = new THREE.Group();
+const hudFctGroup = new THREE.Group();
+hudScene.add(hudUnitsGroup, hudFctGroup);
 
 const camera = new THREE.PerspectiveCamera(45, 1, 0.5, 4000);
 const initCamCfg = VIEW_PRESETS[state.camPreset] || VIEW_PRESETS.iso;
@@ -106,25 +128,26 @@ const cam = {
   target: new THREE.Vector3(),
 };
 
-// Soft hemisphere + warm key sun with shadows + subtle cool rim fill so stone floors and silhouettes read cleanly.
-scene.add(new THREE.AmbientLight(0xdbeafe, 0.55));
-const sun = new THREE.DirectionalLight(0xfff1d6, 1.45);
-sun.position.set(-30, 80, 40);
+// 3-point dungeon lighting calibrated for ACESFilmic: warm torch-like key with tight PCF shadows,
+// hemisphere sky/ground bounce, and cool slate rim light for strong silhouette separation.
+const hemiLight = new THREE.HemisphereLight(0xffe8c6, 0x161d32, 0.72);
+scene.add(hemiLight);
+const sun = new THREE.DirectionalLight(0xffecd0, 1.38);
+sun.position.set(-28, 68, 36);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
-sun.shadow.camera.left = -70;
-sun.shadow.camera.right = 70;
-sun.shadow.camera.top = 70;
-sun.shadow.camera.bottom = -70;
-sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 300;
-sun.shadow.bias = -0.0006;
-sun.shadow.normalBias = 0.04;
+sun.shadow.mapSize.set(QUALITY_TIERS[state.quality].shadowSize, QUALITY_TIERS[state.quality].shadowSize);
+sun.shadow.camera.left = -36;
+sun.shadow.camera.right = 36;
+sun.shadow.camera.top = 36;
+sun.shadow.camera.bottom = -36;
+sun.shadow.camera.near = 4;
+sun.shadow.camera.far = 220;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.035;
 scene.add(sun, sun.target);
-const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.42);
-rimLight.position.set(45, 36, -40);
+const rimLight = new THREE.DirectionalLight(0x70b2ff, 0.48);
+rimLight.position.set(42, 34, -38);
 scene.add(rimLight);
-scene.add(new THREE.HemisphereLight(0xffecc8, 0x15192b, 1.0));
 
 const tileGroup = new THREE.Group();    // the navmesh fallback (stage 1) and the walkable overlay
 const modelFloorGroup = new THREE.Group(); // Model look opaque warm-stone navmesh floor + drop-off edges
@@ -152,7 +175,7 @@ lineGroup.add(targetLine, pathLine);
 function makeLine(color, width) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
-  const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85, linewidth: width });
+  const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85, linewidth: width, fog: false });
   const l = new THREE.Line(g, m);
   l.visible = false;
   return l;
@@ -161,10 +184,516 @@ function makeLine(color, width) {
 function makeDashedLine(color) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
-  const m = new THREE.LineDashedMaterial({ color, dashSize: 1.4, gapSize: 0.9, transparent: true, opacity: 0.9 });
+  const m = new THREE.LineDashedMaterial({ color, dashSize: 1.4, gapSize: 0.9, transparent: true, opacity: 0.9, fog: false });
   const l = new THREE.Line(g, m);
   l.visible = false;
   return l;
+}
+
+// ---------------------------------------------------------------- Post-processing pipeline (MSAA/FXAA, Depth+Normal edges, SSAO, Selective Bloom)
+
+function createPostPipeline() {
+  const isWebGL2 = renderer.capabilities.isWebGL2;
+  const quadScene = new THREE.Scene();
+  const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quadGeo = new THREE.PlaneGeometry(2, 2);
+
+  const dnVert = `
+    varying vec3 vViewNorm;
+    varying float vViewZ;
+    #include <clipping_planes_pars_vertex>
+    void main() {
+      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      vViewNorm = normalize(normalMatrix * normal);
+      vViewZ = -mvPosition.z;
+      gl_Position = projectionMatrix * mvPosition;
+      #include <clipping_planes_vertex>
+    }
+  `;
+  const dnFrag = `
+    uniform float uUnitTag;
+    varying vec3 vViewNorm;
+    varying float vViewZ;
+    #include <clipping_planes_pars_fragment>
+    void main() {
+      #include <clipping_planes_fragment>
+      vec3 n = normalize(vViewNorm);
+      if (!gl_FrontFacing) n = -n;
+      gl_FragColor = vec4(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, uUnitTag, vViewZ);
+    }
+  `;
+  const dnClippedMat = new THREE.ShaderMaterial({
+    vertexShader: dnVert,
+    fragmentShader: dnFrag,
+    uniforms: { uUnitTag: { value: 0.0 } },
+    side: THREE.DoubleSide,
+    clipping: true,
+    toneMapped: false,
+  });
+  const dnUnitMat = new THREE.ShaderMaterial({
+    vertexShader: dnVert,
+    fragmentShader: dnFrag,
+    uniforms: { uUnitTag: { value: 0.6 } },
+    side: THREE.DoubleSide,
+    clipping: false,
+    toneMapped: false,
+  });
+
+  const baseVert = `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }
+  `;
+
+  const ssaoMat = new THREE.ShaderMaterial({
+    vertexShader: baseVert,
+    fragmentShader: `
+      uniform sampler2D tDN;
+      uniform vec2 uTexel;
+      uniform float uAspect;
+      uniform float uTanHalfFov;
+      varying vec2 vUv;
+      vec3 decodePos(vec2 uv, float d) {
+        return vec3((uv.x * 2.0 - 1.0) * uAspect * uTanHalfFov * d, (uv.y * 2.0 - 1.0) * uTanHalfFov * d, -d);
+      }
+      void main() {
+        vec4 dn = texture2D(tDN, vUv);
+        float d = dn.a;
+        if (d <= 0.01 || d > 220.0 || dn.b > 0.25) {
+          gl_FragColor = vec4(1.0);
+          return;
+        }
+        vec2 nxy = dn.xy * 2.0 - 1.0;
+        vec3 N = normalize(vec3(nxy, sqrt(max(0.002, 1.0 - dot(nxy, nxy)))));
+        vec3 P = decodePos(vUv, d);
+        float ang0 = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.283185;
+        vec3 upVec = abs(N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(upVec, N));
+        vec3 B = cross(N, T);
+        float occ = 0.0;
+        const float RADIUS = 1.65;
+        for (int i = 0; i < 8; i++) {
+          float fi = float(i);
+          float a = ang0 + fi * 2.399963;
+          float r = sqrt((fi + 0.5) / 8.0) * RADIUS;
+          float h = 0.2 + 0.55 * ((fi + 0.5) / 8.0);
+          vec3 sampleDir = normalize(T * (cos(a) * r) + B * (sin(a) * r) + N * h);
+          vec3 sp = P + sampleDir * r;
+          float sz = -sp.z;
+          if (sz <= 0.1) continue;
+          vec2 suv = vec2(
+            sp.x / (sz * uAspect * uTanHalfFov) * 0.5 + 0.5,
+            sp.y / (sz * uTanHalfFov) * 0.5 + 0.5
+          );
+          if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
+          float sd = texture2D(tDN, suv).a;
+          float diff = sz - sd;
+          float range = smoothstep(0.0, 1.0, RADIUS / max(0.25, abs(d - sd)));
+          if (diff > 0.06 && sd > 0.05) occ += range * smoothstep(0.06, 0.35, diff);
+        }
+        float ao = clamp(1.0 - (occ / 8.0) * 1.15, 0.42, 1.0);
+        gl_FragColor = vec4(ao, ao, ao, 1.0);
+      }
+    `,
+    uniforms: {
+      tDN: { value: null },
+      uTexel: { value: new THREE.Vector2(1 / 640, 1 / 400) },
+      uAspect: { value: 1.6 },
+      uTanHalfFov: { value: Math.tan((45 * Math.PI) / 360) },
+    },
+    depthTest: false, depthWrite: false, toneMapped: false,
+  });
+
+  const bloomExtractMat = new THREE.ShaderMaterial({
+    vertexShader: baseVert,
+    fragmentShader: `
+      uniform sampler2D tColor;
+      varying vec2 vUv;
+      void main() {
+        vec3 c = texture2D(tColor, vUv).rgb;
+        float mx = max(max(c.r, c.g), c.b);
+        float soft = smoothstep(0.88, 1.35, mx);
+        gl_FragColor = vec4(c * soft, 1.0);
+      }
+    `,
+    uniforms: { tColor: { value: null } },
+    depthTest: false, depthWrite: false, toneMapped: false,
+  });
+
+  const bloomBlurMat = new THREE.ShaderMaterial({
+    vertexShader: baseVert,
+    fragmentShader: `
+      uniform sampler2D tTex;
+      uniform vec2 uDir;
+      varying vec2 vUv;
+      void main() {
+        vec3 sum = texture2D(tTex, vUv).rgb * 0.227027;
+        sum += (texture2D(tTex, vUv + uDir * 1.3846).rgb + texture2D(tTex, vUv - uDir * 1.3846).rgb) * 0.316216;
+        sum += (texture2D(tTex, vUv + uDir * 3.2307).rgb + texture2D(tTex, vUv - uDir * 3.2307).rgb) * 0.070270;
+        gl_FragColor = vec4(sum, 1.0);
+      }
+    `,
+    uniforms: { tTex: { value: null }, uDir: { value: new THREE.Vector2(0.002, 0) } },
+    depthTest: false, depthWrite: false, toneMapped: false,
+  });
+
+  const fxaaMat = new THREE.ShaderMaterial({
+    vertexShader: baseVert,
+    fragmentShader: `
+      uniform sampler2D tColor;
+      uniform vec2 uTexel;
+      varying vec2 vUv;
+      float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+      void main() {
+        vec3 rgbM = texture2D(tColor, vUv).rgb;
+        vec3 rgbNW = texture2D(tColor, vUv + vec2(-1.0, -1.0) * uTexel).rgb;
+        vec3 rgbNE = texture2D(tColor, vUv + vec2(1.0, -1.0) * uTexel).rgb;
+        vec3 rgbSW = texture2D(tColor, vUv + vec2(-1.0, 1.0) * uTexel).rgb;
+        vec3 rgbSE = texture2D(tColor, vUv + vec2(1.0, 1.0) * uTexel).rgb;
+        float lM = luma(rgbM), lNW = luma(rgbNW), lNE = luma(rgbNE), lSW = luma(rgbSW), lSE = luma(rgbSE);
+        float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+        float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+        vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+        float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+        float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+        dir = clamp(dir * rcpDirMin, vec2(-4.0), vec2(4.0)) * uTexel;
+        vec3 rgbA = 0.5 * (texture2D(tColor, vUv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tColor, vUv + dir * (2.0 / 3.0 - 0.5)).rgb);
+        vec3 rgbB = rgbA * 0.5 + 0.25 * (texture2D(tColor, vUv - dir * 0.5).rgb + texture2D(tColor, vUv + dir * 0.5).rgb);
+        float lB = luma(rgbB);
+        vec3 col = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+        float vig = smoothstep(0.58, 1.42, length(vUv - 0.5) * 1.45) * 0.14;
+        col *= (1.0 - vig);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    uniforms: { tColor: { value: null }, uTexel: { value: new THREE.Vector2(1 / 640, 1 / 400) } },
+    depthTest: false, depthWrite: false, toneMapped: true,
+  });
+
+  const compositeMat = new THREE.ShaderMaterial({
+    vertexShader: baseVert,
+    fragmentShader: `
+      uniform sampler2D tColor;
+      uniform sampler2D tDN;
+      uniform sampler2D tSSAO;
+      uniform sampler2D tBloom;
+      uniform vec2 uTexel;
+      uniform float uHasSSAO;
+      uniform float uHasBloom;
+      varying vec2 vUv;
+      void main() {
+        vec3 col = texture2D(tColor, vUv).rgb;
+        vec4 dn = texture2D(tDN, vUv);
+        float d = dn.a;
+        vec2 n = dn.xy * 2.0 - 1.0;
+
+        vec4 dnL = texture2D(tDN, vUv - vec2(uTexel.x, 0.0));
+        vec4 dnR = texture2D(tDN, vUv + vec2(uTexel.x, 0.0));
+        vec4 dnU = texture2D(tDN, vUv - vec2(0.0, uTexel.y));
+        vec4 dnD = texture2D(tDN, vUv + vec2(0.0, uTexel.y));
+
+        if (uHasSSAO > 0.5 && dn.b < 0.25 && d > 0.05 && d < 220.0) {
+          float ao0 = texture2D(tSSAO, vUv).r;
+          float ao1 = texture2D(tSSAO, vUv + vec2(uTexel.x * 1.5, uTexel.y * 1.5)).r;
+          float ao2 = texture2D(tSSAO, vUv - vec2(uTexel.x * 1.5, uTexel.y * 1.5)).r;
+          float ao3 = texture2D(tSSAO, vUv + vec2(-uTexel.x * 1.5, uTexel.y * 1.5)).r;
+          float ao = (ao0 + ao1 + ao2 + ao3) * 0.25;
+          col *= mix(1.0, ao, 0.55);
+        }
+
+        // Crisp 1-2 px ink outline around unit silhouettes (against floor OR neighboring units).
+        float unitEdge = 0.0;
+        if (dn.b < 0.25) {
+          if (dnL.b > 0.25 || dnR.b > 0.25 || dnU.b > 0.25 || dnD.b > 0.25) unitEdge = 1.0;
+        } else {
+          if ((dnL.b > 0.25 && abs(dn.b - dnL.b) > 0.005) ||
+              (dnR.b > 0.25 && abs(dn.b - dnR.b) > 0.005) ||
+              (dnU.b > 0.25 && abs(dn.b - dnU.b) > 0.005) ||
+              (dnD.b > 0.25 && abs(dn.b - dnD.b) > 0.005)) unitEdge = 0.72;
+        }
+
+        // Low-opacity screen-space depth+normal edge contours on level geometry for illustrated map legibility.
+        float archEdge = 0.0;
+        if (dn.b < 0.25 && d > 0.1 && d < 180.0) {
+          float dJump = 0.0;
+          float nJump = 0.0;
+          if (dnL.b < 0.25) { dJump = max(dJump, abs(d - dnL.a) / max(1.0, d)); nJump = max(nJump, length(n - (dnL.xy * 2.0 - 1.0))); }
+          if (dnR.b < 0.25) { dJump = max(dJump, abs(d - dnR.a) / max(1.0, d)); nJump = max(nJump, length(n - (dnR.xy * 2.0 - 1.0))); }
+          if (dnU.b < 0.25) { dJump = max(dJump, abs(d - dnU.a) / max(1.0, d)); nJump = max(nJump, length(n - (dnU.xy * 2.0 - 1.0))); }
+          if (dnD.b < 0.25) { dJump = max(dJump, abs(d - dnD.a) / max(1.0, d)); nJump = max(nJump, length(n - (dnD.xy * 2.0 - 1.0))); }
+          archEdge = max(smoothstep(0.045, 0.14, dJump), smoothstep(0.32, 0.76, nJump) * 0.75);
+        }
+
+        col = mix(col, vec3(0.025, 0.032, 0.055), archEdge * 0.28);
+        col = mix(col, vec3(0.015, 0.020, 0.040), unitEdge * 0.85);
+
+        if (uHasBloom > 0.5) {
+          col += texture2D(tBloom, vUv).rgb * 0.30;
+        }
+        float vig = smoothstep(0.58, 1.42, length(vUv - 0.5) * 1.45) * 0.14;
+        col *= (1.0 - vig);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    uniforms: {
+      tColor: { value: null },
+      tDN: { value: null },
+      tSSAO: { value: null },
+      tBloom: { value: null },
+      uTexel: { value: new THREE.Vector2(1 / 640, 1 / 400) },
+      uHasSSAO: { value: 0 },
+      uHasBloom: { value: 0 },
+    },
+    depthTest: false, depthWrite: false, toneMapped: true,
+  });
+
+  const quadMesh = new THREE.Mesh(quadGeo, compositeMat);
+  quadMesh.frustumCulled = false;
+  quadScene.add(quadMesh);
+
+  let width = 1, height = 1, tier = "";
+  let colorTarget = null, dnTarget = null, ssaoTarget = null, bloomA = null, bloomB = null;
+
+  function disposeTargets() {
+    for (const t of [colorTarget, dnTarget, ssaoTarget, bloomA, bloomB]) if (t) t.dispose();
+    colorTarget = dnTarget = ssaoTarget = bloomA = bloomB = null;
+  }
+
+  function resizeTargets(w, h, q) {
+    const rw = Math.max(2, Math.floor(w * renderer.getPixelRatio()));
+    const rh = Math.max(2, Math.floor(h * renderer.getPixelRatio()));
+    if (rw === width && rh === height && q === tier && colorTarget) return;
+    disposeTargets();
+    width = rw; height = rh; tier = q;
+    const msaa = (isWebGL2 && q !== "low") ? 4 : 0;
+    colorTarget = new THREE.WebGLRenderTarget(rw, rh, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      samples: msaa,
+      depthBuffer: true,
+    });
+    if (q !== "low") {
+      dnTarget = new THREE.WebGLRenderTarget(rw, rh, {
+        type: THREE.HalfFloatType,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        depthBuffer: true,
+      });
+    }
+    if (q === "high") {
+      const hw = Math.max(2, rw >> 1), hh = Math.max(2, rh >> 1);
+      ssaoTarget = new THREE.WebGLRenderTarget(hw, hh, {
+        type: THREE.HalfFloatType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: false,
+      });
+      const bw = Math.max(2, rw >> 2), bh = Math.max(2, rh >> 2);
+      bloomA = new THREE.WebGLRenderTarget(bw, bh, {
+        type: THREE.HalfFloatType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: false,
+      });
+      bloomB = bloomA.clone();
+    }
+  }
+
+  const savedMats = [];
+  function renderDepthNormal() {
+    if (!dnTarget) return;
+    savedMats.length = 0;
+    const fxVis = fxGroup.visible, lnVis = lineGroup.visible, rtVis = routeGroup.visible, edgeVis = vmapEdgeGroup.visible;
+    const bpVis = bpGroup.visible;
+    fxGroup.visible = false; lineGroup.visible = false; routeGroup.visible = false; vmapEdgeGroup.visible = false;
+    if (bpVis) bpGroup.visible = false;
+
+    const isGhost = state.walls === "ghost";
+    const useClip = state.look === "model" && (state.walls === "cut" || state.walls === "solid" || isGhost);
+    dnClippedMat.clippingPlanes = useClip ? [vmapClip] : [];
+    const floorClipOnly = state.look === "model" ? [vmapClip] : [];
+
+    // Swap vmap/floor/arena meshes onto dnClippedMat, skipping ghost walls so translucent glass isn't outlined.
+    for (const m of state.vmapMeshes) {
+      if (!m.visible || isGhost) { savedMats.push([m, m.material, m.visible]); m.visible = false; continue; }
+      savedMats.push([m, m.material, m.visible]);
+      m.material = dnClippedMat;
+    }
+    for (const m of state.modelFloorMeshes) {
+      if (!m.visible) continue;
+      savedMats.push([m, m.material, true]);
+      dnClippedMat.clippingPlanes = floorClipOnly;
+      m.material = dnClippedMat;
+    }
+    for (const m of state.navTiles.values()) {
+      if (!m.visible) continue;
+      savedMats.push([m, m.material, true]);
+      m.material = dnClippedMat;
+    }
+    if (demoArenaGroup) {
+      demoArenaGroup.traverse((o) => {
+        if (!o.isMesh || !o.visible) return;
+        savedMats.push([o, o.material, true]);
+        o.material = dnClippedMat;
+      });
+    }
+
+    // Tag living/falling unit silhouettes uniquely so neighbors separate with a crisp 1-2 px outline.
+    let unitIdx = 1;
+    for (const rec of markers.values()) {
+      savedMats.push([rec.ring.group, null, rec.ring.group.visible]);
+      rec.ring.group.visible = false;
+      savedMats.push([rec.occGroup, null, rec.occGroup.visible]);
+      rec.occGroup.visible = false;
+      savedMats.push([rec.castDisc, null, rec.castDisc.visible]);
+      rec.castDisc.visible = false;
+      if (rec.totemPulse) { savedMats.push([rec.totemPulse, null, rec.totemPulse.visible]); rec.totemPulse.visible = false; }
+
+      const tag = 0.55 + ((unitIdx++ % 40) * 0.01);
+      const figRoot = rec.mini && rec.mini.visible ? rec.mini : rec.fig;
+      figRoot.traverse((o) => {
+        if (!o.isMesh || !o.visible) return;
+        savedMats.push([o, o.material, true]);
+        const mat = dnUnitMat.clone();
+        mat.uniforms.uUnitTag.value = tag;
+        o.material = mat;
+        o.userData._tmpDnMat = mat;
+      });
+      if (rec.tomb && rec.tomb.visible) {
+        rec.tomb.traverse((o) => {
+          if (!o.isMesh || !o.visible) return;
+          savedMats.push([o, o.material, true]);
+          o.material = dnUnitMat;
+        });
+      }
+    }
+
+    const oldBg = scene.background;
+    const oldFog = scene.fog;
+    scene.background = null;
+    scene.fog = null;
+    renderer.setRenderTarget(dnTarget);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    renderer.render(scene, camera);
+    scene.background = oldBg;
+    scene.fog = oldFog;
+
+    for (let i = 0; i < savedMats.length; i++) {
+      const [obj, mat, vis] = savedMats[i];
+      if (obj.userData && obj.userData._tmpDnMat) {
+        obj.userData._tmpDnMat.dispose();
+        delete obj.userData._tmpDnMat;
+      }
+      if (mat !== null) obj.material = mat;
+      obj.visible = vis;
+    }
+    fxGroup.visible = fxVis; lineGroup.visible = lnVis; routeGroup.visible = rtVis; vmapEdgeGroup.visible = edgeVis;
+    bpGroup.visible = bpVis;
+  }
+
+  function renderFrame() {
+    const q = state.quality;
+    const w = canvas.clientWidth || 640, h = canvas.clientHeight || 400;
+    resizeTargets(w, h, q);
+
+    // 1) World scene pass into linear HDR render target (MSAA on Med/High, 0 samples on Low)
+    renderer.setRenderTarget(colorTarget);
+    renderer.clear();
+    renderer.render(scene, camera);
+    perfStats.worldCalls = renderer.info.render.calls;
+    perfStats.worldTris = renderer.info.render.triangles;
+
+    if (q === "low") {
+      fxaaMat.uniforms.tColor.value = colorTarget.texture;
+      fxaaMat.uniforms.uTexel.value.set(1 / width, 1 / height);
+      quadMesh.material = fxaaMat;
+      renderer.setRenderTarget(null);
+      renderer.render(quadScene, quadCam);
+    } else {
+      // 2) Depth + Normal + Unit-ID pass
+      renderDepthNormal();
+
+      // 3) Optional SSAO (High only)
+      let hasSSAO = 0;
+      if (q === "high" && ssaoTarget) {
+        ssaoMat.uniforms.tDN.value = dnTarget.texture;
+        ssaoMat.uniforms.uTexel.value.set(1 / ssaoTarget.width, 1 / ssaoTarget.height);
+        ssaoMat.uniforms.uAspect.value = camera.aspect;
+        ssaoMat.uniforms.uTanHalfFov.value = Math.tan((camera.fov * Math.PI) / 360);
+        quadMesh.material = ssaoMat;
+        renderer.setRenderTarget(ssaoTarget);
+        renderer.render(quadScene, quadCam);
+        hasSSAO = 1;
+      }
+
+      // 4) Optional Selective HDR Bloom (High only, threshold > 0.88 so only spell VFX/emissive peaks bloom)
+      let hasBloom = 0;
+      if (q === "high" && bloomA && bloomB) {
+        bloomExtractMat.uniforms.tColor.value = colorTarget.texture;
+        quadMesh.material = bloomExtractMat;
+        renderer.setRenderTarget(bloomA);
+        renderer.render(quadScene, quadCam);
+
+        quadMesh.material = bloomBlurMat;
+        bloomBlurMat.uniforms.tTex.value = bloomA.texture;
+        bloomBlurMat.uniforms.uDir.value.set(1.2 / bloomA.width, 0);
+        renderer.setRenderTarget(bloomB);
+        renderer.render(quadScene, quadCam);
+
+        bloomBlurMat.uniforms.tTex.value = bloomB.texture;
+        bloomBlurMat.uniforms.uDir.value.set(0, 1.2 / bloomA.height);
+        renderer.setRenderTarget(bloomA);
+        renderer.render(quadScene, quadCam);
+        hasBloom = 1;
+      }
+
+      // 5) Composite edges, unit outline, SSAO, bloom, vignette + ACESFilmic + SRGB
+      compositeMat.uniforms.tColor.value = colorTarget.texture;
+      compositeMat.uniforms.tDN.value = dnTarget.texture;
+      compositeMat.uniforms.tSSAO.value = ssaoTarget ? ssaoTarget.texture : null;
+      compositeMat.uniforms.tBloom.value = bloomA ? bloomA.texture : null;
+      compositeMat.uniforms.uTexel.value.set(1 / width, 1 / height);
+      compositeMat.uniforms.uHasSSAO.value = hasSSAO;
+      compositeMat.uniforms.uHasBloom.value = hasBloom;
+      quadMesh.material = compositeMat;
+      renderer.setRenderTarget(null);
+      renderer.render(quadScene, quadCam);
+    }
+
+    // 6) Overlay HUD billboard sprites (nameplates, role badges, cast icons, skulls, FCT) cleanly un-outlined.
+    const prevAuto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(hudScene, camera);
+    renderer.autoClear = prevAuto;
+  }
+
+  return { resize: resizeTargets, renderFrame, dispose: disposeTargets };
+}
+
+const postPipeline = createPostPipeline();
+
+function applyQualityTier(q, isAutoResult) {
+  const tier = QUALITY_TIERS[q] ? q : "medium";
+  state.quality = tier;
+  const cfg = QUALITY_TIERS[tier];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
+  archUniforms.uQualityTier.value = cfg.tier;
+  if (sun.shadow.mapSize.width !== cfg.shadowSize) {
+    sun.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  }
+  const qa = $("qualityActive");
+  if (qa) qa.textContent = cfg.label + (state.qualityPref === "auto" ? (isAutoResult ? " (Auto)" : " (Cal)") : "");
+  resize();
 }
 
 function resize() {
@@ -172,6 +701,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
+  postPipeline.resize(w, h, state.quality);
 }
 window.addEventListener("resize", resize);
 
@@ -568,6 +1098,9 @@ function buildTiles(json, url) {
     }
     const mGeo = geo.clone();
     mGeo.setAttribute("color", new THREE.BufferAttribute(mCol, 3));
+    const mAO = new Float32Array(n);
+    mAO.fill(1.0);
+    mGeo.setAttribute("aAO", new THREE.BufferAttribute(mAO, 1));
     const mMesh = new THREE.Mesh(mGeo, modelFloorMat);
     mMesh.name = "mfloor " + key;
     mMesh.userData.navFloor = true;
@@ -576,6 +1109,7 @@ function buildTiles(json, url) {
     state.modelFloorMeshes.push(mMesh);
     modelFloorGroup.add(mMesh);
   }
+  scheduleFloorAOBake(url);
   const dropEdges = Core.mergeCollinearEdges(edges, 0.8);
   if (dropEdges.length) {
     const ePos = new Float32Array(dropEdges.length * 6);
@@ -757,39 +1291,191 @@ function buildBlueprintScene(sc, edges) {
 const archUniforms = {
   uFocusFloorY: { value: 0 },
   uCutLook: { value: 1.0 },
+  uQualityTier: { value: QUALITY_TIERS[state.quality].tier },
 };
+
+function setupAOWorker() {
+  if (!aoState.worker || aoState.worker._bound) return;
+  aoState.worker._bound = true;
+  aoState.worker.onmessage = (ev) => {
+    const msg = ev.data;
+    if (!msg) return;
+    if ((msg.type === "vmapAOBatch" || msg.type === "vmapAO") && msg.key === state.vmapKey) {
+      for (const r of msg.results || []) {
+        const mesh = state.vmapMeshes[r.id];
+        const attr = mesh && mesh.geometry && mesh.geometry.getAttribute("aAO");
+        if (attr && r.ao && attr.array.length === r.ao.length) {
+          attr.array.set(r.ao);
+          attr.needsUpdate = true;
+        }
+      }
+      if (msg.type === "vmapAO") {
+        aoState.vmapBakedKey = msg.key;
+        aoState.status = "vmap+ready";
+        if (state.modelFloorMeshes.length) scheduleFloorAOBake(state.sceneKey);
+      } else {
+        aoState.status = "vmap-stream";
+      }
+    } else if (msg.type === "floorAO" && msg.key === state.sceneKey) {
+      for (const r of msg.results || []) {
+        const mesh = state.modelFloorMeshes[r.id];
+        const attr = mesh && mesh.geometry && mesh.geometry.getAttribute("aAO");
+        if (attr && r.ao && attr.array.length === r.ao.length) {
+          attr.array.set(r.ao);
+          attr.needsUpdate = true;
+        }
+      }
+      aoState.floorBakedKey = msg.key;
+      aoState.status = "vmap+floor";
+    }
+  };
+}
+setupAOWorker();
+
+function scheduleVmapAOBake(key) {
+  if (!aoState.worker || !state.vmapMeshes.length) return;
+  const meshes = [];
+  const transfers = [];
+  for (let i = 0; i < state.vmapMeshes.length; i++) {
+    const m = state.vmapMeshes[i];
+    const pAttr = m.geometry.getAttribute("position");
+    const nAttr = m.geometry.getAttribute("normal");
+    const iAttr = m.geometry.getIndex();
+    if (!pAttr || !iAttr) continue;
+    const posCopy = new Float32Array(pAttr.array);
+    const normCopy = nAttr ? new Float32Array(nAttr.array) : null;
+    const idxCopy = iAttr.array instanceof Uint32Array ? new Uint32Array(iAttr.array) : new Uint16Array(iAttr.array);
+    meshes.push({ id: i, isM2: m.userData.kind === "m2", positions: posCopy, normals: normCopy, indices: idxCopy });
+    transfers.push(posCopy.buffer, idxCopy.buffer);
+    if (normCopy) transfers.push(normCopy.buffer);
+  }
+  if (!meshes.length) return;
+  const fx = state.focus.x || 0, fz = state.focus.z || 0;
+  meshes.sort((a, b) => {
+    const ma = state.vmapMeshes[a.id], mb = state.vmapMeshes[b.id];
+    const ca = ma && ma.geometry && ma.geometry.boundingSphere ? ma.geometry.boundingSphere.center : null;
+    const cb = mb && mb.geometry && mb.geometry.boundingSphere ? mb.geometry.boundingSphere.center : null;
+    const da = ca ? (ca.x - fx) * (ca.x - fx) + (ca.z - fz) * (ca.z - fz) : 1e9;
+    const db = cb ? (cb.x - fx) * (cb.x - fx) + (cb.z - fz) * (cb.z - fz) : 1e9;
+    return da - db;
+  });
+  aoState.status = "baking-vmap";
+  aoState.worker.postMessage({ type: "bakeVmap", key, meshes }, transfers);
+}
+
+function scheduleFloorAOBake(key) {
+  if (!aoState.worker || !state.modelFloorMeshes.length || aoState.vmapBakedKey !== state.vmapKey) return;
+  const tiles = [];
+  const transfers = [];
+  for (let i = 0; i < state.modelFloorMeshes.length; i++) {
+    const m = state.modelFloorMeshes[i];
+    const pAttr = m.geometry.getAttribute("position");
+    const nAttr = m.geometry.getAttribute("normal");
+    if (!pAttr) continue;
+    const posCopy = new Float32Array(pAttr.array);
+    const normCopy = nAttr ? new Float32Array(nAttr.array) : null;
+    tiles.push({ id: i, positions: posCopy, normals: normCopy });
+    transfers.push(posCopy.buffer);
+    if (normCopy) transfers.push(normCopy.buffer);
+  }
+  if (!tiles.length) return;
+  aoState.status = "baking-floors";
+  aoState.worker.postMessage({ type: "bakeFloors", key, tiles }, transfers);
+}
 
 function injectArchShader(mat, isWall) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFocusFloorY = archUniforms.uFocusFloorY;
     shader.uniforms.uCutLook = archUniforms.uCutLook;
+    shader.uniforms.uQualityTier = archUniforms.uQualityTier;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vArchWPos;\nvarying float vArchNormY;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvArchWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvArchNormY = normalize(mat3(modelMatrix) * normal).y;");
+      .replace("#include <common>", "#include <common>\nattribute float aAO;\nvarying vec3 vArchWPos;\nvarying vec3 vArchWNorm;\nvarying float vArchAO;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvArchWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvArchWNorm = normalize(mat3(modelMatrix) * normal);\nvArchAO = aAO;");
+    const commonHelpers =
+      "#include <common>\n" +
+      "varying vec3 vArchWPos;\n" +
+      "varying vec3 vArchWNorm;\n" +
+      "varying float vArchAO;\n" +
+      "uniform float uFocusFloorY;\n" +
+      "uniform float uCutLook;\n" +
+      "uniform float uQualityTier;\n" +
+      "float archHash21(vec2 p) {\n" +
+      "  p = fract(p * vec2(123.34, 456.21));\n" +
+      "  p += dot(p, p + 45.32);\n" +
+      "  return fract(p.x * p.y);\n" +
+      "}\n" +
+      "float archNoise(vec2 p) {\n" +
+      "  vec2 i = floor(p); vec2 f = fract(p);\n" +
+      "  f = f * f * (3.0 - 2.0 * f);\n" +
+      "  return mix(mix(archHash21(i), archHash21(i + vec2(1.0, 0.0)), f.x),\n" +
+      "             mix(archHash21(i + vec2(0.0, 1.0)), archHash21(i + vec2(1.0, 1.0)), f.x), f.y);\n" +
+      "}\n" +
+      "void archStonePattern(vec2 p, vec2 blockScale, float stagger, out float grout, out float cellTone, out float grain) {\n" +
+      "  vec2 st = p / blockScale;\n" +
+      "  float row = floor(st.y);\n" +
+      "  st.x += mod(row, 2.0) * stagger;\n" +
+      "  vec2 cell = floor(st);\n" +
+      "  vec2 uv = fract(st);\n" +
+      "  float j = (archHash21(cell) - 0.5) * 0.14;\n" +
+      "  vec2 d = min(uv, 1.0 - uv);\n" +
+      "  vec2 fw = max(fwidth(st), vec2(0.015));\n" +
+      "  float gx = smoothstep(0.025, 0.025 + fw.x * 1.4, d.x);\n" +
+      "  float gy = smoothstep(0.032, 0.032 + fw.y * 1.4, d.y);\n" +
+      "  grout = gx * gy;\n" +
+      "  cellTone = clamp(0.92 + j + 0.05 * archHash21(cell + 17.3), 0.78, 1.08);\n" +
+      "  grain = uQualityTier > 1.5 ? (0.94 + 0.12 * archNoise(p * 3.1)) : 1.0;\n" +
+      "}\n";
     const fragBlock =
       "#include <color_fragment>\n" +
+      "float stoneGrout = 1.0;\n" +
+      "if (uQualityTier < 0.5) {\n" +
       (isWall
-        ? "if (!gl_FrontFacing) {\n" +
-          "  diffuseColor.rgb = vec3(0.118, 0.137, 0.188);\n" +
-          "} else if (vArchNormY > 0.65) {\n" +
-          "  vec3 floorCol = vec3(0.784, 0.749, 0.690);\n" +
-          "  vec2 gf = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
-          "  float gLine = 1.0 - smoothstep(0.45, 0.495, max(gf.x, gf.y));\n" +
-          "  diffuseColor.rgb = mix(floorCol * 0.90, floorCol, 0.35 + 0.65 * gLine);\n" +
-          "} else if (uCutLook > 0.5) {\n" +
-          "  diffuseColor.rgb = mix(vec3(0.337, 0.357, 0.400), diffuseColor.rgb, 0.28);\n" +
-          "}\n"
-        : "vec2 nfg = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
-          "float nfLine = 1.0 - smoothstep(0.45, 0.495, max(nfg.x, nfg.y));\n" +
-          "diffuseColor.rgb *= (0.93 + 0.07 * nfLine);\n") +
+        ? "  if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.118, 0.137, 0.188);\n" +
+          "  else if (vArchWNorm.y > 0.65) {\n" +
+          "    vec2 gf = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
+          "    float gLine = 1.0 - smoothstep(0.45, 0.495, max(gf.x, gf.y));\n" +
+          "    diffuseColor.rgb = mix(vec3(0.706, 0.674, 0.621), vec3(0.784, 0.749, 0.690), 0.35 + 0.65 * gLine);\n" +
+          "  } else if (uCutLook > 0.5) diffuseColor.rgb = mix(vec3(0.337, 0.357, 0.400), diffuseColor.rgb, 0.28);\n"
+        : "  vec2 nfg = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
+          "  diffuseColor.rgb *= (0.93 + 0.07 * (1.0 - smoothstep(0.45, 0.495, max(nfg.x, nfg.y))));\n") +
+      "} else {\n" +
+      (isWall
+        ? "  if (!gl_FrontFacing) {\n" +
+          "    diffuseColor.rgb = vec3(0.105, 0.122, 0.172);\n" +
+          "  } else if (vArchWNorm.y > 0.65) {\n" +
+          "    float gr, ct, gn;\n" +
+          "    archStonePattern(vArchWPos.xz, vec2(1.65, 1.35), 0.5, gr, ct, gn);\n" +
+          "    stoneGrout = gr;\n" +
+          "    vec3 stoneCol = vec3(0.775, 0.738, 0.676) * ct * gn;\n" +
+          "    diffuseColor.rgb = mix(vec3(0.41, 0.38, 0.35), stoneCol, 0.28 + 0.72 * gr);\n" +
+          "  } else {\n" +
+          "    float hCoord = abs(vArchWNorm.x) > abs(vArchWNorm.z) ? vArchWPos.z : vArchWPos.x;\n" +
+          "    float gr, ct, gn;\n" +
+          "    archStonePattern(vec2(hCoord, vArchWPos.y), vec2(1.85, 0.88), 0.5, gr, ct, gn);\n" +
+          "    stoneGrout = gr;\n" +
+          "    vec3 wallBase = uCutLook > 0.5 ? mix(vec3(0.32, 0.34, 0.39), diffuseColor.rgb, 0.25) : diffuseColor.rgb;\n" +
+          "    diffuseColor.rgb = mix(wallBase * 0.66, wallBase * ct * gn, 0.25 + 0.75 * gr);\n" +
+          "  }\n"
+        : "  float gr, ct, gn;\n" +
+          "  archStonePattern(vArchWPos.xz, vec2(1.65, 1.35), 0.5, gr, ct, gn);\n" +
+          "  stoneGrout = gr;\n" +
+          "  diffuseColor.rgb = mix(diffuseColor.rgb * 0.64, diffuseColor.rgb * ct * gn, 0.32 + 0.68 * gr);\n") +
+      "}\n" +
+      "diffuseColor.rgb *= mix(1.0, clamp(vArchAO, 0.36, 1.0), 0.85);\n" +
       "float floorDy = vArchWPos.y - uFocusFloorY;\n" +
       "if (floorDy < -1.0) {\n" +
       "  float dFade = clamp((-1.0 - floorDy) / 14.0, 0.0, 0.68);\n" +
       "  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.11, 0.13, 0.17), dFade);\n" +
       "}\n";
+    const roughBlock =
+      "#include <roughnessmap_fragment>\n" +
+      "if (uQualityTier >= 0.5) {\n" +
+      "  roughnessFactor = mix(0.98, roughnessFactor * 0.90, stoneGrout);\n" +
+      "}\n";
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vArchWPos;\nvarying float vArchNormY;\nuniform float uFocusFloorY;\nuniform float uCutLook;")
-      .replace("#include <color_fragment>", fragBlock);
+      .replace("#include <common>", commonHelpers)
+      .replace("#include <color_fragment>", fragBlock)
+      .replace("#include <roughnessmap_fragment>", roughBlock);
   };
 }
 
@@ -884,6 +1570,9 @@ function buildVmapInstances(raw, key) {
       cols[i * 3] = tmpCol.r; cols[i * 3 + 1] = tmpCol.g; cols[i * 3 + 2] = tmpCol.b;
     }
     geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    const vAO = new Float32Array(nVert);
+    vAO.fill(1.0);
+    geo.setAttribute("aAO", new THREE.BufferAttribute(vAO, 1));
     geo.computeBoundingSphere();
 
     const mesh = new THREE.Mesh(geo, isM2 ? clayM2Mat : clayWmoMat);
@@ -891,13 +1580,14 @@ function buildVmapInstances(raw, key) {
     mesh.userData.wmo = true;
     mesh.userData.vmap = true;
     mesh.userData.kind = inst.kind;
-    mesh.castShadow = !isM2;
+    mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = true;
     vmapGroup.add(mesh);
     state.vmapMeshes.push(mesh);
   }
   state.vmapKey = key || "vmap";
+  scheduleVmapAOBake(state.vmapKey);
   if (!state.lookManual) {
     state.look = "model";
     if ($("look")) $("look").value = "model";
@@ -929,7 +1619,8 @@ function applyLook() {
   scene.background.setHex(bg);
   if (scene.fog) {
     scene.fog.color.setHex(bg);
-    scene.fog.density = isBP ? 0.0024 : (isModel ? 0.0022 : 0.0042);
+    scene.fog.near = isBP ? 54 : (isModel ? 40 : 38);
+    scene.fog.far = isBP ? 148 : (isModel ? 112 : 106);
   }
   applyTileVisibility();
   updateArenaLook();
@@ -1437,7 +2128,7 @@ const NAVY = "#0b0c16", NAVY_SOFT = "rgba(7,9,19,0.88)", GOLD = "#e8c46a", GOLD_
 // depth-tested like a unit, so a wall hides the body while the faint hidden ring still marks it.
 const bodyGeo = new THREE.CapsuleGeometry(0.48, 1.35, 4, 12);
 
-// Low-poly tabletop miniature kit (merged static geometries + shared materials for 60+ fps, 1 unit = 1 yard, +X forward).
+// Procedural articulated tabletop miniature kit (shared geometries & fog-free ACES-calibrated materials).
 let miniKit = null;
 const TMP_MAT4 = new THREE.Matrix4();
 const TMP_POS = new THREE.Vector3();
@@ -1461,73 +2152,168 @@ function bakePart(geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy =
 function buildMiniKit() {
   if (miniKit) return miniKit;
   const baseGeo = mergeGeometries([
-    bakePart(new THREE.CylinderGeometry(0.60, 0.72, 0.14, 16), 0, 0.07, 0),
-    bakePart(new THREE.CylinderGeometry(0.48, 0.56, 0.06, 16), 0, 0.17, 0),
+    bakePart(new THREE.CylinderGeometry(0.60, 0.72, 0.14, 18), 0, 0.07, 0),
+    bakePart(new THREE.CylinderGeometry(0.49, 0.57, 0.06, 18), 0, 0.17, 0),
   ], false);
 
-  const humanoidGeo = mergeGeometries([
-    // Boots / legs
-    bakePart(new THREE.CylinderGeometry(0.14, 0.16, 0.56, 7), 0.02, 0.44, -0.18),
-    bakePart(new THREE.CylinderGeometry(0.14, 0.16, 0.56, 7), 0.02, 0.44, 0.18),
-    // Torso / tunic + chestplate
-    bakePart(new THREE.CylinderGeometry(0.32, 0.25, 0.72, 8), 0, 1.04, 0),
-    bakePart(new THREE.BoxGeometry(0.36, 0.36, 0.54), 0.04, 1.24, 0),
-    // Pauldrons / shoulders
-    bakePart(new THREE.IcosahedronGeometry(0.20, 0), 0.02, 1.40, -0.36, 0, 0, 0, 1.05, 0.85, 1.05),
-    bakePart(new THREE.IcosahedronGeometry(0.20, 0), 0.02, 1.40, 0.36, 0, 0, 0, 1.05, 0.85, 1.05),
-    // Arms angled slightly forward (+X)
-    bakePart(new THREE.CylinderGeometry(0.10, 0.09, 0.48, 6), 0.16, 1.15, -0.38, 0.2, 0, 0.55),
-    bakePart(new THREE.CylinderGeometry(0.10, 0.09, 0.48, 6), 0.16, 1.15, 0.38, -0.2, 0, 0.55),
-    // Head + forward brow/visor (makes facing unmistakable)
-    bakePart(new THREE.IcosahedronGeometry(0.25, 1), 0.02, 1.66, 0),
-    bakePart(new THREE.BoxGeometry(0.18, 0.10, 0.24), 0.21, 1.66, 0),
+  // Articulated limb parts (pivot at shoulder y=1.32, hip y=0.58)
+  const legGeo = mergeGeometries([
+    bakePart(new THREE.CapsuleGeometry(0.11, 0.24, 3, 8), 0, -0.24, 0),
+    bakePart(new THREE.BoxGeometry(0.24, 0.14, 0.18), 0.05, -0.44, 0),
+  ], false);
+  const armGeo = mergeGeometries([
+    bakePart(new THREE.CapsuleGeometry(0.085, 0.28, 3, 8), 0.08, -0.18, 0, 0, 0, 0.36),
+    bakePart(new THREE.SphereGeometry(0.08, 8, 6), 0.17, -0.34, 0),
   ], false);
 
-  const beastGeo = mergeGeometries([
-    // Barrel torso + chest ruff
-    bakePart(new THREE.BoxGeometry(1.12, 0.46, 0.52), -0.02, 0.72, 0),
-    bakePart(new THREE.IcosahedronGeometry(0.32, 0), 0.36, 0.80, 0, 0, 0, 0, 1.0, 0.92, 0.95),
-    // Head + pointed snout + twin ears pointing +X
-    bakePart(new THREE.BoxGeometry(0.42, 0.34, 0.36), 0.66, 0.96, 0),
-    bakePart(new THREE.ConeGeometry(0.16, 0.40, 6), 0.98, 0.92, 0, 0, 0, -Math.PI / 2),
-    bakePart(new THREE.ConeGeometry(0.08, 0.22, 4), 0.64, 1.20, -0.13, -0.15, 0, -0.25),
-    bakePart(new THREE.ConeGeometry(0.08, 0.22, 4), 0.64, 1.20, 0.13, 0.15, 0, -0.25),
-    // Four sturdy legs
-    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), 0.34, 0.38, -0.22),
-    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), 0.34, 0.38, 0.22),
-    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), -0.40, 0.38, -0.22),
-    bakePart(new THREE.CylinderGeometry(0.10, 0.08, 0.52, 6), -0.40, 0.38, 0.22),
-    // Tail
-    bakePart(new THREE.ConeGeometry(0.09, 0.52, 5), -0.74, 0.88, 0, 0, 0, 1.05),
+  const buildTorso = (opts) => {
+    const parts = [];
+    if (opts.robe) {
+      parts.push(
+        bakePart(new THREE.CylinderGeometry(0.25, 0.44, 0.72, 12), 0, 0.56, 0), // flared long robe skirt
+        bakePart(new THREE.CylinderGeometry(0.30, 0.25, 0.54, 10), 0, 1.14, 0), // chest tunic
+        bakePart(new THREE.TorusGeometry(0.26, 0.045, 6, 14), 0, 0.90, 0, Math.PI * 0.5, 0, 0) // sash belt
+      );
+    } else if (opts.undead) {
+      parts.push(
+        bakePart(new THREE.CylinderGeometry(0.22, 0.17, 0.42, 8), -0.04, 0.78, 0, 0, 0, -0.18), // gaunt waist
+        bakePart(new THREE.CylinderGeometry(0.30, 0.21, 0.44, 8), 0.06, 1.14, 0, 0, 0, -0.22), // hunched ribcage
+        bakePart(new THREE.BoxGeometry(0.22, 0.22, 0.56), 0.06, 1.24, 0, 0, 0, -0.20)
+      );
+    } else {
+      parts.push(
+        bakePart(new THREE.CylinderGeometry(0.32, 0.24, 0.62, 10), 0, 0.96, 0),
+        bakePart(new THREE.CapsuleGeometry(0.24, 0.24, 3, 10), 0.03, 1.22, 0, Math.PI * 0.5, 0, 0, 0.92, 1.15, 0.85)
+      );
+    }
+    if (opts.plate) {
+      // Sculpted armored pauldrons
+      parts.push(
+        bakePart(new THREE.SphereGeometry(0.22, 8, 6), 0.02, 1.40, -0.38, 0, 0, 0, 1.12, 0.85, 1.10),
+        bakePart(new THREE.SphereGeometry(0.22, 8, 6), 0.02, 1.40, 0.38, 0, 0, 0, 1.12, 0.85, 1.10),
+        bakePart(new THREE.ConeGeometry(0.11, 0.22, 5), 0.02, 1.54, -0.42, 0.25, 0, 0),
+        bakePart(new THREE.ConeGeometry(0.11, 0.22, 5), 0.02, 1.54, 0.42, -0.25, 0, 0)
+      );
+    } else if (opts.mantle) {
+      parts.push(
+        bakePart(new THREE.ConeGeometry(0.24, 0.36, 8), -0.08, 1.38, 0, 0, 0, 0.52, 1.1, 1.0, 1.75) // shoulder mantle/collar
+      );
+    } else if (opts.jagged) {
+      parts.push(
+        bakePart(new THREE.ConeGeometry(0.16, 0.34, 5), 0.06, 1.44, -0.36, 0.35, 0, -0.3),
+        bakePart(new THREE.ConeGeometry(0.16, 0.34, 5), 0.06, 1.44, 0.36, -0.35, 0, -0.3)
+      );
+    }
+    if (opts.quiver) {
+      parts.push(
+        bakePart(new THREE.CylinderGeometry(0.08, 0.06, 0.56, 7), -0.24, 1.24, -0.14, 0.22, 0, 0.35),
+        bakePart(new THREE.ConeGeometry(0.04, 0.14, 4), -0.32, 1.54, -0.20, 0.22, 0, 0.35)
+      );
+    }
+    if (opts.cloak) {
+      parts.push(bakePart(new THREE.BoxGeometry(0.10, 0.78, 0.46), -0.24, 1.00, 0, 0, 0, 0.16));
+    }
+    // Head + class/archetype headgear
+    const hx = opts.undead ? 0.16 : 0.02;
+    const hy = opts.undead ? 1.56 : 1.66;
+    parts.push(bakePart(new THREE.SphereGeometry(0.22, 10, 8), hx, hy, 0));
+    if (opts.hood) {
+      parts.push(
+        bakePart(new THREE.ConeGeometry(0.26, 0.36, 8), hx - 0.06, hy + 0.10, 0, 0, 0, 0.58),
+        bakePart(new THREE.BoxGeometry(0.18, 0.11, 0.22), hx + 0.18, hy + 0.02, 0)
+      );
+    } else if (opts.helm) {
+      parts.push(
+        bakePart(new THREE.BoxGeometry(0.20, 0.12, 0.24), hx + 0.18, hy, 0), // visor
+        bakePart(new THREE.BoxGeometry(0.24, 0.18, 0.07), hx - 0.02, hy + 0.20, 0) // crest
+      );
+    } else if (opts.halo) {
+      parts.push(
+        bakePart(new THREE.ConeGeometry(0.18, 0.28, 8), hx, hy + 0.22, 0),
+        bakePart(new THREE.TorusGeometry(0.26, 0.03, 6, 16), hx - 0.04, hy + 0.16, 0, 0, Math.PI * 0.5, 0)
+      );
+    } else if (opts.horns) {
+      parts.push(
+        bakePart(new THREE.ConeGeometry(0.065, 0.34, 6), hx + 0.04, hy + 0.22, -0.18, 0.42, 0, -0.22),
+        bakePart(new THREE.ConeGeometry(0.065, 0.34, 6), hx + 0.04, hy + 0.22, 0.18, -0.42, 0, -0.22)
+      );
+    } else if (opts.antlers) {
+      parts.push(
+        bakePart(new THREE.CylinderGeometry(0.028, 0.04, 0.38, 6), hx + 0.02, hy + 0.24, -0.16, 0.45, 0, 0.12),
+        bakePart(new THREE.CylinderGeometry(0.028, 0.04, 0.38, 6), hx + 0.02, hy + 0.24, 0.16, -0.45, 0, 0.12),
+        bakePart(new THREE.ConeGeometry(0.03, 0.18, 5), hx + 0.08, hy + 0.38, -0.28, 0.2, 0, -0.5),
+        bakePart(new THREE.ConeGeometry(0.03, 0.18, 5), hx + 0.08, hy + 0.38, 0.28, -0.2, 0, -0.5)
+      );
+    } else {
+      parts.push(bakePart(new THREE.BoxGeometry(0.16, 0.09, 0.22), hx + 0.17, hy, 0));
+    }
+    return mergeGeometries(parts, false);
+  };
+
+  const torsoKits = {
+    warrior: buildTorso({ plate: true, helm: true, cloak: false }),
+    paladin: buildTorso({ plate: true, helm: true, halo: false, mantle: true }),
+    priest: buildTorso({ robe: true, mantle: true, halo: true }),
+    mage: buildTorso({ robe: true, mantle: true, hood: true }),
+    warlock: buildTorso({ robe: true, jagged: true, horns: true }),
+    rogue: buildTorso({ hood: true, cloak: true }),
+    hunter: buildTorso({ hood: true, cloak: true, quiver: true }),
+    shaman: buildTorso({ plate: true, cloak: true }),
+    druid: buildTorso({ mantle: true, cloak: true, antlers: true }),
+    undead: buildTorso({ undead: true, jagged: true }),
+    humanoid: buildTorso({ plate: true, helm: true }),
+  };
+
+  const elementalGeo = mergeGeometries([
+    bakePart(new THREE.OctahedronGeometry(0.42, 0), 0, 1.18, 0, 0, 0, 0, 0.92, 1.38, 0.92), // crystalline core
+    bakePart(new THREE.ConeGeometry(0.24, 0.56, 6), 0, 0.44, 0, Math.PI, 0, 0), // hovering vortex tail
+    bakePart(new THREE.IcosahedronGeometry(0.18, 0), 0.12, 1.72, 0), // head shard
+    bakePart(new THREE.BoxGeometry(0.14, 0.10, 0.18), 0.26, 1.72, 0), // eye bar
+    bakePart(new THREE.DodecahedronGeometry(0.15, 0), 0.12, 1.24, -0.48), // floating left boulder
+    bakePart(new THREE.DodecahedronGeometry(0.15, 0), 0.12, 1.24, 0.48), // floating right boulder
   ], false);
 
-  const propShieldSwordGeo = mergeGeometries([
-    // Kite/heater shield on left arm (-Z) facing forward-left
-    bakePart(new THREE.BoxGeometry(0.12, 0.72, 0.52), 0.32, 1.08, -0.48, 0, 0.32, 0),
-    bakePart(new THREE.ConeGeometry(0.14, 0.10, 6), 0.40, 1.12, -0.50, 0, 0, -Math.PI / 2),
-    // Broadsword on right hand (+Z)
-    bakePart(new THREE.BoxGeometry(0.10, 0.86, 0.08), 0.38, 1.38, 0.46, 0, 0, -0.55),
-    bakePart(new THREE.BoxGeometry(0.08, 0.08, 0.32), 0.24, 1.06, 0.46, 0, 0, -0.55),
+  const beastBodyGeo = mergeGeometries([
+    bakePart(new THREE.CapsuleGeometry(0.28, 0.72, 4, 10), 0, 0.74, 0, 0, 0, Math.PI * 0.5),
+    bakePart(new THREE.IcosahedronGeometry(0.32, 1), 0.34, 0.84, 0, 0, 0, 0, 1.05, 0.95, 1.0), // furry ruff
+    bakePart(new THREE.BoxGeometry(0.38, 0.30, 0.34), 0.64, 0.96, 0),
+    bakePart(new THREE.ConeGeometry(0.14, 0.42, 6), 0.96, 0.92, 0, 0, 0, -Math.PI / 2), // wolf snout
+    bakePart(new THREE.ConeGeometry(0.08, 0.22, 4), 0.62, 1.18, -0.12, -0.15, 0, -0.25),
+    bakePart(new THREE.ConeGeometry(0.08, 0.22, 4), 0.62, 1.18, 0.12, 0.15, 0, -0.25),
+    bakePart(new THREE.ConeGeometry(0.09, 0.50, 5), -0.68, 0.88, 0, 0, 0, 1.05),
   ], false);
+  const beastLegGeo = bakePart(new THREE.CapsuleGeometry(0.075, 0.34, 3, 7), 0, -0.20, 0);
 
-  const propStaffGeo = mergeGeometries([
-    bakePart(new THREE.CylinderGeometry(0.045, 0.045, 1.88, 6), 0.36, 1.12, 0.44, 0, 0, -0.16),
-    bakePart(new THREE.OctahedronGeometry(0.17, 0), 0.52, 2.08, 0.44),
+  // Hand-local weapons (mounted inside arm pivots at shoulder `(0, 1.32, ±0.35)` so arm swings carry weapon!)
+  const wpnShieldLGeo = mergeGeometries([
+    bakePart(new THREE.BoxGeometry(0.10, 0.68, 0.48), 0.26, -0.24, -0.14, 0, 0.32, 0),
+    bakePart(new THREE.ConeGeometry(0.12, 0.10, 6), 0.33, -0.22, -0.16, 0, 0, -Math.PI / 2),
   ], false);
-
-  const propBowGeo = mergeGeometries([
-    bakePart(new THREE.CylinderGeometry(0.035, 0.035, 0.96, 6), 0.44, 1.24, -0.42, 0, 0, -0.22),
-    bakePart(new THREE.BoxGeometry(0.70, 0.04, 0.04), 0.46, 1.24, -0.32),
+  const wpnSwordRGeo = mergeGeometries([
+    bakePart(new THREE.BoxGeometry(0.08, 0.82, 0.06), 0.28, -0.08, 0.08, 0, 0, -0.82),
+    bakePart(new THREE.BoxGeometry(0.06, 0.06, 0.28), 0.17, -0.28, 0.08, 0, 0, -0.82),
   ], false);
-
-  const propBladesGeo = mergeGeometries([
-    bakePart(new THREE.ConeGeometry(0.08, 0.62, 4), 0.42, 1.24, -0.44, 0, 0, -0.95),
-    bakePart(new THREE.ConeGeometry(0.08, 0.62, 4), 0.42, 1.24, 0.44, 0, 0, -0.95),
+  const wpnHammerRGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.04, 0.04, 0.92, 6), 0.26, -0.06, 0.08, 0, 0, -0.82),
+    bakePart(new THREE.BoxGeometry(0.24, 0.32, 0.22), 0.46, 0.16, 0.08, 0, 0, -0.82),
   ], false);
-
-  const propAxeGeo = mergeGeometries([
-    bakePart(new THREE.CylinderGeometry(0.045, 0.045, 1.05, 6), 0.34, 1.20, 0.46, 0, 0, -0.48),
-    bakePart(new THREE.BoxGeometry(0.28, 0.34, 0.08), 0.54, 1.56, 0.46, 0, 0, -0.48),
+  const wpnStaffRGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.04, 0.04, 1.72, 6), 0.22, -0.14, 0.08, 0, 0, -0.22),
+    bakePart(new THREE.OctahedronGeometry(0.16, 0), 0.40, 0.72, 0.08),
+  ], false);
+  const wpnTotemStaffRGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.045, 0.04, 1.72, 6), 0.22, -0.14, 0.08, 0, 0, -0.22),
+    bakePart(new THREE.BoxGeometry(0.22, 0.22, 0.22), 0.40, 0.68, 0.08, 0, Math.PI * 0.25, 0),
+    bakePart(new THREE.BoxGeometry(0.08, 0.08, 0.44), 0.38, 0.64, 0.08),
+  ], false);
+  const wpnBowLGeo = mergeGeometries([
+    bakePart(new THREE.TorusGeometry(0.46, 0.032, 6, 12, Math.PI * 1.15), 0.22, -0.18, -0.08, 0, 0, -Math.PI * 0.58),
+    bakePart(new THREE.CylinderGeometry(0.015, 0.015, 0.86, 4), 0.24, -0.18, -0.08),
+  ], false);
+  const wpnDaggerGeo = bakePart(new THREE.ConeGeometry(0.06, 0.52, 4), 0.28, -0.24, 0, 0, 0, -1.25);
+  const wpnAxeRGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.04, 0.04, 0.96, 6), 0.24, -0.10, 0.08, 0, 0, -0.68),
+    bakePart(new THREE.BoxGeometry(0.24, 0.30, 0.07), 0.42, 0.16, 0.08, 0, 0, -0.68),
   ], false);
 
   // Stacked carved totem pole (~1.2 yd tall) for shaman totems.
@@ -1538,21 +2324,31 @@ function buildMiniKit() {
     bakePart(new THREE.BoxGeometry(0.30, 0.22, 0.30), 0, 1.04, 0, 0, Math.PI * 0.25, 0),
   ], false);
 
+  // Bevelled grey memorial slab shown when a unit dies.
+  const tombGeo = mergeGeometries([
+    bakePart(new THREE.BoxGeometry(0.92, 0.14, 0.62), 0, 0.20, 0),
+    bakePart(new THREE.CylinderGeometry(0.28, 0.36, 0.44, 6), -0.16, 0.44, 0, 0, 0, -0.12, 0.55, 1.0, 1.15),
+  ], false);
+
   miniKit = {
-    baseGeo, humanoidGeo, beastGeo, totemGeo,
-    propShieldSwordGeo, propStaffGeo, propBowGeo, propBladesGeo, propAxeGeo,
+    baseGeo, legGeo, armGeo, torsoKits, elementalGeo, beastBodyGeo, beastLegGeo, totemGeo, tombGeo,
+    wpnShieldLGeo, wpnSwordRGeo, wpnHammerRGeo, wpnStaffRGeo, wpnTotemStaffRGeo, wpnBowLGeo, wpnDaggerGeo, wpnAxeRGeo,
     baseMats: {
-      tank: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.72, metalness: 0.15 }),
-      heal: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.72, metalness: 0.15 }),
-      dps: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.72, metalness: 0.15 }),
-      hostile: new THREE.MeshStandardMaterial({ color: 0x1a141c, roughness: 0.75, metalness: 0.15 }),
-      boss: new THREE.MeshStandardMaterial({ color: 0x1e1418, roughness: 0.65, metalness: 0.25 }),
-      neutral: new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.75, metalness: 0.1 }),
+      tank: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.68, metalness: 0.18, fog: false }),
+      heal: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.68, metalness: 0.18, fog: false }),
+      dps: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.68, metalness: 0.18, fog: false }),
+      hostile: new THREE.MeshStandardMaterial({ color: 0x1a141c, roughness: 0.72, metalness: 0.16, fog: false }),
+      boss: new THREE.MeshStandardMaterial({ color: 0x1e1418, roughness: 0.60, metalness: 0.28, fog: false }),
+      neutral: new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.75, metalness: 0.1, fog: false }),
     },
+    tombMat: new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.85, metalness: 0.08, fog: false }),
     propMats: {
-      steel: new THREE.MeshStandardMaterial({ color: 0xd8dee9, emissive: 0x475569, emissiveIntensity: 0.18, roughness: 0.35, metalness: 0.65 }),
-      arcane: new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.42, roughness: 0.35, metalness: 0.45 }),
-      wood: new THREE.MeshStandardMaterial({ color: 0xb47b44, emissive: 0x451a03, emissiveIntensity: 0.12, roughness: 0.65, metalness: 0.1 }),
+      steel: new THREE.MeshStandardMaterial({ color: 0xd8dee9, emissive: 0x475569, emissiveIntensity: 0.16, roughness: 0.32, metalness: 0.68, fog: false }),
+      holy: new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfbbf24, emissiveIntensity: 0.48, roughness: 0.28, metalness: 0.35, fog: false }),
+      arcane: new THREE.MeshStandardMaterial({ color: 0x67e8f9, emissive: 0x38bdf8, emissiveIntensity: 0.45, roughness: 0.28, metalness: 0.35, fog: false }),
+      shadow: new THREE.MeshStandardMaterial({ color: 0xc084fc, emissive: 0x9333ea, emissiveIntensity: 0.42, roughness: 0.32, metalness: 0.3, fog: false }),
+      nature: new THREE.MeshStandardMaterial({ color: 0x86efac, emissive: 0x22c55e, emissiveIntensity: 0.36, roughness: 0.42, metalness: 0.15, fog: false }),
+      wood: new THREE.MeshStandardMaterial({ color: 0xb47b44, emissive: 0x451a03, emissiveIntensity: 0.10, roughness: 0.62, metalness: 0.1, fog: false }),
     },
   };
   return miniKit;
@@ -1628,7 +2424,7 @@ function makeRingDecal() {
   const geom = new THREE.PlaneGeometry(1, 1);
   const mat = new THREE.MeshBasicMaterial({
     map: tex, transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide,
-    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: false,
   });
   const mesh = new THREE.Mesh(geom, mat);
   mesh.renderOrder = 2;
@@ -1641,14 +2437,14 @@ function makeRingDecal() {
   ghost.visible = false;
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
     map: glowMap(), color: GOLD, transparent: true, opacity: 0.18, depthWrite: false,
-    blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
   }));
   glow.position.z = -0.008;
   glow.renderOrder = 1;
   // The soft contact shadow belongs to the floor too; it is depth-tested so a body or a wall covers it.
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
     map: shadowMap(), transparent: true, opacity: 0.5, depthWrite: false, depthTest: true,
-    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, fog: false,
   }));
   shadow.position.z = -0.012;
   shadow.renderOrder = 0;
@@ -2217,16 +3013,79 @@ function drawNameplate(rec, m, nowEpoch, mergeCount) {
   np.tex.needsUpdate = true;
 }
 
-function miniPropSpec(m, kit) {
-  if (m.kind === "neutral") return null;
-  if (m.kind === "hostile") return { geo: kit.propAxeGeo, mat: kit.propMats.steel };
-  const cls = String(m.class || "").toUpperCase();
-  if (m.role_kind === "tank" || cls === "WARRIOR") return { geo: kit.propShieldSwordGeo, mat: kit.propMats.steel };
-  if (m.role_kind === "heal" || cls === "PRIEST" || cls === "DRUID" || cls === "MAGE" || cls === "WARLOCK" || cls === "SHAMAN") {
-    return { geo: kit.propStaffGeo, mat: kit.propMats.arcane };
+function figureArchetypeSpec(m, kit) {
+  const isBoss = m.rank === "boss";
+  const isPet = m.kind === "pet";
+  const isTotem = isPet && m.summon === "totem";
+  if (isTotem) return { torso: kit.totemGeo, type: "totem", legs: false, left: null, right: null, hover: false };
+  const ownU = isPet && m.owner ? state.unitsById.get(m.owner) : null;
+  const arch = Core.creatureArchetype(m);
+  const isBeast = (m.kind === "hostile" && arch === "quadruped") || (isPet && isPetBeast(m, ownU));
+  if (isBeast) return { torso: kit.beastBodyGeo, type: "quadruped", legs: true, left: null, right: null, hover: false };
+  if (m.kind === "hostile") {
+    if (arch === "elemental") return { torso: kit.elementalGeo, type: "elemental", legs: false, left: null, right: null, hover: true };
+    if (arch === "undead") return { torso: kit.torsoKits.undead, type: "undead", legs: true, left: null, right: { geo: kit.wpnAxeRGeo, mat: kit.propMats.steel }, hover: false };
+    return {
+      torso: isBoss ? kit.torsoKits.warrior : kit.torsoKits.humanoid,
+      type: "humanoid",
+      legs: true,
+      left: isBoss ? { geo: kit.wpnShieldLGeo, mat: kit.propMats.steel } : null,
+      right: { geo: isBoss ? kit.wpnHammerRGeo : kit.wpnAxeRGeo, mat: kit.propMats.steel },
+      hover: false,
+    };
   }
-  if (cls === "HUNTER") return { geo: kit.propBowGeo, mat: kit.propMats.wood };
-  return { geo: kit.propBladesGeo, mat: kit.propMats.steel };
+  if (isPet) {
+    return { torso: kit.elementalGeo, type: "elemental", legs: false, left: null, right: null, hover: true };
+  }
+  if (m.kind === "neutral") {
+    return { torso: kit.torsoKits.humanoid, type: "humanoid", legs: true, left: null, right: null, hover: false };
+  }
+  const cls = String(m.class || "").toLowerCase();
+  if (cls === "warrior") {
+    const tank = m.role_kind === "tank";
+    return {
+      torso: kit.torsoKits.warrior, type: "warrior", legs: true,
+      left: tank ? { geo: kit.wpnShieldLGeo, mat: kit.propMats.steel } : { geo: kit.wpnDaggerGeo, mat: kit.propMats.steel },
+      right: { geo: kit.wpnSwordRGeo, mat: kit.propMats.steel },
+      hover: false,
+    };
+  }
+  if (cls === "paladin") {
+    const tank = m.role_kind === "tank" || m.role_kind === "heal";
+    return {
+      torso: kit.torsoKits.paladin, type: "paladin", legs: true,
+      left: tank ? { geo: kit.wpnShieldLGeo, mat: kit.propMats.holy } : null,
+      right: { geo: kit.wpnHammerRGeo, mat: kit.propMats.holy },
+      hover: false,
+    };
+  }
+  if (cls === "priest") {
+    return { torso: kit.torsoKits.priest, type: "priest", legs: false, left: null, right: { geo: kit.wpnStaffRGeo, mat: kit.propMats.holy }, hover: false };
+  }
+  if (cls === "mage") {
+    return { torso: kit.torsoKits.mage, type: "mage", legs: false, left: null, right: { geo: kit.wpnStaffRGeo, mat: kit.propMats.arcane }, hover: false };
+  }
+  if (cls === "warlock") {
+    return { torso: kit.torsoKits.warlock, type: "warlock", legs: false, left: null, right: { geo: kit.wpnStaffRGeo, mat: kit.propMats.shadow }, hover: false };
+  }
+  if (cls === "rogue") {
+    return {
+      torso: kit.torsoKits.rogue, type: "rogue", legs: true,
+      left: { geo: kit.wpnDaggerGeo, mat: kit.propMats.steel },
+      right: { geo: kit.wpnDaggerGeo, mat: kit.propMats.steel },
+      hover: false,
+    };
+  }
+  if (cls === "hunter") {
+    return { torso: kit.torsoKits.hunter, type: "hunter", legs: true, left: { geo: kit.wpnBowLGeo, mat: kit.propMats.wood }, right: null, hover: false };
+  }
+  if (cls === "shaman") {
+    return { torso: kit.torsoKits.shaman, type: "shaman", legs: true, left: null, right: { geo: kit.wpnTotemStaffRGeo, mat: kit.propMats.arcane }, hover: false };
+  }
+  if (cls === "druid") {
+    return { torso: kit.torsoKits.druid, type: "druid", legs: true, left: null, right: { geo: kit.wpnStaffRGeo, mat: kit.propMats.nature }, hover: false };
+  }
+  return { torso: kit.torsoKits.humanoid, type: "humanoid", legs: true, left: null, right: null, hover: false };
 }
 
 function totemTint(name) {
@@ -2248,14 +3107,19 @@ function isPetBeast(m, ownU) {
 function makeMarker(m) {
   const group = new THREE.Group();
   group.userData.uid = m.id;
+  const hudGroup = new THREE.Group();
+  hudUnitsGroup.add(hudGroup);
+
   const isBoss = m.rank === "boss";
   const isElite = m.rank === "elite";
   const isParty = m.kind === "agent" || m.kind === "party";
   const isPet = m.kind === "pet";
   const isTotem = isPet && m.summon === "totem";
   const ownU = isPet && m.owner ? state.unitsById.get(m.owner) : null;
-  const isBeast = (m.kind === "hostile" && Core.isBeastName(m.name)) || (isPet && !isTotem && isPetBeast(m, ownU));
-  const scale = isTotem ? 0.85 : (isPet ? 0.6 : (isBoss ? 1.55 : (isElite ? 1.18 : 1.0)));
+  const kit = buildMiniKit();
+  const spec = figureArchetypeSpec(m, kit);
+  const isBeast = spec.type === "quadruped";
+  const scale = isTotem ? 0.85 : (isPet ? 0.6 : (isBoss ? 1.6 : (isElite ? 1.18 : 1.0)));
   // The ring is a ground decal in the marker group, not a child of the unit: it lies in the floor plane, which the
   // model does not share. The floor ray, the normal and the hidden test live on the ring record.
   const ring = makeRingDecal();
@@ -2265,7 +3129,7 @@ function makeMarker(m) {
   // Glowing cast disc unused (halo drawn cleanly inside drawRingDecal); keep optional hover-pulse ring for totems.
   const castDisc = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({ map: castDiscMap(), color: GOLD, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ map: castDiscMap(), color: GOLD, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, fog: false }),
   );
   castDisc.renderOrder = 3;
   castDisc.visible = false;
@@ -2276,7 +3140,7 @@ function makeMarker(m) {
     const tCol = totemTint(m.name);
     totemPulse = new THREE.Mesh(
       new THREE.RingGeometry(11.6, 12.0, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: tCol, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: tCol, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, fog: false }),
     );
     totemPulse.renderOrder = 2;
     totemPulse.visible = false;
@@ -2286,8 +3150,6 @@ function makeMarker(m) {
   // Calm party ground ring: no second additive floor glow under party units.
   const partyGlow = null;
 
-  // Procedural low-poly tabletop miniature: neutral dark plinth + class/faction/totem mesh.
-  const kit = buildMiniKit();
   const fig = new THREE.Group();
   fig.scale.setScalar(scale);
 
@@ -2307,24 +3169,83 @@ function makeMarker(m) {
       : (m.kind === "hostile"
         ? (isBoss ? "#b91c34" : (isBeast ? "#9f1239" : "#c0394b"))
         : (m.kind === "neutral" ? "#64748b" : Core.classColor(m.class, m.kind))));
-  const meshGeo = isTotem ? kit.totemGeo : (isBeast ? kit.beastGeo : kit.humanoidGeo);
-  const body = new THREE.Mesh(meshGeo, new THREE.MeshStandardMaterial({
+
+  // Material tuned under ACESFilmicToneMapping so shadows carve form while CSS class colours stay faithful.
+  const bodyMat = new THREE.MeshStandardMaterial({
     color: bodyBase,
     emissive: m.kind === "neutral" ? "#000000" : bodyBase,
-    emissiveIntensity: isParty || isTotem ? 0.34 : (m.kind === "hostile" || isPet ? 0.28 : 0.05),
-    roughness: isBoss ? 0.38 : 0.58,
-    metalness: isBoss ? 0.25 : 0.06,
-  }));
+    emissiveIntensity: isParty || isTotem ? 0.36 : (m.kind === "hostile" || isPet ? 0.28 : 0.04),
+    roughness: isBoss ? 0.38 : 0.56,
+    metalness: isBoss ? 0.22 : 0.08,
+    fog: false,
+  });
+
+  const bodyPivot = new THREE.Group();
+  const body = new THREE.Mesh(spec.torso, bodyMat);
   body.castShadow = true;
   body.receiveShadow = true;
-  fig.add(body);
+  bodyPivot.add(body);
+
+  let legL = null, legR = null, armL = null, armR = null, quadLegs = null;
+  if (spec.type === "quadruped") {
+    quadLegs = [];
+    const coords = [[0.34, 0.44, -0.20], [0.34, 0.44, 0.20], [-0.38, 0.44, -0.20], [-0.38, 0.44, 0.20]];
+    for (const [lx, ly, lz] of coords) {
+      const lp = new THREE.Group();
+      lp.position.set(lx, ly, lz);
+      const lm = new THREE.Mesh(kit.beastLegGeo, bodyMat);
+      lm.castShadow = true; lm.receiveShadow = true;
+      lp.add(lm);
+      bodyPivot.add(lp);
+      quadLegs.push(lp);
+    }
+  } else if (!isTotem && !spec.hover) {
+    if (spec.legs) {
+      legL = new THREE.Group(); legL.position.set(0.02, 0.58, -0.16);
+      legR = new THREE.Group(); legR.position.set(0.02, 0.58, 0.16);
+      const lMesh = new THREE.Mesh(kit.legGeo, bodyMat); lMesh.castShadow = true; lMesh.receiveShadow = true;
+      const rMesh = new THREE.Mesh(kit.legGeo, bodyMat); rMesh.castShadow = true; rMesh.receiveShadow = true;
+      legL.add(lMesh); legR.add(rMesh);
+      bodyPivot.add(legL, legR);
+    }
+    armL = new THREE.Group(); armL.position.set(0.04, 1.32, -0.35);
+    armR = new THREE.Group(); armR.position.set(0.04, 1.32, 0.35);
+    const alMesh = new THREE.Mesh(kit.armGeo, bodyMat); alMesh.castShadow = true; alMesh.receiveShadow = true;
+    const arMesh = new THREE.Mesh(kit.armGeo, bodyMat); arMesh.castShadow = true; arMesh.receiveShadow = true;
+    armL.add(alMesh); armR.add(arMesh);
+    if (spec.left) {
+      const wl = new THREE.Mesh(spec.left.geo, spec.left.mat);
+      wl.castShadow = true;
+      armL.add(wl);
+    }
+    if (spec.right) {
+      const wr = new THREE.Mesh(spec.right.geo, spec.right.mat);
+      wr.castShadow = true;
+      armR.add(wr);
+    }
+    bodyPivot.add(armL, armR);
+  }
+  fig.add(bodyPivot);
+
+  // Grey bevelled memorial slab shown smoothly on death while body falls and fades.
+  let tomb = null, tombMat = null;
+  if (!isTotem) {
+    tombMat = kit.tombMat.clone();
+    tombMat.transparent = true;
+    tombMat.opacity = 0;
+    tomb = new THREE.Mesh(kit.tombGeo, tombMat);
+    tomb.castShadow = true;
+    tomb.receiveShadow = true;
+    tomb.visible = false;
+    fig.add(tomb);
+  }
 
   // Class/hostile X-ray silhouette shown ONLY when unit is genuinely hidden behind visible walls/terrain.
   const occCol = m.kind === "hostile"
     ? "#c0394b"
     : (isPet ? Core.classColor((ownU && ownU.class) || m.class, "party") : Core.classColor(m.class, "party"));
-  const occMesh = new THREE.Mesh(meshGeo, new THREE.MeshBasicMaterial({
-    color: occCol, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false, side: THREE.FrontSide,
+  const occMesh = new THREE.Mesh(spec.torso, new THREE.MeshBasicMaterial({
+    color: occCol, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false, side: THREE.FrontSide, fog: false,
   }));
   occMesh.scale.setScalar(0.96);
   occMesh.renderOrder = 8;
@@ -2333,27 +3254,20 @@ function makeMarker(m) {
   occGroup.add(occMesh);
   occGroup.visible = false;
 
-  let propMesh = null;
-  if (!isBeast && !isPet && !isTotem) {
-    const spec = miniPropSpec(m, kit);
-    if (spec) {
-      propMesh = new THREE.Mesh(spec.geo, spec.mat);
-      propMesh.castShadow = true;
-      fig.add(propMesh);
-    }
-  }
+  const propMesh = null;
 
   let crown = null;
   if (isBoss) {
     crown = makeBossCrown(isBeast ? 1.28 : 1.72);
+    if (crown.material) crown.material.fog = false;
     fig.add(crown);
   }
 
   let roleSprite = null;
   if (isParty && m.role_kind) {
-    roleSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: roleGlyphTex(m.role_kind), transparent: true, depthTest: false }));
+    roleSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: roleGlyphTex(m.role_kind), transparent: true, depthTest: false, toneMapped: false }));
     roleSprite.renderOrder = 8;
-    group.add(roleSprite);
+    hudGroup.add(roleSprite);
   }
 
   // World nameplate canvas per unit (party/hostile/boss; hidden for neutral)
@@ -2361,7 +3275,7 @@ function makeMarker(m) {
   npCanvas.width = 256; npCanvas.height = 78;
   const npTex = new THREE.CanvasTexture(npCanvas);
   npTex.colorSpace = THREE.SRGBColorSpace;
-  const npMat = new THREE.SpriteMaterial({ map: npTex, transparent: true, depthTest: false });
+  const npMat = new THREE.SpriteMaterial({ map: npTex, transparent: true, depthTest: false, toneMapped: false });
   const plateSprite = new THREE.Sprite(npMat);
   plateSprite.renderOrder = 7;
   plateSprite.visible = false;
@@ -2369,27 +3283,32 @@ function makeMarker(m) {
 
   const unitTop = (isBeast ? 1.45 : TOKEN.top) * scale;
   const label = new THREE.Sprite(labelMaterial(m.name, GOLD_LIGHT));
+  label.material.toneMapped = false;
   label.scale.set(4.2, 0.63, 1);
   label.position.y = unitTop + 1.55;
   label.renderOrder = 5;
   label.visible = false;
-  // The cast icon floats next to the head in world space and is depth-tested, so a wall hides it with the unit.
-  const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: fallbackIconFrame(), transparent: true }));
+  const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: fallbackIconFrame(), transparent: true, depthTest: false, toneMapped: false }));
   icon.scale.set(0.8, 0.8, 1);
   icon.position.set(0.9, unitTop + 0.55, 0);
   icon.renderOrder = 6;
   icon.visible = false;
-  // Skull marker shown above a dead unit.
-  const skull = new THREE.Sprite(new THREE.SpriteMaterial({ map: skullMap(), transparent: true, depthTest: false }));
-  skull.scale.set(0.9, 0.9, 1);
-  skull.position.set(0, 1.8, 0);
+  // Skull marker shown above a dead unit's grey slab.
+  const skull = new THREE.Sprite(new THREE.SpriteMaterial({ map: skullMap(), transparent: true, depthTest: false, toneMapped: false }));
+  skull.scale.set(0.85, 0.85, 1);
+  skull.position.set(0, 1.15 * scale, 0);
   skull.renderOrder = 10;
   skull.visible = false;
-  group.add(fig, occGroup, icon, label, skull, plateSprite);
+  group.add(fig, occGroup);
+  hudGroup.add(icon, label, skull, plateSprite);
   markerGroup.add(group);
   const rec = {
-    group, ring, castDisc, totemPulse, partyGlow, fig, occGroup, baseDisc, body, occMesh, propMesh, crown, roleSprite, plate, icon, label, skull,
-    scale, baseScale: scale, baseRadius: ring.radius, baseTop: unitTop, baseHeight: unitTop, visMult: 1, fallT: m.dead ? 1 : 0, bodyBase,
+    group, hudGroup, ring, castDisc, totemPulse, partyGlow, fig, bodyPivot, occGroup, baseDisc, body, bodyMat, tomb, tombMat,
+    legL, legR, armL, armR, quadLegs, isHover: spec.hover,
+    occMesh, propMesh, crown, roleSprite, plate, icon, label, skull,
+    scale, baseScale: scale, baseRadius: ring.radius, baseTop: unitTop, baseHeight: unitTop, visMult: 1,
+    fallT: m.dead ? 1 : 0, smoothFacing: m.facing || 0, walkPhase: (Math.random() * Math.PI * 2), smoothSpeed: 0,
+    phaseSeed: Math.random() * Math.PI * 2, bodyBase,
     floorRefValid: false, floorRefX: 0, floorRefZ: 0,
     name: m.name, kind: m.kind, class: m.class, role_kind: m.role_kind, rank: m.rank || "", id: m.id, iconId: 0,
     top: unitTop, height: unitTop,
@@ -2570,23 +3489,82 @@ function updateMarkers(units, dt) {
     rec.sepX = sep ? sep.dx : 0;
     rec.sepZ = sep ? sep.dz : 0;
     rec.group.position.set(m.x + rec.sepX, m.y, m.z + rec.sepZ);
-    rec.body.material.color.set(m.dead ? "#4b5563" : rec.bodyBase);
-    rec.body.material.emissiveIntensity = m.dead ? 0 : (m.kind === "hostile" ? 0.28 : 0.34);
-    if (rec.partyGlow) {
-      rec.partyGlow.visible = !m.dead;
-      rec.partyGlow.material.opacity = m.kind === "agent" ? 0.55 : 0.42;
+    rec.hudGroup.position.copy(rec.group.position);
+
+    const speed = Core.speedOf(rec.prev, m, (now - rec.prevAt) / 1000);
+    rec.prev.x = m.x; rec.prev.y = m.y; rec.prev.z = m.z;
+    rec.prevAt = now;
+    rec.smoothSpeed += (speed - rec.smoothSpeed) * Math.min(1, stepDt * 8);
+
+    // Smooth facing turn via shortest angular delta
+    const targetYaw = m.facing || 0;
+    let dyaw = ((targetYaw - rec.smoothFacing + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    rec.smoothFacing += dyaw * Math.min(1, stepDt * 12);
+
+    rec.fallT = m.dead ? Math.min(1, rec.fallT + stepDt * 2.2) : 0;
+    const deadFade = m.dead ? Math.max(0, 1 - Math.max(0, rec.fallT - 0.35) / 0.55) : 1;
+    rec.bodyMat.color.set(m.dead ? "#525a66" : rec.bodyBase);
+    rec.bodyMat.emissiveIntensity = m.dead ? 0 : (m.kind === "hostile" ? 0.24 : 0.30);
+    const wantTrans = deadFade < 0.99;
+    if (rec.bodyMat.transparent !== wantTrans) {
+      rec.bodyMat.transparent = wantTrans;
+      rec.bodyMat.depthWrite = !wantTrans;
+      rec.bodyMat.needsUpdate = true;
     }
-    rec.fallT = m.dead ? Math.min(1, rec.fallT + stepDt * 4.5) : 0;
-    rec.fig.rotation.y = m.facing || 0;
-    rec.fig.rotation.z = rec.fallT * (Math.PI * 0.46);
-    rec.fig.position.y = rec.fallT * (0.34 * rec.baseScale * (rec.visMult || 1));
+    rec.bodyMat.opacity = deadFade;
+    rec.bodyPivot.visible = deadFade > 0.02;
+
+    if (rec.tomb && rec.tombMat) {
+      const tombAlpha = m.dead ? Math.min(1, Math.max(0, (rec.fallT - 0.25) / 0.65)) : 0;
+      rec.tomb.visible = tombAlpha > 0.02;
+      rec.tombMat.opacity = tombAlpha;
+      rec.tomb.scale.setScalar(0.82 + 0.18 * tombAlpha);
+    }
+    rec.skull.visible = !!(m.dead && rec.fallT > 0.45 && !rec.hidden);
+    rec.skull.position.set(0, 0.95 * (rec.scale || 1), 0);
+
+    rec.fig.rotation.y = rec.smoothFacing;
+    rec.bodyPivot.rotation.z = rec.fallT * (Math.PI * 0.46);
+    rec.bodyPivot.position.y = rec.fallT * 0.28;
+
+    if (!m.dead && rec.bodyPivot.visible) {
+      const tSec = now * 0.001 + rec.phaseSeed;
+      const moveAmt = Math.min(1, rec.smoothSpeed / 6.5);
+      if (rec.isHover) {
+        rec.bodyPivot.position.y = 0.14 * Math.sin(tSec * 2.6);
+        rec.bodyPivot.rotation.z = -0.14 * moveAmt;
+      } else {
+        rec.walkPhase += stepDt * (3.5 + rec.smoothSpeed * 1.45);
+        const swing = Math.sin(rec.walkPhase) * 0.58 * moveAmt;
+        const breath = 1.0 + 0.022 * Math.sin(tSec * 2.3);
+        rec.bodyPivot.scale.set(1, breath, 1);
+        rec.bodyPivot.position.y = Math.abs(Math.sin(rec.walkPhase)) * 0.06 * moveAmt;
+        if (rec.legL && rec.legR) {
+          rec.legL.rotation.z = swing;
+          rec.legR.rotation.z = -swing;
+        }
+        if (rec.armL && rec.armR) {
+          rec.armL.rotation.z = -swing * 0.85 + (m.cast ? 0.55 : 0);
+          rec.armR.rotation.z = swing * 0.85 + (m.cast ? 0.85 + 0.14 * Math.sin(tSec * 6.0) : 0);
+        }
+        if (rec.quadLegs) {
+          rec.quadLegs[0].rotation.z = swing;
+          rec.quadLegs[1].rotation.z = -swing;
+          rec.quadLegs[2].rotation.z = -swing * 0.9;
+          rec.quadLegs[3].rotation.z = swing * 0.9;
+        }
+      }
+    }
+
     if (rec.occGroup) {
-      rec.occGroup.rotation.copy(rec.fig.rotation);
-      rec.occGroup.position.copy(rec.fig.position);
+      rec.occGroup.rotation.y = rec.fig.rotation.y;
+      rec.occGroup.rotation.z = rec.bodyPivot.rotation.z;
+      rec.occGroup.position.copy(rec.bodyPivot.position);
     }
     drawNameplate(rec, m, epochNow, rec.mergeCount || 0);
     const cast = m.cast;
-    rec.icon.visible = !!(cast && !m.dead);
+    rec.icon.visible = !!(cast && !m.dead && !rec.hidden);
     if (cast && rec.iconId !== cast.id) {
       rec.iconId = cast.id;
       rec.icon.material.map = framedIconTexture(cast.id, (t) => {
@@ -2597,9 +3575,6 @@ function updateMarkers(units, dt) {
       });
       rec.icon.material.needsUpdate = true;
     }
-    const speed = Core.speedOf(rec.prev, m, (now - rec.prevAt) / 1000);
-    rec.prev.x = m.x; rec.prev.y = m.y; rec.prev.z = m.z;
-    rec.prevAt = now;
     attachMini(rec, m);
     if (rec.mini) {
       if (!m.dead) rec.deadDone = false;
@@ -2925,6 +3900,7 @@ function removeMarker(id) {
   const rec = markers.get(id);
   if (!rec) return;
   markerGroup.remove(rec.group);
+  if (rec.hudGroup) hudUnitsGroup.remove(rec.hudGroup);
   markerGroup.remove(rec.ring.group);
   markerGroup.remove(rec.castDisc);
   rec.castDisc.geometry.dispose();
@@ -2947,7 +3923,8 @@ function removeMarker(id) {
   rec.ring.geom.dispose();
   rec.ring.glow.geometry.dispose();
   rec.ring.shadow.geometry.dispose();
-  rec.body.material.dispose();
+  rec.bodyMat.dispose();
+  if (rec.tombMat) rec.tombMat.dispose();
   if (rec.occMesh) rec.occMesh.material.dispose();
   rec.icon.material.dispose();
   if (rec.roleSprite) rec.roleSprite.material.dispose();
@@ -2978,11 +3955,11 @@ for (let i = 0; i < FCT_POOL_SIZE; i++) {
   c.width = 256; c.height = 96;
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, opacity: 0 });
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, opacity: 0, toneMapped: false });
   const sprite = new THREE.Sprite(mat);
   sprite.visible = false;
   sprite.renderOrder = 14;
-  fxGroup.add(sprite);
+  hudFctGroup.add(sprite);
   fctPool.push({
     sprite, canvas: c, ctx: c.getContext("2d"), tex, active: false,
     unitId: "", mergeKey: "", isHeal: false, isPartyVictim: false, spellLabel: "",
@@ -2992,13 +3969,239 @@ for (let i = 0; i < FCT_POOL_SIZE; i++) {
   });
 }
 
+// 1b) Pooled school-coloured projectile tracers, impact flashes, and rising heal glows (capped & gated by Quality).
+const TRACER_POOL_SIZE = 14;
+const FLASH_POOL_SIZE = 10;
+const HEAL_POOL_SIZE = 8;
+const tracerGeo = new THREE.ConeGeometry(0.11, 1.05, 6);
+tracerGeo.rotateX(Math.PI * 0.5); // align tip forward along +Z lookAt axis
+const tracerPool = [];
+for (let i = 0; i < TRACER_POOL_SIZE; i++) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending,
+    depthWrite: false, toneMapped: false, fog: false,
+  });
+  const streak = new THREE.Mesh(tracerGeo, mat);
+  streak.visible = false; streak.renderOrder = 9;
+  const orb = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: orbMap(), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, toneMapped: false,
+  }));
+  orb.scale.set(0.75, 0.75, 1);
+  orb.visible = false; orb.renderOrder = 10;
+  fxGroup.add(streak, orb);
+  tracerPool.push({
+    active: false, streak, orb, sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0, my: 0,
+    dstId: "", schoolHex: "#ff6b35", age: 0, dur: 0.3,
+  });
+}
+
+const flashGeo = new THREE.RingGeometry(0.32, 0.72, 20).rotateX(-Math.PI / 2);
+const flashPool = [];
+for (let i = 0; i < FLASH_POOL_SIZE; i++) {
+  const ring = new THREE.Mesh(flashGeo, new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false,
+  }));
+  ring.visible = false; ring.renderOrder = 9;
+  const core = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: orbMap(), color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, toneMapped: false,
+  }));
+  core.visible = false; core.renderOrder = 10;
+  fxGroup.add(ring, core);
+  flashPool.push({ active: false, ring, core, age: 0, dur: 0.24 });
+}
+
+const healColGeo = new THREE.CylinderGeometry(0.62, 0.42, 1.6, 16, 1, true);
+const healRingGeo = new THREE.RingGeometry(0.55, 0.85, 24).rotateX(-Math.PI / 2);
+const healPool = [];
+for (let i = 0; i < HEAL_POOL_SIZE; i++) {
+  const col = new THREE.Mesh(healColGeo, new THREE.MeshBasicMaterial({
+    color: 0x4ade80, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false,
+  }));
+  col.visible = false; col.renderOrder = 8;
+  const halo = new THREE.Mesh(healRingGeo, new THREE.MeshBasicMaterial({
+    color: 0xe8c46a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false,
+  }));
+  halo.visible = false; halo.renderOrder = 9;
+  fxGroup.add(col, halo);
+  healPool.push({ active: false, col, halo, dstId: "", x: 0, y: 0, z: 0, age: 0, dur: 0.65 });
+}
+
 function clearEffects() {
   for (const s of fctPool) { s.active = false; s.sprite.visible = false; s.unitId = ""; s.mergeKey = ""; }
   for (const a of arcPool) { a.line.visible = false; a.orb.visible = false; }
   for (const sh of shapePool) { sh.group.visible = false; }
+  for (const tr of tracerPool) { tr.active = false; tr.streak.visible = false; tr.orb.visible = false; }
+  for (const fl of flashPool) { fl.active = false; fl.ring.visible = false; fl.core.visible = false; }
+  for (const hl of healPool) { hl.active = false; hl.col.visible = false; hl.halo.visible = false; }
   threatLines.geometry.setDrawRange(0, 0);
   fctMedian.amounts.length = 0;
   fctMedian.median = 100;
+}
+
+const vfxColScratch = new THREE.Color();
+const vfxLookTarget = new THREE.Vector3();
+
+function spawnImpactFlash(x, y, z, hex) {
+  if (state.quality === "low") return;
+  let slot = null;
+  for (let i = 0; i < flashPool.length; i++) { if (!flashPool[i].active) { slot = flashPool[i]; break; } }
+  if (!slot) {
+    slot = flashPool[0];
+    for (let i = 1; i < flashPool.length; i++) if (flashPool[i].age > slot.age) slot = flashPool[i];
+  }
+  slot.active = true;
+  slot.age = 0;
+  slot.dur = 0.24;
+  vfxColScratch.set(hex || "#ff6b35").multiplyScalar(1.65);
+  slot.ring.material.color.copy(vfxColScratch);
+  slot.core.material.color.copy(vfxColScratch);
+  slot.ring.position.set(x, y, z);
+  slot.core.position.set(x, y + 0.12, z);
+  slot.ring.scale.setScalar(0.5);
+  slot.core.scale.set(0.95, 0.95, 1);
+  slot.ring.visible = true;
+  slot.core.visible = true;
+}
+
+function spawnCombatVFX(events) {
+  if (!events || !events.length || state.quality === "low") return;
+  let tracersLeft = 5;
+  let healsLeft = 3;
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    if (!ev || !(ev.amount > 0)) continue;
+    const dstU = ev.dst ? state.unitsById.get(String(ev.dst)) : null;
+    if (!dstU || dstU.dead) continue;
+    const dm = markers.get(dstU.id);
+    const tx = dstU.x + (dm ? dm.vis.x + dm.sepX : 0);
+    const ty = dstU.y + 1.15;
+    const tz = dstU.z + (dm ? dm.vis.z + dm.sepZ : 0);
+
+    if (ev.kind === "heal" && healsLeft > 0) {
+      healsLeft--;
+      let hl = null;
+      for (let j = 0; j < healPool.length; j++) {
+        if (healPool[j].active && healPool[j].dstId === dstU.id && healPool[j].age < 0.28) { hl = healPool[j]; break; }
+      }
+      if (!hl) {
+        for (let j = 0; j < healPool.length; j++) { if (!healPool[j].active) { hl = healPool[j]; break; } }
+      }
+      if (hl) {
+        hl.active = true;
+        hl.age = 0;
+        hl.dur = 0.65;
+        hl.dstId = dstU.id;
+        hl.x = tx; hl.y = dstU.y; hl.z = tz;
+        hl.col.visible = true;
+        hl.halo.visible = true;
+      }
+      continue;
+    }
+
+    if (ev.kind === "damage" && tracersLeft > 0) {
+      const srcU = ev.src ? state.unitsById.get(String(ev.src)) : null;
+      if (!srcU || srcU.id === dstU.id) continue;
+      const sm = markers.get(srcU.id);
+      const sx = srcU.x + (sm ? sm.vis.x + sm.sepX : 0);
+      const sy = srcU.y + 1.25;
+      const sz = srcU.z + (sm ? sm.vis.z + sm.sepZ : 0);
+      const dist = Math.hypot(tx - sx, tz - sz);
+      if (!Core.isRangedSpellHit(ev, dist)) continue;
+      tracersLeft--;
+      let tr = null;
+      for (let j = 0; j < tracerPool.length; j++) { if (!tracerPool[j].active) { tr = tracerPool[j]; break; } }
+      if (!tr) {
+        tr = tracerPool[0];
+        for (let j = 1; j < tracerPool.length; j++) if (tracerPool[j].age > tr.age) tr = tracerPool[j];
+      }
+      const hex = Core.schoolColor(ev.school, "#ff6b35");
+      tr.active = true;
+      tr.age = 0;
+      tr.dur = Math.max(0.22, Math.min(0.42, 0.18 + dist * 0.012));
+      tr.sx = sx; tr.sy = sy; tr.sz = sz;
+      tr.tx = tx; tr.ty = ty; tr.tz = tz;
+      tr.my = Math.max(sy, ty) + Math.min(2.6, 0.55 + dist * 0.09);
+      tr.dstId = dstU.id;
+      tr.schoolHex = hex;
+      vfxColScratch.set(hex).multiplyScalar(1.65);
+      tr.streak.material.color.copy(vfxColScratch);
+      tr.orb.material.color.copy(vfxColScratch);
+      tr.streak.visible = true;
+      tr.orb.visible = true;
+    }
+  }
+}
+
+function updateCombatVFX(dt) {
+  const low = state.quality === "low";
+  for (let i = 0; i < tracerPool.length; i++) {
+    const tr = tracerPool[i];
+    if (!tr.active) continue;
+    if (low) { tr.active = false; tr.streak.visible = false; tr.orb.visible = false; continue; }
+    tr.age += dt;
+    const u = Math.min(1, tr.age / tr.dur);
+    const inv = 1 - u;
+    const mx = (tr.sx + tr.tx) * 0.5, mz = (tr.sz + tr.tz) * 0.5;
+    const px = inv * inv * tr.sx + 2 * inv * u * mx + u * u * tr.tx;
+    const py = inv * inv * tr.sy + 2 * inv * u * tr.my + u * u * tr.ty;
+    const pz = inv * inv * tr.sz + 2 * inv * u * mz + u * u * tr.tz;
+    const nu = Math.min(1, u + 0.06), ninv = 1 - nu;
+    vfxLookTarget.set(
+      ninv * ninv * tr.sx + 2 * ninv * nu * mx + nu * nu * tr.tx,
+      ninv * ninv * tr.sy + 2 * ninv * nu * tr.my + nu * nu * tr.ty,
+      ninv * ninv * tr.sz + 2 * ninv * nu * mz + nu * nu * tr.tz,
+    );
+    tr.streak.position.set(px, py, pz);
+    tr.streak.lookAt(vfxLookTarget);
+    tr.orb.position.set(px, py, pz);
+    if (u >= 1) {
+      tr.active = false;
+      tr.streak.visible = false;
+      tr.orb.visible = false;
+      const du = tr.dstId ? state.unitsById.get(tr.dstId) : null;
+      const dm = tr.dstId ? markers.get(tr.dstId) : null;
+      const fx = du ? du.x + (dm ? dm.vis.x + dm.sepX : 0) : tr.tx;
+      const fy = du ? du.y + 1.15 : tr.ty;
+      const fz = du ? du.z + (dm ? dm.vis.z + dm.sepZ : 0) : tr.tz;
+      spawnImpactFlash(fx, fy, fz, tr.schoolHex);
+    }
+  }
+  for (let i = 0; i < flashPool.length; i++) {
+    const fl = flashPool[i];
+    if (!fl.active) continue;
+    fl.age += dt;
+    const p = fl.age / fl.dur;
+    if (p >= 1 || low) { fl.active = false; fl.ring.visible = false; fl.core.visible = false; continue; }
+    const s = 0.65 + p * 1.45;
+    fl.ring.scale.setScalar(s);
+    fl.ring.material.opacity = (1 - p) * 0.85;
+    const cs = (1.1 - p * 0.45);
+    fl.core.scale.set(cs, cs, 1);
+    fl.core.material.opacity = (1 - p) * 0.9;
+  }
+  for (let i = 0; i < healPool.length; i++) {
+    const hl = healPool[i];
+    if (!hl.active) continue;
+    hl.age += dt;
+    const p = hl.age / hl.dur;
+    if (p >= 1 || low) { hl.active = false; hl.col.visible = false; hl.halo.visible = false; continue; }
+    const du = hl.dstId ? state.unitsById.get(hl.dstId) : null;
+    const dm = hl.dstId ? markers.get(hl.dstId) : null;
+    const hx = du ? du.x + (dm ? dm.vis.x + dm.sepX : 0) : hl.x;
+    const hy = du ? du.y : hl.y;
+    const hz = du ? du.z + (dm ? dm.vis.z + dm.sepZ : 0) : hl.z;
+    const fade = p < 0.2 ? (p / 0.2) : (1 - (p - 0.2) / 0.8);
+    hl.col.position.set(hx, hy + 0.65 + p * 0.85, hz);
+    hl.col.material.opacity = fade * 0.34;
+    hl.halo.position.set(hx, hy + 0.14 + p * 1.35, hz);
+    hl.halo.scale.setScalar(0.85 + p * 0.45);
+    hl.halo.material.opacity = fade * 0.55;
+  }
 }
 
 function drawFCTSlot(slot) {
@@ -3176,7 +4379,7 @@ function updateFCT(dt) {
     if (fctProj.z < 1) {
       const sx = (fctProj.x * 0.5 + 0.5) * wPx;
       const sy = (-fctProj.y * 0.5 + 0.5) * h;
-      const minSy = Math.abs(sx - wPx * 0.5) < 310 ? 116 : 56;
+      const minSy = Math.abs(sx - wPx * 0.5) < 310 ? 128 : 56;
       if (sy < minSy) {
         fctProj.y = 1 - (2 * minSy) / h;
         s.sprite.position.copy(fctProj.unproject(camera));
@@ -3199,11 +4402,11 @@ const arcPool = [];
 for (let i = 0; i < ARC_POOL_SIZE; i++) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array((ARC_SEGS + 1) * 3), 3));
-  const m = new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0.78 });
+  const m = new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0.78, toneMapped: false, fog: false });
   const line = new THREE.Line(g, m);
   line.visible = false;
   line.renderOrder = 8;
-  const orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: orbMap(), color: GOLD, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: orbMap(), color: GOLD, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
   orb.scale.set(0.65, 0.65, 1);
   orb.visible = false;
   orb.renderOrder = 9;
@@ -3276,9 +4479,9 @@ for (let i = 0; i < SHAPE_POOL_SIZE; i++) {
   fillGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(maxVerts * 3), 3));
   const outGeo = new THREE.BufferGeometry();
   outGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((CONE_SEGS + 4) * 3), 3));
-  const bgMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const fillMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  const outMat = new THREE.LineBasicMaterial({ color: 0xff6b6b, transparent: true, opacity: 0.85 });
+  const bgMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false, toneMapped: false });
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, fog: false, toneMapped: false });
+  const outMat = new THREE.LineBasicMaterial({ color: 0xff6b6b, transparent: true, opacity: 0.85, fog: false, toneMapped: false });
   const bgMesh = new THREE.Mesh(bgGeo, bgMat);
   const fillMesh = new THREE.Mesh(fillGeo, fillMat);
   const outline = new THREE.LineLoop(outGeo, outMat);
@@ -3408,7 +4611,7 @@ const threatGeo = new THREE.BufferGeometry();
 threatGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(THREAT_MAX_LINES * 6), 3));
 threatGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(THREAT_MAX_LINES * 6), 3));
 threatGeo.setDrawRange(0, 0);
-const threatLines = new THREE.LineSegments(threatGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.62 }));
+const threatLines = new THREE.LineSegments(threatGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, fog: false }));
 lineGroup.add(threatLines);
 const tmpColor = new THREE.Color();
 
@@ -3467,41 +4670,47 @@ function ensureDemoArena(show) {
   g.name = "demo-arena";
   const stoneGroup = new THREE.Group();
   stoneGroup.name = "arena-stone";
-  const c = document.createElement("canvas");
-  c.width = c.height = 512;
-  const ctx = c.getContext("2d");
-  ctx.fillStyle = "#161b29";
-  ctx.fillRect(0, 0, 512, 512);
-  ctx.strokeStyle = "rgba(232, 196, 106, 0.14)";
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 32) {
-    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+  const aGeo = new THREE.CylinderGeometry(34, 35, 1, 48);
+  const aPos = aGeo.getAttribute("position");
+  const aCount = aPos.count;
+  const aCols = new Float32Array(aCount * 3);
+  const aAO = new Float32Array(aCount);
+  const pillarCoords = [[-18, -18], [18, -18], [-18, 18], [18, 18]];
+  const stoneTint = new THREE.Color(0xc8bfb0);
+  for (let i = 0; i < aCount; i++) {
+    const vx = aPos.getX(i), vz = aPos.getZ(i);
+    let minD = 99;
+    for (const [px, pz] of pillarCoords) minD = Math.min(minD, Math.hypot(vx - px, vz - pz));
+    const edgeRim = Math.hypot(vx, vz) > 31 ? 0.85 : 1.0;
+    aAO[i] = Math.max(0.42, Math.min(1.0, (minD - 1.0) / 3.2) * edgeRim);
+    aCols[i * 3] = stoneTint.r; aCols[i * 3 + 1] = stoneTint.g; aCols[i * 3 + 2] = stoneTint.b;
   }
-  ctx.strokeStyle = "rgba(232, 196, 106, 0.28)";
-  ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.arc(256, 256, 180, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.arc(256, 256, 85, 0, Math.PI * 2); ctx.stroke();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const floor = new THREE.Mesh(
-    new THREE.CylinderGeometry(34, 35, 1, 48),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0.08 }),
-  );
+  aGeo.setAttribute("color", new THREE.BufferAttribute(aCols, 3));
+  aGeo.setAttribute("aAO", new THREE.BufferAttribute(aAO, 1));
+  const arenaFloorMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.90, metalness: 0.04,
+  });
+  injectArchShader(arenaFloorMat, false);
+  const floor = new THREE.Mesh(aGeo, arenaFloorMat);
   floor.position.y = -0.5;
   floor.receiveShadow = true;
   stoneGroup.add(floor);
 
   const pillarGeo = new THREE.CylinderGeometry(1.1, 1.35, 8, 8);
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x262c3f, roughness: 0.85, metalness: 0.1 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0x8a6d2f, roughness: 0.5, metalness: 0.4 });
-  const rimGeo = new THREE.CylinderGeometry(1.4, 1.4, 0.45, 8);
-  for (const [px, pz] of [[-18, -18], [18, -18], [-18, 18], [18, 18]]) {
+  const pAO = new Float32Array(pillarGeo.getAttribute("position").count);
+  pAO.fill(0.92);
+  pillarGeo.setAttribute("aAO", new THREE.BufferAttribute(pAO, 1));
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x565b66, roughness: 0.88, metalness: 0.05 });
+  injectArchShader(pillarMat, true);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x9c7b38, roughness: 0.45, metalness: 0.45 });
+  const rimGeo = new THREE.CylinderGeometry(1.48, 1.54, 0.48, 8);
+  for (const [px, pz] of pillarCoords) {
     const p = new THREE.Mesh(pillarGeo, pillarMat);
     p.position.set(px, 4, pz);
     p.castShadow = true; p.receiveShadow = true;
     const base = new THREE.Mesh(rimGeo, rimMat);
-    base.position.set(px, 0.22, pz);
+    base.position.set(px, 0.24, pz);
+    base.castShadow = true; base.receiveShadow = true;
     stoneGroup.add(p, base);
   }
   g.add(stoneGroup);
@@ -4102,6 +5311,14 @@ function updateSun() {
   camScratchSunPos.copy(state.focus).add(camScratchSun);
   sun.position.copy(camScratchSunPos);
   sun.target.updateMatrixWorld();
+  const halfBox = Math.max(18, Math.min(54, (state.frameHalfExtent || 12) * 2.15));
+  if (Math.abs(sun.shadow.camera.right - halfBox) > 3) {
+    sun.shadow.camera.left = -halfBox;
+    sun.shadow.camera.right = halfBox;
+    sun.shadow.camera.top = halfBox;
+    sun.shadow.camera.bottom = -halfBox;
+    sun.shadow.camera.updateProjectionMatrix();
+  }
 }
 
 function clipCamAboveFloorAndCut(pos) {
@@ -4334,7 +5551,10 @@ function applyAnswer(raw) {
   const fightStartedMs = ans.fight && ans.fight.started_ms ? ans.fight.started_ms : 0;
   const res = eventStore.push(frameEvents, state.unitsById, fightStartedMs);
   fightMeterTracker.push(res.added, units, ans.fight);
-  if (res.added.length) spawnFCTBatch(res.added);
+  if (res.added.length) {
+    spawnFCTBatch(res.added);
+    spawnCombatVFX(res.added);
+  }
   castTimeline.update(units, res.added, fightStartedMs, epochNow);
 
   const model = Core.markerModel(units);
@@ -4741,6 +5961,23 @@ $("look").addEventListener("change", (e) => {
   state.lookManual = true;
   applyLook();
 });
+if ($("quality")) {
+  $("quality").value = state.qualityPref;
+  $("quality").addEventListener("change", (e) => {
+    const q = Core.normalizeQuality(e.target.value);
+    state.qualityPref = q;
+    state.qualityLocked = q !== "auto";
+    try { localStorage.setItem("fa-dash3d-quality", q); } catch (_) {}
+    if (q === "auto") {
+      perfStats.samples.length = 0;
+      perfStats.decided = false;
+      applyQualityTier("medium", false);
+    } else {
+      applyQualityTier(q, false);
+    }
+  });
+}
+applyQualityTier(state.quality, state.qualityPref !== "auto");
 
 const params = new URLSearchParams(location.search);
 const wantLook = params.get("look");
@@ -4849,17 +6086,143 @@ function tick() {
   sizeOverheads();
   updateRings(now);
   updateCastArcs(now);
+  updateCombatVFX(dt);
   updateShapes(now);
   tickRouteArrows(now);
   updateFCT(dt);
   fadeOccluders(now);
-  renderer.render(scene, camera);
-  // Yield cleanly to network/timer callbacks when software rendering (e.g. SwiftShader) runs < 20 FPS.
+  postPipeline.renderFrame();
+  if (typeof window.__v3dPendingSwatch === "function") {
+    const fn = window.__v3dPendingSwatch;
+    window.__v3dPendingSwatch = null;
+    fn();
+  }
   const renderMs = performance.now() - frameT0;
-  if (renderMs > 50) setTimeout(() => requestAnimationFrame(tick), 16);
+  perfStats.lastRenderMs = renderMs;
+  perfStats.frameCount++;
+  // Auto-benchmark initial smooth frames (skip frames 1-4 warmup and outlier scene-load stalls > 350 ms)
+  if (perfStats.frameCount > 4 && renderMs < 350) {
+    perfStats.samples.push(renderMs);
+    if (perfStats.samples.length > 24) perfStats.samples.shift();
+    const sorted = perfStats.samples.slice().sort((a, b) => a - b);
+    perfStats.medianMs = sorted[Math.floor(sorted.length * 0.5)] || renderMs;
+    let sum = 0;
+    for (let i = 0; i < perfStats.samples.length; i++) sum += perfStats.samples[i];
+    perfStats.avgMs = sum / perfStats.samples.length;
+    if (state.qualityPref === "auto" && !state.qualityLocked) {
+      if (!perfStats.decided && perfStats.samples.length >= 10) {
+        perfStats.decided = true;
+        applyQualityTier(Core.pickQualityForFrameMs(perfStats.medianMs), true);
+      } else if (perfStats.decided) {
+        if (renderMs > 85) {
+          perfStats.slowStreak++;
+          if (perfStats.slowStreak >= 18) {
+            perfStats.slowStreak = 0;
+            const down = state.quality === "high" ? "medium" : "low";
+            if (down !== state.quality) applyQualityTier(down, true);
+          }
+        } else {
+          perfStats.slowStreak = 0;
+        }
+      }
+    }
+  }
+  // Yield cleanly to network/timer callbacks when software rendering runs < 20 FPS.
+  if (renderMs > 50) setTimeout(() => requestAnimationFrame(tick), 24);
   else requestAnimationFrame(tick);
 }
 tick();
+
+// Read-only diagnostics & ACESFilmic class-colour swatch verifier (window.__v3dTest).
+window.__v3dTest = {
+  getMetrics() {
+    return {
+      qualityPref: state.qualityPref,
+      quality: state.quality,
+      avgFrameMs: +perfStats.avgMs.toFixed(2),
+      medianFrameMs: +perfStats.medianMs.toFixed(2),
+      lastRenderMs: +perfStats.lastRenderMs.toFixed(2),
+      frames: perfStats.frameCount,
+      drawCalls: perfStats.worldCalls || renderer.info.render.calls,
+      triangles: perfStats.worldTris || renderer.info.render.triangles,
+      aoStatus: aoState.status,
+      vmapMeshes: state.vmapMeshes.length,
+    };
+  },
+  setQuality(q) {
+    const nq = Core.normalizeQuality(q);
+    state.qualityPref = nq;
+    state.qualityLocked = nq !== "auto";
+    if ($("quality")) $("quality").value = nq;
+    applyQualityTier(nq === "auto" ? "medium" : nq, false);
+    return state.quality;
+  },
+  runSwatchCheck() {
+    return new Promise((resolve) => {
+      const specs = [
+        ["warrior", Core.CLASS_COLORS.warrior, false],
+        ["paladin", Core.CLASS_COLORS.paladin, false],
+        ["hunter", Core.CLASS_COLORS.hunter, false],
+        ["rogue", Core.CLASS_COLORS.rogue, false],
+        ["priest", Core.CLASS_COLORS.priest, false],
+        ["shaman", Core.CLASS_COLORS.shaman, false],
+        ["mage", Core.CLASS_COLORS.mage, false],
+        ["warlock", Core.CLASS_COLORS.warlock, false],
+        ["druid", Core.CLASS_COLORS.druid, false],
+        ["hostile", "#c0394b", false],
+        ["gold", "#e8c46a", false],
+      ];
+      const swGroup = new THREE.Group();
+      const swGeo = new THREE.BoxGeometry(0.95, 1.35, 0.95);
+      const swMats = [];
+      const swMeshes = [];
+      const fwd = new THREE.Vector3();
+      const right = new THREE.Vector3();
+      camera.getWorldDirection(fwd);
+      right.crossVectors(fwd, WORLD_UP).normalize();
+      const center = new THREE.Vector3().copy(camera.position).addScaledVector(fwd, 13);
+      for (let i = 0; i < specs.length; i++) {
+        const [, hex] = specs[i];
+        const col = i - (specs.length - 1) * 0.5;
+        const mat = new THREE.MeshStandardMaterial({
+          color: hex, emissive: hex, emissiveIntensity: 0.36, roughness: 0.56, metalness: 0.08, fog: false,
+        });
+        const m = new THREE.Mesh(swGeo, mat);
+        m.position.copy(center).addScaledVector(right, col * 1.15);
+        m.lookAt(camera.position);
+        swGroup.add(m);
+        swMats.push(mat);
+        swMeshes.push(m);
+      }
+      scene.add(swGroup);
+      window.__v3dPendingSwatch = () => {
+        const gl = renderer.getContext();
+        const dbW = gl.drawingBufferWidth, dbH = gl.drawingBufferHeight;
+        const cw = canvas.clientWidth || 1, ch = canvas.clientHeight || 1;
+        const sxRatio = dbW / cw, syRatio = dbH / ch;
+        const px = new Uint8Array(4);
+        const pProj = new THREE.Vector3();
+        const rows = [];
+        for (let i = 0; i < specs.length; i++) {
+          const [name, hex] = specs[i];
+          pProj.copy(swMeshes[i].position).project(camera);
+          const x = Math.max(0, Math.min(dbW - 1, Math.round(((pProj.x * 0.5 + 0.5) * cw) * sxRatio)));
+          const y = Math.max(0, Math.min(dbH - 1, Math.round(((-pProj.y * 0.5 + 0.5) * ch) * syRatio)));
+          gl.readPixels(x, dbH - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          const rendered = "#" + [px[0], px[1], px[2]].map((v) => v.toString(16).padStart(2, "0")).join("");
+          const tr = parseInt(hex.slice(1, 3), 16), tg = parseInt(hex.slice(3, 5), 16), tb = parseInt(hex.slice(5, 7), 16);
+          const dr = Math.abs(px[0] - tr), dg = Math.abs(px[1] - tg), db = Math.abs(px[2] - tb);
+          const maxDiff = Math.max(dr, dg, db);
+          rows.push({ name, target: hex, rendered, rgb: [px[0], px[1], px[2]], targetRgb: [tr, tg, tb], maxDiff });
+        }
+        scene.remove(swGroup);
+        swGeo.dispose();
+        for (const mt of swMats) mt.dispose();
+        resolve(rows);
+      };
+    });
+  },
+};
 
 // Live answers come from the dashboard's poll cache; the first one also names the map and the focus.
 setInterval(() => {

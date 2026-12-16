@@ -21,7 +21,7 @@
   };
   const POWER_COLORS = { mana: "#4a8cff", rage: "#e5534b", energy: "#e8c46a", focus: "#b07a26", "runic power": "#7fd6e8" };
   const SCHOOL_COLORS = {
-    physical: "#cbd5e1", fire: "#ff6b35", frost: "#5cc8ff", arcane: "#d480ff",
+    physical: "#f1f5f9", fire: "#ff6b35", frost: "#5cc8ff", arcane: "#f472b6",
     nature: "#55d078", shadow: "#a864ff", holy: "#ffe875",
   };
   const HP_STOPS = ["#ef4444", "#f5b041", "#4ade80"]; // critical -> warn -> healthy
@@ -845,6 +845,38 @@
 
   function isBeastName(name) {
     return /\b(worg|wolf|wolves|hound|dog|bat|spider|bear|rat|boar|cat|tiger|lion|panther|scorpid|crab|crocolisk|raptor|hyena|crawler|stag)\b/i.test(String(name || ""));
+  }
+
+  function creatureArchetype(unit) {
+    if (!unit) return "humanoid";
+    const nm = String(unit.name || "");
+    const ct = String(unit.creature_type || unit.type || "").toLowerCase();
+    if (ct === "beast" || isBeastName(nm)) return "quadruped";
+    if (ct === "undead" || /\b(ghoul|skeleton|skeletal|zombie|wraith|banshee|lich|shade|geist|risen|boneless|haunt|specter|spectre|death|reanimated|plague|bone|tormented|wailing|slavering|arugal|silverlaine)\b/i.test(nm)) return "undead";
+    if (ct === "elemental" || /\b(elemental|voidwalker|infernal|wisp|flame|ember|frost|water|earth|air|storm|tempest|spark|slime|ooze|mutanus|devourer)\b/i.test(nm)) return "elemental";
+    return "humanoid";
+  }
+
+  const QUALITY_MODES = ["auto", "low", "medium", "high"];
+  function normalizeQuality(v) {
+    const s = String(v || "").toLowerCase().trim();
+    return QUALITY_MODES.includes(s) ? s : "auto";
+  }
+  // Auto-pick thresholds tuned for hardware GPUs (<22 ms High), iGPUs (22-65 ms Medium), and SW renderers (>65 ms Low).
+  function pickQualityForFrameMs(avgMs) {
+    const ms = +avgMs;
+    if (!Number.isFinite(ms) || ms <= 0) return "medium";
+    if (ms < 22) return "high";
+    if (ms <= 65) return "medium";
+    return "low";
+  }
+  function isRangedSpellHit(ev, distYards) {
+    if (!ev || ev.kind !== "damage" || !(ev.amount > 0)) return false;
+    const sp = String(ev.spell || "").trim();
+    if (/^(melee|auto\s*attack|attack|swing)$/i.test(sp)) return false;
+    const sch = String(ev.school || "").toLowerCase();
+    if (sch && sch !== "physical" && (!distYards || distYards > 2.0)) return true;
+    return distYards > 4.2 || /\b(bolt|ball|blast|beam|lance|arrow|shot|fireball|frostbolt|smite|burn|wrath|curse|mind|nova|chain|arcane|lightning|coil|spit|acid|spear|dagger\s*throw|throw)\b/i.test(sp);
   }
 
   // Safely resolve an event/target id into a readable name without ever exposing raw numeric/hex entity IDs.
@@ -2486,7 +2518,7 @@
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS, formatCompactNum,
-    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
     createFightMeterTracker, normalizeMeters, decodeBase64Bytes, encodeBase64Bytes, decodeVmapInstance, decodeVmapAnswer, createDungeonDemoVmap,
     createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;

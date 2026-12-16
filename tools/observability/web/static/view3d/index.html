@@ -55,13 +55,21 @@
           <option value="off">Off</option>
         </select>
       </label>
+      <label class="v3d-pop-row"><span>Quality</span>
+        <select id="quality" aria-label="Rendering quality preset">
+          <option value="auto" selected>Auto</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </label>
       <div class="v3d-pop-sep"></div>
       <label class="check"><input id="follow" type="checkbox" checked> Auto-follow framing</label>
       <label class="check"><input id="walk" type="checkbox"> Walkable</label>
       <label class="check"><input id="models" type="checkbox" checked> Models</label>
       <label class="check"><input id="names" type="checkbox" checked> Names</label>
       <div class="v3d-pop-sep"></div>
-      <div class="v3d-pop-meta"><span>Focus: <strong id="target">Fight</strong></span><span id="fps">-- FPS</span></div>
+      <div class="v3d-pop-meta"><span>Focus: <strong id="target">Fight</strong></span><span><em id="qualityActive" style="font-style:normal">Med</em> · <span id="fps">-- FPS</span></span></div>
     </div>
   </div>
   <div class="v3d-pop-wrap">
