@@ -83926,6 +83926,8 @@ static void TestLootAheadHandover()
         tf.members = {MemberAt("Tanky", 110.0f, 0.0f, 0.0f, 0.0f)};
         tf.lootAheadCarrier = "Tanky";
         tf.lootAheadRead = true;
+        tf.rescueRead = true;
+        tf.rescueReadX = 110.0f; tf.rescueReadY = 0.0f; tf.rescueReadZ = 0.0f;
         std::string const order = Tick(r, tf);
         CHECK(order == "loot " + GuidArg(301) + " Tanky 11885");
         CHECK(!r.lootAhead.pending && !r.lootAhead.active);
@@ -84212,6 +84214,92 @@ static void TestLootAheadHandover()
         CHECK(r.note == "loot-ahead: item 11885 waits (unpulled pack: 8901 9.0 yd from the body)");
     }
 
+    // Reaching the target loot row still enforces the live-hostile and unpulled-pack veto:
+    // (1) unread rescue scan at arrival defers transfer and requests a scan;
+    // (2) blocked corpse never transfers to lootStepCorpse and hands over to a later eligible row (or pauses);
+    // (3) ordinary loot row with hostile pack at candidate / plan point is also vetoed before sending any order.
+    {
+        PlanStep pull1 = pullAt(8, 37, 1305.0f, -426.0f, -91.9f, 9956);
+        PlanStep loot1 = lootRow(8, 38, 9956, 11885, 1305.0f, -426.0f, -91.9f);
+        PlanStep packPull = pullAt(8, 39, 1306.0f, -434.0f, -91.9f, 8901);
+        PlanStep loot2 = lootRow(8, 45, 9956, 11885, 1331.0f, -462.0f, -91.9f);
+        PlanStep tail = moveRow(8, 47, 1350.0f, -470.0f, -91.9f);
+        DungeonPlan handoverPlan;
+        handoverPlan.steps = {pull1, loot1, packPull, loot2, tail};
+
+        // 1) Unread hostile scan at target loot row defers instead of transferring blindly.
+        {
+            Run r = Start(&handoverPlan);
+            Facts f = Party(1305.0f);
+            f.leadY = -426.0f; f.leadZ = -91.9f;
+            f.members = {MemberAt("Tanky", 1305.0f, -426.0f, -91.9f, 0.0f)};
+            CHECK(NoteLootAheadDeath(r, f, dead(703, 9956, 1305.0f, -426.0f, -91.9f, 40)));
+            r.step = 1;
+            ResetStep(r);
+            r.restDue = false;
+            f.lootAheadRead = true;
+            f.lootAheadCarrier = "Tanky";
+            std::string const deferred = Tick(r, f);
+            CHECK(deferred.empty() && r.lootAhead.pending && r.lootAhead.scanWanted && !r.lootStepCorpse.guid);
+            f.rescueRead = true;
+            f.rescueReadX = 1305.0f; f.rescueReadY = -426.0f; f.rescueReadZ = -91.9f;
+            std::string const dispatched = Tick(r, f);
+            CHECK(dispatched == "loot " + GuidArg(703) + " Tanky 11885");
+            CHECK(!r.lootAhead.pending && r.lootStepCorpse.guid == 703);
+        }
+
+        // 2) Target corpse blocked by an unpulled pack (live hostile or pack unit) hands over to loot2 (step 3)
+        // without transferring to lootStepCorpse or sending a loot order into the pack.
+        {
+            Run r = Start(&handoverPlan);
+            Facts f = Party(1305.0f);
+            f.leadY = -426.0f; f.leadZ = -91.9f;
+            f.members = {MemberAt("Tanky", 1305.0f, -426.0f, -91.9f, 0.0f)};
+            CHECK(NoteLootAheadDeath(r, f, dead(704, 9956, 1305.0f, -426.0f, -91.9f, 40)));
+            r.step = 1;
+            ResetStep(r);
+            r.restDue = false;
+            f.lootAheadRead = true;
+            f.lootAheadCarrier = "Tanky";
+            f.rescueRead = true;
+            f.rescueReadX = 1305.0f; f.rescueReadY = -426.0f; f.rescueReadZ = -91.9f;
+            f.lootAheadPackRowsRead = true;
+            f.lootAheadPackRows = {unitRow(8, 39, 8901, 1306.0f, -434.0f, -91.9f)};
+            f.lootCandsRead = true;
+            LootCandFact cand;
+            cand.guid = 704; cand.x = 1305.0f; cand.y = -426.0f; cand.z = -91.9f;
+            cand.planPoint = true; cand.lootable = true; cand.hasItem = true;
+            f.lootCands = {cand};
+            std::string const order = Tick(r, f);
+            CHECK(order.empty() && !r.lootStepCorpse.guid && !r.lootAhead.pending && !r.lootAhead.active);
+            CHECK(r.state == State::Running && r.step == 2);
+            CHECK(r.note.find("left to the loot row at step 3") != std::string::npos);
+        }
+
+        // 3) Without lootAhead, a Loot row with no safe candidate or a pack near the plan point pauses when no later row exists.
+        {
+            DungeonPlan singleLoot;
+            singleLoot.steps = {pull1, packPull, loot1, tail};
+            Run r = Start(&singleLoot);
+            r.step = 2;
+            ResetStep(r);
+            r.restDue = false;
+            Facts f = Party(1305.0f);
+            f.leadY = -426.0f; f.leadZ = -91.9f;
+            f.members = {MemberAt("Tanky", 1305.0f, -426.0f, -91.9f, 0.0f)};
+            f.rescueRead = true;
+            f.rescueReadX = 1305.0f; f.rescueReadY = -426.0f; f.rescueReadZ = -91.9f;
+            StandPackReach hostile;
+            hostile.entry = 8901;
+            hostile.x = 1306.0f; hostile.y = -434.0f; hostile.z = -91.9f;
+            hostile.alive = true;
+            f.rescuePack = {hostile};
+            std::string const order = Tick(r, f);
+            CHECK(order.empty() && r.state == State::Paused && r.step == 2);
+            CHECK(r.note.find("blocked by nearby hostiles") != std::string::npos);
+        }
+    }
+
     // Codex 3: a keeper alive on the last combat tick and dead on the first quiet tick (ownFightRead with anyInCombat false)
     // is still captured by NoteLootAheadDeath before fighting ends.
     {
@@ -84379,6 +84467,8 @@ static void TestLootAheadHandover()
             r.restDue = false;
             f.lootAheadRead = true;
             f.lootAheadCarrier = "Tanky";
+            f.rescueRead = true;
+            f.rescueReadX = 1305.0f; f.rescueReadY = -426.387f; f.rescueReadZ = -91.953f;
             f.lootAheadBodyState = LootAheadBodyState::Present;
             f.lootAheadBodyRemainSec = 25;
             f.lootCandsRead = true;
@@ -84409,6 +84499,8 @@ static void TestLootAheadHandover()
             r.restDue = false;
             f2.lootAheadRead = true;
             f2.lootAheadCarrier = "Tanky";
+            f2.rescueRead = true;
+            f2.rescueReadX = 1331.28f; f2.rescueReadY = -462.23f; f2.rescueReadZ = -91.935f;
             f2.lootCandsRead = true;
             LootCandFact c2;
             c2.guid = 812; c2.x = 1331.28f; c2.y = -462.23f; c2.z = -91.935f;
