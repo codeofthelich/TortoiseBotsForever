@@ -90,6 +90,11 @@
       const resolved = Core.resolveTarget(Object.assign({}, u, { target: rawTgtId }), allUnits, byId);
       castTarget = resolved ? resolved.name : Core.safeUnitName(rawTgtId, byId, null, true);
     }
+    const ownerId = u.owner ? String(u.owner) : "";
+    const ownerU = ownerId && byId ? byId.get(ownerId) : null;
+    const ownerName = ownerU && ownerU.name ? Core.cleanText(ownerU.name, 28) : "";
+    const summonKind = Core.cleanText(u.summon || (u.kind === "pet" ? "pet" : ""), 16).toLowerCase();
+    const isTotem = Core.isTotemUnit(u);
     return {
       id: String(u.id || ""),
       name: Core.cleanText(u.name || "?", 48),
@@ -99,6 +104,10 @@
       race: raceName,
       role_kind: roleKind,
       rank: Core.cleanText(u.rank || "", 16).toLowerCase(),
+      owner: ownerId,
+      ownerName,
+      summon: isTotem ? "totem" : summonKind,
+      totemElement: isTotem ? Core.totemElement(u.name) : "",
       level: Math.trunc(+u.level) || 0,
       hp: hpFrac,
       hpPct: maxHp > 0 ? Math.round(hpFrac * 100) + "%" : "",
@@ -202,17 +211,42 @@
       elapsed: formatElapsed(fightRaw.started_ms, nowEpoch),
     } : null;
 
-    // Collect one active pet HP pip per owner (only summon === "pet", never totems/guardians; never party rows).
+    // Collect active pets/totems/summons/guardians per owner (never party rows).
     const petByOwner = new Map();
+    const ownedByOwner = new Map();
+    const elemRank = { fire: 1, earth: 2, water: 3, air: 4, neutral: 5 };
     for (const u of units) {
-      if (!u || u.kind !== "pet" || u.dead) continue;
+      if (!u || u.kind !== "pet" || u.dead || !u.owner) continue;
       const sumKind = Core.cleanText(u.summon || "pet", 16).toLowerCase();
-      if (sumKind !== "pet" || !u.owner) continue;
+      const isTotem = Core.isTotemUnit(u);
       const k = String(u.owner);
-      if (!petByOwner.has(k)) {
-        const pf = Core.fraction(+u.hp || 0, +u.max_hp || 100);
-        petByOwner.set(k, { name: Core.cleanText(u.name || "Pet", 24), frac: pf, pct: Math.round(pf * 100) });
+      const pf = Core.fraction(+u.hp || 0, +u.max_hp || 100);
+      const pct = Math.round(pf * 100);
+      if (sumKind === "pet" && !isTotem && !petByOwner.has(k)) {
+        petByOwner.set(k, { name: Core.cleanText(u.name || "Pet", 24), frac: pf, pct });
       }
+      let list = ownedByOwner.get(k);
+      if (!list) { list = []; ownedByOwner.set(k, list); }
+      const element = isTotem ? Core.totemElement(u.name) : "";
+      list.push({
+        id: String(u.id || ""),
+        name: Core.cleanText(u.name || "Pet", 32),
+        shortName: Core.shortOwnedChipName(u.name || "Pet", isTotem),
+        summon: isTotem ? "totem" : sumKind,
+        element,
+        accent: isTotem ? Core.totemColor(u.name) : Core.hpColor(pf),
+        frac: pf,
+        pct,
+      });
+    }
+    for (const list of ownedByOwner.values()) {
+      list.sort((a, b) => {
+        const at = a.summon === "totem" ? 1 : 0;
+        const bt = b.summon === "totem" ? 1 : 0;
+        if (at !== bt) return at - bt;
+        if (at && bt) return (elemRank[a.element] || 5) - (elemRank[b.element] || 5);
+        return a.name.localeCompare(b.name);
+      });
     }
 
     const followMode = opts.followMode || "fight";
@@ -223,6 +257,7 @@
       followed: followMode === "unit" && String(u.id) === followUnitId,
       isBossTarget: !!(bossTargetId && String(u.id) === bossTargetId && !u.dead),
       pet: petByOwner.get(String(u.id)) || null,
+      owned: ownedByOwner.get(String(u.id)) || [],
     }));
 
     const metricOpt = opts.metric
@@ -605,11 +640,10 @@
       const debuffWrap = el(doc, "div", "v3d-auras", card);
       debuffWrap.hidden = true;
 
-      const pip = el(doc, "div", "v3d-pet-pip", card);
-      const pfill = el(doc, "i", "", pip);
-      pip.hidden = true;
+      const ownedRow = el(doc, "div", "v3d-owned-row", card);
+      ownedRow.hidden = true;
 
-      c = { card, role, nm, cross, hpTxt, hpFill, mpBar, mpFill, cst, debuffWrap, pip, pfill, auraSig: "" };
+      c = { card, role, nm, cross, hpTxt, hpFill, mpBar, mpFill, cst, debuffWrap, ownedRow, auraSig: "", ownedSig: "" };
       partyCards.set(id, c);
       return c;
     }
@@ -671,11 +705,42 @@
           renderDebuffs(doc, c.debuffWrap, p.auras);
         }
 
-        c.pip.hidden = !p.pet;
-        if (p.pet) {
-          attr(c.pip, "title", p.pet.name + " · " + p.pet.pct + "%");
-          c.pfill.style.width = p.pet.pct + "%";
-          c.pfill.style.backgroundColor = Core.hpColor(p.pet.frac);
+        const owned = Array.isArray(p.owned) ? p.owned : [];
+        c.ownedRow.hidden = !owned.length;
+        const ownedSig = owned.map((o) => o.id + ":" + o.shortName + ":" + o.pct + ":" + o.accent).join("|");
+        if (ownedSig !== c.ownedSig) {
+          c.ownedSig = ownedSig;
+          c.ownedRow.replaceChildren();
+          const showPctInline = owned.length <= 2;
+          const maxChips = Math.min(4, owned.length);
+          for (let oi = 0; oi < maxChips; oi++) {
+            const o = owned[oi];
+            const chip = el(doc, "button", "v3d-owned-chip" + (o.summon === "totem" ? " is-totem" : ""), c.ownedRow);
+            chip.type = "button";
+            attr(chip, "title", o.name + " · " + o.pct + "% (" + (o.element ? o.element + " totem" : o.summon) + ")");
+            on(chip, "click", (ev) => {
+              if (ev && ev.stopPropagation) ev.stopPropagation();
+              if (handlers.onSelect) handlers.onSelect(o.id, { openPopover: true });
+            });
+            on(chip, "mouseenter", () => { if (handlers.onHover) handlers.onHover(o.id); });
+            on(chip, "mouseleave", () => { if (handlers.onHover) handlers.onHover(""); });
+            const dot = el(doc, "i", "v3d-owned-dot", chip);
+            dot.style.backgroundColor = o.accent;
+            const cnm = el(doc, "span", "v3d-owned-name", chip);
+            Core.setText(cnm, o.shortName);
+            if (showPctInline || o.pct < 100) {
+              const cpct = el(doc, "span", "v3d-owned-pct", chip);
+              cpct.textContent = o.pct + "%";
+            }
+            const bar = el(doc, "span", "v3d-owned-hp", chip);
+            const bfill = el(doc, "i", "", bar);
+            bfill.style.width = o.pct + "%";
+            bfill.style.backgroundColor = Core.hpColor(o.frac);
+          }
+          if (owned.length > maxChips) {
+            const more = el(doc, "span", "v3d-owned-more", c.ownedRow);
+            more.textContent = "+" + (owned.length - maxChips);
+          }
         }
       }
     }
@@ -892,7 +957,15 @@
       selPop.hidden = !pop;
       if (!pop) return;
       Core.setText(selTitle, pop.name);
-      const clsTxt = [pop.level > 0 ? "Lv " + pop.level : "", pop.race, pop.class || pop.kind].filter(Boolean).join(" · ");
+      let clsTxt;
+      if (pop.kind === "pet") {
+        const sumLabel = pop.summon === "totem"
+          ? (pop.totemElement && pop.totemElement !== "neutral" ? pop.totemElement[0].toUpperCase() + pop.totemElement.slice(1) + " Totem" : "Totem")
+          : (pop.summon === "guardian" ? "Guardian" : "Pet");
+        clsTxt = [sumLabel, pop.ownerName ? "Owner: " + pop.ownerName : ""].filter(Boolean).join(" · ");
+      } else {
+        clsTxt = [pop.level > 0 ? "Lv " + pop.level : "", pop.race, pop.class || pop.kind].filter(Boolean).join(" · ");
+      }
       Core.setText(selSub, clsTxt);
       selHp.textContent = "HP " + pop.hpText + (pop.powerText ? " · " + (pop.powerType || "power") + " " + pop.powerText : "");
       const auraNames = pop.auras.slice(0, 5).map((a) => a.name + (a.stacks > 1 ? " x" + a.stacks : ""));

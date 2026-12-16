@@ -26,6 +26,7 @@
   };
   const HP_STOPS = ["#ef4444", "#f5b041", "#4ade80"]; // critical -> warn -> healthy
   const ROLE_COLORS = { tank: "#60a5fa", heal: "#4ade80", dps: "#94a3b8" };
+  const TOTEM_COLORS = { fire: "#ff7034", earth: "#b07b48", water: "#3b9eff", air: "#eef4fb", neutral: "#94a3b8" };
   const RAD = Math.PI / 180;
 
   function hexToRgb(h) {
@@ -855,6 +856,261 @@
     if (ct === "undead" || /\b(ghoul|skeleton|skeletal|zombie|wraith|banshee|lich|shade|geist|risen|boneless|haunt|specter|spectre|death|reanimated|plague|bone|tormented|wailing|slavering|arugal|silverlaine)\b/i.test(nm)) return "undead";
     if (ct === "elemental" || /\b(elemental|voidwalker|infernal|wisp|flame|ember|frost|water|earth|air|storm|tempest|spark|slime|ooze|mutanus|devourer)\b/i.test(nm)) return "elemental";
     return "humanoid";
+  }
+
+  function isTotemUnit(unit) {
+    if (!unit || unit.kind !== "pet") return false;
+    return String(unit.summon || "").toLowerCase() === "totem" || /\btotem\b/i.test(String(unit.name || ""));
+  }
+
+  function totemElement(name) {
+    const s = String(name || "").toLowerCase();
+    if (/fire\s*resistance/.test(s)) return "water";
+    if (/frost\s*resistance/.test(s)) return "fire";
+    if (/nature\s*resistance/.test(s)) return "air";
+    if (/fire|searing|magma|flametongue|flame|nova|ember|inferno|wrath\b(?!.*air)/.test(s)) return "fire";
+    if (/earth|stone|strength|tremor|claw|skin|bind/.test(s)) return "earth";
+    if (/water|mana|healing|disease|poison|cleansing|spring|tide|stream/.test(s)) return "water";
+    if (/air|wind|grace|grounding|sentry|tranquil|wrath\s*of\s*air/.test(s)) return "air";
+    return "neutral";
+  }
+
+  function totemColor(name) {
+    return TOTEM_COLORS[totemElement(name)] || TOTEM_COLORS.neutral;
+  }
+
+  function summonSilhouette(unit, ownerUnit) {
+    if (!unit) return "guardian";
+    if (isTotemUnit(unit)) return "totem";
+    const nm = String(unit.name || "");
+    if (/\b(imp|fire\s*imp|blood\s*imp)\b/i.test(nm)) return "imp";
+    if (/(voidwalker|void\s*walker|voidlord|torghast|shadowguard)/i.test(nm)) return "voidwalker";
+    if (/(succubus|shivarra|sayyad)/i.test(nm)) return "succubus";
+    if (/(felhunter|felhound|fel\s*hound|doomhound)/i.test(nm)) return "felhunter";
+    if (/(water\s*elemental|frost\s*elemental|ice\s*elemental)/i.test(nm)) return "water_elemental";
+    if (/\b(treant|treants|ancient|sapling|ent)\b|force\s*of\s*nature/i.test(nm)) return "treant";
+    if (/\b(wolf|wolves|worg|hound|dog)\b|timber\s*wolf|spirit\s*wolf|feral\s*spirit|dire\s*wolf/i.test(nm)) return "wolf";
+    if (/\b(cat|tiger|lion|panther|lynx|saber|sabre|leopard|cougar|cheetah|prowler)\b/i.test(nm)) return "cat";
+    if (isBeastName(nm) || /\b(boar|bear|spider|owl|raptor|crab|crocolisk|scorpid|turtle|serpent|hyena|carrion|bat|gorilla|tallstrider|bird|hawk)\b/i.test(nm)) return "beast";
+    if (/(elemental|guardian|wisp|infernal)/i.test(nm)) return "guardian";
+    const ownCls = String((ownerUnit && ownerUnit.class) || unit.class || "").toLowerCase();
+    if (ownCls === "hunter") return "beast";
+    if (ownCls === "warlock") return "voidwalker";
+    if (ownCls === "mage") return "water_elemental";
+    if (ownCls === "druid") return "treant";
+    if (ownCls === "shaman") return "wolf";
+    return "guardian";
+  }
+
+  function shortOwnerName(name) {
+    const clean = cleanText(name || "", 24);
+    if (!clean) return "";
+    const first = clean.split(/\s+/)[0] || clean;
+    return first.length > 12 ? first.slice(0, 11) + "…" : first;
+  }
+
+  function shortOwnedChipName(name, isTotem) {
+    let s = cleanText(name || "Pet", 24);
+    if (isTotem) {
+      s = s.replace(/\s+totem$/i, "").trim() || s;
+      if (s.length > 9) {
+        s = s
+          .replace(/\bSpring\b/i, "Spr")
+          .replace(/\bStream\b/i, "Str")
+          .replace(/\bHealing\b/i, "Heal")
+          .replace(/\bResistance\b/i, "Res")
+          .replace(/\bStrength of\b/i, "Str")
+          .replace(/\bGrace of\b/i, "Grace");
+      }
+    }
+    return s.length > 11 ? s.slice(0, 10) + "…" : s;
+  }
+
+  function labelRectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+    return Math.abs(ax - bx) < (aw + bw) * 0.44 && Math.abs(ay - by) < (ah + bh) * 0.44;
+  }
+
+  // Pure world-label declutter, priority (selected > party > pets > hostiles), totem-collapse, and zoom-fade planner.
+  function planWorldLabels(candidates, opts) {
+    opts = opts || {};
+    const collapseDist = opts.collapseTotemDist != null ? +opts.collapseTotemDist : 34;
+    const collapseGapPx = opts.collapseTotemGapPx != null ? +opts.collapseTotemGapPx : 42;
+    const bossRect = opts.bossRect || null;
+    const src = Array.isArray(candidates) ? candidates : [];
+
+    // 1) Group living totems by owner to collapse into a single "N totems" chip at far zoom or tight screen overlap.
+    const totemsByOwner = new Map();
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (!c || !c.totem) continue;
+      const key = c.owner ? String(c.owner) : "__anon__";
+      let arr = totemsByOwner.get(key);
+      if (!arr) { arr = []; totemsByOwner.set(key, arr); }
+      arr.push(c);
+    }
+
+    const collapsedMemberIds = new Set();
+    const collapsedReps = new Map(); // repId -> { count, ids, sx, sy, dist, ownerLabel }
+    for (const [, list] of totemsByOwner) {
+      if (list.length < 2) continue;
+      const anyFocused = list.some((c) => c.hovered || c.selected);
+      if (anyFocused) continue;
+      let sumD = 0, minGap = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        sumD += (+list[i].dist || 0);
+        for (let j = i + 1; j < list.length; j++) {
+          const g = Math.hypot((list[i].sx || 0) - (list[j].sx || 0), (list[i].sy || 0) - (list[j].sy || 0));
+          if (g < minGap) minGap = g;
+        }
+      }
+      const avgDist = sumD / list.length;
+      const shouldCollapse = avgDist >= collapseDist || minGap < collapseGapPx || (list.length >= 3 && avgDist >= collapseDist * 0.72);
+      if (!shouldCollapse) continue;
+      let sumX = 0, sumY = 0;
+      for (let i = 0; i < list.length; i++) { sumX += list[i].sx || 0; sumY += list[i].sy || 0; }
+      const cx = sumX / list.length, cy = sumY / list.length;
+      let rep = list[0], repDist = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const d2 = Math.hypot((list[i].sx || 0) - cx, (list[i].sy || 0) - cy);
+        if (d2 < repDist) { repDist = d2; rep = list[i]; }
+      }
+      const ids = list.map((c) => c.id);
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].id !== rep.id) collapsedMemberIds.add(list[i].id);
+      }
+      collapsedReps.set(rep.id, {
+        count: list.length,
+        ids,
+        sx: cx,
+        sy: cy,
+        dist: avgDist,
+        ownerLabel: shortOwnerName(rep.ownerName || ""),
+        chipTitle: list.length + " totems",
+      });
+    }
+
+    // 2) Build active list and sort by strict priority: selected/hovered > followed > party > pets > hostiles.
+    const work = [];
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (!c || collapsedMemberIds.has(c.id)) continue;
+      const repInfo = collapsedReps.get(c.id) || null;
+      const isSel = !!(c.hovered || c.selected);
+      const isParty = !!(c.party || c.kind === "agent" || c.kind === "party");
+      const isPet = !!(c.pet || c.kind === "pet");
+      const isBoss = !!(c.boss || c.rank === "boss");
+      const isElite = c.rank === "elite";
+      const dist = repInfo ? repInfo.dist : (+c.dist || 0);
+      let prio = 0;
+      if (c.hovered) prio += 5000;
+      else if (c.selected) prio += 4200;
+      else if (c.followed) prio += 3200;
+      if (isParty) prio += 2000 + (c.kind === "agent" ? 120 : 0);
+      else if (isPet) prio += 1200 + (repInfo ? 60 : 0);
+      else prio += 800 + (isBoss ? 220 : (isElite ? 80 : 0));
+      if (c.casting) prio += 40;
+      prio -= Math.min(50, dist * 0.5);
+      work.push({
+        c,
+        id: c.id,
+        isSel,
+        isParty,
+        isPet,
+        isBoss,
+        sx: repInfo ? repInfo.sx : (c.sx || 0),
+        sy: repInfo ? repInfo.sy : (c.sy || 0),
+        pw: c.pw || 70,
+        ph: c.ph || 22,
+        dist,
+        prio,
+        mergeCount: 0,
+        collapsedCount: repInfo ? repInfo.count : 0,
+        collapsedIds: repInfo ? repInfo.ids : null,
+        chipTitle: repInfo ? repInfo.chipTitle : "",
+        ownerLabel: repInfo ? repInfo.ownerLabel : shortOwnerName(c.ownerName || ""),
+        dyPx: 0,
+        opacity: 1,
+        visible: false,
+      });
+    }
+    work.sort((a, b) => b.prio - a.prio);
+
+    const placed = [];
+    const hiddenIds = Array.from(collapsedMemberIds);
+    const bossCx = bossRect && bossRect.w > 0 ? bossRect.cx : 0;
+    const bossCy = bossRect && bossRect.w > 0 ? bossRect.cy : 0;
+    const bossW = bossRect && bossRect.w > 0 ? bossRect.w : 0;
+    const bossH = bossRect && bossRect.w > 0 ? bossRect.h : 0;
+
+    for (let i = 0; i < work.length; i++) {
+      const item = work[i];
+      if (item.isParty && !item.isSel) {
+        let mergedInto = null;
+        for (let j = 0; j < placed.length; j++) {
+          const other = placed[j];
+          if (other.isParty && !other.isSel && labelRectOverlap(item.sx, item.sy, item.pw, item.ph, other.sx, other.sy, other.pw, other.ph)) {
+            mergedInto = other;
+            break;
+          }
+        }
+        if (mergedInto) {
+          mergedInto.mergeCount++;
+          hiddenIds.push(item.id);
+          continue;
+        }
+      }
+
+      const stepY = Math.max(16, item.ph * 0.92);
+      const offsets = item.isPet ? [0, -1, 1, -2] : [0, -1, -2];
+      let placedOk = false;
+      for (let a = 0; a < offsets.length; a++) {
+        const dyPx = offsets[a] * stepY;
+        const sy = item.sy + dyPx;
+        let blocked = bossW > 0 && labelRectOverlap(item.sx, sy, item.pw, item.ph, bossCx, bossCy, bossW, bossH);
+        if (!blocked) {
+          for (let j = 0; j < placed.length; j++) {
+            const other = placed[j];
+            if (labelRectOverlap(item.sx, sy, item.pw, item.ph, other.sx, other.sy, other.pw, other.ph)) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (!blocked || (item.isSel && a === offsets.length - 1)) {
+          item.sy = sy;
+          item.dyPx = -dyPx; // upward world offset when dyPx < 0
+          item.visible = true;
+          item.opacity = item.isSel
+            ? 1.0
+            : (item.isParty
+              ? Math.max(0.36, Math.min(0.94, 0.94 - Math.max(0, item.dist - 45) / 55))
+              : (item.isPet
+                ? Math.max(0.28, Math.min(0.90, 0.90 - Math.max(0, item.dist - 30) / 48))
+                : Math.max(0.30, Math.min(0.96, 0.96 - Math.max(0, item.dist - 42) / 55))));
+          placed.push(item);
+          placedOk = true;
+          break;
+        }
+      }
+      if (!placedOk) hiddenIds.push(item.id);
+    }
+
+    return { placed, hiddenIds };
+  }
+
+  function createFCTRateLimiter(maxPerSec) {
+    const cap = Math.max(1, Math.trunc(+maxPerSec) || 6);
+    const stamps = [];
+    function allow(nowMs, priority) {
+      const t = +nowMs || 0;
+      while (stamps.length && t - stamps[0] > 1000) stamps.shift();
+      const burst = priority >= 2 ? 2 : 0;
+      if (stamps.length >= cap + burst) return false;
+      stamps.push(t);
+      return true;
+    }
+    function reset() { stamps.length = 0; }
+    return { allow, reset };
   }
 
   const QUALITY_MODES = ["auto", "low", "medium", "high"];
@@ -1850,11 +2106,11 @@
     wmo.addBox(18.0, -18.8, 0, 18.8, -10.0, 5.4);
     wmo.addBox(18.0, 10.0, 0, 18.8, 18.8, 5.4);
     wmo.addBox(26.0, -10.8, 0.4, 26.8, 10.8, 5.8);
-    // Two stepped columns standing in the pillar cutouts [2..6, -10..-6] & [2..6, 6..10]
+    // Two stepped columns standing in the pillar cutouts [2..6, -10..-6] & [2..6, 6..10] (4.2 yd tall so default 4.5 yd cut keeps stone caps intact)
     for (const cy of [-8, 8]) {
-      wmo.addBox(2.0, cy - 2.0, 0, 6.0, cy + 2.0, 0.6);
-      wmo.addBox(2.4, cy - 1.6, 0.6, 5.6, cy + 1.6, 5.6);
-      wmo.addBox(1.8, cy - 2.2, 5.2, 6.2, cy + 2.2, 5.8);
+      wmo.addBox(2.0, cy - 2.0, 0, 6.0, cy + 2.0, 0.5);
+      wmo.addBox(2.4, cy - 1.6, 0.5, 5.6, cy + 1.6, 3.8);
+      wmo.addBox(1.8, cy - 2.2, 3.7, 6.2, cy + 2.2, 4.2);
     }
     // Stacked upper loft / gallery & ceiling slab (tests dollhouse y+6 cutaway!)
     wmo.addBox(2.0, 34.0, 8.0, 22.0, 42.0, 8.6);
@@ -2035,6 +2291,7 @@
   function createDemoFeed(opts) {
     const dungeon = !!(opts && opts.layout === "dungeon");
     const ooc = !!(opts && opts.ooc);
+    const extraTotems = !!(opts && opts.extraTotems);
     const DURATION = 45;
     const BASE_EPOCH = 1734270000000;
     let lastEmitTick = -1;
@@ -2279,6 +2536,16 @@
           id: "u-totem-water", name: "Mana Spring Totem", kind: "pet", owner: "u-heal", summon: "totem", class: "shaman",
           x: +(healP.x + 1.5).toFixed(2), y: +(healP.y - 2.2).toFixed(2), z: 0, facing: 0, hp: 100, max_hp: 100,
         },
+        ...(extraTotems ? [
+          {
+            id: "u-totem-earth", name: "Tremor Totem", kind: "pet", owner: "u-heal", summon: "totem", class: "shaman",
+            x: +(healP.x + 0.4).toFixed(2), y: +(healP.y - 2.0).toFixed(2), z: 0, facing: 0, hp: 100, max_hp: 100,
+          },
+          {
+            id: "u-totem-air", name: "Windfury Totem", kind: "pet", owner: "u-heal", summon: "totem", class: "shaman",
+            x: +(healP.x + 1.3).toFixed(2), y: +(healP.y - 0.8).toFixed(2), z: 0, facing: 0, hp: 100, max_hp: 100,
+          },
+        ] : []),
         {
           id: "u-guardian", name: "Arcane Guardian", kind: "pet", owner: "u-mage", summon: "guardian", class: "mage",
           x: +(mageP.x + 2.0).toFixed(2), y: +(mageP.y + 1.5).toFixed(2), z: 0, facing: faceToward(mageP, bossObj),
@@ -2511,14 +2778,14 @@
     return list[(i + s + list.length) % list.length];
   }
 
-  const api = { TILE_YARDS, TILE_GRID, MAX_TILES, SPEEDS, KINDS, CLASS_COLORS, SCHOOL_COLORS, worldPos, tileOf, tileExtent, selectTiles, sceneURL, liveURL,
+  const api = { TILE_YARDS, TILE_GRID, MAX_TILES, SPEEDS, KINDS, CLASS_COLORS, SCHOOL_COLORS, TOTEM_COLORS, worldPos, tileOf, tileExtent, selectTiles, sceneURL, liveURL,
     recordsURL, replayURL, vmapURL, assetURL, indexURL, terrainURL, placementsURL, globalPlacementsURL, modelURL, iconURL, tileKey, tileOfKey,
     miniPath, miniPaths, miniURL, castModel, castProgress, castLeftMs, speedOf, miniClip, thirdPersonYaw, nextUnit,
     tokenColor, unitClassColor, classColor, hpColor, powerColor, schoolColor, roleKind, roleColor, ringRadius, mixHex,
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS, formatCompactNum,
-    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, planWorldLabels, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
     createFightMeterTracker, normalizeMeters, decodeBase64Bytes, encodeBase64Bytes, decodeVmapInstance, decodeVmapAnswer, createDungeonDemoVmap,
     createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;

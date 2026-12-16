@@ -26,6 +26,7 @@ const wantParamsInit = new URLSearchParams(location.search);
 const wantLayoutInit = wantParamsInit.get("layout") || "";
 const wantLookInit = wantParamsInit.get("look") || "";
 const wantOocInit = wantParamsInit.get("ooc") === "1";
+const wantExtraTotems = wantParamsInit.get("totems") === "4";
 const wantWallsParam = (wantParamsInit.get("walls") || "").toLowerCase();
 const wantFollowParam = (wantParamsInit.get("follow") || "").trim();
 const wantQualityParam = (wantParamsInit.get("quality") || "").toLowerCase().trim();
@@ -37,7 +38,7 @@ const initQualityPref = Core.normalizeQuality(wantQualityParam || savedPref("fa-
 const initQuality = initQualityPref === "auto" ? "medium" : initQualityPref;
 const VALID_WALLS = ["cut", "solid", "ghost", "floor"];
 const initWalls = VALID_WALLS.includes(wantWallsParam) ? wantWallsParam : (VALID_WALLS.includes(savedPref("fa-dash3d-walls", "cut")) ? savedPref("fa-dash3d-walls", "cut") : "cut");
-const initCutH = Math.max(2, Math.min(15, parseFloat(savedPref("fa-dash3d-cutheight", "6")) || 6));
+const initCutH = Math.max(2, Math.min(15, parseFloat(savedPref("fa-dash3d-cutheight", "4.5")) || 4.5));
 const savedView = savedPref("fa-dash3d-view", "iso");
 const initView = VALID_VIEWS.includes(wantViewNorm)
   ? wantViewNorm
@@ -65,7 +66,7 @@ const state = {
   faded: new Map(), culled: new Set(), lastZoom: 0,
   demoLayout: wantLayoutInit === "arena" ? "arena" : "dungeon",
   demoOoc: wantOocInit,
-  demoFeed: Core.createDemoFeed({ layout: wantLayoutInit === "arena" ? "arena" : "dungeon", ooc: wantOocInit }), demoSimSec: 9.5, lastDemoEmit: 0,
+  demoFeed: Core.createDemoFeed({ layout: wantLayoutInit === "arena" ? "arena" : "dungeon", ooc: wantOocInit, extraTotems: wantExtraTotems }), demoSimSec: 9.5, lastDemoEmit: 0,
   look: wantLookInit === "stone" ? "stone" : (wantLookInit === "model" ? "model" : "blueprint"),
   lookManual: !!wantLookInit,
   walls: initWalls,
@@ -128,12 +129,12 @@ const cam = {
   target: new THREE.Vector3(),
 };
 
-// 3-point dungeon lighting calibrated for ACESFilmic: warm torch-like key with tight PCF shadows,
-// hemisphere sky/ground bounce, and cool slate rim light for strong silhouette separation.
-const hemiLight = new THREE.HemisphereLight(0xffe8c6, 0x161d32, 0.72);
+// 3-point tactical dungeon lighting calibrated for ACESFilmic: steep overhead key light prevents walls from
+// throwing dark slabs across corridors while preserving crisp grounding shadows and class saturation.
+const hemiLight = new THREE.HemisphereLight(0xe4eeff, 0x262e42, 1.08);
 scene.add(hemiLight);
-const sun = new THREE.DirectionalLight(0xffecd0, 1.38);
-sun.position.set(-28, 68, 36);
+const sun = new THREE.DirectionalLight(0xfff3de, 1.12);
+sun.position.set(-14, 96, 18);
 sun.castShadow = true;
 sun.shadow.mapSize.set(QUALITY_TIERS[state.quality].shadowSize, QUALITY_TIERS[state.quality].shadowSize);
 sun.shadow.camera.left = -36;
@@ -145,7 +146,7 @@ sun.shadow.camera.far = 220;
 sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.035;
 scene.add(sun, sun.target);
-const rimLight = new THREE.DirectionalLight(0x70b2ff, 0.48);
+const rimLight = new THREE.DirectionalLight(0x90c8ff, 0.54);
 rimLight.position.set(42, 34, -38);
 scene.add(rimLight);
 
@@ -402,7 +403,7 @@ function createPostPipeline() {
           float ao2 = texture2D(tSSAO, vUv - vec2(uTexel.x * 1.5, uTexel.y * 1.5)).r;
           float ao3 = texture2D(tSSAO, vUv + vec2(-uTexel.x * 1.5, uTexel.y * 1.5)).r;
           float ao = (ao0 + ao1 + ao2 + ao3) * 0.25;
-          col *= mix(1.0, ao, 0.55);
+          col *= mix(1.0, ao, 0.34);
         }
 
         // Crisp 1-2 px ink outline around unit silhouettes (against floor OR neighboring units).
@@ -428,8 +429,8 @@ function createPostPipeline() {
           archEdge = max(smoothstep(0.045, 0.14, dJump), smoothstep(0.32, 0.76, nJump) * 0.75);
         }
 
-        col = mix(col, vec3(0.025, 0.032, 0.055), archEdge * 0.28);
-        col = mix(col, vec3(0.015, 0.020, 0.040), unitEdge * 0.85);
+        col = mix(col, vec3(0.025, 0.032, 0.055), archEdge * 0.26);
+        col = mix(col, vec3(0.012, 0.016, 0.032), unitEdge * 0.92);
 
         if (uHasBloom > 0.5) {
           col += texture2D(tBloom, vUv).rgb * 0.30;
@@ -1091,9 +1092,9 @@ function buildTiles(json, url) {
     for (let i = 0; i < n; i++) {
       const k = Math.max(0, Math.min(1, (t.vertices[i * 3 + 2] - sc.low) / span));
       const wd = nearWallDist(pos[i * 3], pos[i * 3 + 2]);
-      const edgeDark = 0.86 + 0.14 * Math.min(1, wd / 1.4);
-      const heightShade = 0.88 + 0.12 * k;
-      tmp.setHex(0xcfc6b6).multiplyScalar(edgeDark * heightShade);
+      const edgeDark = 0.88 + 0.12 * Math.min(1, wd / 1.4);
+      const heightShade = 0.90 + 0.10 * k;
+      tmp.setHex(0x707888).multiplyScalar(edgeDark * heightShade);
       mCol[i * 3] = tmp.r; mCol[i * 3 + 1] = tmp.g; mCol[i * 3 + 2] = tmp.b;
     }
     const mGeo = geo.clone();
@@ -1120,7 +1121,7 @@ function buildTiles(json, url) {
     }
     const eGeo = new THREE.BufferGeometry();
     eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
-    const eLines = new THREE.LineSegments(eGeo, new THREE.LineBasicMaterial({ color: 0x4d4841, transparent: true, opacity: 0.88, clippingPlanes: [vmapClip] }));
+    const eLines = new THREE.LineSegments(eGeo, new THREE.LineBasicMaterial({ color: 0x333b4a, transparent: true, opacity: 0.88, clippingPlanes: [vmapClip] }));
     eLines.renderOrder = 2;
     state.modelFloorEdges = eLines;
     modelFloorGroup.add(eLines);
@@ -1416,56 +1417,56 @@ function injectArchShader(mat, isWall) {
       "  st.x += mod(row, 2.0) * stagger;\n" +
       "  vec2 cell = floor(st);\n" +
       "  vec2 uv = fract(st);\n" +
-      "  float j = (archHash21(cell) - 0.5) * 0.14;\n" +
+      "  float j = (archHash21(cell) - 0.5) * 0.08;\n" +
       "  vec2 d = min(uv, 1.0 - uv);\n" +
       "  vec2 fw = max(fwidth(st), vec2(0.015));\n" +
-      "  float gx = smoothstep(0.025, 0.025 + fw.x * 1.4, d.x);\n" +
-      "  float gy = smoothstep(0.032, 0.032 + fw.y * 1.4, d.y);\n" +
+      "  float gx = smoothstep(0.022, 0.022 + fw.x * 1.4, d.x);\n" +
+      "  float gy = smoothstep(0.028, 0.028 + fw.y * 1.4, d.y);\n" +
       "  grout = gx * gy;\n" +
-      "  cellTone = clamp(0.92 + j + 0.05 * archHash21(cell + 17.3), 0.78, 1.08);\n" +
-      "  grain = uQualityTier > 1.5 ? (0.94 + 0.12 * archNoise(p * 3.1)) : 1.0;\n" +
+      "  cellTone = clamp(0.95 + j + 0.03 * archHash21(cell + 17.3), 0.88, 1.05);\n" +
+      "  grain = uQualityTier > 1.5 ? (0.96 + 0.08 * archNoise(p * 3.1)) : 1.0;\n" +
       "}\n";
     const fragBlock =
       "#include <color_fragment>\n" +
       "float stoneGrout = 1.0;\n" +
       "if (uQualityTier < 0.5) {\n" +
       (isWall
-        ? "  if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.118, 0.137, 0.188);\n" +
+        ? "  if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.095, 0.115, 0.165);\n" +
           "  else if (vArchWNorm.y > 0.65) {\n" +
           "    vec2 gf = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
           "    float gLine = 1.0 - smoothstep(0.45, 0.495, max(gf.x, gf.y));\n" +
-          "    diffuseColor.rgb = mix(vec3(0.706, 0.674, 0.621), vec3(0.784, 0.749, 0.690), 0.35 + 0.65 * gLine);\n" +
-          "  } else if (uCutLook > 0.5) diffuseColor.rgb = mix(vec3(0.337, 0.357, 0.400), diffuseColor.rgb, 0.28);\n"
+          "    diffuseColor.rgb = mix(vec3(0.36, 0.40, 0.46), vec3(0.42, 0.46, 0.53), 0.45 + 0.55 * gLine);\n" +
+          "  } else if (uCutLook > 0.5) diffuseColor.rgb = mix(vec3(0.18, 0.21, 0.27), diffuseColor.rgb, 0.28);\n"
         : "  vec2 nfg = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
-          "  diffuseColor.rgb *= (0.93 + 0.07 * (1.0 - smoothstep(0.45, 0.495, max(nfg.x, nfg.y))));\n") +
+          "  diffuseColor.rgb *= (0.94 + 0.06 * (1.0 - smoothstep(0.45, 0.495, max(nfg.x, nfg.y))));\n") +
       "} else {\n" +
       (isWall
         ? "  if (!gl_FrontFacing) {\n" +
-          "    diffuseColor.rgb = vec3(0.105, 0.122, 0.172);\n" +
+          "    diffuseColor.rgb = vec3(0.095, 0.115, 0.165);\n" +
           "  } else if (vArchWNorm.y > 0.65) {\n" +
           "    float gr, ct, gn;\n" +
-          "    archStonePattern(vArchWPos.xz, vec2(1.65, 1.35), 0.5, gr, ct, gn);\n" +
+          "    archStonePattern(vArchWPos.xz, vec2(1.85, 1.50), 0.5, gr, ct, gn);\n" +
           "    stoneGrout = gr;\n" +
-          "    vec3 stoneCol = vec3(0.775, 0.738, 0.676) * ct * gn;\n" +
-          "    diffuseColor.rgb = mix(vec3(0.41, 0.38, 0.35), stoneCol, 0.28 + 0.72 * gr);\n" +
+          "    vec3 stoneCol = vec3(0.42, 0.46, 0.53) * ct * gn;\n" +
+          "    diffuseColor.rgb = mix(vec3(0.28, 0.31, 0.37), stoneCol, 0.42 + 0.58 * gr);\n" +
           "  } else {\n" +
           "    float hCoord = abs(vArchWNorm.x) > abs(vArchWNorm.z) ? vArchWPos.z : vArchWPos.x;\n" +
           "    float gr, ct, gn;\n" +
-          "    archStonePattern(vec2(hCoord, vArchWPos.y), vec2(1.85, 0.88), 0.5, gr, ct, gn);\n" +
+          "    archStonePattern(vec2(hCoord, vArchWPos.y), vec2(1.95, 0.92), 0.5, gr, ct, gn);\n" +
           "    stoneGrout = gr;\n" +
-          "    vec3 wallBase = uCutLook > 0.5 ? mix(vec3(0.32, 0.34, 0.39), diffuseColor.rgb, 0.25) : diffuseColor.rgb;\n" +
-          "    diffuseColor.rgb = mix(wallBase * 0.66, wallBase * ct * gn, 0.25 + 0.75 * gr);\n" +
+          "    vec3 wallBase = uCutLook > 0.5 ? mix(vec3(0.18, 0.21, 0.27), diffuseColor.rgb, 0.25) : diffuseColor.rgb;\n" +
+          "    diffuseColor.rgb = mix(wallBase * 0.72, wallBase * ct * gn, 0.35 + 0.65 * gr);\n" +
           "  }\n"
         : "  float gr, ct, gn;\n" +
-          "  archStonePattern(vArchWPos.xz, vec2(1.65, 1.35), 0.5, gr, ct, gn);\n" +
+          "  archStonePattern(vArchWPos.xz, vec2(1.85, 1.50), 0.5, gr, ct, gn);\n" +
           "  stoneGrout = gr;\n" +
-          "  diffuseColor.rgb = mix(diffuseColor.rgb * 0.64, diffuseColor.rgb * ct * gn, 0.32 + 0.68 * gr);\n") +
+          "  diffuseColor.rgb = mix(diffuseColor.rgb * 0.76, diffuseColor.rgb * ct * gn, 0.42 + 0.58 * gr);\n") +
       "}\n" +
-      "diffuseColor.rgb *= mix(1.0, clamp(vArchAO, 0.36, 1.0), 0.85);\n" +
+      "diffuseColor.rgb *= mix(1.0, clamp(vArchAO, 0.58, 1.0), 0.62);\n" +
       "float floorDy = vArchWPos.y - uFocusFloorY;\n" +
       "if (floorDy < -1.0) {\n" +
-      "  float dFade = clamp((-1.0 - floorDy) / 14.0, 0.0, 0.68);\n" +
-      "  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.11, 0.13, 0.17), dFade);\n" +
+      "  float dFade = clamp((-1.0 - floorDy) / 14.0, 0.0, 0.62);\n" +
+      "  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.12, 0.17), dFade);\n" +
       "}\n";
     const roughBlock =
       "#include <roughnessmap_fragment>\n" +
@@ -1503,11 +1504,11 @@ const vmapEdgeWmoMat = new THREE.LineBasicMaterial({
 const vmapEdgeM2Mat = new THREE.LineBasicMaterial({
   color: 0x242c3a, transparent: true, opacity: 0.30, clippingPlanes: [vmapClip],
 });
-const vmapFloorLight = new THREE.Color(0xc8bfb0);
-const vmapWallMid = new THREE.Color(0x565b66);
-const vmapCeilDark = new THREE.Color(0x3a3e48);
-const vmapM2Light = new THREE.Color(0x888d96);
-const vmapM2Dark = new THREE.Color(0x525762);
+const vmapFloorLight = new THREE.Color(0x6c7484);
+const vmapWallMid = new THREE.Color(0x2e3545);
+const vmapCeilDark = new THREE.Color(0x1f2532);
+const vmapM2Light = new THREE.Color(0x68707e);
+const vmapM2Dark = new THREE.Color(0x3a4150);
 
 function clearVmap() {
   restoreAllFades();
@@ -1580,7 +1581,8 @@ function buildVmapInstances(raw, key) {
     mesh.userData.wmo = true;
     mesh.userData.vmap = true;
     mesh.userData.kind = inst.kind;
-    mesh.castShadow = true;
+    // Only compact M2 props/pillars cast shadows; corridor WMO walls rely on vertex AO + SSAO so they never throw dark slabs over the party.
+    mesh.castShadow = isM2;
     mesh.receiveShadow = true;
     mesh.frustumCulled = true;
     vmapGroup.add(mesh);
@@ -2003,7 +2005,7 @@ function fadeOccluders(now) {
   } else {
     state.partyMedianY = state.focus.y - 1.5;
   }
-  if (!state.cutPlaneInit) {
+  if (!state.cutPlaneInit && sceneUnitsArr.length > 0) {
     state.cutPlaneY = state.partyMedianY;
     state.cutPlaneInit = true;
     vmapClip.constant = state.cutPlaneY + state.cutHeight;
@@ -2059,12 +2061,7 @@ function fadeOccluders(now) {
     }
   }
   if (state.camPreset === "free") return;
-  const from = camera.position, to = cam.target;
-  scratchDir.subVectors(to, from);
-  const dist = scratchDir.length();
-  if (dist < 1) return;
-  occluderRay.set(from, scratchDir.divideScalar(dist));
-  occluderRay.far = Math.max(0.5, dist - 0.8);
+  const from = camera.position;
   const hit = new Set();
   const targets = [];
   if (propGroup.visible) targets.push(propGroup);
@@ -2072,16 +2069,34 @@ function fadeOccluders(now) {
   if (vmapGroup.visible && (state.walls === "cut" || state.walls === "solid")) targets.push(vmapGroup);
   if (modelFloorGroup.visible && (state.walls === "cut" || state.walls === "solid")) targets.push(modelFloorGroup);
   const isClip = state.look === "model" && (state.walls === "cut" || state.walls === "solid");
-  for (const h of targets.length ? occluderRay.intersectObjects(targets, true) : []) {
-    if (!h.object.isMesh || (!h.object.userData.wmo && !h.object.userData.navFloor) || !ancestorVisible(h.object)) continue;
-    if (isClip && h.point.y > vmapClip.constant) continue;
-    if (h.face) {
-      scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
-      if (Math.abs(scratchFloorNorm.y) > 0.72 && h.point.y <= state.cutPlaneY + 1.5) continue;
-    } else if (h.object.userData.navFloor && h.point.y <= state.cutPlaneY + 1.5) {
-      continue;
+  if (targets.length) {
+    // Check sightline to camera focus plus up to 4 living party members so foreground walls never hide party units.
+    const probePts = [cam.target];
+    for (let i = 0; i < sceneUnitsArr.length && probePts.length < 5; i++) {
+      const u = sceneUnitsArr[i];
+      if (!u.dead && (u.kind === "agent" || u.kind === "party")) {
+        probePts.push(new THREE.Vector3(u.x, u.y + 1.0, u.z));
+      }
     }
-    hit.add(h.object);
+    for (let pi = 0; pi < probePts.length; pi++) {
+      const to = probePts[pi];
+      scratchDir.subVectors(to, from);
+      const dist = scratchDir.length();
+      if (dist < 1) continue;
+      occluderRay.set(from, scratchDir.divideScalar(dist));
+      occluderRay.far = Math.max(0.5, dist - 0.8);
+      for (const h of occluderRay.intersectObjects(targets, true)) {
+        if (!h.object.isMesh || (!h.object.userData.wmo && !h.object.userData.navFloor) || !ancestorVisible(h.object)) continue;
+        if (isClip && h.point.y > vmapClip.constant) continue;
+        if (h.face) {
+          scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+          if (Math.abs(scratchFloorNorm.y) > 0.72 && h.point.y <= state.cutPlaneY + 1.5) continue;
+        } else if (h.object.userData.navFloor && h.point.y <= state.cutPlaneY + 1.5) {
+          continue;
+        }
+        hit.add(h.object);
+      }
+    }
   }
   for (const mesh of [...state.culled]) if (!hit.has(mesh)) restoreFade(mesh);
   for (const mesh of [...state.faded.keys()]) if (!hit.has(mesh)) restoreFade(mesh);
@@ -2152,8 +2167,8 @@ function bakePart(geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy =
 function buildMiniKit() {
   if (miniKit) return miniKit;
   const baseGeo = mergeGeometries([
-    bakePart(new THREE.CylinderGeometry(0.60, 0.72, 0.14, 18), 0, 0.07, 0),
-    bakePart(new THREE.CylinderGeometry(0.49, 0.57, 0.06, 18), 0, 0.17, 0),
+    bakePart(new THREE.CylinderGeometry(0.42, 0.48, 0.09, 18), 0, 0.045, 0),
+    bakePart(new THREE.CylinderGeometry(0.35, 0.40, 0.04, 18), 0, 0.11, 0),
   ], false);
 
   // Articulated limb parts (pivot at shoulder y=1.32, hip y=0.58)
@@ -2316,12 +2331,107 @@ function buildMiniKit() {
     bakePart(new THREE.BoxGeometry(0.24, 0.30, 0.07), 0.42, 0.16, 0.08, 0, 0, -0.68),
   ], false);
 
-  // Stacked carved totem pole (~1.2 yd tall) for shaman totems.
-  const totemGeo = mergeGeometries([
-    bakePart(new THREE.BoxGeometry(0.46, 0.22, 0.46), 0, 0.11, 0),
-    bakePart(new THREE.BoxGeometry(0.36, 0.42, 0.36), 0, 0.43, 0, 0, Math.PI * 0.25, 0),
-    bakePart(new THREE.BoxGeometry(0.42, 0.28, 0.42), 0, 0.78, 0),
-    bakePart(new THREE.BoxGeometry(0.30, 0.22, 0.30), 0, 1.04, 0, 0, Math.PI * 0.25, 0),
+  // Recognisable carved totem miniature (wooden pole + tribal wings; separate element-coloured top finial).
+  const totemPoleGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.30, 0.36, 0.16, 8), 0, 0.08, 0),            // stepped stone/wood plinth
+    bakePart(new THREE.CylinderGeometry(0.16, 0.21, 0.84, 8), 0, 0.56, 0),            // carved wooden shaft
+    bakePart(new THREE.BoxGeometry(0.26, 0.14, 0.26), 0, 0.46, 0, 0, Math.PI * 0.25, 0), // carved mid band
+    bakePart(new THREE.BoxGeometry(0.10, 0.22, 0.62), 0, 0.78, 0, 0, 0, 0.12),        // carved tribal wings
+    bakePart(new THREE.CylinderGeometry(0.22, 0.18, 0.12, 8), 0, 0.98, 0),            // collar under finial
+  ], false);
+  const totemTopGeo = mergeGeometries([
+    bakePart(new THREE.OctahedronGeometry(0.25, 0), 0, 1.24, 0, 0, Math.PI * 0.25, 0, 1.0, 1.22, 1.0), // glowing elemental crown
+    bakePart(new THREE.TorusGeometry(0.23, 0.04, 6, 12), 0, 1.08, 0, Math.PI * 0.5, 0, 0),              // element ring
+  ], false);
+
+  // Distinct summon / pet silhouettes (scaled smaller than players).
+  const impGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.18, 0.15, 0.48, 8), 0.02, 0.54, 0, 0, 0, -0.18), // hunched torso
+    bakePart(new THREE.SphereGeometry(0.20, 8, 7), 0.10, 0.94, 0),                         // head
+    bakePart(new THREE.ConeGeometry(0.06, 0.30, 5), 0.08, 0.96, -0.22, 0.65, 0, 0.15),     // big pointed left ear
+    bakePart(new THREE.ConeGeometry(0.06, 0.30, 5), 0.08, 0.96, 0.22, -0.65, 0, 0.15),     // big pointed right ear
+    bakePart(new THREE.ConeGeometry(0.045, 0.24, 5), 0.14, 1.16, -0.10, 0.35, 0, -0.25),   // left horn
+    bakePart(new THREE.ConeGeometry(0.045, 0.24, 5), 0.14, 1.16, 0.10, -0.35, 0, -0.25),   // right horn
+    bakePart(new THREE.BoxGeometry(0.05, 0.32, 0.36), -0.18, 0.72, -0.22, 0.25, 0.35, 0.2), // mini bat wing L
+    bakePart(new THREE.BoxGeometry(0.05, 0.32, 0.36), -0.18, 0.72, 0.22, -0.25, -0.35, 0.2), // mini bat wing R
+    bakePart(new THREE.ConeGeometry(0.04, 0.48, 5), -0.28, 0.42, 0, 0, 0, 1.15),           // pointed demon tail
+  ], false);
+  const impAccentGeo = mergeGeometries([
+    bakePart(new THREE.SphereGeometry(0.08, 7, 6), 0.30, 0.68, -0.26), // fiery hand wisp L
+    bakePart(new THREE.SphereGeometry(0.08, 7, 6), 0.30, 0.68, 0.26),  // fiery hand wisp R
+  ], false);
+
+  const voidwalkerGeo = mergeGeometries([
+    bakePart(new THREE.ConeGeometry(0.32, 0.68, 8), -0.04, 0.44, 0, Math.PI, 0, 0),        // floating smoky tail
+    bakePart(new THREE.CylinderGeometry(0.46, 0.28, 0.72, 9), 0.04, 1.06, 0, 0, 0, -0.16), // broad hunched chest
+    bakePart(new THREE.SphereGeometry(0.24, 8, 7), 0.18, 1.48, 0),                         // hunched head
+    bakePart(new THREE.CapsuleGeometry(0.16, 0.48, 3, 8), 0.20, 1.06, -0.48, 0.22, 0, 0.42), // bulky clawed arm L
+    bakePart(new THREE.CapsuleGeometry(0.16, 0.48, 3, 8), 0.20, 1.06, 0.48, -0.22, 0, 0.42), // bulky clawed arm R
+  ], false);
+  const voidwalkerAccentGeo = mergeGeometries([
+    bakePart(new THREE.TorusGeometry(0.18, 0.045, 6, 12), 0.32, 0.88, -0.52, 0, Math.PI * 0.5, 0), // wrist bracer L
+    bakePart(new THREE.TorusGeometry(0.18, 0.045, 6, 12), 0.32, 0.88, 0.52, 0, Math.PI * 0.5, 0),  // wrist bracer R
+    bakePart(new THREE.OctahedronGeometry(0.14, 0), 0.30, 1.18, 0),                                // glowing chest core
+  ], false);
+
+  const succubusGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.19, 0.26, 0.66, 9), 0, 0.64, 0),                 // slender lower body
+    bakePart(new THREE.CylinderGeometry(0.23, 0.18, 0.48, 9), 0, 1.14, 0),                 // upper torso
+    bakePart(new THREE.SphereGeometry(0.19, 9, 7), 0.04, 1.54, 0),                         // head
+    bakePart(new THREE.ConeGeometry(0.045, 0.26, 5), 0.04, 1.74, -0.14, 0.48, 0, -0.2),    // curved horn L
+    bakePart(new THREE.ConeGeometry(0.045, 0.26, 5), 0.04, 1.74, 0.14, -0.48, 0, -0.2),    // curved horn R
+    bakePart(new THREE.ConeGeometry(0.04, 0.52, 5), -0.26, 0.56, 0, 0, 0, 1.1),            // tail
+  ], false);
+  const succubusAccentGeo = mergeGeometries([
+    bakePart(new THREE.BoxGeometry(0.05, 0.68, 0.58), -0.22, 1.24, -0.34, 0.28, 0.45, 0.25), // swept demon wing L
+    bakePart(new THREE.BoxGeometry(0.05, 0.68, 0.58), -0.22, 1.24, 0.34, -0.28, -0.45, 0.25), // swept demon wing R
+    bakePart(new THREE.TorusGeometry(0.32, 0.025, 5, 12, Math.PI * 1.2), 0.34, 0.96, 0.34, 0.4, 0, -0.5), // whip arc
+  ], false);
+
+  const felhunterGeo = mergeGeometries([
+    bakePart(new THREE.CapsuleGeometry(0.24, 0.78, 4, 9), 0, 0.66, 0, 0, 0, Math.PI * 0.5), // low hound body
+    bakePart(new THREE.BoxGeometry(0.42, 0.28, 0.30), 0.58, 0.78, 0),                       // wide jawed head
+    bakePart(new THREE.ConeGeometry(0.08, 0.34, 5), -0.60, 0.74, 0, 0, 0, 1.05),            // hound tail
+  ], false);
+  const felhunterAccentGeo = mergeGeometries([
+    bakePart(new THREE.ConeGeometry(0.06, 0.62, 6), 0.24, 1.12, -0.18, 0.28, 0, -0.52),     // dorsal feeler tentacle L
+    bakePart(new THREE.ConeGeometry(0.06, 0.62, 6), 0.24, 1.12, 0.18, -0.28, 0, -0.52),     // dorsal feeler tentacle R
+    bakePart(new THREE.SphereGeometry(0.07, 6, 6), 0.42, 1.38, -0.26),                      // glowing tip L
+    bakePart(new THREE.SphereGeometry(0.07, 6, 6), 0.42, 1.38, 0.26),                       // glowing tip R
+  ], false);
+
+  const waterElemGeo = mergeGeometries([
+    bakePart(new THREE.ConeGeometry(0.34, 0.76, 9), 0, 0.48, 0, Math.PI, 0, 0),             // swirling liquid vortex
+    bakePart(new THREE.CylinderGeometry(0.42, 0.26, 0.66, 8), 0, 1.08, 0),                  // surging torso
+    bakePart(new THREE.OctahedronGeometry(0.24, 0), 0.08, 1.56, 0),                         // watery head crest
+    bakePart(new THREE.DodecahedronGeometry(0.18, 0), 0.12, 1.18, -0.46),                   // shoulder surge L
+    bakePart(new THREE.DodecahedronGeometry(0.18, 0), 0.12, 1.18, 0.46),                    // shoulder surge R
+  ], false);
+  const waterElemAccentGeo = mergeGeometries([
+    bakePart(new THREE.TorusGeometry(0.20, 0.04, 6, 12), 0.18, 0.96, -0.48, 0, Math.PI * 0.5, 0), // ice bracer L
+    bakePart(new THREE.TorusGeometry(0.20, 0.04, 6, 12), 0.18, 0.96, 0.48, 0, Math.PI * 0.5, 0),  // ice bracer R
+    bakePart(new THREE.TorusGeometry(0.38, 0.035, 6, 16), 0, 0.34, 0, Math.PI * 0.5, 0, 0),       // swirl ring
+  ], false);
+
+  const treantGeo = mergeGeometries([
+    bakePart(new THREE.CylinderGeometry(0.24, 0.38, 0.96, 7), 0, 0.56, 0),                  // gnarled wooden trunk
+    bakePart(new THREE.BoxGeometry(0.16, 0.16, 0.62), 0, 0.14, 0, 0, 0.4, 0),               // spreading roots
+    bakePart(new THREE.BoxGeometry(0.62, 0.16, 0.16), 0, 0.14, 0, 0, 0.4, 0),
+    bakePart(new THREE.CylinderGeometry(0.08, 0.12, 0.56, 6), 0.14, 0.96, -0.36, 0.55, 0, -0.45), // branch arm L
+    bakePart(new THREE.CylinderGeometry(0.08, 0.12, 0.56, 6), 0.14, 0.96, 0.36, -0.55, 0, -0.45), // branch arm R
+  ], false);
+  const treantAccentGeo = mergeGeometries([
+    bakePart(new THREE.DodecahedronGeometry(0.42, 0), 0, 1.34, 0, 0, 0, 0, 1.15, 0.85, 1.15), // leafy canopy crown
+    bakePart(new THREE.DodecahedronGeometry(0.24, 0), 0.18, 1.18, -0.38),                     // mossy shoulder L
+    bakePart(new THREE.DodecahedronGeometry(0.24, 0), 0.18, 1.18, 0.38),                      // mossy shoulder R
+  ], false);
+
+  const catBodyGeo = mergeGeometries([
+    bakePart(new THREE.CapsuleGeometry(0.22, 0.82, 4, 10), 0, 0.62, 0, 0, 0, Math.PI * 0.5),  // sleek elongated feline torso
+    bakePart(new THREE.SphereGeometry(0.22, 9, 7), 0.58, 0.78, 0, 0, 0, 0, 1.05, 0.92, 0.95), // compact cat head
+    bakePart(new THREE.ConeGeometry(0.07, 0.16, 4), 0.56, 0.98, -0.11, -0.12, 0, -0.15),      // ear L
+    bakePart(new THREE.ConeGeometry(0.07, 0.16, 4), 0.56, 0.98, 0.11, 0.12, 0, -0.15),        // ear R
+    bakePart(new THREE.TorusGeometry(0.26, 0.045, 5, 10, Math.PI * 0.95), -0.64, 0.86, 0, 0, 0, -0.4), // curved sweeping tail
   ], false);
 
   // Bevelled grey memorial slab shown when a unit dies.
@@ -2331,15 +2441,18 @@ function buildMiniKit() {
   ], false);
 
   miniKit = {
-    baseGeo, legGeo, armGeo, torsoKits, elementalGeo, beastBodyGeo, beastLegGeo, totemGeo, tombGeo,
+    baseGeo, legGeo, armGeo, torsoKits, elementalGeo, beastBodyGeo, catBodyGeo, beastLegGeo,
+    totemPoleGeo, totemTopGeo, impGeo, impAccentGeo, voidwalkerGeo, voidwalkerAccentGeo,
+    succubusGeo, succubusAccentGeo, felhunterGeo, felhunterAccentGeo, waterElemGeo, waterElemAccentGeo,
+    treantGeo, treantAccentGeo, tombGeo,
     wpnShieldLGeo, wpnSwordRGeo, wpnHammerRGeo, wpnStaffRGeo, wpnTotemStaffRGeo, wpnBowLGeo, wpnDaggerGeo, wpnAxeRGeo,
     baseMats: {
-      tank: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.68, metalness: 0.18, fog: false }),
-      heal: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.68, metalness: 0.18, fog: false }),
-      dps: new THREE.MeshStandardMaterial({ color: 0x161c2a, roughness: 0.68, metalness: 0.18, fog: false }),
-      hostile: new THREE.MeshStandardMaterial({ color: 0x1a141c, roughness: 0.72, metalness: 0.16, fog: false }),
-      boss: new THREE.MeshStandardMaterial({ color: 0x1e1418, roughness: 0.60, metalness: 0.28, fog: false }),
-      neutral: new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.75, metalness: 0.1, fog: false }),
+      tank: new THREE.MeshStandardMaterial({ color: 0x262f42, roughness: 0.64, metalness: 0.22, fog: false }),
+      heal: new THREE.MeshStandardMaterial({ color: 0x262f42, roughness: 0.64, metalness: 0.22, fog: false }),
+      dps: new THREE.MeshStandardMaterial({ color: 0x262f42, roughness: 0.64, metalness: 0.22, fog: false }),
+      hostile: new THREE.MeshStandardMaterial({ color: 0x2c1b22, roughness: 0.68, metalness: 0.18, fog: false }),
+      boss: new THREE.MeshStandardMaterial({ color: 0x331c24, roughness: 0.56, metalness: 0.30, fog: false }),
+      neutral: new THREE.MeshStandardMaterial({ color: 0x283040, roughness: 0.72, metalness: 0.14, fog: false }),
     },
     tombMat: new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.85, metalness: 0.08, fog: false }),
     propMats: {
@@ -2424,7 +2537,7 @@ function makeRingDecal() {
   const geom = new THREE.PlaneGeometry(1, 1);
   const mat = new THREE.MeshBasicMaterial({
     map: tex, transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide,
-    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: false,
+    polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, fog: false,
   });
   const mesh = new THREE.Mesh(geom, mat);
   mesh.renderOrder = 2;
@@ -2493,19 +2606,22 @@ function drawRingDecal(rec, m, now) {
   const dist = camera.position.distanceTo(p.group.position);
   const boost = Math.min(1, Math.max(0, (dist - 15) / 60));
   const cast = m.cast && !m.dead ? 1 : 0;
+  const castProg = cast ? Math.round(Core.castProgress(m.cast, Date.now(), state.lastFrameEpochMs) * 24) : -1;
   const fol = (state.followMode === "unit" && m.id === state.followUnitId) ? 1 : 0;
   const sel = (m.id === state.popoverUnitId || (!fol && m.id === state.selected)) ? 1 : 0;
   const role = m.role_kind || "";
   const isParty = m.kind === "agent" || m.kind === "party";
   const isPet = m.kind === "pet";
   const isHostile = m.kind === "hostile";
-  const isTotem = isPet && m.summon === "totem";
-  if (isTotem) { p.mesh.visible = false; return; }
-  // Identity by class colour (party/pets), crimson #c0394b + double/spiked shape (hostile), gold outer halo when followed.
+  const isTotem = Core.isTotemUnit(m);
+  const aggro = isParty && !m.dead && state.bossAggroId === m.id ? 1 : 0;
+  const aggroPulse = aggro ? Math.round((0.5 + 0.5 * Math.sin(now * 0.008)) * 5) : 0;
+  p.mesh.visible = true;
+  // Identity by class colour (party/pets), element colour (totems), crimson #e11d48 + spiked double ring (hostiles), gold outer halo when followed.
   const ownU = isPet && m.owner ? state.unitsById.get(m.owner) : null;
   const partyRingCol = Core.classColor(m.class, m.kind);
-  const petRingCol = Core.classColor((ownU && ownU.class) || m.class, "party");
-  const ringCol = m.dead ? "#64748b" : (isHostile ? "#c0394b" : (isPet ? petRingCol : (isParty ? partyRingCol : "#94a3b8")));
+  const petRingCol = isTotem ? Core.totemColor(m.name) : Core.classColor((ownU && ownU.class) || m.class, "party");
+  const ringCol = m.dead ? "#64748b" : (isHostile ? "#e11d48" : (isPet ? petRingCol : (isParty ? partyRingCol : "#94a3b8")));
   const notchCol = m.dead ? "#64748b" : (fol ? "#fbbf24" : ringCol);
 
   scratchNorth.set(1, 0, 0).projectOnPlane(p.normal);
@@ -2513,50 +2629,75 @@ function drawRingDecal(rec, m, now) {
   scratchEast.crossVectors(scratchNorth, p.normal).normalize();
   scratchDir2.set(m.dirX, 0, m.dirZ).projectOnPlane(p.normal);
   const notch = scratchDir2.lengthSq() > 1e-6 ? Math.atan2(scratchDir2.dot(scratchEast), scratchDir2.dot(scratchNorth)) : 0;
-  if (p.cast === cast && p.role === role && p.sel === sel && p.fol === fol && p.dead === !!m.dead &&
+  if (p.cast === cast && p.castProg === castProg && p.aggro === aggro && p.aggroPulse === aggroPulse && p.role === role && p.sel === sel && p.fol === fol && p.dead === !!m.dead &&
       Math.abs(p.notch - notch) < 0.04 && p.color === ringCol && Math.abs(p.boost - boost) < 0.05) {
     return;
   }
-  p.cast = cast; p.role = role; p.sel = sel; p.fol = fol; p.dead = !!m.dead; p.notch = notch; p.color = ringCol; p.boost = boost;
-  p.glow.material.opacity = fol ? 0.36 : (sel ? 0.18 : 0);
+  p.cast = cast; p.castProg = castProg; p.aggro = aggro; p.aggroPulse = aggroPulse; p.role = role; p.sel = sel; p.fol = fol; p.dead = !!m.dead; p.notch = notch; p.color = ringCol; p.boost = boost;
+  p.glow.material.opacity = fol ? 0.34 : (sel ? 0.16 : 0);
 
-  const g = p.ctx, S = 256, c = 128, R = 104;
+  const g = p.ctx, S = 256, c = 128, R = isTotem ? 88 : 100;
   g.clearRect(0, 0, S, S);
-  // Subtle dark contact rim
+  // Subtle tinted inner disc gives crisp figure-ground contrast without pitch-black holes
+  if (!m.dead) {
+    g.beginPath(); g.arc(c, c, R - 3, 0, Math.PI * 2);
+    g.fillStyle = isHostile ? "rgba(225, 29, 72, 0.16)" : (isTotem ? "rgba(12, 18, 30, 0.22)" : "rgba(10, 15, 28, 0.26)");
+    g.fill();
+  }
+  // Crisp dark backing stroke so bright rings pop cleanly on any floor shade
   g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2);
-  g.strokeStyle = "rgba(8, 11, 18, 0.80)"; g.lineWidth = (isPet ? 9 : 14) + 4 * boost; g.stroke();
-  // Base ring: class colour for party/pets; crimson double + spiked ring for hostiles (CVD shape cue)
+  g.strokeStyle = "rgba(7, 10, 18, 0.88)"; g.lineWidth = (isPet ? 11 : 17) + 4 * boost; g.stroke();
+  // Base ring: class colour for party/pets; element colour for totems; crimson double + spiked ring for hostiles
   g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2);
-  g.strokeStyle = ringCol; g.lineWidth = (m.rank === "boss" ? 11 : (isPet ? 5 : 9)) + (isPet ? 1.5 : 3) * boost; g.stroke();
+  g.strokeStyle = ringCol; g.lineWidth = (m.rank === "boss" ? 12 : (isPet ? 7 : 10)) + (isPet ? 2 : 3.5) * boost; g.stroke();
   if (isHostile && !m.dead) {
-    g.beginPath(); g.arc(c, c, R - 13, 0, Math.PI * 2);
-    g.strokeStyle = "#f43f5e"; g.lineWidth = 3.5 + boost; g.stroke();
+    g.beginPath(); g.arc(c, c, R - 14, 0, Math.PI * 2);
+    g.strokeStyle = "#fb7185"; g.lineWidth = 4 + boost; g.stroke();
     const spikes = m.rank === "boss" ? 8 : 4;
     for (let si = 0; si < spikes; si++) {
       const a = (si / spikes) * Math.PI * 2;
       g.beginPath();
       g.moveTo(c + Math.cos(a) * (R + 3), c + Math.sin(a) * (R + 3));
-      g.lineTo(c + Math.cos(a - 0.08) * (R + 12), c + Math.sin(a - 0.08) * (R + 12));
-      g.lineTo(c + Math.cos(a + 0.08) * (R + 12), c + Math.sin(a + 0.08) * (R + 12));
+      g.lineTo(c + Math.cos(a - 0.09) * (R + 14), c + Math.sin(a - 0.09) * (R + 14));
+      g.lineTo(c + Math.cos(a + 0.09) * (R + 14), c + Math.sin(a + 0.09) * (R + 14));
       g.closePath();
-      g.fillStyle = ringCol;
+      g.fillStyle = "#f43f5e";
       g.fill();
     }
   }
 
-  // Gold outer halo while followed, casting, or inspected
-  if (fol || cast || sel) {
-    g.beginPath(); g.arc(c, c, R + 14, 0, Math.PI * 2);
-    g.strokeStyle = fol ? "rgba(251, 191, 36, 0.96)" : (cast ? "rgba(230, 180, 80, 0.85)" : "rgba(230, 180, 80, 0.55)");
-    g.lineWidth = (fol ? 8 : (cast ? 7 : 5)) + 3 * boost;
+  // Pulsing crimson aggro outer ring on the party member currently targeted by the boss
+  if (aggro) {
+    const alpha = 0.55 + (aggroPulse / 5) * 0.40;
+    g.beginPath(); g.arc(c, c, R + 15, 0, Math.PI * 2);
+    g.strokeStyle = `rgba(255, 59, 92, ${alpha.toFixed(2)})`;
+    g.lineWidth = 7 + 2 * boost;
     g.stroke();
   }
 
-  // Facing triangle notch
-  g.save(); g.translate(c, c); g.rotate(notch);
-  g.beginPath(); g.moveTo(R - 4, -7); g.lineTo(R + 11, 0); g.lineTo(R - 4, 7); g.closePath();
-  g.fillStyle = notchCol; g.fill();
-  g.restore();
+  // Cast progress arc in school colour (or gold halo when followed/selected)
+  if (cast && m.cast) {
+    const frac = Math.max(0.06, castProg / 24);
+    const scCol = Core.schoolColor(m.cast.school, "#fbbf24");
+    g.beginPath();
+    g.arc(c, c, R + (aggro ? 22 : 14), -Math.PI * 0.5, -Math.PI * 0.5 + frac * Math.PI * 2);
+    g.strokeStyle = scCol;
+    g.lineWidth = 7 + 2.5 * boost;
+    g.stroke();
+  } else if (fol || sel) {
+    g.beginPath(); g.arc(c, c, R + (aggro ? 22 : 14), 0, Math.PI * 2);
+    g.strokeStyle = fol ? "rgba(251, 191, 36, 0.96)" : "rgba(230, 180, 80, 0.62)";
+    g.lineWidth = (fol ? 8 : 5) + 3 * boost;
+    g.stroke();
+  }
+
+  // Facing triangle notch (omitted on stationary totems)
+  if (!isTotem) {
+    g.save(); g.translate(c, c); g.rotate(notch);
+    g.beginPath(); g.moveTo(R - 4, -8); g.lineTo(R + 12, 0); g.lineTo(R - 4, 8); g.closePath();
+    g.fillStyle = notchCol; g.fill();
+    g.restore();
+  }
   p.tex.needsUpdate = true;
 }
 
@@ -2575,10 +2716,10 @@ function floorAt(x, y, z, outPoint, outNormal) {
   floorRay.set(floorOrigin, floorDir);
   floorRay.far = 8;
   floorHits.length = 0;
-  floorRay.intersectObjects([terrainGroup, propGroup, vmapGroup, tileGroup], true, floorHits);
+  floorRay.intersectObjects([terrainGroup, propGroup, modelFloorGroup, vmapGroup, tileGroup], true, floorHits);
   for (let i = 0; i < floorHits.length; i++) {
     const h = floorHits[i];
-    if (!h.object.visible) continue;
+    if (!ancestorVisible(h.object)) continue;
     if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
     else scratchFloorNorm.copy(WORLD_UP);
     if (scratchFloorNorm.y < 0.25) continue;
@@ -2646,7 +2787,7 @@ function placeRing(rec, m, now) {
   if (scratchNorth.lengthSq() < 1e-6) scratchNorth.set(0, 0, 1); else scratchNorth.normalize();
   scratchEast.crossVectors(scratchNorth, fl.normal).normalize();
   floorBasis.makeBasis(scratchEast, scratchNorth, fl.normal);
-  p.group.position.copy(fl.point).addScaledVector(fl.normal, 0.06);
+  p.group.position.copy(fl.point).addScaledVector(fl.normal, 0.09);
   p.group.quaternion.setFromRotationMatrix(floorBasis);
   const s = p.radius * 2.55;
   p.mesh.scale.set(s, s, 1);
@@ -2713,11 +2854,11 @@ function updateRings(now) {
       rec.hidden = hiddenFromCamera(rec, m);
     }
     const hidden = !!rec.hidden;
-    const isTotem = m.kind === "pet" && m.summon === "totem";
+    const isTotem = Core.isTotemUnit(m);
     // Show class/hostile silhouette ONLY when genuinely blocked by geometry (never self-bleed in open air).
     if (rec.occGroup) rec.occGroup.visible = hidden && !m.dead;
-    rec.ring.ghost.visible = hidden && !isTotem && !m.dead;
-    rec.ring.shadow.material.opacity = hidden ? 0.25 : 0.65;
+    rec.ring.ghost.visible = hidden && !m.dead;
+    rec.ring.shadow.material.opacity = hidden ? 0.22 : 0.52;
     rec.ring.glow.visible = !hidden && ((state.followMode === "unit" && m.id === state.followUnitId) || m.id === state.selected);
     if (hidden) {
       rec.icon.visible = false;
@@ -2920,18 +3061,21 @@ function makeBossCrown(topY) {
   return crown;
 }
 
-function drawNameplate(rec, m, nowEpoch, mergeCount) {
+function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel) {
   const np = rec.plate;
   if (!np) return;
   const isParty = m.kind === "agent" || m.kind === "party";
   const isPet = m.kind === "pet";
   const hpFrac = Core.fraction(m.hp, m.max_hp);
   const hpPct = isParty ? 100 : Math.round(hpFrac * 100);
-  const sel = m.id === state.selected ? 1 : 0;
+  const sel = (m.id === state.selected || m.id === state.hover || m.id === state.popoverUnitId) ? 1 : 0;
   const ownU = isPet && m.owner ? state.unitsById.get(m.owner) : null;
-  const ownName = ownU ? ownU.name : "";
+  const ownShort = ownerLabel || (ownU ? Core.shortOwnerName(ownU.name) : "");
   const mc = mergeCount || 0;
-  const key = `${m.name}|${m.kind}|${m.summon || ""}|${m.rank}|${hpPct}|${sel}|${ownName}|${mc}`;
+  const cc = collapsedCount || 0;
+  const castProg = (m.cast && !m.dead) ? Math.round(Core.castProgress(m.cast, nowEpoch, state.lastFrameEpochMs) * 20) : -1;
+  const castName = (m.cast && !m.dead && m.kind === "hostile") ? m.cast.name : "";
+  const key = `${m.name}|${m.kind}|${m.summon || ""}|${m.rank}|${hpPct}|${sel}|${ownShort}|${mc}|${cc}|${castProg}|${castName}`;
   if (np.key === key) return;
   np.key = key;
 
@@ -2941,20 +3085,67 @@ function drawNameplate(rec, m, nowEpoch, mergeCount) {
   const fam = getComputedStyle(document.body).fontFamily;
 
   if (isPet) {
-    const sumWord = m.summon === "totem" ? "totem" : (m.summon === "guardian" ? "guardian" : "pet");
-    const sub = ownName ? `${Core.cleanText(ownName, 14)}'s ${sumWord} · ${hpPct}%` : `${sumWord} · ${hpPct}%`;
-    g.font = "700 18px " + fam;
+    const isTotem = Core.isTotemUnit(m);
+    const accent = isTotem ? Core.totemColor(m.name) : Core.classColor((ownU && ownU.class) || m.class, "party");
     g.textAlign = "center";
     g.textBaseline = "middle";
-    g.lineWidth = 5;
-    g.strokeStyle = "rgba(8, 11, 18, 0.94)";
-    g.strokeText(Core.cleanText(m.name, 22), W / 2, 26);
-    g.fillStyle = "#ffffff";
-    g.fillText(Core.cleanText(m.name, 22), W / 2, 26);
-    g.font = "600 15px " + fam;
-    g.strokeText(sub, W / 2, 48);
-    g.fillStyle = Core.classColor((ownU && ownU.class) || m.class, "party");
-    g.fillText(sub, W / 2, 48);
+    if (cc >= 2) {
+      // Collapsed far-zoom totem cluster chip: "4 totems" + quieter owner second line.
+      const title = cc + " totems";
+      const sub = ownShort || "";
+      g.font = "700 23px " + fam;
+      const w1 = g.measureText(title).width;
+      g.font = "600 16px " + fam;
+      const w2 = sub ? g.measureText(sub).width : 0;
+      const boxW = Math.min(238, Math.max(w1, w2) + 32);
+      const boxH = sub ? 54 : 34;
+      const bx = (W - boxW) * 0.5, by = (H - boxH) * 0.5;
+      g.fillStyle = "rgba(10, 15, 26, 0.94)";
+      roundRect(g, bx, by, boxW, boxH, 8);
+      g.fill();
+      g.strokeStyle = "rgba(230, 180, 80, 0.78)";
+      g.lineWidth = 2.5;
+      roundRect(g, bx, by, boxW, boxH, 8);
+      g.stroke();
+      g.font = "700 23px " + fam;
+      g.fillStyle = "#fde68a";
+      g.fillText(title, W / 2, sub ? by + 18 : by + 17);
+      if (sub) {
+        g.font = "600 16px " + fam;
+        g.fillStyle = "#cbd5e1";
+        g.fillText(sub, W / 2, by + 40);
+      }
+      np.tex.needsUpdate = true;
+      return;
+    }
+
+    // Standard world label for every pet / totem / summon / guardian: own name + quieter owner line.
+    const title = Core.cleanText(m.name, 20);
+    g.font = (title.length > 15 ? "700 21px " : "700 24px ") + fam;
+    g.lineWidth = 6;
+    g.strokeStyle = "rgba(7, 10, 18, 0.98)";
+    g.strokeText(title, W / 2, 23);
+    g.fillStyle = isTotem ? Core.mixHex(accent, "#ffffff", 0.42) : "#f8fafc";
+    g.fillText(title, W / 2, 23);
+    if (ownShort) {
+      g.font = "600 17px " + fam;
+      g.lineWidth = 5;
+      g.strokeStyle = "rgba(7, 10, 18, 0.96)";
+      g.strokeText(ownShort, W / 2, 47);
+      g.fillStyle = Core.mixHex(Core.classColor((ownU && ownU.class) || m.class, "party"), "#cbd5e1", 0.38);
+      g.fillText(ownShort, W / 2, 47);
+    }
+    if (hpFrac < 0.99 || sel) {
+      const bx = 56, bw = W - 112, by = ownShort ? 62 : 42, bh = 6;
+      g.fillStyle = "rgba(8, 11, 18, 0.92)";
+      roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 2);
+      g.fill();
+      if (hpFrac > 0.01) {
+        g.fillStyle = Core.hpColor(hpFrac);
+        roundRect(g, bx, by, Math.max(4, bw * hpFrac), bh, 2);
+        g.fill();
+      }
+    }
     np.tex.needsUpdate = true;
     return;
   }
@@ -2968,46 +3159,64 @@ function drawNameplate(rec, m, nowEpoch, mergeCount) {
     g.textBaseline = "middle";
     if (mc > 0) {
       const tw = Math.min(232, g.measureText(title).width + 24);
-      g.fillStyle = "rgba(15, 20, 32, 0.88)";
-      roundRect(g, (W - tw) * 0.5, 22, tw, 30, 6);
+      g.fillStyle = "rgba(15, 20, 32, 0.90)";
+      roundRect(g, (W - tw) * 0.5, 18, tw, 30, 6);
       g.fill();
-      g.strokeStyle = "rgba(230, 180, 80, 0.55)";
+      g.strokeStyle = "rgba(230, 180, 80, 0.65)";
       g.lineWidth = 2;
-      roundRect(g, (W - tw) * 0.5, 22, tw, 30, 6);
+      roundRect(g, (W - tw) * 0.5, 18, tw, 30, 6);
       g.stroke();
     }
     g.lineWidth = 6;
-    g.strokeStyle = "rgba(8, 11, 18, 0.96)";
-    g.strokeText(title, W / 2, 37);
-    g.fillStyle = mc > 0 ? "#fde68a" : "#eef2f6";
-    g.fillText(title, W / 2, 37);
+    g.strokeStyle = "rgba(7, 10, 18, 0.98)";
+    g.strokeText(title, W / 2, 33);
+    g.fillStyle = mc > 0 ? "#fde68a" : "#f8fafc";
+    g.fillText(title, W / 2, 33);
+    if (castProg >= 0 && m.cast) {
+      const bx = 60, bw = W - 120, by = 50, bh = 5;
+      g.fillStyle = "rgba(8, 11, 18, 0.90)";
+      roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 2);
+      g.fill();
+      g.fillStyle = Core.schoolColor(m.cast.school, "#e6b450");
+      roundRect(g, bx, by, Math.max(4, bw * (castProg / 20)), bh, 2);
+      g.fill();
+    }
     np.tex.needsUpdate = true;
     return;
   }
 
-  // Hostile engaged boss/elite: clean name + thin crimson HP bar (#c0394b), no HP numbers.
+  // Hostile engaged boss/elite/add: crisp name + crimson HP bar + slim cast progress when casting.
   const title = Core.cleanText(m.name, 24);
-  const namePx = isBoss ? (title.length > 18 ? 19 : 22) : 19;
+  const namePx = isBoss ? (title.length > 18 ? 19 : 22) : 18;
   g.font = "700 " + namePx + "px " + fam;
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.lineWidth = 6;
-  g.strokeStyle = "rgba(8, 11, 18, 0.94)";
-  g.strokeText(title, W / 2, 24);
+  g.strokeStyle = "rgba(7, 10, 18, 0.96)";
+  g.strokeText(title, W / 2, 22);
   g.fillStyle = isBoss ? "#ffe4e6" : "#fecaca";
-  g.fillText(title, W / 2, 24);
+  g.fillText(title, W / 2, 22);
 
-  const bx = 42, bw = W - 84, by = 42, bh = isBoss ? 10 : 7;
-  g.fillStyle = "rgba(8, 11, 18, 0.88)";
+  const bx = 42, bw = W - 84, by = 38, bh = isBoss ? 10 : 7;
+  g.fillStyle = "rgba(8, 11, 18, 0.92)";
   roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.fill();
-  g.strokeStyle = sel ? "#e6b450" : "rgba(255, 255, 255, 0.16)";
+  g.strokeStyle = sel ? "#e6b450" : "rgba(255, 255, 255, 0.18)";
   g.lineWidth = sel ? 2 : 1;
   roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.stroke();
   if (hpFrac > 0.005) {
-    g.fillStyle = "#c0394b";
+    g.fillStyle = "#e11d48";
     roundRect(g, bx, by, Math.max(3, bw * hpFrac), bh, 2);
+    g.fill();
+  }
+  if (castProg >= 0 && m.cast) {
+    const cy = by + bh + 5, ch = 5;
+    g.fillStyle = "rgba(8, 11, 18, 0.90)";
+    roundRect(g, bx - 1, cy - 1, bw + 2, ch + 2, 2);
+    g.fill();
+    g.fillStyle = m.cast.interruptible ? "#fbbf24" : Core.schoolColor(m.cast.school, "#ff6b35");
+    roundRect(g, bx, cy, Math.max(4, bw * (castProg / 20)), ch, 2);
     g.fill();
   }
   np.tex.needsUpdate = true;
@@ -3016,12 +3225,75 @@ function drawNameplate(rec, m, nowEpoch, mergeCount) {
 function figureArchetypeSpec(m, kit) {
   const isBoss = m.rank === "boss";
   const isPet = m.kind === "pet";
-  const isTotem = isPet && m.summon === "totem";
-  if (isTotem) return { torso: kit.totemGeo, type: "totem", legs: false, left: null, right: null, hover: false };
   const ownU = isPet && m.owner ? state.unitsById.get(m.owner) : null;
+  if (isPet) {
+    const sil = Core.summonSilhouette(m, ownU);
+    if (sil === "totem") {
+      return {
+        torso: kit.totemPoleGeo, accentGeo: kit.totemTopGeo, accentColor: Core.totemColor(m.name), accentEmissive: 0.52,
+        bodyColor: "#7c5332", type: "totem", scale: 0.80, legs: false, left: null, right: null, hover: false,
+      };
+    }
+    if (sil === "imp") {
+      return {
+        torso: kit.impGeo, accentGeo: kit.impAccentGeo, accentColor: "#ff7838", accentEmissive: 0.72,
+        bodyColor: "#d94b43", type: "imp", scale: 0.56, legs: false, left: null, right: null, hover: false,
+      };
+    }
+    if (sil === "voidwalker") {
+      return {
+        torso: kit.voidwalkerGeo, accentGeo: kit.voidwalkerAccentGeo, accentColor: "#c4b5fd", accentEmissive: 0.58,
+        bodyColor: "#5b42c8", type: "voidwalker", scale: 0.68, legs: false, left: null, right: null, hover: true,
+      };
+    }
+    if (sil === "succubus") {
+      return {
+        torso: kit.succubusGeo, accentGeo: kit.succubusAccentGeo, accentColor: "#f472b6", accentEmissive: 0.42,
+        bodyColor: "#a21caf", type: "succubus", scale: 0.62, legs: false, left: null, right: null, hover: false,
+      };
+    }
+    if (sil === "felhunter") {
+      return {
+        torso: kit.felhunterGeo, accentGeo: kit.felhunterAccentGeo, accentColor: "#2dd4bf", accentEmissive: 0.55,
+        bodyColor: "#5b3e82", type: "quadruped", scale: 0.58, legs: true, left: null, right: null, hover: false,
+      };
+    }
+    if (sil === "water_elemental") {
+      return {
+        torso: kit.waterElemGeo, accentGeo: kit.waterElemAccentGeo, accentColor: "#bae6fd", accentEmissive: 0.62,
+        bodyColor: "#38bdf8", type: "water_elemental", scale: 0.68, legs: false, left: null, right: null, hover: true,
+      };
+    }
+    if (sil === "treant") {
+      return {
+        torso: kit.treantGeo, accentGeo: kit.treantAccentGeo, accentColor: "#4ade80", accentEmissive: 0.36,
+        bodyColor: "#7c5433", type: "treant", scale: 0.68, legs: false, left: null, right: null, hover: false,
+      };
+    }
+    if (sil === "cat") {
+      return {
+        torso: kit.catBodyGeo, accentGeo: null,
+        bodyColor: Core.mixHex(Core.classColor((ownU && ownU.class) || m.class, "party"), "#d97706", 0.35),
+        type: "quadruped", scale: 0.56, legs: true, left: null, right: null, hover: false,
+      };
+    }
+    if (sil === "wolf" || sil === "beast") {
+      return {
+        torso: kit.beastBodyGeo, accentGeo: null,
+        bodyColor: Core.mixHex(Core.classColor((ownU && ownU.class) || m.class, "party"), "#a17c56", 0.32),
+        type: "quadruped", scale: 0.58, legs: true, left: null, right: null, hover: false,
+      };
+    }
+    return {
+      torso: kit.elementalGeo, accentGeo: null,
+      bodyColor: Core.mixHex(Core.classColor((ownU && ownU.class) || m.class, "party"), "#67e8f9", 0.35),
+      type: "elemental", scale: 0.62, legs: false, left: null, right: null, hover: true,
+    };
+  }
   const arch = Core.creatureArchetype(m);
-  const isBeast = (m.kind === "hostile" && arch === "quadruped") || (isPet && isPetBeast(m, ownU));
-  if (isBeast) return { torso: kit.beastBodyGeo, type: "quadruped", legs: true, left: null, right: null, hover: false };
+  if (m.kind === "hostile" && arch === "quadruped") {
+    return { torso: kit.beastBodyGeo, type: "quadruped", legs: true, left: null, right: null, hover: false };
+  }
   if (m.kind === "hostile") {
     if (arch === "elemental") return { torso: kit.elementalGeo, type: "elemental", legs: false, left: null, right: null, hover: true };
     if (arch === "undead") return { torso: kit.torsoKits.undead, type: "undead", legs: true, left: null, right: { geo: kit.wpnAxeRGeo, mat: kit.propMats.steel }, hover: false };
@@ -3033,9 +3305,6 @@ function figureArchetypeSpec(m, kit) {
       right: { geo: isBoss ? kit.wpnHammerRGeo : kit.wpnAxeRGeo, mat: kit.propMats.steel },
       hover: false,
     };
-  }
-  if (isPet) {
-    return { torso: kit.elementalGeo, type: "elemental", legs: false, left: null, right: null, hover: true };
   }
   if (m.kind === "neutral") {
     return { torso: kit.torsoKits.humanoid, type: "humanoid", legs: true, left: null, right: null, hover: false };
@@ -3089,19 +3358,7 @@ function figureArchetypeSpec(m, kit) {
 }
 
 function totemTint(name) {
-  const s = String(name || "").toLowerCase();
-  if (/fire|searing|magma|flametongue/.test(s)) return "#ff6b35";
-  if (/earth|stone|strength|tremor/.test(s)) return "#a16e42";
-  if (/water|mana|healing|disease|poison|cleansing/.test(s)) return "#3b82f6";
-  if (/air|wind|grace|grounding|sentry|tranquil/.test(s)) return "#e2e8f0";
-  return "#94a3b8";
-}
-
-function isPetBeast(m, ownU) {
-  const cls = String((ownU && ownU.class) || m.class || "").toLowerCase();
-  if (cls === "hunter") return true;
-  if (Core.isBeastName(m.name)) return true;
-  return /\b(wolf|cat|boar|bear|spider|owl|raptor|crab|crocolisk|scorpid|turtle|serpent|hyena|carrion|bat|gorilla|tallstrider)\b/i.test(String(m.name || ""));
+  return Core.totemColor(name);
 }
 
 function makeMarker(m) {
@@ -3114,17 +3371,16 @@ function makeMarker(m) {
   const isElite = m.rank === "elite";
   const isParty = m.kind === "agent" || m.kind === "party";
   const isPet = m.kind === "pet";
-  const isTotem = isPet && m.summon === "totem";
+  const isTotem = Core.isTotemUnit(m);
   const ownU = isPet && m.owner ? state.unitsById.get(m.owner) : null;
   const kit = buildMiniKit();
   const spec = figureArchetypeSpec(m, kit);
   const isBeast = spec.type === "quadruped";
-  const scale = isTotem ? 0.85 : (isPet ? 0.6 : (isBoss ? 1.6 : (isElite ? 1.18 : 1.0)));
+  const scale = spec.scale || (isTotem ? 0.80 : (isPet ? 0.62 : (isBoss ? 1.6 : (isElite ? 1.18 : 1.0))));
   // The ring is a ground decal in the marker group, not a child of the unit: it lies in the floor plane, which the
   // model does not share. The floor ray, the normal and the hidden test live on the ring record.
   const ring = makeRingDecal();
-  ring.radius = Core.ringRadius(1.15 * scale);
-  if (isTotem) ring.mesh.visible = false;
+  ring.radius = isTotem ? 0.56 : Core.ringRadius(1.15 * scale);
   markerGroup.add(ring.group);
   // Glowing cast disc unused (halo drawn cleanly inside drawRingDecal); keep optional hover-pulse ring for totems.
   const castDisc = new THREE.Mesh(
@@ -3162,21 +3418,20 @@ function makeMarker(m) {
     fig.add(baseDisc);
   }
 
-  const bodyBase = isTotem
-    ? totemTint(m.name)
-    : (isPet
-      ? Core.mixHex(Core.classColor((ownU && ownU.class) || m.class, "party"), "#7c6f96", 0.25)
-      : (m.kind === "hostile"
-        ? (isBoss ? "#b91c34" : (isBeast ? "#9f1239" : "#c0394b"))
-        : (m.kind === "neutral" ? "#64748b" : Core.classColor(m.class, m.kind))));
+  const bodyBase = spec.bodyColor
+    ? spec.bodyColor
+    : (m.kind === "hostile"
+      ? (isBoss ? "#d62839" : (isBeast ? "#be123c" : "#e0384e"))
+      : (m.kind === "neutral" ? "#64748b" : Core.classColor(m.class, m.kind)));
 
-  // Material tuned under ACESFilmicToneMapping so shadows carve form while CSS class colours stay faithful.
+  // Material tuned under ACESFilmicToneMapping so shadows carve form while CSS class colours pop over slate stone.
   const bodyMat = new THREE.MeshStandardMaterial({
     color: bodyBase,
     emissive: m.kind === "neutral" ? "#000000" : bodyBase,
-    emissiveIntensity: isParty || isTotem ? 0.36 : (m.kind === "hostile" || isPet ? 0.28 : 0.04),
-    roughness: isBoss ? 0.38 : 0.56,
-    metalness: isBoss ? 0.22 : 0.08,
+    emissiveIntensity: isParty ? 0.34 : (isBoss ? 0.32 : (m.kind === "hostile" || isPet ? 0.26 : 0.04)),
+    roughness: isBoss ? 0.36 : (isTotem ? 0.72 : 0.52),
+    metalness: isBoss ? 0.24 : 0.08,
+    flatShading: isTotem,
     fog: false,
   });
 
@@ -3185,6 +3440,22 @@ function makeMarker(m) {
   body.castShadow = true;
   body.receiveShadow = true;
   bodyPivot.add(body);
+
+  let accentMesh = null, accentMat = null;
+  if (spec.accentGeo) {
+    accentMat = new THREE.MeshStandardMaterial({
+      color: spec.accentColor || "#ffffff",
+      emissive: spec.accentColor || "#ffffff",
+      emissiveIntensity: spec.accentEmissive != null ? spec.accentEmissive : 0.45,
+      roughness: 0.34,
+      metalness: 0.14,
+      fog: false,
+    });
+    accentMesh = new THREE.Mesh(spec.accentGeo, accentMat);
+    accentMesh.castShadow = true;
+    accentMesh.receiveShadow = true;
+    bodyPivot.add(accentMesh);
+  }
 
   let legL = null, legR = null, armL = null, armR = null, quadLegs = null;
   if (spec.type === "quadruped") {
@@ -3199,7 +3470,7 @@ function makeMarker(m) {
       bodyPivot.add(lp);
       quadLegs.push(lp);
     }
-  } else if (!isTotem && !spec.hover) {
+  } else if (!isTotem && !spec.hover && !isPet) {
     if (spec.legs) {
       legL = new THREE.Group(); legL.position.set(0.02, 0.58, -0.16);
       legR = new THREE.Group(); legR.position.set(0.02, 0.58, 0.16);
@@ -3242,8 +3513,8 @@ function makeMarker(m) {
 
   // Class/hostile X-ray silhouette shown ONLY when unit is genuinely hidden behind visible walls/terrain.
   const occCol = m.kind === "hostile"
-    ? "#c0394b"
-    : (isPet ? Core.classColor((ownU && ownU.class) || m.class, "party") : Core.classColor(m.class, "party"));
+    ? "#e0384e"
+    : (isTotem ? totemTint(m.name) : (isPet ? Core.classColor((ownU && ownU.class) || m.class, "party") : Core.classColor(m.class, "party")));
   const occMesh = new THREE.Mesh(spec.torso, new THREE.MeshBasicMaterial({
     color: occCol, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false, side: THREE.FrontSide, fog: false,
   }));
@@ -3270,7 +3541,7 @@ function makeMarker(m) {
     hudGroup.add(roleSprite);
   }
 
-  // World nameplate canvas per unit (party/hostile/boss; hidden for neutral)
+  // World nameplate canvas per unit (party/pets/totems/hostile/boss; hidden for neutral)
   const npCanvas = document.createElement("canvas");
   npCanvas.width = 256; npCanvas.height = 78;
   const npTex = new THREE.CanvasTexture(npCanvas);
@@ -3281,7 +3552,7 @@ function makeMarker(m) {
   plateSprite.visible = false;
   const plate = { sprite: plateSprite, canvas: npCanvas, ctx: npCanvas.getContext("2d"), tex: npTex, key: "" };
 
-  const unitTop = (isBeast ? 1.45 : TOKEN.top) * scale;
+  const unitTop = (isTotem ? 1.50 : (isBeast ? 1.40 : TOKEN.top)) * scale;
   const label = new THREE.Sprite(labelMaterial(m.name, GOLD_LIGHT));
   label.material.toneMapped = false;
   label.scale.set(4.2, 0.63, 1);
@@ -3303,7 +3574,8 @@ function makeMarker(m) {
   hudGroup.add(icon, label, skull, plateSprite);
   markerGroup.add(group);
   const rec = {
-    group, hudGroup, ring, castDisc, totemPulse, partyGlow, fig, bodyPivot, occGroup, baseDisc, body, bodyMat, tomb, tombMat,
+    group, hudGroup, ring, castDisc, totemPulse, partyGlow, fig, bodyPivot, occGroup, baseDisc, body, bodyMat,
+    accentMesh, accentMat, tomb, tombMat,
     legL, legR, armL, armR, quadLegs, isHover: spec.hover,
     occMesh, propMesh, crown, roleSprite, plate, icon, label, skull,
     scale, baseScale: scale, baseRadius: ring.radius, baseTop: unitTop, baseHeight: unitTop, visMult: 1,
@@ -3647,7 +3919,7 @@ function sizeOverheads() {
   const w = rect.width || canvas.clientWidth || 700;
   const h = rect.height || canvas.clientHeight || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? overlay.bossCard : null;
+  const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? (overlay.bossCard.parentElement || overlay.bossCard) : null;
   const bossRect = bossEl ? bossEl.getBoundingClientRect() : null;
   camera.updateMatrixWorld();
 
@@ -3708,27 +3980,34 @@ function sizeOverheads() {
     if (rec.plate) {
       const isHoveredOrSel = !!(m && (m.id === state.hover || m.id === state.selected || m.id === state.popoverUnitId));
       const isPartyKind = !!(m && (m.kind === "agent" || m.kind === "party"));
+      const isPetKind = !!(m && m.kind === "pet");
+      const isTotemKind = !!(m && Core.isTotemUnit(m));
       let showPlate = !!(state.showNames && m && !m.dead && m.kind !== "neutral" && (!rec.hidden || isPartyKind || isHoveredOrSel) && d < 95);
-      if (showPlate && m.kind === "pet") {
-        // Pets/totems/guardians show nameplates ONLY on hover/select.
-        showPlate = isHoveredOrSel;
-      } else if (showPlate && (m.kind === "agent" || m.kind === "party")) {
-        // Party nameplates ON by default (compact 11 px name-only; stacked overlaps merge into "Name +N").
+      if (showPlate && isPetKind) {
+        // Every pet / totem / summon / guardian gets a small world label (subject to declutter & far-zoom totem collapse).
+        showPlate = isHoveredOrSel || d < 72;
+      } else if (showPlate && isPartyKind) {
+        // Party nameplates ON by default (compact name-only; stacked overlaps merge into "Name +N").
         showPlate = true;
       } else if (showPlate && m.kind === "hostile") {
         const engaged = Core.isHostileEngaged(m, sceneUnitsArr, state.unitsById, engPartyIds, engPartyTargets);
-        const isNamed = m.rank === "boss" || m.rank === "elite";
-        if (!isHoveredOrSel && (!engaged || !isNamed)) showPlate = false;
+        if (!isHoveredOrSel && !engaged) showPlate = false;
       }
       if (!showPlate) {
         rec.plate.sprite.visible = false;
       } else {
         const isBoss = m.rank === "boss";
-        const isParty = m.kind === "agent" || m.kind === "party";
-        const platePx = isBoss ? Math.max(128, Math.min(172, 5.4 * ppy)) : (isParty ? Math.max(76, Math.min(108, 3.2 * ppy)) : Math.max(92, Math.min(128, 3.9 * ppy)));
+        const isParty = isPartyKind;
+        const platePx = isBoss
+          ? Math.max(128, Math.min(172, 5.4 * ppy))
+          : (isParty
+            ? Math.max(82, Math.min(116, 3.4 * ppy))
+            : (isPetKind
+              ? Math.max(96, Math.min(134, 3.95 * ppy))
+              : Math.max(94, Math.min(130, 3.85 * ppy))));
         const plateW = platePx / ppy;
         const plateH = plateW * (78 / 256);
-        const py = uiTop + (rec.roleSprite ? (roleW + 0.34) : (isBoss ? 0.68 : 0.32)) + plateH * 0.5;
+        const py = uiTop + (rec.roleSprite ? (roleW + 0.34) : (isBoss ? 0.68 : (isPetKind ? 0.24 : 0.32))) + plateH * 0.5;
         rec.plate.sprite.scale.set(plateW, plateH, 1);
         projVec.set(m.x + hx + (rec.sepX || 0), m.y + py, m.z + hz + (rec.sepZ || 0)).project(camera);
         if (projVec.z < -1 || projVec.z > 1) {
@@ -3736,18 +4015,24 @@ function sizeOverheads() {
         } else {
           const sx = rect.left + (projVec.x * 0.5 + 0.5) * w;
           const sy = rect.top + (-projVec.y * 0.5 + 0.5) * h;
-          const prio = (isBoss ? 1000 : 0)
-            + (m.id === state.followUnitId ? 500 : 0)
-            + (m.id === state.hover || m.id === state.selected ? 400 : 0)
-            + (m.kind === "agent" ? 300 : (m.kind === "party" ? 200 : 80))
-            + (m.cast ? 60 : 0)
-            - Math.min(50, d * 0.5);
+          const ownU = isPetKind && m.owner ? state.unitsById.get(m.owner) : null;
           let slot = npPool[poolIdx];
           if (!slot) { slot = {}; npPool.push(slot); }
           poolIdx++;
-          slot.rec = rec; slot.m = m; slot.isParty = isParty; slot.hx = hx; slot.hz = hz; slot.py = py;
-          slot.sx = sx; slot.sy = sy; slot.pw = platePx * 0.72; slot.ph = platePx * (78 / 256) * 0.62;
-          slot.ppy = ppy; slot.d = d; slot.prio = prio; slot.mergeCount = 0;
+          slot.id = m.id;
+          slot.rec = rec; slot.m = m;
+          slot.kind = m.kind; slot.rank = m.rank || "";
+          slot.owner = m.owner || ""; slot.ownerName = ownU ? ownU.name : "";
+          slot.party = isParty; slot.pet = isPetKind; slot.totem = isTotemKind; slot.boss = isBoss;
+          slot.hovered = m.id === state.hover;
+          slot.selected = m.id === state.selected || m.id === state.popoverUnitId;
+          slot.followed = state.followMode === "unit" && m.id === state.followUnitId;
+          slot.casting = !!(m.cast && !m.dead);
+          slot.hx = hx; slot.hz = hz; slot.py = py;
+          slot.sx = sx; slot.sy = sy;
+          slot.pw = platePx * (isPetKind ? 0.68 : 0.72);
+          slot.ph = platePx * (78 / 256) * (isPetKind ? 0.68 : 0.62);
+          slot.ppy = ppy; slot.dist = d;
           npList.push(slot);
         }
       }
@@ -3764,69 +4049,38 @@ function sizeOverheads() {
     rec.skull.position.set(hx, 1.35 + skullW * 0.5, hz);
   }
 
-  // Screen-space stack-declutter: stacked party labels merge into "Name +N" unless hovered/selected; hostiles nudge cleanly.
-  if (npList.length > 1) npList.sort((a, b) => b.prio - a.prio);
-  npPlaced.length = 0;
-  const bossCx = bossRect && bossRect.width > 0 ? (bossRect.left + bossRect.right) * 0.5 : 0;
-  const bossCy = bossRect && bossRect.width > 0 ? (bossRect.top + bossRect.bottom) * 0.5 : 0;
-  const bossW = bossRect && bossRect.width > 0 ? bossRect.width + 64 : 0;
-  const bossH = bossRect && bossRect.width > 0 ? bossRect.height + 36 : 0;
+  // Pure world-label declutter, priority (selected > party > pets > hostiles), far-zoom totem collapse, & collision avoidance.
+  const bossRectArg = bossRect && bossRect.width > 0
+    ? { cx: (bossRect.left + bossRect.right) * 0.5, cy: (bossRect.top + bossRect.bottom) * 0.5, w: bossRect.width + 64, h: bossRect.height + 36 }
+    : null;
+  const plan = Core.planWorldLabels(npList, {
+    collapseTotemDist: 34,
+    collapseTotemGapPx: 42,
+    bossRect: bossRectArg,
+  });
   const epochNow = Date.now();
+  npPlaced.length = 0;
 
-  for (let i = 0; i < npList.length; i++) {
-    const item = npList[i];
-    const isHovItem = !!(item.m && (item.m.id === state.hover || item.m.id === state.selected || item.m.id === state.popoverUnitId));
-    if (item.isParty && !isHovItem) {
-      let mergedInto = null;
-      for (let j = 0; j < npPlaced.length; j++) {
-        const other = npPlaced[j];
-        const otherHov = !!(other.m && (other.m.id === state.hover || other.m.id === state.selected));
-        if (other.isParty && !otherHov && rectOverlap(item.sx, item.sy, item.pw, item.ph, other.sx, other.sy, other.pw, other.ph)) {
-          mergedInto = other;
-          break;
-        }
-      }
-      if (mergedInto) {
-        mergedInto.mergeCount = (mergedInto.mergeCount || 0) + 1;
-        item.rec.mergeCount = 0;
-        item.rec.plate.sprite.visible = false;
-        continue;
-      }
+  for (let i = 0; i < plan.hiddenIds.length; i++) {
+    const rec = markers.get(plan.hiddenIds[i]);
+    if (rec && rec.plate) {
+      rec.mergeCount = 0;
+      rec.collapsedCount = 0;
+      rec.plate.sprite.visible = false;
     }
-    let placedOk = false;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const sy = item.sy - attempt * Math.max(18, item.ph * 0.9);
-      let blocked = bossW > 0 && rectOverlap(item.sx, sy, item.pw, item.ph, bossCx, bossCy, bossW, bossH);
-      if (!blocked) {
-        for (let j = 0; j < npPlaced.length; j++) {
-          const other = npPlaced[j];
-          if (rectOverlap(item.sx, sy, item.pw, item.ph, other.sx, other.sy, other.pw, other.ph)) {
-            blocked = true;
-            break;
-          }
-        }
-      }
-      if (!blocked) {
-        const py = item.py + (attempt * Math.max(18, item.ph * 0.9)) / item.ppy;
-        item.rec.plate.sprite.position.set(item.hx, py, item.hz);
-        item.rec.plate.sprite.visible = true;
-        item.rec.plate.sprite.material.opacity = item.isParty
-          ? Math.max(0.35, Math.min(0.92, 0.92 - Math.max(0, item.d - 45) / 55))
-          : Math.max(0.28, Math.min(1, 1 - Math.max(0, item.d - 42) / 55));
-        item.sy = sy;
-        npPlaced.push(item);
-        placedOk = true;
-        break;
-      }
-    }
-    if (!placedOk) item.rec.plate.sprite.visible = false;
   }
-  for (let i = 0; i < npPlaced.length; i++) {
-    const item = npPlaced[i];
-    if (item.rec && item.m && item.isParty) {
-      item.rec.mergeCount = item.mergeCount || 0;
-      drawNameplate(item.rec, item.m, epochNow, item.rec.mergeCount);
-    }
+  for (let i = 0; i < plan.placed.length; i++) {
+    const p = plan.placed[i];
+    const slot = p.c;
+    const rec = slot.rec;
+    const py = slot.py + (p.dyPx || 0) / Math.max(1, slot.ppy);
+    rec.plate.sprite.position.set(slot.hx, py, slot.hz);
+    rec.plate.sprite.visible = true;
+    rec.plate.sprite.material.opacity = p.opacity;
+    rec.mergeCount = p.mergeCount || 0;
+    rec.collapsedCount = p.collapsedCount || 0;
+    drawNameplate(rec, slot.m, epochNow, rec.mergeCount, rec.collapsedCount, p.ownerLabel);
+    npPlaced.push({ sx: p.sx, sy: p.sy, pw: p.pw, ph: p.ph });
   }
 }
 
@@ -3924,6 +4178,7 @@ function removeMarker(id) {
   rec.ring.glow.geometry.dispose();
   rec.ring.shadow.geometry.dispose();
   rec.bodyMat.dispose();
+  if (rec.accentMat) rec.accentMat.dispose();
   if (rec.tombMat) rec.tombMat.dispose();
   if (rec.occMesh) rec.occMesh.material.dispose();
   rec.icon.material.dispose();
@@ -3950,6 +4205,8 @@ const THREAT_MAX_LINES = 128;
 const fctPool = [];
 const fctMedian = { amounts: [], median: 100 };
 const fctUsedLanes = new Uint8Array(8);
+const fctRateImp = Core.createFCTRateLimiter(6);
+const fctRateAll = Core.createFCTRateLimiter(10);
 for (let i = 0; i < FCT_POOL_SIZE; i++) {
   const c = document.createElement("canvas");
   c.width = 256; c.height = 96;
@@ -4039,8 +4296,13 @@ function clearEffects() {
   for (const fl of flashPool) { fl.active = false; fl.ring.visible = false; fl.core.visible = false; }
   for (const hl of healPool) { hl.active = false; hl.col.visible = false; hl.halo.visible = false; }
   threatLines.geometry.setDrawRange(0, 0);
+  if (typeof ownerTetherLines !== "undefined") ownerTetherLines.geometry.setDrawRange(0, 0);
+  if (typeof aggroRibbon !== "undefined") aggroRibbon.visible = false;
+  state.bossAggroId = "";
   fctMedian.amounts.length = 0;
   fctMedian.median = 100;
+  fctRateImp.reset();
+  fctRateAll.reset();
 }
 
 const vfxColScratch = new THREE.Color();
@@ -4069,9 +4331,10 @@ function spawnImpactFlash(x, y, z, hex) {
 }
 
 function spawnCombatVFX(events) {
-  if (!events || !events.length || state.quality === "low") return;
-  let tracersLeft = 5;
-  let healsLeft = 3;
+  if (!events || !events.length) return;
+  const low = state.quality === "low";
+  let tracersLeft = low ? 2 : 5;
+  let healsLeft = low ? 0 : 3;
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     if (!ev || !(ev.amount > 0)) continue;
@@ -4142,7 +4405,6 @@ function updateCombatVFX(dt) {
   for (let i = 0; i < tracerPool.length; i++) {
     const tr = tracerPool[i];
     if (!tr.active) continue;
-    if (low) { tr.active = false; tr.streak.visible = false; tr.orb.visible = false; continue; }
     tr.age += dt;
     const u = Math.min(1, tr.age / tr.dur);
     const inv = 1 - u;
@@ -4231,26 +4493,32 @@ function drawFCTSlot(slot) {
     g.fillText(slot.spellLabel, 128, 22);
   }
 
-  g.font = (isCrit ? "900 56px " : "800 44px ") + fam;
+  g.font = (isCrit ? "900 48px " : "700 36px ") + fam;
   const mainW = g.measureText(label).width;
   const cx = countTag ? 128 - 14 : 128;
 
-  g.lineWidth = isCrit ? 9 : 7;
+  if (isCrit) {
+    g.lineWidth = 11;
+    g.lineJoin = "round";
+    g.strokeStyle = "rgba(251, 191, 36, 0.55)";
+    g.strokeText(label, cx, yNum);
+  }
+  g.lineWidth = isCrit ? 7.5 : 6;
   g.lineJoin = "round";
-  g.strokeStyle = "rgba(8, 11, 18, 0.96)";
+  g.strokeStyle = "rgba(7, 10, 18, 0.96)";
   g.strokeText(label, cx, yNum);
   g.fillStyle = color;
   g.fillText(label, cx, yNum);
 
   if (countTag) {
-    g.font = "700 24px " + fam;
+    g.font = "700 22px " + fam;
     g.textAlign = "left";
-    g.lineWidth = 6;
-    g.strokeStyle = "rgba(8, 11, 18, 0.96)";
+    g.lineWidth = 5;
+    g.strokeStyle = "rgba(7, 10, 18, 0.96)";
     const tx = cx + mainW * 0.5 + 3;
-    g.strokeText(countTag, tx, yNum + 6);
+    g.strokeText(countTag, tx, yNum + 5);
     g.fillStyle = "#e6b450";
-    g.fillText(countTag, tx, yNum + 6);
+    g.fillText(countTag, tx, yNum + 5);
   }
   slot.tex.needsUpdate = true;
 }
@@ -4260,6 +4528,14 @@ function spawnFCTBatch(events) {
   const items = Core.planFCTBatch(events, state.unitsById, fctMedian, state.numbersMode);
   if (!items.length) return;
   const nowMs = performance.now();
+  const limiter = state.numbersMode === "all" ? fctRateAll : fctRateImp;
+
+  // Prioritize crits and boss abilities first when applying the per-second rate budget.
+  items.sort((a, b) => {
+    const pa = (a.spellLabel ? 4 : 0) + (a.crit ? 2 : 0) + (a.isPartyVictim ? 1 : 0);
+    const pb = (b.spellLabel ? 4 : 0) + (b.crit ? 2 : 0) + (b.isPartyVictim ? 1 : 0);
+    return pb - pa || b.amount - a.amount;
+  });
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -4282,13 +4558,16 @@ function spawnFCTBatch(events) {
       merged.crit = merged.crit || it.crit;
       if (it.spellLabel) merged.spellLabel = it.spellLabel;
       if (it.school) merged.school = it.school;
-      merged.dur = 1.2;
+      merged.dur = 1.15;
       merged.baseScale = Math.max(merged.baseScale, it.relScale);
       drawFCTSlot(merged);
       continue;
     }
 
-    // 2) Enforce max 3 live numbers per unit (.design-spec.md §4).
+    const prio = (it.spellLabel || it.crit) ? 2 : 1;
+    if (!limiter.allow(nowMs, prio)) continue;
+
+    // 2) Enforce max 2 live numbers per unit so combat numbers never pile into a cloud.
     let unitCount = 0;
     let smallest = null;
     fctUsedLanes.fill(0);
@@ -4302,7 +4581,7 @@ function spawnFCTBatch(events) {
       }
     }
     let slot = null;
-    if (unitCount >= 3 && smallest) {
+    if (unitCount >= 2 && smallest) {
       if (smallest.crit && !it.crit && it.amount <= smallest.amount) continue;
       slot = smallest;
     } else {
@@ -4313,7 +4592,7 @@ function spawnFCTBatch(events) {
     if (!slot) continue;
 
     const rec = markers.get(unit.id);
-    const ox = rec ? rec.vis.x : 0, oz = rec ? rec.vis.z : 0;
+    const ox = rec ? (rec.vis.x + (rec.sepX || 0)) : 0, oz = rec ? (rec.vis.z + (rec.sepZ || 0)) : 0;
     const top = rec ? Math.max(rec.top, rec.height || 0) : 2.2;
     let lane = 0;
     while (lane < 7 && fctUsedLanes[lane]) lane++;
@@ -4332,23 +4611,23 @@ function spawnFCTBatch(events) {
     slot.firstEventT = it.t;
     slot.lane = lane;
     slot.age = 0;
-    slot.dur = 1.2;
+    slot.dur = 1.15;
     slot.baseScale = it.relScale;
 
     drawFCTSlot(slot);
 
-    // Offset floating numbers cleanly sideways so numbers never cover boss nameplates or top Encounter Bar.
+    // Offset floating numbers cleanly sideways so numbers never cover boss/unit nameplates.
     const sideDir = lane % 2 === 0 ? 1 : -1;
     const ang = it.isHeal
-      ? (-Math.PI * 0.72 - lane * 0.36)
-      : (it.isPartyVictim ? (Math.PI * 0.65 + lane * 0.42) : (-0.25 + sideDir * (0.9 + lane * 0.35)));
-    const radOut = 1.65 + (lane % 3) * 0.55;
-    const plateOffset = (rec && rec.plate && rec.plate.sprite.visible) ? (unit.rank === "boss" ? 1.85 : 1.35) : 0.85;
+      ? (-Math.PI * 0.72 - lane * 0.38)
+      : (it.isPartyVictim ? (Math.PI * 0.65 + lane * 0.42) : (-0.25 + sideDir * (1.05 + lane * 0.35)));
+    const radOut = 1.85 + (lane % 3) * 0.55;
+    const plateOffset = (rec && rec.plate && rec.plate.sprite.visible) ? (unit.rank === "boss" ? 1.95 : 1.45) : 0.95;
     slot.x0 = unit.x + ox + Math.cos(ang) * radOut;
-    slot.y0 = unit.y + top + plateOffset + (lane % 3) * 0.55;
+    slot.y0 = unit.y + top + plateOffset + (lane % 3) * 0.50;
     slot.z0 = unit.z + oz + Math.sin(ang) * radOut;
-    slot.vx = Math.cos(ang) * 1.15;
-    slot.vy = it.crit ? 2.45 : 2.05;
+    slot.vx = Math.cos(ang) * 1.10;
+    slot.vy = it.crit ? 2.30 : 1.90;
     slot.sprite.position.set(slot.x0, slot.y0, slot.z0);
     slot.sprite.material.opacity = 1;
     slot.sprite.visible = true;
@@ -4356,11 +4635,14 @@ function spawnFCTBatch(events) {
 }
 
 const fctProj = new THREE.Vector3();
+const fctPlacedRects = [];
 
 function updateFCT(dt) {
-  const wPx = canvas.clientWidth || 1280;
-  const h = canvas.clientHeight || 700;
+  const rect = canvas.getBoundingClientRect();
+  const wPx = rect.width || canvas.clientWidth || 1280;
+  const h = rect.height || canvas.clientHeight || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
+  fctPlacedRects.length = 0;
   for (let i = 0; i < fctPool.length; i++) {
     const s = fctPool[i];
     if (!s.active) continue;
@@ -4374,23 +4656,52 @@ function updateFCT(dt) {
     }
     const p = s.age / s.dur;
     s.sprite.position.set(s.x0 + s.vx * s.age, s.y0 + s.vy * s.age - 0.65 * s.age * s.age, s.z0);
-    // Keep floating combat text clear of top header (#bar) and encounter bar (#bossBar).
-    fctProj.copy(s.sprite.position).project(camera);
-    if (fctProj.z < 1) {
-      const sx = (fctProj.x * 0.5 + 0.5) * wPx;
-      const sy = (-fctProj.y * 0.5 + 0.5) * h;
-      const minSy = Math.abs(sx - wPx * 0.5) < 310 ? 128 : 56;
-      if (sy < minSy) {
-        fctProj.y = 1 - (2 * minSy) / h;
-        s.sprite.position.copy(fctProj.unproject(camera));
-      }
-    }
     const pop = s.crit
-      ? (p < 0.14 ? (0.75 + 0.45 * (p / 0.14)) : (p < 0.32 ? 1.20 - 0.20 * ((p - 0.14) / 0.18) : 1.0))
+      ? (p < 0.14 ? (0.76 + 0.52 * (p / 0.14)) : (p < 0.34 ? 1.28 - 0.28 * ((p - 0.14) / 0.20) : 1.0))
       : (p < 0.12 ? (0.85 + 0.15 * (p / 0.12)) : 1.0);
     const d = Math.max(1, camera.position.distanceTo(s.sprite.position));
     const ppy = perYard / d;
-    const px = Math.max(46, Math.min(92, 2.7 * ppy)) * Math.min(1.25, s.baseScale) * pop;
+    const basePx = s.crit
+      ? Math.max(54, Math.min(82, 2.55 * ppy))
+      : Math.max(40, Math.min(62, 2.05 * ppy));
+    const px = basePx * Math.min(1.14, s.baseScale) * pop;
+    const phPx = px * (96 / 256);
+
+    // Keep floating combat text clear of top HUD bars, unit nameplates, and other active numbers.
+    fctProj.copy(s.sprite.position).project(camera);
+    if (fctProj.z > -1 && fctProj.z < 1) {
+      let sx = (fctProj.x * 0.5 + 0.5) * wPx;
+      let sy = (-fctProj.y * 0.5 + 0.5) * h;
+      const minSy = Math.abs(sx - wPx * 0.5) < 310 ? 128 : 56;
+      if (sy < minSy) sy = minSy;
+      const bw = px * 0.62, bh = phPx * 0.72;
+      for (let step = 0; step < 3; step++) {
+        let hitRect = false;
+        for (let j = 0; j < npPlaced.length; j++) {
+          const np = npPlaced[j];
+          const nx = np.sx - rect.left, ny = np.sy - rect.top;
+          if (Math.abs(sx - nx) < (bw + np.pw) * 0.48 && Math.abs(sy - ny) < (bh + np.ph) * 0.48) {
+            sx += (sx >= nx ? 1 : -1) * Math.max(28, (bw + np.pw) * 0.42);
+            hitRect = true;
+            break;
+          }
+        }
+        for (let j = 0; !hitRect && j < fctPlacedRects.length; j++) {
+          const fr = fctPlacedRects[j];
+          if (Math.abs(sx - fr.sx) < (bw + fr.bw) * 0.48 && Math.abs(sy - fr.sy) < (bh + fr.bh) * 0.48) {
+            sy = Math.max(minSy, sy - Math.max(20, (bh + fr.bh) * 0.5));
+            hitRect = true;
+            break;
+          }
+        }
+        if (!hitRect) break;
+      }
+      fctPlacedRects.push({ sx, sy, bw, bh });
+      fctProj.x = (sx / wPx) * 2 - 1;
+      fctProj.y = 1 - (2 * sy) / h;
+      s.sprite.position.copy(fctProj.unproject(camera));
+    }
+
     const w = px / ppy;
     s.sprite.scale.set(w, w * (96 / 256), 1);
     s.sprite.material.opacity = p > 0.62 ? Math.max(0, 1 - (p - 0.62) / 0.38) : 1;
@@ -4418,21 +4729,27 @@ const castTargetCarrier = { target: "", x: 0, y: 0, z: 0, kind: "" };
 
 function updateCastArcs(now) {
   let idx = 0;
+  let partyArcs = 0;
   for (let i = 0; i < sceneUnitsArr.length; i++) {
     const m = sceneUnitsArr[i];
     if (idx >= ARC_POOL_SIZE) break;
-    // Calm scene (§4): cast arcs ONLY for boss/elite spells, not routine party casts.
-    if (!m.cast || m.dead || !m.cast.target || (m.rank !== "boss" && m.rank !== "elite")) continue;
+    if (!m.cast || m.dead || !m.cast.target) continue;
+    const isBossCast = m.rank === "boss" || m.rank === "elite";
+    const isPartyCast = m.kind === "agent" || m.kind === "party";
+    if (!isBossCast) {
+      if (!isPartyCast || partyArcs >= 4) continue;
+    }
     castTargetCarrier.target = m.cast.target;
     castTargetCarrier.x = m.x; castTargetCarrier.y = m.y; castTargetCarrier.z = m.z;
     castTargetCarrier.kind = m.kind;
     const t = Core.resolveTarget(castTargetCarrier, sceneUnitsArr, state.unitsById);
-    if (!t) continue;
+    if (!t || t.id === m.id) continue;
+    if (!isBossCast) partyArcs++;
     const sm = markers.get(m.id), tm = markers.get(t.id);
-    const sx = m.x + (sm ? sm.vis.x : 0), sy = m.y + 1.35, sz = m.z + (sm ? sm.vis.z : 0);
-    const tx = t.x + (tm ? tm.vis.x : 0), ty = t.y + 1.25, tz = t.z + (tm ? tm.vis.z : 0);
+    const sx = m.x + (sm ? sm.vis.x + (sm.sepX || 0) : 0), sy = m.y + 1.35, sz = m.z + (sm ? sm.vis.z + (sm.sepZ || 0) : 0);
+    const tx = t.x + (tm ? tm.vis.x + (tm.sepX || 0) : 0), ty = t.y + 1.25, tz = t.z + (tm ? tm.vis.z + (tm.sepZ || 0) : 0);
     const dist = Math.hypot(tx - sx, tz - sz);
-    const mx = (sx + tx) * 0.5, my = Math.max(sy, ty) + Math.min(4.2, 1.0 + dist * 0.14), mz = (sz + tz) * 0.5;
+    const mx = (sx + tx) * 0.5, my = Math.max(sy, ty) + Math.min(isBossCast ? 4.2 : 2.6, (isBossCast ? 1.0 : 0.6) + dist * 0.12), mz = (sz + tz) * 0.5;
     const slot = arcPool[idx++];
     const pos = slot.line.geometry.attributes.position;
     for (let k = 0; k <= ARC_SEGS; k++) {
@@ -4446,8 +4763,10 @@ function updateCastArcs(now) {
     }
     pos.needsUpdate = true;
     slot.line.geometry.computeBoundingSphere();
-    const col = Core.schoolColor(m.cast.school, GOLD);
+    const isHealCast = isPartyCast && (t.kind === "agent" || t.kind === "party" || t.kind === "pet");
+    const col = isHealCast ? "#4ade80" : Core.schoolColor(m.cast.school, GOLD);
     slot.line.material.color.set(col);
+    slot.line.material.opacity = isBossCast ? 0.88 : 0.44;
     slot.line.visible = true;
 
     const prog = Core.castProgress(m.cast, Date.now(), state.lastFrameEpochMs);
@@ -4459,7 +4778,7 @@ function updateCastArcs(now) {
       inv * inv * sz + 2 * inv * u * mz + u * u * tz,
     );
     slot.orb.material.color.set(col);
-    const orbS = 0.55 + 0.25 * Math.sin(now * 0.012);
+    const orbS = isBossCast ? (0.62 + 0.26 * Math.sin(now * 0.012)) : (0.38 + 0.12 * Math.sin(now * 0.012));
     slot.orb.scale.set(orbS, orbS, 1);
     slot.orb.visible = true;
   }
@@ -4479,9 +4798,9 @@ for (let i = 0; i < SHAPE_POOL_SIZE; i++) {
   fillGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(maxVerts * 3), 3));
   const outGeo = new THREE.BufferGeometry();
   outGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((CONE_SEGS + 4) * 3), 3));
-  const bgMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false, toneMapped: false });
-  const fillMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, fog: false, toneMapped: false });
-  const outMat = new THREE.LineBasicMaterial({ color: 0xff6b6b, transparent: true, opacity: 0.85, fog: false, toneMapped: false });
+  const bgMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, fog: false, toneMapped: false });
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.50, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: false, toneMapped: false });
+  const outMat = new THREE.LineBasicMaterial({ color: 0xff8a80, transparent: true, opacity: 0.95, fog: false, toneMapped: false });
   const bgMesh = new THREE.Mesh(bgGeo, bgMat);
   const fillMesh = new THREE.Mesh(fillGeo, fillMat);
   const outline = new THREE.LineLoop(outGeo, outMat);
@@ -4606,34 +4925,153 @@ function updateShapes(now) {
   for (let i = idx; i < SHAPE_POOL_SIZE; i++) shapePool[i].group.visible = false;
 }
 
-// 4) Threat & target lines: one batched LineSegments draw call (red for hostile -> victim, thin class colour for party -> target).
+// 4) Threat / aggro display (bold boss->tank crimson ground ribbon + loose-add threat lines) & pet/totem owner tethers.
 const threatGeo = new THREE.BufferGeometry();
 threatGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(THREAT_MAX_LINES * 6), 3));
 threatGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(THREAT_MAX_LINES * 6), 3));
 threatGeo.setDrawRange(0, 0);
-const threatLines = new THREE.LineSegments(threatGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, fog: false }));
+const threatLines = new THREE.LineSegments(threatGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, fog: false, toneMapped: false }));
 lineGroup.add(threatLines);
+
+// Tapered 3D ground ribbon for boss -> current aggro target so tanking state reads in <1 second.
+const aggroRibbonGeo = new THREE.BufferGeometry();
+aggroRibbonGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(18), 3));
+const aggroRibbon = new THREE.Mesh(
+  aggroRibbonGeo,
+  new THREE.MeshBasicMaterial({ color: 0xff3b5c, transparent: true, opacity: 0.52, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }),
+);
+aggroRibbon.renderOrder = 4;
+aggroRibbon.visible = false;
+lineGroup.add(aggroRibbon);
+
+// Owner tether lines drawn when hovering/selecting a pet, totem, summon, or pet-owning party member.
+const TETHER_MAX_SEGS = 192;
+const ownerTetherGeo = new THREE.BufferGeometry();
+ownerTetherGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TETHER_MAX_SEGS * 6), 3));
+ownerTetherGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TETHER_MAX_SEGS * 6), 3));
+ownerTetherGeo.setDrawRange(0, 0);
+const ownerTetherLines = new THREE.LineSegments(ownerTetherGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88, fog: false, toneMapped: false }));
+ownerTetherLines.renderOrder = 8;
+lineGroup.add(ownerTetherLines);
 const tmpColor = new THREE.Color();
+
+function updateOwnerTethers() {
+  const focusId = state.hover || state.popoverUnitId || state.selected;
+  const focusU = focusId ? state.unitsById.get(String(focusId)) : null;
+  const pairs = [];
+  if (focusU && !focusU.dead) {
+    if (focusU.kind === "pet" && focusU.owner) {
+      const own = state.unitsById.get(String(focusU.owner));
+      if (own && !own.dead) pairs.push([own, focusU]);
+    } else if ((focusU.kind === "agent" || focusU.kind === "party") && (state.hover === focusU.id || state.popoverUnitId === focusU.id)) {
+      for (let i = 0; i < sceneUnitsArr.length; i++) {
+        const u = sceneUnitsArr[i];
+        if (u.kind === "pet" && !u.dead && String(u.owner) === String(focusU.id)) {
+          pairs.push([focusU, u]);
+        }
+      }
+    }
+  }
+  const pos = ownerTetherGeo.attributes.position;
+  const col = ownerTetherGeo.attributes.color;
+  let segs = 0;
+  const STEPS = 12;
+  for (let p = 0; p < pairs.length && segs + STEPS <= TETHER_MAX_SEGS; p++) {
+    const [own, pet] = pairs[p];
+    const om = markers.get(own.id), pm = markers.get(pet.id);
+    const sx = own.x + (om ? om.vis.x + (om.sepX || 0) : 0), sy = own.y + 0.72, sz = own.z + (om ? om.vis.z + (om.sepZ || 0) : 0);
+    const tx = pet.x + (pm ? pm.vis.x + (pm.sepX || 0) : 0), ty = pet.y + 0.65, tz = pet.z + (pm ? pm.vis.z + (pm.sepZ || 0) : 0);
+    const dist = Math.hypot(tx - sx, tz - sz);
+    const mx = (sx + tx) * 0.5, my = Math.max(sy, ty) + Math.min(2.2, 0.45 + dist * 0.08), mz = (sz + tz) * 0.5;
+    const hex = Core.isTotemUnit(pet) ? Core.totemColor(pet.name) : Core.classColor(own.class, "party");
+    tmpColor.set(hex);
+    for (let k = 0; k < STEPS && segs + 2 <= TETHER_MAX_SEGS; k++) {
+      // Draw alternating dual-strand dashed arc segments so the tether reads unmistakably as an ownership link.
+      if (k % 2 === 1) continue;
+      const u0 = k / STEPS, inv0 = 1 - u0;
+      const u1 = (k + 0.78) / STEPS, inv1 = 1 - u1;
+      const x0 = inv0 * inv0 * sx + 2 * inv0 * u0 * mx + u0 * u0 * tx;
+      const y0 = inv0 * inv0 * sy + 2 * inv0 * u0 * my + u0 * u0 * ty;
+      const z0 = inv0 * inv0 * sz + 2 * inv0 * u0 * mz + u0 * u0 * tz;
+      const x1 = inv1 * inv1 * sx + 2 * inv1 * u1 * mx + u1 * u1 * tx;
+      const y1 = inv1 * inv1 * sy + 2 * inv1 * u1 * my + u1 * u1 * ty;
+      const z1 = inv1 * inv1 * sz + 2 * inv1 * u1 * mz + u1 * u1 * tz;
+      pos.setXYZ(segs * 2, x0, y0, z0);
+      pos.setXYZ(segs * 2 + 1, x1, y1, z1);
+      col.setXYZ(segs * 2, tmpColor.r, tmpColor.g, tmpColor.b);
+      col.setXYZ(segs * 2 + 1, tmpColor.r, tmpColor.g, tmpColor.b);
+      segs++;
+      pos.setXYZ(segs * 2, x0, y0 + 0.08, z0);
+      pos.setXYZ(segs * 2 + 1, x1, y1 + 0.08, z1);
+      col.setXYZ(segs * 2, 1, 0.94, 0.72);
+      col.setXYZ(segs * 2 + 1, 1, 0.94, 0.72);
+      segs++;
+    }
+  }
+  pos.needsUpdate = true;
+  col.needsUpdate = true;
+  ownerTetherGeo.setDrawRange(0, segs * 2);
+  ownerTetherGeo.computeBoundingSphere();
+}
 
 function updateThreatLines() {
   const pos = threatGeo.attributes.position;
   const col = threatGeo.attributes.color;
-  // Calm scene (§4): ONLY ONE permanent line (boss -> target) in crisp crimson (#c0394b).
   const boss = Core.pickBoss(sceneUnitsArr, state.selected);
   let count = 0;
+  let ribbonOn = false;
+  state.bossAggroId = "";
+
   if (boss && !boss.dead && boss.target && (boss.rank === "boss" || boss.rank === "elite")) {
     const t = Core.resolveTarget(boss, sceneUnitsArr, state.unitsById);
     if (t && !t.dead && (t.kind === "agent" || t.kind === "party")) {
+      state.bossAggroId = t.id;
       const sm = markers.get(boss.id), tm = markers.get(t.id);
-      const sx = boss.x + (sm ? sm.vis.x : 0), sz = boss.z + (sm ? sm.vis.z : 0);
-      const tx = t.x + (tm ? tm.vis.x : 0), tz = t.z + (tm ? tm.vis.z : 0);
-      pos.setXYZ(0, sx, boss.y + 0.62, sz);
-      pos.setXYZ(1, tx, t.y + 0.45, tz);
-      tmpColor.set("#c0394b");
+      const sx = boss.x + (sm ? sm.vis.x + (sm.sepX || 0) : 0), sz = boss.z + (sm ? sm.vis.z + (sm.sepZ || 0) : 0);
+      const tx = t.x + (tm ? tm.vis.x + (tm.sepX || 0) : 0), tz = t.z + (tm ? tm.vis.z + (tm.sepZ || 0) : 0);
+      const sy = boss.y + 0.42, ty = t.y + 0.36;
+      pos.setXYZ(0, sx, sy + 0.14, sz);
+      pos.setXYZ(1, tx, ty + 0.14, tz);
+      tmpColor.set("#ff5c77");
       col.setXYZ(0, tmpColor.r, tmpColor.g, tmpColor.b);
       col.setXYZ(1, tmpColor.r, tmpColor.g, tmpColor.b);
       count = 1;
+
+      const dx = tx - sx, dz = tz - sz;
+      const len = Math.hypot(dx, dz);
+      if (len > 0.6) {
+        const nx = (-dz / len), nz = (dx / len);
+        const w0 = 0.24, w1 = 0.08;
+        const rp = aggroRibbonGeo.attributes.position;
+        rp.setXYZ(0, sx - nx * w0, sy, sz - nz * w0);
+        rp.setXYZ(1, sx + nx * w0, sy, sz + nz * w0);
+        rp.setXYZ(2, tx + nx * w1, ty, tz + nz * w1);
+        rp.setXYZ(3, sx - nx * w0, sy, sz - nz * w0);
+        rp.setXYZ(4, tx + nx * w1, ty, tz + nz * w1);
+        rp.setXYZ(5, tx - nx * w1, ty, tz - nz * w1);
+        rp.needsUpdate = true;
+        aggroRibbonGeo.computeBoundingSphere();
+        ribbonOn = true;
+      }
     }
+  }
+  aggroRibbon.visible = ribbonOn;
+
+  // Also show crisp danger lines when any add/elite targets a non-tank healer/DPS so aggro loss reads immediately.
+  for (let i = 0; i < sceneUnitsArr.length && count < 6; i++) {
+    const h = sceneUnitsArr[i];
+    if (!h || h.kind !== "hostile" || h.dead || !h.target || (boss && h.id === boss.id)) continue;
+    const t = Core.resolveTarget(h, sceneUnitsArr, state.unitsById);
+    if (!t || t.dead || (t.kind !== "agent" && t.kind !== "party") || t.role_kind === "tank") continue;
+    const sm = markers.get(h.id), tm = markers.get(t.id);
+    const sx = h.x + (sm ? sm.vis.x + (sm.sepX || 0) : 0), sz = h.z + (sm ? sm.vis.z + (sm.sepZ || 0) : 0);
+    const tx = t.x + (tm ? tm.vis.x + (tm.sepX || 0) : 0), tz = t.z + (tm ? tm.vis.z + (tm.sepZ || 0) : 0);
+    pos.setXYZ(count * 2, sx, h.y + 0.55, sz);
+    pos.setXYZ(count * 2 + 1, tx, t.y + 0.48, tz);
+    tmpColor.set("#ff6b6b");
+    col.setXYZ(count * 2, tmpColor.r, tmpColor.g, tmpColor.b);
+    col.setXYZ(count * 2 + 1, tmpColor.r, tmpColor.g, tmpColor.b);
+    count++;
   }
   pos.needsUpdate = true;
   col.needsUpdate = true;
@@ -4676,7 +5114,7 @@ function ensureDemoArena(show) {
   const aCols = new Float32Array(aCount * 3);
   const aAO = new Float32Array(aCount);
   const pillarCoords = [[-18, -18], [18, -18], [-18, 18], [18, 18]];
-  const stoneTint = new THREE.Color(0xc8bfb0);
+  const stoneTint = new THREE.Color(0x6c7484);
   for (let i = 0; i < aCount; i++) {
     const vx = aPos.getX(i), vz = aPos.getZ(i);
     let minD = 99;
@@ -5059,7 +5497,7 @@ const camScratchDir = new THREE.Vector3();
 const camScratchFocus = new THREE.Vector3();
 const camScratchClipDir = new THREE.Vector3();
 const camScratchWant = new THREE.Vector3();
-const camScratchSun = new THREE.Vector3(-30, 80, 40);
+const camScratchSun = new THREE.Vector3(-14, 96, 18);
 const camScratchSunPos = new THREE.Vector3();
 const camScratchFwd = new THREE.Vector3();
 const camScratchRight = new THREE.Vector3();
@@ -5738,6 +6176,10 @@ const overlay = Overlay.createOverlay(document, $("overlay"), {
     if (opts && opts.openPopover) state.popoverUnitId = id;
     refreshOverlay(state.lastUnits, performance.now());
   },
+  onHover(id) {
+    state.hover = id || "";
+    updateLabels();
+  },
   onPartyClick(id) {
     if (state.followMode === "unit" && state.followUnitId === id) {
       setFollow("fight", "");
@@ -5890,6 +6332,7 @@ function setMode(mode) {
   state.agentUnit = null;
   state.sceneKey = "";
   state.focusSet = false;
+  state.cutPlaneInit = false;
   state.followMode = initFollowMode;
   state.followUnitId = "";
   if (wantFollowParam && initFollowLower !== "fight" && initFollowLower !== "party") {
@@ -6043,6 +6486,7 @@ function tick() {
       const chosen = sceneUnitsArr.find((u) => u.id === state.selected) || sceneUnitsArr.find((u) => u.kind === "agent");
       drawTargetLine(sceneUnitsArr, chosen);
       updateThreatLines();
+      updateOwnerTethers();
       if (now >= nextHud) {
         nextHud = now + 220;
         refreshOverlay(smoothUnits, now);
@@ -6075,7 +6519,7 @@ function tick() {
   // Smoothly lerp cut-away plane & depth fog to followed unit's floor Y (when following 1 unit) or framed Fight floor Y.
   const fUnit = followedUnit();
   const targetFloorY = fUnit ? fUnit.y : (Number.isFinite(state.fightFloorY) ? state.fightFloorY : state.partyMedianY);
-  if (!state.cutPlaneInit && (fUnit || sceneUnitsArr.length > 0)) {
+  if ((!state.cutPlaneInit || Math.abs(targetFloorY - state.cutPlaneY) > 15) && (fUnit || sceneUnitsArr.length > 0)) {
     state.cutPlaneY = targetFloorY;
     state.cutPlaneInit = true;
   } else {
@@ -6085,6 +6529,7 @@ function tick() {
   archUniforms.uFocusFloorY.value = state.cutPlaneY;
   sizeOverheads();
   updateRings(now);
+  updateOwnerTethers();
   updateCastArcs(now);
   updateCombatVFX(dt);
   updateShapes(now);
@@ -6156,6 +6601,27 @@ window.__v3dTest = {
     if ($("quality")) $("quality").value = nq;
     applyQualityTier(nq === "auto" ? "medium" : nq, false);
     return state.quality;
+  },
+  setHover(id) {
+    state.hover = id || "";
+    updateLabels();
+    updateOwnerTethers();
+  },
+  setZoomMult(mult) {
+    state.zoomMult = Math.max(0.4, Math.min(3.5, +mult || 1.0));
+  },
+  setSimSec(sec) {
+    if (state.mode === "demo" && Number.isFinite(+sec)) {
+      state.demoSimSec = +sec;
+      applyAnswer(state.demoFeed.frameAt(state.demoSimSec, Date.now()));
+    }
+  },
+  getLabelSummary() {
+    const out = [];
+    for (const [id, rec] of markers) {
+      out.push({ id, name: rec.name, kind: rec.kind, visible: !!(rec.plate && rec.plate.sprite.visible), collapsed: rec.collapsedCount || 0, merged: rec.mergeCount || 0 });
+    }
+    return out;
   },
   runSwatchCheck() {
     return new Promise((resolve) => {

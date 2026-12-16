@@ -309,11 +309,30 @@ main { position: relative; flex: 1; min-height: 0; }
   background: rgba(120, 68, 22, 0.72); border: 1px solid rgba(217, 119, 6, 0.65); cursor: help;
   font-variant-numeric: tabular-nums;
 }
-.v3d-pet-pip {
-  width: 18px; height: 3px; border-radius: 2px;
-  background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-top: 1px;
+.v3d-owned-row {
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 3px;
+  margin-top: 2px; overflow: hidden;
 }
-.v3d-pet-pip > i { display: block; height: 100%; width: 0; transition: width 0.2s ease-out; }
+.v3d-owned-chip {
+  position: relative; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 2px;
+  min-width: 0; max-width: 100%; flex: 0 1 auto;
+  padding: 1px 4px 3px 3px; border-radius: 3px;
+  background: rgba(15, 22, 38, 0.92); border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #cbd5e1; font: 600 9px/1.25 var(--ui);
+  overflow: hidden;
+}
+.v3d-owned-chip:hover { border-color: var(--accent); color: #ffffff; background: rgba(26, 36, 58, 0.96); }
+.v3d-owned-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
+.v3d-owned-chip.is-totem .v3d-owned-dot { border-radius: 1px; }
+.v3d-owned-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.v3d-owned-pct { color: #94a3b8; font-size: 9px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.v3d-owned-hp {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.v3d-owned-hp > i { display: block; height: 100%; width: 0; transition: width 0.2s ease-out; }
+.v3d-owned-more { font-size: 9px; font-weight: 700; color: var(--muted); flex-shrink: 0; }
 .v3d-aura.dispel-magic { border-color: #60a5fa; background: rgba(30, 58, 138, 0.72); color: #dbeafe; }
 .v3d-aura.dispel-poison { border-color: #4ade80; background: rgba(20, 83, 45, 0.72); color: #dcfce7; }
 .v3d-aura.dispel-curse { border-color: #c084fc; background: rgba(88, 28, 135, 0.72); color: #f3e8ff; }
@@ -515,6 +534,7 @@ main { position: relative; flex: 1; min-height: 0; }
   .v3d-hud-top { width: min(440px, 100%); }
   .v3d-crumb { flex: 0 1 460px; max-width: 460px; }
   .v3d-party-card { min-height: 28px; padding: 4px 6px 4px 8px; gap: 2px; }
+  .v3d-owned-chip { padding: 1px 4px 3px 3px; font-size: 9px; }
   .v3d-bar-party { height: 5px; }
   .v3d-meter-panel { padding: 8px 10px; }
   .v3d-meter-row { height: 20px; padding: 0 6px; gap: 4px; }
