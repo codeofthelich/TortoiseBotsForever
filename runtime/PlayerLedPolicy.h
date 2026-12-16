@@ -328,6 +328,14 @@ struct State
 #define TB_PLAYER_LED_POLICY_BODY
 #include "DungeonRunPolicy.h"
 
+// ForgetLootAhead is defined later in DungeonRunPolicy.h; declare it here (the body below calls it qualified) so a
+// call is not parsed as a declaration of a variable when this body compiles before that definition is seen.
+namespace TortoiseBots {
+namespace DungeonRun {
+inline void ForgetLootAhead(Run& r);
+} // namespace DungeonRun
+} // namespace TortoiseBots
+
 namespace TortoiseBots {
 namespace PlayerLed {
 
