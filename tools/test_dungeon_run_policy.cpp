@@ -84249,6 +84249,86 @@ static void TestLootAheadHandover()
         CHECK(!r.fighting);
     }
 
+    // A keeper dying from DoTs or mid-flee on a later quiet tick within fightGraceGuids or skirmishWatchSince
+    // is still captured by NoteLootAheadDeath before the kill-accounting loop erases it.
+    {
+        DungeonPlan gracePlan;
+        PlanStep pullKeeper = pullAt(8, 37, 1302.93f, -427.47f, -92.0f, 9956);
+        PlanStep walk = moveRow(8, 38, 1320.0f, -440.0f, -91.9f);
+        PlanStep loot = lootRow(8, 44, 9956, 11885, 1331.28f, -462.23f, -91.935f);
+        PlanStep tail = moveRow(8, 45, 1350.0f, -470.0f, -91.9f);
+        gracePlan.steps = {pullKeeper, walk, loot, tail};
+
+        // 1) Fight-end grace window (`fightGraceGuids`).
+        {
+            Run r = Start(&gracePlan);
+            Facts combat = Party(1302.93f);
+            combat.leadY = -427.47f; combat.leadZ = -92.0f;
+            combat.anyInCombat = true;
+            combat.engagedRead = true;
+            UnitFact aliveKeeper = Unit(0x957, 9956, 5.0f);
+            aliveKeeper.x = 1305.0f; aliveKeeper.y = -426.387f; aliveKeeper.z = -91.953f;
+            aliveKeeper.health = 50; aliveKeeper.maxHealth = 1000;
+            combat.engagedUnits = {aliveKeeper};
+            OwnUnitFact aliveOwn;
+            aliveOwn.guid = 0x957; aliveOwn.state = OwnUnitState::Alive; aliveOwn.entry = 9956;
+            aliveOwn.x = 1305.0f; aliveOwn.y = -426.387f; aliveOwn.z = -91.953f;
+            combat.ownFightRead = true;
+            combat.ownFightUnits = {aliveOwn};
+            Tick(r, combat);
+
+            Facts firstQuiet = Party(1302.93f);
+            firstQuiet.leadY = -427.47f; firstQuiet.leadZ = -92.0f;
+            firstQuiet.anyInCombat = false;
+            firstQuiet.ownFightRead = true;
+            firstQuiet.ownFightUnits = {aliveOwn};
+            Tick(r, firstQuiet);
+            CHECK(!r.fighting && r.fightGraceOn && r.fightGraceGuids.count(0x957) == 1 && !r.lootAhead.pending);
+
+            Facts graceDeath = firstQuiet;
+            graceDeath.dtMs = 1000;
+            graceDeath.ownFightUnits = {dead(0x957, 9956, 1305.0f, -426.387f, -91.953f, 55)};
+            Tick(r, graceDeath);
+            CHECK(r.lootAhead.pending && r.lootAhead.guid == 0x957 && r.lootAhead.step == 2);
+            CHECK(!r.fightGraceGuids.count(0x957));
+        }
+        // 2) Skirmish kill watch window (`skirmishWatchSince`) when combat opens on a walk step.
+        {
+            Run r = Start(&gracePlan);
+            r.step = 1;
+            ResetStep(r);
+            Facts combat = Party(1320.0f);
+            combat.leadY = -440.0f; combat.leadZ = -91.9f;
+            combat.anyInCombat = true;
+            combat.engagedRead = true;
+            UnitFact aliveKeeper = Unit(0x958, 9956, 5.0f);
+            aliveKeeper.x = 1322.0f; aliveKeeper.y = -440.0f; aliveKeeper.z = -91.9f;
+            aliveKeeper.health = 50; aliveKeeper.maxHealth = 1000;
+            combat.engagedUnits = {aliveKeeper};
+            OwnUnitFact aliveOwn;
+            aliveOwn.guid = 0x958; aliveOwn.state = OwnUnitState::Alive; aliveOwn.entry = 9956;
+            aliveOwn.x = 1322.0f; aliveOwn.y = -440.0f; aliveOwn.z = -91.9f;
+            combat.ownFightRead = true;
+            combat.ownFightUnits = {aliveOwn};
+            Tick(r, combat);
+
+            Facts firstQuiet = Party(1320.0f);
+            firstQuiet.leadY = -440.0f; firstQuiet.leadZ = -91.9f;
+            firstQuiet.anyInCombat = false;
+            firstQuiet.ownFightRead = true;
+            firstQuiet.ownFightUnits = {aliveOwn};
+            Tick(r, firstQuiet);
+            CHECK(!r.fighting && r.skirmishWatchOn && r.skirmishWatchSince.count(0x958) == 1 && !r.lootAhead.pending);
+
+            Facts skirmishDeath = firstQuiet;
+            skirmishDeath.dtMs = 1000;
+            skirmishDeath.ownFightUnits = {dead(0x958, 9956, 1322.0f, -440.0f, -91.9f, 55)};
+            Tick(r, skirmishDeath);
+            CHECK(r.lootAhead.pending && r.lootAhead.guid == 0x958 && r.lootAhead.step == 2);
+            CHECK(!r.skirmishWatchSince.count(0x958));
+        }
+    }
+
     // Codex 4: transferred trash corpse is scoped to its step, revalidated against live candidates, falls back on
     // gone/emptied body, and clears when that row finishes so subsequent torches still mark and loot their own corpse.
     {

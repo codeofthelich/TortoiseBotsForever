@@ -44572,9 +44572,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // block sets r.fighting).
     if (!r.fighting && f.anyInCombat && !r.lootAhead.active && !r.lootAhead.pending)
         r.lootAhead.usedThisFight = false;
-    if (f.ownFightRead && (r.fighting || f.anyInCombat))
+    if (f.ownFightRead)
         for (const OwnUnitFact& u : f.ownFightUnits)
-            if (u.state == OwnUnitState::Dead)
+            if (u.state == OwnUnitState::Dead &&
+                (r.fighting || f.anyInCombat ||
+                    (r.fightGraceOn && r.fightGraceGuids.count(u.guid) > 0) ||
+                    (r.skirmishWatchOn && r.skirmishWatchSince.count(u.guid) > 0)))
                 NoteLootAheadDeath(r, f, u);
     if (f.ownFightRead)
         for (const OwnUnitFact& u : f.ownFightUnits)
