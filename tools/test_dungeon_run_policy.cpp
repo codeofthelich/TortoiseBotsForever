@@ -86285,6 +86285,56 @@ static void TestStalledSwimmerWalksReachTeleportFallback()
     runCase(false);
 }
 
+// Codex follow-up (high): a swimmer the stalled-summon fallback queues (StrandedTeleportTick, from the third summon's stall) is
+// tagged unreachable, so a party hold on its dispatch (an unread member slot here) keeps the bring off the lead bot until the
+// hold clears; before the tag the hold did not reach it.
+static void TestStalledSwimmerBringIsHeldWhileThePartyHoldsIt()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 200, 0, 0)};
+    Run r;
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.leadZ = -57.0f;
+    f.leadInWater = true;
+    MemberFact mag = Mem("Bfmag", 128.0f);
+    mag.x = 128.0f;
+    mag.y = 4.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {Mem("Tanky", 0.0f), mag};
+    f.maxMemberYd = 128.0f;
+    r = Start(&plan, 1);
+    RescueDue(r, f, 0);
+    for (std::uint32_t ms = 0; ms < kStrandSwimWaitMs; ms += kTickMs)
+        CHECK(Tick(r, f, kTickMs).empty());
+    RescueReadClear(f, r);
+    CHECK(Tick(r, f, kTickMs).find("rescue from ") == 0);
+    f.leadZ = 0.0f;
+    CHECK(Tick(r, f, kStrandSettleMs).empty());
+    CHECK(r.strandSummon);
+    for (std::uint32_t i = 0; i < kStrandSummonTries; ++i)
+    {
+        CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
+        OrderRefused(r, "summon Bfmag", "refused: temporary", &f);
+    }
+    // The summons have stalled: the fallback queues the swimmer for its bring. While the party holds it (an unread member slot),
+    // the bring waits and is tagged unreachable like a refused swimmer's.
+    Facts held = f;
+    held.unreadMemberSlots = 1;
+    for (std::uint32_t ms = 0; ms <= kStrandSummonWaitMs / 2 + 5000 && r.state == State::Running; ms += kTickMs)
+    {
+        CHECK(Tick(r, held, kTickMs) != "bring Bfmag");
+        if (r.farBringDue.count("Bfmag") != 0)
+            break;
+    }
+    CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringUnreachable.count("Bfmag") == 1);
+    CHECK(UnreachableBringHeld(r, held, "Bfmag"));
+    CHECK(r.state == State::Running);
+    // The hold clears: the held swimmer goes to the lead bot once.
+    CHECK(Tick(r, f, kTickMs) == "bring Bfmag");
+}
+
 // Temporary dispatch holds (lead off the floor, unread member slots, or a transient party-position hold) must not
 // strip a queued swimmer bring of retry ownership in StrandedTeleportTick, issue duplicate strand summons, or pause
 // before the bring's retry budget is tried, while still respecting the overall kStrandSummonWaitMs deadline.
@@ -86435,6 +86485,7 @@ int main()
     TestDamagingLiquidVetoBoundsRegroupInsteadOfLooping();
     TestStalledSwimmerWalksReachTeleportFallback();
     TestTemporaryDispatchHoldsPreserveSwimmerRetryOwnership();
+    TestStalledSwimmerBringIsHeldWhileThePartyHoldsIt();
     TestReviveBringPrunesSwimmerTags();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();

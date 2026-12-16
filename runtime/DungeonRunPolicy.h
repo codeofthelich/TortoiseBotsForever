@@ -24976,14 +24976,22 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         // A member the summon still has not brought at half the wait: the far bring owns it from here (its own tries,
         // kRouteReturnBringTries), so the rest of the wait is not spent on a summon that is not landing. A route or the
-        // revive bring that still owns the member keeps it (a walk that is making progress is not interrupted).
+        // revive bring that still owns the member keeps it (a walk that is making progress is not interrupted). Queued with the
+        // unreachable tag, so the party holds of a dispatch (UnreachableBringHeld: a stray lead bot, a raid, another part of the
+        // instance) keep the teleport off the lead bot until they clear, as for a refused summon (Codex follow-up, high).
         if (f.reviveRouteReturn && r.strandSummonMs >= kStrandSummonWaitMs / 2)
         {
             if (pending && !r.routeReturn.count(pending->name) && !r.routeReturnResumeFromSummon.count(pending->name) &&
                 !r.reviveBring.count(pending->name))
+            {
                 r.farBringDue.insert(pending->name);
+                r.farBringUnreachable.insert(pending->name);
+            }
             for (const std::string& swimmer : stalledSwimmers)
+            {
                 r.farBringDue.insert(swimmer);
+                r.farBringUnreachable.insert(swimmer);
+            }
         }
         if (r.strandSwimWaitSpent && !failedSwimmers.empty())
         {
