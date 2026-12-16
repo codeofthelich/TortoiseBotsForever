@@ -60671,6 +60671,56 @@ static void TestStandPullFightBackTankWaitIsBounded()
     CHECK(!r.standHoldPartyAway && r.standHoldPartyAwayMs == 0);
 }
 
+// On a fight-back row, once the tank's pull handoff is confirmed, an ordinary pack with only the tank in combat
+// (members out of sight at the fight point or waiting behind) still sends the tank to the fight point as soon as the
+// party is placed or the 4 s tank wait expires.
+static void TestStandPullFightBackTankReturnsWhenOnlyTankInCombat()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Facts f = DmnEdgeFacts();
+
+    // Case 1: member still on the firing stand's side and out of combat; after 4 s expiry, the tank walks back immediately.
+    {
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, f) == "pullback 9");
+        Facts fight = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+        fight.leadInCombat = true;
+        fight.members[0].inCombat = true;
+        fight.members[1].inCombat = false;
+        // Before handoff completes, neither walk nor hold goes out.
+        Facts pulling = fight;
+        pulling.leadPullActive = true;
+        CHECK(Tick(r, pulling) == "walk Prist 393.3 324.0 8.2" + FightRange(plan));
+        CHECK(!StandTankHoldKeeps(r) && !r.standHoldPartyAway);
+
+        for (int i = 0; i < 3; ++i)
+        {
+            CHECK(Tick(r, fight).empty());
+            CHECK(!StandTankHoldKeeps(r));
+        }
+        CHECK(r.standHoldPartyAway && r.standHoldPartyAwayMs == 3000);
+        CHECK(CountEvents(r, "stand-pull-tank-wait-end") == 0);
+        CHECK(Tick(r, fight) == "walk Tanky 393.3 324.0 8.2" + FightRange(plan));
+        CHECK(StandTankHoldKeeps(r));
+        CHECK(CountEvents(r, "stand-pull-tank-wait-end") == 1);
+        CHECK(r.standHoldPartyAwayMs == kStandFightBackTankWaitMs);
+    }
+
+    // Case 2: party already placed at the fight point out of combat; after handoff, the tank walks back on the first tick.
+    {
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, f) == "pullback 9");
+        Facts fight = DmnEdgeFightFacts(kDmnTX, kDmnTY);
+        fight.leadInCombat = true;
+        fight.members[0].inCombat = true;
+        fight.members[1] = DmnMember("Prist", kDmnS2bX, kDmnS2bY);
+        fight.members[1].healer = true;
+        fight.members[1].inCombat = false;
+        CHECK(Tick(r, fight) == "walk Tanky 393.3 324.0 8.2" + FightRange(plan));
+        CHECK(StandTankHoldKeeps(r));
+    }
+}
+
 // StandLeashFightBack: true only for an armed leash anchored at a StandPullFightPoint of the current row; false on a plain
 // stand-pull row without the flag.
 static void TestStandLeashFightBackOnlyOnAFightBackRow()
@@ -88379,6 +88429,7 @@ int main()
     TestStandPullFightBackRetreatEndsWithThePull();
     TestStandPullFightBackTankWaitsWhilePartyStands();
     TestStandPullFightBackTankWaitIsBounded();
+    TestStandPullFightBackTankReturnsWhenOnlyTankInCombat();
     TestStandLeashFightBackOnlyOnAFightBackRow();
     TestStandPullFightBackHealerFreedWhenTheHoldIsReleased();
     TestStandPullFightBackHealerWalksForSightWhenTankIsThrownOffTheStand();

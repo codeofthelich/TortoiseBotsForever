@@ -18117,7 +18117,9 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     // before it ended leaves members on the firing stand, and walking the tank to the point now would split the party: the healer
     // and the damage dealers left behind, in the reach the flag moves the fight out of. The tank waits with them; once they are
     // placed (or walk off by themselves) the walk goes out as usual.
+    bool fightBackReady = false;
     if (anchor != st)
+    {
         if (const MemberFact* const behind = StandFightBackPartyAtStand(f, *st, *anchor))
         {
             if (!r.standHoldPartyAway)
@@ -18146,13 +18148,15 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
                 r.runEvents.push_back(event);
             }
         }
+        fightBackReady = true;
+    }
     // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
     // none to keep. By design: the stand leash's own reach rules hold the party, and the tank may roam this far (accepted leash design).
     // Maraudon 286: the hold point is the stand, or the meeting point in front of it against a pack with a keep-out row.
     // On a fight-back row the hold point is the row's fight point (the anchor).
     float hx = anchor->x, hy = anchor->y, hz = anchor->z;
     bool const meeting = StandHoldTargetPoint(r, f, *st, hx, hy, hz);
-    if (!joined && !meeting)
+    if (!joined && !meeting && !fightBackReady)
         return;
     r.standHoldKeeps = true;
     float const holdAway = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, hx, hy, hz);
