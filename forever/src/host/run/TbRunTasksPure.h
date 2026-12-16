@@ -821,6 +821,15 @@ inline std::string GossipNpcWhereText(std::string const& name, uint32_t entry, b
     return std::string(" A dead one: ") + where + respawn;
 }
 
+// Ownership check shared by BeginTask and Look for run tasks: a bot-led run binds followers to the lead bot,
+// whereas a player-led run leaves every bot commanded by the human and keeps accepted followers in `bound`.
+inline bool RunTaskBotOwned(bool playerLed, bool isLead, bool inAcceptedRoster, bool commanderMatches)
+{
+    if (!playerLed)
+        return isLead || commanderMatches;
+    return commanderMatches && (isLead || inAcceptedRoster);
+}
+
 // ---- the answers ----
 inline std::string NotFoundText(uint32_t entry)
 {

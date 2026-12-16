@@ -1177,6 +1177,14 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
     // walk and the act do not stop in it, as the policy's own step does.
     RunRec* const runRec = task.ownerKind == OwnerKind::Run ? Find(owner) : nullptr;
     bool const combatLetGo = runRec && DungeonRun::CombatLetGo(runRec->run);
+    auto runTaskOwns = [&](ObjectGuid botGuid)
+    {
+        bool const playerLed = runRec && !runRec->commander.IsEmpty();
+        ObjectGuid const expectedCommander = playerLed ? runRec->commander : owner;
+        bool const isLead = lead ? botGuid == lead->GetGUID() : botGuid == owner;
+        bool const inRoster = runRec && runRec->bound.count(botGuid) != 0;
+        return RunTaskBotOwned(playerLed, isLead, inRoster, h3::CommanderGuid(botGuid) == expectedCommander);
+    };
     Obs o;
     o.botAvailable = ai && bot->FindMap() && bot->IsAlive() && !bot->IsBeingTeleported() && !bot->IsInFlight();
     o.teleporting = bot && bot->IsAlive() && (!bot->IsInWorld() || bot->IsBeingTeleported());
@@ -1185,7 +1193,7 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
     {
         if (task.ownerKind == OwnerKind::Run)
         {
-            if (task.bot != owner && h3::CommanderGuid(task.bot) != owner)
+            if (!runTaskOwns(task.bot))
             {
                 Finish(owner, rt, task, false, RC::kCodeUnavailable, "The bot left the commanded party.", nowMs);
                 return true;
@@ -1430,8 +1438,16 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     bool const combatLetGo = runRec && DungeonRun::CombatLetGo(runRec->run);
     if (bot->IsInCombat() && !combatLetGo)
         return Refuse(RC::kCodeInCombat, NameOf(bot) + " is in combat.");
-    if (ownerKind == OwnerKind::Run && bot != lead && h3::CommanderGuid(bot->GetGUID()) != owner)
-        return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`).");
+    if (ownerKind == OwnerKind::Run)
+    {
+        bool const playerLed = runRec && !runRec->commander.IsEmpty();
+        ObjectGuid const expectedCommander = playerLed ? runRec->commander : owner;
+        bool const inRoster = runRec && runRec->bound.count(bot->GetGUID()) != 0;
+        if (!RunTaskBotOwned(playerLed, bot == lead, inRoster, h3::CommanderGuid(bot->GetGUID()) == expectedCommander))
+            return Refuse("not-bound", playerLed
+                ? NameOf(bot) + " is not in the run's commanded party."
+                : NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`).");
+    }
     if (isBuy || isQuest)
     {
         // Only the run's own quest row may be served: the vendor, item and NPC the order names are the row's, so a stray

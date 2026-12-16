@@ -1006,6 +1006,21 @@ static void TestBuyRewalkAndVendorPrice()
     CHECK(money.size() <= 255);
 }
 
+static void TestPlayerLedFollowerTaskOwnership()
+{
+    // Bot-led: tank lead is owned directly; follower needs commander == lead.
+    CHECK(tk::RunTaskBotOwned(false, true, false, false));
+    CHECK(tk::RunTaskBotOwned(false, false, false, true));
+    CHECK(!tk::RunTaskBotOwned(false, false, false, false));
+
+    // Player-led: tank and accepted followers keep human commander; unaccepted joiners or lost bindings are rejected.
+    CHECK(tk::RunTaskBotOwned(true, true, false, true));
+    CHECK(!tk::RunTaskBotOwned(true, true, false, false));
+    CHECK(tk::RunTaskBotOwned(true, false, true, true));
+    CHECK(!tk::RunTaskBotOwned(true, false, false, true));
+    CHECK(!tk::RunTaskBotOwned(true, false, true, false));
+}
+
 int main()
 {
     TestRunRitual();
@@ -1031,6 +1046,7 @@ int main()
     TestGossipAndCommanderP6();
     TestQuestGrammar();
     TestBuyRewalkAndVendorPrice();
+    TestPlayerLedFollowerTaskOwnership();
     std::printf("test_run_tasks: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

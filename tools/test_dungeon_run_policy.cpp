@@ -84729,6 +84729,25 @@ static void TestLootAheadRespectsPlayerLedSkipsAndNonKeyRows()
         ResetStep(r);
         CHECK(LootHandoverLater(r, loot1) == static_cast<std::size_t>(-1));
     }
+    // 4) Player-led loot-ahead selects a follower holding the round-robin turn (never the human player).
+    {
+        Run r = Start(&keyPlan);
+        r.playerLed = true;
+        Facts f = Party(100.0f);
+        PlayerFact human;
+        human.name = "LeaderPlayer";
+        f.players = {human};
+        f.members = {Mem("Tanky", 0), Mem("Healy", 4)};
+        CHECK(NoteLootAheadDeath(r, f, dead(902, 9956, 105.0f, 0.0f, 0.0f, 30)));
+        f.lootAheadRead = true;
+        f.lootAheadCarrier = "Tanky";
+        f.lootAheadTurn = "Healy";
+        f.rescueRead = true;
+        f.rescueReadX = 105.0f;
+        std::string order;
+        CHECK(LootAheadTick(r, f, order) && order == "loot " + GuidArg(902) + " Healy 11885");
+        CHECK(r.lootAhead.bot == "Healy");
+    }
 }
 
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
