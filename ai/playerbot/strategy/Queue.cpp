@@ -156,14 +156,17 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // A trigger or default request that merges proves its condition is
     // current even when it loses on relevance; it does not extend the
     // entry's ms expiry, which stays the original request's cap. An
-    // observation at the entry's own rank takes the fresh event with it and
-    // makes that rank this tick's, so a chain request below it keeps today's
-    // payload instead of an older one. A chain-owned entry keeps its own
-    // payload: a trigger or default request only lends through the branch above.
+    // observation at a trigger/default entry's own rank takes the fresh
+    // event with it and makes that rank this tick's, so a chain request below
+    // it keeps today's payload instead of an older one. Orders and totem
+    // reruns keep their own event even on a tie. A chain-owned entry
+    // keeps its own payload: a trigger or default request only lends through
+    // the branch above.
     if (OriginObservesWorld(action->getOrigin()))
     {
         basket->setLastSeenTick(action->getCreatedTick());
-        if (!IsChainOrigin(basket->getOrigin()) && action->getRelevance() >= basket->getRelevance())
+        if ((basket->getOrigin() == Origin::Trigger || basket->getOrigin() == Origin::Default) &&
+            action->getRelevance() >= basket->getRelevance())
         {
             basket->setEvent(action->getEvent());
             basket->setRankTick(action->getCreatedTick());

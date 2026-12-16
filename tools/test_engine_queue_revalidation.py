@@ -241,8 +241,10 @@ class SourceWiringTest(unittest.TestCase):
         push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         self.assertIn("basket->setLastSeenTick(action->getCreatedTick());", push)
         self.assertIn("OriginObservesWorld(action->getOrigin())", push)
-        # An observation at the entry's own rank also makes that rank this tick's, with its fresh event.
-        self.assertIn("if (!IsChainOrigin(basket->getOrigin()) && action->getRelevance() >= basket->getRelevance())", push)
+        # An observation at a trigger/default entry's own rank also makes that rank this tick's, with its fresh
+        # event; orders and totem reruns keep their own event on a tie.
+        self.assertNotIn("!IsChainOrigin(basket->getOrigin()) && action->getRelevance() >= basket->getRelevance()", push)
+        self.assertIn("if ((basket->getOrigin() == Origin::Trigger || basket->getOrigin() == Origin::Default) &&", push)
         self.assertIn("basket->setRankTick(action->getCreatedTick());", push)
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", push)
         self.assertNotIn("setCreatedTick", push)
@@ -390,8 +392,8 @@ class SimQueue:
                 basket.skip = False
             if origin in OBSERVES:
                 basket.last_seen = max(basket.last_seen, self.tick)
-                if basket.origin not in CHAINS and relevance >= basket.relevance:
-                    # an observation at the entry's own rank takes the fresh event with the rank
+                if basket.origin in (TRIGGER, DEFAULT) and relevance >= basket.relevance:
+                    # an equal-rank observation refreshes only trigger/default entries
                     basket.event, basket.rank_tick = event, self.tick
             return
         self.baskets.append(Basket(name, relevance, origin, self.tick, source,
@@ -1274,6 +1276,21 @@ class CarriedBasketTest(unittest.TestCase):
         self.assertEqual(sim.names(), ["escort command"])
         self.assertIn("reaction follow-up", sim.dropped)
         self.assertEqual(sim.pop().name, "escort command")
+
+    def test_automation_tie_keeps_ordered_events(self):
+        """An equal-relevance trigger/default refresh must not replace an order's or totem retry's event."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("totem drop", 20, TOTEM, event="totem drop")
+        sim.push("totem drop", 20, TRIGGER, source="automatic totem", event="auto totem")
+        basket = sim.baskets[0]
+        self.assertEqual((basket.event, basket.origin, basket.source), ("totem drop", TOTEM, None))
+        sim.push("staff strike", 30, COMMAND, event="order")
+        sim.push("staff strike", 30, TRIGGER, source="auto", event="auto")
+        self.assertEqual((sim.baskets[1].event, sim.baskets[1].origin), ("order", COMMAND))
+        sim.push("moonfire", 30, EXPLICIT, event="explicit")
+        sim.push("moonfire", 30, DEFAULT, event="default")
+        self.assertEqual((sim.baskets[2].event, sim.baskets[2].origin), ("explicit", EXPLICIT))
 
     def test_stale_default_is_replaced_by_the_fresh_one(self):
         """Case 9: defaults that are no longer offered do not accumulate."""
