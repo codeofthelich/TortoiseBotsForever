@@ -86374,6 +86374,45 @@ static void TestTemporaryDispatchHoldsPreserveSwimmerRetryOwnership()
     }
 }
 
+// When ArmReviveBring takes ownership of a queued swimmer (or any far-bring entry leaves farBringDue), stale
+// swimmer tags must be pruned so a subsequent ordinary dry far bring for that member is not dropped by swimGone.
+static void TestReviveBringPrunesSwimmerTags()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 300, 0, 0)};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    MemberFact mag = Mem("Bfmag", 128.0f);
+    mag.x = 128.0f;
+    mag.y = 4.0f;
+    mag.z = -55.9f;
+    mag.inWater = true;
+    f.members = {Mem("Tanky", 0.0f), mag};
+    f.maxMemberYd = 128.0f;
+    std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+
+    Run r = Start(&plan);
+    OrderRefused(r, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+
+    Facts dry = f;
+    dry.members[1].z = 0.0f;
+    dry.members[1].inWater = false;
+    ArmReviveBring(r, "Bfmag", dry.members[1]);
+    CHECK(r.farBringDue.empty() && r.farBringSwim.empty());
+
+    std::string order;
+    CHECK(!FarBringTick(r, dry, kTickMs, order) && order.empty());
+    CHECK(r.farBringSwim.empty());
+
+    // After the revive bring completes, a later ordinary far bring for the dry member dispatches normally.
+    r.reviveBring.clear();
+    r.waitFor.clear();
+    r.farBringDue.insert("Bfmag");
+    CHECK(FarBringTick(r, dry, kTickMs, order));
+    CHECK(order == "bring Bfmag");
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -86396,6 +86435,7 @@ int main()
     TestDamagingLiquidVetoBoundsRegroupInsteadOfLooping();
     TestStalledSwimmerWalksReachTeleportFallback();
     TestTemporaryDispatchHoldsPreserveSwimmerRetryOwnership();
+    TestReviveBringPrunesSwimmerTags();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();

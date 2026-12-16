@@ -36977,6 +36977,7 @@ inline void ArmReviveBring(Run& r, const std::string& name, const MemberFact& m)
     st.revivedMs = r.runMs;
     r.reviveBring[name] = st;
     r.farBringDue.erase(name);
+    r.farBringSwim.erase(name);
     r.farBringFell.erase(name);
     r.farBringUnreadMs.erase(name);
     r.farBringDeepMs.erase(name);
@@ -37941,6 +37942,8 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
 {
     for (auto it = r.farBringUnreachable.begin(); it != r.farBringUnreachable.end();)
         it = r.farBringDue.count(*it) ? std::next(it) : r.farBringUnreachable.erase(it);
+    for (auto it = r.farBringSwim.begin(); it != r.farBringSwim.end();)
+        it = r.farBringDue.count(*it) ? std::next(it) : r.farBringSwim.erase(it);
     for (auto it = r.farBringFell.begin(); it != r.farBringFell.end();)
         it = r.farBringDue.count(*it) ? std::next(it) : r.farBringFell.erase(it);
     for (auto it = r.farBringUnreadMs.begin(); it != r.farBringUnreadMs.end();)
@@ -37955,8 +37958,6 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     // A swimmer whose walk to the lead bot was refused, a member at the surface off the navmesh, is still brought at once.
     if (!f.reviveRouteReturn)
     {
-        for (auto it = r.farBringSwim.begin(); it != r.farBringSwim.end();)
-            it = r.farBringDue.count(*it) ? std::next(it) : r.farBringSwim.erase(it);
         for (auto it = r.farBringDue.begin(); it != r.farBringDue.end();)
             it = r.farBringSwim.count(*it) ? std::next(it) : r.farBringDue.erase(it);
         r.farBringFell.clear();
