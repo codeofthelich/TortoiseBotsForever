@@ -85,6 +85,10 @@ class Creation(unittest.TestCase):
         self.assertIn("if (CensusComposition())", body)
         self.assertIn('GetBoolDefault("TortoiseBots.Pool.CensusComposition", true)', REG)
         self.assertIn("TortoiseBots.Pool.CensusComposition = 1", CONF)
+        # The client pair filter is off unless the owner turns it on, in the code and in the template alike.
+        self.assertIn('GetBoolDefault("TortoiseBots.Pool.ClientPairs", false)', body)
+        self.assertIn("TortoiseBots.Pool.ClientPairs = 0", CONF)
+        self.assertIn("if (composition.race && clientPairs && !s.lineageJob)", body)
         self.assertIn("PickBotCharacterName(composition.race, composition.klass, gender)", body)
         # And the policy is the one the spec pins: the vanilla pairs, the races the test refuses.
         self.assertIn("RaceHuman = 1", POLICY)
@@ -483,6 +487,7 @@ class Behaviour(unittest.TestCase):
                     "forever/src/host/TbPoolAuth.h", "forever/src/host/TbCharStore.h", "forever/src/host/TbSqlNames.h", "forever/src/host/TbSqlNamesPure.h",
                     "forever/src/host/TbPoolNameHelpers.h",
                     "ai/playerbot/policy/world/PoolRegistryPolicy.h", "ai/playerbot/policy/world/PoolCompositionPolicy.h",
+                    "ai/playerbot/policy/world/PoolClientPairsPolicy.h",
                     "ai/playerbot/policy/world/PoolPurgePolicy.h",
                     "ai/playerbot/policy/world/PoolResetSafetyPolicy.h", "runtime/policy/infra/PoolResetPolicy.h"):
             (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -768,6 +773,20 @@ class ScheduleBehaviour(unittest.TestCase):
             exe = tmp_path / "test_pool_census_policy"
             subprocess.run([gxx, "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT),
                             str(ROOT / "forever/tools/test_pool_census_policy.cpp"), "-o", str(exe)],
+                           check=True, capture_output=True, text=True)
+            out = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("RESULT: PASS", out.stdout)
+
+    def test_the_client_pairs_test_passes(self):
+        """Only client pairs come out of the filter, census and lineage alike (test_pool_client_pairs_policy.cpp)."""
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("no g++")
+        with tempfile.TemporaryDirectory(prefix="pool-client-pairs-") as tmp:
+            exe = pathlib.Path(tmp) / "test_pool_client_pairs_policy"
+            subprocess.run([gxx, "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT),
+                            str(ROOT / "forever/tools/test_pool_client_pairs_policy.cpp"), "-o", str(exe)],
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(exe)], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

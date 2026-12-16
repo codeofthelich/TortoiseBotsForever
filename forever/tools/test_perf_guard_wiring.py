@@ -136,6 +136,26 @@ int main()
     }
     auto nested = Counters();
     assert(WorstField(nested.worst, nested.worstMs) == "engine/pathfind/-:90");
+
+    ResetCounters();
+    {
+        PassScope pass;
+        Work("pass", "run", "");
+        {
+            ScopedWork issue("pass", "run", "issue");
+            tick += 10;
+            {
+                ScopedWork tiles("pass", "run", "load-tiles");
+                assert(std::string(Snapshot(g_cell).detail) == "load-tiles");
+                tick += 5100;
+            }
+            assert(std::string(Snapshot(g_cell).detail) == "issue");
+            tick += 10;
+        }
+        assert(!Snapshot(g_cell).detail[0]);
+    }
+    auto run = Counters();
+    assert(WorstField(run.worst, run.worstMs) == "pass/run/load-tiles:5120");
 }
 """
         with tempfile.TemporaryDirectory() as tmp:
@@ -148,6 +168,31 @@ int main()
             subprocess.run(["g++", "-std=c++17", "-pthread", "-I", tmp, "-I", GUARD_CPP.parent.parent,
                             "-x", "c++", "-", "-o", binary], input=harness, text=True, check=True)
             subprocess.run([binary], cwd=tmp, check=True)
+
+    def test_run_details(self):
+        folder = GUARD_CPP.parent / "run"
+        run = read(folder / "TbRun.cpp")
+        facts = read(folder / "TbRunFacts.cpp")
+        orders = read(folder / "TbRunOrders.cpp")
+        for source, signature, details in (
+                (run, "void Update(uint32 diffMs)", "drain-notes tasks stop-drops release"),
+                (run, "void RetryPendingCc()", "clear-retries"),
+                (run, "void SyncBinding(", "sync-binding"),
+                (run, "void Observe(", "observe"),
+                (run, "void TickRun(", "tick capture-before policy capture-after stall-stand approach-stand los-search los-sight"),
+                (facts, "bool ReadFacts(", "facts"),
+                (facts, "void ReadParty(", "party"),
+                (facts, "void ReadLead(", "lead"),
+                (facts, "const& InstanceDoors(", "instance-doors"),
+                (facts, "void ReadStep(", "step"),
+                (facts, "void HopCandidates(", "hop-candidates hop-grid"),
+                (facts, "PathObs QueryPath(", "query-path"),
+                (facts, "std::vector<std::uint32_t> FormationMembers(", "formation-index formation-scan"),
+                (orders, "OrderAnswer Issue(RunRec&", "issue"),
+                (orders, "MoveCheck CheckLeadMove(", "load-tiles calc-path")):
+            with self.subTest(signature=signature):
+                marks = re.findall(r'perfguard::ScopedWork \w+\("pass", "run", "([^"]+)"\);', body(source, signature))
+                self.assertEqual(marks, details.split())
 
     def test_keys_read_and_shipped(self):
         cpp = read(GUARD_CPP)

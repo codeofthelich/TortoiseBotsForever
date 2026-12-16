@@ -263,8 +263,10 @@ bool AhBidAction::ExecuteCommand(Player* requester, std::string text, Unit* auct
     {
         static uint32 vendorPageOffset = 0;
         uint32 const offset = vendorPageOffset;
-        std::vector<tbhost::ah::AhListingView> page = tbhost::ah::QueryMarketByName(bot, auctioneer, "", offset);
-        vendorPageOffset = tbhost::ah_market::NextPageOffset(offset, page.empty());
+        uint32 totalBuckets = 0;
+        std::vector<tbhost::ah::AhListingView> page =
+            tbhost::ah::QueryMarketByName(bot, auctioneer, "", offset, &totalBuckets);
+        vendorPageOffset = tbhost::ah_market::NextPageOffset(offset, page.empty(), totalBuckets);
         if (page.empty() && offset > 0)
             page = tbhost::ah::QueryMarketByName(bot, auctioneer, "", 0);
 

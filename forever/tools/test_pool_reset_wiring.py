@@ -330,6 +330,7 @@ class Behaviour(unittest.TestCase):
                         "runtime/policy/gear/GearRefitPolicy.h",
                         "ai/playerbot/policy/world/PoolRegistryPolicy.h",
                         "ai/playerbot/policy/world/PoolCompositionPolicy.h",
+                        "ai/playerbot/policy/world/PoolClientPairsPolicy.h",
                         "ai/playerbot/policy/world/PoolPurgePolicy.h",
                         "ai/playerbot/policy/world/PoolResetSafetyPolicy.h",
                         "runtime/policy/infra/PoolResetPolicy.h"):
