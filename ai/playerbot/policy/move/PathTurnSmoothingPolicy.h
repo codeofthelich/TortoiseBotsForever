@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
-// Pure policy: round a sharp corner of a walking path into a small circular arc, the way a player's body turns while
-// moving forward instead of snapping to the new direction at a waypoint. The radius comes from the unit's movement
-// speed and MOVE_TURN_RATE (the core's 180 deg/s turn speed): a bot running at 7 yd/s turns with about a 2.2 yd
-// radius. Tangent lengths are capped to a share of the adjacent segments so neighbouring corners cannot overlap.
+// Pure policy: cut a walking path's corners the way a player does when changing direction while moving forward:
+// instead of reaching the waypoint and snapping to the new direction there, the turn is spread over the segments
+// before and after it. Each corner is replaced by two points on its own legs (Chaikin corner cutting): one a
+// fraction of the way back along the incoming leg, one the same fraction out along the outgoing leg. The segment
+// between them turns gradually while the bot advances, instead of rotating at the waypoint. Nearly straight
+// points (under about 2.6 degrees) and reversals are not cut — the caller keeps the original point there. The
+// caller still checks every cut point and segment on the navmesh and keeps the original corner when any leaves it.
 namespace ai
 {
     struct PathTurnPoint
@@ -17,80 +19,36 @@ namespace ai
         float z = 0.0f;
     };
 
-    struct PathTurnCorner
+    struct PathTurnCut
     {
-        bool rounded = false;
-        // S (on the incoming segment), the interior arc points, then E (on the outgoing segment). Empty when not rounded.
-        std::vector<PathTurnPoint> points;
+        bool cut = false;
+        // On the incoming segment (a fraction back from the corner), then on the outgoing segment. Empty when not cut.
+        PathTurnPoint incoming;
+        PathTurnPoint outgoing;
     };
 
-    inline PathTurnCorner RoundPathTurn(PathTurnPoint const& prev, PathTurnPoint const& corner, PathTurnPoint const& next,
-        float turnRadiusYd, float maxSegmentFraction = 0.4f, float minTurnRadians = 0.08f, float maxTurnRadians = 2.6f,
-        float maxArcStepRadians = 0.26f)
+    inline PathTurnCut ChaikinCornerCut(PathTurnPoint const& prev, PathTurnPoint const& corner, PathTurnPoint const& next,
+        float cutFraction = 0.25f)
     {
-        PathTurnCorner result;
+        PathTurnCut result;
         float const inX = corner.x - prev.x;
         float const inY = corner.y - prev.y;
         float const outX = next.x - corner.x;
         float const outY = next.y - corner.y;
         float const inLen = std::hypot(inX, inY);
         float const outLen = std::hypot(outX, outY);
-        if (inLen < 0.05f || outLen < 0.05f || turnRadiusYd <= 0.0f)
+        if (inLen < 0.05f || outLen < 0.05f || cutFraction <= 0.0f || cutFraction >= 0.5f)
             return result;
 
-        float const d1x = inX / inLen;
-        float const d1y = inY / inLen;
-        float const d2x = outX / outLen;
-        float const d2y = outY / outLen;
-        float const dot = std::clamp(d1x * d2x + d1y * d2y, -1.0f, 1.0f);
-        float const turnAngle = std::acos(dot);
-        if (turnAngle < minTurnRadians || turnAngle > maxTurnRadians)
-            return result;
-        float const cross = d1x * d2y - d1y * d2x;
-        if (std::fabs(cross) < 0.0001f)
+        float const dot = (inX * outX + inY * outY) / (inLen * outLen);
+        if (dot > 0.999f || dot < -0.87f)
             return result;
 
-        float const tanHalf = std::tan(turnAngle * 0.5f);
-        if (!(tanHalf > 0.0001f))
-            return result;
-        float const desired = turnRadiusYd * tanHalf;
-        float const maxTangent = maxSegmentFraction * std::min(inLen, outLen);
-        float const tangent = std::min(desired, maxTangent);
-        if (tangent < 0.12f)
-            return result;
-        float const radius = tangent / tanHalf;
-        if (!(radius > 0.05f))
-            return result;
-
-        PathTurnPoint start;
-        start.x = corner.x - d1x * tangent;
-        start.y = corner.y - d1y * tangent;
-        start.z = corner.z + (prev.z - corner.z) * (tangent / inLen);
-        PathTurnPoint end;
-        end.x = corner.x + d2x * tangent;
-        end.y = corner.y + d2y * tangent;
-        end.z = corner.z + (next.z - corner.z) * (tangent / outLen);
-
-        float const side = cross > 0.0f ? 1.0f : -1.0f;
-        float const centerX = start.x + side * (-d1y) * radius;
-        float const centerY = start.y + side * d1x * radius;
-        float const startAngle = std::atan2(start.y - centerY, start.x - centerX);
-        int const steps = std::clamp(static_cast<int>(std::ceil(turnAngle / maxArcStepRadians)), 2, 10);
-
-        result.points.reserve(static_cast<std::size_t>(steps) + 1);
-        result.points.push_back(start);
-        for (int step = 1; step < steps; ++step)
-        {
-            float const frac = static_cast<float>(step) / static_cast<float>(steps);
-            float const angle = startAngle + side * turnAngle * frac;
-            PathTurnPoint point;
-            point.x = centerX + std::cos(angle) * radius;
-            point.y = centerY + std::sin(angle) * radius;
-            point.z = start.z + (end.z - start.z) * frac;
-            result.points.push_back(point);
-        }
-        result.points.push_back(end);
-        result.rounded = true;
+        result.incoming = PathTurnPoint{ corner.x - inX * cutFraction, corner.y - inY * cutFraction,
+            corner.z + (prev.z - corner.z) * cutFraction };
+        result.outgoing = PathTurnPoint{ corner.x + outX * cutFraction, corner.y + outY * cutFraction,
+            corner.z + (next.z - corner.z) * cutFraction };
+        result.cut = true;
         return result;
     }
 }

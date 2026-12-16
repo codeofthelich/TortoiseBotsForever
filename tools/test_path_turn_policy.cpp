@@ -4,9 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 
-using ai::PathTurnCorner;
+using ai::ChaikinCornerCut;
+using ai::PathTurnCut;
 using ai::PathTurnPoint;
-using ai::RoundPathTurn;
 
 static void Check(bool ok, char const* what)
 {
@@ -21,62 +21,54 @@ int main()
 {
     int checks = 0;
 
-    // Straight path: no rounding.
-    {
-        PathTurnPoint a{0, 0, 0}, b{5, 0, 0}, c{10, 0, 0};
-        Check(!RoundPathTurn(a, b, c, 2.0f).rounded, "straight line does not round");
-        ++checks;
-    }
-
-    // 90-degree left turn, radius 2: tangent length ~2, arc stays inside the corner box and is ~2 yd from the centre.
+    // 90-degree left turn: the cut points sit a quarter of the way back along the incoming leg and out along the
+    // outgoing leg, so the direction change spreads across the segment between them instead of snapping at the corner.
     {
         PathTurnPoint a{0, 0, 0}, b{10, 0, 0}, c{10, 10, 0};
-        PathTurnCorner r = RoundPathTurn(a, b, c, 2.0f);
-        Check(r.rounded, "90-degree corner rounds");
-        Check(r.points.size() >= 4, "corner emits an arc");
-        Check(std::fabs(r.points.front().x - 8.0f) < 0.01f && std::fabs(r.points.front().y) < 0.01f, "start tangent on incoming leg");
-        Check(std::fabs(r.points.back().x - 10.0f) < 0.01f && std::fabs(r.points.back().y - 2.0f) < 0.01f, "end tangent on outgoing leg");
-        float const cx = 8.0f, cy = 2.0f;
-        for (PathTurnPoint const& p : r.points)
-            Check(std::fabs(std::hypot(p.x - cx, p.y - cy) - 2.0f) < 0.01f, "arc points lie on the turn circle");
+        PathTurnCut r = ChaikinCornerCut(a, b, c);
+        Check(r.cut, "90-degree corner is cut");
+        Check(std::fabs(r.incoming.x - 7.5f) < 0.01f && std::fabs(r.incoming.y) < 0.01f, "incoming point on the incoming leg");
+        Check(std::fabs(r.outgoing.x - 10.0f) < 0.01f && std::fabs(r.outgoing.y - 2.5f) < 0.01f, "outgoing point on the outgoing leg");
         ++checks;
     }
 
     // 90-degree right turn mirrors the left one.
     {
         PathTurnPoint a{0, 0, 0}, b{10, 0, 0}, c{10, -10, 0};
-        PathTurnCorner r = RoundPathTurn(a, b, c, 2.0f);
-        Check(r.rounded, "right turn rounds");
-        Check(std::fabs(r.points.front().x - 8.0f) < 0.01f && std::fabs(r.points.front().y) < 0.01f, "right start tangent");
-        Check(std::fabs(r.points.back().x - 10.0f) < 0.01f && std::fabs(r.points.back().y + 2.0f) < 0.01f, "right end tangent");
+        PathTurnCut r = ChaikinCornerCut(a, b, c);
+        Check(r.cut, "right turn is cut");
+        Check(std::fabs(r.incoming.x - 7.5f) < 0.01f && std::fabs(r.incoming.y) < 0.01f, "right incoming point");
+        Check(std::fabs(r.outgoing.x - 10.0f) < 0.01f && std::fabs(r.outgoing.y + 2.5f) < 0.01f, "right outgoing point");
         ++checks;
     }
 
-    // Short segments cap the tangent to 40% of each leg so adjacent corners cannot overlap.
+    // Short legs are cut by the same fraction, never more than half of either leg.
     {
         PathTurnPoint a{0, 0, 0}, b{1, 0, 0}, c{1, 1, 0};
-        PathTurnCorner r = RoundPathTurn(a, b, c, 2.0f);
-        Check(r.rounded, "short corner rounds");
-        Check(std::fabs(r.points.front().x - 0.6f) < 0.01f, "tangent capped at 40% of the short leg");
-        Check(std::fabs(r.points.front().y) < 0.01f && std::fabs(r.points.back().x - 1.0f) < 0.01f, "capped tangents stay on their legs");
+        PathTurnCut r = ChaikinCornerCut(a, b, c);
+        Check(r.cut, "short corner is cut");
+        Check(std::fabs(r.incoming.x - 0.75f) < 0.01f && std::fabs(r.incoming.y) < 0.01f, "short incoming point");
+        Check(std::fabs(r.outgoing.x - 1.0f) < 0.01f && std::fabs(r.outgoing.y - 0.25f) < 0.01f, "short outgoing point");
         ++checks;
     }
 
-    // Height follows the legs at the tangent points.
+    // Height follows the legs at the cut points.
     {
         PathTurnPoint a{0, 0, 0}, b{10, 0, 5}, c{10, 10, 5};
-        PathTurnCorner r = RoundPathTurn(a, b, c, 2.0f);
-        Check(r.rounded && std::fabs(r.points.front().z - 4.0f) < 0.01f && std::fabs(r.points.back().z - 5.0f) < 0.01f,
+        PathTurnCut r = ChaikinCornerCut(a, b, c);
+        Check(r.cut && std::fabs(r.incoming.z - 3.75f) < 0.01f && std::fabs(r.outgoing.z - 5.0f) < 0.01f,
             "z interpolates along the adjacent legs");
         ++checks;
     }
 
-    // Near-straight and reversal corners are left alone.
+    // Nearly straight points and reversals are left alone; degenerate legs never cut.
     {
         PathTurnPoint a{0, 0, 0}, b{10, 0, 0}, c{20, 0.1f, 0};
-        Check(!RoundPathTurn(a, b, c, 2.0f).rounded, "nearly straight corner stays as is");
+        Check(!ChaikinCornerCut(a, b, c).cut, "nearly straight corner stays as is");
         PathTurnPoint back{0, 0, 0};
-        Check(!RoundPathTurn(a, b, back, 2.0f).rounded, "reversal stays as is");
+        Check(!ChaikinCornerCut(a, b, back).cut, "reversal stays as is");
+        PathTurnPoint same{0, 0, 0};
+        Check(!ChaikinCornerCut(same, b, c).cut, "degenerate incoming leg never cuts");
         ++checks;
     }
 
