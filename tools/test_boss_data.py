@@ -954,16 +954,10 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 403)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
-
-
-        self.assertEqual(len(doc["bosses"]), 403)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
-
-
-        self.assertEqual(len(doc["bosses"]), 403)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
+        # 407 bosses and 1463 abilities: Krol'dok Stronghold adds 6 bosses and 7 abilities,
+        # The Hall of Thanes adds 4 bosses and 10.
+        self.assertEqual(len(doc["bosses"]), 407)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1463)
 
     def test_committed_anchored_timers(self):
         rows = boss_data.read_rows(boss_data.DEFAULT_CSV)
@@ -1382,8 +1376,10 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names, extra_maps=TRASH_MAPS)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 403)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1453)
+        # 407 bosses and 1463 abilities: Krol'dok Stronghold adds 6 bosses and 7 abilities,
+        # The Hall of Thanes adds 4 bosses and 10.
+        self.assertEqual(len(doc["bosses"]), 407)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1463)
 
 
     def test_every_panel_name_is_present(self):
@@ -2433,6 +2429,10 @@ EXPECTED_SOURCE_PROBLEMS = {
     ("ability-missing", 1282394): "Krol'dok Mugg Set of Mauls, a Forever core spell",
     ("ability-missing", 1282397): "Krol'dok Mugg Crushing Slam, a Forever core spell",
     ("ability-missing", 1284435): "Krol'dok Mugg Enrage, a Forever core spell",
+    # The Hall of Thanes' two Forever custom spells: no spell_template row in
+    # the Turtle V2 fixture DB the check reads, so their rows cannot resolve.
+    ("ability-missing", 1292602): "Forever custom Anvilmar's Curse, not in the Turtle V2 fixture DB",
+    ("ability-missing", 1293228): "Forever custom Combust, not in the Turtle V2 fixture DB",
 }
 
 
@@ -6726,8 +6726,11 @@ class KarrzTrashImportTest(unittest.TestCase):
                                 for e in kept), (m, b, sp))
         self.assertEqual(24, len(rows))
 
-    # Trash creatures that carry an older hand-authored ai_boss_tactic row: no boss, so no boss entry needed.
-    OLDER_TRASH_WITH_ROWS = {(43, 5761)}  # Deviate Shambler (Wild Regeneration kick)
+    # Trash creatures that carry a hand-authored ai_boss_tactic row: no boss, so no boss entry needed.
+    OLDER_TRASH_WITH_ROWS = {
+        (43, 5761),    # Deviate Shambler (Wild Regeneration kick)
+        (3065, 263438),  # Dark Iron Summoner (Magmatus's kill-first and Fireball/Summon interrupts)
+    }
 
     def test_every_tactic_boss_is_a_dungeon_plan_boss_entry(self):
         # The warrior gap closer, the paladin and warlock boss checks and the heal target read DungeonPlanTable::

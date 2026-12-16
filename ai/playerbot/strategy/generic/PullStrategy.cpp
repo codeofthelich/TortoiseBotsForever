@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/CastCancelLog.h"
 #include "playerbot/strategy/PassiveMultiplier.h"
 #include "../../runtime/BotManager.h"
 #include "../../runtime/PlayerbotAIStorage.h"
@@ -322,6 +323,23 @@ float PullStrategy::GetRangedOpeningRange() const
     else
         range = (pullActionName == "shoot") ? ai->GetRange("shoot") : ai->GetRange("spell");
     return range > 0.0f ? range : 0.0f;
+}
+
+void PullStrategy::CancelStationaryPull()
+{
+    // The core fires an armed auto-repeat shot from the spell's own target, not from the AI's pull target: clearing the pull
+    // alone would let the arrow fly (or keep a wand on the walker) after the run withdrew the pull. Only the shot this pull
+    // opened on this target is dropped; a cast of the bot's own is left alone.
+    Player* bot = ai->GetBot();
+    Unit* target = GetTarget();
+    if (bot && target && HasPullActionCast())
+        if (Spell* shot = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
+            if (shot->m_targets.GetUnitTargetGUID() == target->GetGUID())
+            {
+                ai::LogCastCancel(ai, "stand pull withdrawn", CURRENT_AUTOREPEAT_SPELL);
+                bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
+            }
+    SetTarget(nullptr);
 }
 
 bool PullStrategy::StationaryShotBlocked(Unit* target) const
