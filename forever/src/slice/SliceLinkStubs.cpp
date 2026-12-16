@@ -113,7 +113,7 @@ bool TauntTargetHeldByOtherTank(Player* bot, Unit* target)
     in.victimIsPlayer = victimPlayer != nullptr;
     in.victimIsSelf = victimPlayer == bot;
     in.victimIsTank = victimPlayer && PlayerbotAI::IsTank(victimPlayer);
-    in.petHoldsMob = PlayerbotAI::PetHoldsMobForTank(bot, target);
+    in.petHoldsMob = PlayerbotAI::UpdatePetHoldForTank(bot, target);
     return TauntStandsDownForTank(in);
 }
 

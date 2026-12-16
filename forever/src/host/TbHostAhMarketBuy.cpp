@@ -183,8 +183,9 @@ void RunBuyStep()
     }
 
     std::uint32_t const offset = Cycle().pageOffset;
-    std::vector<ah::AhListingView> const page = ah::QueryMarketByName(buyer, auctioneer, "", offset);
-    Cycle().pageOffset = NextPageOffset(offset, page.empty());
+    std::uint32_t totalBuckets = 0;
+    std::vector<ah::AhListingView> const page = ah::QueryMarketByName(buyer, auctioneer, "", offset, &totalBuckets);
+    Cycle().pageOffset = NextPageOffset(offset, page.empty(), totalBuckets);
     std::vector<PageItem> const items = GroupPage(page);
 
     std::uint32_t const maxOperations = std::clamp<std::uint32_t>(sPlayerbotAIConfig.ahMarketMaxOperations, 1, 256);
