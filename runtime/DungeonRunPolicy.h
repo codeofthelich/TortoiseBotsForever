@@ -30741,6 +30741,9 @@ inline void StealthBaitClockTick(Run& r, const Facts& f, std::uint32_t dt)
     }
     if (r.baitArrivedMs == 0 || StealthBaitOwnEngaged(f))
         return;
+    // The tick the own formation is read dead ends the bait in FightStep: the wait is the time up to the death, not past it.
+    if (!f.standPullOwnRead.empty() && f.standPullOwnAlive.empty())
+        return;
     r.baitWaitMs += dt;
 }
 
