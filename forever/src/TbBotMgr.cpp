@@ -2528,7 +2528,7 @@ void BotMgr::Update(uint32 diff)
         if (orderOwnsBot)
         {
             if (tbhost::errands::HasActiveErrand(me))
-                tbhost::errands::ClearBotCapitalErrands(guid);
+                tbhost::errands::CancelBotCapitalErrands(guid);
             if (tbhost::ah_market::HasActiveErrand(me))
                 tbhost::ah_market::ClearBotAhMarket(guid);
             if (tbhost::guild_mail::HasActiveErrand(me))

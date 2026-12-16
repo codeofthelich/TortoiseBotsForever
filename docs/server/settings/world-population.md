@@ -488,7 +488,7 @@ These switch the host-side life of free bots. `.reload config` re-reads them.
 | `TortoiseBots.World.QuestGroupOffer.BotCooldownMin` | `10` | After one bot's offer, how long before that bot offers again (1-120). |
 | `TortoiseBots.World.QuestGroupOffer.InviteExpireSec` | `60` | How long an unaccepted invite stands before it is taken down and counts as declined for the rest of the session (20-120). |
 | `TortoiseBots.World.QuestGroupOffer.MaxMinutes` | `30` | The longest a quest buddy stays in the player's group (5-120), then it leaves and returns to the pool. |
-| `TortoiseBots.World.CapitalErrands` | `1` | Bank, mailbox, trainer and auction errands, bot duels, and the fallback purchase of riding and a mount at 40/60 when the grant switch is off. |
+| `TortoiseBots.World.CapitalErrands` | `1` | Bank, mailbox, trainer and auction errands, and the fallback purchase of riding and a mount at 40/60 when the grant switch is off. |
 | `TortoiseBots.World.DuelPercent` | `25` | Percentage of free bots that take part in bot-vs-bot duels anywhere dueling is allowed (global, independent of `CapitalErrands`): both the challenger and the target must be selected (each bot keeps one roll for its session). `0` disables bot-vs-bot duels, `100` lets every eligible bot duel; a real player may still challenge any bot. Clamped to 0-100, applied on reload. |
 | `TortoiseBots.World.Guilds` | `1` | Guild invites in both directions, charter signing by every bot that is not the player's own alt, the guild tabard, the `AiPlayerbot.GuildMaxBotLimit` line and the owner's guild whispers. |
 | `TortoiseBots.World.GuildAcceptPlayers` | `0` | A guildless player's whisper asks a bot-run guild for an invite; off by default, needs `Guilds = 1`. |

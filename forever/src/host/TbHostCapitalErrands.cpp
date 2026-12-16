@@ -880,6 +880,9 @@ void TickBotDuel(Player* bot)
 {
     if (!bot || !bot->IsInWorld() || !bot->FindMap() || bot->IsBeingTeleported())
         return;
+    // The open-order guard the scan had inside TickCapitalErrands: a bot with an open guild order does not initiate a duel.
+    if (tbhost::guild_orders::HasOpenOrder(bot->GetGUID().GetCounter()))
+        return;
     if (!bot->duel)
         ScanForBotDuel(bot, States()[bot->GetGUID()], GameTime::GetGameTimeMS());
 }
@@ -895,6 +898,19 @@ void TickDuelResponse(Player* bot)
 void ClearBotCapitalErrands(ObjectGuid const& botGuid)
 {
     States().erase(botGuid);
+}
+
+void CancelBotCapitalErrands(ObjectGuid const& botGuid)
+{
+    auto const itr = States().find(botGuid);
+    if (itr == States().end())
+        return;
+
+    uint8_t const duelRoll = itr->second.duelRoll;
+    bool const duelRollSet = itr->second.duelRollSet;
+    itr->second = BotErrandState{};
+    itr->second.duelRoll = duelRoll;
+    itr->second.duelRollSet = duelRollSet;
 }
 
 } // namespace errands
