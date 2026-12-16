@@ -120,6 +120,24 @@ def header_counts(path, name):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+def blackmaw_exit_clearance(steps):
+    """Check every row, including recovery anchors, against map 2974 exit spawn 37."""
+    center = (3374.33, 3829.27, 306.61)
+    edge = 4.0 + 1.5  # sphere 327 plus DEFAULT_PLAYER_COMBAT_REACH
+    distance = 4.0 + 0.389  # RaidFollowDistance plus DEFAULT_PLAYER_BOUNDING_RADIUS
+    for key, row in sorted(steps.items()):
+        x, y, z = row['x'], row['y'], row['z']
+        yield math.dist((x, y, z), center) - edge, key, 'stand'
+        for facing in (4.788, 0.0):
+            # RaidFollowWedgeAngle for any party size through five, including a lone follower.
+            for count in range(1, 5):
+                for slot in range(count):
+                    t = slot / (count - 1) - 0.5 if count > 1 else 0.0
+                    angle = facing + math.pi + math.radians(150) * t
+                    spot = x + distance * math.cos(angle), y + distance * math.sin(angle), z
+                    yield math.dist(spot, center) - edge, key, f'facing {facing}, slot {slot}/{count}'
+
+
 def check_blackmaw(plan, steps, units, spawns, paths):
     """Match the encounter gates and both independent walking surfaces on map 2974."""
     route = [steps[key] for key in sorted(steps)]
@@ -135,8 +153,12 @@ def check_blackmaw(plan, steps, units, spawns, paths):
     problems = []
     if len(spawns) != 314 or paths or sum(map(len, P.read_objects(2974).values())) != 52:
         problems.append('expected the stationary live placement after patrol removal')
-    if math.dist(xyz(route[0]), (3375.09, 3822.24, 306.979)) > 1:
-        problems.append('wrong entrance')
+    if (route[0]['kind'] != 'move' or xyz(route[0]) != xyz(route[1])
+            or xyz(route[0]) != (3372.760, 3810.514, 308.379)):
+        problems.append('start on the first Impaan stand, clear of the entrance portal')
+    for gap, key, spot in blackmaw_exit_clearance(steps):
+        if not gap > 6.0:
+            problems.append(f'{key} {spot} has {gap:.3f} yd clearance from exit spawn 37, need > 6')
     if any(r['kind'] not in ('move', 'pull', 'boss', 'hold', 'portal') for r in route):
         problems.append('unexpected movement or interaction')
     if any(s['flags'] != 262144 for s in route if s['kind'] == 'boss'):
@@ -270,6 +292,8 @@ def check(path, map_id):
     name = plan['plan']
     steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
     units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    if name == 'blackmaw_hold':
+        steps, units = final_plan(name)
     legs = sorted(int(l['leg']) for l in T['ai_dungeon_leg'][1])
 
     for (t, c), w in WIDTH.items():
@@ -919,7 +943,9 @@ def write_tsv(files, path, with_legs):
                     out.write('\t'.join(['L', name, str(l['leg']), l['name']]) + '\n')
             else:
                 out.write('\t'.join(['P', name, str(plan['map'])]) + '\n')
-            for s in sorted(T['ai_dungeon_step'][1], key=lambda s: (int(s['leg']), int(s['seq']))):
+            # Feed the loader and start resolver the same Blackmaw rows checked for clearance.
+            steps = final_plan(name)[0].values() if name == 'blackmaw_hold' else T['ai_dungeon_step'][1]
+            for s in sorted(steps, key=lambda s: (int(s['leg']), int(s['seq']))):
                 out.write('\t'.join(['S', name, str(s['leg']), str(s['seq']), s['kind'], str(s['entry']),
                                      f"{float(s['x']):.3f}", f"{float(s['y']):.3f}", f"{float(s['z']):.3f}",
                                      f"{float(s['radius']):.3f}", str(s['item']), str(s['param']), str(s['flags']),
