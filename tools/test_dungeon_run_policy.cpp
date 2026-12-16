@@ -61675,6 +61675,8 @@ static void TestStandPullFightBackRecoveryReplayStopsAtFightPoint()
     Facts up = makeFacts(kDmnS2bX, kDmnS2bY + 30.0f, kDmnS2bZ);
     CHECK(Tick(r, up).empty());
     CHECK(r.walkBack && r.walkBackIdx == 1 && r.standArrivalOwed && r.standFightBackStandStep == 3);
+    // The tick that starts the walk back only starts it ("regrouped"); the stand read (StandReplayReadGate) is asked on the next.
+    CHECK(Tick(r, up).empty());
     CHECK(r.rescueScanWanted && r.rescueScanX == kDmnS2bX);
 
     // Clear read at the fight point: WalkBack walks to S2b with the fight-back stay range.
@@ -61740,6 +61742,11 @@ static void TestStandPullFightBackRecoveryReplayStopsAtFightPoint()
     CHECK(Tick(r, clearStand) == "move 393.3 320.0 9.9" + range);
     CHECK(r.standFightBackStandStep == static_cast<std::size_t>(-1));
     Facts atT = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    // The pull's way back is the anchor (the fight point): its path is read before the pull counts (CheckAnchor), so the
+    // glue's answer is supplied here as any pull's test does.
+    atT.anchorPathRead = true;
+    atT.anchorReachable = true;
+    atT.anchorPathYd = 5.0f;
     CHECK(Tick(r, atT) == "pullback 9");
 
     // Case 2: StandArrivalGate also rejects arrival on the firing stand's side and sends WithStayRange to S2b.
@@ -61789,12 +61796,12 @@ static void TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry()
     after.leadY = kDmnS2bY;
     after.leadZ = kDmnS2bZ;
     after.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
-    Tick(r, after);
+    // The tick that sees the fight over is the one that sends the tank back to the firing stand (the resend is held after it).
+    CHECK(Tick(r, after) == "move 393.3 320.0 9.9" + FightRange(plan));
     CHECK(!StandFightBackRetreatLive(r, r.step, token1));
     CHECK(StandFightBackRetreatToken(r) == 0);
 
     // Same-step retry (pull #2): arms a fresh pull generation token2; token1 remains expired even during pull #2.
-    CHECK(Tick(r, after) == "move 393.3 320.0 9.9" + FightRange(plan));
     CHECK(Tick(r, f) == "pullback 9");
     std::uint32_t const token2 = StandFightBackRetreatToken(r);
     CHECK(token2 != 0 && token2 != token1);
