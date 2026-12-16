@@ -222,6 +222,19 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         pause = body(POLICY, "inline std::string StandPullPathNeverClearLine(", "\n}\n")
         self.assertIn("Num(pathClearYd)", pause)
 
+    def test_stealth_bait_flag_and_wiring(self):
+        plan_policy = (ROOT / "ai/playerbot/DungeonPlanPolicy.h").read_text()
+        self.assertIn("constexpr std::uint32_t kPlanFlagStealthBait = 268435456;", plan_policy)
+        self.assertIn("268435456 kPlanFlagStealthBait", plan_policy)
+        mirror = (ROOT / "forever/tools/test_plan_rows_forever.py").read_text()
+        self.assertIn("STEALTH_BAIT_FLAG = 268435456", mirror)
+        for field in ("baitStep", "baitArrivedMs", "baitWaitMs"):
+            self.assertIn(field, POLICY)
+        step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
+        for field in ("baitStep", "baitArrivedMs", "baitWaitMs"):
+            self.assertIn(field, step_reset)
+        self.assertIn("StealthBaitTick(", POLICY)
+
 
 if __name__ == "__main__":
     unittest.main()

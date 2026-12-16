@@ -88600,6 +88600,445 @@ static void TestQuestNoMoneyPausesWithText()
     CHECK(r.note.find("Rnwar carries 340 copper") != std::string::npos);
 }
 
+static DungeonPlan DmwStealthBaitPlan(std::uint32_t flags = ai::kPlanFlagStandPull | ai::kPlanFlagStealthBait,
+    std::uint32_t timeoutS = 300)
+{
+    DungeonPlan plan;
+    plan.name = "dire_maul_west";
+    PlanStep stand = Step(PlanStepKind::Move, -50.0f, 470.0f, -3.0f);
+    stand.leg = 0;
+    stand.seq = 72;
+    PlanStep pull = PullStep(-70.5f, {11473}, flags);
+    pull.leg = 0;
+    pull.seq = 73;
+    pull.y = 463.0f;
+    pull.z = -4.4f;
+    pull.radius = 5.5f;
+    pull.timeoutS = timeoutS;
+    ai::NormalizePlanStep(pull);
+    PlanStep next = Step(PlanStepKind::Move, -80.0f, 460.0f, -4.4f);
+    next.leg = 0;
+    next.seq = 74;
+    plan.steps = {stand, pull, next};
+    return plan;
+}
+
+static Facts DmwStealthBaitFacts(float leadX = -50.0f, float leadY = 470.0f, float leadZ = -3.0f, float nearestOwnYd = 60.0f)
+{
+    Facts f = Party(leadX);
+    f.leadY = leadY;
+    f.leadZ = leadZ;
+    f.leadAlive = true;
+    f.seen = true;
+    f.engagedRead = true;
+    f.pullStand = true;
+    f.leadShotYd = 30.0f;
+    f.standPullOwnRead = {20300213};
+    f.standPullOwnAlive = {20300213};
+    f.standPullOwnStealthed = {20300213};
+    f.standPullOwnNearestYd = nearestOwnYd;
+    f.members = {MemberAt("Healer", leadX, leadY, leadZ, 1.0f), MemberAt("Dps", leadX, leadY, leadZ, 1.0f)};
+    return f;
+}
+
+// Case 3.1: DMW row (0,73) point B -70.5 463.0 -4.4, own formation 20300213 stealthed 60 yd along the lane, party at
+// stand C -50 470 -3: walks to B (no pull order, no pass), waits, Spectre enters combat at t=40 s -> fight -> dead -> done.
+static void TestStealthBaitWalksAndKillsOwnFormation()
+{
+    DungeonPlan plan = DmwStealthBaitPlan();
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts();
+    std::string const moveOrder = Tick(r, f);
+    CHECK(moveOrder == "move -70.5 463.0 -4.4");
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(!r.stealthPassed.count(1));
+    CHECK(r.baitStep == 1 && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+
+    // Arrive at B: hold out of combat with no pull order.
+    f.leadX = -70.5f;
+    f.leadY = 463.0f;
+    f.leadZ = -4.4f;
+    for (MemberFact& m : f.members)
+    {
+        m.x = f.leadX;
+        m.y = f.leadY;
+        m.z = f.leadZ;
+    }
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1 && r.baitArrivedMs != 0 && r.baitWaitMs == 0);
+    for (int s = 1; s <= 40; ++s)
+    {
+        std::string const o = Tick(r, f);
+        CHECK(o.compare(0, 4, "pull") != 0);
+        CHECK(r.state == State::Running && r.step == 1 && !r.stealthPassed.count(1));
+    }
+    CHECK(r.baitWaitMs == 40000);
+
+    // At t=40 s after arrival, the Spectre walks into the party, de-stealthes and enters combat with the tank.
+    UnitFact spectre = PatrolUnit(20300213, 11473, 4.0f, 20300213);
+    spectre.x = -70.5f;
+    spectre.y = 463.0f;
+    spectre.z = -4.4f;
+    spectre.engaged = true;
+    spectre.hitsParty = true;
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.standPullOwnStealthed.clear();
+    f.standPullOwnNearestYd = 2.0f;
+    f.units = {spectre};
+    f.engagedUnits = {spectre};
+    f.partyAttackers = {spectre};
+    f.partyAttackers[0].hitting = true;
+    f.partyAttackers[0].victimBot = "Tanky";
+    for (int i = 0; i < 5; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.baitWaitMs == 40000);
+    }
+
+    // Spectre dies: standPullOwnAlive reads it dead, row finishes with the came-in note.
+    f.anyInCombat = false;
+    f.leadInCombat = false;
+    f.units.clear();
+    f.engagedUnits.clear();
+    f.partyAttackers.clear();
+    f.standPullOwnAlive.clear();
+    f.standPullOwnNearestYd = -1.0f;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 2);
+    CHECK(!r.stealthPassed.count(1));
+    CHECK(Has(r.note, "stealth bait:"));
+    CHECK(Has(r.note, GuidArg(20300213)));
+    CHECK(Has(r.note, "came in after 40 s and died"));
+    CHECK(r.baitStep == static_cast<std::size_t>(-1) && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+}
+
+// Case 3.2 & StallGuards: Spectre never comes -> passes at timeout_s (no pause), stall guard not tripped at 120/180/300 s.
+static void TestStealthBaitTimeoutPassesWithoutPauseOrStallGuard()
+{
+    DungeonPlan plan = DmwStealthBaitPlan(ai::kPlanFlagStandPull | ai::kPlanFlagStealthBait, 300);
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts(-50.0f, 470.0f, -3.0f, 42.5f);
+    f.stallGuards = true;
+    CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+    f.leadX = -70.5f;
+    f.leadY = 463.0f;
+    f.leadZ = -4.4f;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.baitArrivedMs != 0);
+    for (int s = 1; s < 300; ++s)
+    {
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        if (s == 120 || s == 180)
+            CHECK(r.state == State::Running && r.step == 1);
+    }
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 2);
+    CHECK(r.stealthPassed.count(1) && !r.notCleared.count(1));
+    CHECK(Has(r.note, "stealth bait:"));
+    CHECK(Has(r.note, GuidArg(20300213)));
+    CHECK(Has(r.note, "did not come within 300 s"));
+    CHECK(Has(r.note, "nearest own body 42.5 yd from the point"));
+
+    // 600 s ceiling with stallGuards, driftArmed and a joiner skirmish: never trips stall/idle/drift before timeout_s.
+    DungeonPlan longPlan = DmwStealthBaitPlan(ai::kPlanFlagStandPull | ai::kPlanFlagStealthBait, 600);
+    Run lr = Start(&longPlan, 1);
+    Facts lf = DmwStealthBaitFacts(-50.0f, 470.0f, -3.0f, 95.0f);
+    lf.stallGuards = true;
+    lf.returnWalkBackTries = 2;
+    lf.returnWalkBackYd = 10.0f;
+    lf.returnWalkBackIdleMs = 30000;
+    lr.driftArmed = true;
+    CHECK(Tick(lr, lf) == "move -70.5 463.0 -4.4");
+    lf.leadX = -70.5f;
+    lf.leadY = 463.0f;
+    lf.leadZ = -4.4f;
+    CHECK(Tick(lr, lf).empty());
+    for (int s = 1; s < 600; ++s)
+    {
+        Tick(lr, lf);
+        CHECK(lr.state == State::Running && lr.step == 1);
+    }
+    Tick(lr, lf);
+    CHECK(lr.state == State::Running && lr.step == 2 && lr.stealthPassed.count(1));
+    CHECK(Has(lr.note, "did not come within 600 s"));
+    CHECK(Has(lr.note, "nearest own body 95.0 yd from the point"));
+}
+
+// Case 3.3 & Section 2: joiner Apparition 11471 aggroes at t=20 s -> fought as joiner, clock keeps running (not reset),
+// hold resumes after; and a joiner fight active at timeout waits for combat to end before passing.
+static void TestStealthBaitJoinerFightKeepsClockRunning()
+{
+    DungeonPlan plan = DmwStealthBaitPlan(ai::kPlanFlagStandPull | ai::kPlanFlagStealthBait, 300);
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts(-50.0f, 470.0f, -3.0f, 55.0f);
+    CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+    f.leadX = -70.5f;
+    f.leadY = 463.0f;
+    f.leadZ = -4.4f;
+    CHECK(Tick(r, f).empty());
+    for (int s = 0; s < 20; ++s)
+        Tick(r, f);
+    CHECK(r.baitWaitMs == 20000);
+
+    // Group 13's Apparition 11471 (20300058) aggroes for 10 s: Spectre 20300213 stays stealthed.
+    UnitFact app = PatrolUnit(20300058, 11471, 5.0f, 20300058);
+    app.x = -70.5f;
+    app.y = 463.0f;
+    app.z = -4.4f;
+    app.engaged = true;
+    app.hitsParty = true;
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedUnits = {app};
+    f.partyAttackers = {app};
+    f.partyAttackers[0].hitting = true;
+    f.partyAttackers[0].victimBot = "Tanky";
+    for (int s = 0; s < 10; ++s)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+    CHECK(r.baitWaitMs == 30000);
+
+    // Joiner dies, hold resumes with clock unreset, never trips PullRoundStalled after 180 s.
+    f.anyInCombat = false;
+    f.leadInCombat = false;
+    f.engagedUnits.clear();
+    f.partyAttackers.clear();
+    for (int s = 30; s < 295; ++s)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+    CHECK(r.baitWaitMs == 295000);
+
+    // Another joiner attacks at t=295 s and stays in combat past t=300 s: never passes mid-fight.
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedUnits = {app};
+    f.partyAttackers = {app};
+    for (int s = 295; s < 305; ++s)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1 && !r.stealthPassed.count(1));
+    }
+    // Fight ends at t=305 s: passes now.
+    f.anyInCombat = false;
+    f.leadInCombat = false;
+    f.engagedUnits.clear();
+    f.partyAttackers.clear();
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 2 && r.stealthPassed.count(1));
+}
+
+// Case 3.4 & Section 1: unflagged row keeps StandPullStealthedPass unchanged; boss rows unchanged; already-dead pack done at once.
+static void TestStealthBaitControlsAndAlreadyDead()
+{
+    DungeonPlan plain = DmwStealthBaitPlan(ai::kPlanFlagStandPull, 300);
+    Run pr = Start(&plain, 1);
+    Facts pf = DmwStealthBaitFacts();
+    CHECK(Tick(pr, pf).empty());
+    CHECK(pr.state == State::Running && pr.step == 2 && pr.stealthPassed.count(1));
+    CHECK(Has(pr.note, "walked through a stealthed pack"));
+    CHECK(pr.baitStep == static_cast<std::size_t>(-1));
+
+    // Case 3.6: own formation already dead at row start -> done at once (today's path).
+    DungeonPlan baitPlan = DmwStealthBaitPlan();
+    Run dr = Start(&baitPlan, 1);
+    Facts df = DmwStealthBaitFacts();
+    df.standPullOwnAlive.clear();
+    df.standPullOwnStealthed.clear();
+    df.standPullOwnNearestYd = -1.0f;
+    CHECK(Tick(dr, df).empty());
+    CHECK(dr.state == State::Running && dr.step == 2 && !dr.stealthPassed.count(1));
+    CHECK(Has(dr.note, "pack cleared"));
+}
+
+// Case 3.7: wipe during the bait fight -> wipe return goes to the row's stand, clears bait state, re-enters with fresh clock.
+static void TestStealthBaitWipeResetsStateAndReturnsToStand()
+{
+    DungeonPlan plan = DmwStealthBaitPlan();
+    Run r = Start(&plan, 1);
+    r.checkpoint = 0;
+    r.checkpointValid = true;
+    r.reachedMoves.insert(0);
+    Facts f = DmwStealthBaitFacts();
+    CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+    f.leadX = -70.5f;
+    f.leadY = 463.0f;
+    f.leadZ = -4.4f;
+    CHECK(Tick(r, f).empty());
+    for (int s = 0; s < 40; ++s)
+        Tick(r, f);
+    CHECK(r.baitWaitMs == 40000);
+
+    // Spectre comes in and wipes the party.
+    UnitFact spectre = PatrolUnit(20300213, 11473, 4.0f, 20300213);
+    spectre.engaged = true;
+    f.anyInCombat = true;
+    f.engagedUnits = {spectre};
+    f.standPullOwnStealthed.clear();
+    Tick(r, f);
+
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.leadAlive = false;
+    f.alive = 0;
+    f.dead = 5;
+    Tick(r, f);
+    CHECK(r.baitStep == static_cast<std::size_t>(-1) && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+    CHECK(r.step == 1 && r.regroup && r.wipeReturnOwed && WipeReturnWhy(r, f).target == 0);
+
+    // Revived and back at stand C: re-enters bait from 0.
+    r.regroup = false;
+    r.walkBack = false;
+    r.wipeReturnDue = false;
+    r.wipeReturnOwed = false;
+    r.wipeReturnStandRow = false;
+    r.standArrivalOwed = false;
+    Facts backAtStand = DmwStealthBaitFacts(-50.0f, 470.0f, -3.0f, 60.0f);
+    CHECK(Tick(r, backAtStand) == "move -70.5 463.0 -4.4");
+    CHECK(r.baitStep == 1 && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+}
+
+// Case 3.8: own formation turns visible out of combat -> leaves bait and returns to normal stand-pull gate.
+static void TestStealthBaitVisibleOutOfCombatLeavesBait()
+{
+    DungeonPlan plan = DmwStealthBaitPlan();
+    // At stand C, own formation already visible in shot -> normal stand-pull gate shoots at once.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmwStealthBaitFacts(-50.0f, 470.0f, -3.0f, 22.0f);
+        f.standPullOwnStealthed.clear();
+        f.units = {PatrolUnit(20300213, 11473, 22.0f, 20300213, true)};
+        CHECK(Tick(r, f) == "pullback 20300213");
+        CHECK(r.baitStep == static_cast<std::size_t>(-1));
+    }
+    // During bait hold at B, Spectre loses stealth out of combat -> leaves bait and returns to normal stand-pull path.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmwStealthBaitFacts(-50.0f, 470.0f, -3.0f, 60.0f);
+        CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+        f.leadX = -70.5f;
+        f.leadY = 463.0f;
+        f.leadZ = -4.4f;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.baitStep == 1 && r.baitArrivedMs != 0);
+
+        f.standPullOwnStealthed.clear();
+        f.units = {PatrolUnit(20300213, 11473, 15.0f, 20300213, true)};
+        std::string const order = Tick(r, f);
+        CHECK(r.baitStep == static_cast<std::size_t>(-1) && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+        CHECK(order == "move -50.0 470.0 -3.0");
+    }
+}
+
+// Section 2 invariants: ResetStep/NextStep, Resume/Skip, unreachable point (no pause), player gather rules, holds.
+static void TestStealthBaitInvariantsAndUnreachable()
+{
+    // ResetStep and NextStep clear bait fields.
+    DungeonPlan plan = DmwStealthBaitPlan();
+    {
+        Run r = Start(&plan, 1);
+        r.baitStep = 1;
+        r.baitArrivedMs = 5000;
+        r.baitWaitMs = 12000;
+        ResetStep(r);
+        CHECK(r.baitStep == static_cast<std::size_t>(-1) && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+        r.baitStep = 1;
+        r.baitArrivedMs = 5000;
+        r.baitWaitMs = 12000;
+        NextStep(r, "done");
+        CHECK(r.baitStep == static_cast<std::size_t>(-1) && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+    }
+
+    // Resume re-enters with fresh clock; Skip passes the row.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmwStealthBaitFacts();
+        CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+        f.leadX = -70.5f;
+        f.leadY = 463.0f;
+        f.leadZ = -4.4f;
+        CHECK(Tick(r, f).empty());
+        for (int s = 0; s < 25; ++s)
+            Tick(r, f);
+        CHECK(r.baitWaitMs == 25000);
+        Pause(r, "manual pause");
+        CHECK(Resume(r));
+        CHECK(r.baitStep == static_cast<std::size_t>(-1) && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+        r.regroup = false;
+        r.walkBack = false;
+        r.standArrivalOwed = false;
+        Facts atStand = DmwStealthBaitFacts(-50.0f, 470.0f, -3.0f, 60.0f);
+        CHECK(Tick(r, atStand) == "move -70.5 463.0 -4.4");
+        CHECK(r.baitStep == 1 && r.baitArrivedMs == 0 && r.baitWaitMs == 0);
+        CHECK(Skip(r));
+        CHECK(r.step == 2 && r.baitStep == static_cast<std::size_t>(-1));
+    }
+
+    // Unreachable point via OrderRefused: passes with "stealth bait: point not reachable", no pause.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmwStealthBaitFacts();
+        std::string const order = Tick(r, f);
+        CHECK(order == "move -70.5 463.0 -4.4");
+        OrderRefused(r, order, "unreachable: no path", &f);
+        CHECK(r.state == State::Running && r.step == 2 && r.stealthPassed.count(1));
+        CHECK(r.note == "stealth bait: point not reachable");
+    }
+
+    // Unreachable point via WalkTo retry ceiling: passes with "stealth bait: point not reachable", no pause.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmwStealthBaitFacts();
+        CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+        for (std::uint32_t ms = 0; ms < kWalkTries * kWalkRetryMs + kTickMs && r.step == 1; ms += kTickMs)
+            Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 2 && r.stealthPassed.count(1));
+        CHECK(r.note == "stealth bait: point not reachable");
+    }
+
+    // Unreachable far point (!f.seen, !f.approachKnown): passes without pause.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmwStealthBaitFacts();
+        f.seen = false;
+        f.approachRead = true;
+        f.approachKnown = false;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 2 && r.stealthPassed.count(1));
+        CHECK(r.note == "stealth bait: point not reachable");
+    }
+
+    // Humans in the group: a living human > kPlayerPullYd away does NOT hold the bait walk (like a move row),
+    // while a dead human holds (like a move row).
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmwStealthBaitFacts();
+        PlayerFact human;
+        human.name = "Alice";
+        human.alive = true;
+        human.online = true;
+        human.onMap = true;
+        human.yd = kPlayerPullYd + 40.0f;
+        f.players = {human};
+        CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+        CHECK(r.state == State::Running && r.baitStep == 1);
+
+        Run deadRun = Start(&plan, 1);
+        Facts df = DmwStealthBaitFacts();
+        human.alive = false;
+        df.players = {human};
+        CHECK(Tick(deadRun, df).empty());
+        CHECK(deadRun.baitStep == static_cast<std::size_t>(-1));
+        CHECK(Has(deadRun.note, "holding: Alice is dead"));
+    }
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -90532,6 +90971,13 @@ int main()
     TestQuestDoorNeverOpensPauses();
     TestQuestDoorWaitResetsPreExistingWaitTimer();
     TestQuestNoMoneyPausesWithText();
+    TestStealthBaitWalksAndKillsOwnFormation();
+    TestStealthBaitTimeoutPassesWithoutPauseOrStallGuard();
+    TestStealthBaitJoinerFightKeepsClockRunning();
+    TestStealthBaitControlsAndAlreadyDead();
+    TestStealthBaitWipeResetsStateAndReturnsToStand();
+    TestStealthBaitVisibleOutOfCombatLeavesBait();
+    TestStealthBaitInvariantsAndUnreachable();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }

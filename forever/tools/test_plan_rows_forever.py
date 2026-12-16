@@ -2492,6 +2492,7 @@ LARVA_PATH = 800541270
 STAND_PULL_CLEAR_YD = 40.0     # kStandPullClearYd: a stand pull waits while another waypoint patrol is this near the tank ...
 STAND_PULL_PATH_CLEAR_YD = 30.0  # kStandPullPathClearYd: ... or this near the way its unit runs to the tank
 STAND_PULL_PATH_PARAM_FLAG = 134217728  # kPlanFlagStandPullPathParam: with param > 0, min(param, STAND_PULL_PATH_CLEAR_YD)
+STEALTH_BAIT_FLAG = 268435456  # kPlanFlagStealthBait: walk to the row's point and hold for a stealthed patroller
 LARVA_CLEAR_OF_LAP_YD = 20.0   # a pull before the larva's keeps its stand and pack farther than this from the larva's lap
 LARVA_WAIT_LAPS = 3       # the larva's wait outlasts three laps: at its timeout with the larva alive the run pauses
 # Live run 9's step 11: group 6's pull drew group 11 (two sludges each, 12.9 yd apart). Both are stand pulls (flag 8192: the tank
