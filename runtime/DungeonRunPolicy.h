@@ -32144,7 +32144,7 @@ inline void LootAheadHandleWait(Run& r, const std::string& skip)
 
 // Returns true when the tick is spent (an order went out, or the loot-ahead holds the run for its answer or its
 // bag read). False: no loot-ahead, or it ended (done, refused, gone) or is vetoed for now: the run goes on.
-inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs)
+TB_RUN_FN bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs)
 {
     if (!r.lootAhead.pending && !r.lootAhead.active)
         return false;

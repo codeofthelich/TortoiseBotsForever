@@ -726,7 +726,8 @@ inline bool AllDone(const DungeonRun::Run& r, const State& pl)
 inline bool BetweenPulls(const DungeonRun::Run& r)
 {
     return r.state == DungeonRun::State::Running && !r.fighting && !r.regroup && r.hold.empty() &&
-        !DungeonRun::InEvent(r) && (r.phase == DungeonRun::Phase::Begin || r.phase == DungeonRun::Phase::Gather);
+        !DungeonRun::InEvent(r) && !(r.lootAhead.active && r.lootAhead.ordered) &&
+        (r.phase == DungeonRun::Phase::Begin || r.phase == DungeonRun::Phase::Gather);
 }
 
 // ... and no pull of it has gone out yet: the run may still change its mind about which pack it is.
@@ -1155,6 +1156,25 @@ inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& 
     std::string const down = DownOrAway(r, pl, in, a, dt);
     if (down != "-")
         return down;
+    // The bots' distance for the gather is the player's (the run never gathers them on the tank).
+    DungeonRun::Facts f = in;
+    // No route return in a player-led run: its walk would be dropped (the player leads the way), the gather held for it, and the member would follow
+    // the player while the stall clock ran out into a pause.
+    f.reviveRouteReturn = false;
+    if (a.read)
+        f.maxMemberYd = a.botsMaxYd;
+    if (r.lootAhead.active && r.lootAhead.ordered)
+    {
+        pl.straggleMs = 0;
+        if (!f.anyInCombat && !f.leadInCombat && f.engagedUnits.empty())
+        {
+            std::string lootOrder;
+            if (DungeonRun::LootAheadTick(r, f, lootOrder, dt))
+                return lootOrder;
+            if (!r.lootAhead.active && !r.lootAhead.ordered && !pl.stay && pl.held == State::Held::None)
+                return "follow";
+        }
+    }
     if (pl.picked == kNone)
     {
         if (AllDone(r, pl))
@@ -1167,18 +1187,12 @@ inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& 
         r.note = IdleNote(r, pl, a);
         return std::string();
     }
-    // The bots' distance for the gather is the player's (the run never gathers them on the tank).
-    DungeonRun::Facts f = in;
-    // No route return in a player-led run: its walk would be dropped (the player leads the way), the gather held for it, and the member would follow
-    // the player while the stall clock ran out into a pause.
-    f.reviveRouteReturn = false;
-    if (a.read)
-        f.maxMemberYd = a.botsMaxYd;
     // The gate holds a step at its start: a pull, and an object or event step before its order (the event's own
     // waves and its hold are never held).
     const PlanStep* cur = DungeonRun::Current(r);
     bool const quiet = !f.anyInCombat && !r.regroup && !r.fighting && r.hold.empty() && !r.eventOn &&
         cur && cur->kind != PlanStepKind::Hold && !ChainMove(r, pl) && !r.orderSent &&
+        !(r.lootAhead.active && r.lootAhead.ordered) &&
         (r.phase == DungeonRun::Phase::Begin || r.phase == DungeonRun::Phase::Gather) && f.dead == 0 &&
         DungeonRun::PartyDead(f) == 0;
     if (quiet)

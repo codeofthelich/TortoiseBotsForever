@@ -301,6 +301,8 @@ void RetireOrder(Run& r);
 
 std::string LootRestoreOrder(const Run& r);
 
+bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs);
+
 std::size_t EventStartStep(const Run& r);
 
 std::size_t EventGossipStartStep(const Run& r);
