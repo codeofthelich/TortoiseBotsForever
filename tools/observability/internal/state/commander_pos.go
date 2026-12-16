@@ -50,6 +50,10 @@ func (s *Store) ApplyCommanderPos(p *model.CommanderPosPayload) (model.Commander
 	if len(mobs) > maxCommanderMobs {
 		mobs = mobs[:maxCommanderMobs]
 	}
+	owned := p.Owned
+	if len(owned) > maxCommanderOwned {
+		owned = owned[:maxCommanderOwned]
+	}
 
 	b := st.list[i]
 	byGUID := make(map[uint32]int, len(bots))
@@ -80,17 +84,38 @@ func (s *Store) ApplyCommanderPos(p *model.CommanderPosPayload) (model.Commander
 		}
 		pm := mobs[idx]
 		nm[k].X, nm[k].Y, nm[k].HP, nm[k].Victim = pm.X, pm.Y, pm.HP, pm.V
+		if nm[k].MaxHP != nil {
+			cur := uint32(uint64(*nm[k].MaxHP) * uint64(pm.HP) / 100)
+			nm[k].CurHP = &cur
+		}
+		if pm.Z != nil {
+			z := *pm.Z
+			nm[k].Z = &z
+		}
 		if pm.O != nil {
 			facing := *pm.O
 			nm[k].O = &facing
 		}
 	}
-	b.Bots, b.Mobs = nb, nm
+	byOwnedID := make(map[string]int, len(owned))
+	for k := range owned {
+		byOwnedID[owned[k].ID] = k
+	}
+	no := append([]model.CommanderOwned(nil), b.Owned...)
+	for k := range no {
+		idx, ok := byOwnedID[no[k].ID]
+		if !ok {
+			continue
+		}
+		po := owned[idx]
+		no[k].X, no[k].Y, no[k].Z, no[k].O, no[k].HP = po.X, po.Y, po.Z, po.O, po.HP
+	}
+	b.Bots, b.Mobs, b.Owned = nb, nm, no
 	st.list[i] = b
 	if st.posTs == nil {
 		st.posTs = map[string]int64{}
 	}
 	st.posTs[p.Commander] = p.TSMs
 
-	return model.CommanderPosFrame{Commander: p.Commander, TSMs: p.TSMs, Combat: p.Combat, Bots: bots, Mobs: mobs}, true
+	return model.CommanderPosFrame{Commander: p.Commander, TSMs: p.TSMs, Combat: p.Combat, Bots: bots, Mobs: mobs, Owned: owned}, true
 }

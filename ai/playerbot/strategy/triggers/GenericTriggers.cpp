@@ -399,7 +399,7 @@ bool LoseAggroTrigger::IsActive()
                 seen.victimExists = targetsTarget != nullptr;
                 seen.victimIsPlayer = targetsTarget && targetsTarget->IsPlayer();
                 seen.victimIsTank = seen.victimIsPlayer && ai->IsTank((Player*)targetsTarget);
-                seen.petHoldsMob = PlayerbotAI::PetHoldsMobForTank(bot, target);
+                seen.petHoldsMob = PlayerbotAI::UpdatePetHoldForTank(bot, target);
                 return LoseAggroTankBranch(seen);
             }
         }
@@ -740,7 +740,7 @@ Value<Unit*>* GreaterBuffOnPartyTrigger::GetTargetValue()
     // version would never be cast for the rest of the session (issue #378).
     // Spelled exactly like GreaterBuffOnPartyAction::GetTargetQualifier(), so the
     // trigger and the action always resolve the same target.
-    const std::string qualifier = spell + (lowerSpell.empty() ? "" : "," + lowerSpell) + "-" + (ignoreTanks ? "1" : "0");
+    const std::string qualifier = PartyMemberAuraQualifier(spell + (lowerSpell.empty() ? "" : "," + lowerSpell), ignoreTanks, true);
     return context->GetValue<Unit*>("party member without aura", qualifier);
 }
 

@@ -596,3 +596,35 @@ func TestStaleServerInfoIsNotStoredOrBroadcast(t *testing.T) {
 		t.Fatalf("the stale payload reached the store: %+v", info)
 	}
 }
+
+// BOT_APPEARANCE (saved looks): the type reaches the store and the 3D frame
+// carries the choices; it pushes no stream event, and a garbage one changes
+// nothing.
+func TestAppearanceDatagramJoinsTheView3DFrame(t *testing.T) {
+	l, store, hub := newTestListener()
+	l.processPacket([]byte(`{"v":13,"session":77,"seq":1,"ts":1791990000,"type":"BOT_BATCH","batch_index":0,"total_batches":1,"bots":[
+		{"name":"Tank","guid":1,"class":"warrior","level":46,"hp":100,"max_hp":100,"map":409,"instance":13,"x":1,"y":2,"z":3,"state":"idle"}]}`))
+	events := len(hub.events)
+
+	l.processPacket([]byte(`{"v":13,"session":77,"seq":1,"ts":1791990000,"type":"BOT_APPEARANCE","bots":[
+		{"guid":1,"race":2,"gender":0,"class":1,"customizations":[{"optionId":9020,"choiceId":62227}]}]}`))
+	if len(hub.events) != events {
+		t.Fatalf("BOT_APPEARANCE must not push a stream event: %v", hub.events)
+	}
+	frame := store.View3DFrame(409, 13, 1, 200)
+	if len(frame.Units) != 1 || frame.Units[0].Appearance == nil {
+		t.Fatalf("frame: %+v", frame.Units)
+	}
+	app := frame.Units[0].Appearance
+	if app.Race != 2 || app.Class != 1 || len(app.Customizations) != 1 || app.Customizations[0].ChoiceID != 62227 {
+		t.Fatalf("appearance: %+v", app)
+	}
+	if frame.Units[0].Race == nil || *frame.Units[0].Race != 2 {
+		t.Fatalf("unit race must follow the reported look: %+v", frame.Units[0])
+	}
+
+	l.processPacket([]byte(`{"v":13,"session":77,"seq":1,"type":"BOT_APPEARANCE","bots":"nope"}`))
+	if got := store.View3DFrame(409, 13, 1, 200).Units[0].Appearance; got == nil || len(got.Customizations) != 1 {
+		t.Fatalf("garbage datagram replaced the look: %+v", got)
+	}
+}

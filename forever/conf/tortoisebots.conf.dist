@@ -389,6 +389,17 @@ TortoiseBots.Dashboard.Ui3D = 1
 TortoiseBots.Dashboard.Runs = 1
 
 #
+#    TortoiseBots.Dashboard.LiveHits
+#        Description: Send aggregated damage and healing hit events on the live fight stream (COMBAT_EVENTS). Hits from the
+#                     group's members and from hostile units hitting a member are merged per source, target and heal flag
+#                     over each 100 ms drain window (at most 48 per group per drain, biggest amounts kept); they are
+#                     live-only and never written into the finished COMBAT_FIGHT record. Engine build only. 0 turns them off.
+#        Default:     1
+#
+
+TortoiseBots.Dashboard.LiveHits = 1
+
+#
 #    TortoiseBots.Dashboard.RunSummaryDir
 #        Description: The folder where a finished run writes its `<run>.summary.json` for the dashboard's Dungeon runs tab. Point the dashboard's
 #                     -trace-dir (TBDASH_TRACE_DIR) at the same folder; created when missing. Empty = no summary files.
