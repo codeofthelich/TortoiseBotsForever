@@ -127,13 +127,18 @@ bool IsWorldAuctionEnabled()
     return sConfigMgr->GetBoolDefault("TortoiseBots.World.Auction", true);
 }
 
-bool IsFactionAuctionHouse(Creature const* auctioneer)
+uint32_t FactionHouseId(Creature const* auctioneer)
 {
     if (!auctioneer)
-        return false;
+        return 0;
     uint32 houseId = 0;
     AuctionHouseEntry const* entry = AuctionHouseMgr::GetAuctionHouseEntry(auctioneer->GetFaction(), &houseId);
-    return entry != nullptr && houseId != kNeutralAuctionHouseId;
+    return (entry != nullptr && houseId != kNeutralAuctionHouseId) ? houseId : 0;
+}
+
+bool IsFactionAuctionHouse(Creature const* auctioneer)
+{
+    return FactionHouseId(auctioneer) != 0;
 }
 
 Creature* NpcIfCanInteract(Player* bot, ObjectGuid const& guid)
