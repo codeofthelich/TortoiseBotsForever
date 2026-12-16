@@ -4358,8 +4358,9 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
         out.on = true;
         out.limitYd = limit;
         // The stand is the anchor while the leash holds the stand's fight: not once the tank's hold on it was released (no unit came to the
-        // stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run (the roam grace, 15 s) keeps it.
-        ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased), leash.x, leash.y, leash.z,
+        // stand: the tank goes to the pack and the ranged members follow it) or a fight-back emergency split lets members follow the tank
+        // past the roam edge. The tank's own pullback run (the roam grace, 15 s) keeps it.
+        ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased, leash.fightBackSplit), leash.x, leash.y, leash.z,
             facts.leadAlive, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
         out.healerToAnchor = ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,
             DungeonRun::StandLeashFightBack(rec->run), rec->run.standHoldReleased,

@@ -18442,6 +18442,7 @@ TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)
     // combat (step 104, 4 deaths). There the members follow the tank, as after a routine release.
     const PlanStep* const leashRow = Current(r);
     bool const fightBackSplit = tankFreedByEmergency && r.standLeashRoamMs > 0 && leashRow && StandPullFightPoint(r, *leashRow) != nullptr;
+    l.fightBackSplit = fightBackSplit;
     l.membersSuspended = routineRelease || fightBackSplit || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) ||
         LosPullKeepsHold(r);
     // Which suspension it is: a release lets the members follow the tank off the stand, except a melee member whose target an idle pack

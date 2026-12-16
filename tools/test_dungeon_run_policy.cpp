@@ -61515,6 +61515,87 @@ static void TestStandPullFightBackEmergencyReleaseFreesMembersPastTheRoamEdge()
     }
 }
 
+// Fight-back emergency split past the roam edge moves the ranged fight tether to the living tank while keeping the tank's
+// separate give-up state intact; returning inside the roam edge restores the fight-point anchor.
+static void TestStandPullFightBackEmergencyReleaseMovesRangedTetherToTank()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+    r.standHoldStep = r.step;
+    r.standHoldReleased = true;
+    r.standHoldEmergency = true;
+    // Continued damage at (410.1, 273.0) (53.7 yd from the fight point) resets the tank's give-up timer while crossing both
+    // the roam grace and the give-up duration.
+    std::uint32_t hp = 1000;
+    for (std::uint32_t ms = 0; ms < ai::kStandPullTankGiveUpMs + 5000; ms += kTickMs)
+    {
+        Facts fight = DmnEdgeFightFacts(410.1f, 273.0f);
+        fight.engagedUnits[0].x = 410.1f;
+        fight.engagedUnits[0].y = 273.0f;
+        fight.engagedUnits[0].z = kDmnS2bZ;
+        fight.engagedUnits[0].maxHealth = 1000;
+        hp -= 10;
+        fight.engagedUnits[0].health = hp;
+        StandLeashTick(r, fight, kTickMs);
+    }
+    ai::StandPullLeash const split = StandLeashFor(r);
+    CHECK(split.on && split.membersSuspended && split.fightBackSplit && !split.tankReleased);
+    // Tank give-up semantics stay separate: a non-fleeing target past the chase edge not on another member is still held.
+    ai::StandPullReachFacts tankReach;
+    tankReach.melee = true;
+    tankReach.tankFighting = true;
+    tankReach.bx = 410.1f;
+    tankReach.by = 273.0f;
+    tankReach.bz = kDmnS2bZ;
+    tankReach.tx = 410.1f;
+    tankReach.ty = 273.0f;
+    tankReach.tz = kDmnS2bZ;
+    CHECK(ai::StandPullTankReach(split, tankReach) == ai::StandPullReach::Hold);
+
+    ai::FightTether t;
+    t.on = true;
+    t.limitYd = ai::kFightTetherYd;
+    ai::FightTetherAnchor(t, ai::FightTetherAnchorIsStand(split.on, split.tankReleased, split.fightBackSplit),
+        split.x, split.y, split.z, true, 410.1f, 273.0f, kDmnS2bZ);
+    CHECK(!t.anchorIsStand);
+    ai::FightTetherMember nearTank;
+    nearTank.role = ai::FightTetherRole::Ranged;
+    nearTank.x = 410.1f;
+    nearTank.y = 283.0f;
+    nearTank.z = kDmnS2bZ;
+    CHECK(!ai::FightTetherOutside(t, nearTank));
+    CHECK(ai::FightTetherMayReach(t, nearTank, 410.1f, 248.0f, kDmnS2bZ, 30.0f));
+    ai::FightTetherMember atOldPoint;
+    atOldPoint.role = ai::FightTetherRole::Ranged;
+    atOldPoint.x = kDmnS2bX;
+    atOldPoint.y = kDmnS2bY;
+    atOldPoint.z = kDmnS2bZ;
+    CHECK(ai::FightTetherOutside(t, atOldPoint));
+
+    // Returning inside the roam edge drops the split and restores the fight point as the anchor.
+    StandLeashTick(r, DmnEdgeFightFacts(kDmnS2bX + 3.0f, kDmnS2bY), kTickMs);
+    ai::StandPullLeash const back = StandLeashFor(r);
+    CHECK(back.on && !back.fightBackSplit && !back.membersSuspended);
+    ai::FightTetherAnchor(t, ai::FightTetherAnchorIsStand(back.on, back.tankReleased, back.fightBackSplit),
+        back.x, back.y, back.z, true, kDmnS2bX + 3.0f, kDmnS2bY, kDmnS2bZ);
+    CHECK(t.anchorIsStand && t.ax == kDmnS2bX && t.ay == kDmnS2bY && t.az == kDmnS2bZ);
+    CHECK(ai::FightTetherOutside(t, nearTank));
+    CHECK(!ai::FightTetherOutside(t, atOldPoint));
+
+    // Control: a stand pull without a fight point keeps !fightBackSplit and remains anchored at the stand.
+    DungeonPlan flat = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk);
+    Run rf = Start(&flat, 2);
+    CHECK(Tick(rf, DmnEdgeFacts()) == "pullback 9");
+    rf.standHoldStep = rf.step;
+    rf.standHoldReleased = true;
+    rf.standHoldEmergency = true;
+    StandLeashTick(rf, DmnEdgeFightFacts(410.1f, 273.0f), kTickMs);
+    ai::StandPullLeash const flatLeash = StandLeashFor(rf);
+    CHECK(flatLeash.on && !flatLeash.fightBackSplit && !flatLeash.tankReleased);
+    CHECK(ai::FightTetherAnchorIsStand(flatLeash.on, flatLeash.tankReleased, flatLeash.fightBackSplit));
+}
+
 // Returning to the firing stand checks live patrol positions before moving onto it: a party waiting at the safe
 // fight point holds there under the bounded patrol timer while another formation covers the firing stand or the
 // approach, keeps members at the fight point rather than walking them onto the stand, and moves once clear.
@@ -88285,6 +88366,7 @@ int main()
     TestStandPullFightBackTankAtRingInterceptIsHome();
     TestStandPullFightBackHealerFollowsAfterReleasedReturn();
     TestStandPullFightBackEmergencyReleaseFreesMembersPastTheRoamEdge();
+    TestStandPullFightBackEmergencyReleaseMovesRangedTetherToTank();
     TestStandPullFightBackReturnHoldsForPatrolAtFiringStand();
     TestStandPullFightBackRecoveryReplayStopsAtFightPoint();
     TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry();

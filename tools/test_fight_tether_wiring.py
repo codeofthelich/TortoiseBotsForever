@@ -95,8 +95,11 @@ class FightTetherWiringTest(unittest.TestCase):
 
     def test_anchor_is_the_stand_only_while_the_leash_holds_it(self):
         fn = body(RUN, "bool FightTetherOfMember(Player* member, ai::FightTether& out)")
-        # a released hold: the tank goes to the pack, the ranged follow it (the rule and its cases: FightTetherAnchorIsStand).
-        self.assertIn("ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased)", fn)
+        # a released hold or a fight-back emergency split past the roam edge: the tank goes to the pack, the ranged follow it
+        # (the rule and its cases: FightTetherAnchorIsStand).
+        self.assertIn("ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased, leash.fightBackSplit)", fn)
+        run_policy = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+        self.assertIn("l.fightBackSplit = fightBackSplit;", body(run_policy, "TB_RUN_FN ai::StandPullLeash StandLeashFor("))
         # a fight-back stand pull holds the healer to the fight point only while its hold is live on the leash's step and the
         # tank is still on the stand's side (the rule and its cases: FightTetherHealerToAnchor).
         self.assertIn("DungeonRun::StandLeashFightBack(rec->run)", fn)

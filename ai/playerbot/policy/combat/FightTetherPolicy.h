@@ -409,10 +409,11 @@ namespace ai
     }
 
     // The anchor of a stand pull: the stand while the leash holds the stand's fight, not once the tank's hold on it was released (no
-    // unit came to the stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run keeps it.
-    inline bool FightTetherAnchorIsStand(bool leashOn, bool tankReleased)
+    // unit came to the stand: the tank goes to the pack and the ranged members follow it) or a fight-back emergency split lets the
+    // members follow the tank past the roam edge. The tank's own pullback run keeps it.
+    inline bool FightTetherAnchorIsStand(bool leashOn, bool tankReleased, bool fightBackSplit = false)
     {
-        return leashOn && !tankReleased;
+        return leashOn && !tankReleased && !fightBackSplit;
     }
 
     // The flat distance from a point move's destination to the point the leash or the tether sent. Only x and y are compared: the
