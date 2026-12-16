@@ -1958,6 +1958,7 @@ struct EngagedObs
     std::uint32_t entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float distLead = 0.0f;
+    bool hostile = true;
     bool attackable = true;
     bool evading = false;
     bool cannotReach = false;       // Creature::CanNotReachTarget() (UnitFact::cannotReach)
@@ -1979,6 +1980,8 @@ struct EngagedObs
     bool polymorphed = false;       // G8: see CreatureObs
     std::uint32_t ccRemainMs = 0;
     std::uint32_t ccImmune = 0;
+    std::uint32_t charmedByEntry = 0; // a party member under a damage-break charm: its charmer's entry
+    std::string charmedAllyName;      // ... and the member's name (UnitFact::charmedAllyName)
 };
 
 inline UnitFact EngagedFact(EngagedObs const& e)
@@ -1990,6 +1993,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.x = e.x;
     u.y = e.y;
     u.z = e.z;
+    u.hostile = e.hostile;
     u.engaged = true;
     u.attackable = e.attackable;
     u.evading = e.evading;
@@ -2012,6 +2016,8 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.polymorphed = e.polymorphed;
     u.ccRemainMs = e.ccRemainMs;
     u.ccImmune = e.ccImmune;
+    u.charmedByEntry = e.charmedByEntry;
+    u.charmedAllyName = e.charmedAllyName;
     return u;
 }
 

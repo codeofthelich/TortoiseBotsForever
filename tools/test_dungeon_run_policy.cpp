@@ -58,6 +58,17 @@ static PlanStep PullStep(float x, std::vector<std::uint32_t> entries, std::uint3
     return s;
 }
 
+// A boss step on `leg` fought against boss entry `entry` (no adds; callers set x/y/z/radius when they need them).
+static PlanStep BossStep(std::uint8_t leg, std::uint32_t entry)
+{
+    PlanStep s;
+    s.kind = PlanStepKind::Boss;
+    s.leg = leg;
+    s.entry = entry;
+    ai::NormalizePlanStep(s);
+    return s;
+}
+
 // One tick as the glue runs it (TickDungeonRun) for the approach stand: Tick, then,
 // when it asked for one (Run::approachStandWanted), NearestReachablePoint's answer
 // (`stand`: found at sx sy sz; ApproachStandFound).
@@ -63202,6 +63213,222 @@ static void TestFightWithNoHpLossPastTheCeilingPauses()
     CHECK(c.fightHp.empty() && c.fightHpMs == 0);
 }
 
+// A possessed party member (Baroness Anastari's Possess 17244) is listed among the engaged units while the boss is
+// immune and untargetable: its hp loss counts as fight progress, so the fight ceiling holds instead of pausing on the
+// boss's flat hp, and the note names the possession.
+static void TestPossessedMemberHpLossHoldsTheFightCeiling()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    std::uint32_t const maxHp = 1000000;
+    auto hpAt = [&](std::uint32_t s) { return maxHp - (s / 40) * (maxHp / 100); }; // 1 % every 40 s
+    Run r = Start(&plan);
+    std::uint32_t s = 0;
+    for (; s < 195 && r.state == State::Running; ++s)
+    {
+        UnitFact boss = Unit(0xF13000F27800A001ull, 10436, 5);
+        boss.health = maxHp;
+        boss.maxHealth = maxHp;
+        boss.attackable = false;
+        boss.partyHits = false;
+        boss.engaged = true;
+        UnitFact possessed = Unit(0x9001, 0, 5);
+        possessed.health = hpAt(s);
+        possessed.maxHealth = maxHp;
+        possessed.attackable = true;
+        possessed.partyHits = true;
+        possessed.charmedByEntry = 10436;
+        possessed.charmedAllyName = "Gamag";
+        possessed.engaged = true;
+        Tick(r, FightFacts({boss, possessed}));
+        if (s == 180 || s == 185)
+            CHECK(r.state == State::Running);
+    }
+    CHECK(r.state == State::Running && s == 195);
+    CHECK(r.note.find("past the 180 s ceiling: an engaged unit lost hp") != std::string::npos);
+
+    Facts named = FightFacts({});
+    UnitFact ally = Unit(0x9001, 0, 5);
+    ally.health = 620;
+    ally.maxHealth = 1000;
+    ally.charmedByEntry = 10436;
+    ally.charmedAllyName = "Gamag";
+    ally.engaged = true;
+    named.engagedUnits = {ally};
+    CHECK(EngagedUnitsNote(named, true) == "possessed by 10436: Gamag at 62 %");
+    CHECK(UnitDropName(ally) == "possessed by 10436: Gamag");
+    UnitFact hostile = Unit(0x9002, 7897, 5);
+    CHECK(UnitDropName(hostile) == "entry 7897");
+}
+
+// A possessed party member is never picked as a hostile boss-add focus target (PickPackFocus), even when it casts
+// mana spells, stands beside the lead bot, and the boss is immune.
+static void TestPossessedMemberExcludedFromFocusOrders()
+{
+    DungeonPlan plan;
+    plan.steps = {BossStep(10, 10436)};
+    Run r = Start(&plan);
+    UnitFact boss = Unit(0xF13000F27800A001ull, 10436, 10);
+    boss.attackable = false;
+    boss.engaged = true;
+    boss.health = 1000;
+    boss.maxHealth = 1000;
+    UnitFact possessed = Unit(0x9001, 0, 5);
+    possessed.hostile = false;
+    possessed.attackable = true;
+    possessed.engaged = true;
+    possessed.caster = true;
+    possessed.health = 800;
+    possessed.maxHealth = 1000;
+    possessed.charmedByEntry = 10436;
+    possessed.charmedAllyName = "Gamag";
+    Facts f = FightFacts({boss, possessed});
+    CHECK(PickPackFocus(r, f) == nullptr);
+    // Even if a test or caller left hostile = true, charmedAllyName still keeps the member out of focus selection.
+    f.engagedUnits[1].hostile = true;
+    CHECK(PickPackFocus(r, f) == nullptr);
+    std::string const order = Tick(r, f);
+    CHECK(r.focusGuid == 0);
+    CHECK(order.find(std::to_string(possessed.guid)) == std::string::npos);
+}
+
+// A possessed party member inside the step's pack radius is kept out of fightPackGuids, ownFightGuids and
+// fightEngagedGuids, so if that player later dies in the same fight after Possess ends, fightShape.kills stays 0.
+static void TestPossessedMemberDeathAfterReleaseNotCountedAsKill()
+{
+    DungeonPlan plan;
+    PlanStep bossStep = BossStep(10, 10436);
+    bossStep.x = 100.0f;
+    bossStep.y = 100.0f;
+    bossStep.z = 0.0f;
+    bossStep.radius = 30.0f;
+    plan.steps = {bossStep};
+    Run r = Start(&plan);
+
+    UnitFact boss = Unit(0xF13000F27800A001ull, 10436, 10);
+    boss.x = 100.0f;
+    boss.y = 100.0f;
+    boss.z = 0.0f;
+    boss.attackable = false;
+    boss.engaged = true;
+    boss.health = 1000;
+    boss.maxHealth = 1000;
+
+    UnitFact possessed = Unit(0x9001, 0, 5);
+    possessed.x = 105.0f;
+    possessed.y = 100.0f;
+    possessed.z = 0.0f;
+    possessed.hostile = false;
+    possessed.attackable = true;
+    possessed.engaged = true;
+    possessed.health = 600;
+    possessed.maxHealth = 1000;
+    possessed.charmedByEntry = 10436;
+    possessed.charmedAllyName = "Gamag";
+
+    Facts f = FightFacts({boss, possessed});
+    f.ownFightRead = true;
+    f.ownFightUnits = {{boss.guid, OwnUnitState::Alive}};
+    Tick(r, f);
+
+    CHECK(r.fightPackGuids.count(possessed.guid) == 0);
+    CHECK(r.ownFightGuids.count(possessed.guid) == 0);
+    CHECK(r.fightEngagedGuids.count(possessed.guid) == 0);
+
+    // Possession ends and the party member dies later in the same fight.
+    boss.attackable = true;
+    Facts after = FightFacts({boss});
+    after.dead = 1;
+    after.ownFightRead = true;
+    after.ownFightUnits = {{boss.guid, OwnUnitState::Alive}, {possessed.guid, OwnUnitState::Dead}};
+    Tick(r, after);
+
+    CHECK(r.fightShape.kills == 0);
+    CHECK(r.fightShape.killed.count(possessed.guid) == 0);
+}
+
+// Duplicate engagedUnits (marked as possessed) and partyAttackers/member.engaged (defaulting to hostile with empty
+// charmedAllyName) for the same possessed party member: excluded across guard, focus and kill tracking, so its later
+// death in the same fight never counts as a kill.
+static void TestPossessedMemberDuplicatePartyAttackerExcluded()
+{
+    DungeonPlan plan;
+    PlanStep bossStep = BossStep(10, 10436);
+    bossStep.x = 100.0f;
+    bossStep.y = 100.0f;
+    bossStep.z = 0.0f;
+    bossStep.radius = 30.0f;
+    plan.steps = {bossStep};
+    Run r = Start(&plan);
+
+    UnitFact boss = Unit(0xF13000F27800A001ull, 10436, 10);
+    boss.x = 100.0f;
+    boss.y = 100.0f;
+    boss.z = 0.0f;
+    boss.attackable = false;
+    boss.engaged = true;
+    boss.health = 1000;
+    boss.maxHealth = 1000;
+
+    UnitFact possessed = Unit(0x9001, 0, 5);
+    possessed.x = 105.0f;
+    possessed.y = 100.0f;
+    possessed.z = 0.0f;
+    possessed.hostile = false;
+    possessed.attackable = true;
+    possessed.engaged = true;
+    possessed.health = 600;
+    possessed.maxHealth = 1000;
+    possessed.charmedByEntry = 10436;
+    possessed.charmedAllyName = "Gamag";
+
+    // Duplicate observation from ReadGuard / member.engaged where hostile=true and charmedAllyName is empty.
+    UnitFact dupAttacker = Unit(0x9001, 0, 5);
+    dupAttacker.x = 105.0f;
+    dupAttacker.y = 100.0f;
+    dupAttacker.z = 0.0f;
+    dupAttacker.hostile = true;
+    dupAttacker.attackable = true;
+    dupAttacker.engaged = true;
+    dupAttacker.hitting = true;
+    dupAttacker.victimHealer = true;
+    dupAttacker.health = 600;
+    dupAttacker.maxHealth = 1000;
+
+    Facts f = FightFacts({boss, possessed});
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.partyAttackers = {dupAttacker};
+    MemberFact mem;
+    mem.name = "Healer";
+    mem.inCombat = true;
+    mem.engagedRead = true;
+    mem.engaged = {dupAttacker};
+    f.members.push_back(mem);
+    f.ownFightRead = true;
+    f.ownFightUnits = {{boss.guid, OwnUnitState::Alive}};
+
+    CHECK(GuardPick(f, 0.0f, &r, &r) == nullptr);
+    CHECK(PickPackFocus(r, f) == nullptr);
+    std::string const order = Tick(r, f);
+    CHECK(order.find(std::to_string(possessed.guid)) == std::string::npos);
+    CHECK(r.fightPackGuids.count(possessed.guid) == 0);
+    CHECK(r.ownFightGuids.count(possessed.guid) == 0);
+    CHECK(r.fightEngagedGuids.count(possessed.guid) == 0);
+    CHECK(r.stepFoughtGuids.count(possessed.guid) == 0);
+    CHECK(r.fightProtectedPartyGuids.count(possessed.guid) == 1);
+
+    // Possession ends, member still appears briefly in partyAttackers or dies later in the same fight.
+    boss.attackable = true;
+    Facts after = FightFacts({boss});
+    after.dead = 1;
+    after.ownFightRead = true;
+    after.ownFightUnits = {{boss.guid, OwnUnitState::Alive}, {possessed.guid, OwnUnitState::Dead}};
+    Tick(r, after);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(r.fightShape.killed.count(possessed.guid) == 0);
+}
+
 static void TestPlanBossOnAMoveStepGetsTheBossCeiling()
 {
     DungeonPlan plan;
@@ -90182,6 +90409,10 @@ int main()
     TestCombatDropNamesRecheckTheRead();
     TestSlowSteadyBossFightNeverPausesBeforeTheHardCap();
     TestFightWithNoHpLossPastTheCeilingPauses();
+    TestPossessedMemberHpLossHoldsTheFightCeiling();
+    TestPossessedMemberExcludedFromFocusOrders();
+    TestPossessedMemberDeathAfterReleaseNotCountedAsKill();
+    TestPossessedMemberDuplicatePartyAttackerExcluded();
     TestPlanBossOnAMoveStepGetsTheBossCeiling();
     TestRaidBossFightSurvivesItsDeaths();
     TestBossFightDeathsPauseOutsideARaid();

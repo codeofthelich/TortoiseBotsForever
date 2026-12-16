@@ -64,6 +64,7 @@
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/PullAggroEstimatePolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
+#include "playerbot/CharmYieldPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/WorldPosition.h"
@@ -160,7 +161,8 @@ struct Ctx
     FactsReport local;              // used when the caller passed none
     FactsReport& R() { return report ? *report : local; }
     bool autoCc = false;            // AiPlayerbot.DungeonRunAutoCc this tick: the families the run reads beyond Polymorph
-    std::unordered_set<ObjectGuid> partyGuids;      // the bots and their pets
+    std::unordered_set<ObjectGuid> partyGuids;      // all group members (bots and humans) and their pets
+    std::vector<Player*> partyPlayers;              // living group members in the world on the lead's map
     std::vector<Player*> bots;                      // living bots in the world on the lead's map (lead first)
     fx::LeadObs lo;                                 // the lead's own facts, written by ReadLead and ReadGuard, applied once
 
@@ -1106,6 +1108,14 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         bool const host = bot ? h3::IsHostBot(bot) : false;
         if (bot && !host && i != 0)
         {
+            if (InWorldPlayer(bot))
+            {
+                c.partyGuids.insert(bot->GetGUID());
+                if (Pet* pet = bot->GetPet())
+                    c.partyGuids.insert(pet->GetGUID());
+                if (bot->IsAlive() && bot->GetMap() == lead->GetMap())
+                    c.partyPlayers.push_back(bot);
+            }
             // A real player in the group (not a bot): Facts::players. The run waits for him; C6 pauses a run that has one (player-in-group).
             playerInGroup = true;
             DungeonRun::PlayerFact p;
@@ -1142,6 +1152,9 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         e.alive = bot->IsAlive();
         if (!e.alive)
         {
+            c.partyGuids.insert(bot->GetGUID());
+            if (Pet* pet = bot->GetPet())
+                c.partyGuids.insert(pet->GetGUID());
             // Released already: the run's `revive party` leaves it alone, so it is no member that revive raised (#898).
             e.ghost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
             // A dead member still has a role in a raid: RollUpRaid counts its tank and healer totals and its core-down test on the row
@@ -1270,7 +1283,10 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         if (Pet* pet = bot->GetPet())
             c.partyGuids.insert(pet->GetGUID());
         if (sameMap)
+        {
+            c.partyPlayers.push_back(bot);
             c.bots.push_back(bot);
+        }
         party.push_back(e);
     }
     // Bounded: a clock is dropped after kParticipationForgetMs unseen, and the oldest ones once the map is full.
@@ -1518,6 +1534,55 @@ bool ReadOwnFightUnits(Ctx& c, std::vector<DungeonRun::OwnUnitFact>& ownFight)
     return true;
 }
 
+// A party member a creature holds with a damage-break charm (Possess 17244): it is the party's single-target damage
+// target until its hp reaches the break line, so its hp loss is fight progress even while the charmer is immune and
+// untargetable. It is listed among the engaged units with the charmer's entry and its own name for the note.
+void AddCharmedAlly(Ctx& c, Player* ally, std::unordered_set<ObjectGuid>& seen, std::vector<fx::EngagedObs>& out,
+    std::unordered_map<ObjectGuid, std::vector<uint64>> const& victims)
+{
+    if (!ally || !ally->IsAlive() || !c.partyGuids.count(ally->GetGUID()) ||
+        !seen.insert(ally->GetGUID()).second)
+        return;
+    ObjectGuid const charmerGuid = ally->GetCharmerGUID();
+    if (charmerGuid.IsEmpty() || charmerGuid.IsPlayer())
+        return;
+    std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+        [ally](std::uint32_t spellId) { return ally->HasAura(spellId); });
+    if (!breakBelowPct)
+        return;
+    fx::EngagedObs e;
+    e.handle = c.H(ally->GetGUID());
+    e.entry = 0;
+    e.hostile = false;
+    e.x = ally->GetPositionX();
+    e.y = ally->GetPositionY();
+    e.z = ally->GetPositionZ();
+    e.distLead = ally->GetMap() == c.lead->GetMap() ? c.lead->GetDistance(ally) : 1000.0f;
+    e.attackable = !c.judge || c.judge->IsValidAttackTarget(ally);
+    e.health = ally->GetHealth();
+    e.maxHealth = ally->GetMaxHealth();
+    if (auto const hit = victims.find(ally->GetGUID()); hit != victims.end())
+    {
+        e.partyHits = true;
+        e.partyHitters = hit->second;
+        std::sort(e.partyHitters.begin(), e.partyHitters.end());
+    }
+    if (Unit* victim = ally->GetVictim())
+    {
+        e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
+        e.victimPet = e.hitsParty && !victim->IsPlayer();
+        if (e.hitsParty && victim->IsPlayer())
+            e.victimBot = victim->GetName();
+    }
+    e.creature = false;
+    e.creatureType = ally->GetCreatureType();
+    e.level = ally->GetLevel();
+    if (Unit* charmer = ObjectAccessor::GetUnit(*ally, charmerGuid))
+        e.charmedByEntry = charmer->GetEntry();
+    e.charmedAllyName = ally->GetName();
+    out.push_back(e);
+}
+
 void ReadEngaged(Ctx& c, Facts& f)
 {
     // victim -> the handles of the bots and pets that have it as their victim (UnitFact::partyHitters)
@@ -1638,6 +1703,10 @@ void ReadEngaged(Ctx& c, Facts& f)
         if (!ok)
             break;
     }
+    // A party member under a damage-break possession is not on the hostile attacker read above (the party guid set
+    // filters it out): list it explicitly so its hp loss counts as fight progress and the note names it.
+    for (Player* member : c.partyPlayers)
+        AddCharmedAlly(c, member, seen, obs, victims);
     std::vector<DungeonRun::OwnUnitFact> ownFight;
     bool const ownFightRead = ReadOwnFightUnits(c, ownFight);
     ai::DungeonPlan const* plan = c.rec->run.plan;
@@ -1794,7 +1863,8 @@ void ReadGuard(Ctx& c, Facts& f)
         {
             c.lo.hit = true;
             float const yd = lead->GetDistance(attacker);
-            if (attacker->IsCreature() && !sServerFacade.IsFriendlyTo(attacker, lead) && (!nearestHit || yd < nearestHitYd))
+            if (attacker->IsCreature() && !c.partyGuids.count(attacker->GetGUID()) &&
+                !sServerFacade.IsFriendlyTo(attacker, lead) && (!nearestHit || yd < nearestHitYd))
             {
                 nearestHit = attacker;
                 nearestHitYd = yd;
@@ -1829,7 +1899,8 @@ void ReadGuard(Ctx& c, Facts& f)
     {
         for (Unit* attacker : victim->getAttackers())
         {
-            if (!attacker || !attacker->IsAlive() || attacker->GetVictim() != victim || sServerFacade.IsFriendlyTo(attacker, lead) ||
+            if (!attacker || !attacker->IsAlive() || attacker->GetVictim() != victim ||
+                c.partyGuids.count(attacker->GetGUID()) || sServerFacade.IsFriendlyTo(attacker, lead) ||
                 !seen.insert(attacker->GetGUID()).second)
                 continue;
             if (f.partyAttackers.size() >= fx::kMaxListed)

@@ -400,6 +400,9 @@ namespace ai
         float GetValue(Action* action) override;
     };
 
+    bool CharmedAllyBlocksSpell(PlayerbotAI* ai, uint32 spellId, Unit* target);
+    bool CharmedAllyBlocksAreaSpell(PlayerbotAI* ai, uint32 spellId, float x, float y, float z);
+
     // Once on the kill-first creature, the generic assist/AoE re-pick would swing
     // the bot back to the boss the next tick.
     class BossTacticsHoldMultiplier : public Multiplier
