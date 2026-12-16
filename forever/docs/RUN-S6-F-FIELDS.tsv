@@ -169,6 +169,7 @@ bossSearchCorpseX	1872	yes	filled	6	the matched spawns of the boss entry (S5 uni
 bossSearchCorpseY	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 bossSearchCorpseZ	1872	yes	filled	6	the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:278
 lootCandsRead	2544	yes	filled	2	the loot row's candidate corpses: StepWorld::LootCorpses -> WorldObject::GetCreatureListWithEntryInGrid Object.h:500 and Map::GetCreatureBySpawnId; read while the row has no order out and no boss corpse is remembered
+lootObjectAtPoint	2687	yes	filled	1	true when StepWorld::LootObjectAtPoint found a spawned game object of the loot row's entry at the plan point so entry@point keeps precedence over transferred creature corpses
 lootCands	2545	yes	filled	3	one entry per dead body of the row's entry at the plan's point and of its own unit by the plan's spawn: handle, place, Creature::GetLootForPlayer of every party member (lootable, still holding the item), and the party members whose own PathGenerator path does not reach it (unreachableFor)
 bossPatrolRead	1959	yes	filled	1	the boss step own spawn waypoint path (sWaypointMgr, creature_addon.PathId): one full round at the path speed
 lootAheadRead	2746	yes	filled	1	the loot-ahead read (Run::LootAhead): TaskBags of the later loot row when a death is pending or a loot-ahead is active (TbRunFactsPure.h ReadLootAheadFacts)

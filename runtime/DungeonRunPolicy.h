@@ -2684,6 +2684,7 @@ struct Facts
     // spawn). lootCandsRead false: not read (a boss's remembered corpse stands, or the glue cannot read), and the row's
     // entry@point order is the target as before. Read while the row has no order out.
     bool lootCandsRead = false;
+    bool lootObjectAtPoint = false;     // a spawned game object of the row's entry lies at the plan point (entry@point takes it before any corpse)
     std::vector<LootCandFact> lootCands;
     // boss: the glue's read of the step's own spawn patrol (one full round of its waypoint path at its speed), asked
     // once per step when the run first reads the boss step. bossPatrolCycleMs 0 (with bossPatrolRead set): no path
@@ -31688,8 +31689,8 @@ inline std::string LootOrderText(Run& r, const PlanStep& s, const std::string& b
             y = cands[d.index].y;
             z = cands[d.index].z;
         }
-        else if (!f.lootCandsRead && r.lootStepCorpse.step == r.step && r.lootStepCorpse.entry == s.entry &&
-            r.lootStepCorpse.guid &&
+        else if (!f.lootCandsRead && !f.lootObjectAtPoint && r.lootStepCorpse.step == r.step &&
+            r.lootStepCorpse.entry == s.entry && r.lootStepCorpse.guid &&
             std::find(r.lootRejected.begin(), r.lootRejected.end(), r.lootStepCorpse.guid) == r.lootRejected.end() &&
             !LootBotRejected(r, bot, r.lootStepCorpse.guid))
         {

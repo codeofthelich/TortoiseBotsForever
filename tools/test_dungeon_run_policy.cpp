@@ -83004,6 +83004,15 @@ static void TestLootRowDecisionThroughTheRun()
         f.lootCands = {unitCand()};
         CHECK(Tick(r, f) == entryOrder && r.lootOrderCorpseGuid == 0);
     }
+    // Chest at the plan point sharing an entry with a transferred creature corpse keeps the entry@point order.
+    {
+        Run r = Start(&plan);
+        r.lootStepCorpse = LootStepCorpse{0, loot.entry, A, loot.x + 40.0f, loot.y, loot.z};
+        Facts f = facts();
+        f.lootCandsRead = false;
+        f.lootObjectAtPoint = true;
+        CHECK(Tick(r, f) == entryOrder && r.lootOrderCorpseGuid == 0);
+    }
     // read, no corpse anywhere (a game object's row, a body not loaded): the entry@point order, with nothing to skip
     {
         Run r = Start(&plan);

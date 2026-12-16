@@ -3046,6 +3046,8 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                     f.lootCandsRead = true;
                     f.lootCands = cands;
                 }
+                else if (!f.lootCandsRead && w.LootObjectAtPoint(*step))
+                    f.lootObjectAtPoint = true;
             }
             TaskView view;
             if (!w.TaskBags(*step, view))

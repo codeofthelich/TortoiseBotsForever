@@ -2748,8 +2748,8 @@ void LootCorpseChecks(std::vector<std::string>& failures)
         lead.mapId = plan.map;
         DungeonRun::MoveProbeCache probe;
         fx::ReadStepFacts(f, r, lead, probe, w);
-        if (f.lootCandsRead || !f.lootCands.empty())
-            failures.push_back("a chest of the row's entry at its point: the corpse list must stay unread (the host takes the object first)");
+        if (f.lootCandsRead || !f.lootCands.empty() || !f.lootObjectAtPoint)
+            failures.push_back("a chest of the row's entry at its point: lootObjectAtPoint must be set and the corpse list must stay unread (the host takes the object first)");
     }
     Facts const unknown = read(false, false, false);
     if (unknown.lootCandsRead || !unknown.lootCands.empty())
