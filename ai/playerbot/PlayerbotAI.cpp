@@ -9,6 +9,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/TransportSnapPolicy.h"
 #include "playerbot/CharmYieldPolicy.h"
+#include "playerbot/strategy/actions/EnemyAreaSpell.h"
 #include "playerbot/ReactionCastGuardPolicy.h"
 #include "playerbot/policy/combat/MealGatePolicy.h"
 #include "playerbot/policy/dungeon/ReturnHoldPolicy.h"
@@ -6320,16 +6321,66 @@ void PlayerbotAI::UpdateCharmedAllyAttackHold()
         Spell* const spell = bot->GetCurrentSpell(slot);
         if (!spell || !spell->m_spellInfo)
             continue;
+        bool stop = false;
         ObjectGuid const targetGuid = spell->m_targets.GetUnitTargetGUID();
-        if (!targetGuid.IsPlayer())
-            continue;
-        Unit* const target = ObjectAccessor::GetUnit(*bot, targetGuid);
-        if (!target)
-            continue;
-        bool const autoAttack = slot == CURRENT_AUTOREPEAT_SPELL;
-        bool const harmful = slot == CURRENT_AUTOREPEAT_SPELL || slot == CURRENT_MELEE_SPELL ||
-            !spell->m_spellInfo->IsPositive();
-        if (AttackersValue::CharmedAllyShouldStopAttack(target, bot, autoAttack, harmful))
+        if (targetGuid.IsPlayer())
+        {
+            if (Unit* const target = ObjectAccessor::GetUnit(*bot, targetGuid))
+            {
+                bool const autoAttack = slot == CURRENT_AUTOREPEAT_SPELL;
+                bool const harmful = slot == CURRENT_AUTOREPEAT_SPELL || slot == CURRENT_MELEE_SPELL ||
+                    !spell->m_spellInfo->IsPositive();
+                stop = AttackersValue::CharmedAllyShouldStopAttack(target, bot, autoAttack, harmful);
+            }
+        }
+        bool atTarget = false;
+        float radius = 0.0f;
+        if (!stop && ai::EnemyAreaOf(spell->m_spellInfo, atTarget, radius) && radius > 0.0f)
+        {
+            float x = bot->GetPositionX();
+            float y = bot->GetPositionY();
+            float z = bot->GetPositionZ();
+            uint32 mapId = bot->GetMapId();
+            if (atTarget)
+            {
+                if (spell->m_targets.HasDst())
+                {
+                    auto const* dst = spell->m_targets.GetDstPos();
+                    x = dst->GetPositionX();
+                    y = dst->GetPositionY();
+                    z = dst->GetPositionZ();
+                }
+                else if (!targetGuid.IsEmpty())
+                {
+                    if (Unit* const target = ObjectAccessor::GetUnit(*bot, targetGuid))
+                    {
+                        x = target->GetPositionX();
+                        y = target->GetPositionY();
+                        z = target->GetPositionZ();
+                        mapId = target->GetMapId();
+                    }
+                }
+            }
+            bool const keyOn = sPlayerbotAIConfig.dungeonRunCharmYield;
+            for (Player* member : LiveGroupMembers(bot->GetGroup()))
+            {
+                if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                    member->GetMapId() != mapId)
+                    continue;
+                ObjectGuid const charmer = member->GetCharmerGUID();
+                if (charmer.IsEmpty() || charmer.IsPlayer())
+                    continue;
+                std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+                    [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+                if (ai::CharmedAllyRunningAreaReaches(keyOn, breakBelowPct != 0,
+                        member->GetExactDist2d(x, y), member->GetPositionZ() - z, radius, member->GetCombatReach()))
+                {
+                    stop = true;
+                    break;
+                }
+            }
+        }
+        if (stop)
         {
             ai::LogCastCancel(this, "charm_hold", slot);
             bot->InterruptSpell(slot);

@@ -521,6 +521,16 @@ namespace ai
         return CharmedAllyInArea(allyToPointYd, allyToBotYd, selfCentred);
     }
 
+    // Whether a running enemy-area cast or channel centred at (x, y, z) with `spellRadius` reaches a creature-charmed
+    // group member: uses the same horizontal reach and vertical cylinder bounds as the core's area target check.
+    inline bool CharmedAllyRunningAreaReaches(bool keyOn, bool damageBreakCharm, float horizontalDist,
+        float heightDiff, float spellRadius, float combatReach = 0.0f)
+    {
+        if ((!keyOn && !damageBreakCharm) || spellRadius <= 0.0f)
+            return false;
+        return horizontalDist <= spellRadius + combatReach && heightDiff >= -spellRadius && heightDiff <= spellRadius;
+    }
+
     // Whether a single-target action aimed at one charmed member stands down. On a damage-break charm healing,
     // buffing and protecting the member are kept off it, as are all harmful actions except the allowed direct
     // single-target damage; on every other charm the key gates a harmful targeted action (healing stays allowed).

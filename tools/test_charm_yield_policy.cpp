@@ -49,6 +49,15 @@ int main()
     CHECK(CharmedAllyAreaActionVeto(false, true, false, 2.0f, 50.0f, false));
     CHECK(!CharmedAllyAreaActionVeto(false, false, false, 2.0f, 50.0f, false));
 
+    // Running ground-targeted area channels (e.g. Blizzard, radius 8 yd + 1.5 yd combat reach): stops when a possessed
+    // ally stands within the cylinder, key on or off, and leaves out-of-reach or unflagged cases alone.
+    CHECK(CharmedAllyRunningAreaReaches(false, true, 9.0f, 0.0f, 8.0f, 1.5f));
+    CHECK(!CharmedAllyRunningAreaReaches(false, true, 9.6f, 0.0f, 8.0f, 1.5f));
+    CHECK(!CharmedAllyRunningAreaReaches(false, true, 4.0f, 8.1f, 8.0f, 1.5f));
+    CHECK(CharmedAllyRunningAreaReaches(true, false, 7.5f, -3.0f, 8.0f, 0.0f));
+    CHECK(!CharmedAllyRunningAreaReaches(false, false, 2.0f, 0.0f, 8.0f, 1.5f));
+    CHECK(!CharmedAllyRunningAreaReaches(true, true, 0.0f, 0.0f, 0.0f, 1.5f));
+
     // A charmed raid member is never a dps or tank pick: the attackers list, the possible attack targets and the
     // tank's victim all ask this rule before a tournament sees the member. Today (key on, a creature charm) the mage
     // is picked and killed by its own raid 3-7 s later, so the first case fails before the fix.
