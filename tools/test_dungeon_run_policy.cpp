@@ -84068,6 +84068,25 @@ static void TestLootAheadHandover()
         CHECK(LootAheadTick(skipped, f, skippedOrder) && skippedOrder == "loot " + GuidArg(605) + " Tanky 11885");
         CHECK(Skip(skipped));
         CHECK(skipped.lootAhead.cancelBot == "Tanky" && skipped.lootAhead.cancelOrder == skippedOrder);
+
+        // Bot-specific GUID-loot failures (absent item for this bot, empty timed-out loot window) retry the next carrier.
+        for (char const* retryText : {
+                 "failed: That item was not in the loot for this bot (group rules, taken, or no room in its bags).",
+                 "timeout: Loot timed out: loot-view=yes items-taken=0"})
+        {
+            Run retry = Start(&skipPlan);
+            CHECK(NoteLootAheadDeath(retry, f, dead(606, 9956, 105.0f, 0.0f, 0.0f, 30)));
+            std::string firstBot;
+            CHECK(LootAheadTick(retry, f, firstBot) && firstBot == "loot " + GuidArg(606) + " Tanky 11885");
+            Facts fail = f;
+            fail.lootAheadReply = 2;
+            fail.lootAheadText = retryText;
+            std::string retryTick;
+            CHECK(LootAheadTick(retry, fail, retryTick) && retryTick.empty());
+            CHECK(retry.lootAhead.active && !retry.lootAhead.ordered);
+            std::string secondBot;
+            CHECK(LootAheadTick(retry, f, secondBot) && secondBot == "loot " + GuidArg(606) + " Healy 11885");
+        }
     }
 
     // D1 cannot loop an order on a gone guid: refused or failed gone answers clear the mark and no order is sent again.

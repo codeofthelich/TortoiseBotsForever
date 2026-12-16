@@ -11744,6 +11744,13 @@ inline bool LootRefusalOpen(const std::string& text)
     return text.find(kLootRightsText) != std::string::npos || text.find(kLootEmptyText) != std::string::npos;
 }
 
+// Bot-specific GUID-loot failures where another party member may still loot the corpse.
+inline bool LootGuidRetryableText(const std::string& text)
+{
+    return LootRefusalOpen(text) || LootWindowEmptyText(text) ||
+        text.find(kLootItemAbsentText) != std::string::npos;
+}
+
 // The module's refusal of a loot order on a chest that reads open now (BeginLootAct -> TbRunTasksPure.h LootChestOpenText:
 // "The object cannot be looted right now: the chest is open already (used, or despawning)."; a ready object the loot code
 // will not touch, on the skip list or not a chest, answers LootObjectSkippedText instead and keeps its pause), and the
@@ -13406,7 +13413,7 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
     // the turn holder or the next untried bot; any other refusal (busy bot, target gone) forgets the mark and goes on.
     if (r.lootAhead.active && r.lootAhead.ordered && !r.lootAhead.order.empty() && order == r.lootAhead.order)
     {
-        if (LootRefusalOpen(answer))
+        if (LootGuidRetryableText(answer))
         {
             r.lootAhead.ordered = false;
             r.lootAhead.bot.clear();
@@ -32231,7 +32238,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
     if (f.lootAheadReply != 0)
     {
         std::string const text = f.lootAheadText;
-        if (f.lootAheadReply == 2 && LootRefusalOpen(text) && !NextLootAheadBot(r, f).empty())
+        if (f.lootAheadReply == 2 && LootGuidRetryableText(text) && !NextLootAheadBot(r, f).empty())
         {
             r.lootAhead.ordered = false;
             r.lootAhead.bot.clear();
