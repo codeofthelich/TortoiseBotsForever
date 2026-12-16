@@ -537,10 +537,8 @@ public:
     // Whether `victim` is the party's pet: a real pet (UNIT_MASK_PET, never a guardian) owned by the bot, its master,
     // or a group member (PetHoldPolicy.h IsFriendlyPet).
     static bool IsFriendlyPetHold(Player* bot, Unit* victim);
-    // Whether `mob`'s current victim is the party's pet holding it as an off-tank, so the tank taunt rules stand down:
-    // not below AiPlayerbot.TankTakesFromPetBelowPct health, and not a boss unless a `tank_ignore` row keeps the tanks
-    // off it (PetHoldPolicy.h PetHoldStandsTankDown).
-    static bool PetHoldsMobForTank(Player* bot, Unit* mob);
+    // Update the pet's recovery state and return whether the tank should leave this mob to the pet.
+    static bool UpdatePetHoldForTank(Player* bot, Unit* mob);
     static bool HasExplicitNonTankRole(Player* player);
     static bool IsHeal(Player* player, bool inGroup = true);
     // This bot's white-damage stop on a boss whose `threat_successor` row carries `strict`
@@ -1273,6 +1271,7 @@ public:
 private:
     std::vector<FollowTrailPoint> leadTrail;
     OwnerStepsState ownerSteps;
+    std::set<ObjectGuid> recoveringPets;
 
 protected:
 	Player* bot;

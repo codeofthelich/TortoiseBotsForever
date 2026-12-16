@@ -1,11 +1,8 @@
 #pragma once
 
-// The owner's pool pair filter (tortoisebots.conf, TortoiseBots.Pool.ClientPairs): the race/class pairs the client's
-// character creation screen offers, so the pool never rolls a combination a player could not create.
-//
-// Kept out of PoolCompositionPolicy.h on purpose: that file, its two tests and the composition itself stay the upstream
-// ones, and this is an addition the pool applies on top. On by default; `TortoiseBots.Pool.ClientPairs = 0` keeps the
-// upstream composition as it is.
+// TortoiseBots.Pool.ClientPairs (off by default): the race/class pairs the client's character creation screen offers, so
+// the pool never rolls a combination a player could not create. ForeverCore's playercreateinfo allows more (a tauren
+// paladin). A filter on the pair the composition already picked, so PoolCompositionPolicy.h is unchanged.
 //
 // The table is World of Warcraft: Forever's (build 1.60.1.71346, its CharBaseInfo): the vanilla pairs plus the six Forever
 // additions (human hunter, orc mage, dwarf shaman, undead paladin, gnome priest, troll warlock) and the two Skyborne races.
@@ -57,6 +54,19 @@ inline std::uint16_t ClientClassMask(std::uint8_t race)
         default:
             return 0;
     }
+}
+
+// The pool races the client does not offer this class, as `CompositionRaceBit`s: a lineage alt's class is fixed, so adding
+// them to its retired races leaves only the client's races to roll.
+inline std::uint16_t NonClientRaceBits(std::uint8_t klass)
+{
+    static constexpr std::uint8_t kRaces[] = { RaceHuman, RaceOrc, RaceDwarf, RaceNightElf, RaceUndead, RaceTauren, RaceGnome,
+                                               RaceTroll, RaceSkyborneAlliance, RaceSkyborneHorde };
+    std::uint16_t bits = 0;
+    for (std::uint8_t race : kRaces)
+        if (klass >= 16 || !(ClientClassMask(race) & (1u << klass)))
+            bits = std::uint16_t(bits | CompositionRaceBit(race));
+    return bits;
 }
 
 // The pair the pool creates: `pick` when the client offers it, else the same race with a class the client gives it, chosen
