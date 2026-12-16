@@ -31624,6 +31624,23 @@ inline void PortalAnchor(Run& r, const Facts& f)
     r.walkBackDirect = false;
 }
 
+// Only the disconnected room after Behemoth. Never turn arbitrary plan coordinates into a bring.
+TB_RUN_FN bool CaveBringGate(const Run& r, const PlanStep& s)
+{
+    if (!r.plan || r.plan->name != "blackmaw_hold" || r.plan->map != 2974 || !r.step ||
+        r.step >= r.plan->steps.size() || s.flags != ai::kPlanFlagPartyBring ||
+        s.kind != PlanStepKind::Portal || s.entry || s.radius != 8)
+        return false;
+    auto const& from = r.plan->steps[r.step - 1];
+    return from.kind == PlanStepKind::Boss && from.entry == 247207 &&
+        ai::PlanDistance(s.x, s.y, s.z, 3508, 3030, -60.687f) < 0.01f;
+}
+
+TB_RUN_FN bool AtBehemothRoom(float x, float y, float z)
+{
+    return ai::PlanDistance(x, y, z, 3479.572f, 2961.972f, 136.644f) <= 60.0f;
+}
+
 // A portal script may decline the click without reporting a failure. Only
 // positions on the destination floor prove passage, including on resume.
 inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& order, std::uint32_t dt)
@@ -31651,7 +31668,7 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         playersLanded = playersLanded && player.portalLanded;
     }
     std::sort(players.begin(), players.end());
-    bool const complete = (!(s.flags & ai::kPlanFlagLandingOnly) || players.empty()) && f.total && members.size() == f.total && !f.unreadMemberSlots && !f.dead && f.leadAlive &&
+    bool const complete = (!(s.flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) || players.empty()) && f.total && members.size() == f.total && !f.unreadMemberSlots && !f.dead && f.leadAlive &&
         members.front() && std::adjacent_find(members.begin(), members.end()) == members.end() &&
         std::adjacent_find(players.begin(), players.end()) == players.end() &&
         std::none_of(f.members.begin(), f.members.end(), [&](MemberFact const& m)
@@ -31663,12 +31680,38 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         Pause(r, "portal: restore the original live party before resuming");
         return;
     }
+    bool const bring = (s.flags & ai::kPlanFlagPartyBring) != 0;
+    if (bring && (!CaveBringGate(r, s) || !f.leadAlive || f.alive != f.total ||
+        std::any_of(f.members.begin(), f.members.end(), [](MemberFact const& m)
+        { return m.offPlanMap || m.otherCopy || !(m.yd < 1000); })))
+    {
+        Pause(r, "cave bring: verify the route and live bot party in this copy");
+        return;
+    }
     if (landed == members.size() && playersLanded && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= s.radius)
     {
         PortalAnchor(r, f);
         r.regroup = false;
         NextStep(r, "portal: the whole party reached the landing");
         return;
+    }
+    if (bring)
+    {
+        if (!r.portalMembers.empty())
+        {
+            // No second dispatch, even if nobody is inside the landing radius yet.
+            r.portalWaitMs += dt;
+            if (r.portalWaitMs >= 5000)
+                Pause(r, "cave bring: restore the original party at the landing before resuming");
+            return;
+        }
+        if (landed || f.anyInCombat || f.leadInCombat || !AtBehemothRoom(f.leadX, f.leadY, f.leadZ) ||
+            std::any_of(f.members.begin(), f.members.end(), [](MemberFact const& m)
+            { return m.inCombat || !AtBehemothRoom(m.x, m.y, m.z); }))
+        {
+            Pause(r, "cave bring: gather the living party out of combat in Behemoth's room");
+            return;
+        }
     }
     if (s.flags & ai::kPlanFlagLandingOnly)
     {
@@ -31714,7 +31757,7 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
     if (f.anyInCombat || f.leadInCombat)
         return;
     EnterPhase(r, Phase::Wait);
-    if (!std::all_of(f.members.begin(), f.members.end(), [](MemberFact const& m) { return m.portalReady; }))
+    if (!bring && !std::all_of(f.members.begin(), f.members.end(), [](MemberFact const& m) { return m.portalReady; }))
     {
         // Ordinary follow range can be wider than the object's click box.
         // Reissue precise walks at a bounded cadence, never a speculative click.
@@ -43244,7 +43287,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.portalMembers.clear();
     // Resolve an outstanding crossing before regroup or walk-back can send
     // anyone across disconnected floors. This also handles a manual crossing.
-    if (s->kind == PlanStepKind::Portal && ((s->flags & ai::kPlanFlagLandingOnly) || !r.portalMembers.empty() ||
+    if (s->kind == PlanStepKind::Portal && ((s->flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) || !r.portalMembers.empty() ||
         std::any_of(f.members.begin(), f.members.end(), [&](const MemberFact& m) { return OnPortalLanding(m, *s); })))
     {
         PortalStep(r, f, *s, order, dt);

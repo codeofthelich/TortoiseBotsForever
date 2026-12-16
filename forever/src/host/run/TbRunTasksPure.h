@@ -52,6 +52,31 @@ std::uint32_t ClickPortalParty(std::vector<std::uint64_t> const& expected, std::
     return sent;
 }
 
+// Check the whole roster and all refusal conditions before moving anyone. Keep
+// the lead available to the regular bring path until all followers have started.
+// A nonzero dispatch is outstanding until the policy observes every landing.
+template<class Member, class Identify, class Ready, class Send>
+std::uint32_t BringPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
+    Member lead, Identify identify, Ready ready, Send send)
+{
+    std::vector<std::uint64_t> ids;
+    for (auto bot : bots)
+        ids.push_back(identify(bot));
+    std::sort(ids.begin(), ids.end());
+    if (ids.empty() || !ids.front() || ids != expected || std::adjacent_find(ids.begin(), ids.end()) != ids.end() ||
+        std::count(bots.begin(), bots.end(), lead) != 1 || !std::all_of(bots.begin(), bots.end(), ready))
+        return 0;
+    std::uint32_t sent = 0;
+    for (auto bot : bots)
+        if (bot != lead)
+        {
+            if (!send(bot))
+                return sent;
+            ++sent;
+        }
+    return sent + (send(lead) ? 1u : 0u);
+}
+
 // ---- the numbers ----
 constexpr float kEntrySearchYd = 5.0f;          // spec 7: a plan row names an object by entry and point; a spawn farther than this from the point is not "it" (never another one of the entry)
 constexpr float kCorpseRangeYd = 5.0f;          // a corpse is looted from this close (the core accepts 30: AELootCreatureCheck::LootDistance, LootHandler.cpp:45)

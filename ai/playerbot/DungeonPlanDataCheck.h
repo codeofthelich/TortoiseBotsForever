@@ -133,7 +133,7 @@ namespace ai
                         return PlanCheckPoint(step, "event target " + std::to_string(step.entry) + " does not exist");
                     break;
                 case PlanStepKind::Portal:
-                    if (step.flags & kPlanFlagLandingOnly)
+                    if (step.flags & (kPlanFlagLandingOnly | kPlanFlagPartyBring))
                         break;
                     [[fallthrough]];
                 case PlanStepKind::WaitObject:

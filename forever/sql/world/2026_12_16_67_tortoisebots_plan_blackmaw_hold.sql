@@ -1,5 +1,5 @@
 -- Map 2974 landing after .tb enter party map 2974 with server area triggers enabled.
--- Ground routes stop at Behemoth. The portal row only verifies arrival on the separate cave mesh.
+-- Ground routes stop at Behemoth. The bot party brings to the separate cave mesh after encounter 5.
 -- blackmaw_hold: map 2974, 8 legs, 378 steps, 55 pull groups, 164 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'blackmaw_hold';
@@ -7,7 +7,7 @@ DELETE FROM `ai_dungeon_step` WHERE `plan` = 'blackmaw_hold';
 DELETE FROM `ai_dungeon_leg` WHERE `plan` = 'blackmaw_hold';
 DELETE FROM `ai_dungeon_plan` WHERE `plan` = 'blackmaw_hold';
 INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`) VALUES
-('blackmaw_hold', 2974, '', '', '258668,247996', 'ForeverCore 23275285f8 world SQL and map 2974 mesh', 'Offline. Manual cave crossing required after Behemoth.');
+('blackmaw_hold', 2974, '', '', '258668,247996', 'ForeverCore 23275285f8 world SQL and map 2974 mesh', 'Offline. Bot-led cave bring after Behemoth.');
 INSERT INTO `ai_dungeon_leg` (`plan`, `leg`, `name`, `comment`) VALUES
 ('blackmaw_hold', 0, 'impaan', 'Impaan the Imprisoner'),
 ('blackmaw_hold', 1, 'matriarch', 'Tunnelweb Matriarch'),
@@ -16,7 +16,7 @@ INSERT INTO `ai_dungeon_leg` (`plan`, `leg`, `name`, `comment`) VALUES
 ('blackmaw_hold', 4, 'purification', 'Approach Bramblesnap and defend him through Purify'),
 ('blackmaw_hold', 5, 'bloodmane', 'Elder Shaman Bloodmane'),
 ('blackmaw_hold', 6, 'behemoth', 'Blackmaw Behemoth'),
-('blackmaw_hold', 7, 'varrox', 'Manual crossing required. No connected route to the cave.');
+('blackmaw_hold', 7, 'varrox', 'Bring all living bots together after Behemoth.');
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
 ('blackmaw_hold', 0, 0, 'move', 0, 3375.090, 3822.240, 307.403, 0, 0, 0, 0, 0, '', 'Entrance landing'),
 ('blackmaw_hold', 0, 1, 'move', 0, 3372.760, 3810.514, 308.379, 0, 0, 0, 0, 0, '', 'Approach Impaan the Imprisoner'),
@@ -393,7 +393,7 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('blackmaw_hold', 6, 25, 'move', 0, 3519.002, 2970.007, 145.633, 0, 0, 0, 0, 0, '', 'Approach Blackmaw Behemoth'),
 ('blackmaw_hold', 6, 26, 'move', 0, 3507.685, 2967.700, 142.878, 0, 0, 0, 0, 0, '', 'Approach Blackmaw Behemoth'),
 ('blackmaw_hold', 6, 27, 'boss', 247207, 3479.572, 2961.972, 136.644, 40, 0, 0, 262144, 300, '247996', 'Blackmaw Behemoth'),
-('blackmaw_hold', 7, 0, 'portal', 0, 3508.000, 3030.000, -60.687, 8, 0, 0, 134217728, 0, '', 'Wait for all members at the cave landing'),
+('blackmaw_hold', 7, 0, 'portal', 0, 3508.000, 3030.000, -60.687, 8, 0, 0, 268435456, 0, '', 'Bring the bot party and verify every landing'),
 ('blackmaw_hold', 7, 1, 'move', 0, 3500.201, 3021.152, -62.452, 0, 0, 0, 0, 0, '', 'Approach Varrox Bleakhoof'),
 ('blackmaw_hold', 7, 2, 'boss', 247234, 3482.445, 3001.008, -62.452, 40, 0, 0, 262144, 300, '', 'Varrox Bleakhoof');
 INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES

@@ -8,6 +8,10 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 
+#include "host/TbH4.h"
+#include "DisableMgr.h"
+#include "MapManager.h"
+#include "Pet.h"
 #include "host/TbH3.h"
 #include "host/TbOrdersApi.h"
 #include "host/cmd/TbCmdBinding.h"
@@ -1605,12 +1609,84 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
 }
 }
 
+// The pinned core has no transition from Behemoth to Varrox. This is a
+// bot-led run order only, using a fixed same-copy landing after encounter 5.
+static OrderAnswer BringToCave(RunRec& rec, Player* lead, std::vector<Player*> const& bots, ai::PlanStep const& gate)
+{
+    auto const& r = rec.run;
+    auto const& rt = Table()[rec.leader];
+    Map* map = lead->FindMap();
+    auto* instance = map ? map->ToInstanceMap() : nullptr;
+    InstanceScript* script = RitualScript(lead);
+    if (!rec.commander.IsEmpty() || r.portalRow != r.step || !DungeonRun::CaveBringGate(r, gate) ||
+        !rt.byBot.empty() || rt.ritual.active || !instance || map->GetId() != 2974 ||
+        instance->GetOwningGroup() != lead->GetGroup() || !script || script->GetBossState(5) != DONE)
+        return Refuse("unavailable", "Cave bring requires the owning bot party and a defeated Blackmaw Behemoth.");
+
+    WorldLocation const landing(2974, 3508.0f, 3030.0f, -60.687f, 4.0f);
+    if (!MapManager::IsValidMapCoord(landing) ||
+        !(std::abs(GetHeightCompat(map, gate.x, gate.y, gate.z + 2.0f, true, 5.0f) - gate.z) <= 1.5f))
+        return Refuse("unreachable", "The cave floor could not be confirmed.");
+
+    h3::OrderSpec stay;
+    stay.verb = "stay";
+    stay.fromRun = true;
+    auto ready = [&](Player* bot)
+    {
+        // Mirror the same-map TeleportTo refusal checks for every member first.
+        if (!RitualOwns(rec, bot, lead) || !bot->GetSession() || bot->GetTransport() || bot->GetVehicle() ||
+            bot->IsInCombat() || bot->IsFalling() || (bot->GetPet() && bot->GetPet()->IsInCombat()) ||
+            !DungeonRun::AtBehemothRoom(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()) ||
+            bot->GetSession()->GetExpansion() < map->GetEntry()->Expansion() ||
+            DisableMgr::IsDisabledFor(DISABLE_TYPE_MAP, 2974, bot))
+            return false;
+        std::string code, detail;
+        return h3::PreflightOrder(bot, stay, code, detail);
+    };
+    auto send = [&](Player* bot)
+    {
+        // TeleportBotNextTo refuses a self target. The lead uses the same
+        // core primitive and explicit instance as the followers.
+        if (bot == lead)
+        {
+            if (!bot->TeleportTo(landing, TELE_TO_NONE, map->GetInstanceId()))
+                return false;
+            BotMgr::Instance().NoteTeleportStarted(bot->GetGUID(), "setup", 2974);
+        }
+        else
+        {
+            h3::Rec record("bring");
+            if (!h4::TeleportBotNextTo(bot, lead, false, record, &landing))
+                return false;
+        }
+        if (PlayerbotAI* ai = AiOf(bot))
+            ai->DropQueuedMovementOrders();
+        uint32 seq = 0;
+        std::string code, detail;
+        h3::QueueOrder(bot, stay, code, detail, seq);
+        return true;
+    };
+    auto identify = [](Player* bot) { return bot ? GuidKeyCompat(bot->GetGUID()) : 0; };
+    uint32 const sent = BringPortalParty(r.portalMembers, bots, lead, identify, ready, send);
+    if (!sent)
+        return Refuse("unavailable", "The original bot party must be ready together in Behemoth's room.");
+    return Accepted("party", sent);
+}
+
 OrderAnswer UsePortal(RunRec& rec, Player* lead, std::vector<Player*> const& bots, bool gather)
 {
     ai::PlanStep const* step = DungeonRun::Current(rec.run);
     if (!step || step->kind != ai::PlanStepKind::Portal || !lead || rec.leader != lead->GetGUID() ||
         !lead->GetGroup() || bots.empty() || bots.size() + rec.run.portalPlayers.size() != lead->GetGroup()->GetMembersCount())
         return Refuse("unavailable", "The whole bot party must gather at the current portal.");
+    if (step->flags & ai::kPlanFlagLandingOnly)
+        return Refuse("unsupported", "A manual landing checkpoint cannot issue portal orders.");
+    if (step->flags & ai::kPlanFlagPartyBring)
+    {
+        if (gather || !rec.run.portalPlayers.empty() || bots.size() != lead->GetGroup()->GetMembersCount())
+            return Refuse("unsupported", "Only the complete bot party may cross to the cave.");
+        return BringToCave(rec, lead, bots, *step);
+    }
     // A binding player or guest crosses manually. Prove the same humans
     // still occupy the remaining slots, never submit a click on their behalf.
     std::vector<std::uint64_t> players;

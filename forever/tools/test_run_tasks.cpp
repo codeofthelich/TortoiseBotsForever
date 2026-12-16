@@ -1034,6 +1034,25 @@ static void TestBuyRewalkAndVendorPrice()
     CHECK(money.size() <= 255);
 }
 
+static void TestCaveBring()
+{
+    std::vector<std::uint64_t> ids{11, 22, 33};
+    std::vector<int> bots{11, 33, 22}, moved;
+    auto identify = [](int bot) { return bot; };
+    int busy = 22;
+    auto ready = [&](int bot) { return bot != busy; };
+    auto move = [&](int bot) { moved.push_back(bot); return true; };
+    CHECK(!tk::BringPortalParty(ids, bots, 11, identify, ready, move));
+    busy = 0;
+    CHECK(!tk::BringPortalParty(ids, bots, 44, identify, ready, move));
+    CHECK(!tk::BringPortalParty(ids, std::vector<int>{11, 22, 22}, 11, identify, ready, move));
+    CHECK(!tk::BringPortalParty(ids, std::vector<int>{11, 22, 44}, 11, identify, ready, move));
+    CHECK(moved.empty());
+    CHECK(tk::BringPortalParty(ids, bots, 11, identify, ready, move) == 3);
+    CHECK(moved == std::vector<int>({33, 22, 11}));
+    CHECK(tk::BringPortalParty(ids, bots, 11, identify, ready, [](int bot) { return bot != 22; }) == 1);
+}
+
 static void TestPortalClicks()
 {
     std::vector<std::uint64_t> const sent{11, 22};
@@ -1052,6 +1071,7 @@ static void TestPortalClicks()
 
 int main()
 {
+    TestCaveBring();
     TestPortalClicks();
     TestRunRitual();
     TestRitualGatherTimeoutText();

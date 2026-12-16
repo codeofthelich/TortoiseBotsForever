@@ -13047,6 +13047,62 @@ static void TestPortalLanding()
     split.members.back() = lower.members.back();
     split.members.back().yd = 165;
 
+    {
+        DungeonPlan cave;
+        cave.name = "blackmaw_hold";
+        cave.map = 2974;
+        PlanStep from = Step(PlanStepKind::Boss, 3479.572f, 2961.972f, 136.644f);
+        from.entry = 247207;
+        PlanStep gate = Step(PlanStepKind::Portal, 3508, 3030, -60.687f);
+        gate.flags = 268435456;
+        gate.radius = 8;
+        CHECK(ai::NormalizePlanStep(gate) == ai::PlanStepRefusal::None);
+        cave.steps = {from, gate, Step(PlanStepKind::Move, 3500, 3021, -62)};
+        Facts hall = lower;
+        hall.leadX = from.x; hall.leadY = from.y; hall.leadZ = from.z;
+        Facts caveFloor = hall;
+        caveFloor.leadX = gate.x; caveFloor.leadY = gate.y; caveFloor.leadZ = gate.z;
+        for (auto& m : hall.members) { m.x = from.x; m.y = from.y; m.z = from.z; }
+        for (auto& m : caveFloor.members) { m.x = gate.x; m.y = gate.y; m.z = gate.z; }
+        Run refused = Start(&cave, 1);
+        CHECK(Tick(refused, hall) == "portal");
+        OrderRefused(refused, "portal", "unavailable");
+        CHECK(refused.state == State::Paused && refused.portalMembers.empty() && refused.step == 1);
+        CHECK(Resume(refused) && Tick(refused, hall) == "portal");
+        for (int i = 0; i < 8 && refused.state == State::Running; ++i)
+            CHECK(Tick(refused, hall).empty());
+        CHECK(refused.state == State::Paused && refused.portalMembers.size() == 2 && refused.step == 1);
+        Run crossing = Start(&cave, 1);
+        CHECK(Tick(crossing, hall) == "portal");
+        CHECK(crossing.portalMembers.size() == 2);
+        Facts partial = caveFloor;
+        partial.members[1] = hall.members[1];
+        for (int i = 0; i < 8 && crossing.state == State::Running; ++i)
+            CHECK(Tick(crossing, partial).empty());
+        CHECK(crossing.state == State::Paused && crossing.step == 1 && crossing.portalMembers.size() == 2);
+        CHECK(!crossing.anchorKnown || crossing.anchorZ > 0);
+        CHECK(Resume(crossing));
+        Facts replacement = caveFloor;
+        replacement.members[1].portalGuid = 33;
+        CHECK(Tick(crossing, replacement).empty() && crossing.state == State::Paused);
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, caveFloor).empty() && crossing.step == 2);
+        CHECK(crossing.anchorKnown && crossing.anchorZ == gate.z && !crossing.walkBackDue);
+        for (int bad = 0; bad < 7; ++bad)
+        {
+            DungeonPlan changed = cave;
+            Facts badParty = hall;
+            if (bad == 0) changed.map = 2959;
+            if (bad == 1) changed.steps[0].entry = 247234;
+            if (bad == 2) changed.steps[1].z += 10;
+            if (bad == 3) badParty.members[1].otherCopy = true;
+            if (bad == 4) badParty.members[1].z = -62;
+            if (bad == 5) badParty.dead = 1;
+            if (bad == 6) badParty.anyInCombat = true;
+            Run blocked = Start(&changed, 1);
+            CHECK(Tick(blocked, badParty).empty() && blocked.step == 1);
+        }
+    }
     Run r = Start(&plan);
     for (int i = 0; i < 80 && r.step < 2; ++i)
         CHECK(Tick(r, lower) != "portal");

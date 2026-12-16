@@ -160,7 +160,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard; the next free bit: 268435456 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard; the next free bit: 536870912 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -264,6 +264,8 @@ namespace ai
 
     // A portal with no scripted use. Pause until the same party proves arrival, never order a move or click.
     constexpr std::uint32_t kPlanFlagLandingOnly = 134217728;
+    // No caller-provided teleport destination. Both policy and host require the verified route.
+    constexpr std::uint32_t kPlanFlagPartyBring = 268435456;
 
     // Defaults and bounds the loader applies.
     constexpr float kPlanDefaultPackRadius = 15.0f;
@@ -751,7 +753,9 @@ namespace ai
         if (step.kind != PlanStepKind::Quest &&
             (step.vendor || step.vendorItem || step.vendorCount || step.objectState))
             return PlanStepRefusal::BadParam;
-        if ((step.flags & kPlanFlagLandingOnly) && (step.kind != PlanStepKind::Portal || step.entry))
+        if ((step.flags & (kPlanFlagLandingOnly | kPlanFlagPartyBring)) &&
+            (step.kind != PlanStepKind::Portal || step.entry ||
+             (step.flags != kPlanFlagLandingOnly && step.flags != kPlanFlagPartyBring)))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagDoneAttackable) &&
             (step.kind != PlanStepKind::Hold || step.flags != kPlanFlagDoneAttackable || !step.entry || step.item ||
@@ -803,13 +807,13 @@ namespace ai
         switch (step.kind)
         {
             case PlanStepKind::Portal:
-                if (!step.entry && !(step.flags & kPlanFlagLandingOnly))
+                if (!step.entry && !(step.flags & (kPlanFlagLandingOnly | kPlanFlagPartyBring)))
                     return PlanStepRefusal::MissingEntry;
                 if (step.radius <= 0 || step.radius > kPlanMaxProofRadius)
                     return PlanStepRefusal::BadRadius;
                 if (step.x == 0 && step.y == 0 && step.z == 0)
                     return PlanStepRefusal::BadPoint;
-                if (!step.entries.empty() || (step.flags & ~kPlanFlagLandingOnly) || step.param || step.item || step.timeoutS)
+                if (!step.entries.empty() || (step.flags & ~(kPlanFlagLandingOnly | kPlanFlagPartyBring)) || step.param || step.item || step.timeoutS)
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::Pull:

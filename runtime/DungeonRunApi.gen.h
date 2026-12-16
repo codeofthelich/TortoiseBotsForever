@@ -299,6 +299,10 @@ CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRa
 
 void RetireOrder(Run& r);
 
+bool CaveBringGate(const Run& r, const PlanStep& s);
+
+bool AtBehemothRoom(float x, float y, float z);
+
 std::size_t EventStartStep(const Run& r);
 
 std::size_t EventGossipStartStep(const Run& r);

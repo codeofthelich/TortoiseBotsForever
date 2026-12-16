@@ -160,9 +160,9 @@ def check_blackmaw(plan, steps, units, spawns, paths):
         problems.append('Clawbert must engage with Behemoth without an independent death gate')
     for a, b in zip(route, route[1:]):
         if b['kind'] == 'portal':
-            if (a['entry'] != 247207 or b['flags'] != 134217728 or b['radius'] != 8
+            if (a['entry'] != 247207 or b['flags'] != 268435456 or b['radius'] != 8
                     or xyz(b) != (3508, 3030, -60.687)):
-                problems.append('only a verified manual landing may cross to the cave')
+                problems.append('only the guarded party bring may cross to the cave')
         elif math.dist(xyz(a), xyz(b)) > 37:
             problems.append(f"unrouted gap at {b['leg']}/{b['seq']}")
     # Real GUIDs exceed the clearance tool's synthetic cutoff. Keep the hostile totems.
