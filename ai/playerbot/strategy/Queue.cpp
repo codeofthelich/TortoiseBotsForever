@@ -159,7 +159,8 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // observation at a trigger/default entry's own rank takes the fresh
     // event with it and makes that rank this tick's, so a chain request below
     // it keeps today's payload instead of an older one. Orders and totem
-    // reruns keep their own event even on a tie. A chain-owned entry
+    // reruns keep their own event even on a tie, and the fresh observation's
+    // origin and source move with the event it refreshes. A chain-owned entry
     // keeps its own payload: a trigger or default request only lends through
     // the branch above.
     if (OriginObservesWorld(action->getOrigin()))
@@ -170,6 +171,7 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         {
             basket->setEvent(action->getEvent());
             basket->setRankTick(action->getCreatedTick());
+            basket->setOrigin(action->getOrigin(), action->getSource());
         }
     }
     if (basket->getAction() != action->getAction())

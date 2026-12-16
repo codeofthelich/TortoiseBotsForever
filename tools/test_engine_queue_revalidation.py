@@ -242,10 +242,12 @@ class SourceWiringTest(unittest.TestCase):
         self.assertIn("basket->setLastSeenTick(action->getCreatedTick());", push)
         self.assertIn("OriginObservesWorld(action->getOrigin())", push)
         # An observation at a trigger/default entry's own rank also makes that rank this tick's, with its fresh
-        # event; orders and totem reruns keep their own event on a tie.
+        # event and provenance; orders and totem reruns keep their own event on a tie.
         self.assertNotIn("!IsChainOrigin(basket->getOrigin()) && action->getRelevance() >= basket->getRelevance()", push)
         self.assertIn("if ((basket->getOrigin() == Origin::Trigger || basket->getOrigin() == Origin::Default) &&", push)
         self.assertIn("basket->setRankTick(action->getCreatedTick());", push)
+        refresh = push[push.index("if (OriginObservesWorld(action->getOrigin()))"):]
+        self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", refresh)
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", push)
         self.assertNotIn("setCreatedTick", push)
         self.assertNotIn("createdMs =", push)
@@ -393,8 +395,9 @@ class SimQueue:
             if origin in OBSERVES:
                 basket.last_seen = max(basket.last_seen, self.tick)
                 if basket.origin in (TRIGGER, DEFAULT) and relevance >= basket.relevance:
-                    # an equal-rank observation refreshes only trigger/default entries
+                    # an equal-rank observation refreshes event, rank and provenance together
                     basket.event, basket.rank_tick = event, self.tick
+                    basket.origin, basket.source = origin, source
             return
         self.baskets.append(Basket(name, relevance, origin, self.tick, source,
                                    self.now_ms, self.tick, skip=skip, slot=slot, event=event,
@@ -1291,6 +1294,29 @@ class CarriedBasketTest(unittest.TestCase):
         sim.push("moonfire", 30, EXPLICIT, event="explicit")
         sim.push("moonfire", 30, DEFAULT, event="default")
         self.assertEqual((sim.baskets[2].event, sim.baskets[2].origin), ("explicit", EXPLICIT))
+
+    def test_equal_rank_refresh_moves_the_trigger_source(self):
+        """An equal-rank trigger refresh replaces the event and its source together, so revalidation checks the new one."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("shadowburn", 60, TRIGGER, source="target critical health", event="crit")
+        sim.push("shadowburn", 60, TRIGGER, source="very often", event="often")
+        basket = sim.baskets[0]
+        self.assertEqual((basket.event, basket.source), ("often", "very often"))
+        sim.begin()
+        sim.revalidate(lambda src: src == "target critical health")
+        self.assertEqual(sim.dropped, ["shadowburn"], "the old source must not keep the refreshed event alive")
+        sim = SimQueue()
+        sim.begin()
+        sim.push("shadowburn", 60, TRIGGER, source="target critical health", event="crit")
+        sim.push("shadowburn", 60, TRIGGER, source="very often", event="often")
+        sim.begin()
+        sim.revalidate(lambda src: src == "very often")
+        self.assertEqual(sim.names(), ["shadowburn"])
+        self.assertEqual(sim.baskets[0].event, "often")
+        # A default refresh at the same rank also takes its origin with the event.
+        sim.push("shadowburn", 60, DEFAULT, event="default")
+        self.assertEqual((sim.baskets[0].origin, sim.baskets[0].source), (DEFAULT, None))
 
     def test_stale_default_is_replaced_by_the_fresh_one(self):
         """Case 9: defaults that are no longer offered do not accumulate."""
