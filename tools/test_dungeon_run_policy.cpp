@@ -13062,12 +13062,35 @@ static void TestPortalLanding()
         hall.leadX = from.x; hall.leadY = from.y; hall.leadZ = from.z;
         Facts caveFloor = hall;
         caveFloor.leadX = gate.x; caveFloor.leadY = gate.y; caveFloor.leadZ = gate.z;
-        for (auto& m : hall.members) { m.x = from.x; m.y = from.y; m.z = from.z; }
+        for (auto& m : hall.members) { m.portalReady = false; m.x = from.x; m.y = from.y; m.z = from.z; }
         for (auto& m : caveFloor.members) { m.x = gate.x; m.y = gate.y; m.z = gate.z; }
         Run refused = Start(&cave, 1);
         CHECK(Tick(refused, hall) == "portal");
         OrderRefused(refused, "portal", "unavailable");
-        CHECK(refused.state == State::Paused && refused.portalMembers.empty() && refused.step == 1);
+        CHECK(refused.state == State::Paused && refused.portalMembers.size() == 2 && refused.step == 1);
+        // A zero-send refusal must not let a replacement inherit the crossing.
+        Run changedRoster = refused;
+        Facts substitute = hall;
+        substitute.members.back().portalGuid = 33;
+        CHECK(Resume(changedRoster));
+        CHECK(Tick(changedRoster, substitute).empty() && changedRoster.state == State::Paused);
+        Run mixedCave = Start(&cave, 1);
+        Facts guestParty = hall;
+        PlayerFact guest;
+        guest.name = "Guest";
+        guest.portalGuid = 77;
+        guest.portalAtSource = true;
+        guestParty.players.push_back(guest);
+        CHECK(Tick(mixedCave, guestParty).empty() && mixedCave.state == State::Paused);
+        // Even without a send, a split party must keep its original identities.
+        Run splitStart = Start(&cave, 1);
+        Facts someDown = hall;
+        someDown.members.back() = caveFloor.members.back();
+        CHECK(Tick(splitStart, someDown).empty() && splitStart.state == State::Paused);
+        CHECK(Resume(splitStart));
+        Facts swappedDown = caveFloor;
+        swappedDown.members.back().portalGuid = 44;
+        CHECK(Tick(splitStart, swappedDown).empty() && splitStart.state == State::Paused && splitStart.step == 1);
         CHECK(Resume(refused) && Tick(refused, hall) == "portal");
         for (int i = 0; i < 8 && refused.state == State::Running; ++i)
             CHECK(Tick(refused, hall).empty());

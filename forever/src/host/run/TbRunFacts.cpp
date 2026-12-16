@@ -1046,7 +1046,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
     auto const* step = DungeonRun::Current(c.rec->run);
     auto const* crossing = step && step->kind == ai::PlanStepKind::Portal ? step : nullptr;
     auto const* stand = crossing && c.rec->run.step ? &plan->steps[c.rec->run.step - 1] : nullptr;
-    GameObject* portal = crossing ? lead->FindNearestGameObject(crossing->entry, 15.0f) : nullptr;
+    GameObject* portal = crossing && crossing->entry ? lead->FindNearestGameObject(crossing->entry, 15.0f) : nullptr;
     // The direct-step test (#718): read only while the policy asks for it (a direct step is current, or the walk back's next point is one), as TortoiseBots
     // reads it before such a step. The lead bot reads it for every living member, so a follower that may not take the lead bot's line never passes the gate.
     float joinX = 0.0f, joinY = 0.0f, joinZ = 0.0f, joinGround = 0.0f;

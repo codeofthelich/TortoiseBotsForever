@@ -3203,6 +3203,7 @@ struct Run
     // roster and clock until the landing is resolved or the row changes.
     std::vector<std::uint64_t> portalMembers;
     std::vector<std::uint64_t> portalPlayers; // manual crossings only
+    bool caveBringPending = false; // the crossing roster survives a refused order, the dispatch does not
     std::uint32_t portalGatherMs = 0;
     std::size_t portalRow = static_cast<std::size_t>(-1);
     std::uint32_t portalWaitMs = 0;
@@ -9889,6 +9890,7 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
         return;
     r.portalMembers.clear();
     r.portalPlayers.clear();
+    r.caveBringPending = false;
     r.portalGatherMs = 0;
     r.portalWaitMs = 0;
     r.itemProofStep = static_cast<std::size_t>(-1);
@@ -13177,8 +13179,13 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
     }
     if (order == "portal" && r.portalRow == r.step)
     {
-        r.portalMembers.clear();
-        r.portalPlayers.clear();
+        if (r.caveBringPending)
+            r.caveBringPending = false; // retry only with the original identities
+        else
+        {
+            r.portalMembers.clear();
+            r.portalPlayers.clear();
+        }
         r.portalWaitMs = 0;
         Pause(r, "portal: " + answer);
         return;
@@ -31668,7 +31675,9 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         playersLanded = playersLanded && player.portalLanded;
     }
     std::sort(players.begin(), players.end());
-    bool const complete = (!(s.flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) || players.empty()) && f.total && members.size() == f.total && !f.unreadMemberSlots && !f.dead && f.leadAlive &&
+    bool const botsOnly = (s.flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) != 0;
+    bool const complete = (!botsOnly || players.empty()) && f.total && members.size() == f.total &&
+        !f.unreadMemberSlots && !f.dead && f.leadAlive &&
         members.front() && std::adjacent_find(members.begin(), members.end()) == members.end() &&
         std::adjacent_find(players.begin(), players.end()) == players.end() &&
         std::none_of(f.members.begin(), f.members.end(), [&](MemberFact const& m)
@@ -31697,7 +31706,9 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
     }
     if (bring)
     {
-        if (!r.portalMembers.empty())
+        r.portalMembers = members;
+        r.portalRow = r.step;
+        if (r.caveBringPending)
         {
             // No second dispatch, even if nobody is inside the landing radius yet.
             r.portalWaitMs += dt;
@@ -31727,7 +31738,7 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         r.portalPlayers = players;
         r.portalRow = r.step;
     }
-    if (!r.portalMembers.empty())
+    if (!bring && !r.portalMembers.empty())
     {
         // Outside the landing radius is not proof of being downstairs.
         // After timeout and resume, retry only if every original member
@@ -31775,6 +31786,7 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         return;
     }
     r.portalGatherMs = 0;
+    r.caveBringPending = bring;
     r.portalMembers = members;
     r.portalPlayers = players;
     r.portalRow = r.step;
@@ -43284,7 +43296,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     r.runMs += dt;
     r.phaseMs += dt;
     if (r.portalRow != r.step)
+    {
         r.portalMembers.clear();
+        r.caveBringPending = false;
+    }
     // Resolve an outstanding crossing before regroup or walk-back can send
     // anyone across disconnected floors. This also handles a manual crossing.
     if (s->kind == PlanStepKind::Portal && ((s->flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) || !r.portalMembers.empty() ||

@@ -1618,9 +1618,11 @@ static OrderAnswer BringToCave(RunRec& rec, Player* lead, std::vector<Player*> c
     Map* map = lead->FindMap();
     auto* instance = map ? map->ToInstanceMap() : nullptr;
     InstanceScript* script = RitualScript(lead);
-    if (!rec.commander.IsEmpty() || r.portalRow != r.step || !DungeonRun::CaveBringGate(r, gate) ||
+    if (!rec.commander.IsEmpty() || r.state != DungeonRun::State::Running || !r.caveBringPending ||
+        r.portalRow != r.step || !DungeonRun::CaveBringGate(r, gate) ||
         !rt.byBot.empty() || rt.ritual.active || !instance || map->GetId() != 2974 ||
-        instance->GetOwningGroup() != lead->GetGroup() || !script || script->GetBossState(5) != DONE)
+        !rec.instanceId || map->GetInstanceId() != rec.instanceId || instance->GetOwningGroup() != lead->GetGroup() ||
+        !script || script->GetBossState(5) != DONE)
         return Refuse("unavailable", "Cave bring requires the owning bot party and a defeated Blackmaw Behemoth.");
 
     WorldLocation const landing(2974, 3508.0f, 3030.0f, -60.687f, 4.0f);
@@ -1634,7 +1636,8 @@ static OrderAnswer BringToCave(RunRec& rec, Player* lead, std::vector<Player*> c
     auto ready = [&](Player* bot)
     {
         // Mirror the same-map TeleportTo refusal checks for every member first.
-        if (!RitualOwns(rec, bot, lead) || !bot->GetSession() || bot->GetTransport() || bot->GetVehicle() ||
+        if (!RitualOwns(rec, bot, lead) || (bot != lead && !rec.bound.count(bot->GetGUID())) ||
+            !bot->GetSession() || bot->GetTransport() || bot->GetVehicle() ||
             bot->IsInCombat() || bot->IsFalling() || (bot->GetPet() && bot->GetPet()->IsInCombat()) ||
             !DungeonRun::AtBehemothRoom(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()) ||
             bot->GetSession()->GetExpansion() < map->GetEntry()->Expansion() ||
