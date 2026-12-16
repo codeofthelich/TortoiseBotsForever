@@ -17425,11 +17425,18 @@ inline bool StandPullHoldMembersTick(Run& r, const Facts& f, std::string& order)
 {
     const PlanStep* const st = StandPullRowStand(r);
     // A party not gathered yet (a member past kGatherYd) is the gather's (SendGather and its straggler ladder).
-    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !PartyGathered(f) ||
-        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !PartyGathered(f))
+        return false;
+    const PlanStep* const s = Current(r);
+    const PlanStep* const fight = s ? StandPullFightPoint(r, *s) : nullptr;
+    bool const holdAtFight = fight && !StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight) &&
+        ai::PlanDistance(st->x, st->y, st->z, fight->x, fight->y, fight->z) > 0.01f;
+    const PlanStep& anchor = holdAtFight ? *fight : *st;
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, anchor.x, anchor.y, anchor.z) > kHoldReturnYd)
         return false;
     std::string who;
-    if (!StandPullWalkBack(r, f, *st, order, &who))
+    if (!StandPullWalkBack(r, f, anchor, order, &who, holdAtFight ? st : nullptr,
+            holdAtFight ? "the fight point" : "the stand"))
         return false;
     r.note = r.note.empty() ? who : r.note + "; " + who;
     return true;
@@ -28420,6 +28427,61 @@ inline bool StandPullUnseenApproachHold(Run& r, const Facts& f, const PlanStep& 
     return StandPullWayHeld(r, f, point, "the row's point");
 }
 
+// Another formation's patrol covering the firing stand `st` or the approach from the lead bot to `st`
+// (PatrolStandPullGate's fight-back return). Null: the stand and approach are clear.
+inline const UnitFact* StandPullReturnPatrol(const Run& r, const Facts& f, const PlanStep& st, float clearYd,
+    float& approachYd, bool& nearApproach)
+{
+    auto ownUnit = [&](const UnitFact& u)
+    {
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& row : *list)
+                if (row.guid == u.guid || (u.formation && row.formation == u.formation))
+                    return true;
+        if (u.formation &&
+            (std::find(f.standPullOwnRead.begin(), f.standPullOwnRead.end(), u.formation) != f.standPullOwnRead.end() ||
+             std::find(f.standPullOwnAlive.begin(), f.standPullOwnAlive.end(), u.formation) != f.standPullOwnAlive.end()))
+            return true;
+        return false;
+    };
+    float const ax = f.leadX, ay = f.leadY, az = f.leadZ;
+    float const bx = st.x, by = st.y, bz = st.z;
+    float const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    float const pathClearYd = std::min(clearYd, kStandPullPathClearYd);
+    const UnitFact* blocker = nullptr;
+    approachYd = -1.0f;
+    nearApproach = false;
+    int bestRank = 0; // 2: on approach / stand core; 1: within clearYd of the stand
+    float bestYd = 0.0f;
+    for (const UnitFact& u : f.standPatrols)
+    {
+        if (!u.hostile || r.passed.count(u.guid) || ownUnit(u))
+            continue;
+        float const standYd = std::fabs(u.z - st.z) <= kPackResidueZYd ? std::hypot(u.x - st.x, u.y - st.y) : -1.0f;
+        bool const nearStand = standYd >= 0.0f && standYd <= clearYd;
+        float t = len2 > 0.0f ? ((u.x - ax) * dx + (u.y - ay) * dy) / len2 : 1.0f;
+        t = std::max(0.0f, std::min(1.0f, t));
+        float const wayZ = az + t * (bz - az);
+        float const wayDist = std::fabs(u.z - wayZ) <= kPackResidueZYd
+            ? std::hypot(u.x - (ax + t * dx), u.y - (ay + t * dy))
+            : -1.0f;
+        bool const onApproach = wayDist >= 0.0f && wayDist <= pathClearYd;
+        if (onApproach)
+            nearApproach = true;
+        if (!nearStand && !onApproach)
+            continue;
+        int const rank = onApproach ? 2 : 1;
+        float const d = onApproach ? wayDist : standYd;
+        if (blocker && (rank < bestRank || (rank == bestRank && d >= bestYd)))
+            continue;
+        blocker = &u;
+        bestRank = rank;
+        bestYd = d;
+        approachYd = onApproach ? wayDist : -1.0f;
+    }
+    return blocker;
+}
+
 // A stand-pull PULL row (kPlanFlagStandPull on a pull). A patrolling pack's formations walk long loops, neighbours
 // share a lane or turn at one spot, and a pack pulled (or met) while its neighbour walked by came with it (8-10 bats
 // and 3-4 riders, 9-18 dead). The party holds at the stand (the move row right before the row, same leg) and the
@@ -28504,7 +28566,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             }
         return false;
     };
-    if (st && !r.stragglerGuid && FightStepEnd(r, f, s, true) == FightEnd::NotYet && !sightStepOwed() &&
+    if (st && !r.standPullNoWalkAsked && !r.stragglerGuid && FightStepEnd(r, f, s, true) == FightEnd::NotYet &&
+        !sightStepOwed() &&
         !(f.standPullPreCc && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kArriveYd))
         if (const PlanStep* const fight = StandPullFightPoint(r, s))
             if (!StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight) &&
@@ -28516,6 +28579,100 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                 // to be on the firing side, not stuck between the two. The order carries that range (WithStayRange): the
                 // executor's own follow range (~4 yd) would call a tank 2.7 yd from the stand reached and walk it nowhere.
                 float const arriveYd = StandFightBackArriveYd(*st, *fight);
+                if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > arriveYd)
+                {
+                    float returnPathYd = -1.0f;
+                    bool returnNearPath = false;
+                    float const clearYd = StandPullClearYd(s);
+                    if (const UnitFact* const blocker = StandPullReturnPatrol(r, f, *st, clearYd, returnPathYd, returnNearPath))
+                    {
+                        held = true;
+                        r.standPullShotGuid = 0;
+                        r.standStepOffGuid = 0;
+                        if (r.phase == Phase::Walk && r.walkX == st->x && r.walkY == st->y && r.walkZ == st->z)
+                            EnterPhase(r, Phase::Begin);
+                        r.standPullMs += dt;
+                        NoteStandPullBlocked(r, *blocker, dt, returnNearPath);
+                        UnitFact pullRef;
+                        pullRef.entry = s.entry;
+                        bool pickedRef = false;
+                        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+                        {
+                            for (const UnitFact& u : *list)
+                                if (Pullable(r, f, u))
+                                {
+                                    pullRef = u;
+                                    pickedRef = true;
+                                    break;
+                                }
+                            if (pickedRef)
+                                break;
+                        }
+                        OtherPatrolHold hold = OtherPatrolHoldFor(r, f, pullRef, *blocker);
+                        if (returnNearPath)
+                            hold = StandPullPathHold(hold);
+                        StandPullWaitFacts sf;
+                        sf.sight = StandPullSight::InSight;
+                        sf.kind = StandPullKind::Gate;
+                        sf.rowMs = r.standPullMs;
+                        sf.otherMs = r.standPullOtherMs;
+                        sf.heldMs = r.standPullHeldMs;
+                        sf.blockerMs = r.standPullBlockerMs;
+                        sf.capMs = StandPullCapMs(r);
+                        sf.blocked = true;
+                        sf.blockerBounded = hold.bounded;
+                        sf.blockerWaitMs = hold.waitMs;
+                        sf.blockerNearPath = returnNearPath;
+                        sf.blockerPathMs = r.standPullPathMs;
+                        sf.plainFallback = f.standPullPlainFallback;
+                        sf.noWalk = StandPullNoWalk(s);
+                        sf.resumed = r.standPullNoWalkAsked;
+                        StandPullDecision const decision = DecideStandPull(sf);
+                        if (decision.capMs > StandPullCapMs(r))
+                            r.standPullCapMs = decision.capMs;
+                        if (decision.verdict == StandPullVerdict::PlainPull)
+                        {
+                            MarkStandPullSpent(r);
+                            r.standPullPlainArmed = true;
+                            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+                            r.note = "patrol pull: patrol " + std::to_string(blocker->entry) + " " + GuidArg(blocker->guid) +
+                                " never left the firing stand in " + std::to_string(hold.waitMs / 1000) +
+                                " s: plain pull";
+                            return nullptr;
+                        }
+                        if (decision.verdict == StandPullVerdict::Pause)
+                        {
+                            std::uint32_t const rowMs = r.standPullMs;
+                            MarkStandPullSpent(r);
+                            std::string const blockerWhat = std::to_string(blocker->entry) + " " + GuidArg(blocker->guid);
+                            if (decision.why == StandPullWhy::PathNeverClear)
+                                Pause(r, StandPullNoWalk(s)
+                                    ? StandPullCannotShootLine(blockerWhat, "patrol " + blockerWhat +
+                                          " stayed on the firing stand or its approach for " +
+                                          std::to_string(rowMs / 1000) + " s")
+                                    : StandPullPathNeverClearLine(*blocker, rowMs, true));
+                            else if (StandPullNoWalk(s))
+                                Pause(r, StandPullCannotShootLine(blockerWhat, "patrol " + blockerWhat +
+                                    " never left the firing stand in " + std::to_string(hold.waitMs / 1000) + " s"));
+                            else
+                                Pause(r, "stand pull: patrol " + blockerWhat + " never left the firing stand after " +
+                                    std::to_string(hold.waitMs / 1000) +
+                                    " s; .bot run resume pulls it as a plain pull, or .bot run skip");
+                            return nullptr;
+                        }
+                        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+                        if (!PartyGathered(f) && !r.gatherWaived && r.phase != Phase::Gather)
+                        {
+                            EnterPhase(r, Phase::Gather);
+                            SendGather(r, f, order);
+                        }
+                        r.note = "patrol pull: waiting at the fight point for patrol " +
+                            std::to_string(blocker->entry) + " " + GuidArg(blocker->guid) +
+                            " to leave the firing stand (clear at " + Num(clearYd) + " yd)";
+                        return nullptr;
+                    }
+                    r.standPullPathMs = 0;
+                }
                 std::string move;
                 bool const arrivedStand = WalkTo(r, f, st->x, st->y, st->z, false, dt, move, arriveYd);
                 if (arrivedStand && StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight))

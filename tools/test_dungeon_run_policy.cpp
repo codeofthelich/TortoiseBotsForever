@@ -61427,6 +61427,103 @@ static void TestStandPullFightBackHealerFollowsAfterReleasedReturn()
     }
 }
 
+// Returning to the firing stand checks live patrol positions before moving onto it: a party waiting at the safe
+// fight point holds there under the bounded patrol timer while another formation covers the firing stand or the
+// approach, keeps members at the fight point rather than walking them onto the stand, and moves once clear.
+static void TestStandPullFightBackReturnHoldsForPatrolAtFiringStand()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    UnitFact blocker = Unit(20, 11368, 4.0f);
+    blocker.hostile = true;
+    blocker.patrols = true;
+    blocker.formation = 200;
+    blocker.cycleMs = 40000;
+    blocker.x = kDmnTX;
+    blocker.y = kDmnTY;
+    blocker.z = kDmnTZ;
+
+    // Case 1: another formation covers the firing stand while the party waits at the fight point.
+    {
+        Run r = Start(&plan, 2);
+        Facts blocked = DmnEdgeFacts();
+        blocked.leadX = kDmnS2bX;
+        blocked.leadY = kDmnS2bY;
+        blocked.leadZ = kDmnS2bZ;
+        blocked.units[0].patrols = true;
+        blocked.units[0].formation = 100;
+        blocked.units[0].losLead = false;
+        blocked.standPatrols = {blocked.units[0], blocker};
+        blocked.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY + 7.0f)};
+        std::string const holdMember = Tick(r, blocked);
+        CHECK(holdMember == "walk Prist 393.3 324.0 8.2" + FightRange(plan));
+        CHECK(r.state == State::Running && r.pulls == 0 && r.standPullMs == kTickMs && r.standPullOtherMs == kTickMs);
+        CHECK(Has(r.note, "waiting at the fight point for patrol"));
+
+        blocked.members[1].y = kDmnS2bY;
+        for (int i = 0; i < 3; ++i)
+        {
+            CHECK(Tick(r, blocked).empty());
+            CHECK(r.state == State::Running && r.pulls == 0);
+        }
+
+        // Once the patrol clears the firing stand, the tank walks onto it and pulls.
+        Facts clear = blocked;
+        clear.standPatrols = {clear.units[0]};
+        CHECK(Tick(r, clear) == "move 393.3 320.0 9.9" + FightRange(plan));
+        CHECK(r.standPullPathMs == 0);
+        clear.leadX = kDmnTX;
+        clear.leadY = kDmnTY;
+        clear.leadZ = kDmnTZ;
+        clear.units[0].losLead = true;
+        clear.members = {DmnMember("Tanky", kDmnTX, kDmnTY), DmnMember("Prist", kDmnTX - 2.0f, kDmnTY)};
+        CHECK(Tick(r, clear) == "pullback 9");
+    }
+
+    // Case 2: a patrol that never clears the firing stand pauses under the bounded patrol timer without moving there.
+    {
+        Run r = Start(&plan, 2);
+        Facts stuck = DmnEdgeFacts();
+        stuck.leadX = kDmnS2bX;
+        stuck.leadY = kDmnS2bY;
+        stuck.leadZ = kDmnS2bZ;
+        stuck.units[0].patrols = true;
+        stuck.units[0].formation = 100;
+        stuck.units[0].losLead = false;
+        stuck.standPatrols = {stuck.units[0], blocker};
+        stuck.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+        for (int i = 0; i < 200 && r.state == State::Running; ++i)
+        {
+            std::string const out = Tick(r, stuck);
+            CHECK(out.find("move 393.3 320.0") == std::string::npos);
+            CHECK(out.find("pull") == std::string::npos);
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(r.pulls == 0 && r.standPullNoWalkAsked);
+    }
+
+    // Case 3: a patrol blocking the approach between the tank and the firing stand also holds the return.
+    {
+        Run r = Start(&plan, 2);
+        Facts approach = DmnEdgeFacts();
+        approach.leadX = kDmnS2bX;
+        approach.leadY = kDmnS2bY + 20.0f;
+        approach.leadZ = kDmnS2bZ;
+        approach.units[0].patrols = true;
+        approach.units[0].formation = 100;
+        approach.units[0].losLead = false;
+        UnitFact lane = blocker;
+        lane.x = kDmnS2bX + 2.0f;
+        lane.y = kDmnS2bY + 10.0f;
+        lane.z = kDmnS2bZ;
+        approach.standPatrols = {approach.units[0], lane};
+        approach.members = {DmnMember("Tanky", approach.leadX, approach.leadY),
+            DmnMember("Prist", approach.leadX - 2.0f, approach.leadY)};
+        CHECK(Tick(r, approach).empty());
+        CHECK(r.state == State::Running && r.pulls == 0);
+        CHECK(Has(r.note, "waiting at the fight point for patrol"));
+    }
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -87602,6 +87699,7 @@ int main()
     TestStandPullFightBackCoordinateFreeRestIsNoFightPoint();
     TestStandPullFightBackTankAtRingInterceptIsHome();
     TestStandPullFightBackHealerFollowsAfterReleasedReturn();
+    TestStandPullFightBackReturnHoldsForPatrolAtFiringStand();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();
