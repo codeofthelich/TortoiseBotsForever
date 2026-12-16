@@ -68,7 +68,10 @@ class LegChainTravelWiringTest(unittest.TestCase):
         movement = MOVEMENT[MOVEMENT.index("bool MovementAction::DispatchMovement("):]
         movement = movement[:movement.index("Unit* MovementAction::GetMover(")]
         self.assertIn("dispatchMove.splineId = bot->movespline->GetId()", movement)
-        self.assertIn("dispatchMove.splineTravel = dynamic_cast<MoveToTravelTargetAction*>(this) != nullptr;", movement)
+        # Travel ownership follows the dispatch origin passed by MoveTo2, not the action type.
+        self.assertIn("dispatchMove.splineTravel = travelDispatch;", movement)
+        self.assertIn('std::strcmp(castCancelSite, "move_travel") == 0', MOVEMENT)
+        self.assertIn("lastMove.splineId = bot->movespline->GetId();", MOVEMENT)
     def test_short_leg_never_chains(self):
         helper = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::TravelLegChainDue("):]
         helper = helper[:helper.index("bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()")]
@@ -78,13 +81,15 @@ class LegChainTravelWiringTest(unittest.TestCase):
         fn = MOVEMENT[MOVEMENT.index("bool MovementAction::DispatchMovement("):]
         fn = fn[:fn.index("Unit* MovementAction::GetMover(")]
         # The full short-leg wait applies to travel movements only; others keep the immediate wake.
-        self.assertIn("dispatchMove.splineTravel ? size : 0.0f", fn)
+        self.assertIn("travelDispatch ? size : 0.0f", fn)
 
     def test_replacement_order_interrupts_the_walking_leg(self):
         fn = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::isUseful()"):]
         self.assertIn("newTravelOrder", fn)
         self.assertIn("lastMove.travelDestSet", fn)
         self.assertIn("if (bot->isMoving() && !legChainDue && !newTravelOrder)", fn)
+        # Only the travel leg being replaced may be interrupted, bound by its stamped spline id.
+        self.assertIn("onTravelLeg", fn)
         execute = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::Execute("):]
         self.assertIn("lastMove.travelDestSet = true;", execute)
         # The recorded destination is the travel target itself, not the leg's staging point (e.g. a lift foot).
