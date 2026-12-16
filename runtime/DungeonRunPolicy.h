@@ -18431,16 +18431,22 @@ TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)
     // An emergency release (a member hit, the tank low, a party add: standHoldReleased) frees the TANK's hold only: the members keep the
     // stand-edge leash while the tank is let go and roams, so a member being hit fights at the stand and never runs from it (Maraudon
     // orange step 286, 12-12: the healer left heal range for 24 -> 38 yd and the party wiped). The roam and the tank give-up still
-    // suspend them when no emergency freed the tank.
+    // suspend them when no emergency freed the tank, except on a fight-back row past the roam edge (below).
     bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;
     bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;
     // Codex r17: a ROUTINE release (the fight's timeout, the tank too far off the stand, spent or refused walks) means the fight has left the
     // stand: the members' leash goes with the hold in the same tick, so they follow and fight with the tank.
     bool const routineRelease = holdReleased && !r.standHoldEmergency;
-    l.membersSuspended = routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r);
+    // dmn-full2b (12-16): a kPlanFlagStandPullFightBack row anchors the leash at its fight point, out of the pack's sight. An emergency
+    // release with the tank past the roam edge left the tank fighting alone on the ledge while the members stood at the foot out of
+    // combat (step 104, 4 deaths). There the members follow the tank, as after a routine release.
+    const PlanStep* const leashRow = Current(r);
+    bool const fightBackSplit = tankFreedByEmergency && r.standLeashRoamMs > 0 && leashRow && StandPullFightPoint(r, *leashRow) != nullptr;
+    l.membersSuspended = routineRelease || fightBackSplit || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) ||
+        LosPullKeepsHold(r);
     // Which suspension it is: a release lets the members follow the tank off the stand, except a melee member whose target an idle pack
     // still wakes (StandPullLeashReach). The lead bot's roam and a sight pull are deliberate: every member is free.
-    l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);
+    l.suspendedByRelease = l.membersSuspended && (routineRelease || fightBackSplit || r.standLeashReleased);
     return l;
 }
 
