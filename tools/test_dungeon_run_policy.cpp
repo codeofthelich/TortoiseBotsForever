@@ -84661,6 +84661,76 @@ static void TestLootAheadAndHandoverRespectUntilStop()
     }
 }
 
+// Player-led skips, finished steps, and non-key loot rows are excluded from loot-ahead and handover selection.
+static void TestLootAheadRespectsPlayerLedSkipsAndNonKeyRows()
+{
+    PlanStep pull0 = Step(PlanStepKind::Pull, 100.0f, 0.0f, 0.0f);
+    pull0.leg = 0; pull0.seq = 1; pull0.radius = 8.0f; pull0.entries = {9956};
+    ai::NormalizePlanStep(pull0);
+    PlanStep loot1 = Step(PlanStepKind::Loot, 105.0f, 0.0f, 0.0f);
+    loot1.leg = 0; loot1.seq = 2; loot1.entry = 9956; loot1.item = 11885;
+    ai::NormalizePlanStep(loot1);
+    PlanStep loot2 = Step(PlanStepKind::Loot, 115.0f, 0.0f, 0.0f);
+    loot2.leg = 0; loot2.seq = 3; loot2.entry = 9956; loot2.item = 11885;
+    ai::NormalizePlanStep(loot2);
+    PlanStep openGate = Step(PlanStepKind::Open, 125.0f, 0.0f, 0.0f);
+    openGate.leg = 0; openGate.seq = 4; openGate.entry = 174744; openGate.item = 11885;
+    ai::NormalizePlanStep(openGate);
+
+    DungeonPlan keyPlan;
+    keyPlan.steps = {pull0, loot1, loot2, openGate};
+
+    // 1) Skipping or finishing loot1 in a player-led run selects loot2 (or none if loot2 is also skipped),
+    // and drops an already-marked loot1 if skipped later.
+    {
+        Run r = Start(&keyPlan);
+        r.playerLed = true;
+        r.notCleared.insert(1);
+        r.playerLedDone.insert(1);
+        CHECK(LootAheadRowFor(r, 9956) == 2);
+        r.playerLedDone.insert(2);
+        CHECK(LootAheadRowFor(r, 9956) == static_cast<std::size_t>(-1));
+
+        Run active = Start(&keyPlan);
+        active.playerLed = true;
+        active.lootAhead.pending = true;
+        active.lootAhead.step = 1;
+        active.lootAhead.entry = 9956;
+        active.lootAhead.item = 11885;
+        active.lootAhead.guid = 901;
+        active.notCleared.insert(1);
+        active.playerLedDone.insert(1);
+        Facts f = Party(100.0f);
+        f.lootAheadRead = true;
+        f.rescueRead = true;
+        f.rescueReadX = 105.0f;
+        std::string order;
+        CHECK(!LootAheadTick(active, f, order) && order.empty());
+        CHECK(!active.lootAhead.pending && !active.lootAhead.active);
+    }
+    // 2) Handover from loot1 skips a skipped/finished loot2 in player-led mode.
+    {
+        Run r = Start(&keyPlan);
+        r.playerLed = true;
+        r.step = 1;
+        ResetStep(r);
+        r.notCleared.insert(2);
+        r.playerLedDone.insert(2);
+        CHECK(LootHandoverLater(r, loot1) == static_cast<std::size_t>(-1));
+    }
+    // 3) Non-key loot (not needed by any later open/use_item/use_on) is ignored in player-led runs.
+    {
+        DungeonPlan nonKeyPlan;
+        nonKeyPlan.steps = {pull0, loot1, loot2};
+        Run r = Start(&nonKeyPlan);
+        r.playerLed = true;
+        CHECK(LootAheadRowFor(r, 9956) == static_cast<std::size_t>(-1));
+        r.step = 1;
+        ResetStep(r);
+        CHECK(LootHandoverLater(r, loot1) == static_cast<std::size_t>(-1));
+    }
+}
+
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
 // before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
 // command kills through the one-to-one plan check.
@@ -88587,6 +88657,7 @@ int main()
     TestLootAheadHandover();
     TestBrdLyceumTorchMigrationHandover();
     TestLootAheadAndHandoverRespectUntilStop();
+    TestLootAheadRespectsPlayerLedSkipsAndNonKeyRows();
     TestPrekillSelection();
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();

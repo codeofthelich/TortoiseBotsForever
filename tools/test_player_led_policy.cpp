@@ -847,6 +847,7 @@ static void TestSkipNearest()
     CHECK(Skip(r));
     PL::Pick(r, pl, Player(10), {});
     CHECK(pl.done.count(1) == 1);
+    CHECK(r.playerLed && r.playerLedDone.count(1) == 1 && r.playerLedDone.count(3) == 1);
 }
 
 static void TestDroppedOrders()

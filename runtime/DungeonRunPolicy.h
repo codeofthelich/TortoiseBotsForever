@@ -3400,6 +3400,9 @@ struct Run
     // Pull and boss steps left without being cleared (skipped, out of reach):
     // a direct walk back keeps clear of them too.
     std::unordered_set<std::size_t> notCleared;
+    // Player-led run state mirrored from PlayerLed::State so loot-ahead and handover skip finished, skipped and non-key rows.
+    bool playerLed = false;
+    std::unordered_set<std::size_t> playerLedDone;
     // Pull and boss rows the run walked through while their own pack was stealthed: the pack is still alive, so the
     // lift's unpulled-row read (PlanRowUnpulled) counts it; path checks and the replay floor do not (notCleared stays
     // the skipped/out-of-reach rows, so a walked-through corridor does not block approach stands or sight pulls).
@@ -6526,6 +6529,8 @@ inline bool StepWithinUntilStop(const Run& r, std::size_t step)
     return !r.untilHit && step < UntilStopBound(r);
 }
 
+inline bool LootRowEligible(const Run& r, std::size_t i);
+
 TB_RUN_FN void ResetStep(Run& r)
 {
     ++r.stepPass;
@@ -6533,7 +6538,8 @@ TB_RUN_FN void ResetStep(Run& r)
     {
         const PlanStep* cur = Current(r);
         bool const keep = cur && r.plan && StepWithinUntilStop(r, r.lootAhead.step) &&
-            r.plan->steps[r.lootAhead.step].leg == cur->leg && r.step <= r.lootAhead.step;
+            r.plan->steps[r.lootAhead.step].leg == cur->leg && r.step <= r.lootAhead.step &&
+            LootRowEligible(r, r.lootAhead.step);
         if (!keep)
             ForgetLootAhead(r);
         else if (r.lootAhead.ordered)
@@ -12614,6 +12620,30 @@ inline bool StepNeedsItem(const PlanStep& s, std::uint32_t item)
         ((usesItem || s.kind == PlanStepKind::UseItem) && s.param == item);
 }
 
+inline bool StepNeedsItemLater(const DungeonPlan& plan, std::size_t idx, std::uint32_t item)
+{
+    if (!item)
+        return false;
+    for (std::size_t i = idx + 1; i < plan.steps.size(); ++i)
+        if (StepNeedsItem(plan.steps[i], item))
+            return true;
+    return false;
+}
+
+inline bool LootRowEligible(const Run& r, std::size_t i)
+{
+    if (!r.plan || i >= r.plan->steps.size())
+        return false;
+    const PlanStep& p = r.plan->steps[i];
+    if (p.kind != PlanStepKind::Loot || !p.item)
+        return false;
+    if (InSkippedLegAt(r, i) || r.notCleared.count(i))
+        return false;
+    if (r.playerLed && (r.playerLedDone.count(i) || !StepNeedsItemLater(*r.plan, i, p.item)))
+        return false;
+    return true;
+}
+
 // The later loot row of the same leg that can take `s`'s item over after its body is gone: same entry and item,
 // strictly before `untilStep`, no open/use_item/use_on row between them that needs the item, and never for a NoSkip row.
 inline std::size_t LootHandoverLater(const Run& r, const PlanStep& s)
@@ -12628,7 +12658,7 @@ inline std::size_t LootHandoverLater(const Run& r, const PlanStep& s)
             break;
         if (StepNeedsItem(p, s.item))
             return static_cast<std::size_t>(-1);
-        if (p.kind == PlanStepKind::Loot && p.entry == s.entry && p.item == s.item)
+        if (p.entry == s.entry && p.item == s.item && LootRowEligible(r, i))
             return i;
     }
     return static_cast<std::size_t>(-1);
@@ -31843,9 +31873,7 @@ inline std::size_t LootAheadRowFor(const Run& r, std::uint32_t entry)
         const PlanStep& p = r.plan->steps[i];
         if (p.leg != cur->leg)
             continue;
-        if (p.kind != PlanStepKind::Loot || p.entry != entry || !p.item)
-            continue;
-        if (InSkippedLegAt(r, i))
+        if (p.entry != entry || !LootRowEligible(r, i))
             continue;
         return i;
     }
@@ -32050,7 +32078,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         return false;
     }
     const PlanStep& row = r.plan->steps[r.lootAhead.step];
-    if (row.kind != PlanStepKind::Loot || row.entry != r.lootAhead.entry || row.item != r.lootAhead.item)
+    if (row.entry != r.lootAhead.entry || row.item != r.lootAhead.item || !LootRowEligible(r, r.lootAhead.step))
     {
         ForgetLootAhead(r);
         return false;

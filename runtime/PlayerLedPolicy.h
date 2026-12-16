@@ -738,20 +738,33 @@ inline bool BeforeItsPull(const DungeonRun::Run& r)
 // The run moved off the picked step (DungeonRun::NextStep: cleared, skipped, left out of reach): it is done. A run
 // sent back to an earlier step (an event that failed or a wipe in a hold: DungeonRun::EventFailed, RearmEventOnWipe
 // go back to the event's start step) follows it: that step and the ones up to the picked one are open again.
+inline void SyncRunState(DungeonRun::Run& r, const State& pl)
+{
+    r.playerLed = pl.on;
+    r.playerLedDone.clear();
+    if (pl.on)
+        r.playerLedDone.insert(pl.done.begin(), pl.done.end());
+}
+
 inline void NoteDone(DungeonRun::Run& r, State& pl)
 {
     if (pl.picked == kNone || r.step == pl.picked)
+    {
+        SyncRunState(r, pl);
         return;
+    }
     if (r.step < pl.picked)
     {
         for (std::size_t i = r.step; i <= pl.picked; ++i)
             pl.done.erase(i);
         pl.picked = r.step;
+        SyncRunState(r, pl);
         return;
     }
     pl.done.insert(pl.picked);
     pl.lastDone = pl.picked;
     pl.picked = kNone;
+    SyncRunState(r, pl);
 }
 
 // S6: an event's chain goes on by itself. When the step just done started an event (a ritual, an open, a use, a
@@ -894,6 +907,7 @@ inline bool Pick(DungeonRun::Run& r, State& pl, const Anchor& a, const std::vect
 {
     if (!pl.on || !r.plan || r.state != DungeonRun::State::Running)
         return false;
+    SyncRunState(r, pl);
     std::size_t const stepBefore = r.step;
     if (a.team)
         pl.team = a.team;
@@ -1114,6 +1128,7 @@ inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& 
 {
     if (!pl.on)
         return DungeonRun::Tick(r, in, dt, lines);
+    SyncRunState(r, pl);
     pl.stillMs = a.read && !a.moving ? pl.stillMs + dt : 0;
     bool const playerFight = pl.playerFight;
     pl.playerFight = false;
@@ -1252,6 +1267,9 @@ inline bool SkipNearest(DungeonRun::Run& r, State& pl, const Anchor& a)
         return false;
     pl.done.insert(idx);
     r.notCleared.insert(idx);
+    SyncRunState(r, pl);
+    if ((r.lootAhead.pending || r.lootAhead.active) && r.lootAhead.step == idx)
+        DungeonRun::ForgetLootAhead(r);
     r.note = "skipped " + StepName(r, idx);
     return true;
 }

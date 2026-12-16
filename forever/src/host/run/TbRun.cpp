@@ -2365,6 +2365,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
             {
                 // The picker's own cursor: the pack is done (not cleared), the player walks on to the next one.
                 rec.pl.done.insert(skipped);
+                rec.run.playerLedDone.insert(skipped);
                 rec.pl.picked = PlayerLed::kNone;
                 rec.run.note = "step " + std::to_string(skipped + 1) + " skipped, not cleared: no member of it matched a spawn of this map";
             }
@@ -3778,6 +3779,7 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     rec->commanderName = commander->GetName();
     rec->pl.on = true;
     rec->pl.tank = name;
+    rec->run.playerLed = true;
     PlayerLedConfigure(rec->pl);
     rec->roleChanges = std::move(changes);
     ClearStartBags(*rec, nowMs, bots, bagPicks, needs.items);
