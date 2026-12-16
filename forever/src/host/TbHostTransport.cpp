@@ -430,6 +430,9 @@ bool AttachPassengerOnLift(Player* bot, WorldObject const* platform, bool clampT
         return false;
     if (bot->GetTransport() == found.base)
         return true;
+    // A passenger of another transport (a vehicle, a ship, another lift) is never stolen onto this one.
+    if (bot->GetTransport())
+        return false;
 
     // A lift's deck is client-side collision: a bot walked onto it drops through, so it boards from the landing and the
     // attach puts it at the deck's edge. The rider then walks the rest of the way inside the cabin (a spline launched on

@@ -1115,7 +1115,9 @@ static bool LiftPlatformStopped(float z, uint32 now, float& lastZ, bool& sampled
 {
     uint32 const dt = sampledAtMs ? now - sampledAtMs : 0;
     sampledAtMs = now ? now : 1;
-    if (sampled && std::fabs(z - lastZ) <= 0.05f)
+    // A sample older than a second is stale: the car may have moved away and back while no pass ran, so an unchanged
+    // height over the gap proves nothing about being parked now.
+    if (sampled && dt <= 1000 && std::fabs(z - lastZ) <= 0.05f)
         stableMs += dt;
     else
     {
@@ -1157,7 +1159,8 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     }
     int const carIndex = waitCar;
     ai::LiftCar const& car = pick.lift->cars[carIndex];
-    WorldPosition stop(bot->GetMapId(), car.x, car.y, ai::LiftLevelZ(car, fromTop));
+    float const levelZ = ai::LiftLevelZ(car, fromTop);
+    WorldPosition stop(bot->GetMapId(), car.x, car.y, levelZ);
     if (uint32 const entry = MesaLiftDoorEntry(car, fromTop))
         if (GameObject const* gate = bot->FindNearestGameObject(entry, 40.0f))
         {
@@ -1182,8 +1185,8 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     if (nativePassengers)
     {
         // The core carries the passenger, so there is no step to walk onto a moving deck: the bot waits on the landing
-        // (the shaft's foot) and boards when the platform stands at its own height, then walks inside it on the
-        // platform's frame. No deck sample: a lift's collision is not reliable enough to raycast.
+        // (the shaft's foot) and boards when the platform stands parked at this landing's level, then walks inside
+        // it on the platform's frame. No deck sample: a lift's collision is not reliable enough to raycast.
         if (botPos.sqDistance2d(stop) > 4.0f || std::fabs(botPos.getZ() - stop.getZ()) > 6.0f)
         {
             x = stop.getX();
@@ -1199,7 +1202,9 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
         }
         float const deckZ = carObject->GetPositionZ();
         bool const stopped = LiftPlatformStopped(deckZ, now, platformZ, platformSampled, platformStableMs, platformSampleMs);
-        if (!stopped || std::fabs(botPos.getZ() - deckZ) > 1.5f)
+        // The deck is compared to the landing's level, not to the bot's feet: the landing floor can sit below the
+        // parked deck, and waiting for the bot's own height held boarding forever.
+        if (!stopped || std::fabs(deckZ - levelZ) > 1.5f)
         {
             SetDuration(250);
             return true;
@@ -1330,6 +1335,60 @@ static void PutBotOnLiftFloor(Player* bot, ai::LiftCar const& car, bool rideToTo
     bot->GetMap()->PlayerRelocation(bot, floor.getX(), floor.getY(), floor.getZ(), bot->GetOrientation());
 }
 
+bool MoveToTravelTargetAction::RecoverLiftRide()
+{
+    if (!bot || !bot->IsInWorld() || !bot->GetTransport() || bot->GetTransGUID().IsEmpty() || !bot->GetMap())
+        return false;
+    GameObject* platform = bot->GetMap()->GetGameObject(bot->GetTransGUID());
+    if (!platform)
+        return false;
+    // A follower aboard with its leader is the transport follow's passenger, not a ride to recover here.
+    if (Player* master = ai->GetMaster(); master && master->GetTransport() == bot->GetTransport())
+        return false;
+
+    ai::MesaLift const* foundLift = nullptr;
+    int foundCar = 0;
+    auto consider = [&](ai::MesaLift const& candidate)
+    {
+        for (int i = 0; i < candidate.carCount; ++i)
+        {
+            ai::LiftCar const& car = candidate.cars[i];
+            if (car.entry == platform->GetEntry() &&
+                std::hypot(platform->GetPositionX() - car.x, platform->GetPositionY() - car.y) < 10.0f)
+            {
+                foundLift = &candidate;
+                foundCar = i;
+                return;
+            }
+        }
+    };
+    for (ai::Mesa const& mesa : ai::kMesas)
+        for (int i = 0; i < mesa.liftCount; ++i)
+            consider(mesa.lifts[i]);
+    if (!foundLift)
+        for (ai::ZoneLift const& link : ai::kZoneLifts)
+            consider(*link.lift);
+    if (!foundLift || !foundLift->nativePassengers)
+        return false;
+
+    ai::LiftCar const& car = foundLift->cars[foundCar];
+    float const deckZ = platform->GetPositionZ();
+    rideLift = foundLift;
+    rideMapId = bot->GetMapId();
+    rideCar = foundCar;
+    rideCarGuid = bot->GetTransGUID();
+    rideToTop = std::fabs(deckZ - ai::LiftLevelZ(car, true)) < std::fabs(deckZ - ai::LiftLevelZ(car, false));
+    rideGoal = WorldPosition(bot);
+    rideBoardZ = deckZ;
+    rideBoardMs = WorldTimer::getMSTime();
+    rideLostMs = 0;
+    platformSampled = false;
+    platformStableMs = 0;
+    platformSampleMs = 0;
+    sPlayerbotAIConfig.logEvent(ai, "MesaLift", foundLift->name, "recovered:" + LiftLogPos(WorldPosition(bot)));
+    return true;
+}
+
 // One tick of a ride. A native ride is the core's: the bot is a passenger and the platform carries it, so this only
 // watches for the stop that means the other level and steps the bot off once the landing is known. The other lifts
 // follow the animation here. A ride cut short (teleport, death, the passenger dropped) leaves the car at its level.
@@ -1348,8 +1407,8 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         GameObject* platform = placeable ? bot->GetMap()->GetGameObject(rideCarGuid) : nullptr;
         if (!platform)
         {
-            if (bot->GetTransport())
-                bot->GetTransport()->RemovePassenger(bot);
+            // The core already removed the passenger when the platform was deleted (and on the teleport that made
+            // this ride unplaceable): GetTransport may point at the destroyed transport here, so never call through it.
             if (placeable)
                 PutBotOnLiftFloor(bot, car, rideToTop, rideBoardZ, rideBoardZ, car.x, car.y);
             sPlayerbotAIConfig.logEvent(ai, "MesaLift", liftName, "aborted:no-platform:" + LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(goal));
@@ -1362,6 +1421,16 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         bool const stopped = LiftPlatformStopped(deckZ, now, platformZ, platformSampled, platformStableMs, platformSampleMs);
         if (bot->GetTransGUID() != rideCarGuid)
         {
+            // Summoned or otherwise displaced away from the car (or aboard another transport): the ride ends where
+            // the bot stands, never by pulling it back onto the platform.
+            if (bot->GetTransport() || std::hypot(bot->GetPositionX() - car.x, bot->GetPositionY() - car.y) > 10.0f ||
+                std::fabs(bot->GetPositionZ() - deckZ) > 10.0f)
+            {
+                sPlayerbotAIConfig.logEvent(ai, "MesaLift", liftName, "aborted:displaced:" + LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(goal));
+                rideLift = nullptr;
+                rideLostMs = 0;
+                return true;
+            }
             // A movement artefact can drop the passenger for a tick: put it back while the platform is there, and give
             // up only after a grace, so a ride does not end at the platform edge.
             if (!rideLostMs)
@@ -1391,11 +1460,12 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
             return true;
         }
         // Step off only once the landing is known: a lift that cannot put its rider down keeps it aboard instead of
-        // dropping it in the air.
+        // dropping it in the air — unless the car already stands at the destination level, where the recovery below
+        // puts the bot on that level's floor instead of riding back down.
         WorldPosition off(bot->GetMapId(), platform->GetPositionX(), platform->GetPositionY(), deckZ);
         bool const hasOff = off.isMmapLoaded(bot->GetInstanceId()) &&
             off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId());
-        if (!hasOff && !timedOut)
+        if (!hasOff && !timedOut && !otherLevel)
         {
             SetDuration(250);
             return true;
@@ -1406,10 +1476,14 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         rideLostMs = 0;
         if (hasOff)
         {
-            // Walk off the deck to the landing: a jump there read as a teleport. The bot is on the deck's level and the
-            // landing is at the same height a step or two away, so a straight walk is enough (the deck is off the mesh,
-            // a pathfinder would only fail from there).
-            float const stepOut = std::hypot(off.getX() - bot->GetPositionX(), off.getY() - bot->GetPositionY());
+            // Walk off the deck to the landing: a jump there read as a teleport. The landing can sit below the deck,
+            // so the step-off distance includes the height: skipping it for a small horizontal step left the detached
+            // bot suspended at deck height. A straight walk is enough (the deck is off the mesh, a pathfinder would
+            // only fail from there).
+            float const stepDx = off.getX() - bot->GetPositionX();
+            float const stepDy = off.getY() - bot->GetPositionY();
+            float const stepDz = off.getZ() - bot->GetPositionZ();
+            float const stepOut = std::sqrt(stepDx * stepDx + stepDy * stepDy + stepDz * stepDz);
             if (stepOut > 0.5f)
             {
                 // Same pace as the cabin walk, top or bottom: a player holding forward (run speed). The navmesh path
@@ -1543,6 +1617,8 @@ bool MoveToTravelTargetAction::RideLiftToward(PlayerbotAI* ai, WorldPosition con
 
 bool MoveToTravelTargetAction::Execute(Event& event)
 {
+    if (!rideLift)
+        RecoverLiftRide();
     if (rideLift)
         return ContinueMesaLiftRide();
 
@@ -2066,6 +2142,8 @@ bool MoveToTravelTargetAction::Execute(Event& event)
 
 bool MoveToTravelTargetAction::isUseful()
 {
+    if (!rideLift)
+        RecoverLiftRide();
     if (rideLift) // a bot on a lift car rides it to the end
         return true;
 

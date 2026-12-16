@@ -92,6 +92,9 @@ namespace ai
         bool TravelLegChainDue(PlayerbotAI* ai, Player* bot);
         bool TryStepTowardTarget(WorldPosition const& location);
         bool ContinueMesaLiftRide();
+        // Rebuilds the ride state of a native passenger whose action was recreated (AI rebuilt mid-ride): the core
+        // still carries the bot, so this action must still end the ride with a step-off.
+        bool RecoverLiftRide();
 
         float noProgressX = 0.0f;
         float noProgressY = 0.0f;
