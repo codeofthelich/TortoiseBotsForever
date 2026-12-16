@@ -362,6 +362,12 @@ int main()
     CHECK(!CharmedAllyStopOngoingAttack(true, true, false, false, 25u, 20u, true, false, true, true)); // uncharmed
     CHECK(!CharmedAllyStopOngoingAttack(true, true, true, true, 25u, 20u, true, false, true, true));   // player charmer
 
+    // A sole ranged attacker switching from a previous enemy to the possessed member cancels any mismatched repeat.
+    CHECK(CharmedAllyShouldCancelMismatchedRepeat(true, true, false));
+    CHECK(!CharmedAllyShouldCancelMismatchedRepeat(true, true, true));
+    CHECK(!CharmedAllyShouldCancelMismatchedRepeat(true, false, false));
+    CHECK(!CharmedAllyShouldCancelMismatchedRepeat(false, true, false));
+
     // Possess settling between 25 % and 29 %: pinned Anastari only releases strictly below 25 % on her 1 s check.
     // A hit landing at 28 % or 25 % pauses kCharmBreakSettlePauseMs first, then allows one controlled sole-attacker
     // auto-attack retry, re-pauses as soon as health drops, and stops permanently below 25 %.

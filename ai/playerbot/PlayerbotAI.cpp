@@ -6417,6 +6417,33 @@ void PlayerbotAI::UpdateCharmedAllyAttackHold()
                 stop = AttackersValue::CharmedAllyShouldStopAttack(target, bot, autoAttack, harmful);
             }
         }
+        if (!stop && slot == CURRENT_AUTOREPEAT_SPELL && spell->m_spellInfo->IsAutoRepeatRangedSpell())
+        {
+            for (Player* member : LiveGroupMembers(bot->GetGroup()))
+            {
+                if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                    member->GetMapId() != bot->GetMapId())
+                    continue;
+                ObjectGuid const charmer = member->GetCharmerGUID();
+                if (charmer.IsEmpty() || charmer.IsPlayer())
+                    continue;
+                std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+                    [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+                if (!breakBelowPct || !member->GetMaxHealth())
+                    continue;
+                std::uint32_t const healthPct = static_cast<std::uint32_t>(
+                    static_cast<std::uint64_t>(member->GetHealth()) * 100u / member->GetMaxHealth());
+                std::uint32_t const expected = AttackersValue::CharmedAllyExpectedAttackerCount(member, bot);
+                std::uint32_t const pending = AttackersValue::CharmedAllyPendingDamagePct(member, bot);
+                bool const inSoleBand = healthPct < ai::CharmedAllySoleAttackerBelowPct(breakBelowPct, expected, pending);
+                bool const soleOpen = inSoleBand && AttackersValue::CharmedAllyDamageBreakOpen(member, bot);
+                if (ai::CharmedAllyShouldCancelMismatchedRepeat(soleOpen, true, targetGuid == member->GetGUID()))
+                {
+                    stop = true;
+                    break;
+                }
+            }
+        }
         bool atTarget = false;
         float radius = 0.0f;
         if (!stop && ai::EnemyAreaOf(spell->m_spellInfo, atTarget, radius) && radius > 0.0f)

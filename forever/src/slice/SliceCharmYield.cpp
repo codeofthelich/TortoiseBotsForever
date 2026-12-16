@@ -498,27 +498,32 @@ Unit* ActiveSoleBandPossessedTarget(PlayerbotAI* ai, Player* bot)
     return AttackersValue::CharmedAllyDamageBreakOpen(target, bot) ? target : nullptr;
 }
 
-bool RunningAutoRepeatRanged(Player* bot)
+bool RunningAutoRepeatRanged(Player* bot, Unit* target)
 {
     Spell* const repeat = bot ? bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) : nullptr;
-    return repeat && repeat->m_spellInfo && repeat->m_spellInfo->IsAutoRepeatRangedSpell();
+    if (!repeat || !repeat->m_spellInfo || !repeat->m_spellInfo->IsAutoRepeatRangedSpell())
+        return false;
+    return target && repeat->m_targets.GetUnitTargetGUID() == target->GetGUID();
 }
 }
 
 bool CharmedAllySoleShootTrigger::IsActive()
 {
-    if (!ActiveSoleBandPossessedTarget(ai, bot))
+    Unit* const target = ActiveSoleBandPossessedTarget(ai, bot);
+    if (!target)
         return false;
-    return BotWieldsWand(bot) && !bot->IsNonMeleeSpellCast(false, true, true) && !RunningAutoRepeatRanged(bot);
+    return BotWieldsWand(bot) && !bot->IsNonMeleeSpellCast(false, true, true) &&
+        !RunningAutoRepeatRanged(bot, target);
 }
 
 bool CharmedAllySoleAutoShotTrigger::IsActive()
 {
-    if (!ActiveSoleBandPossessedTarget(ai, bot))
+    Unit* const target = ActiveSoleBandPossessedTarget(ai, bot);
+    if (!target)
         return false;
     return bot->GetClass() == CLASS_HUNTER && ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
         HunterHasLoadedRangedWeapon(ai) && !bot->IsNonMeleeSpellCast(false, true, true) &&
-        !RunningAutoRepeatRanged(bot);
+        !RunningAutoRepeatRanged(bot, target);
 }
 
 bool CharmedAllySoleMeleeTrigger::IsActive()

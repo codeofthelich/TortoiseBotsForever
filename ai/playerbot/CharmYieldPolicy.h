@@ -515,6 +515,14 @@ namespace ai
         return current;
     }
 
+    // Whether a ranged sole attacker's active auto-repeat spell targets another unit and must be cancelled so
+    // Shoot / Auto Shot can restart on the possessed member.
+    inline bool CharmedAllyShouldCancelMismatchedRepeat(bool isSoleAttackerForPossessed, bool hasActiveRepeat,
+        bool repeatTargetsPossessed)
+    {
+        return isSoleAttackerForPossessed && hasActiveRepeat && !repeatTargetsPossessed;
+    }
+
     // Whether one single-target damage action may land on the possessed member now: inside the sole-attacker band
     // (below the sole-attacker line) only an auto-attack, above it any direct single-target damage.
     inline bool CharmedAllyDamageActionShapeAllowed(bool autoAttackAction, bool directDamageAction, bool soleBand)
