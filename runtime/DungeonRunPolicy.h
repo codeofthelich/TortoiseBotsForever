@@ -38021,14 +38021,19 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
             r.farBringSwim.erase(*it);
         bool const swimGone =
             swimDry && (!f.reviveRouteReturn || (!r.farBringUnreachable.count(*it) && !r.farBringFell.count(*it)));
-        if (back || fellGone || swimGone)
+        // A queued swimmer that has left the party for good is no bring's: its entry goes on roster evidence (no member of that
+        // name, alive or dead), as the floor-fall cleanup does. A member the facts cannot see yet (an unread slot) or one held or
+        // in a fight stays on the roster and keeps its entry (Codex follow-up, P2).
+        bool const departed = !m && f.unreadMemberSlots == 0 &&
+            (r.farBringSwim.count(*it) || r.farBringUnreachable.count(*it)) && !MemberInRoster(f, *it);
+        if (back || fellGone || swimGone || departed)
         {
             r.farBringFell.erase(*it);
             r.farBringUnreadMs.erase(*it);
             r.farBringDeepMs.erase(*it);
             r.farBringSwim.erase(*it);
         }
-        it = (back || fellGone || swimGone) ? r.farBringDue.erase(it) : std::next(it);
+        it = (back || fellGone || swimGone || departed) ? r.farBringDue.erase(it) : std::next(it);
     }
     if (r.farBringDue.empty())
         return false;

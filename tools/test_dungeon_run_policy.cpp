@@ -86310,6 +86310,30 @@ static void TestInSightSwimWalkHoldsTheSwimmerBring()
     CHECK(r.farBringDue.empty());
 }
 
+// Codex follow-up (P2): a queued swimmer who permanently leaves the party (no member of that name, alive or dead) is dropped from the
+// far bring, so its entry does not hold the queue for the rest of the run. One the facts cannot see yet (an unread slot) keeps it.
+static void TestDepartedSwimmerLeavesTheFarBringQueue()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    r.farBringDue.insert("Bfmag");
+    r.farBringSwim.insert("Bfmag");
+    Facts unread = Party(0);
+    unread.reviveRouteReturn = true;
+    unread.members = {Mem("Rdwar", 0)};
+    unread.unreadMemberSlots = 1;
+    std::string order;
+    FarBringTick(r, unread, kTickMs, order);
+    CHECK(r.farBringDue.count("Bfmag") == 1);
+    Facts gone = unread;
+    gone.unreadMemberSlots = 0;
+    FarBringTick(r, gone, kTickMs, order);
+    CHECK(r.farBringDue.count("Bfmag") == 0);
+    CHECK(r.farBringSwim.count("Bfmag") == 0);
+}
+
 // Codex follow-up (P2): a swimmer whose walk to the lead bot was refused is queued for its bring, and the ladder's rung-1 summon
 // is due at once with it: if the swimmer reaches shore before the teleport goes out, the refused walk is not waited for again.
 static void TestRefusedSwimmerWalkKeepsTheLadderSummonDue()
@@ -86587,6 +86611,7 @@ int main()
     TestInSightSwimWalkHoldsTheSwimmerBring();
     TestLastLiquidExitWalkGetsItsLandingWindow();
     TestRefusedSwimmerWalkKeepsTheLadderSummonDue();
+    TestDepartedSwimmerLeavesTheFarBringQueue();
     TestReviveBringPrunesSwimmerTags();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
