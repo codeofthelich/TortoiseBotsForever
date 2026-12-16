@@ -835,10 +835,12 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     Batch batch(ctx.fromRun);
     batch.Add(lead, "come", true, true);
     batch.Back().losSerial = ctx.losSerial;   // a sight-pull move: its hold is matched by this number, not by its point
+    batch.Back().standReturnToken = ctx.standReturnToken;
     batch.Back().x = check.point.x;
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = lead->GetMapId();
+    batch.Back().stayRangeYd = ctx.fromRun ? p.stayRangeYd : 0.0f; // the run's own fight-back stand return's tighter arrival (DungeonRun::WithStayRange)
     // The stragglers this move will hold: every check - the binding, the route, and each hold's own pre-flight - runs before any hold is applied, so a
     // move refused over a later participant leaves no hold (and no replaced movement) to roll back in a fight. The guard covers the one failure the
     // apply itself can still have - a hold the engines would not take - and its release gives the movement back at once (SightHoldExit::RefusedMove).
@@ -879,6 +881,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             }
             batch.Add(bot, "follow", false, false);
             batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
+            batch.Back().standReturnToken = ctx.standReturnToken;
         }
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
@@ -996,6 +999,19 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = bot->GetMapId();
+    batch.Back().stayRangeYd = ctx.fromRun ? p.stayRangeYd : 0.0f; // the run's own fight-back retreat and tank walk's tighter arrival (DungeonRun::WithStayRange)
+    // kPlanFlagStandPullFightBack: the member retreat keeps its target and combat state in the fight (the placement's
+    // combat-time behaviour: no Reset), with combat `stay` kept so its return trigger executes the walk mid-fight.
+    bool const retreat = bot != party.lead && ctx.runRec &&
+        DungeonRun::StandFightBackRetreatWalk(ctx.runRec->run, wanted.x, wanted.y, wanted.z);
+    batch.Back().placed = retreat;
+    batch.Back().keepCombatStay = retreat;
+    if (retreat)
+    {
+        batch.Back().retreatRunId = ctx.runRec->runId;
+        batch.Back().retreatStep = ctx.runRec->run.step;
+        batch.Back().retreatGen = DungeonRun::StandFightBackRetreatToken(ctx.runRec->run);
+    }
     // #1016: the stand hold's walk of the tank back to its stand carries the hold's token (the host drops it when the hold is gone by the time it
     // runs) and keeps the tank's pull handoff across its reset.
     if (ctx.runRec && !ctx.runRec->run.standHoldSentWalk.empty() && order == ctx.runRec->run.standHoldSentWalk)
@@ -1625,6 +1641,7 @@ OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gath
     party.runRec = &rec;
     party.fromRun = true;
     party.losSerial = losSerial;
+    party.standReturnToken = DungeonRun::IsStandReturnOrder(rec.run, order) ? DungeonRun::StandReturnMoveToken(rec.run) : 0;
     party.persistentIcons = false;
     party.resolveTarget = [leader = rec.leader](uint64 handle, std::string const&, ObjectGuid& out) { return ResolveHandle(leader, handle, out); };
     return Issue(party, order, nowMs, gather);

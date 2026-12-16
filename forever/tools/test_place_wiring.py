@@ -198,7 +198,8 @@ class Wiring(unittest.TestCase):
         self.assertIn("if (row.disengage)", host)
         # Only a placement's own `come` takes the combat-time behaviour; a run's walk, a rally and a plain come reset as on tbf/main.
         orders = strip_comments(self.orders)
-        self.assertIn("PlanCome(o.placed, o.disengage, bot->IsInCombat())", orders)
+        self.assertIn("PlanCome(o.placed, o.disengage, bot->IsInCombat(), o.keepCombatStay)", orders)
+        self.assertIn("order.keepCombatStay = spec.keepCombatStay;", orders)
         self.assertIn("if (come.reset)", orders)
         self.assertIn("if (come.keepCombatStayOut)", orders)
         self.assertIn("if (come.passive)", orders)
@@ -779,7 +780,7 @@ MUTANTS = [
     ("a refused rally still creates the entry", CMD / "TbPlace.cpp",
      "Memory().rallies[key] = decision.value;", "RallyState& rally = Memory().rallies[key]; rally.set = true;", rally_pin),
     ("a run's come takes the placement's combat path", SRC / "host" / "TbOrders.cpp",
-     "PlanCome(o.placed, o.disengage, bot->IsInCombat())", "PlanCome(true, o.disengage, bot->IsInCombat())", placed_come_pin),
+     "PlanCome(o.placed, o.disengage, bot->IsInCombat(), o.keepCombatStay)", "PlanCome(true, o.disengage, bot->IsInCombat(), o.keepCombatStay)", placed_come_pin),
     ("a dropped fall-back row keeps its passive", CMD / "TbPlace.cpp",
      "        h3::ReleasePlacePassive(bot, PassiveOwner(row));      // the emergency hold never outlives its row (cancel, death, logout, unbind), and never strips another's",
      "", dropped_passive_pin),

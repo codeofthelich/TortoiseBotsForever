@@ -3232,7 +3232,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive | stand-pull-away-regroup | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | guard-chase-skipped
+        std::string name; // lead-corpse | lead-revive | stand-pull-away-regroup | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | stand-pull-tank-wait | stand-pull-tank-wait-end | guard-chase-skipped
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3839,12 +3839,14 @@ struct Run
     std::unordered_set<std::uint64_t> standPullStatic;
     // #945, a stand-pull pull row (StandPullPullRow): the members held at the stand. standHoldGatherMs: how long the
     // row's pull has waited for a member out of the stand (StandPullMembersOut, kStandPullGatherMs at most a step);
-    // standHoldWalks: the runMs each member's walk back to the stand went out (one fresh walk per kRunWalkStallMs).
+    // standHoldWalks: the runMs each member's walk back went out and its destination (one fresh walk per kRunWalkStallMs;
+    // a changed destination has its own retry budget).
     // The leash (StandLeashFor): armed when the row's pullback goes out with the lead bot at the stand, for that one
     // fight (StandLeashTick): standLeashFought once the party is in it, standLeashFightMs its time, standLeashWaitMs the
     // time before it starts (kPullNoFightMs at most). ResetStep clears all of it.
     std::uint32_t standHoldGatherMs = 0;
-    std::unordered_map<std::string, std::uint64_t> standHoldWalks;
+    struct StandHoldWalkSent { std::uint64_t ms = 0; float x = 0.0f, y = 0.0f, z = 0.0f; };
+    std::unordered_map<std::string, StandHoldWalkSent> standHoldWalks;
     bool standLeashOn = false;
     std::size_t standLeashStep = static_cast<std::size_t>(-1);
     float standLeashX = 0.0f, standLeashY = 0.0f, standLeashZ = 0.0f;
@@ -3887,6 +3889,25 @@ struct Run
     std::string standHoldWalkOrder;
     std::string standHoldWalkWhy;
     std::string standHoldSentWalk; // the walk back the stand hold last sent: its refusal releases the hold (OrderRefused)
+    // kPlanFlagStandPullFightBack: the step whose stand-pull pull went out from the stand (ArmStandTankHold: the party is
+    // walked to the fight point from then on), and the step whose flagged row has no fight point (noted once, the flag
+    // then acts as off). ResetStep clears both.
+    std::size_t standFightBackStep = static_cast<std::size_t>(-1);
+    std::size_t standFightBackNoPointStep = static_cast<std::size_t>(-1);
+    // kPlanFlagStandPullFightBack: recovery stopped at the fight point before the firing stand, so the firing stand still
+    // owes a fresh live hostile check before moving onto it (cleared on a clear read or step change).
+    std::size_t standFightBackStandStep = static_cast<std::size_t>(-1);
+    // kPlanFlagStandPullFightBack: the firing-stand return move currently in flight (monotone token + order text), so a
+    // patrol appearing before arrival invalidates queued return orders and replaces the active move at the fight point.
+    std::uint32_t standReturnSerial = 0;
+    bool standReturnActive = false;
+    std::string standReturnOrder;
+    // kPlanFlagStandPullFightBack: the tank waits (no walk, no kept hold) while a member still stands on the firing stand's side of
+    // the fight point. The member retreat runs out of combat, so a pack that engages first leaves the party there; the tank must not
+    // walk off to the point without it. Set once per hold, for the event line; ClearStandTankHold resets it. standHoldPartyAwayMs is
+    // the wait's clock (kStandFightBackTankWaitMs at most per pull): once it runs out the tank walks to the fight point anyway.
+    bool standHoldPartyAway = false;
+    std::uint32_t standHoldPartyAwayMs = 0;
     std::string standHoldLastWalk; // the last walk the stand hold sent, kept after the hold ends and across a step change (only a fresh run starts with none): a late (fail:cancelled) of it is settled here, never as another order's refusal
     // The hold's generation: one more with every armed hold (never reset). With the walk's own count it is the token the host's queued walk carries
     // (StandHoldWalkToken), so a walk still queued when the hold was released, the step moved on or a newer walk went out is dropped at execution.
@@ -6120,6 +6141,34 @@ inline std::string WalkOrder(const std::string& bot, float x, float y, float z)
     return "walk " + bot + " " + Num(x) + " " + Num(y) + " " + Num(z);
 }
 
+// A stay range on a `move` or `walk` order: the executor walks a bot to the order's point only while the bot stands farther from it than
+// the follow range (~4 yd, StayPointReached), so a walk whose arrival is tighter than that (a fight-back stand return or retreat) sends
+// the range it needs and the host holds it for that order's stay point only (StayWalkSetRange). Two decimals: a quarter of a short
+// stand-to-point gap is under a tenth of a yard. A `direct` move walks by its own line and takes no range.
+inline std::string StayRangeText(float yd)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(yd));
+    return buf;
+}
+
+inline std::string WithStayRange(const std::string& order, float yd)
+{
+    if (!(yd > 0.0f) || order.find(" range ") != std::string::npos)
+        return order;
+    bool const move = order.compare(0, 5, "move ") == 0;
+    if ((!move && order.compare(0, 5, "walk ") != 0) || (move && order.find(" direct") != std::string::npos))
+        return order;
+    return order + " range " + StayRangeText(yd);
+}
+
+// The same order without its stay range: the policy's own order comparisons (the walk's refusal answers) read the plain `move`.
+inline std::string WithoutStayRange(const std::string& order)
+{
+    std::size_t const at = order.find(" range ");
+    return at == std::string::npos ? order : order.substr(0, at);
+}
+
 // A raw object guid as an order token: "0x" + 16 hex digits (RemoteCommander::ParseGuid).
 inline std::string GuidArg(std::uint64_t guid)
 {
@@ -6927,6 +6976,13 @@ TB_RUN_FN void ResetStep(Run& r)
     r.standHoldWalkOrder.clear();
     r.standHoldWalkWhy.clear();
     r.standHoldSentWalk.clear();
+    r.standHoldPartyAway = false;
+    r.standHoldPartyAwayMs = 0;
+    r.standFightBackStep = static_cast<std::size_t>(-1);
+    r.standFightBackNoPointStep = static_cast<std::size_t>(-1);
+    r.standFightBackStandStep = static_cast<std::size_t>(-1);
+    r.standReturnActive = false;
+    r.standReturnOrder.clear();
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
@@ -7836,6 +7892,25 @@ inline bool IsRunMovePoint(const Run& r, std::size_t i)
 }
 
 inline bool InSkippedLegAt(const Run& r, std::size_t i);
+inline const PlanStep* StandPullFightPoint(const Run& r, const PlanStep& s);
+
+// kPlanFlagStandPullFightBack: recovery replay stops at the fight point (r.step - 2) instead of walking through the
+// firing stand (r.step - 1), and includes that fight point even when it is a coordinate-bearing rest row.
+inline std::size_t WalkBackEnd(const Run& r)
+{
+    const PlanStep* const s = Current(r);
+    if (!r.directLosWalk && s && StandPullFightPoint(r, *s))
+        return r.step - 1;
+    return r.step;
+}
+
+inline bool IsWalkBackPoint(const Run& r, std::size_t i)
+{
+    if (IsRunMovePoint(r, i))
+        return true;
+    const PlanStep* const s = Current(r);
+    return !r.directLosWalk && s && StandPullFightPoint(r, *s) && i + 2 == r.step && !InSkippedLegAt(r, i);
+}
 
 // The walk back's next point as WalkBack reaches it on its next tick: it passes the steps that are not walk
 // points (a pull, a rest) in the same tick, so the facts must be read for the point after them. -1: none
@@ -7844,10 +7919,11 @@ inline std::size_t NextWalkBackIdx(const Run& r)
 {
     if (!r.walkBack || !r.plan)
         return static_cast<std::size_t>(-1);
+    std::size_t const end = WalkBackEnd(r);
     std::size_t i = r.walkBackIdx;
-    while (i < r.step && i < r.plan->steps.size() && !IsRunMovePoint(r, i))
+    while (i < end && i < r.plan->steps.size() && !IsWalkBackPoint(r, i))
         ++i;
-    return i < r.step && i < r.plan->steps.size() ? i : static_cast<std::size_t>(-1);
+    return i < end && i < r.plan->steps.size() ? i : static_cast<std::size_t>(-1);
 }
 
 // The point a direct step's trouble belongs to: the walk back's point, else the step's own.
@@ -10259,7 +10335,10 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
     std::unordered_set<std::uint64_t> const keptAliveAtStart = r.fightAliveAtStart;
     bool const keepShape = r.fightShapeReady || r.fighting;
     bool const shapeReady = r.fightShapeReady;
+    std::size_t const keptFightBackStandStep = r.standFightBackStandStep;
     ResetStep(r);
+    if (keptFightBackStandStep != static_cast<std::size_t>(-1) && r.step <= keptFightBackStandStep)
+        r.standFightBackStandStep = keptFightBackStandStep;
     if (keepShape)
     {
         r.fightShape = keptShape;
@@ -11093,6 +11172,7 @@ TB_RUN_FN bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     // it: an off-map return or a self-recover resumed the row into a plain pull that no one authorized (the player's
     // resume is the answer: the next plain pull is then theirs, and it clears the mark).
     bool const plainArmedKept = kind == ResumeKind::Automatic && r.standPullPlainArmed;
+    std::size_t const keptFightBackStandStep = r.standFightBackStandStep;
     ResetStep(r);
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
     if (kind == ResumeKind::Player)
@@ -11121,6 +11201,10 @@ TB_RUN_FN bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.standRefused = standRefusedKept;
     r.standRefusedIdx = standRefusedIdxKept;
     r.walkBackDue = true; // a party revived at the entrance walks back the plan's way
+    if (Current(r) && StandPullFightPoint(r, *Current(r)))
+        r.standFightBackStandStep = r.step;
+    else if (keptFightBackStandStep != static_cast<std::size_t>(-1) && r.step < keptFightBackStandStep)
+        r.standFightBackStandStep = keptFightBackStandStep;
     // #1013: the first move after this resume reads its point for a live pack (ResumeLiveGateTick): the route replay's first point when the
     // resume walks back (WalkBack), else the row's own move. A resume on a pull, boss or hold row is gated only for its replay: the gate is
     // dropped when that walk back ends (WalkBack) or the row is done (NextStep), so the move after the row's fight is no move "after a resume".
@@ -13584,8 +13668,11 @@ inline std::string FirstSentence(const std::string& text)
     return out;
 }
 
-TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
+TB_RUN_FN void OrderRefused(Run& r, const std::string& sent, const std::string& answer, const Facts* facts = nullptr)
 {
+    // A `move` that carried a stay range (WithStayRange) is the walk's own plain move to the policy's comparisons below; a `walk` keeps its
+    // range (the hold's own token compares the sent text).
+    std::string const order = sent.compare(0, 5, "move ") == 0 ? WithoutStayRange(sent) : sent;
     // A loot-ahead order refused: on the loot rules (another member's turn) the corpse mark stays and the next tick asks
     // the turn holder or the next untried bot; any other refusal (busy bot, target gone) forgets the mark and goes on.
     if (r.lootAhead.active && r.lootAhead.ordered && !r.lootAhead.order.empty() && order == r.lootAhead.order)
@@ -14063,6 +14150,11 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
             r.raidSwarmPendingGuid = 0;
             r.raidSwarmPendingMs = 0;
         }
+    }
+    if (!r.standReturnOrder.empty() && sent == r.standReturnOrder)
+    {
+        r.standReturnActive = false;
+        r.standReturnOrder.clear();
     }
     // #1108 follow-up: the stand hold's last walk of the tank, kept after the hold ends (standHoldLastWalk). The host drops a queued walk before it
     // ran - the hold changed in between, or a newer walk of the hold replaced it (TbOrders.cpp `fail:cancelled`) - and that answer can arrive after
@@ -17588,12 +17680,96 @@ TB_RUN_FN const PlanStep* StandPullStand(const Run& r, const PlanStep& s)
     return &prev;
 }
 
+// The fight point of a stand-pull pull row with kPlanFlagStandPullFightBack: the row right before its stand (the same leg,
+// a move or rest), where the party fights once the pull has gone out. Null: no such flag, no stand, or no move or rest
+// row there (the flag then acts as off).
+inline const PlanStep* StandPullFightPoint(const Run& r, const PlanStep& s)
+{
+    if (!(s.flags & ai::kPlanFlagStandPull) || !(s.flags & ai::kPlanFlagStandPullFightBack) || r.step < 2 || !r.plan)
+        return nullptr;
+    if (!StandPullStand(r, s))
+        return nullptr;
+    const PlanStep& fight = r.plan->steps[r.step - 2];
+    if (fight.leg != s.leg || (fight.kind != PlanStepKind::Move && fight.kind != PlanStepKind::Rest) ||
+        !IsStandPointStep(fight))
+        return nullptr;
+    return &fight;
+}
+
 // #945: the stand of the current step when it is a stand-pull PULL row (StandPullPullRow's row), or null. Every rule
 // below is this row's only: every other row, a stand-pull boss row included, is left as it was.
 TB_RUN_FN const PlanStep* StandPullRowStand(const Run& r)
 {
     const PlanStep* const s = Current(r);
     return s && s->kind == PlanStepKind::Pull ? StandPullStand(r, *s) : nullptr;
+}
+
+// Where a stand-pull row's fight is anchored once its pull has gone out: its fight point (kPlanFlagStandPullFightBack),
+// else its stand. Null: not a stand-pull pull row.
+inline const PlanStep* StandPullFightAnchor(const Run& r)
+{
+    const PlanStep* const stand = StandPullRowStand(r);
+    if (!stand)
+        return nullptr;
+    const PlanStep* const fight = StandPullFightPoint(r, *Current(r));
+    return fight ? fight : stand;
+}
+
+// kPlanFlagStandPullFightBack: whether a bot still stands on the firing stand's side of the fight point (nearer the
+// stand than the point). The first walk off the stand reads it: the roam tolerances that follow (kHoldReturnYd for the
+// tank, ai::kStandPullHoldYd for a member) can be wider than the stand's own distance from the fight point (Dire Maul
+// North: 4.4 yd), and would call a bot still on the stand arrived.
+inline bool StandFightBackAtStand(float x, float y, float z, const PlanStep& stand, const PlanStep& fight)
+{
+    return ai::PlanDistance(x, y, z, stand.x, stand.y, stand.z) < ai::PlanDistance(x, y, z, fight.x, fight.y, fight.z);
+}
+
+// kPlanFlagStandPullFightBack: how close a bot walked between the firing stand and the fight point must come to its point. A quarter of
+// the gap puts an "arrived" bot well inside the midpoint (on the right side of StandFightBackAtStand), and it is the stay range the
+// walk's order carries (WithStayRange): the executor's own follow range (~4 yd) would call a bot 2.7 yd from a 4.4 yd gap's point
+// reached and send it nowhere.
+inline float StandFightBackArriveYd(const PlanStep& stand, const PlanStep& fight)
+{
+    float const sep = ai::PlanDistance(stand.x, stand.y, stand.z, fight.x, fight.y, fight.z);
+    return sep <= 0.01f ? kArriveYd : std::min(kArriveYd, sep * 0.25f);
+}
+
+// kPlanFlagStandPullFightBack: recovery returning to a distinct fight point requires arrival on the fight-point side
+// (not inside a wide radius on the firing stand's side) and tightens the walk's arrival radius below half the gap.
+inline bool StandReturnArrived(const Run& r, const PlanStep& stand, float x, float y, float z, float tolYd)
+{
+    if (ai::PlanDistance(x, y, z, stand.x, stand.y, stand.z) > tolYd)
+        return false;
+    const PlanStep* const s = Current(r);
+    const PlanStep* const fight = s ? StandPullFightPoint(r, *s) : nullptr;
+    const PlanStep* const firing = s ? StandPullStand(r, *s) : nullptr;
+    if (fight && firing && fight == &stand &&
+        ai::PlanDistance(firing->x, firing->y, firing->z, fight->x, fight->y, fight->z) > 0.01f &&
+        StandFightBackAtStand(x, y, z, *firing, *fight))
+        return false;
+    return true;
+}
+
+inline float StandReturnWalkArriveYd(const Run& r, const PlanStep& stand)
+{
+    const PlanStep* const s = Current(r);
+    const PlanStep* const fight = s ? StandPullFightPoint(r, *s) : nullptr;
+    const PlanStep* const firing = s ? StandPullStand(r, *s) : nullptr;
+    if (fight && firing && fight == &stand &&
+        ai::PlanDistance(firing->x, firing->y, firing->z, fight->x, fight->y, fight->z) > 0.01f)
+        return StandFightBackArriveYd(*firing, *fight);
+    return kArriveYd;
+}
+
+// kPlanFlagStandPullFightBack: the living member other than the tank that still stands on the firing stand's side of the fight
+// point, or null (the party is placed). The member retreat runs out of combat only (StandPullFightBackMembersTick from FightStep),
+// so a pack that engages first leaves the healer and the damage dealers here while the tank's hold walks it to the point.
+inline const MemberFact* StandFightBackPartyAtStand(const Facts& f, const PlanStep& stand, const PlanStep& fight)
+{
+    for (const MemberFact& m : f.members)
+        if (!m.name.empty() && m.name != f.carrier && StandFightBackAtStand(m.x, m.y, m.z, stand, fight))
+            return &m;
+    return nullptr;
 }
 
 TB_RUN_FN bool StandPullPullRow(const Run& r); // defined below (the stand-pull gate's row)
@@ -17609,8 +17785,8 @@ inline bool PullWipeOffStand(const Run& r, const Facts& f, bool deathSpotKnown)
         return false;
     const PlanStep& st = r.plan->steps[stand];
     if (f.leadAlive)
-        return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st.x, st.y, st.z) > kHoldReturnYd;
-    return deathSpotKnown && ai::PlanDistance(r.leadDeathX, r.leadDeathY, r.leadDeathZ, st.x, st.y, st.z) > kHoldReturnYd;
+        return !StandReturnArrived(r, st, f.leadX, f.leadY, f.leadZ, kHoldReturnYd);
+    return deathSpotKnown && !StandReturnArrived(r, st, r.leadDeathX, r.leadDeathY, r.leadDeathZ, kHoldReturnYd);
 }
 
 // #1104: the point a wipe return on a stand-pull PULL row goes back to: the row's own stand (the move row right before
@@ -17654,7 +17830,7 @@ inline std::size_t ReturnStandWalkPoint(const Run& r)
     std::size_t const stand = WipeReturnStandRowIdx(r);
     if (stand == static_cast<std::size_t>(-1) || !r.plan || stand >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
-    if (IsMovePoint(r.plan->steps[stand]))
+    if (IsWalkBackPoint(r, stand))
         return stand;
     std::size_t move = static_cast<std::size_t>(-1);
     for (std::size_t i = r.startStep; i <= stand && i < r.plan->steps.size(); ++i)
@@ -17681,11 +17857,12 @@ inline std::size_t StandRowWalkBackPoint(const Run& r, std::size_t fallback)
 
 // A member the stand hold leaves alone: the lead bot (the gate holds it), and a member another rule owns or that cannot
 // be walked (frozen, held for a summon or return, off the plan's map or copy, in a fight, on a crowd-control wait, or
-// moved by a route return or summon walk).
-inline bool StandHoldSkips(const Run& r, const Facts& f, const MemberFact& m)
+// moved by a route return or summon walk). `inCombatOk` keeps the member the fight-back retreat places while the
+// fight is on.
+inline bool StandHoldSkips(const Run& r, const Facts& f, const MemberFact& m, bool inCombatOk = false)
 {
-    return m.name.empty() || m.name == f.carrier || m.frozen || m.held || m.offPlanMap || m.otherCopy || m.inCombat ||
-        MemberMovedByAnotherRule(r, m.name) || OnCcWait(r, m.name);
+    return m.name.empty() || m.name == f.carrier || m.frozen || m.held || m.offPlanMap || m.otherCopy ||
+        (!inCombatOk && m.inCombat) || MemberMovedByAnotherRule(r, m.name) || OnCcWait(r, m.name);
 }
 
 // The member farthest out of the stand, or null: every one is there. Out: more than ai::kStandPullHoldYd from the stand's
@@ -17710,19 +17887,23 @@ inline const MemberFact* StandPullFarthestOut(const Run& r, const Facts& f, cons
 
 // One walk back to the stand (WalkOrder: the member holds on the stand once there, its follow no longer walks it off):
 // the farthest member out whose last walk went out kRunWalkStallMs ago or never. True when the walk went out.
-inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::string& order, std::string* who = nullptr)
+// `offStand`: a kPlanFlagStandPullFightBack row's firing stand, with `st` its fight point: a member still on the stand's
+// side of the point is walked there however near it is (the roam tolerance alone would leave it on the stand).
+inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::string& order, std::string* who = nullptr,
+    const PlanStep* offStand = nullptr, const char* where = "the stand")
 {
     const MemberFact* pick = nullptr;
     float pickYd = 0.0f;
     for (const MemberFact& m : f.members)
     {
-        if (StandHoldSkips(r, f, m))
+        if (StandHoldSkips(r, f, m, offStand != nullptr))
             continue;
         float const yd = ai::PlanDistance(m.x, m.y, m.z, st.x, st.y, st.z);
-        if (yd <= ai::kStandPullHoldYd)
+        if (yd <= ai::kStandPullHoldYd && !(offStand && StandFightBackAtStand(m.x, m.y, m.z, *offStand, st)))
             continue;
         auto const sent = r.standHoldWalks.find(m.name);
-        if (sent != r.standHoldWalks.end() && r.runMs - sent->second < kRunWalkStallMs)
+        if (sent != r.standHoldWalks.end() && r.runMs - sent->second.ms < kRunWalkStallMs &&
+            ai::PlanDistance(sent->second.x, sent->second.y, sent->second.z, st.x, st.y, st.z) <= 0.1f)
             continue;
         if (!pick || yd > pickYd)
         {
@@ -17732,10 +17913,14 @@ inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::s
     }
     if (!pick)
         return false;
-    r.standHoldWalks[pick->name] = r.runMs;
+    r.standHoldWalks[pick->name] = Run::StandHoldWalkSent{r.runMs, st.x, st.y, st.z};
     order = WalkOrder(pick->name, st.x, st.y, st.z);
+    // The fight-back retreat to the fight point: a member on the firing side within the executor's follow range of the point would be called
+    // arrived by its return-to-stay, so the walk carries the range that puts it past the midpoint (StandFightBackArriveYd).
+    if (offStand)
+        order = WithStayRange(order, StandFightBackArriveYd(*offStand, st));
     if (who)
-        *who = pick->name + " walks back to the stand (" + Num(pickYd) + " yd from it)";
+        *who = pick->name + " walks back to " + where + " (" + Num(pickYd) + " yd from it)";
     return true;
 }
 
@@ -17823,11 +18008,18 @@ inline bool StandPullHoldMembersTick(Run& r, const Facts& f, std::string& order)
 {
     const PlanStep* const st = StandPullRowStand(r);
     // A party not gathered yet (a member past kGatherYd) is the gather's (SendGather and its straggler ladder).
-    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !PartyGathered(f) ||
-        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !PartyGathered(f))
+        return false;
+    const PlanStep* const s = Current(r);
+    const PlanStep* const fight = s ? StandPullFightPoint(r, *s) : nullptr;
+    bool const holdAtFight = fight && !StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight) &&
+        ai::PlanDistance(st->x, st->y, st->z, fight->x, fight->y, fight->z) > 0.01f;
+    const PlanStep& anchor = holdAtFight ? *fight : *st;
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, anchor.x, anchor.y, anchor.z) > kHoldReturnYd)
         return false;
     std::string who;
-    if (!StandPullWalkBack(r, f, *st, order, &who))
+    if (!StandPullWalkBack(r, f, anchor, order, &who, holdAtFight ? st : nullptr,
+            holdAtFight ? "the fight point" : "the stand"))
         return false;
     r.note = r.note.empty() ? who : r.note + "; " + who;
     return true;
@@ -17877,6 +18069,21 @@ inline bool StandPullCcFromStand(const Run& r, const Facts& f, const std::string
 // (PullUnit, `fromStand`), for the fight that pull opens (StandLeashTick; ResetStep, a pause or the run's end let it go). A later pull
 // of the row that does not go out from the stand (a body pull, a hop, the lead bot off it) lets it go: that fight is
 // not at the stand.
+inline void ClearStandLeash(Run& r)
+{
+    r.standLeashOn = false;
+    r.standLeashFightMs = 0;
+    r.standLeashFought = false;
+    r.standLeashWaitMs = 0;
+    r.standLeashRoamMs = 0;
+    r.standLeashAwayMs = 0;
+    r.standLeashReleased = false;
+    r.standLeashArrived = false;
+    r.standLeashHpSum = 0;
+    r.standLeashHpKnown = false;
+    r.standLeashProgress.clear();
+}
+
 inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
 {
     const PlanStep* const st = StandPullRowStand(r);
@@ -17886,17 +18093,7 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     // pull #2: a re-pull from 17.5 yd off the stand armed nothing at kHoldReturnYd, 8 yd, and the pack's fight ran with no leash).
     if (!fromStand || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > ai::kStandPullTankRoamYd)
     {
-        r.standLeashOn = false;
-        r.standLeashFightMs = 0;
-        r.standLeashFought = false;
-        r.standLeashWaitMs = 0;
-        r.standLeashRoamMs = 0;
-        r.standLeashAwayMs = 0;
-        r.standLeashReleased = false;
-        r.standLeashArrived = false;
-        r.standLeashHpSum = 0;
-        r.standLeashHpKnown = false;
-        r.standLeashProgress.clear();
+        ClearStandLeash(r);
         return;
     }
     if (r.standLeashOn)
@@ -17905,10 +18102,12 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     r.standLeashStep = r.step;
     // The fight is where the tank stands when the pull goes out from more than kHoldReturnYd off the stand (dme-10b seq 25 pull #2: a
     // re-pull from 17.5 yd): the leash is anchored there, so the party is not walked to a stand 12-18 yd from the tank.
-    bool const atLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd;
-    r.standLeashX = atLead ? f.leadX : st->x;
-    r.standLeashY = atLead ? f.leadY : st->y;
-    r.standLeashZ = atLead ? f.leadZ : st->z;
+    // A kPlanFlagStandPullFightBack row is anchored at its fight point whatever the tank's spot: that is where its fight runs.
+    const PlanStep* const fight = StandPullFightPoint(r, *Current(r));
+    bool const atLead = !fight && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd;
+    r.standLeashX = fight ? fight->x : atLead ? f.leadX : st->x;
+    r.standLeashY = fight ? fight->y : atLead ? f.leadY : st->y;
+    r.standLeashZ = fight ? fight->z : atLead ? f.leadZ : st->z;
     r.standLeashFightMs = 0;
     r.standLeashFought = false;
     r.standLeashWaitMs = 0;
@@ -18028,22 +18227,6 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
     }
 }
 
-// The leash goes: everything it was armed with (the clocks, the release, the pack's read) with it.
-inline void StandLeashDrop(Run& r)
-{
-    r.standLeashOn = false;
-    r.standLeashFightMs = 0;
-    r.standLeashFought = false;
-    r.standLeashWaitMs = 0;
-    r.standLeashRoamMs = 0;
-    r.standLeashAwayMs = 0;
-    r.standLeashReleased = false;
-    r.standLeashArrived = false;
-    r.standLeashHpSum = 0;
-    r.standLeashHpKnown = false;
-    r.standLeashProgress.clear();
-}
-
 // Every running tick (the leash belongs to the ONE fight it was armed for): let go off its step, with the lead bot dead
 // or more than ai::kStandPullTankRoamYd off the stand (that fight is no longer at the stand), at the end of the fight (the party
 // in combat once, then out of it), or when no fight came kPullNoFightMs after the pull. A later fight of the step (a
@@ -18053,7 +18236,7 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     if (!r.standLeashOn)
         return;
-    auto drop = [&r]() { StandLeashDrop(r); };
+    auto drop = [&]() { ClearStandLeash(r); };
     // The lead bot's own shot walk takes it off the stand (DME 12-08 seq 25: 11.9 yd) and its fight is still the stand's: only
     // a lead bot dragged past ai::kStandPullTankRoamYd ends the leash (before r5: kHoldReturnYd, 8 yd, which the shot walk passed),
     // and not for its own pullback run: that walks it out to the unit (dme-10b seq 25: 34.5 yd, back inside the edge in 9 s) and
@@ -18103,7 +18286,7 @@ TB_RUN_FN void StandLeashPausedTick(Run& r, bool leadAlive, float leadX, float l
 {
     if (!r.standLeashOn)
         return;
-    auto drop = [&r]() { StandLeashDrop(r); };
+    auto drop = [&]() { ClearStandLeash(r); };
     if (r.standLeashStep != r.step || !leadAlive)
     {
         drop();
@@ -18160,6 +18343,7 @@ constexpr float kStandHoldProgressYd = 3.0f;             // a tank this much nea
 constexpr std::uint32_t kStandHoldWalkMax = 6;           // walk-back orders per fight (a refused walk is not re-sent for ever)
 constexpr std::uint32_t kStandHoldMemberHitMs = 3000;    // a member other than the tank with attackers this long in a row: the party is not holding, let the tank go
 constexpr std::uint32_t kStandHoldMemberHurtPct = 50;    // ... or a member under this many percent hp
+constexpr std::uint32_t kStandFightBackTankWaitMs = 4000; // a fight-back tank waits this long for the party still on the firing stand's side, per pull
 
 // The pull row's pack has a member that attacks a party member (UnitFact::hitsParty of the engaged read, or on the party's attackers list).
 // The pack: the units the pullback recorded (Run::joinerPack); with none recorded, any hostile unit on a party member.
@@ -18212,6 +18396,9 @@ TB_RUN_FN bool StandTankHoldKeeps(const Run& r)
 inline void ClearStandTankHold(Run& r)
 {
     r.standHoldStep = static_cast<std::size_t>(-1);
+    r.standFightBackStep = static_cast<std::size_t>(-1); // the pull's fight is over: no party walk to its fight point
+    r.standHoldPartyAway = false;
+    r.standHoldPartyAwayMs = 0;
     r.standHoldFought = false;
     r.standHoldWaitMs = 0;
     r.standHoldFightMs = 0;
@@ -18262,13 +18449,25 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
         return; // a re-pull of the same fight
     ClearStandTankHold(r);
     r.standHoldStep = r.step;
-    ++r.standHoldGen;
+    if (++r.standHoldGen == 0)
+        ++r.standHoldGen;
     Run::EventNote event;
     event.name = "stand-pull-order";
     event.why = "stand pull: the pullback goes out with the tank at " + StandHoldPoint(f.leadX, f.leadY, f.leadZ) + ", " +
         Num(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z)) + " yd from the stand " +
         StandHoldPoint(st->x, st->y, st->z);
     r.runEvents.push_back(event);
+    // kPlanFlagStandPullFightBack: the pull went out from the stand and the fight runs at the row before it.
+    if (const PlanStep* const fight = StandPullFightPoint(r, *Current(r)))
+    {
+        r.standFightBackStep = r.step;
+        Run::EventNote back;
+        back.name = "stand-pull-fight-back";
+        back.why = "stand pull fight-back: the fight stands at " + StandHoldPoint(fight->x, fight->y, fight->z) + ", " +
+            Num(ai::PlanDistance(fight->x, fight->y, fight->z, st->x, st->y, st->z)) + " yd from the stand " +
+            StandHoldPoint(st->x, st->y, st->z);
+        r.runEvents.push_back(back);
+    }
 }
 
 // Every running tick (after StandLeashTick): the armed hold's fight. The opening is logged on the fight's first tick (the tank's place
@@ -18282,9 +18481,11 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
 // True: the point is that meeting point (the pack is still out), the tick's reason to walk the tank before the party has joined.
 inline bool StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)
 {
-    x = st.x;
-    y = st.y;
-    z = st.z;
+    const PlanStep* const anchor = StandPullFightAnchor(r);
+    const PlanStep& base = anchor ? *anchor : st;
+    x = base.x;
+    y = base.y;
+    z = base.z;
     if (r.standHoldInterceptOn)
     {
         x = r.standHoldInterceptX;
@@ -18310,7 +18511,7 @@ inline bool StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
         ringed.push_back(ru);
     }
     float ix = 0.0f, iy = 0.0f, iz = 0.0f;
-    if (!ai::StandHoldInterceptPoint(st.x, st.y, st.z, ringed, ix, iy, iz))
+    if (!ai::StandHoldInterceptPoint(base.x, base.y, base.z, ringed, ix, iy, iz))
         return false;
     r.standHoldInterceptOn = true;
     r.standHoldInterceptX = ix;
@@ -18319,10 +18520,12 @@ inline bool StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
     x = ix;
     y = iy;
     z = iz;
+    char const* const baseName = anchor && anchor != &st ? "the fight point" : "the stand";
     Run::EventNote event;
     event.name = "stand-pull-intercept";
     event.why = "stand pull: the pack carries a creature keep-out row: the tank meets it at " + StandHoldPoint(ix, iy, iz) + ", " +
-        Num(std::sqrt((ix - st.x) * (ix - st.x) + (iy - st.y) * (iy - st.y))) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
+        Num(ai::PlanDistance(ix, iy, iz, base.x, base.y, base.z)) + " yd in front of " + baseName + " " +
+        StandHoldPoint(base.x, base.y, base.z);
     r.runEvents.push_back(event);
     return true;
 }
@@ -18335,11 +18538,15 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     if (r.standHoldStep == static_cast<std::size_t>(-1))
         return;
     const PlanStep* const st = StandPullRowStand(r);
-    if (r.standHoldStep != r.step || !st || !f.leadAlive)
+    // The fight's anchor: the row's fight point (kPlanFlagStandPullFightBack), else its stand. Every distance and the walk
+    // back below read it; the arming above still reads the stand (that is where the shot goes out).
+    const PlanStep* const anchor = StandPullFightAnchor(r);
+    if (r.standHoldStep != r.step || !st || !anchor || !f.leadAlive)
     {
         ClearStandTankHold(r);
         return;
     }
+    std::string const anchorName = anchor == st ? "the stand" : "the fight point";
     if (!f.anyInCombat)
     {
         if (r.standHoldFought)
@@ -18352,14 +18559,14 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
             ClearStandTankHold(r);
         return;
     }
-    float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
+    float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, anchor->x, anchor->y, anchor->z);
     if (!r.standHoldFought)
     {
         r.standHoldFought = true;
         Run::EventNote event;
         event.name = "stand-pull-open";
         event.why = "stand pull opened: the tank stands at " + StandHoldPoint(f.leadX, f.leadY, f.leadZ) + ", " + Num(away) +
-            " yd from the stand " + StandHoldPoint(st->x, st->y, st->z);
+            " yd from " + anchorName + " " + StandHoldPoint(anchor->x, anchor->y, anchor->z);
         r.runEvents.push_back(event);
     }
     r.standHoldFightMs += dt;
@@ -18410,7 +18617,7 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     if (why.empty() && r.standHoldEngagedMs >= kStandHoldFightMaxMs)
         why = "the fight has run " + std::to_string(kStandHoldFightMaxMs / 1000) + " s";
     if (why.empty() && away > kStandHoldBackMaxYd)
-        why = "the tank is " + Num(away) + " yd from the stand";
+        why = "the tank is " + Num(away) + " yd from " + anchorName;
     if (!why.empty())
     {
         r.standHoldReleased = true;
@@ -18430,17 +18637,63 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     bool const handoff = f.leadPullRead && !f.leadPullActive;
     if (!joined && !handoff)
         return;
+    // kPlanFlagStandPullFightBack: the member retreat that places the party at the point runs out of combat. A pack that engaged
+    // before it ended leaves members on the firing stand, and walking the tank to the point now would split the party: the healer
+    // and the damage dealers left behind, in the reach the flag moves the fight out of. The tank waits with them; once they are
+    // placed (or walk off by themselves) the walk goes out as usual.
+    bool fightBackReady = false;
+    if (anchor != st)
+    {
+        if (const MemberFact* const behind = StandFightBackPartyAtStand(f, *st, *anchor))
+        {
+            if (!r.standHoldPartyAway)
+            {
+                r.standHoldPartyAway = true;
+                Run::EventNote event;
+                event.name = "stand-pull-tank-wait";
+                event.why = "stand pull: " + behind->name +
+                    " still stands on the firing stand's side of the fight point: the tank waits for the party";
+                r.runEvents.push_back(event);
+            }
+            if (r.standHoldPartyAwayMs < kStandFightBackTankWaitMs)
+            {
+                std::uint32_t const next = r.standHoldPartyAwayMs + dt;
+                if (next < kStandFightBackTankWaitMs)
+                {
+                    r.standHoldPartyAwayMs = next;
+                    return;
+                }
+                r.standHoldPartyAwayMs = kStandFightBackTankWaitMs;
+                Run::EventNote event;
+                event.name = "stand-pull-tank-wait-end";
+                event.why = "stand pull: the tank walks to the fight point after " +
+                    std::to_string(kStandFightBackTankWaitMs / 1000) + " s; " + behind->name +
+                    " still on the firing stand's side";
+                r.runEvents.push_back(event);
+            }
+        }
+        fightBackReady = true;
+    }
     // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
     // none to keep. By design: the stand leash's own reach rules hold the party, and the tank may roam this far (accepted leash design).
     // Maraudon 286: the hold point is the stand, or the meeting point in front of it against a pack with a keep-out row.
-    float hx = st->x, hy = st->y, hz = st->z;
+    // On a fight-back row the hold point is the row's fight point (the anchor).
+    float hx = anchor->x, hy = anchor->y, hz = anchor->z;
     bool const meeting = StandHoldTargetPoint(r, f, *st, hx, hy, hz);
-    if (!joined && !meeting)
+    if (!joined && !meeting && !fightBackReady)
         return;
     r.standHoldKeeps = true;
     float const holdAway = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, hx, hy, hz);
+    // kPlanFlagStandPullFightBack: a tank still on the firing stand's side of the fight point is walked there even within
+    // kHoldReturnYd (the stand is 4.4 yd from the point in Dire Maul North, and the shot leaves it there); past the point,
+    // the roam tolerance above applies as before.
+    bool const atStand = anchor != st && !r.standHoldInterceptOn &&
+        StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *anchor);
     if (holdAway <= kHoldReturnYd)
-        return;
+    {
+        if (!atStand)
+            return;
+    }
     if (r.standHoldWalked && r.runMs - r.standHoldWalkMs < kRunWalkStallMs)
         return;
     // Each walk is an ordinary `come` (a reset of the bot's AI and targets): a tank that is making way back (nearer the stand by
@@ -18460,14 +18713,19 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         Run::EventNote event;
         event.name = "stand-pull-tank-hold-lifted";
         event.why = "stand hold released: walks spent (" + std::to_string(r.standHoldWalkCount) + " walks, the tank stands " + Num(away) +
-            " yd from the stand)";
+            " yd from " + anchorName + ")";
         r.runEvents.push_back(event);
         return;
     }
     // The walk is only built here: StandHoldWalkCommit sends it when nothing else of the tick sent an order, so the rest of the tick runs.
     r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);
+    // The walk to the fight point (not a meeting point): the same range as the members' retreat, for a tank on the firing side within the
+    // executor's follow range of the point.
+    if (anchor != st && !r.standHoldInterceptOn)
+        r.standHoldWalkOrder = WithStayRange(r.standHoldWalkOrder, StandFightBackArriveYd(*st, *anchor));
     r.standHoldWalkOrderAwayYd = holdAway;
-    r.standHoldWalkWhy = "stand pull: the pack is engaged and the tank stands " + Num(holdAway) + " yd from " + (r.standHoldInterceptOn ? "its meeting point" : "the stand") +
+    r.standHoldWalkWhy = "stand pull: the pack is engaged and the tank stands " + Num(holdAway) + " yd from " +
+        (r.standHoldInterceptOn ? "its meeting point" : anchorName) +
         ": walking it back to " + StandHoldPoint(hx, hy, hz);
 }
 
@@ -18494,6 +18752,107 @@ inline void StandHoldWalkCommit(Run& r, std::string& order)
     event.why = why;
     r.runEvents.push_back(event);
     r.note = why;
+}
+
+// kPlanFlagStandPullFightBack: a flagged pull row with no fight point (no move or rest row before its stand) acts as without the
+// flag; the run says so once per step, never a pause.
+inline void StandPullFightBackNote(Run& r, const PlanStep& s)
+{
+    if (s.kind != PlanStepKind::Pull || !(s.flags & ai::kPlanFlagStandPullFightBack) || r.standFightBackNoPointStep == r.step)
+        return;
+    if (StandPullFightPoint(r, s))
+        return;
+    r.standFightBackNoPointStep = r.step;
+    Run::EventNote event;
+    event.name = "stand-pull-fight-back";
+    event.why = "stand pull fight-back: no move or rest row before the stand: fighting at the stand";
+    r.runEvents.push_back(event);
+}
+
+inline bool StandFightBackRetreatActive(const Run& r);
+
+// kPlanFlagStandPullFightBack, after its pull went out from the stand: every member but the tank is walked to the fight point
+// (one walk per tick, the farthest out first: the tick's one order), so the party fights there and not at the stand. The tank
+// is no member here: its own hold (StandTankHoldTick) walks it once the pull strategy has handed the target over.
+// Only the pull attempt that went out: a pull refused or one that drew no fight clears pullGuid (PullbackRefusedUnreachable,
+// AwaitPull), and the row then regroups at the stand for the next pull. The walk is the pull's, and a member sent toward a
+// fight that never started would take the tick from that regroup.
+inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& order)
+{
+    if (!StandFightBackRetreatActive(r))
+        return false;
+    const PlanStep* const s = Current(r);
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    const PlanStep* const stand = StandPullRowStand(r);
+    if (!fight || !stand)
+        return false;
+    // Any prepared tank return (StandTankHoldTick already waited for any member on the firing stand's side) takes the
+    // tick's one order slot ahead of the members: four members stalled outside the fight point's hold radius on either
+    // side would otherwise re-arm every tick at a 1,250 ms cadence and starve the tank until the hold's 90 s release.
+    if (!r.standHoldWalkOrder.empty())
+        return false;
+    std::string who;
+    if (!StandPullWalkBack(r, f, *fight, order, &who, stand, "the fight point"))
+        return false;
+    r.note = r.note.empty() ? who : r.note + "; " + who;
+    return true;
+}
+
+// Whether the fight-back member retreat is still owing its fight point: the pull's retreat is live on this row and the
+// member has not reached the fight point yet. The run's hold keeps combat `stay` through ordinary run-hold lifting until then.
+TB_RUN_FN bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z)
+{
+    if (!StandFightBackRetreatActive(r))
+        return false;
+    const PlanStep* const s = Current(r);
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    const PlanStep* const stand = StandPullRowStand(r);
+    if (!fight || !stand)
+        return false;
+    return StandFightBackAtStand(x, y, z, *stand, *fight) ||
+        ai::PlanDistance(x, y, z, fight->x, fight->y, fight->z) > ai::kStandPullHoldYd;
+}
+
+// Whether a walk order is the fight-back retreat of a member still on the firing stand's side of the fight point.
+// The host runs such a walk with the placement's combat-time behaviour so a member keeps its target in the fight.
+TB_RUN_FN bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z)
+{
+    if (!StandFightBackRetreatActive(r))
+        return false;
+    const PlanStep* const s = Current(r);
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    if (!fight)
+        return false;
+    return ai::PlanDistance(x, y, z, fight->x, fight->y, fight->z) <= 0.5f;
+}
+
+// The pull generation token carried by a fight-back member retreat (TbRunOrders.cpp DoWalk / TbOrders.cpp):
+// identifies the armed pull attempt on this step (0 when no retreat is active).
+TB_RUN_FN std::uint32_t StandFightBackRetreatToken(const Run& r)
+{
+    return StandFightBackRetreatActive(r) ? r.standHoldGen : 0;
+}
+
+// Whether a queued fight-back member retreat carrying `token` is still live for the run's active pull on `step`.
+TB_RUN_FN bool StandFightBackRetreatLive(const Run& r, std::size_t step, std::uint32_t token)
+{
+    return token != 0 && r.step == step && StandFightBackRetreatActive(r) && r.standHoldGen == token;
+}
+
+// Ownership token for an in-flight firing-stand return move (PatrolStandPullGate -> TbRunOrders.cpp DoMove -> TbOrders.cpp).
+TB_RUN_FN std::uint32_t StandReturnMoveToken(const Run& r)
+{
+    return r.state == State::Running && r.standReturnActive ? r.standReturnSerial : 0;
+}
+
+TB_RUN_FN bool StandReturnMoveLive(const Run& r, std::uint32_t token)
+{
+    return token != 0 && r.state == State::Running && r.standReturnActive && r.standReturnSerial == token;
+}
+
+TB_RUN_FN bool IsStandReturnOrder(const Run& r, const std::string& order)
+{
+    return r.standReturnActive && !r.standReturnOrder.empty() && order == r.standReturnOrder;
 }
 
 // A stand-pull row's pull whose unit the stand cannot see (#1016): the pullback would make the tank walk off the stand to get its line
@@ -18616,17 +18975,73 @@ TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)
     // An emergency release (a member hit, the tank low, a party add: standHoldReleased) frees the TANK's hold only: the members keep the
     // stand-edge leash while the tank is let go and roams, so a member being hit fights at the stand and never runs from it (Maraudon
     // orange step 286, 12-12: the healer left heal range for 24 -> 38 yd and the party wiped). The roam and the tank give-up still
-    // suspend them when no emergency freed the tank.
+    // suspend them when no emergency freed the tank, except on a fight-back row past the roam edge (below).
     bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;
     bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;
     // Codex r17: a ROUTINE release (the fight's timeout, the tank too far off the stand, spent or refused walks) means the fight has left the
     // stand: the members' leash goes with the hold in the same tick, so they follow and fight with the tank.
     bool const routineRelease = holdReleased && !r.standHoldEmergency;
-    l.membersSuspended = routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r);
+    // dmn-full2b (12-16): a kPlanFlagStandPullFightBack row anchors the leash at its fight point, out of the pack's sight. An emergency
+    // release with the tank past the roam edge left the tank fighting alone on the ledge while the members stood at the foot out of
+    // combat (step 104, 4 deaths). There the members follow the tank, as after a routine release.
+    const PlanStep* const leashRow = Current(r);
+    bool const fightBackSplit = tankFreedByEmergency && r.standLeashRoamMs > 0 && leashRow && StandPullFightPoint(r, *leashRow) != nullptr;
+    l.fightBackSplit = fightBackSplit;
+    l.membersSuspended = routineRelease || fightBackSplit || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) ||
+        LosPullKeepsHold(r);
     // Which suspension it is: a release lets the members follow the tank off the stand, except a melee member whose target an idle pack
     // still wakes (StandPullLeashReach). The lead bot's roam and a sight pull are deliberate: every member is free.
-    l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);
+    l.suspendedByRelease = l.membersSuspended && (routineRelease || fightBackSplit || r.standLeashReleased);
     return l;
+}
+
+// Whether the fight-back member retreat is active for this pull: ends when the run stops running, the pull clears, the
+// tank hold is released, the leash gives up or drops, or a sight pull holds the party. A tank briefly past the roam edge
+// within its grace keeps the retreat active while the hold brings everyone to the fight point.
+inline bool StandFightBackRetreatActive(const Run& r)
+{
+    const PlanStep* const s = Current(r);
+    if (r.state != State::Running || !s || s->kind != PlanStepKind::Pull || r.standFightBackStep != r.step || !r.pullGuid)
+        return false;
+    if (!r.standLeashOn || r.standLeashStep != r.step)
+        return false;
+    if (r.standHoldReleased && r.standHoldStep == r.step)
+        return false;
+    if (r.standLeashReleased || LosPullKeepsHold(r))
+        return false;
+    return true;
+}
+
+// Whether the step's armed leash is anchored at its stand-pull fight point (kPlanFlagStandPullFightBack): the fight tether then
+// holds the healer to the fight point, not the tank.
+TB_RUN_FN bool StandLeashFightBack(const Run& r)
+{
+    if (!r.standLeashOn || r.standLeashStep != r.step || r.state != State::Running)
+        return false;
+    const PlanStep* const s = Current(r);
+    if (!s)
+        return false;
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    if (!fight)
+        return false;
+    return r.standLeashX == fight->x && r.standLeashY == fight->y && r.standLeashZ == fight->z;
+}
+
+// kPlanFlagStandPullFightBack: whether the tank still stands on the firing stand's side of the row's fight point (nearer the
+// stand than the point). A tank thrown off the stand (out of the healer's sight) leaves that side, so the fight tether frees
+// the healer to its heal reach and sight of the tank instead of pinning it to the fight point.
+TB_RUN_FN bool StandLeashTankOnStandSide(const Run& r, float x, float y, float z)
+{
+    if (!StandLeashFightBack(r))
+        return false;
+    const PlanStep* const s = Current(r);
+    if (!s)
+        return false;
+    const PlanStep* const stand = StandPullStand(r, *s);
+    const PlanStep* const fight = StandPullFightPoint(r, *s);
+    if (!stand || !fight)
+        return false;
+    return StandFightBackAtStand(x, y, z, *stand, *fight);
 }
 
 // gnome-full-1517: the stand chase veto of a stand-pull PULL row (ai::StandChaseVeto), read by the tank's own reach
@@ -20335,6 +20750,10 @@ inline void AwaitPull(Run& r)
     }
     if (r.pullHop && !walkerPull)
         r.neverCame.insert(r.pullGuid);
+    // The expired attempt's hold and leash go before the same-tick retry arms its own: their clocks are already at
+    // kPullNoFightMs, so an inherited hold/leash would clear on the next tick and leave the new pull with no hold.
+    ClearStandTankHold(r);
+    ClearStandLeash(r);
     r.pullGuid = 0;
     r.pullHop = false;
     r.bodyPullOrder.clear(); // a body-pull retry whose pull ended is no order refused later
@@ -21908,8 +22327,9 @@ inline bool DryLegTaken(Run& r, const Facts& f, float lx, float ly, float lz)
 // kTooFarLegYd along the lead bot's navmesh path to it (PointAlongPath on the path the
 // server's PathFinder returns); the leg goes out instead of the pause. Bounded by
 // kMaxTooFarLegs per walk.
-TB_RUN_FN bool TooFarLegWanted(const Run& r, const std::string& order, const std::string& answer)
+TB_RUN_FN bool TooFarLegWanted(const Run& r, const std::string& sent, const std::string& answer)
 {
+    std::string const order = WithoutStayRange(sent);
     return r.state == State::Running && r.phase == Phase::Walk && ReactTooFarAnswer(answer) &&
         order == MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false) && r.walkLegs < kMaxTooFarLegs;
 }
@@ -22373,13 +22793,19 @@ inline bool DirectStepIn(const Run& r, std::size_t from, std::size_t to)
 inline std::size_t ReplayFloor(const Run& r)
 {
     std::size_t floor = r.startStep;
+    std::size_t const end = WalkBackEnd(r);
     if (CheckpointKnown(r))
-        floor = std::max(floor, r.checkpoint);
+    {
+        std::size_t cp = r.checkpoint;
+        if (cp >= end && end > 0)
+            cp = end - 1;
+        floor = std::max(floor, cp);
+    }
     else if (std::size_t const cleared = LastClearedStep(r);
              cleared != static_cast<std::size_t>(-1) && !DirectStepIn(r, r.startStep, cleared))
     {
-        for (std::size_t i = r.startStep; i <= cleared && i < r.plan->steps.size(); ++i)
-            if (IsRunMovePoint(r, i))
+        for (std::size_t i = r.startStep; i <= cleared && i < end && i < r.plan->steps.size(); ++i)
+            if (IsWalkBackPoint(r, i))
                 floor = std::max(floor, i);
     }
     return floor;
@@ -22391,7 +22817,8 @@ inline std::size_t ReplayFloor(const Run& r)
 inline std::size_t FirstUncrossedDirect(const Run& r)
 {
     std::size_t const from = std::max(CheckpointKnown(r) ? r.checkpoint + 1 : static_cast<std::size_t>(0), r.startStep);
-    for (std::size_t i = from; i < r.step && i < r.plan->steps.size(); ++i)
+    std::size_t const end = WalkBackEnd(r);
+    for (std::size_t i = from; i < end && i < r.plan->steps.size(); ++i)
         if (r.plan->steps[i].kind == PlanStepKind::MoveDirect)
             return i;
     return static_cast<std::size_t>(-1);
@@ -22413,8 +22840,9 @@ inline std::size_t LastPointBeforeDirect(const Run& r, std::size_t hole)
 // for none): where a replay that cannot begin starts over (WalkBack).
 inline std::size_t FirstReplayPoint(const Run& r)
 {
-    for (std::size_t i = ReplayFloor(r); i < r.step && i < r.plan->steps.size(); ++i)
-        if (IsRunMovePoint(r, i))
+    std::size_t const end = WalkBackEnd(r);
+    for (std::size_t i = ReplayFloor(r); i < end && i < r.plan->steps.size(); ++i)
+        if (IsWalkBackPoint(r, i))
             return i;
     return static_cast<std::size_t>(-1);
 }
@@ -22432,7 +22860,8 @@ inline std::size_t ReplayStartPoint(const Run& r, const Facts& f)
     if (!cur)
         return static_cast<std::size_t>(-1);
     std::size_t const hole = FirstUncrossedDirect(r);
-    std::size_t const ceiling = hole != static_cast<std::size_t>(-1) ? hole : r.step;
+    std::size_t const end = WalkBackEnd(r);
+    std::size_t const ceiling = hole != static_cast<std::size_t>(-1) ? std::min(hole, end) : end;
     float best = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cur->x, cur->y, cur->z);
     std::size_t idx = static_cast<std::size_t>(-1);
     if (hole != static_cast<std::size_t>(-1))
@@ -22443,7 +22872,7 @@ inline std::size_t ReplayStartPoint(const Run& r, const Facts& f)
     for (std::size_t i = ReplayFloor(r); i < ceiling; ++i)
     {
         const PlanStep& p = r.plan->steps[i];
-        if (!IsRunMovePoint(r, i))
+        if (!IsWalkBackPoint(r, i))
             continue;
         float const d = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z);
         if (best < 0.0f || d < best)
@@ -22521,7 +22950,8 @@ inline bool PauseRestoreHoleReplay(Run& r, const std::string& why)
 // walk back cannot cross; only the plan's own points cross it.
 inline bool DirectStepOnWay(const Run& r, std::size_t from)
 {
-    for (std::size_t i = from; i < r.step && i < r.plan->steps.size(); ++i)
+    std::size_t const end = WalkBackEnd(r);
+    for (std::size_t i = from; i < end && i < r.plan->steps.size(); ++i)
         if (r.plan->steps[i].kind == PlanStepKind::MoveDirect)
             return true;
     return false;
@@ -22583,11 +23013,17 @@ inline bool RunPointNear(const Run& r, float x, float y, float z)
 // back goes, StartWalkBack); npos for none.
 inline std::size_t LastReachedBefore(const Run& r, std::size_t idx)
 {
+    std::size_t const end = idx == r.step ? WalkBackEnd(r) : idx;
     if (r.routeKnown && r.checkpoint != static_cast<std::size_t>(-1) && r.checkpoint < idx)
-        return r.checkpoint;
+    {
+        if (r.checkpoint < end)
+            return r.checkpoint;
+        if (end > r.startStep)
+            return end - 1;
+    }
     std::size_t last = static_cast<std::size_t>(-1);
-    for (std::size_t i = r.startStep; i < idx && i < r.plan->steps.size(); ++i)
-        if (IsRunMovePoint(r, i))
+    for (std::size_t i = r.startStep; i < end && i < r.plan->steps.size(); ++i)
+        if (idx == r.step ? IsWalkBackPoint(r, i) : IsRunMovePoint(r, i))
             last = i;
     return last;
 }
@@ -22621,6 +23057,10 @@ inline std::size_t WipeReturnStandRowIdx(const Run& r)
     PlanStepKind const kind = r.plan->steps[r.step].kind;
     if (kind != PlanStepKind::Pull && kind != PlanStepKind::Boss)
         return static_cast<std::size_t>(-1);
+    // kPlanFlagStandPullFightBack: the pull's fight runs at the row right before its stand, so that is the stand a wipe
+    // or resume returns the party to.
+    if (StandPullFightPoint(r, r.plan->steps[r.step]))
+        return r.step - 2;
     if (IsStandPointStep(r.plan->steps[r.step - 1]) && !InSkippedLegAt(r, r.step - 1))
         return r.step - 1;
     return LastReachedStandBefore(r, r.step);
@@ -23752,12 +24192,14 @@ inline std::size_t RouteShortcut(const Run& r, std::size_t i)
         return i;
     const PlanStep& a = r.plan->steps[i];
     std::size_t best = i;
-    for (std::size_t k = i + 1; k < r.step && k < r.plan->steps.size(); ++k)
+    std::size_t const end = WalkBackEnd(r);
+    for (std::size_t k = i + 1; k < end && k < r.plan->steps.size(); ++k)
     {
         const PlanStep& p = r.plan->steps[k];
         if (p.kind == PlanStepKind::MoveDirect || IsExactPoint(r.plan, k) || r.notCleared.count(k))
             break;
-        if (p.kind != PlanStepKind::Move || ExactLaunch(r.plan, k) != static_cast<std::size_t>(-1))
+        if (!IsWalkBackPoint(r, k) || p.kind == PlanStepKind::MoveDirect ||
+            ExactLaunch(r.plan, k) != static_cast<std::size_t>(-1))
             continue;
         if (GroundDistance(a.x, a.y, p.x, p.y) <= kRouteLinkYd && std::fabs(a.z - p.z) <= kRouteLinkDzYd)
             best = k;
@@ -23802,13 +24244,14 @@ inline std::size_t WalkBackPoint(const Run& r)
     std::size_t last = r.step;
     if (!r.plan)
         return last;
-    for (std::size_t i = r.startStep; i < r.step && i < r.plan->steps.size(); ++i) // never a point before the run's start step
-        if (IsRunMovePoint(r, i))
+    std::size_t const end = WalkBackEnd(r);
+    for (std::size_t i = r.startStep; i < end && i < r.plan->steps.size(); ++i) // never a point before the run's start step
+        if (IsWalkBackPoint(r, i))
             last = i;
     if (!r.noPathSkips.empty() && r.step == r.noPathSkips.front())
     {
         std::size_t const reached = LastReachedBefore(r, r.step);
-        if (reached != static_cast<std::size_t>(-1) && r.plan->steps[reached].kind == PlanStepKind::Move)
+        if (reached != static_cast<std::size_t>(-1) && IsWalkBackPoint(r, reached))
             last = reached;
     }
     return last;
@@ -23847,7 +24290,11 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // at the waypoint before a rest or hold stand, and no pull goes out from there (StandArrivalGate). The latch is set
     // here rather than at the callers so a walk that schedules nothing (the lead bot already on the waypoint) owes it too.
     if (standRow != static_cast<std::size_t>(-1))
+    {
         r.standArrivalOwed = true;
+        if (StandPullFightPoint(r, *cur))
+            r.standFightBackStandStep = r.step;
+    }
     // The debt is recorded before the walk back takes any way: a placed run's rescue teleports the lead bot to a point on
     // the way it came (a move waypoint, short of a rest or hold stand), and a walk that never starts still owes the stand.
     // A placed run's lead bot up behind its start step: teleported to the run's first safe point (PlacedRunRescue).
@@ -23937,18 +24384,24 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
         EnterPhase(r, Phase::Begin);
         return;
     }
-    if (toLast <= kArriveYd && !(r.standRefused && standRow != static_cast<std::size_t>(-1) && !standLatched))
+    float const arriveYd = last == standRow ? StandReturnWalkArriveYd(r, p) : kArriveYd;
+    bool const atLast = last == standRow ? StandReturnArrived(r, p, f.leadX, f.leadY, f.leadZ, arriveYd)
+                                         : toLast <= arriveYd;
+    if (atLast && !(r.standRefused && standRow != static_cast<std::size_t>(-1) && !standLatched))
     {
         NoteCheckpoint(r, last);
         return; // on the last point already
     }
+
     std::size_t const cleared = LastClearedFight(r, f.team, last);
     // #1104: on a stand-pull PULL row whose walk-back point IS its stand, both shortcuts below are skipped: the walk
     // goes on to the stand (StraightWalkBackTarget), so the re-pull goes out from it even when the tank stands within
     // kApproachYd of the pull point it ended the fight at (live Maraudon orange step 285: tank 46 yd from the stand,
     // 30 yd short of the pull point). Every other row keeps both. A stand the return refused is the same: its own
     // fallback point is walked, no shortcut takes the place of that walk.
-    bool const standRowWalkBack = standPending || (StandPullPullRow(r) && last + 1 == r.step);
+    bool const standRowWalkBack = standPending ||
+        (StandPullPullRow(r) && (last + 1 == r.step || last == WipeReturnStandRowIdx(r) ||
+            (ReturnStandWalkPoint(r) != static_cast<std::size_t>(-1) && last == ReturnStandWalkPoint(r))));
     if (!standRowWalkBack && cleared != static_cast<std::size_t>(-1))
     {
         const PlanStep& c = r.plan->steps[cleared];
@@ -24742,7 +25195,10 @@ inline WipeReturnCheck WipeReturnWhy(Run& r, const Facts& f)
     std::size_t const landStand = WipeReturnStandRowIdx(r);
     float const landedYd = (landStand != static_cast<std::size_t>(-1) &&
         (out.target == landStand || out.target == ReturnStandWalkPoint(r))) ? kHoldReturnYd : kWipeReturnLandedYd;
-    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= landedYd)
+    bool const atTarget = (landStand != static_cast<std::size_t>(-1) && out.target == landStand)
+        ? StandReturnArrived(r, p, f.leadX, f.leadY, f.leadZ, landedYd)
+        : ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= landedYd;
+    if (atTarget)
     {
         const std::vector<StandPackReach>* const read = RescueLiveReach(f, p.x, p.y, p.z);
         if (read && !LiveHostileNearPoint(*read, p.x, p.y, p.z))
@@ -24790,6 +25246,9 @@ inline void ResetStandPullHold(Run& r)
 // to walk back to the point (a held stand's earlier safe point), so no rest is taken before it stands there.
 inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note, bool arrived = true)
 {
+    std::size_t fightBackStandStep = r.standFightBackStandStep;
+    if (r.plan && r.step < r.plan->steps.size() && StandPullFightPoint(r, r.plan->steps[r.step]))
+        fightBackStandStep = r.step;
     // A landed wipe return (settled teleport or party already on the point) spends no tries or waits of the next one: the
     // counts belong to this return, and a later wipe at the same step would otherwise run out of teleports (#1044 review).
     r.strandTries = 0;
@@ -24818,6 +25277,8 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.fightWalkerMs = 0;
     r.fightMs = 0;
     ResetStep(r);
+    if (fightBackStandStep != static_cast<std::size_t>(-1) && target + 1 < fightBackStandStep)
+        r.standFightBackStandStep = fightBackStandStep;
     ResetStandPullHold(r); // a wipe return starts the row's wait over (not a resume: the answer keeps nothing)
     r.resumeGateOn = true; // #1013: the first move forward from the landing reads its point for a live pack (ResumeLiveGateTick)
     r.ResumeGateClear();
@@ -26241,7 +26702,7 @@ inline bool StandArrivalGate(Run& r, const Facts& f, std::uint32_t dt, std::stri
         return true;
     }
     float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand.x, stand.y, stand.z);
-    if (yd <= kHoldReturnYd)
+    if (StandReturnArrived(r, stand, f.leadX, f.leadY, f.leadZ, kHoldReturnYd))
     {
         r.standArrivalOwed = false;
         r.standArrivalMs = 0;
@@ -26278,7 +26739,9 @@ inline bool StandArrivalGate(Run& r, const Facts& f, std::uint32_t dt, std::stri
         return true;
     }
     r.standArrivalSendDue = false;
-    order = MoveOrder(stand.x, stand.y, stand.z, false);
+    float const arriveYd = StandReturnWalkArriveYd(r, stand);
+    std::string const move = MoveOrder(stand.x, stand.y, stand.z, false);
+    order = arriveYd < kArriveYd ? WithStayRange(move, arriveYd) : move;
     return true;
 }
 
@@ -26296,7 +26759,7 @@ inline bool StandReplayReadGate(Run& r, const Facts& f, std::uint32_t dt)
     if (standIdx == static_cast<std::size_t>(-1) || standIdx >= r.plan->steps.size() || standIdx != r.walkBackIdx)
         return false;
     const PlanStep& stand = r.plan->steps[standIdx];
-    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand.x, stand.y, stand.z) <= kArriveYd)
+    if (StandReturnArrived(r, stand, f.leadX, f.leadY, f.leadZ, kArriveYd))
         return false;
     if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
     {
@@ -26338,7 +26801,7 @@ inline bool StandArrivalPending(const Run& r, const Facts& f)
     if (idx == static_cast<std::size_t>(-1) || idx >= r.plan->steps.size())
         return false;
     const PlanStep& stand = r.plan->steps[idx];
-    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand.x, stand.y, stand.z) > kHoldReturnYd;
+    return !StandReturnArrived(r, stand, f.leadX, f.leadY, f.leadZ, kHoldReturnYd);
 }
 
 // #1248: the guard in front of every pull or boss row: the refused stand is read (StandRefusalGate), then the party must
@@ -26371,7 +26834,7 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
                 std::to_string(to + 1) + ": the plan's points";
         return true;
     }
-    while (r.walkBackIdx < r.step && !IsRunMovePoint(r, r.walkBackIdx))
+    while (r.walkBackIdx < WalkBackEnd(r) && !IsWalkBackPoint(r, r.walkBackIdx))
         ++r.walkBackIdx;
     // #1104 follow-up: the walk back came to the stand of a stand-row return the return refused (standRefused). The
     // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
@@ -26456,7 +26919,7 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             StandRefusalGate(r, f, dt))
             return true;
     }
-    if (r.walkBackIdx >= r.step)
+    if (r.walkBackIdx >= WalkBackEnd(r))
     {
         if (r.directLosWalk && r.plan && r.step < r.plan->steps.size())
             return DirectLosWalkBackEnd(r);
@@ -26755,7 +27218,11 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     if (!(r.phase == Phase::Walk && r.walkX == p.x && r.walkY == p.y && r.walkZ == p.z) && ResendBound(r, f))
         return true;
     r.note = "walk back: to the point of step " + std::to_string(r.walkBackIdx + 1);
-    if (WalkTo(r, f, p.x, p.y, p.z, direct, dt, order))
+    float const walkArriveYd = direct ? kArriveYd : StandReturnWalkArriveYd(r, p);
+    bool const reachedPoint = WalkTo(r, f, p.x, p.y, p.z, direct, dt, order, walkArriveYd);
+    if (!reachedPoint && !order.empty() && walkArriveYd < kArriveYd)
+        order = WithStayRange(order, walkArriveYd);
+    if (reachedPoint)
     {
         // The straight target is reached: from here the plan's own points go
         // on (the hole's direct steps, then the rest), each one a hop of its
@@ -28716,6 +29183,61 @@ inline bool StandPullUnseenApproachHold(Run& r, const Facts& f, const PlanStep& 
     return StandPullWayHeld(r, f, point, "the row's point");
 }
 
+// Another formation's patrol covering the firing stand `st` or the approach from the lead bot to `st`
+// (PatrolStandPullGate's fight-back return). Null: the stand and approach are clear.
+inline const UnitFact* StandPullReturnPatrol(const Run& r, const Facts& f, const PlanStep& st, float clearYd,
+    float& approachYd, bool& nearApproach)
+{
+    auto ownUnit = [&](const UnitFact& u)
+    {
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& row : *list)
+                if (row.guid == u.guid || (u.formation && row.formation == u.formation))
+                    return true;
+        if (u.formation &&
+            (std::find(f.standPullOwnRead.begin(), f.standPullOwnRead.end(), u.formation) != f.standPullOwnRead.end() ||
+             std::find(f.standPullOwnAlive.begin(), f.standPullOwnAlive.end(), u.formation) != f.standPullOwnAlive.end()))
+            return true;
+        return false;
+    };
+    float const ax = f.leadX, ay = f.leadY, az = f.leadZ;
+    float const bx = st.x, by = st.y, bz = st.z;
+    float const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    float const pathClearYd = std::min(clearYd, kStandPullPathClearYd);
+    const UnitFact* blocker = nullptr;
+    approachYd = -1.0f;
+    nearApproach = false;
+    int bestRank = 0; // 2: on approach / stand core; 1: within clearYd of the stand
+    float bestYd = 0.0f;
+    for (const UnitFact& u : f.standPatrols)
+    {
+        if (!u.hostile || r.passed.count(u.guid) || ownUnit(u))
+            continue;
+        float const standYd = std::fabs(u.z - st.z) <= kPackResidueZYd ? std::hypot(u.x - st.x, u.y - st.y) : -1.0f;
+        bool const nearStand = standYd >= 0.0f && standYd <= clearYd;
+        float t = len2 > 0.0f ? ((u.x - ax) * dx + (u.y - ay) * dy) / len2 : 1.0f;
+        t = std::max(0.0f, std::min(1.0f, t));
+        float const wayZ = az + t * (bz - az);
+        float const wayDist = std::fabs(u.z - wayZ) <= kPackResidueZYd
+            ? std::hypot(u.x - (ax + t * dx), u.y - (ay + t * dy))
+            : -1.0f;
+        bool const onApproach = wayDist >= 0.0f && wayDist <= pathClearYd;
+        if (onApproach)
+            nearApproach = true;
+        if (!nearStand && !onApproach)
+            continue;
+        int const rank = onApproach ? 2 : 1;
+        float const d = onApproach ? wayDist : standYd;
+        if (blocker && (rank < bestRank || (rank == bestRank && d >= bestYd)))
+            continue;
+        blocker = &u;
+        bestRank = rank;
+        bestYd = d;
+        approachYd = onApproach ? wayDist : -1.0f;
+    }
+    return blocker;
+}
+
 // A stand-pull PULL row (kPlanFlagStandPull on a pull). A patrolling pack's formations walk long loops, neighbours
 // share a lane or turn at one spot, and a pack pulled (or met) while its neighbour walked by came with it (8-10 bats
 // and 3-4 riders, 9-18 dead). The party holds at the stand (the move row right before the row, same leg) and the
@@ -28752,10 +29274,15 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
 {
     held = false;
     if (s.kind != PlanStepKind::Pull || f.anyInCombat)
+    {
+        r.standReturnActive = false;
+        r.standReturnOrder.clear();
         return nullptr;
+    }
+    const PlanStep* const st = StandPullStand(r, s);
     // A kPlanFlagStandPullNoWalk row with no stand (no move row right before it in its leg: the flag would act as off) has
     // nothing to shoot from: it pauses once, before any other rule can send a plain pull (#1028).
-    if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && f.leadAlive && !StandPullStand(r, s))
+    if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && f.leadAlive && !st)
     {
         MarkStandPullSpent(r);
         held = true;
@@ -28763,6 +29290,236 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             StandPullResumeAdvice::Plain));
         return nullptr;
     }
+    // kPlanFlagStandPullFightBack: the row shoots from its firing stand. A party at the row's fight point (the
+    // recovery return, or where it just fought) is within kHoldReturnYd of the stand but not on it; the stand's sight
+    // can differ from the point's, so walk back to the firing stand before judging the next pull (the ceiling included).
+    // A row already cleared (FightStepEnd not NotYet) hands back to the fight's own completion, and a valid sight step-off
+    // is left to the gate below: returning here would walk the party back into the dangerous stand or cancel the step. The
+    // step is judged by the gate's own continuation rule (kStandPullMarginYd: a unit in shot there is pulled from the point),
+    // not the margin that starts a step (kShotMarginYd): a patrol that came into the 4 yd between the two must not cancel it.
+    auto sightStepOwed = [&]() -> bool
+    {
+        if (!r.standStepOffGuid || r.standNoLosStep != r.step)
+            return false;
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& u : *list)
+            {
+                if (u.guid != r.standStepOffGuid)
+                    continue;
+                if (!Pullable(r, f, u) || !u.losStandKnown || u.losStand || !u.stepOffKnown ||
+                    u.distLead > f.leadShotYd - kStandPullMarginYd || r.standNoLosPaused.count(u.guid))
+                    return false;
+                float const pointYd = ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z);
+                if (pointYd <= 0.0f || pointYd > kStandPullStepOffYd)
+                    return false;
+                float const clearYd = StandPullClearYd(s);
+                for (const UnitFact& p : f.standPatrols)
+                {
+                    if (!p.hostile || p.guid == u.guid || r.passed.count(p.guid) ||
+                        (u.formation && p.formation == u.formation))
+                        continue;
+                    if (std::hypot(p.x - u.stepOffX, p.y - u.stepOffY) <= clearYd &&
+                        std::fabs(p.z - u.stepOffZ) <= kPackResidueZYd)
+                        return false;
+                }
+                return true;
+            }
+        return false;
+    };
+    if (st && !r.standPullNoWalkAsked && !r.stragglerGuid && FightStepEnd(r, f, s, true) == FightEnd::NotYet &&
+        !sightStepOwed() &&
+        !(f.standPullPreCc && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kArriveYd))
+        if (const PlanStep* const fight = StandPullFightPoint(r, s))
+            if (!StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight) &&
+                // The stand and the fight point coincide: there is no firing side to return to, and the gate below (patrol
+                // clearance included) judges the pull from where the party stands.
+                ai::PlanDistance(st->x, st->y, st->z, fight->x, fight->y, fight->z) > 0.01f)
+            {
+                // Arrive well inside the midpoint between the stand and the fight point: an "arrived" tank is then guaranteed
+                // to be on the firing side, not stuck between the two. The order carries that range (WithStayRange): the
+                // executor's own follow range (~4 yd) would call a tank 2.7 yd from the stand reached and walk it nowhere.
+                float const arriveYd = StandFightBackArriveYd(*st, *fight);
+                if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > arriveYd)
+                {
+                    bool const returnInFlight = r.standReturnActive ||
+                        (r.phase == Phase::Walk && r.walkX == st->x && r.walkY == st->y && r.walkZ == st->z);
+                    float returnPathYd = -1.0f;
+                    bool returnNearPath = false;
+                    float const clearYd = StandPullClearYd(s);
+                    if (const UnitFact* const blocker = StandPullReturnPatrol(r, f, *st, clearYd, returnPathYd, returnNearPath))
+                    {
+                        held = true;
+                        r.standPullShotGuid = 0;
+                        r.standStepOffGuid = 0;
+                        r.standReturnActive = false;
+                        r.standReturnOrder.clear();
+                        if (r.phase == Phase::Walk && r.walkX == st->x && r.walkY == st->y && r.walkZ == st->z)
+                            EnterPhase(r, Phase::Begin);
+                        r.standPullMs += dt;
+                        NoteStandPullBlocked(r, *blocker, dt, returnNearPath);
+                        UnitFact pullRef;
+                        pullRef.entry = s.entry;
+                        bool pickedRef = false;
+                        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+                        {
+                            for (const UnitFact& u : *list)
+                                if (Pullable(r, f, u))
+                                {
+                                    pullRef = u;
+                                    pickedRef = true;
+                                    break;
+                                }
+                            if (pickedRef)
+                                break;
+                        }
+                        OtherPatrolHold hold = OtherPatrolHoldFor(r, f, pullRef, *blocker);
+                        if (returnNearPath)
+                            hold = StandPullPathHold(hold);
+                        StandPullWaitFacts sf;
+                        sf.sight = StandPullSight::InSight;
+                        sf.kind = StandPullKind::Gate;
+                        sf.rowMs = r.standPullMs;
+                        sf.otherMs = r.standPullOtherMs;
+                        sf.heldMs = r.standPullHeldMs;
+                        sf.blockerMs = r.standPullBlockerMs;
+                        sf.capMs = StandPullCapMs(r);
+                        sf.blocked = true;
+                        sf.blockerBounded = hold.bounded;
+                        sf.blockerWaitMs = hold.waitMs;
+                        sf.blockerNearPath = returnNearPath;
+                        sf.blockerPathMs = r.standPullPathMs;
+                        sf.plainFallback = f.standPullPlainFallback;
+                        sf.noWalk = StandPullNoWalk(s);
+                        sf.resumed = r.standPullNoWalkAsked;
+                        StandPullDecision const decision = DecideStandPull(sf);
+                        if (decision.capMs > StandPullCapMs(r))
+                            r.standPullCapMs = decision.capMs;
+                        if (decision.verdict == StandPullVerdict::PlainPull)
+                        {
+                            MarkStandPullSpent(r);
+                            r.standPullPlainArmed = true;
+                            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+                            r.note = "patrol pull: patrol " + std::to_string(blocker->entry) + " " + GuidArg(blocker->guid) +
+                                " never left the firing stand in " + std::to_string(hold.waitMs / 1000) +
+                                " s: plain pull";
+                            return nullptr;
+                        }
+                        if (decision.verdict == StandPullVerdict::Pause)
+                        {
+                            std::uint32_t const rowMs = r.standPullMs;
+                            MarkStandPullSpent(r);
+                            std::string const blockerWhat = std::to_string(blocker->entry) + " " + GuidArg(blocker->guid);
+                            if (decision.why == StandPullWhy::PathNeverClear)
+                                Pause(r, StandPullNoWalk(s)
+                                    ? StandPullCannotShootLine(blockerWhat, "patrol " + blockerWhat +
+                                          " stayed on the firing stand or its approach for " +
+                                          std::to_string(rowMs / 1000) + " s")
+                                    : StandPullPathNeverClearLine(*blocker, rowMs, true));
+                            else if (StandPullNoWalk(s))
+                                Pause(r, StandPullCannotShootLine(blockerWhat, "patrol " + blockerWhat +
+                                    " never left the firing stand in " + std::to_string(hold.waitMs / 1000) + " s"));
+                            else
+                                Pause(r, "stand pull: patrol " + blockerWhat + " never left the firing stand after " +
+                                    std::to_string(hold.waitMs / 1000) +
+                                    " s; .bot run resume pulls it as a plain pull, or .bot run skip");
+                            return nullptr;
+                        }
+                        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+                        if (returnInFlight)
+                        {
+                            EnterPhase(r, Phase::Begin);
+                            order = WithStayRange(MoveOrder(fight->x, fight->y, fight->z, false), arriveYd);
+                        }
+                        else if (!PartyGathered(f) && !r.gatherWaived && r.phase != Phase::Gather)
+                        {
+                            EnterPhase(r, Phase::Gather);
+                            SendGather(r, f, order);
+                        }
+                        r.note = "patrol pull: waiting at the fight point for patrol " +
+                            std::to_string(blocker->entry) + " " + GuidArg(blocker->guid) +
+                            " to leave the firing stand (clear at " + Num(clearYd) + " yd)";
+                        return nullptr;
+                    }
+                    r.standPullPathMs = 0;
+                }
+                if (f.leadAlive && r.standFightBackStandStep == r.step &&
+                    ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > arriveYd)
+                {
+                    std::size_t const stIdx = r.step - 1;
+                    if (RescueLiveReachFull(f, st->x, st->y, st->z) == nullptr)
+                    {
+                        if (!r.rescueScanWanted ||
+                            ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, st->x, st->y, st->z) > kArriveYd)
+                            r.rescueScanMs = 0;
+                        r.rescueScanMs += dt;
+                        held = true;
+                        r.standPullShotGuid = 0;
+                        if (r.rescueScanMs >= kRescueScanWaitMs)
+                        {
+                            Pause(r, "walk back: the firing stand of step " + std::to_string(stIdx + 1) +
+                                " did not answer its live read (the party does not walk back into it)");
+                            r.rescueScanWanted = false;
+                            return nullptr;
+                        }
+                        RequestRescueScan(r, stIdx);
+                        r.note = "walk back: reading the firing stand of step " + std::to_string(stIdx + 1) +
+                            " for live hostiles before walking to it";
+                        return nullptr;
+                    }
+                    r.rescueScanMs = 0;
+                    r.rescueScanWanted = false;
+                    if (StandPointRefused(f, *st))
+                    {
+                        held = true;
+                        r.standPullShotGuid = 0;
+                        r.standReturnActive = false;
+                        r.standReturnOrder.clear();
+                        Pause(r, "wipe return refused: the firing stand of step " + std::to_string(stIdx + 1) +
+                            " is still held (the party does not walk back into it)");
+                        return nullptr;
+                    }
+                    r.standFightBackStandStep = static_cast<std::size_t>(-1);
+                }
+                std::string move;
+                bool const arrivedStand = WalkTo(r, f, st->x, st->y, st->z, false, dt, move, arriveYd);
+                if (arrivedStand && StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight))
+                {
+                    r.standReturnActive = false;
+                    r.standReturnOrder.clear();
+                    // At the firing stand: the gate below judges the pull this tick.
+                }
+                else if (!arrivedStand)
+                {
+                    // Every unfinished return holds the row, a pause included: no pull is chosen or recorded on a tick the
+                    // return did not finish (the paused row's order is none).
+                    held = true;
+                    r.standPullShotGuid = 0;
+                    r.standStepOffGuid = 0;
+                    if (r.state == State::Running)
+                    {
+                        if (!move.empty())
+                        {
+                            order = WithStayRange(move, arriveYd);
+                            if (++r.standReturnSerial == 0)
+                                ++r.standReturnSerial;
+                            r.standReturnActive = true;
+                            r.standReturnOrder = order;
+                        }
+                        r.note = "back to the firing stand for the " +
+                            std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " pull of " +
+                            std::to_string(s.entry);
+                    }
+                    return nullptr;
+                }
+                else
+                {
+                    r.standReturnActive = false;
+                    r.standReturnOrder.clear();
+                }
+                // An arrived state short of the stand's side (or no walk to send): hand back to the gate below.
+            }
+    r.standReturnActive = false;
+    r.standReturnOrder.clear();
     // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
     if ((r.standPullNoWalkAsked || r.standPullMs >= StandPullCapMs(r)) && !r.stragglerGuid)
     {
@@ -28867,7 +29624,6 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     break;
             }
     }
-    const PlanStep* const st = StandPullStand(r, s);
     if (!st)
         return nullptr;
     // AiPlayerbot.DungeonRunStandPullPreCc: the step's CC orders go out where the approach row held the party, before
@@ -30267,6 +31023,11 @@ inline void BossSearchDown(Run& r, const Facts& f, const PlanStep& s, std::uint3
 inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vector<std::uint32_t>& killOrder,
     std::uint32_t dt, std::string& order)
 {
+    // kPlanFlagStandPullFightBack: once this row's pull has gone out from its stand, the party walks to the row before the
+    // stand (one member per tick); a flagged row without one says so once and acts as without the flag.
+    StandPullFightBackNote(r, s);
+    if (StandPullFightBackMembersTick(r, f, order))
+        return;
     if (r.phase == Phase::AwaitPull)
     {
         AwaitPull(r);
@@ -31261,6 +32022,82 @@ inline bool StandRefusedWalkTick(Run& r, const Facts& f, std::uint32_t dt)
     return false;
 }
 
+inline bool PackOnTheWay(const Run& r, const Facts& f, const std::vector<StandPackReach>& reach, float fromX,
+    float fromY, float fromZ, float toX, float toY, float toZ);
+
+// kPlanFlagStandPullFightBack: when recovery (including a wipe rescue to a Rest or Move row before the stand) preserved
+// `standFightBackStandStep`, the firing-stand Move row right before it must still read clear on the stand and its
+// approach before walking forward onto it.
+inline bool StandFightBackMoveClearGate(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt)
+{
+    if (r.standFightBackStandStep == static_cast<std::size_t>(-1) || !r.plan || r.walkBack ||
+        r.step + 1 != r.standFightBackStandStep || r.standFightBackStandStep >= r.plan->steps.size() || r.step < 1)
+        return false;
+    const PlanStep& pull = r.plan->steps[r.standFightBackStandStep];
+    const PlanStep& fight = r.plan->steps[r.step - 1];
+    if (pull.kind != PlanStepKind::Pull || !(pull.flags & ai::kPlanFlagStandPull) ||
+        !(pull.flags & ai::kPlanFlagStandPullFightBack) || pull.leg != s.leg || fight.leg != s.leg ||
+        (fight.kind != PlanStepKind::Move && fight.kind != PlanStepKind::Rest) || !IsStandPointStep(fight))
+    {
+        r.standFightBackStandStep = static_cast<std::size_t>(-1);
+        return false;
+    }
+    if (!f.leadAlive)
+        return false;
+    float const arriveYd = StandFightBackArriveYd(s, fight);
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= arriveYd &&
+        StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, s, fight))
+    {
+        r.standFightBackStandStep = static_cast<std::size_t>(-1);
+        return false;
+    }
+    if (PointInLiquid(&f, s.x, s.y, s.z))
+    {
+        Pause(r, "wipe return: the firing stand of step " + std::to_string(r.step + 1) +
+            " lies in liquid (the party does not walk into it); '.bot run skip' leaves the row out");
+        r.rescueScanWanted = false;
+        return true;
+    }
+    const std::vector<StandPackReach>* const read = RescueLiveReachFull(f, s.x, s.y, s.z);
+    bool const centeredRead = read && ai::PlanDistance(s.x, s.y, s.z, f.rescueReadX, f.rescueReadY, f.rescueReadZ) <= arriveYd;
+    if (!centeredRead)
+    {
+        if (!r.rescueScanWanted ||
+            ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, s.x, s.y, s.z) > kArriveYd)
+            r.rescueScanMs = 0;
+        r.rescueScanMs += dt;
+        if (r.rescueScanMs >= kRescueScanWaitMs)
+        {
+            Pause(r, "walk back: the firing stand of step " + std::to_string(r.step + 1) +
+                " did not answer its live read (the party does not walk back into it)");
+            r.rescueScanWanted = false;
+            return true;
+        }
+        RequestRescueScan(r, r.step);
+        r.note = "walk back: reading the firing stand of step " + std::to_string(r.step + 1) +
+            " for live hostiles before walking to it";
+        return true;
+    }
+    r.rescueScanMs = 0;
+    r.rescueScanWanted = false;
+    float returnPathYd = -1.0f;
+    bool returnNearPath = false;
+    if (StandPointRefused(f, s) || PackOnTheWay(r, f, *read, f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) ||
+        StandPullReturnPatrol(r, f, s, StandPullClearYd(pull), returnPathYd, returnNearPath) != nullptr)
+    {
+        Pause(r, "wipe return refused: the firing stand of step " + std::to_string(r.step + 1) +
+            " is still held (the party does not walk back into it)");
+        return true;
+    }
+    r.standFightBackStandStep = static_cast<std::size_t>(-1);
+    if (r.resumeGateOn)
+    {
+        r.resumeGateOn = false;
+        r.ResumeGateClear();
+    }
+    return false;
+}
+
 inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
     // The look-ahead estimate (Facts::aheadBodies): the last move row before the pull says once what
@@ -31292,6 +32129,8 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (r.phase == Phase::AwaitPull)
             return;
     }
+    if (StandFightBackMoveClearGate(r, f, s, dt))
+        return;
     // #1013: the first move after a resume or a wipe return reads its point for a live pack before any walk. A direct row still to be
     // launched from an exact waypoint reads its landing first (the point the launch leads to), then that waypoint: the walk to it goes
     // unread otherwise (the landing is read once more once the launch is proved).
@@ -34484,6 +35323,8 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (r.phase == Phase::AwaitPull)
             return;
     }
+    if (StandFightBackMoveClearGate(r, f, s, dt))
+        return;
     if (!f.anyInCombat)
         r.holdSweepFightMs = 0; // the sweep's fight is over: the next fight is the leash's (kHoldSweepFightMs)
     if (!f.seen)
@@ -46114,6 +46955,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // The healer leash (#904), bot-led runs only: the walk to the lead bot's spot at its re-aim, sent from here so
         // the fight's own flee, crowd control, guard, corpse regroup and focus had their pick first.
         if (order.empty() && HealerLeashTick(r, f, dt, order))
+            return order;
+        // kPlanFlagStandPullFightBack: the member retreat runs through the fight as well (FightStep is bypassed here):
+        // a member still on the firing stand is walked to the fight point when no other order of the tick took the slot.
+        if (order.empty() && StandPullFightBackMembersTick(r, f, order))
             return order;
         return order;
     }

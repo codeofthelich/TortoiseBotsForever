@@ -6,6 +6,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 REACH_CPP = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
 REACH_H = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/FightTetherPolicy.h").read_text()
@@ -94,8 +95,46 @@ class FightTetherWiringTest(unittest.TestCase):
 
     def test_anchor_is_the_stand_only_while_the_leash_holds_it(self):
         fn = body(RUN, "bool FightTetherOfMember(Player* member, ai::FightTether& out)")
-        # a released hold: the tank goes to the pack, the ranged follow it (the rule and its cases: FightTetherAnchorIsStand).
-        self.assertIn("ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased)", fn)
+        # a released hold or a fight-back emergency split past the roam edge: the tank goes to the pack, the ranged follow it
+        # (the rule and its cases: FightTetherAnchorIsStand).
+        self.assertIn("ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased, leash.fightBackSplit)", fn)
+        run_policy = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+        self.assertIn("l.fightBackSplit = fightBackSplit;", body(run_policy, "TB_RUN_FN ai::StandPullLeash StandLeashFor("))
+        # a fight-back stand pull holds the healer to the fight point only while its hold is live on the leash's step and the
+        # tank is still on the stand's side (the rule and its cases: FightTetherHealerToAnchor).
+        self.assertIn("DungeonRun::StandLeashFightBack(rec->run)", fn)
+        self.assertIn("ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,", fn)
+        self.assertIn("rec->run.standHoldReleased", fn)
+        self.assertIn("sPlayerbotAIConfig.dungeonRunStandPullLeash && rec->run.standHoldStep == rec->run.standLeashStep", fn)
+        self.assertIn("DungeonRun::StandLeashTankOnStandSide(rec->run,", fn)
+        # kPlanFlagStandPullFightBack: the member retreat keeps combat state in the fight (placement come: no AI reset) and
+        # keeps combat `stay` so the stay trigger executes the walk mid-fight; the run's hold lift leaves it in the fight.
+        walk = body(RUN_ORDERS, "OrderAnswer DoWalk(")
+        self.assertIn("DungeonRun::StandFightBackRetreatWalk(", walk)
+        self.assertIn("batch.Back().placed = retreat;", walk)
+        self.assertIn("batch.Back().keepCombatStay = retreat;", walk)
+        self.assertIn("batch.Back().retreatRunId = ctx.runRec->runId;", walk)
+        self.assertIn("batch.Back().retreatStep = ctx.runRec->run.step;", walk)
+        self.assertIn("batch.Back().retreatGen = DungeonRun::StandFightBackRetreatToken(ctx.runRec->run);", walk)
+        lift = body(ORDERS, "void LiftRunHoldInFight(")
+        self.assertIn("DungeonRun::StandFightBackRetreatKeepsHold(", lift)
+        self.assertIn("hold.spec.keepCombatStay = o.keepCombatStay;", ORDERS)
+        self.assertIn("hold.spec.retreatGen = o.retreatGen;", ORDERS)
+        self.assertIn("FightBackRetreatLiveFor(bot, order)", ORDERS)
+        self.assertIn("RunHoldRetreatExcluded(hold.spec.keepCombatStay, hold.spec.retreatGen)", ORDERS)
+        tick = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)", "// #313 (b)")
+        self.assertLess(tick.index("SuperviseStandReturnHold(bot, ai);"), tick.index("SuperviseFightBackRetreatHold(bot, ai);"))
+        self.assertLess(tick.index("SuperviseFightBackRetreatHold(bot, ai);"), tick.index("LiftRunHoldInFight(bot, ai);"))
+        sup = body(ORDERS, "void SuperviseFightBackRetreatHold(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("run::SuperviseRetreatHold(", sup)
+        self.assertIn("ai->LiftRunHold(true);", sup)
+        ret = body(ORDERS, "void SuperviseStandReturnHold(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("StandReturnMoveLiveFor(bot, found->second.standReturnToken)", ret)
+        self.assertIn("ai->StopMoving();", ret)
+        self.assertIn("ai->SetRunHoldActive(true);", ret)
+        self.assertIn("DungeonRun::StandReturnMoveToken", RUN_ORDERS)
+        self.assertIn("DungeonRun::IsStandReturnOrder", RUN_ORDERS)
+        self.assertIn("DungeonRun::StandReturnMoveLive", ORDERS)
 
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
