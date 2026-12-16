@@ -94,14 +94,14 @@ bool PetRefusesAnyBuff(std::vector<std::string> const& auras)
 class PlayerWithoutAuraPredicate : public FindPlayerPredicate, public PlayerbotAIAware
 {
 public:
-    PlayerWithoutAuraPredicate(PlayerbotAI* ai, std::string aura) :
-        PlayerbotAIAware(ai), FindPlayerPredicate(), auras(split(aura, ',')) {}
+    PlayerWithoutAuraPredicate(PlayerbotAI* ai, std::string aura, bool playersOnly = false) :
+        PlayerbotAIAware(ai), FindPlayerPredicate(), auras(split(aura, ',')), playersOnly(playersOnly) {}
 
 public:
     virtual bool Check(Unit* unit) override
     {
         Pet* pet = dynamic_cast<Pet*>(unit);
-        if (pet && (pet->getPetType() == SUMMON_PET || PetRefusesAnyBuff(auras)))
+        if (pet && (playersOnly || pet->getPetType() == SUMMON_PET || PetRefusesAnyBuff(auras)))
             return false;
 
         if (!sServerFacade.IsAlive(unit)) return false;
@@ -144,6 +144,7 @@ public:
 
 private:
     std::vector<std::string> auras;
+    bool playersOnly;
 };
 
 Unit* FriendlyUnitWithoutAuraValue::Calculate()
@@ -165,16 +166,24 @@ Unit* FriendlyUnitWithoutAuraValue::Calculate()
 Unit* PartyMemberWithoutAuraValue::Calculate()
 {
     bool ignoreTank = false;
+    bool playersOnly = false;
     std::string auras = qualifier;
 
     size_t paramPos = qualifier.find("-");
     if (paramPos != std::string::npos)
     {
         auras = qualifier.substr(0, paramPos);
-        ignoreTank = std::stoi(qualifier.substr(paramPos + 1));
+        std::string params = qualifier.substr(paramPos + 1);
+        std::string const suffix(kPartyBuffPlayersOnlySuffix);
+        if (params.size() > suffix.size() && params.compare(params.size() - suffix.size(), suffix.size(), suffix) == 0)
+        {
+            playersOnly = true;
+            params.resize(params.size() - suffix.size());
+        }
+        ignoreTank = std::stoi(params);
     }
 
-	PlayerWithoutAuraPredicate predicate(ai, auras);
+    PlayerWithoutAuraPredicate predicate(ai, auras, playersOnly);
     return FindPartyMember(predicate, true, ignoreTank);
 }
 
