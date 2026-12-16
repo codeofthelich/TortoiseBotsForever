@@ -33,6 +33,7 @@ put("reviveRouteReturn routeReturnStallMs routeReturnFarYd moveReachYd", C, "Pla
 put("absentNames", F, "members out of the world (teleporting, loading): RollUpParty lists them so the death rules do not count them dead")
 put("standPullLosPause standPullLeash", C, "PlayerbotAIConfig (DungeonRunStandPullLosPause default 0 / DungeonRunStandPullLeash default 1), copied once per read (#1016)")
 put("standPullOwnSpawns standPullOwnFormations", F, "the stand-pull read's own units and their formations (ScopeStandPullFacts / FillStandPullUnits, forever/src/host/run/TbRunFactsPure.h), read by the map threads' chase veto (DungeonRun::StandChaseVetoOwnUnit, runtime/DungeonRunPolicy.h)")
+put("standPullOwnNearestYd", F, "the nearest alive own body distance from the row's point, read by the host per own body and per formation member (TbRunFacts.cpp CoreStepWorld::StandPullOwn; fx::FillStandPullOwn); the stealth bait's timeout note names it (DungeonRunPolicy.h StealthBaitTick)")
 put("walkBackRescue joinerCeiling aggroWalkRing pullStand standClearance standDiscipline respawnNest stragglerPull", C, "PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read; the aggro ceiling and ring only with DungeonRunAggroEstimate on")
 put("autoCc autoCcAbove autoCcRisky", C, "PlayerbotAIConfig (DungeonRunAutoCc/Above/Risky), copied once per read; the risky families only with DungeonRunAutoCc on")
 put("leadTargetGuid", F, "the lead bot's selected target as a guid handle, read when the automatic crowd control is on")

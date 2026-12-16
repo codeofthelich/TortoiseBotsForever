@@ -2431,8 +2431,8 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 failures.push_back("a stealthed own formation must be read (all bodies stealthed, none in combat) and passed, a "
                                    "half-stealthed one waited for; got listed " + std::to_string(listed) + " passed " +
                                    std::to_string(passed) + " (" + allR.note + ") waits " + std::to_string(waits));
-            // Nearest alive own body distance from the row's point: filled even when stealthed and far from the lead; -1 when none alive.
-            float const expectedNearest = fx::Dist3(bat.x, bat.y, bat.z, pull.x, pull.y, pull.z);
+            // Nearest alive own body distance from the row's point: the rider stands at the point, the bat 60 yd off; filled even when stealthed, -1 when none alive.
+            float const expectedNearest = fx::Dist3(rider.x, rider.y, rider.z, pull.x, pull.y, pull.z);
             Facts deadOwn;
             fx::FillStandPullOwn(deadOwn, {});
             if (std::fabs(all.standPullOwnNearestYd - expectedNearest) > 0.05f || deadOwn.standPullOwnNearestYd >= 0.0f)
