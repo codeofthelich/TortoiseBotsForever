@@ -84292,8 +84292,7 @@ static void TestLootAheadHandover()
             StandPackReach hostile;
             hostile.entry = 8901;
             hostile.x = 1306.0f; hostile.y = -434.0f; hostile.z = -91.9f;
-            hostile.alive = true;
-            f.rescuePack = {hostile};
+            f.rescueReach = {hostile};
             std::string const order = Tick(r, f);
             CHECK(order.empty() && r.state == State::Paused && r.step == 2);
             CHECK(r.note.find("blocked by nearby hostiles") != std::string::npos);
@@ -84326,8 +84325,7 @@ static void TestLootAheadHandover()
         StandPackReach hostile;
         hostile.entry = 8901;
         hostile.x = 1306.0f; hostile.y = -386.0f; hostile.z = -91.9f;
-        hostile.alive = true;
-        liveBlocked.rescuePack = {hostile};
+        liveBlocked.rescueReach = {hostile};
         CHECK(!LootAheadTick(r, liveBlocked, out, 1000) && out.empty());
         CHECK(!r.lootAhead.scanWanted && r.lootAhead.scanCooldownMs == kLootAheadScanCooldownMs);
 
