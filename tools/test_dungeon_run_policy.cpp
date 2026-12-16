@@ -88863,8 +88863,7 @@ static void TestStealthBaitWipeResetsStateAndReturnsToStand()
     DungeonPlan plan = DmwStealthBaitPlan();
     Run r = Start(&plan, 1);
     r.checkpoint = 0;
-    r.checkpointValid = true;
-    r.reachedMoves.insert(0);
+    r.routeKnown = true;
     Facts f = DmwStealthBaitFacts();
     CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
     f.leadX = -70.5f;
