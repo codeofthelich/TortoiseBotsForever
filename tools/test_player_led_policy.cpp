@@ -848,6 +848,17 @@ static void TestSkipNearest()
     PL::Pick(r, pl, Player(10), {});
     CHECK(pl.done.count(1) == 1);
     CHECK(r.playerLed && r.playerLedDone.count(1) == 1 && r.playerLedDone.count(3) == 1);
+
+    // Skipping the nearest step also drops any pending/active loot-ahead mark targeting that step.
+    Run la = Start(&plan);
+    PL::State lap = Led();
+    la.lootAhead.pending = true;
+    la.lootAhead.step = 3;
+    la.lootAhead.entry = 9956;
+    la.lootAhead.item = 11885;
+    la.lootAhead.guid = 777;
+    CHECK(PL::SkipNearest(la, lap, Player(100)));
+    CHECK(!la.lootAhead.pending && !la.lootAhead.active && la.lootAhead.step == static_cast<std::size_t>(-1));
 }
 
 static void TestDroppedOrders()

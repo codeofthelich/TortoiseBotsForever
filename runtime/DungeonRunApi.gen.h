@@ -27,6 +27,8 @@ std::string MoveOrder(float x, float y, float z, bool direct);
 
 void EnterPhase(Run& r, Phase p);
 
+void ForgetLootAhead(Run& r);
+
 void Pause(Run& r, const std::string& why);
 
 void ResetStep(Run& r);

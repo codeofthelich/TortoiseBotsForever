@@ -6350,7 +6350,7 @@ inline void ClearLootAheadMark(Run& r)
     r.lootAhead.vetoed = false;
 }
 
-inline void ForgetLootAhead(Run& r)
+TB_RUN_FN void ForgetLootAhead(Run& r)
 {
     RetireLootAheadOrder(r);
     ClearLootAheadMark(r);
