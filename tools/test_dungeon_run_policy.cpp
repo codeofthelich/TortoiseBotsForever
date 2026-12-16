@@ -61460,6 +61460,61 @@ static void TestStandPullFightBackHealerFollowsAfterReleasedReturn()
     }
 }
 
+// dmn-full2b (12-16): on a fight-back row the stand's leash is anchored at the fight point. An emergency release of the tank's hold with
+// the tank more than kStandPullTankRoamYd from that point lets the members follow the tank, as a routine release does. Fail-before: the
+// emergency kept the members on the leash, so they stood at the fight point out of combat while the tank fought alone (step 104).
+static void TestStandPullFightBackEmergencyReleaseFreesMembersPastTheRoamEdge()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    {
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        CHECK(StandLeashFor(r).on && StandLeashFightBack(r));
+        CHECK(r.standLeashX == kDmnS2bX && r.standLeashY == kDmnS2bY && r.standLeashZ == kDmnS2bZ);
+        // The tank 22.8 yd from the fight point, no release yet: the roam suspends the members.
+        StandLeashTick(r, DmnEdgeFightFacts(kDmnS2bX + 2.1f, kDmnS2bY - 22.7f), kTickMs);
+        CHECK(r.standLeashRoamMs > 0);
+        CHECK(StandLeashFor(r).membersSuspended);
+        // The emergency release (the stand hold's lift) with the tank past the roam edge: the members follow it.
+        r.standHoldStep = r.step;
+        r.standHoldReleased = true;
+        r.standHoldEmergency = true;
+        CHECK(StandLeashFor(r).membersSuspended && StandLeashFor(r).suspendedByRelease);
+        // Back within 10 yd of the fight point: the roam resets and the members hold again.
+        StandLeashTick(r, DmnEdgeFightFacts(kDmnS2bX + 3.0f, kDmnS2bY), kTickMs);
+        CHECK(r.standLeashRoamMs == 0);
+        CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+        // Out at the 410.1 273.0 spot through the roam grace and past it: the emergency exemption keeps the leash on, the members follow.
+        for (std::uint32_t ms = 0; ms < ai::kStandPullRoamGraceMs + 5000; ms += kTickMs)
+            StandLeashTick(r, DmnEdgeFightFacts(410.1f, 273.0f), kTickMs);
+        CHECK(StandLeashFor(r).on && StandLeashFor(r).membersSuspended);
+    }
+    {
+        // Control, the same fight on a row without a fight point (Maraudon 286): an emergency release keeps the members on the leash.
+        DungeonPlan flat = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk);
+        Run r = Start(&flat, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        StandLeashTick(r, DmnEdgeFightFacts(kDmnS2bX + 2.1f, kDmnS2bY - 22.7f), kTickMs);
+        r.standHoldStep = r.step;
+        r.standHoldReleased = true;
+        r.standHoldEmergency = true;
+        CHECK(!StandLeashFor(r).membersSuspended);
+        for (std::uint32_t ms = 0; ms < ai::kStandPullRoamGraceMs + 5000; ms += kTickMs)
+            StandLeashTick(r, DmnEdgeFightFacts(410.1f, 273.0f), kTickMs);
+        CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+    }
+    {
+        // Control: a hold released on another step is no emergency of this leash; the roam answer stands as before.
+        Run r = Start(&plan, 2);
+        CHECK(Tick(r, DmnEdgeFacts()) == "pullback 9");
+        StandLeashTick(r, DmnEdgeFightFacts(kDmnS2bX + 2.1f, kDmnS2bY - 22.7f), kTickMs);
+        r.standHoldStep = r.step + 1;
+        r.standHoldReleased = true;
+        r.standHoldEmergency = true;
+        CHECK(StandLeashFor(r).membersSuspended && !StandLeashFor(r).suspendedByRelease);
+    }
+}
+
 // Returning to the firing stand checks live patrol positions before moving onto it: a party waiting at the safe
 // fight point holds there under the bounded patrol timer while another formation covers the firing stand or the
 // approach, keeps members at the fight point rather than walking them onto the stand, and moves once clear.
@@ -88222,6 +88277,7 @@ int main()
     TestStandPullFightBackCoordinateFreeRestIsNoFightPoint();
     TestStandPullFightBackTankAtRingInterceptIsHome();
     TestStandPullFightBackHealerFollowsAfterReleasedReturn();
+    TestStandPullFightBackEmergencyReleaseFreesMembersPastTheRoamEdge();
     TestStandPullFightBackReturnHoldsForPatrolAtFiringStand();
     TestStandPullFightBackRecoveryReplayStopsAtFightPoint();
     TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry();
