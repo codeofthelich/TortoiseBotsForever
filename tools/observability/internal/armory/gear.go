@@ -20,23 +20,34 @@ func (s *Service) GearRollup() (map[uint32]model.BotGear, error) {
 }
 
 // ExistingCharacters returns the guid of every character that still exists,
-// so the activity rollup can forget the ones a pool reset deleted.
-func (s *Service) ExistingCharacters() (map[uint32]struct{}, error) {
-	rows, err := s.db.Query(`SELECT guid FROM characters WHERE deleteDate IS NULL`)
+// so the activity rollup can forget the ones a pool reset deleted, plus the
+// race and gender ids the 3D view colours and sizes markers by. The roster
+// carries neither, so they are read here in the same slow sweep (minutes,
+// never per tick) instead of another query over the character table.
+func (s *Service) ExistingCharacters() (map[uint32]struct{}, map[uint32]uint8, map[uint32]uint8, error) {
+	rows, err := s.db.Query(`SELECT guid, race, gender FROM characters WHERE deleteDate IS NULL`)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
-	out := make(map[uint32]struct{})
+	existing := make(map[uint32]struct{})
+	races := make(map[uint32]uint8)
+	genders := make(map[uint32]uint8)
 	for rows.Next() {
 		var guid uint32
-		if err := rows.Scan(&guid); err != nil {
-			return nil, err
+		var race, gender uint8
+		if err := rows.Scan(&guid, &race, &gender); err != nil {
+			return nil, nil, nil, err
 		}
-		out[guid] = struct{}{}
+		existing[guid] = struct{}{}
+		races[guid] = race
+		genders[guid] = gender
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	return existing, races, genders, nil
 }
 
 // CompletedQuestsRollup returns the lifetime completed quest count for every pool bot.

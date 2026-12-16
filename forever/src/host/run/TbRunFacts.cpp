@@ -3,6 +3,7 @@
 // Every fact is read on the world thread from the core's public API (the file:line of each group is in the notes, section 3). The decisions about
 // the numbers are in TbRunFactsPure.h (run by forever/tools/test_run_facts.cpp); this file only asks the world and fills the plain structs.
 #include "host/TbCoreGlue.h"
+#include "host/TbPerfGuard.h"
 #include "host/run/TbRunFacts.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -187,6 +188,7 @@ bool IsStealthed(Unit const* unit)
 // rebuilt when stale (fx::FormationIndexStale), because a GM's formation edit changes the data at run time.
 std::vector<std::uint32_t> FormationMembers(std::uint32_t leaderSpawnId)
 {
+    perfguard::ScopedWork perfFormationIndex("pass", "run", "formation-index");
     static std::mutex lock;
     static std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> index;
     static bool built = false;
@@ -200,6 +202,7 @@ std::vector<std::uint32_t> FormationMembers(std::uint32_t leaderSpawnId)
     // counter, so the snapshot is bounded in age and in the spawn data's size, never kept for the process.
     if (fx::FormationIndexStale(built, nowMs, builtMs, spawns, builtSpawns))
     {
+        perfguard::ScopedWork perfFormationScan("pass", "run", "formation-scan");
         index.clear();
         for (auto const& entry : sObjectMgr->GetAllCreatureData())
             if (FormationInfo const* info = sFormationMgr->GetFormationInfo(entry.first))
@@ -780,6 +783,7 @@ uint32 KnownRunCc(Player* bot, Ctx& c)
 // are the Turtle ones (TbCompat_Unit.h section 6).
 fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 {
+    perfguard::ScopedWork perfQueryPath("pass", "run", "query-path");
     fx::PathObs out;
     if (!who || !InWorldPlayer(who))
         return out;
@@ -1022,6 +1026,7 @@ uint32 ReadMemberParticipation(RunState& state, Player* bot, uint32 nowMs)
 // raid the core turned back into a party reads the party rules again.
 void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
 {
+    perfguard::ScopedWork perfParty("pass", "run", "party");
     Player* const lead = c.lead;
     f.unreadMemberSlots = 0;
     bool const raidRun = c.rec->raid && lead->GetGroup() && lead->GetGroup()->isRaidGroup();
@@ -1396,6 +1401,7 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.distLead = other->GetMap() == c.lead->GetMap() ? c.lead->GetDistance(other) : 1000.0f;
     e.attackable = !c.judge || c.judge->IsValidAttackTarget(other);
     e.evading = other->IsCreature() && static_cast<Creature*>(other)->IsInEvadeMode();
+    e.cannotReach = other->IsCreature() && static_cast<Creature*>(other)->CanNotReachTarget();
     e.fleeing = IsFleeingMob(other);
     e.summon = other->IsSummon();
     e.health = other->GetHealth();
@@ -1586,6 +1592,10 @@ void ReadEngaged(Ctx& c, Facts& f)
             resolve(handle);
         for (std::uint64_t handle : c.rec->run.fightGraceGuids)
             resolve(handle);
+        // A joiner skirmish's stragglers: no round of the row waits on them, but a corpse inside their watch's window
+        // is still the step's kill (Run::skirmishWatch*), whatever fight takes the tick.
+        for (auto const& watched : c.rec->run.skirmishWatchSince)
+            resolve(watched.first);
         // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
         // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
         if (c.rec->run.fighting)
@@ -1842,6 +1852,7 @@ void ReadGuard(Ctx& c, Facts& f)
 // ---- the lead's own state ----
 void ReadLead(Ctx& c, Facts& f)
 {
+    perfguard::ScopedWork perfLead("pass", "run", "lead");
     Player* const lead = c.lead;
     Map* const map = c.map;
     fx::LeadObs& lo = c.lo;
@@ -2013,6 +2024,7 @@ fx::BossSpawnObs ObserveSpawn(Ctx& c, uint32 spawnId, bool own)
 // ForeverCore keeps the trigger rows in ObjectMgr::GetAreaTrigger(id) (the destination is its `Loc`), the ids in the DB2 store.
 std::vector<DungeonRun::DoorFact> const& InstanceDoors(uint32 mapId)
 {
+    perfguard::ScopedWork perfInstanceDoors("pass", "run", "instance-doors");
     static std::map<uint32, std::vector<DungeonRun::DoorFact>> cache;
     auto found = cache.find(mapId);
     if (found != cache.end())
@@ -2235,6 +2247,7 @@ public:
             fact.alive = creature->IsAlive();
             fact.hostile = !sServerFacade.IsFriendlyTo(creature, _c.lead);
             fact.attackable = !_c.judge || _c.judge->IsValidAttackTarget(creature);
+            fact.evading = creature->IsInEvadeMode();
             return true;
         }
         if (_c.map->GetCreatureRespawnTime(row.spawnId) > GameTime::GetGameTime())
@@ -2669,12 +2682,16 @@ public:
 
     void HopCandidates(float range, float, float, float, std::vector<fx::HopObs>& out) override
     {
+        perfguard::ScopedWork perfHopCandidates("pass", "run", "hop-candidates");
         Player* const lead = _c.lead;
         std::list<Unit*> hostiles;
         Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(lead, lead, range);
         Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(lead, hostiles, check);
         ++_c.R().gridScans;
-        Cell::VisitAllObjects(lead, searcher, range);       // Cell.h / GridNotifiers.h:1190, the same search as the Turtle glue
+        {
+            perfguard::ScopedWork perfHopGrid("pass", "run", "hop-grid");
+            Cell::VisitAllObjects(lead, searcher, range);
+        }
         size_t paths = 0;
         for (Unit* unit : hostiles)
         {
@@ -3068,6 +3085,7 @@ private:
 
 void ReadStep(Ctx& c, Facts& f)
 {
+    perfguard::ScopedWork perfStep("pass", "run", "step");
     DungeonRun::Run const& run = c.rec->run;
     if (DungeonRun::FactStep(run))
         c.R().stepKind = ai::PlanStepKindName(DungeonRun::FactStep(run)->kind);
@@ -3083,7 +3101,8 @@ void ReadStep(Ctx& c, Facts& f)
     // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the run's own records
     // (PublishChaseRowOwn), never from these state reads: an unread or dead unit is as much the row's as a live one.
     PublishChaseRowOwn(*c.rec);
-    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
+    if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty() &&
+        fx::StepFightRecordOfStep(run))
     {
         f.stepFightRead = true;
         std::size_t lookups = 0;
@@ -3117,9 +3136,12 @@ void ReadStep(Ctx& c, Facts& f)
                         fact.x = unit->GetPositionX();
                         fact.y = unit->GetPositionY();
                         fact.z = unit->GetPositionZ();
-                        fact.health = std::uint32_t(unit->GetHealthPct());
+                        // A living unit's share reads at least 1 % (LiveHealthPct): 0 is "not read", and a runner at
+                        // 0.4 % read 0 and was pulled again from the pack it had fled to.
+                        fact.health = DungeonRun::LiveHealthPct(unit->GetHealthPct());
                         fact.hostile = !sServerFacade.IsFriendlyTo(unit, c.lead);
                         fact.attackable = !c.judge || c.judge->IsValidAttackTarget(unit);
+                        fact.evading = unit->IsCreature() && static_cast<Creature*>(unit)->IsInEvadeMode();
                         fact.fleeing = IsFleeingMob(unit);
                         fact.summon = unit->IsSummon();
                     }
@@ -3302,6 +3324,7 @@ bool ReadStepOffPoint(Map* map, ai::PlanStep const& stand, float ux, float uy, f
 
 bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* report)
 {
+    perfguard::ScopedWork perfFacts("pass", "run", "facts");
     auto const started = std::chrono::steady_clock::now();
     f = Facts();
     Ctx c;
@@ -3532,7 +3555,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ai::PlanStep const* const row = DungeonRun::Current(rec.run);
         if (row && fx::StandPatrolsWanted(f, rec.run))
         {
-            float const range = fx::StandPatrolScanYd(f);
+            float const range = fx::StandPatrolScanYd(f, rec.run);
             std::list<Unit*> around;
             Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, range);
             Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);

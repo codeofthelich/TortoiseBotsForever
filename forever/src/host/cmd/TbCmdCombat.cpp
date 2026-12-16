@@ -24,6 +24,7 @@
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
+#include "Config.h"
 #include "Creature.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -267,9 +268,9 @@ CM::FightContext ContextOf(Player* lead)
     {
         if (step->kind == ai::PlanStepKind::Boss)
         {
-            ctx.bossEntry = step->entry;
+            ctx.planBossEntry = step->entry;
             if (CreatureTemplate const* info = sObjectMgr->GetCreatureTemplate(step->entry))
-                ctx.bossName = info->Name;
+                ctx.planBossName = info->Name;
         }
         ctx.planned = step->entries;
     }
@@ -282,15 +283,18 @@ CM::FightContext ContextOf(Player* lead)
 void PickBoss(Feed& feed, uint32 book, Player* lead, std::vector<Unit*> const& engaged, CM::FightContext const& ctx)
 {
     CombatMonitorService& service = CombatMonitorService::Instance();
-    if (ctx.bossEntry)
+    uint32_t const planned = ctx.planBossEntry ? ctx.planBossEntry : ctx.bossEntry;
+    std::string const& plannedName = ctx.planBossEntry ? ctx.planBossName : ctx.bossName;
+    if (planned)
         for (Unit* unit : engaged)
         {
             Creature* creature = unit ? unit->ToCreature() : nullptr;
             if (!creature)
                 continue;
-            if (creature->GetEntry() != ctx.bossEntry && ScriptChangedFrom(creature) != ctx.bossEntry)
+            if (creature->GetEntry() != planned && ScriptChangedFrom(creature) != planned)
                 continue;
-            service.AdoptBoss(book, ctx.bossEntry, ctx.bossName.c_str());
+            std::string const& name = plannedName.empty() ? creature->GetName() : plannedName;
+            service.AdoptBoss(book, planned, name.c_str());
             feed.boss = creature->GetGUID();
             service.NoteBossGuid(book, GuidKey(feed.boss));
             return;
@@ -298,26 +302,40 @@ void PickBoss(Feed& feed, uint32 book, Player* lead, std::vector<Unit*> const& e
     uint32 const mapId = lead->GetMapId();
     std::vector<BoundFight::BossCandidate> candidates;
     std::vector<ObjectGuid> guids;
+    Creature* packLead = nullptr;
+    uint32 packLeadMax = 0;
     for (Unit* unit : engaged)
     {
         Creature* creature = unit ? unit->ToCreature() : nullptr;
-        if (!creature || RankOfUnit(mapId, creature) != P::Rank::Boss)
+        if (!creature || lead->IsFriendlyTo(creature))
+            continue;
+        uint32 const maxHealth = uint32(creature->GetMaxHealth());
+        if (!packLead || maxHealth > packLeadMax)
+        {
+            packLead = creature;
+            packLeadMax = maxHealth;
+        }
+        if (RankOfUnit(mapId, creature) != P::Rank::Boss)
             continue;
         BoundFight::BossCandidate candidate;
         candidate.entry = creature->GetEntry();
         candidate.guid = GuidKey(creature->GetGUID());
         candidate.name = creature->GetName();
-        candidate.maxHealth = uint32(creature->GetMaxHealth());
+        candidate.maxHealth = maxHealth;
         candidate.boss = true;
         candidates.push_back(std::move(candidate));
         guids.push_back(creature->GetGUID());
     }
     int const picked = BoundFight::PickBoss(candidates);
-    if (picked < 0)
+    if (picked >= 0)
+    {
+        service.NoteBoss(book, candidates[size_t(picked)].entry, candidates[size_t(picked)].name.c_str(),
+                         candidates[size_t(picked)].guid);
+        feed.boss = guids[size_t(picked)];
         return;
-    service.NoteBoss(book, candidates[size_t(picked)].entry, candidates[size_t(picked)].name.c_str(),
-                     candidates[size_t(picked)].guid);
-    feed.boss = guids[size_t(picked)];
+    }
+    if (packLead)
+        service.NotePackLead(book, packLead->GetName().c_str());
 }
 
 // The boss's state for the fight's outcome (an evade ends it with him alive and home) and, with the timeline on, his health and victim.
@@ -402,7 +420,7 @@ bool SampleCard(C::CardView const& card, uint32 nowMs)
     focusCandidates.reserve(engaged.size());
     for (Unit* unit : engaged)
         focusCandidates.push_back({ unit->GetEntry(), uint32(unit->GetMaxHealth()) });
-    int const focus = P::PickFocus(focusCandidates, ctx.bossEntry);
+    int const focus = P::PickFocus(focusCandidates, ctx.planBossEntry ? ctx.planBossEntry : ctx.bossEntry);
     if (focus >= 0)
         for (AuraNow const& aura : AppliedAuras(engaged[size_t(focus)]))
         {
@@ -553,45 +571,121 @@ void DrainEvents(uint32 nowMs)
 
 // The core's hooks, one of each the fight records need: damage and healing dealt, and a death. There is no enter-combat or aura hook on this
 // core; the sample's in-combat state starts a fight and its aura diff is the timeline's signal.
+struct PendingOutcome
+{
+    uint64 attackerKey = 0;
+    uint64 victimKey = 0;
+    uint32 spellId = 0;
+    bool crit = false;
+    bool valid = false;
+};
+
+struct PendingDamage
+{
+    uint64 attackerKey = 0;
+    uint64 victimKey = 0;
+    uint32 spellId = 0;
+    uint32 schoolMask = 1;
+    bool crit = false;
+    bool valid = false;
+};
+
+thread_local PendingOutcome g_pendingOutcome;
+thread_local PendingDamage g_pendingDamage;
+
 class CombatUnitScript final : public UnitScript
 {
 public:
     CombatUnitScript() : UnitScript("tortoisebots_combat_monitor") { }
 
+    // The crit roll and spell id ride this hook; OnDamageSpell follows it in the same call and takes the pair.
+    void OnHitOutcome(Unit* attacker, Unit* victim, uint32 spellId, uint8 outcome, uint32 damage) override
+    {
+        CombatMonitorService& service = CombatMonitorService::Instance();
+        g_pendingOutcome = PendingOutcome{};
+        if (!service.Enabled() || !attacker || !victim || !damage)
+            return;
+        g_pendingOutcome.valid = true;
+        g_pendingOutcome.attackerKey = GuidKey(attacker->GetGUID());
+        g_pendingOutcome.victimKey = GuidKey(victim->GetGUID());
+        g_pendingOutcome.spellId = spellId;
+        g_pendingOutcome.crit = outcome == HIT_OUTCOME_CRIT;
+    }
+
+    void OnDamageSpell(Unit* attacker, Unit* victim, uint32 /*damage*/, SpellInfo const* spellInfo) override
+    {
+        CombatMonitorService& service = CombatMonitorService::Instance();
+        g_pendingDamage = PendingDamage{};
+        if (!service.Enabled() || !attacker || !victim || attacker == victim)
+        {
+            g_pendingOutcome = PendingOutcome{};
+            return;
+        }
+        PendingDamage pending;
+        pending.valid = true;
+        pending.attackerKey = GuidKey(attacker->GetGUID());
+        pending.victimKey = GuidKey(victim->GetGUID());
+        pending.spellId = spellInfo ? spellInfo->Id : 0;
+        pending.schoolMask = spellInfo ? uint32(spellInfo->SchoolMask) : 1u;
+        if (g_pendingOutcome.valid && g_pendingOutcome.attackerKey == pending.attackerKey &&
+            g_pendingOutcome.victimKey == pending.victimKey && g_pendingOutcome.spellId == pending.spellId)
+            pending.crit = g_pendingOutcome.crit;
+        g_pendingOutcome = PendingOutcome{};
+        g_pendingDamage = std::move(pending);
+    }
+
     void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
     {
         CombatMonitorService& service = CombatMonitorService::Instance();
+        PendingDamage pending = std::move(g_pendingDamage);
+        g_pendingDamage = PendingDamage{};
         if (!service.Enabled() || !attacker || !victim || attacker == victim)
             return;
         Player* attackerOwner = attacker->GetCharmerOrOwnerPlayerOrPlayerItself();
         Player* victimOwner = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
         if (!attackerOwner && !victimOwner)
             return;
+        uint64 const attackerKey = GuidKey(attacker->GetGUID());
+        uint64 const victimKey = GuidKey(victim->GetGUID());
+        bool const matched = pending.valid && pending.attackerKey == attackerKey && pending.victimKey == victimKey;
+        uint32 const spellId = matched ? pending.spellId : 0;
+        uint32 const schoolMask = matched ? pending.schoolMask : 1u;
+        bool const crit = matched && pending.crit;
+        uint32 const attackerOwnerLow = attackerOwner ? GuidLow(attackerOwner->GetGUID()) : 0;
+        uint32 const victimOwnerLow = victimOwner ? GuidLow(victimOwner->GetGUID()) : 0;
+        std::string spellName;
+        if (spellId && (service.Watches(attackerOwnerLow) || service.Watches(victimOwnerLow)))
+        {
+            SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+            if (info)
+                spellName = SpellName(info);
+        }
+        char const* const spell = !spellName.empty() ? spellName.c_str() : (spellId ? "Spell" : "Melee");
         uint32 enemyEntry = 0;
         uint64 enemyGuid = 0;
         char const* enemyName = "";
         if (attackerOwner && !victimOwner)
         {
             enemyEntry = victim->GetEntry();
-            enemyGuid = GuidKey(victim->GetGUID());
+            enemyGuid = victimKey;
             enemyName = victim->GetName().c_str();
-            service.OnDamage(GuidLow(attackerOwner->GetGUID()), 0, damage, attacker->GetName().c_str(), enemyEntry,
-                             enemyGuid, enemyName);
+            service.OnDamage(attackerOwnerLow, 0, damage, attacker->GetName().c_str(), enemyEntry,
+                             enemyGuid, enemyName, spellId, spell, schoolMask, crit, attackerKey, victimKey);
             return;
         }
         if (!attackerOwner && victimOwner)
         {
             enemyEntry = attacker->GetEntry();
-            enemyGuid = GuidKey(attacker->GetGUID());
+            enemyGuid = attackerKey;
             enemyName = attacker->GetName().c_str();
-            service.OnDamage(0, GuidLow(victimOwner->GetGUID()), damage, attacker->GetName().c_str(), enemyEntry,
-                             enemyGuid, enemyName);
+            service.OnDamage(0, victimOwnerLow, damage, attacker->GetName().c_str(), enemyEntry,
+                             enemyGuid, enemyName, spellId, spell, schoolMask, crit, attackerKey, victimKey);
             return;
         }
         // Member on member (a charm, Mind Control): not the fight's numbers on either side.
     }
 
-    void OnHealOutcome(Unit* healer, Unit* /*target*/, uint32 /*spellId*/, uint32 raw, uint32 effective) override
+    void OnHealOutcome(Unit* healer, Unit* target, uint32 spellId, uint32 raw, uint32 effective) override
     {
         CombatMonitorService& service = CombatMonitorService::Instance();
         if (!service.Enabled() || !healer || !raw)
@@ -599,7 +693,15 @@ public:
         Player* owner = healer->GetCharmerOrOwnerPlayerOrPlayerItself();
         if (!owner)
             return;
-        service.OnHeal(GuidLow(owner->GetGUID()), effective, raw > effective ? raw - effective : 0);
+        uint32 const ownerLow = GuidLow(owner->GetGUID());
+        if (!service.Watches(ownerLow))
+            return;
+        SpellInfo const* info = spellId ? sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE) : nullptr;
+        std::string const spell = info ? SpellName(info) : std::string("Heal");
+        uint32 const schoolMask = info ? uint32(info->SchoolMask) : 0u;
+        uint64 const targetKey = target ? GuidKey(target->GetGUID()) : 0;
+        service.OnHeal(ownerLow, effective, raw > effective ? raw - effective : 0, spellId,
+                       spell.c_str(), schoolMask, false, targetKey);
     }
 
     void OnUnitDeath(Unit* victim, Unit* killer) override
@@ -681,6 +783,7 @@ void Update(uint32 /*diff*/)
     if (P::Due(nowMs, g_lastSampleMs, P::kSampleMs))
     {
         g_lastSampleMs = nowMs;
+        service.SyncLiveHits(sConfigMgr->GetBoolDefault("TortoiseBots.Dashboard.LiveHits", true));
         Sample();
         DrainFights();
     }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <unordered_map>
 
 namespace tbhost
 {
@@ -62,11 +63,35 @@ inline bool IsBuyCandidate(BuyCandidateInput const& in)
     return true;
 }
 
-// Buckets are paged by offset; an empty page means the scan ran past the end and starts over.
-inline std::uint32_t NextPageOffset(std::uint32_t offset, bool pageEmpty)
+// Buckets are paged by offset; an empty page or a next offset at/after the house's bucket total means the scan
+// reached the end and starts over. Never hand the core an offset past its buckets (its result range does not
+// clamp the offset and would read past the bucket list).
+inline std::uint32_t NextPageOffset(std::uint32_t offset, bool pageEmpty, std::uint32_t totalBuckets = 0)
 {
-    return pageEmpty ? 0 : offset + kMarketPageBuckets;
+    if (pageEmpty)
+        return 0;
+    std::uint32_t const next = offset + kMarketPageBuckets;
+    return (totalBuckets && next >= totalBuckets) ? 0 : next;
 }
+
+// One cursor per auction house: buyers rotating between different houses must not consume each other's pages.
+class HousePageCursors
+{
+public:
+    std::uint32_t Offset(std::uint32_t houseId) const
+    {
+        auto const it = offsets.find(houseId);
+        return it == offsets.end() ? 0 : it->second;
+    }
+
+    void Advance(std::uint32_t houseId, std::uint32_t offset, bool pageEmpty, std::uint32_t totalBuckets = 0)
+    {
+        offsets[houseId] = NextPageOffset(offset, pageEmpty, totalBuckets);
+    }
+
+private:
+    std::unordered_map<std::uint32_t, std::uint32_t> offsets;
+};
 
 } // namespace ah_market
 } // namespace tbhost

@@ -46,6 +46,7 @@ import (
 	"tortoise-observability/internal/model3d"
 	"tortoise-observability/internal/plans"
 	"tortoise-observability/internal/ringbuf"
+	"tortoise-observability/internal/scene3d"
 	"tortoise-observability/internal/state"
 	"tortoise-observability/internal/udp"
 	"tortoise-observability/internal/underperf"
@@ -242,6 +243,14 @@ func main() {
 	// Optional folder of turtle-agent run maps (`turtle-agent map`: one SVG per run, plus the single-file HTML replay with --html).
 	// Read-only and off by default: unset, the Agent maps tab is hidden and its routes 404.
 	agentMapsDirRaw := flag.String("agent-maps-dir", getEnv("TBDASH_AGENT_MAPS_DIR", ""), "Optional folder of turtle-agent run maps (`turtle-agent map` .svg and .html replays) listed in the Agent maps tab (env TBDASH_AGENT_MAPS_DIR)")
+	// Optional folder of 3D scene files (forever-agent `scene3d-export` output: per-map GLB tiles, placements, WMO/M2 models), generated
+	// locally from the operator's own game client and served read-only under /api/view3d/assets/. Unset: the view has no ground.
+	scene3dDir := flag.String("scene3d-dir", getEnv("TBDASH_SCENE3D_DIR", ""), "Optional folder of 3D scene files from `forever-agent scene3d-export` served under /api/view3d/assets/ (env TBDASH_SCENE3D_DIR)")
+	// Where the 3D view's dressed character models come from: a running forever-agent dashboard that answers
+	// GET /api/view3d/char?spec=... (the view forwards the request there). Unset: the scene folder's exported
+	// chars/ cache is served instead, and a unit without a model falls back to its race miniature.
+	view3dAgentURL := flag.String("view3d-agent-url", getEnv("TBDASH_VIEW3D_AGENT_URL", ""), "Optional URL of a forever-agent dashboard started with the server's navmesh (--mmaps-dir): the 3D view's ground (/api/view3d/scene), exported scene files and character models are forwarded there (env TBDASH_VIEW3D_AGENT_URL)")
+	view3dCharURL := flag.String("view3d-char-url", getEnv("TBDASH_VIEW3D_CHAR_URL", ""), "Optional URL of a forever-agent dashboard serving /api/view3d/char, where the 3D view gets dressed character models (env TBDASH_VIEW3D_CHAR_URL)")
 	// Optional folder of patrol paths for the plan layer (turtle-agent `trash-check --dash-out`, or a `patrol-record` tb-patrols file).
 	// Unset: the committed internal/plans/patrols.json only.
 	patrolsDir := flag.String("patrols-dir", getEnv("TBDASH_PATROLS_DIR", ""), "Optional folder of patrol path files (turtle-agent trash-check --dash-out, or a tb-patrols patrol-record file) drawn on the plan layer (env TBDASH_PATROLS_DIR)")
@@ -513,10 +522,13 @@ func main() {
 				log.Printf("[Gear] swept %d bots", len(stats))
 			}
 
-			if existing, err := armoryService.ExistingCharacters(); err != nil {
+			if existing, races, genders, err := armoryService.ExistingCharacters(); err != nil {
 				log.Printf("[Activity] character sweep failed: %v", err)
-			} else if n := store.ForgetDeletedBots(existing); n > 0 {
-				log.Printf("[Activity] forgot %d deleted bots", n)
+			} else {
+				store.SetCharacterLook(races, genders)
+				if n := store.ForgetDeletedBots(existing); n > 0 {
+					log.Printf("[Activity] forgot %d deleted bots", n)
+				}
 			}
 
 			quests, qErr := armoryService.CompletedQuestsRollup()
@@ -538,6 +550,24 @@ func main() {
 			}
 
 			time.Sleep(sweepInterval)
+		}
+	}()
+
+	// The 3D view's equipped display items: one bulk query for the live roster
+	// once a minute, so a gear change shows up without the frame route reading
+	// the character database per unit or per poll.
+	go func() {
+		const appearanceInterval = time.Minute
+		for {
+			if guids := store.LiveGUIDs(); len(guids) > 0 {
+				items, err := armoryService.EquippedItems(guids)
+				if err != nil {
+					log.Printf("[View3D] equipped-item sweep failed: %v", err)
+				} else {
+					store.SetAppearanceItems(items)
+				}
+			}
+			time.Sleep(appearanceInterval)
 		}
 	}()
 
@@ -588,6 +618,40 @@ func main() {
 		mapArt = nil
 	} else if mapArt != nil {
 		log.Printf("[WorldMap] map art served from %s", mapArt.Root())
+	}
+
+	// 3D map: the scene folder `forever-agent scene3d-export` writes from the operator's own client. Read-only and off by
+	// default; the viewer then draws the units on an empty ground.
+	scene3D, err := scene3d.New(*scene3dDir)
+	if err != nil {
+		log.Printf("[View3D] ignoring the scene folder %q: %v", *scene3dDir, err)
+		scene3D = nil
+	} else if scene3D != nil {
+		log.Printf("[View3D] scene files served from %s", scene3D.Root())
+	} else {
+		log.Printf("[View3D] no scene folder (set -scene3d-dir / TBDASH_SCENE3D_DIR to serve `forever-agent scene3d-export` output)")
+	}
+
+	// Dressed character models for the same view: forwarded to a running forever-agent dashboard when one is
+	// configured, else read from the scene folder's exported chars/ cache.
+	agentURL, agentErr := parseView3DCharURL(*view3dAgentURL)
+	if agentErr != nil {
+		log.Printf("[View3D] ignoring -view3d-agent-url %q: %v", *view3dAgentURL, agentErr)
+		agentURL = nil
+	} else if agentURL != nil {
+		log.Printf("[View3D] ground and scene files forwarded to %s", agentURL.Redacted())
+	}
+	charURL, err := parseView3DCharURL(*view3dCharURL)
+	if err == nil && charURL == nil {
+		charURL = agentURL
+	}
+	if err != nil {
+		log.Printf("[View3D] ignoring -view3d-char-url %q: %v", *view3dCharURL, err)
+	}
+	if charURL != nil {
+		log.Printf("[View3D] character models forwarded to %s", charURL.Redacted())
+	} else if scene3D != nil {
+		log.Printf("[View3D] character models read from %s (chars/), no -view3d-char-url", scene3D.Root())
 	}
 
 	// Dungeon and raid plans (the run leader's ai_dungeon_* rows, read-only, cached) for the map's plan layer, and the boss
@@ -880,7 +944,22 @@ func main() {
 	}))
 
 	mux.Handle("/forever-art/maps/", requireAuth(noCache(serveArtSubdir(*artDir, "maps", "/forever-art/maps/")).ServeHTTP))
+	mux.Handle("/forever-art/dungeons/", requireAuth(noCache(serveArtSubdir(*artDir, "dungeons", "/forever-art/dungeons/")).ServeHTTP))
 	mux.Handle("/forever-art/icons/", requireAuth(noCache(serveArtSubdir(*artDir, "icons", "/forever-art/icons/")).ServeHTTP))
+
+	// The 3D map (`web/static/view3d/`, the agent's reusable component): one live frame from the roster the module already
+	// publishes, an empty scene (this dashboard has no navmesh reader), the exporter's scene folder read-only, and the
+	// component's own slot picker. /api/state is that picker's contract in the agent's dashboard; a request adds no
+	// world-thread work and no database read.
+	mux.HandleFunc("GET /api/state", requireAuth(view3DStateHandler(store)))
+	mux.HandleFunc("GET /api/view3d/live", requireAuth(view3DLiveHandler(store, combatStore)))
+	mux.HandleFunc("GET /api/view3d/scene", requireAuth(view3DSceneHandler(agentURL)))
+	mux.HandleFunc("GET /api/view3d/vmap", requireAuth(view3DVmapHandler(agentURL)))
+	mux.HandleFunc("GET /api/view3d/records", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"records": []any{}})
+	}))
+	mux.HandleFunc("GET /api/view3d/assets/{path...}", requireAuth(view3DAssetsHandler(scene3D, agentURL)))
+	mux.HandleFunc("GET /api/view3d/char", requireAuth(view3DCharHandler(scene3D, charURL)))
 
 	mux.HandleFunc("GET /api/v1/uimaps", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

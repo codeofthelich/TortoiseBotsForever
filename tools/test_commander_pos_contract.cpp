@@ -313,15 +313,26 @@ PosRef SampleRef()
     mob.id = 17370386927380123ull;
     mob.x = -20.14f;
     mob.y = 40.26f;
+    mob.z = 12.34f;
     mob.hpPct = 87;
     mob.victim = 4021;
     ref.mobs.push_back(mob);
     mob.id = 5;
     mob.x = 1.0f;
     mob.y = 2.0f;
+    mob.z = 3.0f;
     mob.hpPct = 60;
     mob.victim = 0;
     ref.mobs.push_back(mob);
+
+    PosOwned owned;
+    owned.id = 17370386927380124ull;
+    owned.x = -20.14f;
+    owned.y = 40.26f;
+    owned.z = 12.34f;
+    owned.o = 3.14159f;
+    owned.hpPct = 87;
+    ref.owned.push_back(owned);
     return ref;
 }
 
@@ -338,13 +349,26 @@ void ExpectBotRow(Value const& row, int index)
         Check(alive->text == (index == 0 ? "1" : "0"), what + ".a: 1 alive and 0 dead");
 }
 
+void ExpectOwnedRow(Value const& row)
+{
+    ExpectKeys(row, {"id", "x", "y", "z", "o", "hp"}, "owned row");
+    ExpectInteger(Field(row, "hp"), "owned row.hp");
+    for (char const* key : {"x", "y", "z", "o"})
+        ExpectNumber(Field(row, key), std::string("owned row.") + key);
+    Value const* const id = Field(row, "id");
+    ExpectKind(id, Value::String, "owned row.id");
+    if (id && id->kind == Value::String)
+        Check(id->text == "17370386927380124", "owned row.id: the raw guid as a decimal string");
+}
+
 void ExpectMobRow(Value const& row, int index)
 {
     std::string const what = "mob row " + std::to_string(index);
-    ExpectKeys(row, {"id", "x", "y", "hp", "v"}, what);
+    ExpectKeys(row, {"id", "x", "y", "z", "hp", "v"}, what);
     ExpectInteger(Field(row, "hp"), what + ".hp");
     ExpectNumber(Field(row, "x"), what + ".x");
     ExpectNumber(Field(row, "y"), what + ".y");
+    ExpectNumber(Field(row, "z"), what + ".z");
     Value const* const id = Field(row, "id");
     ExpectKind(id, Value::String, what + ".id");
     if (id && id->kind == Value::String)
@@ -362,13 +386,14 @@ void TestWireContract()
     Value const root = Parser(json).Parse();
 
     ExpectKeys(root, {"v", "fmt", "session", "seq", "ts", "ts_ms", "type", "commander", "commander_guid", "combat",
-                      "bots", "mobs"}, "the datagram");
+                      "bots", "mobs", "owned"}, "the datagram");
     for (char const* key : {"v", "fmt", "session", "seq", "ts", "ts_ms", "commander_guid"})
         ExpectInteger(Field(root, key), key);
     ExpectKind(Field(root, "commander"), Value::String, "commander");
     ExpectKind(Field(root, "combat"), Value::Boolean, "combat");
     ExpectKind(Field(root, "bots"), Value::Array, "bots");
     ExpectKind(Field(root, "mobs"), Value::Array, "mobs");
+    ExpectKind(Field(root, "owned"), Value::Array, "owned");
 
     Value const* const type = Field(root, "type");
     if (type && type->kind == Value::String)
@@ -397,6 +422,15 @@ void TestWireContract()
             for (size_t i = 0; i < mobs->array.size(); ++i)
                 ExpectMobRow(mobs->array[i], static_cast<int>(i));
     }
+
+    Value const* const owned = Field(root, "owned");
+    if (owned && owned->kind == Value::Array)
+    {
+        Check(owned->array.size() == ref.owned.size(), "one row per owned unit");
+        if (owned->array.size() == ref.owned.size())
+            for (size_t i = 0; i < owned->array.size(); ++i)
+                ExpectOwnedRow(owned->array[i]);
+    }
 }
 
 void TestEmptyLists()
@@ -407,8 +441,10 @@ void TestEmptyLists()
     Value const root = Parser(json).Parse();
     Value const* const bots = Field(root, "bots");
     Value const* const mobs = Field(root, "mobs");
+    Value const* const owned = Field(root, "owned");
     Check(bots && bots->kind == Value::Array && bots->array.empty(), "an empty bots list is still sent");
     Check(mobs && mobs->kind == Value::Array && mobs->array.empty(), "an empty mobs list is still sent");
+    Check(owned && owned->kind == Value::Array && owned->array.empty(), "an empty owned list is still sent");
 }
 
 } // namespace

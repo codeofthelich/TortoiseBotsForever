@@ -253,6 +253,23 @@ bool SameCharacter(Character const& a, Character const& b)
         a.lineageFounder == b.lineageFounder;
 }
 
+std::string InsertAccountSql(Account const& account)
+{
+    return Trinity::StringFormat(
+        "INSERT INTO `tb_pool_account` ({}) VALUES ({}, {}, {}, {}, {})", kAccountColumns, SqlText(account.username),
+        account.id ? std::to_string(account.id) : std::string("NULL"), SqlText(account.stamp), SqlText(world::PoolRowStateText(account.state)),
+        account.created);
+}
+
+std::string InsertCharacterSql(Character const& character)
+{
+    return Trinity::StringFormat(
+        "INSERT INTO `tb_pool_character` ({}) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})", kCharacterColumns, SqlText(character.name),
+        character.guid ? std::to_string(character.guid) : std::string("NULL"), character.accountId, uint32(character.race), uint32(character.klass),
+        uint32(character.gender), SqlText(world::PoolRowStateText(character.state)), character.created, character.lastLogin, character.lastLogout,
+        character.lineageParent, character.lineageFounder);
+}
+
 bool Writable(State& s)
 {
     if (!s.configured)
@@ -656,7 +673,7 @@ std::uint32_t PoolCharacters()
         LoadConfig();
     if (!s.enabled || (!s.tableReady && !CheckSchema(s)))
         return 0;
-    // What the cap counts is what the database holds, not what a list remembers: every character the database has on an
+    // What the cap counts is what the database holds, not what a list remembers: every undeleted character the database has on an
     // account the registry names (any state of its row), plus every character row that is not ready and whose character the
     // database does not show (a claim, or a failed or stale row: counted until `.tb pool prune` removes it). An account
     // that the auth database says is not a pool account is somebody else's and is not counted; one it gave no answer for is
@@ -681,7 +698,7 @@ std::uint32_t PoolCharacters()
     for (Character const& character : characters)
         consider(character.accountId);
     std::uint64_t total = 0;
-    if (!TbPoolDb::CharactersOnAccounts(ids, total))
+    if (!TbPoolDb::CharactersOnAccounts(ids, total, true))
         return kPoolCountUnknown;
     for (Character const& character : characters)
     {
@@ -762,15 +779,55 @@ bool FindAccountRow(std::string const& username, Account& out)
     return false;
 }
 
+bool RestorePairs(std::map<std::uint32_t, RecoveredPair> const& pairs)
+{
+    if (pairs.empty())
+        return true;
+    State& s = Get();
+    if (!Writable(s))
+        return false;
+    std::vector<std::string> statements;
+    for (auto const& [id, pair] : pairs)
+    {
+        if (!id || id != pair.account.id || id != pair.character.accountId)
+            return false;
+        statements.push_back(InsertAccountSql(pair.account));
+        statements.push_back(InsertCharacterSql(pair.character));
+    }
+    // DirectCommitTransaction has no success result. Check both complete sets
+    // before publishing anything to the scheduler, even on a lost connection.
+    if (!TbPoolDb::Transaction(statements))
+        return false;
+    auto const accounts = ReadAccounts();
+    auto const characters = ReadCharacters();
+    if (accounts.size() != pairs.size() || characters.size() != pairs.size())
+        return false;
+    for (Account const& row : accounts)
+    {
+        auto const it = pairs.find(row.id);
+        if (it == pairs.end() || !SameAccount(row, it->second.account))
+            return false;
+    }
+    for (Character const& row : characters)
+    {
+        auto const it = pairs.find(row.accountId);
+        if (it == pairs.end() || !SameCharacter(row, it->second.character))
+            return false;
+    }
+    for (auto const& entry : pairs)
+    {
+        RememberAccount(s, entry.second.account);
+        RememberCharacter(s, entry.second.character, false);
+    }
+    return true;
+}
+
 bool StoreAccount(Account const& account)
 {
     State& s = Get();
     if (account.username.empty() || !Writable(s))
         return false;
-    TbPoolDb::Execute(Trinity::StringFormat(
-        "INSERT INTO `tb_pool_account` ({}) VALUES ({}, {}, {}, {}, {})", kAccountColumns, SqlText(account.username),
-        account.id ? std::to_string(account.id) : std::string("NULL"), SqlText(account.stamp), SqlText(world::PoolRowStateText(account.state)),
-        account.created));
+    TbPoolDb::Execute(InsertAccountSql(account));
     // A one-way statement cannot answer, so the row is read back: memory changes only after the database really holds it.
     std::vector<Account> const rows = ReadAccounts();
     auto const now = std::find_if(rows.begin(), rows.end(), [&](Account const& row) { return row.username == account.username; });
@@ -831,11 +888,7 @@ bool StoreCharacter(Character const& character)
     State& s = Get();
     if (character.name.empty() || !character.accountId || !Writable(s))
         return false;
-    TbPoolDb::Execute(Trinity::StringFormat(
-        "INSERT INTO `tb_pool_character` ({}) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})", kCharacterColumns, SqlText(character.name),
-        character.guid ? std::to_string(character.guid) : std::string("NULL"), character.accountId, uint32(character.race), uint32(character.klass),
-        uint32(character.gender), SqlText(world::PoolRowStateText(character.state)), character.created, character.lastLogin, character.lastLogout,
-        character.lineageParent, character.lineageFounder));
+    TbPoolDb::Execute(InsertCharacterSql(character));
     std::vector<Character> const rows = ReadCharacters();
     auto const now = std::find_if(rows.begin(), rows.end(), [&](Character const& row) { return row.name == character.name; });
     if (now == rows.end() || !SameCharacter(*now, character))

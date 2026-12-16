@@ -912,6 +912,87 @@ static void TestQuestGrammar()
     CHECK(tk::MakeRec(tk::Kind::Quest, false, false, 4295, 3.0f).state.kind == RC::TaskKind::Open);
 }
 
+// An NPC that walked out of range after a refused act: the task walks to its current position again a bounded number
+// of times instead of spending its act tries in place.
+static void TestBuyRewalkAndVendorPrice()
+{
+    tk::TaskRec r = tk::MakeRec(tk::Kind::Buy, false, false, 11325, 3.0f);
+    tk::Obs o;
+    o.inRange = true;
+    o.distance = 3.0f;
+    tk::Step s = tk::Advance(r, o, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::BeginAct && r.state.stage == RC::TaskStage::Act);
+    tk::NoteActStart(r, false, false, RC::kCodeUnreachable, "The bot is not within the vendor's interaction range.");
+    tk::Obs away = o;
+    away.inRange = false;
+    away.distance = 8.0f;
+    for (uint32_t i = 0; i < tk::kActRewalks; ++i)
+    {
+        s = tk::Advance(r, away, RC::kTaskTickMs);
+        CHECK(s.what == tk::Do::OrderWalk && r.state.stage == RC::TaskStage::Walk && r.rewalks == i + 1);
+        CHECK(r.actTries == 0);
+        s = tk::Advance(r, o, RC::kTaskTickMs);
+        CHECK(s.what == tk::Do::BeginAct && r.state.stage == RC::TaskStage::Act);
+        tk::NoteActStart(r, false, false, RC::kCodeUnreachable, "The bot is not within the vendor's interaction range.");
+    }
+    s = tk::Advance(r, away, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::Fail && s.code == RC::kCodeUnreachable &&
+        s.message == "The bot is not within the vendor's interaction range.");
+
+    // A terminal purchase failure (no money, out of stock) stays failed when the vendor walks out of range:
+    // the next look answers with the refusal instead of walking back and buying again.
+    r = tk::MakeRec(tk::Kind::Buy, false, false, 11325, 3.0f);
+    o = tk::Obs();
+    o.inRange = true;
+    o.distance = 3.0f;
+    s = tk::Advance(r, o, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::BeginAct && r.state.stage == RC::TaskStage::Act);
+    tk::NoteActStart(r, false, true, "no-money", "The bot carries 340 copper; 2 x item 11325 cost 1200 copper at this vendor.");
+    s = tk::Advance(r, away, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::Fail && s.code == "no-money" &&
+        s.message == "The bot carries 340 copper; 2 x item 11325 cost 1200 copper at this vendor.");
+    CHECK(r.rewalks == 0 && r.state.stage == RC::TaskStage::Act);
+
+    r = tk::MakeRec(tk::Kind::Buy, false, false, 11325, 3.0f);
+    o.inRange = true;
+    s = tk::Advance(r, o, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::BeginAct);
+    tk::NoteActStart(r, false, true, "out-of-stock",
+        "The vendor sold 1 of the 2 11325 asked for and has no more in stock right now; the rest waits for a restock.");
+    s = tk::Advance(r, away, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::Fail && s.code == "out-of-stock" &&
+        s.message.find("sold 1 of the 2") != std::string::npos);
+    CHECK(r.rewalks == 0);
+
+    // A retryable refusal that is not out-of-range is retried in place, never walked.
+    r = tk::MakeRec(tk::Kind::Buy, false, false, 11325, 3.0f);
+    o.inRange = true;
+    s = tk::Advance(r, o, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::BeginAct);
+    tk::NoteActStart(r, false, false, "busy", "The bot is busy casting another spell.");
+    s = tk::Advance(r, away, RC::kTaskTickMs);
+    CHECK(s.what == tk::Do::BeginAct && r.rewalks == 0);
+
+    // The affordability estimate matches the core's charge: reputation discount, the vendor-price aura, the
+    // classic legacy percentage and the one-copper floor, in the core's order.
+    CHECK(tk::VendorUnitPrice(600, 1, 1.0f) == 600);
+    CHECK(tk::VendorUnitPrice(600, 1, 0.9f) == 540);
+    CHECK(tk::VendorUnitPrice(1, 5, 1.0f) == 1);
+    CHECK(tk::VendorUnitPrice(100, 3, 1.0f) == 34);
+    CHECK(tk::VendorUnitPrice(100, 1, 1.0f, 10.0f) == 90);
+    CHECK(tk::VendorUnitPrice(100, 1, 1.0f, 10.0f, 10) == 99);
+    CHECK(tk::VendorUnitPrice(100, 1, 1.0f, 0.0f, -25) == 75);
+    CHECK(tk::VendorUnitPrice(100, 1, 0.9f, 10.0f, -10) == 73);
+    CHECK(tk::VendorUnitPrice(100, 1, 1.0f, 100.0f) == 1);
+    CHECK(tk::VendorUnitPrice(105, 1, 0.5f) == 52);
+    std::string const money = tk::VendorMoneyShortText("Rnwar", 340, 2, 11325, 1200);
+    CHECK(money.find("Rnwar") != std::string::npos);
+    CHECK(money.find("340") != std::string::npos);
+    CHECK(money.find("1200") != std::string::npos);
+    CHECK(money.find("2 x item 11325") != std::string::npos);
+    CHECK(money.size() <= 255);
+}
+
 int main()
 {
     TestRunRitual();
@@ -936,6 +1017,7 @@ int main()
     TestGossip();
     TestGossipAndCommanderP6();
     TestQuestGrammar();
+    TestBuyRewalkAndVendorPrice();
     std::printf("test_run_tasks: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

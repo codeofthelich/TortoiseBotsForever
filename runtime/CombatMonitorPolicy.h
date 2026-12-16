@@ -62,6 +62,7 @@ constexpr size_t kMaxPendingCastsPerBot = 64;
 constexpr size_t kMaxFightsKept = 5;          // finished fights waiting to be sent, per book
 constexpr size_t kPayloadByteBudget = 60000;
 constexpr size_t kMaxLiveEvents = 64;          // queued per book, oldest dropped (counted)
+constexpr size_t kMaxHitEventsPerDrain = 48;   // hit events queued per drain per book, biggest kept
 constexpr size_t kMaxEventsPerDatagram = 32;
 constexpr size_t kEventsByteBudget = 16000;
 constexpr size_t kEventTextBytes = 256;   // last-resort clip of every event and header text
@@ -154,13 +155,13 @@ inline char const* RoleName(Role r)
 
 // One line of the live fight stream (COMBAT_EVENTS): what happened at atMs of
 // the fight, before the service cuts the queue into datagrams.
-enum class EventKind : uint8_t { Start, Engage, Death, Taunt, Interrupt, Cast, End };
+enum class EventKind : uint8_t { Start, Engage, Hit, Death, Taunt, Interrupt, Cast, End };
 
 struct LiveEvent
 {
     EventKind kind = EventKind::Start;
     uint32_t atMs = 0;   // world tick time of the event (End: the fight's end)
-    uint32_t guid = 0;   // the bot (death, taunt, interrupt)
+    uint32_t guid = 0;   // the bot (death, taunt, interrupt) or the hit's source low guid
     std::string name, by, spell, targetName;
     uint64_t target = 0;   // taunt/interrupt target raw guid, or the casting unit's guid
     uint32_t entry = 0, count = 0;
@@ -169,9 +170,13 @@ struct LiveEvent
     Outcome outcome = Outcome::End;
     uint32_t durMs = 0;
     bool kept = false;
-    uint32_t spellId = 0;        // cast: the spell's id, 0 = not read
+    uint32_t spellId = 0;        // cast: the spell's id, 0 = not read; hit: biggest single hit's spell id
     uint64_t castTarget = 0;     // cast: the unit the spell is aimed at (raw guid), 0 = none or not a unit
     std::string castTargetName;  // cast: that unit's name, empty = none
+    uint64_t amount = 0;         // hit: summed damage or effective healing
+    uint32_t schoolMask = 0;     // hit: biggest single hit's school mask
+    bool heal = false;           // hit: 1 = healing done by a watched member
+    bool crit = false;           // hit: at least one merged hit crit
 };
 
 struct MemberInfo
@@ -216,6 +221,9 @@ struct FightContext
     uint32_t step = 0;
     uint32_t bossEntry = 0;
     std::string bossName;
+    // The run's planned boss at the fight's start: adopted only when his unit is among the engaged units.
+    uint32_t planBossEntry = 0;
+    std::string planBossName;
     // The boss's phase: 1 when the fight's boss is picked, +1 for every entry change of his unit the monitor sees
     // (Thekal's 14599 -> 14509). bossPhaseEntry: the entry he reads now (= bossEntry in phase 1).
     uint32_t bossPhase = 0;
@@ -407,6 +415,12 @@ inline std::string BuildEventsJson(int protocolVersion, uint64_t session, uint64
                 ss << "{\"k\":\"engage\",\"t\":" << t << ",\"e\":" << e.entry << ",\"n\":\"" << text(e.name)
                    << "\",\"c\":" << e.count << "}";
                 break;
+            case EventKind::Hit:
+                ss << "{\"k\":\"hit\",\"t\":" << t << ",\"g\":" << e.guid << ",\"tg\":\"" << e.target
+                   << "\",\"a\":" << e.amount << ",\"h\":" << (e.heal ? 1 : 0) << ",\"c\":" << (e.crit ? 1 : 0)
+                   << ",\"s\":\"" << text(e.spell) << "\",\"sid\":" << e.spellId << ",\"sc\":" << e.schoolMask
+                   << ",\"hn\":" << e.count << "}";
+                break;
             case EventKind::Death:
                 ss << "{\"k\":\"death\",\"t\":" << t << ",\"g\":" << e.guid << ",\"n\":\"" << text(e.name)
                    << "\",\"by\":\"" << text(e.by) << "\",\"x\":" << F1(e.x) << ",\"y\":" << F1(e.y) << "}";
@@ -559,6 +573,17 @@ public:
     bool IsMember(uint32_t guid) const { return index_.find(guid) != index_.end(); }
     bool InFight() const { return inFight_; }
 
+    void SetLiveHits(bool on)   // hit events are live-only; turning them off drops the pending buckets
+    {
+        if (liveHits_ == on)
+            return;
+        liveHits_ = on;
+        if (!on)
+            hitBuckets_.clear();
+    }
+
+    void SetCommander(uint32_t guid) { commanderGuid_ = guid; }   // the binding's real player is a watched hit source/target
+
     void Start(uint32_t nowMs, int64_t unixNow, FightContext ctx, uint32_t number)   // no-op while in a fight
     {
         if (inFight_ || order_.empty())
@@ -586,6 +611,7 @@ public:
         debuffSampled_ = 0;
         deaths_.clear();
         dead_.clear();
+        hitBuckets_.clear();
         bossGuid_ = 0;
         bossHp_.clear();
         victims_.clear();
@@ -649,7 +675,9 @@ public:
 
     void OnDamage(uint32_t attackerMember, uint32_t victimMember, uint32_t amount,
                   std::string const& attackerName, uint32_t enemyEntry, uint64_t enemyGuid,
-                  std::string const& enemyName, uint32_t nowMs)
+                  std::string const& enemyName, uint32_t nowMs,
+                  uint32_t spellId = 0, char const* spell = "", uint32_t schoolMask = 0,
+                  bool crit = false, uint64_t attackerKey = 0, uint64_t targetKey = 0)
     {
         // attackerMember/victimMember: 0 when that side is not a member (pets are mapped to their owner by the caller)
         if (!inFight_)
@@ -676,17 +704,43 @@ public:
         }
         // Member-on-member damage (charm, Mind Control) and pairs with no
         // member on either side are not counted.
+        if (!liveHits_ || amount == 0)
+            return;
+        bool const watchedAtk = attackerMember != 0 && IsWatched(attackerMember);
+        bool const watchedVic = victimMember != 0 && IsWatched(victimMember);
+        if (watchedAtk == watchedVic)
+            return;   // both watched is friendly damage, neither is unrelated
+        if (watchedAtk)
+        {
+            // The totals stay on the owner member; the hit row names the pet itself when the attacker differs.
+            uint32_t const source = attackerKey ? static_cast<uint32_t>(attackerKey) : attackerMember;
+            AddHit(nowMs, source, targetKey ? targetKey : enemyGuid, amount, false, crit, spellId, spell, schoolMask);
+        }
+        else
+        {
+            uint32_t const source = attackerKey ? static_cast<uint32_t>(attackerKey)
+                                               : static_cast<uint32_t>(enemyGuid);
+            AddHit(nowMs, source, targetKey ? targetKey : victimMember, amount, false, crit, spellId, spell,
+                   schoolMask);
+        }
     }
 
-    void OnHeal(uint32_t healerMember, uint32_t amount, uint32_t overheal, uint32_t nowMs)
+    void OnHeal(uint32_t healerMember, uint32_t amount, uint32_t overheal, uint32_t nowMs,
+                uint32_t spellId = 0, char const* spell = "", uint32_t schoolMask = 0, bool crit = false,
+                uint64_t targetGuid = 0)
     {
-        if (!inFight_ || !IsMember(healerMember))
+        if (!inFight_ || !IsWatched(healerMember))
             return;
-        MemberState& m = At(healerMember);
-        m.totals.healing += amount;
-        m.totals.overheal += overheal;
-        m.heals.emplace_back(nowMs, amount);
-        PruneBefore(m.heals, nowMs);
+        if (IsMember(healerMember))
+        {
+            MemberState& m = At(healerMember);
+            m.totals.healing += amount;
+            m.totals.overheal += overheal;
+            m.heals.emplace_back(nowMs, amount);
+            PruneBefore(m.heals, nowMs);
+        }
+        if (liveHits_ && amount != 0)
+            AddHit(nowMs, healerMember, targetGuid, amount, true, crit, spellId, spell, schoolMask);
     }
 
     // The killer a death is reported with. The death hook can name the dead player itself (a core self-kill) or nobody
@@ -824,6 +878,15 @@ public:
     void AdoptBoss(uint32_t entry, std::string const& name)
     {
         NoteBoss(entry, name);
+    }
+
+    // A trash pull's name: the engaged pack's lead mob when no boss is being fought. The boss entry stays 0, so the
+    // fight still has no boss phase, boss outcome or timeline; a boss picked later replaces this name.
+    void NotePackLead(std::string const& name)
+    {
+        if (!inFight_ || ctx_.bossEntry != 0 || name.empty())
+            return;
+        ctx_.bossName = name;
     }
 
     // The boss unit's raw guid, so the timeline sampler finds him after a script changes his entry: the first pick of
@@ -1000,7 +1063,7 @@ public:
             EndFight(nowMs, false, true);
     }
 
-    bool HasEvents() const { return !events_.empty() || !newEngaged_.empty(); }
+    bool HasEvents() const { return !events_.empty() || !newEngaged_.empty() || !hitBuckets_.empty(); }
 
     // The queued events, oldest first, at most kMaxEventsPerDatagram; the coalesced
     // engagements go out first. dropped = events the queue cap lost since the last take.
@@ -1017,6 +1080,7 @@ public:
             Push(std::move(ev));
         }
         newEngaged_.clear();
+        FlushHits();
         dropped = eventsDropped_;
         eventsDropped_ = 0;
         size_t const count = std::min(events_.size(), kMaxEventsPerDatagram);
@@ -1024,6 +1088,61 @@ public:
         {
             out.push_back(std::move(events_.front()));
             events_.pop_front();
+        }
+    }
+
+    // Aggregates the pending hit buckets into LiveEvent Hit rows (biggest
+    // amounts first when over kMaxHitEventsPerDrain), then clears them. The
+    // live drain calls it every 100 ms so hits merge over that window; the
+    // finished-fight record never reads the hit buckets.
+    void FlushHits()
+    {
+        if (hitBuckets_.empty())
+            return;
+        std::vector<HitBucket> buckets;
+        buckets.reserve(hitBuckets_.size());
+        for (auto& kv : hitBuckets_)
+            buckets.push_back(std::move(kv.second));
+        hitBuckets_.clear();
+        if (buckets.size() > kMaxHitEventsPerDrain)
+        {
+            std::sort(buckets.begin(), buckets.end(), [](HitBucket const& a, HitBucket const& b) {
+                if (a.amount != b.amount)
+                    return a.amount > b.amount;
+                if (a.firstAtMs != b.firstAtMs)
+                    return a.firstAtMs < b.firstAtMs;
+                if (a.source != b.source)
+                    return a.source < b.source;
+                if (a.target != b.target)
+                    return a.target < b.target;
+                return a.heal < b.heal;
+            });
+            buckets.resize(kMaxHitEventsPerDrain);
+        }
+        std::sort(buckets.begin(), buckets.end(), [](HitBucket const& a, HitBucket const& b) {
+            if (a.firstAtMs != b.firstAtMs)
+                return a.firstAtMs < b.firstAtMs;
+            if (a.source != b.source)
+                return a.source < b.source;
+            if (a.target != b.target)
+                return a.target < b.target;
+            return a.heal < b.heal;
+        });
+        for (HitBucket& b : buckets)
+        {
+            LiveEvent ev;
+            ev.kind = EventKind::Hit;
+            ev.atMs = b.firstAtMs;
+            ev.guid = b.source;
+            ev.target = b.target;
+            ev.amount = b.amount;
+            ev.heal = b.heal;
+            ev.crit = b.crit;
+            ev.spell = std::move(b.spell);
+            ev.spellId = b.spellId;
+            ev.schoolMask = b.schoolMask;
+            ev.count = b.count;
+            Push(std::move(ev));
         }
     }
 
@@ -1213,6 +1332,36 @@ private:
         uint32_t guids = 0;
     };
 
+    struct HitKey
+    {
+        uint32_t source = 0;
+        uint64_t target = 0;
+        bool heal = false;
+        bool operator<(HitKey const& o) const
+        {
+            if (source != o.source)
+                return source < o.source;
+            if (target != o.target)
+                return target < o.target;
+            return heal < o.heal;
+        }
+    };
+
+    struct HitBucket
+    {
+        uint32_t source = 0;
+        uint64_t target = 0;
+        bool heal = false;
+        uint64_t amount = 0;
+        uint32_t count = 0;
+        bool crit = false;
+        uint32_t spellId = 0;
+        std::string spell;
+        uint32_t schoolMask = 0;
+        uint32_t bestAmount = 0;
+        uint32_t firstAtMs = 0;
+    };
+
     struct FinishedFight
     {
         uint32_t number = 0;
@@ -1395,6 +1544,46 @@ private:
         return out;
     }
 
+    bool IsWatched(uint32_t guid) const
+    {
+        return IsMember(guid) || (commanderGuid_ != 0 && guid == commanderGuid_);
+    }
+
+    void AddHit(uint32_t nowMs, uint32_t source, uint64_t target, uint32_t amount, bool heal, bool crit,
+                uint32_t spellId, char const* spell, uint32_t schoolMask)
+    {
+        HitKey const key{source, target, heal};
+        auto it = hitBuckets_.find(key);
+        if (it == hitBuckets_.end())
+        {
+            HitBucket b;
+            b.source = source;
+            b.target = target;
+            b.heal = heal;
+            b.amount = amount;
+            b.count = 1;
+            b.crit = crit;
+            b.spellId = spellId;
+            b.spell = spell ? spell : "";
+            b.schoolMask = schoolMask;
+            b.bestAmount = amount;
+            b.firstAtMs = nowMs;
+            hitBuckets_.emplace(key, std::move(b));
+            return;
+        }
+        HitBucket& b = it->second;
+        b.amount += amount;
+        ++b.count;
+        b.crit = b.crit || crit;
+        if (amount > b.bestAmount)
+        {
+            b.bestAmount = amount;
+            b.spellId = spellId;
+            b.spell = spell ? spell : "";
+            b.schoolMask = schoolMask;
+        }
+    }
+
     MemberState& At(uint32_t guid) { return order_[index_[guid]]; }
 
     void ApplyCast(MemberState& m, PendingCast const& c)   // a cast that belongs to the fight
@@ -1499,6 +1688,7 @@ private:
 
     void EndFight(uint32_t endMs, bool allDead, bool unfinished = false)
     {
+        FlushHits();   // pending hits ride before the end event
         Outcome o = Outcome::End;
         if (allDead)
             o = Outcome::Wipe;
@@ -1610,6 +1800,9 @@ private:
     uint32_t fightNumber_ = 0;
     uint32_t lastDurMs_ = 0;
     std::deque<FinishedFight> finished_;
+    bool liveHits_ = false;   // service enables this; the pure Book default keeps legacy tests hit-free
+    uint32_t commanderGuid_ = 0;   // the binding's real player, watched for hits but not a bot row
+    std::map<HitKey, HitBucket> hitBuckets_;   // per drain: (source, target, heal) -> merged hits
     std::deque<LiveEvent> events_;   // live fight stream, oldest first, capped at kMaxLiveEvents
     uint32_t eventsDropped_ = 0;
     std::map<uint32_t, std::pair<std::string, uint32_t>> newEngaged_;   // entry -> (name, new distinct guids)
