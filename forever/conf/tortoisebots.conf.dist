@@ -389,6 +389,17 @@ TortoiseBots.Dashboard.Ui3D = 1
 TortoiseBots.Dashboard.Runs = 1
 
 #
+#    TortoiseBots.Dashboard.LiveHits
+#        Description: Send aggregated damage and healing hit events on the live fight stream (COMBAT_EVENTS). Hits from the
+#                     group's members and from hostile units hitting a member are merged per source, target and heal flag
+#                     over each 100 ms drain window (at most 48 per group per drain, biggest amounts kept); they are
+#                     live-only and never written into the finished COMBAT_FIGHT record. Engine build only. 0 turns them off.
+#        Default:     1
+#
+
+TortoiseBots.Dashboard.LiveHits = 1
+
+#
 #    TortoiseBots.Dashboard.RunSummaryDir
 #        Description: The folder where a finished run writes its `<run>.summary.json` for the dashboard's Dungeon runs tab. Point the dashboard's
 #                     -trace-dir (TBDASH_TRACE_DIR) at the same folder; created when missing. Empty = no summary files.
@@ -894,6 +905,19 @@ TortoiseBots.Pool.MaxCharacters = 50
 #
 
 TortoiseBots.Pool.CensusComposition = 1
+
+#
+#    TortoiseBots.Pool.ClientPairs
+#        Description: Create new pool characters only with a race/class pair the game client's character creation offers
+#                     (WoW Forever 1.60.1: the vanilla pairs plus human hunter, orc mage, dwarf shaman, undead paladin,
+#                     gnome priest, troll warlock and both Skyborne races). A rolled pair the client does not offer keeps
+#                     its race and takes a class the client gives it; a lineage alt keeps its class and takes a race the
+#                     client gives it. 0 allows every pair ForeverCore can create, including some no player can make
+#                     (a tauren paladin). Read by `.tb pool create`, the pool's refill and lineage alts.
+#        Default:     0
+#
+
+TortoiseBots.Pool.ClientPairs = 0
 
 #
 #    TortoiseBots.Pool.CensusSpec

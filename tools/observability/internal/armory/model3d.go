@@ -2,6 +2,10 @@ package armory
 
 import (
 	"fmt"
+	"strings"
+
+	"tortoise-observability/internal/foreveritems"
+	"tortoise-observability/internal/model"
 )
 
 // ModelCustomization is one saved appearance option for the 3D viewer.
@@ -199,4 +203,94 @@ func previewItems(class uint8, items []modelItem) [][2]uint32 {
 		out = append(out, [2]uint32{it.invType, it.display})
 	}
 	return out
+}
+
+// equippedRow is one equipped item as the character tables hold it.
+type equippedRow struct {
+	guid  uint32
+	slot  uint8
+	entry uint32
+}
+
+// equippedItemsPerCharacter maps each character's pieces to the viewer's
+// inventory types. One piece per viewer slot: the same visual slot twice (a
+// shirt under a chest piece both map near the torso) would only fight in the
+// exporter, so the lower equipment slot wins, as it does in the preview.
+func equippedItemsPerCharacter(rows []equippedRow, items *foreveritems.Store) map[uint32][]model.View3DItem {
+	out := make(map[uint32][]model.View3DItem)
+	seen := make(map[uint32]map[uint32]bool)
+	for _, row := range rows {
+		item, ok := items.Get(row.entry)
+		if !ok || item.DisplayID == 0 {
+			continue
+		}
+		piece, ok := modelItemFor(row.slot, item.InvType, item.DisplayID)
+		if !ok {
+			continue
+		}
+		slots := seen[row.guid]
+		if slots == nil {
+			slots = make(map[uint32]bool)
+			seen[row.guid] = slots
+		}
+		if slots[piece.invType] {
+			continue
+		}
+		slots[piece.invType] = true
+		out[row.guid] = append(out[row.guid], model.View3DItem{Slot: piece.invType, DisplayID: piece.display})
+	}
+	return out
+}
+
+// EquippedItems returns the equipped visual pieces of the given characters,
+// keyed by GUID. It is the bulk form of ModelAppearance's item half for the
+// live 3D frame: one query for the whole roster instead of one per unit, run
+// on a slow timer, never per request. Non-Forever cores and a daemon without
+// the item catalog answer an empty map (the viewer still draws the body).
+func (s *Service) EquippedItems(guids []uint32) (map[uint32][]model.View3DItem, error) {
+	out := make(map[uint32][]model.View3DItem)
+	if len(guids) == 0 || s.cfg.Items == nil {
+		return out, nil
+	}
+	// A packet's worth of guids per query keeps the placeholder list and the
+	// packet size bounded; the roster is at most a few thousand characters.
+	const batch = 400
+	for start := 0; start < len(guids); start += batch {
+		end := start + batch
+		if end > len(guids) {
+			end = len(guids)
+		}
+		args := make([]any, 0, end-start)
+		for _, guid := range guids[start:end] {
+			args = append(args, guid)
+		}
+		rows, err := s.db.Query(fmt.Sprintf(
+			`SELECT ci.guid, ci.slot, ii.itemEntry
+			   FROM character_inventory ci JOIN item_instance ii ON ii.guid = ci.item
+			  WHERE ci.bag = 0 AND ci.slot >= 0 AND ci.slot < %d
+			    AND ci.guid IN (%s)
+			  ORDER BY ci.guid, ci.slot`,
+			EquipmentSlotEnd, strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")), args...)
+		if err != nil {
+			return out, err
+		}
+		var parsed []equippedRow
+		for rows.Next() {
+			var row equippedRow
+			if err := rows.Scan(&row.guid, &row.slot, &row.entry); err != nil {
+				rows.Close()
+				return out, err
+			}
+			parsed = append(parsed, row)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return out, err
+		}
+		for guid, items := range equippedItemsPerCharacter(parsed, s.cfg.Items) {
+			out[guid] = items
+		}
+	}
+	return out, nil
 }

@@ -19,6 +19,8 @@
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbGridHelpers.h"
 #include "playerbot/policy/combat/CombatIdlePolicy.h"
+#include "playerbot/policy/combat/PetHoldPolicy.h"
+#include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "../../runtime/CommandedGroupQuery.h"
 #include <stdarg.h>
@@ -1859,6 +1861,7 @@ void PlayerbotAI::StartFightStartHold()
 
 void PlayerbotAI::OnCombatEnded()
 {
+    recoveringPets.clear();
     if (!IsStateActive(BotState::BOT_STATE_NON_COMBAT))
     {
         // The command-only priority is scoped to one combat engagement. The
@@ -3227,6 +3230,7 @@ void PlayerbotAI::ForgetStoredRoute()
 
 void PlayerbotAI::Reset(bool full)
 {
+    recoveringPets.clear();
     TortoiseBots::perfguard::ScopedStep perfStep("reset");
     AiObjectContext* context = aiObjectContext;
 
@@ -5225,6 +5229,58 @@ bool PlayerbotAI::IsTank(Player* player, bool inGroup)
 
     BotRoles botRoles = AiFactory::GetPlayerRoles(player);
     return (botRoles & BOT_ROLE_TANK) != 0;
+}
+
+bool PlayerbotAI::IsFriendlyPetHold(Player* bot, Unit* victim)
+{
+    if (!bot || !victim)
+        return false;
+    PetOwnerFacts in;
+    in.victimIsPlayer = victim->IsPlayer();
+    in.victimIsPet = victim->IsPet();
+    if (in.victimIsPlayer || !in.victimIsPet)
+        return IsFriendlyPet(in);
+    Player* owner = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
+    in.hasOwnerPlayer = owner != nullptr;
+    if (owner)
+    {
+        in.ownerIsBot = owner == bot;
+        PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot);
+        in.ownerIsMaster = botAi && owner == botAi->GetMaster();
+        in.ownerInBotsGroup = bot->IsInSameRaidWith(owner);
+    }
+    return IsFriendlyPet(in);
+}
+
+bool PlayerbotAI::UpdatePetHoldForTank(Player* bot, Unit* mob)
+{
+    if (!bot || !mob)
+        return false;
+    Unit* victim = mob->GetVictim();
+    PetHoldFacts in;
+    in.friendlyPet = IsFriendlyPetHold(bot, victim);
+    if (!in.friendlyPet)
+        return false;
+    in.petHealthPct = victim->GetHealthPct();
+    in.takeBackBelowPct = sPlayerbotAIConfig.tankTakesFromPetBelowPct;
+    Creature* creature = mob->ToCreature();
+    in.mobIsBoss = creature &&
+        (creature->isWorldBoss() || ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+    in.mobIsElite = creature && creature->IsElite();
+    in.inRaidInstance = creature && creature->GetMap() && creature->GetMap()->IsRaid();
+    in.takeRaidElites = sPlayerbotAIConfig.tankTakesRaidElitesFromPet;
+    if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot))
+    {
+        in.planLeavesMobToPet = TankIgnoresTarget(botAi, bot, mob);
+        ObjectGuid const pet = victim->GetGUID();
+        auto& recovering = botAi->recoveringPets;
+        in.wasRecovering = recovering.count(pet) != 0;
+        if (PetNeedsRescue(in))
+            recovering.insert(pet);
+        else if (in.wasRecovering)
+            recovering.erase(pet);
+    }
+    return PetHoldStandsTankDown(in);
 }
 
 bool PlayerbotAI::IsHeal(Player* player, bool inGroup)
