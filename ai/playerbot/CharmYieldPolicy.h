@@ -14,6 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace ai
 {
@@ -41,6 +43,9 @@ namespace ai
     // How long a possessed member in the 25-29 % band waits for pending hits or the charmer's next release check before
     // one controlled auto-attack retry is allowed.
     constexpr std::uint32_t kCharmBreakSettlePauseMs = 2000u;
+    // How long a sole attacker in the < 40 % band may go without dropping the possessed member's health before the next
+    // eligible candidate takes over.
+    constexpr std::uint32_t kCharmBreakSoleStallMs = 4000u;
 
     struct CharmBreakRecoveryState
     {
@@ -62,6 +67,7 @@ namespace ai
         bool tank = false;
         bool healer = false;
         bool charmed = false;
+        bool canEngage = true;
         bool wandUser = false;
         bool melee = false;
         bool hunter = false;
@@ -236,7 +242,7 @@ namespace ai
 
     inline bool CharmedAllyAttackerEligible(CharmedAllyAttackerCandidate const& candidate)
     {
-        return candidate.alive && candidate.inWorld && candidate.sameMap && candidate.bot &&
+        return candidate.canEngage && candidate.alive && candidate.inWorld && candidate.sameMap && candidate.bot &&
             !candidate.tank && !candidate.healer && !candidate.charmed;
     }
 
@@ -285,6 +291,115 @@ namespace ai
                 best = static_cast<int>(i);
         }
         return best;
+    }
+
+    struct CharmBreakSoleTrackerState
+    {
+        bool active = false;
+        std::uint64_t soleGuidLo = 0;
+        std::uint64_t soleGuidHi = 0;
+        std::uint64_t lastHealth = 0;
+        std::uint32_t assignedSinceMs = 0;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> skipped;
+    };
+
+    // Deterministic sole-attacker selection with stall handoff: holds the current pick while health drops (or during
+    // a settle pause when attacks are held), and reassigns to the next eligible candidate after kCharmBreakSoleStallMs
+    // without damage.
+    inline int CharmedAllySelectSoleAttacker(CharmBreakSoleTrackerState& state, bool activeSoleBand,
+        bool attackAllowed, std::uint64_t allyHealth, std::uint32_t nowMs,
+        CharmedAllyAttackerCandidate const* candidates, std::size_t count)
+    {
+        if (!activeSoleBand || !candidates || count == 0)
+        {
+            state = CharmBreakSoleTrackerState{};
+            return -1;
+        }
+        auto isSkipped = [&](CharmedAllyAttackerCandidate const& c)
+        {
+            for (auto const& s : state.skipped)
+                if (s.first == c.guidLo && s.second == c.guidHi)
+                    return true;
+            return false;
+        };
+        auto pickBest = [&](bool respectSkipped) -> int
+        {
+            int best = -1;
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                if (!CharmedAllyAttackerEligible(candidates[i]) || CharmedAllyAttackerRank(candidates[i]) < 0)
+                    continue;
+                if (respectSkipped && isSkipped(candidates[i]))
+                    continue;
+                if (best < 0 || CharmedAllyAttackerBetter(candidates[i], candidates[best]))
+                    best = static_cast<int>(i);
+            }
+            return best;
+        };
+
+        if (!state.active)
+        {
+            state.active = true;
+            state.lastHealth = allyHealth;
+            state.assignedSinceMs = nowMs;
+        }
+        else if (allyHealth < state.lastHealth)
+        {
+            state.lastHealth = allyHealth;
+            state.assignedSinceMs = nowMs;
+            state.skipped.clear();
+        }
+
+        if (!attackAllowed)
+        {
+            state.assignedSinceMs = nowMs;
+            state.lastHealth = allyHealth;
+        }
+
+        int current = -1;
+        if (state.soleGuidLo != 0 || state.soleGuidHi != 0)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                if (candidates[i].guidLo == state.soleGuidLo && candidates[i].guidHi == state.soleGuidHi &&
+                    CharmedAllyAttackerEligible(candidates[i]) && CharmedAllyAttackerRank(candidates[i]) >= 0 &&
+                    !isSkipped(candidates[i]))
+                {
+                    current = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+
+        if (current >= 0 && attackAllowed &&
+            static_cast<std::uint32_t>(nowMs - state.assignedSinceMs) >= kCharmBreakSoleStallMs)
+        {
+            state.skipped.emplace_back(candidates[current].guidLo, candidates[current].guidHi);
+            current = -1;
+        }
+
+        if (current < 0)
+        {
+            current = pickBest(true);
+            if (current < 0 && !state.skipped.empty())
+            {
+                state.skipped.clear();
+                current = pickBest(false);
+            }
+            if (current >= 0)
+            {
+                state.soleGuidLo = candidates[current].guidLo;
+                state.soleGuidHi = candidates[current].guidHi;
+                state.lastHealth = allyHealth;
+                state.assignedSinceMs = nowMs;
+            }
+            else
+            {
+                state.soleGuidLo = 0;
+                state.soleGuidHi = 0;
+            }
+        }
+        return current;
     }
 
     // Whether one single-target damage action may land on the possessed member now: inside the sole-attacker band

@@ -359,6 +359,36 @@ int main()
         CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 24u, true));
     }
 
+    // Sole-attacker engagement gate and deterministic stall reassignment: an out-of-sight/incapable candidate is skipped
+    // in favor of an engageable one, and a candidate that fails to land damage within kCharmBreakSoleStallMs hands off
+    // deterministically to the next eligible candidate (without counting pause time against it).
+    {
+        auto farMelee = candidate(10, Melee);
+        farMelee.canEngage = false;
+        CharmedAllyAttackerCandidate group[] = {
+            farMelee,
+            candidate(20, Wand),
+            candidate(30, Rogue),
+        };
+        CHECK(CharmedAllySoleAttackerIndex(group, std::size(group)) == 1);
+
+        CharmBreakSoleTrackerState tracker;
+        // Wand user (index 1) is picked first at t = 1000.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3500u, 1000u, group, std::size(group)) == 1);
+        // Settle pause at t = 1000..6000 with attackAllowed = false does not reassign.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, false, 3500u, 6000u, group, std::size(group)) == 1);
+        // Attack allowed again at t = 6000, still no damage at t = 9999 -> keeps index 1.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3500u, 9999u, group, std::size(group)) == 1);
+        // Stall interval reached at t = 10000 -> reassigns deterministically to rogue (index 2).
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3500u, 10000u, group, std::size(group)) == 2);
+        // Rogue lands a hit at t = 11000 -> keeps rogue and resets stall clock.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3300u, 11000u, group, std::size(group)) == 2);
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3300u, 14500u, group, std::size(group)) == 2);
+        // Leaving sole band clears tracker state.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, false, false, 4500u, 15000u, group, std::size(group)) == -1);
+        CHECK(!tracker.active);
+    }
+
     std::cout << "All charm-yield policy tests passed.\n";
     return 0;
 }

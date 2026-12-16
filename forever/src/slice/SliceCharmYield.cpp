@@ -12,6 +12,8 @@
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/actions/EnemyAreaSpell.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
+#include "playerbot/strategy/hunter/HunterActions.h"
+#include "playerbot/strategy/triggers/DungeonTriggers.h"
 #include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/strategy/values/PeriodicDamageAura.h"
 #include "playerbot/strategy/values/PositionValue.h"
@@ -445,5 +447,67 @@ bool CharmedAllyBlocksAreaSpell(PlayerbotAI* ai, uint32 spellId, float x, float 
     if (!info)
         return false;
     return BlocksAreaSpell(ai, bot, info, nullptr, true, x, y, z);
+}
+
+namespace
+{
+bool BotWieldsWand(Player* bot)
+{
+    Item* const ranged = bot ? bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED) : nullptr;
+    return ranged && ranged->GetTemplate() && ranged->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_WEAPON_WAND;
+}
+
+Unit* ActiveSoleBandPossessedTarget(PlayerbotAI* ai, Player* bot)
+{
+    if (!ai || !bot || !bot->IsAlive() || !bot->GetGroup())
+        return nullptr;
+    Unit* const target = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
+    if (!target || !target->IsPlayer() || target == bot)
+        return nullptr;
+    std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+        [target](std::uint32_t spellId) { return target->HasAura(spellId); });
+    if (!breakBelowPct || !target->GetMaxHealth())
+        return nullptr;
+    std::uint32_t const healthPct = static_cast<std::uint32_t>(
+        static_cast<std::uint64_t>(target->GetHealth()) * 100u / target->GetMaxHealth());
+    if (healthPct >= ai::CharmedAllySoleAttackerBelowPct(breakBelowPct))
+        return nullptr;
+    return AttackersValue::CharmedAllyDamageBreakOpen(target, bot) ? target : nullptr;
+}
+
+bool RunningAutoRepeatRanged(Player* bot)
+{
+    Spell* const repeat = bot ? bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) : nullptr;
+    return repeat && repeat->m_spellInfo && repeat->m_spellInfo->IsAutoRepeatRangedSpell();
+}
+}
+
+bool CharmedAllySoleShootTrigger::IsActive()
+{
+    if (!ActiveSoleBandPossessedTarget(ai, bot))
+        return false;
+    return BotWieldsWand(bot) && !bot->IsNonMeleeSpellCast(false, true, true) && !RunningAutoRepeatRanged(bot);
+}
+
+bool CharmedAllySoleAutoShotTrigger::IsActive()
+{
+    if (!ActiveSoleBandPossessedTarget(ai, bot))
+        return false;
+    return bot->GetClass() == CLASS_HUNTER && ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
+        HunterHasLoadedRangedWeapon(ai) && !bot->IsNonMeleeSpellCast(false, true, true) &&
+        !RunningAutoRepeatRanged(bot);
+}
+
+bool CharmedAllySoleMeleeTrigger::IsActive()
+{
+    Unit* const target = ActiveSoleBandPossessedTarget(ai, bot);
+    if (!target)
+        return false;
+    if (BotWieldsWand(bot))
+        return false;
+    if (bot->GetClass() == CLASS_HUNTER && ai->HasStrategy("ranged", BotState::BOT_STATE_COMBAT) &&
+        HunterHasLoadedRangedWeapon(ai))
+        return false;
+    return bot->GetVictim() != target || !bot->HasUnitState(UNIT_STATE_MELEE_ATTACKING);
 }
 }

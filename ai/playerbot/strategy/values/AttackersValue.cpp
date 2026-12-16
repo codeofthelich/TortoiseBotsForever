@@ -10,6 +10,7 @@
 #include "playerbot/policy/combat/TrainingDummyPolicy.h"
 #include "playerbot/CharmYieldPolicy.h"
 #include "playerbot/GroupMembers.h"
+#include "playerbot/strategy/hunter/HunterActions.h"
 #include "PathGenerator.h"
 #include "runtime/RunReleaseHold.h"
 #include "host/TbGridHelpers.h"
@@ -454,6 +455,7 @@ bool WieldsWand(Player* member)
 
 std::mutex g_charmBreakRecoveryMutex;
 std::unordered_map<std::uint64_t, ai::CharmBreakRecoveryState> g_charmBreakRecovery;
+std::unordered_map<std::uint64_t, ai::CharmBreakSoleTrackerState> g_charmBreakSoleTracker;
 }
 
 bool AttackersValue::CharmedAllyDamageBreakRecoveryOpen(Unit* target)
@@ -526,11 +528,18 @@ Player* AttackersValue::CharmedAllyDamageBreakSoleAttacker(Unit* target, Player*
     if (charmer.IsEmpty() || charmer.IsPlayer())
         return nullptr;
     Group* group = player->GetGroup();
-    if (!group || ally->GetGroup() != group || CharmerAuraBreakBelowPct(ally) == 0)
+    std::uint32_t const breakBelowPct = group && ally->GetGroup() == group ? CharmerAuraBreakBelowPct(ally) : 0;
+    if (!group || ally->GetGroup() != group || breakBelowPct == 0)
         return nullptr;
 
-    // No shared state: the pick is a pure function of the group (ai::CharmedAllySoleAttackerIndex), so every bot,
-    // on every map thread and every tick, reads the same member.
+    std::uint32_t const healthPct = UnitHealthPct(ally);
+    bool const inSoleBand = healthPct < ai::CharmedAllySoleAttackerBelowPct(breakBelowPct) &&
+        healthPct >= breakBelowPct;
+    bool const attackAllowed = healthPct >= ai::CharmedAllyStopBelowPct(breakBelowPct) ||
+        CharmedAllyDamageBreakRecoveryOpen(ally);
+
+    // Deterministic candidate ranking + bounded stall handoff (ai::CharmedAllySelectSoleAttacker), so every bot in the
+    // group reads the same eligible attacker.
     constexpr std::size_t kMaxCandidates = 64;
     ai::CharmedAllyAttackerCandidate candidates[kMaxCandidates];
     Player* members[kMaxCandidates] = {};
@@ -550,14 +559,40 @@ Player* AttackersValue::CharmedAllyDamageBreakSoleAttacker(Unit* target, Player*
         candidate.charmed = !member->GetCharmerGUID().IsEmpty();
         candidate.wandUser = WieldsWand(member);
         candidate.melee = candidate.bot && memberAi->IsMelee(member);
-        candidate.hunter = member->GetClass() == CLASS_HUNTER;
+        candidate.hunter = member->GetClass() == CLASS_HUNTER && HunterHasLoadedRangedWeapon(memberAi);
         candidate.rogue = member->GetClass() == CLASS_ROGUE;
+        bool const rootedOutOfMelee = (member->HasAuraType(SPELL_AURA_MOD_ROOT) ||
+            member->HasUnitState(UNIT_STATE_ROOT)) && !candidate.wandUser && !candidate.hunter &&
+            !member->IsWithinMeleeRange(ally);
+        candidate.canEngage = member->IsWithinDistInMap(ally, sPlayerbotAIConfig.sightDistance) &&
+            !member->IsBeingTeleported() &&
+            !member->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) &&
+            !member->HasUnitFlag(UNIT_FLAG_PACIFIED) &&
+            member->IsValidAttackTarget(ally) && !rootedOutOfMelee;
         candidate.guidLo = member->GetGUID().GetRawValue(0);
         candidate.guidHi = member->GetGUID().GetRawValue(1);
         members[count] = member;
         ++count;
     }
-    int const best = ai::CharmedAllySoleAttackerIndex(candidates, count);
+    if (!inSoleBand)
+    {
+        {
+            std::uint64_t const key = tbhost::GuidKey(ally->GetGUID());
+            std::lock_guard<std::mutex> lock(g_charmBreakRecoveryMutex);
+            g_charmBreakSoleTracker.erase(key);
+        }
+        int const best = ai::CharmedAllySoleAttackerIndex(candidates, count);
+        return best >= 0 ? members[best] : nullptr;
+    }
+    std::uint64_t const key = tbhost::GuidKey(ally->GetGUID());
+    std::lock_guard<std::mutex> lock(g_charmBreakRecoveryMutex);
+    if (g_charmBreakSoleTracker.size() >= 128 && g_charmBreakSoleTracker.find(key) == g_charmBreakSoleTracker.end())
+        g_charmBreakSoleTracker.clear();
+    ai::CharmBreakSoleTrackerState& tracker = g_charmBreakSoleTracker[key];
+    int const best = ai::CharmedAllySelectSoleAttacker(tracker, true, attackAllowed, ally->GetHealth(),
+        WorldTimer::getMSTime(), candidates, count);
+    if (!tracker.active)
+        g_charmBreakSoleTracker.erase(key);
     if (best < 0)
         return nullptr;
     return members[best];
