@@ -176,6 +176,8 @@ struct CharmedAllyCache
     std::size_t count = 0;
     Player* members[kCharmedAllyMax] = {};
     std::uint32_t breakBelowPct[kCharmedAllyMax] = {};
+    std::uint32_t expectedAttackers[kCharmedAllyMax] = {};
+    std::uint32_t pendingDamagePct[kCharmedAllyMax] = {};
     bool soleAttacker[kCharmedAllyMax] = {};
 };
 thread_local CharmedAllyCache t_charmedAllies;
@@ -211,11 +213,19 @@ const CharmedAllyCache& CharmedAllies(PlayerbotAI* ai, Player* bot)
             ? static_cast<std::uint32_t>(static_cast<std::uint64_t>(member->GetHealth()) * 100u /
                 member->GetMaxHealth())
             : 100u;
+        std::uint32_t const expected = breakBelowPct != 0
+            ? AttackersValue::CharmedAllyExpectedAttackerCount(member, bot)
+            : 1u;
+        std::uint32_t const pending = breakBelowPct != 0
+            ? AttackersValue::CharmedAllyPendingDamagePct(member, bot)
+            : 0u;
         bool const needSole = breakBelowPct != 0 &&
-            healthPct < ai::CharmedAllySoleAttackerBelowPct(breakBelowPct) &&
+            healthPct < ai::CharmedAllySoleAttackerBelowPct(breakBelowPct, expected, pending) &&
             !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
         t_charmedAllies.members[t_charmedAllies.count] = member;
         t_charmedAllies.breakBelowPct[t_charmedAllies.count] = breakBelowPct;
+        t_charmedAllies.expectedAttackers[t_charmedAllies.count] = expected;
+        t_charmedAllies.pendingDamagePct[t_charmedAllies.count] = pending;
         t_charmedAllies.soleAttacker[t_charmedAllies.count] = needSole &&
             AttackersValue::CharmedAllyDamageBreakSoleAttacker(member, bot) == bot;
         ++t_charmedAllies.count;
@@ -266,11 +276,13 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
                 bool const damageDealer = !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
                 damageBreakAttackAllowed = CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
                     charmed.soleAttacker[i], breakBelowPct, healthPct,
-                    AttackersValue::CharmedAllyDamageBreakRecoveryOpen(member));
+                    AttackersValue::CharmedAllyDamageBreakRecoveryOpen(member, bot),
+                    charmed.expectedAttackers[i], charmed.pendingDamagePct[i]);
                 // Below the sole-attacker line the one attacker only auto-attacks: no spell, no ability.
                 singleTargetDamage = CharmedAllyDamageActionShapeAllowed(IsAutoAttackAction(action),
                     IsSingleTargetDamageAction(ai, action),
-                    healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct));
+                    healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct, charmed.expectedAttackers[i],
+                        charmed.pendingDamagePct[i]));
             }
             return CharmedAllyAimedActionVeto(keyOn, breakBelowPct != 0, healingBuffOrProtect, harmful,
                 singleTargetDamage, damageBreakAttackAllowed);
@@ -428,14 +440,16 @@ bool CharmedAllyBlocksSpell(PlayerbotAI* ai, uint32 spellId, Unit* target)
             bool const damageDealer = !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
             damageBreakAttackAllowed = CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
                 charmed.soleAttacker[i], breakBelowPct, healthPct,
-                AttackersValue::CharmedAllyDamageBreakRecoveryOpen(member));
+                AttackersValue::CharmedAllyDamageBreakRecoveryOpen(member, bot),
+                charmed.expectedAttackers[i], charmed.pendingDamagePct[i]);
             bool const autoRepeat = info->IsAutoRepeatRangedSpell();
             char const* const rawName = TbSpellHelpers::SpellName(info);
             std::string const spellName = rawName ? rawName : "";
             bool const directShape = autoRepeat ||
                 CharmedAllyDirectDamageSpellShape(SpellDamageShape(info, spellName));
             singleTargetDamage = CharmedAllyDamageActionShapeAllowed(autoRepeat, directShape,
-                healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct));
+                healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct, charmed.expectedAttackers[i],
+                    charmed.pendingDamagePct[i]));
         }
         return CharmedAllyAimedActionVeto(keyOn, breakBelowPct != 0, positive, !positive, singleTargetDamage,
             damageBreakAttackAllowed);
@@ -477,7 +491,9 @@ Unit* ActiveSoleBandPossessedTarget(PlayerbotAI* ai, Player* bot)
         return nullptr;
     std::uint32_t const healthPct = static_cast<std::uint32_t>(
         static_cast<std::uint64_t>(target->GetHealth()) * 100u / target->GetMaxHealth());
-    if (healthPct >= ai::CharmedAllySoleAttackerBelowPct(breakBelowPct))
+    std::uint32_t const expected = AttackersValue::CharmedAllyExpectedAttackerCount(target, bot);
+    std::uint32_t const pending = AttackersValue::CharmedAllyPendingDamagePct(target, bot);
+    if (healthPct >= ai::CharmedAllySoleAttackerBelowPct(breakBelowPct, expected, pending))
         return nullptr;
     return AttackersValue::CharmedAllyDamageBreakOpen(target, bot) ? target : nullptr;
 }

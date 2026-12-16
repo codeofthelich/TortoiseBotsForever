@@ -77,6 +77,8 @@
 #include "host/TbHostSummonFlow.h"
 #include "runtime/PassingBuffsService.h"
 #include "runtime/HireLifecycle.h"
+#include "playerbot/strategy/values/AttackersValue.h"
+#include "host/TbSpellTargetingPure.h"
 #if defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
 #include "host/TbLuaBots.h"
 #endif
@@ -744,6 +746,17 @@ public:
         tbhost::botai::NoteDamager(victim, attacker);
 #endif
     }
+    void OnHitOutcome(Unit* attacker, Unit* victim, uint32 spellId, uint8 /*outcome*/, uint32 /*damage*/) override
+    {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        if (victim && victim->IsPlayer())
+            ai::AttackersValue::CharmedAllyNoteHitOutcome(victim, attacker, spellId);
+#else
+        (void)attacker;
+        (void)victim;
+        (void)spellId;
+#endif
+    }
     // P2: a dead lead bot starts its grace; the binding ends only after it (TortoiseBots.Slice.DeadBackstopSeconds).
     void OnUnitDeath(Unit* victim, Unit* killer) override
     {
@@ -844,8 +857,20 @@ public:
         // the spell's target checks, so a shot CheckCast refused is not counted. Auto Shot and a wand's Shoot are both
         // auto-repeat spells; the repeating Spell object that fires each shot passes here.
         if (player && spell)
+        {
             if (SpellInfo const* info = spell->GetSpellInfo(); info && info->IsAutoRepeatRangedSpell())
                 TortoiseBots::DungeonRun::RangedShotLedger::Instance().Record(player->GetGUID().GetCounter());
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+            if (SpellInfo const* info = spell->GetSpellInfo();
+                info && TortoiseBots::spelltarget::TargetsEnemy(info->Id, info->IsPositive()))
+            {
+                ObjectGuid const targetGuid = spell->m_targets.GetUnitTargetGUID();
+                if (targetGuid.IsPlayer())
+                    if (Unit* target = ObjectAccessor::GetUnit(*player, targetGuid))
+                        ai::AttackersValue::CharmedAllyNoteSpellCast(target, player, info->Id);
+            }
+#endif
+        }
     }
 
     // A real player's `/wave`, `/hello`, `/salute` at a bot. The core calls this for every text emote with its actor,

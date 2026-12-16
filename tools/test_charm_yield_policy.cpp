@@ -409,6 +409,45 @@ int main()
         CHECK(!tracker.active);
     }
 
+    // Multi-attacker damage margins and pending projectiles: 3 simultaneous dealers raise the sole-attacker band to
+    // 70 % so 3 hits of 14 % cannot kill a member observed at 41 %; pending in-flight projectiles raise the stop margin
+    // and hold recovery until they resolve or expire; recovery retries are consumed on commit before health drops.
+    {
+        CHECK(CharmedAllyStopBelowPct(25u, 0u, 3u) == 60u);
+        CHECK(CharmedAllySoleAttackerBelowPct(25u, 3u, 0u) == 70u);
+        CHECK(!CharmedAllyBreaksByDamage(true, true, false, 25u, 41u, false, 0u, 3u));
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, false, 25u, 41u, false, 3u, 0u));
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 41u, false, 3u, 0u));
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, false, 25u, 70u, false, 3u, 0u));
+        CHECK(CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 41u, true, false, 3u, 0u));
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 70u, true, false, 3u, 0u));
+
+        CharmBreakPendingHitsState pending;
+        CharmBreakNotePendingHit(pending, 101u, 1u, 1000u);
+        CHECK(CharmBreakPendingDamagePct(pending, true, 1000u) == 15u);
+        CharmBreakNotePendingHit(pending, 102u, 1u, 1100u);
+        std::uint32_t const twoPending = CharmBreakPendingDamagePct(pending, true, 1100u);
+        CHECK(twoPending == 30u);
+        CHECK(CharmedAllyStopBelowPct(25u, 15u, 1u) == 45u);
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 35u, false, 1u, 15u));
+        CHECK(CharmedAllyStopOngoingAttack(true, true, true, false, 25u, 35u, true, true, true, true, false, 1u, 15u));
+        CharmBreakResolvePendingHit(pending, 101u, 1u);
+        CHECK(CharmBreakPendingDamagePct(pending, true, 1200u) == 15u);
+        CHECK(CharmBreakPendingDamagePct(pending, true, 1100u + kCharmBreakPendingHitTtlMs) == 0u);
+
+        CharmBreakRecoveryState rec;
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u, 0u));
+        CHECK(CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs, 0u));
+        // Pending damage still in flight prevents recovery even past the settle pause.
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs, 15u));
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs + 100u, 0u));
+        CHECK(CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + 2u * kCharmBreakSettlePauseMs + 100u, 0u));
+        // Committing one attack consumes the retry immediately without waiting for observed health to drop.
+        CharmBreakRecoveryCommit(rec, 1000u + 2u * kCharmBreakSettlePauseMs + 150u);
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + 2u * kCharmBreakSettlePauseMs + 200u, 0u));
+        CHECK(CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + 3u * kCharmBreakSettlePauseMs + 150u, 0u));
+    }
+
     std::cout << "All charm-yield policy tests passed.\n";
     return 0;
 }
