@@ -61451,8 +61451,11 @@ static void TestStandPullFightBackHealerFollowsAfterReleasedReturn()
             Tick(r, away);
         CHECK(r.standLeashReleased && StandLeashFor(r).membersSuspended);
         away.members[1].y = kDmnS2bY + 10.0f;
+        // The released members are free of the stand's leash and may take their own fight orders (the unit is 25 yd off the fight point);
+        // what the give-up must end is the fight-back member retreat, so that is what these ticks pin, not an empty order.
         for (int i = 0; i < 6; ++i)
-            CHECK(Tick(r, away).empty());
+            Tick(r, away);
+        CHECK(!StandFightBackRetreatActive(r));
         checkStoppedAndHealerFree(r, kDmnTX, kDmnTY, kDmnS2bZ);
     }
 }
