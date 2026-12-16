@@ -195,6 +195,12 @@ std::uint32_t StandFightBackRetreatToken(const Run& r);
 
 bool StandFightBackRetreatLive(const Run& r, std::size_t step, std::uint32_t token);
 
+std::uint32_t StandReturnMoveToken(const Run& r);
+
+bool StandReturnMoveLive(const Run& r, std::uint32_t token);
+
+bool IsStandReturnOrder(const Run& r, const std::string& order);
+
 ai::StandPullLeash StandLeashFor(const Run& r);
 
 bool StandLeashFightBack(const Run& r);

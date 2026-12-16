@@ -60,6 +60,7 @@ struct OrderSpec
     // come: the run's stand-pull tank walk back (DungeonRun::StandHoldWalkToken, #1016). At execution the order is dropped (`fail:cancelled`) when its hold is no
     // longer the run's live one, and the Reset it makes keeps the tank's pull handoff (current target, attack target, selection). 0: any other come.
     uint32 standHoldToken = 0;
+    uint32 standReturnToken = 0; // come/follow: the firing-stand return move's token (DungeonRun::StandReturnMoveToken); 0 = any other order
     // come: the tighter stay range this walk's order asked for (DungeonRun::WithStayRange; 0 = the follow range). The bot's stay walk judges arrival
     // by it for this order's stay point only (TortoiseBots::StayWalkSetRange).
     float stayRangeYd = 0.0f;

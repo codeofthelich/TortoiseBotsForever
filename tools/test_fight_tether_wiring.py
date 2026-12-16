@@ -123,10 +123,18 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("FightBackRetreatLiveFor(bot, order)", ORDERS)
         self.assertIn("RunHoldRetreatExcluded(hold.spec.keepCombatStay, hold.spec.retreatGen)", ORDERS)
         tick = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)", "// #313 (b)")
+        self.assertLess(tick.index("SuperviseStandReturnHold(bot, ai);"), tick.index("SuperviseFightBackRetreatHold(bot, ai);"))
         self.assertLess(tick.index("SuperviseFightBackRetreatHold(bot, ai);"), tick.index("LiftRunHoldInFight(bot, ai);"))
         sup = body(ORDERS, "void SuperviseFightBackRetreatHold(Player* bot, PlayerbotAI* ai)")
         self.assertIn("run::SuperviseRetreatHold(", sup)
         self.assertIn("ai->LiftRunHold(true);", sup)
+        ret = body(ORDERS, "void SuperviseStandReturnHold(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("StandReturnMoveLiveFor(bot, found->second.standReturnToken)", ret)
+        self.assertIn("ai->StopMoving();", ret)
+        self.assertIn("ai->SetRunHoldActive(true);", ret)
+        self.assertIn("DungeonRun::StandReturnMoveToken", RUN_ORDERS)
+        self.assertIn("DungeonRun::IsStandReturnOrder", RUN_ORDERS)
+        self.assertIn("DungeonRun::StandReturnMoveLive", ORDERS)
 
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")

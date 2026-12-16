@@ -835,6 +835,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     Batch batch(ctx.fromRun);
     batch.Add(lead, "come", true, true);
     batch.Back().losSerial = ctx.losSerial;   // a sight-pull move: its hold is matched by this number, not by its point
+    batch.Back().standReturnToken = ctx.standReturnToken;
     batch.Back().x = check.point.x;
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
@@ -880,6 +881,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             }
             batch.Add(bot, "follow", false, false);
             batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
+            batch.Back().standReturnToken = ctx.standReturnToken;
         }
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
@@ -1636,6 +1638,7 @@ OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gath
     party.runRec = &rec;
     party.fromRun = true;
     party.losSerial = losSerial;
+    party.standReturnToken = DungeonRun::IsStandReturnOrder(rec.run, order) ? DungeonRun::StandReturnMoveToken(rec.run) : 0;
     party.persistentIcons = false;
     party.resolveTarget = [leader = rec.leader](uint64 handle, std::string const&, ObjectGuid& out) { return ResolveHandle(leader, handle, out); };
     return Issue(party, order, nowMs, gather);

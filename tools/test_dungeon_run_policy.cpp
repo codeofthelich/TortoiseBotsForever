@@ -61743,6 +61743,67 @@ static void TestStandPullFightBackReturnHoldsForPatrolAtFiringStand()
     }
 }
 
+// A newly blocked firing-stand return cancels the outstanding move in flight, ends its liveness token, and holds back
+// at the fight point until the patrol clears, then starts a fresh return with a new token.
+static void TestStandPullFightBackBlockedReturnCancelsMoveInFlight()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    UnitFact blocker = Unit(20, 11368, 4.0f);
+    blocker.hostile = true;
+    blocker.patrols = true;
+    blocker.formation = 200;
+    blocker.cycleMs = 40000;
+    blocker.x = kDmnTX;
+    blocker.y = kDmnTY;
+    blocker.z = kDmnTZ;
+
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    f.leadX = kDmnS2bX;
+    f.leadY = kDmnS2bY;
+    f.leadZ = kDmnS2bZ;
+    f.units[0].patrols = true;
+    f.units[0].formation = 100;
+    f.units[0].losLead = false;
+    f.standPatrols = {f.units[0]};
+    f.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+
+    std::string const returnOrder = Tick(r, f);
+    CHECK(returnOrder == "move 393.3 320.0 9.9" + FightRange(plan));
+    std::uint32_t const token1 = StandReturnMoveToken(r);
+    CHECK(token1 != 0 && StandReturnMoveLive(r, token1));
+    CHECK(IsStandReturnOrder(r, returnOrder));
+    CHECK(!IsStandReturnOrder(r, "walk Prist 393.3 324.0 8.2" + FightRange(plan)));
+
+    // Before arrival on the firing stand, another formation blocks it: the in-flight return is cancelled to the fight point.
+    Facts blocked = f;
+    blocked.leadY = kDmnS2bY - 1.0f;
+    blocked.leadZ = kDmnS2bZ + 0.4f;
+    blocked.members[0].y = blocked.leadY;
+    blocked.members[0].z = blocked.leadZ;
+    blocked.standPatrols = {blocked.units[0], blocker};
+
+    std::string const cancelOrder = Tick(r, blocked);
+    CHECK(cancelOrder == "move 393.3 324.0 8.2" + FightRange(plan));
+    CHECK(r.state == State::Running && r.phase == Phase::Begin);
+    CHECK(!StandReturnMoveLive(r, token1));
+    CHECK(!IsStandReturnOrder(r, returnOrder));
+    CHECK(Has(r.note, "waiting at the fight point for patrol"));
+
+    CHECK(Tick(r, blocked).empty());
+    CHECK(StandReturnMoveToken(r) == 0 && !StandReturnMoveLive(r, token1));
+
+    // Once the patrol clears again, a fresh return is issued under a distinct live token.
+    Facts clear = blocked;
+    clear.standPatrols = {clear.units[0]};
+    std::string const retryOrder = Tick(r, clear);
+    CHECK(retryOrder == returnOrder);
+    std::uint32_t const token2 = StandReturnMoveToken(r);
+    CHECK(token2 != 0 && token2 != token1);
+    CHECK(StandReturnMoveLive(r, token2) && !StandReturnMoveLive(r, token1));
+    CHECK(IsStandReturnOrder(r, retryOrder));
+}
+
 // Complete walk-back recovery with teleport rescue disabled on a rest-move-pull fight-back layout:
 // replay stops at the coordinate-bearing rest fight point instead of walking through the firing stand, requires arrival
 // on the fight-point side (not within 8 yd on the firing stand's side), and retains a fresh live hostile check on the
@@ -88592,6 +88653,7 @@ int main()
     TestStandPullFightBackEmergencyReleaseFreesMembersPastTheRoamEdge();
     TestStandPullFightBackEmergencyReleaseMovesRangedTetherToTank();
     TestStandPullFightBackReturnHoldsForPatrolAtFiringStand();
+    TestStandPullFightBackBlockedReturnCancelsMoveInFlight();
     TestStandPullFightBackRecoveryReplayStopsAtFightPoint();
     TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry();
     TestStandPullFightBackEmergencyReleaseReleasesOutOfCombatMemberHold();

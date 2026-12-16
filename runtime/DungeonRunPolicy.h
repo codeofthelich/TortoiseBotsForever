@@ -3807,6 +3807,11 @@ struct Run
     // kPlanFlagStandPullFightBack: recovery stopped at the fight point before the firing stand, so the firing stand still
     // owes a fresh live hostile check before moving onto it (cleared on a clear read or step change).
     std::size_t standFightBackStandStep = static_cast<std::size_t>(-1);
+    // kPlanFlagStandPullFightBack: the firing-stand return move currently in flight (monotone token + order text), so a
+    // patrol appearing before arrival invalidates queued return orders and replaces the active move at the fight point.
+    std::uint32_t standReturnSerial = 0;
+    bool standReturnActive = false;
+    std::string standReturnOrder;
     // kPlanFlagStandPullFightBack: the tank waits (no walk, no kept hold) while a member still stands on the firing stand's side of
     // the fight point. The member retreat runs out of combat, so a pack that engages first leaves the party there; the tank must not
     // walk off to the point without it. Set once per hold, for the event line; ClearStandTankHold resets it. standHoldPartyAwayMs is
@@ -6699,6 +6704,8 @@ TB_RUN_FN void ResetStep(Run& r)
     r.standFightBackStep = static_cast<std::size_t>(-1);
     r.standFightBackNoPointStep = static_cast<std::size_t>(-1);
     r.standFightBackStandStep = static_cast<std::size_t>(-1);
+    r.standReturnActive = false;
+    r.standReturnOrder.clear();
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
@@ -13655,6 +13662,11 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& sent, const std::string& 
             r.raidSwarmPendingMs = 0;
         }
     }
+    if (!r.standReturnOrder.empty() && sent == r.standReturnOrder)
+    {
+        r.standReturnActive = false;
+        r.standReturnOrder.clear();
+    }
     // #1108 follow-up: the stand hold's last walk of the tank, kept after the hold ends (standHoldLastWalk). The host drops a queued walk before it
     // ran - the hold changed in between, or a newer walk of the hold replaced it (TbOrders.cpp `fail:cancelled`) - and that answer can arrive after
     // the hold is gone. It is settled here, never as another order's refusal (StragglerWalkRefused, and its early summon), and a replaced walk's
@@ -18319,6 +18331,22 @@ TB_RUN_FN std::uint32_t StandFightBackRetreatToken(const Run& r)
 TB_RUN_FN bool StandFightBackRetreatLive(const Run& r, std::size_t step, std::uint32_t token)
 {
     return token != 0 && r.step == step && StandFightBackRetreatActive(r) && r.standHoldGen == token;
+}
+
+// Ownership token for an in-flight firing-stand return move (PatrolStandPullGate -> TbRunOrders.cpp DoMove -> TbOrders.cpp).
+TB_RUN_FN std::uint32_t StandReturnMoveToken(const Run& r)
+{
+    return r.state == State::Running && r.standReturnActive ? r.standReturnSerial : 0;
+}
+
+TB_RUN_FN bool StandReturnMoveLive(const Run& r, std::uint32_t token)
+{
+    return token != 0 && r.state == State::Running && r.standReturnActive && r.standReturnSerial == token;
+}
+
+TB_RUN_FN bool IsStandReturnOrder(const Run& r, const std::string& order)
+{
+    return r.standReturnActive && !r.standReturnOrder.empty() && order == r.standReturnOrder;
 }
 
 // A stand-pull row's pull whose unit the stand cannot see (#1016): the pullback would make the tank walk off the stand to get its line
@@ -28650,7 +28678,11 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
 {
     held = false;
     if (s.kind != PlanStepKind::Pull || f.anyInCombat)
+    {
+        r.standReturnActive = false;
+        r.standReturnOrder.clear();
         return nullptr;
+    }
     const PlanStep* const st = StandPullStand(r, s);
     // A kPlanFlagStandPullNoWalk row with no stand (no move row right before it in its leg: the flag would act as off) has
     // nothing to shoot from: it pauses once, before any other rule can send a plain pull (#1028).
@@ -28713,6 +28745,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                 float const arriveYd = StandFightBackArriveYd(*st, *fight);
                 if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > arriveYd)
                 {
+                    bool const returnInFlight = r.standReturnActive ||
+                        (r.phase == Phase::Walk && r.walkX == st->x && r.walkY == st->y && r.walkZ == st->z);
                     float returnPathYd = -1.0f;
                     bool returnNearPath = false;
                     float const clearYd = StandPullClearYd(s);
@@ -28721,6 +28755,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                         held = true;
                         r.standPullShotGuid = 0;
                         r.standStepOffGuid = 0;
+                        r.standReturnActive = false;
+                        r.standReturnOrder.clear();
                         if (r.phase == Phase::Walk && r.walkX == st->x && r.walkY == st->y && r.walkZ == st->z)
                             EnterPhase(r, Phase::Begin);
                         r.standPullMs += dt;
@@ -28793,7 +28829,12 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                             return nullptr;
                         }
                         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-                        if (!PartyGathered(f) && !r.gatherWaived && r.phase != Phase::Gather)
+                        if (returnInFlight)
+                        {
+                            EnterPhase(r, Phase::Begin);
+                            order = WithStayRange(MoveOrder(fight->x, fight->y, fight->z, false), arriveYd);
+                        }
+                        else if (!PartyGathered(f) && !r.gatherWaived && r.phase != Phase::Gather)
                         {
                             EnterPhase(r, Phase::Gather);
                             SendGather(r, f, order);
@@ -28835,6 +28876,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     {
                         held = true;
                         r.standPullShotGuid = 0;
+                        r.standReturnActive = false;
+                        r.standReturnOrder.clear();
                         Pause(r, "wipe return refused: the firing stand of step " + std::to_string(stIdx + 1) +
                             " is still held (the party does not walk back into it)");
                         return nullptr;
@@ -28845,6 +28888,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                 bool const arrivedStand = WalkTo(r, f, st->x, st->y, st->z, false, dt, move, arriveYd);
                 if (arrivedStand && StandFightBackAtStand(f.leadX, f.leadY, f.leadZ, *st, *fight))
                 {
+                    r.standReturnActive = false;
+                    r.standReturnOrder.clear();
                     // At the firing stand: the gate below judges the pull this tick.
                 }
                 else if (!arrivedStand)
@@ -28857,15 +28902,28 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     if (r.state == State::Running)
                     {
                         if (!move.empty())
+                        {
                             order = WithStayRange(move, arriveYd);
+                            if (++r.standReturnSerial == 0)
+                                ++r.standReturnSerial;
+                            r.standReturnActive = true;
+                            r.standReturnOrder = order;
+                        }
                         r.note = "back to the firing stand for the " +
                             std::string(s.kind == PlanStepKind::Boss ? "boss" : "pack") + " pull of " +
                             std::to_string(s.entry);
                     }
                     return nullptr;
                 }
+                else
+                {
+                    r.standReturnActive = false;
+                    r.standReturnOrder.clear();
+                }
                 // An arrived state short of the stand's side (or no walk to send): hand back to the gate below.
             }
+    r.standReturnActive = false;
+    r.standReturnOrder.clear();
     // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
     if ((r.standPullNoWalkAsked || r.standPullMs >= StandPullCapMs(r)) && !r.stragglerGuid)
     {
