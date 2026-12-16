@@ -98,11 +98,16 @@ int main()
         ++passed;
     }
 
-    // 5. Pages advance by the bucket cap and restart after an empty page.
+    // 5. Pages advance by the bucket cap and restart after an empty page or at the house's bucket total
+    // (so an offset past the last bucket is never handed to the core).
     {
         assert(NextPageOffset(0, false) == kMarketPageBuckets);
         assert(NextPageOffset(kMarketPageBuckets, false) == 2 * kMarketPageBuckets);
         assert(NextPageOffset(150, true) == 0);
+        assert(NextPageOffset(0, false, 70) == kMarketPageBuckets);
+        assert(NextPageOffset(kMarketPageBuckets, false, 70) == 0);
+        assert(NextPageOffset(0, false, kMarketPageBuckets) == 0);
+        assert(NextPageOffset(0, false, kMarketPageBuckets + 1) == kMarketPageBuckets);
         ++passed;
     }
 
