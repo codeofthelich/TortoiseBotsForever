@@ -84992,6 +84992,16 @@ static void TestLootAheadRespectsPlayerLedSkipsAndNonKeyRows()
 
     DungeonPlan keyPlan;
     keyPlan.steps = {pull0, loot1, loot2, openGate};
+    auto dead = [](std::uint64_t guid, std::uint32_t entry, float x, float y, float z, std::int32_t remain = 30)
+    {
+        OwnUnitFact u;
+        u.guid = guid;
+        u.state = OwnUnitState::Dead;
+        u.entry = entry;
+        u.x = x; u.y = y; u.z = z;
+        u.corpseRemainSec = remain;
+        return u;
+    };
 
     // 1) Skipping or finishing loot1 in a player-led run selects loot2 (or none if loot2 is also skipped),
     // and drops an already-marked loot1 if skipped later.
