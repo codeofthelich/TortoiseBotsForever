@@ -2986,7 +2986,10 @@ void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
     InitCombatTriggers(triggers);
     triggers.push_back(new TriggerNode("leave raid dungeon",NextAction::array(0,new NextAction("disable raid dungeon strategy",100),nullptr)));
 }
-void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>&) { }
+void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>& multipliers)
+{
+    multipliers.push_back(new CharmedAllyHoldMultiplier(ai));
+}
 
 bool BreathWatchTrigger::IsActive()
 {

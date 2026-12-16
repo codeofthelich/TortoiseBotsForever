@@ -254,10 +254,15 @@ int main()
     CHECK(!CharmedAllyDirectDamageSpellShape(spellShape(false, false, false, false, true, false, false, false))); // Counterspell
     CHECK(!CharmedAllyDirectDamageSpellShape(spellShape(true, false, false, false, false, false, false, false))); // a heal
     CHECK(CharmedAllyFinisherSpell("execute"));
+    CHECK(CharmedAllyFinisherSpell("Execute"));
     CHECK(CharmedAllyFinisherSpell("eviscerate"));
+    CHECK(CharmedAllyFinisherSpell("Eviscerate"));
     CHECK(CharmedAllyFinisherSpell("pyroblast"));
+    CHECK(CharmedAllyFinisherSpell("Fire Blast"));
+    CHECK(CharmedAllyFinisherSpell("Shadow Word: Death"));
     CHECK(CharmedAllyFinisherSpell("ferocious bite"));
     CHECK(!CharmedAllyFinisherSpell("shadow bolt"));
+    CHECK(!CharmedAllyFinisherSpell("Shadow Bolt"));
 
     // Slice path, aimed actions on real action shapes: crowd control (Polymorph), taunt (Taunt/Growl) and a healer's
     // spell stay off a possessed member; a direct damage cast is allowed only inside the attack window and for the

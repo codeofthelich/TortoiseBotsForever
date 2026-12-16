@@ -14,6 +14,9 @@
 #include "playerbot/strategy/actions/GenericSpellActions.h"
 #include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/strategy/values/PeriodicDamageAura.h"
+#include "playerbot/strategy/values/PositionValue.h"
+#include "host/TbSpellHelpers.h"
+#include "host/TbSpellTargetingPure.h"
 #include "SpellMgr.h"
 
 using namespace ai;
@@ -276,6 +279,102 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
     }
     return false;
 }
+
+bool SpellIsCleaveToggle(uint32 spellId, char const* spellName)
+{
+    if (spellId == 12328u || spellId == 13877u)
+        return true;
+    if (!spellName)
+        return false;
+    auto eqFold = [](char const* a, char const* b)
+    {
+        for (; *a && *b; ++a, ++b)
+        {
+            unsigned char const ca = static_cast<unsigned char>(*a);
+            unsigned char const la = (ca >= 'A' && ca <= 'Z') ? static_cast<unsigned char>(ca + ('a' - 'A')) : ca;
+            if (la != static_cast<unsigned char>(*b))
+                return false;
+        }
+        return *a == '\0' && *b == '\0';
+    };
+    return eqFold(spellName, "sweeping strikes") || eqFold(spellName, "blade flurry");
+}
+
+bool BlocksAreaSpell(PlayerbotAI* ai, Player* bot, SpellInfo const* info, Unit* target, bool explicitDst,
+    float dstX, float dstY, float dstZ)
+{
+    if (!ai || !bot || !info)
+        return false;
+    bool const keyOn = sPlayerbotAIConfig.dungeonRunCharmYield;
+    const CharmedAllyCache& charmed = CharmedAllies(ai, bot);
+    if (charmed.count == 0)
+        return false;
+
+    char const* const spellName = TbSpellHelpers::SpellName(info);
+    bool const cleave = SpellIsCleaveToggle(info->Id, spellName);
+    bool const area = !cleave && IsEnemyAreaSpell(info);
+    if (!cleave && !area)
+        return false;
+
+    bool selfCentred = cleave;
+    float x = bot->GetPositionX();
+    float y = bot->GetPositionY();
+    float z = bot->GetPositionZ();
+    if (!cleave)
+    {
+        if (explicitDst)
+        {
+            x = dstX;
+            y = dstY;
+            z = dstZ;
+        }
+        else if (info->Targets & TARGET_FLAG_DEST_LOCATION)
+        {
+            WorldPosition aoe = ai->GetAiObjectContext()->GetValue<WorldPosition>("aoe position")->Get();
+            if (aoe.x != 0)
+            {
+                x = aoe.x;
+                y = aoe.y;
+                z = aoe.z;
+            }
+            else if (target && target != bot)
+            {
+                x = target->GetPositionX();
+                y = target->GetPositionY();
+                z = target->GetPositionZ();
+            }
+            else
+                selfCentred = true;
+        }
+        else if (info->Targets & TARGET_FLAG_SOURCE_LOCATION)
+            selfCentred = true;
+        else
+        {
+            bool atTarget = false;
+            float radius = 0.0f;
+            if (EnemyAreaOf(info, atTarget, radius) && atTarget && target && target != bot)
+            {
+                x = target->GetPositionX();
+                y = target->GetPositionY();
+                z = target->GetPositionZ();
+            }
+            else
+                selfCentred = true;
+        }
+    }
+
+    for (std::size_t i = 0; i < charmed.count; ++i)
+    {
+        Player* const member = charmed.members[i];
+        if (!member || member->GetMapId() != bot->GetMapId())
+            continue;
+        float const toPoint = selfCentred ? 0.0f : member->GetDistance(x, y, z);
+        if (CharmedAllyAreaActionVeto(keyOn, charmed.breakBelowPct[i] != 0, cleave, toPoint,
+                bot->GetDistance(member), selfCentred))
+            return true;
+    }
+    return false;
+}
 }
 
 namespace ai
@@ -283,5 +382,66 @@ namespace ai
 float CharmedAllyHoldMultiplier::GetValue(Action* action)
 {
     return CharmedAllyVeto(ai, bot, action) ? 0.0f : 1.0f;
+}
+
+bool CharmedAllyBlocksSpell(PlayerbotAI* ai, uint32 spellId, Unit* target)
+{
+    if (!ai || !spellId)
+        return false;
+    Player* const bot = ai->GetBot();
+    if (!bot || !bot->GetGroup())
+        return false;
+    SpellInfo const* const info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+    if (!info)
+        return false;
+    if (BlocksAreaSpell(ai, bot, info, target, false, 0.0f, 0.0f, 0.0f))
+        return true;
+    if (!target || !target->IsPlayer())
+        return false;
+    bool const keyOn = sPlayerbotAIConfig.dungeonRunCharmYield;
+    const CharmedAllyCache& charmed = CharmedAllies(ai, bot);
+    for (std::size_t i = 0; i < charmed.count; ++i)
+    {
+        if (charmed.members[i] != target)
+            continue;
+        std::uint32_t const breakBelowPct = charmed.breakBelowPct[i];
+        bool const positive = !TortoiseBots::spelltarget::TargetsEnemy(info->Id, info->IsPositive());
+        bool damageBreakAttackAllowed = false;
+        bool singleTargetDamage = false;
+        if (breakBelowPct != 0 && !positive)
+        {
+            Player* const member = charmed.members[i];
+            std::uint32_t const healthPct = member->GetMaxHealth()
+                ? static_cast<std::uint32_t>(static_cast<std::uint64_t>(member->GetHealth()) * 100u /
+                    member->GetMaxHealth())
+                : 100u;
+            bool const damageDealer = !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
+            damageBreakAttackAllowed = CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
+                charmed.soleAttacker[i], breakBelowPct, healthPct);
+            bool const autoRepeat = info->IsAutoRepeatRangedSpell();
+            char const* const rawName = TbSpellHelpers::SpellName(info);
+            std::string const spellName = rawName ? rawName : "";
+            bool const directShape = autoRepeat ||
+                CharmedAllyDirectDamageSpellShape(SpellDamageShape(info, spellName));
+            singleTargetDamage = CharmedAllyDamageActionShapeAllowed(autoRepeat, directShape,
+                healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct));
+        }
+        return CharmedAllyAimedActionVeto(keyOn, breakBelowPct != 0, positive, !positive, singleTargetDamage,
+            damageBreakAttackAllowed);
+    }
+    return false;
+}
+
+bool CharmedAllyBlocksAreaSpell(PlayerbotAI* ai, uint32 spellId, float x, float y, float z)
+{
+    if (!ai || !spellId)
+        return false;
+    Player* const bot = ai->GetBot();
+    if (!bot || !bot->GetGroup())
+        return false;
+    SpellInfo const* const info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+    if (!info)
+        return false;
+    return BlocksAreaSpell(ai, bot, info, nullptr, true, x, y, z);
 }
 }

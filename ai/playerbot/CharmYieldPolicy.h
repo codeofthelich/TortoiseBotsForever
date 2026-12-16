@@ -74,16 +74,29 @@ namespace ai
     };
 
     // Whether a spell is one of the execute-type finishers: big hits held off a possessed member even in the
-    // single-target damage window. Spell names are the action names the class rotations use.
+    // single-target damage window. Spell names are the action names the class rotations use or spell names from SpellInfo.
     inline bool CharmedAllyFinisherSpell(std::string const& spellName)
     {
+        auto eqFold = [](std::string const& a, char const* b)
+        {
+            std::size_t i = 0;
+            for (; i < a.size() && b[i] != '\0'; ++i)
+            {
+                unsigned char const ca = static_cast<unsigned char>(a[i]);
+                unsigned char const cb = static_cast<unsigned char>(b[i]);
+                unsigned char const la = (ca >= 'A' && ca <= 'Z') ? static_cast<unsigned char>(ca + ('a' - 'A')) : ca;
+                if (la != cb)
+                    return false;
+            }
+            return i == a.size() && b[i] == '\0';
+        };
         static char const* const names[] = {
             "execute", "eviscerate", "envenom", "pyroblast", "fire blast", "ferocious bite",
             "hammer of wrath", "shadow word: death", "soul fire", "earth shock", "aimed shot",
             "kill shot", "arcane blast", "conflagrate", "mortal strike", "bloodthirst",
         };
         for (char const* name : names)
-            if (spellName == name)
+            if (eqFold(spellName, name))
                 return true;
         return false;
     }
