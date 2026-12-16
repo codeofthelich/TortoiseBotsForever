@@ -655,6 +655,7 @@ struct Run
   anchorZ: float
   anchorPathWanted: bool
   notCleared: std::unordered_set<std::size_t>
+  stealthPassed: std::unordered_set<std::size_t>
   legNeedDecided: std::set<std::uint8_t>
   skippedLegs: std::vector<std::uint8_t>
   doorPaused: bool
