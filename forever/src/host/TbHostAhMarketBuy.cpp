@@ -53,7 +53,7 @@ using ::ai::slice::LogInfo;
 
 struct BuyerCycle
 {
-    std::uint32_t pageOffset = 0;
+    HousePageCursors pages;
     std::uint32_t nextBuyer = 0;
 };
 
@@ -182,10 +182,11 @@ void RunBuyStep()
         return;
     }
 
-    std::uint32_t const offset = Cycle().pageOffset;
+    std::uint32_t const houseId = ah::FactionHouseId(auctioneer);
+    std::uint32_t const offset = Cycle().pages.Offset(houseId);
     std::uint32_t totalBuckets = 0;
     std::vector<ah::AhListingView> const page = ah::QueryMarketByName(buyer, auctioneer, "", offset, &totalBuckets);
-    Cycle().pageOffset = NextPageOffset(offset, page.empty(), totalBuckets);
+    Cycle().pages.Advance(houseId, offset, page.empty(), totalBuckets);
     std::vector<PageItem> const items = GroupPage(page);
 
     std::uint32_t const maxOperations = std::clamp<std::uint32_t>(sPlayerbotAIConfig.ahMarketMaxOperations, 1, 256);

@@ -111,6 +111,28 @@ int main()
         ++passed;
     }
 
+    // 6. Each auction house keeps its own page cursor: alternating buyers at two houses still reach every page.
+    {
+        HousePageCursors pages;
+        std::uint32_t const houseA = 2;
+        std::uint32_t const houseB = 6;
+        std::uint32_t const total = 2 * kMarketPageBuckets;
+        assert(pages.Offset(houseA) == 0);
+        assert(pages.Offset(houseB) == 0);
+        for (int pass = 0; pass < 4; ++pass)
+        {
+            std::uint32_t const houseId = (pass % 2 == 0) ? houseA : houseB;
+            std::uint32_t const offset = pages.Offset(houseId);
+            assert(offset == ((pass / 2) % 2 == 0 ? 0 : kMarketPageBuckets));
+            pages.Advance(houseId, offset, false, total);
+        }
+        pages.Advance(houseA, 0, false, total);
+        pages.Advance(houseB, kMarketPageBuckets, true, total);
+        assert(pages.Offset(houseB) == 0);
+        assert(pages.Offset(houseA) == kMarketPageBuckets);
+        ++passed;
+    }
+
     std::cout << "PASS: test_ah_market_buy_policy (" << passed << " checks, 0 failed)\n";
     return 0;
 }
