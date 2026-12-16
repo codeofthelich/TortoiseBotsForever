@@ -926,19 +926,74 @@
     return s.length > 11 ? s.slice(0, 10) + "…" : s;
   }
 
+  function isWalkableFloorHit(hitY, unitY, kind, normalY) {
+    if (String(kind || "").toLowerCase() === "m2") return false;
+    if ((+normalY || 0) < 0.25) return false;
+    const dy = (+hitY || 0) - (+unitY || 0);
+    return dy <= 0.40 && dy >= -3.5;
+  }
+
   function labelRectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
-    return Math.abs(ax - bx) < (aw + bw) * 0.44 && Math.abs(ay - by) < (ah + bh) * 0.44;
+    return Math.abs(ax - bx) < (aw + bw) * 0.52 && Math.abs(ay - by) < (ah + bh) * 0.52;
+  }
+
+  // Pure screen-space placement solver so floating combat text never covers world name labels or neighboring FCT.
+  function resolveFCTOverlap(sx, sy, bw, bh, obstacles, opts) {
+    opts = opts || {};
+    const minSx = opts.minSx != null ? +opts.minSx : 48;
+    const maxSx = opts.maxSx != null ? +opts.maxSx : 1872;
+    const minSy = opts.minSy != null ? +opts.minSy : 56;
+    const maxSy = opts.maxSy != null ? +opts.maxSy : 1020;
+    const obs = Array.isArray(obstacles) ? obstacles : [];
+    const clampX = (v) => Math.max(minSx, Math.min(maxSx, v));
+    const clampY = (v) => Math.max(minSy, Math.min(maxSy, v));
+    const baseX = clampX(sx), baseY = clampY(sy);
+
+    const overlapArea = (x, y) => {
+      let area = 0;
+      for (let i = 0; i < obs.length; i++) {
+        const o = obs[i];
+        const ox = (bw + o.pw) * 0.54 - Math.abs(x - o.sx);
+        const oy = (bh + o.ph) * 0.54 - Math.abs(y - o.sy);
+        if (ox > 0 && oy > 0) area += ox * oy;
+      }
+      return area;
+    };
+
+    if (overlapArea(baseX, baseY) === 0) return { sx: baseX, sy: baseY, shifted: false };
+
+    const stepX = Math.max(46, bw * 0.78);
+    const stepY = Math.max(26, bh * 1.05);
+    const probes = [
+      [0, -1], [-1, 0], [1, 0], [-1, -1], [1, -1],
+      [0, -2], [-1.7, 0], [1.7, 0], [-1.5, -1], [1.5, -1],
+      [0, 1], [-1, 1], [1, 1], [-1.7, -1.7], [1.7, -1.7],
+      [0, -3], [-2.4, 0], [2.4, 0], [-2.2, -1], [2.2, -1],
+      [0, 2], [-1.7, 1.5], [1.7, 1.5],
+    ];
+    let bestX = baseX, bestY = baseY, bestArea = overlapArea(baseX, baseY);
+    for (let i = 0; i < probes.length; i++) {
+      const cx = clampX(baseX + probes[i][0] * stepX);
+      const cy = clampY(baseY + probes[i][1] * stepY);
+      const a = overlapArea(cx, cy);
+      if (a === 0) return { sx: cx, sy: cy, shifted: true };
+      if (a < bestArea) { bestArea = a; bestX = cx; bestY = cy; }
+    }
+    return { sx: bestX, sy: bestY, shifted: bestX !== baseX || bestY !== baseY };
   }
 
   // Pure world-label declutter, priority (selected > party > pets > hostiles), totem-collapse, and zoom-fade planner.
   function planWorldLabels(candidates, opts) {
     opts = opts || {};
     const collapseDist = opts.collapseTotemDist != null ? +opts.collapseTotemDist : 34;
-    const collapseGapPx = opts.collapseTotemGapPx != null ? +opts.collapseTotemGapPx : 42;
+    const collapseGapPx = opts.collapseTotemGapPx != null ? +opts.collapseTotemGapPx : 96;
+    const collapseWorldDist = opts.collapseTotemWorldDist != null ? +opts.collapseTotemWorldDist : 4.5;
     const bossRect = opts.bossRect || null;
     const src = Array.isArray(candidates) ? candidates : [];
+    const elemRank = { fire: 1, earth: 2, water: 3, air: 4, neutral: 5 };
 
-    // 1) Group living totems by owner to collapse into a single "N totems" chip at far zoom or tight screen overlap.
+    // 1) Group living totems by owner to collapse into a single "Owner: N totems" chip with element dots
+    //    at far zoom OR whenever an owner's totems stand close enough to crowd/overlap at default zoom.
     const totemsByOwner = new Map();
     for (let i = 0; i < src.length; i++) {
       const c = src[i];
@@ -950,42 +1005,57 @@
     }
 
     const collapsedMemberIds = new Set();
-    const collapsedReps = new Map(); // repId -> { count, ids, sx, sy, dist, ownerLabel }
+    const collapsedReps = new Map(); // repId -> { count, ids, elements, sx, sy, dist, ownerLabel, chipTitle }
     for (const [, list] of totemsByOwner) {
       if (list.length < 2) continue;
-      const anyFocused = list.some((c) => c.hovered || c.selected);
-      if (anyFocused) continue;
-      let sumD = 0, minGap = Infinity;
-      for (let i = 0; i < list.length; i++) {
-        sumD += (+list[i].dist || 0);
-        for (let j = i + 1; j < list.length; j++) {
-          const g = Math.hypot((list[i].sx || 0) - (list[j].sx || 0), (list[i].sy || 0) - (list[j].sy || 0));
+      // Hovered/selected totems expand individually; remaining unfocused totems of the same owner still collapse if close/far.
+      const unfocused = list.filter((c) => !c.hovered && !c.selected);
+      if (unfocused.length < 2) continue;
+      let sumD = 0, minGap = Infinity, minWorld = Infinity, anyRectOverlap = false;
+      for (let i = 0; i < unfocused.length; i++) {
+        const a = unfocused[i];
+        sumD += (+a.dist || 0);
+        for (let j = i + 1; j < unfocused.length; j++) {
+          const b = unfocused[j];
+          const g = Math.hypot((a.sx || 0) - (b.sx || 0), (a.sy || 0) - (b.sy || 0));
           if (g < minGap) minGap = g;
+          if (labelRectOverlap(a.sx || 0, a.sy || 0, a.pw || 80, a.ph || 26, b.sx || 0, b.sy || 0, b.pw || 80, b.ph || 26)) {
+            anyRectOverlap = true;
+          }
+          if (a.wx != null && b.wx != null && a.wz != null && b.wz != null) {
+            const wd = Math.hypot(a.wx - b.wx, a.wz - b.wz);
+            if (wd < minWorld) minWorld = wd;
+          }
         }
       }
-      const avgDist = sumD / list.length;
-      const shouldCollapse = avgDist >= collapseDist || minGap < collapseGapPx || (list.length >= 3 && avgDist >= collapseDist * 0.72);
+      const avgDist = sumD / unfocused.length;
+      const shouldCollapse = avgDist >= collapseDist || anyRectOverlap || minGap < collapseGapPx || minWorld <= collapseWorldDist;
       if (!shouldCollapse) continue;
       let sumX = 0, sumY = 0;
-      for (let i = 0; i < list.length; i++) { sumX += list[i].sx || 0; sumY += list[i].sy || 0; }
-      const cx = sumX / list.length, cy = sumY / list.length;
-      let rep = list[0], repDist = Infinity;
-      for (let i = 0; i < list.length; i++) {
-        const d2 = Math.hypot((list[i].sx || 0) - cx, (list[i].sy || 0) - cy);
-        if (d2 < repDist) { repDist = d2; rep = list[i]; }
+      for (let i = 0; i < unfocused.length; i++) { sumX += unfocused[i].sx || 0; sumY += unfocused[i].sy || 0; }
+      const cx = sumX / unfocused.length, cy = sumY / unfocused.length;
+      let rep = unfocused[0], repDist = Infinity;
+      for (let i = 0; i < unfocused.length; i++) {
+        const d2 = Math.hypot((unfocused[i].sx || 0) - cx, (unfocused[i].sy || 0) - cy);
+        if (d2 < repDist) { repDist = d2; rep = unfocused[i]; }
       }
-      const ids = list.map((c) => c.id);
-      for (let i = 0; i < list.length; i++) {
-        if (list[i].id !== rep.id) collapsedMemberIds.add(list[i].id);
+      const ids = unfocused.map((c) => c.id);
+      const elements = unfocused
+        .map((c) => c.element || totemElement(c.name || ""))
+        .sort((a, b) => (elemRank[a] || 5) - (elemRank[b] || 5));
+      for (let i = 0; i < unfocused.length; i++) {
+        if (unfocused[i].id !== rep.id) collapsedMemberIds.add(unfocused[i].id);
       }
+      const ownerLabel = shortOwnerName(rep.ownerName || "");
       collapsedReps.set(rep.id, {
-        count: list.length,
+        count: unfocused.length,
         ids,
-        sx: cx,
-        sy: cy,
+        elements,
+        sx: rep.sx || 0,
+        sy: rep.sy || 0,
         dist: avgDist,
-        ownerLabel: shortOwnerName(rep.ownerName || ""),
-        chipTitle: list.length + " totems",
+        ownerLabel,
+        chipTitle: ownerLabel ? (ownerLabel + ": " + unfocused.length + " totems") : (unfocused.length + " totems"),
       });
     }
 
@@ -1019,13 +1089,14 @@
         isBoss,
         sx: repInfo ? repInfo.sx : (c.sx || 0),
         sy: repInfo ? repInfo.sy : (c.sy || 0),
-        pw: c.pw || 70,
-        ph: c.ph || 22,
+        pw: c.pw || 80,
+        ph: c.ph || 26,
         dist,
         prio,
         mergeCount: 0,
         collapsedCount: repInfo ? repInfo.count : 0,
         collapsedIds: repInfo ? repInfo.ids : null,
+        collapsedElements: repInfo ? repInfo.elements : null,
         chipTitle: repInfo ? repInfo.chipTitle : "",
         ownerLabel: repInfo ? repInfo.ownerLabel : shortOwnerName(c.ownerName || ""),
         dyPx: 0,
@@ -1060,8 +1131,8 @@
         }
       }
 
-      const stepY = Math.max(16, item.ph * 0.92);
-      const offsets = item.isPet ? [0, -1, 1, -2] : [0, -1, -2];
+      const stepY = Math.max(20, item.ph * 1.08);
+      const offsets = item.isPet ? [0, -1, 1, -2, 2] : [0, -1, -2, 1];
       let placedOk = false;
       for (let a = 0; a < offsets.length; a++) {
         const dyPx = offsets[a] * stepY;
@@ -2785,7 +2856,7 @@
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS, formatCompactNum,
-    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, planWorldLabels, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, isWalkableFloorHit, planWorldLabels, resolveFCTOverlap, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
     createFightMeterTracker, normalizeMeters, decodeBase64Bytes, encodeBase64Bytes, decodeVmapInstance, decodeVmapAnswer, createDungeonDemoVmap,
     createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;

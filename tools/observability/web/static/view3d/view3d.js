@@ -2712,17 +2712,19 @@ const scratchFloorNorm = new THREE.Vector3();
 const floorHits = [];
 
 function floorAt(x, y, z, outPoint, outNormal) {
-  floorOrigin.set(x, y + 0.9, z);
+  floorOrigin.set(x, y + 0.65, z);
   floorRay.set(floorOrigin, floorDir);
-  floorRay.far = 8;
+  floorRay.far = 4.5;
   floorHits.length = 0;
-  floorRay.intersectObjects([terrainGroup, propGroup, modelFloorGroup, vmapGroup, tileGroup], true, floorHits);
+  floorRay.intersectObjects([terrainGroup, modelFloorGroup, vmapGroup, tileGroup], true, floorHits);
   for (let i = 0; i < floorHits.length; i++) {
     const h = floorHits[i];
     if (!ancestorVisible(h.object)) continue;
     if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
     else scratchFloorNorm.copy(WORLD_UP);
-    if (scratchFloorNorm.y < 0.25) continue;
+    // Skip M2 doodads/props (barrels, crates, tables) and elevated ledges > 0.40 yd above unit feet so rings stay flat on floors.
+    const kind = h.object.userData && h.object.userData.kind;
+    if (!Core.isWalkableFloorHit(h.point.y, y, kind, scratchFloorNorm.y)) continue;
     outPoint.copy(h.point);
     outNormal.copy(scratchFloorNorm).normalize();
     return;
@@ -3061,7 +3063,7 @@ function makeBossCrown(topY) {
   return crown;
 }
 
-function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel) {
+function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel, collapsedElements) {
   const np = rec.plate;
   if (!np) return;
   const isParty = m.kind === "agent" || m.kind === "party";
@@ -3073,9 +3075,10 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel)
   const ownShort = ownerLabel || (ownU ? Core.shortOwnerName(ownU.name) : "");
   const mc = mergeCount || 0;
   const cc = collapsedCount || 0;
+  const elKey = Array.isArray(collapsedElements) && collapsedElements.length ? collapsedElements.join(",") : "";
   const castProg = (m.cast && !m.dead) ? Math.round(Core.castProgress(m.cast, nowEpoch, state.lastFrameEpochMs) * 20) : -1;
   const castName = (m.cast && !m.dead && m.kind === "hostile") ? m.cast.name : "";
-  const key = `${m.name}|${m.kind}|${m.summon || ""}|${m.rank}|${hpPct}|${sel}|${ownShort}|${mc}|${cc}|${castProg}|${castName}`;
+  const key = `${m.name}|${m.kind}|${m.summon || ""}|${m.rank}|${hpPct}|${sel}|${ownShort}|${mc}|${cc}|${elKey}|${castProg}|${castName}`;
   if (np.key === key) return;
   np.key = key;
 
@@ -3090,30 +3093,38 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel)
     g.textAlign = "center";
     g.textBaseline = "middle";
     if (cc >= 2) {
-      // Collapsed far-zoom totem cluster chip: "4 totems" + quieter owner second line.
-      const title = cc + " totems";
-      const sub = ownShort || "";
-      g.font = "700 23px " + fam;
+      // Collapsed totem cluster chip: "Lyra: 4 totems" + row of glowing element dots.
+      const title = ownShort ? `${ownShort}: ${cc} totems` : `${cc} totems`;
+      const elems = Array.isArray(collapsedElements) && collapsedElements.length ? collapsedElements : [Core.totemElement(m.name)];
+      const fontPx = title.length > 16 ? 19 : 21;
+      g.font = "700 " + fontPx + "px " + fam;
       const w1 = g.measureText(title).width;
-      g.font = "600 16px " + fam;
-      const w2 = sub ? g.measureText(sub).width : 0;
-      const boxW = Math.min(238, Math.max(w1, w2) + 32);
-      const boxH = sub ? 54 : 34;
+      const dotsW = elems.length * 20;
+      const boxW = Math.min(246, Math.max(w1, dotsW) + 30);
+      const boxH = 56;
       const bx = (W - boxW) * 0.5, by = (H - boxH) * 0.5;
       g.fillStyle = "rgba(10, 15, 26, 0.94)";
       roundRect(g, bx, by, boxW, boxH, 8);
       g.fill();
-      g.strokeStyle = "rgba(230, 180, 80, 0.78)";
+      g.strokeStyle = "rgba(230, 180, 80, 0.82)";
       g.lineWidth = 2.5;
       roundRect(g, bx, by, boxW, boxH, 8);
       g.stroke();
-      g.font = "700 23px " + fam;
       g.fillStyle = "#fde68a";
-      g.fillText(title, W / 2, sub ? by + 18 : by + 17);
-      if (sub) {
-        g.font = "600 16px " + fam;
-        g.fillStyle = "#cbd5e1";
-        g.fillText(sub, W / 2, by + 40);
+      g.fillText(title, W / 2, by + 19);
+      const dotStep = 20;
+      const startX = W / 2 - ((elems.length - 1) * dotStep) * 0.5;
+      const dotY = by + 41;
+      for (let ei = 0; ei < elems.length; ei++) {
+        const dx = startX + ei * dotStep;
+        const dCol = Core.TOTEM_COLORS[elems[ei]] || Core.TOTEM_COLORS.neutral;
+        g.beginPath();
+        g.arc(dx, dotY, 6.2, 0, Math.PI * 2);
+        g.fillStyle = dCol;
+        g.fill();
+        g.lineWidth = 2;
+        g.strokeStyle = "rgba(7, 10, 18, 0.92)";
+        g.stroke();
       }
       np.tex.needsUpdate = true;
       return;
@@ -4020,9 +4031,12 @@ function sizeOverheads() {
           if (!slot) { slot = {}; npPool.push(slot); }
           poolIdx++;
           slot.id = m.id;
+          slot.name = m.name;
           slot.rec = rec; slot.m = m;
           slot.kind = m.kind; slot.rank = m.rank || "";
           slot.owner = m.owner || ""; slot.ownerName = ownU ? ownU.name : "";
+          slot.element = isTotemKind ? Core.totemElement(m.name) : "";
+          slot.wx = m.x + hx + (rec.sepX || 0); slot.wz = m.z + hz + (rec.sepZ || 0);
           slot.party = isParty; slot.pet = isPetKind; slot.totem = isTotemKind; slot.boss = isBoss;
           slot.hovered = m.id === state.hover;
           slot.selected = m.id === state.selected || m.id === state.popoverUnitId;
@@ -4030,8 +4044,8 @@ function sizeOverheads() {
           slot.casting = !!(m.cast && !m.dead);
           slot.hx = hx; slot.hz = hz; slot.py = py;
           slot.sx = sx; slot.sy = sy;
-          slot.pw = platePx * (isPetKind ? 0.68 : 0.72);
-          slot.ph = platePx * (78 / 256) * (isPetKind ? 0.68 : 0.62);
+          slot.pw = platePx * 0.86;
+          slot.ph = platePx * (78 / 256) * 0.82;
           slot.ppy = ppy; slot.dist = d;
           npList.push(slot);
         }
@@ -4049,13 +4063,14 @@ function sizeOverheads() {
     rec.skull.position.set(hx, 1.35 + skullW * 0.5, hz);
   }
 
-  // Pure world-label declutter, priority (selected > party > pets > hostiles), far-zoom totem collapse, & collision avoidance.
+  // Pure world-label declutter, priority (selected > party > pets > hostiles), close/far totem collapse, & collision avoidance.
   const bossRectArg = bossRect && bossRect.width > 0
     ? { cx: (bossRect.left + bossRect.right) * 0.5, cy: (bossRect.top + bossRect.bottom) * 0.5, w: bossRect.width + 64, h: bossRect.height + 36 }
     : null;
   const plan = Core.planWorldLabels(npList, {
     collapseTotemDist: 34,
-    collapseTotemGapPx: 42,
+    collapseTotemGapPx: 96,
+    collapseTotemWorldDist: 4.5,
     bossRect: bossRectArg,
   });
   const epochNow = Date.now();
@@ -4066,6 +4081,7 @@ function sizeOverheads() {
     if (rec && rec.plate) {
       rec.mergeCount = 0;
       rec.collapsedCount = 0;
+      rec.collapsedElements = null;
       rec.plate.sprite.visible = false;
     }
   }
@@ -4079,7 +4095,8 @@ function sizeOverheads() {
     rec.plate.sprite.material.opacity = p.opacity;
     rec.mergeCount = p.mergeCount || 0;
     rec.collapsedCount = p.collapsedCount || 0;
-    drawNameplate(rec, slot.m, epochNow, rec.mergeCount, rec.collapsedCount, p.ownerLabel);
+    rec.collapsedElements = p.collapsedElements || null;
+    drawNameplate(rec, slot.m, epochNow, rec.mergeCount, rec.collapsedCount, p.ownerLabel, rec.collapsedElements);
     npPlaced.push({ sx: p.sx, sy: p.sy, pw: p.pw, ph: p.ph });
   }
 }
@@ -4296,7 +4313,8 @@ function clearEffects() {
   for (const fl of flashPool) { fl.active = false; fl.ring.visible = false; fl.core.visible = false; }
   for (const hl of healPool) { hl.active = false; hl.col.visible = false; hl.halo.visible = false; }
   threatLines.geometry.setDrawRange(0, 0);
-  if (typeof ownerTetherLines !== "undefined") ownerTetherLines.geometry.setDrawRange(0, 0);
+  if (typeof ownerTetherMesh !== "undefined") ownerTetherMesh.geometry.setDrawRange(0, 0);
+  if (typeof ownerTetherOrbs !== "undefined") for (const o of ownerTetherOrbs) o.visible = false;
   if (typeof aggroRibbon !== "undefined") aggroRibbon.visible = false;
   state.bossAggroId = "";
   fctMedian.amounts.length = 0;
@@ -4635,14 +4653,30 @@ function spawnFCTBatch(events) {
 }
 
 const fctProj = new THREE.Vector3();
-const fctPlacedRects = [];
+const fctObstacles = [];
 
 function updateFCT(dt) {
   const rect = canvas.getBoundingClientRect();
   const wPx = rect.width || canvas.clientWidth || 1280;
   const h = rect.height || canvas.clientHeight || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  fctPlacedRects.length = 0;
+  fctObstacles.length = 0;
+  for (let j = 0; j < npPlaced.length; j++) {
+    const np = npPlaced[j];
+    fctObstacles.push({ sx: np.sx - rect.left, sy: np.sy - rect.top, pw: np.pw, ph: np.ph });
+  }
+  const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? (overlay.bossCard.parentElement || overlay.bossCard) : null;
+  if (bossEl) {
+    const br = bossEl.getBoundingClientRect();
+    if (br.width > 0) {
+      fctObstacles.push({
+        sx: (br.left + br.right) * 0.5 - rect.left,
+        sy: (br.top + br.bottom) * 0.5 - rect.top,
+        pw: br.width + 24,
+        ph: br.height + 16,
+      });
+    }
+  }
   for (let i = 0; i < fctPool.length; i++) {
     const s = fctPool[i];
     if (!s.active) continue;
@@ -4667,38 +4701,22 @@ function updateFCT(dt) {
     const px = basePx * Math.min(1.14, s.baseScale) * pop;
     const phPx = px * (96 / 256);
 
-    // Keep floating combat text clear of top HUD bars, unit nameplates, and other active numbers.
+    // Keep floating combat text clear of top HUD bars, all world name labels, and other active FCT numbers.
     fctProj.copy(s.sprite.position).project(camera);
     if (fctProj.z > -1 && fctProj.z < 1) {
-      let sx = (fctProj.x * 0.5 + 0.5) * wPx;
-      let sy = (-fctProj.y * 0.5 + 0.5) * h;
-      const minSy = Math.abs(sx - wPx * 0.5) < 310 ? 128 : 56;
-      if (sy < minSy) sy = minSy;
-      const bw = px * 0.62, bh = phPx * 0.72;
-      for (let step = 0; step < 3; step++) {
-        let hitRect = false;
-        for (let j = 0; j < npPlaced.length; j++) {
-          const np = npPlaced[j];
-          const nx = np.sx - rect.left, ny = np.sy - rect.top;
-          if (Math.abs(sx - nx) < (bw + np.pw) * 0.48 && Math.abs(sy - ny) < (bh + np.ph) * 0.48) {
-            sx += (sx >= nx ? 1 : -1) * Math.max(28, (bw + np.pw) * 0.42);
-            hitRect = true;
-            break;
-          }
-        }
-        for (let j = 0; !hitRect && j < fctPlacedRects.length; j++) {
-          const fr = fctPlacedRects[j];
-          if (Math.abs(sx - fr.sx) < (bw + fr.bw) * 0.48 && Math.abs(sy - fr.sy) < (bh + fr.bh) * 0.48) {
-            sy = Math.max(minSy, sy - Math.max(20, (bh + fr.bh) * 0.5));
-            hitRect = true;
-            break;
-          }
-        }
-        if (!hitRect) break;
-      }
-      fctPlacedRects.push({ sx, sy, bw, bh });
-      fctProj.x = (sx / wPx) * 2 - 1;
-      fctProj.y = 1 - (2 * sy) / h;
+      const rawSx = (fctProj.x * 0.5 + 0.5) * wPx;
+      const rawSy = (-fctProj.y * 0.5 + 0.5) * h;
+      const bw = px * 0.84, bh = phPx * 0.86;
+      const minSy = Math.abs(rawSx - wPx * 0.5) < 310 ? 128 : 56;
+      const res = Core.resolveFCTOverlap(rawSx, rawSy, bw, bh, fctObstacles, {
+        minSx: bw * 0.5 + 14,
+        maxSx: wPx - bw * 0.5 - 14,
+        minSy,
+        maxSy: h - 36,
+      });
+      fctObstacles.push({ sx: res.sx, sy: res.sy, pw: bw, ph: bh });
+      fctProj.x = (res.sx / wPx) * 2 - 1;
+      fctProj.y = 1 - (2 * res.sy) / h;
       s.sprite.position.copy(fctProj.unproject(camera));
     }
 
@@ -4944,16 +4962,37 @@ aggroRibbon.renderOrder = 4;
 aggroRibbon.visible = false;
 lineGroup.add(aggroRibbon);
 
-// Owner tether lines drawn when hovering/selecting a pet, totem, summon, or pet-owning party member.
-const TETHER_MAX_SEGS = 192;
+// Owner tether arched 3D dashed ribbon + endpoint glow orbs (visible cleanly even for close 1-2 yd totems).
+const TETHER_MAX_QUADS = 128;
 const ownerTetherGeo = new THREE.BufferGeometry();
-ownerTetherGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TETHER_MAX_SEGS * 6), 3));
-ownerTetherGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TETHER_MAX_SEGS * 6), 3));
+ownerTetherGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TETHER_MAX_QUADS * 18), 3));
+ownerTetherGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TETHER_MAX_QUADS * 18), 3));
 ownerTetherGeo.setDrawRange(0, 0);
-const ownerTetherLines = new THREE.LineSegments(ownerTetherGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88, fog: false, toneMapped: false }));
-ownerTetherLines.renderOrder = 8;
-lineGroup.add(ownerTetherLines);
+const ownerTetherMesh = new THREE.Mesh(
+  ownerTetherGeo,
+  new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.94, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }),
+);
+ownerTetherMesh.renderOrder = 11;
+lineGroup.add(ownerTetherMesh);
+
+const ownerTetherOrbs = [];
+for (let i = 0; i < 12; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: orbMap(), color: GOLD, transparent: true, blending: THREE.AdditiveBlending,
+    depthTest: false, depthWrite: false, toneMapped: false,
+  }));
+  sp.scale.set(0.55, 0.55, 1);
+  sp.visible = false;
+  sp.renderOrder = 12;
+  fxGroup.add(sp);
+  ownerTetherOrbs.push(sp);
+}
 const tmpColor = new THREE.Color();
+const tetherTan = new THREE.Vector3();
+const tetherView = new THREE.Vector3();
+const tetherSide = new THREE.Vector3();
+const tetherP0 = new THREE.Vector3();
+const tetherP1 = new THREE.Vector3();
 
 function updateOwnerTethers() {
   const focusId = state.hover || state.popoverUnitId || state.selected;
@@ -4974,43 +5013,83 @@ function updateOwnerTethers() {
   }
   const pos = ownerTetherGeo.attributes.position;
   const col = ownerTetherGeo.attributes.color;
-  let segs = 0;
-  const STEPS = 12;
-  for (let p = 0; p < pairs.length && segs + STEPS <= TETHER_MAX_SEGS; p++) {
+  let quads = 0;
+  let orbIdx = 0;
+  const STEPS = 14;
+  for (let p = 0; p < pairs.length && quads + STEPS <= TETHER_MAX_QUADS; p++) {
     const [own, pet] = pairs[p];
     const om = markers.get(own.id), pm = markers.get(pet.id);
-    const sx = own.x + (om ? om.vis.x + (om.sepX || 0) : 0), sy = own.y + 0.72, sz = own.z + (om ? om.vis.z + (om.sepZ || 0) : 0);
-    const tx = pet.x + (pm ? pm.vis.x + (pm.sepX || 0) : 0), ty = pet.y + 0.65, tz = pet.z + (pm ? pm.vis.z + (pm.sepZ || 0) : 0);
+    const sx = own.x + (om ? om.vis.x + (om.sepX || 0) : 0), sy = own.y + 1.15, sz = own.z + (om ? om.vis.z + (om.sepZ || 0) : 0);
+    const tx = pet.x + (pm ? pm.vis.x + (pm.sepX || 0) : 0), ty = pet.y + (Core.isTotemUnit(pet) ? 1.12 : 0.92), tz = pet.z + (pm ? pm.vis.z + (pm.sepZ || 0) : 0);
     const dist = Math.hypot(tx - sx, tz - sz);
-    const mx = (sx + tx) * 0.5, my = Math.max(sy, ty) + Math.min(2.2, 0.45 + dist * 0.08), mz = (sz + tz) * 0.5;
+    // High graceful arch + subtle lateral bow when a totem stands close (1-4 yd) so the tether clears robes, poles & labels.
+    const bowAmt = dist < 4.5 ? 0.72 : 0.22;
+    const invD = dist > 0.05 ? (1 / dist) : 0;
+    const pxBow = invD > 0 ? -(tz - sz) * invD * bowAmt : bowAmt;
+    const pzBow = invD > 0 ? (tx - sx) * invD * bowAmt : 0;
+    const mx = (sx + tx) * 0.5 + pxBow;
+    const my = Math.max(sy, ty) + Math.max(1.45, Math.min(3.2, 1.05 + dist * 0.16));
+    const mz = (sz + tz) * 0.5 + pzBow;
     const hex = Core.isTotemUnit(pet) ? Core.totemColor(pet.name) : Core.classColor(own.class, "party");
-    tmpColor.set(hex);
-    for (let k = 0; k < STEPS && segs + 2 <= TETHER_MAX_SEGS; k++) {
-      // Draw alternating dual-strand dashed arc segments so the tether reads unmistakably as an ownership link.
+    tmpColor.set(hex).lerp(new THREE.Color("#fff3c4"), 0.28);
+
+    if (orbIdx + 2 <= ownerTetherOrbs.length) {
+      const oA = ownerTetherOrbs[orbIdx++];
+      const oB = ownerTetherOrbs[orbIdx++];
+      oA.position.set(sx, sy, sz);
+      oB.position.set(tx, ty, tz);
+      oA.material.color.copy(tmpColor);
+      oB.material.color.copy(tmpColor);
+      oA.scale.set(0.68, 0.68, 1);
+      oB.scale.set(0.74, 0.74, 1);
+      oA.visible = true;
+      oB.visible = true;
+    }
+
+    const halfW = 0.105;
+    for (let k = 0; k < STEPS && quads < TETHER_MAX_QUADS; k++) {
+      // Alternating billboarded 3D ribbon dashes along the arch.
       if (k % 2 === 1) continue;
       const u0 = k / STEPS, inv0 = 1 - u0;
-      const u1 = (k + 0.78) / STEPS, inv1 = 1 - u1;
-      const x0 = inv0 * inv0 * sx + 2 * inv0 * u0 * mx + u0 * u0 * tx;
-      const y0 = inv0 * inv0 * sy + 2 * inv0 * u0 * my + u0 * u0 * ty;
-      const z0 = inv0 * inv0 * sz + 2 * inv0 * u0 * mz + u0 * u0 * tz;
-      const x1 = inv1 * inv1 * sx + 2 * inv1 * u1 * mx + u1 * u1 * tx;
-      const y1 = inv1 * inv1 * sy + 2 * inv1 * u1 * my + u1 * u1 * ty;
-      const z1 = inv1 * inv1 * sz + 2 * inv1 * u1 * mz + u1 * u1 * tz;
-      pos.setXYZ(segs * 2, x0, y0, z0);
-      pos.setXYZ(segs * 2 + 1, x1, y1, z1);
-      col.setXYZ(segs * 2, tmpColor.r, tmpColor.g, tmpColor.b);
-      col.setXYZ(segs * 2 + 1, tmpColor.r, tmpColor.g, tmpColor.b);
-      segs++;
-      pos.setXYZ(segs * 2, x0, y0 + 0.08, z0);
-      pos.setXYZ(segs * 2 + 1, x1, y1 + 0.08, z1);
-      col.setXYZ(segs * 2, 1, 0.94, 0.72);
-      col.setXYZ(segs * 2 + 1, 1, 0.94, 0.72);
-      segs++;
+      const u1 = Math.min(1, (k + 0.78) / STEPS), inv1 = 1 - u1;
+      tetherP0.set(
+        inv0 * inv0 * sx + 2 * inv0 * u0 * mx + u0 * u0 * tx,
+        inv0 * inv0 * sy + 2 * inv0 * u0 * my + u0 * u0 * ty,
+        inv0 * inv0 * sz + 2 * inv0 * u0 * mz + u0 * u0 * tz,
+      );
+      tetherP1.set(
+        inv1 * inv1 * sx + 2 * inv1 * u1 * mx + u1 * u1 * tx,
+        inv1 * inv1 * sy + 2 * inv1 * u1 * my + u1 * u1 * ty,
+        inv1 * inv1 * sz + 2 * inv1 * u1 * mz + u1 * u1 * tz,
+      );
+      tetherTan.subVectors(tetherP1, tetherP0);
+      if (tetherTan.lengthSq() < 1e-6) continue;
+      tetherTan.normalize();
+      tetherView.subVectors(camera.position, tetherP0).normalize();
+      tetherSide.crossVectors(tetherTan, tetherView);
+      if (tetherSide.lengthSq() < 1e-5) tetherSide.set(0, 1, 0);
+      else tetherSide.normalize();
+      tetherSide.multiplyScalar(halfW);
+
+      const vi = quads * 6;
+      const ax = tetherP0.x - tetherSide.x, ay = tetherP0.y - tetherSide.y, az = tetherP0.z - tetherSide.z;
+      const bx = tetherP0.x + tetherSide.x, by = tetherP0.y + tetherSide.y, bz = tetherP0.z + tetherSide.z;
+      const cx = tetherP1.x + tetherSide.x, cy = tetherP1.y + tetherSide.y, cz = tetherP1.z + tetherSide.z;
+      const dx = tetherP1.x - tetherSide.x, dy = tetherP1.y - tetherSide.y, dz = tetherP1.z - tetherSide.z;
+      pos.setXYZ(vi, ax, ay, az);
+      pos.setXYZ(vi + 1, bx, by, bz);
+      pos.setXYZ(vi + 2, cx, cy, cz);
+      pos.setXYZ(vi + 3, ax, ay, az);
+      pos.setXYZ(vi + 4, cx, cy, cz);
+      pos.setXYZ(vi + 5, dx, dy, dz);
+      for (let v = 0; v < 6; v++) col.setXYZ(vi + v, tmpColor.r, tmpColor.g, tmpColor.b);
+      quads++;
     }
   }
+  for (let i = orbIdx; i < ownerTetherOrbs.length; i++) ownerTetherOrbs[i].visible = false;
   pos.needsUpdate = true;
   col.needsUpdate = true;
-  ownerTetherGeo.setDrawRange(0, segs * 2);
+  ownerTetherGeo.setDrawRange(0, quads * 6);
   ownerTetherGeo.computeBoundingSphere();
 }
 
@@ -6697,4 +6776,3 @@ setInterval(() => {
   }
 }, 500);
 setInterval(() => { if (state.mode === "live") loadAgents(); }, 15000);
-
