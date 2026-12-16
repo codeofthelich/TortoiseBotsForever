@@ -61134,6 +61134,35 @@ static void TestStandPullFightBackTankReturnIsNotStarvedByMemberRetreats()
     CHECK(memberWalks >= 3);          // the members were still walked until then
     CHECK(StandTankHoldKeeps(r) && !r.standHoldReleased);
     CHECK(CountEvents(r, "stand-pull-tank-wait-end") == 1);
+
+    // Four stationary members on the fight-point side outside the 6 yd hold radius never advance the firing-stand wait
+    // clock, yet at 1,250 ms cadence they would otherwise re-arm every tick and starve the tank's return until 90 s.
+    {
+        Run r2 = Start(&plan, 2);
+        CHECK(Tick(r2, DmnEdgeFacts()) == "pullback 9");
+        Facts fightSide = DmnEdgeFightFacts(kDmnS2bX + 25.0f, kDmnS2bY);
+        fightSide.members = {
+            DmnMember("Tanky", kDmnS2bX + 25.0f, kDmnS2bY),
+            DmnMember("Prist", kDmnS2bX - 2.0f, kDmnS2bY + 8.0f),
+            DmnMember("Mage", kDmnS2bX - 1.0f, kDmnS2bY + 8.0f),
+            DmnMember("Rogue", kDmnS2bX + 1.0f, kDmnS2bY + 8.0f),
+            DmnMember("Hunter", kDmnS2bX + 2.0f, kDmnS2bY + 8.0f)};
+        for (MemberFact& m : fightSide.members)
+            m.inCombat = m.name != "Tanky";
+        fightSide.members[1].healer = true;
+        int tankWalks = 0, sideMemberWalks = 0;
+        for (int i = 1; i <= 8; ++i)
+        {
+            std::string const out = Tick(r2, fightSide, 1250);
+            if (out == "walk Tanky 393.3 324.0 8.2" + FightRange(plan))
+                ++tankWalks;
+            else if (out.compare(0, 5, "walk ") == 0)
+                ++sideMemberWalks;
+        }
+        CHECK(tankWalks >= 1);
+        CHECK(sideMemberWalks >= 4);
+        CHECK(StandTankHoldKeeps(r2) && !r2.standHoldReleased);
+    }
 }
 
 // fu r5 (Codex r4 item 6): the retreat's combat `stay` belongs to a run that is running. A paused or stopped run still holds the

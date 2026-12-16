@@ -18251,10 +18251,10 @@ inline bool StandPullFightBackMembersTick(Run& r, const Facts& f, std::string& o
     const PlanStep* const stand = StandPullRowStand(r);
     if (!fight || !stand)
         return false;
-    // The tank's own return, once its bounded wait for the party ran out (StandTankHoldTick), takes the tick's one order slot ahead of the
-    // members: a retreat that re-armed every tick (four members, each due again as its turn came round) would otherwise keep the slot
-    // until the hold's 90 s release and the tank would never be walked. The members' retreats go on the ticks after the tank's walk.
-    if (!r.standHoldWalkOrder.empty() && r.standHoldPartyAway && r.standHoldPartyAwayMs >= kStandFightBackTankWaitMs)
+    // Any prepared tank return (StandTankHoldTick already waited for any member on the firing stand's side) takes the
+    // tick's one order slot ahead of the members: four members stalled outside the fight point's hold radius on either
+    // side would otherwise re-arm every tick at a 1,250 ms cadence and starve the tank until the hold's 90 s release.
+    if (!r.standHoldWalkOrder.empty())
         return false;
     std::string who;
     if (!StandPullWalkBack(r, f, *fight, order, &who, stand, "the fight point"))
