@@ -740,7 +740,9 @@ public:
             float const dx = dest.x - _x;
             float const dy = dest.y - _y;
             float const dz = dest.z - _z;
-            if (dx * dx + dy * dy + dz * dz < 0.01f)
+            // A speed change pending since launch falls through to the core relaunch below: the reuse branch
+            // would clear the pending flag (it rides in TRANSITORY) without ever applying the new speed.
+            if (dx * dx + dy * dy + dz * dz < 0.01f && !HasFlag(MOVEMENTGENERATOR_FLAG_SPEED_UPDATE_PENDING))
             {
                 RemoveFlag(MOVEMENTGENERATOR_FLAG_INITIALIZATION_PENDING | MOVEMENTGENERATOR_FLAG_TRANSITORY | MOVEMENTGENERATOR_FLAG_DEACTIVATED);
                 AddFlag(MOVEMENTGENERATOR_FLAG_INITIALIZED);
@@ -1330,6 +1332,22 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 // marks a walk in flight and re-paths in the core when the bot's speed changes.
 bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk, uint32* pathTypeOut)
 {
+    // Already walking our own spline to this destination: keep it instead of relaunching every turn.
+    if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot))
+        if (AiObjectContext* context = botAi->GetAiObjectContext())
+        {
+            LastMovement const& lastMove = context->GetValue<LastMovement&>("last movement")->Get();
+            if (bot->movespline && lastMove.splineId != 0 && bot->movespline->Initialized() && !bot->movespline->Finalized() &&
+                bot->movespline->GetId() == lastMove.splineId)
+            {
+                G3D::Vector3 const& fin = bot->movespline->FinalDestination();
+                float const dx = fin.x - endPos.getX(), dy = fin.y - endPos.getY(), dz = fin.z - endPos.getZ();
+                if (endPos.GetMapId() == bot->GetMapId() && dx * dx + dy * dy + dz * dz < 1.0f)
+                {
+                    return true;
+                }
+            }
+        }
     WorldPosition botPos(bot);
     std::vector<WorldPosition> path = endPos.getPathStepFrom(botPos, bot);
     uint32 const type = WorldPosition::LastPathStepType();
@@ -1951,6 +1969,22 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     if (swimExitChain)
         oldSwimEnd = bot->movespline->FinalDestination();
 
+    // Already walking our own spline to this very destination (a loot/service/combat action re-issuing its
+    // MoveTo every turn): keep the flying spline instead of clearing and relaunching it each turn, which read
+    // as the bot stepping back and forth in place. A swim-exit takeover above is the deliberate exception.
+    if (!swimExitChain && !movePath.GetPath().empty() && bot->movespline && dispatchMove.splineId != 0 &&
+        bot->movespline->Initialized() && !bot->movespline->Finalized() &&
+        bot->movespline->GetId() == dispatchMove.splineId)
+    {
+        WorldPosition const& dest = movePath.GetPath().back().point;
+        G3D::Vector3 const& fin = bot->movespline->FinalDestination();
+        float const dx = fin.x - dest.getX(), dy = fin.y - dest.getY(), dz = fin.z - dest.getZ();
+        if (dest.GetMapId() == bot->GetMapId() && dx * dx + dy * dy + dz * dz < 1.0f)
+        {
+            return true;
+        }
+    }
+
     mm.Clear();
 
     // A walk flag an action has just set (MoveToRpgTargetAction) must ride this
@@ -2508,6 +2542,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         ((exactRoute ? ai::StandLeashSource::Hazard : leashSource) == ai::StandLeashSource::Hazard && ai::StandLeashHoldsMember(ai, bot)))
         ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
     dispatchMove.splineId = bot->movespline->GetId();
+    // Spline ownership for travel chaining (TravelLegChainDue) belongs to actual travel dispatches only; the
+    // splineId stamp itself stays for every module leg (swim-state preservation reads it for all of them).
+    dispatchMove.splineTravel = dynamic_cast<MoveToTravelTargetAction*>(this) != nullptr;
+
     if (ai::StandPullPlayerOrdered(ai, leashOrderedTarget))
         ai::StandLeashRouteForget(bot);
     // The spline keeps walking server-side; wake the next turn a margin
@@ -2523,8 +2561,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         return true;
     }
     float const chainMarginDist = static_cast<float>(TRAVEL_LEG_CHAIN_REMAIN_MS) / 1000.0f * bot->GetSpeed(MOVE_RUN);
-    // A leg shorter than the margin waits for its whole walk instead of waking at once in the tail window.
-    float const chainWait = size > chainMarginDist ? size - chainMarginDist : size;
+    // A travel leg shorter than the margin waits for its whole walk instead of waking at once in the tail window;
+    // any other movement keeps the immediate wake it had before chaining existed.
+    float const chainWait = size > chainMarginDist ? size - chainMarginDist
+        : (dispatchMove.splineTravel ? size : 0.0f);
     WaitForReach(chainWait);
     return true;
 }
