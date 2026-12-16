@@ -41,6 +41,18 @@ namespace ai
     // bot's point or it stands above it. It does not need a loaded map grid, so it holds in model-only dungeons (Blackfathom Deeps).
     bool BotLiquidRead(Player* bot, float& level, float& floorZ, bool& hazard);
 
+    // Keeps a bot's swimming flag and speed in step with the deep water under it: every AI tick, and before a move, a
+    // bot in deep open water floats and swims (a module walk/swim leg keeps the state it was launched with until it ends).
+    void UpdateBotSwimmingState(PlayerbotAI* ai, Player* bot);
+
+    // Whether a point on the bot's map is deep open swim water (the swim route lowering's test): a swim leg whose end is
+    // not such a point is stepping out onto a walk point.
+    bool IsDeepSwimWaterAt(Player* bot, const WorldPosition& pos);
+
+    // The last TRAVEL_SWIM_EXIT_CHAIN_REMAIN_MS of the bot's own swim leg (spline `ownSplineId`) whose end is not deep water:
+    // the walk leg out of the water may take over from it.
+    bool SwimExitTailDue(Player* bot, uint32 ownSplineId);
+
     // A bot left standing in deep water is settled onto its swim z (BotSwimPolicy.h ShouldSettle): the navmesh holds deep water on
     // its surface and a goal's ground probe finds the lake floor, so an idle bot stands on the water or under it until it drowns.
     // One vertical move, only while no generator owns the bot (a boss mover, a spline), inside `followRange` of `anchor` -- unless

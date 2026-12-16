@@ -32,6 +32,11 @@ namespace ai
     // because both run on the same mesh.
     constexpr int32_t TRAVEL_LEG_CHAIN_REMAIN_MS = 1500;
 
+    // The tail of our own swim leg that ends on a walk point may chain its walk leg this close to the end: swimming at
+    // ~4.7 yd/s this is about 2.8 yd before the point where the feet reach the bank, short enough that the walk does not
+    // start in deep water, and several AI turns wide so a busy tick does not miss it and leave the bot standing there.
+    constexpr int32_t TRAVEL_SWIM_EXIT_CHAIN_REMAIN_MS = 600;
+
     // What the tail check decided (TravelLegChainDecide).
     enum class TravelLegChainVerdict : uint8_t
     {

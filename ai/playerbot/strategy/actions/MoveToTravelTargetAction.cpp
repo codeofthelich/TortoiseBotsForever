@@ -578,14 +578,12 @@ bool MoveToTravelTargetAction::TryRescueNoPathTrap(bool noPath, bool offGraph, s
 
 bool MoveToTravelTargetAction::TravelLegChainDue(PlayerbotAI* ai, Player* bot)
 {
-    // Pure walk legs only: a chained leg re-enters the same route code
-    // (makeShortCut / ClipPath / dispatch), which would clear a transport,
-    // swim, flight or mount move. Combat moves re-target every turn and a
-    // dungeon or grouped wait stands still by design.
+    // Pure walk legs chain early; the tail of our own swim leg that ends on a walk point chains its walk leg too
+    // (below), so the bot steps out of the water without stopping. Combat moves re-target every turn and a dungeon or
+    // grouped wait stands still by design.
     if (!bot || bot->IsInCombat() || bot->IsInFlight() || bot->IsFlying() ||
         bot->IsMounted() || bot->IsBeingTeleported() || bot->GetTransport() ||
-        bot->InBattleground() || bot->IsInWater() || bot->IsUnderWater() ||
-        bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING))
+        bot->InBattleground())
         return false;
     if (bot->GetMap() && bot->GetMap()->IsDungeon())
         return false;
@@ -611,11 +609,17 @@ bool MoveToTravelTargetAction::TravelLegChainDue(PlayerbotAI* ai, Player* bot)
     Movement::MoveSpline const& spline = *bot->movespline;
     if (!spline.Initialized() || spline.Finalized())
         return false;
+    bool const ownLeg = lastMove.splineId != 0 && spline.GetId() == lastMove.splineId;
+    // Only the last fraction of our own swim leg whose end is a walk (shore/shallow) point chains its walk leg:
+    // DispatchMovement takes over from the live swim spline just before it ends.
+    if (bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING))
+        return ai::SwimExitTailDue(bot, lastMove.splineId);
+    if (bot->IsInWater() || bot->IsUnderWater())
+        return false;
     // A short leg cannot chain: every new dispatch to the same destination would still have <= 1.5 s left, so the
     // action would chain again next turn (every ~100 ms) and replace the spline non-stop until arrival.
     if (spline.Duration() <= 2 * TRAVEL_LEG_CHAIN_REMAIN_MS)
         return false;
-    bool const ownLeg = lastMove.splineId != 0 && spline.GetId() == lastMove.splineId;
     return TravelLegChainDecide(ownLeg, spline.timeRemaining(), spline.Initialized(), spline.Finalized())
         == TravelLegChainVerdict::Chain;
 }
@@ -2108,8 +2112,9 @@ bool MoveToTravelTargetAction::isUseful()
     // Leg chaining: a turn that lands while the current leg's spline is
     // nearly finished stays useful so Execute dispatches the NEXT leg in the
     // same turn instead of waiting for the leg to end (~3 s still on a busy
-    // realm). Pure walk legs only: the helper refuses combat, flight paths,
-    // mounts, swimming, transports, dungeon and group-wait moves.
+    // realm). Walk legs, and the tail of a swim leg that ends on the bank: the
+    // helper refuses combat, flight paths, mounts, transports, dungeon and
+    // group-wait moves, and any other swim.
     bool const legChainDue = bot->isMoving() && TravelLegChainDue(ai, bot);
     // Never re-dispatch a travel leg mid-walk: a new dispatch makes the core stop the live player spline and
     // relaunch, which read as a little step every MaxWaitForMove. The previous guard checked a position timestamp

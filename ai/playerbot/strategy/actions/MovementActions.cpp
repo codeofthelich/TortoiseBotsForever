@@ -46,6 +46,7 @@
 #include "../../../../runtime/policy/movement/TransportFollowPolicy.h"
 #include "playerbot/policy/travel/TransportWaitPolicy.h" // the stop's own exit walks the ride's ground edge search
 #include "host/TbHostTransport.h"
+#include "host/TbPetSwim.h"
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
 #include "playerbot/policy/move/PathTurnSmoothingPolicy.h"
@@ -77,6 +78,7 @@
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/policy/move/FloorLevelPolicy.h"
+#include "playerbot/SteepSlopePolicy.h"
 
 #include <algorithm>
 #include <atomic>
@@ -762,32 +764,482 @@ public:
         return PointMovementGenerator::Initialize(owner);
     }
 
+    // Any speed change (even of the run speed) makes the core point generator relaunch the spline through its own
+    // pathfinder, which keeps a swimmer on the water surface instead of the module's swim depth: the bot jumped up
+    // and back at each change. Taurens' run speed rose every 5 s while they swam, so they jerked every 5 s. A swim leg
+    // keeps its spline; the next leg takes the new speed.
+    bool Update(Unit* owner, uint32 diff) override
+    {
+        if (owner && owner->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) && !owner->movespline->Finalized() &&
+            HasFlag(MOVEMENTGENERATOR_FLAG_SPEED_UPDATE_PENDING))
+            RemoveFlag(MOVEMENTGENERATOR_FLAG_SPEED_UPDATE_PENDING);
+        return PointMovementGenerator::Update(owner, diff);
+    }
+
 private:
     float _x, _y, _z;
 };
 
-// A rounded-corner point must still be on walkable ground: nearest navmesh polygon within a short offset, at roughly
-// the expected height. The probe also snaps the point onto the navmesh surface when it is accepted.
-bool PathTurnPointOnMesh(Player* bot, G3D::Vector3& point)
+// Swimmable water at a point (water or ocean, no magma or slime), whatever its depth: its surface and floor.
+bool SwimLiquidRead(TerrainInfo const* terrain, float x, float y, float z, float collisionHeight, float& level,
+    float& floorZ)
 {
-    if (!bot || !bot->FindMap())
+    if (!terrain)
         return false;
-    WorldPosition probe(bot->GetMapId(), point.x, point.y, point.z);
-    if (!probe.isMmapLoaded(bot->GetInstanceId()))
+    LiquidData liquid{};
+    ZLiquidStatus const status = const_cast<TerrainInfo*>(terrain)->GetLiquidStatus(
+        PhasingHandler::GetEmptyPhaseShift(), terrain->GetId(), x, y, z, Optional<map_liquidHeaderTypeFlags>(),
+        &liquid, collisionHeight);
+    bool const inWater = (status & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK)) != 0;
+    if (!inWater)
         return false;
-    if (!probe.ClosestCorrectPoint(0.7f, 1.2f, bot->GetInstanceId()))
+    bool const waterKind = liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Water) ||
+        liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Ocean);
+    bool const hazardKind = liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) ||
+        liquid.type_flags.HasFlag(map_liquidHeaderTypeFlags::Slime);
+    if (!waterKind || hazardKind)
         return false;
-    if (std::hypot(probe.getX() - point.x, probe.getY() - point.y) > 0.2f)
-        return false;
-    if (std::fabs(probe.getZ() - point.z) > 0.8f)
-        return false;
-    point.z = probe.getZ();
+    level = liquid.level;
+    floorZ = liquid.depth_level;
     return true;
 }
 
-// Adds subtle natural left-right drift to the long straight parts of an open-world walking path (random step length and
-// lateral offset, sometimes straight). Every varied point is checked on the navmesh; if any leaves it, the untouched
-// path is kept. The rounded corner smoothing below then turns those direction changes into arcs.
+// Swimming water at a point (water or ocean, no magma or slime) where a bot floating at its swim z clears the floor: the
+// same depth at which a swim leg ends on the bank (FeetReachFloor), so routes, the swim state and the exit agree.
+bool SwimWaterAt(TerrainInfo const* terrain, float x, float y, float z, float collisionHeight, float& level,
+    float& floorZ)
+{
+    return SwimLiquidRead(terrain, x, y, z, collisionHeight, level, floorZ) && level > floorZ + 0.01f &&
+        !BotSwimPolicy::FeetReachFloor(level, floorZ, collisionHeight);
+}
+
+bool ai::IsDeepSwimWaterAt(Player* bot, const WorldPosition& pos)
+{
+    Map* const map = bot ? bot->FindMap() : nullptr;
+    if (!bot || !map || pos.GetMapId() != bot->GetMapId())
+        return false;
+    float level = 0.0f, floorZ = 0.0f;
+    return SwimWaterAt(map->GetTerrain(), pos.getX(), pos.getY(), pos.getZ(), bot->GetCollisionHeight(), level, floorZ);
+}
+
+bool ai::SwimExitTailDue(Player* bot, uint32 ownSplineId)
+{
+    if (!bot || ownSplineId == 0 || !bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING))
+        return false;
+    Movement::MoveSpline const& spline = *bot->movespline;
+    if (!spline.Initialized() || spline.Finalized() || spline.GetId() != ownSplineId ||
+        spline.timeRemaining() > TRAVEL_SWIM_EXIT_CHAIN_REMAIN_MS)
+        return false;
+    G3D::Vector3 const& end = spline.FinalDestination();
+    return !IsDeepSwimWaterAt(bot, WorldPosition(bot->GetMapId(), end.x, end.y, end.z));
+}
+
+void ai::AdjustPetWaterRoute(WorldObject const* source, Movement::PointsArray& path)
+{
+    Pet const* pet = source ? dynamic_cast<Pet const*>(source) : nullptr;
+    if (!pet || !pet->IsInWorld() || pet->GetTransport() || pet->IsFlying())
+        return;
+    Player const* owner = pet->GetOwner();
+    if (!owner || !owner->GetSession() || !owner->GetSession()->IsBot())
+        return;
+    Map* const map = pet->FindMap();
+    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+    if (!terrain)
+        return;
+    // Deep water is the owner's swim test; the float depth is the pet's own body: the navmesh holds water on its
+    // surface, so a pet path over it would lift the pet to the surface and dive it down on every repath.
+    float const ownerHeight = owner->GetCollisionHeight();
+    float const petHeight = pet->GetCollisionHeight();
+    for (G3D::Vector3& p : path)
+    {
+        float level = 0.0f, floorZ = 0.0f;
+        if (!SwimWaterAt(terrain, p.x, p.y, p.z, ownerHeight, level, floorZ))
+            continue;
+        float const swimZ = BotSwimPolicy::SwimZ(level, petHeight);
+        if (!BotSwimPolicy::RoutePointNeedsLowering(p.z, swimZ) || BotSwimPolicy::UnderGround(swimZ, floorZ))
+            continue;
+        p.z = swimZ;
+    }
+}
+
+// A full navmesh route from `start` to `target` over the given player/pet area flags (Detour straight path, points
+// clamped to the source's walkable height). Used when the core's forced-destination shortcut would cut straight
+// through a bank instead of following the navmesh.
+bool BuildNavMeshRoute(WorldObject* source, WorldPosition const& start, WorldPosition const& target,
+    uint16 includeFlags, std::vector<WorldPosition>& out)
+{
+    if (!source || !source->FindMap() || source->GetTransport() || target.GetMapId() != source->GetMapId())
+        return false;
+    start.loadMapAndVMaps(target, source->GetInstanceId());
+    tbhost::travel::NavMeshQueryScope navMesh(source->GetMapId(), source->GetInstanceId());
+    if (!navMesh.Ready())
+        return false;
+    dtNavMeshQuery const* const query = navMesh.Query();
+    dtQueryFilter filter;
+    filter.setIncludeFlags(includeFlags);
+    filter.setExcludeFlags(0);
+    float const startPoint[VERTEX_SIZE] = { start.getY(), start.getZ(), start.getX() };
+    float const endPoint[VERTEX_SIZE] = { target.getY(), target.getZ(), target.getX() };
+    float const extents[VERTEX_SIZE] = { 5.0f, 10.0f, 5.0f };
+    float startNearest[VERTEX_SIZE] = { 0.0f, 0.0f, 0.0f };
+    float endNearest[VERTEX_SIZE] = { 0.0f, 0.0f, 0.0f };
+    dtPolyRef startRef = INVALID_POLYREF, endRef = INVALID_POLYREF;
+    if (dtStatusFailed(query->findNearestPoly(startPoint, extents, &filter, &startRef, startNearest)) || !startRef ||
+        dtStatusFailed(query->findNearestPoly(endPoint, extents, &filter, &endRef, endNearest)) || !endRef)
+        return false;
+    if (!ai::TravelGenPolySnapAllowed(startPoint[1], startNearest[1]) ||
+        !ai::TravelGenPolySnapAllowed(endPoint[1], endNearest[1]))
+        return false;
+    if (std::hypot(endNearest[2] - endPoint[2], endNearest[0] - endPoint[0]) > 2.0f)
+        return false;
+    constexpr int kMaxPolys = 1024;
+    dtPolyRef polys[kMaxPolys];
+    int polyCount = 0;
+    if (dtStatusFailed(query->findPath(startRef, endRef, startNearest, endNearest, &filter, polys, &polyCount,
+            kMaxPolys)) || polyCount < 1 || polys[polyCount - 1] != endRef)
+        return false;
+    constexpr int kMaxPoints = 1024;
+    float straight[kMaxPoints * VERTEX_SIZE];
+    int straightCount = 0;
+    if (dtStatusFailed(query->findStraightPath(startNearest, endNearest, polys, polyCount, straight, nullptr, nullptr,
+            &straightCount, kMaxPoints)) || straightCount < 2)
+        return false;
+    out.clear();
+    out.reserve(straightCount);
+    for (int i = 0; i < straightCount; ++i)
+    {
+        WorldPosition p(source->GetMapId(), straight[i * VERTEX_SIZE + 2], straight[i * VERTEX_SIZE],
+            straight[i * VERTEX_SIZE + 1]);
+        float z = p.getZ();
+        source->UpdateAllowedPositionZ(p.getX(), p.getY(), z);
+        p.setZ(z);
+        out.push_back(p);
+    }
+    out.front() = start;
+    return true;
+}
+
+bool ai::PetWaterLiquidRouteCheck(WorldObject const* source, Movement::PointsArray const& path, bool waterPolys)
+{
+    (void)waterPolys;
+    // The core calls WaterRouteAdjust only for a multi-polygon navmesh route whose polygon list crosses water; a pet
+    // following its owner in open water often produces a 2-point route on one water polygon (or a straight shortcut),
+    // which skipped the lowering and made the pet rise and bob at the surface. This hook sees every path, so lower
+    // the pet's water points here too. Returning false keeps the core's route choice (no avoid-liquid search).
+    if (!source || path.size() < 2 || !dynamic_cast<Pet const*>(source))
+        return false;
+    Pet* const pet = const_cast<Pet*>(dynamic_cast<Pet const*>(source));
+    Movement::PointsArray& adjusted = const_cast<Movement::PointsArray&>(path);
+    // A pet still on dry land following its owner into the water gets a straight two-point shortcut: the owner slot
+    // is under the water surface, so the core's forced destination sees the mesh route end over a yard off and
+    // replaces it with a line through the bank. Rebuild the mesh route so the pet walks to the shore and swims in.
+    if (adjusted.size() == 2)
+    {
+        Map* const map = pet->FindMap();
+        TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+        float level = 0.0f, floorZ = 0.0f;
+        if (terrain &&
+            !SwimLiquidRead(terrain, pet->GetPositionX(), pet->GetPositionY(), pet->GetPositionZ(),
+                pet->GetCollisionHeight(), level, floorZ) &&
+            SwimLiquidRead(terrain, adjusted.back().x, adjusted.back().y, adjusted.back().z,
+                pet->GetCollisionHeight(), level, floorZ))
+        {
+            WorldPosition const start(pet->GetMapId(), pet->GetPositionX(), pet->GetPositionY(), pet->GetPositionZ());
+            WorldPosition const target(pet->GetMapId(), adjusted.back().x, adjusted.back().y, adjusted.back().z);
+            std::vector<WorldPosition> meshRoute;
+            if (BuildNavMeshRoute(pet, start, target,
+                    NAV_GROUND | NAV_GROUND_STEEP | NAV_WATER | NAV_MAGMA_SLIME | NAV_ROAD, meshRoute) &&
+                meshRoute.size() >= 2)
+            {
+                adjusted.clear();
+                adjusted.reserve(meshRoute.size());
+                for (WorldPosition const& p : meshRoute)
+                    adjusted.push_back(G3D::Vector3(p.getX(), p.getY(), p.getZ()));
+            }
+        }
+    }
+    G3D::Vector3 const start = adjusted.front();
+    ai::AdjustPetWaterRoute(source, adjusted);
+    adjusted.front() = start;
+    return false;
+}
+
+// The bot's core movement flags and speed follow its swim state: SetSwim broadcasts the swim start/stop to nearby
+// clients, the way a client would for a player entering water.
+void SetBotSwimState(Player* bot, bool swim)
+{
+    if (!bot)
+        return;
+    if (bot->SetSwim(swim))
+        bot->UpdateSpeed(MOVE_SWIM);
+}
+
+// Lowers every route point over deep swimmable water to the swim depth and marks it swimLowered (the clamp keeps it),
+// returning which points are swim water for the walk/swim leg split.
+std::vector<bool> LowerSwimPathForBot(Player* bot, std::vector<WorldPosition>& path)
+{
+    std::vector<bool> swimPoint(path.size(), false);
+    Map* const map = bot ? bot->FindMap() : nullptr;
+    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+    if (!bot || !terrain || bot->GetTransport() || bot->IsFlying() || bot->IsInFlight())
+        return swimPoint;
+    float const collisionHeight = bot->GetCollisionHeight();
+    for (std::size_t i = 0; i < path.size(); ++i)
+    {
+        WorldPosition& p = path[i];
+        if (p.GetMapId() != bot->GetMapId())
+            continue;
+        float level = 0.0f, floorZ = 0.0f;
+        if (!SwimWaterAt(terrain, p.getX(), p.getY(), p.getZ(), collisionHeight, level, floorZ))
+            continue;
+        swimPoint[i] = true;
+        float const swimZ = BotSwimPolicy::SwimZ(level, collisionHeight);
+        if (!BotSwimPolicy::RoutePointNeedsLowering(p.getZ(), swimZ) || BotSwimPolicy::UnderGround(swimZ, floorZ))
+            continue;
+        p.setZ(swimZ);
+        p.swimLowered = true;
+    }
+    return swimPoint;
+}
+
+// Inserts a walk point where each swim stretch reaches the bank (BotSwimPolicy::FeetReachFloor), so the swim leg ends in the water
+// on the floor and the walk leg climbs the bank from there, on the ground. A segment that leaves the liquid with no floor rising
+// before it (a wall) is kept as is.
+void AddSwimExitPoints(Player* bot, std::vector<WorldPosition>& path, std::vector<bool>& swimPoint)
+{
+    Map* const map = bot ? bot->FindMap() : nullptr;
+    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+    if (!terrain || path.size() != swimPoint.size())
+        return;
+    float const collisionHeight = bot->GetCollisionHeight();
+    for (std::size_t i = 0; i + 1 < path.size(); ++i)
+    {
+        if (!swimPoint[i] || swimPoint[i + 1])
+            continue;
+        WorldPosition const from = path[i];
+        WorldPosition const to = path[i + 1];
+        if (from.GetMapId() != bot->GetMapId() || to.GetMapId() != bot->GetMapId())
+            continue;
+        float level = 0.0f, floorZ = 0.0f;
+        if (!SwimLiquidRead(terrain, from.getX(), from.getY(), from.getZ(), collisionHeight, level, floorZ))
+            continue;
+        // Read just under the surface: the core answers no water for a point under the floor, which the swim z is once the
+        // bank rises past it.
+        float const probeZ = level - 0.05f;
+        float const dx = to.getX() - from.getX();
+        float const dy = to.getY() - from.getY();
+        float const length = std::hypot(dx, dy);
+        if (length < BotSwimPolicy::kSwimExitStep)
+            continue;
+        enum class Probe { Swimming, Reached, Dry };
+        auto probe = [&](float along, float& reachedFloor)
+        {
+            float probeLevel = 0.0f, probeFloor = 0.0f;
+            if (!SwimLiquidRead(terrain, from.getX() + dx * along / length, from.getY() + dy * along / length, probeZ,
+                    collisionHeight, probeLevel, probeFloor))
+                return Probe::Dry;
+            if (!BotSwimPolicy::FeetReachFloor(probeLevel, probeFloor, collisionHeight))
+                return Probe::Swimming;
+            reachedFloor = probeFloor;
+            return Probe::Reached;
+        };
+        float swimmingAt = 0.0f, stopAt = -1.0f, exitAt = -1.0f, exitFloor = 0.0f;
+        for (float along = BotSwimPolicy::kSwimExitStep; along < length; along += BotSwimPolicy::kSwimExitStep)
+        {
+            Probe const verdict = probe(along, exitFloor);
+            if (verdict == Probe::Swimming)
+            {
+                swimmingAt = along;
+                continue;
+            }
+            stopAt = along;
+            if (verdict == Probe::Reached)
+                exitAt = along;
+            break;
+        }
+        if (stopAt < 0.0f)
+            continue;
+        for (int n = 0; n < BotSwimPolicy::kSwimExitRefineSteps; ++n)
+        {
+            float const mid = (swimmingAt + stopAt) * 0.5f;
+            float midFloor = 0.0f;
+            Probe const verdict = probe(mid, midFloor);
+            if (verdict == Probe::Swimming)
+            {
+                swimmingAt = mid;
+                continue;
+            }
+            stopAt = mid;
+            if (verdict == Probe::Reached)
+            {
+                exitAt = mid;
+                exitFloor = midFloor;
+            }
+        }
+        if (exitAt < 0.0f || length - exitAt < BotSwimPolicy::kSwimExitStep)
+            continue;
+
+        std::vector<WorldPosition> added;
+        added.emplace_back(bot->GetMapId(), from.getX() + dx * exitAt / length, from.getY() + dy * exitAt / length, exitFloor);
+        float const climb = length - exitAt;
+        if (climb <= BotSwimPolicy::kClimbMaxLength)
+        {
+            std::vector<WorldPosition> ground;
+            bool leavesGround = false;
+            float const searchZ = std::max({ exitFloor, to.getZ(), level }) + 2.0f;
+            for (float along = BotSwimPolicy::kClimbStep; along < climb - 0.5f * BotSwimPolicy::kClimbStep;
+                along += BotSwimPolicy::kClimbStep)
+            {
+                float const x = added.front().getX() + dx * along / length;
+                float const y = added.front().getY() + dy * along / length;
+                float const lineZ = exitFloor + (to.getZ() - exitFloor) * along / climb;
+                float const groundZ = map->GetHeight(bot->GetPhaseShift(), x, y, searchZ, true, searchZ - exitFloor + 4.0f);
+                if (groundZ <= INVALID_HEIGHT)
+                {
+                    ground.clear();
+                    leavesGround = false;
+                    break;
+                }
+                leavesGround = leavesGround || BotSwimPolicy::ClimbLeavesGround(lineZ, groundZ);
+                ground.emplace_back(bot->GetMapId(), x, y, groundZ);
+            }
+            if (leavesGround)
+                added.insert(added.end(), ground.begin(), ground.end());
+        }
+        path.insert(path.begin() + i + 1, added.begin(), added.end());
+        swimPoint.insert(swimPoint.begin() + i + 1, added.size(), false);
+        i += added.size();
+    }
+}
+
+// Inserts a walk point where each walk stretch enters water too deep for the feet (the mirror of AddSwimExitPoints), so the
+// walk leg goes on to there and the swim leg starts in deep enough water, not at the last walk point on the beach or in the
+// shallows. The point is at the water surface, like the navmesh's other walk points in shallow water, a little before the limit.
+void AddSwimEntryPoints(Player* bot, std::vector<WorldPosition>& path, std::vector<bool>& swimPoint)
+{
+    Map* const map = bot ? bot->FindMap() : nullptr;
+    TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
+    if (!terrain || path.size() != swimPoint.size())
+        return;
+    float const collisionHeight = bot->GetCollisionHeight();
+    for (std::size_t i = 0; i + 1 < path.size(); ++i)
+    {
+        if (swimPoint[i] || !swimPoint[i + 1])
+            continue;
+        WorldPosition const from = path[i];
+        WorldPosition const to = path[i + 1];
+        if (from.GetMapId() != bot->GetMapId() || to.GetMapId() != bot->GetMapId())
+            continue;
+        float level = 0.0f, floorZ = 0.0f;
+        if (!SwimLiquidRead(terrain, to.getX(), to.getY(), to.getZ(), collisionHeight, level, floorZ))
+            continue;
+        // Read just under the surface, as for the exit: the shallows under it answer water, the dry bank none.
+        float const probeZ = level - 0.05f;
+        float const dx = to.getX() - from.getX();
+        float const dy = to.getY() - from.getY();
+        float const length = std::hypot(dx, dy);
+        if (length < BotSwimPolicy::kSwimEntryMinWalk + BotSwimPolicy::kSwimExitStep)
+            continue;
+        auto swimming = [&](float along)
+        {
+            float probeLevel = 0.0f, probeFloor = 0.0f;
+            return SwimLiquidRead(terrain, from.getX() + dx * along / length, from.getY() + dy * along / length, probeZ,
+                       collisionHeight, probeLevel, probeFloor) &&
+                !BotSwimPolicy::FeetReachFloor(probeLevel, probeFloor, collisionHeight);
+        };
+        // The swim point itself is swim water: when no step before it is, the limit lies in the last step before it (a first
+        // swim point just past the limit, and the bot swam the whole beach before it).
+        float walkingAt = 0.0f, entryAt = length;
+        for (float along = BotSwimPolicy::kSwimExitStep; along < length; along += BotSwimPolicy::kSwimExitStep)
+        {
+            if (swimming(along))
+            {
+                entryAt = along;
+                break;
+            }
+            walkingAt = along;
+        }
+        for (int n = 0; n < BotSwimPolicy::kSwimExitRefineSteps; ++n)
+        {
+            float const mid = (walkingAt + entryAt) * 0.5f;
+            if (swimming(mid))
+                entryAt = mid;
+            else
+                walkingAt = mid;
+        }
+        if (entryAt < BotSwimPolicy::kSwimEntryMinWalk)
+            continue;
+        // On the floor at the limit itself, the bot read as deep water where it stood and the route recomputed from under the
+        // surface swam a few centimetres, forever. Also when the next swim point is right after it: the swim starts there anyway.
+        float const entryAlong = std::max(0.0f, walkingAt - BotSwimPolicy::kSwimEntryMargin);
+        path.insert(path.begin() + i + 1, WorldPosition(bot->GetMapId(), from.getX() + dx * entryAlong / length,
+            from.getY() + dy * entryAlong / length, level));
+        swimPoint.insert(swimPoint.begin() + i + 1, false);
+        ++i;
+    }
+}
+
+// A route that leaves deep water and then climbs a slope past what a player can walk makes the bot press against the
+// bank forever. Grade its walk part from the first walk point to the end (PermissivePathWalkable's player limit).
+bool SwimExitClimbTooSteep(std::vector<WorldPosition> const& path, std::vector<bool> const& swimPoint)
+{
+    std::size_t firstWalk = 0;
+    while (firstWalk < swimPoint.size() && swimPoint[firstWalk])
+        ++firstWalk;
+    if (firstWalk == 0 || firstWalk >= path.size() || firstWalk + 1 >= path.size())
+        return false;
+    std::vector<ai::SteepGradePoint> walk;
+    walk.reserve(path.size() - firstWalk);
+    for (std::size_t i = firstWalk; i < path.size(); ++i)
+        walk.push_back({ path[i].getX(), path[i].getY(), path[i].getZ() });
+    return !ai::PermissivePathWalkable(walk);
+}
+
+// A full navmesh route to `target` that keeps off steep ground (NAV_GROUND_STEEP), so a bot leaving water reaches the
+// bank at a climbable slope instead of the way straight up it. Mirrors the core's player area flags minus the steep ones.
+bool FindSteepFreePath(Player* bot, WorldPosition const& target, std::vector<WorldPosition>& out)
+{
+    if (!bot)
+        return false;
+    WorldPosition const start(bot);
+    return BuildNavMeshRoute(bot, start, target, NAV_GROUND | NAV_WATER | NAV_ROAD, out);
+}
+
+// A rounded-corner point must still be on walkable ground or in deep water: nearest navmesh polygon within a short
+// offset, at roughly the expected height. Dry points snap onto the navmesh surface; water points keep the swim z.
+bool PathTurnPointOnMesh(Player* bot, G3D::Vector3& point)
+{
+    Map* const map = bot ? bot->FindMap() : nullptr;
+    if (!bot || !map)
+        return false;
+    TerrainInfo const* const terrain = map->GetTerrain();
+    float level = 0.0f, floorZ = 0.0f;
+    bool const swim = SwimWaterAt(terrain, point.x, point.y, point.z, bot->GetCollisionHeight(), level, floorZ);
+    WorldPosition probe(bot->GetMapId(), point.x, point.y, point.z);
+    if (!probe.isMmapLoaded(bot->GetInstanceId()))
+        return false;
+    if (!probe.ClosestCorrectPoint(swim ? 1.0f : 0.7f, swim ? 3.0f : 1.2f, bot->GetInstanceId(), swim))
+        return false;
+    if (std::hypot(probe.getX() - point.x, probe.getY() - point.y) > 0.2f)
+        return false;
+    if (!swim)
+    {
+        if (std::fabs(probe.getZ() - point.z) > 0.8f)
+            return false;
+        point.z = probe.getZ();
+        return true;
+    }
+    if (!SwimWaterAt(terrain, probe.getX(), probe.getY(), probe.getZ(), bot->GetCollisionHeight(), level, floorZ))
+        return false;
+    point.x = probe.getX();
+    point.y = probe.getY();
+    point.z = BotSwimPolicy::SwimZ(level, bot->GetCollisionHeight());
+    return true;
+}
+
+// Adds subtle natural left-right drift to the long straight parts of an open-world walking or swimming path (random
+// step length and lateral offset, sometimes straight). Every varied point is checked on its navmesh; if any leaves it,
+// the untouched path is kept. The rounded corner smoothing below then turns those direction changes into arcs.
 void ApplyNaturalWalkVariation(Player* bot, std::vector<G3D::Vector3>& points)
 {
     // Combat positioning stays on its precise path; the natural drift is for ordinary travel and errands.
@@ -821,8 +1273,7 @@ void SmoothGroundPathTurns(Player* bot, std::vector<G3D::Vector3>& points, float
 {
     Map* const map = bot ? bot->FindMap() : nullptr;
     if (!bot || !map || points.size() < 3 || moveSpeed <= 0.1f || bot->IsFlying() || bot->IsInFlight() ||
-        bot->GetTransport() || bot->IsInWater() || bot->IsUnderWater() ||
-        bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) || map->IsDungeon() || bot->InBattleground())
+        bot->GetTransport() || map->IsDungeon() || bot->InBattleground())
         return;
     float const turnSpeed = bot->GetSpeed(MOVE_TURN_RATE);
     float const turnRate = turnSpeed > 0.05f ? turnSpeed : 3.141594f;
@@ -1515,6 +1966,12 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
+    // The travel action chains the walk leg from the tail of our own swim leg (TravelLegChainDue): take over from the
+    // live swim spline without standing still at the water's edge. Any other dispatch during a swim is no exit.
+    bool const swimExitChain = ai::SwimExitTailDue(bot, dispatchMove.splineId);
+    G3D::Vector3 oldSwimEnd{};
+    if (swimExitChain)
+        oldSwimEnd = bot->movespline->FinalDestination();
 
     mm.Clear();
 
@@ -1761,6 +2218,50 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
     }
 
+    // The spline replaces path[0] with the bot's own position; a reused route after a leg stop may still start behind
+    // it. Anchor on the bot and drop the leading points it already stands on, so the walk/swim split sees the real next
+    // segment (a short leg near a shore would otherwise look like a zero-length leg at the bot's feet).
+    WorldPosition const splineStart(bot);
+    for (std::size_t i = 0; i < path.size(); ++i)
+    {
+        if (path[i].distance(splineStart) < 0.6f)
+        {
+            if (i > 0)
+                path.erase(path.begin(), path.begin() + i);
+            break;
+        }
+    }
+    path.front() = splineStart;
+    while (path.size() > 1 && path[1].distance(splineStart) < 0.6f)
+        path.erase(path.begin() + 1);
+    if (swimExitChain && path.size() >= 2)
+    {
+        // The smooth-cut route can start at the nearest vertex ahead (the shore point) and the spline replaces path[0]
+        // with the bot; keep that shore point between the live position and the rest of the walk when it was dropped.
+        WorldPosition const shore(bot->GetMapId(), oldSwimEnd.x, oldSwimEnd.y, oldSwimEnd.z);
+        if (path[1].distance(shore) > 0.5f && path[1].distance(splineStart) > shore.distance(splineStart) + 0.5f)
+            path.insert(path.begin() + 1, shore);
+    }
+
+    // Lower deep open water route points to the swim z and mark them (walk/swim legs are split below).
+    std::vector<bool> swimPoint = LowerSwimPathForBot(bot, path);
+    AddSwimExitPoints(bot, path, swimPoint);
+    if (SwimExitClimbTooSteep(path, swimPoint))
+    {
+        WorldPosition const target = path.back();
+        std::vector<WorldPosition> steepFree;
+        if (FindSteepFreePath(bot, target, steepFree))
+        {
+            std::vector<bool> steepFreeSwim = LowerSwimPathForBot(bot, steepFree);
+            AddSwimExitPoints(bot, steepFree, steepFreeSwim);
+            if (!SwimExitClimbTooSteep(steepFree, steepFreeSwim))
+            {
+                path = std::move(steepFree);
+                swimPoint = std::move(steepFreeSwim);
+            }
+        }
+    }
+    AddSwimEntryPoints(bot, path, swimPoint);
     std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
     float size = WorldPosition().GetPathLength(path);
 
@@ -1771,13 +2272,12 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     bool botMagmaChecked = false;
     bool botInMagma = false;
 
-    // Only a point the route lowering moved (WorldPosition::swimLowered, AiPlayerbot.DungeonRunSwim) is kept against the core's
-    // clamp: a shallow waypoint the clamp raised from under the floor is no lowered point and takes the floor.
-    bool const swimKnob = ai::DungeonRunSwimOn(bot->GetMapId());
+    // Only a point the route lowering moved (WorldPosition::swimLowered) is kept against the core's clamp: a shallow
+    // waypoint the clamp raised from under the floor is no lowered point and takes the floor.
     for (std::size_t i = 0; i < pointPath.size(); ++i)
     {
         G3D::Vector3& p = pointPath[i];
-        bool const swimLowered = swimKnob && i < path.size() && path[i].swimLowered;
+        bool const swimLowered = i < path.size() && path[i].swimLowered;
         if (Transport* botTransport = dynamic_cast<Transport*>(bot->GetTransport()))
         {
             Position const world = botTransport->GetPositionWithOffset(Position(p.x, p.y, p.z));
@@ -1931,8 +2431,51 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
     }
 
-    SmoothGroundPathTurns(bot, pointPath,
-        (moveMode == FORCED_MOVEMENT_WALK) ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeed(MOVE_RUN));
+    // Launch one continuous walk or swim leg per dispatch: walking and swimming use different speeds and animations,
+    // and the next leg starts from where this one ends on the following tick.
+    // A first segment of a few centimetres that only switches between walking and swimming takes the next point's mode
+    // (BotSwimPolicy::kSwimMinSwitchLeg): its spline would end at once and be dispatched again every tick.
+    if (swimPoint.size() >= 2 && pointPath.size() >= 2 && swimPoint[0] != swimPoint[1] &&
+        (pointPath[1] - pointPath[0]).length() < ai::BotSwimPolicy::kSwimMinSwitchLeg)
+        swimPoint[0] = swimPoint[1];
+    ai::BotSwimPolicy::RouteLeg leg = ai::BotSwimPolicy::FirstRouteLeg(swimPoint);
+    if (swimExitChain)
+    {
+        // Starting from the swim leg's last water point and reaching the first walk point within a short tail: launch
+        // that walk leg (and the dry stretch after it) now instead of letting the swim spline stop at the water's edge.
+        std::size_t firstWalk = 0;
+        while (firstWalk < swimPoint.size() && swimPoint[firstWalk])
+            ++firstWalk;
+        if (firstWalk < swimPoint.size())
+        {
+            float walkDist = 0.0f;
+            WorldPosition prev = path.front();
+            for (std::size_t i = 1; i <= firstWalk && i < path.size(); ++i)
+            {
+                walkDist += path[i].distance(prev);
+                prev = path[i];
+            }
+            if (walkDist <= 4.0f)
+            {
+                leg.swim = false;
+                leg.end = firstWalk;
+                while (leg.end + 1 < swimPoint.size() && !swimPoint[leg.end + 1])
+                    ++leg.end;
+            }
+        }
+    }
+    std::size_t const legPoints = std::min(pointPath.size(), std::max<std::size_t>(leg.end + 1, 2));
+    if (legPoints < pointPath.size())
+    {
+        pointPath.resize(legPoints);
+        path.resize(legPoints);
+    }
+    bool const swimLeg = leg.swim;
+    float const legSpeed = swimLeg ? bot->GetSpeed(MOVE_SWIM) :
+        ((moveMode == FORCED_MOVEMENT_WALK) ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeed(MOVE_RUN));
+    // A swim leg swims straight from point to point: no drift, no rounded corners.
+    if (!swimLeg)
+        SmoothGroundPathTurns(bot, pointPath, legSpeed);
     if (pointPath.size() >= 2)
     {
         size = 0.0f;
@@ -1969,6 +2512,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // in the core when the speed changes. Created only here, after the magma
     // verdict, so a refused endpoint never reaches a generator and the one
     // created keeps any dry navmesh z the check restored.
+    SetBotSwimState(bot, swimLeg);
     mm.Add(new DispatchedPathPointGenerator(path.back().GetMapId(), pointPath.back().x, pointPath.back().y,
         pointPath.back().z,
         (moveMode == FORCED_MOVEMENT_WALK) ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun));
@@ -1991,6 +2535,15 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // The spline keeps walking server-side; wake the next turn a margin
     // BEFORE this leg ends so the travel action can chain the next leg in
     // the same Execute instead of standing still until a fresh turn.
+    if (swimLeg)
+    {
+        // WaitForReach counts at run speed: convert the swim leg's own time, up to its exit tail, into that distance.
+        float const runSpeed = bot->GetSpeed(MOVE_RUN);
+        float const swimTime = legSpeed > 0.1f ? size / legSpeed : size / runSpeed;
+        float const marginTime = static_cast<float>(TRAVEL_SWIM_EXIT_CHAIN_REMAIN_MS) / 1000.0f;
+        WaitForReach((swimTime > marginTime ? swimTime - marginTime : swimTime) * runSpeed);
+        return true;
+    }
     float const chainMarginDist = static_cast<float>(TRAVEL_LEG_CHAIN_REMAIN_MS) / 1000.0f * bot->GetSpeed(MOVE_RUN);
     // A leg shorter than the margin waits for its whole walk instead of waking at once in the tail window.
     float const chainWait = size > chainMarginDist ? size - chainMarginDist : size;
@@ -2865,7 +3418,12 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         {
             if (p.point.isUnderWater())
             {
-                p.point.setAtWaterSurface();
+                float const waterLevel = p.point.getWaterLevel();
+                if (waterLevel > -100000.0f)
+                {
+                    p.point.setZ(BotSwimPolicy::SwimZ(waterLevel, bot->GetCollisionHeight()));
+                    p.point.swimLowered = true;
+                }
             }
         }
     }
@@ -3503,19 +4061,39 @@ bool MovementAction::Follow(Unit* target, float distance)
     return Follow(target, distance, GetFollowAngle());
 }
 
+void ai::UpdateBotSwimmingState(PlayerbotAI* ai, Player* bot)
+{
+    if (!bot || !bot->IsInWorld())
+        return;
+    if (ai && ai->GetAiObjectContext())
+    {
+        LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+        Movement::MoveSpline const& spline = *bot->movespline;
+        // A module walk/swim leg already set the state it was launched with; leave it until the spline ends.
+        if (lastMove.splineId != 0 && spline.Initialized() && !spline.Finalized() && spline.GetId() == lastMove.splineId)
+            return;
+    }
+    bool swim = false;
+    if (!bot->GetTransport() && !bot->IsFlying() && !bot->IsInFlight())
+    {
+        ZLiquidStatus const liquid = bot->GetLiquidStatus();
+        if (liquid & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK))
+        {
+            Map* const map = bot->GetMap();
+            float level = 0.0f, floorZ = 0.0f;
+            bool const waterRead = SwimLiquidRead(map ? map->GetTerrain() : nullptr, bot->GetPositionX(),
+                bot->GetPositionY(), bot->GetPositionZ(), bot->GetCollisionHeight(), level, floorZ);
+            // Deep water at its surface swims too (WATER_WALK is not IN_WATER).
+            swim = BotSwimPolicy::ShouldSwim(waterRead, level, floorZ, bot->GetCollisionHeight(), bot->IsInWater(),
+                sServerFacade.IsUnderwater(bot));
+        }
+    }
+    SetBotSwimState(bot, swim);
+}
+
 void MovementAction::UpdateMovementState()
 {
-    if (bot->IsInWater() || sServerFacade.IsUnderwater(bot))
-    {
-		bot->m_movementInfo.AddMovementFlag(MOVEMENTFLAG_SWIMMING);
-        bot->UpdateSpeed(MOVE_SWIM);
-    }
-    else
-    {
-		bot->m_movementInfo.RemoveMovementFlag(MOVEMENTFLAG_SWIMMING);
-        bot->UpdateSpeed(MOVE_SWIM);
-    }
-
+    ai::UpdateBotSwimmingState(ai, bot);
 }
 
 // Where the core's follow generator paths to (FollowMovementGenerator::Update): the member's current bearing when it already stands

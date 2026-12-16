@@ -86,6 +86,9 @@
 #include "host/TbCoreHireBrokers.h"
 #include "host/TbSpellChains.h"
 #include "host/TbSpellHelpers.h"
+#ifdef TORTOISEBOTS_SLICE1
+#include "host/TbPetSwim.h"
+#endif
 #include "AccountMgr.h"
 #include "Config.h"
 #include "Map.h"
@@ -420,6 +423,11 @@ public:
 
     void OnWorldInitialized() override
     {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        // Pet follow paths over navmesh water polygons swim at the pet's float depth instead of bobbing to the surface.
+        PathGenerator::SetWaterRouteAdjust(&ai::AdjustPetWaterRoute);
+        PathGenerator::SetLiquidRouteCheck(&ai::PetWaterLiquidRouteCheck);
+#endif
         BotMgr::Instance().LoadConfig();
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1 && defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
         TortoiseBots::luabots::SetEnabled(BotMgr::Instance().Enabled());   // TBF-B1 finding 8 (see OnConfigLoad)

@@ -323,16 +323,102 @@ static void TestBreathSurfaceStale()
     CHECK(BreathSurfaceStale(true, true, 0xFFFFFF00u + kBreathSurfaceMaxMs, 0xFFFFFF00u));
 }
 
+// A route is launched one walk/swim leg at a time: a dry leg ends at the shore, the water leg takes the whole deep-water
+// stretch, and an immediate dry->water start takes the water leg (a one-point dry prefix has no segment to move).
+static void TestRouteLegSplitting()
+{
+    {
+        RouteLeg const leg = FirstRouteLeg({ false, false, false });
+        CHECK(!leg.swim && leg.end == 2);
+    }
+    {
+        RouteLeg const leg = FirstRouteLeg({ false, false, true, true, false });
+        CHECK(!leg.swim && leg.end == 1);
+    }
+    {
+        RouteLeg const leg = FirstRouteLeg({ false, true, true, false });
+        CHECK(leg.swim && leg.end == 2);
+    }
+    {
+        RouteLeg const leg = FirstRouteLeg({ true, true, true, false });
+        CHECK(leg.swim && leg.end == 3); // swims to the first dry shore point
+    }
+    {
+        RouteLeg const leg = FirstRouteLeg({ true, false, false });
+        CHECK(leg.swim && leg.end == 1); // immediate water->shore transition swims to the shore
+    }
+    {
+        RouteLeg const leg = FirstRouteLeg({ false, true });
+        CHECK(leg.swim && leg.end == 1);
+    }
+    {
+        RouteLeg const leg = FirstRouteLeg({ true, false, true });
+        CHECK(leg.swim && leg.end == 1); // stops on the shore point, not across it
+    }
+}
+
+// Wading in shallow water walks even though the core already reports the feet in water; deep water swims, at its surface too; a
+// liquid without a water read keeps the core's in-water bits.
+static void TestShouldSwimFollowsDepth()
+{
+    // Shallow water, feet in it: walk.
+    CHECK(!ShouldSwim(true, 10.0f, 9.0f, kBody, true, false));
+    // Deep water, in it or at its surface: swim.
+    CHECK(ShouldSwim(true, 10.0f, 5.0f, kBody, true, false));
+    CHECK(ShouldSwim(true, 10.0f, 5.0f, kBody, false, false));
+    // Head under water always swims.
+    CHECK(ShouldSwim(true, 10.0f, 9.0f, kBody, true, true));
+    // The swim state follows the same depth as the swim exit: water shallower than a body but where the floating bot clears the
+    // floor swims (a tall tauren crossing a lake of middling depth stays swimming); where its feet reach the floor it wades.
+    float const tall = 2.9f;
+    CHECK(!IsDeep(10.0f, 7.5f, tall));
+    CHECK(ShouldSwim(true, 10.0f, 7.5f, tall, true, false));
+    CHECK(!ShouldSwim(true, 10.0f, SwimZ(10.0f, tall), tall, true, false));
+    CHECK(ShouldSwim(true, 10.0f, 8.5f, kBody, true, false) == !FeetReachFloor(10.0f, 8.5f, kBody));
+    // No usable read (lava, slime, no floor depth): the core's bits decide.
+    CHECK(ShouldSwim(false, 0.0f, 0.0f, kBody, true, false));
+    CHECK(!ShouldSwim(false, 0.0f, 0.0f, kBody, false, false));
+    CHECK(ShouldSwim(true, 10.0f, 10.0f, kBody, true, false));
+}
+
+// Leaving deep water, the swim leg ends where the feet of a bot at its swim z reach the rising floor: still in the water, and below
+// the first walk point of a steep bank.
+static void TestSwimExitWhereFeetReachFloor()
+{
+    float const swimZ = SwimZ(10.0f, kBody);
+    CHECK(!FeetReachFloor(10.0f, swimZ - 0.1f, kBody));
+    CHECK(FeetReachFloor(10.0f, swimZ, kBody));
+    CHECK(FeetReachFloor(10.0f, 10.5f, kBody));
+    // The exit lies in water the bot no longer counts as deep, so the walk leg takes over there.
+    CHECK(!IsDeep(10.0f, swimZ, kBody));
+    CHECK(swimZ < 10.0f);
+}
+
+// The climb up a bank is put on the ground only where the straight segment leaves it by more than the slack.
+static void TestClimbFollowsTheGround()
+{
+    CHECK(!ClimbLeavesGround(10.0f, 10.0f));
+    CHECK(!ClimbLeavesGround(10.0f, 10.0f + kClimbOffGround - 0.01f));
+    CHECK(ClimbLeavesGround(10.0f, 10.0f + kClimbOffGround + 0.01f));
+    CHECK(ClimbLeavesGround(10.0f, 10.0f - kClimbOffGround - 0.01f));
+    // The refinement narrows a 0.5 yd step to a few centimetres.
+    CHECK(kSwimExitStep / float(1 << kSwimExitRefineSteps) < 0.05f);
+}
+
 int main()
 {
     TestSwimDepthKeepsHeadOut();
     TestDeepWaterAndSwimZ();
+    TestShouldSwimFollowsDepth();
+    TestSwimExitWhereFeetReachFloor();
+    TestClimbFollowsTheGround();
     TestNeverStandsOnTheWater();
     TestSurfacesForBreath();
     TestAskedFromAboveIsNotAWaterGoal();
     TestPurposefulDives();
     TestSwimGoalZ();
     TestLoweredLegsRestoreWhenUnderTheBank();
+    TestRouteLegSplitting();
     TestFollowSettleKeepsRange();
     TestShouldSettle();
     TestCombatSettleNeedsLowBreath();

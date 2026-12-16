@@ -55,9 +55,10 @@ class SwimPathWiringTest(unittest.TestCase):
         self.assertIn("floorZ = RouteFloorHeight(map, x, y, z);", WORLDPOS)
         # Only the points the lowering moved carry the mark.
         self.assertIn("path[i].swimLowered = path[i].z != before[i];", WORLDPOS)
-        # DispatchMovement keeps a lowered swim z the core's clamp would raise -- only the marked point, and only with the knob
-        # on: a shallow waypoint the clamp raised from under the floor takes the floor.
-        self.assertIn("bool const swimLowered = swimKnob && i < path.size() && path[i].swimLowered;", MOVES)
+        # DispatchMovement keeps a lowered swim z the core's clamp would raise -- only the marked point: a shallow waypoint
+        # the clamp raised from under the floor takes the floor. Open-water routes are lowered by LowerSwimPathForBot
+        # with no dungeon-swim knob.
+        self.assertIn("bool const swimLowered = i < path.size() && path[i].swimLowered;", MOVES)
         self.assertIn("if (swimLowered && !bot->GetTransport() && clampedZ > navmeshZ)\n            p.z = navmeshZ;", MOVES)
 
     def test_step_keeps_the_underwater_incomplete_branch(self):

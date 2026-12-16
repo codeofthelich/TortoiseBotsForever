@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 // Pure rules for a bot in deep water; no core types, so tools/test_bot_swim_policy.cpp builds it standalone.
 //
@@ -41,6 +43,17 @@ namespace ai::BotSwimPolicy
     inline bool IsDeep(float level, float floorZ, float collisionHeight)
     {
         return level - floorZ > collisionHeight;
+    }
+
+    // Whether a bot's swimming state is on. The core reports IN_WATER as soon as the feet are under the surface, so on a water read
+    // with a known floor the depth decides: water where the bot floating at its swim z clears the floor swims (the open-water
+    // route rule, SwimWaterAt), shallower water is waded. A liquid with no such read (lava, slime, no floor depth) keeps the core's
+    // in/under-water bits.
+    inline bool ShouldSwim(bool waterRead, float level, float floorZ, float collisionHeight, bool inWater, bool underWater)
+    {
+        if (waterRead && level > floorZ + 0.01f)
+            return floorZ < SwimZ(level, collisionHeight) || underWater;
+        return inWater || underWater;
     }
 
     // An ask this far above the surface is for something above the water (a bridge, a pier, a deck, a ledge over a pool), not a
@@ -87,6 +100,82 @@ namespace ai::BotSwimPolicy
     inline bool RoutePointNeedsLowering(float pointZ, float swimZ)
     {
         return pointZ > swimZ + kRouteLowerSlack;
+    }
+
+    // One continuous walk or swim leg of a route. Walking and swimming run at different speeds and animations, so the move
+    // dispatches a route one mode at a time; the next leg starts on the next tick from where this one ends.
+    struct RouteLeg
+    {
+        bool swim = false;
+        std::size_t end = 0; // inclusive last point of the leg (point 0 is the start)
+    };
+
+    // The first leg of a route: the points from 0 through `end` that share one mode. An immediate transition on the first
+    // segment is a swim move: a dry point entering water starts swimming at the shore, and a water point leaving it swims
+    // to the shore point before the walk leg takes over. A swim leg that stops because dry ground starts includes that
+    // first dry (shore) point for the same reason.
+    inline RouteLeg FirstRouteLeg(std::vector<bool> const& swimPoint)
+    {
+        RouteLeg leg;
+        if (swimPoint.empty())
+            return leg;
+        if (swimPoint.size() == 1)
+        {
+            leg.swim = swimPoint[0];
+            leg.end = 0;
+            return leg;
+        }
+        if (swimPoint[0] != swimPoint[1])
+        {
+            leg.swim = true;
+            leg.end = 1;
+            if (swimPoint[1])
+                while (leg.end + 1 < swimPoint.size() && swimPoint[leg.end + 1])
+                    ++leg.end;
+            return leg;
+        }
+        leg.swim = swimPoint[0];
+        leg.end = 0;
+        while (leg.end + 1 < swimPoint.size() && swimPoint[leg.end + 1] == leg.swim)
+            ++leg.end;
+        if (leg.swim && leg.end + 1 < swimPoint.size())
+            ++leg.end;
+        return leg;
+    }
+
+    // Leaving deep water, the swim leg ends where a bot swimming at its swim z first touches the rising floor, not at the route's
+    // first walk point: on a steep bank that point is up the slope, above the water, and the bot would swim up out of the water to
+    // it. The caller samples the segment toward the bank at this step.
+    inline constexpr float kSwimExitStep = 0.5f;
+    inline bool FeetReachFloor(float level, float floorZ, float collisionHeight)
+    {
+        return floorZ >= SwimZ(level, collisionHeight);
+    }
+
+    // Entering deep water, the walk leg goes on to where the water first gets too deep for the feet to reach the floor, and the
+    // swim leg starts there, not at the route's last walk point: that point can be yards before, on the beach or in shallow water,
+    // and the bot swam over them. A spot closer than this to the walk point needs no split (the swim starts at once).
+    inline constexpr float kSwimEntryMinWalk = 1.0f;
+    // The walk leg stops this far on the shallow side of that spot, so the bot standing there clearly has its feet on the floor.
+    inline constexpr float kSwimEntryMargin = 0.25f;
+    // A route whose first segment is shorter than this and switches between walking and swimming (the bot standing at the depth
+    // limit) would launch a spline of a few centimetres that ends at once and is dispatched again every tick, forever: the bot's
+    // own point takes the mode of the next one instead.
+    inline constexpr float kSwimMinSwitchLeg = 0.5f;
+
+    // A near-vertical bank goes from swimming to no water at all inside one step: the step that stops is halved this many times
+    // (0.5 yd down to ~2 cm) to find the floor rising between them. A bank with no such floor (a wall) keeps the route as it is.
+    inline constexpr int kSwimExitRefineSteps = 5;
+
+    // The walk up the bank from that exit to the route's first walk point is a straight segment; one that leaves the ground by more
+    // than kClimbOffGround somewhere (a bulging bank it cuts through, a hollow it floats over) is replaced by points on the ground
+    // every kClimbStep, up to kClimbMaxLength of climb.
+    inline constexpr float kClimbStep = 1.0f;
+    inline constexpr float kClimbMaxLength = 12.0f;
+    inline constexpr float kClimbOffGround = 0.3f;
+    inline bool ClimbLeavesGround(float lineZ, float groundZ)
+    {
+        return std::fabs(lineZ - groundZ) > kClimbOffGround;
     }
 
     // A leg sample this far under the ground there runs through the bank: a lowered route point next to a shore can cut into the
