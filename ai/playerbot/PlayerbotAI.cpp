@@ -1863,6 +1863,7 @@ void PlayerbotAI::StartFightStartHold()
 
 void PlayerbotAI::OnCombatEnded()
 {
+    recoveringPets.clear();
     if (!IsStateActive(BotState::BOT_STATE_NON_COMBAT))
     {
         // The command-only priority is scoped to one combat engagement. The
@@ -3231,6 +3232,7 @@ void PlayerbotAI::ForgetStoredRoute()
 
 void PlayerbotAI::Reset(bool full)
 {
+    recoveringPets.clear();
     TortoiseBots::perfguard::ScopedStep perfStep("reset");
     AiObjectContext* context = aiObjectContext;
 
@@ -5266,8 +5268,20 @@ bool PlayerbotAI::PetHoldsMobForTank(Player* bot, Unit* mob)
     Creature* creature = mob->ToCreature();
     in.mobIsBoss = creature &&
         (creature->isWorldBoss() || ai::DungeonPlanSnapshot()->IsBossEntry(creature->GetMapId(), creature->GetEntry()));
+    in.mobIsElite = creature && creature->IsElite();
+    in.inRaidInstance = creature && creature->GetMap() && creature->GetMap()->IsRaid();
+    in.takeRaidElites = sPlayerbotAIConfig.tankTakesRaidElitesFromPet;
     if (PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot))
+    {
         in.planLeavesMobToPet = TankIgnoresTarget(botAi, bot, mob);
+        ObjectGuid const pet = victim->GetGUID();
+        auto& recovering = botAi->recoveringPets;
+        in.wasRecovering = recovering.count(pet) != 0;
+        if (PetNeedsRescue(in))
+            recovering.insert(pet);
+        else if (in.wasRecovering)
+            recovering.erase(pet);
+    }
     return PetHoldStandsTankDown(in);
 }
 

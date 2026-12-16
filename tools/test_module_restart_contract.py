@@ -5,6 +5,10 @@ world. An absent enable key reaches it as an absent key. The SQL reader runs aga
 SQL connection or service manager is required.
 """
 import hashlib
+import io
+import os
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -15,6 +19,39 @@ import module_update_preflight as preflight  # noqa: E402
 
 
 probe = preflight.plan
+
+
+class PreflightCli(unittest.TestCase):
+    def test_running_requires_source_even_with_empty_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(preflight, "connect") as connect:
+            for extra in ([], ["--source-dir", ""], ["--sql-dir", tmp]):
+                with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as exit_code:
+                    preflight.main(["--world", "running"] + extra)
+                self.assertEqual(exit_code.exception.code, 2)
+                self.assertIn("--source-dir", err.getvalue())
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(preflight.main(["--world", "stopped"]), 0)
+            connect.assert_not_called()
+
+    def test_password_sources_and_warning(self):
+        base = ["--world", "running", "--source-dir", "/src"]
+        with patch.dict(os.environ, UPDATE_PREFLIGHT_DB_PASS="env_marker"), \
+                patch("getpass.getpass", return_value="prompt_marker") as prompt:
+            for extra, expected in (([], "env_marker"), (["--ask-pass"], "prompt_marker"),
+                                    (["--db-pass=cli_marker"], "cli_marker")):
+                with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()) as out:
+                    args = preflight.parse_args(base + extra)
+                self.assertTrue(args.db_pass == expected)
+                self.assertEqual("process" in err.getvalue(), expected == "cli_marker")
+                self.assertNotIn("_marker", err.getvalue() + out.getvalue())
+            prompt.assert_called_once()
+
+    def test_prompt_refuses_echo(self):
+        import getpass
+        with patch("getpass.getpass", side_effect=getpass.GetPassWarning), redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as exit_code:
+                preflight.parse_args(["--world", "running", "--source-dir", "/src", "--ask-pass"])
+            self.assertEqual(exit_code.exception.code, 2)
 
 
 class ModuleRestartContract(unittest.TestCase):
@@ -70,7 +107,7 @@ def sha1(data):
 DEFAULTS = dict(preflight.UPDATER_DEFAULTS)
 
 
-def module_file(name, data, folder="/src/sql/tortoisebots/world"):
+def module_file(name, data, folder="tortoisebots/world"):
     return (folder + "/" + name, name, data)
 
 
@@ -136,7 +173,7 @@ class SqlStateReader(unittest.TestCase):
         self.assertEqual(self.read(updates, settings=off), ("clean", []))
 
     def test_custom_folder_rules(self):
-        folder = "/src/sql/custom/world"
+        folder = "custom/world"
         files = [module_file("2026_01_01_00_world_baseline_x.sql", self.A, folder),
                  module_file("2026_01_02_00_b.sql", self.B, folder), module_file("2026_01_03_00_c.sql", self.C, folder)]
         updates = [("2026_01_01_00_world_baseline_x.sql", sha1(b"old")), ("2026_01_02_00_b.sql", sha1(self.B)),
@@ -146,6 +183,20 @@ class SqlStateReader(unittest.TestCase):
         self.assertEqual(self.read(updates, files=files)[1],
                          ["2026_01_02_00_b.sql (changed since it was applied)",
                           "2026_01_03_00_c.sql (runs again because an earlier custom file runs again)"])
+
+    def test_custom_outside_sql_root_or_nested_in_module_is_ordinary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "sql", "custom", "checkout")
+            module = source / "sql/tortoisebots/world"
+            name = "2026_01_01_00_world_baseline_x.sql"
+            for subdir in ("", "custom"):
+                folder = module / subdir
+                folder.mkdir(parents=True)
+                file = folder / name
+                file.write_bytes(self.A)
+                self.assertEqual(self.read([(name, sha1(b"old"))], source_dir=source),
+                                 ("pending", [name + " (changed since it was applied)"]))
+                file.unlink()
 
     def test_no_include_row_is_unknown(self):
         state, detail = self.read([], include=["$/sql/updates/world", "$/sql/tortoisebots/characters"])

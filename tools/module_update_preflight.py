@@ -10,8 +10,8 @@ in each database and the updater's own rules, then says whether a restart is saf
   * world running, the updater would run a module file, or the state cannot be read: refused. The message names the
     files or the database that could not be read. Stop the world for an offline update instead, or apply them first.
 
-The files checked are <source-dir>/sql/tortoisebots/<database> when --source-dir names the worldserver's
-SourceDirectory (the copy the updater really reads), else the module checkout's forever/sql/<database>.
+The files checked are <source-dir>/sql/tortoisebots/<database> under the worldserver's
+SourceDirectory. A running world requires --source-dir to check the installed copy.
 --worldserver-conf reads only Updates.Redundancy, Updates.AllowRehash and Updates.ArchivedRedundancy from
 worldserver.conf and worldserver.conf.d/*.conf beside it; without it the core defaults (1, 1, 0) are assumed.
 
@@ -20,20 +20,21 @@ starts or restarts a service. Exit code 0 allows the restart, 1 refuses it, 2 is
 
 Usage:
     python3 tools/module_update_preflight.py --world running [--operation update|install]
-        [--source-dir DIR] [--worldserver-conf FILE] [--sql-dir DIR]
-        [--db-host H] [--db-port N] [--db-user U] [--db-pass P] [--db-defaults FILE]
+        --source-dir DIR [--worldserver-conf FILE]
+        [--db-host H] [--db-port N] [--db-user U] [--ask-pass | --db-pass P] [--db-defaults FILE]
         [--world-db NAME] [--characters-db NAME] [--hotfixes-db NAME]
 
 Database settings also come from UPDATE_PREFLIGHT_DB_HOST, _PORT, _USER, _PASS and _DEFAULTS. Prefer a MySQL
-option file (--db-defaults, with a [client] section) to keep the password off the command line.
+option file (--db-defaults, with a [client] section) or --ask-pass to keep passwords off the command line.
 """
 import argparse
+import getpass
 import hashlib
 import os
 import sys
+import warnings
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
 DATABASES = ("world", "characters", "hotfixes")
 OPERATIONS = ("install", "update")
 UPDATER_DEFAULTS = {"Updates.Redundancy": True, "Updates.AllowRehash": True, "Updates.ArchivedRedundancy": False}
@@ -98,7 +99,7 @@ def read_updater_settings(conf):
 def updater_would_run(files, applied, file_state, settings, present):
     """[(name, reason)] for each module file the core's updater would run at the next start.
 
-    files: (path, name, bytes) in name order. applied: {name: (hash, state)} from `updates`. file_state: the
+    files: (SQL-root-relative path, name, bytes) in name order. applied: {name: (hash, state)} from `updates`. file_state: the
     include row's state, which the updater gives every file in that folder. present: every file name in every
     included folder the updater reads.
     """
@@ -108,7 +109,7 @@ def updater_would_run(files, applied, file_state, settings, present):
     run = []
     reapply_custom = False
     for path, name, data in files:
-        custom = "/custom/" in path
+        custom = Path(path).parts[0] == "custom"
         baseline = custom and "_baseline_" in name
         row = applied.get(name)
         if row and not settings["Updates.Redundancy"]:
@@ -171,7 +172,8 @@ def read_status(cursor, database, settings, source_dir=None, files=None):
         folder = resolve(module[0][0], source_dir)
         if not folder.is_dir():
             return ("unknown", ["the folder of its updates_include row is missing under --source-dir"])
-        files = local_files(folder)
+        sql_root = folder.parents[1]  # sql/tortoisebots/<database>
+        files = [(Path(path).relative_to(sql_root), name, data) for path, name, data in local_files(folder)]
         present = set()
         for path, _ in include:
             where = resolve(path, source_dir)
@@ -203,7 +205,7 @@ def connect(args, database):
     return pymysql.connect(**kw)
 
 
-def database_status(args, database, settings, files):
+def database_status(args, database, settings):
     try:
         conn = connect(args, getattr(args, database + "_db"))
     except ImportError:
@@ -213,7 +215,7 @@ def database_status(args, database, settings, files):
     try:
         cursor = conn.cursor()
         cursor.execute("SET SESSION TRANSACTION READ ONLY")
-        return read_status(cursor, database, settings, args.source_dir, files)
+        return read_status(cursor, database, settings, args.source_dir)
     except Exception as err:  # noqa: BLE001
         return ("unknown", ["cannot read the update tables (" + describe_error(err) + ")"])
     finally:
@@ -257,18 +259,33 @@ def parse_args(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--world", required=True, choices=("running", "stopped"), help="state of the worldserver now")
     ap.add_argument("--operation", default="update", choices=OPERATIONS)
-    ap.add_argument("--source-dir", default=None, help="the worldserver's SourceDirectory, as a path on this machine")
+    ap.add_argument("--source-dir", default=None, help="worldserver SourceDirectory on this machine (required for a running world)")
     ap.add_argument("--worldserver-conf", default=None, help="worldserver.conf, read for the Updates.* switches only")
-    ap.add_argument("--sql-dir", default=str(ROOT / "forever" / "sql"),
-                    help="the module's SQL folder, used without --source-dir")
     ap.add_argument("--db-host", default=env("UPDATE_PREFLIGHT_DB_HOST"), help="default: the option file, else localhost")
     ap.add_argument("--db-port", type=int, default=int(env("UPDATE_PREFLIGHT_DB_PORT", "0")) or None)
     ap.add_argument("--db-user", default=env("UPDATE_PREFLIGHT_DB_USER"))
-    ap.add_argument("--db-pass", default=env("UPDATE_PREFLIGHT_DB_PASS"))
+    password = ap.add_mutually_exclusive_group()
+    password.add_argument("--ask-pass", action="store_true", help="prompt once for the database password without echo")
+    password.add_argument("--db-pass", help="visible in process listings; prefer --db-defaults or --ask-pass")
     ap.add_argument("--db-defaults", default=env("UPDATE_PREFLIGHT_DB_DEFAULTS"), help="MySQL option file")
     for database in DATABASES:
         ap.add_argument("--" + database + "-db", default=database, help="name of the " + database + " database")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if args.world == "running" and not args.source_dir:
+        ap.error("--source-dir is required for a running world to check the installed SQL")
+    if args.db_pass is not None:
+        print("Warning: --db-pass exposes the password in process listings. Use --db-defaults or --ask-pass.",
+              file=sys.stderr)
+    elif args.ask_pass and args.world == "running":
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                args.db_pass = getpass.getpass("Database password: ")
+        except (getpass.GetPassWarning, EOFError, OSError):
+            ap.error("Cannot prompt securely. Use --db-defaults instead.")
+    else:
+        args.db_pass = env("UPDATE_PREFLIGHT_DB_PASS")
+    return args
 
 
 def main(argv=None):
@@ -283,14 +300,8 @@ def main(argv=None):
             print("Cannot read --worldserver-conf (" + type(err).__name__ + ").", file=sys.stderr)
             return 2
         for database in DATABASES:
-            files = None if args.source_dir else local_files(Path(args.sql_dir) / database)
-            if files == []:
-                statuses[database] = ("clean", [])
-            else:
-                statuses[database] = database_status(args, database, settings, files)
+            statuses[database] = database_status(args, database, settings)
         notes.append(describe_settings(settings, args.worldserver_conf))
-        if not args.source_dir:
-            notes.append("Checked the module checkout's forever/sql; --source-dir checks the copy the updater reads.")
     decision = plan(operation=args.operation, running=running, restart_required=True,
                     migrations=overall(statuses) if running else "unknown", config={})
     print("\n".join(report(args.operation, running, statuses, decision) + notes))

@@ -30,7 +30,8 @@ def check_buy_wiring(pure, source, seller, host_h, host_cpp, action):
         raise AssertionError("the scan must use IsBuyCandidate")
     if "BuyChancePasses(" not in source:
         raise AssertionError("the scan must gate on the chance roll")
-    for required in ("ah::QueryMarketByName(buyer, auctioneer, \"\", offset)",
+    for required in ("ah::QueryMarketByName(buyer, auctioneer, \"\", offset, &totalBuckets)",
+                     "NextPageOffset(offset, page.empty(), totalBuckets)",
                      "RunAction(buyer, \"ah bid\"",
                      "sPlayerbotAIConfig.ahMarketBuyer", "sPlayerbotAIConfig.ahMarketChanceBuy",
                      "sPlayerbotAIConfig.ahMarketMaxOperations", "sPlayerbotAIConfig.ahMarketBudgetUs",
@@ -50,10 +51,12 @@ def check_buy_wiring(pure, source, seller, host_h, host_cpp, action):
 
     # The page offset is the one additive change to the host seam.
     decl = "QueryMarketByName(Player* bot, Creature const* auctioneer, std::string const& nameSubstr"
-    if decl not in host_h or "uint32_t offset = 0" not in host_h:
-        raise AssertionError("TbHostAuction.h must add the offset parameter with a default")
-    if "BuildListBuckets(bucketsResult, bot, wname, 0, MAX_LEVEL, everyQuality,\n        std::nullopt, {}, 0, offset, {})" not in host_cpp:
-        raise AssertionError("TbHostAuction.cpp must pass the offset to BuildListBuckets")
+    if decl not in host_h or "uint32_t offset = 0" not in host_h or "uint32_t* outBucketTotal = nullptr" not in host_h:
+        raise AssertionError("TbHostAuction.h must add the offset and bucket-total out parameters")
+    if ("BuildListBuckets(bucketsResult, bot, wname, 0, MAX_LEVEL, everyQuality,\n        std::nullopt, {}, 0, 0, {})" not in host_cpp
+            or "std::nullopt, {}, 0, offset, {})" not in host_cpp
+            or "if (offset >= bucketTotal)" not in host_cpp):
+        raise AssertionError("TbHostAuction.cpp must probe buckets at offset 0 and never pass an offset past the total")
     if "in.isNeededMatOrExplicit = true;" not in action:
         raise AssertionError("AhBidAction must keep buying the scanned item within its ceiling")
 
