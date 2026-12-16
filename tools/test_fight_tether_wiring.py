@@ -122,6 +122,11 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("hold.spec.retreatGen = o.retreatGen;", ORDERS)
         self.assertIn("FightBackRetreatLiveFor(bot, order)", ORDERS)
         self.assertIn("RunHoldRetreatExcluded(hold.spec.keepCombatStay, hold.spec.retreatGen)", ORDERS)
+        tick = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)", "// #313 (b)")
+        self.assertLess(tick.index("SuperviseFightBackRetreatHold(bot, ai);"), tick.index("LiftRunHoldInFight(bot, ai);"))
+        sup = body(ORDERS, "void SuperviseFightBackRetreatHold(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("run::SuperviseRetreatHold(", sup)
+        self.assertIn("ai->LiftRunHold(true);", sup)
 
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")

@@ -1217,6 +1217,56 @@ void RememberLeadStand(Player* bot)
     RememberRunHold(bot, order);
 }
 
+bool FightBackRetreatLiveFor(Player* bot, uint32 runId, size_t step, uint32 gen)
+{
+    run::RunRec* const rec = bot ? RunOf(bot) : nullptr;
+    if (!rec || rec->stopped || rec->run.state == DungeonRun::State::Done ||
+        rec->leader == bot->GetGUID() || rec->runId != runId)
+        return false;
+    return DungeonRun::StandFightBackRetreatLive(rec->run, step, gen);
+}
+
+void SuperviseFightBackRetreatHold(Player* bot, PlayerbotAI* ai)
+{
+    if (!bot || !ai || !bot->IsAlive() || bot->IsBeingTeleported())
+        return;
+    auto const found = RunHolds().find(bot->GetGUID());
+    if (found == RunHolds().end() || found->second.lifted)
+        return;
+    LiftedRunHold& hold = found->second;
+    bool const isRetreat = run::RunHoldRetreatExcluded(hold.spec.keepCombatStay, hold.spec.retreatGen);
+    if (!isRetreat)
+        return;
+    run::RunRec* const runRec = RunOf(bot);
+    bool const runLive = runRec && !run::Ended(*runRec) && !runRec->stopped &&
+        runRec->run.state != DungeonRun::State::Done;
+    bool const retreatLive = runLive && runRec->leader != bot->GetGUID() &&
+        runRec->runId == hold.spec.retreatRunId &&
+        DungeonRun::StandFightBackRetreatLive(runRec->run, hold.spec.retreatStep, hold.spec.retreatGen);
+    switch (run::SuperviseRetreatHold(true, hold.lifted, isRetreat, retreatLive, ai->RunHoldActive(), runLive,
+        bot->IsInCombat()))
+    {
+        case run::RetreatHoldFate::Ignore:
+            return;
+        case run::RetreatHoldFate::DropRecord:
+            RunHolds().erase(found);
+            return;
+        case run::RetreatHoldFate::ReleaseNow:
+            RunHolds().erase(found);
+            ai->LiftRunHold(true);
+            sLog.outString("TortoiseBots: %s's fight-back retreat hold is released (its pull ended)",
+                bot->GetName().c_str());
+            return;
+        case run::RetreatHoldFate::DeferToCombatEnd:
+            hold.lifted = true;
+            ai->LiftRunHold(false);
+            hold.epoch = ai->MovementEpoch();
+            sLog.outString("TortoiseBots: %s's fight-back retreat hold is lifted in combat (its pull ended)",
+                bot->GetName().c_str());
+            return;
+    }
+}
+
 // #846: the run's own hold never roots a bot in a fight. While the bot fights a mob on a party member the hold is lifted -
 // the tank has to move and taunt - and the run puts its hold back once the bot is out of the fight. A `stay` a player gave
 // the bot was never marked, so it is not lifted here.
@@ -1502,11 +1552,7 @@ bool StandHoldWalkLiveFor(Player* bot, Order const& o)
 // step, and the pull generation the order carried is still live.
 bool FightBackRetreatLiveFor(Player* bot, Order const& o)
 {
-    run::RunRec* const rec = bot ? RunOf(bot) : nullptr;
-    if (!rec || rec->stopped || rec->run.state == DungeonRun::State::Done ||
-        rec->leader == bot->GetGUID() || rec->runId != o.retreatRunId)
-        return false;
-    return DungeonRun::StandFightBackRetreatLive(rec->run, o.retreatStep, o.retreatGen);
+    return FightBackRetreatLiveFor(bot, o.retreatRunId, o.retreatStep, o.retreatGen);
 }
 
 // The bot's current motion in the policy's terms: a straggler hold stops a follow walk and the formation slot walk the follow strategy sent (the station's
@@ -2471,6 +2517,7 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // #846: a run-issued hold never roots a bot in a fight. The moment the bot fights a mob on a party member it is
     // lifted (the tank has to move and taunt); out of the fight the run's own order goes back, or is dropped when the run
     // no longer wants it.
+    SuperviseFightBackRetreatHold(bot, ai);
     LiftRunHoldInFight(bot, ai);
     RetryLiftedLeadEngagement(bot, ai);
     ResumeLiftedRunHold(bot, ai);

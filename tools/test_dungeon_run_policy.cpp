@@ -61903,6 +61903,39 @@ static void TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry()
     CHECK(StandFightBackRetreatToken(r) == 0);
 }
 
+// An executed fight-back retreat installs `stay` on a member out of combat; when an emergency release fires while that
+// member remains out of combat (including inside the 30-yard tether at the 22.8-yard split), the pull token expires
+// and retreat-hold supervision releases the owned stay and restores default movement immediately unless taken over.
+static void TestStandPullFightBackEmergencyReleaseReleasesOutOfCombatMemberHold()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    Facts f = DmnEdgeFacts();
+    f.members = {DmnMember("Tanky", kDmnTX, kDmnTY), DmnMember("Prist", kDmnTX - 2.0f, kDmnTY)};
+    CHECK(Tick(r, f) == "pullback 9");
+    std::uint32_t const token = StandFightBackRetreatToken(r);
+    CHECK(token != 0);
+    CHECK(Tick(r, f) == "walk Prist 393.3 324.0 8.2" + FightRange(plan));
+    CHECK(StandFightBackRetreatLive(r, r.step, token));
+    CHECK(TortoiseBots::run::SuperviseRetreatHold(true, false, true, true, true, true, false) ==
+        TortoiseBots::run::RetreatHoldFate::Ignore);
+
+    // Tank moves 22.8 yd off the fight point and suffers an emergency release while Prist remains out of combat.
+    Facts emergency = DmnEdgeFightFacts(kDmnS2bX + 2.1f, kDmnS2bY - 22.7f);
+    emergency.members[0].healthPct = 49;
+    emergency.members[1] = DmnMember("Prist", kDmnS2bX, kDmnS2bY);
+    emergency.members[1].healer = true;
+    emergency.members[1].inCombat = false;
+    CHECK(Tick(r, emergency).empty());
+    CHECK(r.standHoldReleased && r.standHoldEmergency);
+    CHECK(!StandFightBackRetreatLive(r, r.step, token));
+    CHECK(StandFightBackRetreatToken(r) == 0);
+    CHECK(TortoiseBots::run::SuperviseRetreatHold(true, false, true, false, true, true, false) ==
+        TortoiseBots::run::RetreatHoldFate::ReleaseNow);
+    CHECK(TortoiseBots::run::SuperviseRetreatHold(true, false, true, false, false, true, false) ==
+        TortoiseBots::run::RetreatHoldFate::DropRecord);
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -88370,6 +88403,7 @@ int main()
     TestStandPullFightBackReturnHoldsForPatrolAtFiringStand();
     TestStandPullFightBackRecoveryReplayStopsAtFightPoint();
     TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry();
+    TestStandPullFightBackEmergencyReleaseReleasesOutOfCombatMemberHold();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();
