@@ -241,10 +241,11 @@ namespace ai
         return pct;
     }
 
-    // Whether the bot's own AI yields this update: the key is on, a creature charmed it, and a player did not.
-    inline bool CreatureCharmYields(bool keyOn, bool hasCharmer, bool charmerIsPlayer)
+    // Whether the bot's own AI yields this update: a creature charmed it (with the key on, or any registered
+    // damage-break charm regardless of the key) and a player did not.
+    inline bool CreatureCharmYields(bool keyOn, bool hasCharmer, bool charmerIsPlayer, bool damageBreakCharm = false)
     {
-        return keyOn && hasCharmer && !charmerIsPlayer;
+        return (keyOn || damageBreakCharm) && hasCharmer && !charmerIsPlayer;
     }
 
     // Whether a group member held by a creature's damage-break charm may be attacked now: the charm is on the table
@@ -601,7 +602,7 @@ namespace ai
         std::uint32_t expectedAttackers = 1u, std::uint32_t pendingDamagePct = 0u)
     {
         if (!harmful)
-            return false;
+            return CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct);
         if (CharmedAllyOffLimitsWithBreak(keyOn, sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct,
                 healthPct, damageDealer, soleAttacker, recoveryAllowed, expectedAttackers, pendingDamagePct))
             return true;

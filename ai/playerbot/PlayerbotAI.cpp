@@ -17,6 +17,7 @@
 #include "host/TbBackpackSlots.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbSpellHelpers.h"
+#include "host/TbSpellTargetingPure.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbGridHelpers.h"
 #include "playerbot/policy/combat/CombatIdlePolicy.h"
@@ -1119,6 +1120,18 @@ static bool ReactionCastIsHeal(SpellInfo const* entry)
 
 bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned)
 {
+    if (bot)
+    {
+        ObjectGuid const charmer = bot->GetCharmerGUID();
+        bool const damageBreakCharm = !charmer.IsEmpty() && !charmer.IsPlayer() &&
+            ai::HeldCharmBreakBelowPct([this](std::uint32_t spellId) { return bot->HasAura(spellId); }) != 0;
+        if (ai::CreatureCharmYields(sPlayerbotAIConfig.dungeonRunCharmYield, !charmer.IsEmpty(),
+                charmer.IsPlayer(), damageBreakCharm))
+        {
+            reactionEngine->Reset();
+            return false;
+        }
+    }
     bool reactionFound;
     std::unique_ptr<PerformanceMonitorOperation> pmo;
     if (sPlayerbotAIConfig.perfMonEnabled)
@@ -3033,11 +3046,15 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     if (bot->IsBeingTeleported() || !bot->IsInWorld())
         return;
 
-    // A creature that charms the bot (Hakkar's Cause Insanity 24327) is driving it: the core calls SetControlledBy and
-    // keeps this AI installed, so anything this AI decided would fight the charmer's control. Yield the whole update.
+    // A creature that charms the bot (Hakkar's Cause Insanity 24327, or Anastari's Possess 17244) is driving it:
+    // the core calls SetControlledBy and keeps this AI installed, so anything this AI decided would fight the charmer's
+    // control or heal the possessed enemy side. Yield the whole update; a damage-break charm yields key on or off.
     // A player charmer keeps the old behaviour (the core gives it a PlayerControlledAI of its own).
-    if (ai::CreatureCharmYields(sPlayerbotAIConfig.dungeonRunCharmYield, !bot->GetCharmerGUID().IsEmpty(),
-            bot->GetCharmerGUID().IsPlayer()))
+    ObjectGuid const charmer = bot->GetCharmerGUID();
+    bool const damageBreakCharm = !charmer.IsEmpty() && !charmer.IsPlayer() &&
+        ai::HeldCharmBreakBelowPct([this](std::uint32_t spellId) { return bot->HasAura(spellId); }) != 0;
+    if (ai::CreatureCharmYields(sPlayerbotAIConfig.dungeonRunCharmYield, !charmer.IsEmpty(),
+            charmer.IsPlayer(), damageBreakCharm))
         return;
 
     // Observation only (see BotDiagnostics.h): no action, value or movement is touched.
@@ -6319,9 +6336,30 @@ void PlayerbotAI::UpdateCharmedAllyPetHold()
 
 void PlayerbotAI::UpdateCharmedAllyAttackHold()
 {
-    if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || !bot->GetGroup() ||
-        !bot->GetCharmerGUID().IsEmpty())
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || !bot->GetGroup())
         return;
+
+    ObjectGuid const ownCharmer = bot->GetCharmerGUID();
+    if (!ownCharmer.IsEmpty())
+    {
+        bool const selfDamageBreak = !ownCharmer.IsPlayer() &&
+            ai::HeldCharmBreakBelowPct([this](std::uint32_t spellId) { return bot->HasAura(spellId); }) != 0;
+        if (selfDamageBreak)
+        {
+            for (CurrentSpellTypes const slot : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
+            {
+                Spell* const spell = bot->GetCurrentSpell(slot);
+                if (!spell || !spell->m_spellInfo)
+                    continue;
+                if (!TortoiseBots::spelltarget::TargetsEnemy(spell->m_spellInfo->Id, spell->m_spellInfo->IsPositive()))
+                {
+                    ai::LogCastCancel(this, "charm_hold", slot);
+                    bot->InterruptSpell(slot);
+                }
+            }
+        }
+        return;
+    }
 
     if (Unit* const victim = bot->GetVictim())
     {
@@ -6343,7 +6381,7 @@ void PlayerbotAI::UpdateCharmedAllyAttackHold()
             {
                 bool const autoAttack = slot == CURRENT_AUTOREPEAT_SPELL;
                 bool const harmful = slot == CURRENT_AUTOREPEAT_SPELL || slot == CURRENT_MELEE_SPELL ||
-                    !spell->m_spellInfo->IsPositive();
+                    TortoiseBots::spelltarget::TargetsEnemy(spell->m_spellInfo->Id, spell->m_spellInfo->IsPositive());
                 stop = AttackersValue::CharmedAllyShouldStopAttack(target, bot, autoAttack, harmful);
             }
         }

@@ -666,7 +666,7 @@ bool AttackersValue::CharmedAllyOffLimits(Unit* target, Player* player)
 
 bool AttackersValue::CharmedAllyShouldStopAttack(Unit* target, Player* player, bool autoAttack, bool harmful)
 {
-    if (!harmful || !target || !player)
+    if (!target || !player)
         return false;
     Player* ally = dynamic_cast<Player*>(target);
     if (!ally || ally == player)

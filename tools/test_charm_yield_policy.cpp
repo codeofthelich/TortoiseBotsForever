@@ -27,6 +27,10 @@ int main()
     CHECK(!CreatureCharmYields(false, true, false));
     CHECK(!CreatureCharmYields(true, false, false));
     CHECK(!CreatureCharmYields(true, false, true));
+    // A possessed healer yields both reaction and combat engines for damage-break charms even when the key is off.
+    CHECK(CreatureCharmYields(false, true, false, true));
+    CHECK(!CreatureCharmYields(false, true, true, true));
+    CHECK(!CreatureCharmYields(false, false, false, true));
 
     // An area action within 10 yd of a charmed group member stands down; a self-centred blast (Thunder Clap,
     // Consecration, Swipe, the cleave toggles) is judged from the bot, never from a point it has no target for.
@@ -346,6 +350,7 @@ int main()
     CHECK(stopOngoing(false, 25u, 29u, true, true, true));         // ... key off too
     CHECK(stopOngoing(true, 0u, 80u, true, false, true, true));    // Hakkar (key on): ongoing auto/repeat stops
     CHECK(!stopOngoing(true, 0u, 80u, false, false, false, false)); // Hakkar (key on): ongoing heal is not stopped
+    CHECK(stopOngoing(false, 25u, 80u, false, false, false, false)); // Possess (key off): ongoing heal/buff stops
     CHECK(!stopOngoing(false, 0u, 80u, true, false, true, true));  // Hakkar (key off): unchanged
     CHECK(!CharmedAllyStopOngoingAttack(true, false, true, false, 25u, 20u, true, false, true, true)); // non-group
     CHECK(!CharmedAllyStopOngoingAttack(true, true, false, false, 25u, 20u, true, false, true, true)); // uncharmed
