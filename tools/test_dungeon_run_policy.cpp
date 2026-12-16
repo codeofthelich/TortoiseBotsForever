@@ -61524,6 +61524,153 @@ static void TestStandPullFightBackReturnHoldsForPatrolAtFiringStand()
     }
 }
 
+// Complete walk-back recovery with teleport rescue disabled on a rest-move-pull fight-back layout:
+// replay stops at the coordinate-bearing rest fight point instead of walking through the firing stand, requires arrival
+// on the fight-point side (not within 8 yd on the firing stand's side), and retains a fresh live hostile check on the
+// firing stand before walking onto it.
+static void TestStandPullFightBackRecoveryReplayStopsAtFightPoint()
+{
+    DungeonPlan plan;
+    plan.killFirst = {20134821};
+    PlanStep entryMove = Step(PlanStepKind::Move, kDmnS2bX, kDmnS2bY + 30.0f, kDmnS2bZ);
+    entryMove.leg = 0;
+    PlanStep rest = Step(PlanStepKind::Rest, kDmnS2bX, kDmnS2bY, kDmnS2bZ);
+    rest.flags = ai::kPlanFlagRestFull;
+    rest.leg = 0;
+    PlanStep stand = Step(PlanStepKind::Move, kDmnTX, kDmnTY, kDmnTZ);
+    stand.leg = 0;
+    PlanStep pull = PullStep(kDmnTX + 3.0f, {20134821},
+        ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    pull.leg = 0;
+    pull.radius = 10.0f;
+    plan.steps = {entryMove, rest, stand, pull};
+
+    std::string const range = " range " + StayRangeText(StandFightBackArriveYd(plan.steps[2], plan.steps[1]));
+    auto makeFacts = [&](float lx, float ly, float lz)
+    {
+        Facts f = DmnEdgeFacts();
+        f.leadX = lx;
+        f.leadY = ly;
+        f.leadZ = lz;
+        f.walkBackRescue = false;
+        f.resumeLiveGate = false;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        f.members = {DmnMember("Tanky", lx, ly), DmnMember("Prist", lx - 1.0f, ly)};
+        f.members[0].z = lz;
+        f.members[1].z = lz;
+        return f;
+    };
+
+    // Case 1: full walk-back recovery from entrance (with checkpoint at the firing stand) stops at the rest fight
+    // point, refuses to settle on the firing stand's side, and checks the firing stand live before moving onto it.
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2; // party had reached the firing stand before wiping
+    r.routeKnown = true;
+    CHECK(WipeReturnStandRowIdx(r) == 1);
+    CHECK(ReturnStandWalkPoint(r) == 1);
+    CHECK(WalkBackPoint(r) == 1);
+    CHECK(WalkBackEnd(r) == 2);
+
+    Facts fight = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Prist", "Mage", "Rogue"};
+    dead.members = {DmnMember("Tanky", kDmnTX, kDmnTY), DmnMember("Hunter", kDmnTX - 1.0f, kDmnTY)};
+    CHECK(Tick(r, dead).empty());
+    CHECK(Tick(r, dead) == "revive party");
+
+    // Revived at the entrance move step: StartWalkBack targets step 2 (the rest fight point), never the firing stand.
+    Facts up = makeFacts(kDmnS2bX, kDmnS2bY + 30.0f, kDmnS2bZ);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.standArrivalOwed && r.standFightBackStandStep == 3);
+    CHECK(r.rescueScanWanted && r.rescueScanX == kDmnS2bX);
+
+    // Clear read at the fight point: WalkBack walks to S2b with the fight-back stay range.
+    Facts clearS2b = up;
+    clearS2b.rescueRead = true;
+    clearS2b.rescueReadX = kDmnS2bX;
+    clearS2b.rescueReadY = kDmnS2bY;
+    clearS2b.rescueReadZ = kDmnS2bZ;
+    clearS2b.rescueReach.clear();
+    CHECK(Tick(r, clearS2b) == "move 393.3 324.0 8.2" + range);
+    CHECK(r.walkBack && r.walkBackIdx == 1);
+
+    // A position within 8 yd (and even 2.7 yd) of S2b on the firing stand's side does NOT count as arrived.
+    float const midStandSideX = 393.31f, midStandSideY = 321.5f, midStandSideZ = 9.2f;
+    CHECK(StandFightBackAtStand(midStandSideX, midStandSideY, midStandSideZ, plan.steps[2], plan.steps[1]));
+    CHECK(ai::PlanDistance(midStandSideX, midStandSideY, midStandSideZ, kDmnS2bX, kDmnS2bY, kDmnS2bZ) < kArriveYd);
+    CHECK(!StandReturnArrived(r, plan.steps[1], midStandSideX, midStandSideY, midStandSideZ, kHoldReturnYd));
+    CHECK(!StandReturnArrived(r, plan.steps[1], kDmnTX, kDmnTY, kDmnTZ, kHoldReturnYd));
+    Facts onStandSide = makeFacts(midStandSideX, midStandSideY, midStandSideZ);
+    Tick(r, onStandSide);
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.standArrivalOwed);
+
+    // Arriving on the fight-point side completes WalkBack at S2b without walking onto the firing stand.
+    Facts atS2b = makeFacts(kDmnS2bX, kDmnS2bY, kDmnS2bZ);
+    CHECK(Tick(r, atS2b).empty());
+    CHECK(r.walkBackIdx == 2);
+    CHECK(Tick(r, atS2b).empty());
+    CHECK(!r.walkBack);
+
+    // Next tick: arrival clears standArrivalOwed, and before moving onto the firing stand a fresh live read is asked.
+    atS2b.units[0].losLead = false;
+    atS2b.units[0].patrols = true;
+    CHECK(Tick(r, atS2b).empty());
+    CHECK(!r.standArrivalOwed);
+    CHECK(r.rescueScanWanted && r.rescueScanX == kDmnTX);
+
+    // Branch A: a live hostile holding the firing stand pauses the run without moving onto the stand.
+    Run held = r;
+    Facts heldStand = atS2b;
+    heldStand.rescueRead = true;
+    heldStand.rescueReadX = kDmnTX;
+    heldStand.rescueReadY = kDmnTY;
+    heldStand.rescueReadZ = kDmnTZ;
+    StandPackReach blocker;
+    blocker.entry = 11368;
+    blocker.guid = 20;
+    blocker.x = kDmnTX;
+    blocker.y = kDmnTY;
+    blocker.z = kDmnTZ;
+    blocker.reachYd = 18.0f;
+    heldStand.rescueReach = {blocker};
+    CHECK(Tick(held, heldStand).empty());
+    CHECK(held.state == State::Paused);
+    CHECK(Has(held.note, "firing stand of step 3"));
+
+    // Branch B: once the firing stand reads clear, the tank walks onto it and pulls.
+    Facts clearStand = atS2b;
+    clearStand.rescueRead = true;
+    clearStand.rescueReadX = kDmnTX;
+    clearStand.rescueReadY = kDmnTY;
+    clearStand.rescueReadZ = kDmnTZ;
+    clearStand.rescueReach.clear();
+    CHECK(Tick(r, clearStand) == "move 393.3 320.0 9.9" + range);
+    CHECK(r.standFightBackStandStep == static_cast<std::size_t>(-1));
+    Facts atT = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    CHECK(Tick(r, atT) == "pullback 9");
+
+    // Case 2: StandArrivalGate also rejects arrival on the firing stand's side and sends WithStayRange to S2b.
+    Run arriveCheck = Start(&plan, 3);
+    arriveCheck.standArrivalOwed = true;
+    Facts onT = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    onT.rescueRead = true;
+    onT.rescueReadX = kDmnS2bX;
+    onT.rescueReadY = kDmnS2bY;
+    onT.rescueReadZ = kDmnS2bZ;
+    CHECK(StandArrivalPending(arriveCheck, onT));
+    CHECK(Tick(arriveCheck, onT) == "move 393.3 324.0 8.2" + range);
+    CHECK(arriveCheck.standArrivalOwed);
+    Facts backAtS2b = makeFacts(kDmnS2bX, kDmnS2bY, kDmnS2bZ);
+    CHECK(!StandArrivalPending(arriveCheck, backAtS2b));
+    CHECK(Tick(arriveCheck, backAtS2b) == "move 393.3 320.0 9.9" + range);
+    CHECK(!arriveCheck.standArrivalOwed);
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -87700,6 +87847,7 @@ int main()
     TestStandPullFightBackTankAtRingInterceptIsHome();
     TestStandPullFightBackHealerFollowsAfterReleasedReturn();
     TestStandPullFightBackReturnHoldsForPatrolAtFiringStand();
+    TestStandPullFightBackRecoveryReplayStopsAtFightPoint();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();
