@@ -154,6 +154,21 @@ class DuelPercentShare(unittest.TestCase):
         self.assertIn("duelPercent > 0", body)
         self.assertIn("duelPercent >= 100 || rollPercent < duelPercent", body)
 
+    def test_initiation_keeps_the_open_order_guard(self):
+        text = read(ERRANDS)
+        duel = text[text.index("void TickBotDuel"):text.index("void TickDuelResponse")]
+        self.assertIn("tbhost::guild_orders::HasOpenOrder(bot->GetGUID().GetCounter())", duel)
+
+    def test_a_guild_order_cancel_keeps_the_duel_roll(self):
+        text = read(ERRANDS)
+        start = text.index("void CancelBotCapitalErrands")
+        cancel = text[start:text.index("\n}\n", start)]
+        self.assertIn("itr->second.duelRoll = duelRoll;", cancel)
+        self.assertIn("itr->second.duelRollSet = duelRollSet;", cancel)
+        self.assertIn("States().erase(botGuid)", text[text.index("void ClearBotCapitalErrands"):text.index("void CancelBotCapitalErrands")])
+        self.assertIn("void CancelBotCapitalErrands(ObjectGuid const& botGuid);", read(ERRANDS_H))
+        self.assertIn("tbhost::errands::CancelBotCapitalErrands(guid);", read(MGR))
+
 
 class SameGroupDoesNotDuel(unittest.TestCase):
     """#932: a bot-led `.tb party` has no real player, so #797's gate alone let its bots duel; the same group now never duels."""
