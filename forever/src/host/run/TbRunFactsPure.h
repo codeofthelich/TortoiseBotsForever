@@ -1955,6 +1955,7 @@ struct EngagedObs
     std::uint32_t entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float distLead = 0.0f;
+    bool hostile = true;
     bool attackable = true;
     bool evading = false;
     bool cannotReach = false;       // Creature::CanNotReachTarget() (UnitFact::cannotReach)
@@ -1989,6 +1990,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.x = e.x;
     u.y = e.y;
     u.z = e.z;
+    u.hostile = e.hostile;
     u.engaged = true;
     u.attackable = e.attackable;
     u.evading = e.evading;

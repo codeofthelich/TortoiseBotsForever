@@ -1463,6 +1463,7 @@ void AddCharmedAlly(Ctx& c, Player* ally, std::unordered_set<ObjectGuid>& seen, 
     fx::EngagedObs e;
     e.handle = c.H(ally->GetGUID());
     e.entry = 0;
+    e.hostile = false;
     e.x = ally->GetPositionX();
     e.y = ally->GetPositionY();
     e.z = ally->GetPositionZ();

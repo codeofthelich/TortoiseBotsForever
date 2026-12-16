@@ -63169,6 +63169,38 @@ static void TestPossessedMemberHpLossHoldsTheFightCeiling()
     CHECK(UnitDropName(hostile) == "entry 7897");
 }
 
+// A possessed party member is never picked as a hostile boss-add focus target (PickPackFocus), even when it casts
+// mana spells, stands beside the lead bot, and the boss is immune.
+static void TestPossessedMemberExcludedFromFocusOrders()
+{
+    DungeonPlan plan;
+    plan.steps = {BossStep(10, 10436)};
+    Run r = Start(&plan);
+    UnitFact boss = Unit(0xF13000F27800A001ull, 10436, 10);
+    boss.attackable = false;
+    boss.engaged = true;
+    boss.health = 1000;
+    boss.maxHealth = 1000;
+    UnitFact possessed = Unit(0x9001, 0, 5);
+    possessed.hostile = false;
+    possessed.attackable = true;
+    possessed.engaged = true;
+    possessed.caster = true;
+    possessed.health = 800;
+    possessed.maxHealth = 1000;
+    possessed.charmedByEntry = 10436;
+    possessed.charmedAllyName = "Gamag";
+    Facts f = FightFacts({boss, possessed});
+    CHECK(PickPackFocus(r, f) == nullptr);
+    // Even if a test or caller left hostile = true, charmedAllyName still keeps the member out of focus selection.
+    f.engagedUnits[1].hostile = true;
+    CHECK(PickPackFocus(r, f) == nullptr);
+    std::vector<Order> const orders = Tick(r, f);
+    CHECK(r.focusGuid == 0);
+    for (Order const& o : orders)
+        CHECK(o.target != possessed.guid);
+}
+
 static void TestPlanBossOnAMoveStepGetsTheBossCeiling()
 {
     DungeonPlan plan;
@@ -86833,6 +86865,7 @@ int main()
     TestSlowSteadyBossFightNeverPausesBeforeTheHardCap();
     TestFightWithNoHpLossPastTheCeilingPauses();
     TestPossessedMemberHpLossHoldsTheFightCeiling();
+    TestPossessedMemberExcludedFromFocusOrders();
     TestPlanBossOnAMoveStepGetsTheBossCeiling();
     TestRaidBossFightSurvivesItsDeaths();
     TestBossFightDeathsPauseOutsideARaid();

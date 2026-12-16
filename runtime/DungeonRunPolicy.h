@@ -18640,7 +18640,7 @@ inline const UnitFact* EngagedHostile(const Facts& f, std::uint64_t guid)
     if (!guid)
         return nullptr;
     for (const UnitFact& u : f.engagedUnits)
-        if (u.guid == guid && u.hostile)
+        if (u.guid == guid && u.hostile && u.charmedAllyName.empty())
             return &u;
     return nullptr;
 }
@@ -18702,7 +18702,7 @@ inline const UnitFact* PlayerSkullFocus(const Run& r, const Facts& f)
     auto const find = [skull](const std::vector<UnitFact>& units) -> const UnitFact*
     {
         for (const UnitFact& u : units)
-            if (u.guid == skull && u.hostile)
+            if (u.guid == skull && u.hostile && u.charmedAllyName.empty())
                 return &u;
         return nullptr;
     };
@@ -18822,7 +18822,8 @@ inline const UnitFact* PickPackFocus(const Run& r, const Facts& f)
     int heldClass = 2;
     for (const UnitFact& u : f.engagedUnits)
     {
-        if (!u.hostile || !u.attackable || u.evading || !u.engaged || u.polymorphed || r.ccSent.count(u.guid))
+        if (!u.hostile || !u.charmedAllyName.empty() || !u.attackable || u.evading || !u.engaged || u.polymorphed ||
+            r.ccSent.count(u.guid))
             continue;
         // A boss step's fallback is for its adds: the boss itself and the units its own rows name keep their rule.
         if (boss && (IsStepBoss(*s, u) || (r.plan && r.plan->KillFirstRank(u.entry) >= 0) ||
