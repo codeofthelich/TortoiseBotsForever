@@ -3,6 +3,7 @@
 // ONE path for every order the run leader emits: parse (TbRunOrdersPure.h) -> read the party -> judge with the facts of the core -> pre-flight every bot's
 // queue (h3::PreflightOrder, TbOrders.cpp) -> queue (h3::QueueOrder) -> answer. Nothing is queued unless the whole order passed, so a refusal changes no bot.
 #include "host/TbCoreGlue.h"
+#include "host/TbPerfGuard.h"
 #include "host/run/TbRunOrders.h"
 #include "host/run/TbRunLiquid.h"
 
@@ -325,9 +326,15 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         // itself would find the route (a run's first point in a cave pool 200 yd from the entrance paused at "unreachable").
         WorldPosition const startPos(mover->GetMapId(), ox, oy, oz);
         WorldPosition const goalPos(mover->GetMapId(), point.x, point.y, point.z);
-        startPos.loadMapAndVMaps(goalPos, mover->GetInstanceId());
+        {
+            perfguard::ScopedWork perfLoadTiles("pass", "run", "load-tiles");
+            startPos.loadMapAndVMaps(goalPos, mover->GetInstanceId());
+        }
         PathGenerator path(mover);
-        PathCalculateCompat(path, G3D::Vector3(ox, oy, oz), G3D::Vector3(point.x, point.y, point.z), false);
+        {
+            perfguard::ScopedWork perfCalcPath("pass", "run", "calc-path");
+            PathCalculateCompat(path, G3D::Vector3(ox, oy, oz), G3D::Vector3(point.x, point.y, point.z), false);
+        }
         check.facts.pathType = PathTypeCompat(path);
         G3D::Vector3 const end = PathActualEndCompat(path);
         check.facts.endOffset = std::sqrt((end.x - point.x) * (end.x - point.x) + (end.y - point.y) * (end.y - point.y) + (end.z - point.z) * (end.z - point.z));
@@ -1574,6 +1581,10 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         case od::Verb::Gossip:
             return ctx.runRec ? tasks::BeginGossip(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
                               : Refuse("unsupported", "The order `gossip` is not carried out by `.tb cmd` (the run's own gossip steps are).");
+        case od::Verb::Buy:
+        case od::Verb::Quest:
+            return ctx.runRec ? tasks::Begin(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
+                              : Refuse("unsupported", "The order `" + p.word + "` is not carried out by `.tb cmd` (the run's own quest steps are).");
         case od::Verb::Ritual:
             return ctx.runRec ? tasks::BeginRitual(*ctx.runRec, party.lead, party.bots, p.ritual, nowMs)
                               : Refuse("unsupported", "ritual is a run-owned group task.");
@@ -1595,6 +1606,7 @@ OrderAnswer Issue(Party const& party, std::string const& order, uint32 nowMs, bo
 
 OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather, uint32 losSerial)
 {
+    perfguard::ScopedWork perfIssue("pass", "run", "issue");
     Party party;
     party.leader = rec.leader;
     party.owner = rec.leader;

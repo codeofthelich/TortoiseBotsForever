@@ -534,6 +534,11 @@ public:
     void ReInitCurrentEngine();
     void Reset(bool full = false);
     static bool IsTank(Player* player, bool inGroup = true);
+    // Whether `victim` is the party's pet: a real pet (UNIT_MASK_PET, never a guardian) owned by the bot, its master,
+    // or a group member (PetHoldPolicy.h IsFriendlyPet).
+    static bool IsFriendlyPetHold(Player* bot, Unit* victim);
+    // Update the pet's recovery state and return whether the tank should leave this mob to the pet.
+    static bool UpdatePetHoldForTank(Player* bot, Unit* mob);
     static bool HasExplicitNonTankRole(Player* player);
     static bool IsHeal(Player* player, bool inGroup = true);
     // This bot's white-damage stop on a boss whose `threat_successor` row carries `strict`
@@ -873,8 +878,9 @@ public:
     bool IsPetAbandoned() const { return m_petAbandoned; }
     void SetPetAbandoned(bool abandoned) { m_petAbandoned = abandoned; }
 
-    // A live group member near this bot is fighting something. Member flags
-    // only, no grid scan, so it is cheap enough for the per-tick resting wake.
+    // A live group member near this bot is fighting something, or a member's
+    // pet/guardian is. Group state only, no grid scan, so it is cheap enough
+    // for the per-tick resting wake.
     bool IsGroupMemberNearInCombat();
 
     // Cache master's GUID alongside the raw pointer so we can revalidate
@@ -1265,6 +1271,7 @@ public:
 private:
     std::vector<FollowTrailPoint> leadTrail;
     OwnerStepsState ownerSteps;
+    std::set<ObjectGuid> recoveringPets;
 
 protected:
 	Player* bot;
@@ -1399,6 +1406,7 @@ protected:
     // out of combat and nothing fighting the bot; 0 = not timing (see
     // StaleCombatFlagDropDue). DoNextAction ends the flag past the window.
     uint32 staleCombatSinceMs_ = 0;
+    uint32 unfightableCombatSinceMs_ = 0;   // UnfightableCombatDropDue (CombatIdlePolicy.h)
     void UpdateSelfDefenceProbe();
     bool deathHandled_ = false; // this death was logged and counted; cleared when the bot is seen alive again
     ai::PullJoinWindow pullWindow_; // see StartPullWindow

@@ -152,7 +152,12 @@ class QueuePrerequisiteMergeTest(unittest.TestCase):
         engine = ENGINE_CPP.read_text()
         walk = function_body(engine, "bool Engine::DoNextAction(")
         self.assertIn("bool skipPrerequisites = basket->isSkipPrerequisites();", walk)
+        # The prerequisites are pushed at relevance + 0.02 with the entry's event; pushWithLoan only wraps the push to
+        # hand a lent entry's one-tick loan on.
+        self.assertIn("NextAction** prerequisites = actionNode->getPrerequisites();", walk)
         self.assertIn('MultiplyAndPush(prerequisites, relevance + 0.02, false, event, "prereq")', walk)
+        self.assertLess(walk.index("pushWithLoan(static_cast<float>(relevance + 0.02)"),
+                        walk.index('MultiplyAndPush(prerequisites, relevance + 0.02, false, event, "prereq")'))
         self.assertIn("PushAgain(actionNode, relevance + 0.01, event);", walk)
         # The prerequisite runs before the possibility check, and a tick ends
         # on the first executed action.

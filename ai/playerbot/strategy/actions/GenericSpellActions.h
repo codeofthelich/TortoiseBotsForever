@@ -5,6 +5,7 @@
 #include "playerbot/HealerManaPolicy.h"
 #include "playerbot/policy/heal/HealDownrankPolicy.h"
 #include "playerbot/strategy/values/CcMarkHoldPolicy.h"
+#include "playerbot/strategy/values/PartyMemberWithoutAuraValue.h"
 #include "host/TbUnitFacts.h"
 
 namespace ai
@@ -545,7 +546,7 @@ namespace ai
         virtual void ClaimBuffCast(Unit* target) override;
         // Must match GreaterBuffOnPartyTrigger::GetTargetValue(): the member has
         // to lack the lower single-target buff as well (issue #378).
-        virtual std::string GetTargetQualifier() override { return GetSpellName() + (lowerSpell.empty() ? "" : "," + lowerSpell) + "-" + (ignoreTanks ? "1" : "0"); }
+        virtual std::string GetTargetQualifier() override { return PartyMemberAuraQualifier(GetSpellName() + (lowerSpell.empty() ? "" : "," + lowerSpell), ignoreTanks, true); }
 
     private:
         bool ignoreTanks;

@@ -120,6 +120,12 @@ One JSON object per line, version 1. `seq` counts ticks of the capture from 1 an
 - `end` closes the capture.
 
 `capUs` is the microseconds the tick spent encoding its two snapshots (budget 2 ms).
+The standalone codec test enforces the 2 ms average recorder tick CPU budget.
+It also checks that cached plan-pointer encoding is at least twice as fast as hashing the full
+plan, using median batched CPU timings. Snapshot encoding need not be faster
+than plan hashing: those operations process different data. `TB_RELAX_TIMING=1`
+makes timing bounds report-only on busy shared machines; correctness checks
+still run.
 
 Round-trip rules:
 

@@ -4,7 +4,7 @@ import "time"
 
 // ProtocolVersion is bumped whenever the C++ -> Go datagram layout changes in
 // a way the daemon must understand. It is carried in every datagram.
-const ProtocolVersion = 12
+const ProtocolVersion = 13
 
 // Anomaly types accepted from the game server. Anything else is rejected so
 // that Prometheus label cardinality stays bounded. STUCK is counter-only
@@ -451,6 +451,37 @@ type BotBatchPayload struct {
 	Bots         []BotSnapshot `json:"bots"`
 }
 
+// BotAppearancePayload carries the saved looks of the characters whose
+// customization choices changed (or that the sender has not reported for a
+// while), so the roster datagrams stay lean: the daemon caches these per guid
+// and joins them into the 3D frame. It is additive to the protocol: an older
+// dashboard ignores the unknown type, a newer one draws default looks until
+// the module sends one.
+type BotAppearancePayload struct {
+	V       int                   `json:"v"`
+	Session uint64                `json:"session"`
+	Seq     uint64                `json:"seq"`
+	TS      int64                 `json:"ts"`
+	Type    string                `json:"type"`
+	Bots    []CharacterAppearance `json:"bots"`
+}
+
+// CharacterAppearance is one character's look as the viewer builds it: the
+// race/gender/class ids and the saved ChrCustomization choices.
+type CharacterAppearance struct {
+	GUID           uint32                    `json:"guid"`
+	Race           uint8                     `json:"race"`
+	Gender         uint8                     `json:"gender"`
+	Class          uint8                     `json:"class"`
+	Customizations []AppearanceCustomization `json:"customizations"`
+}
+
+// AppearanceCustomization is one saved appearance option.
+type AppearanceCustomization struct {
+	OptionID uint32 `json:"optionId"`
+	ChoiceID uint32 `json:"choiceId"`
+}
+
 // ServerInfoPayload is the effective running configuration the emitter sends
 // at startup and every few minutes. Every value is a live getter result
 // (core sWorld rates, AiPlayerbot fields), never a config-file read, and
@@ -609,6 +640,223 @@ type MapPositions struct {
 	Rows      []MapPositionRow `json:"rows"`
 }
 
+// View3DUnit is one unit of a 3D view frame (GET /api/view3d/live): the place
+// and facing a renderer draws plus the health, power and state its card shows.
+// ID is the guid as text because a renderer matches a unit between frames by
+// it and a JSON number would lose the high bits. Kind is the renderer's marker
+// class: agent (the unit the camera follows), party (alliance), hostile
+// (horde) or neutral.
+type View3DUnit struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Faction string `json:"faction,omitempty"`
+	Class   string `json:"class,omitempty"`
+	Owner   string `json:"owner,omitempty"`
+	Summon  string `json:"summon,omitempty"`
+	Level   uint32 `json:"level,omitempty"`
+	Player  bool   `json:"player,omitempty"`
+	// Race and Gender are the character table's ids, joined from the slow
+	// character sweep (the roster carries neither), for players and bots.
+	// DisplayID is only for NPC/mob units: a character is drawn from its
+	// race model and never gets a creature display id.
+	Race      *uint8 `json:"race,omitempty"`
+	Gender    *uint8 `json:"gender,omitempty"`
+	DisplayID uint32 `json:"display_id,omitempty"`
+	// Appearance is the spec the viewer builds a dressed character model
+	// from: the race/gender/class, the saved customization choices and the
+	// equipped items as inventory type + display id. Absent on NPC/mob units,
+	// which carry a creature display id instead.
+	Appearance *View3DAppearance `json:"appearance,omitempty"`
+	// Action is what the unit is doing in one short phrase: the engine's
+	// newest action when a commander binding carries it, else the roster's
+	// last action, else its state.
+	Action string `json:"action,omitempty"`
+	// Cast is the spell in hand as readable text (the component's older
+	// field); CastInfo repeats it with what a cast bar needs.
+	Cast     string      `json:"cast,omitempty"`
+	CastInfo *View3DCast `json:"cast_info,omitempty"`
+	// Role is the party slot's role (tank, heal, dps) when the module knows it; "" is explicitly unknown.
+	Role string `json:"role"`
+	// Rank is a creature's rank: boss, elite or rare; empty for an ordinary unit.
+	Rank string `json:"rank,omitempty"`
+	// Auras are the buffs and debuffs the module reports for the unit (a
+	// followed bot's debuffs, a mob's auras), capped by the module.
+	Auras []View3DAura `json:"auras,omitempty"`
+	// Shape is the ground area of the spell the unit is casting, when the
+	// module's shape table knows it.
+	Shape *CommanderShape `json:"shape,omitempty"`
+	// DPS and HPS are the bot's rates over the live fight window.
+	DPS float64 `json:"dps,omitempty"`
+	HPS float64 `json:"hps,omitempty"`
+	// ZApprox marks a Z the module did not measure (a mob of the commander
+	// report stands at the party lead's height): the page snaps it to the ground.
+	ZApprox   bool    `json:"z_approx,omitempty"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Z         float64 `json:"z"`
+	Facing    float64 `json:"facing"`
+	HP        uint32  `json:"hp"`
+	MaxHP     uint32  `json:"max_hp"`
+	Power     uint32  `json:"power"`
+	MaxPower  uint32  `json:"max_power"`
+	PowerType string  `json:"power_type,omitempty"`
+	Target    string  `json:"target,omitempty"`
+	Dead      bool    `json:"dead,omitempty"`
+}
+
+// View3DCast is the spell a unit has in hand: the id and name when known, the
+// time left and the spell's own duration in milliseconds, and the guid of the
+// unit it is aimed at. Fields the module does not report are absent rather than
+// zero, so a renderer can tell "no cast" from "a 0 ms cast".
+type View3DCast struct {
+	ID      uint32 `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	LeftMS  uint32 `json:"left_ms,omitempty"`
+	TotalMS uint32 `json:"total_ms,omitempty"`
+	Target  string `json:"target,omitempty"`
+	// EndMS is when the cast ends, unix ms (the module's report time plus the
+	// time left), so a page can run the bar between polls.
+	EndMS   int64 `json:"cend_ms,omitempty"`
+	Channel bool  `json:"channel,omitempty"`
+}
+
+// View3DAura is one buff or debuff on a unit of the 3D frame.
+type View3DAura struct {
+	ID     uint32 `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Stacks uint32 `json:"stacks,omitempty"`
+	LeftMS uint32 `json:"left_ms,omitempty"`
+	Debuff bool   `json:"debuff,omitempty"`
+	Dispel string `json:"dispel,omitempty"`
+}
+
+// View3DEvent is one line of the live fight for the 3D view: a cast of a boss
+// or elite, an interrupt, a taunt, a death, a merged hit, the fight's start or
+// end. T is unix ms. Src and Dst are unit ids as the frame's units carry them.
+type View3DEvent struct {
+	T       int64  `json:"t"`
+	Kind    string `json:"kind"`
+	Src     string `json:"src,omitempty"`
+	Dst     string `json:"dst,omitempty"`
+	Spell   string `json:"spell,omitempty"`
+	SpellID uint32 `json:"spell_id,omitempty"`
+	Amount  uint64 `json:"amount,omitempty"`
+	Crit    bool   `json:"crit,omitempty"`
+	School  string `json:"school,omitempty"`
+	Hits    uint32 `json:"hits,omitempty"`
+	Text    string `json:"text,omitempty"`
+}
+
+// View3DMeterUnit is one bot's numbers in the live fight window.
+type View3DMeterUnit struct {
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Class string  `json:"class,omitempty"`
+	Role  string  `json:"role,omitempty"`
+	DPS   float64 `json:"dps"`
+	HPS   float64 `json:"hps"`
+	Casts uint32  `json:"casts,omitempty"`
+}
+
+// View3DMeters is the damage and healing meter of the live fight window.
+type View3DMeters struct {
+	WindowS uint32            `json:"window_s"`
+	Units   []View3DMeterUnit `json:"units"`
+	Fight   *View3DFightMeter `json:"fight,omitempty"`
+}
+
+// View3DFightMeter is the whole-fight meter: each party member's totals since the fight began (damage, healing, damage
+// taken, deaths), the rates over the fight's length and the biggest spells of each.
+type View3DFightMeter struct {
+	FightMS uint32                 `json:"fight_ms"`
+	State   string                 `json:"state"`          // live, or ended: the last fight's totals between fights
+	Name    string                 `json:"name,omitempty"` // the fight's boss or leg
+	Units   []View3DFightMeterUnit `json:"units"`
+}
+
+// View3DFightMeterUnit is one member's row of the whole-fight meter.
+type View3DFightMeterUnit struct {
+	ID         string             `json:"id"`
+	Name       string             `json:"name"`
+	Class      string             `json:"class,omitempty"`
+	Role       string             `json:"role,omitempty"`
+	Damage     uint64             `json:"damage"`
+	Healing    uint64             `json:"healing"`
+	Taken      uint64             `json:"taken"`
+	Deaths     int                `json:"deaths"`
+	DPS        float64            `json:"dps"`
+	HPS        float64            `json:"hps"`
+	DmgSpells  []View3DSpellTotal `json:"dmg_spells,omitempty"`
+	HealSpells []View3DSpellTotal `json:"heal_spells,omitempty"`
+}
+
+// View3DSpellTotal is one spell of a member's damage or healing: the sum, the hits, the crits and the school word.
+type View3DSpellTotal struct {
+	Spell  string `json:"spell"`
+	School string `json:"school,omitempty"`
+	Amount uint64 `json:"amount"`
+	Hits   uint32 `json:"hits"`
+	Crits  uint32 `json:"crits"`
+}
+
+// View3DFight names the fight the frame's party is in.
+type View3DFight struct {
+	Name      string `json:"name,omitempty"`
+	StartedMS int64  `json:"started_ms,omitempty"`
+	FightMS   uint32 `json:"fight_ms,omitempty"`
+	State     string `json:"state"`
+	Commander string `json:"commander,omitempty"`
+}
+
+// View3DAppearance is the character look the 3D viewer turns into a dressed
+// model. Slot in View3DItem is the WoW inventory type (head 1, shoulder 3,
+// chest 5, ..., main hand 21, off hand 22, ranged 15/25/26) so the exporter
+// places a piece without needing the item's own template.
+type View3DAppearance struct {
+	Race           uint8                     `json:"race"`
+	Gender         uint8                     `json:"gender"`
+	Class          uint8                     `json:"class"`
+	Customizations []AppearanceCustomization `json:"customizations"`
+	Items          []View3DItem              `json:"items"`
+}
+
+// View3DItem is one equipped visual piece of a character.
+type View3DItem struct {
+	Slot      uint32 `json:"slot"`
+	DisplayID uint32 `json:"displayId"`
+}
+
+// View3DFrame is the live answer of GET /api/view3d/live: one map or instance
+// copy with the units the renderer draws, the unit the camera follows, and how
+// fresh the roster behind them is. State is "live" when the frame holds units;
+// the handler answers 503 with "waiting" (no complete roster yet) or
+// "no-serve" (the roster is stale) otherwise.
+type View3DFrame struct {
+	Mode     string  `json:"mode"`
+	State    string  `json:"state"`
+	Reason   string  `json:"reason,omitempty"`
+	Agent    string  `json:"agent,omitempty"`
+	Focus    string  `json:"focus,omitempty"`
+	MapID    uint32  `json:"map"`
+	Instance *uint32 `json:"instance,omitempty"`
+	At       string  `json:"at,omitempty"`
+	Seq      uint64  `json:"seq"`
+	AgeMs    int64   `json:"age_ms"`
+	// Total is every unit on the map or copy before the nearest-N cap; Shown
+	// is how many the frame carries. Note explains a truncated frame.
+	Total int          `json:"total"`
+	Shown int          `json:"shown"`
+	Note  string       `json:"note,omitempty"`
+	Units []View3DUnit `json:"units"`
+	// The live fight, when a bound party in the frame fights (all absent
+	// outside a fight): its newest events, the meter and its name.
+	Events []View3DEvent `json:"events,omitempty"`
+	Meters *View3DMeters `json:"meters,omitempty"`
+	Fight  *View3DFight  `json:"fight,omitempty"`
+	Run    *View3DRun    `json:"run,omitempty"`
+}
+
 // Issue is one persistent bot problem tracked as an episode (open while the
 // condition lasts, closed and archived when it clears).
 type Issue struct {
@@ -746,6 +994,7 @@ type CommanderBinding struct {
 	CommanderPos *CommanderPos    `json:"commander_pos,omitempty"` // where the commander stands, when online and in the world
 	MobsMap      uint32           `json:"mobs_map,omitempty"`      // the map the mobs are on (the lead's)
 	Mobs         []CommanderMob   `json:"mobs"`                    // hostile units near the lead; null = not reported, [] = reported, none near
+	Owned        []CommanderOwned `json:"owned,omitempty"`         // pets, totems and other summons of the binding; absent from an older module
 	BoundAt      int64            `json:"bound_at,omitempty"`      // unix seconds the binding was first seen standing (the run timer starts here); absent from an older module
 	Run          *CommanderRun    `json:"run,omitempty"`           // the run leader's run of this binding ("observe" mode); absent when it has none or from an older module
 	Layout       *CommanderLayout `json:"layout,omitempty"`        // the raid layout the module applied to the group; absent when it applied none or from an older module
@@ -837,19 +1086,22 @@ type CommanderAura struct {
 // CommanderMob is a unit near the lead of a binding. IDs are decimal strings: a creature guid is 64 bits, more than a JSON
 // number holds in a browser.
 type CommanderMob struct {
-	ID       string  `json:"id"`
-	Entry    uint32  `json:"entry"`
-	Name     string  `json:"name"`
-	HP       uint32  `json:"hp"` // percent
-	X        float64 `json:"x"`
-	Y        float64 `json:"y"`
-	Victim   string  `json:"victim,omitempty"` // guid of the unit it targets; matches a bot's id
-	Reaction string  `json:"reaction"`         // h hostile, n neutral, f friendly (to the bound bots)
-	Kind     string  `json:"kind,omitempty"`   // k critter, v civilian, g guard, u unattackable; empty: an ordinary unit
-	Level    uint32  `json:"lvl,omitempty"`    // absent: unknown
-	Rank     string  `json:"rank,omitempty"`   // b boss, e elite, r rare; empty: an ordinary unit
-	CC       string  `json:"cc,omitempty"`     // s stunned, c confused (polymorph, sleep), f fleeing, r rooted; empty: free
-	Cast     string  `json:"cast,omitempty"`   // the spell it is casting right now
+	ID       string   `json:"id"`
+	Entry    uint32   `json:"entry"`
+	Name     string   `json:"name"`
+	HP       uint32   `json:"hp"`            // percent
+	MaxHP    *uint32  `json:"mhp,omitempty"` // real maximum health when the module reports it
+	CurHP    *uint32  `json:"chp,omitempty"` // real current health when the module reports it
+	X        float64  `json:"x"`
+	Y        float64  `json:"y"`
+	Z        *float64 `json:"z,omitempty"`      // real height when the module reports it; nil falls back to the guessed height
+	Victim   string   `json:"victim,omitempty"` // guid of the unit it targets; matches a bot's id
+	Reaction string   `json:"reaction"`         // h hostile, n neutral, f friendly (to the bound bots)
+	Kind     string   `json:"kind,omitempty"`   // k critter, v civilian, g guard, u unattackable; empty: an ordinary unit
+	Level    uint32   `json:"lvl,omitempty"`    // absent: unknown
+	Rank     string   `json:"rank,omitempty"`   // b boss, e elite, r rare; empty: an ordinary unit
+	CC       string   `json:"cc,omitempty"`     // s stunned, c confused (polymorph, sleep), f fleeing, r rooted; empty: free
+	Cast     string   `json:"cast,omitempty"`   // the spell it is casting right now
 
 	// The boss overlay (fight debugger phase 2), from a module that reports it and only on boss and elite units: where the
 	// unit faces, the cast it runs and the area that spell covers.
@@ -866,6 +1118,22 @@ type CommanderMob struct {
 	// the letters n not selectable, i not attackable, h hovering or flying, d dead (feigning), e evading, in that order.
 	Auras []CommanderAura `json:"au,omitempty"`
 	Flags string          `json:"uf,omitempty"` // absent: none of the flags above
+}
+
+// CommanderOwned is one unit owned or controlled by a bound bot or the binding's commander: a pet (k p), a totem
+// (k t) or a guardian/minion/other summon (k g). ID is the raw guid as a decimal string; Owner is the owner's guid
+// counter (the bot/commander frame id).
+type CommanderOwned struct {
+	ID    string  `json:"id"`
+	Owner uint32  `json:"owner"`
+	Entry uint32  `json:"entry"`
+	Name  string  `json:"name"`
+	Kind  string  `json:"k"`
+	HP    uint32  `json:"hp"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	Z     float64 `json:"z"`
+	O     float64 `json:"o"`
 }
 
 // CommanderShape is the area a boss or elite spell covers, as the module's committed shape table knows it: k is cone (in
@@ -904,15 +1172,20 @@ type CommanderBot struct {
 	Target    string  `json:"target,omitempty"` // guid of its target, absent when it has none
 
 	// Activity, from a newer module (all absent from an older one).
-	State      string `json:"st,omitempty"`   // the AI's state: c combat, n non-combat, d dead, r reaction
-	Action     string `json:"act,omitempty"`  // the engine's newest action name
-	Result     string `json:"res,omitempty"`  // that action's verdict: O ok, F failed, I impossible, U useless, P prereq, V vetoed, - none
-	Cast       string `json:"cast,omitempty"` // the spell it is casting right now
-	CastTarget string `json:"ctgt,omitempty"` // guid (decimal string) of the unit that spell is aimed at: a healer's heal target, a caster's crowd-controlled mob
-	CC         string `json:"cc,omitempty"`   // s stunned, c confused, f fleeing, r rooted; empty: free
-	Rest       string `json:"rest,omitempty"` // d drinking, e eating
-	Moving     bool   `json:"mv,omitempty"`
-	TargetName string `json:"tname,omitempty"` // name of its target
+	State       string `json:"st,omitempty"`      // the AI's state: c combat, n non-combat, d dead, r reaction
+	Action      string `json:"act,omitempty"`     // the engine's newest action name
+	Result      string `json:"res,omitempty"`     // that action's verdict: O ok, F failed, I impossible, U useless, P prereq, V vetoed, - none
+	Cast        string `json:"cast,omitempty"`    // the spell it is casting right now
+	CastID      uint32 `json:"cid,omitempty"`     // the spell being cast or channelled
+	CastLeftMS  uint32 `json:"cleft,omitempty"`   // time left of that cast (or channel) when the module read it, ms
+	CastTotalMS uint32 `json:"ctot,omitempty"`    // the cast's own time, or the channel's duration, ms
+	CastTarget  string `json:"ctgt,omitempty"`    // guid (decimal string) of the unit that spell is aimed at: a healer's heal target, a caster's crowd-controlled mob
+	Channel     int    `json:"ch,omitempty"`      // 1 when the spell is channelled
+	CastEndMS   int64  `json:"cend_ms,omitempty"` // when the cast ends, unix ms, filled by the daemon from the report's ts and the time left
+	CC          string `json:"cc,omitempty"`      // s stunned, c confused, f fleeing, r rooted; empty: free
+	Rest        string `json:"rest,omitempty"`    // d drinking, e eating
+	Moving      bool   `json:"mv,omitempty"`
+	TargetName  string `json:"tname,omitempty"` // name of its target
 	// Raid, from a module that reports it (both absent from a party bot or an older module).
 	Sub  *int `json:"sub,omitempty"`  // the raid subgroup 0-7
 	Away bool `json:"away,omitempty"` // off the run's gather rule or the plan's map
@@ -1252,18 +1525,19 @@ type DungeonsView struct {
 // report while they fight. Additive to protocol v12; fmt 1 is the only
 // layout this daemon reads, and an older daemon drops the unknown type.
 type CommanderPosPayload struct {
-	V             int      `json:"v"`
-	FMT           int      `json:"fmt"`
-	Session       uint64   `json:"session"`
-	Seq           uint64   `json:"seq"`
-	TS            int64    `json:"ts"`
-	TSMs          int64    `json:"ts_ms"`
-	Type          string   `json:"type"`
-	Commander     string   `json:"commander"`
-	CommanderGUID uint32   `json:"commander_guid"`
-	Combat        bool     `json:"combat"`
-	Bots          []PosBot `json:"bots"`
-	Mobs          []PosMob `json:"mobs"`
+	V             int        `json:"v"`
+	FMT           int        `json:"fmt"`
+	Session       uint64     `json:"session"`
+	Seq           uint64     `json:"seq"`
+	TS            int64      `json:"ts"`
+	TSMs          int64      `json:"ts_ms"`
+	Type          string     `json:"type"`
+	Commander     string     `json:"commander"`
+	CommanderGUID uint32     `json:"commander_guid"`
+	Combat        bool       `json:"combat"`
+	Bots          []PosBot   `json:"bots"`
+	Mobs          []PosMob   `json:"mobs"`
+	Owned         []PosOwned `json:"owned,omitempty"`
 }
 
 // PosBot is one bot's place in a COMMANDER_POS datagram; M is the map, A is
@@ -1289,19 +1563,32 @@ type PosMob struct {
 	ID string   `json:"id"`
 	X  float64  `json:"x"`
 	Y  float64  `json:"y"`
+	Z  *float64 `json:"z,omitempty"`
 	HP uint32   `json:"hp"`
 	V  string   `json:"v"`
 	O  *float64 `json:"o,omitempty"`
 }
 
+// PosOwned is one owned unit's place in a COMMANDER_POS datagram: its raw guid as a decimal string, place, facing
+// and health percent.
+type PosOwned struct {
+	ID string  `json:"id"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+	Z  float64 `json:"z"`
+	O  float64 `json:"o"`
+	HP uint32  `json:"hp"`
+}
+
 // CommanderPosFrame is one accepted position datagram as the live stream
 // carries it.
 type CommanderPosFrame struct {
-	Commander string   `json:"commander"`
-	TSMs      int64    `json:"ts_ms"`
-	Combat    bool     `json:"combat"`
-	Bots      []PosBot `json:"bots"`
-	Mobs      []PosMob `json:"mobs"`
+	Commander string     `json:"commander"`
+	TSMs      int64      `json:"ts_ms"`
+	Combat    bool       `json:"combat"`
+	Bots      []PosBot   `json:"bots"`
+	Mobs      []PosMob   `json:"mobs"`
+	Owned     []PosOwned `json:"owned,omitempty"`
 }
 
 // BotTrailItem is one recent item, trade or death event of a bot, kept per
@@ -1313,4 +1600,34 @@ type BotTrailItem struct {
 	ItemID  uint32 `json:"item_id,omitempty"`
 	Quality uint32 `json:"quality,omitempty"`
 	ZoneID  uint32 `json:"zone,omitempty"`
+}
+
+// View3DRun is the dungeon run (`.bot run`) of the binding the frame shows: where the run stands and the next steps of
+// its plan with their places (x, y; no z: the view puts them on the ground), for the route drawing.
+type View3DRun struct {
+	Plan      string          `json:"plan"`
+	State     string          `json:"state"` // running, paused or done
+	Step      uint32          `json:"step"`  // 1-based current step
+	Steps     uint32          `json:"steps"`
+	Leg       string          `json:"leg"`
+	Kind      string          `json:"kind"`
+	Phase     string          `json:"phase"`
+	Label     string          `json:"label,omitempty"`
+	Note      string          `json:"note,omitempty"`
+	Commander string          `json:"commander,omitempty"`
+	PlanSteps []View3DRunStep `json:"plan_steps,omitempty"`
+}
+
+// View3DRunStep is one step of the plan: i is its 1-based index (compare with View3DRun.Step), k its kind
+// (move, pull, boss, loot, open, ...), r the area a pull or boss step cares about, e and n the creature it is about.
+type View3DRunStep struct {
+	Index   uint32  `json:"i"`
+	Kind    string  `json:"k"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Radius  float64 `json:"r,omitempty"`
+	Entry   uint32  `json:"e,omitempty"`
+	Name    string  `json:"n,omitempty"`
+	Label   string  `json:"c,omitempty"`
+	Skipped bool    `json:"sk,omitempty"`
 }

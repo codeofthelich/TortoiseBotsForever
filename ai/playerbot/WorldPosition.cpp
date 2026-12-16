@@ -295,6 +295,25 @@ float WorldPosition::TerrainHeight(Map* map, float x, float y, float z, float ma
     return height;
 }
 
+float WorldPosition::BoundedTerrainHeight(Map* map, float x, float y, float z, float maxSearchDist)
+{
+    PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
+    return map->GetHeight(phaseShift, x, y, z + 2.0f, true, maxSearchDist);
+}
+
+bool WorldPosition::ResolveSameLevelFloorHeight(Map* map, float x, float y, float refZ, float& outZ, float maxStepYd)
+{
+    if (!map || !MaNGOS::IsValidMapCoord(x, y, refZ))
+        return false;
+    PhaseShift const& phaseShift = PhasingHandler::GetEmptyPhaseShift();
+    return ai::ResolveFloorHeightAtLevel(refZ, x, y, outZ,
+        [map, &phaseShift](float qx, float qy, float startZ, float maxDist)
+        {
+            return map->GetHeight(phaseShift, qx, qy, startZ, true, maxDist);
+        },
+        ai::kFloorSearchHeadroomYd, maxStepYd);
+}
+
 bool WorldPosition::MapLineOfSight(Map const* map, float x1, float y1, float z1, float x2, float y2, float z2)
 {
     return map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(), x1, y1, z1, x2, y2, z2,
@@ -2016,7 +2035,10 @@ bool WorldPosition::GetReachableRandomPointOnGround(const Player* bot, const flo
         WorldPosition candidate = start;
         candidate.x += cos(angle) * distance;
         candidate.y += sin(angle) * distance;
-        candidate.z = TerrainHeight(map, candidate.x, candidate.y, start.z, DEFAULT_HEIGHT_SEARCH);
+        float floorZ = 0.0f;
+        if (!ResolveSameLevelFloorHeight(map, candidate.x, candidate.y, start.z, floorZ))
+            continue;
+        candidate.z = floorZ;
 
         // The core has no navmesh random-point query. Height plus static VMap
         // line of sight is the strongest generic terrain contract available to

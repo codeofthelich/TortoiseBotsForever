@@ -400,7 +400,7 @@ namespace ai
                 creators["lightning strike"] = [](PlayerbotAI* ai) { return new CastLightningStrikeAction(ai); };
                 creators["earthquake"] = [](PlayerbotAI* ai) { return new CastEarthquakeAction(ai); };
                 creators["ancestral swiftness"] = [](PlayerbotAI* ai) { return new CastAncestralSwiftnessAction(ai); };
-                creators["nature's swiftness"] = [](PlayerbotAI* ai) { return new CastNaturesSwiftnessAction(ai); };
+                creators["nature's swiftness"] = [](PlayerbotAI* ai) { return new CastShamanNaturesSwiftnessAction(ai); };
                 creators["fire nova"] = [](PlayerbotAI* ai) { return new CastFireNovaAction(ai); };
                 creators["ancestral spirit"] = [](PlayerbotAI* ai) { return new CastAncestralSpiritAction(ai); };
                 creators["water walking"] = [](PlayerbotAI* ai) { return new CastWaterWalkingAction(ai); };
