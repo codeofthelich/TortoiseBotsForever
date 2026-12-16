@@ -783,8 +783,8 @@ bool PlayerbotAIConfig::Initialize()
     lowHealth = config.GetIntDefault("AiPlayerbot.LowHealth", 50);
     mediumHealth = config.GetIntDefault("AiPlayerbot.MediumHealth", 70);
     almostFullHealth = config.GetIntDefault("AiPlayerbot.AlmostFullHealth", 90);
-    tankTakesFromPetBelowPct =
-        std::min(100, std::max(0, config.GetIntDefault("AiPlayerbot.TankTakesFromPetBelowPct", 35)));
+    tankTakesRaidElitesFromPet = config.GetBoolDefault("AiPlayerbot.TankTakesRaidElitesFromPet", true);
+    tankTakesFromPetBelowPct = std::min(100, std::max(0, config.GetIntDefault("AiPlayerbot.TankTakesFromPetBelowPct", 35)));
     lowMana = config.GetIntDefault("AiPlayerbot.LowMana", 15);
     mediumMana = config.GetIntDefault("AiPlayerbot.MediumMana", 40);
     innervateManaThreshold = config.GetIntDefault("AiPlayerbot.InnervateManaThreshold", 25);

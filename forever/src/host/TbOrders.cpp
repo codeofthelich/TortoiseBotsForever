@@ -379,17 +379,6 @@ bool AttackThroughMark(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid u
     return ok;
 }
 
-// A run-issued attack or focus order marks its target as the run's own, after the command commit cleared the mark (AttackAction).
-// A player's or a GM's order leaves it cleared, so the stand-pull leash can tell the run's order from the player's and
-// exempt only the player's.
-void MarkRunAttackTarget(PlayerbotAI* ai, bool runIssued, ObjectGuid unit)
-{
-    if (!runIssued || !ai || unit.IsEmpty())
-        return;
-    if (ai::Value<ObjectGuid>* mark = ai->GetAiObjectContext()->GetValue<ObjectGuid>("automated attack target"))
-        mark->Set(unit);
-}
-
 // The run's `attack` order path: an explicit target over stale movement and stay/follow, then the engine's mark-based action. The lead's
 // own out-of-fight engagement goes through it too, but as autonomous defence: it must not erase a same-tick player movement order, the
 // commander's ignore list (IgnoredMobAttacksParty already lets the defence pick through), or the active run's default movement.
@@ -411,6 +400,17 @@ bool RunAttackTarget(Player* bot, PlayerbotAI* ai, Player* owner, ObjectGuid uni
         ai->ChangeStrategy("-follow", BotState::BOT_STATE_REACTION);
     }
     return AttackThroughMark(bot, ai, owner ? owner : bot, unit, "attack rti target");
+}
+
+// A run-issued attack or focus order marks its target as the run's own, after the command commit cleared the mark (AttackAction).
+// A player's or a GM's order leaves it cleared, so the stand-pull leash can tell the run's order from the player's and
+// exempt only the player's.
+void MarkRunAttackTarget(PlayerbotAI* ai, bool runIssued, ObjectGuid unit)
+{
+    if (!runIssued || !ai || unit.IsEmpty())
+        return;
+    if (ai::Value<ObjectGuid>* mark = ai->GetAiObjectContext()->GetValue<ObjectGuid>("automated attack target"))
+        mark->Set(unit);
 }
 
 // O6: the stay position written the way `come` writes it (below): the entry "stay" of the position value. The facts' leadStayKnown reads this entry.

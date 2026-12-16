@@ -1,5 +1,6 @@
 // Slice 5, host package H5: see TbRun.h. Built with TORTOISEBOTS_SLICE1 only.
 #include "host/TbCoreGlue.h"
+#include "host/TbPerfGuard.h"
 #include "host/run/TbRun.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -861,6 +862,7 @@ void RetainPendingCc(RunRec const& rec, std::string const& bot, std::string cons
 // first failure is logged once; a retry that takes is logged too, so both ends of the wait are in the server log.
 void RetryPendingCc()
 {
+    perfguard::ScopedWork perfClearRetries("pass", "run", "clear-retries");
     for (auto it = PendingCcTable().begin(); it != PendingCcTable().end();)
     {
         std::string const botName = it->first;
@@ -1085,6 +1087,7 @@ bool HeldByOtherRun(RunRec const& rec, ObjectGuid bot)
 
 void SyncBinding(RunRec& rec, Group* group, Player* lead)
 {
+    perfguard::ScopedWork perfSyncBinding("pass", "run", "sync-binding");
     std::set<ObjectGuid> inGroup;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
@@ -1255,6 +1258,7 @@ void NoteOffMap(RunRec& rec, uint32 nowMs, int32 current, std::set<std::string> 
 
 void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
 {
+    perfguard::ScopedWork perfObserve("pass", "run", "observe");
     DungeonRun::Run const& run = rec.run;
     ai::DungeonPlan const* plan = run.plan;
     size_t const steps = plan ? plan->steps.size() : 0;
@@ -2163,6 +2167,7 @@ bool ActOnStandPullHoldStall(RunRec& rec, DungeonRun::Facts const& facts)
 // ---- one second of one run ----
 void TickRun(RunRec& rec, uint32 nowMs)
 {
+    perfguard::ScopedWork perfTick("pass", "run", "tick");
     DungeonRun::Run& run = rec.run;
     ai::DungeonPlan const* plan = run.plan;
     uint32 dt = rec.lastTickMs && nowMs > rec.lastTickMs ? nowMs - rec.lastTickMs : DungeonRun::kTickMs;
@@ -2483,10 +2488,20 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // Decision capture wraps the bot-led policy tick only: a player-led run is a different driver (TB's hook sites).
     uint64_t const captureKey = CaptureKey(rec.leader);
     if (!playerLed)
+    {
+        perfguard::ScopedWork perfCaptureBefore("pass", "run", "capture-before");
         DecisionCaptureService::Instance().BeforeTick(captureKey, run, facts, dt);
-    std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
+    }
+    std::string const order = [&]
+    {
+        perfguard::ScopedWork perfPolicy("pass", "run", "policy");
+        return playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
+    }();
     if (!playerLed)
+    {
+        perfguard::ScopedWork perfCaptureAfter("pass", "run", "capture-after");
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    }
     // The tank's reach queued a stand-hold stall between ticks: read here, on the tick that just refreshed the leash's clocks
     // with its own damage and engaged units. The tick's order is not sent: the run pauses instead.
     if (ActOnStandPullHoldStall(rec, facts))
@@ -2568,6 +2583,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // got no nearer to a pack or boss asks for a stand with sight of it.
     if (run.stallStandInWanted)
     {
+        perfguard::ScopedWork perfStallStand("pass", "run", "stall-stand");
         float dx = 0.0f, dy = 0.0f, dz = 0.0f;
         StandCost cost;
         bool const found = lead->IsAlive() && SearchStallStand(rec, dx, dy, dz, &cost);
@@ -2577,6 +2593,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
     if (run.approachStandWanted)
     {
+        perfguard::ScopedWork perfApproachStand("pass", "run", "approach-stand");
         float sx = 0.0f, sy = 0.0f, sz = 0.0f;
         StandCost cost;
         bool const found = lead->IsAlive() && SearchApproachStand(rec, facts.team, sx, sy, sz, &cost);
@@ -2586,6 +2603,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
     if (run.losPullWanted)
     {
+        perfguard::ScopedWork perfLosSearch("pass", "run", "los-search");
         StandCost cost;
         SearchLosPoint(rec, run, facts.team, &cost);
         bool const found = run.losPhase == DungeonRun::LosPullPhase::Go;
@@ -2595,6 +2613,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
     if (run.losSightWanted)
     {
+        perfguard::ScopedWork perfLosSight("pass", "run", "los-sight");
         std::vector<std::string> const exposed = LosSightExposed(rec, run, facts.engagedUnits);
         DungeonRun::LosSightAnswered(run, exposed);
         if (!exposed.empty())
@@ -3115,8 +3134,11 @@ void Update(uint32 diffMs)
 {
     // Before the empty-table return: a queue left by a run that ended still
     // clears here.
-    DrainInterruptNotes();
-    DrainStandPullHoldNotes();
+    {
+        perfguard::ScopedWork perfDrainNotes("pass", "run", "drain-notes");
+        DrainInterruptNotes();
+        DrainStandPullHoldNotes();
+    }
     static uint32 accumulatedMs = 0;
     accumulatedMs += diffMs;
     bool const tick = accumulatedMs >= DungeonRun::kTickMs;
@@ -3127,7 +3149,10 @@ void Update(uint32 diffMs)
     if (tick)
         RetryPendingCc();
     // S9 (O9) + Commander P6: tasks (open, loot, use, gossip) tick every 250 ms even when no dungeon run is active.
-    tasks::Update(diffMs);
+    {
+        perfguard::ScopedWork perfTasks("pass", "run", "tasks");
+        tasks::Update(diffMs);
+    }
     if (Table().empty())
         return;
     // the `come` orders run tasks queue are the run's own, so the outside-order baseline moves past them.
@@ -3152,11 +3177,15 @@ void Update(uint32 diffMs)
     // #879: the stop's one re-check of the bots' fights with units that are not attacking them (the stop's own pass ran at the stop). It runs before
     // the release reads the party's combat, so a party the drop just quieted is released in this same tick.
     for (RunRec* rec : drops)
+    {
+        perfguard::ScopedWork perfStopDrops("pass", "run", "stop-drops");
         ApplyStopCombatDrops(*rec, nowMs);
+    }
     // #805: a stop that came in a fight ended its run at once; its party release runs on the first second without combat, or kReleasePendingMaxMs after the
     // stop. A hand order typed to a bot of the party since the stop is the newer decision: the release runs at once, without the `stay` that would override it.
     for (RunRec* rec : releases)
     {
+        perfguard::ScopedWork perfRelease("pass", "run", "release");
         std::string who, verb;
         bool const handOrder = OutsideOrder(*rec, who, verb);
         bool const inCombat = PartyInCombat(*rec);

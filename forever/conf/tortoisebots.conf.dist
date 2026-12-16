@@ -896,6 +896,19 @@ TortoiseBots.Pool.MaxCharacters = 50
 TortoiseBots.Pool.CensusComposition = 1
 
 #
+#    TortoiseBots.Pool.ClientPairs
+#        Description: Create new pool characters only with a race/class pair the game client's character creation offers
+#                     (WoW Forever 1.60.1: the vanilla pairs plus human hunter, orc mage, dwarf shaman, undead paladin,
+#                     gnome priest, troll warlock and both Skyborne races). A rolled pair the client does not offer keeps
+#                     its race and takes a class the client gives it; a lineage alt keeps its class and takes a race the
+#                     client gives it. 0 allows every pair ForeverCore can create, including some no player can make
+#                     (a tauren paladin). Read by `.tb pool create`, the pool's refill and lineage alts.
+#        Default:     0
+#
+
+TortoiseBots.Pool.ClientPairs = 0
+
+#
 #    TortoiseBots.Pool.CensusSpec
 #        Description: Roll a pool bot's spec (talent tree) with the live server's shares (aotc.gg, read 2026-11-24): the share of
 #                     each spec among its class's level 60 characters. Applied when the bot's talents are synced on login and

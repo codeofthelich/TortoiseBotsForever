@@ -4,7 +4,7 @@
 # key whose default the code computes, so it is left to the code until it is set here.
 # Install as aiplayerbot.conf in the directory that holds worldserver.conf (see forever/docs/SLICE1-R4C-NOTES.md).
 # 666 keys, 656 with a literal default, 10 computed; 18 reads with a non-literal key are not listed except the generated gear progression table at the end.
-# 82 key(s) the loader reads are consumed by no compiled file and are not listed here; docs/server/config-keys.md names them.
+# 83 key(s) the loader reads are consumed by no compiled file and are not listed here; docs/server/config-keys.md names them.
 
 [AiPlayerbotConf]
 
@@ -300,9 +300,6 @@ AiPlayerbot.DungeonRunRouteReturnFarYd = 30.0
 
 # AiPlayerbot.DungeonRunRouteReturnFightCeilingSec  (int, PlayerbotAIConfig.cpp:296)
 AiPlayerbot.DungeonRunRouteReturnFightCeilingSec = 120
-
-# AiPlayerbot.DungeonRunLootFfa  (bool, PlayerbotAIConfig.cpp:297)
-AiPlayerbot.DungeonRunLootFfa = 0
 
 # AiPlayerbot.DungeonRunPlayerLed  (bool, PlayerbotAIConfig.cpp:298)
 AiPlayerbot.DungeonRunPlayerLed = 1
@@ -945,6 +942,9 @@ AiPlayerbot.MediumHealth = 70
 
 # AiPlayerbot.AlmostFullHealth  (int, PlayerbotAIConfig.cpp:785)
 AiPlayerbot.AlmostFullHealth = 90
+
+# AiPlayerbot.TankTakesRaidElitesFromPet  (bool, PlayerbotAIConfig.cpp:786)
+AiPlayerbot.TankTakesRaidElitesFromPet = 1
 
 # AiPlayerbot.TankTakesFromPetBelowPct  (int, PlayerbotAIConfig.cpp:787)
 AiPlayerbot.TankTakesFromPetBelowPct = 35

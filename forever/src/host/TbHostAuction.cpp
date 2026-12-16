@@ -215,9 +215,11 @@ std::vector<AhListingView> QueryMarketByItemId(Player* bot, Creature const* auct
 }
 
 std::vector<AhListingView> QueryMarketByName(Player* bot, Creature const* auctioneer, std::string const& nameSubstr,
-    uint32_t offset)
+    uint32_t offset, uint32_t* outBucketTotal)
 {
     std::vector<AhListingView> out;
+    if (outBucketTotal)
+        *outBucketTotal = 0;
     if (!bot || !bot->GetSession())
         return out;
     AuctionHouseObject* house = FactionHouseOf(auctioneer);
@@ -228,19 +230,36 @@ std::vector<AhListingView> QueryMarketByName(Player* bot, Creature const* auctio
     if (!Utf8toWStr(nameSubstr, wname))
         wname.clear();
 
-    WorldPackets::AuctionHouse::AuctionListBucketsResult bucketsResult;
     // The core keeps only buckets whose quality bit is in the mask (the client always sends every quality); None matched nothing.
     EnumFlag<AuctionHouseFilterMask> const everyQuality = AuctionHouseFilterMask::PoorQuality | AuctionHouseFilterMask::CommonQuality
         | AuctionHouseFilterMask::UncommonQuality | AuctionHouseFilterMask::RareQuality | AuctionHouseFilterMask::EpicQuality
         | AuctionHouseFilterMask::LegendaryQuality | AuctionHouseFilterMask::ArtifactQuality;
+
+    // The core's BuildListBuckets does not clamp an offset past its bucket count (its result span would walk off the
+    // bucket vector). The first call always uses offset 0; a later page only passes its offset when it is below the
+    // count just read, and the house cannot change between the two calls on the world thread.
+    WorldPackets::AuctionHouse::AuctionListBucketsResult bucketsResult;
     house->BuildListBuckets(bucketsResult, bot, wname, 0, MAX_LEVEL, everyQuality,
-        std::nullopt, {}, 0, offset, {});
+        std::nullopt, {}, 0, 0, {});
+    uint32_t const bucketTotal = static_cast<uint32_t>(std::max<int32_t>(0, bucketsResult.TotalCount));
+    if (outBucketTotal)
+        *outBucketTotal = bucketTotal;
+    WorldPackets::AuctionHouse::AuctionListBucketsResult offsetBucketsResult;
+    WorldPackets::AuctionHouse::AuctionListBucketsResult const* buckets = &bucketsResult;
+    if (offset > 0)
+    {
+        if (offset >= bucketTotal)
+            return out;
+        house->BuildListBuckets(offsetBucketsResult, bot, wname, 0, MAX_LEVEL, everyQuality,
+            std::nullopt, {}, 0, offset, {});
+        buckets = &offsetBucketsResult;
+    }
 
     std::string const lowerSub = LowerAscii(nameSubstr);
-    size_t const maxBuckets = std::min<size_t>(bucketsResult.Buckets.size(), 50);
+    size_t const maxBuckets = std::min<size_t>(buckets->Buckets.size(), 50);
     for (size_t i = 0; i < maxBuckets; ++i)
     {
-        uint32_t const itemId = bucketsResult.Buckets[i].Key.ItemID;
+        uint32_t const itemId = buckets->Buckets[i].Key.ItemID;
         if (!lowerSub.empty())
         {
             ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
