@@ -914,7 +914,7 @@
   const WHELP_WORD_RE = /\bwhelp(ling)?s?\b/i;
   const GIANT_BOSS_TABLE = [
     // Raid dragons: real footprint ~10-15 yd across (ringRadius ~5.6-6.8 yd)
-    { re: /\b(onyxia|nefarian|vaelastrasz|chromaggus|sapphiron|sindragosa|malygos|sartharion|halion|azuregos|emeriss|lethon|taerar|ysondre)\b/i, archetype: "dragon", scale: 4.6, ringRadius: 6.2 },
+    { re: /\b(onyxia|nefarian|vaelastrasz|chromaggus|sapphiron|sindragosa|malygos|sartharion|halion|azuregos|emeriss|lethon|taerar|ysondre)\b/i, archetype: "dragon", scale: 4.1, ringRadius: 6.2 },
     { re: /\b(ebonroc|firemaw|flamegor|eranikus|nightbane|netherspite|felmyst|kalecgos|razorgore|gyth|drakkisath|morphaz|hazzas|dreamscythe|weaver)\b/i, archetype: "dragon", scale: 3.2, ringRadius: 4.4 },
     { re: /\bbroodlord\b/i, archetype: "dragon", scale: 2.8, ringRadius: 3.6 },
     // Colossal elementals & eldritch raid titans
@@ -1106,63 +1106,91 @@
   }
 
   // Extract overall walkable elevation bounds and distinct floor/ledge levels from vmap WMO geometry and/or navmesh tiles.
-  function extractElevationInfo(vmapDec, navScene) {
-    let minY = Infinity, maxY = -Infinity;
-    const binCounts = new Map();
-    const addSampleY = (y, weight) => {
-      if (!Number.isFinite(y)) return;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      const b = Math.round(y);
-      binCounts.set(b, (binCounts.get(b) || 0) + (weight || 1));
+  // Optional opts { focusX, focusZ, radius } scopes sampling to the local dungeon wing (falling back to whole-map if sparse).
+  function extractElevationInfo(vmapDec, navScene, opts) {
+    opts = opts || {};
+    const hasLocal = Number.isFinite(+opts.focusX) && Number.isFinite(+opts.focusZ) && Number.isFinite(+opts.radius) && +opts.radius > 0;
+    const fx = hasLocal ? +opts.focusX : 0;
+    const fz = hasLocal ? +opts.focusZ : 0;
+    const r2 = hasLocal ? (+opts.radius) * (+opts.radius) : Infinity;
+
+    const collect = (useLocal) => {
+      let minY = Infinity, maxY = -Infinity, samples = 0;
+      const binCounts = new Map();
+      const addSampleY = (y, weight) => {
+        if (!Number.isFinite(y)) return;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        const b = Math.round(y);
+        binCounts.set(b, (binCounts.get(b) || 0) + (weight || 1));
+        samples++;
+      };
+
+      if (navScene && Array.isArray(navScene.tiles)) {
+        for (let ti = 0; ti < navScene.tiles.length; ti++) {
+          const t = navScene.tiles[ti];
+          if (!t || t.missing || !Array.isArray(t.vertices) || !t.vertices.length) continue;
+          const v = t.vertices;
+          const step = Math.max(1, Math.floor((v.length / 3) / (useLocal ? 12000 : 4000)));
+          for (let i = 0; i + 2 < v.length; i += 3 * step) {
+            if (useLocal) {
+              const dx = (+v[i] || 0) - fx;
+              const dz = (-(+v[i + 1] || 0)) - fz;
+              if (dx * dx + dz * dz > r2) continue;
+            }
+            addSampleY(+v[i + 2], 2);
+          }
+        }
+      }
+
+      if (vmapDec && Array.isArray(vmapDec.instances)) {
+        for (let ii = 0; ii < vmapDec.instances.length; ii++) {
+          const inst = vmapDec.instances[ii];
+          if (!inst || inst.kind !== "wmo" || !inst.positions || !inst.indices) continue;
+          const pos = inst.positions, idx = inst.indices;
+          const triCount = Math.floor(idx.length / 3);
+          const step = Math.max(1, Math.floor(triCount / (useLocal ? 24000 : 8000)));
+          for (let t = 0; t < triCount; t += step) {
+            const i0 = idx[t * 3] * 3, i1 = idx[t * 3 + 1] * 3, i2 = idx[t * 3 + 2] * 3;
+            if (useLocal) {
+              const cx = (pos[i0] + pos[i1] + pos[i2]) / 3;
+              const cz = (pos[i0 + 2] + pos[i1 + 2] + pos[i2 + 2]) / 3;
+              const dx = cx - fx, dz = cz - fz;
+              if (dx * dx + dz * dz > r2) continue;
+            }
+            const ux = pos[i1] - pos[i0], uy = pos[i1 + 1] - pos[i0 + 1], uz = pos[i1 + 2] - pos[i0 + 2];
+            const vx = pos[i2] - pos[i0], vy = pos[i2 + 1] - pos[i0 + 1], vz = pos[i2 + 2] - pos[i0 + 2];
+            const nx = uy * vz - uz * vy;
+            const ny = uz * vx - ux * vz;
+            const nz = ux * vy - uy * vx;
+            const l = Math.hypot(nx, ny, nz);
+            if (l < 1e-6 || ny / l < 0.62) continue;
+            const cy = (pos[i0 + 1] + pos[i1 + 1] + pos[i2 + 1]) / 3;
+            addSampleY(cy, 1);
+          }
+        }
+      }
+      return { minY, maxY, binCounts, samples };
     };
 
-    if (navScene && Array.isArray(navScene.tiles)) {
-      for (let ti = 0; ti < navScene.tiles.length; ti++) {
-        const t = navScene.tiles[ti];
-        if (!t || t.missing || !Array.isArray(t.vertices) || !t.vertices.length) continue;
-        const v = t.vertices;
-        const step = Math.max(1, Math.floor((v.length / 3) / 4000));
-        for (let i = 0; i + 2 < v.length; i += 3 * step) {
-          addSampleY(+v[i + 2], 2);
-        }
-      }
-    }
-
-    if (vmapDec && Array.isArray(vmapDec.instances)) {
-      for (let ii = 0; ii < vmapDec.instances.length; ii++) {
-        const inst = vmapDec.instances[ii];
-        if (!inst || inst.kind !== "wmo" || !inst.positions || !inst.indices) continue;
-        const pos = inst.positions, idx = inst.indices;
-        const triCount = Math.floor(idx.length / 3);
-        const step = Math.max(1, Math.floor(triCount / 8000));
-        for (let t = 0; t < triCount; t += step) {
-          const i0 = idx[t * 3] * 3, i1 = idx[t * 3 + 1] * 3, i2 = idx[t * 3 + 2] * 3;
-          const ux = pos[i1] - pos[i0], uy = pos[i1 + 1] - pos[i0 + 1], uz = pos[i1 + 2] - pos[i0 + 2];
-          const vx = pos[i2] - pos[i0], vy = pos[i2 + 1] - pos[i0 + 1], vz = pos[i2 + 2] - pos[i0 + 2];
-          const nx = uy * vz - uz * vy;
-          const ny = uz * vx - ux * vz;
-          const nz = ux * vy - uy * vx;
-          const l = Math.hypot(nx, ny, nz);
-          if (l < 1e-6 || ny / l < 0.62) continue;
-          const cy = (pos[i0 + 1] + pos[i1 + 1] + pos[i2 + 1]) / 3;
-          addSampleY(cy, 1);
-        }
-      }
-    }
+    let res = hasLocal ? collect(true) : collect(false);
+    if (hasLocal && res.samples < 20) res = collect(false);
+    const { minY, maxY, binCounts } = res;
 
     if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
       return { minY: 0, maxY: 0, levels: [] };
     }
 
-    // Find significant local height peaks separated by at least 3.5 yd (floors, galleries, raised platforms, shelves).
+    // Find significant local height peaks separated by at least 3.0 yd (floors, galleries, raised platforms, shelves).
     const sortedBins = Array.from(binCounts.entries()).sort((a, b) => b[1] - a[1]);
     const totalW = sortedBins.reduce((s, e) => s + e[1], 0) || 1;
+    const minSep = hasLocal ? 3.0 : 3.5;
+    const minFrac = hasLocal ? 0.025 : 0.035;
     const peaks = [];
     for (let i = 0; i < sortedBins.length && peaks.length < 8; i++) {
       const [by, bw] = sortedBins[i];
-      if (peaks.length > 0 && bw < totalW * 0.035) continue;
-      if (peaks.some((p) => Math.abs(p.y - by) < 3.5)) continue;
+      if (peaks.length > 0 && bw < totalW * minFrac) continue;
+      if (peaks.some((p) => Math.abs(p.y - by) < minSep)) continue;
       // Compute weighted mean around peak +-1 yd
       let wSum = 0, ySum = 0;
       for (let d = -1; d <= 1; d++) {
@@ -1185,6 +1213,28 @@
       maxY: Math.ceil(maxY * 2) / 2,
       levels,
     };
+  }
+
+  // Adaptive automatic dollhouse cut height: keeps tall cave walls visible below the cavern roof, and lifts the
+  // masonry cut plane in vaulted halls when nearby elevated balconies/daises hold units below the overhead ceiling
+  // so balcony floors are not sliced off into dark voids.
+  function computeAutoCutHeight(opts) {
+    opts = opts || {};
+    const baseCut = Math.max(2, Math.min(15, +opts.baseCut || 4.5));
+    const isCave = !!opts.isCave;
+    const ceilClearance = opts.ceilClearance != null && Number.isFinite(+opts.ceilClearance) ? +opts.ceilClearance : null;
+    const maxUnitDeltaY = opts.maxUnitDeltaY != null && Number.isFinite(+opts.maxUnitDeltaY) ? +opts.maxUnitDeltaY : 0;
+    if (isCave) {
+      const want = ceilClearance != null ? Math.max(4.5, Math.min(11.5, ceilClearance - 1.8)) : 11.5;
+      return Math.round(want * 2) / 2;
+    }
+    if (maxUnitDeltaY > baseCut - 0.5 && maxUnitDeltaY <= 9.0) {
+      const needed = Math.min(10.5, maxUnitDeltaY + 2.0);
+      const safeMax = ceilClearance != null ? Math.max(baseCut, ceilClearance - 1.8) : 10.5;
+      const want = Math.max(baseCut, Math.min(needed, safeMax));
+      return Math.round(want * 2) / 2;
+    }
+    return Math.round(baseCut * 2) / 2;
   }
 
   // Step elevation up (dir > 0) or down (dir < 0): snaps to the next detected level if within reach,
@@ -1214,20 +1264,29 @@
 
   function formatElevationLabel(mode, y, levels) {
     const val = Number.isFinite(+y) ? Math.round(+y * 2) / 2 : 0;
-    const ydText = (Number.isInteger(val) ? String(val) : val.toFixed(1)) + " yd";
-    let lvlTag = "";
-    if (Array.isArray(levels) && levels.length >= 2) {
-      let best = null, bestD = Infinity;
-      for (let i = 0; i < levels.length; i++) {
-        const dd = Math.abs(levels[i].y - val);
-        if (dd < bestD) { bestD = dd; best = levels[i]; }
+    const lvls = Array.isArray(levels) ? levels : [];
+    const fmtRel = (rel) => {
+      const r = Math.round(rel * 2) / 2;
+      const sign = r > 0 ? "+" : "";
+      return sign + (Number.isInteger(r) ? String(r) : r.toFixed(1)) + " yd";
+    };
+    if (lvls.length >= 2) {
+      let bestIdx = -1, bestD = Infinity;
+      for (let i = 0; i < lvls.length; i++) {
+        const dd = Math.abs(lvls[i].y - val);
+        if (dd < bestD) { bestD = dd; bestIdx = i; }
       }
-      if (best && bestD <= 2.5) lvlTag = best.label;
+      if (bestIdx >= 0 && bestD <= 2.2) {
+        return "Floor " + (bestIdx + 1) + " / " + lvls.length;
+      }
+      return fmtRel(val - lvls[0].y);
     }
-    if (mode === "auto") {
-      return lvlTag ? ("Auto · " + lvlTag + " (" + ydText + ")") : ("Auto · " + ydText);
+    if (lvls.length === 1) {
+      const rel = val - lvls[0].y;
+      if (Math.abs(rel) < 0.75) return "Floor 1";
+      return fmtRel(rel);
     }
-    return lvlTag ? (lvlTag + " · " + ydText) : ydText;
+    return mode === "auto" ? "Floor 1" : fmtRel(val);
   }
 
   function isTotemUnit(unit) {
@@ -1441,7 +1500,7 @@
       const isParty = !!(c.party || c.kind === "agent" || c.kind === "party");
       const isPet = !!(c.pet || c.kind === "pet");
       const isBoss = !!(c.boss || c.rank === "boss");
-      const isElite = c.rank === "elite";
+      const isElite = c.rank === "elite" || c.rank === "rare";
       const dist = repInfo ? repInfo.dist : (+c.dist || 0);
       let prio = 0;
       if (c.hovered) prio += 5000;
@@ -1459,6 +1518,7 @@
         isParty,
         isPet,
         isBoss,
+        isElite,
         sx: repInfo ? repInfo.sx : (c.sx || 0),
         sy: repInfo ? repInfo.sy : (c.sy || 0),
         pw: c.pw || 80,
@@ -1525,11 +1585,15 @@
           item.visible = true;
           item.opacity = item.isSel
             ? 1.0
-            : (item.isParty
-              ? Math.max(0.36, Math.min(0.94, 0.94 - Math.max(0, item.dist - 45) / 55))
-              : (item.isPet
-                ? Math.max(0.28, Math.min(0.90, 0.90 - Math.max(0, item.dist - 30) / 48))
-                : Math.max(0.30, Math.min(0.96, 0.96 - Math.max(0, item.dist - 42) / 55))));
+            : (item.isBoss
+              ? Math.max(0.88, Math.min(1.0, 1.0 - Math.max(0, item.dist - 75) / 220))
+              : (item.isElite
+                ? Math.max(0.82, Math.min(0.98, 0.98 - Math.max(0, item.dist - 60) / 140))
+                : (item.isParty
+                  ? Math.max(0.76, Math.min(0.96, 0.96 - Math.max(0, item.dist - 55) / 110))
+                  : (item.isPet
+                    ? Math.max(0.42, Math.min(0.92, 0.92 - Math.max(0, item.dist - 30) / 60))
+                    : Math.max(0.68, Math.min(0.96, 0.96 - Math.max(0, item.dist - 50) / 95))))));
           placed.push(item);
           placedOk = true;
           break;
@@ -3228,7 +3292,7 @@
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS, formatCompactNum,
-    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, creatureScaleSpec, shouldShowHostilePlate, classifyVmapTerrain, extractElevationInfo, stepElevation, formatElevationLabel, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, isWalkableFloorHit, planWorldLabels, resolveFCTOverlap, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, creatureScaleSpec, shouldShowHostilePlate, classifyVmapTerrain, extractElevationInfo, computeAutoCutHeight, stepElevation, formatElevationLabel, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, isWalkableFloorHit, planWorldLabels, resolveFCTOverlap, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
     createFightMeterTracker, normalizeMeters, decodeBase64Bytes, encodeBase64Bytes, decodeVmapInstance, decodeVmapAnswer, createDungeonDemoVmap,
     createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;

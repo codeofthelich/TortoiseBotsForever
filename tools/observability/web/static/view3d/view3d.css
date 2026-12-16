@@ -146,7 +146,7 @@ body {
 .v3d-elev-step:hover { color: var(--fg); background: var(--surface-hover); }
 .v3d-elev-val {
   font-style: normal; color: var(--fg); font-variant-numeric: tabular-nums;
-  min-width: 74px; text-align: center; white-space: nowrap;
+  min-width: 60px; text-align: center; white-space: nowrap;
 }
 .v3d-elev-chip input[type="range"] { width: 78px; margin: 0; accent-color: var(--accent); }
 .v3d-pop-sep { height: 1px; background: var(--border); margin: 2px 0; }

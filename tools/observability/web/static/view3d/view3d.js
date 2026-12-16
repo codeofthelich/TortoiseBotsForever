@@ -71,8 +71,8 @@ const state = {
   placements: new Map(), placementLoading: new Set(), placementMissing: new Set(), placed: new Map(), models: new Map(),
   cutGroups: [],
   keys: new Set(), navmeshGone: false, assetsGone: false, vmapGone: false, vmapMap: null, vmapMeshes: [], vmapEdges: [], vmapEdgesBuilt: false, vmapKey: "",
-  vmapIsCave: false, caveCutHeight: 11.5, cutHeightManual: false,
-  elevMode: initElevMode, elevY: initElevY, elevInfo: { minY: -10, maxY: 20, levels: [] }, vmapElev: null, navElev: null, lastElevText: "",
+  vmapIsCave: false, caveCutHeight: 11.5, autoCutHeight: null, cutHeightManual: false,
+  elevMode: initElevMode, elevY: initElevY, elevInfo: { minY: -10, maxY: 20, levels: [] }, vmapElev: null, navElev: null, navSceneRef: null, elevLocalX: NaN, elevLocalZ: NaN, lastElevText: "",
   faded: new Map(), culled: new Set(), lastZoom: 0,
   demoLayout: wantLayoutInit === "arena" ? "arena" : "dungeon",
   demoOoc: wantOocInit,
@@ -965,6 +965,9 @@ function clearNavTiles() {
   state.bpLastPartyX = NaN;
   state.bpLastPartyZ = NaN;
   state.navElev = null;
+  state.navSceneRef = null;
+  state.elevLocalX = NaN;
+  state.elevLocalZ = NaN;
   zSnapCache.clear();
 }
 
@@ -1169,7 +1172,8 @@ function buildTiles(json, url) {
   }
   buildNavWalls(edges);
   buildBlueprintScene(sc, edges);
-  state.navElev = Core.extractElevationInfo(null, sc);
+  state.navSceneRef = sc;
+  state.navElev = Core.extractElevationInfo(null, sc, localElevOpts());
   refreshElevationInfo();
   state.sceneKey = url;
   applyTileVisibility();
@@ -1472,13 +1476,14 @@ function injectArchShader(mat, isWall) {
       "  return n;\n" +
       "}\n" +
       "vec3 archCaveFloorCol(vec2 xz, float qTier) {\n" +
-      "  vec3 baseCol = vec3(0.118, 0.125, 0.145);\n" +
+      "  vec3 baseCol = vec3(0.118, 0.126, 0.148);\n" +
       "  if (qTier < 0.5) return baseCol;\n" +
-      "  float broad = archRockFbm(xz * 0.16);\n" +
-      "  float detail = archNoise(xz * 1.15);\n" +
-      "  float crack = smoothstep(0.04, 0.18, abs(archNoise(xz * 0.42 + vec2(broad * 1.6)) - 0.5));\n" +
-      "  vec3 col = baseCol * (0.80 + 0.34 * broad) * (0.93 + 0.14 * detail);\n" +
-      "  return mix(col * 0.66, col, 0.38 + 0.62 * crack);\n" +
+      "  float broad = archRockFbm(xz * 0.085);\n" +
+      "  float mid = archRockFbm(xz * 0.24 + vec2(7.3, 19.1));\n" +
+      "  float grain = archNoise(xz * 1.45);\n" +
+      "  float fissure = smoothstep(0.014, 0.060, abs(archRockFbm(xz * 0.19 + vec2(broad * 0.85)) - 0.50));\n" +
+      "  vec3 col = baseCol * (0.86 + 0.24 * broad) * (0.93 + 0.14 * mid) * (0.96 + 0.08 * grain);\n" +
+      "  return mix(col * 0.84, col, fissure);\n" +
       "}\n" +
       "void archStonePattern(vec2 p, vec2 blockScale, float stagger, out float grout, out float cellTone, out float grain) {\n" +
       "  vec2 st = p / blockScale;\n" +
@@ -1638,7 +1643,10 @@ function clearVmap() {
   state.vmapEdgesBuilt = false;
   state.vmapKey = "";
   state.vmapIsCave = false;
+  state.autoCutHeight = null;
   state.vmapElev = null;
+  state.elevLocalX = NaN;
+  state.elevLocalZ = NaN;
   archUniforms.uTerrainStyle.value = 0.0;
   zSnapCache.clear();
 }
@@ -1651,45 +1659,97 @@ let nextCaveCeilProbe = 0;
 function activeCutHeight() {
   if (state.walls === "solid") return 13;
   if (state.walls === "floor") return 3.8;
+  if (!state.cutHeightManual && Number.isFinite(state.autoCutHeight)) return state.autoCutHeight;
   if (state.vmapIsCave && !state.cutHeightManual) return state.caveCutHeight || 11.5;
   return state.cutHeight;
 }
 
-function updateCaveCutHeight(now) {
-  if (!state.vmapIsCave || !state.vmapMeshes.length || now < nextCaveCeilProbe) return;
+function probeOverheadCeilingY(x, startY, z) {
+  caveCeilOrigin.set(x, startY, z);
+  caveCeilRay.set(caveCeilOrigin, caveCeilDir);
+  caveCeilRay.far = 35;
+  const hits = caveCeilRay.intersectObjects(vmapGroup.children, true);
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i];
+    if (!h.object.isMesh || h.object.userData.kind === "m2") continue;
+    if (h.face) {
+      scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+      if (scratchFloorNorm.y > -0.35) continue;
+    }
+    return h.point.y;
+  }
+  return Infinity;
+}
+
+function updateAutoCutHeight(now) {
+  if (!state.vmapMeshes.length || now < nextCaveCeilProbe) return;
   nextCaveCeilProbe = now + 1200;
+  if (state.cutHeightManual || state.elevMode === "manual") return;
   const baseY = state.cutPlaneY || state.partyMedianY || 0;
   const cx = state.focusSet ? state.focus.x : 0;
   const cz = state.focusSet ? state.focus.z : 0;
-  let minCeilY = Infinity;
-  const probes = [[cx, cz], [cx + 8, cz], [cx - 8, cz], [cx, cz + 8], [cx, cz - 8]];
-  for (let pi = 0; pi < probes.length; pi++) {
-    caveCeilOrigin.set(probes[pi][0], baseY + 2.2, probes[pi][1]);
-    caveCeilRay.set(caveCeilOrigin, caveCeilDir);
-    caveCeilRay.far = 35;
-    const hits = caveCeilRay.intersectObjects(vmapGroup.children, true);
-    for (let i = 0; i < hits.length; i++) {
-      const h = hits[i];
-      if (!h.object.isMesh || h.object.userData.kind === "m2") continue;
-      if (h.face) {
-        scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
-        if (scratchFloorNorm.y > -0.35) continue;
-      }
-      if (h.point.y < minCeilY) minCeilY = h.point.y;
-      break;
+
+  if (state.vmapIsCave) {
+    let minCeilY = Infinity;
+    const probes = [[cx, cz], [cx + 8, cz], [cx - 8, cz], [cx, cz + 8], [cx, cz - 8]];
+    for (let pi = 0; pi < probes.length; pi++) {
+      const cy = probeOverheadCeilingY(probes[pi][0], baseY + 2.2, probes[pi][1]);
+      if (cy < minCeilY) minCeilY = cy;
+    }
+    const ceilClearance = Number.isFinite(minCeilY) ? (minCeilY - baseY) : null;
+    const want = Core.computeAutoCutHeight({ baseCut: state.cutHeight, isCave: true, ceilClearance });
+    state.caveCutHeight = want;
+    state.autoCutHeight = want;
+    syncWallsUI();
+    return;
+  }
+
+  // Masonry halls: check if nearby units stand on open elevated balconies/daises above default cutHeight
+  // (e.g. BRD Emperor's throne room balconies at +6.4 yd) below the vaulted hall ceiling.
+  let maxUnitDeltaY = 0;
+  const elevProbes = [];
+  for (let i = 0; i < sceneUnitsArr.length; i++) {
+    const u = sceneUnitsArr[i];
+    if (!u || u.dead) continue;
+    const d = Math.hypot((+u.x || 0) - cx, (+u.z || 0) - cz);
+    if (d > 65) continue;
+    const dy = (+u.y || 0) - baseY;
+    if (dy > 0.5 && dy <= 9.0) {
+      if (dy > maxUnitDeltaY) maxUnitDeltaY = dy;
+      if (dy > state.cutHeight - 0.5 && elevProbes.length < 4) elevProbes.push([u.x, u.y + 1.8, u.z]);
     }
   }
-  const want = Number.isFinite(minCeilY)
-    ? Math.max(4.5, Math.min(11.5, (minCeilY - baseY) - 1.8))
-    : 11.5;
-  state.caveCutHeight = Math.round(want * 2) / 2;
-  if (!state.cutHeightManual) syncWallsUI();
+  if (maxUnitDeltaY <= state.cutHeight - 0.5) {
+    if (state.autoCutHeight !== state.cutHeight) {
+      state.autoCutHeight = state.cutHeight;
+      syncWallsUI();
+    }
+    return;
+  }
+  let minCeilY = Infinity;
+  const focusCeil = probeOverheadCeilingY(cx, baseY + 2.2, cz);
+  if (focusCeil < minCeilY) minCeilY = focusCeil;
+  if (state.agentUnit) {
+    const agCeil = probeOverheadCeilingY(state.agentUnit.x, baseY + 2.2, state.agentUnit.z);
+    if (agCeil < minCeilY) minCeilY = agCeil;
+  }
+  for (let pi = 0; pi < elevProbes.length; pi++) {
+    const ep = elevProbes[pi];
+    const ec = probeOverheadCeilingY(ep[0], ep[1], ep[2]);
+    if (ec < minCeilY) minCeilY = ec;
+  }
+  const ceilClearance = Number.isFinite(minCeilY) ? (minCeilY - baseY) : null;
+  const want = Core.computeAutoCutHeight({ baseCut: state.cutHeight, isCave: false, ceilClearance, maxUnitDeltaY });
+  if (want !== state.autoCutHeight) {
+    state.autoCutHeight = want;
+    syncWallsUI();
+  }
 }
 
 function ensureVmapEdges() {
   if (state.vmapEdgesBuilt || !state.vmapMeshes.length) return;
   state.vmapEdgesBuilt = true;
-  const wmoThresh = state.vmapIsCave ? 46 : 36;
+  const wmoThresh = state.vmapIsCave ? 52 : 36;
   for (const m of state.vmapMeshes) {
     const isM2 = m.userData.kind === "m2";
     const eGeo = new THREE.EdgesGeometry(m.geometry, isM2 ? 42 : wmoThresh);
@@ -1710,7 +1770,7 @@ function buildVmapInstances(raw, key) {
   const terrainInfo = Core.classifyVmapTerrain(dec);
   state.vmapIsCave = !!terrainInfo.isCave;
   archUniforms.uTerrainStyle.value = state.vmapIsCave ? 1.0 : 0.0;
-  state.vmapElev = Core.extractElevationInfo(dec, null);
+  state.vmapElev = Core.extractElevationInfo(dec, null, localElevOpts());
   nextCaveCeilProbe = 0;
   const tmpCol = new THREE.Color();
   const floorCutNy = state.vmapIsCave ? 0.78 : 0.76;
@@ -1814,7 +1874,7 @@ function applyTileVisibility() {
   const needEdges = isModel && wMode !== "floor";
   if (needEdges) ensureVmapEdges();
   vmapEdgeGroup.visible = needEdges;
-  vmapEdgeWmoMat.opacity = wMode === "ghost" ? 0.48 : (state.vmapIsCave ? 0.30 : 0.40);
+  vmapEdgeWmoMat.opacity = wMode === "ghost" ? 0.48 : (state.vmapIsCave ? 0.22 : 0.40);
   modelFloorGroup.visible = isModel;
   const showDock = isModel || hasNavFloor;
   if ($("wallsDock")) $("wallsDock").hidden = !showDock;
@@ -2517,34 +2577,34 @@ function buildMiniKit() {
   };
 
   const dragonBodyGeo = mergeGeometries([
-    bakePart(new THREE.CapsuleGeometry(0.36, 0.82, 5, 12), 0.04, 0.68, 0, 0, 0, Math.PI * 0.5, 1.0, 1.0, 0.94), // deep thorax
-    bakePart(new THREE.SphereGeometry(0.36, 10, 8), -0.46, 0.64, 0, 0, 0, 0, 1.15, 0.92, 0.98),                // haunches
-    bakePart(new THREE.SphereGeometry(0.35, 10, 8), 0.38, 0.78, 0, 0, 0, 0, 1.0, 0.94, 1.18),                  // shoulder ridge
-    bakeLimb(0.22, 0.30, [0.46, 0.78, 0], [0.80, 1.12, 0], 9),                                                 // lower neck
-    bakeLimb(0.18, 0.22, [0.76, 1.08, 0], [1.08, 1.38, 0], 9),                                                 // upper neck
-    bakePart(new THREE.BoxGeometry(0.42, 0.28, 0.34), 1.22, 1.40, 0, 0, 0, -0.08),                             // skull
-    bakePart(new THREE.ConeGeometry(0.18, 0.52, 6), 1.60, 1.38, 0, 0, 0, -Math.PI * 0.5, 0.85, 1.0, 1.08),     // snout
-    bakePart(new THREE.BoxGeometry(0.36, 0.10, 0.22), 1.42, 1.24, 0, 0, 0, -0.14),                             // lower jaw
-    bakeLimb(0.17, 0.27, [-0.62, 0.60, 0], [-1.18, 0.44, 0], 8),                                               // tail base
-    bakeLimb(0.10, 0.17, [-1.14, 0.45, 0], [-1.72, 0.28, 0], 8),                                               // tail mid
-    bakeLimb(0.03, 0.10, [-1.68, 0.29, 0], [-2.22, 0.20, 0], 7),                                               // tail tip
+    bakePart(new THREE.CapsuleGeometry(0.35, 0.80, 5, 12), 0.16, 0.68, 0, 0, 0, Math.PI * 0.5, 1.0, 1.0, 0.94), // deep thorax (centered over ring)
+    bakePart(new THREE.SphereGeometry(0.35, 10, 8), -0.34, 0.64, 0, 0, 0, 0, 1.12, 0.92, 0.98),                // haunches
+    bakePart(new THREE.SphereGeometry(0.34, 10, 8), 0.50, 0.78, 0, 0, 0, 0, 1.0, 0.94, 1.16),                  // shoulder ridge
+    bakeLimb(0.21, 0.29, [0.58, 0.78, 0], [0.92, 1.12, 0], 9),                                                 // lower neck
+    bakeLimb(0.17, 0.21, [0.88, 1.08, 0], [1.18, 1.38, 0], 9),                                                 // upper neck
+    bakePart(new THREE.BoxGeometry(0.40, 0.27, 0.33), 1.32, 1.40, 0, 0, 0, -0.08),                             // skull
+    bakePart(new THREE.ConeGeometry(0.17, 0.50, 6), 1.68, 1.38, 0, 0, 0, -Math.PI * 0.5, 0.85, 1.0, 1.08),     // snout
+    bakePart(new THREE.BoxGeometry(0.34, 0.10, 0.21), 1.52, 1.24, 0, 0, 0, -0.14),                             // lower jaw
+    bakeLimb(0.16, 0.26, [-0.50, 0.60, 0], [-1.02, 0.44, 0], 8),                                               // tail base
+    bakeLimb(0.095, 0.16, [-0.98, 0.45, 0], [-1.50, 0.28, 0], 8),                                              // tail mid
+    bakeLimb(0.03, 0.095, [-1.46, 0.29, 0], [-1.96, 0.20, 0], 7),                                              // tail tip
   ], false);
 
   const dragonAccentGeo = mergeGeometries([
     // Swept-back twin curved dragon horns + brow spikes
-    bakeLimb(0.015, 0.068, [1.14, 1.52, -0.13], [0.74, 1.78, -0.28], 6),
-    bakeLimb(0.015, 0.068, [1.14, 1.52, 0.13], [0.74, 1.78, 0.28], 6),
-    bakeLimb(0.012, 0.042, [1.24, 1.48, -0.15], [1.04, 1.66, -0.24], 5),
-    bakeLimb(0.012, 0.042, [1.24, 1.48, 0.15], [1.04, 1.66, 0.24], 5),
+    bakeLimb(0.015, 0.068, [1.24, 1.52, -0.13], [0.82, 1.80, -0.29], 6),
+    bakeLimb(0.015, 0.068, [1.24, 1.52, 0.13], [0.82, 1.80, 0.29], 6),
+    bakeLimb(0.012, 0.042, [1.34, 1.48, -0.15], [1.14, 1.67, -0.24], 5),
+    bakeLimb(0.012, 0.042, [1.34, 1.48, 0.15], [1.14, 1.67, 0.24], 5),
     // Dorsal spine ridge fins from neck to tail
-    bakePart(new THREE.ConeGeometry(0.055, 0.24, 4), 0.78, 1.28, 0, 0, 0, 0.42),
-    bakePart(new THREE.ConeGeometry(0.065, 0.28, 4), 0.46, 1.12, 0, 0, 0, 0.26),
-    bakePart(new THREE.ConeGeometry(0.065, 0.28, 4), 0.10, 1.08, 0, 0, 0, 0.22),
-    bakePart(new THREE.ConeGeometry(0.060, 0.26, 4), -0.26, 1.02, 0, 0, 0, 0.26),
-    bakePart(new THREE.ConeGeometry(0.052, 0.22, 4), -0.62, 0.86, 0, 0, 0, 0.34),
-    bakePart(new THREE.ConeGeometry(0.044, 0.18, 4), -1.04, 0.62, 0, 0, 0, 0.40),
+    bakePart(new THREE.ConeGeometry(0.055, 0.24, 4), 0.90, 1.28, 0, 0, 0, 0.42),
+    bakePart(new THREE.ConeGeometry(0.065, 0.28, 4), 0.58, 1.12, 0, 0, 0, 0.26),
+    bakePart(new THREE.ConeGeometry(0.065, 0.28, 4), 0.22, 1.08, 0, 0, 0, 0.22),
+    bakePart(new THREE.ConeGeometry(0.060, 0.26, 4), -0.14, 1.02, 0, 0, 0, 0.26),
+    bakePart(new THREE.ConeGeometry(0.052, 0.22, 4), -0.50, 0.86, 0, 0, 0, 0.34),
+    bakePart(new THREE.ConeGeometry(0.044, 0.18, 4), -0.90, 0.62, 0, 0, 0, 0.40),
     // Barbed tail spade
-    bakePart(new THREE.OctahedronGeometry(0.15, 0), -2.26, 0.20, 0, 0, 0, 0, 1.45, 0.35, 1.20),
+    bakePart(new THREE.OctahedronGeometry(0.15, 0), -2.00, 0.20, 0, 0, 0, 0, 1.45, 0.35, 1.20),
   ], false);
 
   const dragonLegGeo = mergeGeometries([
@@ -2930,22 +2990,22 @@ function drawRingDecal(rec, m, now) {
   if (!m.dead) {
     g.beginPath(); g.arc(c, c, R - 3, 0, Math.PI * 2);
     g.fillStyle = isHostile
-      ? (isGiantRing ? "rgba(225, 29, 72, 0.11)" : "rgba(225, 29, 72, 0.16)")
+      ? (isGiantRing ? "rgba(225, 29, 72, 0.055)" : "rgba(225, 29, 72, 0.16)")
       : (isTotem ? "rgba(12, 18, 30, 0.22)" : "rgba(10, 15, 28, 0.26)");
     g.fill();
   }
   // Crisp dark backing stroke so bright rings pop cleanly on any floor shade
   g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2);
-  g.strokeStyle = "rgba(7, 10, 18, 0.88)"; g.lineWidth = (isGiantRing ? 12 : (isPet ? 11 : 17)) + (isGiantRing ? 2 : 4) * boost; g.stroke();
+  g.strokeStyle = "rgba(7, 10, 18, 0.88)"; g.lineWidth = (isGiantRing ? 11 : (isPet ? 11 : 17)) + (isGiantRing ? 1.5 : 4) * boost; g.stroke();
   // Base ring: class colour for party/pets; element colour for totems; crimson double + spiked ring for hostiles
   g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2);
-  g.strokeStyle = ringCol; g.lineWidth = (isGiantRing ? 8 : (m.rank === "boss" ? 12 : (isPet ? 7 : 10))) + (isGiantRing ? 1.5 : (isPet ? 2 : 3.5)) * boost; g.stroke();
+  g.strokeStyle = ringCol; g.lineWidth = (isGiantRing ? 6.5 : (m.rank === "boss" ? 12 : (isPet ? 7 : 10))) + (isGiantRing ? 1.5 : (isPet ? 2 : 3.5)) * boost; g.stroke();
   if (isHostile && !m.dead) {
-    g.beginPath(); g.arc(c, c, R - (isGiantRing ? 10 : 14), 0, Math.PI * 2);
-    g.strokeStyle = "#fb7185"; g.lineWidth = (isGiantRing ? 3 : 4) + boost; g.stroke();
+    g.beginPath(); g.arc(c, c, R - (isGiantRing ? 8.5 : 14), 0, Math.PI * 2);
+    g.strokeStyle = isGiantRing ? "rgba(251, 113, 133, 0.72)" : "#fb7185"; g.lineWidth = (isGiantRing ? 2.2 : 4) + boost; g.stroke();
     const spikes = isGiantRing ? 12 : (m.rank === "boss" ? 8 : 4);
-    const spLen = isGiantRing ? 12 : 14;
-    const spAng = isGiantRing ? 0.06 : 0.09;
+    const spLen = isGiantRing ? 9.5 : 14;
+    const spAng = isGiantRing ? 0.048 : 0.09;
     for (let si = 0; si < spikes; si++) {
       const a = (si / spikes) * Math.PI * 2;
       g.beginPath();
@@ -3374,7 +3434,7 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
   if (np.key === key) return;
   np.key = key;
 
-  const g = np.ctx, W = np.canvas.width || 300, H = np.canvas.height || 82;
+  const g = np.ctx, W = np.canvas.width || 384, H = np.canvas.height || 96;
   g.clearRect(0, 0, W, H);
   const isBoss = m.rank === "boss";
   const isElite = m.rank === "elite" || m.rank === "rare";
@@ -3389,58 +3449,61 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
       // Collapsed totem cluster chip: "Lyra: 4 totems" + row of glowing element dots.
       const title = ownShort ? `${ownShort}: ${cc} totems` : `${cc} totems`;
       const elems = Array.isArray(collapsedElements) && collapsedElements.length ? collapsedElements : [Core.totemElement(m.name)];
-      const fontPx = title.length > 16 ? 19 : 21;
+      const fontPx = title.length > 16 ? 23 : 26;
       g.font = "700 " + fontPx + "px " + fam;
       const w1 = g.measureText(title).width;
-      const dotsW = elems.length * 20;
-      const boxW = Math.min(246, Math.max(w1, dotsW) + 30);
-      const boxH = 56;
+      const dotsW = elems.length * 24;
+      const boxW = Math.min(W - 24, Math.max(w1, dotsW) + 38);
+      const boxH = 68;
       const bx = (W - boxW) * 0.5, by = (H - boxH) * 0.5;
       g.fillStyle = "rgba(10, 15, 26, 0.94)";
-      roundRect(g, bx, by, boxW, boxH, 8);
+      roundRect(g, bx, by, boxW, boxH, 10);
       g.fill();
       g.strokeStyle = "rgba(230, 180, 80, 0.82)";
-      g.lineWidth = 2.5;
-      roundRect(g, bx, by, boxW, boxH, 8);
+      g.lineWidth = 3;
+      roundRect(g, bx, by, boxW, boxH, 10);
       g.stroke();
       g.fillStyle = "#fde68a";
-      g.fillText(title, W / 2, by + 19);
-      const dotStep = 20;
+      g.fillText(title, W / 2, by + 23);
+      const dotStep = 24;
       const startX = W / 2 - ((elems.length - 1) * dotStep) * 0.5;
-      const dotY = by + 41;
+      const dotY = by + 50;
       for (let ei = 0; ei < elems.length; ei++) {
         const dx = startX + ei * dotStep;
         const dCol = Core.TOTEM_COLORS[elems[ei]] || Core.TOTEM_COLORS.neutral;
         g.beginPath();
-        g.arc(dx, dotY, 6.2, 0, Math.PI * 2);
+        g.arc(dx, dotY, 7.5, 0, Math.PI * 2);
         g.fillStyle = dCol;
         g.fill();
-        g.lineWidth = 2;
+        g.lineWidth = 2.5;
         g.strokeStyle = "rgba(7, 10, 18, 0.92)";
         g.stroke();
       }
+      np.pillFracW = Math.min(0.96, boxW / W);
       np.tex.needsUpdate = true;
       return;
     }
 
     // Standard world label for every pet / totem / summon / guardian: own name + quieter owner line.
     const title = Core.cleanText(m.name, 20);
-    g.font = (title.length > 15 ? "700 21px " : "700 24px ") + fam;
-    g.lineWidth = 6;
+    g.font = (title.length > 15 ? "700 25px " : "700 28px ") + fam;
+    g.lineWidth = 7;
     g.strokeStyle = "rgba(7, 10, 18, 0.98)";
-    g.strokeText(title, W / 2, 23);
+    g.strokeText(title, W / 2, 27);
     g.fillStyle = isTotem ? Core.mixHex(accent, "#ffffff", 0.42) : "#f8fafc";
-    g.fillText(title, W / 2, 23);
+    g.fillText(title, W / 2, 27);
+    let maxTW = g.measureText(title).width;
     if (ownShort) {
-      g.font = "600 17px " + fam;
-      g.lineWidth = 5;
+      g.font = "600 20px " + fam;
+      g.lineWidth = 6;
       g.strokeStyle = "rgba(7, 10, 18, 0.96)";
-      g.strokeText(ownShort, W / 2, 47);
+      g.strokeText(ownShort, W / 2, 55);
       g.fillStyle = Core.mixHex(Core.classColor((ownU && ownU.class) || m.class, "party"), "#cbd5e1", 0.38);
-      g.fillText(ownShort, W / 2, 47);
+      g.fillText(ownShort, W / 2, 55);
+      maxTW = Math.max(maxTW, g.measureText(ownShort).width);
     }
     if (hpFrac < 0.99 || sel) {
-      const bx = 56, bw = W - 112, by = ownShort ? 62 : 42, bh = 6;
+      const bx = 76, bw = W - 152, by = ownShort ? 73 : 50, bh = 7;
       g.fillStyle = "rgba(8, 11, 18, 0.92)";
       roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 2);
       g.fill();
@@ -3449,35 +3512,38 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
         roundRect(g, bx, by, Math.max(4, bw * hpFrac), bh, 2);
         g.fill();
       }
+      maxTW = Math.max(maxTW, bw);
     }
+    np.pillFracW = Math.min(0.94, Math.max(0.42, (maxTW + 24) / W));
     np.tex.needsUpdate = true;
     return;
   }
 
   if (isParty) {
-    // Compact party nameplate ON by default: name only (no dot clutter), merges stacked cluster into "Name +N".
+    // Compact party nameplate ON by default: crisp bold name + strong dark halo, merges stacked cluster into "Name +N".
     const shortName = Core.cleanText(m.name.split(/\s+/)[0] || m.name, 14);
     const title = mc > 0 ? `${shortName} +${mc}` : shortName;
-    g.font = "700 22px " + fam;
+    g.font = "700 28px " + fam;
     g.textAlign = "center";
     g.textBaseline = "middle";
+    const textW = g.measureText(title).width;
     if (mc > 0) {
-      const tw = Math.min(232, g.measureText(title).width + 24);
+      const tw = Math.min(W - 24, textW + 30);
       g.fillStyle = "rgba(15, 20, 32, 0.90)";
-      roundRect(g, (W - tw) * 0.5, 18, tw, 30, 6);
+      roundRect(g, (W - tw) * 0.5, 20, tw, 38, 7);
       g.fill();
       g.strokeStyle = "rgba(230, 180, 80, 0.65)";
-      g.lineWidth = 2;
-      roundRect(g, (W - tw) * 0.5, 18, tw, 30, 6);
+      g.lineWidth = 2.4;
+      roundRect(g, (W - tw) * 0.5, 20, tw, 38, 7);
       g.stroke();
     }
-    g.lineWidth = 6;
+    g.lineWidth = 7.5;
     g.strokeStyle = "rgba(7, 10, 18, 0.98)";
-    g.strokeText(title, W / 2, 33);
+    g.strokeText(title, W / 2, 39);
     g.fillStyle = mc > 0 ? "#fde68a" : "#f8fafc";
-    g.fillText(title, W / 2, 33);
+    g.fillText(title, W / 2, 39);
     if (castProg >= 0 && m.cast) {
-      const bx = 60, bw = W - 120, by = 50, bh = 5;
+      const bx = 76, bw = W - 152, by = 60, bh = 6;
       g.fillStyle = "rgba(8, 11, 18, 0.90)";
       roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 2);
       g.fill();
@@ -3485,44 +3551,78 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
       roundRect(g, bx, by, Math.max(4, bw * (castProg / 20)), bh, 2);
       g.fill();
     }
+    np.pillFracW = Math.min(0.94, Math.max(0.36, (textW + 28) / W));
     np.tex.needsUpdate = true;
     return;
   }
 
-  // Hostile boss/elite/engaged add: crisp full name + crimson HP bar + slim cast progress when casting.
+  // Hostile boss / elite / engaged add: fitted dark rounded backing plate + bold auto-fit name + crimson HP bar.
   const title = Core.cleanText(m.name, 28);
-  const namePx = isBoss ? (title.length > 21 ? 18 : (title.length > 15 ? 21 : 24)) : (title.length > 22 ? 16 : 18);
-  g.font = "700 " + namePx + "px " + fam;
+  const weight = isBoss ? "800" : "700";
+  let namePx = isBoss ? 30 : (isElite ? 26 : 23);
+  const minNamePx = isBoss ? 24 : (isElite ? 21 : 18);
+  const maxTextW = W - 36;
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.lineWidth = 6;
-  g.strokeStyle = "rgba(7, 10, 18, 0.96)";
-  g.strokeText(title, W / 2, 23);
-  g.fillStyle = isBoss ? "#fde68a" : (isElite ? "#ffe4e6" : "#fecaca");
-  g.fillText(title, W / 2, 23);
+  g.font = `${weight} ${namePx}px ${fam}`;
+  let textW = g.measureText(title).width;
+  while (textW > maxTextW && namePx > minNamePx) {
+    namePx -= 1;
+    g.font = `${weight} ${namePx}px ${fam}`;
+    textW = g.measureText(title).width;
+  }
 
-  const bx = isBoss ? 36 : 48, bw = W - bx * 2, by = 41, bh = isBoss ? 10 : 7;
-  g.fillStyle = "rgba(8, 11, 18, 0.92)";
+  const hasCast = castProg >= 0 && !!m.cast;
+  const minBarW = isBoss ? 186 : (isElite ? 148 : 132);
+  const bw = Math.min(W - 44, Math.max(minBarW, Math.round(textW + 8)));
+  const bx = (W - bw) * 0.5;
+  const bh = isBoss ? 11 : (isElite ? 9 : 8);
+  const boxW = Math.min(W - 8, Math.max(textW + 30, bw + 22));
+  const boxX = (W - boxW) * 0.5;
+  const boxTop = isBoss ? 6 : 10;
+  const nameY = isBoss ? 28 : 30;
+  const by = isBoss ? 48 : 49;
+  const boxH = hasCast ? (by + bh + 16 - boxTop) : (by + bh + 9 - boxTop);
+
+  // Dark translucent plate behind text & HP bar ensures crisp contrast on both bright stone and dark voids.
+  g.fillStyle = isBoss ? "rgba(7, 10, 18, 0.88)" : (isElite ? "rgba(7, 10, 18, 0.82)" : "rgba(7, 10, 18, 0.76)");
+  roundRect(g, boxX, boxTop, boxW, boxH, isBoss ? 9 : 8);
+  g.fill();
+  g.strokeStyle = sel
+    ? "#fbbf24"
+    : (isBoss ? "rgba(234, 179, 8, 0.62)" : (isElite ? "rgba(244, 63, 94, 0.52)" : "rgba(255, 255, 255, 0.22)"));
+  g.lineWidth = sel ? 2.6 : (isBoss ? 1.8 : 1.4);
+  roundRect(g, boxX, boxTop, boxW, boxH, isBoss ? 9 : 8);
+  g.stroke();
+
+  g.lineWidth = isBoss ? 7 : 6;
+  g.strokeStyle = "rgba(4, 6, 12, 0.98)";
+  g.strokeText(title, W / 2, nameY);
+  g.fillStyle = isBoss ? "#fef08a" : (isElite ? "#fff1f2" : "#fecaca");
+  g.fillText(title, W / 2, nameY);
+
+  g.fillStyle = "rgba(4, 6, 12, 0.94)";
   roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.fill();
-  g.strokeStyle = sel ? "#e6b450" : (isBoss ? "rgba(232, 196, 106, 0.55)" : "rgba(255, 255, 255, 0.20)");
-  g.lineWidth = sel ? 2 : 1.2;
+  g.strokeStyle = sel ? "#fbbf24" : (isBoss ? "rgba(232, 196, 106, 0.45)" : "rgba(255, 255, 255, 0.18)");
+  g.lineWidth = 1.2;
   roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.stroke();
   if (hpFrac > 0.005) {
     g.fillStyle = "#e11d48";
-    roundRect(g, bx, by, Math.max(3, bw * hpFrac), bh, 2);
+    roundRect(g, bx, by, Math.max(4, bw * hpFrac), bh, 2);
     g.fill();
   }
-  if (castProg >= 0 && m.cast) {
-    const cy = by + bh + 5, ch = 5;
-    g.fillStyle = "rgba(8, 11, 18, 0.90)";
+  if (hasCast) {
+    const cy = by + bh + 5, ch = 6;
+    g.fillStyle = "rgba(4, 6, 12, 0.92)";
     roundRect(g, bx - 1, cy - 1, bw + 2, ch + 2, 2);
     g.fill();
     g.fillStyle = m.cast.interruptible ? "#fbbf24" : Core.schoolColor(m.cast.school, "#ff6b35");
     roundRect(g, bx, cy, Math.max(4, bw * (castProg / 20)), ch, 2);
     g.fill();
   }
+  np.pillFracW = Math.min(0.98, boxW / W);
   np.tex.needsUpdate = true;
 }
 
@@ -3600,9 +3700,9 @@ function figureArchetypeSpec(m, kit) {
       torso: kit.dragonBodyGeo,
       accentGeo: kit.dragonAccentGeo,
       accentColor: isBoss ? "#f59e0b" : "#fbbf24",
-      accentEmissive: 0.34,
-      wingMemColor: isBoss ? "#4a1020" : "#5e1628",
-      bodyColor: isBoss ? "#c41e3a" : "#d92b48",
+      accentEmissive: 0.30,
+      wingMemColor: isBoss ? "#320d1a" : "#4a1224",
+      bodyColor: isBoss ? "#9e1b32" : "#b8243d",
       type: "dragon",
       isWhelp: arch === "whelp",
       legs: true, left: null, right: null, hover: false,
@@ -3789,7 +3889,7 @@ function makeMarker(m) {
   let legL = null, legR = null, armL = null, armR = null, quadLegs = null, wingL = null, wingR = null, wingMemMat = null;
   if (isDragon) {
     quadLegs = [];
-    const dCoords = [[0.40, 0.56, -0.32], [0.40, 0.56, 0.32], [-0.46, 0.56, -0.32], [-0.46, 0.56, 0.32]];
+    const dCoords = [[0.52, 0.56, -0.35], [0.52, 0.56, 0.35], [-0.34, 0.56, -0.35], [-0.34, 0.56, 0.35]];
     for (const [lx, ly, lz] of dCoords) {
       const lp = new THREE.Group();
       lp.position.set(lx, ly, lz);
@@ -3800,21 +3900,21 @@ function makeMarker(m) {
       quadLegs.push(lp);
     }
     wingMemMat = new THREE.MeshStandardMaterial({
-      color: spec.wingMemColor || "#4a1020",
-      emissive: spec.wingMemColor || "#4a1020",
-      emissiveIntensity: 0.28,
-      roughness: 0.62,
+      color: spec.wingMemColor || "#320d1a",
+      emissive: spec.wingMemColor || "#320d1a",
+      emissiveIntensity: 0.22,
+      roughness: 0.64,
       metalness: 0.08,
       side: THREE.DoubleSide,
       fog: false,
     });
     wingL = new THREE.Group();
-    wingL.position.set(0.32, 0.88, -0.28);
+    wingL.position.set(0.44, 0.88, -0.28);
     const wbL = new THREE.Mesh(kit.dragonWingBoneLGeo, bodyMat); wbL.castShadow = true; wbL.receiveShadow = true;
     const wmL = new THREE.Mesh(kit.dragonWingMemLGeo, wingMemMat); wmL.castShadow = true; wmL.receiveShadow = true;
     wingL.add(wbL, wmL);
     wingR = new THREE.Group();
-    wingR.position.set(0.32, 0.88, 0.28);
+    wingR.position.set(0.44, 0.88, 0.28);
     const wbR = new THREE.Mesh(kit.dragonWingBoneRGeo, bodyMat); wbR.castShadow = true; wbR.receiveShadow = true;
     const wmR = new THREE.Mesh(kit.dragonWingMemRGeo, wingMemMat); wmR.castShadow = true; wmR.receiveShadow = true;
     wingR.add(wbR, wmR);
@@ -3889,12 +3989,8 @@ function makeMarker(m) {
   const propMesh = null;
 
   let crown = null;
-  if (isBoss) {
-    crown = makeBossCrown(isDragon ? 1.88 : (isBeast ? 1.28 : 1.72));
-    if (isDragon) {
-      crown.position.x = 1.05;
-      crown.scale.setScalar(0.68);
-    }
+  if (isBoss && !isDragon) {
+    crown = makeBossCrown(isBeast ? 1.28 : 1.72);
     if (crown.material) crown.material.fog = false;
     fig.add(crown);
   }
@@ -3908,16 +4004,16 @@ function makeMarker(m) {
 
   // World nameplate canvas per unit (party/pets/totems/hostile/boss; hidden for neutral)
   const npCanvas = document.createElement("canvas");
-  npCanvas.width = 300; npCanvas.height = 82;
+  npCanvas.width = 384; npCanvas.height = 96;
   const npTex = new THREE.CanvasTexture(npCanvas);
   npTex.colorSpace = THREE.SRGBColorSpace;
   const npMat = new THREE.SpriteMaterial({ map: npTex, transparent: true, depthTest: false, toneMapped: false });
   const plateSprite = new THREE.Sprite(npMat);
   plateSprite.renderOrder = 7;
   plateSprite.visible = false;
-  const plate = { sprite: plateSprite, canvas: npCanvas, ctx: npCanvas.getContext("2d"), tex: npTex, key: "" };
+  const plate = { sprite: plateSprite, canvas: npCanvas, ctx: npCanvas.getContext("2d"), tex: npTex, key: "", pillFracW: 0.84 };
 
-  const unitTop = (isTotem ? 1.50 : (isDragon ? 1.82 : (isBeast ? 1.40 : TOKEN.top))) * scale;
+  const unitTop = (isTotem ? 1.50 : (isDragon ? 2.38 : (isBeast ? 1.40 : TOKEN.top))) * scale;
   const label = new THREE.Sprite(labelMaterial(m.name, GOLD_LIGHT));
   label.material.toneMapped = false;
   label.scale.set(4.2, 0.63, 1);
@@ -4318,9 +4414,9 @@ function sizeOverheads() {
   for (const rec of markers.values()) {
     const d = Math.max(1, camera.position.distanceTo(rec.group.position));
     const ppy = perYard / d;
-    // Scale markers with zoom so even without names every combat unit stays >= 18 px tall on screen.
+    // Scale markers with zoom so even without names every combat unit stays legible on screen.
     const isTinyPet = rec.kind === "pet";
-    const minTallPx = isTinyPet ? 14 : 20;
+    const minTallPx = isTinyPet ? 14 : 24;
     const visMult = Math.max(1, Math.min(4.5, minTallPx / Math.max(0.05, (rec.baseHeight || 1.65) * ppy)));
     rec.visMult = visMult;
     rec.fig.scale.setScalar(rec.baseScale * visMult);
@@ -4355,7 +4451,7 @@ function sizeOverheads() {
       const isPetKind = !!(m && m.kind === "pet");
       const isTotemKind = !!(m && Core.isTotemUnit(m));
       const isBossKind = !!(m && m.rank === "boss");
-      const maxPlateDist = isBossKind ? 140 : 95;
+      const maxPlateDist = (isBossKind || isPartyKind || isHoveredOrSel) ? 180 : 120;
       let showPlate = !!(state.showNames && m && !m.dead && m.kind !== "neutral" && (!rec.hidden || isPartyKind || isHoveredOrSel) && d < maxPlateDist);
       if (showPlate && isPetKind) {
         // Every pet / totem / summon / guardian gets a small world label (subject to declutter & far-zoom totem collapse).
@@ -4371,17 +4467,20 @@ function sizeOverheads() {
         rec.plate.sprite.visible = false;
       } else {
         const isBoss = m.rank === "boss";
+        const isElite = m.rank === "elite" || m.rank === "rare";
         const isParty = isPartyKind;
         const platePx = isBoss
-          ? Math.max(150, Math.min(206, 6.4 * ppy))
+          ? Math.max(212, Math.min(224, 6.8 * ppy))
           : (isParty
-            ? Math.max(96, Math.min(134, 3.9 * ppy))
+            ? Math.max(122, Math.min(148, 4.3 * ppy))
             : (isPetKind
-              ? Math.max(112, Math.min(154, 4.5 * ppy))
-              : Math.max(116, Math.min(162, 4.6 * ppy))));
+              ? Math.max(134, Math.min(172, 5.0 * ppy))
+              : (isElite
+                ? Math.max(178, Math.min(194, 5.7 * ppy))
+                : Math.max(150, Math.min(176, 5.0 * ppy)))));
         const plateW = platePx / ppy;
-        const plateH = plateW * (82 / 300);
-        const py = uiTop + (rec.roleSprite ? (roleW + 0.34) : (isBoss ? 0.68 : (isPetKind ? 0.24 : 0.32))) + plateH * 0.5;
+        const plateH = plateW * (96 / 384);
+        const py = uiTop + (rec.roleSprite ? (roleW + 0.34) : (isBoss ? 0.78 : (isPetKind ? 0.24 : 0.36))) + plateH * 0.5;
         rec.plate.sprite.scale.set(plateW, plateH, 1);
         projVec.set(m.x + hx + (rec.sepX || 0), m.y + py, m.z + hz + (rec.sepZ || 0)).project(camera);
         if (projVec.z < -1 || projVec.z > 1) {
@@ -4407,8 +4506,8 @@ function sizeOverheads() {
           slot.casting = !!(m.cast && !m.dead);
           slot.hx = hx; slot.hz = hz; slot.py = py;
           slot.sx = sx; slot.sy = sy;
-          slot.pw = platePx * 0.86;
-          slot.ph = platePx * (82 / 300) * 0.82;
+          slot.pw = Math.max(54, platePx * (rec.plate.pillFracW || 0.84));
+          slot.ph = platePx * (96 / 384) * (isBoss ? 0.92 : 0.84);
           slot.ppy = ppy; slot.dist = d;
           npList.push(slot);
         }
@@ -6696,6 +6795,32 @@ if ($("names")) {
   });
 }
 
+function localElevOpts() {
+  if (!state.focusSet) return null;
+  return { focusX: state.focus.x, focusZ: state.focus.z, radius: 95 };
+}
+
+function maybeRefreshLocalElevation() {
+  if (!state.focusSet || (!state.vmapMeshes.length && !state.navSceneRef)) return;
+  if (Number.isFinite(state.elevLocalX) && Math.hypot(state.focus.x - state.elevLocalX, state.focus.z - state.elevLocalZ) < 28) return;
+  state.elevLocalX = state.focus.x;
+  state.elevLocalZ = state.focus.z;
+  const opts = localElevOpts();
+  if (state.vmapMeshes.length) {
+    const insts = [];
+    for (let i = 0; i < state.vmapMeshes.length; i++) {
+      const m = state.vmapMeshes[i];
+      if (!m || !m.geometry || !m.geometry.attributes || !m.geometry.attributes.position || !m.geometry.index) continue;
+      insts.push({ kind: m.userData.kind, positions: m.geometry.attributes.position.array, indices: m.geometry.index.array });
+    }
+    state.vmapElev = Core.extractElevationInfo({ instances: insts }, null, opts);
+  }
+  if (state.navSceneRef) {
+    state.navElev = Core.extractElevationInfo(null, state.navSceneRef, opts);
+  }
+  refreshElevationInfo();
+}
+
 function refreshElevationInfo() {
   const ve = state.vmapElev, ne = state.navElev;
   let minY = Infinity, maxY = -Infinity;
@@ -6752,15 +6877,22 @@ function syncElevationUI() {
   if (autoBtn) autoBtn.classList.toggle("is-active", state.elevMode === "auto");
   const curY = state.elevMode === "manual" && Number.isFinite(state.elevY) ? state.elevY : state.cutPlaneY;
   const lbl = Core.formatElevationLabel(state.elevMode, curY, state.elevInfo ? state.elevInfo.levels : []);
-  if (lbl !== state.lastElevText) {
-    state.lastElevText = lbl;
-    if ($("elevVal")) $("elevVal").textContent = lbl;
+  const zRound = Number.isFinite(curY) ? Math.round(curY * 2) / 2 : 0;
+  const zText = (Number.isInteger(zRound) ? String(zRound) : zRound.toFixed(1)) + " yd";
+  const tip = (state.elevMode === "auto" ? "Auto-following focus · " : "Manual elevation · ") + lbl + " (world Z " + zText + ")";
+  const key = lbl + "|" + zText + "|" + state.elevMode;
+  if (key !== state.lastElevText) {
+    state.lastElevText = key;
+    if ($("elevVal")) {
+      $("elevVal").textContent = lbl;
+      $("elevVal").title = tip;
+    }
     const sl = $("elevSlider");
     if (sl && Number.isFinite(curY)) {
       const lo = parseFloat(sl.min), hi = parseFloat(sl.max);
       if (Number.isFinite(lo) && curY < lo) sl.min = String(Math.floor(curY - 2));
       if (Number.isFinite(hi) && curY > hi) sl.max = String(Math.ceil(curY + 4));
-      sl.value = String(Math.round(curY * 2) / 2);
+      sl.value = String(zRound);
     }
   }
 }
@@ -6798,7 +6930,9 @@ function syncWallsUI() {
       btn.classList.toggle("is-active", btn.getAttribute("data-walls") === state.walls);
     }
   }
-  const shownCut = (state.vmapIsCave && !state.cutHeightManual) ? (state.caveCutHeight || 11.5) : state.cutHeight;
+  const shownCut = (!state.cutHeightManual && Number.isFinite(state.autoCutHeight))
+    ? state.autoCutHeight
+    : ((state.vmapIsCave && !state.cutHeightManual) ? (state.caveCutHeight || 11.5) : state.cutHeight);
   const isModel = state.look === "model" && state.vmapMeshes.length > 0;
   if ($("cutHeightRow")) $("cutHeightRow").hidden = !isModel || state.walls !== "cut";
   if ($("cutHeight")) $("cutHeight").value = String(shownCut);
@@ -7073,7 +7207,8 @@ function tick() {
   } else {
     state.cutPlaneY += (targetFloorY - state.cutPlaneY) * Math.min(1, dt * 7);
   }
-  updateCaveCutHeight(now);
+  maybeRefreshLocalElevation();
+  updateAutoCutHeight(now);
   vmapClip.constant = state.cutPlaneY + activeCutHeight();
   archUniforms.uCutY.value = vmapClip.constant;
   archUniforms.uFocusFloorY.value = state.cutPlaneY;
