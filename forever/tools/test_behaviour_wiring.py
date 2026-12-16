@@ -231,7 +231,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('\\"behaviour\\":', dashboard)
         start = dashboard.index("void SendServerInfo()")
         self.assertLess(start, dashboard.index('\\"behaviour\\":'))
-        self.assertIn("constexpr int ProtocolVersion = 12;", dashboard)
+        # 13 since the 3D view port (961addfcc, #1193); the behaviour block itself did not move it.
+        self.assertIn("constexpr int ProtocolVersion = 13;", dashboard)
         self.assertIn("TortoiseBots.Dashboard.Behaviour", read(CONF))
         self.assertIn("TortoiseBots.Dashboard.Behaviour", read(DOCS))
         # Every event hook is engine-only: the option-OFF build must keep the store off, or it would draw a zero
