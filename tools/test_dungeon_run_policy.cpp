@@ -84961,7 +84961,9 @@ static void TestStrandedSwimmerPauseSkipsOtherMapAndCopy()
 }
 
 // A planned swim leg and a raid are no swimmer bring: the water crossing has its own move rule, and a raid does not
-// take a teleport. A fresh unlock queues the bring as usual.
+// take a teleport. Exclusion applies only while a planned swim leg is actually active: completing the swim leg clears
+// stale leg flags so later swimmer rescues work even with revive route return off, and a queued swimmer bring holds
+// across a transition into an active planned swim leg until that leg completes.
 static void TestSwimmerBringExcludedOnPlannedSwimAndRaids()
 {
     DungeonPlan plan;
@@ -84975,13 +84977,56 @@ static void TestSwimmerBringExcludedOnPlannedSwimAndRaids()
     mag.y = 4.0f;
     mag.z = -55.9f;
     mag.inWater = true;
-    f.members = {mag};
+    f.members = {Mem("Tanky", 0.0f), mag};
     f.maxMemberYd = 128.0f;
     std::string const answer = "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).";
+
+    // Active planned swim leg excludes queueing; completing the leg clears legOn/legSwim and allows later rescue.
     Run swim = Start(&plan);
-    swim.legSwim = true;
+    swim.restDue = false;
+    std::string walkOrd;
+    CHECK(!WalkTo(swim, f, 300.0f, 0.0f, 0.0f, false, kTickMs, walkOrd));
+    CHECK(TooFarLegTaken(swim, f, 150.0f, 0.0f, 0.0f, true, "", false, true));
+    CHECK(swim.phase == Phase::Walk && swim.legOn && swim.legSwim);
     OrderRefused(swim, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
     CHECK(swim.farBringDue.empty() && swim.farBringSwim.empty());
+
+    Facts afterLeg = f;
+    afterLeg.reviveRouteReturn = false;
+    afterLeg.leadX = 150.0f;
+    afterLeg.members[0].x = 150.0f;
+    afterLeg.members[1].x = 22.0f;
+    afterLeg.members[1].yd = 128.0f;
+    afterLeg.leadInWater = false;
+    afterLeg.leadZ = 0.0f;
+    CHECK(!WalkTo(swim, afterLeg, 300.0f, 0.0f, 0.0f, false, kTickMs, walkOrd));
+    CHECK(!swim.legOn && !swim.legSwim);
+    OrderRefused(swim, WalkOrder("Bfmag", afterLeg.leadX, afterLeg.leadY, afterLeg.leadZ), answer, &afterLeg);
+    CHECK(swim.farBringDue.count("Bfmag") == 1 && swim.farBringSwim.count("Bfmag") == 1);
+    CHECK(Tick(swim, afterLeg) == "bring Bfmag");
+
+    // ResetStep also clears stale swim-leg flags.
+    Run resetRun = Start(&plan);
+    resetRun.legOn = true;
+    resetRun.legSwim = true;
+    ResetStep(resetRun);
+    CHECK(!resetRun.legOn && !resetRun.legSwim);
+
+    // A swimmer queued before a planned swim leg begins is held during the active swim leg and dispatches after it.
+    Run queued = Start(&plan);
+    queued.restDue = false;
+    OrderRefused(queued, WalkOrder("Bfmag", f.leadX, f.leadY, f.leadZ), answer, &f);
+    CHECK(queued.farBringDue.count("Bfmag") == 1 && queued.farBringSwim.count("Bfmag") == 1);
+    CHECK(!WalkTo(queued, f, 300.0f, 0.0f, 0.0f, false, kTickMs, walkOrd));
+    CHECK(TooFarLegTaken(queued, f, 150.0f, 0.0f, 0.0f, true, "", false, true));
+    CHECK(!FarBringPending(queued, f));
+    std::string bringOrd;
+    CHECK(!FarBringTick(queued, f, kTickMs, bringOrd) && bringOrd.empty());
+    CHECK(Tick(queued, f, kTickMs) != "bring Bfmag");
+    CHECK(!WalkTo(queued, afterLeg, 300.0f, 0.0f, 0.0f, false, kTickMs, walkOrd));
+    CHECK(!queued.legOn && !queued.legSwim);
+    CHECK(FarBringTick(queued, afterLeg, kTickMs, bringOrd) && bringOrd == "bring Bfmag");
+
     Run raid = Start(&plan);
     Facts raidF = f;
     raidF.raid.on = true;

@@ -6059,6 +6059,11 @@ TB_RUN_FN void EnterPhase(Run& r, Phase p)
 {
     if (p != Phase::Rest)
         r.restFloor = false; // the walk-floor rest is over: only the rest that starts now can arm it again
+    if (p != Phase::Walk)
+    {
+        r.legOn = false;
+        r.legSwim = false;
+    }
     r.phase = p;
     r.phaseMs = 0;
 }
@@ -6528,6 +6533,8 @@ TB_RUN_FN void ResetStep(Run& r)
     r.walkStillMs = 0;
     r.walkBestYd = 0.0f;
     r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
+    r.legOn = false;
+    r.legSwim = false;
     r.swimWalkStep = static_cast<std::size_t>(-1);
     r.swimDirectTried = false;
     // swimSpentStep is NOT reset here: a resume of the same step must not swim a second time after a refused or stuck swim (it
@@ -9101,6 +9108,13 @@ inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string
     return (r.farBringUnreachable.count(name) || r.farBringSwim.count(name)) && FarBringPartyHeld(r, f);
 }
 
+// Whether a planned swim leg (or direct planned swim walk) is actively under way in Phase::Walk.
+inline bool ActivePlannedSwimLeg(const Run& r)
+{
+    return r.state == State::Running && r.phase == Phase::Walk &&
+        ((r.legOn && r.legSwim) || (!r.legOn && r.plan && r.swimWalkStep == r.step));
+}
+
 // A living party member out of combat, in the water, whose walk to the lead bot was refused `unreachable` (no navmesh
 // route reaches the lead bot: a swimmer off the mesh) is brought to the lead bot at once by the `bring` teleport instead
 // of waiting out the straggler ladder's walk and summon, which are the same refused walk. The bring's own safety gates
@@ -9112,7 +9126,7 @@ inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string
 // order.
 inline bool QueueSwimmerBring(Run& r, const Facts& f, const std::string& name, const std::string& answer)
 {
-    if (answer.compare(0, 11, "unreachable") != 0 || !f.leadAlive || f.leadInCombat || r.legSwim ||
+    if (answer.compare(0, 11, "unreachable") != 0 || !f.leadAlive || f.leadInCombat || ActivePlannedSwimLeg(r) ||
         FarBringPartyHeld(r, f))
         return false;
     const MemberFact* m = MemberNamed(f, name);
@@ -15273,6 +15287,8 @@ TB_RUN_FN bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool di
     {
         r.speedLeash = false;
         r.speedLeashMs = 0;
+        r.legOn = false;
+        r.legSwim = false;
         r.restWalkDue = false; // the walk after the rest is done: no later stall is taken for it
         r.anchorKnown = true;
         r.anchorX = ax;
@@ -15304,6 +15320,7 @@ TB_RUN_FN bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool di
         r.noMotionDue = false;
         r.noMotionWhy.clear();
         r.legOn = false;
+        r.legSwim = false;
         r.walkLegs = 0;
         r.walkDryLegs = 0;
         r.legEnds.clear();
@@ -15385,6 +15402,7 @@ TB_RUN_FN bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool di
     if (r.legOn && (toLeg <= kArriveYd || (r.legStartYd - toLeg >= kLegProgressYd && r.walkStillMs >= kShortStallMs)))
     {
         r.legOn = false;
+        r.legSwim = false;
         r.walkStillMs = 0;
         r.note = "the leg " + Num(r.legX) + " " + Num(r.legY) + " " + Num(r.legZ) + " walked: on to " + Num(x) + " " +
             Num(y) + " " + Num(goalZ) + " (" + Num(dist) + " yd)";
@@ -15454,6 +15472,7 @@ TB_RUN_FN bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool di
                 r.walkPartialSeenAtLastResend = r.walkPartialSeen; // one extra try per answer: a refused resend cannot loop
                 r.walkStillMs = 0;
                 r.legOn = false; // the walk's own point goes out again: no leg is under way
+                r.legSwim = false;
                 order = MoveOrder(x, y, goalZ, direct);
                 return false;
             }
@@ -15478,6 +15497,7 @@ TB_RUN_FN bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool di
         // The retry re-sends the walk's own point: a leg that stalled is over (a refusal cuts a new one), so a swim
         // walk's straight move is not held off for the rest of the walk (SwimWalkWentAway gates on legOn).
         r.legOn = false;
+        r.legSwim = false;
         order = MoveOrder(x, y, goalZ, direct);
     }
     return false;
@@ -37877,6 +37897,8 @@ inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::strin
         (!f.reviveRouteReturn || (!r.farBringUnreachable.count(name) && !r.farBringFell.count(name))) &&
         !m->offPlanMap && !m->otherCopy && !MemberInWater(f, *m))
         return false;
+    if (r.farBringSwim.count(name) && ActivePlannedSwimLeg(r))
+        return false;
     return true;
 }
 
@@ -38014,6 +38036,8 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
                     continue;
                 if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
                     continue;
+                if (r.farBringSwim.count(m.name) && ActivePlannedSwimLeg(r))
+                    continue;
                 if (r.farBringFell.count(m.name) && !FellProven(m))
                     continue;
                 Pause(r, "the lead bot stands in damaging liquid and could not reach dry ground to bring " + m.name +
@@ -38032,6 +38056,8 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
             continue;
         // A fight, a freeze, a hold, another map or copy holds the rest.
         if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
+            continue;
+        if (r.farBringSwim.count(m.name) && ActivePlannedSwimLeg(r))
             continue;
         // A floor-fall entry is dispatched only on evidence: this tick's fresh, confirmed off-the-mesh read (`FellProven`,
         // the single off-mesh authorization) or, for a member far below the lead bot, dry and out of combat on a fresh read
