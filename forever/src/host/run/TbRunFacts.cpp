@@ -1977,40 +1977,47 @@ void ReadLead(Ctx& c, Facts& f)
         float const h = m ? GetHeightCompat(m, x, y, z, true, 4.0f) : INVALID_HEIGHT;
         return h > INVALID_HEIGHT ? h : std::numeric_limits<float>::quiet_NaN();
     };
-    // The loot-ahead pack veto's plan unit rows near a point: the plan's matched ai_dungeon_step_unit rows within
-    // `range`, each with whether its matched spawn lives now (the same matched spawn and alive read as the pack
-    // clear). Only called while a loot-ahead death is pending or active.
-    std::string const planName = c.rec->run.plan->name;
-    f.lootAheadPackUnits = [mapId, instanceId, planName](float x, float y, float z, float range,
-        std::vector<DungeonRun::LootAheadPackUnit>& out)
+}
+
+void FillLootAheadPackRows(Ctx& c, float x, float y, float z, Facts& f)
+{
+    ai::DungeonPlan const* plan = c.rec ? c.rec->run.plan : nullptr;
+    if (!plan || !c.map || c.map->GetId() != plan->map)
+        return;
+    std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(plan->name, c.map, false);
+    if (!held)
+        return;
+    f.lootAheadPackRowsRead = true;
+    std::vector<StepUnit> const& rows = UnitsOfPlan(plan->name);
+    std::size_t const n = std::min(rows.size(), held->units.size());
+    for (std::size_t i = 0; i < n; ++i)
     {
-        Map* const m = sMapMgr->FindMap(mapId, instanceId);
-        if (!m)
-            return;
-        std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(planName, m, false);
-        if (!held)
-            return;
-        std::vector<StepUnit> const& rows = UnitsOfPlan(planName);
-        std::size_t const n = std::min(rows.size(), held->units.size());
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            StepUnit const& row = rows[i];
-            UnitCheck const& check = held->units[i];
-            if (row.leg != check.leg || row.seq != check.seq || row.idx != check.idx || row.entry != check.entry)
-                continue;
-            if (ai::PlanDistance(row.x, row.y, row.z, x, y, z) > range)
-                continue;
-            DungeonRun::LootAheadPackUnit unit;
-            unit.leg = row.leg;
-            unit.seq = row.seq;
-            unit.entry = row.entry;
-            unit.x = row.x;
-            unit.y = row.y;
-            unit.z = row.z;
-            unit.alive = check.result != UnitResult::Missing && check.spawnId && SpawnAliveOnMap(m, check.spawnId);
-            out.push_back(unit);
-        }
-    };
+        StepUnit const& row = rows[i];
+        UnitCheck const& check = held->units[i];
+        if (row.leg != check.leg || row.seq != check.seq || row.idx != check.idx || row.entry != check.entry)
+            continue;
+        if (ai::PlanDistance(row.x, row.y, row.z, x, y, z) > DungeonRun::kLootAheadPackYd)
+            continue;
+        bool dup = false;
+        for (DungeonRun::LootAheadPackUnit const& have : f.lootAheadPackRows)
+            if (have.leg == row.leg && have.seq == row.seq && have.entry == row.entry &&
+                have.x == row.x && have.y == row.y && have.z == row.z)
+            {
+                dup = true;
+                break;
+            }
+        if (dup)
+            continue;
+        DungeonRun::LootAheadPackUnit unit;
+        unit.leg = row.leg;
+        unit.seq = row.seq;
+        unit.entry = row.entry;
+        unit.x = row.x;
+        unit.y = row.y;
+        unit.z = row.z;
+        unit.alive = check.result != UnitResult::Missing && check.spawnId && SpawnAliveOnMap(c.map, check.spawnId);
+        f.lootAheadPackRows.push_back(unit);
+    }
 }
 
 // ---- the current step ----
@@ -3266,6 +3273,7 @@ void ReadStep(Ctx& c, Facts& f)
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
     if ((run.lootAhead.pending || run.lootAhead.active) && run.plan && c.map && c.map->GetId() == run.plan->map)
     {
+        FillLootAheadPackRows(c, run.lootAhead.x, run.lootAhead.y, run.lootAhead.z, f);
         ObjectGuid guid;
         if (c.state->handles.Resolve(run.lootAhead.guid, guid))
         {
@@ -3278,6 +3286,15 @@ void ReadStep(Ctx& c, Facts& f)
                 f.lootAheadBodyRemainSec = CorpseRemainSec(body);
             }
         }
+    }
+    if (ai::PlanStep const* lootStep = DungeonRun::Current(run);
+        lootStep && lootStep->kind == ai::PlanStepKind::Loot && !f.lootObjectAtPoint)
+    {
+        FillLootAheadPackRows(c, lootStep->x, lootStep->y, lootStep->z, f);
+        for (DungeonRun::LootCandFact const& cand : f.lootCands)
+            FillLootAheadPackRows(c, cand.x, cand.y, cand.z, f);
+        if (run.lootStepCorpse.step == run.step && run.lootStepCorpse.guid)
+            FillLootAheadPackRows(c, run.lootStepCorpse.x, run.lootStepCorpse.y, run.lootStepCorpse.z, f);
     }
 }
 }   // namespace

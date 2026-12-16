@@ -3007,6 +3007,13 @@ int main(int argc, char** argv)
         fx::ReadTaskFacts(rf, ref, lootStep, "Tanky", rtv);
         if (!rf.corpseChecked || !rf.corpseHasItem || rf.lootTurn != "Healy")
             fail("ReadTaskFacts did not check the refused ordered corpse and its turn");
+        // Verify Differs handles serializable lootAheadPackRows.
+        Facts packFacts;
+        packFacts.lootAheadPackRowsRead = true;
+        DungeonRun::LootAheadPackUnit packUnit;
+        packUnit.leg = 8; packUnit.seq = 39; packUnit.entry = 8901; packUnit.alive = true;
+        packFacts.lootAheadPackRows.push_back(packUnit);
+        NoteChanged(packFacts);
     }
     // ---- handles ----
     {

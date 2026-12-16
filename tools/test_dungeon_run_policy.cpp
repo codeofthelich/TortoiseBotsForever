@@ -84190,6 +84190,28 @@ static void TestLootAheadHandover()
         CHECK(!r.lootAhead.scanWanted && r.lootAhead.active && r.lootAhead.ordered);
     }
 
+    // Serializable lootAheadPackRows reproduces the plan-unit veto during decision replay without the callback.
+    {
+        Run r = Start(&planA);
+        Facts f = Party(1306.7f);
+        f.leadY = -377.9f; f.leadZ = -91.9f;
+        f.members = {Mem("Tanky", 0)};
+        CHECK(NoteLootAheadDeath(r, f, dead(702, 9956, 1306.0f, -380.0f, -91.9f, 40)));
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+        f.lootAheadRead = true;
+        f.lootAheadCarrier = "Tanky";
+        f.rescueRead = true;
+        f.rescueReadX = 1306.0f; f.rescueReadY = -380.0f; f.rescueReadZ = -91.9f;
+        f.lootAheadPackUnits = nullptr;
+        f.lootAheadPackRowsRead = true;
+        f.lootAheadPackRows = {unitRow(8, 39, 8901, 1306.0f, -389.0f, -91.9f)};
+        std::string blocked;
+        CHECK(!LootAheadTick(r, f, blocked) && blocked.empty() && r.lootAhead.pending && !r.lootAhead.active);
+        CHECK(r.note == "loot-ahead: item 11885 waits (unpulled pack: 8901 9.0 yd from the body)");
+    }
+
     // Codex 3: a keeper alive on the last combat tick and dead on the first quiet tick (ownFightRead with anyInCombat false)
     // is still captured by NoteLootAheadDeath before fighting ends.
     {

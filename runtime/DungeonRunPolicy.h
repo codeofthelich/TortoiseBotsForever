@@ -2798,6 +2798,9 @@ struct Facts
     bool lootAheadLost = false;         // true when the ordered carrier departed or its matching host task is gone
     LootAheadBodyState lootAheadBodyState = LootAheadBodyState::Unknown; // the marked body read this tick
     std::int32_t lootAheadBodyRemainSec = -1; // its corpse time left in s (-1: unread)
+    // Serializable plan unit rows near the active loot-ahead corpse or loot step target for decision capture/replay.
+    bool lootAheadPackRowsRead = false;
+    std::vector<LootAheadPackUnit> lootAheadPackRows;
     // The glue's read of the plan's unit rows near a point for the loot-ahead pack veto: each ai_dungeon_step_unit
     // row within the asked range of (x, y, z), with whether its matched spawn lives now. Null/unfilled: no unit rows
     // are known, so the plan-row half of the veto sees none.
@@ -31945,10 +31948,15 @@ inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float 
                              : std::string("hostile by the body"));
             return true;
         }
-    if (!r.plan || !f.lootAheadPackUnits)
+    if (!r.plan)
         return false;
     std::vector<LootAheadPackUnit> rows;
-    f.lootAheadPackUnits(x, y, z, kLootAheadPackYd, rows);
+    if (f.lootAheadPackRowsRead || !f.lootAheadPackRows.empty())
+        rows = f.lootAheadPackRows;
+    else if (f.lootAheadPackUnits)
+        f.lootAheadPackUnits(x, y, z, kLootAheadPackYd, rows);
+    else
+        return false;
     const LootAheadPackUnit* nearest = nullptr;
     float best = 0.0f;
     for (const LootAheadPackUnit& u : rows)
