@@ -48,7 +48,6 @@
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
 #include "playerbot/policy/move/PathTurnSmoothingPolicy.h"
-#include "playerbot/policy/move/NaturalWalkVariationPolicy.h"
 #include "SpellAuraDefines.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
@@ -709,60 +708,50 @@ bool PathTurnPointOnMesh(Player* bot, G3D::Vector3& point)
     WorldPosition probe(bot->GetMapId(), point.x, point.y, point.z);
     if (!probe.isMmapLoaded(bot->GetInstanceId()))
         return false;
-    if (!probe.ClosestCorrectPoint(0.7f, 1.2f, bot->GetInstanceId()))
+    // Roads are walkable ground of their own polygon kind: a ground-only probe failed every point on a road.
+    if (!probe.ClosestCorrectPoint(0.7f, 1.2f, bot->GetInstanceId(), false, NAV_GROUND | NAV_ROAD))
         return false;
     if (std::hypot(probe.getX() - point.x, probe.getY() - point.y) > 0.2f)
         return false;
     if (std::fabs(probe.getZ() - point.z) > 0.8f)
         return false;
+    point.x = probe.getX();
+    point.y = probe.getY();
     point.z = probe.getZ();
     return true;
 }
 
-// Adds subtle natural left-right drift to the long straight parts of an open-world walking path (random step length and
-// lateral offset, sometimes straight). Every varied point is checked on the navmesh; if any leaves it, the untouched
-// path is kept. The rounded corner smoothing below then turns those direction changes into arcs.
-void ApplyNaturalWalkVariation(Player* bot, std::vector<G3D::Vector3>& points)
+// Two on-mesh endpoints do not make the segment between them walkable: a rounded corner can still cut across a
+// fence, a hole or an unwalkable strip between samples. Every modified segment is sampled
+// along its length before it is launched; a failed sample keeps the original path or corner.
+bool PathTurnSegmentOnMesh(Player* bot, G3D::Vector3 const& from, G3D::Vector3 const& to)
 {
-    // Combat positioning stays on its precise path; the natural drift is for ordinary travel and errands.
-    if (!bot || points.size() < 2 || bot->IsInCombat())
-        return;
-    std::vector<ai::PathTurnPoint> original;
-    original.reserve(points.size());
-    for (G3D::Vector3 const& p : points)
-        original.push_back(ai::PathTurnPoint{p.x, p.y, p.z});
-    std::uint32_t const seed = static_cast<std::uint32_t>(bot->GetGUID().GetCounter()) * 2654435761u ^
-        WorldTimer::getMSTime();
-    std::vector<ai::PathTurnPoint> varied = ai::VaryNaturalWalkPath(original, seed);
-    if (varied.size() == original.size())
-        return;
-    std::vector<G3D::Vector3> candidate;
-    candidate.reserve(varied.size());
-    for (ai::PathTurnPoint const& p : varied)
+    float const dx = to.x - from.x;
+    float const dy = to.y - from.y;
+    float const dz = to.z - from.z;
+    float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
+    int const samples = std::clamp(static_cast<int>(length / 1.5f), 1, 16);
+    for (int i = 1; i <= samples; ++i)
     {
-        G3D::Vector3 point(p.x, p.y, p.z);
-        if (!PathTurnPointOnMesh(bot, point))
-            return;
-        candidate.push_back(point);
+        float const frac = static_cast<float>(i) / static_cast<float>(samples + 1);
+        G3D::Vector3 sample(from.x + dx * frac, from.y + dy * frac, from.z + dz * frac);
+        if (!PathTurnPointOnMesh(bot, sample))
+            return false;
     }
-    points.swap(candidate);
+    return true;
 }
 
-// Replaces a path's sharp waypoint corners with small circular arcs, at the radius a player's turn speed gives for
-// the bot's movement speed (speed / MOVE_TURN_RATE, ~2.2 yd running). Any corner whose arc leaves the navmesh or
-// cuts a height step is left exactly as it was. Instances and battlegrounds keep their raw checked routes.
-void SmoothGroundPathTurns(Player* bot, std::vector<G3D::Vector3>& points, float moveSpeed)
+// Cuts a path's waypoint corners (Chaikin): each corner is replaced by points a quarter of the way back along the
+// incoming leg and out along the outgoing leg, so the bot keeps advancing while its direction changes across the
+// cut instead of turning at the waypoint. Any cut that leaves the navmesh is left exactly as it was. Combat,
+// instances and battlegrounds keep their raw checked routes.
+void SmoothGroundPathTurns(Player* bot, std::vector<G3D::Vector3>& points)
 {
     Map* const map = bot ? bot->FindMap() : nullptr;
-    if (!bot || !map || points.size() < 3 || moveSpeed <= 0.1f || bot->IsFlying() || bot->IsInFlight() ||
-        bot->GetTransport() || bot->IsInWater() || bot->IsUnderWater() ||
+    if (!bot || !map || points.size() < 3 || bot->IsFlying() || bot->IsInFlight() ||
+        bot->IsInCombat() || bot->GetTransport() || bot->IsInWater() || bot->IsUnderWater() ||
         bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) || map->IsDungeon() || bot->InBattleground())
         return;
-    float const turnSpeed = bot->GetSpeed(MOVE_TURN_RATE);
-    float const turnRate = turnSpeed > 0.05f ? turnSpeed : 3.141594f;
-    float const radius = std::clamp(moveSpeed / turnRate, 0.35f, 4.5f);
-
-    ApplyNaturalWalkVariation(bot, points);
 
     std::vector<G3D::Vector3> smoothed;
     smoothed.reserve(points.size() + 8);
@@ -772,34 +761,22 @@ void SmoothGroundPathTurns(Player* bot, std::vector<G3D::Vector3>& points, float
         G3D::Vector3 const& prev = points[i - 1];
         G3D::Vector3 const& cur = points[i];
         G3D::Vector3 const& next = points[i + 1];
-        ai::PathTurnCorner corner = ai::RoundPathTurn(
+        ai::PathTurnCut const cut = ai::ChaikinCornerCut(
             ai::PathTurnPoint{prev.x, prev.y, prev.z},
             ai::PathTurnPoint{cur.x, cur.y, cur.z},
-            ai::PathTurnPoint{next.x, next.y, next.z}, radius);
-        if (!corner.rounded)
+            ai::PathTurnPoint{next.x, next.y, next.z});
+        G3D::Vector3 candidateIn(cut.incoming.x, cut.incoming.y, cut.incoming.z);
+        G3D::Vector3 candidateOut(cut.outgoing.x, cut.outgoing.y, cut.outgoing.z);
+        if (!cut.cut || !PathTurnPointOnMesh(bot, candidateIn) || !PathTurnPointOnMesh(bot, candidateOut) ||
+            !PathTurnSegmentOnMesh(bot, smoothed.back(), candidateIn) ||
+            !PathTurnSegmentOnMesh(bot, candidateIn, candidateOut) ||
+            !PathTurnSegmentOnMesh(bot, candidateOut, next))
         {
             smoothed.push_back(cur);
             continue;
         }
-        std::vector<G3D::Vector3> rounded;
-        rounded.reserve(corner.points.size());
-        bool ok = true;
-        for (ai::PathTurnPoint const& p : corner.points)
-        {
-            G3D::Vector3 candidate(p.x, p.y, p.z);
-            if (!PathTurnPointOnMesh(bot, candidate))
-            {
-                ok = false;
-                break;
-            }
-            rounded.push_back(candidate);
-        }
-        if (!ok)
-        {
-            smoothed.push_back(cur);
-            continue;
-        }
-        smoothed.insert(smoothed.end(), rounded.begin(), rounded.end());
+        smoothed.push_back(candidateIn);
+        smoothed.push_back(candidateOut);
     }
     smoothed.push_back(points.back());
     points.swap(smoothed);
@@ -856,7 +833,7 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
     bot->GetMotionMaster()->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ, true, {}, {},
         walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun);
     std::vector<G3D::Vector3> points = WorldPosition().toPointsArray(path);
-    SmoothGroundPathTurns(bot, points, walk ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeed(MOVE_RUN));
+    SmoothGroundPathTurns(bot, points);
     Movement::MoveSplineInit init(bot);
     init.MovebyPath(points);
     init.SetWalk(walk);
@@ -1772,8 +1749,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
     }
 
-    SmoothGroundPathTurns(bot, pointPath,
-        (moveMode == FORCED_MOVEMENT_WALK) ? bot->GetSpeed(MOVE_WALK) : bot->GetSpeed(MOVE_RUN));
+    SmoothGroundPathTurns(bot, pointPath);
     if (pointPath.size() >= 2)
     {
         size = 0.0f;

@@ -260,6 +260,8 @@ def check_boundaries():
                "ai/playerbot/WorldPosition.h", # the lowered-point mark the move dispatch reads
                "ai/playerbot/strategy/actions/MovementActions.cpp", "ai/playerbot/strategy/actions/MovementActions.h",
                "ai/playerbot/strategy/actions/PositionAction.cpp", "runtime/StayArrivalPolicy.h",   # #1037: no stay walk during an opening cast
+               # The turn smoothing rules are a shared movement feature: its policy changes with it.
+               "ai/playerbot/policy/move/PathTurnSmoothingPolicy.h",
                "ai/playerbot/strategy/PassiveMultiplier.cpp",   # the watchdog runs for a passive bot too
                # The breath watchdog's keys: the trigger header and the action/trigger contexts that register them.
                "ai/playerbot/strategy/triggers/DungeonTriggers.h", "ai/playerbot/strategy/triggers/TriggerContext.h",
