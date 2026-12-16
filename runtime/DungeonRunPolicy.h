@@ -730,6 +730,12 @@ constexpr std::uint32_t kRestRepeatMs = 20000;
 constexpr std::uint32_t kRestCombatRetryMs = 3000;
 // #947 (mara-10): a walk out of a damaging liquid (LiquidExitTick) the host refused rests this long before the next try.
 constexpr std::uint32_t kLiquidExitRefusedMs = 6000;
+constexpr std::uint32_t kLiquidExitResendMs = 4000;     // the walk is sent again after this long while a bot still stands in the liquid
+constexpr std::uint32_t kLiquidExitSends = 6;           // walks a stay: then the old rules go on (the pause names the move)
+constexpr std::uint32_t kLiquidExitCapMs = 60000;       // the stay's own ceiling
+constexpr float kLiquidExitLastDryMaxYd = 40.0f;        // a last dry point farther than this from the lead bot is stale
+constexpr float kLiquidExitSearchUpYd = 5.0f;           // the ring search reads the floor from this far above the lead bot's height ...
+constexpr float kLiquidExitSearchBandYd = 8.0f;         // ... and takes a floor within this of it
 constexpr std::uint32_t kPartyRezWaitMs = 15000;  // a regroup with a living rezzer (priest, paladin, shaman) waits this
                                                   // long for its resurrection before `revive party` releases the dead
 constexpr std::uint32_t kLootFfaWaitMs = 20000;   // a loot step's free-for-all detour waits this long for a busy carrier
@@ -8907,7 +8913,8 @@ inline bool StragglerLadderPending(Run& r, const Facts& f)
     {
         auto const it = r.straggle.find(m.name);
         if (it == r.straggle.end() || m.inCombat || m.attackers || m.frozen || !OutOfGather(m) ||
-            MemberQualifiesForRouteReturn(r, f, m))
+            MemberQualifiesForRouteReturn(r, f, m) ||
+            (r.farBringDue.count(m.name) && !UnreachableBringHeld(r, f, m.name)))
             continue;
         if (it->second.rung < 2 || it->second.rungMs < kStragglerSettleMs || r.summonWalks.count(m.name))
         {
@@ -37742,6 +37749,57 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
     return false;
 }
 
+// The dry points to leave the liquid by, nearest first: the last dry point the lead bot stood on (not stale), then the dry floor
+// points on rings around it. `skip` passes over that many (the walks the host refused: a point across a wall or on a ledge is not
+// tried again). False: no such candidate (the old rules go on).
+inline bool LiquidExitPoint(const Run& r, const Facts& f, std::uint32_t skip, float& x, float& y, float& z)
+{
+    std::uint32_t seen = 0;
+    if (r.lastDryValid && ai::PlanDistance(r.lastDryX, r.lastDryY, r.lastDryZ, f.leadX, f.leadY, f.leadZ) <= kLiquidExitLastDryMaxYd &&
+        !PointInLiquid(&f, r.lastDryX, r.lastDryY, r.lastDryZ))
+    {
+        if (seen++ == skip)
+        {
+            x = r.lastDryX;
+            y = r.lastDryY;
+            z = r.lastDryZ;
+            return true;
+        }
+    }
+    if (!f.pointFloorZ)
+        return false;
+    constexpr float kPi = 3.14159265f;
+    for (float radius = 3.0f; radius <= 21.0f; radius += 3.0f)
+        for (int i = 0; i < 12; ++i)
+        {
+            float const angle = 2.0f * kPi * static_cast<float>(i) / 12.0f;
+            float const px = f.leadX + radius * std::cos(angle);
+            float const py = f.leadY + radius * std::sin(angle);
+            float const h = f.pointFloorZ(px, py, f.leadZ + kLiquidExitSearchUpYd);
+            if (h != h || std::fabs(h - f.leadZ) > kLiquidExitSearchBandYd)
+                continue;
+            if (PointInLiquid(&f, px, py, h) || PointInLiquid(&f, px, py, h + kSkipFloorAboveYd))
+                continue;
+            if (seen++ == skip)
+            {
+                x = px;
+                y = py;
+                z = h;
+                return true;
+            }
+        }
+    return false;
+}
+
+inline bool LiquidExitExhausted(const Run& r, const Facts& f)
+{
+    if (r.liquidExitSends >= kLiquidExitSends + static_cast<std::uint32_t>(f.members.size()) ||
+        r.liquidExitTotalMs >= kLiquidExitCapMs)
+        return true;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    return !LiquidExitPoint(r, f, r.liquidExitSkip, x, y, z);
+}
+
 // A member the far bring may still teleport to the lead bot this step: alive, out of a fight, not frozen or held, on the
 // plan's map in this copy and out of the gather, with a try left, under the teleport's own gates (a bot-only party, no unread
 // member slot, a living lead bot on its floor and out of combat, no plan boss engaged). True: the gather's, the ladder's and the
@@ -37885,8 +37943,10 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     // The teleport's own gates: a real player in the party would see it, an unread member slot is no bot-only party either
     // (#1113), and a lead bot off the floor or in a fight is no landing (as the route return's teleport and the summon read
     // them).
-    bool const dispatchOpen = f.players.empty() && f.unreadMemberSlots == 0 && f.leadAlive && !f.leadOffFloor &&
-        !f.leadInCombat && !EngagedPlanBoss(r, f) && !PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ);
+    bool const dispatchBase = f.players.empty() && f.unreadMemberSlots == 0 && f.leadAlive && !f.leadOffFloor &&
+        !f.leadInCombat && !EngagedPlanBoss(r, f);
+    bool const leadInDamagingLiquid = PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ);
+    bool const dispatchOpen = dispatchBase && !leadInDamagingLiquid;
     // A floor-fall entry's window is observation, never elapsed run time: a tick adds to it only when the tick itself would
     // let the teleport go out AND sees the member below the lead bot's floor on the depth rescue's evidence (FellDeepBelow).
     // Any other tick -- a lead bot in a fight, a member slot unread, the member in a fight, held, frozen, owned by another
@@ -37903,7 +37963,26 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         watched = watching ? watched + dt : 0;
     }
     if (!dispatchOpen)
+    {
+        if (dispatchBase && leadInDamagingLiquid && LiquidExitExhausted(r, f))
+        {
+            for (const MemberFact& m : f.members)
+            {
+                if (m.name.empty() || !r.farBringDue.count(m.name) || r.reviveBring.count(m.name) ||
+                    r.routeReturn.count(m.name) || r.routeReturnResumeFromSummon.count(m.name) ||
+                    UnreachableBringHeld(r, f, m.name))
+                    continue;
+                if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
+                    continue;
+                if (r.farBringFell.count(m.name) && !FellProven(m))
+                    continue;
+                Pause(r, "the lead bot stands in damaging liquid and could not reach dry ground to bring " + m.name +
+                    ": move the party out of the liquid, then .bot run resume");
+                return true;
+            }
+        }
         return false;
+    }
     for (const MemberFact& m : f.members)
     {
         // One movement owner: the route return and the revive bring keep their members (a route that is still walking is
@@ -41625,54 +41704,6 @@ inline bool HealerLeashHold(Run& r, const Facts& f, std::uint32_t dt, std::strin
 // Out of combat, the lead bot or a member standing in a damaging liquid is led out first: the lead bot walks to the nearest dry point
 // (the last dry point it stood on, else a short ring search on the floor around it), a member to the lead bot once the lead is dry.
 // Then the step's own move goes. The host's move judge allows a wet start (TbRunLiquid.h WadePrefix), so this move is not refused for it.
-constexpr std::uint32_t kLiquidExitResendMs = 4000;     // the walk is sent again after this long while a bot still stands in the liquid
-constexpr std::uint32_t kLiquidExitSends = 6;           // walks a stay: then the old rules go on (the pause names the move)
-constexpr std::uint32_t kLiquidExitCapMs = 60000;       // the stay's own ceiling
-constexpr float kLiquidExitLastDryMaxYd = 40.0f;        // a last dry point farther than this from the lead bot is stale
-constexpr float kLiquidExitSearchUpYd = 5.0f;           // the ring search reads the floor from this far above the lead bot's height ...
-constexpr float kLiquidExitSearchBandYd = 8.0f;         // ... and takes a floor within this of it
-
-// The dry points to leave the liquid by, nearest first: the last dry point the lead bot stood on (not stale), then the dry floor
-// points on rings around it. `skip` passes over that many (the walks the host refused: a point across a wall or on a ledge is not
-// tried again). False: no such candidate (the old rules go on).
-inline bool LiquidExitPoint(const Run& r, const Facts& f, std::uint32_t skip, float& x, float& y, float& z)
-{
-    std::uint32_t seen = 0;
-    if (r.lastDryValid && ai::PlanDistance(r.lastDryX, r.lastDryY, r.lastDryZ, f.leadX, f.leadY, f.leadZ) <= kLiquidExitLastDryMaxYd &&
-        !PointInLiquid(&f, r.lastDryX, r.lastDryY, r.lastDryZ))
-    {
-        if (seen++ == skip)
-        {
-            x = r.lastDryX;
-            y = r.lastDryY;
-            z = r.lastDryZ;
-            return true;
-        }
-    }
-    if (!f.pointFloorZ)
-        return false;
-    constexpr float kPi = 3.14159265f;
-    for (float radius = 3.0f; radius <= 21.0f; radius += 3.0f)
-        for (int i = 0; i < 12; ++i)
-        {
-            float const angle = 2.0f * kPi * static_cast<float>(i) / 12.0f;
-            float const px = f.leadX + radius * std::cos(angle);
-            float const py = f.leadY + radius * std::sin(angle);
-            float const h = f.pointFloorZ(px, py, f.leadZ + kLiquidExitSearchUpYd);
-            if (h != h || std::fabs(h - f.leadZ) > kLiquidExitSearchBandYd)
-                continue;
-            if (PointInLiquid(&f, px, py, h) || PointInLiquid(&f, px, py, h + kSkipFloorAboveYd))
-                continue;
-            if (seen++ == skip)
-            {
-                x = px;
-                y = py;
-                z = h;
-                return true;
-            }
-        }
-    return false;
-}
 
 // One tick: records the lead bot's last dry point, and leads the party out of a damaging liquid. True: the tick is the exit's
 // (the step waits; `order` holds the walk when one goes out this tick).

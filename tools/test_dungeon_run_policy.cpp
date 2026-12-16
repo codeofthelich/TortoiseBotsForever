@@ -86130,6 +86130,57 @@ static void TestStrandedSwimmerWaitClosesRescueScan()
     CHECK(scans == 2);
 }
 
+// When the lead bot is trapped in damaging liquid with refused exit walks, a queued far bring must not leave
+// StragglerLadderPending restarting the regroup clock indefinitely; once liquid escape attempts are exhausted,
+// FarBringTick pauses with a damaging-liquid reason.
+static void TestDamagingLiquidVetoBoundsRegroupInsteadOfLooping()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 300, 0, 0)};
+    auto runCase = [&](bool swimmer) {
+        Facts f = Party(15);
+        f.reviveRouteReturn = true;
+        f.pointLiquid = [](float x, float, float) { return x >= 10.0f && x <= 30.0f; };
+        f.pointSwimWater = [](float x, float, float) { return x >= 100.0f; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        MemberFact far = Mem("Bfmag", 128.0f);
+        far.x = 143.0f;
+        far.y = 4.0f;
+        far.z = swimmer ? -55.9f : 0.0f;
+        far.inWater = swimmer;
+        f.members = {Mem("Tanky", 0.0f), far};
+        f.members[0].x = 15.0f;
+        f.maxMemberYd = 128.0f;
+        Run r = Start(&plan);
+        r.lastDryValid = true;
+        r.lastDryX = 5.0f;
+        r.lastDryY = 0.0f;
+        r.lastDryZ = 0.0f;
+        r.regroup = true;
+        r.regroupGatherSent = true;
+        r.regroupGatherCapMs = kGatherCapMs;
+        r.farBringDue.insert("Bfmag");
+        if (swimmer)
+            r.farBringSwim.insert("Bfmag");
+        else
+            r.farBringUnreachable.insert("Bfmag");
+        r.straggle["Bfmag"] = Run::Straggle{};
+        // While the damaging-liquid veto holds FarBringPending off, StragglerLadderPending must not treat the
+        // skipped far-bring member as an untouched ladder rung.
+        CHECK(!StragglerLadderPending(r, f));
+        for (int i = 0; i < 200 && r.state == State::Running; ++i)
+        {
+            std::string const o = Tick(r, f, kTickMs);
+            if (!o.empty())
+                OrderRefused(r, o, "unreachable: no path", &f);
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("damaging liquid") != std::string::npos);
+    };
+    runCase(true);
+    runCase(false);
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -86149,6 +86200,7 @@ int main()
     TestDryLedgeShallowAndAboveSurfaceAreNotSwimmers();
     TestSwimmerReachingDryLandIsNotBrought();
     TestStrandedSwimmerWaitClosesRescueScan();
+    TestDamagingLiquidVetoBoundsRegroupInsteadOfLooping();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();
