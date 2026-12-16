@@ -8,6 +8,7 @@
 #include "Unit.h"
 
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/strategy/values/AttackersValue.h"
 #include "PlayerbotAIStorage.h"
 
 #include "host/TbUnitHelpers.h"
@@ -69,6 +70,16 @@ void NoteKiller(Unit* victim, Unit* killer)
         cause.killerIsPlayer = cause.killerKnown && last.entry == 0;
     }
     TortoiseBots::run::deathcause::Record(GuidKeyCompat(victim->GetGUID()), std::move(cause));
+}
+
+void NoteCharmedAllySpellCast(Player* attacker, Unit* target, std::uint32_t spellId)
+{
+    ai::AttackersValue::CharmedAllyNoteSpellCast(target, attacker, spellId);
+}
+
+void NoteCharmedAllyHitOutcome(Unit* victim, Unit* attacker, std::uint32_t spellId)
+{
+    ai::AttackersValue::CharmedAllyNoteHitOutcome(victim, attacker, spellId);
 }
 
 } // namespace botai

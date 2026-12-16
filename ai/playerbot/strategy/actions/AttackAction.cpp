@@ -220,8 +220,8 @@ bool AttackAction::CanPetAttack(PlayerbotAI* ai, Pet* pet, Unit* target)
         return false;
 
     // AiPlayerbot.DungeonRunCharmYield: the pet never takes the raid's charmed member either; the owner's own attack
-    // is refused on the same rule.
-    if (AttackersValue::CharmedAllyOffLimits(target, bot))
+    // is refused on the same rule. A damage-break charm (Possess 17244) is still no pet target, key on or off.
+    if (AttackersValue::CharmedAllyForbidsHarmful(target, bot))
         return false;
 
     // dmn-r10: under a stand pull's leash the pet stays at its owner in the window and goes only for a unit within the chase edge of the

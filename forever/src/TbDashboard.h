@@ -10,7 +10,7 @@ class Unit;
 class Player;
 
 // Feeds the TortoiseBots dashboard (tools/observability) on ForeverCore in the dashboard's own datagram format, over UDP:
-// HEARTBEAT + BOT_BATCH (the roster), SERVER_INFO, BOT_EVENTS and the BOT_DEATH / STUCK anomalies. Runs on the world thread.
+// HEARTBEAT + BOT_BATCH (the roster), BOT_APPEARANCE (saved looks), SERVER_INFO, BOT_EVENTS and the BOT_DEATH / STUCK anomalies. Runs on the world thread.
 namespace TortoiseBots::Dashboard
 {
 void LoadConfig();

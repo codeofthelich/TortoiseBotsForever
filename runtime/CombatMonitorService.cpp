@@ -43,6 +43,11 @@ bool CombatMonitorService::Enabled() const
     return m_enabled.load(std::memory_order_relaxed);
 }
 
+bool CombatMonitorService::Watches(uint32_t guidLow) const
+{
+    return m_memberCount.load(std::memory_order_relaxed) != 0 && MaybeMember(guidLow);
+}
+
 void CombatMonitorService::SyncConfig(bool on)
 {
     bool const was = m_enabled.exchange(on, std::memory_order_relaxed);
@@ -57,6 +62,11 @@ void CombatMonitorService::SyncConfig(bool on)
     m_ctx.clear();
     m_inFightCount.store(0, std::memory_order_relaxed);
     PublishMembers();
+}
+
+void CombatMonitorService::SyncLiveHits(bool on)
+{
+    m_liveHits.store(on, std::memory_order_relaxed);
 }
 
 // Readers never see a false negative for a current member: the new members'
@@ -127,7 +137,10 @@ uint64_t CombatMonitorService::TestPublishCount()
 void CombatMonitorService::StartBook(uint32_t groupId, CombatMonitor::Book& book,
                                      CombatMonitor::FightContext const& ctx)
 {
+    auto const cmd = m_commanderGuid.find(groupId);
+    book.SetCommander(cmd != m_commanderGuid.end() ? cmd->second : 0);
     book.SetTimeline(TimelineEnabled());
+    book.SetLiveHits(m_liveHits.load(std::memory_order_relaxed));
     book.Start(m_lastNowMs, m_lastUnixNow, ctx, ++m_fightSeq[groupId]);
 }
 
@@ -143,6 +156,10 @@ void CombatMonitorService::Refresh(uint32_t groupId, std::vector<CombatMonitor::
     m_ctx[groupId] = ctx;
     CombatMonitor::Book& book = m_books[groupId];
     book.SetTimeline(TimelineEnabled());
+    book.SetLiveHits(m_liveHits.load(std::memory_order_relaxed));
+    auto const cmd = m_commanderGuid.find(groupId);
+    uint32_t const commanderGuid = cmd != m_commanderGuid.end() ? cmd->second : 0;
+    book.SetCommander(commanderGuid);
     // The member set (and with it the bitset and snapshot) is republished only when it changed.
     size_t held = 0;
     for (auto const& kv : m_memberGroup)
@@ -154,6 +171,11 @@ void CombatMonitorService::Refresh(uint32_t groupId, std::vector<CombatMonitor::
         if (!m.guid || !wanted.emplace(m.guid, groupId).second)
             continue;
         auto const it = m_memberGroup.find(m.guid);
+        changed = changed || it == m_memberGroup.end() || it->second != groupId;
+    }
+    if (commanderGuid && wanted.emplace(commanderGuid, groupId).second)
+    {
+        auto const it = m_memberGroup.find(commanderGuid);
         changed = changed || it == m_memberGroup.end() || it->second != groupId;
     }
     changed = changed || wanted.size() != held;
@@ -200,6 +222,17 @@ void CombatMonitorService::AdoptBoss(uint32_t groupId, uint32_t entry, char cons
     if (it == m_books.end())
         return;
     it->second.AdoptBoss(entry, name);
+}
+
+void CombatMonitorService::NotePackLead(uint32_t groupId, char const* name)
+{
+    if (!Enabled() || groupId == 0 || !name)
+        return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto const it = m_books.find(groupId);
+    if (it == m_books.end())
+        return;
+    it->second.NotePackLead(name);
 }
 
 void CombatMonitorService::NoteBossGuid(uint32_t groupId, uint64_t guid)
@@ -468,7 +501,8 @@ void CombatMonitorService::NoteEnemyCast(uint32_t groupId, uint32_t entry, uint6
 
 void CombatMonitorService::OnDamage(uint32_t attackerOwnerGuidLow, uint32_t victimOwnerGuidLow, uint32_t amount,
                                      char const* attackerName, uint32_t enemyEntry, uint64_t enemyGuid,
-                                     char const* enemyName)
+                                     char const* enemyName, uint32_t spellId, char const* spellName,
+                                     uint32_t schoolMask, bool crit, uint64_t attackerKey, uint64_t targetKey)
 {
     if (m_memberCount.load(std::memory_order_relaxed) == 0)
         return;
@@ -489,10 +523,13 @@ void CombatMonitorService::OnDamage(uint32_t attackerOwnerGuidLow, uint32_t vict
     book->second.OnDamage(atk != members->end() ? attackerOwnerGuidLow : 0,
                           vic != members->end() ? victimOwnerGuidLow : 0, amount,
                           attackerName ? attackerName : "", enemyEntry, enemyGuid, enemyName ? enemyName : "",
-                          m_lastNowMs);
+                          m_lastNowMs, spellId, spellName ? spellName : "", schoolMask, crit, attackerKey,
+                          targetKey);
 }
 
-void CombatMonitorService::OnHeal(uint32_t healerOwnerGuidLow, uint32_t amount, uint32_t overheal)
+void CombatMonitorService::OnHeal(uint32_t healerOwnerGuidLow, uint32_t amount, uint32_t overheal,
+                                  uint32_t spellId, char const* spellName, uint32_t schoolMask, bool crit,
+                                  uint64_t targetGuid)
 {
     if (m_memberCount.load(std::memory_order_relaxed) == 0)
         return;
@@ -509,7 +546,8 @@ void CombatMonitorService::OnHeal(uint32_t healerOwnerGuidLow, uint32_t amount, 
     auto const book = m_books.find(group);
     if (book == m_books.end())
         return;
-    book->second.OnHeal(healerOwnerGuidLow, amount, overheal, m_lastNowMs);
+    book->second.OnHeal(healerOwnerGuidLow, amount, overheal, m_lastNowMs, spellId,
+                        spellName ? spellName : "", schoolMask, crit, targetGuid);
 }
 
 void CombatMonitorService::OnEnterCombat(uint32_t memberGuidLow)
@@ -651,9 +689,11 @@ void CombatMonitorService::TakeEventPayloads(std::vector<std::string>& out, int 
 {
     out.clear();
     std::lock_guard<std::mutex> lock(m_mutex);
+    m_lastNowMs = nowMs;
     auto drain = [&](uint32_t groupId, CombatMonitor::Book& book, std::string const& commander, uint32_t commanderGuid,
                      uint32_t mapId, uint32_t worldGroup) {
         bool const inFight = book.InFight();
+        book.FlushHits();   // the 100 ms drain's aggregation window ends here
         auto const sent = m_lastEventSend.find(groupId);
         uint32_t const last = sent != m_lastEventSend.end() ? sent->second : 0;
         bool const keepalive = inFight && nowMs - last >= CombatMonitor::kEventKeepaliveMs;
@@ -709,6 +749,9 @@ void CombatMonitorService::NoteBinding(uint32_t groupId, std::string const& comm
     m_commander[groupId] = commander;
     m_commanderGuid[groupId] = commanderGuid;
     m_mapId[groupId] = mapId;
+    auto const book = m_books.find(groupId);
+    if (book != m_books.end())
+        book->second.SetCommander(commanderGuid);
     if (worldGroup)
         m_worldGroup[groupId] = worldGroup;
     else

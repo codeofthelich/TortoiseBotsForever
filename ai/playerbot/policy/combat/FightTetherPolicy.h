@@ -47,6 +47,7 @@ namespace ai
         float limitYd = kFightTetherYd;                 // the key; <= 0: no tether
         float ax = 0.0f, ay = 0.0f, az = 0.0f;          // the anchor: the tank, or the stand
         bool anchorIsStand = false;
+        bool healerToAnchor = false;                    // a fight-back stand pull holds the healer to the anchor, not the tank
         bool tankAlive = false;                         // the living tank on this map: a healer's reach is measured to it
         float tx = 0.0f, ty = 0.0f, tz = 0.0f;          // ... its spot
     };
@@ -92,6 +93,17 @@ namespace ai
         t.az = stand ? sz : lz;
     }
 
+    // A fight-back stand pull holds the healer to the fight point (the anchor), not the tank: the tank waits for the party on
+    // the firing stand while the healer would otherwise be walked back to it. It holds only while the leash is on and not
+    // suspended, the tank's hold on the leash's step is live (not released) and the tank still stands on the firing stand's
+    // side of the fight point: a tank freed by the hold's release or thrown off the stand gets its healer back on heal reach
+    // and sight.
+    inline bool FightTetherHealerToAnchor(bool leashOn, bool leashSuspended, bool tankReleased, bool fightBack,
+        bool holdReleased, bool holdOnLeashStep, bool tankOnStandSide)
+    {
+        return leashOn && !leashSuspended && !tankReleased && fightBack && !holdReleased && holdOnLeashStep && tankOnStandSide;
+    }
+
     // How far from the anchor the member may stand: the bound.
     inline float FightTetherBoundYd(FightTether const& t, FightTetherMember const&)
     {
@@ -120,13 +132,13 @@ namespace ai
     }
 
     // The member is past the bound: from the anchor; a healer with a living tank is held to the tank instead (its heal range of it and
-    // its sight), whatever the anchor: with a stand pull's tank fetching the pack far out no spot would satisfy both, and the live
-    // tank's healing comes first.
+    // its sight), whatever the anchor — unless healerToAnchor (a fight-back stand pull holds it to the fight point, the anchor):
+    // with a stand pull's tank fetching the pack far out no spot would satisfy both, and the live tank's healing comes first.
     inline bool FightTetherOutside(FightTether const& t, FightTetherMember const& m)
     {
         if (!FightTetherApplies(t, m))
             return false;
-        if (m.role == FightTetherRole::Healer && t.tankAlive)
+        if (m.role == FightTetherRole::Healer && t.tankAlive && !t.healerToAnchor)
             return FightTetherOutOfHealReach(t, m);
         return FightTetherDist(m.x, m.y, m.z, t.ax, t.ay, t.az) > FightTetherBoundYd(t, m);
     }
@@ -134,7 +146,7 @@ namespace ai
     // The spot a walk back heads for: the living tank for a healer, else the anchor (the supervision measures its headway to it too).
     inline void FightTetherReference(FightTether const& t, FightTetherMember const& m, float& rx, float& ry, float& rz)
     {
-        if (m.role == FightTetherRole::Healer && t.tankAlive)
+        if (m.role == FightTetherRole::Healer && t.tankAlive && !t.healerToAnchor)
         {
             rx = t.tx; ry = t.ty; rz = t.tz;
             return;
@@ -155,7 +167,7 @@ namespace ai
         float bound = FightTetherBoundYd(t, m);
         float rx, ry, rz;
         FightTetherReference(t, m, rx, ry, rz);
-        if (m.role == FightTetherRole::Healer && t.tankAlive)
+        if (m.role == FightTetherRole::Healer && t.tankAlive && !t.healerToAnchor)
             bound = FightTetherHealYd(t, m);
         float const d = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
         if (m.casting && d <= bound + kFightTetherCastOverYd)
@@ -167,7 +179,7 @@ namespace ai
             if (d <= kFightTetherStopShortYd)
             {
                 // Already that close and still out of sight (a thin wall, a corner): the tank's own spot is the point.
-                if (m.role == FightTetherRole::Healer && !m.seesTank)
+                if (m.role == FightTetherRole::Healer && !t.healerToAnchor && !m.seesTank)
                 {
                     wx = rx; wy = ry; wz = rz;
                     return true;
@@ -188,7 +200,7 @@ namespace ai
     {
         if (!FightTetherApplies(t, m))
             return true;
-        if (m.role == FightTetherRole::Healer && t.tankAlive)
+        if (m.role == FightTetherRole::Healer && t.tankAlive && !t.healerToAnchor)
             return FightTetherDist(px, py, pz, t.tx, t.ty, t.tz) <= FightTetherHealYd(t, m);
         return FightTetherDist(px, py, pz, t.ax, t.ay, t.az) <= FightTetherBoundYd(t, m);
     }
@@ -226,7 +238,7 @@ namespace ai
         float const py = m.y + dy * k;
         if (!FightTetherPointAllowed(t, m, px, py, wz))
             return false;
-        if (m.role == FightTetherRole::Healer)
+        if (m.role == FightTetherRole::Healer && !t.healerToAnchor)
         {
             float rx, ry, rz;
             FightTetherReference(t, m, rx, ry, rz);
@@ -397,10 +409,11 @@ namespace ai
     }
 
     // The anchor of a stand pull: the stand while the leash holds the stand's fight, not once the tank's hold on it was released (no
-    // unit came to the stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run keeps it.
-    inline bool FightTetherAnchorIsStand(bool leashOn, bool tankReleased)
+    // unit came to the stand: the tank goes to the pack and the ranged members follow it) or a fight-back emergency split lets the
+    // members follow the tank past the roam edge. The tank's own pullback run keeps it.
+    inline bool FightTetherAnchorIsStand(bool leashOn, bool tankReleased, bool fightBackSplit = false)
     {
-        return leashOn && !tankReleased;
+        return leashOn && !tankReleased && !fightBackSplit;
     }
 
     // The flat distance from a point move's destination to the point the leash or the tether sent. Only x and y are compared: the

@@ -111,7 +111,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         # its dropped-interrupt expression answers 0 before any other order's pending interrupt is cancelled
         drop = loop[loop.index("droppedInterrupt"):]
         self.assertLess(drop.index("staleHoldWalk"), drop.index("tactics::CancelPendingInterrupt(bot)"))
-        self.assertIn("staleSightMove || staleHoldWalk ? 0", drop)
+        self.assertIn("staleSightMove || staleHoldWalk || staleRetreat || staleStandReturn ? 0", drop)
         # neither errand is cancelled for it
         for errand in ("tbhost::prof::CancelOrderErrand(bot)", "tbhost::ride::CancelOrderErrand(bot)"):
             self.assertIn("!staleHoldWalk", loop[loop.index(errand) - 120:loop.index(errand)])

@@ -333,5 +333,19 @@ struct StatusFields
     std::string waived;
 };
 
+// ---- loot-ahead: a later loot row's corpse remembered at the fight's end ----
+// A unit that dies in a fight and whose entry is the entry of a later loot row of the same leg (with an item no
+// party bag holds) is remembered for that row's corpse (Run::lootAhead) and looted before the rest and the next
+// row's pull, so a normal-rank body (about 60 s) does not decay before its row comes up. One mark per fight end;
+// the mark is kept while the lead is far or an unpulled pack stands by the body, and ends when the item is in a
+// bag, the body is gone or nearly decayed, the run reaches the row, or the run resets/changes leg. The act itself
+// still requires out of combat, no live hostile by the body, and the lead within 40 yd; a refusal or a gone body
+// ends the mark and the run goes on.
+constexpr float kLootAheadLeadYd = 40.0f;
+constexpr float kLootAheadPackYd = 12.0f;
+constexpr std::int32_t kLootAheadMinRemainSec = 5;
+constexpr std::uint32_t kLootAheadOrderCapMs = 30000;
+constexpr std::uint32_t kLootAheadScanCooldownMs = 5000;
+
 } // namespace DungeonRun
 } // namespace TortoiseBots

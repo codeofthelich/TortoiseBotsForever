@@ -28,7 +28,9 @@ public:
     static CombatMonitorService& Instance();
 
     bool Enabled() const;                                   // read on the world thread, cached as std::atomic<bool>
-    void SyncConfig(bool on);                               // ungated: stores the flag, drops the books on the on->off turn only
+    bool Watches(uint32_t guidLow) const;                   // lock-free member bitset test (bots and a binding's commander)
+    void SyncConfig(bool on);                              // ungated: stores the flag, drops the books on the on->off turn only
+    void SyncLiveHits(bool on);                             // TortoiseBots.Dashboard.LiveHits, read on the world thread (1 Hz)
     // world thread, 1 Hz from the run tick or the bound-group sampler, for every bound group
     void Refresh(uint32_t groupId, std::vector<CombatMonitor::MemberInfo> members, bool anyInCombat, bool allDead,
                  CombatMonitor::FightContext const& ctx, std::vector<std::string> const& debuffKeysUp, uint32_t nowMs);
@@ -37,6 +39,8 @@ public:
     // world thread: the run's plan boss for an open fight that has none, only when he is among the engaged units (the
     // data pick covers a move-step pull and the walk back); the first pick within a fight wins
     void AdoptBoss(uint32_t groupId, uint32_t entry, char const* name);
+    // world thread: a trash pull's lead mob name when no engaged boss is being fought (boss entry stays 0)
+    void NotePackLead(uint32_t groupId, char const* name);
     // world thread: the boss unit's raw guid (a run's plan boss), once per fight
     void NoteBossGuid(uint32_t groupId, uint64_t guid);
     // world thread: the fight's boss unit guid (0: none picked yet)
@@ -71,8 +75,12 @@ public:
     void NoteEnemyCast(uint32_t groupId, uint32_t entry, uint64_t guid, char const* name, char const* spell, char rank,
                        uint32_t spellId = 0, uint64_t castTarget = 0, char const* castTargetName = "");
     void OnDamage(uint32_t attackerOwnerGuidLow, uint32_t victimOwnerGuidLow, uint32_t amount, char const* attackerName,
-                  uint32_t enemyEntry, uint64_t enemyGuid, char const* enemyName);
-    void OnHeal(uint32_t healerOwnerGuidLow, uint32_t amount, uint32_t overheal);
+                  uint32_t enemyEntry, uint64_t enemyGuid, char const* enemyName, uint32_t spellId = 0,
+                  char const* spellName = nullptr, uint32_t schoolMask = 0, bool crit = false,
+                  uint64_t attackerKey = 0, uint64_t targetKey = 0);
+    void OnHeal(uint32_t healerOwnerGuidLow, uint32_t amount, uint32_t overheal, uint32_t spellId = 0,
+                char const* spellName = nullptr, uint32_t schoolMask = 0, bool crit = false,
+                uint64_t targetGuid = 0);
     void OnEnterCombat(uint32_t memberGuidLow);
     void OnDeath(uint32_t victimGuidLow, uint32_t killerOwnerGuidLow, char const* killerName, float x, float y, float z,
                  uint32_t enemyEntryDied, uint32_t enemyFormOf);
@@ -141,6 +149,7 @@ private:
     int64_t m_lastUnixNow = 0;
     std::atomic<uint32_t> m_inFightCount{0};   // books in a fight, maintained under m_mutex
     std::atomic<bool> m_enabled{false};
+    std::atomic<bool> m_liveHits{true};        // TortoiseBots.Dashboard.LiveHits (default 1)
     // The watched aura spell ids, loaded once at startup; hooks read the snapshot with atomic_load.
     std::shared_ptr<std::unordered_set<uint32_t> const> m_watchedAuras =
         std::make_shared<std::unordered_set<uint32_t> const>();

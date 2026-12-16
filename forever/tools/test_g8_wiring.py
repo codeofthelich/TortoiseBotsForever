@@ -81,6 +81,23 @@ class G8Wiring(unittest.TestCase):
         acts = text("ai/playerbot/strategy/actions/GenericSpellActions.cpp")
         self.assertIn("ai::BuffTargetFits(GetSpellName()", acts)
 
+    def test_party_buff_pets_use_pet_refuses_buff(self):
+        header = text("ai/playerbot/strategy/values/PartyMemberWithoutAuraValue.h")
+        self.assertNotIn("includePets = false", header)
+        value = text("ai/playerbot/strategy/values/PartyMemberWithoutAuraValue.cpp")
+        self.assertIn("PetRefusesAnyBuff(auras)", value)
+        self.assertIn("CONFIG_CLASSIC_PET_GEAR_SCALING", value)
+
+    def test_greater_party_buff_keeps_pets_out(self):
+        actions = text("ai/playerbot/strategy/actions/GenericSpellActions.h")
+        self.assertIn("GetTargetQualifier() override { return PartyMemberAuraQualifier(GetSpellName() + (lowerSpell.empty() ? \"\" : \",\" + lowerSpell), ignoreTanks, true); }", actions)
+        self.assertIn("GetTargetQualifier() override { return GetSpellName() + \"-\" + (ignoreTanks ? \"1\" : \"0\"); }", actions)
+        triggers = text("ai/playerbot/strategy/triggers/GenericTriggers.cpp")
+        self.assertIn("PartyMemberAuraQualifier(spell + (lowerSpell.empty() ? \"\" : \",\" + lowerSpell), ignoreTanks, true)", triggers)
+        value = text("ai/playerbot/strategy/values/PartyMemberWithoutAuraValue.cpp")
+        self.assertIn("playersOnly || pet->getPetType() == SUMMON_PET || PetRefusesAnyBuff(auras)", value)
+        self.assertIn("ignoreTank = std::stoi(params);", value)
+
     def test_rogue_keeps_cc(self):
         fac = text("forever/src/slice/SliceAiFactory.cpp")
         self.assertRegex(fac, r'"combat"\), "dps assist", "close", "behind", "cc",')

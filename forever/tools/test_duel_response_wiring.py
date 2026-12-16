@@ -103,11 +103,71 @@ class SetupBotsDoNotDuel(unittest.TestCase):
         self.assertIn("BotsMayDuel(", respond)
         self.assertIn("challengerIsBot", respond)
         self.assertIn("bool const pairMayDuel = !challengerIsBot || TortoiseBots::world::BotPairMayDuel(SameGroup(bot, initiator),", respond)
-        self.assertIn("accept = pairMayDuel && ShouldAcceptBotDuel(", respond)
+        self.assertIn("accept = pairMayDuel && duelWilling && ShouldAcceptBotDuel(", respond)
         # A setup bot does not challenge, and is not challenged.
         scan = text[text.index("void ScanForBotDuel"):text.index("uint32_t AhSellableItemCount")]
         self.assertEqual(scan.count("BotMayDuel("), 3, "the scan must gate the challenger and the target")
         self.assertIn("BotPairMayDuel(SameGroup(bot, target), BotMayDuel(bot), BotMayDuel(target))", scan)
+
+
+class DuelPercentShare(unittest.TestCase):
+    """TortoiseBots.World.DuelPercent limits bot-vs-bot duels to a share of free bots."""
+
+    def test_the_config_key_is_read_and_clamped_with_default_25(self):
+        mgr = read(MGR)
+        self.assertIn('TortoiseBots.World.DuelPercent", 25', mgr)
+        self.assertIn("std::clamp<int32>(sConfigMgr->GetIntDefault(\"TortoiseBots.World.DuelPercent\", 25), 0, 100)", mgr)
+        self.assertIn("uint32 DuelPercent() const", read("forever/src/TbBotMgr.h"))
+        conf = read("forever/conf/tortoisebots.conf.dist")
+        self.assertIn("TortoiseBots.World.DuelPercent = 25", conf)
+        self.assertNotIn("CapitalErrands.DuelPercent", conf)
+
+    def test_the_duel_tick_runs_globally_not_inside_capital_errands(self):
+        hdr = read(ERRANDS_H)
+        self.assertIn("void TickBotDuel(Player* bot);", hdr)
+        mgr = read(MGR)
+        self.assertIn("if (freePool && !orderOwnsBot)\n            tbhost::errands::TickBotDuel(me);", mgr)
+        errands = read(ERRANDS)
+        capital = errands[errands.index("void TickCapitalErrands"):errands.index("bool HasActiveErrand")]
+        self.assertNotIn("ScanForBotDuel", capital)
+        duel = errands[errands.index("void TickBotDuel"):errands.index("void TickDuelResponse")]
+        self.assertIn("ScanForBotDuel(bot, States()[bot->GetGUID()]", duel)
+
+    def test_both_challenger_and_target_must_be_willing(self):
+        text = read(ERRANDS)
+        scan = text[text.index("void ScanForBotDuel"):text.index("uint32_t AhSellableItemCount")]
+        self.assertIn("if (!DuelWilling(bot, st))\n        return;", scan)
+        self.assertIn("if (!DuelWilling(target, targetState))\n            continue;", scan)
+        self.assertIn("urand(0, 99)", text)
+        self.assertIn("each bot keeps one roll", read("forever/conf/tortoisebots.conf.dist").lower())
+
+    def test_only_bot_challengers_are_gated(self):
+        text = read(ERRANDS)
+        respond = text[text.index("void RespondToDuel"):text.index("void ScanForBotDuel")]
+        self.assertIn("bool const duelWilling = !challengerIsBot ||", respond)
+        self.assertIn("bool const accept = pairMayDuel && duelWilling && ShouldAcceptBotDuel(", respond)
+
+    def test_policy_rule(self):
+        policy = read(POLICY)
+        start = policy.index("inline bool DuelBotWilling(")
+        body = policy[start:policy.index("\n}", start)]
+        self.assertIn("duelPercent > 0", body)
+        self.assertIn("duelPercent >= 100 || rollPercent < duelPercent", body)
+
+    def test_initiation_keeps_the_open_order_guard(self):
+        text = read(ERRANDS)
+        duel = text[text.index("void TickBotDuel"):text.index("void TickDuelResponse")]
+        self.assertIn("tbhost::guild_orders::HasOpenOrder(bot->GetGUID().GetCounter())", duel)
+
+    def test_a_guild_order_cancel_keeps_the_duel_roll(self):
+        text = read(ERRANDS)
+        start = text.index("void CancelBotCapitalErrands")
+        cancel = text[start:text.index("\n}\n", start)]
+        self.assertIn("itr->second.duelRoll = duelRoll;", cancel)
+        self.assertIn("itr->second.duelRollSet = duelRollSet;", cancel)
+        self.assertIn("States().erase(botGuid)", text[text.index("void ClearBotCapitalErrands"):text.index("void CancelBotCapitalErrands")])
+        self.assertIn("void CancelBotCapitalErrands(ObjectGuid const& botGuid);", read(ERRANDS_H))
+        self.assertIn("tbhost::errands::CancelBotCapitalErrands(guid);", read(MGR))
 
 
 class SameGroupDoesNotDuel(unittest.TestCase):

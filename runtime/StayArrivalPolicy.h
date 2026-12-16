@@ -79,6 +79,10 @@ struct StayWalkBackoff
     std::uint32_t attemptProgressMs = 0;
     bool stoppedSeen = false;        // the bot stands still since stoppedSinceMs (no move seen since)
     std::uint32_t stoppedSinceMs = 0;
+    // A tighter arrival the order that set this stay point asked for (StayWalkSetRange), in yards: the walk is due while the bot is
+    // farther than this from the point, when that is under the follow range. 0: the follow range alone. It belongs to the keyed point
+    // above: a new stay point (StayWalkTrack) or an explicit order (StayWalkOrdered) starts the whole struct over, range included.
+    float rangeYd = 0.0f;
 };
 
 // The stay point of the counts: a different point starts them over.
@@ -98,6 +102,25 @@ inline void StayWalkTrack(StayWalkBackoff& b, float x, float y, float z, std::ui
 inline void StayWalkOrdered(StayWalkBackoff& b)
 {
     b = StayWalkBackoff();
+}
+
+// The run's fight-back stand return and retreat (DungeonRun::WithStayRange) put a stay point where the follow range (4.0 yd inside a
+// dungeon) would call a bot on the wrong side of the stand reached: a bot 2.7 yd from a point 4.4 yd from its fight point sent nowhere.
+// Such an order asks for a tighter range, kept with the stay point it was made for. Called after StayWalkOrdered, with the order's
+// own point; a range of 0 or less asks nothing.
+inline void StayWalkSetRange(StayWalkBackoff& b, float x, float y, float z, std::uint32_t mapId, float rangeYd)
+{
+    if (!(rangeYd > 0.0f))
+        return;
+    StayWalkTrack(b, x, y, z, mapId);
+    b.rangeYd = rangeYd;
+}
+
+// The range the stay walk judges arrival by at the point (x, y, z): the follow range, or the order's tighter one while the stay
+// point is still the one that order set.
+inline float StayRangeFor(StayWalkBackoff const& b, float followRange)
+{
+    return b.rangeYd > 0.0f && b.rangeYd < followRange ? b.rangeYd : followRange;
 }
 
 // The walk works (the bot reached the point or came clearly nearer): nothing to back off from.
