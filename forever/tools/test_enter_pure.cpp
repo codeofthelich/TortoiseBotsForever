@@ -416,6 +416,8 @@ int main()
     }
 
     CHECK(ValidObjectEntry(656283, 2959, false, false));
+    CHECK(!ValidObjectEntry(656283, 36, false, false));
+    CHECK(!ValidObjectEntry(656243, 2959, false, false));
     CHECK(!ValidObjectEntry(0, 2959, false, false));
     CHECK(!ValidObjectEntry(656283, 0, false, false));
     CHECK(!ValidObjectEntry(656283, 2959, true, false));

@@ -3158,6 +3158,23 @@ void ReadStep(Ctx& c, Facts& f)
     }
     CoreStepWorld world(c, f);
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
+    // classic_instance_city_of_dalaran: the script removes the doors as
+    // soon as the square clears, usually long before we see this wait row.
+    auto const* step = DungeonRun::FactStep(run);
+    if (step && run.plan && run.plan->map == 2959 && lead.mapId == 2959 && c.map && c.lead->FindMap() == c.map)
+        if (InstanceMap* instance = c.map->ToInstanceMap())
+            if (InstanceScript* script = instance->GetInstanceScript())
+            {
+                if (step->kind == ai::PlanStepKind::WaitObject && step->entry == 555247 &&
+                    script->GetBossState(2) == DONE && script->GetBossState(3) == DONE && script->GetBossState(4) == DONE)
+                    f.eventData = DONE;
+                // A fast kill may leave no corpse for the following boss row.
+                if (step->kind == ai::PlanStepKind::Boss && step->entry == 247032 && script->GetBossState(1) == DONE)
+                {
+                    f.bossOwnDead = true;
+                    f.bossOwnDeadEntry = step->entry;
+                }
+            }
 }
 }   // namespace
 
@@ -3191,6 +3208,8 @@ ItemPointProof ReadItemPointProof(Player* lead, RunRec const& rec)
         InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
         // A completed encounter cannot be summoned again. An absent or
         // unresolved instance script cannot authorize spending the item.
+        if (script && script->GetBossState(1) == DONE)
+            return { true, true };
         if (!script || script->GetBossState(1) != NOT_STARTED)
             return {};
     }

@@ -52,7 +52,9 @@ bool StartObjectParty(Party const& party, Check ready, Commit commit)
 
 inline bool ValidObjectEntry(uint32_t entry, uint32_t map, bool trigger, bool direct)
 {
-    return entry && map && !trigger && !direct;
+    // The script chooses the destination, independently of the requested map.
+    // Only allow verified pairs before any member can click.
+    return entry == 656283 && map == 2959 && !trigger && !direct;
 }
 
 // areatrigger_template_actions.ActionType of a teleport (the core's AREATRIGGER_ACTION_TELEPORT, AreaTriggerTemplate.h:41).

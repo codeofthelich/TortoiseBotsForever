@@ -885,6 +885,7 @@ bool OrderWalk(RunTasks& rt, Task& task, Player* bot, WorldObject* object, std::
     spec.map = bot->GetMapId();
     if (task.useAtPoint)
     {
+        spec.precisePoint = true;
         spec.x = task.walkX;
         spec.y = task.walkY;
         spec.z = task.walkZ;
@@ -1627,9 +1628,13 @@ OrderAnswer UsePortal(RunRec& rec, Player* lead, std::vector<Player*> const& bot
         GameObject* object = bot->GetGameObjectIfCanInteractWith(guid);
         return object && object->isSpawned() && SendGameObjectUse(bot, object);
     };
-    if (rec.run.portalRow != rec.run.step || !ClickPortalParty(rec.run.portalMembers, bots, identify, click))
+    // Once even one click went out, the crossing needs landing proof for
+    // the entire original roster. Only a zero-click failure is a refusal.
+    uint32 const sent = rec.run.portalRow == rec.run.step
+        ? ClickPortalParty(rec.run.portalMembers, bots, identify, click) : 0;
+    if (!sent)
         return Refuse("unavailable", "The party changed or a member could not use the portal.");
-    return Accepted("party", uint32(bots.size()));
+    return Accepted("party", sent);
 }
 
 OrderAnswer Begin(RunRec& rec, Player* lead, std::vector<Player*> const& bots, TaskOrder const& order, uint32 nowMs)

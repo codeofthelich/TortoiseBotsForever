@@ -1567,6 +1567,11 @@ BotMgr::EntryStart BotMgr::StartObjectEntries(std::vector<Player*> const& member
         GameObject* go = me->GetGameObjectIfCanInteractWith(object);
         if (!go || !go->isSpawned() || !me->GetSession())
             return { "not-in-range", "gather at the entrance object first" };
+        if (me->GetMapId() != 0 || !enterpure::ValidObjectEntry(go->GetEntry(), targetMap, false, false))
+            return { "bad-id", "the entrance object does not lead to that map" };
+        WorldSafeLocsEntry const* landing = sObjectMgr->GetWorldSafeLoc(1104130);
+        if (!landing || landing->Loc.GetMapId() != targetMap)
+            return { "no-entrance", "the sewer resurrection landing is unavailable" };
         if (EntryCheck const admission = CheckEntry(me, targetMap); !admission.code.empty())
             return { admission.code, admission.text };
         return {};
@@ -1813,7 +1818,9 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
             return;
         }
         GameObject* object = me->GetGameObjectIfCanInteractWith(e.entranceObject);
-        if (!object || !object->isSpawned() || !tbhost::UseGameObject(me, object) || !me->IsBeingTeleported())
+        if (!object || !object->isSpawned() || me->GetMapId() != 0 ||
+            !enterpure::ValidObjectEntry(object->GetEntry(), e.targetMap, false, false) ||
+            !tbhost::UseGameObject(me, object) || !me->IsBeingTeleported())
         {
             FailEntry(bot, "object-refused", "the entrance object did not start a transfer; check range, key and conditions");
             return;
@@ -2077,6 +2084,10 @@ void BotMgr::EnsureEntrance(Bot const& bot, Player* me)
     if (auto const itr = _entryTriggerByInstance.find(key); itr != _entryTriggerByInstance.end())
         if (AreaTriggerTeleport const* used = sObjectMgr->GetAreaTrigger(itr->second); used && used->Loc.GetMapId() == mapId)
             safeLocId = used->ID;
+    // The scripted Sewer Grate has no area trigger. The inside location
+    // is the pinned core's 2026_11_22_71 sewer landing (1104131 is outside).
+    if (!safeLocId && mapId == 2959)
+        safeLocId = 1104130;
     if (!safeLocId)
         if (AreaTriggerTeleport const* first = sObjectMgr->GetMapEntranceTrigger(mapId); first && first->Loc.GetMapId() == mapId)
             safeLocId = first->ID;

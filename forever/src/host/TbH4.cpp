@@ -483,7 +483,7 @@ bool HandleEnter(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     if (objectId || keyId)
     {
         if (!enterpure::ValidObjectEntry(objectId, mapId, haveTrigger, direct))
-            return Fail(handler, args, "enter", "bad-argument", "use map <id> object <entry> [key <item>] without trigger or direct");
+            return Fail(handler, args, "enter", "bad-argument", "use map 2959 object 656283 [key <item>] without trigger or direct");
         std::vector<Player*> order = who.bots;
         if (!enterpure::OrderObjectEntry(order, leaderBot, keyId != 0, [keyId](Player* p) { return p->HasItemCount(keyId); }))
             return Fail(handler, args, "enter", "no-key", "no addressed bot carries the shared key");

@@ -12983,6 +12983,33 @@ static PlanStep StatueRow(std::uint32_t flags = 0)
     return s;
 }
 static const char* const kNoChangeText = "failed: The object showed no change after the bot used it.";
+static void TestPrismaticDoorRemovedBeforeArrival()
+{
+    DungeonPlan plan;
+    plan.map = 2959;
+    PlanStep door = Step(PlanStepKind::WaitObject, 213.059f, 318.05f, 96.357f);
+    door.entry = 555247;
+    door.param = 1;
+    door.flags = ai::kPlanFlagGoneIsDone;
+    plan.steps = {door, Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.objectReadable = true;
+    f.objectState = -1;
+    UpdateObjectSighting(r, door, f, kGoneConfirmMs);
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+    f.eventData = 3; // all three square encounters DONE
+    CHECK(WaitObjectGoneIsDone(r, door, f));
+    f.objectReadable = false;
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+    f.objectReadable = true;
+    f.objectState = 0;
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+    f.objectState = -1;
+    plan.map = 33;
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+}
+
 static void TestPortalLanding()
 {
     PlanStep s = Step(PlanStepKind::Portal, 440, 360, 294);
@@ -13041,10 +13068,35 @@ static void TestPortalLanding()
     };
     CHECK(tick(r, lower) == "portal");
     CHECK(clicks[11] == 1 && clicks[22] == 1);
+    Run refused = r;
+    OrderRefused(refused, "portal", "unavailable", &lower);
+    CHECK(refused.state == State::Paused && refused.portalMembers.empty());
+    CHECK(Resume(refused));
+    std::string retry;
+    for (int i = 0; i < 40 && refused.state == State::Running && retry != "portal"; ++i)
+        retry = Tick(refused, lower);
+    CHECK(retry == "portal");
+
+    Run outside = r;
+    Facts drift = split;
+    drift.members.front().x += 15; // upstairs, outside the destination radius
+    for (int i = 0; i < 8 && outside.state == State::Running; ++i)
+        CHECK(Tick(outside, drift).empty());
+    CHECK(outside.state == State::Paused && outside.portalMembers == r.portalMembers);
+    CHECK(Resume(outside));
+    Facts substitute = upper;
+    substitute.members.back().portalGuid = 88;
+    CHECK(Tick(outside, substitute).empty() && outside.state == State::Paused && outside.step == 2);
     Run closed = r;
     for (int i = 0; i < 8 && closed.state == State::Running; ++i)
         CHECK(tick(closed, lower).empty());
     CHECK(closed.state == State::Paused && closed.step == 2);
+    CHECK(closed.portalMembers == r.portalMembers);
+    CHECK(Resume(closed));
+    retry.clear();
+    for (int i = 0; i < 40 && closed.state == State::Running && retry != "portal"; ++i)
+        retry = Tick(closed, lower);
+    CHECK(retry == "portal");
     for (bool replace : {false, true})
     {
         Run changed = r;
@@ -85929,6 +85981,7 @@ int main()
     TestFightCeiling();
     TestTaskSteps();
     TestOpenWithoutKeyAndTaskError();
+    TestPrismaticDoorRemovedBeforeArrival();
     TestPortalLanding();
     TestOpenProofDoneWhenTheProofShows();
     TestOpenProofWaitsForTheTaskToAnswer();

@@ -1044,7 +1044,9 @@ static void TestPortalClicks()
     CHECK(!tk::ClickPortalParty(sent, std::vector<int>({11, 33}), identify, click));
     CHECK(!tk::ClickPortalParty(sent, std::vector<int>({11, 11}), identify, click));
     CHECK(clicks.empty());
-    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, click));
+    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, [](int) { return false; }) == 0);
+    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, [](int id) { return id == 22; }) == 1);
+    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, click) == 2);
     CHECK(clicks == std::vector<int>({22, 11}));
 }
 

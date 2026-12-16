@@ -33,7 +33,7 @@ namespace RC = ::TortoiseBots::RemoteCommander;
 // Validate the complete roster before the first click. The policy keeps
 // these same sorted player IDs for the eventual landing proof.
 template<class Member, class Identify, class Click>
-bool ClickPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
+std::uint32_t ClickPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
     Identify identify, Click click)
 {
     std::vector<std::uint64_t> ids;
@@ -41,11 +41,15 @@ bool ClickPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Me
         ids.push_back(identify(bot));
     std::sort(ids.begin(), ids.end());
     if (ids.empty() || !ids.front() || ids != expected || std::adjacent_find(ids.begin(), ids.end()) != ids.end())
-        return false;
+        return 0;
+    std::uint32_t sent = 0;
     for (auto bot : bots)
+    {
         if (!click(bot))
-            return false;
-    return true;
+            break;
+        ++sent;
+    }
+    return sent;
 }
 
 // ---- the numbers ----

@@ -407,6 +407,23 @@ void TestUseItemAt(ai::DungeonPlan plan)
     w.view.bags[1].fact.held.clear();
     w.view.bags[1].hasEntryItem = false;
     CHECK(tick(run).empty() && run.step == kOpenProof);
+    // The only positive observation is inside combat, before the task can answer.
+    Run killed = run;
+    Facts combat;
+    w.proof.up = true;
+    Read(combat, w, killed, s.x, s.y);
+    combat.leadZ = s.z;
+    combat.anyInCombat = combat.leadInCombat = true;
+    combat.carrierBusy = true;
+    combat.taskReply = 0;
+    Tick(killed, combat, kTickMs);
+    CHECK(killed.step == kOpenProof);
+    w.proof.up = false;
+    w.proof.read = false;
+    for (int i = 0; i < 40 && killed.step == kOpenProof && killed.state == State::Running; ++i)
+        CHECK(tick(killed).find("use ") != 0);
+    CHECK(killed.step == kAfterProof);
+    w.proof.read = true;
     Run late = run;
     for (int i = 0; i < 15 && late.state == State::Running; ++i)
         CHECK(tick(late).empty());
