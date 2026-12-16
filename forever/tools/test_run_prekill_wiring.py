@@ -67,7 +67,7 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn('Lower(args.w[3]) != "before"', cpp)
         self.assertIn('".tb run prekill <leader> <plan> before <N>"', cpp)
 
-    def test_a_run_in_the_same_instance_refuses_before_the_instance_is_touched(self):
+    def test_any_active_run_is_refused_before_the_instance_is_touched(self):
         body = prekill_body()
         # The rule is the whole run table, not one leader: only a run that stands in this instance (same map and same
         # instance id) or was bound to it at its start blocks, so two parties on one box can each prekill their own.

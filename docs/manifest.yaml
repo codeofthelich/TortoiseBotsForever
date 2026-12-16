@@ -140,6 +140,10 @@ nodes:
     path: play/dungeons/uldaman.md
     category: play
     summary: The proven Uldaman route for the run leader, with its fourteen legs, 63 pulls and the bosses' tactic rows, the level-44 full-run proof, its keys and its limits.
+  - id: play-dungeons-sunken-temple
+    path: play/dungeons/sunken-temple.md
+    category: play
+    summary: The cleared Sunken Temple route for the run leader, with its eight legs, 101 pull groups, six boss steps, the Jammal'an room and Hakkar patroller holds, the Eranikus sweep, the level-54 full-run proof, its keys, its known spots and its limits.
   - id: play-dungeons-razorfen-downs
     path: play/dungeons/razorfen-downs.md
     category: play
