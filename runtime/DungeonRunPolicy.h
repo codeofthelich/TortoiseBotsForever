@@ -2955,6 +2955,8 @@ struct Facts
     // The glue's liquid surface read at a point (the core's liquid level at the point's x, y: LiquidProbe::level): the surface z where the point
     // is in or under liquid, NaN on dry ground and when unread. UnitDeepUnderWater measures a creature's depth from it.
     std::function<float(float, float, float)> pointLiquidSurfaceZ;
+    // Unlike members (live bots), these are the group slots before filtering dead or offline members.
+    std::vector<std::uint64_t> checkpointRoster;
     // Group member slots with no in-world player object (a human loading or offline, a bot gone): the skip is never taken
     // while one of them keeps its place in the party (it would be left behind by a teleport of the lead bot).
     std::uint32_t unreadMemberSlots = 0;
@@ -9974,6 +9976,17 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
     }
 }
 
+inline bool CaveBringAt(const DungeonPlan& plan, std::size_t index, const PlanStep& s)
+{
+    if (plan.name != "blackmaw_hold" || plan.map != 2974 || !index ||
+        index >= plan.steps.size() || s.flags != ai::kPlanFlagPartyBring ||
+        s.kind != PlanStepKind::Portal || s.entry || s.radius != 8)
+        return false;
+    auto const& from = plan.steps[index - 1];
+    return from.kind == PlanStepKind::Boss && from.entry == 247207 &&
+        ai::PlanDistance(s.x, s.y, s.z, 3508, 3030, -60.687f) < 0.01f;
+}
+
 // A portal row describes the destination. A placed start downstairs
 // should measure the walk to its authored departure instead.
 TB_RUN_FN PlanStep const& StartDistanceStep(DungeonPlan const& plan, std::size_t index, float x, float y, float z)
@@ -9982,7 +9995,7 @@ TB_RUN_FN PlanStep const& StartDistanceStep(DungeonPlan const& plan, std::size_t
     if (index && step.kind == PlanStepKind::Portal && ai::PlanDistance(x, y, z, step.x, step.y, step.z) > step.radius)
     {
         PlanStep const& from = plan.steps[index - 1];
-        if (from.kind == PlanStepKind::Move || from.kind == PlanStepKind::Rest)
+        if (from.kind == PlanStepKind::Move || from.kind == PlanStepKind::Rest || CaveBringAt(plan, index, step))
             return from;
     }
     return step;
@@ -10545,6 +10558,33 @@ TB_RUN_FN UntilResult ResolveUntilStep(const DungeonPlan& plan, UntilKind kind, 
     }
     // UntilKind::None: no clause (the glue never asks): the stop is the start step, refused below.
     stop = EventStartStep(plan, i);
+    // Bramblesnap starts Purify by proximity, before the hold. Keep the last
+    // stop outside the 15 yd trigger plus 10 yd for combat reach and followers.
+    // Some callers have only the boss row, without the encounter lookup.
+    if (kind == UntilKind::Boss && plan.map == 2974 && plan.name == "blackmaw_hold" &&
+        plan.steps[i].entry == 247231)
+    {
+        std::size_t h = i;
+        if (plan.steps[h].kind == PlanStepKind::Boss && h)
+        {
+            --h;
+            while (h && plan.steps[h].kind == PlanStepKind::Move)
+                --h;
+        }
+        auto const& hold = plan.steps[h];
+        if (hold.kind == PlanStepKind::Hold && hold.entry == 247231 && hold.flags == ai::kPlanFlagDoneAttackable)
+        {
+            stop = h;
+            while (stop)
+            {
+                auto const& move = plan.steps[stop - 1];
+                if (move.kind != PlanStepKind::Move ||
+                    ai::PlanDistance(move.x, move.y, move.z, hold.x, hold.y, hold.z) > 25.0f)
+                    break;
+                --stop;
+            }
+        }
+    }
     if (stop <= startStep)
         return UntilResult::AtStart;
     return UntilResult::Ok;
@@ -31634,18 +31674,33 @@ inline void PortalAnchor(Run& r, const Facts& f)
 // Only the disconnected room after Behemoth. Never turn arbitrary plan coordinates into a bring.
 TB_RUN_FN bool CaveBringGate(const Run& r, const PlanStep& s)
 {
-    if (!r.plan || r.plan->name != "blackmaw_hold" || r.plan->map != 2974 || !r.step ||
-        r.step >= r.plan->steps.size() || s.flags != ai::kPlanFlagPartyBring ||
-        s.kind != PlanStepKind::Portal || s.entry || s.radius != 8)
-        return false;
-    auto const& from = r.plan->steps[r.step - 1];
-    return from.kind == PlanStepKind::Boss && from.entry == 247207 &&
-        ai::PlanDistance(s.x, s.y, s.z, 3508, 3030, -60.687f) < 0.01f;
+    return r.plan && CaveBringAt(*r.plan, r.step, s);
 }
 
 TB_RUN_FN bool AtBehemothRoom(float x, float y, float z)
 {
     return ai::PlanDistance(x, y, z, 3479.572f, 2961.972f, 136.644f) <= 60.0f;
+}
+
+// The host may pause after reading party slots but before Tick. Keep the first
+// valid roster on this row across those pauses and all subsequent rebindings.
+TB_RUN_FN void PinCheckpointRoster(Run& r, const std::vector<std::uint64_t>& slots)
+{
+    if (slots.empty() || (r.portalRow == r.step && !r.portalMembers.empty()))
+        return;
+    auto const* step = Current(r);
+    if (!step || step->kind != ai::PlanStepKind::Portal ||
+        !(step->flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)))
+        return;
+    auto ids = slots;
+    std::sort(ids.begin(), ids.end());
+    if (!ids.front() || std::adjacent_find(ids.begin(), ids.end()) != ids.end())
+        return;
+    r.portalRow = r.step;
+    r.portalMembers = std::move(ids);
+    r.portalPlayers.clear();
+    r.caveBringPending = false;
+    r.portalWaitMs = 0;
 }
 
 // A portal script may decline the click without reporting a failure. Only
@@ -31661,6 +31716,13 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
             ++landed;
     }
     std::sort(members.begin(), members.end());
+    bool const botsOnly = (s.flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) != 0;
+    // Replays skip the host. Older snapshots may only have a complete live view.
+    if (botsOnly)
+    {
+        bool const legacy = f.checkpointRoster.empty() && !f.unreadMemberSlots && members.size() == f.total;
+        PinCheckpointRoster(r, legacy ? members : f.checkpointRoster);
+    }
     std::vector<std::uint64_t> players;
     bool playersLanded = true;
     for (PlayerFact const& player : f.players)
@@ -31675,8 +31737,7 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         playersLanded = playersLanded && player.portalLanded;
     }
     std::sort(players.begin(), players.end());
-    bool const botsOnly = (s.flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) != 0;
-    bool const complete = (!botsOnly || players.empty()) && f.total && members.size() == f.total &&
+    bool const complete = (!botsOnly || (players.empty() && !r.portalMembers.empty())) && f.total && members.size() == f.total &&
         !f.unreadMemberSlots && !f.dead && f.leadAlive &&
         members.front() && std::adjacent_find(members.begin(), members.end()) == members.end() &&
         std::adjacent_find(players.begin(), players.end()) == players.end() &&
@@ -31706,8 +31767,6 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
     }
     if (bring)
     {
-        r.portalMembers = members;
-        r.portalRow = r.step;
         if (r.caveBringPending)
         {
             // No second dispatch, even if nobody is inside the landing radius yet.
@@ -31726,8 +31785,6 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
     }
     if (s.flags & ai::kPlanFlagLandingOnly)
     {
-        r.portalRow = r.step;
-        r.portalMembers = members;
         Pause(r, "portal: no automatic crossing. Gather the original party at " + Num(s.x) + " " + Num(s.y) +
             " " + Num(s.z) + " before resuming");
         return;
@@ -31787,9 +31844,12 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
     }
     r.portalGatherMs = 0;
     r.caveBringPending = bring;
-    r.portalMembers = members;
-    r.portalPlayers = players;
-    r.portalRow = r.step;
+    if (!bring)
+    {
+        r.portalMembers = members;
+        r.portalPlayers = players;
+        r.portalRow = r.step;
+    }
     r.portalWaitMs = 0;
     r.note = "portal: waiting for the party to land";
     order = "portal";
@@ -33248,6 +33308,8 @@ inline std::string HoldDoneNote(const PlanStep& s, const Facts& f)
 {
     if (s.kind != PlanStepKind::Hold)
         return std::string();
+    if ((s.flags & ai::kPlanFlagDoneAttackable) && f.eventData == 3)
+        return "event done: encounter already completed for " + std::to_string(s.entry);
     if ((s.flags & ai::kPlanFlagDoneAttackable) && f.eventData == 1)
         return "event done: creature " + std::to_string(s.entry) + " is attackable";
     if (s.flags & ai::kPlanFlagDoneData)
@@ -33549,7 +33611,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     else if (s.flags & ai::kPlanFlagDoneAttackable)
     {
         // Gaps between waves never complete this event. Keep the ordinary hold combat and timeout.
-        if (f.eventData == 1)
+        if (f.eventData == 1 || f.eventData == 3)
         {
             NextStep(r, HoldDoneNote(s, f));
             return;

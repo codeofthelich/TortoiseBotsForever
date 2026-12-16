@@ -1045,6 +1045,12 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
     ai::DungeonPlan const* plan = c.rec->run.plan;
     auto const* step = DungeonRun::Current(c.rec->run);
     auto const* crossing = step && step->kind == ai::PlanStepKind::Portal ? step : nullptr;
+    if (crossing && (crossing->flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)))
+    {
+        for (ObjectGuid guid : order)
+            f.checkpointRoster.push_back(GuidKeyCompat(guid));
+        DungeonRun::PinCheckpointRoster(c.rec->run, f.checkpointRoster);
+    }
     auto const* stand = crossing && c.rec->run.step ? &plan->steps[c.rec->run.step - 1] : nullptr;
     GameObject* portal = crossing && crossing->entry ? lead->FindNearestGameObject(crossing->entry, 15.0f) : nullptr;
     // The direct-step test (#718): read only while the policy asks for it (a direct step is current, or the walk back's next point is one), as TortoiseBots
@@ -2945,6 +2951,16 @@ public:
             o.door = best->GetGoType() == GAMEOBJECT_TYPE_DOOR;
         }
         return o;
+    }
+
+    bool BlackmawSpiritDone() override
+    {
+        if (!_c.map || _c.map->GetId() != 2974 || _c.map != _c.lead->FindMap() ||
+            !_c.rec->instanceId || _c.map->GetInstanceId() != _c.rec->instanceId)
+            return false;
+        InstanceMap* instance = _c.map->ToInstanceMap();
+        InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+        return script && script->GetBossState(6) == DONE; // CBMH_ENC_SPIRIT
     }
 
     // WC: the instance's own data by id (a hold step done by data: the Disciple of Naralex's state, Mutanus's). A map without an instance

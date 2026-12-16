@@ -13064,6 +13064,35 @@ static void TestPortalLanding()
         caveFloor.leadX = gate.x; caveFloor.leadY = gate.y; caveFloor.leadZ = gate.z;
         for (auto& m : hall.members) { m.portalReady = false; m.x = from.x; m.y = from.y; m.z = from.z; }
         for (auto& m : caveFloor.members) { m.x = gate.x; m.y = gate.y; m.z = gate.z; }
+        CHECK(&StartDistanceStep(cave, 1, from.x, from.y, from.z) == &cave.steps[0]);
+        CHECK(&StartDistanceStep(cave, 1, gate.x, gate.y, gate.z) == &cave.steps[1]);
+        auto unrelated = cave;
+        unrelated.map = 2959;
+        CHECK(&StartDistanceStep(unrelated, 1, from.x, from.y, from.z) == &unrelated.steps[1]);
+        for (int reason = 0; reason < 5; ++reason)
+        {
+            Run first = Start(&cave, 1);
+            Facts unavailable = hall;
+            if (!reason) unavailable.members.back().otherCopy = true;
+            if (reason == 1) unavailable.members.back().yd = 1000;
+            if (reason == 2) unavailable.dead = 1;
+            if (reason >= 3)
+            {
+                unavailable.checkpointRoster = {22, 11};
+                unavailable.members.pop_back();
+                --unavailable.alive;
+                unavailable.dead = 1;
+                unavailable.unreadMemberSlots = reason == 4;
+            }
+            CHECK(Tick(first, unavailable).empty() && first.state == State::Paused);
+            CHECK(first.portalMembers == std::vector<std::uint64_t>({11, 22}));
+            Facts substitute = hall;
+            substitute.members.back().portalGuid = 44;
+            CHECK(Resume(first));
+            CHECK(Tick(first, substitute).empty() && first.state == State::Paused);
+            CHECK(Resume(first));
+            CHECK(Tick(first, hall) == "portal");
+        }
         Run refused = Start(&cave, 1);
         CHECK(Tick(refused, hall) == "portal");
         OrderRefused(refused, "portal", "unavailable");
@@ -34868,6 +34897,36 @@ static void TestUntilParsing()
 
 static void TestUntilResolve()
 {
+    // Blackmaw 4/95..101. Entering the elder's proximity starts the waves before the hold.
+    {
+        DungeonPlan bm;
+        bm.name = "blackmaw_hold";
+        bm.map = 2974;
+        auto hold = Step(PlanStepKind::Hold, 3287.197f, 2935.389f, 207.133f);
+        hold.entry = 247231;
+        hold.flags = ai::kPlanFlagDoneAttackable;
+        auto bossRow = hold;
+        bossRow.kind = PlanStepKind::Boss;
+        bossRow.flags = 0;
+        bm.steps = {Step(PlanStepKind::Move, 3307.670f, 2955.050f, 215.300f),
+                    Step(PlanStepKind::Move, 3299.300f, 2947.012f, 211.186f),
+                    Step(PlanStepKind::Move, 3290.961f, 2939.004f, 207.578f),
+                    Step(PlanStepKind::Move, hold.x, hold.y, hold.z), hold,
+                    Step(PlanStepKind::Move, 3277.632f, 2929.383f, 206.243f), bossRow};
+        auto spirit = [](std::uint32_t entry) { return entry == 247231; };
+        std::size_t boundary = 0;
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 0, spirit, boundary) == UntilResult::Ok && boundary == 1);
+        Run preview = Start(&bm);
+        preview.untilStep = boundary;
+        preview.untilText = "until boss";
+        NextStep(preview, "at the last safe approach");
+        CHECK(preview.state == State::Done && preview.untilHit && preview.step == 1);
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 0, {}, boundary) == UntilResult::Ok && boundary == 1);
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 2, spirit, boundary) == UntilResult::AtStart);
+        CHECK(ResolveUntilStep(bm, UntilKind::Step, "5", 0, spirit, boundary) == UntilResult::Ok && boundary == 4);
+        bm.map = 2959;
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 0, spirit, boundary) == UntilResult::Ok && boundary == 4);
+    }
     DungeonPlan plan = McShapedPlan();
     auto const boss = [](std::uint32_t entry) { return entry == 12118 || entry == 11982 || entry == 12259; };
     std::size_t stop = 99;

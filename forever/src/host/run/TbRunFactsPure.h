@@ -2592,6 +2592,7 @@ public:
     virtual std::string EntryName(std::uint32_t /*entry*/) { return std::string(); }
     virtual bool TaskBags(ai::PlanStep const& /*step*/, TaskView& /*out*/) { NotKnown("carrier"); return false; }
     // WC: a hold step done by instance data (the row's `entry` is the data id: CWC_TYPE_DISCIPLE and the like).
+    virtual bool BlackmawSpiritDone() { return false; }
     virtual bool InstanceData(std::uint32_t /*id*/, long long& /*out*/) { NotKnown("eventData"); return false; }
     // The task module's order for the retire (an order whose bot is gone): the world drops its task and its answer.
     virtual void RetireTask() {}
@@ -2781,6 +2782,21 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
     bool const wantsApproach = !f.seen && run.phase != Phase::Walk && !run.regroup && lead.mapId == run.plan->map;
     f.approachRead = f.seen || wantsApproach;
     bool const ownStep = run.step < run.plan->steps.size() && step == &run.plan->steps[run.step];
+    // The corpse can be gone. Only the instance can prove a previous kill.
+    if (run.plan->map == 2974 && lead.mapId == 2974 && step->entry == 247231 &&
+        (step->kind == ai::PlanStepKind::Boss ||
+         (step->kind == ai::PlanStepKind::Hold && step->flags == ai::kPlanFlagDoneAttackable)) &&
+        w.BlackmawSpiritDone())
+    {
+        if (step->kind == ai::PlanStepKind::Hold)
+            f.eventData = 3;
+        else
+        {
+            f.bossOwnDead = true;
+            f.bossOwnDeadEntry = step->entry;
+        }
+        return;
+    }
 
     auto approach = [&](float x, float y, float z, bool way, bool incomplete)
     {

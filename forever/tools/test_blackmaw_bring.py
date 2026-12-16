@@ -6,6 +6,16 @@ RUN = Path(__file__).resolve().parents[1] / 'src/host/run'
 
 
 class BlackmawBring(unittest.TestCase):
+    def test_initial_roster_and_spirit_proof(self):
+        host = (RUN / 'TbRunFacts.cpp').read_text()
+        party = host.split('void ReadParty(', 1)[1]
+        self.assertLess(party.index('f.checkpointRoster.push_back(GuidKeyCompat(guid))'),
+                        party.index('if (!e.present)'))
+        proof = host.split('bool BlackmawSpiritDone() override', 1)[1].split('bool InstanceData(', 1)[0]
+        self.assertIn('_c.map->GetId() != 2974', proof)
+        self.assertIn('_c.map->GetInstanceId() != _c.rec->instanceId', proof)
+        self.assertIn('script->GetBossState(6) == DONE', proof)
+
     def test_authority_before_dispatch(self):
         host = (RUN / 'TbRunTasks.cpp').read_text()
         bring, portal = host.split('static OrderAnswer BringToCave(', 1)[1].split('OrderAnswer UsePortal(', 1)

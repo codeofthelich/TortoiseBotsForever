@@ -714,6 +714,8 @@ void TestDataHoldReadsCombatUnits()
     class HoldWorld : public World
     {
     public:
+        bool done = false;
+        bool BlackmawSpiritDone() override { return done; }
         long long data = 1;
         int scans = 0;
         std::vector<fx::CreatureObs> creatures;
@@ -790,6 +792,25 @@ void TestDataHoldReadsCombatUnits()
             tick();
             CHECK(r.step == 0);
         }
+        // A despawn alone is never a kill. The script can prove completion after the corpse is gone.
+        w.creatures.clear();
+        w.done = true;
+        Run cleared = Start(&plan, 0);
+        Facts proof;
+        Read(proof, w, cleared, 0, 0);
+        CHECK(proof.eventData == 3);
+        Tick(cleared, proof);
+        CHECK(cleared.step == 1);
+        Run next = Start(&plan, 1);
+        Facts after;
+        Read(after, w, next, 0, 0);
+        CHECK(after.bossOwnDead && after.bossOwnDeadEntry == 247231);
+        plan.map = 2959;
+        Facts foreign;
+        Read(foreign, w, r, 0, 0);
+        CHECK(foreign.eventData != 3);
+        plan.map = 2974;
+        w.done = false;
         Pause(r, "between waves");
         CHECK(Resume(r));
         w.creatures = {target};

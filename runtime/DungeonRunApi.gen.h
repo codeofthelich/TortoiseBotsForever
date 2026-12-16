@@ -303,6 +303,8 @@ bool CaveBringGate(const Run& r, const PlanStep& s);
 
 bool AtBehemothRoom(float x, float y, float z);
 
+void PinCheckpointRoster(Run& r, const std::vector<std::uint64_t>& slots);
+
 std::size_t EventStartStep(const Run& r);
 
 std::size_t EventGossipStartStep(const Run& r);
