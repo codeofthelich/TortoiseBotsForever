@@ -86310,6 +86310,34 @@ static void TestInSightSwimWalkHoldsTheSwimmerBring()
     CHECK(r.farBringDue.empty());
 }
 
+// Codex follow-up (P2): the last liquid-exit walk the host accepted still gets its landing window. A walk to dry ground that takes
+// more than one tick does not spend the exit: the far bring does not pause the run while the lead bot is still walking out.
+static void TestLastLiquidExitWalkGetsItsLandingWindow()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    f.maxMemberYd = 50.4f;
+    f.units = {Unit(7, 7347, 50)};
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return false; };
+    r.farBringDue.insert("Rdmag");
+    r.liquidExitSends = kLiquidExitSends + static_cast<std::uint32_t>(f.members.size());
+    r.liquidExitOrder = "move 0.0 0.0 0.0";
+    r.liquidExitMs = 0;
+    std::string order;
+    CHECK(!FarBringTick(r, f, kTickMs, order));
+    CHECK(r.state == State::Running && order.empty());
+    // Once the landing window has passed with the lead bot still in the liquid, the exit is spent and the run pauses.
+    r.liquidExitMs = kLiquidExitResendMs;
+    CHECK(FarBringTick(r, f, kTickMs, order));
+    CHECK(r.state == State::Paused);
+}
+
 // Codex follow-up (high): a queued bring is not teleported onto a lead bot that is falling (its coordinates are copied to the
 // member, which would follow it into the fall). The bring waits while the lead bot falls, even with its floor unread, and goes
 // once it has landed.
@@ -86538,6 +86566,7 @@ int main()
     TestStalledSwimmerBringIsHeldWhileThePartyHoldsIt();
     TestBringWaitsForAFallingLeadBot();
     TestInSightSwimWalkHoldsTheSwimmerBring();
+    TestLastLiquidExitWalkGetsItsLandingWindow();
     TestReviveBringPrunesSwimmerTags();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();

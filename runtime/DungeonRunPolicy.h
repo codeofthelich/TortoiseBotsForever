@@ -37850,7 +37850,11 @@ inline bool LiquidExitPoint(const Run& r, const Facts& f, std::uint32_t skip, fl
 
 inline bool LiquidExitExhausted(const Run& r, const Facts& f)
 {
-    if (r.liquidExitSends >= kLiquidExitSends + static_cast<std::uint32_t>(f.members.size()) ||
+    // The last walk the host accepted keeps its landing window (LiquidExitTick's resend window, still under way) before the
+    // sends are spent: a walk to shore that takes more than one tick is no refused exit (Codex follow-up, P2). The overall
+    // time cap stands.
+    bool const landing = !r.liquidExitOrder.empty() && r.liquidExitMs < kLiquidExitResendMs;
+    if ((r.liquidExitSends >= kLiquidExitSends + static_cast<std::uint32_t>(f.members.size()) && !landing) ||
         r.liquidExitTotalMs >= kLiquidExitCapMs)
         return true;
     float x = 0.0f, y = 0.0f, z = 0.0f;
