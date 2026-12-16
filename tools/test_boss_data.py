@@ -6726,10 +6726,13 @@ class KarrzTrashImportTest(unittest.TestCase):
                                 for e in kept), (m, b, sp))
         self.assertEqual(24, len(rows))
 
-    # Trash creatures that carry a hand-authored ai_boss_tactic row: no boss, so no boss entry needed.
+    # Trash creatures that carry a hand-authored ai_boss_tactic row outside the Karrz trash file: no boss, so no boss
+    # entry needed. (109, 5271) is the Atal'ai Deathwalker, a Sunken Temple pack mob (plan pull groups 1-9); its Fear
+    # interrupt row is written by 2026_12_14_53_tortoisebots_boss_tactics_sunken_temple_deathwalker_fear.sql.
     OLDER_TRASH_WITH_ROWS = {
         (43, 5761),    # Deviate Shambler (Wild Regeneration kick)
         (3065, 263438),  # Dark Iron Summoner (Magmatus's kill-first and Fireball/Summon interrupts)
+        (109, 5271),   # Atal'ai Deathwalker (Fear interrupt, 2026_12_14_53; a Sunken Temple pack mob)
     }
 
     def test_every_tactic_boss_is_a_dungeon_plan_boss_entry(self):
