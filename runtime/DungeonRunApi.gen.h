@@ -6,7 +6,7 @@
 namespace TortoiseBots {
 namespace DungeonRun {
 
-void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f);
+void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f, const Run* r = nullptr);
 
 std::string FightShapeText(const Run::FightShape& shape);
 
