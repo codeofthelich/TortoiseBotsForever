@@ -56,6 +56,17 @@ static PlanStep PullStep(float x, std::vector<std::uint32_t> entries, std::uint3
     return s;
 }
 
+// A boss step on `leg` fought against boss entry `entry` (no adds; callers set x/y/z/radius when they need them).
+static PlanStep BossStep(std::uint8_t leg, std::uint32_t entry)
+{
+    PlanStep s;
+    s.kind = PlanStepKind::Boss;
+    s.leg = leg;
+    s.entry = entry;
+    ai::NormalizePlanStep(s);
+    return s;
+}
+
 // One tick as the glue runs it (TickDungeonRun) for the approach stand: Tick, then,
 // when it asked for one (Run::approachStandWanted), NearestReachablePoint's answer
 // (`stand`: found at sx sy sz; ApproachStandFound).
