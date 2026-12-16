@@ -8542,6 +8542,7 @@ inline bool EngagedPlanBoss(const Run& r, const Facts& f); // declared here (use
 // strand's ceilings read it before pausing).
 inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::string& name);
 inline bool FarBringPending(const Run& r, const Facts& f);
+inline bool FarBringRetryOwned(const Run& r, const Facts& f, const MemberFact& m);
 
 // A member the run's revive bring (ReviveBringTick) may still teleport to the lead bot (declared here: the gather's
 // ceiling reads it before pausing, as it does the far bring's).
@@ -24854,7 +24855,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             // The revive bring or a queued far bring owns it until its retry and landing budgets expire.
             if (r.reviveBring.count(m.name))
                 continue;
-            if (!close && FarBringMemberPending(r, f, m.name))
+            if (!close && (FarBringMemberPending(r, f, m.name) || FarBringRetryOwned(r, f, m)))
             {
                 if (!pending)
                     pending = &m;
@@ -37810,6 +37811,33 @@ inline bool LiquidExitExhausted(const Run& r, const Facts& f)
         return true;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     return !LiquidExitPoint(r, f, r.liquidExitSkip, x, y, z);
+}
+
+// Whether a queued far bring still owns this member's retry or landing budget even when a temporary dispatch hold
+// (an unread slot, the lead bot off the floor or in combat, a temporary party-position hold, or the member fighting)
+// prevents dispatching `bring` on the current tick. Only permanent party/copy exclusions, recovery, or exhausted
+// budgets end ownership here; the caller's own deadline (kStrandSummonWaitMs) still bounds the overall wait.
+inline bool FarBringRetryOwned(const Run& r, const Facts& f, const MemberFact& m)
+{
+    if (r.state != State::Running || !r.plan || !r.farBringDue.count(m.name))
+        return false;
+    if (!f.reviveRouteReturn && !r.farBringSwim.count(m.name))
+        return false;
+    if (!f.players.empty() || f.raid.on || m.offPlanMap || m.otherCopy || r.reviveBring.count(m.name))
+        return false;
+    if (r.farBringFell.count(m.name) && FellRecovered(m))
+        return false;
+    if (r.farBringSwim.count(m.name) &&
+        (!f.reviveRouteReturn || (!r.farBringUnreachable.count(m.name) && !r.farBringFell.count(m.name))) &&
+        !MemberInWater(f, m))
+        return false;
+    auto const tries = r.farBringTries.find(m.name);
+    if (tries != r.farBringTries.end() && tries->second >= kRouteReturnBringTries)
+    {
+        auto const sent = r.farBringMs.find(m.name);
+        return sent != r.farBringMs.end() && r.runMs - sent->second < kRouteReturnResendMs;
+    }
+    return true;
 }
 
 // A member the far bring may still teleport to the lead bot this step: alive, out of a fight, not frozen or held, on the

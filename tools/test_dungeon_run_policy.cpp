@@ -86240,6 +86240,95 @@ static void TestStalledSwimmerWalksReachTeleportFallback()
     runCase(false);
 }
 
+// Temporary dispatch holds (lead off the floor, unread member slots, or a transient party-position hold) must not
+// strip a queued swimmer bring of retry ownership in StrandedTeleportTick, issue duplicate strand summons, or pause
+// before the bring's retry budget is tried, while still respecting the overall kStrandSummonWaitMs deadline.
+static void TestTemporaryDispatchHoldsPreserveSwimmerRetryOwnership()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 200, 0, 0)};
+    auto setupStranded = [&](Run& r, Facts& f) {
+        f = Party(0);
+        f.reviveRouteReturn = true;
+        f.leadZ = -57.0f;
+        f.leadInWater = true;
+        MemberFact mag = Mem("Bfmag", 128.0f);
+        mag.x = 128.0f;
+        mag.y = 4.0f;
+        mag.z = -55.9f;
+        mag.inWater = true;
+        f.members = {Mem("Tanky", 0.0f), mag};
+        f.maxMemberYd = 128.0f;
+        r = Start(&plan, 1);
+        RescueDue(r, f, 0);
+        for (std::uint32_t ms = 0; ms < kStrandSwimWaitMs; ms += kTickMs)
+            CHECK(Tick(r, f, kTickMs).empty());
+        RescueReadClear(f, r);
+        CHECK(Tick(r, f, kTickMs).find("rescue from ") == 0);
+        f.leadZ = 0.0f;
+        CHECK(Tick(r, f, kStrandSettleMs).empty());
+        CHECK(r.strandSummon);
+    };
+
+    // Third summon refused `unreachable` queues the swimmer bring; a lead-off-floor tick before dispatch must not pause
+    // or clear the queue, and the first bring fires once back on the floor.
+    {
+        Run r;
+        Facts f;
+        setupStranded(r, f);
+        for (std::uint32_t i = 0; i + 1 < kStrandSummonTries; ++i)
+        {
+            CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
+            OrderRefused(r, "summon Bfmag", "refused: temporary", &f);
+        }
+        CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
+        OrderRefused(r, "summon Bfmag", "unreachable: no navmesh route", &f);
+        CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+        Facts offFloor = f;
+        offFloor.leadOffFloor = true;
+        CHECK(Tick(r, offFloor, kTickMs).empty());
+        CHECK(r.state == State::Running);
+        CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+        CHECK(Tick(r, f, kTickMs) == "bring Bfmag");
+    }
+
+    // Transiently refused bring followed by brief unread-slot / party-position holds must not emit duplicate summons or
+    // pause early; the second bring still dispatches once spaced and held clears.
+    {
+        Run r;
+        Facts f;
+        setupStranded(r, f);
+        CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
+        OrderRefused(r, "summon Bfmag", "unreachable: no navmesh route", &f);
+        CHECK(Tick(r, f, kTickMs) == "bring Bfmag");
+        OrderRefused(r, "bring Bfmag", "in-combat: one of the two is in combat", &f);
+        Facts unread = f;
+        unread.unreadMemberSlots = 1;
+        for (std::uint32_t ms = kTickMs; ms < kRouteReturnResendMs; ms += kTickMs)
+        {
+            std::string const o = Tick(r, unread, kTickMs);
+            CHECK(o.compare(0, 7, "summon ") != 0);
+            CHECK(r.state == State::Running);
+        }
+        CHECK(r.strandSummonTries["Bfmag"] == 1);
+        CHECK(Tick(r, f, kTickMs) == "bring Bfmag");
+    }
+
+    // If a temporary hold never clears, the overall kStrandSummonWaitMs ceiling still bounds the rescue.
+    {
+        Run r;
+        Facts f;
+        setupStranded(r, f);
+        CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
+        OrderRefused(r, "summon Bfmag", "unreachable: no navmesh route", &f);
+        Facts unread = f;
+        unread.unreadMemberSlots = 1;
+        for (std::uint32_t ms = 0; ms <= kStrandSummonWaitMs && r.state == State::Running; ms += kTickMs)
+            (void)Tick(r, unread, kTickMs);
+        CHECK(r.state == State::Paused);
+    }
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -86261,6 +86350,7 @@ int main()
     TestStrandedSwimmerWaitClosesRescueScan();
     TestDamagingLiquidVetoBoundsRegroupInsteadOfLooping();
     TestStalledSwimmerWalksReachTeleportFallback();
+    TestTemporaryDispatchHoldsPreserveSwimmerRetryOwnership();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();
