@@ -37880,7 +37880,7 @@ inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::strin
     if (!f.reviveRouteReturn && !r.farBringSwim.count(name))
         return false;
     if (!f.players.empty() || f.unreadMemberSlots != 0 || !f.leadAlive || f.leadOffFloor || f.leadInCombat ||
-        EngagedPlanBoss(r, f) || PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ))
+        EngagedPlanBoss(r, f) || PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ) || f.leadFalling)
         return false;
     if (r.reviveBring.count(name))
         return false; // the revive bring owns it (with its own cap)
@@ -38017,7 +38017,9 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     bool const dispatchBase = f.players.empty() && f.unreadMemberSlots == 0 && f.leadAlive && !f.leadOffFloor &&
         !f.leadInCombat && !EngagedPlanBoss(r, f);
     bool const leadInDamagingLiquid = PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ);
-    bool const dispatchOpen = dispatchBase && !leadInDamagingLiquid;
+    // A lead bot that is falling is no landing either: the bring copies its coordinates, so the rescued member would follow
+    // it into the fall (Codex follow-up, high).
+    bool const dispatchOpen = dispatchBase && !leadInDamagingLiquid && !f.leadFalling;
     // A floor-fall entry's window is observation, never elapsed run time: a tick adds to it only when the tick itself would
     // let the teleport go out AND sees the member below the lead bot's floor on the depth rescue's evidence (FellDeepBelow).
     // Any other tick -- a lead bot in a fight, a member slot unread, the member in a fight, held, frozen, owned by another

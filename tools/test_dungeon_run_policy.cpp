@@ -86285,6 +86285,31 @@ static void TestStalledSwimmerWalksReachTeleportFallback()
     runCase(false);
 }
 
+// Codex follow-up (high): a queued bring is not teleported onto a lead bot that is falling (its coordinates are copied to the
+// member, which would follow it into the fall). The bring waits while the lead bot falls, even with its floor unread, and goes
+// once it has landed.
+static void TestBringWaitsForAFallingLeadBot()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    lone.units = {Unit(7, 7347, 50)};
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(r.farBringDue.count("Rdmag") == 1);
+    Facts falling = lone;
+    falling.leadFalling = true;
+    falling.leadFloorUnread = true;
+    for (int i = 0; i < 5 && r.state == State::Running; ++i)
+        CHECK(Tick(r, falling) != "bring Rdmag");
+    CHECK(!FarBringMemberPending(r, falling, "Rdmag"));
+    CHECK(Tick(r, lone) == "bring Rdmag");
+}
+
 // Codex follow-up (high): a swimmer the stalled-summon fallback queues (StrandedTeleportTick, from the third summon's stall) is
 // tagged unreachable, so a party hold on its dispatch (an unread member slot here) keeps the bring off the lead bot until the
 // hold clears; before the tag the hold did not reach it.
@@ -86486,6 +86511,7 @@ int main()
     TestStalledSwimmerWalksReachTeleportFallback();
     TestTemporaryDispatchHoldsPreserveSwimmerRetryOwnership();
     TestStalledSwimmerBringIsHeldWhileThePartyHoldsIt();
+    TestBringWaitsForAFallingLeadBot();
     TestReviveBringPrunesSwimmerTags();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
