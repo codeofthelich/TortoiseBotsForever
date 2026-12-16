@@ -25,6 +25,7 @@
 #include "host/pool/TbPoolLineageStore.h"
 #include "TbBotMgr.h"
 
+#include "ai/playerbot/policy/world/PoolClientPairsPolicy.h"
 #include "ai/playerbot/policy/world/PoolCompositionPolicy.h"
 #include "ai/playerbot/policy/world/PoolRegistryPolicy.h"
 #include "host/pool/TbPoolDb.h"
@@ -391,12 +392,14 @@ Step MakeOne(State& s)
 
     world::PoolComposition composition;
     std::uint8_t gender = 0;
+    bool const clientPairs = sConfigMgr->GetBoolDefault("TortoiseBots.Pool.ClientPairs", false);
     if (s.lineageJob)
     {
         // The lineage's class and faction are fixed; the race is one this faction can make the class with, rolled again on
         // every attempt so a race the core refused (retired for this job) is skipped.
         composition.klass = s.lineageKlass;
-        composition.race = world::CensusRaceForClass(s.lineageFaction, s.lineageKlass, urand(0, 0xffff), s.retiredRaces);
+        composition.race = world::CensusRaceForClass(s.lineageFaction, s.lineageKlass, urand(0, 0xffff),
+            clientPairs ? std::uint16_t(s.retiredRaces | world::NonClientRaceBits(s.lineageKlass)) : s.retiredRaces);
         gender = world::GenderAt(urand(0, 1));
         if (!composition.race)
         {
@@ -416,6 +419,10 @@ Step MakeOne(State& s)
         composition = world::CompositionAt(s.serial, urand(0, 0xffff), s.retiredRaces);
         gender = world::GenderAt(urand(0, 1));
     }
+    // A lineage alt's class is fixed, so its race was rolled among the client's instead.
+    if (composition.race && clientPairs && !s.lineageJob)
+        composition = world::ClientPair(composition, urand(0, 0xffff));
+
     if (!composition.race)
     {
         // The core refused every race this class could roll in its faction: say so once per pair, skip the composition and
