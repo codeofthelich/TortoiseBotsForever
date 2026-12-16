@@ -268,6 +268,15 @@ func (l *Listener) processPacket(data []byte) {
 			l.publishSnapshot()
 		}
 
+	case "BOT_APPEARANCE":
+		var app model.BotAppearancePayload
+		if err := json.Unmarshal(data, &app); err != nil {
+			return
+		}
+		// No broadcast: the appearance is read by the 3D frame route, which
+		// polls the store, and no other view shows it.
+		l.store.ApplyAppearance(app.Session, app.Bots)
+
 	case "BOT_EVENTS":
 		var events model.BotEventsPayload
 		if err := json.Unmarshal(data, &events); err != nil {

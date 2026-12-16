@@ -125,7 +125,7 @@ DungeonRunReviveRouteReturn	1	read	forever/src/host/run/TbRunFacts.cpp:622	run g
 DungeonRunRouteReturnStallSec	60	read	forever/src/host/run/TbRunFacts.cpp:623	run glue: no progress toward the lead bot for this long brings the member there by teleport (bots only), twice at most, then the gather; a fight of its own is no stall (DungeonRunRouteReturnFightCeilingSec)
 DungeonRunRouteReturnFightCeilingSec	120	read	forever/src/host/run/TbRunFacts.cpp:628	run glue: a route-returning member in a fight of its own is never paused for until the fight has lasted this long with the enemy losing no health; the tank is sent to the enemy meanwhile
 DungeonRunRouteReturnFarYd	30	read	forever/src/host/run/TbRunFacts.cpp:624	run glue: the walk to the lead bot starts only for a member this far from it (or at the instance entrance); a resurrection near the party just follows
-DungeonRunLootFfa	0	ported-other		l
+DungeonRunLootFfa	0	ported-other		loot FFA during runs: not on dev yet (code on the rolling build); a run refuses any method but group loot or need-before-greed (StartRun refuses loot-method, TickRun pauses) and forces the detour off
 DungeonRunPlayerLed	1	ported-now	forever/src/host/run/TbRunPlayerLed.cpp:124	read by the player-led start and tick (opt-in mode `lead=player`)
 DungeonRunPlayerLedPullYd	40.0f	ported-now	forever/src/host/run/TbRunPlayerLed.cpp:129	read by the player-led start and tick (opt-in mode `lead=player`)
 DungeonRunPlayerLedAwayMinutes	10	ported-now	forever/src/host/run/TbRunPlayerLed.cpp:130	read by the player-led start and tick (opt-in mode `lead=player`)

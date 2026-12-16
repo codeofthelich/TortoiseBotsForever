@@ -14,6 +14,33 @@ bundled MIT libraries (twgl.js, box3d, Emscripten runtime). Model metadata and
 textures remain Wowhead/Zamimg content and are fetched only when the operator
 turns the preview on.
 
+## three.js r170
+
+`web/static/view3d/three.module.min.js` is the unmodified minified ES module of
+three.js r170, MIT licensed; the same licence ships beside it as
+`web/static/view3d/LICENSE-three.txt`. The viewer files themselves are the
+forever-agent project's component, copied; `overlay.js` carries one
+compatibility edit so a structured cast renders its name.
+
+Copyright © 2010-2024 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## jQuery 3.7.1
 
 `web/static/vendor/jquery-3.7.1.min.js` is the unmodified minified build from

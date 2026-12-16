@@ -128,6 +128,9 @@ func TestCommandersAreBounded(t *testing.T) {
 		for j := 0; j < maxCommanderMobs+5; j++ {
 			b.Mobs = append(b.Mobs, model.CommanderMob{ID: "1"})
 		}
+		for j := 0; j < maxCommanderOwned+5; j++ {
+			b.Owned = append(b.Owned, model.CommanderOwned{ID: "2", Owner: 7})
+		}
 		for j := 0; j < maxCommanderOrders+5; j++ {
 			b.Orders = append(b.Orders, model.CommanderOrder{At: int64(j)})
 		}
@@ -140,6 +143,9 @@ func TestCommandersAreBounded(t *testing.T) {
 	}
 	if len(v.Commanders[0].Mobs) != maxCommanderMobs {
 		t.Errorf("mobs not bounded: %d", len(v.Commanders[0].Mobs))
+	}
+	if len(v.Commanders[0].Owned) != maxCommanderOwned {
+		t.Errorf("owned not bounded: %d", len(v.Commanders[0].Owned))
 	}
 	// The newest orders are the ones kept.
 	if last := v.Commanders[0].Orders[maxCommanderOrders-1]; last.At != int64(maxCommanderOrders+4) {
@@ -192,7 +198,7 @@ func TestNormalizeCommanderURL(t *testing.T) {
 func TestCommandersCarryUnitInfo(t *testing.T) {
 	raw := `{"v":9,"session":3,"seq":1,"ts":50,"type":"COMMANDERS","commanders":[{"commander":"Z","bound_at":40,"online":true,"group":1,"lead":"Lead",
 "bots":[{"name":"Lead","lead":true,"alive":true,"st":"c","act":"melee","res":"O","cast":"Mortal Strike","cc":"s","rest":"d","mv":true,"tname":"Revelosh"},{"name":"Old","alive":true}],
-"mobs_map":70,"mobs":[{"id":"5","entry":1,"name":"Revelosh","hp":80,"x":1,"y":2,"reaction":"h","lvl":47,"rank":"b","cc":"f","cast":"Chain Lightning"}],"orders":[]}]}`
+"mobs_map":70,"mobs":[{"id":"5","entry":1,"name":"Revelosh","hp":80,"x":1,"y":2,"z":12.5,"reaction":"h","lvl":47,"rank":"b","cc":"f","cast":"Chain Lightning"}],"orders":[]}]}`
 	var p model.CommandersPayload
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		t.Fatal(err)
@@ -207,7 +213,7 @@ func TestCommandersCarryUnitInfo(t *testing.T) {
 		lead.CC != "s" || lead.Rest != "d" || !lead.Moving || lead.TargetName != "Revelosh" {
 		t.Fatalf("bot unit info lost: %+v (bound_at %d)", lead, b.BoundAt)
 	}
-	if mob.Level != 47 || mob.Rank != "b" || mob.CC != "f" || mob.Cast != "Chain Lightning" {
+	if mob.Level != 47 || mob.Rank != "b" || mob.CC != "f" || mob.Cast != "Chain Lightning" || mob.Z == nil || *mob.Z != 12.5 {
 		t.Fatalf("mob unit info lost: %+v", mob)
 	}
 	if old.State != "" || old.Action != "" || old.Moving {
@@ -216,6 +222,56 @@ func TestCommandersCarryUnitInfo(t *testing.T) {
 	out, err := json.Marshal(b.Bots[1])
 	if err != nil || strings.Contains(string(out), `"st"`) || strings.Contains(string(out), `"mv"`) {
 		t.Fatalf("empty unit info must stay out of the view: %s", out)
+	}
+}
+
+// A bot's cast timing and target and a mob's real health survive the wire, with the daemon filling the cast's end.
+func TestCommandersCarryBotCastAndMobHealth(t *testing.T) {
+	raw := `{"v":12,"session":3,"seq":1,"ts":50,"ts_ms":50500,"type":"COMMANDERS","commanders":[
+{"commander":"Z","online":true,"group":1,"lead":"Lead","bots":[{"name":"Lead","guid":7,"class":"paladin","role":"healer","lead":true,
+"cast":"Flash Heal","cid":116,"cleft":1200,"ctot":2500,"ctgt":"77","ch":1}],
+"mobs_map":70,"mobs":[{"id":"5","entry":1,"name":"Revelosh","hp":75,"mhp":120000,"chp":89800,"x":1,"y":2,"reaction":"h"}],"orders":[]}]}`
+	var p model.CommandersPayload
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestStore(newClock())
+	if !s.ApplyCommanders(&p) {
+		t.Fatal("payload refused")
+	}
+	b := s.Commanders().Commanders[0]
+	bot, mob := b.Bots[0], b.Mobs[0]
+	if bot.Cast != "Flash Heal" || bot.CastID != 116 || bot.CastLeftMS != 1200 || bot.CastTotalMS != 2500 ||
+		bot.CastTarget != "77" || bot.Channel != 1 || bot.CastEndMS != 51700 {
+		t.Fatalf("bot cast lost: %+v", bot)
+	}
+	if mob.MaxHP == nil || *mob.MaxHP != 120000 || mob.CurHP == nil || *mob.CurHP != 89800 {
+		t.Fatalf("mob health lost: %+v", mob)
+	}
+	if p.Commanders[0].Bots[0].CastEndMS != 0 {
+		t.Fatal("the caller's payload must not be changed")
+	}
+}
+
+// The owned units (pets, totems and other summons) ride the binding by their wire field names.
+func TestCommandersCarryOwned(t *testing.T) {
+	raw := `{"v":9,"session":3,"seq":1,"ts":50,"type":"COMMANDERS","commanders":[
+{"commander":"Warlock","online":true,"group":1,"lead":"Lead","bots":[{"name":"Lead","guid":7,"class":"warlock","lead":true}],"orders":[],
+ "owned":[{"id":"17383894561650114753","owner":7,"entry":416,"name":"Imp","k":"p","hp":80,"x":1.5,"y":2.5,"z":3.5,"o":0.5},
+          {"id":"17379391094613082370","owner":8,"entry":5920,"name":"Stoneclaw Totem","k":"t","hp":100,"x":3,"y":4,"z":5,"o":1.5}]}]}`
+	var p model.CommandersPayload
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestStore(newClock())
+	if !s.ApplyCommanders(&p) {
+		t.Fatal("payload refused")
+	}
+	owned := s.Commanders().Commanders[0].Owned
+	if len(owned) != 2 || owned[0].ID != "17383894561650114753" || owned[0].Owner != 7 || owned[0].Entry != 416 ||
+		owned[0].Name != "Imp" || owned[0].Kind != "p" || owned[0].HP != 80 || owned[0].Z != 3.5 || owned[0].O != 0.5 ||
+		owned[1].Kind != "t" || owned[1].Owner != 8 {
+		t.Fatalf("owned units lost: %+v", owned)
 	}
 }
 
