@@ -1243,23 +1243,34 @@ bool PathTurnPointOnMesh(Player* bot, G3D::Vector3& point)
 }
 
 // Two on-mesh endpoints do not make the segment between them walkable: a rounded corner can still cut across a
-// fence, a hole or an unwalkable strip between samples. Every modified segment is sampled
-// along its length before it is launched; a failed sample keeps the original path or corner.
+// fence, a hole or an unwalkable strip between samples. The segment is walked along the navmesh surface (through
+// every connected polygon it crosses) before it is launched; a failed walk keeps the original path or corner.
 bool PathTurnSegmentOnMesh(Player* bot, G3D::Vector3 const& from, G3D::Vector3 const& to)
 {
-    float const dx = to.x - from.x;
-    float const dy = to.y - from.y;
-    float const dz = to.z - from.z;
-    float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
-    int const samples = std::clamp(static_cast<int>(length / 1.5f), 1, 16);
-    for (int i = 1; i <= samples; ++i)
-    {
-        float const frac = static_cast<float>(i) / static_cast<float>(samples + 1);
-        G3D::Vector3 sample(from.x + dx * frac, from.y + dy * frac, from.z + dz * frac);
-        if (!PathTurnPointOnMesh(bot, sample))
-            return false;
-    }
-    return true;
+    tbhost::travel::NavMeshQueryScope navMesh(bot->GetMapId(), bot->GetInstanceId());
+    if (!navMesh.Ready())
+        return false;
+    dtNavMeshQuery const* query = navMesh.Query();
+    TerrainInfo const* terrain = bot->FindMap() ? bot->FindMap()->GetTerrain() : nullptr;
+    float level = 0.0f, floorZ = 0.0f;
+    bool const swim = terrain && SwimWaterAt(terrain, from.x, from.y, from.z, bot->GetCollisionHeight(), level, floorZ);
+    dtQueryFilter filter;
+    filter.setIncludeFlags(swim ? NAV_WATER : (NAV_GROUND | NAV_ROAD));
+    filter.setExcludeFlags(NAV_MAGMA_SLIME | NAV_GROUND_STEEP | (swim ? 0 : NAV_WATER));
+    float const startPoint[3] = { from.y, from.z, from.x };
+    float const endPoint[3] = { to.y, to.z, to.x };
+    float const extend[3] = { swim ? 1.0f : 0.7f, swim ? 3.0f : 1.2f, swim ? 1.0f : 0.7f };
+    dtPolyRef startRef = INVALID_POLYREF;
+    float startNearest[3];
+    if (dtStatusFailed(query->findNearestPoly(startPoint, extend, &filter, &startRef, startNearest)) || !startRef)
+        return false;
+    float result[3];
+    dtPolyRef visited[64];
+    int visitedCount = 0;
+    if (dtStatusFailed(query->moveAlongSurface(startRef, startNearest, endPoint, &filter, result, visited, &visitedCount, 64)))
+        return false;
+    float const dx = result[2] - to.x, dy = result[0] - to.y, dz = result[1] - to.z;
+    return dx * dx + dy * dy < 0.25f && std::fabs(dz) < 1.2f;
 }
 
 // Cuts a path's waypoint corners (Chaikin): each corner is replaced by points a quarter of the way back along the
@@ -1397,13 +1408,15 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
         return false;
 
     // Keep the navmesh floor Z whenever UpdateAllowedPositionZ would pull a
-    // waypoint down below a WMO floor onto subterranean terrain.
+    // waypoint down below a WMO floor onto subterranean terrain, or down into magma the navmesh point stood clear of.
     std::vector<G3D::Vector3> points = WorldPosition().toPointsArray(path);
+    bool const magmaGuard = ai::MagmaGuardApplies(bot->GetMap()->IsDungeon()) && !bot->GetTransport();
     for (G3D::Vector3& p : points)
     {
         float const navZ = p.z;
         bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
-        if (navZ - p.z > kMaxWaypointDrop)
+        if (navZ - p.z > kMaxWaypointDrop ||
+            (magmaGuard && p.z < navZ && ai::MagmaAtMoveZ(bot, p.x, p.y, p.z).moveInMagma))
             p.z = navZ;
     }
 
