@@ -1211,6 +1211,8 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
             z = stop.getZ();
             return false;
         }
+        // Waiting for the car is done on foot: no mount on the landing or the deck, whatever brought the bot here mounted.
+        ai->Unmount();
         carObject = bot->FindNearestGameObject(car.entry, 150.0f);
         if (!carObject)
         {
@@ -1480,6 +1482,18 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         // dropping it in the air — unless the car already stands at the destination level, where the recovery below
         // puts the bot on that level's floor instead of riding back down.
         WorldPosition off(bot->GetMapId(), platform->GetPositionX(), platform->GetPositionY(), deckZ);
+        // Seed the landing search toward the goal side of the shaft: the station entrance (the bridge at the bottom
+        // of Thunder Bluff) is the only way off the deck toward the goal, so the bot steps off that way instead of
+        // to whichever mesh point happens to be nearest the centre.
+        if (goal.GetMapId() == bot->GetMapId())
+        {
+            float const toGoalX = goal.getX() - off.getX();
+            float const toGoalY = goal.getY() - off.getY();
+            float const toGoal = std::hypot(toGoalX, toGoalY);
+            if (toGoal > 6.0f)
+                off = WorldPosition(bot->GetMapId(), off.getX() + 6.0f * toGoalX / toGoal,
+                    off.getY() + 6.0f * toGoalY / toGoal, deckZ);
+        }
         bool const hasOff = off.isMmapLoaded(bot->GetInstanceId()) &&
             off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId());
         if (!hasOff && !timedOut && !otherLevel)
