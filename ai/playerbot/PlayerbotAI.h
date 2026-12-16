@@ -537,8 +537,8 @@ public:
     // Whether `victim` is the party's pet: a real pet (UNIT_MASK_PET, never a guardian) owned by the bot, its master,
     // or a group member (PetHoldPolicy.h IsFriendlyPet).
     static bool IsFriendlyPetHold(Player* bot, Unit* victim);
-    // Both taunt checks share the same per-pet recovery state and stand-down rules (PetHoldPolicy.h).
-    static bool PetHoldsMobForTank(Player* bot, Unit* mob);
+    // Update the pet's recovery state and return whether the tank should leave this mob to the pet.
+    static bool UpdatePetHoldForTank(Player* bot, Unit* mob);
     static bool HasExplicitNonTankRole(Player* player);
     static bool IsHeal(Player* player, bool inGroup = true);
     // This bot's white-damage stop on a boss whose `threat_successor` row carries `strict`
