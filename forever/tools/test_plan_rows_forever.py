@@ -64,6 +64,7 @@ EXPECTED_MAPS = {
     # The Hall of Thanes, the second new-instance plan.
     'hall_of_thanes': 3065,
     'city_of_dalaran': 2959,
+    'blackmaw_hold': 2974,
 }
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.
@@ -117,6 +118,68 @@ def header_counts(path, name):
         return None
     m = re.match(r'-- \S+: map \d+, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows', head.strip())
     return tuple(int(x) for x in m.groups()) if m else None
+
+
+def check_blackmaw(plan, steps, units, spawns, paths):
+    """Match the encounter gates and both independent walking surfaces on map 2974."""
+    route = [steps[key] for key in sorted(steps)]
+    gates = [(s['kind'], s['entry']) for s in route if s['kind'] in ('boss', 'hold', 'portal')]
+    if gates != [('boss', 247206), ('boss', 250034), ('boss', 247195), ('boss', 247198),
+                 ('hold', 247231), ('boss', 247231), ('boss', 247209), ('boss', 247207),
+                 ('portal', 0), ('boss', 247234)]:
+        return [f'blackmaw_hold: unexpected gate order {gates}']
+
+    def xyz(s):
+        return s['x'], s['y'], s['z']
+
+    problems = []
+    if len(spawns) != 314 or paths or sum(map(len, P.read_objects(2974).values())) != 52:
+        problems.append('expected the stationary live placement after patrol removal')
+    if math.dist(xyz(route[0]), (3375.09, 3822.24, 306.979)) > 1:
+        problems.append('wrong entrance')
+    if any(r['kind'] not in ('move', 'pull', 'boss', 'hold', 'portal') for r in route):
+        problems.append('unexpected movement or interaction')
+    if any(s['flags'] != 262144 for s in route if s['kind'] == 'boss'):
+        problems.append('boss must not skip')
+    bonesnout = next(r for r in route if r['entry'] == 247198)
+    ritualists = [xyz(s) for s in spawns if s['entry'] == 258668 and math.dist(xyz(s), xyz(bonesnout)) <= 40]
+    first = [xyz(u) for u in units if u['entry'] == 258668 and u['role'] == 'first'
+             and steps[u['leg'], u['seq']]['kind'] == 'pull' and steps[u['leg'], u['seq']]['flags'] == 1024
+             and (u['leg'], u['seq']) < (bonesnout['leg'], bonesnout['seq'])]
+    if str(plan['kill_first']) != '258668,247996' or not first or sorted(first) != sorted(ritualists):
+        problems.append('every ritualist within 40 yards must be pulled first without deferral')
+    hold = next(s for s in route if s['kind'] == 'hold')
+    stand = route[route.index(hold) - 1]
+    elder = next(s for s in spawns if s['entry'] == 248765)
+    if (stand['kind'] != 'move' or stand['flags'] != 64 or xyz(stand) != xyz(hold)
+            or math.dist(xyz(stand), xyz(elder)) > 2 or hold['flags'] != 67108864
+            or hold['param'] != 1247237 or hold['radius'] != 56 or hold['entries'] != '249064,249061,249065'):
+        problems.append('approach Bramblesnap and hold through all waves until protection clears')
+    claw = [steps[u['leg'], u['seq']]['entry'] for u in units if u['entry'] == 247996 and u['role'] == 'first']
+    if claw != [247207]:
+        problems.append('Clawbert must engage with Behemoth without an independent death gate')
+    for a, b in zip(route, route[1:]):
+        if b['kind'] == 'portal':
+            if (a['entry'] != 247207 or b['flags'] != 134217728 or b['radius'] != 8
+                    or xyz(b) != (3508, 3030, -60.687)):
+                problems.append('only a verified manual landing may cross to the cave')
+        elif math.dist(xyz(a), xyz(b)) > 37:
+            problems.append(f"unrouted gap at {b['leg']}/{b['seq']}")
+    # Real GUIDs exceed the clearance tool's synthetic cutoff. Keep the hostile totems.
+    local = [dict(s, guid=i) for i, s in enumerate(spawns, 1)]
+    findings = PC.clearance_findings(steps, units, 2974, spawn_data=(local, paths),
+                                      neutral=(248765, 249717, 268915))
+    for f in findings:
+        if f.level != 'error':
+            continue
+        # This lower grizzly and the Matriarch on the ledge are 13.15 yd apart in 3D
+        # but 177 yd apart by ground. Keep the upper boss out of the lower pull.
+        if (f.what == 'pull' and f.kind == 'join' and f.leg == 1 and f.yd >= 13.15
+                and local[f.ident - 1]['entry'] == 250034
+                and xyz(steps[f.leg, f.seq]) == (3663.201, 3434.328, 292.250)):
+            continue
+        problems.append(f.text)
+    return ['blackmaw_hold: ' + p for p in problems]
 
 
 def check_city_of_dalaran(steps, units, spawns, paths):
@@ -300,6 +363,8 @@ def check(path, map_id):
                     and math.dist((s['x'], s['y'], s['z']), (sp['x'], sp['y'], sp['z'])) <= reach]
             if free:
                 errs.append(f"pull step leg {s['leg']} seq {s['seq']} has no unit row but a free spawn is within {reach:.0f} yd")
+    if name == 'blackmaw_hold':
+        errs.extend(check_blackmaw(plan, steps, units, spawns, paths))
     if name == 'city_of_dalaran':
         errs.extend(check_city_of_dalaran(steps, units, spawns, paths))
     if plan['plan'] == 'shadowfang_keep':
