@@ -84292,6 +84292,7 @@ static void TestLootAheadHandover()
             StandPackReach hostile;
             hostile.entry = 8901;
             hostile.x = 1306.0f; hostile.y = -434.0f; hostile.z = -91.9f;
+            hostile.reachYd = 10.0f;
             f.rescueReach = {hostile};
             std::string const order = Tick(r, f);
             CHECK(order.empty() && r.state == State::Paused && r.step == 2);
@@ -84325,6 +84326,7 @@ static void TestLootAheadHandover()
         StandPackReach hostile;
         hostile.entry = 8901;
         hostile.x = 1306.0f; hostile.y = -386.0f; hostile.z = -91.9f;
+        hostile.reachYd = 10.0f;
         liveBlocked.rescueReach = {hostile};
         CHECK(!LootAheadTick(r, liveBlocked, out, 1000) && out.empty());
         CHECK(!r.lootAhead.scanWanted && r.lootAhead.scanCooldownMs == kLootAheadScanCooldownMs);
@@ -84347,7 +84349,6 @@ static void TestLootAheadHandover()
         Tick(r, combat);
         CHECK(r.fighting);
         Facts postFight = f;
-        postFight.dtMs = 1000;
         Tick(r, postFight);
         CHECK(!r.fighting && r.lootAhead.scanCooldownMs == 0 && r.lootAhead.scanWanted);
     }
@@ -84426,7 +84427,6 @@ static void TestLootAheadHandover()
             CHECK(!r.fighting && r.fightGraceOn && r.fightGraceGuids.count(0x957) == 1 && !r.lootAhead.pending);
 
             Facts graceDeath = firstQuiet;
-            graceDeath.dtMs = 1000;
             graceDeath.ownFightUnits = {dead(0x957, 9956, 1305.0f, -426.387f, -91.953f, 55)};
             Tick(r, graceDeath);
             CHECK(r.lootAhead.pending && r.lootAhead.guid == 0x957 && r.lootAhead.step == 2);
@@ -84437,8 +84437,8 @@ static void TestLootAheadHandover()
             Run r = Start(&gracePlan);
             r.step = 1;
             ResetStep(r);
-            Facts combat = Party(1320.0f);
-            combat.leadY = -440.0f; combat.leadZ = -91.9f;
+            Facts combat = Party(1310.0f);
+            combat.leadY = -430.0f; combat.leadZ = -91.9f;
             combat.anyInCombat = true;
             combat.engagedRead = true;
             UnitFact aliveKeeper = Unit(0x958, 9956, 5.0f);
@@ -84452,8 +84452,8 @@ static void TestLootAheadHandover()
             combat.ownFightUnits = {aliveOwn};
             Tick(r, combat);
 
-            Facts firstQuiet = Party(1320.0f);
-            firstQuiet.leadY = -440.0f; firstQuiet.leadZ = -91.9f;
+            Facts firstQuiet = Party(1310.0f);
+            firstQuiet.leadY = -430.0f; firstQuiet.leadZ = -91.9f;
             firstQuiet.anyInCombat = false;
             firstQuiet.ownFightRead = true;
             firstQuiet.ownFightUnits = {aliveOwn};
@@ -84461,7 +84461,6 @@ static void TestLootAheadHandover()
             CHECK(!r.fighting && r.skirmishWatchOn && r.skirmishWatchSince.count(0x958) == 1 && !r.lootAhead.pending);
 
             Facts skirmishDeath = firstQuiet;
-            skirmishDeath.dtMs = 1000;
             skirmishDeath.ownFightUnits = {dead(0x958, 9956, 1322.0f, -440.0f, -91.9f, 55)};
             Tick(r, skirmishDeath);
             CHECK(r.lootAhead.pending && r.lootAhead.guid == 0x958 && r.lootAhead.step == 2);
