@@ -2448,6 +2448,19 @@ public:
             CreatureGroup* const group = creature->GetFormation();
             o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
             o.bodyAlive = creature->IsAlive();
+            if (o.bodyAlive)
+                o.distPoint = ai::PlanDistance(creature->GetPositionX(), creature->GetPositionY(),
+                    creature->GetPositionZ(), step.x, step.y, step.z);
+            else if (o.alive && group)
+                for (std::uint32_t member : FormationMembers(std::uint32_t(group->GetLeaderSpawnId())))
+                    if (Creature* alive = _c.map->GetCreatureBySpawnId(member))
+                        if (alive->IsAlive())
+                        {
+                            float const d = ai::PlanDistance(alive->GetPositionX(), alive->GetPositionY(),
+                                alive->GetPositionZ(), step.x, step.y, step.z);
+                            if (o.distPoint < 0.0f || d < o.distPoint)
+                                o.distPoint = d;
+                        }
             o.stealthed = IsStealthed(creature);
             o.inCombat = creature->IsInCombat();
             if (standPullRow)

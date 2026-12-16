@@ -2619,6 +2619,9 @@ struct Facts
     // ... and those of the alive ones whose every alive body of the row's own spawns is stealthed or invisible and none in
     // combat (fx::FillStandPullOwn): unpullable; StandPullStealthedPass passes the row.
     std::vector<std::uint64_t> standPullOwnStealthed;
+    // ... and the distance (yd) from the row's point to the nearest alive own body (a body alive, or the nearest alive member of
+    // a dead body's formation); -1 when none is alive or read. The stealth bait (kPlanFlagStealthBait) reads it for its note.
+    float standPullOwnNearestYd = -1.0f;
 
     // The pack-cleared gate (AiPlayerbot.DungeonRunPackClearMarginYd; 0: off, every list below empty).
     std::vector<UnitFact> packResidue; // living units of a pull step's entries outside its radius, 2D within

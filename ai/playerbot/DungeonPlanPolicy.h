@@ -155,7 +155,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard, 67108864 kPlanFlagStandPullFightBack, 134217728 kPlanFlagStandPullPathParam; the next free bit: 268435456 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard, 67108864 kPlanFlagStandPullFightBack, 134217728 kPlanFlagStandPullPathParam, 268435456 kPlanFlagStealthBait; the next free bit: 536870912 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -188,6 +188,10 @@ namespace ai
     // the way clearance (runtime/DungeonRunPolicy.h StandPullPathClearYdOf) instead of the constant 30 yd. Any other kind,
     // and a pull without kPlanFlagStandPull, is refused (BadParam).
     constexpr std::uint32_t kPlanFlagStandPullPathParam = 134217728;
+    // pull only, together with kPlanFlagStandPull and timeout_s in 60..600: where the stand pull would pass a stealthed
+    // own formation, the run walks the party to the row's point and holds out of combat for it to walk in and aggro.
+    // Any other kind, a pull without kPlanFlagStandPull, or timeout_s outside 60..600 is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagStealthBait = 268435456;
     // hold only, a units hold (no done flag): the script can reset the event, and the hold then goes back to the
     // gossip step that started it (runtime/DungeonRunPolicy.h UnitsHoldResetSeen) instead of waiting out its timeout.
     // Only a hold whose event the script resets on a wipe or an evade sets it (Zul'Farrak's Farraki Arena). Without
@@ -720,6 +724,10 @@ namespace ai
             return PlanStepRefusal::BadPoint;
         if (step.radius < 0.0f || step.radius > kPlanMaxRadius)
             return PlanStepRefusal::BadRadius;
+        if ((step.flags & kPlanFlagStealthBait) &&
+            (step.kind != PlanStepKind::Pull || !(step.flags & kPlanFlagStandPull) ||
+             step.timeoutS < kPlanDefaultTimeoutS || step.timeoutS > kPlanMaxTimeoutS))
+            return PlanStepRefusal::BadParam;
         if (step.timeoutS > (step.kind == PlanStepKind::Hold ? kPlanMaxHoldTimeoutS : kPlanMaxTimeoutS))
             return PlanStepRefusal::BadTimeout;
         if ((step.flags & kPlanFlagExact) && step.kind != PlanStepKind::Move)

@@ -1744,6 +1744,7 @@ struct StandPullOwnObs
     // The spawn's own body (the map holds it): alive, carrying a stealth or invisibility aura (IsStealthed), in combat. A
     // formation of stealthed bodies is unpullable (Pullable), so StandPullStealthedPass passes the row instead of waiting.
     bool bodyAlive = false;
+    float distPoint = -1.0f;
     bool stealthed = false;
     bool inCombat = false;
     // The whole formation, read by the host over every loaded member of the creature's group (not only the row's own
@@ -1839,6 +1840,9 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
     }
     for (StandPullOwnObs const& o : seen)
     {
+        if (o.alive && o.distPoint >= 0.0f &&
+            (f.standPullOwnNearestYd < 0.0f || o.distPoint < f.standPullOwnNearestYd))
+            f.standPullOwnNearestYd = o.distPoint;
         if (!o.formation)
             continue;
         if (std::find(f.standPullOwnRead.begin(), f.standPullOwnRead.end(), o.formation) == f.standPullOwnRead.end())
