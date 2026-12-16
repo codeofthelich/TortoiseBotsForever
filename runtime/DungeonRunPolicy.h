@@ -12056,6 +12056,9 @@ inline bool LootBotRejected(const Run& r, const std::string& bot, std::uint64_t 
 // or empty; this bot's failed walks) and the reach rules applied. A displaced unit corpse beyond kLootCorpsePartyYd of the lead
 // bot, or beyond the looter's own reach (the host refuses a target farther than AiPlayerbot.ReactDistance of that bot,
 // Facts::moveReachYd, unread: no limit), is listed unreachable for that bot (a bot that stands near it is asked, not the plan point).
+inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float y, float z,
+    std::string* why = nullptr);
+
 inline std::vector<LootCandidate> LootCandidatesOf(const Run& r, const Facts& f, const std::string& bot)
 {
     std::vector<LootCandidate> out;
@@ -31943,7 +31946,7 @@ inline bool LootAheadWanted(Run& r, const Facts& f, const OwnUnitFact& u, std::s
 // row of a later pull/boss group (the current step's own pack just died: its footprint is not a reason to skip the body).
 // `why` (optional): the note's reason text when the veto fires.
 inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float y, float z,
-    std::string* why = nullptr)
+    std::string* why)
 {
     if (const std::vector<StandPackReach>* const live = RescueLiveReachFull(f, x, y, z))
         if (LiveHostileNearPoint(*live, x, y, z))
