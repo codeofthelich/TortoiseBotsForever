@@ -33,7 +33,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunAutoCcAbove`](#aiplayerbotdungeonrunautoccabove) | `2` | Bodies a pull may bring before the automatic crowd control starts. |
 | [`AiPlayerbot.DungeonRunAutoCcRisky`](#aiplayerbotdungeonrunautoccrisky) | `0` | The automatic crowd control may also use Fear and Scare Beast. |
 | [`AiPlayerbot.DungeonRunCarrierHold`](#aiplayerbotdungeonruncarrierhold) | `0` | A cursed bot keeps its own Shade instead of switching to the raid's focus. |
-| [`AiPlayerbot.DungeonRunCharmYield`](#aiplayerbotdungeonruncharmyield) | `0` | A charmed bot stops playing, and the party leaves charmed members alone. |
+| [`AiPlayerbot.DungeonRunCharmYield`](#aiplayerbotdungeonruncharmyield) | `0` | A charmed bot stops playing, and the party leaves charmed members alone; a damage-break possess is fought with direct damage, one attacker below 40 % and stopped below 30 % health. |
 | [`AiPlayerbot.DungeonRunCureIgnoresThreat`](#aiplayerbotdungeonruncureignoresthreat) | `0` | Party cures and dispels are not held back by the damage threat limit. |
 | [`AiPlayerbot.DungeonRunFightForward`](#aiplayerbotdungeonrunfightforward) | `1` | After a won fight the next pack close by is pulled from where the tank stands. |
 | [`AiPlayerbot.DungeonRunFightWalkerWaitSec`](#aiplayerbotdungeonrunfightwalkerwaitsec) | `600` | The fight's progress ceiling does not count the time a member is still walking back from the graveyard. |
@@ -279,7 +279,7 @@ While the bot carries the aura and the Shade it is on needs that aura, the "dps 
 </details>
 
 ### `AiPlayerbot.DungeonRunCharmYield`
-A bot a creature charms stops playing, and the party leaves a charmed member alone.
+A bot a creature charms stops playing, and the party leaves a charmed member alone; a damage-break possess is fought with direct damage, one attacker below 40 % and stopped below 30 % health.
 
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
 
@@ -290,8 +290,17 @@ A bot a creature charms stops playing, and the party leaves a charmed member alo
 - No attack, pet attack, interrupt or spell lands on a charmed group member, and an attack order on one is refused.
 - Pets are set passive while a charmed member is up, and their stance is restored when the charm ends.
 - A charm cast by a player keeps the old behaviour.
+- Baroness Anastari's Possess 17244 is the exception: a possessed member is attacked with direct single-target damage
+  only (no area damage, crowd control, interrupt, pet attack, damage-over-time, channeled spell or execute-type
+  finisher); below 40 % health only one damage dealer attacks it — the same pick for every bot, from the group
+  alone: a melee non-rogue (warrior, paladin, shaman), else a wand user, else a hunter, else a rogue, never the tank
+  or a healer — and it only auto-attacks (melee swings, Shoot, Auto Shot), no spell or ability. Below 30 % the
+  attack stops. With no eligible damage dealer nobody attacks it below 40 % and the party stays on the boss.
+  Damage-over-time procs from allowed hits (Deadly Poison, Deep Wounds, Ignite) can still tick on it. Healers stay
+  off it, the tank keeps the boss, and its health loss counts as run fight progress. This happens whether the
+  setting is on or off.
 
-Off: bots play as before.
+Off: the general charm hold is off, except the damage-break Possess 17244 rule above.
 
 </details>
 
@@ -647,6 +656,7 @@ stand (one walk, sent again after 5 s only while the tank is still more than 8 y
 (the rule that lifts a run hold while a mob is on a party member does not apply to it). The hold ends with the fight, and is released earlier, once, when the
 tank is under 50% health, when a healer is hit while more than 30 yd from the tank, when any other member has had attackers for 3 s in a row or drops under 50% health
 (the held tank would leave the adds on them), when the six walks are spent with the tank still off the stand, when the host refuses the walk (the line says so, the run never pauses for it), when the engaged fight has run 90 s, or when the tank stands more than 50 yd from the stand (that fight is not the stand's). A walk the host drops before it runs because the hold changed in between is sent again: it neither counts toward the six walks nor releases the hold. A walk a newer walk replaced before it ran is given back the same way, and a dropped walk that arrives after the hold ended changes nothing. A tank that stays within 8 yd of the stand is not walked. A pack with a keep-out ring (Maraudon's Creeping Sludge) is met 10 yd in front of the stand instead while its nearest ringed unit is still out (more than 11 yd from the stand), and that meeting walk is the one move sent before the party has joined: it goes out as soon as the pull is handed over, because the join delay ends with the pack on the stand, where a meeting point is refused; a pack already at the stand is not met, the tank holds the stand.
+On a fight-back row (the fight runs at the row right before the stand) the tank waits while a member still stands on the firing stand's side of that point: it walks off only once every other member has left the stand, and a pack that engaged before the party was placed is fought where the party stands. The wait writes `stand-pull-tank-wait` once to the run's events. The healer is held by the fight tether to the fight point, not the tank, while the fight-back stand pull is armed, the tank hold is enabled (`AiPlayerbot.DungeonRunStandPullLeash`) and live on the pull's step, and the tank still stands on the firing stand's side of the fight point, so the tether does not walk the healer back to the firing stand; once the setting is off, the hold is released or the tank is thrown off that side, the healer follows its heal reach and sight of the tank again. The tank's wait lasts at most 4 s per pull: it then walks to the fight point anyway and the run writes `stand-pull-tank-wait-end` once, naming the member still on the firing stand's side. An emergency release of the tank's hold (the tank under 50% health, a healer hit or a member under attack, as listed above) while the tank stands more than 20 yd from the fight point frees the members from the leash and moves the ranged fight tether's anchor to the living tank too: they follow the tank and fight with it, as after a routine release. Within 20 yd of the fight point the members keep the leash, and a row without a fight point is unchanged. The tank's return to the firing stand and the walks to the fight point (the tank's and the members') ask the bot for the arrival they need, a quarter of the gap between the stand and the fight point and never more than 3 yd: the bot's usual stay range (about 4 yd) would call a bot 2.7 yd from a point 4.4 yd from the other one arrived and walk it nowhere. Once the tank's wait has run out, its walk goes out before the members' retreats, so a party that keeps retreating cannot hold the tank at the stand until the hold's release.
 While another rule moves the tank in the fight the hold stands aside. The walk back is sent only when nothing else of that tick sent an order. It keeps the tank's pull handoff (its current target, attack target and selection survive the reset the walk makes), and the host drops a queued walk at execution when the hold was released, the step moved on or a newer walk of the hold went out. A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
 (ranged members and healers within 6 yd of the stand) is unchanged.
 

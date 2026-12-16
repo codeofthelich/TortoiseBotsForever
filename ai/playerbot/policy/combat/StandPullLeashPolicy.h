@@ -61,6 +61,7 @@ namespace ai
         std::uint32_t fightMs = 0;
         bool membersSuspended = false; // the lead bot is past kStandPullTankRoamYd of the anchor (the roam grace): no member is held or walked back
         bool suspendedByRelease = false; // the suspension is a release (the stand hold's routine one, the tank's give-up), never the lead bot's roam or a sight pull: a melee member stays with a tank an idle pack still holds
+        bool fightBackSplit = false; // emergency release on a fight-back row with the tank past the roam edge: the fight tether moves to the living tank
         bool tankReleased = false; // no unit came to the stand for kStandPullTankGiveUpMs (DungeonRun::StandLeashTick): the tank goes to it
         bool packArrived = false;  // dmn-r10: a unit of the pulled pack stands within kStandPullChaseYd of the stand (DungeonRun::StandLeashAwayTick), latched for the fight
         std::uint32_t giveUpMs = 0; // the give-up's clock (Run::standLeashAwayMs, DungeonRun::StandLeashAwayTick): how long no engaged unit lost hp (running at the stand too, for the stall read), capped at kStandPullTankGiveUpMs

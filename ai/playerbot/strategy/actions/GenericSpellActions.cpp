@@ -1285,15 +1285,22 @@ bool CastShootAction::Execute(Event& event)
     UpdateWeaponInfo();
     if (rangedWeapon && !needsAmmo)
     {
-        // Prevent calling the shoot spell when already active
+        // Prevent calling the shoot spell when already active on the same target; cancel a mismatched repeat.
         Spell* autoRepeatSpell = ai->GetBot()->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
-        if (autoRepeatSpell && autoRepeatSpell->m_spellInfo->Id == GetSpellID())
+        Unit* const target = GetTarget();
+        if (autoRepeatSpell && autoRepeatSpell->m_spellInfo && autoRepeatSpell->m_spellInfo->Id == GetSpellID() &&
+            (!target || autoRepeatSpell->m_targets.GetUnitTargetGUID() == target->GetGUID()))
         {
             succeeded = true;
         }
-        else if (CastSpellAction::Execute(event))
+        else
         {
-            succeeded = true;
+            if (autoRepeatSpell)
+                bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
+            if (CastSpellAction::Execute(event))
+            {
+                succeeded = true;
+            }
         }
 
         if (succeeded)
