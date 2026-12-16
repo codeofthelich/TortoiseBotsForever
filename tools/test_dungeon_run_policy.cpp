@@ -83055,6 +83055,23 @@ static void TestLootRowDecisionThroughTheRun()
         OrderRefused(r, entryOrderSkip, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
         CHECK(r.state == State::Paused);
     }
+    // Refusal on ordered candidate B while transferred lootStepCorpse is empty: corpseChecked/corpseHasItem
+    // reflect B (with item for Healy), so TaskStep retries Healy instead of giving up.
+    {
+        Run r = Start(&plan);
+        r.lootStepCorpse = LootStepCorpse{0, loot.entry, A, loot.x + 40.0f, loot.y, loot.z};
+        Facts f = facts();
+        LootCandFact emptyTransferred = unitCand();
+        emptyTransferred.lootable = false;
+        emptyTransferred.hasItem = false;
+        f.lootCands = {pointCand(), emptyTransferred};
+        CHECK(Tick(r, f) == orderOn(B) && r.lootOrderCorpseGuid == B);
+        f.corpseChecked = true;
+        f.corpseHasItem = true;
+        f.lootTurn = "Healy";
+        answer(r, f, "failed: nothing this bot may loot");
+        CHECK(nextOrder(r, f) == orderOn(B, "Healy"));
+    }
     // the same for the answers "the guid no longer resolves", "empty" and the act's "cannot be looted"
     for (const char* text : {"failed: The object cannot be looted by this bot (on its skip list, not a chest, or a lock it has no way to open)."})
     {

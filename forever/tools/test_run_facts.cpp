@@ -2977,6 +2977,36 @@ int main(int argc, char** argv)
         if (!departed.lootAheadLost)
             fail("departed loot-ahead carrier did not set lootAheadLost");
         std::printf("loot-ahead lost order on cancel and carrier departure: ok\n");
+
+        // After a refusal on an ordered candidate corpse, ReadTaskFacts checks the ordered GUID (and party-wide
+        // candidate facts) rather than an empty transferred lootStepCorpse.
+        DungeonRun::Run ref;
+        ref.step = 0;
+        ref.lootRefusal = "loot failed: nothing this bot may loot";
+        ref.lootOrderCorpseGuid = 777;
+        ref.lootStepCorpse = DungeonRun::LootStepCorpse{0, 9956, 888, 0.0f, 0.0f, 0.0f};
+        Facts rf;
+        rf.lootCandsRead = true;
+        DungeonRun::LootCandFact orderedCand;
+        orderedCand.guid = 777;
+        orderedCand.lootable = true;
+        orderedCand.hasItem = true;
+        DungeonRun::LootCandFact emptyTransferred;
+        emptyTransferred.guid = 888;
+        emptyTransferred.lootable = false;
+        emptyTransferred.hasItem = false;
+        rf.lootCands = {orderedCand, emptyTransferred};
+        fx::TaskView rtv;
+        fx::BagObs b1, b2;
+        b1.fact.name = "Tanky"; b1.fact.guid = 1;
+        b2.fact.name = "Healy"; b2.fact.guid = 2;
+        rtv.bags = {b1, b2};
+        rtv.corpse.checked = true;
+        rtv.corpse.hasItem = true;
+        rtv.corpse.turn = "Healy";
+        fx::ReadTaskFacts(rf, ref, lootStep, "Tanky", rtv);
+        if (!rf.corpseChecked || !rf.corpseHasItem || rf.lootTurn != "Healy")
+            fail("ReadTaskFacts did not check the refused ordered corpse and its turn");
     }
     // ---- handles ----
     {

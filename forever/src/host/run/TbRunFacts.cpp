@@ -3143,25 +3143,33 @@ public:
             if (!handle || !ResolveHandle(_c.rec->leader, handle, guid) || !_c.map)
                 return;
             if (Creature* body = _c.map->GetCreature(guid))
-                if (Loot* loot = body->GetLootForPlayer(lead))
+                for (ObjectGuid memberGuid : members)
                 {
-                    corpse.checked = true;
-                    for (fx::BagObs const& b : out.bags)
-                        for (ObjectGuid member : members)
-                            if (GuidKeyCompat(member) == b.fact.guid && member == loot->roundRobinPlayer)
-                                corpse.turn = b.fact.name;
-                    for (LootItem const& lootItem : loot->items)
-                        corpse.hasItem = corpse.hasItem || (lootItem.itemid == item && !lootItem.is_looted);
+                    Player* member = memberGuid == lead->GetGUID() ? lead : ObjectAccessor::FindPlayer(memberGuid);
+                    if (!member || !member->IsInWorld() || member->FindMap() != _c.map)
+                        continue;
+                    if (Loot* loot = body->GetLootForPlayer(member))
+                    {
+                        corpse.checked = true;
+                        if (corpse.turn.empty())
+                            for (fx::BagObs const& b : out.bags)
+                                for (ObjectGuid slotGuid : members)
+                                    if (GuidKeyCompat(slotGuid) == b.fact.guid && slotGuid == loot->roundRobinPlayer)
+                                        corpse.turn = b.fact.name;
+                        if (!loot->isLooted())
+                            for (LootItem const& lootItem : loot->items)
+                                corpse.hasItem = corpse.hasItem || (lootItem.itemid == item && !lootItem.is_looted);
+                    }
                 }
         };
         if (step.kind == ai::PlanStepKind::Loot && step.item && !run.lootRefusal.empty())
         {
             auto const corpse = run.corpses.find(step.entry);
-            if (corpse != run.corpses.end())
-                readCorpse(corpse->second.guid, step.item, out.corpse);
-            else if (run.lootStepCorpse.step == run.step && run.lootStepCorpse.entry == step.entry &&
-                run.lootStepCorpse.guid)
-                readCorpse(run.lootStepCorpse.guid, step.item, out.corpse);
+            std::uint64_t const targetGuid = corpse != run.corpses.end() ? corpse->second.guid
+                : run.lootOrderCorpseGuid ? run.lootOrderCorpseGuid
+                : (run.lootStepCorpse.step == run.step && run.lootStepCorpse.entry == step.entry ? run.lootStepCorpse.guid : 0);
+            if (targetGuid)
+                readCorpse(targetGuid, step.item, out.corpse);
         }
         if ((run.lootAhead.pending || run.lootAhead.active) && run.lootAhead.item)
             readCorpse(run.lootAhead.guid, run.lootAhead.item, out.lootAheadCorpse);
