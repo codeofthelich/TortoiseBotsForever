@@ -61986,6 +61986,146 @@ static void TestStandPullFightBackEmergencyReleaseReleasesOutOfCombatMemberHold(
         TortoiseBots::run::RetreatHoldFate::DropRecord);
 }
 
+// A successful wipe rescue onto a Rest fight point preserves the firing-stand safety check across the rescue landing
+// and intervening Rest: when Rest completes, the firing-stand Move row reads both the stand and its approach afresh
+// before walking forward, and pauses without moving if a patrol arrived during recovery.
+static void TestStandPullFightBackRescuePreservesFiringStandCheckAcrossRest()
+{
+    DungeonPlan plan;
+    plan.killFirst = {20134821};
+    PlanStep entryMove = Step(PlanStepKind::Move, kDmnS2bX, kDmnS2bY + 30.0f, kDmnS2bZ);
+    entryMove.leg = 0;
+    PlanStep rest = Step(PlanStepKind::Rest, kDmnS2bX, kDmnS2bY, kDmnS2bZ);
+    rest.flags = ai::kPlanFlagRestFull;
+    rest.leg = 0;
+    PlanStep stand = Step(PlanStepKind::Move, kDmnTX, kDmnTY, kDmnTZ);
+    stand.leg = 0;
+    PlanStep pull = PullStep(kDmnTX + 3.0f, {20134821},
+        ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    pull.leg = 0;
+    pull.radius = 10.0f;
+    plan.steps = {entryMove, rest, stand, pull};
+
+    auto makeFacts = [&](float lx, float ly, float lz)
+    {
+        Facts f = DmnEdgeFacts();
+        f.leadX = lx;
+        f.leadY = ly;
+        f.leadZ = lz;
+        f.walkBackRescue = true;
+        f.resumeLiveGate = true;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        f.members = {DmnMember("Tanky", lx, ly), DmnMember("Prist", lx - 1.0f, ly)};
+        f.members[0].z = lz;
+        f.members[1].z = lz;
+        return f;
+    };
+
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+
+    Facts fight = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Prist", "Mage", "Rogue"};
+    dead.members = {DmnMember("Tanky", kDmnTX, kDmnTY), DmnMember("Hunter", kDmnTX - 1.0f, kDmnTY)};
+    CHECK(Tick(r, dead).empty());
+    CHECK(Tick(r, dead) == "revive party");
+
+    // Revived at the entrance: StartWalkBack arms a wipe rescue to the Rest fight point (step 1).
+    Facts up = makeFacts(kDmnS2bX, kDmnS2bY + 30.0f, kDmnS2bZ);
+    up.rescueRead = true;
+    up.rescueReadX = kDmnS2bX;
+    up.rescueReadY = kDmnS2bY;
+    up.rescueReadZ = kDmnS2bZ;
+    up.rescueReach.clear();
+    CHECK(Tick(r, up).empty());
+    CHECK(r.walkBack && r.strandDue && r.strandIdx == 1);
+
+    // Execute the member rescue then the lead rescue, wait for settle (kStrandSettleMs), and land on Rest (step 1).
+    std::string const memberRescue = Tick(r, up);
+    CHECK(memberRescue.rfind("rescue Prist ", 0) == 0);
+    up.members[1].x = kDmnS2bX;
+    up.members[1].y = kDmnS2bY;
+    up.members[1].z = kDmnS2bZ;
+    std::string const leadRescue = Tick(r, up);
+    CHECK(leadRescue.rfind("rescue from ", 0) == 0);
+    Facts atS2b = makeFacts(kDmnS2bX, kDmnS2bY, kDmnS2bZ);
+    CHECK(Tick(r, atS2b).empty()); // settle 1 s of kStrandSettleMs
+    CHECK(Tick(r, atS2b).empty()); // settle 2 s -> WipeReturnLanded at step 1
+    CHECK(!r.walkBack && r.step == 1 && r.standFightBackStandStep == 3);
+
+    // Party rests at S2b while a patrol can arrive; once rested, NextStep advances onto T (step 2) keeping the check.
+    Facts resting = atS2b;
+    resting.minHealerManaPct = 50;
+    CHECK(Tick(r, resting) == "rest");
+    CHECK(r.step == 1 && r.standFightBackStandStep == 3);
+    CHECK(Tick(r, atS2b).empty());
+    CHECK(r.step == 2 && r.standFightBackStandStep == 3);
+
+    // Next tick on step 2: must NOT walk onto T yet; asks for a fresh full read centered on T (rejecting S2b's closer read).
+    Facts staleS2bRead = atS2b;
+    staleS2bRead.rescueRead = true;
+    staleS2bRead.rescueReadX = kDmnS2bX;
+    staleS2bRead.rescueReadY = kDmnS2bY;
+    staleS2bRead.rescueReadZ = kDmnS2bZ;
+    CHECK(Tick(r, staleS2bRead).empty());
+    CHECK(r.state == State::Running && r.rescueScanWanted && r.rescueScanX == kDmnTX);
+
+    // Branch A: a patrol arrived during rest on the firing stand; run pauses without moving onto it.
+    Run heldStandRun = r;
+    Facts heldStand = atS2b;
+    heldStand.rescueRead = true;
+    heldStand.rescueReadX = kDmnTX;
+    heldStand.rescueReadY = kDmnTY;
+    heldStand.rescueReadZ = kDmnTZ;
+    StandPackReach blocker;
+    blocker.entry = 11368;
+    blocker.guid = 20;
+    blocker.x = kDmnTX;
+    blocker.y = kDmnTY;
+    blocker.z = kDmnTZ;
+    blocker.reachYd = 18.0f;
+    heldStand.rescueReach = {blocker};
+    CHECK(Tick(heldStandRun, heldStand).empty());
+    CHECK(heldStandRun.state == State::Paused);
+    CHECK(Has(heldStandRun.note, "firing stand of step 3"));
+
+    // Branch B: a patrol arrived on the approach between S2b and T; run also pauses without walking forward.
+    Run heldApproachRun = r;
+    Facts heldApproach = heldStand;
+    blocker.x = kDmnS2bX;
+    blocker.y = kDmnS2bY - 2.0f;
+    blocker.z = kDmnS2bZ;
+    blocker.reachYd = 1.0f;
+    heldApproach.rescueReach = {blocker};
+    CHECK(Tick(heldApproachRun, heldApproach).empty());
+    CHECK(heldApproachRun.state == State::Paused);
+    CHECK(Has(heldApproachRun.note, "firing stand of step 3"));
+
+    // Branch C: once the firing stand and approach read clear, MoveStep walks onto T and Pull pulls from T.
+    Facts clearStand = atS2b;
+    clearStand.rescueRead = true;
+    clearStand.rescueReadX = kDmnTX;
+    clearStand.rescueReadY = kDmnTY;
+    clearStand.rescueReadZ = kDmnTZ;
+    clearStand.rescueReach.clear();
+    CHECK(Tick(r, clearStand) == "move 393.3 320.0 9.9");
+    CHECK(r.standFightBackStandStep == static_cast<std::size_t>(-1));
+    Facts atT = makeFacts(kDmnTX, kDmnTY, kDmnTZ);
+    CHECK(Tick(r, atT).empty()); // Move step completes -> Pull step 3
+    CHECK(r.step == 3);
+    atT.anchorPathRead = true;
+    atT.anchorReachable = true;
+    atT.anchorPathYd = 5.0f;
+    CHECK(Tick(r, atT) == "pullback 9");
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -88455,6 +88595,7 @@ int main()
     TestStandPullFightBackRecoveryReplayStopsAtFightPoint();
     TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry();
     TestStandPullFightBackEmergencyReleaseReleasesOutOfCombatMemberHold();
+    TestStandPullFightBackRescuePreservesFiringStandCheckAcrossRest();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();
