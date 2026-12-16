@@ -182,6 +182,11 @@ def read_status(cursor, database, settings, source_dir=None, files=None):
     else:
         files = files or []
         present = {name for _, name, _ in files}
+    names = [name for _, name, _ in files]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        return ("unknown", ["duplicate SQL filename(s) " + ", ".join(duplicates) +
+                            ": the updater tracks files by name, so only one of each would run"])
     cursor.execute("SELECT `name`, `hash`, `state` FROM `updates` ORDER BY `name` ASC")
     applied = {name: (stored or "", state) for name, stored, state in cursor.fetchall()}
     run = updater_would_run(files, applied, file_state, settings, present)
