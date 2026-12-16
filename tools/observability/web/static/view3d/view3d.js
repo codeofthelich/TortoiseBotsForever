@@ -39,6 +39,14 @@ const initQuality = initQualityPref === "auto" ? "medium" : initQualityPref;
 const VALID_WALLS = ["cut", "solid", "ghost", "floor"];
 const initWalls = VALID_WALLS.includes(wantWallsParam) ? wantWallsParam : (VALID_WALLS.includes(savedPref("fa-dash3d-walls", "cut")) ? savedPref("fa-dash3d-walls", "cut") : "cut");
 const initCutH = Math.max(2, Math.min(15, parseFloat(savedPref("fa-dash3d-cutheight", "4.5")) || 4.5));
+const wantElevParam = (wantParamsInit.get("elev") || "").toLowerCase().trim();
+const savedElevMode = savedPref("fa-dash3d-elev-mode", "auto");
+const initElevMode = wantElevParam
+  ? (wantElevParam === "auto" ? "auto" : "manual")
+  : (savedElevMode === "manual" ? "manual" : "auto");
+const initElevY = wantElevParam && wantElevParam !== "auto" && Number.isFinite(parseFloat(wantElevParam))
+  ? parseFloat(wantElevParam)
+  : (Number.isFinite(parseFloat(savedPref("fa-dash3d-elev-y", ""))) ? parseFloat(savedPref("fa-dash3d-elev-y", "")) : NaN);
 const savedView = savedPref("fa-dash3d-view", "iso");
 const initView = VALID_VIEWS.includes(wantViewNorm)
   ? wantViewNorm
@@ -63,6 +71,8 @@ const state = {
   placements: new Map(), placementLoading: new Set(), placementMissing: new Set(), placed: new Map(), models: new Map(),
   cutGroups: [],
   keys: new Set(), navmeshGone: false, assetsGone: false, vmapGone: false, vmapMap: null, vmapMeshes: [], vmapEdges: [], vmapEdgesBuilt: false, vmapKey: "",
+  vmapIsCave: false, caveCutHeight: 11.5, cutHeightManual: false,
+  elevMode: initElevMode, elevY: initElevY, elevInfo: { minY: -10, maxY: 20, levels: [] }, vmapElev: null, navElev: null, lastElevText: "",
   faded: new Map(), culled: new Set(), lastZoom: 0,
   demoLayout: wantLayoutInit === "arena" ? "arena" : "dungeon",
   demoOoc: wantOocInit,
@@ -758,7 +768,7 @@ canvas.addEventListener("wheel", (e) => {
     if (state.followMode === "unit") {
       cam.radius = Math.max(8, Math.min(90, cam.radius * factor));
     } else {
-      state.zoomMult = Math.max(0.45, Math.min(2.4, state.zoomMult * factor));
+      state.zoomMult = Math.max(0.45, Math.min(3.2, state.zoomMult * factor));
     }
   } else if (state.camPreset === "shoulder") {
     cam.radius = Math.max(4, Math.min(40, cam.radius * factor));
@@ -813,6 +823,16 @@ window.addEventListener("keydown", (e) => {
   if (k === "b") {
     const boss = Core.pickBoss([...state.unitsById.values()], state.selected);
     if (boss) setFollow("unit", boss.id, { openPopover: true });
+    return;
+  }
+  if (e.key === "PageUp") {
+    e.preventDefault();
+    stepElevationBy(1);
+    return;
+  }
+  if (e.key === "PageDown") {
+    e.preventDefault();
+    stepElevationBy(-1);
     return;
   }
   if (k === "w") {
@@ -944,7 +964,29 @@ function clearNavTiles() {
   if (state.bpConnectors) { bpGroup.remove(state.bpConnectors); state.bpConnectors.geometry.dispose(); state.bpConnectors.material.dispose(); state.bpConnectors = null; }
   state.bpLastPartyX = NaN;
   state.bpLastPartyZ = NaN;
+  state.navElev = null;
   zSnapCache.clear();
+}
+
+function injectStoneBandDim(mat) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFocusFloorY = archUniforms.uFocusFloorY;
+    shader.uniforms.uManualBand = archUniforms.uManualBand;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vStoneWY;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvStoneWY = (modelMatrix * vec4(transformed, 1.0)).y;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vStoneWY;\nuniform float uFocusFloorY;\nuniform float uManualBand;")
+      .replace(
+        "#include <color_fragment>",
+        "#include <color_fragment>\n" +
+        "float stDy = vStoneWY - uFocusFloorY;\n" +
+        "if (uManualBand > 0.5 && stDy < -0.6) {\n" +
+        "  float stFade = clamp((-0.6 - stDy) / 7.5, 0.0, 0.74);\n" +
+        "  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.032, 0.040, 0.062), stFade);\n" +
+        "}\n",
+      );
+  };
 }
 
 function distToSeg2D(px, pz, x0, z0, x1, z1) {
@@ -1077,10 +1119,9 @@ function buildTiles(json, url) {
     }
     geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
     const key = Core.tileKey(t);
-    const mesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, map: floorTex, roughness: 0.92, metalness: 0.06, side: THREE.DoubleSide }),
-    );
+    const tileMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: floorTex, roughness: 0.92, metalness: 0.06, side: THREE.DoubleSide });
+    injectStoneBandDim(tileMat);
+    const mesh = new THREE.Mesh(geo, tileMat);
     mesh.name = "tile " + key;
     mesh.userData.key = key;
     mesh.receiveShadow = true;
@@ -1121,13 +1162,15 @@ function buildTiles(json, url) {
     }
     const eGeo = new THREE.BufferGeometry();
     eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
-    const eLines = new THREE.LineSegments(eGeo, new THREE.LineBasicMaterial({ color: 0x333b4a, transparent: true, opacity: 0.88, clippingPlanes: [vmapClip] }));
+    const eLines = new THREE.LineSegments(eGeo, new THREE.LineBasicMaterial({ color: 0x161d2b, transparent: true, opacity: 0.85, clippingPlanes: [vmapClip] }));
     eLines.renderOrder = 2;
     state.modelFloorEdges = eLines;
     modelFloorGroup.add(eLines);
   }
   buildNavWalls(edges);
   buildBlueprintScene(sc, edges);
+  state.navElev = Core.extractElevationInfo(null, sc);
+  refreshElevationInfo();
   state.sceneKey = url;
   applyTileVisibility();
   if (sc.note || sc.truncated) setStatus(sc.note || "The mesh was cut to its tile or triangle budget around you.", true);
@@ -1293,6 +1336,9 @@ const archUniforms = {
   uFocusFloorY: { value: 0 },
   uCutLook: { value: 1.0 },
   uQualityTier: { value: QUALITY_TIERS[state.quality].tier },
+  uTerrainStyle: { value: 0.0 }, // 0 = masonry WMO rooms, 1 = natural cave/rock cavern
+  uCutY: { value: 60.0 },
+  uManualBand: { value: initElevMode === "manual" ? 1.0 : 0.0 },
 };
 
 function setupAOWorker() {
@@ -1389,6 +1435,9 @@ function injectArchShader(mat, isWall) {
     shader.uniforms.uFocusFloorY = archUniforms.uFocusFloorY;
     shader.uniforms.uCutLook = archUniforms.uCutLook;
     shader.uniforms.uQualityTier = archUniforms.uQualityTier;
+    shader.uniforms.uTerrainStyle = archUniforms.uTerrainStyle;
+    shader.uniforms.uCutY = archUniforms.uCutY;
+    shader.uniforms.uManualBand = archUniforms.uManualBand;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aAO;\nvarying vec3 vArchWPos;\nvarying vec3 vArchWNorm;\nvarying float vArchAO;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvArchWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvArchWNorm = normalize(mat3(modelMatrix) * normal);\nvArchAO = aAO;");
@@ -1400,6 +1449,9 @@ function injectArchShader(mat, isWall) {
       "uniform float uFocusFloorY;\n" +
       "uniform float uCutLook;\n" +
       "uniform float uQualityTier;\n" +
+      "uniform float uTerrainStyle;\n" +
+      "uniform float uCutY;\n" +
+      "uniform float uManualBand;\n" +
       "float archHash21(vec2 p) {\n" +
       "  p = fract(p * vec2(123.34, 456.21));\n" +
       "  p += dot(p, p + 45.32);\n" +
@@ -1410,6 +1462,23 @@ function injectArchShader(mat, isWall) {
       "  f = f * f * (3.0 - 2.0 * f);\n" +
       "  return mix(mix(archHash21(i), archHash21(i + vec2(1.0, 0.0)), f.x),\n" +
       "             mix(archHash21(i + vec2(0.0, 1.0)), archHash21(i + vec2(1.0, 1.0)), f.x), f.y);\n" +
+      "}\n" +
+      "float archRockFbm(vec2 p) {\n" +
+      "  float n = 0.56 * archNoise(p);\n" +
+      "  p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.13 + vec2(13.7, 7.1);\n" +
+      "  n += 0.28 * archNoise(p);\n" +
+      "  p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.07 + vec2(4.3, 19.2);\n" +
+      "  n += 0.16 * archNoise(p);\n" +
+      "  return n;\n" +
+      "}\n" +
+      "vec3 archCaveFloorCol(vec2 xz, float qTier) {\n" +
+      "  vec3 baseCol = vec3(0.118, 0.125, 0.145);\n" +
+      "  if (qTier < 0.5) return baseCol;\n" +
+      "  float broad = archRockFbm(xz * 0.16);\n" +
+      "  float detail = archNoise(xz * 1.15);\n" +
+      "  float crack = smoothstep(0.04, 0.18, abs(archNoise(xz * 0.42 + vec2(broad * 1.6)) - 0.5));\n" +
+      "  vec3 col = baseCol * (0.80 + 0.34 * broad) * (0.93 + 0.14 * detail);\n" +
+      "  return mix(col * 0.66, col, 0.38 + 0.62 * crack);\n" +
       "}\n" +
       "void archStonePattern(vec2 p, vec2 blockScale, float stagger, out float grout, out float cellTone, out float grain) {\n" +
       "  vec2 st = p / blockScale;\n" +
@@ -1429,44 +1498,88 @@ function injectArchShader(mat, isWall) {
     const fragBlock =
       "#include <color_fragment>\n" +
       "float stoneGrout = 1.0;\n" +
-      "if (uQualityTier < 0.5) {\n" +
+      "if (uTerrainStyle > 0.5) {\n" +
       (isWall
-        ? "  if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.095, 0.115, 0.165);\n" +
-          "  else if (vArchWNorm.y > 0.65) {\n" +
+        ? "  if (!gl_FrontFacing) {\n" +
+          "    diffuseColor.rgb = vec3(0.014, 0.018, 0.028);\n" +
+          "  } else {\n" +
+          "    vec3 floorRock = archCaveFloorCol(vArchWPos.xz, uQualityTier);\n" +
+          "    float wallMix = 1.0 - smoothstep(0.46, 0.80, vArchWNorm.y);\n" +
+          "    float strata = uQualityTier >= 0.5 ? archRockFbm(vec2(vArchWPos.x * 0.14 + vArchWPos.z * 0.14, vArchWPos.y * 0.52 + archNoise(vArchWPos.xz * 0.12) * 1.4)) : 0.5;\n" +
+          "    float crag = uQualityTier >= 0.5 ? archNoise(vArchWPos.xz * 0.85 + vec2(0.0, vArchWPos.y * 0.7)) : 0.5;\n" +
+          "    vec3 wallRock = vec3(0.032, 0.036, 0.048) * (0.72 + 0.65 * strata) * (0.88 + 0.24 * crag);\n" +
+          "    diffuseColor.rgb = mix(floorRock, wallRock, wallMix);\n" +
+          "    stoneGrout = mix(0.85, 0.55 + 0.45 * strata, wallMix);\n" +
+          "    if (uCutLook > 0.5 && wallMix > 0.25) {\n" +
+          "      float cutBand = 1.0 - smoothstep(0.0, 0.70, abs(vArchWPos.y - uCutY));\n" +
+          "      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.19, 0.24), cutBand * 0.68);\n" +
+          "    }\n" +
+          "  }\n"
+        : "  vec3 caveF = archCaveFloorCol(vArchWPos.xz, uQualityTier);\n" +
+          "  float slopeM = 1.0 - smoothstep(0.55, 0.90, vArchWNorm.y);\n" +
+          "  diffuseColor.rgb = mix(caveF, vec3(0.042, 0.046, 0.060), slopeM * 0.72);\n" +
+          "  stoneGrout = 0.85;\n") +
+      "} else if (uQualityTier < 0.5) {\n" +
+      (isWall
+        ? "  if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.045, 0.058, 0.088);\n" +
+          "  else if (vArchWNorm.y > 0.76) {\n" +
           "    vec2 gf = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
           "    float gLine = 1.0 - smoothstep(0.45, 0.495, max(gf.x, gf.y));\n" +
-          "    diffuseColor.rgb = mix(vec3(0.36, 0.40, 0.46), vec3(0.42, 0.46, 0.53), 0.45 + 0.55 * gLine);\n" +
-          "  } else if (uCutLook > 0.5) diffuseColor.rgb = mix(vec3(0.18, 0.21, 0.27), diffuseColor.rgb, 0.28);\n"
+          "    diffuseColor.rgb = diffuseColor.rgb * (0.86 + 0.14 * gLine);\n" +
+          "  } else if (uCutLook > 0.5) diffuseColor.rgb = mix(vec3(0.055, 0.068, 0.095), diffuseColor.rgb, 0.45);\n"
         : "  vec2 nfg = abs(fract(vArchWPos.xz * 0.5) - 0.5);\n" +
           "  diffuseColor.rgb *= (0.94 + 0.06 * (1.0 - smoothstep(0.45, 0.495, max(nfg.x, nfg.y))));\n") +
       "} else {\n" +
       (isWall
         ? "  if (!gl_FrontFacing) {\n" +
-          "    diffuseColor.rgb = vec3(0.095, 0.115, 0.165);\n" +
-          "  } else if (vArchWNorm.y > 0.65) {\n" +
+          "    diffuseColor.rgb = vec3(0.045, 0.058, 0.088);\n" +
+          "  } else if (vArchWNorm.y > 0.76) {\n" +
           "    float gr, ct, gn;\n" +
           "    archStonePattern(vArchWPos.xz, vec2(1.85, 1.50), 0.5, gr, ct, gn);\n" +
           "    stoneGrout = gr;\n" +
-          "    vec3 stoneCol = vec3(0.42, 0.46, 0.53) * ct * gn;\n" +
-          "    diffuseColor.rgb = mix(vec3(0.28, 0.31, 0.37), stoneCol, 0.42 + 0.58 * gr);\n" +
+          "    vec3 stoneBase = diffuseColor.rgb * 1.04;\n" +
+          "    diffuseColor.rgb = mix(stoneBase * 0.72, stoneBase * ct * gn, 0.42 + 0.58 * gr);\n" +
           "  } else {\n" +
           "    float hCoord = abs(vArchWNorm.x) > abs(vArchWNorm.z) ? vArchWPos.z : vArchWPos.x;\n" +
           "    float gr, ct, gn;\n" +
           "    archStonePattern(vec2(hCoord, vArchWPos.y), vec2(1.95, 0.92), 0.5, gr, ct, gn);\n" +
           "    stoneGrout = gr;\n" +
-          "    vec3 wallBase = uCutLook > 0.5 ? mix(vec3(0.18, 0.21, 0.27), diffuseColor.rgb, 0.25) : diffuseColor.rgb;\n" +
-          "    diffuseColor.rgb = mix(wallBase * 0.72, wallBase * ct * gn, 0.35 + 0.65 * gr);\n" +
+          "    vec3 wallBase = uCutLook > 0.5 ? mix(vec3(0.052, 0.064, 0.092), diffuseColor.rgb, 0.40) : diffuseColor.rgb;\n" +
+          "    diffuseColor.rgb = mix(wallBase * 0.70, wallBase * ct * gn, 0.35 + 0.65 * gr);\n" +
+          "    if (uCutLook > 0.5) {\n" +
+          "      float cutBand = 1.0 - smoothstep(0.0, 0.32, abs(vArchWPos.y - uCutY));\n" +
+          "      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.21, 0.28), cutBand * 0.55);\n" +
+          "    }\n" +
           "  }\n"
         : "  float gr, ct, gn;\n" +
           "  archStonePattern(vArchWPos.xz, vec2(1.85, 1.50), 0.5, gr, ct, gn);\n" +
           "  stoneGrout = gr;\n" +
-          "  diffuseColor.rgb = mix(diffuseColor.rgb * 0.76, diffuseColor.rgb * ct * gn, 0.42 + 0.58 * gr);\n") +
+          "  vec3 navCol = mix(diffuseColor.rgb * 0.76, diffuseColor.rgb * ct * gn, 0.42 + 0.58 * gr);\n" +
+          "  float navSlope = 1.0 - smoothstep(0.65, 0.93, vArchWNorm.y);\n" +
+          "  diffuseColor.rgb = mix(navCol, navCol * vec3(0.76, 0.72, 0.66), navSlope * 0.65);\n") +
       "}\n" +
       "diffuseColor.rgb *= mix(1.0, clamp(vArchAO, 0.58, 1.0), 0.62);\n" +
       "float floorDy = vArchWPos.y - uFocusFloorY;\n" +
-      "if (floorDy < -1.0) {\n" +
-      "  float dFade = clamp((-1.0 - floorDy) / 14.0, 0.0, 0.62);\n" +
-      "  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.12, 0.17), dFade);\n" +
+      "if (gl_FrontFacing && vArchWNorm.y > 0.35) {\n" +
+      "  if (floorDy > 0.2) {\n" +
+      "    float upT = clamp(floorDy / 10.0, 0.0, 1.0);\n" +
+      "    diffuseColor.rgb *= mix(vec3(1.0), vec3(1.24, 1.19, 1.09), upT * 0.65);\n" +
+      "  }\n" +
+      "  if (uQualityTier >= 0.5) {\n" +
+      "    float cPeriod = 2.0;\n" +
+      "    float cPhase = fract(vArchWPos.y / cPeriod);\n" +
+      "    float cDist = min(cPhase, 1.0 - cPhase) * cPeriod;\n" +
+      "    float cFw = max(fwidth(vArchWPos.y), 0.025);\n" +
+      "    float cLine = 1.0 - smoothstep(0.032, 0.032 + cFw * 1.35, cDist);\n" +
+      "    float slopeBoost = smoothstep(0.02, 0.28, clamp(1.0 - vArchWNorm.y, 0.0, 1.0));\n" +
+      "    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.44, cLine * (0.10 + 0.38 * slopeBoost));\n" +
+      "  }\n" +
+      "}\n" +
+      "if (floorDy < -0.6) {\n" +
+      "  float dimSpan = uManualBand > 0.5 ? 7.5 : 14.0;\n" +
+      "  float dimCap = uManualBand > 0.5 ? 0.76 : 0.62;\n" +
+      "  float dFade = clamp((-0.6 - floorDy) / dimSpan, 0.0, dimCap);\n" +
+      "  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.032, 0.040, 0.062), dFade);\n" +
       "}\n";
     const roughBlock =
       "#include <roughnessmap_fragment>\n" +
@@ -1499,10 +1612,10 @@ const clayM2Mat = new THREE.MeshStandardMaterial({
 });
 injectArchShader(clayM2Mat, true);
 const vmapEdgeWmoMat = new THREE.LineBasicMaterial({
-  color: 0x3a3630, transparent: true, opacity: 0.34, clippingPlanes: [vmapClip],
+  color: 0x1a202e, transparent: true, opacity: 0.40, clippingPlanes: [vmapClip],
 });
 const vmapEdgeM2Mat = new THREE.LineBasicMaterial({
-  color: 0x242c3a, transparent: true, opacity: 0.30, clippingPlanes: [vmapClip],
+  color: 0x1e2636, transparent: true, opacity: 0.34, clippingPlanes: [vmapClip],
 });
 const vmapFloorLight = new THREE.Color(0x6c7484);
 const vmapWallMid = new THREE.Color(0x2e3545);
@@ -1524,19 +1637,66 @@ function clearVmap() {
   state.vmapEdges = [];
   state.vmapEdgesBuilt = false;
   state.vmapKey = "";
+  state.vmapIsCave = false;
+  state.vmapElev = null;
+  archUniforms.uTerrainStyle.value = 0.0;
   zSnapCache.clear();
+}
+
+const caveCeilRay = new THREE.Raycaster();
+const caveCeilDir = new THREE.Vector3(0, 1, 0);
+const caveCeilOrigin = new THREE.Vector3();
+let nextCaveCeilProbe = 0;
+
+function activeCutHeight() {
+  if (state.walls === "solid") return 13;
+  if (state.walls === "floor") return 3.8;
+  if (state.vmapIsCave && !state.cutHeightManual) return state.caveCutHeight || 11.5;
+  return state.cutHeight;
+}
+
+function updateCaveCutHeight(now) {
+  if (!state.vmapIsCave || !state.vmapMeshes.length || now < nextCaveCeilProbe) return;
+  nextCaveCeilProbe = now + 1200;
+  const baseY = state.cutPlaneY || state.partyMedianY || 0;
+  const cx = state.focusSet ? state.focus.x : 0;
+  const cz = state.focusSet ? state.focus.z : 0;
+  let minCeilY = Infinity;
+  const probes = [[cx, cz], [cx + 8, cz], [cx - 8, cz], [cx, cz + 8], [cx, cz - 8]];
+  for (let pi = 0; pi < probes.length; pi++) {
+    caveCeilOrigin.set(probes[pi][0], baseY + 2.2, probes[pi][1]);
+    caveCeilRay.set(caveCeilOrigin, caveCeilDir);
+    caveCeilRay.far = 35;
+    const hits = caveCeilRay.intersectObjects(vmapGroup.children, true);
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      if (!h.object.isMesh || h.object.userData.kind === "m2") continue;
+      if (h.face) {
+        scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+        if (scratchFloorNorm.y > -0.35) continue;
+      }
+      if (h.point.y < minCeilY) minCeilY = h.point.y;
+      break;
+    }
+  }
+  const want = Number.isFinite(minCeilY)
+    ? Math.max(4.5, Math.min(11.5, (minCeilY - baseY) - 1.8))
+    : 11.5;
+  state.caveCutHeight = Math.round(want * 2) / 2;
+  if (!state.cutHeightManual) syncWallsUI();
 }
 
 function ensureVmapEdges() {
   if (state.vmapEdgesBuilt || !state.vmapMeshes.length) return;
   state.vmapEdgesBuilt = true;
+  const wmoThresh = state.vmapIsCave ? 46 : 36;
   for (const m of state.vmapMeshes) {
     const isM2 = m.userData.kind === "m2";
-    const eGeo = new THREE.EdgesGeometry(m.geometry, isM2 ? 42 : 38);
+    const eGeo = new THREE.EdgesGeometry(m.geometry, isM2 ? 42 : wmoThresh);
     const eLines = new THREE.LineSegments(eGeo, isM2 ? vmapEdgeM2Mat : vmapEdgeWmoMat);
     eLines.userData.kind = m.userData.kind;
     eLines.userData.vmapEdge = true;
-    eLines.renderOrder = 1;
+    eLines.renderOrder = 2;
     eLines.frustumCulled = true;
     vmapEdgeGroup.add(eLines);
     state.vmapEdges.push(eLines);
@@ -1547,7 +1707,13 @@ function buildVmapInstances(raw, key) {
   clearVmap();
   const dec = Core.decodeVmapAnswer(raw);
   if (!dec.instances.length) return;
+  const terrainInfo = Core.classifyVmapTerrain(dec);
+  state.vmapIsCave = !!terrainInfo.isCave;
+  archUniforms.uTerrainStyle.value = state.vmapIsCave ? 1.0 : 0.0;
+  state.vmapElev = Core.extractElevationInfo(dec, null);
+  nextCaveCeilProbe = 0;
   const tmpCol = new THREE.Color();
+  const floorCutNy = state.vmapIsCave ? 0.78 : 0.76;
   for (const inst of dec.instances) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(inst.positions, 3));
@@ -1561,7 +1727,7 @@ function buildVmapInstances(raw, key) {
       const ny = norm ? norm.getY(i) : 0;
       if (isM2) {
         tmpCol.copy(ny > 0.45 ? vmapM2Light : vmapM2Dark);
-      } else if (ny >= 0.65) {
+      } else if (ny >= floorCutNy) {
         tmpCol.copy(vmapFloorLight);
       } else if (ny <= -0.35) {
         tmpCol.copy(vmapCeilDark);
@@ -1590,10 +1756,12 @@ function buildVmapInstances(raw, key) {
   }
   state.vmapKey = key || "vmap";
   scheduleVmapAOBake(state.vmapKey);
+  refreshElevationInfo();
   if (!state.lookManual) {
     state.look = "model";
     if ($("look")) $("look").value = "model";
   }
+  syncWallsUI();
   applyLook();
 }
 
@@ -1621,8 +1789,8 @@ function applyLook() {
   scene.background.setHex(bg);
   if (scene.fog) {
     scene.fog.color.setHex(bg);
-    scene.fog.near = isBP ? 54 : (isModel ? 40 : 38);
-    scene.fog.far = isBP ? 148 : (isModel ? 112 : 106);
+    scene.fog.near = isBP ? 54 : (isModel ? (state.vmapIsCave ? 80 : 52) : 38);
+    scene.fog.far = isBP ? 148 : (isModel ? (state.vmapIsCave ? 230 : 150) : 106);
   }
   applyTileVisibility();
   updateArenaLook();
@@ -1640,14 +1808,19 @@ function applyTileVisibility() {
   const showFallback = !shell && state.terrain.size === 0 && !isModel;
   const wMode = state.walls;
 
-  const hasNavFloor = state.modelFloorMeshes.length > 0;
+  const hasNavFloor = state.modelFloorMeshes.length > 0 || state.navTiles.size > 0;
   vmapGroup.visible = isModel && wMode !== "floor";
-  const needEdges = isModel && (wMode === "ghost" || (!hasNavFloor && wMode !== "floor"));
+  // Always draw crisp step/ledge/wall-base crease outlines in Cut/Solid/Ghost so raised platforms & ledges read as height.
+  const needEdges = isModel && wMode !== "floor";
   if (needEdges) ensureVmapEdges();
   vmapEdgeGroup.visible = needEdges;
+  vmapEdgeWmoMat.opacity = wMode === "ghost" ? 0.48 : (state.vmapIsCave ? 0.30 : 0.40);
   modelFloorGroup.visible = isModel;
-  if ($("wallsDock")) $("wallsDock").hidden = !isModel;
-  else if ($("wallsBar")) $("wallsBar").hidden = !isModel;
+  const showDock = isModel || hasNavFloor;
+  if ($("wallsDock")) $("wallsDock").hidden = !showDock;
+  if ($("wallsBar")) $("wallsBar").hidden = !isModel;
+  if ($("cutHeightRow")) $("cutHeightRow").hidden = !isModel || state.walls !== "cut";
+  if ($("elevDock")) $("elevDock").hidden = !showDock;
 
   const isGhost = wMode === "ghost";
   const useClip = wMode === "cut" || wMode === "solid" || isGhost;
@@ -1682,12 +1855,21 @@ function applyTileVisibility() {
   bpGroup.visible = isBP && (showFallback || !!demoArenaGroup);
   bpGridPlane.visible = isBP;
   const showStone = !isBP && !isModel && showFallback;
-  for (const w of state.navWalls) w.visible = showStone;
+  const navClips = state.elevMode === "manual" ? [vmapClip] : [];
+  for (const w of state.navWalls) {
+    w.visible = showStone;
+    if (w.material && (w.material.clippingPlanes ? w.material.clippingPlanes.length : 0) !== navClips.length) {
+      w.material.clippingPlanes = navClips;
+      w.material.needsUpdate = true;
+    }
+  }
   for (const [key, mesh] of state.navTiles) {
     mesh.visible = overlay || (!isBP && !isModel && !shell && !state.terrain.has(key));
-    if (mesh.material.transparent !== overlay) {
+    const clipChanged = (mesh.material.clippingPlanes ? mesh.material.clippingPlanes.length : 0) !== navClips.length;
+    if (mesh.material.transparent !== overlay || clipChanged) {
       mesh.material.transparent = overlay;
       mesh.material.depthWrite = !overlay;
+      mesh.material.clippingPlanes = navClips;
       mesh.material.needsUpdate = true;
     }
     mesh.material.opacity = overlay ? (isModel ? 0.28 : 0.42) : 1;
@@ -2008,21 +2190,23 @@ function fadeOccluders(now) {
   if (!state.cutPlaneInit && sceneUnitsArr.length > 0) {
     state.cutPlaneY = state.partyMedianY;
     state.cutPlaneInit = true;
-    vmapClip.constant = state.cutPlaneY + state.cutHeight;
+    vmapClip.constant = state.cutPlaneY + activeCutHeight();
+    archUniforms.uCutY.value = vmapClip.constant;
     archUniforms.uFocusFloorY.value = state.cutPlaneY;
   }
 
   if (isBP) {
+    const bpBandY = state.elevMode === "manual" && Number.isFinite(state.elevY) ? state.elevY : py;
     bpGridPlane.position.x = Math.round(state.focus.x / 10) * 10;
     bpGridPlane.position.z = Math.round(state.focus.z / 10) * 10;
     if (state.scene) bpGridPlane.position.y = Math.min(state.scene.low - 0.65, state.focus.y - 4);
 
     for (const m of state.bpLevels) {
       const dd = Math.hypot(m.userData.cx - px, m.userData.cz - pz);
-      m.visible = Math.abs(m.userData.midY - py) <= 5.5 && dd <= 62;
+      m.visible = Math.abs(m.userData.midY - bpBandY) <= 5.5 && dd <= 62;
     }
     for (const w of state.bpWalls) {
-      const dh = Math.abs(w.userData.cy - py);
+      const dh = Math.abs(w.userData.cy - bpBandY);
       const dd = Math.hypot(w.userData.cx - px, w.userData.cz - pz);
       w.visible = dh <= 4.0 && dd <= 60;
     }
@@ -2299,6 +2483,105 @@ function buildMiniKit() {
   ], false);
   const beastLegGeo = bakePart(new THREE.CapsuleGeometry(0.075, 0.34, 3, 7), 0, -0.20, 0);
 
+  // Winged quadruped dragon miniature (facing +x, feet at y=0, canonical length ~3.8, wingspan ~3.8):
+  // muscular crouched thorax/haunches, S-curved neck + horned snout, dorsal spine crest, barbed tail,
+  // 4 clawed legs, and articulated outstretched bat-like veined wings (separate bone spars & dark webbed membranes).
+  const bakeLimb = (rTop, rBot, a, b, segs = 6) => {
+    const va = new THREE.Vector3(a[0], a[1], a[2]);
+    const vb = new THREE.Vector3(b[0], b[1], b[2]);
+    const dir = vb.clone().sub(va);
+    const len = Math.max(0.01, dir.length());
+    const mid = va.clone().add(vb).multiplyScalar(0.5);
+    const raw = new THREE.CylinderGeometry(rTop, rBot, len, segs);
+    const g = raw.index ? raw.toNonIndexed() : raw.clone();
+    if (g.attributes.uv) g.deleteAttribute("uv");
+    raw.dispose();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    TMP_MAT4.compose(mid, q, TMP_SCALE.set(1, 1, 1));
+    g.applyMatrix4(TMP_MAT4);
+    return g;
+  };
+  const bakeTriFan = (tris) => {
+    const pos = new Float32Array(tris.length * 9);
+    for (let i = 0; i < tris.length; i++) {
+      for (let k = 0; k < 3; k++) {
+        pos[i * 9 + k * 3] = tris[i][k][0];
+        pos[i * 9 + k * 3 + 1] = tris[i][k][1];
+        pos[i * 9 + k * 3 + 2] = tris[i][k][2];
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    return g;
+  };
+
+  const dragonBodyGeo = mergeGeometries([
+    bakePart(new THREE.CapsuleGeometry(0.36, 0.82, 5, 12), 0.04, 0.68, 0, 0, 0, Math.PI * 0.5, 1.0, 1.0, 0.94), // deep thorax
+    bakePart(new THREE.SphereGeometry(0.36, 10, 8), -0.46, 0.64, 0, 0, 0, 0, 1.15, 0.92, 0.98),                // haunches
+    bakePart(new THREE.SphereGeometry(0.35, 10, 8), 0.38, 0.78, 0, 0, 0, 0, 1.0, 0.94, 1.18),                  // shoulder ridge
+    bakeLimb(0.22, 0.30, [0.46, 0.78, 0], [0.80, 1.12, 0], 9),                                                 // lower neck
+    bakeLimb(0.18, 0.22, [0.76, 1.08, 0], [1.08, 1.38, 0], 9),                                                 // upper neck
+    bakePart(new THREE.BoxGeometry(0.42, 0.28, 0.34), 1.22, 1.40, 0, 0, 0, -0.08),                             // skull
+    bakePart(new THREE.ConeGeometry(0.18, 0.52, 6), 1.60, 1.38, 0, 0, 0, -Math.PI * 0.5, 0.85, 1.0, 1.08),     // snout
+    bakePart(new THREE.BoxGeometry(0.36, 0.10, 0.22), 1.42, 1.24, 0, 0, 0, -0.14),                             // lower jaw
+    bakeLimb(0.17, 0.27, [-0.62, 0.60, 0], [-1.18, 0.44, 0], 8),                                               // tail base
+    bakeLimb(0.10, 0.17, [-1.14, 0.45, 0], [-1.72, 0.28, 0], 8),                                               // tail mid
+    bakeLimb(0.03, 0.10, [-1.68, 0.29, 0], [-2.22, 0.20, 0], 7),                                               // tail tip
+  ], false);
+
+  const dragonAccentGeo = mergeGeometries([
+    // Swept-back twin curved dragon horns + brow spikes
+    bakeLimb(0.015, 0.068, [1.14, 1.52, -0.13], [0.74, 1.78, -0.28], 6),
+    bakeLimb(0.015, 0.068, [1.14, 1.52, 0.13], [0.74, 1.78, 0.28], 6),
+    bakeLimb(0.012, 0.042, [1.24, 1.48, -0.15], [1.04, 1.66, -0.24], 5),
+    bakeLimb(0.012, 0.042, [1.24, 1.48, 0.15], [1.04, 1.66, 0.24], 5),
+    // Dorsal spine ridge fins from neck to tail
+    bakePart(new THREE.ConeGeometry(0.055, 0.24, 4), 0.78, 1.28, 0, 0, 0, 0.42),
+    bakePart(new THREE.ConeGeometry(0.065, 0.28, 4), 0.46, 1.12, 0, 0, 0, 0.26),
+    bakePart(new THREE.ConeGeometry(0.065, 0.28, 4), 0.10, 1.08, 0, 0, 0, 0.22),
+    bakePart(new THREE.ConeGeometry(0.060, 0.26, 4), -0.26, 1.02, 0, 0, 0, 0.26),
+    bakePart(new THREE.ConeGeometry(0.052, 0.22, 4), -0.62, 0.86, 0, 0, 0, 0.34),
+    bakePart(new THREE.ConeGeometry(0.044, 0.18, 4), -1.04, 0.62, 0, 0, 0, 0.40),
+    // Barbed tail spade
+    bakePart(new THREE.OctahedronGeometry(0.15, 0), -2.26, 0.20, 0, 0, 0, 0, 1.45, 0.35, 1.20),
+  ], false);
+
+  const dragonLegGeo = mergeGeometries([
+    bakePart(new THREE.CapsuleGeometry(0.115, 0.24, 3, 7), 0, -0.18, 0),
+    bakePart(new THREE.CapsuleGeometry(0.088, 0.22, 3, 7), 0.04, -0.38, 0),
+    bakePart(new THREE.BoxGeometry(0.28, 0.11, 0.24), 0.10, -0.51, 0),
+  ], false);
+
+  const buildDragonWing = (side) => {
+    const pRoot = [0, 0, 0];
+    const pElbow = [0.22, 0.50, side * 0.72];
+    const pTip = [-0.28, 0.64, side * 1.72];
+    const pF1 = [-0.68, 0.32, side * 1.38];
+    const pF2 = [-0.90, 0.16, side * 0.92];
+    const pF3 = [-0.84, 0.05, side * 0.42];
+    const pBack = [-0.62, -0.14, side * 0.02];
+    const pThumb = [0.40, 0.62, side * 0.80];
+    const boneGeo = mergeGeometries([
+      bakeLimb(0.068, 0.092, pRoot, pElbow, 6),    // wing humerus
+      bakeLimb(0.036, 0.068, pElbow, pTip, 6),     // outer leading spar
+      bakeLimb(0.016, 0.048, pElbow, pThumb, 5),   // wing thumb claw
+      bakeLimb(0.022, 0.044, pElbow, pF1, 5),      // outer finger rib
+      bakeLimb(0.022, 0.044, pElbow, pF2, 5),      // mid finger rib
+      bakeLimb(0.020, 0.040, pElbow, pF3, 5),      // inner finger rib
+    ], false);
+    const memGeo = bakeTriFan([
+      [pElbow, pTip, pF1],
+      [pElbow, pF1, pF2],
+      [pElbow, pF2, pF3],
+      [pRoot, pElbow, pF3],
+      [pRoot, pF3, pBack],
+    ]);
+    return { boneGeo, memGeo };
+  };
+  const dragonWingL = buildDragonWing(-1);
+  const dragonWingR = buildDragonWing(1);
+
   // Hand-local weapons (mounted inside arm pivots at shoulder `(0, 1.32, ±0.35)` so arm swings carry weapon!)
   const wpnShieldLGeo = mergeGeometries([
     bakePart(new THREE.BoxGeometry(0.10, 0.68, 0.48), 0.26, -0.24, -0.14, 0, 0.32, 0),
@@ -2442,6 +2725,9 @@ function buildMiniKit() {
 
   miniKit = {
     baseGeo, legGeo, armGeo, torsoKits, elementalGeo, beastBodyGeo, catBodyGeo, beastLegGeo,
+    dragonBodyGeo, dragonAccentGeo, dragonLegGeo,
+    dragonWingBoneLGeo: dragonWingL.boneGeo, dragonWingMemLGeo: dragonWingL.memGeo,
+    dragonWingBoneRGeo: dragonWingR.boneGeo, dragonWingMemRGeo: dragonWingR.memGeo,
     totemPoleGeo, totemTopGeo, impGeo, impAccentGeo, voidwalkerGeo, voidwalkerAccentGeo,
     succubusGeo, succubusAccentGeo, felhunterGeo, felhunterAccentGeo, waterElemGeo, waterElemAccentGeo,
     treantGeo, treantAccentGeo, tombGeo,
@@ -2636,30 +2922,36 @@ function drawRingDecal(rec, m, now) {
   p.cast = cast; p.castProg = castProg; p.aggro = aggro; p.aggroPulse = aggroPulse; p.role = role; p.sel = sel; p.fol = fol; p.dead = !!m.dead; p.notch = notch; p.color = ringCol; p.boost = boost;
   p.glow.material.opacity = fol ? 0.34 : (sel ? 0.16 : 0);
 
-  const g = p.ctx, S = 256, c = 128, R = isTotem ? 88 : 100;
+  const g = p.ctx, S = 256, c = 128;
+  const isGiantRing = p.radius > 3.0;
+  const R = isTotem ? 88 : (isGiantRing ? 104 : 100);
   g.clearRect(0, 0, S, S);
   // Subtle tinted inner disc gives crisp figure-ground contrast without pitch-black holes
   if (!m.dead) {
     g.beginPath(); g.arc(c, c, R - 3, 0, Math.PI * 2);
-    g.fillStyle = isHostile ? "rgba(225, 29, 72, 0.16)" : (isTotem ? "rgba(12, 18, 30, 0.22)" : "rgba(10, 15, 28, 0.26)");
+    g.fillStyle = isHostile
+      ? (isGiantRing ? "rgba(225, 29, 72, 0.11)" : "rgba(225, 29, 72, 0.16)")
+      : (isTotem ? "rgba(12, 18, 30, 0.22)" : "rgba(10, 15, 28, 0.26)");
     g.fill();
   }
   // Crisp dark backing stroke so bright rings pop cleanly on any floor shade
   g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2);
-  g.strokeStyle = "rgba(7, 10, 18, 0.88)"; g.lineWidth = (isPet ? 11 : 17) + 4 * boost; g.stroke();
+  g.strokeStyle = "rgba(7, 10, 18, 0.88)"; g.lineWidth = (isGiantRing ? 12 : (isPet ? 11 : 17)) + (isGiantRing ? 2 : 4) * boost; g.stroke();
   // Base ring: class colour for party/pets; element colour for totems; crimson double + spiked ring for hostiles
   g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2);
-  g.strokeStyle = ringCol; g.lineWidth = (m.rank === "boss" ? 12 : (isPet ? 7 : 10)) + (isPet ? 2 : 3.5) * boost; g.stroke();
+  g.strokeStyle = ringCol; g.lineWidth = (isGiantRing ? 8 : (m.rank === "boss" ? 12 : (isPet ? 7 : 10))) + (isGiantRing ? 1.5 : (isPet ? 2 : 3.5)) * boost; g.stroke();
   if (isHostile && !m.dead) {
-    g.beginPath(); g.arc(c, c, R - 14, 0, Math.PI * 2);
-    g.strokeStyle = "#fb7185"; g.lineWidth = 4 + boost; g.stroke();
-    const spikes = m.rank === "boss" ? 8 : 4;
+    g.beginPath(); g.arc(c, c, R - (isGiantRing ? 10 : 14), 0, Math.PI * 2);
+    g.strokeStyle = "#fb7185"; g.lineWidth = (isGiantRing ? 3 : 4) + boost; g.stroke();
+    const spikes = isGiantRing ? 12 : (m.rank === "boss" ? 8 : 4);
+    const spLen = isGiantRing ? 12 : 14;
+    const spAng = isGiantRing ? 0.06 : 0.09;
     for (let si = 0; si < spikes; si++) {
       const a = (si / spikes) * Math.PI * 2;
       g.beginPath();
-      g.moveTo(c + Math.cos(a) * (R + 3), c + Math.sin(a) * (R + 3));
-      g.lineTo(c + Math.cos(a - 0.09) * (R + 14), c + Math.sin(a - 0.09) * (R + 14));
-      g.lineTo(c + Math.cos(a + 0.09) * (R + 14), c + Math.sin(a + 0.09) * (R + 14));
+      g.moveTo(c + Math.cos(a) * (R + 2), c + Math.sin(a) * (R + 2));
+      g.lineTo(c + Math.cos(a - spAng) * (R + spLen), c + Math.sin(a - spAng) * (R + spLen));
+      g.lineTo(c + Math.cos(a + spAng) * (R + spLen), c + Math.sin(a + spAng) * (R + spLen));
       g.closePath();
       g.fillStyle = "#f43f5e";
       g.fill();
@@ -3082,9 +3374,10 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
   if (np.key === key) return;
   np.key = key;
 
-  const g = np.ctx, W = 256, H = 78;
+  const g = np.ctx, W = np.canvas.width || 300, H = np.canvas.height || 82;
   g.clearRect(0, 0, W, H);
   const isBoss = m.rank === "boss";
+  const isElite = m.rank === "elite" || m.rank === "rare";
   const fam = getComputedStyle(document.body).fontFamily;
 
   if (isPet) {
@@ -3196,24 +3489,24 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
     return;
   }
 
-  // Hostile engaged boss/elite/add: crisp name + crimson HP bar + slim cast progress when casting.
-  const title = Core.cleanText(m.name, 24);
-  const namePx = isBoss ? (title.length > 18 ? 19 : 22) : 18;
+  // Hostile boss/elite/engaged add: crisp full name + crimson HP bar + slim cast progress when casting.
+  const title = Core.cleanText(m.name, 28);
+  const namePx = isBoss ? (title.length > 21 ? 18 : (title.length > 15 ? 21 : 24)) : (title.length > 22 ? 16 : 18);
   g.font = "700 " + namePx + "px " + fam;
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.lineWidth = 6;
   g.strokeStyle = "rgba(7, 10, 18, 0.96)";
-  g.strokeText(title, W / 2, 22);
-  g.fillStyle = isBoss ? "#ffe4e6" : "#fecaca";
-  g.fillText(title, W / 2, 22);
+  g.strokeText(title, W / 2, 23);
+  g.fillStyle = isBoss ? "#fde68a" : (isElite ? "#ffe4e6" : "#fecaca");
+  g.fillText(title, W / 2, 23);
 
-  const bx = 42, bw = W - 84, by = 38, bh = isBoss ? 10 : 7;
+  const bx = isBoss ? 36 : 48, bw = W - bx * 2, by = 41, bh = isBoss ? 10 : 7;
   g.fillStyle = "rgba(8, 11, 18, 0.92)";
   roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.fill();
-  g.strokeStyle = sel ? "#e6b450" : "rgba(255, 255, 255, 0.18)";
-  g.lineWidth = sel ? 2 : 1;
+  g.strokeStyle = sel ? "#e6b450" : (isBoss ? "rgba(232, 196, 106, 0.55)" : "rgba(255, 255, 255, 0.20)");
+  g.lineWidth = sel ? 2 : 1.2;
   roundRect(g, bx - 1, by - 1, bw + 2, bh + 2, 3);
   g.stroke();
   if (hpFrac > 0.005) {
@@ -3302,12 +3595,35 @@ function figureArchetypeSpec(m, kit) {
     };
   }
   const arch = Core.creatureArchetype(m);
+  if (m.kind === "hostile" && (arch === "dragon" || arch === "whelp")) {
+    return {
+      torso: kit.dragonBodyGeo,
+      accentGeo: kit.dragonAccentGeo,
+      accentColor: isBoss ? "#f59e0b" : "#fbbf24",
+      accentEmissive: 0.34,
+      wingMemColor: isBoss ? "#4a1020" : "#5e1628",
+      bodyColor: isBoss ? "#c41e3a" : "#d92b48",
+      type: "dragon",
+      isWhelp: arch === "whelp",
+      legs: true, left: null, right: null, hover: false,
+    };
+  }
   if (m.kind === "hostile" && arch === "quadruped") {
     return { torso: kit.beastBodyGeo, type: "quadruped", legs: true, left: null, right: null, hover: false };
   }
   if (m.kind === "hostile") {
     if (arch === "elemental") return { torso: kit.elementalGeo, type: "elemental", legs: false, left: null, right: null, hover: true };
     if (arch === "undead") return { torso: kit.torsoKits.undead, type: "undead", legs: true, left: null, right: { geo: kit.wpnAxeRGeo, mat: kit.propMats.steel }, hover: false };
+    if (arch === "giant") {
+      return {
+        torso: kit.torsoKits.warrior,
+        type: "giant",
+        legs: true,
+        left: isBoss ? { geo: kit.wpnShieldLGeo, mat: kit.propMats.steel } : null,
+        right: { geo: kit.wpnHammerRGeo, mat: kit.propMats.steel },
+        hover: false,
+      };
+    }
     return {
       torso: isBoss ? kit.torsoKits.warrior : kit.torsoKits.humanoid,
       type: "humanoid",
@@ -3386,12 +3702,14 @@ function makeMarker(m) {
   const ownU = isPet && m.owner ? state.unitsById.get(m.owner) : null;
   const kit = buildMiniKit();
   const spec = figureArchetypeSpec(m, kit);
+  const isDragon = spec.type === "dragon";
   const isBeast = spec.type === "quadruped";
-  const scale = spec.scale || (isTotem ? 0.80 : (isPet ? 0.62 : (isBoss ? 1.6 : (isElite ? 1.18 : 1.0))));
+  const scaleSpec = m.kind === "hostile" ? Core.creatureScaleSpec(m) : null;
+  const scale = spec.scale || (scaleSpec ? scaleSpec.scale : (isTotem ? 0.80 : (isPet ? 0.62 : (isBoss ? 1.6 : (isElite ? 1.18 : 1.0)))));
   // The ring is a ground decal in the marker group, not a child of the unit: it lies in the floor plane, which the
   // model does not share. The floor ray, the normal and the hidden test live on the ring record.
   const ring = makeRingDecal();
-  ring.radius = isTotem ? 0.56 : Core.ringRadius(1.15 * scale);
+  ring.radius = isTotem ? 0.56 : (scaleSpec ? scaleSpec.ringRadius : Core.ringRadius(1.15 * scale));
   markerGroup.add(ring.group);
   // Glowing cast disc unused (halo drawn cleanly inside drawRingDecal); keep optional hover-pulse ring for totems.
   const castDisc = new THREE.Mesh(
@@ -3421,7 +3739,7 @@ function makeMarker(m) {
   fig.scale.setScalar(scale);
 
   let baseDisc = null;
-  if (!isTotem) {
+  if (!isTotem && !isDragon) {
     const baseKey = isBoss ? "boss" : (m.kind === "hostile" ? "hostile" : (isParty ? (m.role_kind === "tank" || m.role_kind === "heal" ? m.role_kind : "dps") : "neutral"));
     baseDisc = new THREE.Mesh(kit.baseGeo, kit.baseMats[baseKey]);
     baseDisc.castShadow = true;
@@ -3468,8 +3786,40 @@ function makeMarker(m) {
     bodyPivot.add(accentMesh);
   }
 
-  let legL = null, legR = null, armL = null, armR = null, quadLegs = null;
-  if (spec.type === "quadruped") {
+  let legL = null, legR = null, armL = null, armR = null, quadLegs = null, wingL = null, wingR = null, wingMemMat = null;
+  if (isDragon) {
+    quadLegs = [];
+    const dCoords = [[0.40, 0.56, -0.32], [0.40, 0.56, 0.32], [-0.46, 0.56, -0.32], [-0.46, 0.56, 0.32]];
+    for (const [lx, ly, lz] of dCoords) {
+      const lp = new THREE.Group();
+      lp.position.set(lx, ly, lz);
+      const lm = new THREE.Mesh(kit.dragonLegGeo, bodyMat);
+      lm.castShadow = true; lm.receiveShadow = true;
+      lp.add(lm);
+      bodyPivot.add(lp);
+      quadLegs.push(lp);
+    }
+    wingMemMat = new THREE.MeshStandardMaterial({
+      color: spec.wingMemColor || "#4a1020",
+      emissive: spec.wingMemColor || "#4a1020",
+      emissiveIntensity: 0.28,
+      roughness: 0.62,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    wingL = new THREE.Group();
+    wingL.position.set(0.32, 0.88, -0.28);
+    const wbL = new THREE.Mesh(kit.dragonWingBoneLGeo, bodyMat); wbL.castShadow = true; wbL.receiveShadow = true;
+    const wmL = new THREE.Mesh(kit.dragonWingMemLGeo, wingMemMat); wmL.castShadow = true; wmL.receiveShadow = true;
+    wingL.add(wbL, wmL);
+    wingR = new THREE.Group();
+    wingR.position.set(0.32, 0.88, 0.28);
+    const wbR = new THREE.Mesh(kit.dragonWingBoneRGeo, bodyMat); wbR.castShadow = true; wbR.receiveShadow = true;
+    const wmR = new THREE.Mesh(kit.dragonWingMemRGeo, wingMemMat); wmR.castShadow = true; wmR.receiveShadow = true;
+    wingR.add(wbR, wmR);
+    bodyPivot.add(wingL, wingR);
+  } else if (spec.type === "quadruped") {
     quadLegs = [];
     const coords = [[0.34, 0.44, -0.20], [0.34, 0.44, 0.20], [-0.38, 0.44, -0.20], [-0.38, 0.44, 0.20]];
     for (const [lx, ly, lz] of coords) {
@@ -3540,7 +3890,11 @@ function makeMarker(m) {
 
   let crown = null;
   if (isBoss) {
-    crown = makeBossCrown(isBeast ? 1.28 : 1.72);
+    crown = makeBossCrown(isDragon ? 1.88 : (isBeast ? 1.28 : 1.72));
+    if (isDragon) {
+      crown.position.x = 1.05;
+      crown.scale.setScalar(0.68);
+    }
     if (crown.material) crown.material.fog = false;
     fig.add(crown);
   }
@@ -3554,7 +3908,7 @@ function makeMarker(m) {
 
   // World nameplate canvas per unit (party/pets/totems/hostile/boss; hidden for neutral)
   const npCanvas = document.createElement("canvas");
-  npCanvas.width = 256; npCanvas.height = 78;
+  npCanvas.width = 300; npCanvas.height = 82;
   const npTex = new THREE.CanvasTexture(npCanvas);
   npTex.colorSpace = THREE.SRGBColorSpace;
   const npMat = new THREE.SpriteMaterial({ map: npTex, transparent: true, depthTest: false, toneMapped: false });
@@ -3563,7 +3917,7 @@ function makeMarker(m) {
   plateSprite.visible = false;
   const plate = { sprite: plateSprite, canvas: npCanvas, ctx: npCanvas.getContext("2d"), tex: npTex, key: "" };
 
-  const unitTop = (isTotem ? 1.50 : (isBeast ? 1.40 : TOKEN.top)) * scale;
+  const unitTop = (isTotem ? 1.50 : (isDragon ? 1.82 : (isBeast ? 1.40 : TOKEN.top))) * scale;
   const label = new THREE.Sprite(labelMaterial(m.name, GOLD_LIGHT));
   label.material.toneMapped = false;
   label.scale.set(4.2, 0.63, 1);
@@ -3587,13 +3941,13 @@ function makeMarker(m) {
   const rec = {
     group, hudGroup, ring, castDisc, totemPulse, partyGlow, fig, bodyPivot, occGroup, baseDisc, body, bodyMat,
     accentMesh, accentMat, tomb, tombMat,
-    legL, legR, armL, armR, quadLegs, isHover: spec.hover,
+    legL, legR, armL, armR, quadLegs, wingL, wingR, wingMemMat, isWhelp: !!spec.isWhelp, isHover: spec.hover,
     occMesh, propMesh, crown, roleSprite, plate, icon, label, skull,
     scale, baseScale: scale, baseRadius: ring.radius, baseTop: unitTop, baseHeight: unitTop, visMult: 1,
     fallT: m.dead ? 1 : 0, smoothFacing: m.facing || 0, walkPhase: (Math.random() * Math.PI * 2), smoothSpeed: 0,
     phaseSeed: Math.random() * Math.PI * 2, bodyBase,
     floorRefValid: false, floorRefX: 0, floorRefZ: 0,
-    name: m.name, kind: m.kind, class: m.class, role_kind: m.role_kind, rank: m.rank || "", id: m.id, iconId: 0,
+    name: m.name, kind: m.kind, class: m.class, role_kind: m.role_kind, rank: m.rank || "", body_shape: m.body_shape || "", id: m.id, iconId: 0,
     top: unitTop, height: unitTop,
     vis: { x: 0, z: 0, top: unitTop },
     mini: null, mixer: null, actions: {}, clip: "", deadDone: false, prev: { x: m.x, y: m.y, z: m.z }, prevAt: 0,
@@ -3764,7 +4118,7 @@ function updateMarkers(units, dt) {
     const m = models[i];
     seenIds.add(m.id);
     let rec = markers.get(m.id);
-    if (!rec || rec.name !== m.name || rec.kind !== m.kind || rec.class !== m.class || rec.rank !== (m.rank || "") || rec.role_kind !== m.role_kind) {
+    if (!rec || rec.name !== m.name || rec.kind !== m.kind || rec.class !== m.class || rec.rank !== (m.rank || "") || rec.role_kind !== m.role_kind || rec.body_shape !== (m.body_shape || "")) {
       if (rec) removeMarker(m.id);
       rec = makeMarker(m);
     }
@@ -3836,6 +4190,13 @@ function updateMarkers(units, dt) {
           rec.quadLegs[1].rotation.z = -swing;
           rec.quadLegs[2].rotation.z = -swing * 0.9;
           rec.quadLegs[3].rotation.z = swing * 0.9;
+        }
+        if (rec.wingL && rec.wingR) {
+          const flap = rec.isWhelp
+            ? Math.sin(tSec * 6.5) * 0.24
+            : Math.sin(tSec * 1.8) * (0.08 + 0.14 * moveAmt);
+          rec.wingL.rotation.x = flap;
+          rec.wingR.rotation.x = -flap;
         }
       }
     }
@@ -3993,7 +4354,9 @@ function sizeOverheads() {
       const isPartyKind = !!(m && (m.kind === "agent" || m.kind === "party"));
       const isPetKind = !!(m && m.kind === "pet");
       const isTotemKind = !!(m && Core.isTotemUnit(m));
-      let showPlate = !!(state.showNames && m && !m.dead && m.kind !== "neutral" && (!rec.hidden || isPartyKind || isHoveredOrSel) && d < 95);
+      const isBossKind = !!(m && m.rank === "boss");
+      const maxPlateDist = isBossKind ? 140 : 95;
+      let showPlate = !!(state.showNames && m && !m.dead && m.kind !== "neutral" && (!rec.hidden || isPartyKind || isHoveredOrSel) && d < maxPlateDist);
       if (showPlate && isPetKind) {
         // Every pet / totem / summon / guardian gets a small world label (subject to declutter & far-zoom totem collapse).
         showPlate = isHoveredOrSel || d < 72;
@@ -4002,7 +4365,7 @@ function sizeOverheads() {
         showPlate = true;
       } else if (showPlate && m.kind === "hostile") {
         const engaged = Core.isHostileEngaged(m, sceneUnitsArr, state.unitsById, engPartyIds, engPartyTargets);
-        if (!isHoveredOrSel && !engaged) showPlate = false;
+        showPlate = Core.shouldShowHostilePlate(m, { engaged, hoveredOrSelected: isHoveredOrSel, dist: d });
       }
       if (!showPlate) {
         rec.plate.sprite.visible = false;
@@ -4010,14 +4373,14 @@ function sizeOverheads() {
         const isBoss = m.rank === "boss";
         const isParty = isPartyKind;
         const platePx = isBoss
-          ? Math.max(128, Math.min(172, 5.4 * ppy))
+          ? Math.max(150, Math.min(206, 6.4 * ppy))
           : (isParty
-            ? Math.max(82, Math.min(116, 3.4 * ppy))
+            ? Math.max(96, Math.min(134, 3.9 * ppy))
             : (isPetKind
-              ? Math.max(96, Math.min(134, 3.95 * ppy))
-              : Math.max(94, Math.min(130, 3.85 * ppy))));
+              ? Math.max(112, Math.min(154, 4.5 * ppy))
+              : Math.max(116, Math.min(162, 4.6 * ppy))));
         const plateW = platePx / ppy;
-        const plateH = plateW * (78 / 256);
+        const plateH = plateW * (82 / 300);
         const py = uiTop + (rec.roleSprite ? (roleW + 0.34) : (isBoss ? 0.68 : (isPetKind ? 0.24 : 0.32))) + plateH * 0.5;
         rec.plate.sprite.scale.set(plateW, plateH, 1);
         projVec.set(m.x + hx + (rec.sepX || 0), m.y + py, m.z + hz + (rec.sepZ || 0)).project(camera);
@@ -4045,7 +4408,7 @@ function sizeOverheads() {
           slot.hx = hx; slot.hz = hz; slot.py = py;
           slot.sx = sx; slot.sy = sy;
           slot.pw = platePx * 0.86;
-          slot.ph = platePx * (78 / 256) * 0.82;
+          slot.ph = platePx * (82 / 300) * 0.82;
           slot.ppy = ppy; slot.dist = d;
           npList.push(slot);
         }
@@ -4196,6 +4559,7 @@ function removeMarker(id) {
   rec.ring.shadow.geometry.dispose();
   rec.bodyMat.dispose();
   if (rec.accentMat) rec.accentMat.dispose();
+  if (rec.wingMemMat) rec.wingMemMat.dispose();
   if (rec.tombMat) rec.tombMat.dispose();
   if (rec.occMesh) rec.occMesh.material.dispose();
   rec.icon.material.dispose();
@@ -5773,8 +6137,8 @@ function updateCamera(dt) {
         camScratchFocus.set(frame.focus.x, frame.focus.y, frame.focus.z);
         state.frameHalfExtent = frame.halfExtent || 8.0;
         state.fightFloorY = Number.isFinite(frame.floorY) ? frame.floorY : state.partyMedianY;
-        const baseR = state.camPreset === "tactical" ? Math.max(20, Math.min(48, frame.radius * 1.18)) : Math.max(18, Math.min(42, frame.radius));
-        wantR = Math.max(12, Math.min(90, baseR * state.zoomMult));
+        const baseR = state.camPreset === "tactical" ? Math.max(20, Math.min(62, frame.radius * 1.18)) : Math.max(18, Math.min(56, frame.radius));
+        wantR = Math.max(12, Math.min(110, baseR * state.zoomMult));
         if (!state.focusSet) {
           state.focus.copy(camScratchFocus);
           cam.target.copy(camScratchFocus);
@@ -6332,6 +6696,101 @@ if ($("names")) {
   });
 }
 
+function refreshElevationInfo() {
+  const ve = state.vmapElev, ne = state.navElev;
+  let minY = Infinity, maxY = -Infinity;
+  const levels = [];
+  for (const src of [ve, ne]) {
+    if (!src) continue;
+    if (Number.isFinite(src.minY) && src.minY < minY) minY = src.minY;
+    if (Number.isFinite(src.maxY) && src.maxY > maxY) maxY = src.maxY;
+    if (Array.isArray(src.levels)) {
+      for (const lv of src.levels) {
+        if (!levels.some((e) => Math.abs(e.y - lv.y) < 3.0)) levels.push({ y: lv.y });
+      }
+    }
+  }
+  levels.sort((a, b) => a.y - b.y);
+  const merged = levels.map((lv, idx) => ({ index: idx, label: "L" + (idx + 1), y: lv.y, minY: lv.y - 1.75, maxY: lv.y + 1.75 }));
+  if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+    const base = Number.isFinite(state.cutPlaneY) ? state.cutPlaneY : 0;
+    minY = base - 10; maxY = base + 15;
+  }
+  state.elevInfo = { minY, maxY, levels: merged };
+  // Restore per-map manual height if saved, or gracefully fall back to Auto if saved height is outside this map's vertical range.
+  if (state.elevMode === "manual") {
+    if (state.map != null && !Number.isFinite(state.elevY)) {
+      const savedMapY = parseFloat(savedPref("fa-dash3d-elev-map-" + state.map, ""));
+      if (Number.isFinite(savedMapY)) state.elevY = savedMapY;
+    }
+    if (!Number.isFinite(state.elevY) || state.elevY < minY - 8 || state.elevY > maxY + 10) {
+      state.elevMode = "auto";
+      state.elevY = NaN;
+      archUniforms.uManualBand.value = 0.0;
+    }
+  }
+  const sl = $("elevSlider");
+  if (sl) {
+    sl.min = String(Math.floor(minY - 2));
+    sl.max = String(Math.ceil(maxY + 4));
+  }
+  syncElevationUI();
+}
+
+function persistElevation() {
+  try {
+    localStorage.setItem("fa-dash3d-elev-mode", state.elevMode);
+    if (state.elevMode === "manual" && Number.isFinite(state.elevY)) {
+      localStorage.setItem("fa-dash3d-elev-y", String(state.elevY));
+      if (state.map != null) localStorage.setItem("fa-dash3d-elev-map-" + state.map, String(state.elevY));
+    }
+  } catch (_) { /* ignore */ }
+}
+
+function syncElevationUI() {
+  const autoBtn = $("elevAutoBtn");
+  if (autoBtn) autoBtn.classList.toggle("is-active", state.elevMode === "auto");
+  const curY = state.elevMode === "manual" && Number.isFinite(state.elevY) ? state.elevY : state.cutPlaneY;
+  const lbl = Core.formatElevationLabel(state.elevMode, curY, state.elevInfo ? state.elevInfo.levels : []);
+  if (lbl !== state.lastElevText) {
+    state.lastElevText = lbl;
+    if ($("elevVal")) $("elevVal").textContent = lbl;
+    const sl = $("elevSlider");
+    if (sl && Number.isFinite(curY)) {
+      const lo = parseFloat(sl.min), hi = parseFloat(sl.max);
+      if (Number.isFinite(lo) && curY < lo) sl.min = String(Math.floor(curY - 2));
+      if (Number.isFinite(hi) && curY > hi) sl.max = String(Math.ceil(curY + 4));
+      sl.value = String(Math.round(curY * 2) / 2);
+    }
+  }
+}
+
+function setElevationAuto() {
+  state.elevMode = "auto";
+  state.elevY = NaN;
+  archUniforms.uManualBand.value = 0.0;
+  persistElevation();
+  applyTileVisibility();
+  syncElevationUI();
+}
+
+function setElevationManual(val) {
+  const y = Math.round((+val || 0) * 2) / 2;
+  if (!Number.isFinite(y)) return;
+  state.elevMode = "manual";
+  state.elevY = y;
+  archUniforms.uManualBand.value = 1.0;
+  persistElevation();
+  applyTileVisibility();
+  syncElevationUI();
+}
+
+function stepElevationBy(dir) {
+  const curY = state.elevMode === "manual" && Number.isFinite(state.elevY) ? state.elevY : state.cutPlaneY;
+  const nextY = Core.stepElevation(curY, state.elevInfo, dir, 4.0);
+  setElevationManual(nextY);
+}
+
 function syncWallsUI() {
   const box = $("wallsBar");
   if (box) {
@@ -6339,9 +6798,12 @@ function syncWallsUI() {
       btn.classList.toggle("is-active", btn.getAttribute("data-walls") === state.walls);
     }
   }
-  if ($("cutHeightRow")) $("cutHeightRow").hidden = state.walls !== "cut";
-  if ($("cutHeight")) $("cutHeight").value = String(state.cutHeight);
-  if ($("cutHeightVal")) $("cutHeightVal").textContent = state.cutHeight + " yd";
+  const shownCut = (state.vmapIsCave && !state.cutHeightManual) ? (state.caveCutHeight || 11.5) : state.cutHeight;
+  const isModel = state.look === "model" && state.vmapMeshes.length > 0;
+  if ($("cutHeightRow")) $("cutHeightRow").hidden = !isModel || state.walls !== "cut";
+  if ($("cutHeight")) $("cutHeight").value = String(shownCut);
+  if ($("cutHeightVal")) $("cutHeightVal").textContent = shownCut + " yd";
+  syncElevationUI();
 }
 
 function setWallsMode(mode) {
@@ -6355,8 +6817,10 @@ function setWallsMode(mode) {
 function setCutHeight(val) {
   const h = Math.max(2, Math.min(15, +val || 6));
   state.cutHeight = h;
+  state.cutHeightManual = true;
   try { localStorage.setItem("fa-dash3d-cutheight", String(h)); } catch (_) { /* ignore */ }
-  vmapClip.constant = state.cutPlaneY + (state.walls === "solid" ? 13 : (state.walls === "floor" ? 3.8 : state.cutHeight));
+  vmapClip.constant = state.cutPlaneY + activeCutHeight();
+  archUniforms.uCutY.value = vmapClip.constant;
   syncWallsUI();
 }
 
@@ -6369,6 +6833,10 @@ if ($("wallsBar")) {
 if ($("cutHeight")) {
   $("cutHeight").addEventListener("input", (e) => setCutHeight(e.target.value));
 }
+if ($("elevAutoBtn")) $("elevAutoBtn").addEventListener("click", () => setElevationAuto());
+if ($("elevUpBtn")) $("elevUpBtn").addEventListener("click", () => stepElevationBy(1));
+if ($("elevDownBtn")) $("elevDownBtn").addEventListener("click", () => stepElevationBy(-1));
+if ($("elevSlider")) $("elevSlider").addEventListener("input", (e) => setElevationManual(e.target.value));
 syncWallsUI();
 
 function setStatus(text, bad) {
@@ -6595,17 +7063,21 @@ function tick() {
     updateStatusPill();
   }
   placeCamera(dt);
-  // Smoothly lerp cut-away plane & depth fog to followed unit's floor Y (when following 1 unit) or framed Fight floor Y.
+  // Smoothly lerp cut-away plane & depth fog to manual elevation band or Auto (followed unit / Fight floor Y).
   const fUnit = followedUnit();
-  const targetFloorY = fUnit ? fUnit.y : (Number.isFinite(state.fightFloorY) ? state.fightFloorY : state.partyMedianY);
-  if ((!state.cutPlaneInit || Math.abs(targetFloorY - state.cutPlaneY) > 15) && (fUnit || sceneUnitsArr.length > 0)) {
+  const autoFloorY = fUnit ? fUnit.y : (Number.isFinite(state.fightFloorY) ? state.fightFloorY : state.partyMedianY);
+  const targetFloorY = (state.elevMode === "manual" && Number.isFinite(state.elevY)) ? state.elevY : autoFloorY;
+  if ((!state.cutPlaneInit || Math.abs(targetFloorY - state.cutPlaneY) > 15) && (state.elevMode === "manual" || fUnit || sceneUnitsArr.length > 0)) {
     state.cutPlaneY = targetFloorY;
     state.cutPlaneInit = true;
   } else {
     state.cutPlaneY += (targetFloorY - state.cutPlaneY) * Math.min(1, dt * 7);
   }
-  vmapClip.constant = state.cutPlaneY + (state.walls === "solid" ? 13 : (state.walls === "floor" ? 3.8 : state.cutHeight));
+  updateCaveCutHeight(now);
+  vmapClip.constant = state.cutPlaneY + activeCutHeight();
+  archUniforms.uCutY.value = vmapClip.constant;
   archUniforms.uFocusFloorY.value = state.cutPlaneY;
+  syncElevationUI();
   sizeOverheads();
   updateRings(now);
   updateOwnerTethers();

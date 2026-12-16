@@ -201,12 +201,30 @@
     return (units || []).filter(Boolean).map((u) => {
       const p = worldPos(+u.x || 0, +u.y || 0, +u.z || 0);
       const a = +u.facing || 0;
+      const bodyShape = typeof u.shape === "string"
+        ? cleanText(u.shape, 24).toLowerCase()
+        : (u.body_shape
+          ? cleanText(u.body_shape, 24).toLowerCase()
+          : (u.shape && typeof u.shape === "object" && typeof u.shape.body === "string"
+            ? cleanText(u.shape.body, 24).toLowerCase()
+            : ""));
+      const rawReach = u.combat_reach != null ? u.combat_reach : (u.reach != null ? u.reach : (u.shape && typeof u.shape === "object" ? u.shape.combat_reach : null));
+      const rawBound = u.bounding_radius != null ? u.bounding_radius
+        : (u.radius != null ? u.radius
+          : (u.footprint != null ? u.footprint
+            : (u.shape && typeof u.shape === "object" ? (u.shape.bounding_radius != null ? u.shape.bounding_radius : u.shape.footprint) : null)));
+      const rawScale = u.scale != null ? u.scale : (u.size != null ? u.size : (u.shape && typeof u.shape === "object" ? u.shape.scale : null));
       return {
         id: String(u.id || ""), name: u.name || "?", kind: KINDS[u.kind] ? u.kind : "neutral", color: KINDS[u.kind] || KINDS.neutral,
         class: u.class || "", token: tokenColor(u.kind, u.class), role: u.role || "",
         role_kind: (u.kind === "agent" && !cleanText(u.role || "", 16)) ? "" : roleKind(u.role, u.class), rank: cleanText(u.rank || "", 16).toLowerCase(),
         owner: u.owner ? String(u.owner) : "",
         summon: cleanText(u.summon || (u.kind === "pet" ? "pet" : ""), 16).toLowerCase(),
+        body_shape: bodyShape,
+        creature_type: cleanText(u.creature_type || u.type || "", 24).toLowerCase(),
+        combat_reach: numberOrNull(rawReach),
+        bounding_radius: numberOrNull(rawBound),
+        unit_scale: numberOrNull(rawScale),
         x: p.x, y: p.y, z: p.z, hp: +u.hp || 0, max_hp: +u.max_hp || 0, power: +u.power || 0, max_power: +u.max_power || 0,
         power_type: u.power_type || "",
         target: u.target ? String(u.target) : "", cast: castModel(u.cast_info, u.cast), action: u.action || "", dead: !!u.dead,
@@ -289,6 +307,11 @@
         target: u.target, cast: u.cast || o.cast,
         cast_info: castInfo, action: u.action || o.action,
         auras: auras || [], shape: u.shape || o.shape || null,
+        body_shape: u.body_shape || o.body_shape || "",
+        creature_type: u.creature_type || o.creature_type || "",
+        combat_reach: u.combat_reach != null ? u.combat_reach : (o.combat_reach != null ? o.combat_reach : null),
+        bounding_radius: u.bounding_radius != null ? u.bounding_radius : (o.bounding_radius != null ? o.bounding_radius : null),
+        scale: u.scale != null ? u.scale : (o.scale != null ? o.scale : null),
         dps: u.dps != null ? u.dps : (o.dps || 0), hps: u.hps != null ? u.hps : (o.hps || 0),
         z_approx: !!(u.z_approx != null ? u.z_approx : o.z_approx),
         display_id: u.display_id || o.display_id || 0, race: u.race || o.race || 0, gender: u.gender || o.gender || 0,
@@ -795,9 +818,12 @@
     });
     const framed = (sameWingParty.length ? sameWingParty : coreParty).slice();
 
+    let anyEngaged = false;
+    let oocBossFramed = false;
     if (mode === "fight") {
       const boss = pickBoss(list);
       const bossEng = !!(boss && !boss.dead && isHostileEngaged(boss, list, byId, partyIds, partyTargets));
+      const framedIds = new Set(framed.map((u) => String(u.id)));
       for (const u of list) {
         if (!u || u.kind !== "hostile" || u.dead) continue;
         const o = off(u);
@@ -805,8 +831,37 @@
         const d = Math.hypot(ux - px, uz - pz);
         const dy = Math.abs((+u.y || 0) - partyMedY);
         const eng = isHostileEngaged(u, list, byId, partyIds, partyTargets);
+        if (eng) anyEngaged = true;
         const keepBoss = bossEng && boss && String(u.id) === String(boss.id) && d <= 42 && dy <= 10;
-        if (keepBoss || (eng && d <= 28 && dy <= 8) || (d <= 16 && dy <= 6)) framed.push(u);
+        if (keepBoss || (eng && d <= 28 && dy <= 8) || (d <= 16 && dy <= 6)) {
+          if (!framedIds.has(String(u.id))) { framed.push(u); framedIds.add(String(u.id)); }
+        }
+      }
+      // Out of combat: frame the party plus the nearest living boss (else elite) within ~60 yd on the same floor
+      // so solo/idle views show the boss/encounter ahead instead of hugging the single party unit.
+      if (!anyEngaged) {
+        let bestBoss = null, bestBossD = Infinity;
+        let bestElite = null, bestEliteD = Infinity;
+        for (const u of list) {
+          if (!u || u.kind !== "hostile" || u.dead) continue;
+          const rk = String(u.rank || "").toLowerCase();
+          if (rk !== "boss" && rk !== "elite") continue;
+          const o = off(u);
+          const ux = (+u.x || 0) + (o ? o.x : 0), uz = (+u.z || 0) + (o ? o.z : 0);
+          const d = Math.hypot(ux - px, uz - pz);
+          const dy = Math.abs((+u.y || 0) - partyMedY);
+          if (d > 60 || dy > 14) continue;
+          if (rk === "boss" && d < bestBossD) { bestBossD = d; bestBoss = u; }
+          else if (rk === "elite" && d < bestEliteD) { bestEliteD = d; bestElite = u; }
+        }
+        const anchorEnemy = bestBoss || bestElite;
+        if (anchorEnemy) {
+          oocBossFramed = true;
+          if (!framedIds.has(String(anchorEnemy.id))) {
+            framed.push(anchorEnemy);
+            framedIds.add(String(anchorEnemy.id));
+          }
+        }
       }
     }
 
@@ -815,9 +870,14 @@
     for (const u of framed) {
       const o = off(u);
       const ux = (+u.x || 0) + (o ? o.x : 0), uy = (+u.y || 0), uz = (+u.z || 0) + (o ? o.z : 0);
-      if (ux < minX) minX = ux; if (ux > maxX) maxX = ux;
-      if (uy < minY) minY = uy; if (uy > maxY) maxY = uy;
-      if (uz < minZ) minZ = uz; if (uz > maxZ) maxZ = uz;
+      const spec = u.kind === "hostile" ? creatureScaleSpec(u) : null;
+      const pad = spec && spec.isGiant ? Math.max(2.0, spec.ringRadius + 1.5) : 0;
+      if (ux - pad < minX) minX = ux - pad;
+      if (ux + pad > maxX) maxX = ux + pad;
+      if (uy < minY) minY = uy;
+      if (uy > maxY) maxY = uy;
+      if (uz - pad < minZ) minZ = uz - pad;
+      if (uz + pad > maxZ) maxZ = uz + pad;
       framedYs.push(uy);
     }
     framedYs.sort((a, b) => a - b);
@@ -831,7 +891,8 @@
     const halfY = (maxY - minY) * 0.5 + 1.2;
     const halfExtent = Math.max(5.5, halfX, halfZ);
     const maxReach = Math.max(halfX, halfZ, halfY);
-    const radius = Math.max(18, Math.min(40, maxReach * 1.48 + 4));
+    const maxRadius = oocBossFramed ? 56 : 40;
+    const radius = Math.max(18, Math.min(maxRadius, maxReach * 1.48 + 4));
     return {
       focus: { x: cx, y: cy, z: cz },
       radius,
@@ -848,14 +909,325 @@
     return /\b(worg|wolf|wolves|hound|dog|bat|spider|bear|rat|boar|cat|tiger|lion|panther|scorpid|crab|crocolisk|raptor|hyena|crawler|stag)\b/i.test(String(name || ""));
   }
 
+  const DRAGON_BOSS_RE = /\b(onyxia|nefarian|vaelastrasz|chromaggus|broodlord|ebonroc|firemaw|flamegor|azuregos|emeriss|lethon|taerar|ysondre|eranikus|morphaz|hazzas|dreamscythe|weaver|sapphiron|sindragosa|malygos|sartharion|halion|kalecgos|felmyst|nightbane|netherspite|razorgore|gyth|drakkisath)\b/i;
+  const DRAGON_WORD_RE = /\b(dragon|drake|wyrm|wyrmkin|drakonid|dragonspawn|proto-?drake)\b/i;
+  const WHELP_WORD_RE = /\bwhelp(ling)?s?\b/i;
+  const GIANT_BOSS_TABLE = [
+    // Raid dragons: real footprint ~10-15 yd across (ringRadius ~5.6-6.8 yd)
+    { re: /\b(onyxia|nefarian|vaelastrasz|chromaggus|sapphiron|sindragosa|malygos|sartharion|halion|azuregos|emeriss|lethon|taerar|ysondre)\b/i, archetype: "dragon", scale: 4.6, ringRadius: 6.2 },
+    { re: /\b(ebonroc|firemaw|flamegor|eranikus|nightbane|netherspite|felmyst|kalecgos|razorgore|gyth|drakkisath|morphaz|hazzas|dreamscythe|weaver)\b/i, archetype: "dragon", scale: 3.2, ringRadius: 4.4 },
+    { re: /\bbroodlord\b/i, archetype: "dragon", scale: 2.8, ringRadius: 3.6 },
+    // Colossal elementals & eldritch raid titans
+    { re: /\b(ragnaros|supremus|ouro|c'?thun)\b/i, archetype: "elemental", scale: 4.8, ringRadius: 6.2 },
+    // Giant raid bosses (Molten Core, Naxx, AQ, TBC)
+    { re: /\b(baron\s+geddon|geddon|garr)\b/i, archetype: "elemental", scale: 3.4, ringRadius: 4.2 },
+    { re: /\b(gehennas|lucifron|shazzrah|sulfuron|majordomo|golemagg|gruul|magtheridon|patchwerk|thaddius|grobbulus|ossirian)\b/i, archetype: "giant", scale: 3.4, ringRadius: 4.2 },
+    { re: /\b(magmadar|gluth|maexxna|anub'?rekhan|princess\s+huhuran|huhuran|kurinnaxx|ayamiss|buru)\b/i, archetype: "quadruped", scale: 3.4, ringRadius: 4.4 },
+    // Non-boss giants / core hounds / molten destroyers
+    { re: /\b(molten\s+giant|mountain\s+giant|sea\s+giant|stone\s+giant|flesh\s+giant|flesh\s+golem|anubisath|obsidian\s+eradicator)\b/i, archetype: "giant", scale: 2.5, ringRadius: 2.9 },
+    { re: /\b(molten\s+destroyer|lava\s+surger|lava\s+annihilator|lava\s+elemental|firesworn)\b/i, archetype: "elemental", scale: 2.4, ringRadius: 2.8 },
+    { re: /\b(core\s+hound|ancient\s+core\s+hound)\b/i, archetype: "quadruped", scale: 2.3, ringRadius: 2.7 },
+  ];
+
   function creatureArchetype(unit) {
     if (!unit) return "humanoid";
     const nm = String(unit.name || "");
+    const bs = cleanText(typeof unit.shape === "string" ? unit.shape : (unit.body_shape || ""), 24).toLowerCase();
+    if (bs === "whelp") return "whelp";
+    if (bs === "dragon" || bs === "drake" || bs === "wyrm" || bs === "dragonkin") return "dragon";
+    if (bs === "giant" || bs === "colossus" || bs === "golem") return "giant";
+    if (bs === "elemental") return "elemental";
+    if (bs === "beast" || bs === "quadruped") return "quadruped";
+    if (bs === "undead") return "undead";
+    if (bs === "humanoid") return "humanoid";
+
     const ct = String(unit.creature_type || unit.type || "").toLowerCase();
+    const isTrigger = /\btrigger\b/i.test(nm);
+    if (!isTrigger) {
+      if (WHELP_WORD_RE.test(nm)) return "whelp";
+      if (ct === "dragonkin" || ct === "dragon" || DRAGON_BOSS_RE.test(nm) || DRAGON_WORD_RE.test(nm)) return "dragon";
+      for (let i = 0; i < GIANT_BOSS_TABLE.length; i++) {
+        if (GIANT_BOSS_TABLE[i].re.test(nm)) return GIANT_BOSS_TABLE[i].archetype;
+      }
+      if (ct === "giant" || /\b(giant|colossus|golem|behemoth|titan|ettin)\b/i.test(nm)) return "giant";
+    }
     if (ct === "beast" || isBeastName(nm)) return "quadruped";
     if (ct === "undead" || /\b(ghoul|skeleton|skeletal|zombie|wraith|banshee|lich|shade|geist|risen|boneless|haunt|specter|spectre|death|reanimated|plague|bone|tormented|wailing|slavering|arugal|silverlaine)\b/i.test(nm)) return "undead";
-    if (ct === "elemental" || /\b(elemental|voidwalker|infernal|wisp|flame|ember|frost|water|earth|air|storm|tempest|spark|slime|ooze|mutanus|devourer)\b/i.test(nm)) return "elemental";
+    if (ct === "elemental" || /\b(ragnaros|geddon|garr|elemental|voidwalker|infernal|wisp|flame|ember|frost|water|earth|air|storm|tempest|spark|slime|ooze|mutanus|devourer)\b/i.test(nm)) return "elemental";
     return "humanoid";
+  }
+
+  // Real-footprint scale & ring radius for creatures/bosses: prefers frame combat_reach / bounding_radius / scale
+  // when supplied, else iconic giant/dragon table, while keeping humanoid bosses at the standard 1.6x look.
+  function creatureScaleSpec(unit) {
+    const isBoss = !!(unit && String(unit.rank || "").toLowerCase() === "boss");
+    const isElite = !!(unit && String(unit.rank || "").toLowerCase() === "elite");
+    const arch = creatureArchetype(unit);
+    const nm = String((unit && unit.name) || "");
+    const isTrigger = /\btrigger\b/i.test(nm);
+
+    let scale = isBoss ? 1.6 : (isElite ? 1.18 : 1.0);
+    let rRad = ringRadius(1.15 * scale);
+    let isGiant = false;
+
+    if (arch === "whelp") {
+      scale = 0.62;
+      rRad = 0.65;
+    } else if (!isTrigger) {
+      let matched = null;
+      for (let i = 0; i < GIANT_BOSS_TABLE.length; i++) {
+        if (GIANT_BOSS_TABLE[i].re.test(nm)) { matched = GIANT_BOSS_TABLE[i]; break; }
+      }
+      if (matched) {
+        scale = matched.scale;
+        rRad = matched.ringRadius;
+        isGiant = rRad >= 2.2;
+      } else if (arch === "dragon") {
+        scale = isBoss ? 3.8 : (isElite ? 1.95 : 1.45);
+        rRad = isBoss ? 5.2 : (isElite ? 2.5 : 1.8);
+        isGiant = rRad >= 2.2;
+      } else if (arch === "giant") {
+        scale = isBoss ? 3.2 : (isElite ? 2.2 : 1.75);
+        rRad = isBoss ? 4.0 : (isElite ? 2.6 : 2.0);
+        isGiant = rRad >= 2.2;
+      }
+    }
+
+    // Frame-supplied footprint overrides (bounding_radius / combat_reach / explicit unit_scale).
+    const br = unit ? numberOrNull(unit.bounding_radius != null ? unit.bounding_radius : unit.radius) : null;
+    const cr = unit ? numberOrNull(unit.combat_reach != null ? unit.combat_reach : unit.reach) : null;
+    const us = unit ? numberOrNull(unit.unit_scale != null ? unit.unit_scale : unit.scale) : null;
+    if (br != null && br > 1.5 && !isTrigger) {
+      rRad = Math.max(1.2, Math.min(9.5, br));
+      const baseScale = arch === "dragon" ? rRad * 0.74 : rRad * 0.80;
+      scale = Math.max(1.4, Math.min(6.0, baseScale));
+      isGiant = rRad >= 2.2;
+    } else if (cr != null && cr > 3.5 && !isTrigger) {
+      rRad = Math.max(1.4, Math.min(9.0, cr * 0.55));
+      const baseScale = arch === "dragon" ? rRad * 0.74 : rRad * 0.80;
+      scale = Math.max(1.4, Math.min(6.0, baseScale));
+      isGiant = rRad >= 2.2;
+    } else if (us != null && us > 1.6 && !isTrigger) {
+      scale = Math.max(1.2, Math.min(6.0, us));
+      rRad = Math.max(rRad, Math.min(9.0, scale * 1.25));
+      isGiant = rRad >= 2.2;
+    }
+
+    return {
+      archetype: arch,
+      scale,
+      ringRadius: rRad,
+      isGiant,
+      isDragon: arch === "dragon" || arch === "whelp",
+      isWhelp: arch === "whelp",
+    };
+  }
+
+  // Hostile world-label visibility rule: bosses and elites/rares always get a world label (decluttered by
+  // planWorldLabels), while normal trash only shows on hover/selection or when engaged.
+  function shouldShowHostilePlate(unit, opts) {
+    if (!unit || unit.kind !== "hostile" || unit.dead) return false;
+    opts = opts || {};
+    const dist = opts.dist != null ? +opts.dist : 0;
+    const rk = String(unit.rank || "").toLowerCase();
+    const isBoss = rk === "boss";
+    const isElite = rk === "elite" || rk === "rare";
+    const maxDist = isBoss ? 140 : 95;
+    if (dist >= maxDist) return false;
+    if (opts.hoveredOrSelected || opts.engaged) return true;
+    return isBoss || isElite;
+  }
+
+  // Classify decoded vmap WMO geometry as natural "cave" vs architectural "masonry" from surface normal distribution:
+  // caves have predominantly organic tilted/sloped surfaces with isotropic wall azimuths, whereas masonry dungeons
+  // have flat floors/ceilings, plumb walls, and strong 90-degree wall-axis clustering.
+  function classifyVmapTerrain(dec) {
+    const insts = dec && Array.isArray(dec.instances) ? dec.instances : [];
+    let total = 0, flatFloor = 0, tiltedFloor = 0, flatCeil = 0, otherCeil = 0, plumbWall = 0, angledWall = 0, slope = 0;
+    let wallAzTotal = 0;
+    const azBins = new Uint32Array(36);
+    const HALF_PI = Math.PI * 0.5;
+    for (let ii = 0; ii < insts.length; ii++) {
+      const inst = insts[ii];
+      if (!inst || inst.kind !== "wmo" || !inst.positions || !inst.indices) continue;
+      const pos = inst.positions, idx = inst.indices;
+      const triCount = Math.floor(idx.length / 3);
+      const step = Math.max(1, Math.floor(triCount / 12000));
+      for (let t = 0; t < triCount; t += step) {
+        const i0 = idx[t * 3] * 3, i1 = idx[t * 3 + 1] * 3, i2 = idx[t * 3 + 2] * 3;
+        const ux = pos[i1] - pos[i0], uy = pos[i1 + 1] - pos[i0 + 1], uz = pos[i1 + 2] - pos[i0 + 2];
+        const vx = pos[i2] - pos[i0], vy = pos[i2 + 1] - pos[i0 + 1], vz = pos[i2 + 2] - pos[i0 + 2];
+        const nx = uy * vz - uz * vy;
+        const ny = uz * vx - ux * vz;
+        const nz = ux * vy - uy * vx;
+        const l = Math.hypot(nx, ny, nz);
+        if (l < 1e-6) continue;
+        const nny = ny / l;
+        const absNy = Math.abs(nny);
+        total++;
+        if (nny >= 0.985) flatFloor++;
+        else if (nny >= 0.65) tiltedFloor++;
+        else if (nny <= -0.985) flatCeil++;
+        else if (nny <= -0.65) otherCeil++;
+        else if (absNy < 0.05) plumbWall++;
+        else if (absNy < 0.25) angledWall++;
+        else slope++;
+        if (absNy < 0.65) {
+          let ang = Math.atan2(nz / l, nx / l) % HALF_PI;
+          if (ang < 0) ang += HALF_PI;
+          const b = Math.min(35, Math.floor((ang / HALF_PI) * 36));
+          azBins[b]++;
+          wallAzTotal++;
+        }
+      }
+    }
+    if (total < 40) {
+      return { style: "masonry", isCave: false, organicRatio: 0, plumbWallRatio: 0, azTop3: 0, sampled: total };
+    }
+    let m1 = 0, m2 = 0, m3 = 0;
+    for (let b = 0; b < 36; b++) {
+      const v = azBins[b];
+      if (v >= m1) { m3 = m2; m2 = m1; m1 = v; }
+      else if (v >= m2) { m3 = m2; m2 = v; }
+      else if (v > m3) { m3 = v; }
+    }
+    const organicRatio = (tiltedFloor + slope + angledWall + otherCeil) / total;
+    const plumbWallRatio = plumbWall / total;
+    const azTop3 = wallAzTotal > 0 ? (m1 + m2 + m3) / wallAzTotal : 0;
+    const isCave = organicRatio >= 0.64 && plumbWallRatio <= 0.18 && azTop3 <= 0.44;
+    return {
+      style: isCave ? "cave" : "masonry",
+      isCave,
+      organicRatio,
+      plumbWallRatio,
+      azTop3,
+      sampled: total,
+    };
+  }
+
+  // Extract overall walkable elevation bounds and distinct floor/ledge levels from vmap WMO geometry and/or navmesh tiles.
+  function extractElevationInfo(vmapDec, navScene) {
+    let minY = Infinity, maxY = -Infinity;
+    const binCounts = new Map();
+    const addSampleY = (y, weight) => {
+      if (!Number.isFinite(y)) return;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      const b = Math.round(y);
+      binCounts.set(b, (binCounts.get(b) || 0) + (weight || 1));
+    };
+
+    if (navScene && Array.isArray(navScene.tiles)) {
+      for (let ti = 0; ti < navScene.tiles.length; ti++) {
+        const t = navScene.tiles[ti];
+        if (!t || t.missing || !Array.isArray(t.vertices) || !t.vertices.length) continue;
+        const v = t.vertices;
+        const step = Math.max(1, Math.floor((v.length / 3) / 4000));
+        for (let i = 0; i + 2 < v.length; i += 3 * step) {
+          addSampleY(+v[i + 2], 2);
+        }
+      }
+    }
+
+    if (vmapDec && Array.isArray(vmapDec.instances)) {
+      for (let ii = 0; ii < vmapDec.instances.length; ii++) {
+        const inst = vmapDec.instances[ii];
+        if (!inst || inst.kind !== "wmo" || !inst.positions || !inst.indices) continue;
+        const pos = inst.positions, idx = inst.indices;
+        const triCount = Math.floor(idx.length / 3);
+        const step = Math.max(1, Math.floor(triCount / 8000));
+        for (let t = 0; t < triCount; t += step) {
+          const i0 = idx[t * 3] * 3, i1 = idx[t * 3 + 1] * 3, i2 = idx[t * 3 + 2] * 3;
+          const ux = pos[i1] - pos[i0], uy = pos[i1 + 1] - pos[i0 + 1], uz = pos[i1 + 2] - pos[i0 + 2];
+          const vx = pos[i2] - pos[i0], vy = pos[i2 + 1] - pos[i0 + 1], vz = pos[i2 + 2] - pos[i0 + 2];
+          const nx = uy * vz - uz * vy;
+          const ny = uz * vx - ux * vz;
+          const nz = ux * vy - uy * vx;
+          const l = Math.hypot(nx, ny, nz);
+          if (l < 1e-6 || ny / l < 0.62) continue;
+          const cy = (pos[i0 + 1] + pos[i1 + 1] + pos[i2 + 1]) / 3;
+          addSampleY(cy, 1);
+        }
+      }
+    }
+
+    if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+      return { minY: 0, maxY: 0, levels: [] };
+    }
+
+    // Find significant local height peaks separated by at least 3.5 yd (floors, galleries, raised platforms, shelves).
+    const sortedBins = Array.from(binCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const totalW = sortedBins.reduce((s, e) => s + e[1], 0) || 1;
+    const peaks = [];
+    for (let i = 0; i < sortedBins.length && peaks.length < 8; i++) {
+      const [by, bw] = sortedBins[i];
+      if (peaks.length > 0 && bw < totalW * 0.035) continue;
+      if (peaks.some((p) => Math.abs(p.y - by) < 3.5)) continue;
+      // Compute weighted mean around peak +-1 yd
+      let wSum = 0, ySum = 0;
+      for (let d = -1; d <= 1; d++) {
+        const c = binCounts.get(by + d) || 0;
+        wSum += c; ySum += c * (by + d);
+      }
+      const meanY = Math.round((wSum > 0 ? ySum / wSum : by) * 2) / 2;
+      peaks.push({ y: meanY, weight: wSum });
+    }
+    peaks.sort((a, b) => a.y - b.y);
+    const levels = peaks.map((p, idx) => ({
+      index: idx,
+      label: "L" + (idx + 1),
+      y: p.y,
+      minY: p.y - 1.75,
+      maxY: p.y + 1.75,
+    }));
+    return {
+      minY: Math.floor(minY * 2) / 2,
+      maxY: Math.ceil(maxY * 2) / 2,
+      levels,
+    };
+  }
+
+  // Step elevation up (dir > 0) or down (dir < 0): snaps to the next detected level if within reach,
+  // otherwise steps smoothly by fallbackStep yards clamped to the map's vertical bounds.
+  function stepElevation(currentY, info, dir, fallbackStep) {
+    const step = Math.max(1, +fallbackStep || 4);
+    const cur = Number.isFinite(+currentY) ? +currentY : 0;
+    const d = dir >= 0 ? 1 : -1;
+    const levels = info && Array.isArray(info.levels) ? info.levels : [];
+    const lo = info && Number.isFinite(info.minY) ? info.minY - 2 : cur - 40;
+    const hi = info && Number.isFinite(info.maxY) ? info.maxY + 4 : cur + 40;
+
+    if (levels.length >= 2) {
+      if (d > 0) {
+        for (let i = 0; i < levels.length; i++) {
+          if (levels[i].y > cur + 1.5) return Math.max(lo, Math.min(hi, levels[i].y));
+        }
+      } else {
+        for (let i = levels.length - 1; i >= 0; i--) {
+          if (levels[i].y < cur - 1.5) return Math.max(lo, Math.min(hi, levels[i].y));
+        }
+      }
+    }
+    const next = Math.round((cur + d * step) * 2) / 2;
+    return Math.max(lo, Math.min(hi, next));
+  }
+
+  function formatElevationLabel(mode, y, levels) {
+    const val = Number.isFinite(+y) ? Math.round(+y * 2) / 2 : 0;
+    const ydText = (Number.isInteger(val) ? String(val) : val.toFixed(1)) + " yd";
+    let lvlTag = "";
+    if (Array.isArray(levels) && levels.length >= 2) {
+      let best = null, bestD = Infinity;
+      for (let i = 0; i < levels.length; i++) {
+        const dd = Math.abs(levels[i].y - val);
+        if (dd < bestD) { bestD = dd; best = levels[i]; }
+      }
+      if (best && bestD <= 2.5) lvlTag = best.label;
+    }
+    if (mode === "auto") {
+      return lvlTag ? ("Auto · " + lvlTag + " (" + ydText + ")") : ("Auto · " + ydText);
+    }
+    return lvlTag ? (lvlTag + " · " + ydText) : ydText;
   }
 
   function isTotemUnit(unit) {
@@ -2856,7 +3228,7 @@
     normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS, formatCompactNum,
-    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, isWalkableFloorHit, planWorldLabels, resolveFCTOverlap, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
+    pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, creatureScaleSpec, shouldShowHostilePlate, classifyVmapTerrain, extractElevationInfo, stepElevation, formatElevationLabel, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, isWalkableFloorHit, planWorldLabels, resolveFCTOverlap, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,
     createFightMeterTracker, normalizeMeters, decodeBase64Bytes, encodeBase64Bytes, decodeVmapInstance, decodeVmapAnswer, createDungeonDemoVmap,
     createLiveInterpolator, feedStatus, createDungeonDemoScene, createDemoFeed };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.View3DCore = api;
