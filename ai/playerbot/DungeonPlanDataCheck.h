@@ -133,6 +133,9 @@ namespace ai
                         return PlanCheckPoint(step, "event target " + std::to_string(step.entry) + " does not exist");
                     break;
                 case PlanStepKind::Portal:
+                    if (step.flags & kPlanFlagLandingOnly)
+                        break;
+                    [[fallthrough]];
                 case PlanStepKind::WaitObject:
                 case PlanStepKind::Ritual:
                     if (!step.entry || !world.hasGameObject(step.entry))

@@ -13118,6 +13118,26 @@ static void TestPortalLanding()
     wrong.members.back().otherCopy = true;
     CHECK(Tick(badMap, wrong).empty() && badMap.step == 2);
 
+    {
+        DungeonPlan manual = plan;
+        auto& gate = manual.steps[2];
+        gate.flags = ai::kPlanFlagLandingOnly;
+        CHECK(ai::NormalizePlanStep(gate) == ai::PlanStepRefusal::BadParam);
+        gate.entry = 0;
+        gate.timeoutS = 0;
+        CHECK(ai::NormalizePlanStep(gate) == ai::PlanStepRefusal::None);
+        Run crossing = Start(&manual, 2);
+        CHECK(Tick(crossing, lower).empty() && crossing.state == State::Paused);
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, split).empty() && crossing.state == State::Paused);
+        Facts swapped = upper;
+        swapped.members.back().portalGuid = 33;
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, swapped).empty() && crossing.state == State::Paused);
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, upper).empty() && crossing.step == 3);
+        CHECK(crossing.anchorZ == 294 && !crossing.walkBackDue);
+    }
     Run before = r;
     Pause(before, "before dispatch");
     CHECK(Resume(before));

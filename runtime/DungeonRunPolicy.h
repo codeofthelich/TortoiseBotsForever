@@ -31651,7 +31651,7 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         playersLanded = playersLanded && player.portalLanded;
     }
     std::sort(players.begin(), players.end());
-    bool const complete = f.total && members.size() == f.total && !f.unreadMemberSlots && !f.dead && f.leadAlive &&
+    bool const complete = (!(s.flags & ai::kPlanFlagLandingOnly) || players.empty()) && f.total && members.size() == f.total && !f.unreadMemberSlots && !f.dead && f.leadAlive &&
         members.front() && std::adjacent_find(members.begin(), members.end()) == members.end() &&
         std::adjacent_find(players.begin(), players.end()) == players.end() &&
         std::none_of(f.members.begin(), f.members.end(), [&](MemberFact const& m)
@@ -31668,6 +31668,14 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
         PortalAnchor(r, f);
         r.regroup = false;
         NextStep(r, "portal: the whole party reached the landing");
+        return;
+    }
+    if (s.flags & ai::kPlanFlagLandingOnly)
+    {
+        r.portalRow = r.step;
+        r.portalMembers = members;
+        Pause(r, "portal: no automatic crossing. Gather the original party at " + Num(s.x) + " " + Num(s.y) +
+            " " + Num(s.z) + " before resuming");
         return;
     }
     if (landed && r.portalMembers.empty())
@@ -43236,7 +43244,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.portalMembers.clear();
     // Resolve an outstanding crossing before regroup or walk-back can send
     // anyone across disconnected floors. This also handles a manual crossing.
-    if (s->kind == PlanStepKind::Portal && (!r.portalMembers.empty() ||
+    if (s->kind == PlanStepKind::Portal && ((s->flags & ai::kPlanFlagLandingOnly) || !r.portalMembers.empty() ||
         std::any_of(f.members.begin(), f.members.end(), [&](const MemberFact& m) { return OnPortalLanding(m, *s); })))
     {
         PortalStep(r, f, *s, order, dt);
