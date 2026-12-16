@@ -11,7 +11,7 @@ namespace ai
     // The victim facts the trigger reads, in read order: whether the mob has
     // a victim yet (GetVictim() != null), whether that victim is a player
     // (bot or real), what PlayerbotAI::IsTank says of it (forced role first),
-    // and whether the party's pet holds it (PlayerbotAI::PetHoldsMobForTank).
+    // and whether the party's pet holds it (PlayerbotAI::UpdatePetHoldForTank).
     // Bundled so the trigger cannot shuffle its inputs.
     struct LoseAggroSeen
     {

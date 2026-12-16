@@ -14,7 +14,7 @@ namespace ai
     // The victim facts the cast-time check reads, in call order: whether the
     // mob's current victim is a player (bot or real), whether that victim is
     // the casting bot itself, what PlayerbotAI::IsTank says of it (forced role
-    // first), and whether the party's pet holds it (PlayerbotAI::PetHoldsMobForTank).
+    // first), and whether the party's pet holds it (PlayerbotAI::UpdatePetHoldForTank).
     // Bundled so the helper cannot shuffle its inputs.
     struct TauntHeldInputs
     {

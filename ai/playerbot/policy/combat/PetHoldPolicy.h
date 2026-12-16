@@ -1,7 +1,7 @@
 #pragma once
 
 // Pure rules for "the party's pet holds this mob, so the tank stands down". Both tank taunt rules read them
-// through PlayerbotAI::PetHoldsMobForTank: the "lose aggro" trigger (LoseAggroPolicy.h) and the queued taunt's
+// through PlayerbotAI::UpdatePetHoldForTank: the "lose aggro" trigger (LoseAggroPolicy.h) and the queued taunt's
 // cast-time check (TauntHeldTargetPolicy.h). Kept std-only so the standalone g++ policy test compiles the real rules.
 
 namespace ai
