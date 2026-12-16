@@ -653,6 +653,12 @@
       const sig = party.map((p) => p.id).join("|");
       if (sig !== lastPartySig) {
         lastPartySig = sig;
+        for (const id of partyCards.keys()) {
+          if (party.some(p => p.id === id)) continue;
+          partyCards.delete(id);
+          deadSinceMs.delete(id);
+          colorByUnitId.delete(id);
+        }
         partyList.replaceChildren(...party.map((p) => ensurePartyCard(p.id).card));
       }
       for (const p of party) {
@@ -869,6 +875,11 @@
         meterMeta.textContent = "";
       }
 
+      for (const id of meterRows.keys()) {
+        if (hasAnyVal && rows.some(r => r.id === id)) continue;
+        meterRows.delete(id);
+        if (!partyCards.has(id)) colorByUnitId.delete(id);
+      }
       if (!rows.length || !hasAnyVal) {
         lastMeterOrderSig = "";
         const empty = el(doc, "div", "v3d-meter-empty");
