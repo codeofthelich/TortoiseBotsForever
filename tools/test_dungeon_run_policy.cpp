@@ -63206,10 +63206,9 @@ static void TestPossessedMemberExcludedFromFocusOrders()
     // Even if a test or caller left hostile = true, charmedAllyName still keeps the member out of focus selection.
     f.engagedUnits[1].hostile = true;
     CHECK(PickPackFocus(r, f) == nullptr);
-    std::vector<Order> const orders = Tick(r, f);
+    std::string const order = Tick(r, f);
     CHECK(r.focusGuid == 0);
-    for (Order const& o : orders)
-        CHECK(o.target != possessed.guid);
+    CHECK(order.find(std::to_string(possessed.guid)) == std::string::npos);
 }
 
 // A possessed party member inside the step's pack radius is kept out of fightPackGuids, ownFightGuids and
