@@ -18445,7 +18445,8 @@ TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)
 }
 
 // Whether the fight-back member retreat is active for this pull: ends when the run stops running, the pull clears, the
-// tank hold is released, or the stand leash is suspended or dropped.
+// tank hold is released, the leash gives up or drops, or a sight pull holds the party. A tank briefly past the roam edge
+// within its grace keeps the retreat active while the hold brings everyone to the fight point.
 inline bool StandFightBackRetreatActive(const Run& r)
 {
     const PlanStep* const s = Current(r);
@@ -18455,7 +18456,7 @@ inline bool StandFightBackRetreatActive(const Run& r)
         return false;
     if (r.standHoldReleased && r.standHoldStep == r.step)
         return false;
-    if (StandLeashFor(r).membersSuspended)
+    if (r.standLeashReleased || LosPullKeepsHold(r))
         return false;
     return true;
 }
