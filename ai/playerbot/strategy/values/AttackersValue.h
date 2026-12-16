@@ -52,6 +52,9 @@ namespace ai
         static Player* CharmedAllyDamageBreakSoleAttacker(Unit* target, Player* player);
         // A same-group member held by a damage-break charm at any health (healers stay off it while charmed).
         static bool CharmedAllyDamageBreakCharmed(Unit* target, Player* player);
+        // Whether a possessed member settled in [breakBelowPct, stopBelowPct) has waited past the settle pause for
+        // one controlled recovery auto-attack.
+        static bool CharmedAllyDamageBreakRecoveryOpen(Unit* target);
         // A member held by a damage-break charm (any health, key on or off) or any creature-charmed group member with
         // the key on: never an area, CC, interrupt, snare, taunt or pet-attack target.
         static bool CharmedAllyForbidsHarmful(Unit* target, Player* player);

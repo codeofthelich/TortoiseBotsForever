@@ -38,6 +38,17 @@ namespace ai
     // stop line nobody does. For the 25 % Possess break that is 40 % and 30 %.
     constexpr std::uint32_t kCharmBreakSoleAttackerMarginPct = 15u;
     constexpr std::uint32_t kCharmBreakStopMarginPct = 5u;
+    // How long a possessed member in the 25-29 % band waits for pending hits or the charmer's next release check before
+    // one controlled auto-attack retry is allowed.
+    constexpr std::uint32_t kCharmBreakSettlePauseMs = 2000u;
+
+    struct CharmBreakRecoveryState
+    {
+        bool active = false;
+        std::uint64_t targetHealth = 0;
+        std::uint32_t settledSinceMs = 0;
+        bool recoveryHitActive = false;
+    };
 
     // A candidate for the sole-attacker band: the caller fills one entry per same-group member. The pick below 40 %
     // is a pure function of these entries (role and class, never a damage estimate that moves with buffs and procs),
@@ -145,21 +156,58 @@ namespace ai
     }
 
     // Whether a group member held by a creature's damage-break charm may be attacked now: the charm is on the table
-    // and the member is at or above its stopping margin. The key does not gate this: the boss is untargetable until
-    // the member drops, so the party has to break it whether or not DungeonRunCharmYield is on.
+    // and the member is at or above its stopping margin (or settled between the break line and stopping margin with
+    // recovery open). The key does not gate this: the boss is untargetable until the member drops, so the party has to
+    // break it whether or not DungeonRunCharmYield is on.
     inline bool CharmedAllyBreaksByDamage(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
-        std::uint32_t breakBelowPct, std::uint32_t healthPct)
+        std::uint32_t breakBelowPct, std::uint32_t healthPct, bool recoveryAllowed = false)
     {
-        return sameGroup && hasCharmer && !charmerIsPlayer && breakBelowPct != 0 &&
-            healthPct >= CharmedAllyStopBelowPct(breakBelowPct);
+        if (!sameGroup || !hasCharmer || charmerIsPlayer || breakBelowPct == 0)
+            return false;
+        if (healthPct >= CharmedAllyStopBelowPct(breakBelowPct))
+            return true;
+        return recoveryAllowed && healthPct >= breakBelowPct;
+    }
+
+    // Tracks a possessed member that settled in [breakBelowPct, stopBelowPct) without dropping below the break line:
+    // pauses kCharmBreakSettlePauseMs for pending damage and the charmer's 1 s check, then permits a single controlled
+    // hit; as soon as health drops, resets the pause before allowing another.
+    inline bool CharmBreakRecoveryTick(CharmBreakRecoveryState& state, bool activePossession,
+        std::uint32_t breakBelowPct, std::uint32_t healthPct, std::uint64_t health, std::uint32_t nowMs)
+    {
+        if (!activePossession || breakBelowPct == 0 || healthPct >= CharmedAllyStopBelowPct(breakBelowPct) ||
+            healthPct < breakBelowPct)
+        {
+            state = CharmBreakRecoveryState{};
+            return false;
+        }
+        if (!state.active || health < state.targetHealth)
+        {
+            state.active = true;
+            state.targetHealth = health;
+            state.settledSinceMs = nowMs;
+            state.recoveryHitActive = false;
+            return false;
+        }
+        if (health > state.targetHealth)
+            state.targetHealth = health;
+        if (static_cast<std::uint32_t>(nowMs - state.settledSinceMs) >= kCharmBreakSettlePauseMs)
+        {
+            state.recoveryHitActive = true;
+            return true;
+        }
+        return false;
     }
 
     // Whether this bot may attack the damage-break member at this health: a damage dealer (never the tank or a
-    // healer), at or above the stopping margin, and inside the sole-attacker margin only when it is the pick.
+    // healer), at or above the stopping margin (or during recovery), and inside the sole-attacker margin only when it
+    // is the pick.
     inline bool CharmedAllyMayAttackWithBreak(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
-        bool damageDealer, bool soleAttacker, std::uint32_t breakBelowPct, std::uint32_t healthPct)
+        bool damageDealer, bool soleAttacker, std::uint32_t breakBelowPct, std::uint32_t healthPct,
+        bool recoveryAllowed = false)
     {
-        if (!CharmedAllyBreaksByDamage(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct, healthPct))
+        if (!CharmedAllyBreaksByDamage(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct, healthPct,
+                recoveryAllowed))
             return false;
         if (!damageDealer)
             return false;
@@ -170,10 +218,10 @@ namespace ai
     // window, by a damage dealer (and the sole attacker inside the sole-attacker band). Area damage, crowd control,
     // an interrupt, a taunt, a healer's spell and a damage-over-time or finisher spell are never allowed on it.
     inline bool CharmedAllyDamageBreakActionAllowed(bool singleTargetDirectDamage, bool damageDealer,
-        bool soleAttacker, std::uint32_t breakBelowPct, std::uint32_t healthPct)
+        bool soleAttacker, std::uint32_t breakBelowPct, std::uint32_t healthPct, bool recoveryAllowed = false)
     {
         return singleTargetDirectDamage && CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
-            soleAttacker, breakBelowPct, healthPct);
+            soleAttacker, breakBelowPct, healthPct, recoveryAllowed);
     }
 
     // Whether a spell shape may be cast at a possessed member: direct single-target damage only. A periodic-damage
@@ -269,10 +317,11 @@ namespace ai
     // band for a bot that is not the pick, or for a tank or healer, it is off limits. Every other charm keeps
     // CharmedAllyIsOffLimits.
     inline bool CharmedAllyOffLimitsWithBreak(bool keyOn, bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
-        std::uint32_t breakBelowPct, std::uint32_t healthPct, bool damageDealer, bool soleAttacker)
+        std::uint32_t breakBelowPct, std::uint32_t healthPct, bool damageDealer, bool soleAttacker,
+        bool recoveryAllowed = false)
     {
         if (CharmedAllyMayAttackWithBreak(sameGroup, hasCharmer, charmerIsPlayer, damageDealer, soleAttacker,
-                breakBelowPct, healthPct))
+                breakBelowPct, healthPct, recoveryAllowed))
             return false;
         if (breakBelowPct != 0 && sameGroup && hasCharmer && !charmerIsPlayer)
             return true;
@@ -297,12 +346,12 @@ namespace ai
     // because only auto-attacks may land in that band.
     inline bool CharmedAllyStopOngoingAttack(bool keyOn, bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
         std::uint32_t breakBelowPct, std::uint32_t healthPct, bool damageDealer, bool soleAttacker,
-        bool autoAttack, bool harmful = true)
+        bool autoAttack, bool harmful = true, bool recoveryAllowed = false)
     {
         if (!harmful)
             return false;
         if (CharmedAllyOffLimitsWithBreak(keyOn, sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct,
-                healthPct, damageDealer, soleAttacker))
+                healthPct, damageDealer, soleAttacker, recoveryAllowed))
             return true;
         return !autoAttack && CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct) &&
             healthPct < CharmedAllySoleAttackerBelowPct(breakBelowPct);

@@ -331,6 +331,34 @@ int main()
     CHECK(!CharmedAllyStopOngoingAttack(true, true, false, false, 25u, 20u, true, false, true, true)); // uncharmed
     CHECK(!CharmedAllyStopOngoingAttack(true, true, true, true, 25u, 20u, true, false, true, true));   // player charmer
 
+    // Possess settling between 25 % and 29 %: pinned Anastari only releases strictly below 25 % on her 1 s check.
+    // A hit landing at 28 % or 25 % pauses kCharmBreakSettlePauseMs first, then allows one controlled sole-attacker
+    // auto-attack retry, re-pauses as soon as health drops, and stops permanently below 25 %.
+    {
+        CharmBreakRecoveryState state;
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 28u, 2800u, 1000u));
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs - 1u));
+        bool const openAt28 = CharmBreakRecoveryTick(state, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs);
+        CHECK(openAt28);
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 28u, openAt28));
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, false, 25u, 28u, openAt28));
+        CHECK(!CharmedAllyStopOngoingAttack(true, true, true, false, 25u, 28u, true, true, true, true, openAt28));
+        CHECK(CharmedAllyStopOngoingAttack(true, true, true, false, 25u, 28u, true, true, false, true, openAt28));
+
+        // Controlled hit lands and drops to 25 %: immediately closes and waits another settle pause.
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 25u, 2500u, 3200u));
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 25u, 2500u, 3200u + kCharmBreakSettlePauseMs - 1u));
+        bool const openAt25 = CharmBreakRecoveryTick(state, true, 25u, 25u, 2500u, 3200u + kCharmBreakSettlePauseMs);
+        CHECK(openAt25);
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 25u, openAt25));
+
+        // Next hit drops below 25 %: closed even with recoveryAllowed true, and state clears.
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 24u, 2400u, 5500u));
+        CHECK(!state.active);
+        CHECK(!CharmedAllyBreaksByDamage(true, true, false, 25u, 24u, true));
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 24u, true));
+    }
+
     std::cout << "All charm-yield policy tests passed.\n";
     return 0;
 }

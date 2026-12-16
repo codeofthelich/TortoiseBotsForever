@@ -256,7 +256,8 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
                     : 100u;
                 bool const damageDealer = !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
                 damageBreakAttackAllowed = CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
-                    charmed.soleAttacker[i], breakBelowPct, healthPct);
+                    charmed.soleAttacker[i], breakBelowPct, healthPct,
+                    AttackersValue::CharmedAllyDamageBreakRecoveryOpen(member));
                 // Below the sole-attacker line the one attacker only auto-attacks: no spell, no ability.
                 singleTargetDamage = CharmedAllyDamageActionShapeAllowed(IsAutoAttackAction(action),
                     IsSingleTargetDamageAction(ai, action),
@@ -417,7 +418,8 @@ bool CharmedAllyBlocksSpell(PlayerbotAI* ai, uint32 spellId, Unit* target)
                 : 100u;
             bool const damageDealer = !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
             damageBreakAttackAllowed = CharmedAllyMayAttackWithBreak(true, true, false, damageDealer,
-                charmed.soleAttacker[i], breakBelowPct, healthPct);
+                charmed.soleAttacker[i], breakBelowPct, healthPct,
+                AttackersValue::CharmedAllyDamageBreakRecoveryOpen(member));
             bool const autoRepeat = info->IsAutoRepeatRangedSpell();
             char const* const rawName = TbSpellHelpers::SpellName(info);
             std::string const spellName = rawName ? rawName : "";
