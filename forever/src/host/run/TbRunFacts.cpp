@@ -161,7 +161,8 @@ struct Ctx
     FactsReport local;              // used when the caller passed none
     FactsReport& R() { return report ? *report : local; }
     bool autoCc = false;            // AiPlayerbot.DungeonRunAutoCc this tick: the families the run reads beyond Polymorph
-    std::unordered_set<ObjectGuid> partyGuids;      // the bots and their pets
+    std::unordered_set<ObjectGuid> partyGuids;      // all group members (bots and humans) and their pets
+    std::vector<Player*> partyPlayers;              // living group members in the world on the lead's map
     std::vector<Player*> bots;                      // living bots in the world on the lead's map (lead first)
     fx::LeadObs lo;                                 // the lead's own facts, written by ReadLead and ReadGuard, applied once
 
@@ -1082,6 +1083,14 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         bool const host = bot ? h3::IsHostBot(bot) : false;
         if (bot && !host && i != 0)
         {
+            if (InWorldPlayer(bot))
+            {
+                c.partyGuids.insert(bot->GetGUID());
+                if (Pet* pet = bot->GetPet())
+                    c.partyGuids.insert(pet->GetGUID());
+                if (bot->IsAlive() && bot->GetMap() == lead->GetMap())
+                    c.partyPlayers.push_back(bot);
+            }
             // A real player in the group (not a bot): Facts::players. The run waits for him; C6 pauses a run that has one (player-in-group).
             playerInGroup = true;
             DungeonRun::PlayerFact p;
@@ -1118,6 +1127,9 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         e.alive = bot->IsAlive();
         if (!e.alive)
         {
+            c.partyGuids.insert(bot->GetGUID());
+            if (Pet* pet = bot->GetPet())
+                c.partyGuids.insert(pet->GetGUID());
             // Released already: the run's `revive party` leaves it alone, so it is no member that revive raised (#898).
             e.ghost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
             // A dead member still has a role in a raid: RollUpRaid counts its tank and healer totals and its core-down test on the row
@@ -1246,7 +1258,10 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         if (Pet* pet = bot->GetPet())
             c.partyGuids.insert(pet->GetGUID());
         if (sameMap)
+        {
+            c.partyPlayers.push_back(bot);
             c.bots.push_back(bot);
+        }
         party.push_back(e);
     }
     // Bounded: a clock is dropped after kParticipationForgetMs unseen, and the oldest ones once the map is full.
@@ -1450,7 +1465,7 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
 void AddCharmedAlly(Ctx& c, Player* ally, std::unordered_set<ObjectGuid>& seen, std::vector<fx::EngagedObs>& out,
     std::unordered_map<ObjectGuid, std::vector<uint64>> const& victims)
 {
-    if (!ally || !h3::IsHostBot(ally) || !ally->IsAlive() || !c.partyGuids.count(ally->GetGUID()) ||
+    if (!ally || !ally->IsAlive() || !c.partyGuids.count(ally->GetGUID()) ||
         !seen.insert(ally->GetGUID()).second)
         return;
     ObjectGuid const charmerGuid = ally->GetCharmerGUID();
@@ -1615,8 +1630,8 @@ void ReadEngaged(Ctx& c, Facts& f)
     }
     // A party member under a damage-break possession is not on the hostile attacker read above (the party guid set
     // filters it out): list it explicitly so its hp loss counts as fight progress and the note names it.
-    for (Player* bot : c.bots)
-        AddCharmedAlly(c, bot, seen, obs, victims);
+    for (Player* member : c.partyPlayers)
+        AddCharmedAlly(c, member, seen, obs, victims);
     std::vector<DungeonRun::OwnUnitFact> ownFight;
     bool ownFightRead = false;
     ai::DungeonPlan const* plan = c.rec->run.plan;
@@ -1811,7 +1826,8 @@ void ReadGuard(Ctx& c, Facts& f)
         {
             c.lo.hit = true;
             float const yd = lead->GetDistance(attacker);
-            if (attacker->IsCreature() && !sServerFacade.IsFriendlyTo(attacker, lead) && (!nearestHit || yd < nearestHitYd))
+            if (attacker->IsCreature() && !c.partyGuids.count(attacker->GetGUID()) &&
+                !sServerFacade.IsFriendlyTo(attacker, lead) && (!nearestHit || yd < nearestHitYd))
             {
                 nearestHit = attacker;
                 nearestHitYd = yd;
@@ -1846,7 +1862,8 @@ void ReadGuard(Ctx& c, Facts& f)
     {
         for (Unit* attacker : victim->getAttackers())
         {
-            if (!attacker || !attacker->IsAlive() || attacker->GetVictim() != victim || sServerFacade.IsFriendlyTo(attacker, lead) ||
+            if (!attacker || !attacker->IsAlive() || attacker->GetVictim() != victim ||
+                c.partyGuids.count(attacker->GetGUID()) || sServerFacade.IsFriendlyTo(attacker, lead) ||
                 !seen.insert(attacker->GetGUID()).second)
                 continue;
             if (f.partyAttackers.size() >= fx::kMaxListed)
