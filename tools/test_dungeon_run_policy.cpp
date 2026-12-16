@@ -86181,6 +86181,65 @@ static void TestDamagingLiquidVetoBoundsRegroupInsteadOfLooping()
     runCase(false);
 }
 
+// Three accepted strand summon walks for a swimmer that stall before half the strand summon wait must still reach the
+// existing 60-second far-bring teleport handoff when revive route return is enabled, instead of pausing early; with
+// revive route return off, no teleport handoff exists and the run pauses after the third stalled walk.
+static void TestStalledSwimmerWalksReachTeleportFallback()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 200, 0, 0)};
+    auto runCase = [&](bool reviveRouteReturn) {
+        Facts f = Party(0);
+        f.reviveRouteReturn = reviveRouteReturn;
+        f.leadZ = -57.0f;
+        f.leadInWater = true;
+        MemberFact mag = Mem("Bfmag", 35.0f);
+        mag.x = 35.0f;
+        mag.y = 0.0f;
+        mag.z = -55.9f;
+        mag.inWater = true;
+        f.members = {Mem("Tanky", 0.0f), mag};
+        f.maxMemberYd = 35.0f;
+        Run r = Start(&plan, 1);
+        RescueDue(r, f, 0);
+        for (std::uint32_t ms = 0; ms < kStrandSwimWaitMs; ms += kTickMs)
+            CHECK(Tick(r, f, kTickMs).empty());
+        RescueReadClear(f, r);
+        CHECK(Tick(r, f, kTickMs).find("rescue from ") == 0);
+        f.leadZ = 0.0f;
+        CHECK(Tick(r, f, kStrandSettleMs).empty());
+        CHECK(r.strandSummon);
+        bool sawBring = false;
+        std::uint32_t summons = 0;
+        for (std::uint32_t ms = 0; ms <= kStrandSummonWaitMs / 2 + 5000 && r.state == State::Running; ms += kTickMs)
+        {
+            std::string const o = Tick(r, f, kTickMs);
+            if (o == "summon Bfmag")
+                ++summons;
+            if (o == "bring Bfmag")
+            {
+                sawBring = true;
+                break;
+            }
+        }
+        CHECK(summons == kStrandSummonTries);
+        if (reviveRouteReturn)
+        {
+            CHECK(sawBring);
+            CHECK(r.state == State::Running);
+            CHECK(r.farBringDue.count("Bfmag") == 1);
+        }
+        else
+        {
+            CHECK(!sawBring);
+            CHECK(r.state == State::Paused);
+            CHECK(r.note.find("the swimmers Bfmag are still in the water") != std::string::npos);
+        }
+    };
+    runCase(true);
+    runCase(false);
+}
+
 int main()
 {
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
@@ -86201,6 +86260,7 @@ int main()
     TestSwimmerReachingDryLandIsNotBrought();
     TestStrandedSwimmerWaitClosesRescueScan();
     TestDamagingLiquidVetoBoundsRegroupInsteadOfLooping();
+    TestStalledSwimmerWalksReachTeleportFallback();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningNonFiniteFloats();

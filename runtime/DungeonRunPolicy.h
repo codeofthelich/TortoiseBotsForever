@@ -24837,6 +24837,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         const MemberFact* pending = nullptr;
         bool leadNoFloor = false;
         std::string failedSwimmers;
+        std::vector<std::string> stalledSwimmers;
         for (const MemberFact& m : f.members)
         {
             if (m.name.empty() || m.name == f.carrier || m.frozen || r.strandArrived.count(m.name))
@@ -24882,7 +24883,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 {
                     if (failed && r.strandSwimWaitSpent && r.strandSummonTries[m.name] >= kStrandSummonTries &&
                         !m.offPlanMap && !m.otherCopy && OutOfGather(m) && MemberInWater(f, m))
-                        failedSwimmers += (failedSwimmers.empty() ? "" : ", ") + m.name;
+                    {
+                        bool const eligibleForBring = f.reviveRouteReturn && !r.routeReturn.count(m.name) &&
+                            !r.routeReturnResumeFromSummon.count(m.name) && f.players.empty() && !f.raid.on;
+                        if (eligibleForBring)
+                            stalledSwimmers.push_back(m.name);
+                        else
+                            failedSwimmers += (failedSwimmers.empty() ? "" : ", ") + m.name;
+                    }
                     if (!pending)
                         pending = &m;
                     continue;
@@ -24945,6 +24953,17 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             ClearStrandSwimWait(r);
             return false;
         }
+        // A member the summon still has not brought at half the wait: the far bring owns it from here (its own tries,
+        // kRouteReturnBringTries), so the rest of the wait is not spent on a summon that is not landing. A route or the
+        // revive bring that still owns the member keeps it (a walk that is making progress is not interrupted).
+        if (f.reviveRouteReturn && r.strandSummonMs >= kStrandSummonWaitMs / 2)
+        {
+            if (pending && !r.routeReturn.count(pending->name) && !r.routeReturnResumeFromSummon.count(pending->name) &&
+                !r.reviveBring.count(pending->name))
+                r.farBringDue.insert(pending->name);
+            for (const std::string& swimmer : stalledSwimmers)
+                r.farBringDue.insert(swimmer);
+        }
         if (r.strandSwimWaitSpent && !failedSwimmers.empty())
         {
             Pause(r, "the lead bot was teleported to " + target + ", but the swimmers " + failedSwimmers +
@@ -24952,13 +24971,6 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 " s: bring them to the lead bot, then .bot run resume");
             return true;
         }
-        // A member the summon still has not brought at half the wait: the far bring owns it from here (its own tries,
-        // kRouteReturnBringTries), so the rest of the wait is not spent on a summon that is not landing. A route or the
-        // revive bring that still owns the member keeps it (a walk that is making progress is not interrupted).
-        if (pending && f.reviveRouteReturn && r.strandSummonMs >= kStrandSummonWaitMs / 2 &&
-            !r.routeReturn.count(pending->name) && !r.routeReturnResumeFromSummon.count(pending->name) &&
-            !r.reviveBring.count(pending->name))
-            r.farBringDue.insert(pending->name);
         const MemberFact* const late = busy ? busy : pending;
         if (r.strandSummonMs >= kStrandSummonWaitMs && !FarBringPending(r, f))
         {
