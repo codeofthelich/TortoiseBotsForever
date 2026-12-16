@@ -77,7 +77,6 @@
 #include "host/TbHostSummonFlow.h"
 #include "runtime/PassingBuffsService.h"
 #include "runtime/HireLifecycle.h"
-#include "playerbot/strategy/values/AttackersValue.h"
 #include "host/TbSpellTargetingPure.h"
 #if defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
 #include "host/TbLuaBots.h"
@@ -750,7 +749,7 @@ public:
     {
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         if (victim && victim->IsPlayer())
-            ai::AttackersValue::CharmedAllyNoteHitOutcome(victim, attacker, spellId);
+            tbhost::botai::NoteCharmedAllyHitOutcome(victim, attacker, spellId);
 #else
         (void)attacker;
         (void)victim;
@@ -867,7 +866,7 @@ public:
                 ObjectGuid const targetGuid = spell->m_targets.GetUnitTargetGUID();
                 if (targetGuid.IsPlayer())
                     if (Unit* target = ObjectAccessor::GetUnit(*player, targetGuid))
-                        ai::AttackersValue::CharmedAllyNoteSpellCast(target, player, info->Id);
+                        tbhost::botai::NoteCharmedAllySpellCast(player, target, info->Id);
             }
 #endif
         }
