@@ -1379,9 +1379,22 @@ bool MoveToTravelTargetAction::RecoverLiftRide()
     rideMapId = bot->GetMapId();
     rideCar = foundCar;
     rideCarGuid = bot->GetTransGUID();
-    rideToTop = std::fabs(deckZ - ai::LiftLevelZ(car, true)) < std::fabs(deckZ - ai::LiftLevelZ(car, false));
     rideGoal = WorldPosition(bot);
+    rideToTop = std::fabs(deckZ - ai::LiftLevelZ(car, true)) < std::fabs(deckZ - ai::LiftLevelZ(car, false));
     rideBoardZ = deckZ;
+    // Preserve the intended landing: the destination level is the side the bot's travel target lies on and the
+    // boarding level is the opposite one. Recovering with the current deck as both would step off at the wrong
+    // level (or only at the timeout, after riding back).
+    if (TravelTarget* target = AI_VALUE(TravelTarget*, "travel target"))
+    {
+        WorldPosition const& dest = *target->getPosition();
+        if (dest.GetMapId() == bot->GetMapId())
+        {
+            rideGoal = dest;
+            rideToTop = std::fabs(dest.getZ() - ai::LiftLevelZ(car, true)) < std::fabs(dest.getZ() - ai::LiftLevelZ(car, false));
+            rideBoardZ = ai::LiftLevelZ(car, !rideToTop);
+        }
+    }
     rideBoardMs = WorldTimer::getMSTime();
     rideLostMs = 0;
     platformSampled = false;
@@ -1423,10 +1436,15 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         bool const stopped = LiftPlatformStopped(deckZ, now, platformZ, platformSampled, platformStableMs, platformSampleMs);
         if (bot->GetTransGUID() != rideCarGuid)
         {
-            // Summoned or otherwise displaced away from the car (or aboard another transport): the ride ends where
-            // the bot stands, never by pulling it back onto the platform.
-            if (bot->GetTransport() || std::hypot(bot->GetPositionX() - car.x, bot->GetPositionY() - car.y) > 10.0f ||
-                std::fabs(bot->GetPositionZ() - deckZ) > 10.0f)
+            // A dropped passenger hangs at the shaft (the car's xy, left behind as the deck moves on); a displaced
+            // bot stands somewhere else: far from the shaft, aboard another transport, or grounded at a station
+            // level while the car is at the other one. Only the latter ends the ride where it stands - the dropped
+            // passenger falls through to the grace reattach / nearest-floor recovery below.
+            float const toCarYd = std::hypot(bot->GetPositionX() - car.x, bot->GetPositionY() - car.y);
+            bool const atStationLevel = std::fabs(bot->GetPositionZ() - ai::LiftLevelZ(car, true)) < 2.0f ||
+                std::fabs(bot->GetPositionZ() - ai::LiftLevelZ(car, false)) < 2.0f;
+            if (bot->GetTransport() || toCarYd > 10.0f ||
+                (atStationLevel && std::fabs(bot->GetPositionZ() - deckZ) > 10.0f))
             {
                 sPlayerbotAIConfig.logEvent(ai, "MesaLift", liftName, "aborted:displaced:" + LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(goal));
                 rideLift = nullptr;
@@ -1597,7 +1615,13 @@ bool MoveToTravelTargetAction::RidingLift(PlayerbotAI* ai)
     if (!context)
         return false;
     MoveToTravelTargetAction* move = dynamic_cast<MoveToTravelTargetAction*>(context->GetAction("move to travel target"));
-    return move && move->IsRidingLift();
+    if (!move)
+        return false;
+    // A rebuilt action loses the ride state while the core still carries the bot: recover it here, before any
+    // veto/follow trigger reads IsRidingLift, so the ride is never treated as not-a-ride meanwhile.
+    if (!move->IsRidingLift())
+        move->RecoverLiftRide();
+    return move->IsRidingLift();
 }
 
 bool MoveToTravelTargetAction::FollowViaLift(PlayerbotAI* ai, Unit* leader)
@@ -1617,7 +1641,11 @@ bool MoveToTravelTargetAction::RideLiftToward(PlayerbotAI* ai, WorldPosition con
     if (!context || !ai->GetBot() || goal.GetMapId() != ai->GetBot()->GetMapId())
         return false;
     MoveToTravelTargetAction* move = dynamic_cast<MoveToTravelTargetAction*>(context->GetAction("move to travel target"));
-    if (!move || move->IsRidingLift())
+    if (!move)
+        return false;
+    if (!move->IsRidingLift())
+        move->RecoverLiftRide();
+    if (move->IsRidingLift())
         return false;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     bool staged = false;
