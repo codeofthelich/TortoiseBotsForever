@@ -3926,6 +3926,15 @@ struct Run
     // chase only: before the fight the tank must walk its ordered pull out to a unit the run's records do not name yet.
     // Cleared with the step (ResetStep); the end of the fight does not clear it, the veto outliving the leash that armed it.
     std::size_t standChaseFightStep = static_cast<std::size_t>(-1);
+    // The stealth bait (kPlanFlagStealthBait, StealthBaitTick): the row it runs on (-1: none), the runMs the party stood on the
+    // row's point (0: still walking), the time held there out of the own formation's fight (a joiner's fight counts), the time
+    // banked by earlier visits of this step (a bait left because the formation turned visible), and the formation(s) named in the
+    // notes. ResetStep, a regroup and a wipe clear them.
+    std::size_t baitStep = static_cast<std::size_t>(-1);
+    std::uint64_t baitArrivedMs = 0;
+    std::uint64_t baitWaitMs = 0;
+    std::uint64_t baitBankedMs = 0;
+    std::string baitNamed;
     // StandPullAwayWait (#942): the wait after the stand-pull gate was spent for the row's own formation with no unit of
     // it in the read (its nearest Left unit another formation's, an unread one's, or none; bounded as the gate's own
     // wait: two loops, 180 s, with straggler pull off and no plan boss, else 600 s; then the row's clear rules as
@@ -6603,8 +6612,35 @@ inline void ClearHeldProbe(Run& r)
     r.heldProbeEmitMs = 0;
 }
 
+// The stealth bait's state (Run::baitStep ...) of this step is over: a step change, a resume, a skip, a regroup or a wipe.
+inline void StealthBaitClear(Run& r)
+{
+    r.baitStep = static_cast<std::size_t>(-1);
+    r.baitArrivedMs = 0;
+    r.baitWaitMs = 0;
+    r.baitBankedMs = 0;
+    r.baitNamed.clear();
+}
+
+// A pull row that carries the stealth bait flag (a stand-pull pull row, as the loader demands) and the bait running on this step.
+inline bool StealthBaitRow(const PlanStep* s)
+{
+    return s && s->kind == PlanStepKind::Pull && (s->flags & ai::kPlanFlagStealthBait) && (s->flags & ai::kPlanFlagStandPull);
+}
+
+inline bool StealthBaitActive(const Run& r)
+{
+    return r.baitStep != static_cast<std::size_t>(-1) && r.baitStep == r.step;
+}
+
 TB_RUN_FN void ResetStep(Run& r)
 {
+    // The stealth bait is the step's own: a fresh step, a resume or a skip starts its walk and clock over (StealthBaitClear).
+    r.baitStep = static_cast<std::size_t>(-1);
+    r.baitArrivedMs = 0;
+    r.baitWaitMs = 0;
+    r.baitBankedMs = 0;
+    r.baitNamed.clear();
     ++r.stepPass;
     if (r.lootAhead.pending || r.lootAhead.active)
     {
@@ -9835,6 +9871,7 @@ inline void DropHopWaiver(Run& r)
 inline void BeginRegroup(Run& r)
 {
     DropHopWaiver(r);
+    StealthBaitClear(r); // a wipe or a death regroup re-enters the bait from the stand with a fresh clock
     r.neverCame.clear(); // a resume or a wipe recovery judges the hop units afresh
     r.patrolGaveUp.clear(); // ... and the patrollers
     r.anchorKnown = false; // the party comes back to life elsewhere
@@ -14231,6 +14268,15 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& sent, const std::string& 
         return;
     }
 
+    // The stealth bait's walk to its point refused for want of a path: the row is passed with a note, never a pause.
+    if (s && r.state == State::Running && StealthBaitRow(s) && StealthBaitActive(r) && IsPathRefusal(answer) &&
+        (order == MoveOrder(s->x, s->y, s->z, false) ||
+            (r.phase == Phase::Walk && order == MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false))))
+    {
+        r.stealthPassed.insert(r.step);
+        NextStep(r, "stealth bait: point not reachable");
+        return;
+    }
     // The step's own pull refused for the tank's firing position: the approach's way out, not the pause below.
     if (PullbackRefusedUnreachable(r, order, answer))
         return;
@@ -30652,9 +30698,167 @@ inline void BossSearchDown(Run& r, const Facts& f, const PlanStep& s, std::uint3
 // pull and boss steps: approach until seen, then pull in order until nothing
 // hostile of the step is left. `order` lists the entries in kill order (empty:
 // any entry, nearest first).
+// The stealth bait (kPlanFlagStealthBait; Dire Maul West's hall-ring Eldreth Spectres, invisible out of combat: Pullable refuses
+// them, so the stand pull passes the row). On a stand-pull pull row that carries the flag, where StandPullStealthedDecision would
+// pass the row (every own formation alive is stealthed, nothing in combat, the lead bot at the stand), the party walks to the row's
+// own point (a plain navmesh walk, WalkTo) and holds there out of combat, sending no pull or attack order, for the row's timeout_s
+// counted from its arrival: the patroller walks into the party and de-stealths, and the normal fight takes it.
+//  - its own formation in combat: the fight is the normal fight (TickBody's fight block); the wait clock stands while it lasts
+//    (the note names the time it took to come in), another unit's fight (a joiner) keeps the clock running;
+//  - its own formation dead out of combat: the row is done ("came in after N s and died", no stealth pass);
+//  - an own formation visible out of combat (no longer in Facts::standPullOwnStealthed): the bait is left, the time held is banked
+//    (Run::baitBankedMs, so a formation that flickers cannot hold the row past timeout_s) and the normal stand-pull path goes on;
+//  - timeout_s without the formation: the row is passed as StandPullStealthedPass does (Run::stealthPassed) with a note, no pause;
+//  - the point not reachable (the walk's ceiling, a refused path, no path to a far point): the row is passed with a note, no pause.
+// Never an order at a stealthed or non-party unit: the only order is the walk's move.
+inline bool StealthBaitIn(const std::vector<std::uint64_t>& list, std::uint64_t guid)
+{
+    return std::find(list.begin(), list.end(), guid) != list.end();
+}
+
+// A unit of one of the row's own formations is in combat with the party (it walked in and de-stealthed).
+inline bool StealthBaitOwnEngaged(const Facts& f)
+{
+    if (f.standPullOwnAlive.empty())
+        return false;
+    for (const std::vector<UnitFact>* list : {&f.units, &f.engagedUnits, &f.partyAttackers})
+        for (const UnitFact& u : *list)
+            if (u.formation && (u.engaged || u.hitsParty) && StealthBaitIn(f.standPullOwnAlive, u.formation))
+                return true;
+    return false;
+}
+
+// The wait clock, once a running tick (TickBody, after the run's own clock): held out of the own formation's fight, running through
+// any other fight. A wipe (the lead bot or the whole party dead) ends the bait: the row is entered again from the stand.
+inline void StealthBaitClockTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    if (r.baitStep == static_cast<std::size_t>(-1))
+        return;
+    if (r.baitStep != r.step || !f.leadAlive || PartyAllDead(f))
+    {
+        StealthBaitClear(r);
+        return;
+    }
+    if (r.baitArrivedMs == 0 || StealthBaitOwnEngaged(f))
+        return;
+    r.baitWaitMs += dt;
+}
+
+// The bait is over for the row and the row is passed with `note`, no pause (the stealth pass: the later lift's unpulled-row read
+// still counts the pack).
+inline void StealthBaitPass(Run& r, const std::string& note)
+{
+    r.stealthPassed.insert(r.step);
+    NextStep(r, note);
+}
+
+// The top of FightStep. True: the tick is the bait's (`order` may hold its walk); false: the row goes on as an ordinary stand pull.
+inline bool StealthBaitTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
+{
+    if (!StealthBaitRow(&s))
+        return false;
+    std::uint64_t const timeoutMs = static_cast<std::uint64_t>(s.timeoutS) * 1000;
+    if (!StealthBaitActive(r))
+    {
+        std::string named;
+        if (!StandPullStealthedDecision(r, f, &named))
+            return false;
+        // The time earlier visits held is spent: the row is passed as an unflagged row is (StandPullStealthedPass).
+        if (r.baitBankedMs >= timeoutMs)
+            return false;
+        r.baitStep = r.step;
+        r.baitArrivedMs = 0;
+        r.baitWaitMs = 0;
+        r.baitNamed = named;
+    }
+    bool const arrived = r.baitArrivedMs != 0;
+    if (arrived && (f.anyInCombat || f.leadInCombat))
+        return true; // a fight the fight block did not take: the hold stays, no order
+    // The own formations as the glue read them (Facts::standPullOwnRead; empty: not read this tick, nothing is judged on it).
+    if (!f.standPullOwnRead.empty())
+    {
+        bool anyAlive = false;
+        bool allStealthed = true;
+        for (std::uint64_t formation : f.standPullOwnAlive)
+        {
+            if (!formation)
+                continue;
+            anyAlive = true;
+            allStealthed = allStealthed && StealthBaitIn(f.standPullOwnStealthed, formation);
+        }
+        if (!anyAlive)
+        {
+            std::string const named = r.baitNamed;
+            std::uint64_t const waitedS = r.baitWaitMs / 1000;
+            NextStep(r, "stealth bait: " + (named.empty() ? std::string("the pack's formation") : named) + " came in after " +
+                std::to_string(waitedS) + " s and died");
+            return true;
+        }
+        if (!allStealthed)
+        {
+            // Visible out of combat: it is pullable now. The bait is left; the time held stays banked.
+            std::uint64_t const banked = r.baitBankedMs + r.baitWaitMs;
+            StealthBaitClear(r);
+            r.baitBankedMs = banked;
+            return false;
+        }
+    }
+    if (arrived && r.baitBankedMs + r.baitWaitMs >= timeoutMs)
+    {
+        std::string const named = r.baitNamed;
+        std::string const where = f.standPullOwnNearestYd >= 0.0f
+            ? " (nearest own body " + Num(f.standPullOwnNearestYd) + " yd from the point)" : std::string();
+        StealthBaitPass(r, "stealth bait: " + (named.empty() ? std::string("the pack's formation") : named) +
+            " did not come within " + std::to_string(s.timeoutS) + " s" + where);
+        return true;
+    }
+    // A far point with no way to it (the glue read the navmesh and found none): passed, never a pause.
+    if (!arrived && !f.seen && f.approachRead && !f.approachKnown)
+    {
+        StealthBaitPass(r, "stealth bait: point not reachable");
+        return true;
+    }
+    // The walk to the point (and back to it after a joiner's fight moved the party off it): WalkTo's own rescues stand; its
+    // ceiling pauses are turned into the bait's pass, so the walk runs on a copy of the run and a pause is dropped with it.
+    if (!arrived || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) > kHoldReturnYd)
+    {
+        Run walk = r;
+        std::string const noteBefore = r.note;
+        std::string walkOrder;
+        bool const there = WalkTo(walk, f, s.x, s.y, s.z, false, dt, walkOrder);
+        if (walk.state == State::Paused)
+        {
+            StealthBaitPass(r, "stealth bait: point not reachable");
+            return true;
+        }
+        r = walk;
+        order = walkOrder;
+        if (!there)
+        {
+            if (r.note == noteBefore)
+                r.note = "stealth bait: walking to the point";
+            return true;
+        }
+        EnterPhase(r, Phase::Begin);
+        if (!arrived)
+        {
+            r.baitArrivedMs = r.runMs ? r.runMs : 1; // the policy's own clock (the one r.diedAtMs reads)
+            r.baitWaitMs = 0;
+        }
+    }
+    // The hold at the point: the wait is the step's work, not idling (the stall and idle guards stand off it).
+    r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+    r.note = "stealth bait: holding at the point for " + (r.baitNamed.empty() ? std::string("the pack's formation") : r.baitNamed) +
+        " (" + std::to_string((r.baitBankedMs + r.baitWaitMs) / 1000) + " of " + std::to_string(s.timeoutS) + " s)";
+    return true;
+}
+
 inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vector<std::uint32_t>& killOrder,
     std::uint32_t dt, std::string& order)
 {
+    // The stealth bait of a flagged row (before the other-team skip and the walk back to the stand): its walk and hold, or its pass.
+    if (StealthBaitRow(&s) && StealthBaitTick(r, f, s, dt, order))
+        return;
     // kPlanFlagStandPullFightBack: once this row's pull has gone out from its stand, the party walks to the row before the
     // stand (one member per tick); a flagged row without one says so once and acts as without the flag.
     StandPullFightBackNote(r, s);
@@ -39281,7 +39485,8 @@ inline bool DriftStill(const Run& r)
         default:
             break;
     }
-    return r.wipeFullRestDue || r.patrolWaitMs > 0 || r.escortWait || r.escortTracked || r.eventOn || InEvent(r);
+    return r.wipeFullRestDue || r.patrolWaitMs > 0 || r.escortWait || r.escortTracked || r.eventOn || InEvent(r) ||
+        (r.baitStep == r.step && r.baitArrivedMs != 0); // the stealth bait's hold at its point
 }
 
 inline void DriftUpdate(Run& r, const Facts& f)
@@ -39360,7 +39565,9 @@ inline std::uint32_t StepIdleCapMs(const PlanStep& s)
         s.kind == PlanStepKind::Hold;
     // A boss's wait for him at his point (BossAwayWaitMs) counts as a wait too: the plan's wait_s may exceed the
     // 300 s idle ceiling (Wailing Caverns' Kresh, 300 s), and the idle pause must not end the step before it.
-    std::uint32_t const own = wait ? s.timeoutS * 1000 + 60000
+    // A stealth bait row (kPlanFlagStealthBait) waits for its timeout_s at its point: the same minute to get there.
+    bool const bait = s.kind == PlanStepKind::Pull && (s.flags & ai::kPlanFlagStealthBait);
+    std::uint32_t const own = (wait || bait) ? s.timeoutS * 1000 + 60000
         : s.kind == PlanStepKind::Boss ? BossAwayWaitMs(s) + 60000 : 0;
     return own > kStepIdleCapMs ? own : kStepIdleCapMs;
 }
@@ -42547,8 +42754,10 @@ inline std::string PlayerHoldNote(const Run& r, const Facts& f, const PlanStep& 
     for (const PlayerFact& p : f.players)
         if (!p.onMap)
             return "holding the pull: " + p.name + " is not in the instance";
+    // A stealth bait row's walk and hold send no pull (StealthBaitTick): a player far from the lead bot is gathered like on a move row.
+    bool const bait = StealthBaitRow(&s) && (StealthBaitActive(r) || StandPullStealthedDecision(r, f));
     for (const PlayerFact& p : f.players)
-        if (p.yd > kPlayerPullYd)
+        if (p.yd > kPlayerPullYd && !bait)
             return "holding the pull: " + p.name + " is " + Num(p.yd) + " yd from the lead bot (the pull goes out within " +
                 Num(kPlayerPullYd) + " yd)";
     return std::string();
@@ -44396,6 +44605,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     }
     r.runMs += dt;
     r.phaseMs += dt;
+    StealthBaitClockTick(r, f, dt);
     StandLeashTick(r, f, dt); // #945
     StandTankHoldTick(r, f, dt); // #1016: the tank walks back to the stand once the pack is engaged (the walk goes out in Tick)
     // An escort's NPC read dead or gone stops the run on this tick, wherever the event's steps stand: its holds, its
