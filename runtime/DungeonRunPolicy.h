@@ -5561,7 +5561,6 @@ inline std::unordered_set<std::uint64_t> ProtectedPartyGuids(const Facts& f, con
     scan(f.engagedUnits);
     scan(f.partyAttackers);
     scan(f.ccHeld);
-    scan(f.leadAttackers);
     scan(f.units);
     scan(f.raid.walkAttackers);
     if (f.leadHasAttacker && f.leadAttacker.guid && !f.leadAttacker.charmedAllyName.empty())
@@ -34495,10 +34494,11 @@ inline bool RaidHealerGuard(Run& r, const Facts& f, std::uint32_t dt, std::strin
     // The nearest healer add still short of kRaidHealerGuardDps, with its nearest free ranged dps in reach of it.
     const UnitFact* pick = nullptr;
     const MemberFact* dps = nullptr;
+    std::unordered_set<std::uint64_t> const protectedGuids = ProtectedPartyGuids(f, &r);
     for (const UnitFact& u : f.partyAttackers)
     {
         if (!u.victimHealer || !u.hostile || !u.attackable || !u.hitting || u.evading || u.polymorphed ||
-            GuardSkipsUnit(r.plan, f, u) ||
+            IsProtectedPartyUnit(u, protectedGuids) || GuardSkipsUnit(r.plan, f, u) ||
             u.distLead > kRaidBossGuardYd || PlanBossEntry(r, u.entry) || LinkedDeathMemberEntry(r, f, u.entry) ||
             GuardLeavesCampAlone(u) ||
             CcOrderOut(r, u.guid) || GuardHeldByRun(r, u.guid) || RaidGuardUnitCapped(r, u))
@@ -35506,9 +35506,12 @@ inline const UnitFact* EngageTarget(const Run& r, const Facts& f)
     // fight's adds are RaidGuardTick's, and an add on a healer is the ranged dps' first.
     if (!f.leadAlive && (trashGuard || !RaidTrashFight(r, f)))
         return nullptr;
-    auto const engageable = [&r, &f](const UnitFact& u)
+    // A possessed party member (or a duplicate observation of one) is never the tank's engage target.
+    std::unordered_set<std::uint64_t> const protectedGuids = ProtectedPartyGuids(f, &r);
+    auto const engageable = [&r, &f, &protectedGuids](const UnitFact& u)
     {
         return u.hostile && u.attackable && !u.evading && !u.polymorphed && u.hitting && u.distLead <= kGuardYd &&
+            !IsProtectedPartyUnit(u, protectedGuids) &&
             !TankSkipsUnit(r.plan, f, u) && !GuardUnitCapped(r, u.guid) && !GuardLeavesCampAlone(u) && !CcOrderOut(r, u.guid);
     };
     const UnitFact* best = nullptr;
