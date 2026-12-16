@@ -4136,6 +4136,7 @@ struct Run
         std::string order;           // the order sent, to tell its refusal from any other
         std::string waitNote;        // the last veto note written, so an unchanged wait is not rewritten every tick
         std::uint32_t orderMs = 0;   // time elapsed waiting for the ordered loot-ahead task reply
+        std::uint32_t scanCooldownMs = 0; // cooldown between live-hostile rescue scans while a veto holds
         bool scanWanted = false;     // requests a fresh live-hostile read around the corpse before acting
         bool vetoed = false;         // set if an unpulled pack or nearby hostile ever vetoed this mark
         // Host task retirement request set when an in-flight loot-ahead order is abandoned before the host replies.
@@ -6344,6 +6345,7 @@ inline void ClearLootAheadMark(Run& r)
     r.lootAhead.order.clear();
     r.lootAhead.waitNote.clear();
     r.lootAhead.orderMs = 0;
+    r.lootAhead.scanCooldownMs = 0;
     r.lootAhead.scanWanted = false;
     r.lootAhead.vetoed = false;
 }
@@ -6568,6 +6570,7 @@ TB_RUN_FN void ResetStep(Run& r)
         {
             RetireLootAheadOrder(r);
             r.lootAhead.waitNote.clear();
+            r.lootAhead.scanCooldownMs = 0;
             r.lootAhead.scanWanted = false;
         }
     }
@@ -32049,6 +32052,7 @@ inline bool NoteLootAheadDeath(Run& r, const Facts& f, const OwnUnitFact& u)
     r.lootAhead.order.clear();
     r.lootAhead.waitNote.clear();
     r.lootAhead.orderMs = 0;
+    r.lootAhead.scanCooldownMs = 0;
     r.lootAhead.scanWanted = false;
     r.lootAhead.vetoed = false;
     r.lootAhead.ordered = false;
@@ -32103,6 +32107,34 @@ inline void LootAheadWaitNote(Run& r, const std::string& why)
         return;
     r.lootAhead.waitNote = text;
     r.note = text;
+}
+
+inline void LootAheadHandleWait(Run& r, const std::string& skip)
+{
+    if (skip.compare(0, 13, "live hostile:") == 0)
+    {
+        r.lootAhead.vetoed = true;
+        r.lootAhead.scanWanted = false;
+        r.lootAhead.scanCooldownMs = kLootAheadScanCooldownMs;
+        LootAheadWaitNote(r, skip);
+        return;
+    }
+    if (skip.compare(0, 14, "unpulled pack:") == 0)
+    {
+        r.lootAhead.vetoed = true;
+        r.lootAhead.scanWanted = false;
+        LootAheadWaitNote(r, skip);
+        return;
+    }
+    if (skip == "waiting for live hostile read")
+    {
+        r.lootAhead.scanWanted = r.lootAhead.scanCooldownMs == 0;
+        if (r.lootAhead.scanWanted || r.lootAhead.waitNote.empty())
+            LootAheadWaitNote(r, skip);
+        return;
+    }
+    r.lootAhead.scanWanted = false;
+    LootAheadWaitNote(r, skip);
 }
 
 // Returns true when the tick is spent (an order went out, or the loot-ahead holds the run for its answer or its
@@ -32170,6 +32202,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         }
         if (RescueLiveReachFull(f, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z) == nullptr)
         {
+            r.lootAhead.scanCooldownMs = 0;
             r.lootAhead.scanWanted = true;
             LootAheadWaitNote(r, "waiting for live hostile read");
             return true;
@@ -32182,6 +32215,8 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
     }
     if (f.anyInCombat || f.leadInCombat || !f.engagedUnits.empty())
         return false;
+    if (r.lootAhead.scanCooldownMs > 0)
+        r.lootAhead.scanCooldownMs = r.lootAhead.scanCooldownMs > dt ? (r.lootAhead.scanCooldownMs - dt) : 0;
     if (!(r.lootAhead.active && r.lootAhead.ordered))
     {
         bool const gone = f.lootAheadBodyState == LootAheadBodyState::Gone;
@@ -32215,10 +32250,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         std::string skip;
         if (!LootAheadMayAct(r, f, &skip))
         {
-            r.lootAhead.scanWanted = skip == "waiting for live hostile read";
-            if (UnpulledPackNearCorpse(r, f, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z))
-                r.lootAhead.vetoed = true;
-            LootAheadWaitNote(r, skip);
+            LootAheadHandleWait(r, skip);
             return false;
         }
         r.lootAhead.scanWanted = false;
@@ -32245,10 +32277,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
         std::string skip;
         if (!LootAheadMayAct(r, f, &skip))
         {
-            r.lootAhead.scanWanted = skip == "waiting for live hostile read";
-            if (UnpulledPackNearCorpse(r, f, r.lootAhead.x, r.lootAhead.y, r.lootAhead.z))
-                r.lootAhead.vetoed = true;
-            LootAheadWaitNote(r, skip);
+            LootAheadHandleWait(r, skip);
             return false;
         }
         r.lootAhead.scanWanted = false;
@@ -45879,6 +45908,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // over and its proof is taken again before a direct step goes out.
         ResetExact(r);
         r.exactProved = static_cast<std::size_t>(-1);
+        r.lootAhead.scanCooldownMs = 0;
         if (r.phase != Phase::AwaitTask && r.phase != Phase::Wait)
             EnterPhase(r, Phase::Begin);
     }

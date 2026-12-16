@@ -345,6 +345,7 @@ constexpr float kLootAheadLeadYd = 40.0f;
 constexpr float kLootAheadPackYd = 12.0f;
 constexpr std::int32_t kLootAheadMinRemainSec = 5;
 constexpr std::uint32_t kLootAheadOrderCapMs = 30000;
+constexpr std::uint32_t kLootAheadScanCooldownMs = 5000;
 
 } // namespace DungeonRun
 } // namespace TortoiseBots

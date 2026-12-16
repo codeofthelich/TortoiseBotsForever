@@ -84300,6 +84300,60 @@ static void TestLootAheadHandover()
         }
     }
 
+    // Live-hostile veto throttles repeated loot-ahead scans with kLootAheadScanCooldownMs, re-arms when the
+    // cooldown expires, and resets immediately when a combat encounter ends.
+    {
+        Run r = Start(&planA);
+        Facts f = Party(1306.7f);
+        f.leadY = -377.9f; f.leadZ = -91.9f;
+        f.members = {MemberAt("Tanky", 1306.0f, -380.0f, -91.9f, 0.0f)};
+        CHECK(NoteLootAheadDeath(r, f, dead(705, 9956, 1306.0f, -380.0f, -91.9f, 40)));
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+        f.lootAheadRead = true;
+        f.lootAheadCarrier = "Tanky";
+
+        // 1) Initial unread tick requests a single live hostile scan.
+        std::string out;
+        CHECK(!LootAheadTick(r, f, out, 1000) && out.empty());
+        CHECK(r.lootAhead.scanWanted && r.lootAhead.scanCooldownMs == 0);
+
+        // 2) Live hostile veto clears scanWanted and starts cooldown.
+        Facts liveBlocked = f;
+        liveBlocked.rescueRead = true;
+        liveBlocked.rescueReadX = 1306.0f; liveBlocked.rescueReadY = -380.0f; liveBlocked.rescueReadZ = -91.9f;
+        StandPackReach hostile;
+        hostile.entry = 8901;
+        hostile.x = 1306.0f; hostile.y = -386.0f; hostile.z = -91.9f;
+        hostile.alive = true;
+        liveBlocked.rescuePack = {hostile};
+        CHECK(!LootAheadTick(r, liveBlocked, out, 1000) && out.empty());
+        CHECK(!r.lootAhead.scanWanted && r.lootAhead.scanCooldownMs == kLootAheadScanCooldownMs);
+
+        // 3) While cooldown remains, unread ticks keep scanWanted false and hold the live-hostile note.
+        for (int i = 0; i < 4; ++i)
+        {
+            CHECK(!LootAheadTick(r, f, out, 1000) && out.empty());
+            CHECK(!r.lootAhead.scanWanted);
+        }
+        CHECK(r.lootAhead.scanCooldownMs == 1000);
+        // Cooldown expires on the 5th second -> scanWanted re-arms once.
+        CHECK(!LootAheadTick(r, f, out, 1000) && out.empty());
+        CHECK(r.lootAhead.scanWanted && r.lootAhead.scanCooldownMs == 0);
+
+        // 4) Combat end clears scanCooldownMs immediately so clearing the patrol triggers a fresh scan right away.
+        CHECK(!LootAheadTick(r, liveBlocked, out, 1000) && r.lootAhead.scanCooldownMs == kLootAheadScanCooldownMs);
+        Facts combat = f;
+        combat.anyInCombat = true;
+        Tick(r, combat);
+        CHECK(r.fighting);
+        Facts postFight = f;
+        postFight.dtMs = 1000;
+        Tick(r, postFight);
+        CHECK(!r.fighting && r.lootAhead.scanCooldownMs == 0 && r.lootAhead.scanWanted);
+    }
+
     // Codex 3: a keeper alive on the last combat tick and dead on the first quiet tick (ownFightRead with anyInCombat false)
     // is still captured by NoteLootAheadDeath before fighting ends.
     {

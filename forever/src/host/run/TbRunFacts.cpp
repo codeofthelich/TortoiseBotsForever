@@ -401,6 +401,7 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f, bo
     std::list<Creature*> found;
     RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, c.rec ? c.rec->run.plan : nullptr};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
+    ++c.R().gridScans;
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd); // wider than the filter: an evader is found by its home
     // The lone-trash exception is the resume check's (#1021): its read leaves a lone unlisted non-elite unit out, every other request (a rescue
     // or wipe-return landing) counts every aggressive unit. Critters and passive units left out above stay left out on both.
@@ -3639,11 +3640,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         c.lead->IsAlive() &&
         c.lead->IsInWorld())
         ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f, rec.run.rescueScanGate);
-    else if ((rec.run.lootAhead.scanWanted ||
-        ((rec.run.lootAhead.pending || rec.run.lootAhead.active) && !rec.run.lootAhead.ordered && !f.anyInCombat &&
-            ai::PlanDistance(rec.run.lootAhead.x, rec.run.lootAhead.y, rec.run.lootAhead.z, f.leadX, f.leadY, f.leadZ) <=
-                DungeonRun::kLootAheadLeadYd)) &&
-        c.lead->IsAlive() && c.lead->IsInWorld())
+    else if (rec.run.lootAhead.scanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadRescueFacts(c, rec.run.lootAhead.x, rec.run.lootAhead.y, rec.run.lootAhead.z, f, false);
     else if (rec.run.lootStepScanWanted && restStep && restStep->kind == ai::PlanStepKind::Loot &&
         c.lead->IsAlive() && c.lead->IsInWorld())
