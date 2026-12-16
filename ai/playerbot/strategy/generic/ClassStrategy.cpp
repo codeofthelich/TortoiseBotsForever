@@ -39,7 +39,7 @@ void ClassStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 
     triggers.push_back(new TriggerNode(
         "combat long stuck",
-        NextAction::array(0, new NextAction("unstuck", ACTION_IDLE), NULL)));
+        NextAction::array(0, new NextAction("unstuck", ACTION_IDLE + 0.1f), NULL)));
 
     triggers.push_back(new TriggerNode(
         "combat stuck",

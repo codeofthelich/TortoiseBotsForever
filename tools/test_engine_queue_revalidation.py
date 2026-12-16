@@ -245,8 +245,11 @@ class SourceWiringTest(unittest.TestCase):
         # event and provenance; orders and totem reruns keep their own event on a tie.
         self.assertNotIn("!IsChainOrigin(basket->getOrigin()) && action->getRelevance() >= basket->getRelevance()", push)
         self.assertIn("if ((basket->getOrigin() == Origin::Trigger || basket->getOrigin() == Origin::Default) &&", push)
-        self.assertIn("basket->setRankTick(action->getCreatedTick());", push)
+        self.assertIn("basket->setRankTick(action->getRankTick());", push)
         refresh = push[push.index("if (OriginObservesWorld(action->getOrigin()))"):]
+        self.assertIn("basket->getRankTick() < action->getRankTick()", refresh)
+        self.assertIn("IsOrderOrigin(action->getOrigin())", refresh)
+        self.assertIn("basket->setRankTick(action->getRankTick());", refresh)
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", refresh)
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", push)
         self.assertNotIn("setCreatedTick", push)
@@ -394,8 +397,10 @@ class SimQueue:
                 basket.skip = False
             if origin in OBSERVES:
                 basket.last_seen = max(basket.last_seen, self.tick)
-                if basket.origin in (TRIGGER, DEFAULT) and relevance >= basket.relevance:
-                    # an equal-rank observation refreshes event, rank and provenance together
+                if (basket.origin in (TRIGGER, DEFAULT) and relevance >= basket.relevance and
+                        (basket.rank_tick < self.tick or origin in (COMMAND, EXPLICIT))):
+                    # a newer tick's observation (or an order) refreshes event, rank and provenance together;
+                    # same-tick equal-rank triggers keep the earlier-registered source
                     basket.event, basket.rank_tick = event, self.tick
                     basket.origin, basket.source = origin, source
             return
@@ -1296,10 +1301,11 @@ class CarriedBasketTest(unittest.TestCase):
         self.assertEqual((sim.baskets[2].event, sim.baskets[2].origin), ("explicit", EXPLICIT))
 
     def test_equal_rank_refresh_moves_the_trigger_source(self):
-        """An equal-rank trigger refresh replaces the event and its source together, so revalidation checks the new one."""
+        """A later tick's equal-rank trigger refresh replaces the event and its source together, so revalidation checks the new one."""
         sim = SimQueue()
         sim.begin()
         sim.push("shadowburn", 60, TRIGGER, source="target critical health", event="crit")
+        sim.begin()
         sim.push("shadowburn", 60, TRIGGER, source="very often", event="often")
         basket = sim.baskets[0]
         self.assertEqual((basket.event, basket.source), ("often", "very often"))
@@ -1309,6 +1315,7 @@ class CarriedBasketTest(unittest.TestCase):
         sim = SimQueue()
         sim.begin()
         sim.push("shadowburn", 60, TRIGGER, source="target critical health", event="crit")
+        sim.begin()
         sim.push("shadowburn", 60, TRIGGER, source="very often", event="often")
         sim.begin()
         sim.revalidate(lambda src: src == "very often")
@@ -1317,6 +1324,45 @@ class CarriedBasketTest(unittest.TestCase):
         # A default refresh at the same rank also takes its origin with the event.
         sim.push("shadowburn", 60, DEFAULT, event="default")
         self.assertEqual((sim.baskets[0].origin, sim.baskets[0].source), (DEFAULT, None))
+
+    def test_same_tick_equal_rank_trigger_collision_keeps_first_source(self):
+        """Same-tick equal-rank trigger collisions stay first-wins so long-stuck rescue keeps precedence over plain stuck."""
+        class_cpp = (STRATEGY / "generic/ClassStrategy.cpp").read_text()
+        init_combat = function_body(class_cpp, "void ClassStrategy::InitCombatTriggers(")
+        self.assertLess(init_combat.index('"combat long stuck"'), init_combat.index('"combat stuck"'))
+        self.assertIn("ACTION_IDLE + 0.1f", init_combat)
+
+        # Even at identical relevance, same-tick collisions keep the earlier-registered trigger's event and source.
+        sim = SimQueue()
+        sim.begin()
+        sim.push("unstuck", 1.0, TRIGGER, source="combat long stuck", event="combat long stuck")
+        sim.push("unstuck", 1.0, TRIGGER, source="combat stuck", event="combat stuck")
+        basket = sim.baskets[0]
+        self.assertEqual((basket.event, basket.source), ("combat long stuck", "combat long stuck"))
+        sim.begin()
+        sim.revalidate(lambda src: src == "combat long stuck")
+        self.assertEqual(sim.names(), ["unstuck"])
+        self.assertEqual(sim.baskets[0].event, "combat long stuck")
+
+        # An earlier tick's plain stuck entry is replaced on the new tick by the first trigger, then kept against the second.
+        sim = SimQueue()
+        sim.begin()
+        sim.push("unstuck", 1.0, TRIGGER, source="combat stuck", event="combat stuck")
+        sim.begin()
+        sim.push("unstuck", 1.0, TRIGGER, source="combat long stuck", event="combat long stuck")
+        sim.push("unstuck", 1.0, TRIGGER, source="combat stuck", event="combat stuck")
+        self.assertEqual((sim.baskets[0].event, sim.baskets[0].source), ("combat long stuck", "combat long stuck"))
+        sim.begin()
+        sim.revalidate(lambda src: src == "combat stuck")
+        self.assertEqual(sim.dropped, ["unstuck"], "the overwritten plain stuck source must not keep long-stuck alive")
+
+        # An explicit order still overrides an equal-rank trigger in the same tick.
+        sim = SimQueue()
+        sim.begin()
+        sim.push("unstuck", 1.0, TRIGGER, source="combat stuck", event="combat stuck")
+        sim.push("unstuck", 1.0, COMMAND, event="order")
+        self.assertEqual((sim.baskets[0].origin, sim.baskets[0].event, sim.baskets[0].source),
+                         (COMMAND, "order", None))
 
     def test_stale_default_is_replaced_by_the_fresh_one(self):
         """Case 9: defaults that are no longer offered do not accumulate."""
