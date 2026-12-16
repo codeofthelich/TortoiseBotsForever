@@ -59,6 +59,13 @@ int main()
     CHECK(CharmedAllyShouldCancelCleaveBuff(true, false, true, 8.0f));
     CHECK(!CharmedAllyShouldCancelCleaveBuff(false, false, true, 5.0f));
 
+    // Beneficial healing chains (Chain Heal) are exempt from the enemy-area veto on unrelated allies, while
+    // Chain Lightning keeps the enemy-area veto and direct-target heals on the possessed member stay blocked.
+    CHECK(!CharmedAllyBlocksAreaShape(true, false, true));   // Chain Heal: positive chain
+    CHECK(CharmedAllyBlocksAreaShape(false, true, true));    // Chain Lightning: enemy chain
+    CHECK(CharmedAllyAimedActionVeto(false, true, true, false, false, false)); // direct heal on possessed blocked
+    CHECK(!CharmedAllyAimedActionVeto(false, true, false, false, false, false)); // unrelated injured ally heal allowed
+
     // Running ground-targeted area channels (e.g. Blizzard, radius 8 yd + 1.5 yd combat reach): stops when a possessed
     // ally stands within the cylinder, key on or off, and leaves out-of-reach or unflagged cases alone.
     CHECK(CharmedAllyRunningAreaReaches(false, true, 9.0f, 0.0f, 8.0f, 1.5f));

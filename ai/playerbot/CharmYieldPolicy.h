@@ -653,6 +653,14 @@ namespace ai
         return keyOn && (areaReachesMember || harmfulAimedAtMember);
     }
 
+    // Whether a spell's area shape can hit a protected group member: enemy area effects count; beneficial healing
+    // chains (Chain Heal) jump only to friendly targets and are exempt from the enemy-area veto while keeping the
+    // direct-target restriction on possessed members.
+    inline bool CharmedAllyBlocksAreaShape(bool positive, bool hasEnemyAreaEffect, bool hasAnyChainOrArea)
+    {
+        return hasEnemyAreaEffect || (!positive && hasAnyChainOrArea);
+    }
+
     // Whether an area action (a class blast, a thrown explosive, a tank area, the Sweeping Strikes / Blade Flurry
     // cleave toggles) stands down for one charmed member. The general charm is gated by the key; a damage-break
     // charm vetoes its member's area reach whether the key is on or off. A cleave toggle copies the bot's melee hits

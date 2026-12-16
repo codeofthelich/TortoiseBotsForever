@@ -334,7 +334,11 @@ bool BlocksAreaSpell(PlayerbotAI* ai, Player* bot, SpellInfo const* info, Unit* 
 
     char const* const spellName = TbSpellHelpers::SpellName(info);
     bool const cleave = SpellIsCleaveToggle(info->Id, spellName);
-    bool const area = !cleave && IsEnemyAreaSpell(info);
+    bool const positive = !TortoiseBots::spelltarget::TargetsEnemy(info->Id, info->IsPositive());
+    bool areaAtTarget = false;
+    float areaRadius = 0.0f;
+    bool const enemyArea = !cleave && EnemyAreaOf(info, areaAtTarget, areaRadius);
+    bool const area = !cleave && CharmedAllyBlocksAreaShape(positive, enemyArea, IsEnemyAreaSpell(info));
     if (!cleave && !area)
         return false;
 
