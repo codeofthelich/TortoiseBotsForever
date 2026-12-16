@@ -227,12 +227,23 @@ int main()
         CHECK(!allowed(true, true, 29u, true));   // nobody below 30 %
         CHECK(!allowed(false, true, 29u, true));
         CHECK(allowed(false, true, 50u, false));  // a bolt from any dealer at 50 %
-        // A non-possessed target (Player or not) never starts the sole-attacker scan.
+        // A non-possessed target (Player or not) never starts role resolution or the sole-attacker scan.
         CHECK(CharmedAllyIsPossessedMember(true, true, false, 25u));
         CHECK(!CharmedAllyIsPossessedMember(true, false, false, 25u));
         CHECK(!CharmedAllyIsPossessedMember(true, true, true, 25u));
         CHECK(!CharmedAllyIsPossessedMember(true, true, false, 0u));
         CHECK(!CharmedAllyIsPossessedMember(false, true, false, 25u));
+        CHECK(!CharmedAllyNeedsRoleCheck(false, false, false, 25u));  // unrelated enemy player
+        CHECK(!CharmedAllyNeedsRoleCheck(true, false, false, 25u));   // uncharmed ally
+        CHECK(!CharmedAllyNeedsRoleCheck(true, true, true, 25u));     // player-charmed in PvP
+        CHECK(!CharmedAllyNeedsRoleCheck(true, true, false, 0u));     // Hakkar charm (non-damage-break)
+        CHECK(CharmedAllyNeedsRoleCheck(true, true, false, 25u));     // Possess 17244
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 45u, true));         // >= 40 %: any dealer
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 35u, false));        // tank/healer never
+        CHECK(CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 35u, true));          // 30-39 % dealer
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 28u, true, false));  // 28 % paused
+        CHECK(CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 28u, true, true));    // 28 % recovery open
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 24u, true, true));   // < 25 % closed
     }
 
     // Spell shapes from real class spells: only direct, single-target, non-periodic, non-channeled, non-finisher

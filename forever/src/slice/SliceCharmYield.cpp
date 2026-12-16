@@ -207,9 +207,16 @@ const CharmedAllyCache& CharmedAllies(PlayerbotAI* ai, Player* bot)
             continue;
         std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
             [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+        std::uint32_t const healthPct = breakBelowPct != 0 && member->GetMaxHealth()
+            ? static_cast<std::uint32_t>(static_cast<std::uint64_t>(member->GetHealth()) * 100u /
+                member->GetMaxHealth())
+            : 100u;
+        bool const needSole = breakBelowPct != 0 &&
+            healthPct < ai::CharmedAllySoleAttackerBelowPct(breakBelowPct) &&
+            !PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot);
         t_charmedAllies.members[t_charmedAllies.count] = member;
         t_charmedAllies.breakBelowPct[t_charmedAllies.count] = breakBelowPct;
-        t_charmedAllies.soleAttacker[t_charmedAllies.count] = breakBelowPct != 0 &&
+        t_charmedAllies.soleAttacker[t_charmedAllies.count] = needSole &&
             AttackersValue::CharmedAllyDamageBreakSoleAttacker(member, bot) == bot;
         ++t_charmedAllies.count;
     }

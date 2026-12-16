@@ -503,18 +503,22 @@ bool AttackersValue::CharmedAllyShouldStopAttack(Unit* target, Player* player, b
     if (!ally || ally == player)
         return false;
     Group* group = player->GetGroup();
-    bool const sameGroup = group && ally->GetGroup() == group;
+    if (!group || ally->GetGroup() != group)
+        return false;
     ObjectGuid const charmer = ally->GetCharmerGUID();
-    bool const hasCharmer = !charmer.IsEmpty();
-    bool const charmerIsPlayer = charmer.IsPlayer();
-    // The aura table read comes first: the 64-member sole-attacker scan is for a possessed member only.
-    std::uint32_t const breakBelowPct = hasCharmer && !charmerIsPlayer ? CharmerAuraBreakBelowPct(ally) : 0;
-    Player* const sole = ai::CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct)
-        ? CharmedAllyDamageBreakSoleAttacker(target, player) : nullptr;
-    bool const recoveryAllowed = breakBelowPct != 0 && CharmedAllyDamageBreakRecoveryOpen(ally);
-    return ai::CharmedAllyStopOngoingAttack(sPlayerbotAIConfig.dungeonRunCharmYield, sameGroup, hasCharmer,
-        charmerIsPlayer, breakBelowPct, UnitHealthPct(ally), DamageDealerRole(player), sole == player,
-        autoAttack, harmful, recoveryAllowed);
+    if (charmer.IsEmpty() || charmer.IsPlayer())
+        return false;
+    std::uint32_t const breakBelowPct = CharmerAuraBreakBelowPct(ally);
+    if (!ai::CharmedAllyNeedsRoleCheck(true, true, false, breakBelowPct))
+        return ai::CharmedAllyIsOffLimits(sPlayerbotAIConfig.dungeonRunCharmYield, true, true, false);
+    bool const damageDealer = DamageDealerRole(player);
+    std::uint32_t const healthPct = UnitHealthPct(ally);
+    bool const recoveryAllowed = healthPct < ai::CharmedAllyStopBelowPct(breakBelowPct) &&
+        healthPct >= breakBelowPct && CharmedAllyDamageBreakRecoveryOpen(ally);
+    Player* const sole = ai::CharmedAllyNeedsSoleAttacker(true, true, false, breakBelowPct, healthPct,
+        damageDealer, recoveryAllowed) ? CharmedAllyDamageBreakSoleAttacker(target, player) : nullptr;
+    return ai::CharmedAllyStopOngoingAttack(sPlayerbotAIConfig.dungeonRunCharmYield, true, true, false,
+        breakBelowPct, healthPct, damageDealer, sole == player, autoAttack, harmful, recoveryAllowed);
 }
 
 Player* AttackersValue::CharmedAllyDamageBreakSoleAttacker(Unit* target, Player* player)
@@ -606,15 +610,23 @@ bool AttackersValue::CharmedAllyDamageBreakOpen(Unit* target, Player* player)
     if (!ally || ally == player)
         return false;
     Group* group = player->GetGroup();
-    bool const sameGroup = group && ally->GetGroup() == group;
-    ObjectGuid const charmer = ally->GetCharmerGUID();
-    std::uint32_t const breakBelowPct = !charmer.IsEmpty() && !charmer.IsPlayer() ? CharmerAuraBreakBelowPct(ally) : 0;
-    if (!ai::CharmedAllyIsPossessedMember(sameGroup, !charmer.IsEmpty(), charmer.IsPlayer(), breakBelowPct))
+    if (!group || ally->GetGroup() != group)
         return false;
-    Player* const sole = CharmedAllyDamageBreakSoleAttacker(target, player);
-    return ai::CharmedAllyMayAttackWithBreak(sameGroup, !charmer.IsEmpty(), charmer.IsPlayer(),
-        DamageDealerRole(player), sole == player, breakBelowPct, UnitHealthPct(ally),
-        CharmedAllyDamageBreakRecoveryOpen(ally));
+    ObjectGuid const charmer = ally->GetCharmerGUID();
+    if (charmer.IsEmpty() || charmer.IsPlayer())
+        return false;
+    std::uint32_t const breakBelowPct = CharmerAuraBreakBelowPct(ally);
+    if (!ai::CharmedAllyNeedsRoleCheck(true, true, false, breakBelowPct))
+        return false;
+    if (!DamageDealerRole(player))
+        return false;
+    std::uint32_t const healthPct = UnitHealthPct(ally);
+    bool const recoveryAllowed = healthPct < ai::CharmedAllyStopBelowPct(breakBelowPct) &&
+        healthPct >= breakBelowPct && CharmedAllyDamageBreakRecoveryOpen(ally);
+    Player* const sole = ai::CharmedAllyNeedsSoleAttacker(true, true, false, breakBelowPct, healthPct, true,
+        recoveryAllowed) ? CharmedAllyDamageBreakSoleAttacker(target, player) : nullptr;
+    return ai::CharmedAllyMayAttackWithBreak(true, true, false, true, sole == player, breakBelowPct, healthPct,
+        recoveryAllowed);
 }
 
 bool AttackersValue::CharmedAllyDamageBreakCharmed(Unit* target, Player* player)

@@ -416,6 +416,28 @@ namespace ai
         return sameGroup && hasCharmer && !charmerIsPlayer && breakBelowPct != 0;
     }
 
+    // Whether role resolution (`IsTank` / `IsHeal`) is needed for a player target: only for a same-group member
+    // holding a registered damage-break charm from a creature; unrelated, uncharmed, player-charmed or non-break
+    // targets return before resolving group roles.
+    inline bool CharmedAllyNeedsRoleCheck(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct)
+    {
+        return CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct);
+    }
+
+    // Whether the 64-member sole-attacker pick needs to run for this bot and possessed member: only for a damage
+    // dealer inside the active sole-attacker band (< 40 % and >= 30 %, or 25-29 % with recovery open).
+    inline bool CharmedAllyNeedsSoleAttacker(bool sameGroup, bool hasCharmer, bool charmerIsPlayer,
+        std::uint32_t breakBelowPct, std::uint32_t healthPct, bool damageDealer, bool recoveryAllowed = false)
+    {
+        if (!CharmedAllyIsPossessedMember(sameGroup, hasCharmer, charmerIsPlayer, breakBelowPct) || !damageDealer)
+            return false;
+        if (healthPct >= CharmedAllySoleAttackerBelowPct(breakBelowPct))
+            return false;
+        return healthPct >= CharmedAllyStopBelowPct(breakBelowPct) ||
+            (recoveryAllowed && healthPct >= breakBelowPct);
+    }
+
     // Whether a group member a creature is charming is off limits to this bot: never a target pick, an attack, a
     // harmful cast (damage, interrupt, stun, silence, CC) or a pet order. The core turns the member hostile for the
     // ten seconds of the charm, so the ordinary friendly and attacker checks let the raid kill it (Hakkar's Cause
