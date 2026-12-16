@@ -52,6 +52,12 @@ int main()
     CHECK(!CharmedAllyAreaActionVeto(true, false, true, 0.0f, 10.1f, true));
     CHECK(CharmedAllyAreaActionVeto(false, true, false, 2.0f, 50.0f, false));
     CHECK(!CharmedAllyAreaActionVeto(false, false, false, 2.0f, 50.0f, false));
+    // Already-active Blade Flurry / Sweeping Strikes is cancelled whenever a protected member stands within cleave reach.
+    CHECK(CharmedAllyShouldCancelCleaveBuff(false, true, true, 5.0f));
+    CHECK(!CharmedAllyShouldCancelCleaveBuff(false, true, true, 10.1f));
+    CHECK(!CharmedAllyShouldCancelCleaveBuff(false, true, false, 5.0f));
+    CHECK(CharmedAllyShouldCancelCleaveBuff(true, false, true, 8.0f));
+    CHECK(!CharmedAllyShouldCancelCleaveBuff(false, false, true, 5.0f));
 
     // Running ground-targeted area channels (e.g. Blizzard, radius 8 yd + 1.5 yd combat reach): stops when a possessed
     // ally stands within the cylinder, key on or off, and leaves out-of-reach or unflagged cases alone.

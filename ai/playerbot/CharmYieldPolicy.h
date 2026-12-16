@@ -659,6 +659,14 @@ namespace ai
         return CharmedAllyInArea(allyToPointYd, allyToBotYd, selfCentred);
     }
 
+    // An already-active swing-copy buff (Sweeping Strikes, Blade Flurry) must be cancelled when a protected member
+    // stands within proc reach so melee swings on another enemy cannot copy onto it.
+    inline bool CharmedAllyShouldCancelCleaveBuff(bool keyOn, bool damageBreakCharm, bool hasCleaveBuff,
+        float allyToBotYd)
+    {
+        return hasCleaveBuff && CharmedAllyAreaActionVeto(keyOn, damageBreakCharm, true, 0.0f, allyToBotYd, true);
+    }
+
     // Whether a running enemy-area cast or channel centred at (x, y, z) with `spellRadius` reaches a creature-charmed
     // group member: uses the same horizontal reach and vertical cylinder bounds as the core's area target check.
     inline bool CharmedAllyRunningAreaReaches(bool keyOn, bool damageBreakCharm, float horizontalDist,

@@ -6367,6 +6367,38 @@ void PlayerbotAI::UpdateCharmedAllyAttackHold()
             bot->AttackStop();
     }
 
+    bool const hasSweeping = bot->HasAura(12292u) || HasAura("sweeping strikes", bot);
+    bool const hasBladeFlurry = bot->HasAura(13877u) || HasAura("blade flurry", bot);
+    if (hasSweeping || hasBladeFlurry)
+    {
+        bool const keyOn = sPlayerbotAIConfig.dungeonRunCharmYield;
+        for (Player* member : LiveGroupMembers(bot->GetGroup()))
+        {
+            if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                member->GetMapId() != bot->GetMapId())
+                continue;
+            ObjectGuid const charmer = member->GetCharmerGUID();
+            if (charmer.IsEmpty() || charmer.IsPlayer())
+                continue;
+            std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+                [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+            if (ai::CharmedAllyShouldCancelCleaveBuff(keyOn, breakBelowPct != 0, true, bot->GetDistance(member)))
+            {
+                if (hasSweeping)
+                {
+                    RemoveAura("sweeping strikes");
+                    bot->RemoveAurasDueToSpell(12292u);
+                }
+                if (hasBladeFlurry)
+                {
+                    RemoveAura("blade flurry");
+                    bot->RemoveAurasDueToSpell(13877u);
+                }
+                break;
+            }
+        }
+    }
+
     for (CurrentSpellTypes const slot :
         {CURRENT_AUTOREPEAT_SPELL, CURRENT_MELEE_SPELL, CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
     {

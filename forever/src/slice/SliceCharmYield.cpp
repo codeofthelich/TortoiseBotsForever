@@ -304,7 +304,7 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
 
 bool SpellIsCleaveToggle(uint32 spellId, char const* spellName)
 {
-    if (spellId == 12328u || spellId == 13877u)
+    if (spellId == 12292u || spellId == 13877u)
         return true;
     if (!spellName)
         return false;
