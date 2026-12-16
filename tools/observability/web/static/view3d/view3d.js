@@ -93,29 +93,47 @@ const state = {
 };
 const QUALITY_TIERS = {
   low: { label: "Low", tier: 0, shadowSize: 512, maxDpr: 1.25 },
-  medium: { label: "Med", tier: 1, shadowSize: 1024, maxDpr: 1.5 },
-  high: { label: "High", tier: 2, shadowSize: 2048, maxDpr: 2.0 },
+  medium: { label: "Med", tier: 1, shadowSize: 1024, maxDpr: 1.25 },
+  high: { label: "High", tier: 2, shadowSize: 2048, maxDpr: 1.25 },
 };
 const perfStats = { samples: [], avgMs: 16, medianMs: 16, decided: false, slowStreak: 0, frameCount: 0, lastRenderMs: 16 };
 const aoState = { worker: null, vmapBakedKey: "", floorBakedKey: "", status: "idle" };
-if (typeof Worker !== "undefined") {
-  try { aoState.worker = new Worker("ao_worker.js"); } catch (_) { aoState.worker = null; }
+// Only builds that ship the optional worker supply its URL on the module script.
+const aoWorkerURL = document.querySelector("script[data-ao-worker]")?.dataset.aoWorker;
+if (aoWorkerURL && typeof Worker !== "undefined") {
+  try { aoState.worker = new Worker(aoWorkerURL); } catch (_) { aoState.worker = null; }
 }
 const liveInterp = Core.createLiveInterpolator();
 const eventStore = Core.createEventStore(80);
 const castTimeline = Core.createCastTimeline(8);
 const fightMeterTracker = Core.createFightMeterTracker();
-const zSnapCache = new Map(); // unitId -> { x, z, y }
+const zSnapCache = new Map();
+let geometryVersion = 0, groundVersion = 0, occlusionVersion = 0;
+
+function groundChanged() {
+  geometryVersion++;
+  groundVersion++;
+  zSnapCache.clear();
+}
+
+function setRayVisible(obj, visible) {
+  if (obj.visible === visible) return;
+  obj.visible = visible;
+  geometryVersion++;
+}
 
 // ---------------------------------------------------------------- renderer, camera, lights
 
 const canvas = $("view");
+const bodyFont = getComputedStyle(document.body).fontFamily;
+let canvasRect, bossBounds;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY_TIERS[state.quality].maxDpr));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.10;
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.localClippingEnabled = true;
 
@@ -249,6 +267,11 @@ function createPostPipeline() {
     clipping: false,
     toneMapped: false,
   });
+
+  dnUnitMat.onBeforeRender = (renderer, scene, camera, geometry, object) => {
+    dnUnitMat.uniforms.uUnitTag.value = object.userData.dnTag;
+    dnUnitMat.uniformsNeedUpdate = true;
+  };
 
   const baseVert = `
     varying vec2 vUv;
@@ -532,26 +555,27 @@ function createPostPipeline() {
     const floorClipOnly = state.look === "model" ? [vmapClip] : [];
 
     // Swap vmap/floor/arena meshes onto dnClippedMat, skipping ghost walls so translucent glass isn't outlined.
-    for (const m of state.vmapMeshes) {
-      if (!m.visible || isGhost) { savedMats.push([m, m.material, m.visible]); m.visible = false; continue; }
-      savedMats.push([m, m.material, m.visible]);
-      m.material = dnClippedMat;
+    if (vmapGroup.visible) for (const m of state.vmapMeshes) {
+      if (!m.visible || !m.layers.test(camera.layers)) continue;
+      savedMats.push(m, m.material, true);
+      if (isGhost) m.visible = false;
+      else m.material = dnClippedMat;
     }
-    for (const m of state.modelFloorMeshes) {
+    if (modelFloorGroup.visible) for (const m of state.modelFloorMeshes) {
       if (!m.visible) continue;
-      savedMats.push([m, m.material, true]);
+      savedMats.push(m, m.material, true);
       dnClippedMat.clippingPlanes = floorClipOnly;
       m.material = dnClippedMat;
     }
     for (const m of state.navTiles.values()) {
       if (!m.visible) continue;
-      savedMats.push([m, m.material, true]);
+      savedMats.push(m, m.material, true);
       m.material = dnClippedMat;
     }
     if (demoArenaGroup) {
       demoArenaGroup.traverse((o) => {
         if (!o.isMesh || !o.visible) return;
-        savedMats.push([o, o.material, true]);
+        savedMats.push(o, o.material, true);
         o.material = dnClippedMat;
       });
     }
@@ -559,28 +583,27 @@ function createPostPipeline() {
     // Tag living/falling unit silhouettes uniquely so neighbors separate with a crisp 1-2 px outline.
     let unitIdx = 1;
     for (const rec of markers.values()) {
-      savedMats.push([rec.ring.group, null, rec.ring.group.visible]);
+      savedMats.push(rec.ring.group, null, rec.ring.group.visible);
       rec.ring.group.visible = false;
-      savedMats.push([rec.occGroup, null, rec.occGroup.visible]);
+      savedMats.push(rec.occGroup, null, rec.occGroup.visible);
       rec.occGroup.visible = false;
-      savedMats.push([rec.castDisc, null, rec.castDisc.visible]);
+      savedMats.push(rec.castDisc, null, rec.castDisc.visible);
       rec.castDisc.visible = false;
-      if (rec.totemPulse) { savedMats.push([rec.totemPulse, null, rec.totemPulse.visible]); rec.totemPulse.visible = false; }
+      if (rec.totemPulse) { savedMats.push(rec.totemPulse, null, rec.totemPulse.visible); rec.totemPulse.visible = false; }
 
       const tag = 0.55 + ((unitIdx++ % 40) * 0.01);
       const figRoot = rec.mini && rec.mini.visible ? rec.mini : rec.fig;
-      figRoot.traverse((o) => {
-        if (!o.isMesh || !o.visible) return;
-        savedMats.push([o, o.material, true]);
-        const mat = dnUnitMat.clone();
-        mat.uniforms.uUnitTag.value = tag;
-        o.material = mat;
-        o.userData._tmpDnMat = mat;
+      figRoot.traverseVisible((o) => {
+        if (!o.isMesh || o === rec.tomb) return;
+        savedMats.push(o, o.material, true);
+        o.userData.dnTag = tag;
+        o.material = dnUnitMat;
       });
       if (rec.tomb && rec.tomb.visible) {
         rec.tomb.traverse((o) => {
           if (!o.isMesh || !o.visible) return;
-          savedMats.push([o, o.material, true]);
+          savedMats.push(o, o.material, true);
+          o.userData.dnTag = 0.6;
           o.material = dnUnitMat;
         });
       }
@@ -597,12 +620,8 @@ function createPostPipeline() {
     scene.background = oldBg;
     scene.fog = oldFog;
 
-    for (let i = 0; i < savedMats.length; i++) {
-      const [obj, mat, vis] = savedMats[i];
-      if (obj.userData && obj.userData._tmpDnMat) {
-        obj.userData._tmpDnMat.dispose();
-        delete obj.userData._tmpDnMat;
-      }
+    for (let i = 0; i < savedMats.length; i += 3) {
+      const obj = savedMats[i], mat = savedMats[i + 1], vis = savedMats[i + 2];
       if (mat !== null) obj.material = mat;
       obj.visible = vis;
     }
@@ -612,8 +631,6 @@ function createPostPipeline() {
 
   function renderFrame() {
     const q = state.quality;
-    const w = canvas.clientWidth || 640, h = canvas.clientHeight || 400;
-    resizeTargets(w, h, q);
 
     // 1) World scene pass into linear HDR render target (MSAA on Med/High, 0 samples on Low)
     renderer.setRenderTarget(colorTarget);
@@ -701,6 +718,7 @@ function applyQualityTier(q, isAutoResult) {
   if (sun.shadow.mapSize.width !== cfg.shadowSize) {
     sun.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    renderer.shadowMap.needsUpdate = true;
   }
   const qa = $("qualityActive");
   if (qa) qa.textContent = cfg.label + (state.qualityPref === "auto" ? (isAutoResult ? " (Auto)" : " (Cal)") : "");
@@ -708,13 +726,14 @@ function applyQualityTier(q, isAutoResult) {
 }
 
 function resize() {
-  const w = canvas.clientWidth || 640, h = canvas.clientHeight || 400;
+  canvasRect = canvas.getBoundingClientRect();
+  bossBounds = bossPanel.getBoundingClientRect();
+  const w = Math.round(canvasRect.width) || 640, h = Math.round(canvasRect.height) || 400;
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
   postPipeline.resize(w, h, state.quality);
 }
-window.addEventListener("resize", resize);
 
 // ---------------------------------------------------------------- orbit controls (mouse and touch)
 
@@ -935,6 +954,8 @@ const BP_EDGE_FAINT = new THREE.Color(0x274772);
 const BP_EDGE_GOLD = new THREE.Color(0xfbbf24);
 
 function clearNavTiles() {
+  restoreAllFades();
+  groundChanged();
   for (const mesh of state.navTiles.values()) {
     tileGroup.remove(mesh);
     mesh.geometry.dispose();
@@ -968,7 +989,6 @@ function clearNavTiles() {
   state.navSceneRef = null;
   state.elevLocalX = NaN;
   state.elevLocalZ = NaN;
-  zSnapCache.clear();
 }
 
 function injectStoneBandDim(mat) {
@@ -1629,6 +1649,7 @@ const vmapM2Light = new THREE.Color(0x68707e);
 const vmapM2Dark = new THREE.Color(0x3a4150);
 
 function clearVmap() {
+  groundChanged();
   restoreAllFades();
   for (const m of state.vmapMeshes) {
     vmapGroup.remove(m);
@@ -1648,7 +1669,6 @@ function clearVmap() {
   state.elevLocalX = NaN;
   state.elevLocalZ = NaN;
   archUniforms.uTerrainStyle.value = 0.0;
-  zSnapCache.clear();
 }
 
 const caveCeilRay = new THREE.Raycaster();
@@ -1668,10 +1688,11 @@ function probeOverheadCeilingY(x, startY, z) {
   caveCeilOrigin.set(x, startY, z);
   caveCeilRay.set(caveCeilOrigin, caveCeilDir);
   caveCeilRay.far = 35;
-  const hits = caveCeilRay.intersectObjects(vmapGroup.children, true);
+  const hits = floorHits;
+  hits.length = 0;
+  caveCeilRay.intersectObjects(rayMeshes().ceilings, false, hits);
   for (let i = 0; i < hits.length; i++) {
     const h = hits[i];
-    if (!h.object.isMesh || h.object.userData.kind === "m2") continue;
     if (h.face) {
       scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
       if (scratchFloorNorm.y > -0.35) continue;
@@ -1807,8 +1828,6 @@ function buildVmapInstances(raw, key) {
     mesh.userData.wmo = true;
     mesh.userData.vmap = true;
     mesh.userData.kind = inst.kind;
-    // Only compact M2 props/pillars cast shadows; corridor WMO walls rely on vertex AO + SSAO so they never throw dark slabs over the party.
-    mesh.castShadow = isM2;
     mesh.receiveShadow = true;
     mesh.frustumCulled = true;
     vmapGroup.add(mesh);
@@ -1859,8 +1878,8 @@ function applyLook() {
 // A navmesh tile is the ground where the generated scene has no terrain GLB for that cell; the overlay turns it on
 // everywhere, transparent, so the walkable surface can be read through the art.
 function applyTileVisibility() {
+  groundChanged();
   const overlay = $("walk").checked;
-  const showModels = $("models").checked;
   const shell = !!(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
   const hasVmap = state.vmapMeshes.length > 0;
   const isModel = state.look === "model" && hasVmap;
@@ -1907,10 +1926,7 @@ function applyTileVisibility() {
   archUniforms.uCutLook.value = (isModel && wMode === "cut") ? 1.0 : 0.0;
   if (isGhost === false) restoreAllFades();
 
-  if (vmapGroup.visible) {
-    for (const m of state.vmapMeshes) m.visible = showModels || m.userData.kind !== "m2";
-    for (const l of state.vmapEdges) l.visible = showModels || l.userData.kind !== "m2";
-  }
+  applyModelToggle();
 
   bpGroup.visible = isBP && (showFallback || !!demoArenaGroup);
   bpGridPlane.visible = isBP;
@@ -2017,6 +2033,7 @@ async function loadScene3D(map) {
     const json = await getJSON(Core.indexURL(map));
     if (state.indexMap !== map) return;
     state.index = Core.normalizeIndex(json);
+    applyTileVisibility();
     refreshScene3D();
   } catch (err) {
     if (state.indexMap !== map) return;
@@ -2031,7 +2048,9 @@ function refreshScene3D() {
   const selected = Core.selectTiles(state.focus.x, -state.focus.z, Core.MAX_TILES);
   const exported = Core.availableTiles(index, selected);
   const keep = new Set(exported.map(Core.tileKey));
+  const previousTerrain = state.terrain.size;
   for (const key of [...state.terrain.keys()]) if (!keep.has(key)) removeTerrain(key);
+  if (state.terrain.size !== previousTerrain) applyTileVisibility();
   for (const t of exported) {
     loadTerrain(t);
     loadPlacements(Core.tileKey(t));
@@ -2040,8 +2059,6 @@ function refreshScene3D() {
   for (const key of [...state.placed.keys()]) {
     if (key !== "global" && !keep.has(key)) removePlaced(key);
   }
-  applyTileVisibility();
-  applyModelToggle();
 }
 
 function loadTerrain(t) {
@@ -2077,6 +2094,7 @@ function removeTerrain(key) {
   terrainGroup.remove(obj);
   disposeTree(obj);
   state.terrain.delete(key);
+  groundChanged();
 }
 
 function loadPlacements(key) {
@@ -2134,7 +2152,6 @@ async function placeAll(key) {
       obj.traverse((o) => {
         if (o.isMesh) {
           o.userData.wmo = true;
-          o.castShadow = true;
           o.receiveShadow = true;
           if (o.geometry && o.geometry.userData && o.geometry.userData.ceiling) o.visible = false;
         }
@@ -2143,7 +2160,7 @@ async function placeAll(key) {
       // Interior groups get the horizontal clip, so the roof above the focus never blocks the view; exterior
       // groups (a building's outside shell) are left whole.
       for (const g of groups) {
-        state.cutGroups.push({ obj: g, baseY: p.pos[1], minY: Number(g.userData.min[1]) || 0, interior: !!g.userData.interior });
+        state.cutGroups.push({ group, obj: g, baseY: p.pos[1], minY: Number(g.userData.min[1]) || 0, interior: !!g.userData.interior });
         if (g.userData.interior === false) continue;
         g.traverse((m) => {
           if (!m.isMesh || m.userData.clipped) return;
@@ -2159,9 +2176,12 @@ async function placeAll(key) {
         });
       }
     } else {
-      obj.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      obj.traverse((o) => { if (o.isMesh) o.receiveShadow = true; });
     }
+    obj.userData.bounds = new THREE.Box3().setFromObject(obj);
+    updatePropRange(obj, $("models").checked);
     group.add(obj);
+    geometryVersion++;
   }
   applyModelToggle();
   applyCutaway();
@@ -2172,28 +2192,36 @@ async function placeAll(key) {
 function applyCutaway() {
   if (!state.cutGroups.length) return;
   const y = state.focus.y + 3;
-  for (const g of state.cutGroups) g.obj.visible = g.baseY + g.minY <= y;
+  for (const g of state.cutGroups) setRayVisible(g.obj, g.baseY + g.minY <= y);
 }
 
-// fadeOccluders makes any WMO primitive between the camera and the focus almost transparent (0.15), so a wall that
+// fadeOccluders makes any WMO primitive between the camera and the focus almost transparent, so a wall that
 // survives the clip plane cannot hide the party. Meshes that leave the segment get their material back.
 const occluderRay = new THREE.Raycaster();
 let nextOcclusion = 0;
 
+const fadeTwins = new WeakMap();
+function fadeMaterial(source) {
+  let twin = fadeTwins.get(source);
+  if (!twin) {
+    twin = source.clone();
+    twin.transparent = true;
+    twin.opacity = 0.22;
+    twin.depthWrite = false;
+    fadeTwins.set(source, twin);
+    source.addEventListener("dispose", () => twin.dispose());
+  }
+  // Material.clone copies planes by value, but the cut height moves.
+  twin.clippingPlanes = source.clippingPlanes;
+  return twin;
+}
+
 function fadeMesh(mesh) {
   if (state.faded.has(mesh)) return;
-  const arr = Array.isArray(mesh.material);
-  const orig = arr ? mesh.material.slice() : [mesh.material];
-  const faded = orig.map((m) => {
-    const c = m.clone();
-    c.transparent = true;
-    c.opacity = 0.22;
-    c.depthWrite = false;
-    c.needsUpdate = true;
-    return c;
-  });
-  state.faded.set(mesh, { orig, arr });
-  mesh.material = arr ? faded : faded[0];
+  const orig = mesh.material;
+  occlusionVersion++;
+  state.faded.set(mesh, orig);
+  mesh.material = Array.isArray(orig) ? orig.map(fadeMaterial) : fadeMaterial(orig);
 }
 
 function restoreFade(mesh) {
@@ -2203,18 +2231,17 @@ function restoreFade(mesh) {
   }
   const saved = state.faded.get(mesh);
   if (!saved) return;
-  const now = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  for (const m of now) m.dispose();
-  mesh.material = saved.arr ? saved.orig : saved.orig[0];
+  mesh.material = saved;
+  occlusionVersion++;
   state.faded.delete(mesh);
 }
 
 function restoreAllFades() {
-  for (const mesh of [...state.culled]) {
+  for (const mesh of state.culled) {
     mesh.visible = true;
     state.culled.delete(mesh);
   }
-  for (const mesh of [...state.faded.keys()]) restoreFade(mesh);
+  for (const mesh of state.faded.keys()) restoreFade(mesh);
 }
 
 const scratchDir = new THREE.Vector3();
@@ -2222,6 +2249,9 @@ const scratchN = new THREE.Vector3();
 const scratchNorth = new THREE.Vector3();
 const scratchEast = new THREE.Vector3();
 const scratchDir2 = new THREE.Vector3();
+const partyYs = [], fadeHits = [];
+const fadeSet = new Set();
+const partyProbe = new THREE.Vector3();
 
 function fadeOccluders(now) {
   if (now < nextOcclusion) return;
@@ -2231,7 +2261,7 @@ function fadeOccluders(now) {
 
   // Update dollhouse clip plane (~6 yd above party's median vertical floor) and compute party centroid
   let px = state.focus.x, py = state.focus.y - 1.5, pz = state.focus.z, pn = 0, sx = 0, sz = 0;
-  const partyYs = [];
+  partyYs.length = 0;
   for (let i = 0; i < sceneUnitsArr.length; i++) {
     const u = sceneUnitsArr[i];
     if (u.kind === "agent" || u.kind === "party") {
@@ -2263,7 +2293,11 @@ function fadeOccluders(now) {
 
     for (const m of state.bpLevels) {
       const dd = Math.hypot(m.userData.cx - px, m.userData.cz - pz);
-      m.visible = Math.abs(m.userData.midY - bpBandY) <= 5.5 && dd <= 62;
+      const visible = Math.abs(m.userData.midY - bpBandY) <= 5.5 && dd <= 62;
+      if (visible !== m.visible) {
+        m.visible = visible;
+        groundChanged();
+      }
     }
     for (const w of state.bpWalls) {
       const dh = Math.abs(w.userData.cy - bpBandY);
@@ -2297,40 +2331,36 @@ function fadeOccluders(now) {
   const isModel = state.look === "model" && state.vmapMeshes.length > 0;
   const showWalls = !isBP && !isModel && showFallback;
   for (const w of state.navWalls) {
-    if (!showWalls) { w.visible = false; continue; }
+    if (!showWalls) { setRayVisible(w, false); continue; }
     const d = Math.hypot(w.userData.cx - state.focus.x, w.userData.cz - state.focus.z);
-    w.visible = d <= 60;
+    setRayVisible(w, d <= 60);
     if (w.visible && !state.faded.has(w)) {
       w.material.opacity = d < 16 ? 0.52 : 0.78;
     }
   }
   if (state.camPreset === "free") return;
   const from = camera.position;
-  const hit = new Set();
-  const targets = [];
-  if (propGroup.visible) targets.push(propGroup);
-  if (wallGroup.visible) targets.push(wallGroup);
-  if (vmapGroup.visible && (state.walls === "cut" || state.walls === "solid")) targets.push(vmapGroup);
-  if (modelFloorGroup.visible && (state.walls === "cut" || state.walls === "solid")) targets.push(modelFloorGroup);
+  fadeSet.clear();
+  const targets = rayMeshes().fade;
   const isClip = state.look === "model" && (state.walls === "cut" || state.walls === "solid");
   if (targets.length) {
-    // Check sightline to camera focus plus up to 4 living party members so foreground walls never hide party units.
-    const probePts = [cam.target];
-    for (let i = 0; i < sceneUnitsArr.length && probePts.length < 5; i++) {
-      const u = sceneUnitsArr[i];
+    let party = null;
+    for (const u of sceneUnitsArr) {
       if (!u.dead && (u.kind === "agent" || u.kind === "party")) {
-        probePts.push(new THREE.Vector3(u.x, u.y + 1.0, u.z));
+        party = partyProbe.set(u.x, u.y + 1, u.z);
+        break;
       }
     }
-    for (let pi = 0; pi < probePts.length; pi++) {
-      const to = probePts[pi];
+    for (let pi = 0; pi < (party ? 2 : 1); pi++) {
+      const to = pi ? party : cam.target;
       scratchDir.subVectors(to, from);
       const dist = scratchDir.length();
       if (dist < 1) continue;
       occluderRay.set(from, scratchDir.divideScalar(dist));
       occluderRay.far = Math.max(0.5, dist - 0.8);
-      for (const h of occluderRay.intersectObjects(targets, true)) {
-        if (!h.object.isMesh || (!h.object.userData.wmo && !h.object.userData.navFloor) || !ancestorVisible(h.object)) continue;
+      fadeHits.length = 0;
+      occluderRay.intersectObjects(targets, false, fadeHits);
+      for (const h of fadeHits) {
         if (isClip && h.point.y > vmapClip.constant) continue;
         if (h.face) {
           scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
@@ -2338,33 +2368,68 @@ function fadeOccluders(now) {
         } else if (h.object.userData.navFloor && h.point.y <= state.cutPlaneY + 1.5) {
           continue;
         }
-        hit.add(h.object);
+        fadeSet.add(h.object);
       }
     }
   }
-  for (const mesh of [...state.culled]) if (!hit.has(mesh)) restoreFade(mesh);
-  for (const mesh of [...state.faded.keys()]) if (!hit.has(mesh)) restoreFade(mesh);
-  for (const mesh of hit) fadeMesh(mesh);
+  for (const mesh of state.culled) if (!fadeSet.has(mesh)) restoreFade(mesh);
+  for (const mesh of state.faded.keys()) if (!fadeSet.has(mesh)) restoreFade(mesh);
+  for (const mesh of fadeSet) fadeMesh(mesh);
 }
 
 function removePlaced(key) {
   const group = state.placed.get(key);
   if (!group) return;
   restoreAllFades();
+  group.traverse((m) => {
+    if (!m.userData.clipped) return;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat.dispose();
+  });
+  state.cutGroups = state.cutGroups.filter((cut) => cut.group !== group);
   propGroup.remove(group);
   state.placed.delete(key);
+  geometryVersion++;
 }
 
 // The M2 toggle hides the small models (doodads, props) and keeps the WMOs: a dungeon's walls stay, its clutter can
 // go when the machine is slow.
+function updatePropRange(obj, show) {
+  const distance = obj.userData.bounds.distanceToPoint(state.focus);
+  const cast = distance <= 40;
+  if (obj.userData.casts !== cast) {
+    obj.userData.casts = cast;
+    obj.traverse((m) => { if (m.isMesh) m.castShadow = cast; });
+  }
+  setRayVisible(obj, distance <= 100 && (show || obj.userData.kind !== "m2"));
+}
+
+// Keep collision proxies available to rays without drawing them over loaded art.
+const COLLISION_LAYER = 1;
 function applyModelToggle() {
   const show = $("models").checked;
+  let hasWmo = false, hasM2 = false;
   for (const group of state.placed.values()) {
-    for (const obj of group.children) obj.visible = show || obj.userData.kind !== "m2";
+    for (const obj of group.children) {
+      updatePropRange(obj, show);
+      if (!obj.visible) continue;
+      if (obj.userData.kind === "m2") hasM2 = true;
+      else hasWmo = true;
+    }
   }
-  if (vmapGroup.visible) {
-    for (const m of state.vmapMeshes) m.visible = show || m.userData.kind !== "m2";
-    for (const l of state.vmapEdges) l.visible = show || l.userData.kind !== "m2";
+  if (!vmapGroup.visible) return;
+  for (let i = 0; i < state.vmapMeshes.length; i++) {
+    const m = state.vmapMeshes[i];
+    const m2 = m.userData.kind === "m2";
+    const proxy = m2 ? hasM2 : hasWmo;
+    const distance = m.geometry.boundingSphere.distanceToPoint(state.focus);
+    if (proxy !== m.layers.isEnabled(COLLISION_LAYER)) {
+      m.layers.set(proxy ? COLLISION_LAYER : 0);
+      geometryVersion++;
+    }
+    // Corridor walls rely on AO so they never throw dark slabs over the party.
+    m.castShadow = m2 && !proxy && distance <= 40;
+    setRayVisible(m, distance <= 100 && (!m2 || show));
+    if (state.vmapEdges[i]) state.vmapEdges[i].visible = m.visible && !proxy;
   }
 }
 
@@ -2854,7 +2919,7 @@ function labelMaterial(name, color) {
   const c = document.createElement("canvas");
   c.width = 512; c.height = 72;
   const g = c.getContext("2d");
-  g.font = "600 30px " + getComputedStyle(document.body).fontFamily;
+  g.font = "600 30px " + bodyFont;
   g.textAlign = "center";
   g.textBaseline = "middle";
   const text = name.length > 32 ? name.slice(0, 31) + "…" : name;
@@ -2911,7 +2976,7 @@ function makeRingDecal() {
   group.add(shadow, glow, mesh, ghost);
   return {
     group, mesh, ghost, glow, shadow, geom, canvas, ctx: canvas.getContext("2d"), tex, radius: 0.62,
-    normal: new THREE.Vector3(0, 1, 0), floor: null,
+    normal: new THREE.Vector3(0, 1, 0), floor: { point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0) },
     hp: -1, pw: -1, cast: -1, role: "", sel: false, fol: false, dead: false, notch: 99, color: "", boost: -1,
   };
 }
@@ -3056,22 +3121,75 @@ function drawRingDecal(rec, m, now) {
 // A downward ray finds the floor under the unit; the first visible up-facing hit is the floor (a wall is skipped).
 const floorRay = new THREE.Raycaster();
 const viewRay = new THREE.Raycaster();
+for (const ray of [viewRay, floorRay, caveCeilRay]) ray.layers.enable(COLLISION_LAYER);
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const floorBasis = new THREE.Matrix4();
 const floorOrigin = new THREE.Vector3();
 const floorDir = new THREE.Vector3(0, -1, 0);
 const scratchFloorNorm = new THREE.Vector3();
-const floorHits = [];
+const floorHits = [], viewHits = [];
+const rayLists = { floor: [], snap: [], blockers: [], fade: [], ceilings: [] };
+let rayVersion = -1;
+
+// Raycaster ignores visibility. Flatten once when the scene changes so a cut group
+// costs no triangle tests, even when several units probe the same room.
+function rayMeshes() {
+  if (rayVersion === geometryVersion) return rayLists;
+  rayVersion = geometryVersion;
+  const { floor, snap, blockers, fade, ceilings } = rayLists;
+  floor.length = snap.length = blockers.length = fade.length = ceilings.length = 0;
+  const solid = state.walls === "cut" || state.walls === "solid";
+  let wmoProxy = false, m2Proxy = false;
+  terrainGroup.traverseVisible((m) => {
+    if (m.isMesh) { floor.push(m); blockers.push(m); }
+  });
+  modelFloorGroup.traverseVisible((m) => {
+    if (!m.isMesh) return;
+    floor.push(m);
+    snap.push(m);
+    if (solid) fade.push(m);
+  });
+  if (!snap.length) tileGroup.traverseVisible((m) => {
+    if (m.isMesh) { floor.push(m); snap.push(m); }
+  });
+  if (!snap.length && bpGroup.visible) {
+    for (const m of state.bpLevels) if (m.visible) snap.push(m);
+  }
+  if (!snap.length) for (const m of floor) snap.push(m);
+
+  vmapGroup.traverseVisible((m) => {
+    if (!m.isMesh) return;
+    if (m.userData.kind !== "m2") {
+      ceilings.push(m);
+      floor.push(m);
+    }
+    if (solid) {
+      blockers.push(m);
+      if (m.userData.kind === "m2") m2Proxy = true;
+      else wmoProxy = true;
+      // Fades must hit the actual visible primitive to swap its material.
+      if (m.layers.test(camera.layers)) fade.push(m);
+    }
+  });
+  wallGroup.traverseVisible((m) => {
+    if (m.isMesh) { blockers.push(m); fade.push(m); }
+  });
+  propGroup.traverseVisible((m) => {
+    if (!m.isMesh) return;
+    if (!(m.userData.wmo ? wmoProxy : m2Proxy)) blockers.push(m);
+    if (m.userData.wmo) fade.push(m);
+  });
+  return rayLists;
+}
 
 function floorAt(x, y, z, outPoint, outNormal) {
   floorOrigin.set(x, y + 0.65, z);
   floorRay.set(floorOrigin, floorDir);
   floorRay.far = 4.5;
   floorHits.length = 0;
-  floorRay.intersectObjects([terrainGroup, modelFloorGroup, vmapGroup, tileGroup], true, floorHits);
+  floorRay.intersectObjects(rayMeshes().floor, false, floorHits);
   for (let i = 0; i < floorHits.length; i++) {
     const h = floorHits[i];
-    if (!ancestorVisible(h.object)) continue;
     if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
     else scratchFloorNorm.copy(WORLD_UP);
     // Skip M2 doodads/props (barrels, crates, tables) and elevated ledges > 0.40 yd above unit feet so rings stay flat on floors.
@@ -3089,8 +3207,8 @@ function floorAt(x, y, z, outPoint, outNormal) {
 // so approximate hostiles never float in upper rooms or open air.
 const SNAP_PROBES = [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]];
 function snapUnitY(m) {
-  const targets = tileGroup.children.length ? tileGroup.children : modelFloorGroup.children;
   if (!m || !m.z_approx) return m ? m.y : 0;
+  const targets = rayMeshes().snap;
   const partyRefY = state.cutPlaneInit ? state.cutPlaneY : (state.partyMedianY || m.y);
   if (!targets.length) return partyRefY;
   const c = zSnapCache.get(m.id);
@@ -3102,7 +3220,7 @@ function snapUnitY(m) {
     floorRay.set(floorOrigin, floorDir);
     floorRay.far = 64;
     floorHits.length = 0;
-    floorRay.intersectObjects(targets, true, floorHits);
+    floorRay.intersectObjects(targets, false, floorHits);
     for (let i = 0; i < floorHits.length; i++) {
       const h = floorHits[i];
       if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
@@ -3120,23 +3238,25 @@ function snapUnitY(m) {
 }
 
 // placeRing puts the decal in the floor plane at the unit's feet: the floor hit gives the point and normal, the model
-// footprint gives the radius. The ray is throttled: a unit that stands still costs four rays a second.
-function placeRing(rec, m, now) {
+// footprint gives the radius.
+function placeRing(rec, m, now, index) {
   const p = rec.ring;
   const ox = m.x + rec.vis.x + (rec.sepX || 0), oz = m.z + rec.vis.z + (rec.sepZ || 0);
-  const moved = !rec.floorRefValid || Math.abs(ox - rec.floorRefX) + Math.abs(oz - rec.floorRefZ) > 0.15;
-  if (now >= (rec.nextFloor || 0) && (moved || now >= (rec.lastFloor || 0) + 1000)) {
-    rec.nextFloor = now + 300;
-    rec.lastFloor = now;
-    rec.floorRefValid = true;
-    rec.floorRefX = ox;
-    rec.floorRefZ = oz;
-    if (!p.floor) p.floor = { point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0) };
-    floorAt(ox, m.y, oz, p.floor.point, p.floor.normal);
-    p.normal.copy(p.floor.normal);
+  if (rec.nextFloor == null) rec.nextFloor = now + (index * 113) % 300;
+  if (now >= rec.nextFloor) {
+    rec.nextFloor = now + 300 - (now - rec.nextFloor) % 300;
+    if (rec.floorVersion !== groundVersion ||
+        Math.abs(ox - rec.floorRefX) + Math.abs(oz - rec.floorRefZ) + Math.abs(m.y - rec.floorRefY) > 0.15) {
+      rec.floorVersion = groundVersion;
+      rec.floorRefY = m.y;
+      rec.floorRefX = ox;
+      rec.floorRefZ = oz;
+      floorAt(ox, m.y, oz, p.floor.point, p.floor.normal);
+      p.normal.copy(p.floor.normal);
+    }
   }
   const fl = p.floor;
-  if (!fl) return;
+  if (rec.floorVersion == null) fl.point.set(ox, m.y + 0.02, oz);
   scratchNorth.set(1, 0, 0).projectOnPlane(fl.normal);
   if (scratchNorth.lengthSq() < 1e-6) scratchNorth.set(0, 0, 1); else scratchNorth.normalize();
   scratchEast.crossVectors(scratchNorth, fl.normal).normalize();
@@ -3150,11 +3270,6 @@ function placeRing(rec, m, now) {
   p.shadow.scale.set(p.radius * 2.2, p.radius * 2.2, 1);
 }
 
-function ancestorVisible(obj) {
-  for (let cur = obj; cur; cur = cur.parent) if (!cur.visible) return false;
-  return true;
-}
-
 // A unit is hidden only when both its body centre and head are blocked by visible geometry; faded or hidden-group walls never count.
 function blockedFromCamera(target) {
   const origin = camera.position;
@@ -3164,19 +3279,12 @@ function blockedFromCamera(target) {
   scratchDir.divideScalar(dist);
   viewRay.set(origin, scratchDir);
   viewRay.far = dist - 0.35;
-  const targets = [];
-  if (terrainGroup.visible) targets.push(terrainGroup);
-  if (propGroup.visible) targets.push(propGroup);
-  if (wallGroup.visible) targets.push(wallGroup);
-  if (vmapGroup.visible) targets.push(vmapGroup);
-  if (!targets.length) return false;
-  const hits = viewRay.intersectObjects(targets, true);
-  const isModel = state.look === "model" && state.vmapMeshes.length > 0;
-  const isClip = isModel && (state.walls === "cut" || state.walls === "solid" || state.walls === "ghost");
-  const isGhost = isModel && state.walls === "ghost";
-  for (const h of hits) {
-    if (!ancestorVisible(h.object) || state.faded.has(h.object)) continue;
-    if (h.object.userData && h.object.userData.vmap && (isGhost || (isClip && h.point.y > vmapClip.constant))) continue;
+  viewHits.length = 0;
+  viewRay.intersectObjects(rayMeshes().blockers, false, viewHits);
+  for (const h of viewHits) {
+    if (state.faded.has(h.object)) continue;
+    if (h.object.userData.vmap && h.point.y > vmapClip.constant) continue;
+    if (h.object.userData.clipped && h.point.y > wmoClip.constant) continue;
     return true;
   }
   return false;
@@ -3189,22 +3297,37 @@ function hiddenFromCamera(rec, m) {
   const top = Math.max(rec.top, rec.height || 0);
   occCentre.set(hx, m.y + Math.min(1.4, Math.max(0.6, top * 0.5)), hz);
   occHead.set(hx, m.y + top * 0.9, hz);
+  if (rec.occGeometry === geometryVersion && rec.occVersion === occlusionVersion &&
+      rec.occCamera.distanceToSquared(camera.position) < 0.01 &&
+      Math.abs(rec.occClip - vmapClip.constant) < 0.1 && Math.abs(rec.occWmo - wmoClip.constant) < 0.1 &&
+      Math.abs(rec.occX - hx) + Math.abs(rec.occY - m.y) + Math.abs(rec.occZ - hz) + Math.abs(rec.occTop - top) < 0.05) {
+    return rec.hidden;
+  }
+  rec.occCamera.copy(camera.position);
+  rec.occGeometry = geometryVersion;
+  rec.occVersion = occlusionVersion;
+  rec.occClip = vmapClip.constant;
+  rec.occWmo = wmoClip.constant;
+  rec.occX = hx; rec.occY = m.y; rec.occZ = hz; rec.occTop = top;
   return blockedFromCamera(occCentre) && blockedFromCamera(occHead);
 }
 
 // updateRings refreshes the decals: the style draw at 10 Hz (the cast marker moves even without a new frame), the
-// floor ray at 4 Hz, the hidden test at 4 Hz. A hidden unit shows only the faint depth-test-off ring.
+// floor and visibility checks keep their stagger even after a slow frame.
 let nextRingDraw = 0;
 function updateRings(now) {
   const draw = now >= nextRingDraw;
   if (draw) nextRingDraw = now + 100;
+  let index = 0;
   for (const [id, rec] of markers) {
     const m = state.unitsById.get(id);
     if (!m) continue;
-    placeRing(rec, m, now);
+    placeRing(rec, m, now, index);
+    if (rec.occAt == null) rec.occAt = now + (index * 193) % 500;
+    index++;
     if (draw) drawRingDecal(rec, m, now);
-    if (now >= (rec.occAt || 0)) {
-      rec.occAt = now + 300;
+    if (now >= rec.occAt) {
+      rec.occAt = now + 500 - (now - rec.occAt) % 500;
       rec.hidden = hiddenFromCamera(rec, m);
     }
     const hidden = !!rec.hidden;
@@ -3438,7 +3561,7 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
   g.clearRect(0, 0, W, H);
   const isBoss = m.rank === "boss";
   const isElite = m.rank === "elite" || m.rank === "rare";
-  const fam = getComputedStyle(document.body).fontFamily;
+  const fam = bodyFont;
 
   if (isPet) {
     const isTotem = Core.isTotemUnit(m);
@@ -4042,7 +4165,7 @@ function makeMarker(m) {
     scale, baseScale: scale, baseRadius: ring.radius, baseTop: unitTop, baseHeight: unitTop, visMult: 1,
     fallT: m.dead ? 1 : 0, smoothFacing: m.facing || 0, walkPhase: (Math.random() * Math.PI * 2), smoothSpeed: 0,
     phaseSeed: Math.random() * Math.PI * 2, bodyBase,
-    floorRefValid: false, floorRefX: 0, floorRefZ: 0,
+    occCamera: new THREE.Vector3(),
     name: m.name, kind: m.kind, class: m.class, role_kind: m.role_kind, rank: m.rank || "", body_shape: m.body_shape || "", id: m.id, iconId: 0,
     top: unitTop, height: unitTop,
     vis: { x: 0, z: 0, top: unitTop },
@@ -4383,12 +4506,11 @@ function rectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
 }
 
 function sizeOverheads() {
-  const rect = canvas.getBoundingClientRect();
-  const w = rect.width || canvas.clientWidth || 700;
-  const h = rect.height || canvas.clientHeight || 700;
+  const rect = canvasRect;
+  const w = rect.width || 700;
+  const h = rect.height || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? (overlay.bossCard.parentElement || overlay.bossCard) : null;
-  const bossRect = bossEl ? bossEl.getBoundingClientRect() : null;
+  const bossRect = overlay.bossCard.hidden ? null : bossBounds;
   camera.updateMatrixWorld();
 
   // Compute party centroid and engaged targets once per frame so distant unengaged mobs stay quiet.
@@ -4960,7 +5082,7 @@ function drawFCTSlot(slot) {
 
   const g = slot.ctx;
   g.clearRect(0, 0, 256, 96);
-  const fam = getComputedStyle(document.body).fontFamily;
+  const fam = bodyFont;
   const yNum = hasSpell ? 60 : 48;
   g.textAlign = "center";
   g.textBaseline = "middle";
@@ -5119,26 +5241,23 @@ const fctProj = new THREE.Vector3();
 const fctObstacles = [];
 
 function updateFCT(dt) {
-  const rect = canvas.getBoundingClientRect();
-  const wPx = rect.width || canvas.clientWidth || 1280;
-  const h = rect.height || canvas.clientHeight || 700;
+  const rect = canvasRect;
+  const wPx = rect.width || 1280;
+  const h = rect.height || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
   fctObstacles.length = 0;
   for (let j = 0; j < npPlaced.length; j++) {
     const np = npPlaced[j];
     fctObstacles.push({ sx: np.sx - rect.left, sy: np.sy - rect.top, pw: np.pw, ph: np.ph });
   }
-  const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? (overlay.bossCard.parentElement || overlay.bossCard) : null;
-  if (bossEl) {
-    const br = bossEl.getBoundingClientRect();
-    if (br.width > 0) {
-      fctObstacles.push({
-        sx: (br.left + br.right) * 0.5 - rect.left,
-        sy: (br.top + br.bottom) * 0.5 - rect.top,
-        pw: br.width + 24,
-        ph: br.height + 16,
-      });
-    }
+  const br = bossBounds;
+  if (!overlay.bossCard.hidden && br.width > 0) {
+    fctObstacles.push({
+      sx: (br.left + br.right) * 0.5 - rect.left,
+      sy: (br.top + br.bottom) * 0.5 - rect.top,
+      pw: br.width + 24,
+      ph: br.height + 16,
+    });
   }
   for (let i = 0; i < fctPool.length; i++) {
     const s = fctPool[i];
@@ -5778,10 +5897,10 @@ function makePinTexture(step, mode) {
   if (isBoss) {
     // Skull glyph inside boss pin + gold label below
     g.fillStyle = borderCol;
-    g.font = "800 28px " + getComputedStyle(document.body).fontFamily;
+    g.font = "800 28px " + bodyFont;
     g.fillText("☠", cx, cy + 2);
     if (step.n) {
-      g.font = "700 22px " + getComputedStyle(document.body).fontFamily;
+      g.font = "700 22px " + bodyFont;
       const lbl = Core.cleanText(step.n, 24);
       g.lineWidth = 6;
       g.strokeStyle = "rgba(6, 12, 26, 0.96)";
@@ -5791,11 +5910,11 @@ function makePinTexture(step, mode) {
     }
   } else if (step.k === "loot" || step.k === "open") {
     g.fillStyle = borderCol;
-    g.font = "700 26px " + getComputedStyle(document.body).fontFamily;
+    g.font = "700 26px " + bodyFont;
     g.fillText(step.k === "loot" ? "◆" : "⚿", cx, cy + 1);
   } else {
     g.fillStyle = mode === "current" ? "#fff3cc" : borderCol;
-    g.font = "800 26px " + getComputedStyle(document.body).fontFamily;
+    g.font = "800 26px " + bodyFont;
     g.fillText(String(step.i), cx, cy + 1);
   }
 
@@ -5814,13 +5933,14 @@ function makePinTexture(step, mode) {
 }
 
 function snapRunY(wx, wz, refY) {
-  const targets = tileGroup.children.length ? tileGroup.children : vmapGroup.children;
+  const { snap, ceilings } = rayMeshes();
+  const targets = snap.length ? snap : ceilings;
   if (targets.length) {
     floorOrigin.set(wx, (refY || 0) + 12, wz);
     floorRay.set(floorOrigin, floorDir);
     floorRay.far = 48;
     floorHits.length = 0;
-    floorRay.intersectObjects(targets, true, floorHits);
+    floorRay.intersectObjects(targets, false, floorHits);
     let bestY = refY || 0, bestD = Infinity;
     for (let i = 0; i < floorHits.length; i++) {
       const h = floorHits[i];
@@ -6267,6 +6387,7 @@ function updateCamera(dt) {
 }
 
 const cameraRay = new THREE.Raycaster();
+cameraRay.layers.enable(COLLISION_LAYER);
 let cameraRayTick = 0;
 
 // clipThirdCamera pulls the camera in when the terrain or a wall is between the unit and where the orbit put it, so
@@ -6280,13 +6401,24 @@ function clipThirdCamera(target, want) {
   cameraRay.set(target, camScratchClipDir);
   cameraRay.far = dist;
   camHitBuf.length = 0;
-  cameraRay.intersectObjects([terrainGroup, propGroup, wallGroup, vmapGroup], true, camHitBuf);
+  cameraRay.intersectObjects(rayMeshes().blockers, false, camHitBuf);
   if (camHitBuf.length) want.copy(target).addScaledVector(camScratchClipDir, Math.max(0.8, camHitBuf[0].distance - 0.4));
 }
 
-// updateSun keeps the shadow frustum around the focus: a 140-yard ortho box follows the party, so the soft shadows
-// stay sharp where the camera looks instead of stretching over the whole map.
-function updateSun() {
+const shadowFocus = new THREE.Vector3(), shadowCamera = new THREE.Vector3();
+const shadowRotation = new THREE.Quaternion();
+let nextShadow = 0;
+
+function updateSun(now) {
+  // Ignore the subpixel tail of the damped orbit when deciding to refresh early.
+  if (now < nextShadow && shadowFocus.distanceToSquared(state.focus) <= 1 &&
+      shadowCamera.distanceToSquared(camera.position) < 0.25 &&
+      Math.abs(shadowRotation.dot(camera.quaternion)) > 0.99996) return;
+  nextShadow = now + 125;
+  shadowFocus.copy(state.focus);
+  shadowCamera.copy(camera.position);
+  shadowRotation.copy(camera.quaternion);
+  renderer.shadowMap.needsUpdate = true;
   sun.target.position.copy(state.focus);
   camScratchSunPos.copy(state.focus).add(camScratchSun);
   sun.position.copy(camScratchSunPos);
@@ -6301,26 +6433,29 @@ function updateSun() {
   }
 }
 
+const cameraFloorRef = new THREE.Vector3();
+let cameraFloorVersion = -1, cameraFloorY = -Infinity;
+
 function clipCamAboveFloorAndCut(pos) {
   const minTargetGap = state.camPreset === "shoulder" ? 1.4 : 3.0;
   pos.y = Math.max(pos.y, cam.target.y + minTargetGap);
   if (state.look === "model" && (state.walls === "cut" || state.walls === "solid" || state.walls === "ghost") && state.camPreset !== "shoulder") {
     pos.y = Math.max(pos.y, vmapClip.constant + 1.4);
   }
-  const targets = tileGroup.children.length ? tileGroup.children : (modelFloorGroup.children.length ? modelFloorGroup.children : terrainGroup.children);
-  if (targets.length && (cameraRayTick & 3) === 0) {
+  const targets = rayMeshes().snap;
+  if (!targets.length) return;
+  const movedSq = cameraFloorRef.distanceToSquared(pos);
+  if (cameraFloorVersion !== groundVersion || movedSq > 1 || (perfStats.frameCount % 4 === 0 && movedSq > 0.01)) {
+    cameraFloorVersion = groundVersion;
+    cameraFloorRef.copy(pos);
     floorOrigin.set(pos.x, pos.y + 6, pos.z);
     floorRay.set(floorOrigin, floorDir);
     floorRay.far = 30;
     floorHits.length = 0;
-    floorRay.intersectObjects(targets, true, floorHits);
-    for (let i = 0; i < floorHits.length; i++) {
-      const h = floorHits[i];
-      if (pos.y < h.point.y + (state.camPreset === "shoulder" ? 1.8 : 2.5)) {
-        pos.y = h.point.y + (state.camPreset === "shoulder" ? 1.8 : 2.5);
-      }
-    }
+    floorRay.intersectObjects(targets, false, floorHits);
+    cameraFloorY = floorHits.length ? floorHits[0].point.y : -Infinity;
   }
+  pos.y = Math.max(pos.y, cameraFloorY + (state.camPreset === "shoulder" ? 1.8 : 2.5));
 }
 
 function placeCamera(dt) {
@@ -6345,7 +6480,7 @@ function placeCamera(dt) {
 // pickUnit selects the unit nearest a click on screen: projecting every marker is cheaper and steadier than
 // raycasting sprites, and it works for a unit whose model is only a figure.
 function unitAt(e) {
-  const rect = canvas.getBoundingClientRect();
+  const rect = canvasRect;
   const x = e.clientX - rect.left, y = e.clientY - rect.top;
   let best = null, bestD = 44;
   camera.updateMatrixWorld();
@@ -6375,7 +6510,8 @@ function pickUnit(e) {
 // ---------------------------------------------------------------- live and replay
 
 async function getJSON(url, signal) {
-  const r = await fetch(url, { cache: "no-store", signal });
+  const isStatic = /^\/api\/view3d\/(scene|vmap|navmesh|assets)(?:[/?]|$)/.test(url);
+  const r = await fetch(url, { cache: isStatic ? "default" : "no-store", signal });
   let j = null;
   try { j = await r.json(); } catch (_) { /* not JSON */ }
   if (!r.ok) {
@@ -6743,6 +6879,17 @@ const overlay = Overlay.createOverlay(document, $("overlay"), {
     refreshOverlay(state.lastUnits, performance.now());
   },
 });
+const bossPanel = overlay.bossCard.parentElement || overlay.bossCard;
+if (typeof ResizeObserver !== "undefined") {
+  const observer = new ResizeObserver((entries) => {
+    if (entries.some((entry) => entry.target === canvas)) resize();
+    else bossBounds = bossPanel.getBoundingClientRect();
+  });
+  observer.observe(canvas);
+  observer.observe(bossPanel);
+}
+window.addEventListener("resize", resize);
+
 if ($("followBanner")) {
   $("followBanner").addEventListener("click", () => resetToFightView());
 }
@@ -7193,10 +7340,11 @@ function tick() {
       if (state.index) refreshScene3D();
       applyCutaway();
     }
-    updateSun();
+    applyModelToggle();
     updateStatusPill();
   }
   placeCamera(dt);
+  updateSun(now);
   // Smoothly lerp cut-away plane & depth fog to manual elevation band or Auto (followed unit / Fight floor Y).
   const fUnit = followedUnit();
   const autoFloorY = fUnit ? fUnit.y : (Number.isFinite(state.fightFloorY) ? state.fightFloorY : state.partyMedianY);
