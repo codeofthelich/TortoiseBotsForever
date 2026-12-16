@@ -40,6 +40,7 @@ The bot engine reads `aiplayerbot.conf` once, when it first starts a bot. A chan
 | [`AiPlayerbot.InterruptIgnoresThreat`](#aiplayerbotinterruptignoresthreat) | `0` | Lets pure interrupts ignore the threat back-off. |
 | [`AiPlayerbot.InterruptAllowStun`](#aiplayerbotinterruptallowstun) | `0` | Counts a stun as an interrupt. |
 | [`AiPlayerbot.SpellFacingPrecheck`](#aiplayerbotspellfacingprecheck) | `0` | Refuses impossible-facing casts (Gouge, Backstab) before asking the core. |
+| [`AiPlayerbot.TankTakesRaidElitesFromPet`](#aiplayerbottanktakesraidelitesfrompet) | `1` | Tanks take elite enemies off pets in raid instances. |
 | [`AiPlayerbot.TankTakesFromPetBelowPct`](#aiplayerbottanktakesfrompetbelowpct) | `35` | Pet health percentage below which a tank takes a mob back from the party's pet. |
 | [`AiPlayerbot.RangedPull`](#aiplayerbotrangedpull) | `1` | Lets a tank open a commanded pull from range. |
 | [`AiPlayerbot.RangedPullMeleeApproach`](#aiplayerbotrangedpullmeleeapproach) | `20.0` | Distance in yards beyond which a commanded pull opens from range. |
@@ -277,6 +278,12 @@ Two casts fail because of where the target looks: a from-behind-only spell such 
 
 </details>
 
+### `AiPlayerbot.TankTakesRaidElitesFromPet`
+Tanks take elite and rare elite enemies off pets in raid instances, even at full pet health. A raid elite can kill a pet before the tank sees its health drop.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
+
+Turning this off lets the usual pet health rule apply. Bosses still require a tank. An active `tank_ignore` instruction takes priority in either case. A raid group outside a raid instance gets the usual rules.
+
 ### `AiPlayerbot.TankTakesFromPetBelowPct`
 Pet health percentage below which a tank takes a mob back from the party's pet.
 **Default:** `35` · **Values:** `0` to `100` percent (`0` never on health) · **Restart:** needed
@@ -285,6 +292,8 @@ Pet health percentage below which a tank takes a mob back from the party's pet.
 <summary>How it works in detail</summary>
 
 A hunter pet or a warlock demon of the tank, its master or a group member, bot or player, is the party's off-tank: a tank does not taunt a mob off it, neither from the "lose aggro" rule nor when a queued taunt is about to go out. Below this health the pet is dying, so the tank takes the mob back before it turns on a healer.
+
+After a pet drops below the threshold, the tank waits until it sees that pet at least five percentage points above the threshold (capped at 100%) before leaving mobs to it again. At the default, a pet can keep a mob at 35%, but once below 35% it must recover to 40%. Each tank tracks pets separately for that fight. Setting the threshold to zero disables health-based rescues. The raid elite and boss rules still apply.
 
 A boss is never left to a pet: a world boss or a dungeon plan's boss on a pet is taken back at any pet health, unless a `tank_ignore` row of the [boss tactics](../../play/boss-tactics.md) has the tanks leave that creature while its boss fights. A guardian never counts as the party's pet: a mage's water elemental, an Infernal or a trinket summon has no taunt and does not stay, so the tank takes whatever it holds.
 

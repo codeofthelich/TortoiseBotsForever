@@ -53,8 +53,8 @@ static void Ownership()
     // The rule never reads the pet's family: a warlock demon and a hunter pet both carry UNIT_MASK_PET, so what counts
     // is who owns it. A warlock bot's demon, read by the tank bot in the same group.
     CHECK(IsFriendlyPet(Summon(true, false, false, true)));
-    // A real player's hunter pet in the group, read by a bot of that group.
-    CHECK(IsFriendlyPet(Summon(true, false, false, true)));
+    // The real player is both the tank's master and a group member.
+    CHECK(IsFriendlyPet(Summon(true, false, true, true)));
     // The bot's master's pet, even when the master is not (yet) in the bot's group.
     CHECK(IsFriendlyPet(Summon(true, false, true, false)));
     // A pet of a stranger (no group, not the master): not the party's.
@@ -99,10 +99,57 @@ static void StandDown()
     CHECK(!PetHoldStandsTankDown(stranger));
 }
 
+static void Recovery()
+{
+    PetHoldFacts pet = Hold(34.9f);
+    CHECK(PetNeedsRescue(pet));
+    pet.wasRecovering = PetNeedsRescue(pet);
+    pet.petHealthPct = 35.0f;
+    CHECK(!PetHoldStandsTankDown(pet));
+    pet.petHealthPct = 39.9f;
+    CHECK(!PetHoldStandsTankDown(pet));
+    pet.petHealthPct = 40.0f;
+    CHECK(PetHoldStandsTankDown(pet));
+    pet.wasRecovering = PetNeedsRescue(pet);
+    pet.petHealthPct = 36.0f;
+    CHECK(PetHoldStandsTankDown(pet));
+
+    pet.wasRecovering = true;
+    pet.takeBackBelowPct = 98;
+    pet.petHealthPct = 99.9f;
+    CHECK(!PetHoldStandsTankDown(pet));
+    pet.petHealthPct = 100.0f;
+    CHECK(PetHoldStandsTankDown(pet));
+    pet.takeBackBelowPct = 0;
+    pet.petHealthPct = 1.0f;
+    CHECK(PetHoldStandsTankDown(pet));
+}
+
+static void RaidElites()
+{
+    PetHoldFacts elite = Hold(100.0f, false, false, 0);
+    elite.mobIsElite = true;
+    CHECK(PetHoldStandsTankDown(elite));
+    elite.inRaidInstance = true;
+    CHECK(!PetHoldStandsTankDown(elite));
+    elite.planLeavesMobToPet = true;
+    CHECK(PetHoldStandsTankDown(elite));
+    elite.planLeavesMobToPet = false;
+    elite.takeRaidElites = false;
+    CHECK(PetHoldStandsTankDown(elite));
+    elite.mobIsBoss = true;
+    CHECK(!PetHoldStandsTankDown(elite));
+    PetHoldFacts normal = Hold(35.0f);
+    normal.inRaidInstance = true;
+    CHECK(PetHoldStandsTankDown(normal));
+}
+
 int main()
 {
     Ownership();
     StandDown();
+    Recovery();
+    RaidElites();
     std::printf("OK test_pet_hold_policy (%d checks)\n", checks);
     return 0;
 }
