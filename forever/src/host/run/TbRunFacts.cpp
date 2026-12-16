@@ -3644,7 +3644,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ReadRescueFacts(c, rec.run.lootAhead.x, rec.run.lootAhead.y, rec.run.lootAhead.z, f, false);
     else if (rec.run.lootStepScanWanted && restStep && restStep->kind == ai::PlanStepKind::Loot &&
         c.lead->IsAlive() && c.lead->IsInWorld())
-        ReadRescueFacts(c, restStep->x, restStep->y, restStep->z, f, false);
+        ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f, false);
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ,

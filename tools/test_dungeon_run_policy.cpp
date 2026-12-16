@@ -87313,6 +87313,83 @@ static void TestLootAheadDoesNotInterruptPullInFlight()
     CHECK(lootOrder == "loot " + GuidArg(777) + " Tanky 11885");
 }
 
+static void TestDisplacedBossCorpseScanUsesCorpseCoordsAndBoundsRetries()
+{
+    PlanStep sBoss = Step(PlanStepKind::Boss, 100.0f, 0.0f, 0.0f);
+    sBoss.leg = 0; sBoss.seq = 1; sBoss.entry = 9050;
+    ai::NormalizePlanStep(sBoss);
+    PlanStep sLoot = Step(PlanStepKind::Loot, 100.0f, 0.0f, 0.0f);
+    sLoot.leg = 0; sLoot.seq = 2; sLoot.entry = 9050; sLoot.item = 11885;
+    ai::NormalizePlanStep(sLoot);
+    DungeonPlan plan;
+    plan.steps = {sBoss, sLoot};
+
+    float const corpseX = 112.0f, corpseY = 4.0f, corpseZ = 0.0f; // > 3 yd from plan point (100, 0, 0)
+    std::uint64_t const bossGuid = 0xF13000235A000001ull;
+
+    // 1) Vetoed displaced boss corpse requests scan at corpse coords (not plan point) on resume, then dispatches.
+    {
+        Run r = Start(&plan);
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+        r.corpses[9050] = CorpseMark{bossGuid, corpseX, corpseY, corpseZ};
+
+        Facts blocked = Party(corpseX);
+        blocked.leadY = corpseY; blocked.leadZ = corpseZ;
+        blocked.members = {MemberAt("Tanky", corpseX, corpseY, corpseZ, 0.0f)};
+        blocked.rescueRead = true;
+        blocked.rescueReadX = corpseX; blocked.rescueReadY = corpseY; blocked.rescueReadZ = corpseZ;
+        StandPackReach patrol;
+        patrol.guid = 0x9910;
+        patrol.entry = 8901;
+        patrol.x = corpseX + 5.0f; patrol.y = corpseY; patrol.z = corpseZ;
+        patrol.reachYd = 10.0f;
+        blocked.rescueReach = {patrol};
+
+        CHECK(Tick(r, blocked).empty() && r.state == State::Paused && r.lootStepVetoed == 1);
+        CHECK(Resume(r) && r.state == State::Running && r.lootStepVetoed == 1);
+        r.restDue = false;
+
+        Facts unread = blocked;
+        unread.rescueRead = false;
+        unread.rescueReach.clear();
+        CHECK(Tick(r, unread).empty() && r.state == State::Running && r.lootStepScanWanted);
+        CHECK(r.rescueScanX == corpseX && r.rescueScanY == corpseY && r.rescueScanZ == corpseZ);
+
+        // A scan at the plan point (100, 0, 0) does not satisfy the displaced corpse, and once the corpse's own
+        // scan arrives clear, the loot order goes out instead of looping until the 5-minute ceiling.
+        Facts wrongSpot = blocked;
+        wrongSpot.rescueReadX = sLoot.x; wrongSpot.rescueReadY = sLoot.y; wrongSpot.rescueReadZ = sLoot.z;
+        wrongSpot.rescueReach.clear();
+        CHECK(Tick(r, wrongSpot).empty() && r.state == State::Running && r.lootStepScanWanted);
+        CHECK(r.rescueScanX == corpseX && r.rescueScanY == corpseY && r.rescueScanZ == corpseZ);
+
+        Facts clearAtCorpse = blocked;
+        clearAtCorpse.rescueReach.clear();
+        CHECK(Tick(r, clearAtCorpse) == "loot " + GuidArg(bossGuid) + " Tanky 11885");
+        CHECK(!r.lootStepScanWanted && r.rescueScanMs == 0);
+    }
+
+    // 2) Unanswered or non-matching scans are bounded by kRescueScanWaitMs and pause cleanly.
+    {
+        Run r = Start(&plan);
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+        r.corpses[9050] = CorpseMark{bossGuid, corpseX, corpseY, corpseZ};
+        r.lootStepVetoed = 1;
+
+        Facts unread = Party(corpseX);
+        unread.leadY = corpseY; unread.leadZ = corpseZ;
+        unread.members = {MemberAt("Tanky", corpseX, corpseY, corpseZ, 0.0f)};
+        for (std::uint32_t ms = 0; ms < kRescueScanWaitMs && r.state == State::Running; ms += kTickMs)
+            CHECK(Tick(r, unread).empty());
+        CHECK(r.state == State::Paused && !r.lootStepScanWanted);
+        CHECK(r.note.find("live hostile read did not answer") != std::string::npos);
+    }
+}
+
 int main()
 {
     TestRunTuningDefaults();
@@ -89182,6 +89259,7 @@ int main()
     TestLootAheadRespectsPlayerLedSkipsAndNonKeyRows();
     TestLootVetoResumeRequiresCandidateScan();
     TestLootAheadDoesNotInterruptPullInFlight();
+    TestDisplacedBossCorpseScanUsesCorpseCoordsAndBoundsRetries();
     TestPrekillSelection();
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();

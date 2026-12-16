@@ -6577,6 +6577,8 @@ TB_RUN_FN void ResetStep(Run& r)
     if (r.step != r.lootStepCorpse.step)
         r.lootStepCorpse = LootStepCorpse{};
     r.lootStepScanWanted = false;
+    if (!r.rescueScanWanted)
+        r.rescueScanMs = 0;
     if (r.step != r.lootStepVetoed)
     {
         r.lootStepVetoed = static_cast<std::size_t>(-1);
@@ -32428,21 +32430,39 @@ inline bool LootCandidateSpent(const Facts& f, std::uint64_t guid)
     return true;
 }
 
+inline void RejectLiveBlockedLootCands(Run& r, const Facts& f)
+{
+    if (r.lootStepVetoed != r.step || !f.lootCandsRead || f.lootObjectAtPoint)
+        return;
+    for (const LootCandFact& c : f.lootCands)
+    {
+        if (c.guid && RescueLiveReachFull(f, c.x, c.y, c.z) != nullptr &&
+            UnpulledPackNearCorpse(r, f, c.x, c.y, c.z) &&
+            std::find(r.lootRejected.begin(), r.lootRejected.end(), c.guid) == r.lootRejected.end())
+            r.lootRejected.push_back(c.guid);
+    }
+}
+
 inline bool LootRowBlockedByPack(Run& r, const Facts& f, const PlanStep& s,
     const std::vector<LootCandidate>* cands, LootTargetKind dKind, std::size_t dIndex, bool& needScan,
-    std::string& vetoWhy)
+    float& scanX, float& scanY, float& scanZ, std::string& vetoWhy)
 {
     needScan = false;
+    scanX = s.x;
+    scanY = s.y;
+    scanZ = s.z;
     vetoWhy.clear();
     if (s.kind != PlanStepKind::Loot || f.lootObjectAtPoint)
         return false;
     auto const corpseIt = r.corpses.find(s.entry);
     if (corpseIt != r.corpses.end())
     {
-        if (UnpulledPackNearCorpse(r, f, corpseIt->second.x, corpseIt->second.y, corpseIt->second.z, &vetoWhy))
+        scanX = corpseIt->second.x;
+        scanY = corpseIt->second.y;
+        scanZ = corpseIt->second.z;
+        if (UnpulledPackNearCorpse(r, f, scanX, scanY, scanZ, &vetoWhy))
             return true;
-        if (r.lootStepVetoed == r.step &&
-            RescueLiveReachFull(f, corpseIt->second.x, corpseIt->second.y, corpseIt->second.z) == nullptr)
+        if (r.lootStepVetoed == r.step && RescueLiveReachFull(f, scanX, scanY, scanZ) == nullptr)
         {
             needScan = true;
             return false;
@@ -32456,10 +32476,12 @@ inline bool LootRowBlockedByPack(Run& r, const Facts& f, const PlanStep& s,
         if (dKind == LootTargetKind::Target && dIndex < cands->size())
         {
             const LootCandidate& target = (*cands)[dIndex];
-            if (UnpulledPackNearCorpse(r, f, target.x, target.y, target.z, &vetoWhy))
+            scanX = target.x;
+            scanY = target.y;
+            scanZ = target.z;
+            if (UnpulledPackNearCorpse(r, f, scanX, scanY, scanZ, &vetoWhy))
                 return true;
-            if (r.lootStepVetoed == r.step &&
-                RescueLiveReachFull(f, target.x, target.y, target.z) == nullptr)
+            if (r.lootStepVetoed == r.step && RescueLiveReachFull(f, scanX, scanY, scanZ) == nullptr)
             {
                 needScan = true;
                 return false;
@@ -32495,13 +32517,15 @@ inline bool LootRowBlockedByPack(Run& r, const Facts& f, const PlanStep& s,
     if (r.lootStepCorpse.step == r.step && r.lootStepCorpse.entry == s.entry && r.lootStepCorpse.guid &&
         std::find(r.lootRejected.begin(), r.lootRejected.end(), r.lootStepCorpse.guid) == r.lootRejected.end())
     {
-        if (UnpulledPackNearCorpse(r, f, r.lootStepCorpse.x, r.lootStepCorpse.y, r.lootStepCorpse.z, &vetoWhy))
+        scanX = r.lootStepCorpse.x;
+        scanY = r.lootStepCorpse.y;
+        scanZ = r.lootStepCorpse.z;
+        if (UnpulledPackNearCorpse(r, f, scanX, scanY, scanZ, &vetoWhy))
         {
             r.lootRejected.push_back(r.lootStepCorpse.guid);
             return true;
         }
-        if (r.lootStepVetoed == r.step &&
-            RescueLiveReachFull(f, r.lootStepCorpse.x, r.lootStepCorpse.y, r.lootStepCorpse.z) == nullptr)
+        if (r.lootStepVetoed == r.step && RescueLiveReachFull(f, scanX, scanY, scanZ) == nullptr)
         {
             needScan = true;
             return false;
@@ -32661,16 +32685,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         std::size_t stepLootIndex = 0;
         if (s.kind == PlanStepKind::Loot && !r.corpses.count(s.entry))
         {
-            if (r.lootStepVetoed == r.step && f.lootCandsRead && !f.lootObjectAtPoint)
-            {
-                for (const LootCandFact& c : f.lootCands)
-                {
-                    if (c.guid && RescueLiveReachFull(f, c.x, c.y, c.z) != nullptr &&
-                        UnpulledPackNearCorpse(r, f, c.x, c.y, c.z) &&
-                        std::find(r.lootRejected.begin(), r.lootRejected.end(), c.guid) == r.lootRejected.end())
-                        r.lootRejected.push_back(c.guid);
-                }
-            }
+            RejectLiveBlockedLootCands(r, f);
             // Which corpse: one decision over the candidates, made again for every order (DecideLootTarget).
             std::string const looter = !r.taskBot.empty() ? r.taskBot : f.carrier;
             std::vector<LootCandidate> cands;
@@ -32715,10 +32730,14 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             }
         }
         bool needHostileScan = false;
+        float scanX = s.x, scanY = s.y, scanZ = s.z;
         std::string vetoWhy;
-        if (LootRowBlockedByPack(r, f, s, &stepCands, stepLootKind, stepLootIndex, needHostileScan, vetoWhy))
+        if (LootRowBlockedByPack(r, f, s, &stepCands, stepLootKind, stepLootIndex, needHostileScan,
+                scanX, scanY, scanZ, vetoWhy))
         {
             r.lootStepScanWanted = false;
+            if (!r.rescueScanWanted)
+                r.rescueScanMs = 0;
             r.lootStepVetoed = r.step;
             r.lootStepVetoWhy = vetoWhy;
             if (s.item && !(s.flags & ai::kPlanFlagNoSkip) && !f.partyHasItem && f.itemHolder.empty())
@@ -32741,11 +32760,30 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         }
         if (needHostileScan)
         {
+            if (!r.lootStepScanWanted ||
+                ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, scanX, scanY, scanZ) > kArriveYd)
+                r.rescueScanMs = 0;
+            r.rescueScanMs += kTickMs;
+            if (r.rescueScanMs >= kRescueScanWaitMs)
+            {
+                r.lootStepScanWanted = false;
+                r.rescueScanMs = 0;
+                if (s.item)
+                    r.pendingMissing = s.item;
+                Pause(r, kind + " " + std::to_string(s.entry) +
+                    ": live hostile read did not answer (the party does not walk into it)" + MissingHint(r));
+                return;
+            }
             r.lootStepScanWanted = true;
+            r.rescueScanX = scanX;
+            r.rescueScanY = scanY;
+            r.rescueScanZ = scanZ;
             r.note = kind + ": waiting for live hostile read";
             return;
         }
         r.lootStepScanWanted = false;
+        if (!r.rescueScanWanted)
+            r.rescueScanMs = 0;
         r.orderSent = true;
         EnterPhase(r, Phase::AwaitTask);
         std::string const bot = s.kind == PlanStepKind::Loot && !r.taskBot.empty() ? r.taskBot : f.carrier;
