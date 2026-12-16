@@ -54,7 +54,7 @@ char const* const kKeyScatterMinLevel = "TortoiseBots.Pool.ScatterMinLevel";
 
 std::uint32_t ScatterMinLevel()
 {
-    return NormalizeScatterMinLevel(sConfigMgr->GetIntDefault(kKeyScatterMinLevel, static_cast<int>(kScatterMinLevel)));
+    return NormalizeScatterMinLevel(sConfigMgr->GetIntDefault(kKeyScatterMinLevel, static_cast<int>(kScatterMinLevel), true));
 }
 
 std::int64_t NowMs()
