@@ -29645,6 +29645,12 @@ static void TestStrandedLeadIsTeleportedToTheLastReachedPoint()
     }
     atPoint.members[2].yd = 3.0f; // Beardinator: under the point, a floor below: summoned too
     atPoint.members[4].inCombat = true; // Bowjangles: in a fight, never summoned
+    // Where they stand: spread out, 14 yd below the point. Members piled on one spot (the default 0 0 0) are a cluster that makes
+    // the lead bot the stray one (ReadFarBot), and the far bring then holds its teleport until a person decides (Bowjangles is
+    // placed below, where the 120 s pause names it).
+    atPoint.members[1].x = -392.4f; atPoint.members[1].y = 82.4f; atPoint.members[1].z = -186.9f; // Yssia
+    atPoint.members[2].x = -422.4f; atPoint.members[2].y = 82.4f; atPoint.members[2].z = -186.9f; // Beardinator
+    atPoint.members[3].x = -462.4f; atPoint.members[3].y = 82.4f; atPoint.members[3].z = -186.9f; // Wendrick
 
     Run r = stranded();
     OrderRefused(r, back, kBareUnreachable);
@@ -86366,8 +86372,14 @@ static void TestLastLiquidExitWalkGetsItsLandingWindow()
     f.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
     f.maxMemberYd = 50.4f;
     f.units = {Unit(7, 7347, 50)};
-    f.pointLiquid = [](float, float, float) { return true; };
+    // The lead bot (x = 0) stands in damaging liquid; the last dry point 5 yd west is the exit the walk goes to (without an exit
+    // point the exit counts as spent at once, whatever the landing window says).
+    f.pointLiquid = [](float x, float, float) { return x > -1.0f; };
     f.pointSwimWater = [](float, float, float) { return false; };
+    r.lastDryValid = true;
+    r.lastDryX = -5.0f;
+    r.lastDryY = 0.0f;
+    r.lastDryZ = 0.0f;
     r.farBringDue.insert("Rdmag");
     r.liquidExitSends = kLiquidExitSends + static_cast<std::uint32_t>(f.members.size());
     r.liquidExitOrder = "move 0.0 0.0 0.0";
@@ -86434,12 +86446,17 @@ static void TestStalledSwimmerBringIsHeldWhileThePartyHoldsIt()
     f.leadZ = 0.0f;
     CHECK(Tick(r, f, kStrandSettleMs).empty());
     CHECK(r.strandSummon);
-    for (std::uint32_t i = 0; i < kStrandSummonTries; ++i)
+    // The summons go out and STALL (the swimmer makes no way for the walk's whole budget): a refused summon drops its entry and
+    // ends in the pause that names the swimmer (TestStrandedSwimmerWaitEnds), only a stalled one reaches the bring fallback.
+    CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
+    for (std::uint32_t i = 1; i < kStrandSummonTries; ++i)
     {
-        CHECK(Tick(r, f, kTickMs) == "summon Bfmag");
-        OrderRefused(r, "summon Bfmag", "refused: temporary", &f);
+        std::string again;
+        for (int guard = 0; guard < 120 && again != "summon Bfmag" && r.state == State::Running; ++guard)
+            again = Tick(r, f, kTickMs);
+        CHECK(again == "summon Bfmag");
     }
-    // The summons have stalled: the fallback queues the swimmer for its bring. While the party holds it (an unread member slot),
+    // The third summon stalls too: the fallback queues the swimmer for its bring. While the party holds it (an unread member slot),
     // the bring waits and is tagged unreachable like a refused swimmer's.
     Facts held = f;
     held.unreadMemberSlots = 1;

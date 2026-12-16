@@ -188,7 +188,7 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         # read keeps it.
         self.assertIn("r.farBringFell.count(*it) && (m ? FellRecovered(*m) : !MemberInRoster(f, *it));", tick)
         self.assertIn("swimDry && (!f.reviveRouteReturn || (!r.farBringUnreachable.count(*it) && !r.farBringFell.count(*it)));", tick)
-        self.assertIn("it = (back || fellGone || swimGone) ? r.farBringDue.erase(it) : std::next(it);", tick)
+        self.assertIn("it = (back || fellGone || swimGone || departed) ? r.farBringDue.erase(it) : std::next(it);", tick)
         self.assertIn("r.farBringFell.erase(*it);", tick)
         self.assertIn("r.farBringFell.clear();", tick)
         # And the teleport itself needs this tick's proof, through the one predicate, never missing evidence.
