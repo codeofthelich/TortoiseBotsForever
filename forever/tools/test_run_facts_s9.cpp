@@ -726,6 +726,76 @@ void TestDataHoldReadsCombatUnits()
             return result;
         }
     };
+    {
+        ai::DungeonPlan plan;
+        plan.map = 2974;
+        PlanStep hold;
+        hold.kind = ai::PlanStepKind::Hold;
+        hold.entry = 247231;
+        hold.param = 1247237;
+        hold.flags = ai::kPlanFlagDoneAttackable;
+        hold.entries = {249064, 249061, 249065};
+        hold.radius = 55;
+        hold.timeoutS = 180;
+        CHECK(ai::NormalizePlanStep(hold) == ai::PlanStepRefusal::None);
+        auto invalid = hold;
+        invalid.entries.push_back(hold.entry);
+        CHECK(ai::NormalizePlanStep(invalid) == ai::PlanStepRefusal::BadParam);
+        invalid = hold;
+        invalid.flags |= ai::kPlanFlagDoneData;
+        CHECK(ai::NormalizePlanStep(invalid) == ai::PlanStepRefusal::BadParam);
+        PlanStep boss;
+        boss.kind = ai::PlanStepKind::Boss;
+        boss.entry = hold.entry;
+        plan.steps = {hold, boss};
+        Run r = Start(&plan, 0);
+        HoldWorld w;
+        fx::CreatureObs target;
+        target.entry = hold.entry;
+        target.handle = 73;
+        target.hostile = true;
+        target.x = target.distLead = 45;
+        auto tick = [&]()
+        {
+            Facts f;
+            Read(f, w, r, 0, 0);
+            return Tick(r, f);
+        };
+        for (auto id : hold.entries)
+        {
+            fx::CreatureObs wave = target;
+            wave.entry = id;
+            wave.handle = id;
+            wave.x = wave.distLead = 8;
+            w.creatures = {target, wave};
+            Facts f;
+            Read(f, w, r, 0, 0);
+            CHECK(f.units.size() == 1 && f.units.front().entry == id && f.eventData != 1);
+            tick();
+            w.creatures.clear();
+            for (int j = 0; j < 8; ++j) tick();
+            CHECK(r.step == 0 && r.state == State::Running);
+        }
+        target.protectionCleared = true;
+        for (int j = 0; j < 6; ++j)
+        {
+            auto bad = target;
+            if (j == 0) bad.alive = false;
+            if (j == 1) bad.attackable = false;
+            if (j == 2) bad.selectable = false;
+            if (j == 3) bad.x = 56;
+            if (j == 4) bad.evading = true;
+            if (j == 5) bad.hostile = false;
+            w.creatures = {bad};
+            tick();
+            CHECK(r.step == 0);
+        }
+        Pause(r, "between waves");
+        CHECK(Resume(r));
+        w.creatures = {target};
+        for (int j = 0; j < 15 && r.step == 0; ++j) tick();
+        CHECK(r.step == 1 && r.state == State::Running);
+    }
     for (auto entry : {4857u, 2748u})
     {
         ai::DungeonPlan plan;

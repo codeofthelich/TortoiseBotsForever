@@ -635,6 +635,7 @@ struct CreatureObs
     std::uint32_t ccRemainMs = 0;
     std::uint32_t ccImmune = 0;
     float healthPct = -1.0f;        // -1: not read
+    bool protectionCleared = false; // only a positive attackability check on the event target
 };
 
 // The floor under a flier: found + z. Asked only when AirborneFloorAsked says (one height query).
@@ -3096,6 +3097,17 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                     f.eventData = value;
                 else
                     w.NotKnown("eventData");
+            }
+            if (step->flags & ai::kPlanFlagDoneAttackable)
+            {
+                // Separate from the wave list. An empty scan or a dead target is never success.
+                for (CreatureObs const& c : w.CreaturesOfEntry(step->entry, toPoint + step->radius + 1.0f))
+                    if (c.handle && c.entry == step->entry && c.alive && c.hostile && c.attackable && c.selectable &&
+                        !c.evading && c.protectionCleared && Dist3(c.x, c.y, c.z, step->x, step->y, step->z) <= step->radius)
+                    {
+                        f.eventData = 1;
+                        break;
+                    }
             }
             if (byObject)
                 ReadWaitObject(f, w.ObjectAt(*step));

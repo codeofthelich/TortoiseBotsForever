@@ -2484,6 +2484,10 @@ public:
             }
             ++_c.R().creaturesSeen;
             fx::CreatureObs o = ObserveCreature(_c, creature);
+            if (auto const* step = DungeonRun::Current(_c.rec->run); step && (step->flags & ai::kPlanFlagDoneAttackable) &&
+                step->entry == o.entry)
+                o.protectionCleared = _c.lead->IsValidAttackTarget(creature) &&
+                    !creature->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) && (!step->param || !creature->HasAura(step->param));
             auto const authored = _authored.find(o.entry);
             if (authored != _authored.end())
             {

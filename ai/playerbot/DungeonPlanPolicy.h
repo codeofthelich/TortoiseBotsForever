@@ -160,7 +160,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard; the next free bit: 67108864 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard; the next free bit: 134217728 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -257,6 +257,10 @@ namespace ai
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
+
+    // Hold until a living enemy (entry) can be attacked and its protection aura (param, if set) is absent.
+    // The entries column lists only wave creatures to fight while waiting.
+    constexpr std::uint32_t kPlanFlagDoneAttackable = 67108864;
 
     // Defaults and bounds the loader applies.
     constexpr float kPlanDefaultPackRadius = 15.0f;
@@ -743,6 +747,10 @@ namespace ai
         // The quest step's own columns are not read by any other kind.
         if (step.kind != PlanStepKind::Quest &&
             (step.vendor || step.vendorItem || step.vendorCount || step.objectState))
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagDoneAttackable) &&
+            (step.kind != PlanStepKind::Hold || step.flags != kPlanFlagDoneAttackable || !step.entry || step.item ||
+             std::find(step.entries.begin(), step.entries.end(), step.entry) != step.entries.end()))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagNoSkip) && step.kind != PlanStepKind::Boss)
             return PlanStepRefusal::BadParam;

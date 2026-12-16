@@ -32757,7 +32757,7 @@ inline void CountEvent(Run& r, const Facts& f, const PlanStep& s)
     // on the same tick, HoldStep (the only place that marked it) never saw him
     // awake, and the hold waited 300 s twice with the crew dead ("3 of 3
     // down"). A data or object hold keeps its own start rule (HoldStep).
-    if (up && !(s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject)))
+    if (up && !(s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject | ai::kPlanFlagDoneAttackable)))
     {
         r.eventStarted = true;
         if (s.flags & ai::kPlanFlagResetToGossip)
@@ -32773,7 +32773,7 @@ inline void CountEvent(Run& r, const Facts& f, const PlanStep& s)
 // counts or the end.
 inline void LatchEventStart(Run& r, const Facts& f, const PlanStep& s)
 {
-    if (s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject))
+    if (s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject | ai::kPlanFlagDoneAttackable))
         return;
     for (const UnitFact& u : f.units)
         if (u.hostile)
@@ -33111,7 +33111,7 @@ inline bool RearmEventOnWipe(Run& r, const Facts& f)
     // reset it (every unit friendly again with the first entry's unit alive:
     // UnitsHoldResetSeen, which only a hold with kPlanFlagResetToGossip reads),
     // the same way, without waiting kUnitsHoldResetMs.
-    bool const unitsHold = !(s->flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject));
+    bool const unitsHold = !(s->flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject | ai::kPlanFlagDoneAttackable));
     if (!dataHold && !unitsHold)
         return false;
     if (dataHold)
@@ -33185,6 +33185,8 @@ inline std::string HoldDoneNote(const PlanStep& s, const Facts& f)
 {
     if (s.kind != PlanStepKind::Hold)
         return std::string();
+    if ((s.flags & ai::kPlanFlagDoneAttackable) && f.eventData == 1)
+        return "event done: creature " + std::to_string(s.entry) + " is attackable";
     if (s.flags & ai::kPlanFlagDoneData)
     {
         if (f.eventData >= 0 && HoldDataReached(s, f.eventData))
@@ -33478,6 +33480,15 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (f.objectState == static_cast<int>(s.param))
         {
             NextStep(r, "event done: object " + std::to_string(s.entry) + " is in state " + std::to_string(s.param) + tail);
+            return;
+        }
+    }
+    else if (s.flags & ai::kPlanFlagDoneAttackable)
+    {
+        // Gaps between waves never complete this event. Keep the ordinary hold combat and timeout.
+        if (f.eventData == 1)
+        {
+            NextStep(r, HoldDoneNote(s, f));
             return;
         }
     }

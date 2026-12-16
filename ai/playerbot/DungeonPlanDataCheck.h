@@ -128,6 +128,10 @@ namespace ai
                     if (step.item && !world.hasItem(step.item))
                         return PlanCheckPoint(step, "item " + std::to_string(step.item) + " does not exist");
                     break;
+                case PlanStepKind::Hold:
+                    if ((step.flags & kPlanFlagDoneAttackable) && !world.hasCreature(step.entry))
+                        return PlanCheckPoint(step, "event target " + std::to_string(step.entry) + " does not exist");
+                    break;
                 case PlanStepKind::Portal:
                 case PlanStepKind::WaitObject:
                 case PlanStepKind::Ritual:
@@ -154,7 +158,7 @@ namespace ai
                         return PlanCheckPoint(step, "area trigger " + std::to_string(step.entry) + " does not exist");
                     break;
                 default:
-                    break; // move_hop_exact, wait_clear, rest, hold: no world id to look up
+                    break; // move_hop_exact, wait_clear, rest: no world id to look up
             }
         }
 
