@@ -5552,6 +5552,8 @@ TB_RUN_FN void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f)
 {
     auto note = [&shape](const UnitFact& u)
     {
+        if (!u.hostile || !u.charmedAllyName.empty())
+            return;
         std::int32_t const hp = u.maxHealth
             ? static_cast<std::int32_t>(static_cast<std::uint64_t>(u.health) * 100u / u.maxHealth) : -1;
         NoteFightShapeUnit(shape, u.guid, u.entry, hp, u.hitsParty);
@@ -43984,6 +43986,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         for (const UnitFact& u : f.engagedUnits)
         {
+            if (!u.hostile || !u.charmedAllyName.empty())
+                continue;
             if (StepOwnEngagedUnit(r, f, u))
             {
                 r.ownFightGuids.insert(u.guid);
@@ -44184,7 +44188,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         {
             auto notePack = [&](const UnitFact& u)
             {
-                if (!u.guid || r.passed.count(u.guid) || r.unreachable.count(u.guid))
+                if (!u.guid || !u.hostile || !u.charmedAllyName.empty() ||
+                    r.passed.count(u.guid) || r.unreachable.count(u.guid))
                     return;
                 // The row's pack area is its radius on its own floor: a unit of its entries (or an add) overhead or
                 // under it is another spawn, and no pack of this row.
@@ -44210,7 +44215,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // fight-end. A unit already passed or proven out of reach is no part of this fight.
         auto noteEngaged = [&r](const UnitFact& u)
         {
-            if (!u.guid || !u.hostile || r.passed.count(u.guid) || r.unreachable.count(u.guid))
+            if (!u.guid || !u.hostile || !u.charmedAllyName.empty() ||
+                r.passed.count(u.guid) || r.unreachable.count(u.guid))
                 return;
             if (r.fightEngagedGuids.size() >= kFightEngagedKillGuids)
                 return;
@@ -44235,7 +44241,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         {
             auto rowEntry = [&r, s](const UnitFact& u)
             {
-                if (u.guid && IsStepTarget(*s, u.entry))
+                if (u.guid && u.hostile && u.charmedAllyName.empty() && IsStepTarget(*s, u.entry))
                     r.fightRowEntryEngaged = true;
             };
             for (const UnitFact& u : f.engagedUnits)

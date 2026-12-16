@@ -63201,6 +63201,61 @@ static void TestPossessedMemberExcludedFromFocusOrders()
         CHECK(o.target != possessed.guid);
 }
 
+// A possessed party member inside the step's pack radius is kept out of fightPackGuids, ownFightGuids and
+// fightEngagedGuids, so if that player later dies in the same fight after Possess ends, fightShape.kills stays 0.
+static void TestPossessedMemberDeathAfterReleaseNotCountedAsKill()
+{
+    DungeonPlan plan;
+    PlanStep bossStep = BossStep(10, 10436);
+    bossStep.x = 100.0f;
+    bossStep.y = 100.0f;
+    bossStep.z = 0.0f;
+    bossStep.radius = 30.0f;
+    plan.steps = {bossStep};
+    Run r = Start(&plan);
+
+    UnitFact boss = Unit(0xF13000F27800A001ull, 10436, 10);
+    boss.x = 100.0f;
+    boss.y = 100.0f;
+    boss.z = 0.0f;
+    boss.attackable = false;
+    boss.engaged = true;
+    boss.health = 1000;
+    boss.maxHealth = 1000;
+
+    UnitFact possessed = Unit(0x9001, 0, 5);
+    possessed.x = 105.0f;
+    possessed.y = 100.0f;
+    possessed.z = 0.0f;
+    possessed.hostile = false;
+    possessed.attackable = true;
+    possessed.engaged = true;
+    possessed.health = 600;
+    possessed.maxHealth = 1000;
+    possessed.charmedByEntry = 10436;
+    possessed.charmedAllyName = "Gamag";
+
+    Facts f = FightFacts({boss, possessed});
+    f.ownFightRead = true;
+    f.ownFightUnits = {{boss.guid, OwnUnitState::Alive}};
+    Tick(r, f);
+
+    CHECK(r.fightPackGuids.count(possessed.guid) == 0);
+    CHECK(r.ownFightGuids.count(possessed.guid) == 0);
+    CHECK(r.fightEngagedGuids.count(possessed.guid) == 0);
+
+    // Possession ends and the party member dies later in the same fight.
+    boss.attackable = true;
+    Facts after = FightFacts({boss});
+    after.dead = 1;
+    after.ownFightRead = true;
+    after.ownFightUnits = {{boss.guid, OwnUnitState::Alive}, {possessed.guid, OwnUnitState::Dead}};
+    Tick(r, after);
+
+    CHECK(r.fightShape.kills == 0);
+    CHECK(r.fightShape.killed.count(possessed.guid) == 0);
+}
+
 static void TestPlanBossOnAMoveStepGetsTheBossCeiling()
 {
     DungeonPlan plan;
@@ -86866,6 +86921,7 @@ int main()
     TestFightWithNoHpLossPastTheCeilingPauses();
     TestPossessedMemberHpLossHoldsTheFightCeiling();
     TestPossessedMemberExcludedFromFocusOrders();
+    TestPossessedMemberDeathAfterReleaseNotCountedAsKill();
     TestPlanBossOnAMoveStepGetsTheBossCeiling();
     TestRaidBossFightSurvivesItsDeaths();
     TestBossFightDeathsPauseOutsideARaid();
