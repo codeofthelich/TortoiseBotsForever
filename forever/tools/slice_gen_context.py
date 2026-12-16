@@ -719,7 +719,7 @@ BOSS5_KEYS = {
               "boss tactics tank post, boss tactics tank post healer, boss tactics burn mana, boss tactics ranged only, "
               "boss tactics seek, boss tactics spread slot, boss tactics step behind, boss tactics avoid cast, "
               "boss tactics stand, boss protection potion, immune boss victim escape, bop immune boss victim",
-    "trigger": "enter raid dungeon, breath low, leave raid dungeon, raid boss fight start, raid boss fight end, "
+    "trigger": "enter raid dungeon, breath low, charmed ally shoot, charmed ally auto shot, charmed ally melee, leave raid dungeon, raid boss fight start, raid boss fight end, "
                "enter boss tactics, leave boss tactics, boss tactics interrupt, boss tactics dispel sweep, "
                "boss tactics kill first, boss tactics carrier strike, boss tactics hold kill, boss tactics dps hold, "
                "boss tactics linked death, boss tactics freeze, boss tactics flee, boss tactics use object, "
