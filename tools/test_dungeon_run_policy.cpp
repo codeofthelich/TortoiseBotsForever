@@ -87132,6 +87132,113 @@ static void TestRunTuningUnreadPatrolLapsFollowLaps()
     SetTuning(RunTuning{});
 }
 
+static void TestLootVetoResumeRequiresCandidateScan()
+{
+    PlanStep sPull = Step(PlanStepKind::Pull, 1300.0f, -420.0f, -92.0f);
+    sPull.leg = 0; sPull.seq = 1; sPull.radius = 8.0f; sPull.entries = {9956};
+    ai::NormalizePlanStep(sPull);
+    PlanStep sLoot = Step(PlanStepKind::Loot, 1305.0f, -426.387f, -91.953f);
+    sLoot.leg = 0; sLoot.seq = 2; sLoot.entry = 9956; sLoot.item = 11885;
+    ai::NormalizePlanStep(sLoot);
+    PlanStep sTail = Step(PlanStepKind::Move, 1350.0f, -470.0f, -91.9f);
+    sTail.leg = 0; sTail.seq = 3;
+    ai::NormalizePlanStep(sTail);
+
+    DungeonPlan plan;
+    plan.steps = {sPull, sLoot, sTail};
+
+    auto candAt = [](std::uint64_t guid, float x, float y, float z, bool planPoint)
+    {
+        LootCandFact c;
+        c.guid = guid;
+        c.x = x; c.y = y; c.z = z;
+        c.planPoint = planPoint;
+        c.lootable = true;
+        c.hasItem = true;
+        return c;
+    };
+
+    // 1) Resuming a vetoed loot step with a live candidate requires a fresh hostile scan at the candidate's
+    // coordinates instead of sending a solo bot into a surviving unlisted patrol.
+    {
+        Run r = Start(&plan);
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+
+        Facts blocked = Party(sLoot.x);
+        blocked.leadY = sLoot.y; blocked.leadZ = sLoot.z;
+        blocked.members = {MemberAt("Tanky", sLoot.x, sLoot.y, sLoot.z, 0.0f)};
+        blocked.lootCandsRead = true;
+        blocked.lootCands = {candAt(701, sLoot.x, sLoot.y, sLoot.z, true)};
+        blocked.rescueRead = true;
+        blocked.rescueReadX = sLoot.x; blocked.rescueReadY = sLoot.y; blocked.rescueReadZ = sLoot.z;
+        StandPackReach patrol;
+        patrol.guid = 0x9901;
+        patrol.entry = 8901;
+        patrol.x = sLoot.x + 5.0f; patrol.y = sLoot.y; patrol.z = sLoot.z;
+        patrol.reachYd = 10.0f;
+        blocked.rescueReach = {patrol};
+
+        CHECK(Tick(r, blocked).empty() && r.state == State::Paused && r.lootStepVetoed == 1);
+        CHECK(Resume(r) && r.state == State::Running && r.lootStepVetoed == 1 && r.lootRejected.empty());
+        r.restDue = false;
+
+        Facts unread = blocked;
+        unread.rescueRead = false;
+        unread.rescueReach.clear();
+        std::string const waiting = Tick(r, unread);
+        CHECK(waiting.empty() && r.state == State::Running && r.lootStepScanWanted);
+
+        std::string const stillBlocked = Tick(r, blocked);
+        CHECK(stillBlocked.empty() && r.state == State::Paused && r.lootStepVetoed == 1);
+        CHECK(r.note.find("blocked by nearby hostiles") != std::string::npos);
+    }
+
+    // 2) If a second candidate exists away from the blocked one, switching to it also requires a fresh scan at
+    // the new candidate's coordinates before dispatching.
+    {
+        Run r = Start(&plan);
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+
+        LootCandFact candA = candAt(702, sLoot.x, sLoot.y, sLoot.z, true);
+        LootCandFact candB = candAt(703, sLoot.x + 25.0f, sLoot.y, sLoot.z, false);
+
+        Facts fA = Party(sLoot.x);
+        fA.leadY = sLoot.y; fA.leadZ = sLoot.z;
+        fA.members = {MemberAt("Tanky", sLoot.x, sLoot.y, sLoot.z, 0.0f)};
+        fA.lootCandsRead = true;
+        fA.lootCands = {candA};
+        fA.rescueRead = true;
+        fA.rescueReadX = candA.x; fA.rescueReadY = candA.y; fA.rescueReadZ = candA.z;
+        StandPackReach patrol;
+        patrol.guid = 0x9902;
+        patrol.entry = 8901;
+        patrol.x = candA.x + 5.0f; patrol.y = candA.y; patrol.z = candA.z;
+        patrol.reachYd = 10.0f;
+        fA.rescueReach = {patrol};
+
+        CHECK(Tick(r, fA).empty() && r.state == State::Paused && r.lootStepVetoed == 1);
+        CHECK(Resume(r) && r.lootStepVetoed == 1);
+        r.restDue = false;
+
+        // Scan at A still sees the patrol near A, while B is now also present 25 yd away:
+        // A is rejected, B becomes selected, and a scan at B is requested (never dispatched on A's scan).
+        Facts fBothAtA = fA;
+        fBothAtA.lootCands = {candA, candB};
+        std::string const scanB = Tick(r, fBothAtA);
+        CHECK(scanB.empty() && r.state == State::Running && r.lootStepScanWanted);
+
+        // Once B's scan arrives clear, B is looted (never ping-ponging back to A).
+        Facts fAtB = fBothAtA;
+        fAtB.rescueReadX = candB.x; fAtB.rescueReadY = candB.y; fAtB.rescueReadZ = candB.z;
+        fAtB.rescueReach.clear();
+        CHECK(Tick(r, fAtB) == "loot " + GuidArg(703) + " Tanky 11885");
+    }
+}
+
 int main()
 {
     TestRunTuningDefaults();
@@ -88999,6 +89106,7 @@ int main()
     TestBrdLyceumTorchMigrationHandover();
     TestLootAheadAndHandoverRespectUntilStop();
     TestLootAheadRespectsPlayerLedSkipsAndNonKeyRows();
+    TestLootVetoResumeRequiresCandidateScan();
     TestPrekillSelection();
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();
