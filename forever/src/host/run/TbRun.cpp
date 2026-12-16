@@ -2622,6 +2622,13 @@ void TickRun(RunRec& rec, uint32 nowMs)
         DropFocusMark(rec, run.focusIconClear);
         run.focusIconClear = 0;
     }
+    if (!run.lootAhead.cancelOrder.empty())
+    {
+        if (!run.lootAhead.cancelBot.empty())
+            tasks::CancelMatching(rec.leader, run.lootAhead.cancelBot, run.lootAhead.cancelOrder);
+        run.lootAhead.cancelBot.clear();
+        run.lootAhead.cancelOrder.clear();
+    }
 
     // The sight pull's move, checked once more as it goes out: a patrol that came within the ring, or a path that no longer ends on the point,
     // cancels it (the pull goes on as before).

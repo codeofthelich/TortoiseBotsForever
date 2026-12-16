@@ -84046,6 +84046,28 @@ static void TestLootAheadHandover()
         CHECK(!LootAheadTick(cap, f, timedOut, kTickMs) && timedOut.empty());
         CHECK(!cap.lootAhead.active && !cap.lootAhead.ordered);
         CHECK(cap.note.find("timed out") != std::string::npos);
+        CHECK(cap.lootAhead.cancelBot == "Tanky" && cap.lootAhead.cancelOrder == capOrder);
+
+        // Obtaining the item while the carrier is walking also requests host task retirement.
+        Run obtained = Start(&skipPlan);
+        CHECK(NoteLootAheadDeath(obtained, f, dead(604, 9956, 105.0f, 0.0f, 0.0f, 30)));
+        std::string obtainedOrder;
+        CHECK(LootAheadTick(obtained, f, obtainedOrder) && obtainedOrder == "loot " + GuidArg(604) + " Tanky 11885");
+        Facts held = f;
+        held.lootAheadItemHeld = true;
+        held.lootAheadHolder = "Healy";
+        std::string afterHeld;
+        CHECK(!LootAheadTick(obtained, held, afterHeld) && afterHeld.empty());
+        CHECK(!obtained.lootAhead.active && !obtained.lootAhead.ordered);
+        CHECK(obtained.lootAhead.cancelBot == "Tanky" && obtained.lootAhead.cancelOrder == obtainedOrder);
+
+        // Skipping a step while a loot-ahead order is in flight requests host task retirement too.
+        Run skipped = Start(&skipPlan);
+        CHECK(NoteLootAheadDeath(skipped, f, dead(605, 9956, 105.0f, 0.0f, 0.0f, 30)));
+        std::string skippedOrder;
+        CHECK(LootAheadTick(skipped, f, skippedOrder) && skippedOrder == "loot " + GuidArg(605) + " Tanky 11885");
+        CHECK(Skip(skipped));
+        CHECK(skipped.lootAhead.cancelBot == "Tanky" && skipped.lootAhead.cancelOrder == skippedOrder);
     }
 
     // D1 cannot loop an order on a gone guid: refused or failed gone answers clear the mark and no order is sent again.

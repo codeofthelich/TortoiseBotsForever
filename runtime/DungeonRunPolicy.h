@@ -4133,6 +4133,9 @@ struct Run
         std::string waitNote;        // the last veto note written, so an unchanged wait is not rewritten every tick
         std::uint32_t orderMs = 0;   // time elapsed waiting for the ordered loot-ahead task reply
         bool scanWanted = false;     // requests a fresh live-hostile read around the corpse before acting
+        // Host task retirement request set when an in-flight loot-ahead order is abandoned before the host replies.
+        std::string cancelBot;
+        std::string cancelOrder;
     };
     LootAhead lootAhead;
     LootStepCorpse lootStepCorpse;
@@ -6305,6 +6308,19 @@ inline bool RescueScanOpen(Run& r, float x, float y, float z)
     return true;
 }
 
+inline void RetireLootAheadOrder(Run& r)
+{
+    if (r.lootAhead.ordered && !r.lootAhead.bot.empty() && !r.lootAhead.order.empty())
+    {
+        r.lootAhead.cancelBot = r.lootAhead.bot;
+        r.lootAhead.cancelOrder = r.lootAhead.order;
+    }
+    r.lootAhead.ordered = false;
+    r.lootAhead.bot.clear();
+    r.lootAhead.order.clear();
+    r.lootAhead.orderMs = 0;
+}
+
 inline void ClearLootAheadMark(Run& r)
 {
     r.lootAhead.pending = false;
@@ -6325,6 +6341,7 @@ inline void ClearLootAheadMark(Run& r)
 
 inline void ForgetLootAhead(Run& r)
 {
+    RetireLootAheadOrder(r);
     ClearLootAheadMark(r);
 }
 
@@ -6367,12 +6384,7 @@ TB_RUN_FN void Pause(Run& r, const std::string& why)
     // A paused run keeps its loot-ahead mark, but an in-flight loot order loses its task answer across the pause:
     // dropping it lets the resumed tick ask again (or give up) instead of waiting on a reply that can never come.
     if (r.lootAhead.ordered)
-    {
-        r.lootAhead.ordered = false;
-        r.lootAhead.bot.clear();
-        r.lootAhead.order.clear();
-        r.lootAhead.orderMs = 0;
-    }
+        RetireLootAheadOrder(r);
     r.lootAhead.waitNote.clear();
     r.lootAhead.scanWanted = false;
     r.corpseScanWanted = false; // a paused run holds no read
@@ -6544,10 +6556,7 @@ TB_RUN_FN void ResetStep(Run& r)
             ForgetLootAhead(r);
         else if (r.lootAhead.ordered)
         {
-            r.lootAhead.ordered = false;
-            r.lootAhead.bot.clear();
-            r.lootAhead.order.clear();
-            r.lootAhead.orderMs = 0;
+            RetireLootAheadOrder(r);
             r.lootAhead.waitNote.clear();
             r.lootAhead.scanWanted = false;
         }
@@ -32086,6 +32095,8 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
     // The run reached the mark's target loot row: revalidate it before transferring as a step-scoped candidate.
     if (r.step == r.lootAhead.step)
     {
+        if (r.lootAhead.ordered)
+            RetireLootAheadOrder(r);
         if (f.lootAheadRead && f.lootAheadItemHeld)
         {
             ClearLootAheadMark(r);
@@ -32230,6 +32241,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
                 FirstSentence(text) + "): asking the next bot";
             return true;
         }
+        r.lootAhead.ordered = false;
         ForgetLootAhead(r);
         r.note = f.lootAheadReply == 2
             ? "loot-ahead: item " + std::to_string(row.item) + " refused (" + FirstSentence(text) + "): the run goes on"
@@ -32248,6 +32260,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
                 " order retired (carrier gone or task cancelled): asking the next bot";
             return true;
         }
+        r.lootAhead.ordered = false;
         ForgetLootAhead(r);
         r.note = "loot-ahead: item " + std::to_string(row.item) +
             " order lost (carrier gone or task cancelled): the run goes on";

@@ -830,6 +830,14 @@ inline bool RunTaskBotOwned(bool playerLed, bool isLead, bool inAcceptedRoster, 
     return commanderMatches && (isLead || inAcceptedRoster);
 }
 
+// Pure match for retiring a single in-flight run task (such as an abandoned loot-ahead order) without
+// cancelling unrelated bot tasks.
+inline bool MatchesTaskCancel(std::string const& taskBotName, std::string const& taskOrder,
+    std::string const& wantBotName, std::string const& wantOrder)
+{
+    return !wantBotName.empty() && !wantOrder.empty() && taskBotName == wantBotName && taskOrder == wantOrder;
+}
+
 // ---- the answers ----
 inline std::string NotFoundText(uint32_t entry)
 {

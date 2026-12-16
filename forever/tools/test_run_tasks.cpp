@@ -1019,6 +1019,13 @@ static void TestPlayerLedFollowerTaskOwnership()
     CHECK(tk::RunTaskBotOwned(true, false, true, true));
     CHECK(!tk::RunTaskBotOwned(true, false, false, true));
     CHECK(!tk::RunTaskBotOwned(true, false, true, false));
+
+    // Task retirement matches only the abandoned carrier and source order.
+    CHECK(tk::MatchesTaskCancel("Healy", "loot 0x1 Healy 11885", "Healy", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Healy", "loot 0x2 Healy 7741", "Healy", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Tanky", "loot 0x1 Healy 11885", "Healy", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Healy", "loot 0x1 Healy 11885", "", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Healy", "loot 0x1 Healy 11885", "Healy", ""));
 }
 
 int main()

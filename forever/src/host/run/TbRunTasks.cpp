@@ -1545,6 +1545,7 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
         target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_GOOBER && !lootLike);
     task.count = order.count;
     task.gossip = order.gossip;
+    task.order = order.sourceOrder;
     task.startedMs = nowMs;
     rt.byBot[task.bot] = task;
     rt.state.carrier = task.bot;
@@ -1764,6 +1765,55 @@ void Cancel(ObjectGuid leader)
     }
     found->second.byBot.clear();
     found->second.state = TaskState();
+}
+
+bool CancelMatching(ObjectGuid leader, std::string const& botName, std::string const& sourceOrder)
+{
+    auto found = Table().find(leader);
+    if (found == Table().end())
+        return false;
+    RunTasks& rt = found->second;
+    for (auto it = rt.byBot.begin(); it != rt.byBot.end(); ++it)
+    {
+        Task const& task = it->second;
+        if (!MatchesTaskCancel(task.botName, task.order, botName, sourceOrder))
+            continue;
+        RC::LootOrders().Forget(GuidKeyCompat(task.bot));
+        Player* bot = ObjectAccessor::FindPlayer(task.bot);
+        if (task.rec.lootLike && bot && bot->IsInWorld() && bot->GetLootByWorldObjectGUID(task.target))
+            LootReleaseCompat(bot, task.target);
+        if (task.walkSeq != 0 && h3::LastOrder(task.bot).seq == task.walkSeq)
+        {
+            if (bot)
+            {
+                h3::ReleasePlaceStay(bot, task.walkSeq, task.walkX, task.walkY, task.walkZ, task.walkMap);
+                if (PlayerbotAI* ai = AiOf(bot))
+                {
+                    ai->DropQueuedMovementOrders();
+                    if (!ai->IsJumping())
+                        ai->StopMoving();
+                }
+            }
+            h3::CancelRunOrders(task.bot);
+        }
+        if (rt.state.carrier == task.bot && rt.state.order == task.order)
+            rt.state = TaskState();
+        BotTaskState& bts = rt.lastByBot[task.bot];
+        bts.bot = task.bot;
+        bts.botName = task.botName;
+        bts.busy = false;
+        bts.reply = 2;
+        bts.verb = VerbName(task.verb);
+        bts.entry = task.entry;
+        bts.text = "cancelled: retired by policy";
+        ++TotalsRw().cancelled;
+        if (RunRec* rec = Find(leader))
+            NoteTaskEvent(*rec, GameTime::GetGameTimeMS(), task.rec.lootLike ? "loot" : VerbName(task.verb),
+                int32(task.entry), "cancelled: retired by policy");
+        rt.byBot.erase(it);
+        return true;
+    }
+    return false;
 }
 
 void Forget(ObjectGuid leader)
