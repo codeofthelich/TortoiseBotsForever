@@ -9108,6 +9108,8 @@ inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string
     return (r.farBringUnreachable.count(name) || r.farBringSwim.count(name)) && FarBringPartyHeld(r, f);
 }
 
+inline bool ActivePlannedSwimLeg(const Run& r, const Facts& f); // the in-sight form, defined after SwimFlaggedWetPoint
+
 // Whether a planned swim leg (or direct planned swim walk) is actively under way in Phase::Walk.
 inline bool ActivePlannedSwimLeg(const Run& r)
 {
@@ -9126,7 +9128,7 @@ inline bool ActivePlannedSwimLeg(const Run& r)
 // order.
 inline bool QueueSwimmerBring(Run& r, const Facts& f, const std::string& name, const std::string& answer)
 {
-    if (answer.compare(0, 11, "unreachable") != 0 || !f.leadAlive || f.leadInCombat || ActivePlannedSwimLeg(r) ||
+    if (answer.compare(0, 11, "unreachable") != 0 || !f.leadAlive || f.leadInCombat || ActivePlannedSwimLeg(r, f) ||
         FarBringPartyHeld(r, f))
         return false;
     const MemberFact* m = MemberNamed(f, name);
@@ -21102,6 +21104,19 @@ inline bool SwimFlaggedWetPoint(const Facts& f, const PlanStep& s)
 {
     return f.swim && (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) &&
         (s.flags & ai::kPlanFlagSwimOk) != 0 && PointInLiquid(&f, s.x, s.y, s.z) && PointSwimWater(&f, s.x, s.y, s.z);
+}
+
+// The same, and an in-sight swim walk too (Codex follow-up, medium): a visible swim-flagged wet point of the current step is walked
+// straight by WalkTo (MoveStep), which sets neither marker, so its walk under way is a planned swim leg as well. Its point is the
+// walk's own (walkX/Y/Z are the step's point); a too-far leg (legOn) is judged by the marker above.
+inline bool ActivePlannedSwimLeg(const Run& r, const Facts& f)
+{
+    if (ActivePlannedSwimLeg(r))
+        return true;
+    if (r.state != State::Running || r.phase != Phase::Walk || r.legOn || !r.plan || r.step >= r.plan->steps.size())
+        return false;
+    const PlanStep& s = r.plan->steps[r.step];
+    return r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z && SwimFlaggedWetPoint(f, s);
 }
 
 // A move, pull or boss step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that
@@ -37906,7 +37921,7 @@ inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::strin
         (!f.reviveRouteReturn || (!r.farBringUnreachable.count(name) && !r.farBringFell.count(name))) &&
         !m->offPlanMap && !m->otherCopy && !MemberInWater(f, *m))
         return false;
-    if (r.farBringSwim.count(name) && ActivePlannedSwimLeg(r))
+    if (r.farBringSwim.count(name) && ActivePlannedSwimLeg(r, f))
         return false;
     return true;
 }
@@ -38047,7 +38062,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
                     continue;
                 if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
                     continue;
-                if (r.farBringSwim.count(m.name) && ActivePlannedSwimLeg(r))
+                if (r.farBringSwim.count(m.name) && ActivePlannedSwimLeg(r, f))
                     continue;
                 if (r.farBringFell.count(m.name) && !FellProven(m))
                     continue;
@@ -38068,7 +38083,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         // A fight, a freeze, a hold, another map or copy holds the rest.
         if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
             continue;
-        if (r.farBringSwim.count(m.name) && ActivePlannedSwimLeg(r))
+        if (r.farBringSwim.count(m.name) && ActivePlannedSwimLeg(r, f))
             continue;
         // A floor-fall entry is dispatched only on evidence: this tick's fresh, confirmed off-the-mesh read (`FellProven`,
         // the single off-mesh authorization) or, for a member far below the lead bot, dry and out of combat on a fresh read

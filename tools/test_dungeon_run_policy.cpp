@@ -86285,6 +86285,31 @@ static void TestStalledSwimmerWalksReachTeleportFallback()
     runCase(false);
 }
 
+// Codex follow-up (medium): a visible swim-flagged wet point of the current step is walked straight by WalkTo (MoveStep), which sets
+// neither swim marker. The crossing is a planned swim under way: a swimmer whose walk was refused is not teleported during it,
+// even once a dispatch hold has cleared.
+static void TestInSightSwimWalkHoldsTheSwimmerBring()
+{
+    DungeonPlan plan;
+    PlanStep s = Step(PlanStepKind::Move, 30, 0, -10);
+    s.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {s};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.swim = true;
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return true; };
+    CHECK(Tick(r, f) == "move 30.0 0.0 -10.0");
+    CHECK(r.phase == Phase::Walk && r.walkX == 30.0f && r.swimWalkStep != r.step);
+    Facts swimmer = f;
+    swimmer.members = {Mem("Rdwar", 0), Mem("Bfmag", 40.0f)};
+    swimmer.members[1].inWater = true;
+    swimmer.maxMemberYd = 40.0f;
+    CHECK(!QueueSwimmerBring(r, swimmer, "Bfmag", "unreachable: no path"));
+    CHECK(r.farBringDue.empty());
+}
+
 // Codex follow-up (high): a queued bring is not teleported onto a lead bot that is falling (its coordinates are copied to the
 // member, which would follow it into the fall). The bring waits while the lead bot falls, even with its floor unread, and goes
 // once it has landed.
@@ -86512,6 +86537,7 @@ int main()
     TestTemporaryDispatchHoldsPreserveSwimmerRetryOwnership();
     TestStalledSwimmerBringIsHeldWhileThePartyHoldsIt();
     TestBringWaitsForAFallingLeadBot();
+    TestInSightSwimWalkHoldsTheSwimmerBring();
     TestReviveBringPrunesSwimmerTags();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
