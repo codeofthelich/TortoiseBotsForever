@@ -8968,15 +8968,17 @@ inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::st
     }
     if (ReactTooFarAnswer(answer) && r.plan && NextRoutePoint(r, 0).found)
         r.summonRouteDue.insert(name);
+    // The ladder's summon is due whichever way the refusal goes: a swimmer queued for its bring that reaches shore before the
+    // teleport goes out is no longer the bring's, and the refused walk is not to be waited for again (Codex follow-up, P2).
+    auto const it = r.straggle.find(name);
+    if (it != r.straggle.end() && it->second.rung == 1)
+        it->second.rungMs = kStragglerSummonMs;
     if (facts && QueueSwimmerBring(r, *facts, name, answer))
     {
         r.note = "the walk of " + name + " to the lead was refused (" + answer +
             "): the swimmer is teleported to the lead bot";
         return true;
     }
-    auto const it = r.straggle.find(name);
-    if (it != r.straggle.end() && it->second.rung == 1)
-        it->second.rungMs = kStragglerSummonMs;
     r.note = "the walk of " + name + " to the lead was refused (" + answer + ")" +
         (it != r.straggle.end() && it->second.rung == 1 ? ": summoned next" : "");
     return true;

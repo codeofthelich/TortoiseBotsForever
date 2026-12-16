@@ -86310,6 +86310,25 @@ static void TestInSightSwimWalkHoldsTheSwimmerBring()
     CHECK(r.farBringDue.empty());
 }
 
+// Codex follow-up (P2): a swimmer whose walk to the lead bot was refused is queued for its bring, and the ladder's rung-1 summon
+// is due at once with it: if the swimmer reaches shore before the teleport goes out, the refused walk is not waited for again.
+static void TestRefusedSwimmerWalkKeepsTheLadderSummonDue()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    r.straggle["Bfmag"].rung = 1;
+    r.straggle["Bfmag"].rungMs = 0;
+    Facts swimmer = Party(0);
+    swimmer.members = {Mem("Rdwar", 0), Mem("Bfmag", 40.0f)};
+    swimmer.members[1].inWater = true;
+    swimmer.maxMemberYd = 40.0f;
+    OrderRefused(r, WalkOrder("Bfmag", 0.0f, 0.0f, 0.0f), "unreachable: no path", &swimmer);
+    CHECK(r.farBringDue.count("Bfmag") == 1 && r.farBringSwim.count("Bfmag") == 1);
+    CHECK(r.straggle["Bfmag"].rungMs == kStragglerSummonMs);
+}
+
 // Codex follow-up (P2): the last liquid-exit walk the host accepted still gets its landing window. A walk to dry ground that takes
 // more than one tick does not spend the exit: the far bring does not pause the run while the lead bot is still walking out.
 static void TestLastLiquidExitWalkGetsItsLandingWindow()
@@ -86567,6 +86586,7 @@ int main()
     TestBringWaitsForAFallingLeadBot();
     TestInSightSwimWalkHoldsTheSwimmerBring();
     TestLastLiquidExitWalkGetsItsLandingWindow();
+    TestRefusedSwimmerWalkKeepsTheLadderSummonDue();
     TestReviveBringPrunesSwimmerTags();
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
