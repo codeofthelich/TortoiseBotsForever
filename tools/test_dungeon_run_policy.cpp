@@ -87239,6 +87239,80 @@ static void TestLootVetoResumeRequiresCandidateScan()
     }
 }
 
+static void TestLootAheadDoesNotInterruptPullInFlight()
+{
+    PlanStep sPull0 = PullStep(100.0f, {9956});
+    sPull0.leg = 0; sPull0.seq = 1;
+    PlanStep sPull1 = PullStep(105.0f, {8901});
+    sPull1.leg = 0; sPull1.seq = 2;
+    PlanStep sLoot = Step(PlanStepKind::Loot, 110.0f, 0.0f, 0.0f);
+    sLoot.leg = 0; sLoot.seq = 3; sLoot.entry = 9956; sLoot.item = 11885;
+    ai::NormalizePlanStep(sLoot);
+    DungeonPlan plan;
+    plan.steps = {sPull0, sPull1, sLoot};
+
+    Run r = Start(&plan);
+    r.step = 1;
+    ResetStep(r);
+    r.restDue = false;
+    r.lootAhead.pending = true;
+    r.lootAhead.step = 2;
+    r.lootAhead.entry = 9956;
+    r.lootAhead.item = 11885;
+    r.lootAhead.guid = 777;
+    r.lootAhead.x = 100.0f; r.lootAhead.y = 0.0f; r.lootAhead.z = 0.0f;
+
+    // Tick 1: loot-ahead needs a live hostile scan; FightStep sees the pack and issues the pull (AwaitPull).
+    Facts f = Party(105.0f);
+    f.members = {MemberAt("Tanky", 105.0f, 0.0f, 0.0f, 0.0f)};
+    f.lootAheadRead = true;
+    f.lootAheadCarrier = "Tanky";
+    f.seen = true;
+    f.units = {Unit(0x8901, 8901, 15.0f)};
+    f.units[0].x = 105.0f; f.units[0].attackable = true; f.units[0].selectable = true;
+    std::string const pullOrder = Tick(r, f);
+    CHECK(pullOrder.compare(0, 9, "pullback ") == 0);
+    CHECK(r.phase == Phase::AwaitPull && r.lootAhead.pending && !r.lootAhead.active);
+
+    // Tick 2: combat has not started yet, while the hostile scan arrives during AwaitPull and leadPullActive.
+    // Loot-ahead must wait instead of emitting a loot order that cancels the pull in flight.
+    Facts inFlight = f;
+    inFlight.leadPullRead = true;
+    inFlight.leadPullActive = true;
+    inFlight.rescueRead = true;
+    inFlight.rescueReadX = 100.0f; inFlight.rescueReadY = 0.0f; inFlight.rescueReadZ = 0.0f;
+    std::string const duringPull = Tick(r, inFlight);
+    CHECK(duringPull.compare(0, 5, "loot ") != 0);
+    CHECK(r.phase == Phase::AwaitPull && r.lootAhead.pending && !r.lootAhead.active && !r.lootAhead.ordered);
+
+    // Also suppressed when leadPullActive is true outside AwaitPull.
+    Run active = Start(&plan);
+    active.step = 1;
+    ResetStep(active);
+    active.restDue = false;
+    active.lootAhead.active = true;
+    active.lootAhead.step = 2;
+    active.lootAhead.entry = 9956;
+    active.lootAhead.item = 11885;
+    active.lootAhead.guid = 778;
+    active.lootAhead.x = 100.0f;
+    std::string out;
+    CHECK(!LootAheadTick(active, inFlight, out) && out.empty() && !active.lootAhead.ordered);
+
+    // Once the pull's combat ends and leadPullActive clears, loot-ahead dispatches cleanly.
+    Facts combat = f;
+    combat.anyInCombat = true;
+    combat.engagedRead = true;
+    combat.engagedUnits = {f.units[0]};
+    Tick(r, combat);
+    CHECK(r.fighting);
+    Facts afterFight = inFlight;
+    afterFight.leadPullActive = false;
+    afterFight.units.clear();
+    std::string const lootOrder = Tick(r, afterFight);
+    CHECK(lootOrder == "loot " + GuidArg(777) + " Tanky 11885");
+}
+
 int main()
 {
     TestRunTuningDefaults();
@@ -89107,6 +89181,7 @@ int main()
     TestLootAheadAndHandoverRespectUntilStop();
     TestLootAheadRespectsPlayerLedSkipsAndNonKeyRows();
     TestLootVetoResumeRequiresCandidateScan();
+    TestLootAheadDoesNotInterruptPullInFlight();
     TestPrekillSelection();
     TestQuestBuyAndTurnInThenDoor();
     TestQuestVendorOutOfStockPauses();

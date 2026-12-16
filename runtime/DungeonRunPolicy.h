@@ -32012,7 +32012,7 @@ inline bool UnpulledPackNearCorpse(const Run& r, const Facts& f, float x, float 
 
 inline bool LootAheadMayAct(const Run& r, const Facts& f, std::string* why = nullptr)
 {
-    if (f.anyInCombat || f.leadInCombat || !f.engagedUnits.empty())
+    if (f.anyInCombat || f.leadInCombat || !f.engagedUnits.empty() || r.phase == Phase::AwaitPull || f.leadPullActive)
         return false;
     if (f.lootAheadRead && f.lootAheadItemHeld)
     {
@@ -32234,6 +32234,11 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
                 : "loot-ahead: item " + item + " skipped (body " + std::to_string(f.lootAheadBodyRemainSec) + " s left)";
             return false;
         }
+        if (r.phase == Phase::AwaitPull || f.leadPullActive)
+        {
+            r.lootAhead.scanWanted = false;
+            return false;
+        }
     }
     if (r.lootAhead.pending && !r.lootAhead.active)
     {
@@ -32267,7 +32272,7 @@ inline bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint3
     {
         // A waiting task step keeps its own answer: the loot-ahead order waits until it has answered, so the two
         // orders' task replies can never be read as one another.
-        if (r.orderSent)
+        if (r.orderSent || r.phase == Phase::AwaitPull || f.leadPullActive)
             return false;
         if (f.lootAheadRead && f.lootAheadItemHeld)
         {
