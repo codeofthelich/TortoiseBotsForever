@@ -3379,7 +3379,8 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     // the distance while the party can still be teleported there.
     if (fromStep < plan->steps.size())
     {
-        ai::PlanStep const& step = plan->steps[fromStep];
+        ai::PlanStep const& step = DungeonRun::StartDistanceStep(*plan, fromStep,
+            leader->GetPositionX(), leader->GetPositionY(), leader->GetPositionZ());
         startcheck::PointObs place;
         place.havePoint = step.x != 0.0f || step.y != 0.0f || step.z != 0.0f;
         place.leadX = leader->GetPositionX();

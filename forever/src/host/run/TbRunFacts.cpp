@@ -1043,6 +1043,10 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
                 names.push_back(slot.name);
             }
     ai::DungeonPlan const* plan = c.rec->run.plan;
+    auto const* step = DungeonRun::Current(c.rec->run);
+    auto const* crossing = step && step->kind == ai::PlanStepKind::Portal ? step : nullptr;
+    auto const* stand = crossing && c.rec->run.step ? &plan->steps[c.rec->run.step - 1] : nullptr;
+    GameObject* portal = crossing ? lead->FindNearestGameObject(crossing->entry, 15.0f) : nullptr;
     // The direct-step test (#718): read only while the policy asks for it (a direct step is current, or the walk back's next point is one), as TortoiseBots
     // reads it before such a step. The lead bot reads it for every living member, so a follower that may not take the lead bot's line never passes the gate.
     float joinX = 0.0f, joinY = 0.0f, joinZ = 0.0f, joinGround = 0.0f;
@@ -1091,6 +1095,12 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
             p.online = bot->IsInWorld();
             p.inCombat = bot->IsInCombat();
             p.yd = InWorldPlayer(bot) && bot->GetMap() == lead->GetMap() ? bot->GetDistance(lead) : 1000.0f;
+            if (crossing && p.onMap && bot->FindMap() == lead->FindMap() && !bot->IsBeingTeleported())
+            {
+                p.portalGuid = GuidKeyCompat(bot->GetGUID());
+                p.portalAtSource = stand && DistanceTo(bot, stand->x, stand->y, stand->z) <= 8.0f;
+                p.portalLanded = DistanceTo(bot, crossing->x, crossing->y, crossing->z) <= crossing->radius;
+            }
             p.healthPct = bot->GetMaxHealth() ? uint32(uint64(bot->GetHealth()) * 100 / bot->GetMaxHealth()) : 100;
             f.players.push_back(p);
             continue;
@@ -1173,6 +1183,8 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         MemberFact& m = e.fact;
         m.name = e.name;
         m.portalGuid = GuidKeyCompat(bot->GetGUID());
+        m.portalReady = portal && sameMap && portal->isSpawned() && !bot->IsBeingTeleported() &&
+            bot->GetGameObjectIfCanInteractWith(portal->GetGUID()) == portal;
         // A meal or drink holds it seated too: the revive bring waits for it to stand up before the teleport (#898).
         m.resting = e.eating || bot->GetStandState() != UNIT_STAND_STATE_STAND;
         m.yd = bot == lead ? 0.0f : sameMap ? bot->GetDistance(lead) : 1000.0f;

@@ -314,6 +314,7 @@ private:
     {
         bool active = false;
         ObjectGuid entranceObject;
+        ObjectGuid keyHolder;
         bool serverAt = false;         // a server-side trigger spawn: the bot walks into its shape, the core teleports it
         uint32 spawnId = 0;            // that spawn (areatrigger.SpawnId), when serverAt
         uint32 triggerId = 0;

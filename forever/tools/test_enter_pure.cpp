@@ -423,13 +423,22 @@ int main()
     CHECK(!ValidObjectEntry(656283, 2959, true, false));
     CHECK(!ValidObjectEntry(656283, 2959, false, true));
     std::vector<int> party{ 2, 1, 3 };
-    CHECK(OrderObjectEntry(party, 1, false, [](int) { return false; }));
-    CHECK(party == std::vector<int>({1, 2, 3}));
-    CHECK(OrderObjectEntry(party, 1, true, [](int id) { return id == 1; }));
-    CHECK(party == std::vector<int>({2, 3, 1}));
-    CHECK(OrderObjectEntry(party, 1, true, [](int id) { return id != 3; }));
-    CHECK(party == std::vector<int>({1, 3, 2}));
-    CHECK(!OrderObjectEntry(party, 1, true, [](int) { return false; }));
+    for (unsigned key : { 0u, 277507u })
+    {
+        for (int holder : { 1, 2, 3 })
+        {
+            party = { 2, 1, 3 };
+            CHECK(OrderObjectEntry(party, 1, key, [holder](int id) { return id == holder; }));
+            CHECK(party.back() == holder);
+        }
+        CHECK(!OrderObjectEntry(party, 1, key, [](int) { return false; }));
+        party = { 2, 1, 3 };
+        CHECK(OrderObjectEntry(party, 1, key, [](int id) { return id != 3; }));
+        CHECK(party == std::vector<int>({1, 3, 2}));
+    }
+    CHECK(!OrderObjectEntry(party, 1, 12345, [](int) { return true; }));
+    party = { 1 };
+    CHECK(OrderObjectEntry(party, 1, 0, [](int) { return true; }));
 
     int starts = 0, clicks = 0;
     std::vector<int> pending;

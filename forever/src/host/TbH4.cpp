@@ -483,10 +483,10 @@ bool HandleEnter(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     if (objectId || keyId)
     {
         if (!enterpure::ValidObjectEntry(objectId, mapId, haveTrigger, direct))
-            return Fail(handler, args, "enter", "bad-argument", "use map 2959 object 656283 [key <item>] without trigger or direct");
+            return Fail(handler, args, "enter", "bad-argument", "use map 2959 object 656283 [key 277507] without trigger or direct");
         std::vector<Player*> order = who.bots;
-        if (!enterpure::OrderObjectEntry(order, leaderBot, keyId != 0, [keyId](Player* p) { return p->HasItemCount(keyId); }))
-            return Fail(handler, args, "enter", "no-key", "no addressed bot carries the shared key");
+        if (!enterpure::OrderObjectEntry(order, leaderBot, keyId, [](Player* p) { return p->HasItemCount(enterpure::kSewerKey); }))
+            return Fail(handler, args, "enter", "no-key", "the grate requires Sewer Key 277507 on an addressed bot");
         GameObject* object = anchor->FindNearestGameObject(objectId, 15.0f);
         if (!object || !object->isSpawned())
             return Fail(handler, args, "enter", "no-object", "no matching entrance object near the leader");

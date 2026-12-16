@@ -1566,7 +1566,7 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         case od::Verb::Portal:
             if (!ctx.fromRun || !ctx.runRec || !ctx.commander.IsEmpty())
                 return Refuse("unsupported", "Only a bot-led run may use a party portal.");
-            return tasks::UsePortal(*ctx.runRec, party.lead, party.bots);
+            return tasks::UsePortal(*ctx.runRec, party.lead, party.bots, p.word == "portal-gather");
         case od::Verb::ReviveParty:
             return DoReviveParty(ctx, party, order, nowMs);
         case od::Verb::Cc:

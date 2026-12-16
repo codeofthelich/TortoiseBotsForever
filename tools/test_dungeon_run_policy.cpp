@@ -13030,6 +13030,8 @@ static void TestPortalLanding()
     lower.members = {MemberAt("Tanky", 429, 375, 129, 0), MemberAt("Jinkla", 430, 375, 129, 1)};
     lower.members[0].portalGuid = 11;
     lower.members[1].portalGuid = 22;
+    for (auto& m : lower.members)
+        m.portalReady = true;
     Facts upper = lower;
     upper.leadX = 441;
     upper.leadY = 360;
@@ -13049,6 +13051,73 @@ static void TestPortalLanding()
     for (int i = 0; i < 80 && r.step < 2; ++i)
         CHECK(Tick(r, lower) != "portal");
     CHECK(r.step == 2 && r.anchorKnown && r.anchorZ == 129);
+    // A placed start at the portal may be at either end. The previous
+    // rest and the following boss retain their own distance checks.
+    for (std::size_t i = 0; i < plan.steps.size(); ++i)
+    {
+        CHECK(&StartDistanceStep(plan, i, 429, 375, 129) == &plan.steps[i == 2 ? 1 : i]);
+        CHECK(&StartDistanceStep(plan, i, 440, 360, 294) == &plan.steps[i]);
+    }
+    Run landed = Start(&plan, 2);
+    CHECK(Tick(landed, upper).empty() && landed.step == 3);
+
+    Run gather = r;
+    Facts lag = lower;
+    lag.members.back().x += 9;
+    lag.members.back().portalReady = false;
+    CHECK(Tick(gather, lag) == "portal-gather" && gather.portalMembers.empty());
+    CHECK(Tick(gather, lag).empty());
+    CHECK(Tick(gather, lower) == "portal");
+    Run stuck = r;
+    lag.members.back().x -= 9; // near the stand, but the core still refuses interaction
+    for (int i = 0; i < 40 && stuck.state == State::Running; ++i)
+        CHECK(Tick(stuck, lag) != "portal");
+    CHECK(stuck.state == State::Paused && stuck.portalMembers.empty());
+
+    Facts mixed = lower;
+    PlayerFact player;
+    player.name = "Guest";
+    player.portalGuid = 77;
+    player.portalAtSource = true;
+    mixed.players.push_back(player);
+    Run bound = r;
+    CHECK(Tick(bound, mixed) == "portal");
+    CHECK(bound.portalMembers == std::vector<std::uint64_t>({11,22}));
+    Facts manual = upper;
+    manual.players = mixed.players;
+    manual.players[0].yd = 166;
+    CHECK(Tick(bound, manual).empty() && bound.step == 2);
+    Run swapped = bound;
+    manual.players[0].portalAtSource = false;
+    manual.players[0].portalLanded = true;
+    manual.players[0].yd = 3;
+    CHECK(Tick(bound, manual).empty() && bound.step == 3);
+    manual.players[0].portalGuid = 78;
+    CHECK(Tick(swapped, manual).empty() && swapped.state == State::Paused && swapped.step == 2);
+    Run humanFirst = r;
+    mixed.players[0].portalAtSource = false;
+    mixed.players[0].portalLanded = true;
+    mixed.players[0].yd = 166;
+    CHECK(Tick(humanFirst, mixed) == "portal");
+    Run guests = Start(&plan, 2);
+    mixed.players.push_back(player);
+    mixed.players.back().portalGuid = 99;
+    CHECK(Tick(guests, mixed) == "portal");
+    Facts visitors = upper;
+    visitors.players = mixed.players;
+    CHECK(Tick(guests, visitors).empty() && guests.step == 2);
+    visitors.players.back().portalLanded = true;
+    visitors.players.back().portalAtSource = false;
+    std::reverse(visitors.players.begin(), visitors.players.end());
+    CHECK(Tick(guests, visitors).empty() && guests.step == 3);
+    Run absent = r;
+    mixed.players[0].online = false;
+    CHECK(Tick(absent, mixed).empty() && absent.step == 2);
+    Run badMap = r;
+    Facts wrong = upper;
+    wrong.members.back().otherCopy = true;
+    CHECK(Tick(badMap, wrong).empty() && badMap.step == 2);
+
     Run before = r;
     Pause(before, "before dispatch");
     CHECK(Resume(before));
@@ -15628,9 +15697,10 @@ static void TestFullPartyWipeReturnsByTheRescue()
     plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
         PullStep(130, {1})};
     // The whole party dies at the pull: it regroups by itself, the revive, the corpse run, the gather at the entrance.
-    auto regroupAtEntrance = [&](Run& r)
+    auto regroupAtEntrance = [&](Run& r, bool proofOnDeath = false)
     {
         Facts dead = Party(130);
+        dead.proofRead = dead.proofUp = proofOnDeath;
         dead.dead = 5;
         dead.alive = 0;
         dead.leadAlive = false;
@@ -15655,6 +15725,33 @@ static void TestFullPartyWipeReturnsByTheRescue()
         gather.pointFloorZ = [](float, float, float z) { return z; };
         return gather;
     };
+
+    // A summon can answer before or during the wipe or on revival. None
+    // of these receipts is evidence that the party made the return trip.
+    for (int timing = 0; timing < 3; ++timing)
+    {
+        DungeonPlan ritual = plan;
+        auto& use = ritual.steps[3];
+        use.kind = PlanStepKind::UseItem;
+        use.openProof = true;
+        use.entry = 275989;
+        use.entries = {247032};
+        use.radius = 10;
+        use.x = 90;
+        Run interrupted = Start(&ritual, 3);
+        if (timing == 0)
+        {
+            Facts combat = Party(90);
+            combat.proofRead = combat.proofUp = combat.anyInCombat = combat.leadInCombat = true;
+            Tick(interrupted, combat);
+        }
+        Facts back = regroupAtEntrance(interrupted, timing == 1);
+        if (timing == 2)
+            back.proofRead = back.proofUp = true;
+        CHECK(Tick(interrupted, back).empty());
+        CHECK(interrupted.itemProofStep == 3);
+        CHECK(interrupted.step == 3 && interrupted.walkBack && interrupted.strandWipe && interrupted.walkBackIdx == 2);
+    }
 
     // Rested: the regroup ends with the whole-party rescue armed, not the walk back. The point is step 3 (index 2, 90 yd out:
     // beyond kSeeYd), the glue's read of that point first.

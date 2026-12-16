@@ -1955,6 +1955,7 @@ struct MemberFact
     // teleporting or flying when the portal went: PlayerConvenience::SummonCancels). A rise is a failed summon
     // (UpdateSummonOutcomes), whoever queued it. Unread: 0.
     std::uint32_t summonCancels = 0;
+    bool portalReady = false; // the core permits interaction with the shared portal this tick
     std::uint64_t portalGuid = 0; // stable player identity, independent of slot and display name
 };
 
@@ -1987,6 +1988,9 @@ struct PlayerFact
     bool gm = false;             // a GameMaster account (IsBotAdministrator): the core keeps his hp at 1, he does not die
     float yd = 0.0f;             // from the lead bot (1000 off its map)
     std::uint32_t healthPct = 100;
+    std::uint64_t portalGuid = 0;
+    bool portalAtSource = false;
+    bool portalLanded = false;
 };
 
 // A hostile's place, as the glue saw it this tick.
@@ -3198,6 +3202,8 @@ struct Run
     // A click can complete during a pause. ResetStep must keep its original
     // roster and clock until the landing is resolved or the row changes.
     std::vector<std::uint64_t> portalMembers;
+    std::vector<std::uint64_t> portalPlayers; // manual crossings only
+    std::uint32_t portalGatherMs = 0;
     std::size_t portalRow = static_cast<std::size_t>(-1);
     std::uint32_t portalWaitMs = 0;
     std::size_t itemProofStep = static_cast<std::size_t>(-1); // positive point-use proof survives combat and resume
@@ -9882,6 +9888,8 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
     if (r.untilHit || r.escortWait)
         return;
     r.portalMembers.clear();
+    r.portalPlayers.clear();
+    r.portalGatherMs = 0;
     r.portalWaitMs = 0;
     r.itemProofStep = static_cast<std::size_t>(-1);
     // A jump leaves the wipe's step: a return that step's wipe still owed is no return for the step the run goes to
@@ -9962,6 +9970,20 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
             r.note = DoneNote(r);
         }
     }
+}
+
+// A portal row describes the destination. A placed start downstairs
+// should measure the walk to its authored departure instead.
+TB_RUN_FN PlanStep const& StartDistanceStep(DungeonPlan const& plan, std::size_t index, float x, float y, float z)
+{
+    PlanStep const& step = plan.steps[index];
+    if (index && step.kind == PlanStepKind::Portal && ai::PlanDistance(x, y, z, step.x, step.y, step.z) > step.radius)
+    {
+        PlanStep const& from = plan.steps[index - 1];
+        if (from.kind == PlanStepKind::Move || from.kind == PlanStepKind::Rest)
+            return from;
+    }
+    return step;
 }
 
 TB_RUN_FN Run Start(const DungeonPlan* plan, std::size_t fromStep = 0)
@@ -13148,9 +13170,15 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& order, const std::string&
 {
     // A portal refusal means no click was sent. A partially dispatched
     // order is accepted and keeps waiting for the original party instead.
+    if (order == "portal-gather")
+    {
+        Pause(r, "portal gather: " + answer);
+        return;
+    }
     if (order == "portal" && r.portalRow == r.step)
     {
         r.portalMembers.clear();
+        r.portalPlayers.clear();
         r.portalWaitMs = 0;
         Pause(r, "portal: " + answer);
         return;
@@ -31577,7 +31605,7 @@ inline std::string FirstSentence(const std::string& text)
 
 inline bool OnPortalLanding(const MemberFact& m, const PlanStep& s)
 {
-    return m.yd < 1000 && ai::PlanDistance(m.x, m.y, m.z, s.x, s.y, s.z) <= s.radius;
+    return m.yd < 1000 && !m.offPlanMap && !m.otherCopy && ai::PlanDistance(m.x, m.y, m.z, s.x, s.y, s.z) <= s.radius;
 }
 
 inline void PortalAnchor(Run& r, const Facts& f)
@@ -31609,19 +31637,44 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
             ++landed;
     }
     std::sort(members.begin(), members.end());
-    bool const complete = f.total && members.size() == f.total && !f.unreadMemberSlots && f.players.empty() &&
-        !f.dead && members.front() && std::adjacent_find(members.begin(), members.end()) == members.end();
-    if (!complete || (!r.portalMembers.empty() && members != r.portalMembers))
+    std::vector<std::uint64_t> players;
+    bool playersLanded = true;
+    for (PlayerFact const& player : f.players)
     {
-        Pause(r, "portal: restore the original live bot party before resuming");
+        if (!player.portalGuid || !player.online || !player.onMap || !player.alive || player.ghost ||
+            (!player.portalAtSource && !player.portalLanded))
+        {
+            Pause(r, "portal: gather each live player at the portal or destination before resuming");
+            return;
+        }
+        players.push_back(player.portalGuid);
+        playersLanded = playersLanded && player.portalLanded;
+    }
+    std::sort(players.begin(), players.end());
+    bool const complete = f.total && members.size() == f.total && !f.unreadMemberSlots && !f.dead && f.leadAlive &&
+        members.front() && std::adjacent_find(members.begin(), members.end()) == members.end() &&
+        std::adjacent_find(players.begin(), players.end()) == players.end() &&
+        std::none_of(f.members.begin(), f.members.end(), [&](MemberFact const& m)
+        {
+            return m.yd >= 1000 || m.offPlanMap || m.otherCopy || std::binary_search(players.begin(), players.end(), m.portalGuid);
+        });
+    if (!complete || (!r.portalMembers.empty() && (members != r.portalMembers || players != r.portalPlayers)))
+    {
+        Pause(r, "portal: restore the original live party before resuming");
         return;
     }
-    if (landed == members.size() && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= s.radius)
+    if (landed == members.size() && playersLanded && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= s.radius)
     {
         PortalAnchor(r, f);
         r.regroup = false;
         NextStep(r, "portal: the whole party reached the landing");
         return;
+    }
+    if (landed && r.portalMembers.empty())
+    {
+        r.portalMembers = members;
+        r.portalPlayers = players;
+        r.portalRow = r.step;
     }
     if (!r.portalMembers.empty())
     {
@@ -31640,6 +31693,7 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
                 }))
             {
                 r.portalMembers.clear();
+                r.portalPlayers.clear();
                 r.portalWaitMs = 0;
                 return;
             }
@@ -31649,13 +31703,29 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
             Pause(r, "portal: not everyone reached the landing. Check the gate and gather before resuming");
         return;
     }
-    if (landed)
+    if (f.anyInCombat || f.leadInCombat)
+        return;
+    EnterPhase(r, Phase::Wait);
+    if (!std::all_of(f.members.begin(), f.members.end(), [](MemberFact const& m) { return m.portalReady; }))
     {
-        Pause(r, "portal: gather the full bot party on one side before resuming");
+        // Ordinary follow range can be wider than the object's click box.
+        // Reissue precise walks at a bounded cadence, never a speculative click.
+        if (!r.portalGatherMs || r.portalGatherMs / 3000 != (r.portalGatherMs + dt) / 3000)
+            order = "portal-gather";
+        r.portalGatherMs += dt;
+        r.portalPlayers = players;
+        r.note = "portal: gathering bots in click range";
+        if (r.portalGatherMs >= 30000)
+        {
+            order.clear();
+            r.portalGatherMs = 0;
+            Pause(r, "portal: gather the bots in interaction range before resuming");
+        }
         return;
     }
-    EnterPhase(r, Phase::Wait);
+    r.portalGatherMs = 0;
     r.portalMembers = members;
+    r.portalPlayers = players;
     r.portalRow = r.step;
     r.portalWaitMs = 0;
     r.note = "portal: waiting for the party to land";
@@ -43726,10 +43796,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.walkBackDue = false;
             r.note = "regrouped beside the deferred pack: its retry goes on";
         }
-        if (r.walkBackDue && s->kind == PlanStepKind::UseItem && s->openProof &&
-            (r.itemProofStep == r.step || (f.proofRead &&
-                (f.proofUp || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) <= s->radius))))
-            r.walkBackDue = false; // already at the ritual, or the summon answered during the pause
+        // Proof prevents a second cast. Only physical arrival can excuse
+        // the walk, and a wipe still owns its normal return decision.
+        if (r.walkBackDue && !WipeReturnDecided(r) && s->kind == PlanStepKind::UseItem && s->openProof &&
+            ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) <= s->radius)
+            r.walkBackDue = false;
         if (r.walkBackDue && ApproachResumeInPlace(r, f))
         {
             r.walkBackDue = false;

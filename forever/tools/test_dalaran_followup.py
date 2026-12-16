@@ -36,6 +36,29 @@ class Dalaran(unittest.TestCase):
         self.assertIn("order.precisePoint = spec.precisePoint", orders)
         self.assertRegex(orders, r"if \(staying && o.fromRun && o.precisePoint[^\n]*\)\s+MovePointCompat\([^;]*MOVE_PATHFINDING\)")
 
+    def test_grate_uses_the_script_key_even_when_omitted(self):
+        h4 = read("host/TbH4.cpp")
+        self.assertIn("OrderObjectEntry(order, leaderBot, keyId,", h4)
+        self.assertIn("HasItemCount(enterpure::kSewerKey)", h4)
+        mgr = read("TbBotMgr.cpp")
+        self.assertIn("entry.keyHolder = members.back()->GetGUID()", mgr)
+        click = mgr.split("ObjectAccessor::FindPlayer(e.keyHolder)", 1)[1].split("tbhost::UseGameObject", 1)[0]
+        self.assertIn("holder->HasItemCount(enterpure::kSewerKey)", click)
+        self.assertIn("me->GetExactDist(holder) > 40.0f", click)
+
+    def test_portal_departure_and_click_guards(self):
+        start = read("host/run/TbRun.cpp").split("StartOutcome StartRun(", 1)[1].split("startcheck::PointObs", 1)[0]
+        self.assertIn("DungeonRun::StartDistanceStep(*plan, fromStep", start)
+        facts = read("host/run/TbRunFacts.cpp")
+        self.assertIn("bot->GetGameObjectIfCanInteractWith(portal->GetGUID()) == portal", facts)
+        use = read("host/run/TbRunTasks.cpp").split("OrderAnswer UsePortal(", 1)[1].split("OrderAnswer Begin(", 1)[0]
+        self.assertIn("players != rec.run.portalPlayers", use)
+        self.assertIn("bots.size() + rec.run.portalPlayers.size()", use)
+        self.assertLess(use.index("players != rec.run.portalPlayers"), use.index("OrderWalk("))
+        self.assertLess(use.index("if (gather)"), use.index("SendGameObjectUse("))
+        self.assertEqual(use.count("SendGameObjectUse("), 1)
+        self.assertIn("SendGameObjectUse(bot, object)", use)
+
     def test_partial_dispatch_still_awaits_landing(self):
         use = read("host/run/TbRunTasks.cpp").split("OrderAnswer UsePortal(", 1)[1].split("OrderAnswer Begin(", 1)[0]
         self.assertIn("ClickPortalParty(rec.run.portalMembers", use)

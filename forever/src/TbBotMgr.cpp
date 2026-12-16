@@ -1550,6 +1550,8 @@ BotMgr::EntryStart BotMgr::StartEntry(ObjectGuid botGuid, uint32 triggerId, Obje
 
 BotMgr::EntryStart BotMgr::StartObjectEntries(std::vector<Player*> const& members, ObjectGuid object, uint32 targetMap)
 {
+    if (members.empty() || !members.back()->HasItemCount(enterpure::kSewerKey))
+        return { "no-key", "the last entrant must carry the Sewer Key" };
     EntryStart refusal;
     ObjectGuid previous = ObjectGuid::Empty;
     auto check = [&](Player* me) -> EntryStart
@@ -1569,6 +1571,10 @@ BotMgr::EntryStart BotMgr::StartObjectEntries(std::vector<Player*> const& member
             return { "not-in-range", "gather at the entrance object first" };
         if (me->GetMapId() != 0 || !enterpure::ValidObjectEntry(go->GetEntry(), targetMap, false, false))
             return { "bad-id", "the entrance object does not lead to that map" };
+        Player* holder = members.back();
+        if (me != holder && (!me->GetGroup() || me->GetGroup() != holder->GetGroup() ||
+            !me->IsInMap(holder) || me->GetExactDist(holder) > 40.0f))
+            return { "no-key", "gather the party with the Sewer Key holder" };
         WorldSafeLocsEntry const* landing = sObjectMgr->GetWorldSafeLoc(1104130);
         if (!landing || landing->Loc.GetMapId() != targetMap)
             return { "no-entrance", "the sewer resurrection landing is unavailable" };
@@ -1588,6 +1594,7 @@ BotMgr::EntryStart BotMgr::StartObjectEntries(std::vector<Player*> const& member
         Entry entry;
         entry.active = true;
         entry.entranceObject = object;
+        entry.keyHolder = members.back()->GetGUID();
         entry.targetMap = targetMap;
         entry.leader = previous;
         entry.group = me->GetGroup() ? me->GetGroup()->GetGUID() : ObjectGuid::Empty;
@@ -1815,6 +1822,14 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
         if (EntryCheck const check = CheckEntry(me, e.targetMap); !check.code.empty())
         {
             FailEntry(bot, check.code, check.text);
+            return;
+        }
+        Player* holder = ObjectAccessor::FindPlayer(e.keyHolder);
+        if (!holder || holder->IsBeingTeleported() || !holder->HasItemCount(enterpure::kSewerKey) ||
+            (me != holder && (!me->GetGroup() || me->GetGroup() != holder->GetGroup() ||
+                !me->IsInMap(holder) || me->GetExactDist(holder) > 40.0f)))
+        {
+            FailEntry(bot, "no-key", "the reserved Sewer Key holder left the grate or lost the key");
             return;
         }
         GameObject* object = me->GetGameObjectIfCanInteractWith(e.entranceObject);

@@ -273,7 +273,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             out.bot = args[0];
         return true;
     }
-    if (verb == "portal")
+    if (verb == "portal" || verb == "portal-gather")
     {
         if (!args.empty())
             return invalid("portal");

@@ -1605,28 +1605,73 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
 }
 }
 
-OrderAnswer UsePortal(RunRec& rec, Player* lead, std::vector<Player*> const& bots)
+OrderAnswer UsePortal(RunRec& rec, Player* lead, std::vector<Player*> const& bots, bool gather)
 {
     ai::PlanStep const* step = DungeonRun::Current(rec.run);
     if (!step || step->kind != ai::PlanStepKind::Portal || !lead || rec.leader != lead->GetGUID() ||
-        !lead->GetGroup() || bots.empty() || bots.size() != lead->GetGroup()->GetMembersCount())
+        !lead->GetGroup() || bots.empty() || bots.size() + rec.run.portalPlayers.size() != lead->GetGroup()->GetMembersCount())
         return Refuse("unavailable", "The whole bot party must gather at the current portal.");
+    // A binding player or guest crosses manually. Prove the same humans
+    // still occupy the remaining slots, never submit a click on their behalf.
+    std::vector<std::uint64_t> players;
+    auto const* stand = rec.run.step ? &rec.run.plan->steps[rec.run.step - 1] : nullptr;
+    for (auto const& slot : lead->GetGroup()->GetMemberSlots())
+    {
+        if (BotMgr::Instance().IsBot(slot.guid))
+            continue;
+        Player* human = ObjectAccessor::FindPlayer(slot.guid);
+        if (!human || !human->IsInWorld() || human->FindMap() != lead->FindMap() || !human->IsAlive() ||
+            human->IsBeingTeleported() || human->IsInCombat() || !stand ||
+            (human->GetExactDist(stand->x, stand->y, stand->z) > 8.0f &&
+             human->GetExactDist(step->x, step->y, step->z) > step->radius))
+            return Refuse("unavailable", "Gather each player at the portal or destination.");
+        players.push_back(GuidKeyCompat(slot.guid));
+    }
+    std::sort(players.begin(), players.end());
+    if (players != rec.run.portalPlayers)
+        return Refuse("unavailable", "The players changed before the portal order.");
     GameObject* portal = lead->FindNearestGameObject(step->entry, 15.0f);
-    if (!portal || portal->GetGoType() != GAMEOBJECT_TYPE_SPELLCASTER)
+    if (!portal || !portal->isSpawned() || portal->GetGoType() != GAMEOBJECT_TYPE_SPELLCASTER)
         return Refuse("invalid-target", "No matching spell portal is in reach.");
     ObjectGuid const guid = portal->GetGUID();
     RunTasks const& rt = Table()[rec.leader];
     if (!rt.byBot.empty() || rt.ritual.active)
         return Refuse("busy", "An earlier task is still running.");
     for (Player* bot : bots)
-        if (!RitualOwns(rec, bot, lead) || bot->IsInCombat() || bot->GetGameObjectIfCanInteractWith(guid) != portal ||
-            !JudgeLock(GoLockFacts(bot, portal)).ok || !bot->GetSession())
+        if (!RitualOwns(rec, bot, lead) || bot->IsInCombat() || !bot->GetSession() ||
+            (!gather && (bot->GetGameObjectIfCanInteractWith(guid) != portal || !JudgeLock(GoLockFacts(bot, portal)).ok)))
             return Refuse("unavailable", "Every bound bot must be out of combat and able to click the portal.");
+    if (gather)
+    {
+        if (!stand || (stand->kind != ai::PlanStepKind::Rest && stand->kind != ai::PlanStepKind::Move) ||
+            portal->GetExactDist(stand->x, stand->y, stand->z) > 15.0f)
+            return Refuse("invalid-target", "No portal departure stand.");
+        for (Player* bot : bots)
+            if (bot->GetExactDist(stand->x, stand->y, stand->z) > 40.0f)
+                return Refuse("unavailable", "Gather on the departure floor first.");
+        uint32 queued = 0;
+        for (Player* bot : bots)
+        {
+            if (bot->GetGameObjectIfCanInteractWith(guid) == portal)
+                continue;
+            Task walk;
+            walk.useAtPoint = true;
+            walk.walkX = stand->x;
+            walk.walkY = stand->y;
+            walk.walkZ = stand->z;
+            std::string code, detail;
+            if (!OrderWalk(Table()[rec.leader], walk, bot, portal, code, detail))
+                return Refuse(code.c_str(), detail);
+            ++queued;
+        }
+        return Accepted("party", queued);
+    }
     auto identify = [](Player* bot) { return GuidKeyCompat(bot->GetGUID()); };
     auto click = [&](Player* bot)
     {
         GameObject* object = bot->GetGameObjectIfCanInteractWith(guid);
-        return object && object->isSpawned() && SendGameObjectUse(bot, object);
+        return object == portal && object->isSpawned() && RitualOwns(rec, bot, lead) &&
+            !bot->IsInCombat() && bot->GetSession() && JudgeLock(GoLockFacts(bot, object)).ok && SendGameObjectUse(bot, object);
     };
     // Once even one click went out, the crossing needs landing proof for
     // the entire original roster. Only a zero-click failure is a refusal.

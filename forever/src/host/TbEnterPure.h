@@ -20,16 +20,20 @@
 
 namespace TortoiseBots::enterpure
 {
+constexpr std::uint32_t kSewerKey = 277507;
+
 // A sharing script checks the party on the source map on each click. Keep one
 // key holder there until the rest have crossed, even if that holder leads.
 template<class Member, class HasKey>
-bool OrderObjectEntry(std::vector<Member>& party, Member leader, bool needsKey, HasKey hasKey)
+bool OrderObjectEntry(std::vector<Member>& party, Member leader, std::uint32_t requestedKey, HasKey hasKey)
 {
     auto first = std::find(party.begin(), party.end(), leader);
     if (first != party.end())
         std::rotate(party.begin(), first, first + 1);
-    if (!needsKey)
-        return !party.empty();
+    // The grate script fixes the item. Omitting the optional argument
+    // must still reserve a carrier, and a different item cannot replace it.
+    if (requestedKey && requestedKey != kSewerKey)
+        return false;
     auto last = std::find_if(party.rbegin(), party.rend(), hasKey);
     if (last == party.rend())
         return false;
