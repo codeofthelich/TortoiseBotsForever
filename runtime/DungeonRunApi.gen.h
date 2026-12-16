@@ -191,6 +191,10 @@ bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
 
 bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z);
 
+std::uint32_t StandFightBackRetreatToken(const Run& r);
+
+bool StandFightBackRetreatLive(const Run& r, std::size_t step, std::uint32_t token);
+
 ai::StandPullLeash StandLeashFor(const Run& r);
 
 bool StandLeashFightBack(const Run& r);

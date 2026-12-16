@@ -17919,7 +17919,8 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
         return; // a re-pull of the same fight
     ClearStandTankHold(r);
     r.standHoldStep = r.step;
-    ++r.standHoldGen;
+    if (++r.standHoldGen == 0)
+        ++r.standHoldGen;
     Run::EventNote event;
     event.name = "stand-pull-order";
     event.why = "stand pull: the pullback goes out with the tank at " + StandHoldPoint(f.leadX, f.leadY, f.leadZ) + ", " +
@@ -18289,6 +18290,19 @@ TB_RUN_FN bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z
     if (!fight)
         return false;
     return ai::PlanDistance(x, y, z, fight->x, fight->y, fight->z) <= 0.5f;
+}
+
+// The pull generation token carried by a fight-back member retreat (TbRunOrders.cpp DoWalk / TbOrders.cpp):
+// identifies the armed pull attempt on this step (0 when no retreat is active).
+TB_RUN_FN std::uint32_t StandFightBackRetreatToken(const Run& r)
+{
+    return StandFightBackRetreatActive(r) ? r.standHoldGen : 0;
+}
+
+// Whether a queued fight-back member retreat carrying `token` is still live for the run's active pull on `step`.
+TB_RUN_FN bool StandFightBackRetreatLive(const Run& r, std::size_t step, std::uint32_t token)
+{
+    return token != 0 && r.step == step && StandFightBackRetreatActive(r) && r.standHoldGen == token;
 }
 
 // A stand-pull row's pull whose unit the stand cannot see (#1016): the pullback would make the tank walk off the stand to get its line

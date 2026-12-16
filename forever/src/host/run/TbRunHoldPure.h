@@ -64,6 +64,11 @@ inline HoldFate RunHoldFate(bool found, std::uint32_t holdRunId, std::uint32_t r
     return HoldFate::PutBack;
 }
 
+inline bool RunHoldRetreatExcluded(bool keepCombatStay, std::uint32_t retreatGen)
+{
+    return keepCombatStay || retreatGen != 0;
+}
+
 inline char const* HoldFateNote(HoldFate fate)
 {
     switch (fate)

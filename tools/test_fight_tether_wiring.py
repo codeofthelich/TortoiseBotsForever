@@ -110,9 +110,15 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("DungeonRun::StandFightBackRetreatWalk(", walk)
         self.assertIn("batch.Back().placed = retreat;", walk)
         self.assertIn("batch.Back().keepCombatStay = retreat;", walk)
+        self.assertIn("batch.Back().retreatRunId = ctx.runRec->runId;", walk)
+        self.assertIn("batch.Back().retreatStep = ctx.runRec->run.step;", walk)
+        self.assertIn("batch.Back().retreatGen = DungeonRun::StandFightBackRetreatToken(ctx.runRec->run);", walk)
         lift = body(ORDERS, "void LiftRunHoldInFight(")
         self.assertIn("DungeonRun::StandFightBackRetreatKeepsHold(", lift)
         self.assertIn("hold.spec.keepCombatStay = o.keepCombatStay;", ORDERS)
+        self.assertIn("hold.spec.retreatGen = o.retreatGen;", ORDERS)
+        self.assertIn("FightBackRetreatLiveFor(bot, order)", ORDERS)
+        self.assertIn("RunHoldRetreatExcluded(hold.spec.keepCombatStay, hold.spec.retreatGen)", ORDERS)
 
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")

@@ -997,6 +997,12 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
         DungeonRun::StandFightBackRetreatWalk(ctx.runRec->run, wanted.x, wanted.y, wanted.z);
     batch.Back().placed = retreat;
     batch.Back().keepCombatStay = retreat;
+    if (retreat)
+    {
+        batch.Back().retreatRunId = ctx.runRec->runId;
+        batch.Back().retreatStep = ctx.runRec->run.step;
+        batch.Back().retreatGen = DungeonRun::StandFightBackRetreatToken(ctx.runRec->run);
+    }
     // #1016: the stand hold's walk of the tank back to its stand carries the hold's token (the host drops it when the hold is gone by the time it
     // runs) and keeps the tank's pull handoff across its reset.
     if (ctx.runRec && !ctx.runRec->run.standHoldSentWalk.empty() && order == ctx.runRec->run.standHoldSentWalk)

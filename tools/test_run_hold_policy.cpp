@@ -15,6 +15,7 @@ using TortoiseBots::run::RunHoldFate;
 using TortoiseBots::run::RunHoldLifted;
 using TortoiseBots::run::RunHoldLiftedInFight;
 using TortoiseBots::run::RunHoldRestoresDefault;
+using TortoiseBots::run::RunHoldRetreatExcluded;
 
 static int checks = 0;
 #define CHECK(cond) do { \
@@ -79,6 +80,12 @@ int main()
     CHECK(HoldFateNote(HoldFate::NotRunning) != nullptr);
     CHECK(HoldFateNote(HoldFate::StepMoved) != nullptr);
     CHECK(HoldFateNote(HoldFate::TakenOver) != nullptr);
+
+    // Completed fight-back member retreats are excluded from generic combat-end hold restoration even on the same step.
+    CHECK(RunHoldRetreatExcluded(true, 1));
+    CHECK(RunHoldRetreatExcluded(true, 0));
+    CHECK(RunHoldRetreatExcluded(false, 1));
+    CHECK(!RunHoldRetreatExcluded(false, 0));
 
     std::printf("ok: %d checks\n", checks);
     return 0;

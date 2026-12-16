@@ -61700,6 +61700,62 @@ static void TestStandPullFightBackRecoveryReplayStopsAtFightPoint()
     CHECK(!arriveCheck.standArrivalOwed);
 }
 
+// Queued fight-back member retreats carry the pull generation token: once the pull ends, the hold is released, the
+// step advances, or a same-step retry arms a new pull generation, the earlier generation's retreat is expired.
+static void TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry()
+{
+    DungeonPlan plan = DmnEdgePlan(ai::kPlanFlagStandPull | ai::kPlanFlagStandPullNoWalk | ai::kPlanFlagStandPullFightBack);
+    Run r = Start(&plan, 2);
+    CHECK(StandFightBackRetreatToken(r) == 0);
+    CHECK(!StandFightBackRetreatLive(r, r.step, 1));
+
+    // Pull #1 goes out from the stand: token1 is live on this step.
+    Facts f = DmnEdgeFacts();
+    f.members = {DmnMember("Tanky", kDmnTX, kDmnTY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+    CHECK(Tick(r, f) == "pullback 9");
+    std::uint32_t const token1 = StandFightBackRetreatToken(r);
+    CHECK(token1 != 0);
+    CHECK(StandFightBackRetreatLive(r, r.step, token1));
+    CHECK(!StandFightBackRetreatLive(r, r.step + 1, token1));
+    CHECK(!StandFightBackRetreatLive(r, r.step, 0));
+
+    // Combat opens then ends with a survivor still alive on the step: pullGuid clears and token1 expires.
+    Facts combat = DmnEdgeFightFacts(kDmnS2bX, kDmnS2bY);
+    combat.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+    combat.members[1].healer = true;
+    combat.members[1].inCombat = true;
+    Tick(r, combat);
+    Facts after = f;
+    after.leadX = kDmnS2bX;
+    after.leadY = kDmnS2bY;
+    after.leadZ = kDmnS2bZ;
+    after.members = {DmnMember("Tanky", kDmnS2bX, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY)};
+    Tick(r, after);
+    CHECK(!StandFightBackRetreatLive(r, r.step, token1));
+    CHECK(StandFightBackRetreatToken(r) == 0);
+
+    // Same-step retry (pull #2): arms a fresh pull generation token2; token1 remains expired even during pull #2.
+    CHECK(Tick(r, after) == "move 393.3 320.0 9.9" + FightRange(plan));
+    CHECK(Tick(r, f) == "pullback 9");
+    std::uint32_t const token2 = StandFightBackRetreatToken(r);
+    CHECK(token2 != 0 && token2 != token1);
+    CHECK(!StandFightBackRetreatLive(r, r.step, token1));
+    CHECK(StandFightBackRetreatLive(r, r.step, token2));
+
+    // Releasing the tank hold also expires token2 immediately.
+    Facts fight = DmnEdgeFightFacts(kDmnS2bX + 25.0f, kDmnS2bY);
+    fight.engagedUnits[0].x = kDmnS2bX + 25.0f;
+    fight.engagedUnits[0].y = kDmnS2bY;
+    fight.members = {DmnMember("Tanky", kDmnS2bX + 25.0f, kDmnS2bY), DmnMember("Prist", kDmnS2bX, kDmnS2bY + 10.0f)};
+    fight.members[1].healer = true;
+    fight.members[1].inCombat = true;
+    std::string const tankWalk = Tick(r, fight);
+    CHECK(tankWalk == "walk Tanky 393.3 324.0 8.2" + FightRange(plan));
+    OrderRefused(r, tankWalk, "unreachable");
+    CHECK(!StandFightBackRetreatLive(r, r.step, token2));
+    CHECK(StandFightBackRetreatToken(r) == 0);
+}
+
 // #1016: the releases. The tank under 50% hp, a healer hit out of the tank's reach, the engaged fight's timeout and a tank dragged past
 // kStandHoldBackMaxYd each let go of the stand once, with a line in the events: the host's lift then works as before.
 static void TestStandPullTankHoldReleases()
@@ -87877,6 +87933,7 @@ int main()
     TestStandPullFightBackHealerFollowsAfterReleasedReturn();
     TestStandPullFightBackReturnHoldsForPatrolAtFiringStand();
     TestStandPullFightBackRecoveryReplayStopsAtFightPoint();
+    TestStandPullFightBackQueuedRetreatExpiresAcrossPullEndAndRetry();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();

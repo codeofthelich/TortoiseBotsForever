@@ -143,6 +143,9 @@ struct Order
     bool disengage = false;     // come: the fall back (stop the attack/cast/pet and hold passive on the way)
     bool placed = false;        // come: the placement's own order (only it keeps the combat-time behaviour)
     bool keepCombatStay = false; // come: keep `stay` in the combat state (a combat-time walk that still needs the stay trigger)
+    uint32 retreatRunId = 0;     // come: the fight-back member retreat's run id, step and pull generation
+    size_t retreatStep = size_t(-1);
+    uint32 retreatGen = 0;
     uint32 passiveToken = 0;    // come: the row's passive owner a walk back carries; 0 = the fall back's own come
     uint32 standHoldToken = 0;  // come: the run's stand-pull tank walk back (DungeonRun::StandHoldWalkToken); 0 = any other come
     float stayRangeYd = 0.0f;   // come: a tighter stay range than the follow range for this order's point (the fight-back stand return and retreat); 0 = none
@@ -940,6 +943,9 @@ void RememberRunHold(Player* bot, Order const& o)
     hold.spec.fromRun = true;
     hold.spec.placeMaintenance = true;
     hold.spec.keepCombatStay = o.keepCombatStay;
+    hold.spec.retreatRunId = o.retreatRunId;
+    hold.spec.retreatStep = o.retreatStep;
+    hold.spec.retreatGen = o.retreatGen;
     hold.losSerial = o.losSerial;
     if (run::RunRec* runRec = RunOf(bot))
     {
@@ -991,6 +997,10 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     auto const runHold = RunHolds().find(bot->GetGUID());
     bool const retreatKept = runHold != RunHolds().end() && runHold->second.spec.keepCombatStay && runRec &&
         runRec->leader != bot->GetGUID() &&
+        (runHold->second.spec.retreatGen == 0 ||
+            (runRec->runId == runHold->second.spec.retreatRunId &&
+                DungeonRun::StandFightBackRetreatLive(runRec->run, runHold->second.spec.retreatStep,
+                    runHold->second.spec.retreatGen))) &&
         DungeonRun::StandFightBackRetreatKeepsHold(runRec->run, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
     if (!run::RunHoldLiftedInFight(true, inCombat, mobOnPartyMember,
             runRec && runRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(runRec->run), retreatKept))
@@ -1093,6 +1103,13 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
         ai->RestoreRunHoldMovement(std::string());
         return;
     }
+    if (run::RunHoldRetreatExcluded(hold.spec.keepCombatStay, hold.spec.retreatGen))
+    {
+        sLog.outString("TortoiseBots: %s's lifted run hold is dropped (the fight-back member retreat ended)",
+            bot->GetName().c_str());
+        ai->RestoreRunHoldMovement(std::string());
+        return;
+    }
     std::string code, detail;
     uint32 seq = 0;
     if (!h3::QueueOrder(bot, hold.spec, code, detail, seq))
@@ -1143,6 +1160,17 @@ bool StandHoldWalkLiveFor(Player* bot, Order const& o)
     run::RunRec* const holdRec = RunOf(bot);
     return holdRec && holdRec->leader == bot->GetGUID() &&
         DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken);
+}
+
+// Whether a queued fight-back member retreat may still run: its run is still active, not led by this bot, on the same
+// step, and the pull generation the order carried is still live.
+bool FightBackRetreatLiveFor(Player* bot, Order const& o)
+{
+    run::RunRec* const rec = bot ? RunOf(bot) : nullptr;
+    if (!rec || rec->stopped || rec->run.state == DungeonRun::State::Done ||
+        rec->leader == bot->GetGUID() || rec->runId != o.retreatRunId)
+        return false;
+    return DungeonRun::StandFightBackRetreatLive(rec->run, o.retreatStep, o.retreatGen);
 }
 
 // The bot's current motion in the policy's terms: a straggler hold stops a follow walk and the formation slot walk the follow strategy sent (the station's
@@ -1262,6 +1290,11 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         // newer walk of the hold since it was queued: dropped, so a delayed `come` never resets the tank after the run let go of the stand).
         if (!StandHoldWalkLiveFor(bot, o))
             return "fail:cancelled";
+    }
+    if (o.verb == "come" && (o.retreatGen != 0 || o.keepCombatStay) && !FightBackRetreatLiveFor(bot, o))
+    {
+        sLog.outString("TortoiseBots: %s's fight-back retreat is dropped (the pull it belonged to ended)", bot->GetName().c_str());
+        return "ok";
     }
     if (o.verb == "come")
     {
@@ -2281,18 +2314,20 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         // fail:cancelled without doing anything, so the drop must not cancel the tank's pending interrupt or an errand either.
         bool const staleHoldWalk = !staleSightMove && order.verb == "come" && order.standHoldToken != 0 &&
             !StandHoldWalkLiveFor(bot, order);
-        bool const expired = !staleSightMove && !staleHoldWalk && now - order.queuedAt > OrderMaxAgeMs;
+        bool const staleRetreat = !staleSightMove && !staleHoldWalk && order.verb == "come" &&
+            (order.retreatGen != 0 || order.keepCombatStay) && !FightBackRetreatLiveFor(bot, order);
+        bool const expired = !staleSightMove && !staleHoldWalk && !staleRetreat && now - order.queuedAt > OrderMaxAgeMs;
         // The pending interrupt this order drops (0 = none), by its own sequence: a newer interrupt that runs supersedes it, any other order
         // cancels it. Its ticket must end with that word; a sequence left `pending:interrupt` is called `lost` by the engine after 30 s, even
         // when it landed. An expired order runs nothing, so an expired interrupt replaces nothing and the pending attempt keeps its own poll.
-        uint32 const droppedInterrupt = staleSightMove || staleHoldWalk ? 0
+        uint32 const droppedInterrupt = staleSightMove || staleHoldWalk || staleRetreat ? 0
             : order.verb == "interrupt" ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
                                         : tactics::CancelPendingInterrupt(bot);
-        if (!staleSightMove && !staleHoldWalk && order.verb != "gather" && order.verb != "craft")
+        if (!staleSightMove && !staleHoldWalk && !staleRetreat && order.verb != "gather" && order.verb != "craft")
             tbhost::prof::CancelOrderErrand(bot);
-        if (!staleSightMove && !staleHoldWalk && order.verb != "ride")
+        if (!staleSightMove && !staleHoldWalk && !staleRetreat && order.verb != "ride")
             tbhost::ride::CancelOrderErrand(bot);
-        std::string result = staleSightMove ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" : Run(bot, ai, order);
+        std::string result = staleSightMove || staleRetreat ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" : Run(bot, ai, order);
         if (result == "ok" || result.compare(0, 7, "pending") == 0)
             NoteRanOrderPassive(rec->second, order);
         // TBF-B1 review finding 2: this order's own outcome is kept for the provider whatever the record's newest word is (a newer
@@ -2695,6 +2730,9 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.disengage = spec.disengage;
     order.placed = spec.placed;
     order.keepCombatStay = spec.keepCombatStay;
+    order.retreatRunId = spec.retreatRunId;
+    order.retreatStep = spec.retreatStep;
+    order.retreatGen = spec.retreatGen;
     order.passiveToken = spec.passiveToken;
     order.standHoldToken = spec.standHoldToken;
     order.stayRangeYd = spec.stayRangeYd;
