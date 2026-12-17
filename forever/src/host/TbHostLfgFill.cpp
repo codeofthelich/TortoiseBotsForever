@@ -104,6 +104,17 @@ bool FillHoldsBot(ObjectGuid const& guid)
     return false;
 }
 
+bool FillClaimsBotFor(ObjectGuid const& player, ObjectGuid const& bot)
+{
+    auto itr = S().entries.find(player.GetCounter());
+    if (itr == S().entries.end())
+        return false;
+    for (Claim const& claim : itr->second.claims)
+        if (claim.bot == bot)
+            return true;
+    return false;
+}
+
 // The core's own switch (#1079), read at config load (LoadConfig) rather than on every ask: the fill asks it for every
 // slot and TryForm asks it per search, and a config without the key would warn on every ask (Config.cpp:345). The pinned
 // core defaults it on; an older core without the key keeps the default.
