@@ -10,6 +10,8 @@ must turn it red:
   remote-gate-uses-inparty  the Remote shape reads the InParty switch
   unnamed-bot-skipped       InParty takes a party bot the bind did not name
   already-bound-dropped     a second binding is accepted
+  fill-fact-dropped         a fill bot of the caller's party is refused as not-yours
+  remote-fill-accepted      the Remote shape takes a fill bot instead of refusing fill-in-party
 """
 import os
 import re
@@ -241,14 +243,40 @@ class Wiring(unittest.TestCase):
         # covers only the not-yours row.
         member = function_body(self.pure, r"inline bool MemberOwned\(Member const& member\)\s*\{")
         self.assertIn("member.verdict == Verdict::Allowed", member)
-        self.assertIn("member.hireOfCaller && member.verdict == Verdict::NotYours", member)
+        self.assertIn("(member.hireOfCaller || member.fillOfCaller) && member.verdict == Verdict::NotYours", member)
         self.assertIn("bool hireOfCaller = false;", self.pure)
+        self.assertIn("bool fillOfCaller = false;", self.pure)
         attempt = function_body(self.handler, r"BindAttempt ReadBindAttempt\([^)]*\)\s*\{")
         self.assertIn("entry.hireOfCaller = HiredByCaller(player, member);", attempt)
         hired = function_body(self.handler, r"bool HiredByCaller\(Player const\* hirer, Player const\* bot\)\s*\{")
         self.assertIn("HireLifecycle::Instance().GetMaster(bot->GetGUID())", hired)
         self.assertIn("recorded == hirer->GetGUID()", hired)
         self.assertIn('#include "runtime/HireLifecycle.h"', self.handler)
+
+    def test_a_fill_bot_of_the_callers_party_counts_as_owned(self):
+        # #1270: a Group Finder fill bot of the caller's party is not on the caller's account, so Decide answers not-yours;
+        # the fill's live claim for the caller's entry is what makes it the caller's. The host reads it from the fill and
+        # the orders path reads the same fact; the pure rule refuses a Remote bind and another player's or released bot.
+        member = function_body(self.pure, r"inline bool MemberOwned\(Member const& member\)\s*\{")
+        self.assertIn("member.fillOfCaller", member)
+        attempt = function_body(self.handler, r"BindAttempt ReadBindAttempt\([^)]*\)\s*\{")
+        self.assertIn("entry.fillOfCaller = FilledByCaller(player, member);", attempt)
+        filled = function_body(self.handler, r"bool FilledByCaller\(Player const\* player, Player const\* bot\)\s*\{")
+        self.assertIn("lfg::FillClaimsBotFor(player->GetGUID(), bot->GetGUID())", filled)
+        self.assertIn("bool FilledByCaller(Player const* player, Player const* bot);", self.hdr)
+        self.assertIn('#include "host/TbHostLfgFill.h"', self.handler)
+        self.assertIn("member.fillOfCaller = FilledByCaller(player, bot);", self.orders_players)
+        fill_claim = function_body(self.pure, r"inline Member const\* FirstFillOutOfParty\(BindFacts const& facts\)\s*\{")
+        self.assertIn("facts.members[i].fillOfCaller", fill_claim)
+        judge = function_body(self.pure, r"inline BindDecision JudgeBind\(BindFacts const& facts\)\s*\{")
+        self.assertLess(judge.index("FirstHireOutOfParty(facts)"), judge.index("FirstFillOutOfParty(facts)"))
+        self.assertIn('"fill-in-party"', self.pure)
+        fill_header = read(SRC / "host" / "TbHostLfgFill.h")
+        fill_service = read(SRC / "host" / "TbHostLfgFill.cpp")
+        self.assertIn("bool FillClaimsBotFor(ObjectGuid const& player, ObjectGuid const& bot);", fill_header)
+        claims = function_body(fill_service, r"bool FillClaimsBotFor\(ObjectGuid const& player, ObjectGuid const& bot\)\s*\{")
+        self.assertIn("S().entries.find(player.GetCounter())", claims)
+        self.assertIn("claim.bot == bot", claims)
 
     def test_a_hire_whose_end_is_queued_is_refused(self):
         # A companion removed from its group is queued for dismissal and deleted on a later tick whatever party it stands in
@@ -301,6 +329,7 @@ class Wiring(unittest.TestCase):
             "FirstNotOwned(facts)",
             "FirstEndingHire(facts)",
             "FirstHireOutOfParty(facts)",
+            "FirstFillOutOfParty(facts)",
             "FirstForeign(facts)",
         ]
         positions = []
@@ -311,7 +340,7 @@ class Wiring(unittest.TestCase):
         # The pure rule names every code of the table.
         for code in ("usage", "unsupported", "disabled", "battleground", "already-bound", "not-found", "not-a-bot",
                      "not-grouped", "raid", "in-party", "not-in-party", "not-leader", "player-in-party", "unnamed-bot",
-                     "hire-ending", "hire-in-party"):
+                     "hire-ending", "hire-in-party", "fill-in-party"):
             self.assertIn(f'"{code}"', self.pure, f"refusal code {code} missing")
 
     def test_battleground_and_tokens_come_first(self):
@@ -719,8 +748,16 @@ MUTANTS = [
      "    if (!RC::RunAllowed(facts.kind, facts.gates))",
      "    if (false)"),
     ("hire-fact-dropped",
-     "return member.hireOfCaller && member.verdict == Verdict::NotYours;",
-     "return false;"),
+     "return (member.hireOfCaller || member.fillOfCaller) && member.verdict == Verdict::NotYours;",
+     "return member.fillOfCaller && member.verdict == Verdict::NotYours;"),
+    # #1270: a fill bot of the caller's party is refused as not-yours
+    ("fill-fact-dropped",
+     "return (member.hireOfCaller || member.fillOfCaller) && member.verdict == Verdict::NotYours;",
+     "return member.hireOfCaller && member.verdict == Verdict::NotYours;"),
+    # #1270: a Remote bind takes a fill bot instead of refusing it
+    ("remote-fill-accepted",
+     "    if (facts.inPartyWord)\n        return nullptr;\n    for (std::size_t i = 0; i < facts.members.size(); ++i)\n        if (facts.members[i].fillOfCaller)",
+     "    for (std::size_t i = 0; i < facts.members.size(); ++i)\n        if (facts.members[i].fillOfCaller)"),
     # a hire whose end is already queued taken in anyway: the drain deletes it on a later tick, after the bind was written
     ("ending-hire-bound",
      "if (facts.members[i].hireOfCaller && facts.members[i].pendingDismissal)",

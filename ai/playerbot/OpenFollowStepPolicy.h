@@ -194,6 +194,23 @@ namespace ai
         return std::fabs(groundZ - lineZ) <= kDungeonFollowStepLineSlackYd;
     }
 
+    // The open-world step uses the same sample spacing and slack: the ground
+    // along the straight segment must stay near the line from the bot's feet
+    // to the leader's feet, so a low wall line of sight clears cannot be walked
+    // over and a drop between two floors cannot be stepped across.
+    constexpr float kOpenFollowStepSampleYd = kDungeonFollowStepSampleYd;
+    constexpr float kOpenFollowStepLineSlackYd = kDungeonFollowStepLineSlackYd;
+
+    inline float OpenFollowStepLineZ(float botZ, float leaderZ, float t)
+    {
+        return botZ + (leaderZ - botZ) * t;
+    }
+
+    inline bool OpenFollowStepSampleOk(bool hasGround, float groundZ, float lineZ)
+    {
+        return DungeonFollowStepSampleOk(hasGround, groundZ, lineZ);
+    }
+
     // Headway bookkeeping: counts steps in a row whose end was not at least
     // kOpenFollowStepHeadwayYd closer to the leader than the previous step's
     // start. True while the rescue may keep stepping.
