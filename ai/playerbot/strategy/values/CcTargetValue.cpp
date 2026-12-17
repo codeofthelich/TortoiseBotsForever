@@ -156,7 +156,7 @@ public:
         // also lifts the dungeon mark gate).
         if (autoCc)
         {
-            autocc::Spell const ccSpell = autocc::SpellFromName(qualifier);
+            autocc::Spell const ccSpell = autocc::SpellFromName(spell);
             if (ccSpell != autocc::Spell::None &&
                 autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) &&
                 autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()) &&
@@ -393,7 +393,7 @@ private:
             }
         }
         facts.alreadyCrowdControlled = ai->HasAura(spell, creature) ||
-            (qualifier == "polymorph" &&
+            (spell == "polymorph" &&
                 (ai->HasMyAura("polymorph: pig", creature) || ai->HasMyAura("polymorph: turtle", creature))) ||
             PossibleAttackTargetsValue::HasBreakableCC(creature, bot) ||
             PossibleAttackTargetsValue::HasUnBreakableCC(creature, bot);
