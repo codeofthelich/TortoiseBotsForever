@@ -43162,8 +43162,9 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
     }
 }
 
-// CODEX r3 HIGH: the walker is pulled only from inside the opener's reach, past its dead zone too (Facts::leadShotMinYd:
-// a bow or gun cannot shoot under 8 yd, and a ranged pullback there is a melee `reach pull` that sends the tank in).
+// CODEX r3 HIGH: the walker is pulled only from inside the opener's reach, past its dead zone too (Facts::waitWalkerShotMinYd:
+// a bow or gun cannot shoot inside its dead zone, the shoot spell's minimum range or 8 yd when it has none, and a ranged
+// pullback there is a melee `reach pull` that sends the tank in).
 // Eligibility rows by distance: dead zone 8 yd + kWaitWalkerMinMarginYd, shot 30 yd - kShotMarginYd. CODEX r3 MEDIUM: a walker
 // pull that drew no fight (AwaitPull after kPullNoFightMs) is one of kWaitWalkerPulls, not a ban: the same walker is pulled
 // again when it comes back into reach, up to the cap, with no neverCame or passed entry.
