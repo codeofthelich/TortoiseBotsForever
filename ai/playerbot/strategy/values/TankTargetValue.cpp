@@ -184,6 +184,11 @@ public:
         if (!attacker || !attacker->IsAlive())
             return;
 
+        // The tank keeps the boss's place while a possessed party member is being broken free: the damage dealers
+        // take the member with single-target damage.
+        if (AttackersValue::CharmedAllyDamageBreakCharmed(attacker, bot))
+            return;
+
         if (IsCcTarget(attacker)) return;
 
         // #947 (liquid r3): a runner the reach action would stop at a damaging liquid's edge is no pick (ai::RunnerNotPicked): the tank

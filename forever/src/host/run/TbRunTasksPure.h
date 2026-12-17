@@ -99,6 +99,7 @@ struct TaskOrder
     int threshold = 0;
     bool hasThreshold = false;
     GossipOrder::Request gossip;    // gossip: the NPC's entry, the bot and the menu line (index or text; both empty = list the menu)
+    std::string sourceOrder;        // the raw order text this task was parsed from (read back to tell whose task answer it is)
 };
 
 // Convert a ForeverCore GossipOptionNpc value to GossipOrder::Option. On this core a DATABASE menu item is added with sender = the menu id and action = the
@@ -317,6 +318,39 @@ inline int PolicyLootMethod(uint32_t coreMethod)
         case 4: return RC::kLootNeedBeforeGreed;
         default: return kLootNone;
     }
+}
+
+// The free-for-all detour's saved method is put back only while the group still runs free-for-all: a method a
+// player chose since (or one already put back) is never overwritten, the saved state is dropped instead.
+inline bool LootRestoreStillFfa(int coreMethod)
+{
+    return PolicyLootMethod(static_cast<uint32_t>(coreMethod)) == RC::kLootFfa;
+}
+
+// Saved detour state belongs strictly to `savedGroup`: if the holder currently has no group, wait; if the group
+// changed (including stale-record retries in a different FFA party) or is no longer FFA, drop it without touching
+// the current party's settings.
+enum class LootRestoreCheck : std::uint8_t
+{
+    WaitNoGroup = 0,
+    ClearDrop,
+    Restore,
+};
+
+inline LootRestoreCheck JudgeLootRestore(std::uint64_t savedGroup, std::uint64_t currentGroup, int coreMethod)
+{
+    if (!currentGroup)
+        return LootRestoreCheck::WaitNoGroup;
+    if (!savedGroup || currentGroup != savedGroup || !LootRestoreStillFfa(coreMethod))
+        return LootRestoreCheck::ClearDrop;
+    return LootRestoreCheck::Restore;
+}
+
+// A refused restore is retried on paused ticks; its log line is throttled to the first refusal and then one per interval.
+constexpr uint32_t kLootRestoreRefusedLogMs = 30000;
+inline bool LootRestoreLogDue(uint32_t nowMs, uint32_t lastMs)
+{
+    return lastMs == 0 || static_cast<uint32_t>(nowMs - lastMs) >= kLootRestoreRefusedLogMs;
 }
 
 // The loot method a run may go on with (packages C9 and O9): group loot and need-before-greed, at the start and for the whole run (the table both gates
@@ -785,6 +819,23 @@ inline std::string GossipNpcWhereText(std::string const& name, uint32_t entry, b
         return std::string(" Instance script: ") + where + ".";
     std::string const respawn = respawnInS > 0 ? " and respawns in " + std::to_string(respawnInS) + " s (spawn timer)." : " (no respawn timer).";
     return std::string(" A dead one: ") + where + respawn;
+}
+
+// Ownership check shared by BeginTask and Look for run tasks: a bot-led run binds followers to the lead bot,
+// whereas a player-led run leaves every bot commanded by the human and keeps accepted followers in `bound`.
+inline bool RunTaskBotOwned(bool playerLed, bool isLead, bool inAcceptedRoster, bool commanderMatches)
+{
+    if (!playerLed)
+        return isLead || commanderMatches;
+    return commanderMatches && (isLead || inAcceptedRoster);
+}
+
+// Pure match for retiring a single in-flight run task (such as an abandoned loot-ahead order) without
+// cancelling unrelated bot tasks.
+inline bool MatchesTaskCancel(std::string const& taskBotName, std::string const& taskOrder,
+    std::string const& wantBotName, std::string const& wantOrder)
+{
+    return !wantBotName.empty() && !wantOrder.empty() && taskBotName == wantBotName && taskOrder == wantOrder;
 }
 
 // ---- the answers ----

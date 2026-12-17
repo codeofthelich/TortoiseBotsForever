@@ -19,9 +19,12 @@ inline bool RunHoldLifted(bool runHold, bool inCombat, bool mobOnPartyMember)
 
 // #1016: the same lift, except a hold the run itself keeps in the fight (DungeonRun::StandTankHoldKeeps: the tank held on a stand-pull
 // row's stand until the run's own release). `standHoldKept` is only asked of a bot that is in the fight with a mob on a party member.
-inline bool RunHoldLiftedInFight(bool runHold, bool inCombat, bool mobOnPartyMember, bool standHoldKept)
+// `retreatKept` is the fight-back member retreat still owing its fight point: its combat `stay` must survive the ordinary lift so
+// the stay trigger walks the member out of the firing stand mid-fight.
+inline bool RunHoldLiftedInFight(bool runHold, bool inCombat, bool mobOnPartyMember, bool standHoldKept,
+    bool retreatKept = false)
 {
-    return RunHoldLifted(runHold, inCombat, mobOnPartyMember) && !standHoldKept;
+    return RunHoldLifted(runHold, inCombat, mobOnPartyMember) && !standHoldKept && !retreatKept;
 }
 
 // A run lead answers a pack on its party whether or not a mob has put it on that pack's threat list: its hold lifts out of the fight too.
@@ -107,6 +110,29 @@ inline HoldFate RunHoldFate(bool found, std::uint32_t holdRunId, std::uint32_t r
     if (holdStep != step)
         return HoldFate::StepMoved;
     return HoldFate::PutBack;
+}
+
+inline bool RunHoldRetreatExcluded(bool keepCombatStay, std::uint32_t retreatGen)
+{
+    return keepCombatStay || retreatGen != 0;
+}
+
+enum class RetreatHoldFate : std::uint8_t
+{
+    Ignore,
+    DropRecord,
+    ReleaseNow,
+    DeferToCombatEnd,
+};
+
+inline RetreatHoldFate SuperviseRetreatHold(bool hasHold, bool lifted, bool isRetreat, bool retreatLive,
+    bool runHoldActive, bool runLive, bool inCombat)
+{
+    if (!hasHold || lifted || !isRetreat || retreatLive)
+        return RetreatHoldFate::Ignore;
+    if (!runHoldActive)
+        return RetreatHoldFate::DropRecord;
+    return RunHoldRestoresDefault(runLive, inCombat) ? RetreatHoldFate::ReleaseNow : RetreatHoldFate::DeferToCombatEnd;
 }
 
 inline char const* HoldFateNote(HoldFate fate)

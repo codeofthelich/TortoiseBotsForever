@@ -97,7 +97,7 @@ Movement slows like daze or chill do not break form. Physical roots break form o
 
 ## Utility & interrupts
 
-- **Crowd Control:** Casts *Entangling Roots* to peel melee attackers. Casts *Hibernate* when assigned CC marks (no creature-type filter in the bot; the game validates the target).
+- **Crowd Control:** Casts *Entangling Roots* to peel a melee attacker that is hitting the druid itself; a mob on the tank (or anyone else) is never rooted to kite it. Casts *Hibernate* when assigned CC marks (no creature-type filter in the bot; the game validates the target).
 - **Interrupts & Stuns:** Casts *Bash* in Bear Form to interrupt spells and stun dangerous casters. Uses *Feral Charge* to gap-close on distant targets.
 - **Combat Resurrection:** Casts *Rebirth* on dead party members during combat.
 - **Out-of-Combat Resurrection:** Uses *Rebirth* out of combat only when no priest, paladin, or shaman is available to cast a standard resurrection.

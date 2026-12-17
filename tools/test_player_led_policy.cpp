@@ -847,6 +847,18 @@ static void TestSkipNearest()
     CHECK(Skip(r));
     PL::Pick(r, pl, Player(10), {});
     CHECK(pl.done.count(1) == 1);
+    CHECK(r.playerLed && r.playerLedDone.count(1) == 1 && r.playerLedDone.count(3) == 1);
+
+    // Skipping the nearest step also drops any pending/active loot-ahead mark targeting that step.
+    Run la = Start(&plan);
+    PL::State lap = Led();
+    la.lootAhead.pending = true;
+    la.lootAhead.step = 3;
+    la.lootAhead.entry = 9956;
+    la.lootAhead.item = 11885;
+    la.lootAhead.guid = 777;
+    CHECK(PL::SkipNearest(la, lap, Player(100)));
+    CHECK(!la.lootAhead.pending && !la.lootAhead.active && la.lootAhead.step == static_cast<std::size_t>(-1));
 }
 
 static void TestDroppedOrders()
@@ -1476,9 +1488,105 @@ static void TestUncontrolledJoinerIsNotCommanded()
     CHECK(PL::CommandsBot(false, false)); // bot-led: every live bot of the bound group, as before
 }
 
+static void TestLootAheadCompletesWhileLooterOutOfGatherRange()
+{
+    DungeonPlan plan;
+    PlanStep sPull0 = At(PlanStepKind::Pull, 0, {9956});
+    PlanStep sPull1 = At(PlanStepKind::Pull, 40, {4851});
+    PlanStep sLoot = At(PlanStepKind::Loot, 60, {}, 9956);
+    sLoot.item = 11885;
+    PlanStep sOpen = At(PlanStepKind::Open, 80, {}, 174744);
+    sOpen.item = 11885;
+    plan.steps = {sPull0, sPull1, sLoot, sOpen};
+
+    auto armLootAhead = [](Run& r, PL::State& pl)
+    {
+        r.step = 1;
+        ResetStep(r);
+        r.restDue = false;
+        pl.picked = 1;
+        pl.stillMs = PL::kStillMs;
+        r.lootAhead.active = true;
+        r.lootAhead.ordered = true;
+        r.lootAhead.step = 2;
+        r.lootAhead.entry = 9956;
+        r.lootAhead.item = 11885;
+        r.lootAhead.guid = 777;
+        r.lootAhead.bot = "Tanky";
+        r.lootAhead.order = "loot " + GuidArg(777) + " Tanky 11885";
+        r.lootAhead.x = 10.0f;
+    };
+
+    // 1) Tanky walks 30 yd from the stationary player to loot: Pick holds the step, straggle does not summon
+    // Tanky back, the reply completes loot-ahead and restores follow, and then gather finishes before pulling.
+    {
+        Run r = Start(&plan);
+        PL::State pl = Led();
+        armLootAhead(r, pl);
+
+        PL::Anchor far = Player(10);
+        far.botsMaxYd = 30.0f;
+        far.farthestBot = "Tanky";
+
+        Facts f = Seen({Unit(11, 4851, 30)});
+        f.lootAheadRead = true;
+        f.lootAheadCarrier = "Tanky";
+        f.lootAheadBodyState = LootAheadBodyState::Present;
+        f.lootAheadBodyRemainSec = 30;
+
+        for (int i = 0; i < 20; ++i)
+        {
+            CHECK(!PL::Pick(r, pl, far, {}));
+            CHECK(pl.picked == 1);
+            CHECK(PL::Tick(r, pl, f, far).empty());
+            CHECK(pl.straggleMs == 0);
+            CHECK(r.lootAhead.active && r.lootAhead.ordered);
+        }
+        CHECK(r.lootAhead.orderMs == 20 * kTickMs);
+
+        Facts done = f;
+        done.lootAheadReply = 1;
+        done.lootAheadItemHeld = true;
+        done.lootAheadHolder = "Tanky";
+        CHECK(PL::Tick(r, pl, done, far) == "follow");
+        CHECK(!r.lootAhead.active && !r.lootAhead.ordered);
+
+        // Still 30 yd away: waits for gather before pulling; once within 20 yd, pulls normally.
+        CHECK(PL::Tick(r, pl, f, far).empty());
+        CHECK(r.note.find("within 20.0 yd of you") != std::string::npos);
+        PL::Anchor near = Player(10);
+        near.botsMaxYd = 5.0f;
+        CHECK(PL::Tick(r, pl, f, near) == "pullback 11");
+    }
+
+    // 2) An unanswered loot-ahead order still hits kLootAheadOrderCapMs while the looter is 30 yd away.
+    {
+        Run r = Start(&plan);
+        PL::State pl = Led();
+        armLootAhead(r, pl);
+
+        PL::Anchor far = Player(10);
+        far.botsMaxYd = 30.0f;
+        far.farthestBot = "Tanky";
+        Facts f = Seen({Unit(11, 4851, 30)});
+        f.lootAheadRead = true;
+        f.lootAheadCarrier = "Tanky";
+        f.lootAheadBodyState = LootAheadBodyState::Present;
+        f.lootAheadBodyRemainSec = 45;
+
+        std::string lastOrder;
+        for (std::uint32_t ms = 0; ms < kLootAheadOrderCapMs && r.lootAhead.active; ms += kTickMs)
+            lastOrder = PL::Tick(r, pl, f, far);
+        CHECK(!r.lootAhead.active && !r.lootAhead.ordered);
+        CHECK(lastOrder == "follow");
+        CHECK(r.note.find("timed out waiting for reply") != std::string::npos);
+    }
+}
+
 int main()
 {
     TestUncontrolledJoinerIsNotCommanded();
+    TestLootAheadCompletesWhileLooterOutOfGatherRange();
     TestChainWalksGateMoves();
     TestEngagedStepIsForTheTeam();
     TestOtherTeamDoesNotGate();

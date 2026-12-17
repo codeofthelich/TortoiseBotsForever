@@ -519,6 +519,27 @@ namespace
         return false;
     }
 
+    // A same-group member a boss possesses with a damage-break charm (Possess 17244), at or above its break line: the
+    // party's single-target damage target until the charm breaks. The tank keeps the boss's place and a healer stays
+    // off it; only the damage dealers take it.
+    Unit* CharmedAllyDamageBreakTarget(PlayerbotAI* ai, Player* bot)
+    {
+        if (!bot || !bot->GetGroup())
+            return nullptr;
+        for (Player* member : LiveGroupMembers(bot->GetGroup()))
+        {
+            if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                member->GetMapId() != bot->GetMapId())
+                continue;
+            if (!AttackersValue::CharmedAllyDamageBreakOpen(member, bot))
+                continue;
+            if (!PossibleAttackTargetsValue::IsValid(member, bot, sPlayerbotAIConfig.sightDistance, false, false))
+                continue;
+            return member;
+        }
+        return nullptr;
+    }
+
     Unit* GetGroupTankTarget(PlayerbotAI* ai)
     {
         Player* bot = ai ? ai->GetBot() : nullptr;
@@ -700,6 +721,10 @@ Unit* DpsTargetValue::Calculate()
     if (Unit* explicitTarget = GetExplicitAttackTarget())
         if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChaseLetGo(ai, bot, explicitTarget))
             return explicitTarget;
+
+    if (!PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot))
+        if (Unit* charmed = CharmedAllyDamageBreakTarget(ai, bot))
+            return charmed;
 
     // A Four Horsemen mark carrier fights the horseman at its new corner
     // (a raid mark on another corner would walk it back into the mark).

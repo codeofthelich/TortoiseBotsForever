@@ -32,6 +32,7 @@ All notable changes to TortoiseBotsForever are documented here.
 
 ## Unreleased
 
+- Blackfathom Deeps: added a player guide for the proven seven-leg route (388 steps, 142 pulls) through Ghamoo-ra, Lady Sarevess, Gelihast, Twilight Lord Kelris and Aku'mai at level 26; Old Serra'kis is left alone and the run needs the swimmer-bring run fix that ships with this release.
 - Mage: Conjure Water and Conjure Food cast the highest rank that makes at least ten items per cast instead of always the newest rank. The newest rank makes only 2 items on the level it is learned (a level 50 mage got 2 Conjured Sparkling Water per 585-mana cast while rank 5 made 20), so a party never held a drink and every full rest ended short of mana (Maraudon orange, 90 casts in one run).
 - Run leader: the rest that keeps a party member under 50% health from walking on is no longer cut short by the step's summed skirmish rest; it keeps its own 60 s, so a passing enemy that hurts someone cannot send the party on at low health.
 - Run leader: the party now rests its full 60 s after a real fight (the row's pack, a boss attempt, a wipe) on a step where passing enemies had already spent the step's summed skirmish rest; before, that rest ended at once and the party went on at 30 % health.

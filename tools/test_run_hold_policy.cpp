@@ -11,6 +11,7 @@
 
 using TortoiseBots::run::HoldFate;
 using TortoiseBots::run::HoldFateNote;
+using TortoiseBots::run::RetreatHoldFate;
 using TortoiseBots::run::RunHoldFate;
 using TortoiseBots::run::RunHoldLifted;
 using TortoiseBots::run::RunHoldLiftedForLead;
@@ -18,9 +19,11 @@ using TortoiseBots::run::RunHoldLiftedInFight;
 using TortoiseBots::run::RunHoldLiftedInFightForLead;
 using TortoiseBots::run::RunHoldKeptForRetreat;
 using TortoiseBots::run::RunHoldRestoresDefault;
+using TortoiseBots::run::RunHoldRetreatExcluded;
 using TortoiseBots::run::RunLeadEngageLiftMatches;
 using TortoiseBots::run::RunLeadEngageRetryAllowed;
 using TortoiseBots::run::PartyMemberOnSameInstance;
+using TortoiseBots::run::SuperviseRetreatHold;
 
 static int checks = 0;
 #define CHECK(cond) do { \
@@ -51,6 +54,10 @@ int main()
     CHECK(RunHoldLiftedInFight(true, true, true, false));
     CHECK(!RunHoldLiftedInFight(true, false, true, false));
     CHECK(!RunHoldLiftedInFight(false, true, true, false));
+    // A fight-back member retreat still owing the fight point keeps its combat `stay` through the lift as well.
+    CHECK(!RunHoldLiftedInFight(true, true, true, false, true));
+    CHECK(RunHoldLiftedInFight(true, true, true, false, false));
+    CHECK(!RunHoldLiftedInFight(true, false, true, false, true));
 
     // A run lead answers a pack on its party even while a mob has not put it on its threat list yet: its hold lifts out of the fight
     // (a paused run counts as live for this rule).
@@ -131,6 +138,24 @@ int main()
     CHECK(HoldFateNote(HoldFate::NotRunning) != nullptr);
     CHECK(HoldFateNote(HoldFate::StepMoved) != nullptr);
     CHECK(HoldFateNote(HoldFate::TakenOver) != nullptr);
+
+    // Completed fight-back member retreats are excluded from generic combat-end hold restoration even on the same step.
+    CHECK(RunHoldRetreatExcluded(true, 1));
+    CHECK(RunHoldRetreatExcluded(true, 0));
+    CHECK(RunHoldRetreatExcluded(false, 1));
+    CHECK(!RunHoldRetreatExcluded(false, 0));
+
+    // Installed fight-back retreat holds are supervised regardless of combat: once the pull token expires, out-of-combat
+    // members release their owned stay and restore default movement immediately; in-combat members on a live run defer
+    // restoration until combat ends; holds taken over by a newer order only drop the stale host record.
+    CHECK(SuperviseRetreatHold(true, false, true, false, true, true, false) == RetreatHoldFate::ReleaseNow);
+    CHECK(SuperviseRetreatHold(true, false, true, false, true, false, true) == RetreatHoldFate::ReleaseNow);
+    CHECK(SuperviseRetreatHold(true, false, true, false, true, true, true) == RetreatHoldFate::DeferToCombatEnd);
+    CHECK(SuperviseRetreatHold(true, false, true, false, false, true, false) == RetreatHoldFate::DropRecord);
+    CHECK(SuperviseRetreatHold(true, false, true, true, true, true, false) == RetreatHoldFate::Ignore);
+    CHECK(SuperviseRetreatHold(true, true, true, false, true, true, false) == RetreatHoldFate::Ignore);
+    CHECK(SuperviseRetreatHold(true, false, false, false, true, true, false) == RetreatHoldFate::Ignore);
+    CHECK(SuperviseRetreatHold(false, false, true, false, true, true, false) == RetreatHoldFate::Ignore);
 
     std::printf("ok: %d checks\n", checks);
     return 0;
