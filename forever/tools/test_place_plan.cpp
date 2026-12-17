@@ -1003,6 +1003,12 @@ static void TestComePolicy()
     P::ComePlan const placedIdle = P::PlanCome(true, false, false);
     CHECK(placedIdle.reset && placedIdle.keepCombatStayOut);
 
+    // A combat-time retreat keeps its target (no reset) and keeps combat `stay` so the stay trigger walks it mid-fight.
+    P::ComePlan const retreat = P::PlanCome(true, false, true, true);
+    CHECK(!retreat.reset && !retreat.keepCombatStayOut && !retreat.stopFight && !retreat.passive);
+    P::ComePlan const retreatIdle = P::PlanCome(true, false, false, true);
+    CHECK(retreatIdle.reset && !retreatIdle.keepCombatStayOut);
+
     // A fall back stops the fight and holds the bot passive; it is not a placement.
     P::ComePlan const fallback = P::PlanCome(false, true, true);
     CHECK(fallback.reset && fallback.stopFight && fallback.passive && !fallback.keepCombatStayOut);

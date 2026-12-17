@@ -106,6 +106,7 @@ The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has 
 
 - [Gnomeregan](dungeons/gnomeregan.md): the five legs, 79 pulls and four bosses, proven at level 34.
 - [Uldaman](dungeons/uldaman.md): the fourteen legs, the 63 pulls and the bosses' tactic rows, proven at level 44.
+- [Sunken Temple](dungeons/sunken-temple.md): the eight legs, 101 pull groups and six bosses, cleared at level 54 (one member died at the Shade).
 - [Razorfen Downs](dungeons/razorfen-downs.md): the three legs, the 59 pulls and the three bosses, proven at level 40.
 - [Razorfen Kraul](dungeons/razorfen-kraul.md): the nine legs, 107 pulls and six bosses, proven at level 30.
 - [Zul'Farrak](dungeons/zulfarrak.md): the ten areas, seven bosses and the pyramid event, proven at level 48.
@@ -115,6 +116,7 @@ The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has 
 - [Hall of Thanes](dungeons/hall-of-thanes.md): the five legs, 59 pulls, four bosses and the Magmatus Summoner stands, proven at level 16.
 - [Maraudon Purple](dungeons/maraudon-purple.md): the six legs, 135 pulls and five bosses, proven at level 50.
 - [Dire Maul West](dungeons/dire-maul-west.md): the six legs, 112 pulls and five bosses, cleared at level 60 (the tank died once at step 230).
+- [Blackfathom Deeps](dungeons/blackfathom-deeps.md): the seven legs, 142 pulls, five bosses and the shrine event, proven at level 26.
 
 ## Turtle content
 

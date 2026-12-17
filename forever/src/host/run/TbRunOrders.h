@@ -43,6 +43,7 @@ struct Party
     RunRec* runRec = nullptr;                                                               // non-null only when called from a dungeon run (for cc/task verbs)
     bool fromRun = false;                                                                   // the order's origin: true = the run issued it itself (any of its moves may wade shallow water, TbRunLiquid.h), false = a player's `.tb cmd` (the RFC liquid rule)
     uint32 losSerial = 0;                                                                   // the line-of-sight pull's move number this order carries (0: none): the hold it places remembers it
+    uint32 standReturnToken = 0;                                                            // the firing-stand return move token (DungeonRun::StandReturnMoveToken); 0 = none
     bool persistentIcons = false;                                                           // true for `.tb cmd`: keep the skull raid icon on attack/pull targets
     std::function<bool(uint64 handle, std::string const& token, ObjectGuid& out)> resolveTarget;  // run handle or 32-hex guid -> ObjectGuid
 };

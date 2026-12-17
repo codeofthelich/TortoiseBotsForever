@@ -182,6 +182,9 @@ struct Config
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
     bool losPull = false;
+    // AiPlayerbot.DungeonRunLootFfa (default 0): a loot step whose order is refused on the loot rules switches the
+    // party to free-for-all for the carrier's loot and puts the method back after (DungeonRunPolicy.h LootFfaStep).
+    bool lootFfa = false;
     float packClearMarginYd = 0.0f;
     std::uint32_t packClearRepulls = 0;
     std::uint32_t nearWipeStop = 0;
@@ -1956,6 +1959,7 @@ struct EngagedObs
     std::uint32_t entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float distLead = 0.0f;
+    bool hostile = true;
     bool attackable = true;
     bool evading = false;
     bool cannotReach = false;       // Creature::CanNotReachTarget() (UnitFact::cannotReach)
@@ -1977,6 +1981,8 @@ struct EngagedObs
     bool polymorphed = false;       // G8: see CreatureObs
     std::uint32_t ccRemainMs = 0;
     std::uint32_t ccImmune = 0;
+    std::uint32_t charmedByEntry = 0; // a party member under a damage-break charm: its charmer's entry
+    std::string charmedAllyName;      // ... and the member's name (UnitFact::charmedAllyName)
 };
 
 inline UnitFact EngagedFact(EngagedObs const& e)
@@ -1988,6 +1994,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.x = e.x;
     u.y = e.y;
     u.z = e.z;
+    u.hostile = e.hostile;
     u.engaged = true;
     u.attackable = e.attackable;
     u.evading = e.evading;
@@ -2010,6 +2017,8 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.polymorphed = e.polymorphed;
     u.ccRemainMs = e.ccRemainMs;
     u.ccImmune = e.ccImmune;
+    u.charmedByEntry = e.charmedByEntry;
+    u.charmedAllyName = e.charmedAllyName;
     return u;
 }
 
@@ -2234,7 +2243,9 @@ struct TaskView
     std::vector<std::uint64_t> busyKeys;            // bots a task runs for
     int reply = 0;                                  // the task module's answer since the order: 0 none, 1 ACK, 2 ERR
     std::string replyText;
+    std::string taskOrder;                          // the raw order the newest task answer belongs to (empty: unknown)
     CorpseObs corpse;
+    CorpseObs lootAheadCorpse;                      // the remembered loot-ahead corpse (whose turn it is, item still on it)
 };
 
 // The bot an open / use_item / loot goes to, and what is read about it (Commander.cpp:12777-12836). Returns true when the order the run has out must be
@@ -2279,8 +2290,10 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
     {
         for (std::uint64_t key : v.busyKeys)
             f.carrierBusy = f.carrierBusy || key == carrier->fact.guid;
-        // The answer belongs to the bot the newest task order went to.
-        if (v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
+        // The answer belongs to the bot the newest task order went to, and never when that order is the loot-ahead's
+        // (its answer is read into lootAheadReply by ReadLootAheadFacts): a waiting step must not take it as its own.
+        bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+        if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
         {
             f.taskReply = v.reply;
             f.taskText = v.replyText;
@@ -2295,16 +2308,68 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
                 f.partyHasItem = true;
                 f.itemHolder = b.fact.name;
             }
-        // After a refusal, from the remembered corpse: whose round-robin turn it is and whether the item is still on it.
+        // After a refusal, from the refused corpse (remembered boss corpse, ordered candidate, or transferred step
+        // corpse): whose round-robin turn it is and whether any party view still holds the item.
         auto const corpse = run.corpses.find(step.entry);
-        if (!run.lootRefusal.empty() && corpse != run.corpses.end() && corpse->second.guid)
+        std::uint64_t const corpseGuid = corpse != run.corpses.end() ? corpse->second.guid
+            : run.lootOrderCorpseGuid ? run.lootOrderCorpseGuid
+            : (run.lootStepCorpse.step == run.step && run.lootStepCorpse.entry == step.entry ? run.lootStepCorpse.guid : 0);
+        if (!run.lootRefusal.empty() && corpseGuid)
         {
             f.corpseChecked = v.corpse.checked;
             f.corpseHasItem = v.corpse.hasItem;
             f.lootTurn = v.corpse.turn;
+            if (f.lootCandsRead)
+                for (LootCandFact const& c : f.lootCands)
+                    if (c.guid == corpseGuid)
+                    {
+                        f.corpseChecked = true;
+                        f.corpseHasItem = f.corpseHasItem || (c.lootable && c.hasItem);
+                        break;
+                    }
         }
     }
     return false;
+}
+
+// The loot-ahead read (Run::LootAhead): the later loot row's item in the party's bags, the bot the order goes to,
+// whose round-robin turn the corpse is, and the task answer of the loot-ahead order once it is out. Kept apart from
+// the current step's task fields.
+inline void ReadLootAheadFacts(Facts& f, DungeonRun::Run const& run, std::string const& leadName, TaskView const& v)
+{
+    f.lootAheadRead = true;
+    std::string const carrierName = run.lootAhead.bot.empty() ? leadName : run.lootAhead.bot;
+    f.lootAheadCarrier = carrierName;
+    f.lootAheadTurn = v.lootAheadCorpse.turn;
+    for (BagObs const& b : v.bags)
+        if (b.hasStepItem && !f.lootAheadItemHeld)
+        {
+            f.lootAheadItemHeld = true;
+            f.lootAheadHolder = b.fact.name;
+        }
+    if (!run.lootAhead.ordered)
+        return;
+    BagObs const* carrier = nullptr;
+    for (BagObs const& b : v.bags)
+        if (b.fact.name == carrierName)
+            carrier = &b;
+    bool const sameOrder = run.lootAhead.order.empty() || v.taskOrder.empty() || v.taskOrder == run.lootAhead.order;
+    if (carrier && sameOrder && v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
+    {
+        f.lootAheadReply = v.reply;
+        f.lootAheadText = v.replyText;
+    }
+    if (!carrier || !carrier->fact.away.empty())
+    {
+        f.lootAheadLost = true;
+        return;
+    }
+    if (f.lootAheadReply != 0)
+        return;
+    bool const orderMatches = run.lootAhead.order.empty() || v.taskOrder == run.lootAhead.order;
+    bool const carrierBusy = std::find(v.busyKeys.begin(), v.busyKeys.end(), carrier->fact.guid) != v.busyKeys.end();
+    if (!v.taskCarrierKey || v.taskCarrierKey != carrier->fact.guid || !orderMatches || !carrierBusy)
+        f.lootAheadLost = true;
 }
 
 // A gossip step's carrier and answer (WC: the Disciple of Naralex). The policy talks with the bot it reads in `carrier`; the lead bot unless an
@@ -2339,7 +2404,8 @@ inline bool ReadGossipFacts(Facts& f, DungeonRun::Run const& run, std::string co
         {
             for (std::uint64_t key : v.busyKeys)
                 f.carrierBusy = f.carrierBusy || key == b.fact.guid;
-            if (v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
+            bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+            if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
             {
                 f.taskReply = v.reply;
                 f.taskText = v.replyText;
@@ -2416,7 +2482,8 @@ inline bool ReadQuestFacts(Facts& f, DungeonRun::Run const& run, TaskView const&
     f.questItemCount = chosen->itemCount;
     for (std::uint64_t key : v.busyKeys)
         f.carrierBusy = f.carrierBusy || key == chosen->fact.guid;
-    if (v.taskCarrierKey && v.taskCarrierKey == chosen->fact.guid)
+    bool const lootAheadOrder = !run.lootAhead.order.empty() && v.taskOrder == run.lootAhead.order;
+    if (!lootAheadOrder && v.taskCarrierKey && v.taskCarrierKey == chosen->fact.guid)
     {
         f.taskReply = v.reply;
         f.taskText = v.replyText;
@@ -3002,6 +3069,8 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                     f.lootCandsRead = true;
                     f.lootCands = cands;
                 }
+                else if (!f.lootCandsRead && w.LootObjectAtPoint(*step))
+                    f.lootObjectAtPoint = true;
             }
             TaskView view;
             if (!w.TaskBags(*step, view))
@@ -3176,6 +3245,12 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // use_on is not read here; unsupported kinds remain unknown rather than claiming success.
             w.NotKnown("stepKind");
             break;
+    }
+    if ((run.lootAhead.pending || run.lootAhead.active) && run.lootAhead.step < run.plan->steps.size())
+    {
+        TaskView view;
+        if (w.TaskBags(run.plan->steps[run.lootAhead.step], view))
+            ReadLootAheadFacts(f, run, lead.name, view);
     }
     // The evidence of an event unit's wait or pause (DungeonRun::HeldProbeTick asked): the hold's units wherever they stand
     // within 250 yd, the instance's event data and, on Scarlet Monastery (map 189), the chapel's doors (#959).

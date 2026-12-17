@@ -19,7 +19,7 @@ TBF build reads the config member: `forever/src/**`, the files of `forever/SLICE
 |---|---|---|
 | read | 59 | the run glue (`ReadConfig` in `TbRunFacts.cpp`, `TickRun` in `TbRun.cpp`, the item-need glue in `TbRunGiveItems.cpp`, the pull hold in `TbOrders.cpp`) and the bot-side files that are compiled (threat, taunt, charm yield, aura targets, ...); where only the bot side reads a key the run-glue half is not ported, and the table says so |
 | ported-now | 3 | `DungeonRunPlayerLed`, `DungeonRunPlayerLedPullYd`, `DungeonRunPlayerLedAwayMinutes`: read by Part 2 |
-| ported-other | 1 | `DungeonRunLootFfa`: the detour is never needed, a run starts and goes on only on group loot or need-before-greed (`StartRun` refuses `loot-method`, `TickRun` pauses on it every tick) |
+| ported-other | 1 | `DungeonRunLootFfa`: the detour is never needed on ForeverCore, a run starts and goes on only on group loot or need-before-greed (`StartRun` refuses `loot-method`, `TickRun` pauses on it every tick) |
 | hard-coded | 7 | raid keys (the run refuses a raid group, `StartRun` `group-raid`), `RezHold` = 1, `DryWalk` = 0, `FactJudgeCharmedLead` = 1 |
 | not read | 39 | no TBF source reads them; the template line has no effect and says so |
 

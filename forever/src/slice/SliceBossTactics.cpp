@@ -2977,6 +2977,12 @@ void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
     // strategy, so whichever engine is ticking surfaces a bot whose breath runs low; it owns the movement while it does.
     triggers.push_back(new TriggerNode("breath low",
         NextAction::array(0, new NextAction("surface for breath", ACTION_EMERGENCY + 5), nullptr)));
+    triggers.push_back(new TriggerNode("charmed ally shoot",
+        NextAction::array(0, new NextAction("shoot", ACTION_NORMAL + 5), nullptr)));
+    triggers.push_back(new TriggerNode("charmed ally auto shot",
+        NextAction::array(0, new NextAction("auto shot", ACTION_NORMAL + 5), nullptr)));
+    triggers.push_back(new TriggerNode("charmed ally melee",
+        NextAction::array(0, new NextAction("melee", ACTION_NORMAL + 5), nullptr)));
     triggers.push_back(new TriggerNode("enter boss tactics",NextAction::array(0,new NextAction("enable boss tactics strategy",100),nullptr)));
     // A bot summoned straight into a raid goes to combat without a non-combat tick, so the map switch lives here too.
     triggers.push_back(new TriggerNode("enter raid dungeon",NextAction::array(0,new NextAction("enable raid dungeon strategy",100),nullptr)));
@@ -2986,7 +2992,10 @@ void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
     InitCombatTriggers(triggers);
     triggers.push_back(new TriggerNode("leave raid dungeon",NextAction::array(0,new NextAction("disable raid dungeon strategy",100),nullptr)));
 }
-void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>&) { }
+void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>& multipliers)
+{
+    multipliers.push_back(new CharmedAllyHoldMultiplier(ai));
+}
 
 bool BreathWatchTrigger::IsActive()
 {

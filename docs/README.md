@@ -38,6 +38,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | Read the kill orders and mechanics of a 5-man dungeon | [Dungeon reference](play/dungeon-reference.md) (Turtle data: layouts only, not Forever IDs) |
 | Run Gnomeregan with a bot party | [Gnomeregan guide](play/dungeons/gnomeregan.md) |
 | Run Uldaman with a bot party | [Uldaman guide](play/dungeons/uldaman.md) |
+| Run Sunken Temple with a bot party | [Sunken Temple guide](play/dungeons/sunken-temple.md) |
 | Run Razorfen Downs with a bot party | [Razorfen Downs guide](play/dungeons/razorfen-downs.md) |
 | Run Razorfen Kraul with a bot party | [Razorfen Kraul guide](play/dungeons/razorfen-kraul.md) |
 | Run Zul'Farrak with a bot party | [Zul'Farrak guide](play/dungeons/zulfarrak.md) |
@@ -47,6 +48,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | Run Maraudon (orange side) with a bot party | [Maraudon Orange guide](play/dungeons/maraudon-orange.md) |
 | Run The Hall of Thanes with a bot party | [Hall of Thanes guide](play/dungeons/hall-of-thanes.md) |
 | Run Maraudon (purple side) with a bot party | [Maraudon Purple guide](play/dungeons/maraudon-purple.md) |
+| Run Blackfathom Deeps with a bot party | [Blackfathom Deeps guide](play/dungeons/blackfathom-deeps.md) |
 | Handle a wipe and get back to the instance | [Dead bots and wipes](play/dungeons-and-raids.md#dead-bots) |
 | Fill a missing tank or healer role with free bots | [Dungeon fill](play/commands/roster-and-hiring.md) and [Queues](world/queues.md) |
 | Send a bot in my guild to farm, buy or craft for the bank | [Guild orders](play/guild-orders.md) |
@@ -79,6 +81,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | [Dungeon reference](play/dungeon-reference.md) | Creature IDs and events of Turtle WoW 5-mans; layouts only for Forever. |
 | [Gnomeregan guide](play/dungeons/gnomeregan.md) | The proven route, 79 pulls, four bosses and the level-34 proof's limits. |
 | [Uldaman guide](play/dungeons/uldaman.md) | The proven route, its fourteen legs, the bosses' rows and the level-44 proof's limits. |
+| [Sunken Temple guide](play/dungeons/sunken-temple.md) | The cleared route, its eight legs, 101 pulls, six bosses, the Jammal'an room and the Eranikus sweep, and the level-54 proof's limits. |
 | [Razorfen Downs guide](play/dungeons/razorfen-downs.md) | The proven route, the three bosses and the level-40 proof's limits. |
 | [Razorfen Kraul guide](play/dungeons/razorfen-kraul.md) | The proven route, six bosses and the level-30 proof's limits. |
 | [Zul'Farrak guide](play/dungeons/zulfarrak.md) | The proven route, seven bosses, the pyramid event and the level-48 proof's limits. |
@@ -88,6 +91,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | [Maraudon Orange guide](play/dungeons/maraudon-orange.md) | The proven route, its seven legs, 139 pulls, six bosses, the sludge pull's known gap and the level-52 proof's limits. |
 | [Hall of Thanes guide](play/dungeons/hall-of-thanes.md) | The proven route, five legs, 59 pulls, four bosses, the Magmatus Summoner stands and north-room ramp walk, and the level-16 proof's limits. |
 | [Maraudon Purple guide](play/dungeons/maraudon-purple.md) | The proven route, its six legs, 135 pulls, five bosses, the sludge pull at step 193 and the level-50 proof's limits. |
+| [Blackfathom Deeps guide](play/dungeons/blackfathom-deeps.md) | The proven route, its seven legs, 142 pulls, five bosses, the shrine event and the level-26 proof's known gaps and limits. |
 | [Run leader](play/dungeon-run-leader.md) | `.tb run` and the plan tables, for server admins. |
 | [Boss tactics](play/boss-tactics.md) | The five-man per-boss rows and stand seats, and what of the raid rules still does not run. |
 | [Resist gear](play/resist-gear.md) | The raid-boss resistance swap, its settings, read-outs and crash-safe store. |

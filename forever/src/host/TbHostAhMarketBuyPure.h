@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <unordered_map>
 
 namespace tbhost
 {
@@ -72,6 +73,25 @@ inline std::uint32_t NextPageOffset(std::uint32_t offset, bool pageEmpty, std::u
     std::uint32_t const next = offset + kMarketPageBuckets;
     return (totalBuckets && next >= totalBuckets) ? 0 : next;
 }
+
+// One cursor per auction house: buyers rotating between different houses must not consume each other's pages.
+class HousePageCursors
+{
+public:
+    std::uint32_t Offset(std::uint32_t houseId) const
+    {
+        auto const it = offsets.find(houseId);
+        return it == offsets.end() ? 0 : it->second;
+    }
+
+    void Advance(std::uint32_t houseId, std::uint32_t offset, bool pageEmpty, std::uint32_t totalBuckets = 0)
+    {
+        offsets[houseId] = NextPageOffset(offset, pageEmpty, totalBuckets);
+    }
+
+private:
+    std::unordered_map<std::uint32_t, std::uint32_t> offsets;
+};
 
 } // namespace ah_market
 } // namespace tbhost

@@ -237,6 +237,11 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("c.unreachableFor.push_back", body)
         self.assertNotIn("GetRespawnTime", body, "no despawn estimate excludes a corpse")
 
+    def test_the_host_resolves_own_fight_units_on_the_first_quiet_tick(self):
+        read_facts = function_body(FACTS_GLUE, r"bool ReadFacts\(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport\* report\)")
+        self.assertIn("ReadOwnFightUnits(c, f.ownFightUnits)", read_facts)
+        self.assertIn("c.rec->run.fighting", read_facts)
+
     def test_the_glue_finds_the_spawn_nearest_the_rows_point(self):
         body = function_body(FACTS_GLUE, r"uint32 LootSpawnOfStep\(Ctx& c, ai::PlanStep const& step\)")
         self.assertIn("SpawnsOfEntryOnMap(c.map, step.entry)", body)

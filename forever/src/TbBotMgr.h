@@ -194,6 +194,8 @@ public:
     // Every logged-in bot (the dashboard roster).
     std::vector<ObjectGuid> BotGuids() const { std::vector<ObjectGuid> out; out.reserve(_bots.size()); for (auto const& [guid, bot] : _bots) out.push_back(guid); return out; }
     std::size_t Count() const { return _bots.size(); }
+    // TortoiseBots.World.DuelPercent: global share (0-100) of free bots taking part in bot-vs-bot duels.
+    uint32 DuelPercent() const { return _duelPercent; }
     // BOTPERF and `.tb stats`: the fleet in one pass over the live table (no world read, no DB).
     struct FleetCounts
     {
@@ -481,6 +483,7 @@ private:
     bool _engineByDefault = false;
     bool _raidsEnabled = false;
     bool _capitalErrandsEnabled = false;
+    uint32 _duelPercent = 25;   // TortoiseBots.World.DuelPercent
     bool _guildMailEnabled = false;
     bool _guildMailAllowMixed = false;
     bool _guildsEnabled = false;

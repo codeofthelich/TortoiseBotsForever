@@ -6,7 +6,7 @@
 namespace TortoiseBots {
 namespace DungeonRun {
 
-void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f);
+void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f, const Run* r = nullptr);
 
 std::string FightShapeText(const Run::FightShape& shape);
 
@@ -26,6 +26,8 @@ RescueSpotVerdict RescueSpotJudge(bool floorFound, float floorZ, float z, bool w
 std::string MoveOrder(float x, float y, float z, bool direct);
 
 void EnterPhase(Run& r, Phase p);
+
+void ForgetLootAhead(Run& r);
 
 void Pause(Run& r, const std::string& why);
 
@@ -144,7 +146,7 @@ bool WipeSkip(const Run& r);
 
 bool WipeSkip(const Run& r);
 
-void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr);
+void OrderRefused(Run& r, const std::string& sent, const std::string& answer, const Facts* facts = nullptr);
 
 const PlanStep* EventHoldAhead(const Run& r);
 
@@ -189,7 +191,25 @@ std::uint32_t StandHoldWalkToken(const Run& r);
 
 bool StandHoldWalkLive(const Run& r, std::uint32_t token);
 
+bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
+
+bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z);
+
+std::uint32_t StandFightBackRetreatToken(const Run& r);
+
+bool StandFightBackRetreatLive(const Run& r, std::size_t step, std::uint32_t token);
+
+std::uint32_t StandReturnMoveToken(const Run& r);
+
+bool StandReturnMoveLive(const Run& r, std::uint32_t token);
+
+bool IsStandReturnOrder(const Run& r, const std::string& order);
+
 ai::StandPullLeash StandLeashFor(const Run& r);
+
+bool StandLeashFightBack(const Run& r);
+
+bool StandLeashTankOnStandSide(const Run& r, float x, float y, float z);
 
 ai::StandChaseVeto StandChaseVetoFor(const Run& r);
 
@@ -215,7 +235,7 @@ bool SwimLegWalk(const Run& r, const Facts& f);
 void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order,
     const std::string& what, bool skipByTele = false);
 
-bool TooFarLegWanted(const Run& r, const std::string& order, const std::string& answer);
+bool TooFarLegWanted(const Run& r, const std::string& sent, const std::string& answer);
 
 bool TooFarLegRepeats(const Run& r, float lx, float ly, float lz);
 
@@ -299,11 +319,15 @@ CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRa
 
 void RetireOrder(Run& r);
 
+std::string LootRestoreOrder(const Run& r);
+
 bool CaveBringGate(const Run& r, const PlanStep& s);
 
 bool AtBehemothRoom(float x, float y, float z);
 
 void PinCheckpointRoster(Run& r, const std::vector<std::uint64_t>& slots);
+
+bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs);
 
 std::size_t EventStartStep(const Run& r);
 
@@ -340,6 +364,8 @@ Run::CombatDropKind DropKindOf(const Run& r, const std::string& name);
 std::vector<std::string> DropCombatNames(const Run& r, const Facts& f);
 
 const PlanStep* HeldProbeHold(const Run& r);
+
+std::string UnitDropName(const UnitFact& u);
 
 std::uint32_t PartyDead(const Facts& f);
 
