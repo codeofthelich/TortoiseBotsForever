@@ -12,6 +12,7 @@
 #include "host/TbHostBotLfg.h"
 #include "behavior/PlayerConvenience.h"
 #include "host/TbHostGroupFinder.h"
+#include "host/TbHostLfgRoles.h"
 #include "host/TbLfgFillPure.h"
 #include "host/TbOrdersApi.h"
 #include "host/player/TbPlayerCmd.h"
@@ -134,19 +135,20 @@ std::string BotName(ObjectGuid guid)
     return bot ? bot->GetName() : guid.ToString();
 }
 
-// The role of one member who is not the listing's player: the group's own LFG bit first, then the bot's own spec, then
-// the player's specialization. A missing role counts as damage, so a partial group never asks for a fifth member.
+// The role of one member who is not the listing's player: a bot this fill claimed, a bot's group LFG bit then its
+// natural spec, and for a human the same fallback the listing player uses (LFG/listing role, party role, remembered
+// role, specialization). A missing role counts as damage, so a partial group never asks for a fifth member.
 std::uint8_t MemberRole(Group* group, ObjectGuid guid, Entry const& entry)
 {
     for (Claim const& claim : entry.claims)
         if (claim.bot == guid)
             return claim.role;
-    if (group)
-        if (std::uint8_t const core = lfgfill::EngineRoleOfCore(group->GetLfgRoles(guid)))
-            return core;
-    if (Player* member = ObjectAccessor::FindPlayer(guid))
+    if (BotMgr::Instance().IsBot(guid))
     {
-        if (BotMgr::Instance().IsBot(guid))
+        if (group)
+            if (std::uint8_t const core = lfgfill::EngineRoleOfCore(group->GetLfgRoles(guid)))
+                return core;
+        if (Player* member = ObjectAccessor::FindPlayer(guid))
         {
             std::uint8_t const natural = h3::BotNaturalRoles(member);
             if (natural & lfgfill::RoleTank)
@@ -155,11 +157,12 @@ std::uint8_t MemberRole(Group* group, ObjectGuid guid, Entry const& entry)
                 return lfgfill::RoleHealer;
             if (natural & lfgfill::RoleDps)
                 return lfgfill::RoleDps;
+            if (ChrSpecializationEntry const* spec = member->GetPrimarySpecializationEntry())
+                return groupfinder::RoleOfSpecializationRole(spec->Role);
         }
-        if (ChrSpecializationEntry const* spec = member->GetPrimarySpecializationEntry())
-            return groupfinder::RoleOfSpecializationRole(spec->Role);
+        return lfgfill::RoleDps;
     }
-    return lfgfill::RoleDps;
+    return lfgroles::RoleOfGuid(guid, group);
 }
 
 // The roles the other members already hold. A real player who joined while the listing's timer ran is counted here, so
