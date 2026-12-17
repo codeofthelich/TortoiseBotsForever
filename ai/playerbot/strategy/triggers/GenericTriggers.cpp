@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "../../../../runtime/WhyTrace.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
@@ -786,7 +787,7 @@ bool SelfDefenceNeededTrigger::IsActive()
         return false;
 
     Unit* damager = ai->SelfDefenceTarget();
-    if (!damager)
+    if (!damager || FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, damager))
         return false;
 
     // A bot already fighting somebody else keeps that fight: switching between
@@ -1509,7 +1510,12 @@ bool TankFaceNeededTrigger::IsActive()
 bool HasCcTargetTrigger::IsActive()
 {
     uint32 spellid = AI_VALUE2(uint32, "spell id", getName());
-    return spellid && sServerFacade.IsSpellReady(bot, spellid) && CcTargetPending();
+    bool const ready = spellid && sServerFacade.IsSpellReady(bot, spellid);
+    bool const active = ready && CcTargetPending();
+    if (bot->IsInCombat() && TortoiseBots::WhyTraceService::Instance().Traces(ai))
+        TortoiseBots::WhyTraceService::Instance().Note(ai, "cc-trigger", getName() + " spell=" + std::to_string(spellid) +
+            " ready=" + (ready ? "1" : "0") + " active=" + (active ? "1" : "0"));
+    return active;
 }
 
 bool HasCcTargetTrigger::CcTargetPending()
@@ -1528,11 +1534,12 @@ bool HasCcTargetTrigger::CcTargetPending()
     // CC never fires on a free pick — only on this bot's assigned raid
     // mark ("rti cc target"). Open world keeps today's free CC; raids
     // keep it too (marks are advisory there, packs are scripted).
-    // Opt-in bypass: the "auto cc" strategy (OFF by default, toggled via
-    // `.bot action auto cc [on|off]`) lets the bot CC its own smart pick
-    // (loose add on a healer/caster, unattacked, undotted) in dungeons.
-    // Explicit marks still win: CcTargetValue returns the assigned target
-    // first, so an assigned bot never falls through to its auto pick.
+    // Bypass: the "auto cc" strategy (default on for a real player's party
+    // in a 5-man dungeon, toggleable via `.bot action auto cc [on|off]`)
+    // lets the bot CC its own smart pick (a loose add on any non-tank group
+    // member that the tank is not on, above 80% health and undotted) in
+    // dungeons. Explicit marks still win: CcTargetValue returns the assigned
+    // target first, so an assigned bot never falls through to its auto pick.
     if (!ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) &&
         bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid())
     {

@@ -20,9 +20,11 @@ namespace ai
 bool DotTargetBlockedByCc(PlayerbotAI* botAi, Unit* unit)
 {
     CcGuard ccGuard(botAi);
-    bool const ccMarkOrControlled = sPlayerbotAIConfig.dungeonRunAutoCc &&
-        (ccGuard.IsCcMarkedUnit(unit) || ccGuard.IsCrowdControlledUnit(unit));
-    return !CcDotTargetAllowed(sPlayerbotAIConfig.dungeonRunAutoCc, ccGuard.IsHeldCcMark(unit), ccMarkOrControlled);
+    bool const autoCcRule = sPlayerbotAIConfig.dungeonRunAutoCc ||
+        botAi->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT);
+    bool const ccMarkOrControlled = ccGuard.IsCcMarkedUnit(unit) ||
+        FindNonCcTargetStrategy::SkipsCrowdControlledTarget(botAi, unit);
+    return !CcDotTargetAllowed(autoCcRule, ccGuard.IsHeldCcMark(unit), ccMarkOrControlled);
 }
 }
 

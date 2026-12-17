@@ -433,7 +433,7 @@ namespace slice
         }
     };
 
-    // the registry of AssistStrategyContext (4 of its keys)
+    // the registry of AssistStrategyContext (5 of its keys)
     class SliceAssistStrategyContext : public NamedObjectContext<Strategy>
     {
     public:
@@ -442,6 +442,7 @@ namespace slice
             creators["dps assist"] = [](PlayerbotAI* ai) { return new DpsAssistStrategy(ai); };
             creators["auto cc"] = [](PlayerbotAI* ai) { return new AutoCcStrategy(ai); };
             creators["tank assist"] = [](PlayerbotAI* ai) { return new TankAssistStrategy(ai); };
+            creators["auto cc off"] = [](PlayerbotAI* ai) { return new AutoCcOffStrategy(ai); };
             creators["dps aoe"] = [](PlayerbotAI* ai) { return new DpsAoeStrategy(ai); };
         }
     };
@@ -1512,7 +1513,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 111, kActions = 330, kTriggers = 363, kValues = 298;
+    constexpr unsigned kStrategies = 112, kActions = 330, kTriggers = 363, kValues = 298;
 }
 }
 

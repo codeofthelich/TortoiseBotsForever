@@ -146,29 +146,13 @@ bool PossibleAttackTargetsValue::HasBreakableCC(Unit* target, Player* player)
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(player);
     if (ai)
     {
-        if (ai->HasAura("sap", target))
-        {
-            return true;
-        }
-
-        if (ai->HasAura("gouge", target))
-        {
-            return true;
-        }
-
-        if (ai->HasAura("shackle undead", target))
-        {
-            return true;
-        }
-
-        // Succubus Seduction is a breakable charm: DPS filtering, pet
-        // attacks and the CC-over-CC guard all consult this list, so a
-        // seduced mark must read as held here (not just in the AoE
-        // interlock) or our own side breaks it.
-        if (ai->HasAura("seduction", target))
-        {
-            return true;
-        }
+        // The same auras the AoE/DoT guards treat as a hold: sleep, trap and
+        // repentance are as breakable by a hit as sheep, sap and shackle.
+        static char const* const breakableCc[] = { "sap", "gouge", "shackle undead", "hibernate",
+            "freezing trap effect", "seduction", "repentance", "wyvern sting" };
+        for (char const* spell : breakableCc)
+            if (ai->HasAura(spell, target))
+                return true;
     }
 
     return false;
