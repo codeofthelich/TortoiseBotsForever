@@ -499,11 +499,11 @@ class SightHoldOverlayTest(unittest.TestCase):
         self.assertIn("ai::StrategyListNamesMovementMode(edit)", change)
         yields = change.index("bool const yieldsHold = namesMovementMode && !sightHoldWriting_ && sightHold_ == SightHoldState::Installed;")
         self.assertLess(yields, change.index("StripSightHoldStay();"))
-        self.assertLess(change.index("StripSightHoldStay();"), change.index("engine->ChangeStrategy(names);"))     # before the edit
+        self.assertLess(change.index("StripSightHoldStay();"), change.index("engine->ChangeStrategy(edit);"))     # before the edit
         # atomic: the bot's own modes go back BEFORE the edit applies (so `-follow` and `~follow` see them), and nothing is restored after it
-        self.assertLess(change.index("RestoreSightHoldModes(true);"), change.index("engine->ChangeStrategy(names);"))
-        self.assertNotIn("RestoreSightHoldModes", change[change.rindex("engine->ChangeStrategy(names);"):])
-        self.assertNotIn("BOT_STATE_COMBAT", change[yields:change.index("engine->ChangeStrategy(names);")])      # whatever engine the edit names
+        self.assertLess(change.index("RestoreSightHoldModes(true);"), change.index("engine->ChangeStrategy(edit);"))
+        self.assertNotIn("RestoreSightHoldModes", change[change.rindex("engine->ChangeStrategy(edit);"):])
+        self.assertNotIn("BOT_STATE_COMBAT", change[yields:change.index("engine->ChangeStrategy(edit);")])      # whatever engine the edit names
         restore = body(AI_CPP, "void PlayerbotAI::RestoreSightHoldModes(bool force)")
         self.assertIn("if (force || !HasActiveMovementStrategy())", restore)             # the yield forces; every other release leaves a mode of its own alone
         # the pure rule that names the movement modes (stay, follow, wander, guard, free, passive) is shared with the run claim
