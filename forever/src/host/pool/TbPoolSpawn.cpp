@@ -32,6 +32,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace TortoiseBots
 {
@@ -209,10 +210,13 @@ void SeedSpawnKit(Player* bot)
     // refilling it. It is granted before the level-5 kit gate, so a bot that spawns below 5 starts with coin too.
     if (NeedsStartingPurse(bot->GetMoney()))
     {
-        uint64 const money = StartingPurseCopper(level, urand(1, StartingPurseRollBound(level)));
+        std::vector<StartingPursePoint> const curve = StartingPurseCurveFromText(sPlayerbotAIConfig.poolStartingPurseCurve);
+        StartingPurseRange const range = StartingPurseBounds(curve, level, sPlayerbotAIConfig.poolStartingPurseSpreadPercent);
+        uint64 const money = StartingPurseCopper(range, urand(0, 100));
         bot->SetMoney(money);
         Log::instance()->OutMessage("tortoisebots", LOG_LEVEL_DEBUG,
-            "TortoiseBots: pool bot {} seeded with {} copper (level {})", bot->GetName(), money, level);
+            "TortoiseBots: pool bot {} seeded with {} copper (level {}, range {}-{})",
+            bot->GetName(), money, level, range.minCopper, range.maxCopper);
     }
     if (!s_seedEnabled)
     {
