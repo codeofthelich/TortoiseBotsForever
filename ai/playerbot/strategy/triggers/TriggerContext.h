@@ -80,6 +80,8 @@ namespace ai
 
             creators["no mana"] = [](PlayerbotAI* ai) { return new NoManaTrigger(ai); };
             creators["low mana"] = [](PlayerbotAI* ai) { return new LowManaTrigger(ai); };
+            creators["wand low mana"] = [](PlayerbotAI* ai) { return new WandLowManaTrigger(ai); };
+            creators["finish with wand"] = [](PlayerbotAI* ai) { return new FinishWithWandTrigger(ai); };
             creators["healer low mana"] = [](PlayerbotAI* ai) { return new HealerLowManaTrigger(ai); };
             creators["medium mana"] = [](PlayerbotAI* ai) { return new MediumManaTrigger(ai); };
             creators["high mana"] = [](PlayerbotAI* ai) { return new HighManaTrigger(ai); };

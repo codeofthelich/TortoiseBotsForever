@@ -788,6 +788,7 @@ bool PlayerbotAIConfig::Initialize()
     lowMana = config.GetIntDefault("AiPlayerbot.LowMana", 15);
     mediumMana = config.GetIntDefault("AiPlayerbot.MediumMana", 40);
     innervateManaThreshold = config.GetIntDefault("AiPlayerbot.InnervateManaThreshold", 25);
+    healerWandManaPct = config.GetIntDefault("AiPlayerbot.HealerWandManaPct", 15);
 
     randomGearMaxLevel = config.GetIntDefault("AiPlayerbot.RandomGearMaxLevel", 100);
     randomGearMaxDiff = config.GetIntDefault("AiPlayerbot.RandomGearMaxDiff", 9);
@@ -1793,6 +1794,8 @@ std::string PlayerbotAIConfig::GetValue(std::string name)
         out << almostFullHealth;
     else if (name == "LowMana")
         out << lowMana;
+    else if (name == "HealerWandManaPct")
+        out << healerWandManaPct;
 
     else if (name == "IterationsPerTick")
         out << iterationsPerTick;
@@ -1834,6 +1837,8 @@ void PlayerbotAIConfig::SetValue(std::string name, std::string value)
         out >> almostFullHealth;
     else if (name == "LowMana")
         out >> lowMana;
+    else if (name == "HealerWandManaPct")
+        out >> healerWandManaPct;
 
     else if (name == "IterationsPerTick")
         out >> iterationsPerTick;

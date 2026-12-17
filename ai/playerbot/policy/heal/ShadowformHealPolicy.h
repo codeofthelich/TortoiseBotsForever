@@ -13,9 +13,9 @@
 // Engine order (Engine.cpp): the engine checks isUseful(), then pushes the
 // "remove shadowform" prerequisite, then re-pushes the heal and only then
 // checks isPossible(). So the form is removed before anyone asks whether
-// the heal can go out now (GCD, wand swing, mana). The gate below closes a
-// heal in Shadowform unless, the form aside, it could be cast right now; the
-// offheal Renew yields a covered ally to the covering healer instead.
+// the heal can go out now (own GCD, mana). The gate below closes a heal in
+// Shadowform unless, the form aside, it could be cast right now; the offheal
+// Renew yields a covered ally to the covering healer instead.
 //
 // No core includes: callers translate game state into plain inputs, so the
 // rules stay testable in tools/test_shadowform_heal_policy.cpp.
@@ -43,9 +43,10 @@ namespace ai
     }
 
     // Open when not in Shadowform; in Shadowform open iff the probe is not
-    // Blocked and no blocker holds (silenced, own GCD running, wand swing
-    // running). Range and line of sight are not blockers: the heal actions
-    // walk into range ("reach party member to heal"), just as they do today.
+    // Blocked and no blocker holds (silenced, own GCD running). Range and
+    // line of sight are not blockers: the heal actions walk into range
+    // ("reach party member to heal"), just as they do today. ForeverCore wand
+    // shots place no GCD and any heal cast interrupts the wand by itself.
     inline bool ShadowformHealGateOpen(bool inShadowform, FormHealProbe probe, bool blocked)
     {
         if (!inShadowform)
