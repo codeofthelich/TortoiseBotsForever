@@ -109,7 +109,7 @@ The idle formation bots take around the party leader.
 - `arrow`: an arrowhead behind the leader's facing.
 - `queue`: a single-file column.
 
-Each bot keeps this formation while it follows; a dungeon or raid can override it with `RaidFollowWedge`.
+Each bot keeps this formation while it follows; a dungeon or raid can override it with `RaidFollowWedge`. A bot walks back to its slot when the leader moves 0.5 yd or more, or turns past about 45 degrees and the slot leaves the 1 yd settle band; smaller turns in place do not move the slot. "Update follow", the formation station, the pack hold and the stall rescue share one 5 yd dead zone.
 
 </details>
 
