@@ -11,6 +11,7 @@
 #include "playerbot/CharmYieldPolicy.h"
 #include "playerbot/strategy/actions/EnemyAreaSpell.h"
 #include "playerbot/ReactionCastGuardPolicy.h"
+#include "playerbot/policy/combat/AutoCcPolicy.h"
 #include "playerbot/policy/combat/MealSleepPolicy.h"
 #include "playerbot/policy/combat/MealGatePolicy.h"
 #include "playerbot/policy/dungeon/ReturnHoldPolicy.h"
@@ -4698,18 +4699,27 @@ void PlayerbotAI::ReInitCurrentEngine()
 
 void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
 {
+    std::string normalized;
+    std::string const* editPtr = &names;
+    if (names.find("auto cc") != std::string::npos)
+    {
+        normalized = ai::autocc::NormalizeAutoCcStrategyEdit(names,
+            HasStrategy("auto cc", BotState::BOT_STATE_COMBAT));
+        editPtr = &normalized;
+    }
+    std::string const& edit = *editPtr;
     // The wait window is the hold's own guard, so it must not outlive it:
     // whichever path drops "wait for attack" - a bot's own release, a party
     // release, or a player's ".bot co -wait for attack" - frees the anchor hold
     // with it. One rule here beats repeating the release at every caller; a
     // hold left without its guard would keep the bot on stay for good.
-    if (names.find("-wait for attack") != std::string::npos)
+    if (edit.find("-wait for attack") != std::string::npos)
         ReleasePullHold();
 
     // A movement mode set through a strategy command (`co +stay`, `nc +follow`, the chat form and the `.tb order` one
     // alike) is the player's own hold, or its release: the run ceases to own the bot's stay, so a fight never lifts it as
     // the run's (#846).
-    bool const namesMovementMode = ai::StrategyListNamesMovementMode(names);
+    bool const namesMovementMode = ai::StrategyListNamesMovementMode(edit);
     if (namesMovementMode)
     {
         runHoldActive_ = false;
@@ -4739,7 +4749,7 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
             Engine* engine = engines[i];
             if (engine)
             {
-                engine->ChangeStrategy(names);
+                engine->ChangeStrategy(edit);
             }
         }
     }
@@ -4748,13 +4758,13 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
         Engine* engine = engines[(uint8)type];
         if (engine)
         {
-            engine->ChangeStrategy(names);
+            engine->ChangeStrategy(edit);
         }
     }
 
 
     // "+", "-" and the "~" toggle alike: read back what the engines hold now.
-    if (names.find("wait for attack") != std::string::npos)
+    if (edit.find("wait for attack") != std::string::npos)
         SyncPullWindow(type);
 }
 

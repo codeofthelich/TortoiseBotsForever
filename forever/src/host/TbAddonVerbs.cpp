@@ -12,7 +12,10 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "host/TbAddonChannel.h"
+#include "host/TbAutogear.h"
+#include "host/TbHostDowntime.h"
 #include "host/player/TbPlayerCmd.h"
+#include "host/player/TbUpkeep.h"
 
 #include <string>
 #include <string_view>
@@ -112,8 +115,13 @@ void RegisterAddonVerbsPassthrough()
     addon::RegisterVerb("learn", &HandleLearn);
     // The Armory tab lights once this server answers its verb (host/TbArmory.cpp).
     addon::AdvertiseCap("armory");
-    // The Camp chore `.bot downtime` (host/player/TbPlayerOps.cpp -> host/TbHostDowntime.h).
-    addon::AdvertiseCap("downtime");
+    // Direct per-bot focus mark (`focus` verb + TBM:BOTSTATE focus= field).
+    addon::AdvertiseCap("focus-mark");
+}
+
+void AppendDynamicVerbCaps(std::vector<std::string>& caps)
+{
+    AppendFeatureCaps(caps, tbhost::downtime::Enabled(), autogear::IsEnabled(), upkeep::IsEnabled());
 }
 
 } // namespace addonverbs
@@ -126,6 +134,7 @@ namespace TortoiseBots
 namespace addonverbs
 {
 void RegisterAddonVerbsPassthrough() { }
+void AppendDynamicVerbCaps(std::vector<std::string>& /*caps*/) { }
 } // namespace addonverbs
 } // namespace TortoiseBots
 

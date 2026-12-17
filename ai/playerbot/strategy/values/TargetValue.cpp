@@ -311,6 +311,33 @@ bool FindNonCcTargetStrategy::IsCrowdControlled(PlayerbotAI* ai, Unit* unit)
         sServerFacade.IsFeared(unit) || ai->HasAura("banish", unit);
 }
 
+bool FindNonCcTargetStrategy::IsCrowdControlledForDamage(PlayerbotAI* ai, Unit* unit)
+{
+    if (!ai || !unit)
+        return false;
+    Player* bot = ai->GetBot();
+    if (!bot || PossibleAttackTargetsValue::HasIgnoreCCRti(unit, bot))
+        return false;
+    return PossibleAttackTargetsValue::HasBreakableCC(unit, bot) ||
+        PossibleAttackTargetsValue::HasUnBreakableCC(unit, bot) ||
+        ai->HasAura("banish", unit);
+}
+
+bool FindNonCcTargetStrategy::SkipsCrowdControlledTarget(PlayerbotAI* ai, Unit* unit)
+{
+    if (!IsCrowdControlledForDamage(ai, unit))
+        return false;
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible attack targets")->Get())
+    {
+        Unit* other = ai->GetUnit(guid);
+        if (!other || other == unit || !other->IsAlive())
+            continue;
+        if (!IsCrowdControlledForDamage(ai, other))
+            return true;
+    }
+    return false;
+}
+
 bool FindNonCcTargetStrategy::IsCcSpell(SpellInfo const* info)
 {
     if (!info)
