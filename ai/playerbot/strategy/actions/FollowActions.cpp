@@ -13,6 +13,7 @@
 #include "playerbot/JumpPolicy.h"
 #include "playerbot/CastKeepsRunningPolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
+#include "playerbot/policy/combat/LeaderFightJoinPolicy.h"
 #include "playerbot/DungeonFollowStallPolicy.h"
 #include "playerbot/policy/travel/MountFollowPolicy.h"
 #include "Map.h"
@@ -254,6 +255,9 @@ bool FollowAction::ArmFarDungeonFollowRescue(Unit* followTarget)
 
 bool FollowAction::isUseful()
 {
+    // A stay order always wins: the follow must never walk a staying bot away.
+    if (ai->HasStrategy("stay", ai->GetState()))
+        return false;
     // A follow step breaks the Mining / Herb Gathering cast, and even a no-op
     // Follow() stops the cast before checking whether the bot needs to move.
     // Station-keeping ("update follow") fired every idle tick beside a node
@@ -602,9 +606,12 @@ bool FollowAction::UseHoldBeforePacks(Unit* followTarget)
         bot->IsInWorld() && !bot->IsBeingTeleported() && !bot->IsInFlight() && !bot->GetTransport() &&
         !followTarget->GetTransport();
 
-    // On beyond 30 yd, kept on until the leader is within 25 yd.
+    // On beyond 30 yd, kept on until the leader is within 25 yd. A stay or
+    // passive order closes it: the player's order wins over joining the fight.
+    bool const orderAllows = ai::LeaderFightJoinAllowed(
+        ai->HasStrategy("stay", ai->GetState()), ai->HasStrategy("passive", ai->GetState()));
     open = open && UseDungeonFollowHold(true, bot->GetMap()->IsDungeon(), bot->IsInCombat(),
-        followTarget->IsInCombat(), bot->GetDistance(followTarget), holdGateOpen);
+        followTarget->IsInCombat(), bot->GetDistance(followTarget), holdGateOpen, orderAllows);
 
     holdGateOpen = open;
     if (!open)
@@ -656,6 +663,14 @@ bool FollowAction::FollowHoldingBeforePacks(Unit* followTarget, bool& moved)
     {
         holdStanding = false;
         holdToldPack = ObjectGuid();
+        // While the leader fights, a walk that could not launch and holds no
+        // pack hands the tick back to the ordinary follow/combat movement.
+        if (!ai::DungeonFollowHoldOwnsTick(followTarget->IsInCombat(), moved))
+        {
+            holdFollowActive = false;
+            SetDuration(sPlayerbotAIConfig.reactDelay);
+            return false;
+        }
         // Re-check the route at least once a second: a pack that only comes into
         // sight mid-walk must still stop the bot before it is in aggro range.
         if (!moved || GetDuration() > kDungeonFollowHoldRecheckMs)
