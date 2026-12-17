@@ -753,6 +753,7 @@ namespace ai
             if (bot->IsSitState() && ai->HasSeatedMeal(true))
             {
                 SetDuration(SitFor());
+                ai->NoteMealSleep(uint32(SitFor()));
                 SET_AI_VALUE(bool, "drink unfinished", true);
                 return true;
             }
@@ -771,6 +772,7 @@ namespace ai
                     if (ai->AddAura(bot, 24355))
                         tbhost::behaviour::NoteCheatMeal(counted, tbhost::behaviour::IDrink);
                     SetDuration(SitFor());
+                    ai->NoteMealSleep(uint32(SitFor()));
                     SET_AI_VALUE(bool, "drink unfinished", true);
                     return true;
                 }
@@ -801,9 +803,17 @@ namespace ai
 
                 ai->Unmount();
 
-                if (ai->CastSpell(24355, bot))
-                    tbhost::behaviour::NoteCheatMeal(counted, tbhost::behaviour::IDrink);
+                // A refused meal cast falls back on the aura itself (as the second meal below does); with neither
+                // the bot must not sit out a meal it never started.
+                if (!ai->CastSpell(24355, bot) && !ai->AddAura(bot, 24355))
+                {
+                    bot->SetStandState(UNIT_STAND_STATE_STAND);
+                    SetDuration(sPlayerbotAIConfig.globalCoolDown);
+                    return false;
+                }
+                tbhost::behaviour::NoteCheatMeal(counted, tbhost::behaviour::IDrink);
                 SetDuration(drinkDuration);
+                ai->NoteMealSleep(uint32(drinkDuration));
                 bot->GetSpellHistory()->ResetCooldown(pSpellInfo->Id);
                 SET_AI_VALUE(bool, "drink unfinished", true);
 
@@ -834,7 +844,19 @@ namespace ai
 
         bool isUseful() override
         {
-            return UseAction::isUseful() && AI_VALUE(bool, "should drink") && !GroupIsFighting(ai);
+            if (!UseAction::isUseful() || !AI_VALUE(bool, "should drink") || GroupIsFighting(ai))
+                return false;
+
+            // The last ration is consumed when the meal starts: while the
+            // seated aura is active, keep refreshing the duration even with
+            // empty bags.
+            if (bot->IsSitState() && ai->HasSeatedMeal(true))
+                return true;
+
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
+                return false;
+            return true;
         }
 
         bool isPossible() override
@@ -865,6 +887,7 @@ namespace ai
             if (bot->IsSitState() && ai->HasSeatedMeal(false))
             {
                 SetDuration(SitFor());
+                ai->NoteMealSleep(uint32(SitFor()));
                 return true;
             }
 
@@ -880,6 +903,7 @@ namespace ai
                     if (ai->AddAura(bot, 24005))
                         tbhost::behaviour::NoteCheatMeal(counted, tbhost::behaviour::IFood);
                     SetDuration(SitFor());
+                    ai->NoteMealSleep(uint32(SitFor()));
                     return true;
                 }
 
@@ -909,9 +933,17 @@ namespace ai
 
                 ai->Unmount();
 
-                if (ai->CastSpell(24005, bot))
-                    tbhost::behaviour::NoteCheatMeal(counted, tbhost::behaviour::IFood);
+                // A refused meal cast falls back on the aura itself (as the second meal below does); with neither
+                // the bot must not sit out a meal it never started.
+                if (!ai->CastSpell(24005, bot) && !ai->AddAura(bot, 24005))
+                {
+                    bot->SetStandState(UNIT_STAND_STATE_STAND);
+                    SetDuration(sPlayerbotAIConfig.globalCoolDown);
+                    return false;
+                }
+                tbhost::behaviour::NoteCheatMeal(counted, tbhost::behaviour::IFood);
                 SetDuration(eatDuration);
+                ai->NoteMealSleep(uint32(eatDuration));
                 bot->GetSpellHistory()->ResetCooldown(pSpellInfo->Id);
 
                 // Eat and drink at the same time
@@ -948,6 +980,16 @@ namespace ai
             // not touched.
             if (AI_VALUE2(uint8, "health", "self target") >= sPlayerbotAIConfig.mediumHealth &&
                 ai->HasStrategy("cc", BotState::BOT_STATE_COMBAT) && AI_VALUE(Unit*, "rti cc target"))
+                return false;
+
+            // The last ration is consumed when the meal starts: while the
+            // seated aura is active, keep refreshing the duration even with
+            // empty bags.
+            if (bot->IsSitState() && ai->HasSeatedMeal(false))
+                return true;
+
+            if (!ai->HasCheat(BotCheatMask::item) &&
+                AI_VALUE2(std::list<Item*>, "inventory items", name).empty())
                 return false;
 
             return true;

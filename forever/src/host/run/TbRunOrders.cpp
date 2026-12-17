@@ -3,6 +3,7 @@
 // ONE path for every order the run leader emits: parse (TbRunOrdersPure.h) -> read the party -> judge with the facts of the core -> pre-flight every bot's
 // queue (h3::PreflightOrder, TbOrders.cpp) -> queue (h3::QueueOrder) -> answer. Nothing is queued unless the whole order passed, so a refusal changes no bot.
 #include "host/TbCoreGlue.h"
+#include "host/TbPerfGuard.h"
 #include "host/run/TbRunOrders.h"
 #include "host/run/TbRunLiquid.h"
 
@@ -325,9 +326,15 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         // itself would find the route (a run's first point in a cave pool 200 yd from the entrance paused at "unreachable").
         WorldPosition const startPos(mover->GetMapId(), ox, oy, oz);
         WorldPosition const goalPos(mover->GetMapId(), point.x, point.y, point.z);
-        startPos.loadMapAndVMaps(goalPos, mover->GetInstanceId());
+        {
+            perfguard::ScopedWork perfLoadTiles("pass", "run", "load-tiles");
+            startPos.loadMapAndVMaps(goalPos, mover->GetInstanceId());
+        }
         PathGenerator path(mover);
-        PathCalculateCompat(path, G3D::Vector3(ox, oy, oz), G3D::Vector3(point.x, point.y, point.z), false);
+        {
+            perfguard::ScopedWork perfCalcPath("pass", "run", "calc-path");
+            PathCalculateCompat(path, G3D::Vector3(ox, oy, oz), G3D::Vector3(point.x, point.y, point.z), false);
+        }
         check.facts.pathType = PathTypeCompat(path);
         G3D::Vector3 const end = PathActualEndCompat(path);
         check.facts.endOffset = std::sqrt((end.x - point.x) * (end.x - point.x) + (end.y - point.y) * (end.y - point.y) + (end.z - point.z) * (end.z - point.z));
@@ -828,10 +835,12 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     Batch batch(ctx.fromRun);
     batch.Add(lead, "come", true, true);
     batch.Back().losSerial = ctx.losSerial;   // a sight-pull move: its hold is matched by this number, not by its point
+    batch.Back().standReturnToken = ctx.standReturnToken;
     batch.Back().x = check.point.x;
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = lead->GetMapId();
+    batch.Back().stayRangeYd = ctx.fromRun ? p.stayRangeYd : 0.0f; // the run's own fight-back stand return's tighter arrival (DungeonRun::WithStayRange)
     // The stragglers this move will hold: every check - the binding, the route, and each hold's own pre-flight - runs before any hold is applied, so a
     // move refused over a later participant leaves no hold (and no replaced movement) to roll back in a fight. The guard covers the one failure the
     // apply itself can still have - a hold the engines would not take - and its release gives the movement back at once (SightHoldExit::RefusedMove).
@@ -872,6 +881,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             }
             batch.Add(bot, "follow", false, false);
             batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
+            batch.Back().standReturnToken = ctx.standReturnToken;
         }
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
@@ -989,6 +999,19 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = bot->GetMapId();
+    batch.Back().stayRangeYd = ctx.fromRun ? p.stayRangeYd : 0.0f; // the run's own fight-back retreat and tank walk's tighter arrival (DungeonRun::WithStayRange)
+    // kPlanFlagStandPullFightBack: the member retreat keeps its target and combat state in the fight (the placement's
+    // combat-time behaviour: no Reset), with combat `stay` kept so its return trigger executes the walk mid-fight.
+    bool const retreat = bot != party.lead && ctx.runRec &&
+        DungeonRun::StandFightBackRetreatWalk(ctx.runRec->run, wanted.x, wanted.y, wanted.z);
+    batch.Back().placed = retreat;
+    batch.Back().keepCombatStay = retreat;
+    if (retreat)
+    {
+        batch.Back().retreatRunId = ctx.runRec->runId;
+        batch.Back().retreatStep = ctx.runRec->run.step;
+        batch.Back().retreatGen = DungeonRun::StandFightBackRetreatToken(ctx.runRec->run);
+    }
     // #1016: the stand hold's walk of the tank back to its stand carries the hold's token (the host drops it when the hold is gone by the time it
     // runs) and keeps the tank's pull handoff across its reset.
     if (ctx.runRec && !ctx.runRec->run.standHoldSentWalk.empty() && order == ctx.runRec->run.standHoldSentWalk)
@@ -1531,6 +1554,9 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         walk.z = party.lead->GetPositionZ();
         return DoWalk(ctx, party, walk, order, nowMs);
     }
+    if (p.verb == od::Verb::Open || p.verb == od::Verb::Loot || p.verb == od::Verb::Use || p.verb == od::Verb::LootMethod ||
+        p.verb == od::Verb::Gossip || p.verb == od::Verb::Buy || p.verb == od::Verb::Quest)
+        p.task.sourceOrder = order;
     switch (p.verb)
     {
         case od::Verb::Move:
@@ -1574,6 +1600,10 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         case od::Verb::Gossip:
             return ctx.runRec ? tasks::BeginGossip(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
                               : Refuse("unsupported", "The order `gossip` is not carried out by `.tb cmd` (the run's own gossip steps are).");
+        case od::Verb::Buy:
+        case od::Verb::Quest:
+            return ctx.runRec ? tasks::Begin(*ctx.runRec, party.lead, party.bots, p.task, nowMs)
+                              : Refuse("unsupported", "The order `" + p.word + "` is not carried out by `.tb cmd` (the run's own quest steps are).");
         case od::Verb::Ritual:
             return ctx.runRec ? tasks::BeginRitual(*ctx.runRec, party.lead, party.bots, p.ritual, nowMs)
                               : Refuse("unsupported", "ritual is a run-owned group task.");
@@ -1595,6 +1625,7 @@ OrderAnswer Issue(Party const& party, std::string const& order, uint32 nowMs, bo
 
 OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather, uint32 losSerial)
 {
+    perfguard::ScopedWork perfIssue("pass", "run", "issue");
     Party party;
     party.leader = rec.leader;
     party.owner = rec.leader;
@@ -1610,6 +1641,7 @@ OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gath
     party.runRec = &rec;
     party.fromRun = true;
     party.losSerial = losSerial;
+    party.standReturnToken = DungeonRun::IsStandReturnOrder(rec.run, order) ? DungeonRun::StandReturnMoveToken(rec.run) : 0;
     party.persistentIcons = false;
     party.resolveTarget = [leader = rec.leader](uint64 handle, std::string const&, ObjectGuid& out) { return ResolveHandle(leader, handle, out); };
     return Issue(party, order, nowMs, gather);

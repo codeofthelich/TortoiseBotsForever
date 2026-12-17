@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,8 @@ enum class Verb : uint8_t
     LootMethod,     // S9 (O9): lootmethod <ffa|group|rr|master|nbg> [threshold]
     Use,            // S9 (O9): use <item> <bot>: parsed, refused `unsupported` by the executor (the item-use path is not ported)
     Gossip,         // WC: gossip <npc entry> <bot> <option>: the plan's own gossip step (TbRunTasks, GossipOrder)
+    Buy,            // quest step: buy <vendor entry> <bot> <item> <count>: the run's own quest row buys its turn-in items
+    Quest,          // quest step: quest <npc entry> <bot> <questId>: accept and turn in the run's own quest row
     Rescue,         // rescue from <x> <y> <z> to <x> <y> <z>: the stranded lead bot's own teleport (the run's, never a `cmd`)
     Bring,          // bring <bot>: the run's own teleport of one member to the lead bot (the route return, never a `cmd`)
     Ritual,         // ritual <object> <bot1> <bot2> ... (run-owned aggregate task)
@@ -59,6 +62,7 @@ struct Parsed
     float fromX = 0, fromY = 0, fromZ = 0;  // rescue: where the lead bot was read stranded
     bool skip = false;          // rescue ... skip: the approach cap's teleport (its landing is judged by the executor)
     bool direct = false;        // move ... direct
+    float stayRangeYd = 0.0f;   // move, walk: the order's `range <yd>` (DungeonRun::WithStayRange): a tighter stay range than the follow range; 0 = none
     std::string bot;            // walk, attack, summon
     uint64_t handle = 0;        // pull, pullback, attack, focus: the handle of ReadFacts' unit guid (0 when a 32-hex guid)
     std::string targetToken;    // pull, pullback, attack, focus: the raw target token (handle or 32-hex guid)
@@ -162,14 +166,29 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         }
         return false;
     };
+    // `range <yd>` closes a move or a walk order (DungeonRun::WithStayRange): the run's own tighter stay range. A range of 0 or less, or one
+    // on a `direct` move (a straight line takes none), is no order the run sends.
+    float stayRangeYd = 0.0f;
+    std::vector<std::string> plain = args;
+    if (plain.size() >= 2 && plain[plain.size() - 2] == "range" && (verb == "move" || verb == "walk"))
+    {
+        char* end = nullptr;
+        float const yd = std::strtof(plain.back().c_str(), &end);
+        if (!end || *end != '\0' || !(yd > 0.0f) || !(yd < 100.0f))
+            return invalid(verb == "move" ? "move <x> <y> <z> [direct|range <yd>] (map coordinates on the lead bot's map)"
+                                          : "walk <bot> <x> <y> <z> [range <yd>]");
+        stayRangeYd = yd;
+        plain.resize(plain.size() - 2);
+    }
     if (verb == "move")
     {
         RemoteCommander::MoveOrder request;
         std::string rest;
-        for (size_t i = 0; i < args.size(); ++i)
-            rest += (i ? " " : "") + args[i];
-        if (!RemoteCommander::ParseMoveOrder(rest, request))
-            return invalid("move <x> <y> <z> [direct] (map coordinates on the lead bot's map)");
+        for (size_t i = 0; i < plain.size(); ++i)
+            rest += (i ? " " : "") + plain[i];
+        if (!RemoteCommander::ParseMoveOrder(rest, request) || (request.direct && stayRangeYd > 0.0f))
+            return invalid("move <x> <y> <z> [direct|range <yd>] (map coordinates on the lead bot's map)");
+        out.stayRangeYd = stayRangeYd;
         out.verb = Verb::Move;
         out.x = request.point.x;
         out.y = request.point.y;
@@ -180,13 +199,14 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
     if (verb == "walk")
     {
         std::string rest;
-        for (size_t i = 1; i < args.size(); ++i)
-            rest += (i > 1 ? " " : "") + args[i];
+        for (size_t i = 1; i < plain.size(); ++i)
+            rest += (i > 1 ? " " : "") + plain[i];
         RemoteCommander::MovePoint point;
-        if (args.size() != 4 || !RemoteCommander::ParseMovePoint(rest, point))
-            return invalid("walk <bot> <x> <y> <z>");
+        if (plain.size() != 4 || !RemoteCommander::ParseMovePoint(rest, point))
+            return invalid("walk <bot> <x> <y> <z> [range <yd>]");
+        out.stayRangeYd = stayRangeYd;
         out.verb = Verb::Walk;
-        out.bot = args[0];
+        out.bot = plain[0];
         out.x = point.x;
         out.y = point.y;
         out.z = point.z;
@@ -344,13 +364,14 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             out.family = DungeonRun::CcFamilyTokenNorm(args[3]);
         return true;
     }
-    // S9 (O9): the four task verbs have a grammar and an executor (TbRunTasks); `use` is parsed and then refused by the executor with its own reason.
-    if (verb == "loot" || verb == "open" || verb == "lootmethod" || verb == "use" || verb == "gossip")
+    // S9 (O9): the task verbs have a grammar and an executor (TbRunTasks); `use` is parsed and then refused by the executor with its own reason.
+    // `buy` and `quest` are the run's own quest step's orders and are refused for a `.tb cmd` by the executor.
+    if (verb == "loot" || verb == "open" || verb == "lootmethod" || verb == "use" || verb == "gossip" || verb == "buy" || verb == "quest")
     {
         if (!tasks::ParseTaskOrder(verb, args, out.task, code, message))
             return false;
         out.verb = verb == "loot" ? Verb::Loot : verb == "open" ? Verb::Open : verb == "lootmethod" ? Verb::LootMethod
-                 : verb == "gossip" ? Verb::Gossip : Verb::Use;
+                 : verb == "gossip" ? Verb::Gossip : verb == "buy" ? Verb::Buy : verb == "quest" ? Verb::Quest : Verb::Use;
         out.bot = out.task.bot;
         return true;
     }

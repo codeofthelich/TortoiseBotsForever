@@ -447,9 +447,9 @@ def check_named_use(src):
     assert "bool HoldNamed(" in header and "bool HasRoomForUser(" in header and "bool ReleaseForOrder(" in header
     assert "hold.named = true;" in service or "second.named = true;" in service
     orders = strip_comments(src["orders"])
-    assert "tbhost::ritualfill::ReleaseForOrder(bot)" in orders, "`.bot follow|stay|attack` ends the bot's hold"
-    queued_at = orders.find("if (queued && (spec.verb == \"follow\"")
-    assert 0 < queued_at, "the .bot release needs a queued order"
+    assert "tbhost::ritualfill::ReleaseForOrder(bot)" in orders, "an accepted player order ends the bot's hold"
+    queued_at = orders.find("if (queued && !spec.fromRun && !spec.placeMaintenance && ai::OrderWakesBot(spec.verb))")
+    assert 0 < queued_at, "the .bot release needs a queued player order"
 
 
 def check_default_off(src):

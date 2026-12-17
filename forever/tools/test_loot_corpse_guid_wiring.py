@@ -177,7 +177,7 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("LootCorpseRejected(r, s, f.taskText, !LootCorpseGoneText(f.taskText))", task)
         self.assertLess(task.index("LootCorpseUnusableText(f.taskText)"), task.index("GoneIsDone(&s, f.taskText)"),
             "the plan point is searched before gone-is-done counts the row")
-        refused_fn = function_body(POLICY, r"inline void OrderRefused\(")
+        refused_fn = function_body(POLICY, r"TB_RUN_FN void OrderRefused\(")
         self.assertIn("r.lootOrderCorpseGuid && LootCorpseUnusableText(answer)", refused_fn, "a refused guid is read too")
         self.assertIn("LootCorpseRejected(r, *s, answer, !LootCorpseGoneText(answer))", refused_fn)
 
@@ -236,6 +236,11 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("QueryPath(_c, member, sx, sy, sz)", body, "each member's own path, toward its stand point")
         self.assertIn("c.unreachableFor.push_back", body)
         self.assertNotIn("GetRespawnTime", body, "no despawn estimate excludes a corpse")
+
+    def test_the_host_resolves_own_fight_units_on_the_first_quiet_tick(self):
+        read_facts = function_body(FACTS_GLUE, r"bool ReadFacts\(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport\* report\)")
+        self.assertIn("ReadOwnFightUnits(c, f.ownFightUnits)", read_facts)
+        self.assertIn("c.rec->run.fighting", read_facts)
 
     def test_the_glue_finds_the_spawn_nearest_the_rows_point(self):
         body = function_body(FACTS_GLUE, r"uint32 LootSpawnOfStep\(Ctx& c, ai::PlanStep const& step\)")

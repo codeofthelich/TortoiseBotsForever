@@ -17,6 +17,7 @@
 #include "playerbot/RaidTankHealing.h"
 #include "playerbot/GroupBuffPolicy.h"
 #include "playerbot/policy/item/MissingReagentPolicy.h"
+#include "playerbot/policy/item/ConjureYieldPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/WandPolicy.h"
@@ -268,7 +269,9 @@ bool CastSpellAction::Execute(Event& event)
     uint32 spellDuration = sPlayerbotAIConfig.globalCoolDown;
     if (spellName == "conjure food" || spellName == "conjure water")
     {
-        uint32 castId = 0;
+        // The rank is picked by what one cast makes for this bot's level, not by the highest id: the newest rank
+        // makes 2 items on the level it is learned (ConjureYieldPolicy.h).
+        std::vector<ai::ConjureCandidate> candidates;
         for (PlayerSpellMap::iterator itr = bot->GetSpellMap().begin(); itr != bot->GetSpellMap().end(); ++itr)
         {
             uint32 spellId = itr->first;
@@ -295,10 +298,11 @@ bool CastSpellAction::Execute(Event& event)
             if (bot->CanUseItem(proto) != EQUIP_ERR_OK)
                 continue;
 
-            if (pSpellInfo->Id > castId)
-                castId = pSpellInfo->Id;
+            candidates.push_back({ pSpellInfo->Id,
+                ai::ConjureItemsPerCast(effects[0].CalcValueAsInt(bot), proto->GetMaxStackSize()) });
         }
 
+        uint32 const castId = ai::PickConjureSpell(candidates.data(), uint32(candidates.size()));
         executed = ai->CastSpell(castId, bot, nullptr, false, &spellDuration);
     }
     else
@@ -734,10 +738,11 @@ namespace
                 GetBossTactics().RequiredAura(ai->GetBot()->GetMapId(), target->GetEntry())))
             return false;
         CcGuard ccGuard(ai);
-        bool const ccMarkOrControlled = sPlayerbotAIConfig.dungeonRunAutoCc &&
-            (ccGuard.IsCcMarkedUnit(target) || ccGuard.IsCrowdControlledUnit(target));
-        return CcDotCastAllowed(true, sPlayerbotAIConfig.dungeonRunAutoCc, ccGuard.IsHeldCcMark(target),
-            ccMarkOrControlled);
+        bool const autoCcRule = sPlayerbotAIConfig.dungeonRunAutoCc ||
+            ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT);
+        bool const ccMarkOrControlled = ccGuard.IsCcMarkedUnit(target) ||
+            FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target);
+        return CcDotCastAllowed(true, autoCcRule, ccGuard.IsHeldCcMark(target), ccMarkOrControlled);
     }
 }
 
@@ -1281,15 +1286,22 @@ bool CastShootAction::Execute(Event& event)
     UpdateWeaponInfo();
     if (rangedWeapon && !needsAmmo)
     {
-        // Prevent calling the shoot spell when already active
+        // Prevent calling the shoot spell when already active on the same target; cancel a mismatched repeat.
         Spell* autoRepeatSpell = ai->GetBot()->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
-        if (autoRepeatSpell && autoRepeatSpell->m_spellInfo->Id == GetSpellID())
+        Unit* const target = GetTarget();
+        if (autoRepeatSpell && autoRepeatSpell->m_spellInfo && autoRepeatSpell->m_spellInfo->Id == GetSpellID() &&
+            (!target || autoRepeatSpell->m_targets.GetUnitTargetGUID() == target->GetGUID()))
         {
             succeeded = true;
         }
-        else if (CastSpellAction::Execute(event))
+        else
         {
-            succeeded = true;
+            if (autoRepeatSpell)
+                bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
+            if (CastSpellAction::Execute(event))
+            {
+                succeeded = true;
+            }
         }
 
         if (succeeded)

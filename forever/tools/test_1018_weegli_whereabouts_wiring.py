@@ -34,8 +34,11 @@ def function_body(source, signature_regex):
 class WeegliWhereaboutsWiring(unittest.TestCase):
     def test_refusal_appends_the_whereabouts(self):
         body = function_body(TASKS, r"OrderAnswer BeginTask\(")
-        m = re.search(r"Refuse\(GossipOrder::kCodeNoNpc, \"No living NPC of entry \"[^;]*GossipNpcWhereabouts\(bot, order\.spec\.entry\)\);", body, re.S)
+        # A gossip's refusal appends the instance-script whereabouts; a quest step's buy/quest order (the same by-entry
+        # refusal) does not, so the call is guarded by isGossip.
+        m = re.search(r"Refuse\(GossipOrder::kCodeNoNpc, \"No living NPC of entry \"[^;]*GossipNpcWhereabouts\(bot, order\.spec\.entry\)", body, re.S)
         self.assertIsNotNone(m, "the by-entry no-npc refusal does not append GossipNpcWhereabouts")
+        self.assertIn("isGossip ? GossipNpcWhereabouts(bot, order.spec.entry)", body)
 
     def test_lookup_is_guarded_for_scripts_not_keyed_by_entry(self):
         body = function_body(TASKS, r"std::string GossipNpcWhereabouts\(Player\* bot, uint32 entry\)")

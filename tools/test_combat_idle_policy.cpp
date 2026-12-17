@@ -98,6 +98,25 @@ int main()
     CHECK(!StaleCombatFlagDropDue(true, true, true, true, 3600));
     std::cout << "  [PASS] only an idle out-of-combat flag drops\n";
 
+    // Unfightable holders (the hidden intro Arugal of Shadowfang Keep, 2026-12-14).
+    // args: creature, alive, hasVictim, hidden, immuneToPC, attackable, boss
+    CHECK(ai::UnfightableCombatHolder(true, true, false, true, true, false, false));    // hidden Arugal
+    CHECK(ai::UnfightableCombatHolder(true, true, false, true, false, true, true));     // hidden, even a boss
+    CHECK(ai::UnfightableCombatHolder(true, true, false, false, true, false, false));   // visible, immune to players
+    CHECK(!ai::UnfightableCombatHolder(true, true, false, false, true, false, true));   // visible boss in an immune phase
+    CHECK(!ai::UnfightableCombatHolder(true, true, true, true, true, false, false));    // it attacks someone
+    CHECK(!ai::UnfightableCombatHolder(true, true, false, false, false, true, false));  // an ordinary mob
+    CHECK(!ai::UnfightableCombatHolder(false, true, false, true, true, false, false));  // not a creature
+    CHECK(!ai::UnfightableCombatHolder(true, false, false, true, true, false, false));  // dead
+    CHECK(!ai::UnfightableCombatDropDue(0, true, true, false, 3600));
+    CHECK(!ai::UnfightableCombatDropDue(1, false, true, false, 3600));
+    CHECK(!ai::UnfightableCombatDropDue(1, true, true, true, 3600));
+    CHECK(!ai::UnfightableCombatDropDue(1, true, true, false, 4));
+    CHECK(ai::UnfightableCombatDropDue(1, true, true, false, 5));
+    CHECK(!ai::UnfightableCombatDropDue(2, true, false, false, 29));
+    CHECK(ai::UnfightableCombatDropDue(2, true, false, false, 30));
+    std::cout << "  [PASS] unfightable holders end combat (hidden 5 s, visible 30 s, bosses kept)\n";
+
     std::cout << "combat-idle policy: OK\n";
     return 0;
 }

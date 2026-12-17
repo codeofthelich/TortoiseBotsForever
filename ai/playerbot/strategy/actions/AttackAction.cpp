@@ -77,6 +77,20 @@ bool AttackAction::Execute(Event& event)
     Unit* target = GetTarget();
     if (target && target->IsInWorld() && target->GetMapId() == bot->GetMapId())
     {
+        // Leave a crowd-controlled target to the CC and take the next one.
+        // Player attack orders elsewhere call Attack() directly and keep the
+        // explicit target. If this bot is already swinging at it, stop the
+        // auto-attack and cast so the hold is not broken waiting for reselect.
+        if (FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target) &&
+            AI_VALUE(ObjectGuid, "explicit attack target") != target->GetGUID())
+        {
+            if (bot->GetVictim() == target)
+            {
+                bot->AttackStop();
+                ai->InterruptSpell(true, "cc_target");
+            }
+            return false;
+        }
         return Attack(requester, target);
     }
 
@@ -148,9 +162,31 @@ bool AttackMyTargetAction::Execute(Event& event)
 bool AttackRTITargetAction::Execute(Event& event)
 {
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
-    Unit* rtiTarget = AI_VALUE(Unit*, "rti target");
     context->GetValue<ObjectGuid>("explicit attack target")->Set(ObjectGuid());
 
+    // A player's attack order (the addon / `.bot attack`, TbOrders AttackThroughMark) carries the
+    // player's own target in the event. That unit IS the order: attack it directly. Read through the
+    // mark instead, the order died whenever the bot itself did not see the unit yet - "rti target"
+    // only accepts a marked unit inside SightDistance AND in the bot's line of sight - so behind a
+    // corner, a doorway or a pillar every order answered "I dont see my rti attack target" (live
+    // 2026-12-14, Shadowfang Keep: 27 of 27 attack orders to the priest, hunter and rogue refused).
+    // The bot walks to the unit through the combat reach chain like after "attack my target".
+    ObjectGuid const ordered = event.getSource() == "tb order" ? event.getObject() : ObjectGuid();
+    if (!ordered.IsEmpty())
+    {
+        Unit* unit = ai->GetUnit(ordered);
+        if (unit && unit->IsInWorld() && unit->GetMapId() == bot->GetMapId() &&
+            Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true))
+        {
+            CommitExplicitAttackTarget(ai, ordered);
+            return true;
+        }
+        if (!unit || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
+            ai->TellError(requester, "I can't reach that target");
+        return false;
+    }
+
+    Unit* rtiTarget = AI_VALUE(Unit*, "rti target");
     if (rtiTarget && rtiTarget->IsInWorld() && rtiTarget->GetMapId() == bot->GetMapId())
     {
         // Same explicit-order ceiling as "attack my target": the mark is the player's
@@ -198,8 +234,8 @@ bool AttackAction::CanPetAttack(PlayerbotAI* ai, Pet* pet, Unit* target)
         return false;
 
     // AiPlayerbot.DungeonRunCharmYield: the pet never takes the raid's charmed member either; the owner's own attack
-    // is refused on the same rule.
-    if (AttackersValue::CharmedAllyOffLimits(target, bot))
+    // is refused on the same rule. A damage-break charm (Possess 17244) is still no pet target, key on or off.
+    if (AttackersValue::CharmedAllyForbidsHarmful(target, bot))
         return false;
 
     // dmn-r10: under a stand pull's leash the pet stays at its owner in the window and goes only for a unit within the chase edge of the

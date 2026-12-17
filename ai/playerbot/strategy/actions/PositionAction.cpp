@@ -5,6 +5,7 @@
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "PositionAction.h"
+#include "playerbot/policy/move/FloorLevelPolicy.h"
 #include "BossTacticsActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/strategy/values/NearestGameObjects.h"
@@ -173,8 +174,18 @@ bool SetReturnPositionAction::Execute(Event& event)
         float dist = ai->GetRange("follow") * urand(0, 1000) / 1000.0f;
         float x = returnPos.x + cos(angle) * dist,
              y = returnPos.y + sin(angle) * dist,
-             z = bot->GetPositionZ();
-        bot->UpdateAllowedPositionZ(x, y, z);
+             z = returnPos.z;
+        bool const floorExempt = bot->IsFlying() || bot->IsInFlight() || bot->GetTransport() ||
+            bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING);
+        if (!floorExempt)
+        {
+            if (!WorldPosition::ResolveSameLevelFloorHeight(bot->GetMap(), x, y, returnPos.z, z))
+            {
+                bot->UpdateAllowedPositionZ(x, y, z);
+                if (!ai::FloorHeightOnSameLevel(returnPos.z, z))
+                    return false;
+            }
+        }
 
         if (!bot->IsWithinLOS(x, y, z, LINEOFSIGHT_ALL_CHECKS))
             return false;
@@ -289,7 +300,9 @@ bool ai::StayWalkDueNow(PlayerbotAI* ai, Player* bot, PositionEntry const& stayP
             for (auto const& effect : info->GetEffects())
                 if (effect.Effect == SPELL_EFFECT_OPEN_LOCK)
                     openingCast = true;
-    return TortoiseBots::StayWalkDue(backoff, TortoiseBots::StayPointReached(dx, dy, dz, ai->GetRange("follow")),
+    // The range an order that set this stay point asked for, when tighter than the follow range (the fight-back stand return).
+    return TortoiseBots::StayWalkDue(backoff,
+        TortoiseBots::StayPointReached(dx, dy, dz, TortoiseBots::StayRangeFor(backoff, ai->GetRange("follow"))),
         TortoiseBots::StayPointDistance(dx, dy, dz), moving, bot->IsInCombat(), bot->GetTransport() != nullptr, WorldTimer::getMSTime(),
         openingCast);
 }

@@ -292,5 +292,16 @@ inline Outcome Summarize(std::string_view verb, std::vector<std::string> const& 
     return out;
 }
 
+// Live-config capability tokens appended to TBM:CAPS at handshake time so disabled features never light addon controls.
+inline void AppendFeatureCaps(std::vector<std::string>& caps, bool downtimeEnabled, bool autogearEnabled, bool upkeepEnabled)
+{
+    if (downtimeEnabled)
+        caps.push_back("downtime");
+    if (autogearEnabled)
+        caps.push_back("autogear");
+    if (upkeepEnabled)
+        caps.push_back("upkeep");
+}
+
 } // namespace addonverbs
 } // namespace TortoiseBots

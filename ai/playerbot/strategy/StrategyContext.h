@@ -261,6 +261,7 @@ namespace ai
             creators["dps aoe"] = [](PlayerbotAI* ai) { return new DpsAoeStrategy(ai); };
             creators["tank assist"] = [](PlayerbotAI* ai) { return new TankAssistStrategy(ai); };
             creators["auto cc"] = [](PlayerbotAI* ai) { return new AutoCcStrategy(ai); };
+            creators["auto cc off"] = [](PlayerbotAI* ai) { return new AutoCcOffStrategy(ai); };
         }
     };
 

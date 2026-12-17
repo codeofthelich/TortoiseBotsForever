@@ -30,7 +30,7 @@ def block(source, marker, end_marker):
 class CombatDropsReachTheHost(unittest.TestCase):
     def test_the_tick_applies_the_policy_combat_drops(self):
         run = text("host/run/TbRun.cpp")
-        tick = block(run, "std::string const order = playerLed", "G8 (item 5)")
+        tick = block(run, "playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt)", "G8 (item 5)")
         self.assertIn("DungeonRun::Tick(run, facts, dt)", tick)
         self.assertIn("ApplyCombatDrops(rec, facts, nowMs);", tick)
         self.assertLess(tick.index("DungeonRun::Tick(run, facts, dt)"), tick.index("ApplyCombatDrops(rec, facts, nowMs);"))
@@ -39,7 +39,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
         # The outputs are this tick's: a driver that returns before the policy does not replay an older drop.
         self.assertIn("run.combatDrops.clear();", run)
         self.assertIn("run.heldCombatDue = false;", run)
-        self.assertLess(run.index("run.heldCombatDue = false;"), run.index("std::string const order = playerLed"))
+        self.assertLess(run.index("run.heldCombatDue = false;"), run.index("playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt)"))
 
     def test_the_drop_rechecks_the_read_and_stops_a_bot_only(self):
         run = text("host/run/TbRun.cpp")
@@ -63,7 +63,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
 
     def test_the_held_fight_bound_reaches_the_rest_gate(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
-        tick = block(policy, "inline std::string Tick(Run& r, const Facts& raw", "inline std::string TickBody(")
+        tick = block(policy, "TB_RUN_FN std::string Tick(Run& r, const Facts& raw", "inline std::string TickBody(")
         self.assertIn("HeldCombatDropTick(r, in, dt);", tick)
         self.assertIn("constexpr std::uint32_t kHeldCombatDropMs = 30000;", policy)
         self.assertIn("constexpr std::uint32_t kHpHeldMs = 30000;", policy)
@@ -71,7 +71,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
 
     def test_the_policy_lookup_carries_the_recheck(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
-        lookup = block(policy, "inline std::vector<std::string> DropCombatNames(", "// A creature guid as the traces print it")
+        lookup = block(policy, "TB_RUN_FN std::vector<std::string> DropCombatNames(", "// A creature guid as the traces print it")
         self.assertIn("HeldByUnattackable(*member, &f, &r)", lookup)
         self.assertIn("HeldByFarUnitsOnly(*member)", lookup)
         self.assertIn("WedgedDropRecheck(", lookup)

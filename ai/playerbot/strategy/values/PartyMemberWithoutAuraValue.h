@@ -7,6 +7,16 @@
 
 namespace ai
 {
+    // A party-wide buff (greater buff, prayer, group blessing) covers players only: its target search
+    // asks for this qualifier suffix so a pet is never picked. Single-target buff searches omit it and
+    // let PetRefusesBuff decide which pets the core refuses.
+    inline constexpr char const* kPartyBuffPlayersOnlySuffix = "-players";
+
+    inline std::string PartyMemberAuraQualifier(std::string const& auras, bool ignoreTanks, bool playersOnly = false)
+    {
+        return auras + "-" + (ignoreTanks ? "1" : "0") + (playersOnly ? kPartyBuffPlayersOnlySuffix : "");
+    }
+
     class FriendlyUnitWithoutAuraValue : public PartyMemberValue, public Qualified
     {
     public:

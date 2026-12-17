@@ -567,10 +567,17 @@ bool PlayerbotAI::CheckCanCastSpell(uint32 spellid, Unit* target, uint8 effectMa
     }
     // An opted-in Fankriss DPS casts no area, chain or swing-copy spell
     // while the boss is engaged.
-    if (ViscidusBlocksSpell(this, spellid, target) || FankrissBlocksAoe(this, spellid) || PatchwerkOpeningBlocksSpell(this, spellid, target))
+    if (ViscidusBlocksSpell(this, spellid, target) || FankrissBlocksAoe(this, spellid) ||
+        PatchwerkOpeningBlocksSpell(this, spellid, target))
     {
         if (checkResult)
             *checkResult = SPELL_FAILED_NOT_READY;
+        return false;
+    }
+    if (CharmedAllyBlocksSpell(this, spellid, target))
+    {
+        if (checkResult)
+            *checkResult = SPELL_FAILED_BAD_TARGETS;
         return false;
     }
 
@@ -950,6 +957,12 @@ bool PlayerbotAI::CanCastSpell(uint32 spellid, GameObject* goTarget, uint8 effec
             *checkResult = SPELL_FAILED_NOT_READY;
         return false;
     }
+    if (CharmedAllyBlocksSpell(this, spellid, nullptr))
+    {
+        if (checkResult)
+            *checkResult = SPELL_FAILED_BAD_TARGETS;
+        return false;
+    }
 
     if (!spellid)
     {
@@ -1074,6 +1087,12 @@ bool PlayerbotAI::CanCastSpell(uint32 spellid, float x, float y, float z, uint8 
     {
         if (checkResult)
             *checkResult = SPELL_FAILED_NOT_READY;
+        return false;
+    }
+    if (CharmedAllyBlocksAreaSpell(this, spellid, x, y, z))
+    {
+        if (checkResult)
+            *checkResult = SPELL_FAILED_BAD_TARGETS;
         return false;
     }
 
@@ -1214,7 +1233,8 @@ bool PlayerbotAI::CastSpell(std::string name, Unit* target, Item* itemTarget, bo
 
 bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool waitForSpell, uint32* outSpellDuration)
 {
-    if (ViscidusBlocksSpell(this, spellId, target) || FankrissBlocksAoe(this, spellId) || PatchwerkOpeningBlocksSpell(this, spellId, target))
+    if (ViscidusBlocksSpell(this, spellId, target) || FankrissBlocksAoe(this, spellId) ||
+        PatchwerkOpeningBlocksSpell(this, spellId, target) || CharmedAllyBlocksSpell(this, spellId, target))
         return false;
 
     if (!spellId)
@@ -1530,7 +1550,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
 
 bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarget, bool waitForSpell, uint32* outSpellDuration)
 {
-    if (FankrissBlocksAoe(this, spellId) || PatchwerkOpeningBlocksSpell(this, spellId, nullptr))
+    if (FankrissBlocksAoe(this, spellId) || PatchwerkOpeningBlocksSpell(this, spellId, nullptr) ||
+        CharmedAllyBlocksSpell(this, spellId, nullptr))
         return false;
 
     if (!spellId)
@@ -1684,7 +1705,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
 
 bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* itemTarget, bool waitForSpell, uint32* outSpellDuration)
 {
-    if (FankrissBlocksAoe(this, spellId) || PatchwerkOpeningBlocksSpell(this, spellId, nullptr))
+    if (FankrissBlocksAoe(this, spellId) || PatchwerkOpeningBlocksSpell(this, spellId, nullptr) ||
+        CharmedAllyBlocksAreaSpell(this, spellId, x, y, z))
         return false;
 
     if (!spellId)
@@ -1853,7 +1875,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
 
 bool PlayerbotAI::CastPetSpell(uint32 spellId, Unit* target)
 {
-    if (ViscidusBlocksSpell(this, spellId, target) || FankrissBlocksAoe(this, spellId) || PatchwerkOpeningBlocksSpell(this, spellId, target))
+    if (ViscidusBlocksSpell(this, spellId, target) || FankrissBlocksAoe(this, spellId) ||
+        PatchwerkOpeningBlocksSpell(this, spellId, target) || CharmedAllyBlocksSpell(this, spellId, target))
         return false;
 
     Pet* pet = bot->GetPet();

@@ -158,6 +158,23 @@ type Store struct {
 	// Replaced wholesale by SetGear on every sweep (it is DB truth, not
 	// session state), so it stays bounded by the pool that sweep saw.
 	gear map[uint32]model.BotGear
+	// races and genders are the character table's ids per GUID from the same
+	// slow sweep. The roster carries neither, so the 3D view reads them here
+	// to colour markers by faction and size/scale them by race and gender; a
+	// bot the sweep has not seen yet reads neutral.
+	races   map[uint32]uint8
+	genders map[uint32]uint8
+
+	// appearances is the module's BOT_APPEARANCE feed keyed by GUID: the
+	// race/gender/class and saved customization choices of characters whose
+	// look the module has reported (and re-reports every few minutes). Kept
+	// across roster publishes and cleared with the session, like the roster.
+	appearances map[uint32]model.CharacterAppearance
+	// appearanceItems is the equipped visual pieces per GUID from the armory's
+	// character sweep, replaced wholesale on every sweep (DB truth). The 3D
+	// view joins it with appearances; a piece a bot equips after the sweep
+	// appears on the next one.
+	appearanceItems map[uint32][]model.View3DItem
 
 	botStats map[uint32]botStatsRecord
 
@@ -190,19 +207,21 @@ func New(cfg Config, anomalies *ringbuf.RingBuffer) *Store {
 		anomalies = ringbuf.New(1000)
 	}
 	return &Store{
-		cfg:          cfg,
-		now:          time.Now,
-		bots:         make(map[uint32]*botEntry),
-		pending:      make(map[uint64]*pendingCycle),
-		anomalies:    anomalies,
-		issues:       newIssueTracker(cfg.IssueMinAge),
-		anomByType:   make(map[string]uint64),
-		anomByAction: make(map[string]map[string]uint64),
-		xpTracks:     make(map[uint32]*xpTrack),
-		activity:     make(map[uint32]*botActivityState),
-		gear:         make(map[uint32]model.BotGear),
-		botStats:     make(map[uint32]botStatsRecord),
-		dungeonMobs:  dungeonMobsState{runs: make(map[string]dungeonMobsEntry)},
+		cfg:             cfg,
+		now:             time.Now,
+		bots:            make(map[uint32]*botEntry),
+		pending:         make(map[uint64]*pendingCycle),
+		anomalies:       anomalies,
+		issues:          newIssueTracker(cfg.IssueMinAge),
+		anomByType:      make(map[string]uint64),
+		anomByAction:    make(map[string]map[string]uint64),
+		xpTracks:        make(map[uint32]*xpTrack),
+		activity:        make(map[uint32]*botActivityState),
+		gear:            make(map[uint32]model.BotGear),
+		appearances:     make(map[uint32]model.CharacterAppearance),
+		appearanceItems: make(map[uint32][]model.View3DItem),
+		botStats:        make(map[uint32]botStatsRecord),
+		dungeonMobs:     dungeonMobsState{runs: make(map[string]dungeonMobsEntry)},
 	}
 }
 
@@ -457,6 +476,64 @@ func (s *Store) SetGear(stats map[uint32]model.BotGear) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gear = stats
+}
+
+// SetCharacterLook replaces the character race and gender tables read by the
+// same slow sweep. The roster has neither, so the 3D view needs them to colour
+// a unit by faction and scale its marker; the maps are DB truth and replaced
+// wholesale, never merged.
+func (s *Store) SetCharacterLook(races, genders map[uint32]uint8) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.races = races
+	s.genders = genders
+}
+
+// ApplyAppearance merges the character looks a BOT_APPEARANCE datagram
+// carries. The datagram only holds characters whose look is new, changed or
+// due a refresh, so the map is merged rather than replaced; it is cleared with
+// the session, and a character the module stopped reporting keeps its last
+// look until then.
+func (s *Store) ApplyAppearance(session uint64, bots []model.CharacterAppearance) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A look from the previous game-server process would describe a character
+	// that no longer exists under that GUID. The module sends its heartbeat
+	// first in a cycle, so this only drops a datagram that arrived reordered.
+	if session != 0 && s.session != 0 && session != s.session {
+		return
+	}
+	if s.appearances == nil {
+		s.appearances = make(map[uint32]model.CharacterAppearance)
+	}
+	for _, app := range bots {
+		if app.GUID == 0 {
+			continue
+		}
+		s.appearances[app.GUID] = app
+	}
+}
+
+// SetAppearanceItems replaces the equipped visual pieces read by the armory
+// sweep. The maps are DB truth and replaced wholesale, never merged, so a bot
+// that lost an item does not keep drawing it.
+func (s *Store) SetAppearanceItems(items map[uint32][]model.View3DItem) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appearanceItems = items
+}
+
+// LiveGUIDs lists the GUIDs of the published roster: the characters an
+// appearance sweep has to cover. It reads the roster the dashboard already
+// holds, so the sweep adds no game-server work.
+func (s *Store) LiveGUIDs() []uint32 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]uint32, 0, len(s.bots))
+	for guid := range s.bots {
+		out = append(out, guid)
+	}
+	return out
 }
 
 // gearForLocked returns a copy of one bot's gear summary, or nil when the last
@@ -918,6 +995,7 @@ func (s *Store) beginSessionLocked(session uint64) {
 	s.issues.NoteSessionChange(s.now())
 	s.history = nil
 	s.dungeonSeen = make(map[string]time.Time)
+	s.appearances = make(map[uint32]model.CharacterAppearance)
 }
 
 // BackfillActivityFromDB merges authoritative lifetime quest completions,

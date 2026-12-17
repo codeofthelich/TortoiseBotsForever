@@ -350,7 +350,7 @@ def check_body_release(src):
 def check_before_tick_toggles(src):
     c = strip_comments(src)
     body = function_body(c, "void BeforeTick(Player* bot")
-    for key in ("no aoe", "auto cc", "no sap", "loot"):
+    for key in ("no aoe", "no sap", "loot"):
         if f'"{key}"' not in body:
             raise AssertionError(f"tactics::BeforeTick does not enforce `{key}`")
     if 'ChangeStrategy(wantNoAoe ? "+no aoe" : "-no aoe"' not in body:

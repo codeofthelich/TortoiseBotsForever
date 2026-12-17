@@ -20,7 +20,9 @@ the dash-runs collector already uses.
   keyed by the group they would overwrite each other's members and fight, and both dashboard cards would read the same window.
 * The **hooks** are the three of ForeverCore's `UnitScript` an aggregate needs (damage, heal outcome, death) and the `PlayerScript` cast hook,
   registered beside the module's other scripts. There is no enter-combat hook and no aura hook on this core: the sample's in-combat state starts
-  a fight, and the timeline's aura edges come from a 1 Hz diff of each member's applied auras.
+  a fight, and the timeline's aura edges come from a 1 Hz diff of each member's applied auras. `OnDamageSpell` and `OnHitOutcome` add the
+  spell id, school and crit flag to the live `hit` events (merged per source, target and heal flag over the 100 ms drain, at most 48 per
+  group per drain, live-only; `TortoiseBots.Dashboard.LiveHits`, default 1).
 * The **boss** is the run's plan boss when he is among the units being fought, else the boss-flagged engaged creature with the most maximum
   health (the shared `BoundFight::PickBoss`). The engaged set is the members' attackers plus the units their combat managers name: a boss the
   party only attacks is in it, and no grid or world scan runs.

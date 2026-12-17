@@ -57,7 +57,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertLess(pull.index("StandPullNoLosCheck("), pull.index('order = body ? "pull "'))
         # #1057: the run walks the tank to the point the stand's sight needs itself, and only the pause is remembered: the sight is
         # read on every attempt, never skipped from an earlier one's answer (a deferred pull judged on the read that goes out).
-        check = body(POLICY, "inline bool StandPullNoLosCheck(", "\n}\n\ninline ai::StandPullLeash StandLeashFor(")
+        check = body(POLICY, "inline bool StandPullNoLosCheck(", "\n}\n\nTB_RUN_FN ai::StandPullLeash StandLeashFor(")
         self.assertIn("WalkTo(r, f, u.stepOffX, u.stepOffY, u.stepOffZ, false, dt, order, kStandPullStepOffArriveYd)", check)
         self.assertIn("if (r.standNoLosPaused.count(u.guid))", check)
         self.assertNotIn("standNoLosSeen.insert(u.guid).second)\n        return false", check)
@@ -67,12 +67,12 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
         # asked through the pure lift rule (behaviour tested in tools/test_dungeon_run_policy.cpp), only for the lead bot of a run, and only
         # once the fight and the mob on a party member are known (the run lookup is not paid by every held bot on every tick)
-        self.assertIn("run::RunHoldLiftedInFight(true, inCombat, mobOnPartyMember,", lift)
-        self.assertIn("runRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(runRec->run)", lift)
-        self.assertLess(lift.index("run::RunHoldLifted(true, inCombat, mobOnPartyMember)"), lift.index("RunOf(bot)"))
+        self.assertIn("run::RunHoldLiftedInFightForLead(true, isRunLead, runLive, leadInCombat, mobOnPartyMember,", lift)
+        self.assertIn("isRunLead && DungeonRun::StandTankHoldKeeps(runRec->run)", lift)
+        self.assertLess(lift.index("GroupMemberInCombat(bot)"), lift.index("RunOf(bot)"))
 
     def test_the_hold_is_kept_only_while_running_and_not_released(self):
-        fn = body(POLICY, "inline bool StandTankHoldKeeps(const Run& r)")
+        fn = body(POLICY, "TB_RUN_FN bool StandTankHoldKeeps(const Run& r)")
         for part in ("State::Running", "r.standHoldKeeps", "!r.standHoldReleased", "r.standHoldStep == r.step"):
             self.assertIn(part, fn)
 
@@ -111,7 +111,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         # its dropped-interrupt expression answers 0 before any other order's pending interrupt is cancelled
         drop = loop[loop.index("droppedInterrupt"):]
         self.assertLess(drop.index("staleHoldWalk"), drop.index("tactics::CancelPendingInterrupt(bot)"))
-        self.assertIn("staleSightMove || staleHoldWalk ? 0", drop)
+        self.assertIn("staleSightMove || staleHoldWalk || staleRetreat || staleStandReturn ? 0", drop)
         # neither errand is cancelled for it
         for errand in ("tbhost::prof::CancelOrderErrand(bot)", "tbhost::ride::CancelOrderErrand(bot)"):
             self.assertIn("!staleHoldWalk", loop[loop.index(errand) - 120:loop.index(errand)])
@@ -137,7 +137,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
         self.assertNotIn("standHoldLastWalk", cleared)
         # a step change drops the hold but not its last walk: that walk may still be queued, and its late drop must settle as the stand's
-        step_reset = body(POLICY, "inline void ResetStep(Run& r)")
+        step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
         self.assertNotIn("standHoldLastWalk", step_reset)
 
     def test_the_hold_leash_is_asked_in_both_tank_paths(self):
@@ -146,11 +146,11 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         reach = REACH.read_text()
         verdict = body(reach, "int ai::StandPullLeashVerdict(")
         self.assertIn("tank && HoldTankHeld(bot, target)", verdict)  # no stand pull to read
-        self.assertLess(verdict.index("if (StandPullTankHeld(bot, target, leash, facts))"),
+        self.assertLess(verdict.index("if (StandPullTankHeld(ai, bot, target, leash, facts))"),
                         verdict.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         supervise = body(reach, "bool ai::StandPullLeashSupervise(")
         self.assertIn("HoldTankHeld(bot, chased);", supervise)
-        self.assertLess(supervise.index("StandPullTankHeld(bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
+        self.assertLess(supervise.index("StandPullTankHeld(ai, bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
 
     def test_the_hold_leash_reads_the_run_and_ends_only_its_own_chase(self):
         reach = REACH.read_text()

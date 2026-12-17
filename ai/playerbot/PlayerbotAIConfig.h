@@ -117,6 +117,9 @@ public:
         fleeDistance, tooCloseDistance, meleeDistance, followDistance, raidFollowDistance, wanderMinDistance, wanderMaxDistance, whisperDistance, contactDistance,
         aoeRadius, rpgDistance, targetPosRecalcDistance, farDistance, healDistance, healDistanceBg, aggroDistance, proximityDistance, walkDistance;
     uint32 criticalHealth, lowHealth, mediumHealth, almostFullHealth;
+    bool tankTakesRaidElitesFromPet = true;
+    // Rescue below this percent, release five points higher (PetHoldPolicy.h). Zero disables health checks.
+    int tankTakesFromPetBelowPct = 35;
     uint32 lowMana, mediumMana, innervateManaThreshold;
 
     uint32 openGoSpell;

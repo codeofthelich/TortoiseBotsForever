@@ -597,6 +597,40 @@ static void TestNoteBossOutsideFightIgnored()
     CHECK(Contains(p[0], "\"boss_name\":\"\""));
 }
 
+static std::string EndedPayload(Book& b, Seq& seq, uint32_t endMs);
+
+static void TestPackLeadNamesTrashFight()
+{
+    // A trash pull has no boss entry: its lead mob names the fight, and an engaged boss picked later replaces the name.
+    Book b;
+    b.SetMembers(Trio());
+    b.Start(0, 1700000000, FightContext{}, 1);
+    b.NotePackLead("Son of Arugal");
+    CHECK(b.Context().bossEntry == 0 && b.Context().bossName == "Son of Arugal");
+    Seq seq;
+    std::string const p = EndedPayload(b, seq, 6000);
+    CHECK(Contains(p, "\"boss\":0"));
+    CHECK(Contains(p, "\"boss_name\":\"Son of Arugal\""));
+
+    Book named;
+    named.SetMembers(Trio());
+    named.Start(0, 1700000000, FightContext{}, 1);
+    named.NotePackLead("Son of Arugal");
+    named.NoteBoss(14834, "Hakkar");
+    CHECK(named.Context().bossEntry == 14834 && named.Context().bossName == "Hakkar");
+    Seq seq2;
+    std::string const p2 = EndedPayload(named, seq2, 6000);
+    CHECK(Contains(p2, "\"boss\":14834") && Contains(p2, "\"boss_name\":\"Hakkar\""));
+
+    Book outside;
+    outside.SetMembers(Trio());
+    outside.NotePackLead("Idle Boss");
+    outside.Start(0, 1700000000, FightContext{}, 1);
+    Seq seq3;
+    std::string const p3 = EndedPayload(outside, seq3, 6000);
+    CHECK(Contains(p3, "\"boss_name\":\"\""));
+}
+
 static void TestNoteBossKeepsRunBoss()
 {
     FightContext ctx;
@@ -1067,6 +1101,39 @@ static void TestEventsJsonBoundsHugeNames()
     CHECK(keepalive.size() <= kEventsByteBudget);
     CHECK(Contains(keepalive, "\"events\":[]"));
     CHECK(Contains(keepalive, "\"fight\":{"));
+}
+
+// A pet's hit names the pet by its low key while the totals stay on the owner, and a hit on the pet names the pet as
+// the target.
+static void TestPetHitKeepsPetKey()
+{
+    Book b;
+    b.SetLiveHits(true);
+    b.SetMembers(Trio());
+    b.Start(1000, 1700000000, BossCtx(), 1);
+    b.OnDamage(1, 0, 100, "Imp", 11502, 777, "Magmadar", 1100, 3110, "Firebolt", 4, false, 99, 777);
+    b.OnDamage(0, 1, 50, "Magmadar", 11502, 777, "Magmadar", 1200, 0, "", 1, false, 777, 99);
+    std::vector<LiveEvent> events;
+    uint32_t dropped = 0;
+    b.TakeEvents(events, dropped);
+    LiveEvent const* out = nullptr;
+    LiveEvent const* in = nullptr;
+    for (LiveEvent const& e : events)
+        if (e.kind == EventKind::Hit)
+        {
+            if (e.guid == 99 && !e.heal)
+                out = &e;
+            else if (e.target == 99 && !e.heal)
+                in = &e;
+        }
+    CHECK(out && in);
+    if (out)
+    {
+        CHECK(out->guid == 99 && out->target == 777);
+        CHECK(out->amount == 100 && out->spell == "Firebolt");
+    }
+    if (in)
+        CHECK(in->guid == 777 && in->target == 99 && in->amount == 50);
 }
 
 // A boss cast carries its spell id and the unit it is aimed at, so the dashboard matches the ability by id (a renamed
@@ -1786,6 +1853,7 @@ int main()
     TestTurtleHealSpell();
     TestNoteBossOutsideFightIgnored();
     TestNoteBossKeepsRunBoss();
+    TestPackLeadNamesTrashFight();
     TestAdoptBossKillAfterMoveStart();
     TestTrashFightOnBossStepStaysUnnamed();
     TestDataPickOnMoveStartIsKill();
@@ -1804,6 +1872,7 @@ int main()
     TestEventsJsonBoundsHugeNames();
     TestEnemyCastCarriesSpellAndTarget();
     TestEventsRequeueKeepsOrder();
+    TestPetHitKeepsPetKey();
     TestSelfKillNamesLastAttacker();
     TestTimelineHpCadence();
     TestTimelineCaps();

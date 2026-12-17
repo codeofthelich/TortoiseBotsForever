@@ -37,6 +37,7 @@ type Store struct {
 	fights  map[string][]keptFight // commander -> newest first
 	seenIDs map[string]map[string]bool
 	live    map[string]*liveFight // commander -> the one open fight (live.go)
+	last    map[string]LiveTotals // commander -> the totals of the fight that last left the live row (live_totals.go)
 	engaged EngagedFunc           // whether a live row is a real fight now (nil: every row is listed)
 	now     func() time.Time      // tests inject a clock; nil is time.Now
 }
@@ -53,6 +54,7 @@ func NewStore(rules []Rule) *Store {
 		fights:  make(map[string][]keptFight),
 		seenIDs: make(map[string]map[string]bool),
 		live:    make(map[string]*liveFight),
+		last:    make(map[string]LiveTotals),
 	}
 }
 
@@ -155,7 +157,7 @@ func (s *Store) addLocked(session uint64, f Fight, provisional bool) bool {
 		// The fight that closes the live row keeps its events: the debugger replays a finished fight from them, and the
 		// live row is gone from here on.
 		f.Log, f.LogDropped = lf.logForFile()
-		delete(s.live, f.Commander)
+		s.dropLiveLocked(f.Commander)
 	}
 	list := append([]keptFight{{session: session, fight: f, provisional: provisional}}, s.fights[f.Commander]...)
 	if len(list) > maxFightsPerCommander {
@@ -182,7 +184,7 @@ func (s *Store) replaceLocked(commander string, session uint64, f Fight) bool {
 		}
 		s.fights[commander][i] = keptFight{session: session, fight: f}
 		if lf := s.live[commander]; lf != nil && lf.session == session && lf.id == f.ID {
-			delete(s.live, commander)
+			s.dropLiveLocked(commander)
 		}
 		return true
 	}

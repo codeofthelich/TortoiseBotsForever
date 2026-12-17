@@ -77,6 +77,7 @@
 #include "host/TbHostSummonFlow.h"
 #include "runtime/PassingBuffsService.h"
 #include "runtime/HireLifecycle.h"
+#include "host/TbSpellTargetingPure.h"
 #if defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
 #include "host/TbLuaBots.h"
 #endif
@@ -573,28 +574,41 @@ public:
         // This call is the module pass the watchdog times; the bot steps inside publish what they are doing.
         TortoiseBots::perfguard::PassScope perfPass;
         BotMgr::Instance().Update(diff);
-        TortoiseBots::perfguard::Work("pass", "services", "");
 #ifdef TORTOISEBOTS_SLICE1
         // The hire ledger's grace, battleground boundary and one-per-tick deletion drain (host/hire/TbHireLifecycle.cpp).
+        TortoiseBots::perfguard::Work("pass", "hire", "");
         TortoiseBots::HireLifecycle::Instance().Update(diff);
         // Alt-bots: the queued group leaves and the alone-in-instance sweep (host/TbHostAltBots.cpp).
+        TortoiseBots::perfguard::Work("pass", "altbots", "");
         tbhost::altbots::Update();
         // The abandoned-instance and orphaned-party sweeps (host/TbHostAbandoned.cpp), every 15 s.
+        TortoiseBots::perfguard::Work("pass", "abandoned", "");
         tbhost::abandoned::Update(diff);
 #endif
+        TortoiseBots::perfguard::Work("pass", "pool-reset", "");
         TortoiseBots::pool::Reset::Update(diff);   // the startup reset, one step and at most one deletion per tick
 #ifdef TORTOISEBOTS_SLICE1
+        TortoiseBots::perfguard::Work("pass", "passing-buffs", "");
         TortoiseBots::PassingBuffsService::Instance().Update(diff);   // pool bots' buffs for the real players they pass
 #endif
+        TortoiseBots::perfguard::Work("pass", "pool-scheduler", "");
         bool const poolLogin = TortoiseBots::pool::PoolScheduler::Update(diff);   // W0-B: the pool's logins and logouts, once a second
         if (!poolLogin)
+        {
+            TortoiseBots::perfguard::Work("pass", "pool-create", "");
             TortoiseBots::pool::CreateUpdate(diff);   // W0: at most one pool character per rate tick, and never in a tick with a login
+        }
+        TortoiseBots::perfguard::Work("pass", "lineage", "");
         TortoiseBots::pool::lineage::Update(diff);    // #299: the lineages' level bands and one alt a minute at most
+        TortoiseBots::perfguard::Work("pass", "bg", "");
         TortoiseBots::bg::Update(diff);           // BG1: the queue fill, the invitations, the leaves and the spirit healer
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        TortoiseBots::perfguard::Work("pass", "ahbot", "");
         tbhost::ahbot::Update(diff);              // #304: the offline auction-house seller (inert while off or while the core AHBot is on)
 #endif
+        TortoiseBots::perfguard::Work("pass", "dashboard", "");
         TortoiseBots::Dashboard::Update(diff);
+        TortoiseBots::perfguard::Work("pass", "resistgear", "");
         TortoiseBots::resistgear::Update(diff);   // #20: recover a stored hold, retry an unfinished restore (1 s sweep, backoff)
         uint32 const us = uint32(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
         uint32 const worldMs = sWorldUpdateTime.GetLastUpdateTime();
@@ -639,19 +653,33 @@ public:
         else
             BotPerf() = TortoiseBots::perf::Window();
 #ifdef TORTOISEBOTS_SLICE1
+        TortoiseBots::perfguard::Work("pass", "run", "");
         TortoiseBots::run::Update(diff);      // S6 (C6): the dungeon runs, once a second each; its cost is its own (`.tb run status all`: tick_avg_us, tick_max_us), not in the share above
+        TortoiseBots::perfguard::Work("pass", "hire-companions", "");
         TortoiseBots::hire::Update(diff);     // #298: the mustering companions (confirm, ledger, charge, login, provision, group)
+        TortoiseBots::perfguard::Work("pass", "dash-runs", "");
         TortoiseBots::DashRuns::Update(diff);  // dashboard round 1: COMMANDERS and the run summaries (forever/docs/DASH-RUNS-R1-NOTES.md)
+        TortoiseBots::perfguard::Work("pass", "cmd-maintain", "");
         TortoiseBots::cmd::Maintain();         // P2: the binding timers (dead lead, absent commander) and the stored rows whose party is back
+        TortoiseBots::perfguard::Work("pass", "place", "");
         TortoiseBots::place::Update();          // #15: the minimap-ping timeouts and the walk back of a placed bot that lost its slot
+        TortoiseBots::perfguard::Work("pass", "cmdr-budget", "");
         TortoiseBots::player::cmdr::ResetOrderTickBudget();
+        TortoiseBots::perfguard::Work("pass", "cmd-feeds", "");
         TortoiseBots::cmd::UpdateFeeds(diff);   // P4: the live position report (TortoiseBots.Commander.PosMs, 100 ms)
+        TortoiseBots::perfguard::Work("pass", "cmd-view", "");
         TortoiseBots::cmd::UpdateView(diff);    // the `.bot commander view on|off` TBM:VIEW feed (AiPlayerbot.RemoteCommanderViewMs)
+        TortoiseBots::perfguard::Work("pass", "cmd-combat", "");
         TortoiseBots::cmd::combat::Update(diff);   // P5: the fight monitor's 1 Hz sample, 250 ms cast poll and COMBAT_FIGHT/EVENTS
+        TortoiseBots::perfguard::Work("pass", "raids", "");
         TortoiseBots::raids::Update(diff);         // the Raids tab's observed-raid fight books (AiPlayerbot.ObservabilityRaids)
+        TortoiseBots::perfguard::Work("pass", "arena", "");
         TortoiseBots::arena::Update(diff);         // the arena fights' own clock (host/cmd/TbArena.cpp)
+        TortoiseBots::perfguard::Work("pass", "run-trace", "");
         TortoiseBots::RunTraceService::Instance().Update(diff);   // run trace: the frame, the end poll, listener detach
+        TortoiseBots::perfguard::Work("pass", "why-trace", "");
         TortoiseBots::WhyTraceService::Instance().Update(diff);   // why trace: the timeout, a bot gone, strategy lines
+        TortoiseBots::perfguard::Work("pass", "decision-capture", "");
         TortoiseBots::DecisionCaptureService::Instance().Update();   // decision capture: reap finished segment writers
 #endif
     }
@@ -715,6 +743,17 @@ public:
         TortoiseBots::arena::OnDamage(attacker, victim, damage);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         tbhost::botai::NoteDamager(victim, attacker);
+#endif
+    }
+    void OnHitOutcome(Unit* attacker, Unit* victim, uint32 spellId, uint8 /*outcome*/, uint32 /*damage*/) override
+    {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        if (victim && victim->IsPlayer())
+            tbhost::botai::NoteCharmedAllyHitOutcome(victim, attacker, spellId);
+#else
+        (void)attacker;
+        (void)victim;
+        (void)spellId;
 #endif
     }
     // P2: a dead lead bot starts its grace; the binding ends only after it (TortoiseBots.Slice.DeadBackstopSeconds).
@@ -817,8 +856,20 @@ public:
         // the spell's target checks, so a shot CheckCast refused is not counted. Auto Shot and a wand's Shoot are both
         // auto-repeat spells; the repeating Spell object that fires each shot passes here.
         if (player && spell)
+        {
             if (SpellInfo const* info = spell->GetSpellInfo(); info && info->IsAutoRepeatRangedSpell())
                 TortoiseBots::DungeonRun::RangedShotLedger::Instance().Record(player->GetGUID().GetCounter());
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+            if (SpellInfo const* info = spell->GetSpellInfo();
+                info && TortoiseBots::spelltarget::TargetsEnemy(info->Id, info->IsPositive()))
+            {
+                ObjectGuid const targetGuid = spell->m_targets.GetUnitTargetGUID();
+                if (targetGuid.IsPlayer())
+                    if (Unit* target = ObjectAccessor::GetUnit(*player, targetGuid))
+                        tbhost::botai::NoteCharmedAllySpellCast(player, target, info->Id);
+            }
+#endif
+        }
     }
 
     // A real player's `/wave`, `/hello`, `/salute` at a bot. The core calls this for every text emote with its actor,

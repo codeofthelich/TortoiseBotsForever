@@ -46,6 +46,8 @@ namespace ai
         Hold,        // a scripted event: stand at x,y,z, fight what comes, until its done condition (flags)
         Gossip,      // talk to creature `entry` (searched within kGossipSearchYd of x,y,z) and pick option `param` (1-15)
         UseOn,       // use item `item` ON game object `entry` at x,y,z (a key item whose spell opens the object's lock)
+        Quest,       // accept quest `item` from creature `entry` and turn it in `param` times, buying `vendor_item` from
+                     // `vendor` (`vendor_count` total, shared over the repeats) first; then wait for object `door` to read `object_state`
     };
 
     inline PlanStepKind ParsePlanStepKind(const std::string& text)
@@ -58,6 +60,7 @@ namespace ai
             {"wait_clear", PlanStepKind::WaitClear}, {"rest", PlanStepKind::Rest},
             {"ritual", PlanStepKind::Ritual}, {"hold", PlanStepKind::Hold},
             {"gossip", PlanStepKind::Gossip}, {"use_on", PlanStepKind::UseOn},
+            {"quest", PlanStepKind::Quest},
         };
         for (const auto& k : kinds)
             if (text == k.name)
@@ -108,6 +111,7 @@ namespace ai
             case PlanStepKind::Hold: return "hold";
             case PlanStepKind::Gossip: return "gossip";
             case PlanStepKind::UseOn: return "use_on";
+            case PlanStepKind::Quest: return "quest";
             default: return "none";
         }
     }
@@ -151,7 +155,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard; the next free bit: 67108864 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard, 67108864 kPlanFlagStandPullFightBack; the next free bit: 134217728 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -174,6 +178,12 @@ namespace ai
     // too. Any other kind with this flag, and a pull without kPlanFlagStandPull, is
     // refused (BadParam).
     constexpr std::uint32_t kPlanFlagStandPullNoWalk = 16777216;
+    // pull only, together with kPlanFlagStandPull: the row still shoots from its stand (the move row right before it: the
+    // same gate, line of sight, firing stand and kPlanFlagStandPullNoWalk), but the fight the pull opens is at the row
+    // right before the stand (the same leg, a move or rest): a stand that must see a ledge does not hold the fight
+    // inside another lap's aggro reach. Without such a row the flag acts as off (one run event line, no pause).
+    // Any other kind with this flag, and a pull without kPlanFlagStandPull, is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagStandPullFightBack = 67108864;
     // hold only, a units hold (no done flag): the script can reset the event, and the hold then goes back to the
     // gossip step that started it (runtime/DungeonRunPolicy.h UnitsHoldResetSeen) instead of waiting out its timeout.
     // Only a hold whose event the script resets on a wipe or an evade sets it (Zul'Farrak's Farraki Arena). Without
@@ -279,6 +289,13 @@ namespace ai
     // the 5 yd of a row's own object: Shadowfang Keep's Courtyard Door 18895 stands about 46 yd from Deathstalker
     // Adamant (3849) and Ashcrombe (3850), and the door may already be open when the row runs.
     constexpr float kPlanDoorSearchYd = 60.0f;
+    // quest: `param` is how many turn-ins the row does (1-10). Each turn-in uses one party bot that has not been
+    // rewarded the quest yet (the lead bot first); a party with every member rewarded pauses the row. The vendor
+    // (`vendor`, searched by entry within kGossipSearchYd of the row's point) sells `vendor_item`, and `vendor_count`
+    // is the total the row needs, shared over the repeats. The object `door` is looked up by entry within
+    // kQuestDoorSearchYd of the row's point (a bar door can stand farther from the NPC than a wait row's own object allows).
+    constexpr std::uint32_t kPlanMaxQuestRepeat = 10;
+    constexpr float kQuestDoorSearchYd = 60.0f;
 
     // A row's `comment` as a step label: a UTF-8-safe clip at kPlanMaxLabel (never cut inside a multi-byte sequence).
     inline std::string PlanStepLabel(const std::string& comment)
@@ -301,10 +318,19 @@ namespace ai
         float radius = 0.0f;
         std::uint32_t item = 0;
         std::uint32_t param = 0;
-        // gossip only: the game object the talk opens (looked up by entry within kPlanDoorSearchYd of the row's point),
+        // gossip: the game object the talk opens (looked up by entry within kPlanDoorSearchYd of the row's point),
         // or 0 none. The step is done when it reads open already, and an NPC that is gone or dead with it closed pauses
         // naming it (kPlanFlagSkipUnreachable ends the step skipped instead).
+        // quest: the object the turn-ins open, read within kQuestDoorSearchYd of the row's point and waited for in
+        // `objectState` after the last turn-in (0 none).
         std::uint32_t door = 0;
+        // quest only: the vendor creature entry, the item it sells and the total the row needs (shared over the repeats,
+        // the remainder on the first turn-ins). 0 on every other kind, and on a quest row without a vendor.
+        std::uint32_t vendor = 0;
+        std::uint32_t vendorItem = 0;
+        std::uint32_t vendorCount = 0;
+        // quest only: the state `door` must read after the last turn-in (0 ready/closed, 1 active/open, 2 active_alt).
+        std::uint32_t objectState = 0;
         std::uint32_t flags = 0;
         std::uint32_t timeoutS = 0;
         // NormalizePlanStep replaced a timeout_s of 0 by kPlanDefaultTimeoutS: the row set no timeout of its own. A wait
@@ -638,8 +664,8 @@ namespace ai
         UnknownPlan,
         UnknownKind,
         Duplicate,
-        MissingEntry,     // pull without entries; boss/loot/open/use_item/wait_object/ritual/gossip/use_on without entry;
-                          // use_on without item; open_proof without proof entries;
+        MissingEntry,     // pull without entries; boss/loot/open/use_item/wait_object/ritual/gossip/use_on/quest without entry;
+                          // use_on without item; open_proof without proof entries; quest without a quest id;
                           // hold done by object without entry, by its units without entries
         BadRadius,        // negative, over kPlanMaxRadius (over kPlanMaxProofRadius on an open_proof), or a wait_clear without one
         BadTimeout,       // over kPlanMaxTimeoutS (a hold: kPlanMaxHoldTimeoutS); any timeout_s on an open_proof (the proof wait is kOpenProofWaitMs)
@@ -647,7 +673,9 @@ namespace ai
                           // flag without the data flag or a state above 4, an object state above 2;
                           // the exact flag on a step that is not a move; gossip with an option
                           // outside 1-15, a flag but 512/4096/2/4, or a door on another kind; use_on with a flag
-                          // but 2/4 or a param; a stand_pull pull with param above kPlanMaxStandPullClear;
+                          // but 2/4 or a param; quest with a repeat outside 1-10, a flag but 2/4, a vendor without its
+                          // item and count (or the reverse), an object state above 2 or without a door, or vendor and
+                          // object columns on another kind; a stand_pull pull with param above kPlanMaxStandPullClear;
                           // a boss with both the old skip flag and the never-skip flag;
                           // the data-at-least flag on a row that is not a data hold, or on an encounter hold;
                           // the never-skip flag on a kind other than boss;
@@ -709,7 +737,11 @@ namespace ai
         // The wait pauses when its timeout runs out, before a door row's own skip could end the step: the two do not combine.
         if ((step.flags & kPlanFlagWaitForNpc) && (step.flags & kPlanFlagSkipUnreachable))
             return PlanStepRefusal::BadParam;
-        if (step.door && step.kind != PlanStepKind::Gossip)
+        if (step.door && step.kind != PlanStepKind::Gossip && step.kind != PlanStepKind::Quest)
+            return PlanStepRefusal::BadParam;
+        // The quest step's own columns are not read by any other kind.
+        if (step.kind != PlanStepKind::Quest &&
+            (step.vendor || step.vendorItem || step.vendorCount || step.objectState))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagNoSkip) && step.kind != PlanStepKind::Boss)
             return PlanStepRefusal::BadParam;
@@ -720,6 +752,9 @@ namespace ai
         if ((step.flags & kPlanFlagStandPull) && step.kind == PlanStepKind::Pull && step.param > kPlanMaxStandPullClear)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagStandPullNoWalk) &&
+            (step.kind != PlanStepKind::Pull || !(step.flags & kPlanFlagStandPull)))
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagStandPullFightBack) &&
             (step.kind != PlanStepKind::Pull || !(step.flags & kPlanFlagStandPull)))
             return PlanStepRefusal::BadParam;
         // A pull row's `item` is the estimate's bodies ceiling (max_bodies), not a use_item item.
@@ -795,6 +830,22 @@ namespace ai
                 // other set one is refused, not ignored.
                 if (step.param < 1 || step.param > kPlanMaxGossipOption ||
                     (step.flags & ~(kPlanFlagDeadNpcIsDone | kPlanFlagSkipUnreachable | kPlanFlagWaitForNpc | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
+                    return PlanStepRefusal::BadParam;
+                break;
+            case PlanStepKind::Quest:
+                // The NPC and the quest id, the repeat count, and a vendor whose three columns stand together. Only the
+                // team flags are read: any other set flag is refused, not ignored.
+                if (step.entry == 0 || step.item == 0)
+                    return PlanStepRefusal::MissingEntry;
+                if (step.param < 1 || step.param > kPlanMaxQuestRepeat)
+                    return PlanStepRefusal::BadParam;
+                if ((step.flags & ~(kPlanFlagAlliance | kPlanFlagHorde)) != 0)
+                    return PlanStepRefusal::BadParam;
+                if ((step.vendor == 0) != (step.vendorItem == 0) || (step.vendorItem == 0) != (step.vendorCount == 0))
+                    return PlanStepRefusal::BadParam;
+                if (step.vendor && step.vendorCount == 0)
+                    return PlanStepRefusal::BadParam;
+                if (step.objectState > 2 || (!step.door && step.objectState != 0))
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::UseOn:
@@ -1325,11 +1376,11 @@ namespace ai
         }
         return false;
     }
-    // Whether any gossip step of the plan names `entry` (r36 shadowfang_keep
+    // Whether any gossip or quest step of the plan names `entry` (r36 shadowfang_keep
     // slotI: the walk back replayed step 1 and pulled Deathstalker Adamant
     // 3849, the friendly prisoner whose gossip opens the courtyard door; he
     // died and step 130's gossip could not be done, respawn 4 h 36 min). Only
-    // gossip steps: their entry is a creature entry, while open/use_on name a
+    // gossip and quest steps: their entry is a creature entry (a quest's vendor too), while open/use_on name a
     // game object, use_item an item and ritual encounter data (other id
     // namespaces: a hostile creature sharing such a number must still be
     // pulled). The run leader never pulls such a unit as a hop unit: it is
@@ -1338,6 +1389,12 @@ namespace ai
     {
         for (const PlanStep& step : plan.steps)
         {
+            if (step.kind == PlanStepKind::Quest)
+            {
+                if (step.entry == entry || step.vendor == entry)
+                    return true;
+                continue;
+            }
             if (step.kind != PlanStepKind::Gossip)
                 continue;
             if (step.entry == entry)

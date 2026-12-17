@@ -41,6 +41,7 @@ TortoiseBots.Enable = 1
 TortoiseBots.Pool.Enable = 1
 TortoiseBots.Pool.TargetOnline = 20
 TortoiseBots.Pool.CreatePerMinute = 30
+TortoiseBots.Pool.RecoverMissingRegistry = 1
 TortoiseBots.Pool.MaxCharacters = 50
 TortoiseBots.Pool.GearOnCreate = 1
 ```
@@ -69,7 +70,7 @@ Characters are made at level 1. On a bot's **first login** the module spawns it 
 - The same spawn seeds a one-time starting purse of 1-300 gold scaled by the level: one gold per rolled unit, from 1 up to five per level. It is granted only while the bot's purse is empty, so a re-login, a re-gear, a repair bill or a purchase never refills it.
 - With `TortoiseBots.Pool.GearOnCreate = 1` (the default), a bot of level 5 or above gets a one-time gear kit: level- and spec-fitting white, green and blue items, from the classic table and Forever's own items. The quality follows the level band (white below 20, green from 20), with a rolled number of slots one quality up (0-1 green at 5-9, 1-2 at 10-14, 2-3 at 15-19, 0-2 blue at 20-29, 3-5 at 30-49, 6-9 at 50-60) spread over the slots that really have such a piece; within a slot the kit picks among the best-fitting pieces, so two bots of one level do not look the same. Every piece passes the source check (no raid, PvP, reputation or unobtainable gear), and no piece sits above the bot's own level plus `AiPlayerbot.RandomGearMaxItemLevelAboveLevel`. The source check classifies the item, not the quest that rewards it, so a quest reward's own level is not enforced.
 - A bot that spawns at level 1-4 keeps the core's starter outfit for good, and no bot is seeded a second time. Existing bots (played time above zero) are never touched. The record that a spawn happened is a `pool-spawn` row in the characters table `tortoise_bots_player_flag`.
-- A spawn of level 10 or above is also moved once to a zone that fits its level: never a capital, a custom start island, the enemy faction's home or a guarded hostile town. If no such point is found on that login, a later tick retries. A pool bot that still stands in a zone ten or more levels below its own (or on an island start) is moved there once too, unless it has a master, is pinned, is a lineage alt or a guild bot, is grouped, fighting, on a trip or on an unfinished guild order. `AiPlayerbot.EnableRandomTeleports = 0` turns both moves off.
+- A spawn of at least `TortoiseBots.Pool.ScatterMinLevel` (default `10`) is also moved once to a zone that fits its level: never a capital, a custom start island, the enemy faction's home or a guarded hostile town. If no such point is found on that login, a later tick retries. A pool bot that still stands in a zone ten or more levels below its own (or on an island start) is moved there once too, unless it is below that floor, has a master, is pinned, is a lineage alt or a guild bot, is grouped, fighting, on a trip or on an unfinished guild order. Below the floor every bot stays at its race's start position, custom island starts included. `AiPlayerbot.EnableRandomTeleports = 0` turns both moves off.
 
 After the spawn a bot upgrades only from what it finds, buys or is given.
 
@@ -156,6 +157,10 @@ A creation the reconciliation cannot finish is marked `failed` and kept. It is n
 ## Resetting the pool
 
 A reset deletes every **ready** pool character, one per world tick, then refills to `TortoiseBots.Pool.MaxCharacters`. It is opt-in and runs **only during world startup**. `.reload config` never starts one, and there is no live reset command.
+
+When both registry tables are empty, startup refill first tries to recover existing pool bots. It checks account identity and the original registration stamp, ignores deleted characters and skips claimed bots or accounts without exactly one active offline character on this realm. The log identifies skipped accounts by ID. An unverified identity, stamp mismatch or database failure stops refill. All recovered pairs are saved in one transaction.
+
+Leave `TortoiseBots.Pool.RecoverMissingRegistry = 1` enabled unless you have checked the surviving accounts. Setting it to `0` bypasses recovery on startup. Normal refill can then create replacements even if bots survived.
 
 A restart in the middle of the refill does not lose it. If the world restarts while the refill is still creating characters, the next start reads the generation as applied (so it runs no reset), finds the pool short of `TortoiseBots.Pool.TargetOnline`, and starts a creation job automatically, once. Its size is the same cap-filling one the reset's rebuild uses (bounded by `TortoiseBots.Pool.MaxCharacters`), so the pool ends where the interrupted reset would have left it. It does nothing when a reset is running or failed, when the pool or creation is off, or when the pool already holds enough characters for the target.
 
