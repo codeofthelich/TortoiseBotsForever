@@ -631,6 +631,14 @@ class TravelGatherWiring(unittest.TestCase):
         active = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
         self.assertIn("if (out && point && GetEntry() <= 0 && !tbhost::travel::GatherSpawnLive(bot, *point))", active)
 
+    def test_arrived_bot_opens_the_node_like_a_player(self):
+        # #1261: lock rows are alternatives (Spell::CanOpenLock), and the server's spell LOS ignores M2 models.
+        stack = (ROOT / "ai/playerbot/LootObjectStack.cpp").read_text()
+        self.assertIn("ai::LockKeyItemBlocks(reqItem != 0, reqItem && bot->HasItemCount(reqItem, 1), skillId != SKILL_NONE)", stack)
+        add_loot = (ROOT / "ai/playerbot/strategy/actions/AddLootAction.cpp").read_text()
+        add_gather = function(add_loot, "bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)")
+        self.assertIn("bot->IsWithinLOSInMap(wo, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::M2)", add_gather)
+
 
 if __name__ == "__main__":
     unittest.main()

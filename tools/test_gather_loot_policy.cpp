@@ -80,8 +80,18 @@ static void TestHostileAndBagsRefuseLast()
     CHECK(DecideGatherLoot(both) == GatherLootVerdict::NotPossible);
 }
 
+// #1261: lock rows are alternatives; a key item blocks only a lock with no gathering-skill row.
+static void TestKeyItemIsAnAlternativeToTheSkill()
+{
+    CHECK(!ai::LockKeyItemBlocks(true, false, true));  // ore node: item row + mining row, no item -> mine anyway
+    CHECK(ai::LockKeyItemBlocks(true, false, false));  // a locked chest whose only way in is the key
+    CHECK(!ai::LockKeyItemBlocks(true, true, false));  // key in the bags
+    CHECK(!ai::LockKeyItemBlocks(false, false, false)); // no key row at all
+}
+
 int main()
 {
+    TestKeyItemIsAnAlternativeToTheSkill();
     TestNearbyNodeIsQueued();
     TestNoNodeOrNoSkillIsNotGathering();
     TestMissingProfessionOrToolLeavesTheNodeAlone();
