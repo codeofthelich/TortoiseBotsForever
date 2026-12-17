@@ -637,7 +637,8 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("ai::LockKeyItemBlocks(reqItem != 0, reqItem && bot->HasItemCount(reqItem, 1), skillId != SKILL_NONE)", stack)
         add_loot = (ROOT / "ai/playerbot/strategy/actions/AddLootAction.cpp").read_text()
         add_gather = function(add_loot, "bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)")
-        self.assertIn("bot->IsWithinLOSInMap(wo, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::M2)", add_gather)
+        self.assertIn("wo->IsWithinDistInMap(bot, INTERACTION_DISTANCE) ||", add_gather)
+        self.assertIn("bot->IsWithinLOSInMap(wo, LINEOFSIGHT_CHECK_VMAP, VMAP::ModelIgnoreFlags::M2)", add_gather)
 
 
 if __name__ == "__main__":

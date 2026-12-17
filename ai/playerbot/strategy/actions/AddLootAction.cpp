@@ -309,9 +309,11 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
     GatherLootFacts facts;
     facts.found = wo != nullptr && !loot.IsEmpty();
     facts.skillLock = facts.found && loot.skillId != SKILL_NONE;
-    // As the server's own spell target check (Spell::IsWithinLOS, ModelIgnoreFlags::M2): an ore deposit's model and
-    // the rocks it sits in hid it from the bot at 1-2 yd (live #1261) while a player opens it from there.
-    facts.visible = facts.skillLock && bot->IsWithinLOSInMap(wo, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::M2);
+    // The server opens a game object with no line-of-sight test at all (Spell::CheckEffectTarget(GameObject),
+    // only the interaction range), so a node in reach is in sight. Farther out only the static map counts
+    // (walls, caves), not M2 doodads nor the deposit's own dynamic model: those hid nodes at 0-3 yd (live #1261).
+    facts.visible = facts.skillLock && (wo->IsWithinDistInMap(bot, INTERACTION_DISTANCE) ||
+        bot->IsWithinLOSInMap(wo, LINEOFSIGHT_CHECK_VMAP, VMAP::ModelIgnoreFlags::M2));
     facts.canGather = facts.visible && loot.IsLootPossible(bot);
 
     float gatheringDistanceToUse = sPlayerbotAIConfig.gatheringDistance;
