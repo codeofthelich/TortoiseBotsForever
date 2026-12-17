@@ -54,6 +54,13 @@ KeptAreaPosition SpawnWithKeptArea(ai::WorldPosition const* spawn, Map const* bo
 // spawn itself (TbGatherTripPlan.h NodeStandsAtSpawn), not merely somewhere in sight. A bot's update thread only.
 bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn);
 
+// The herb or ore spawn at `spawn` can stand right now (issue #1261): nearly every node spawn is pooled, and a pool keeps
+// only a few of its members spawned, so most static spawn points of a node are empty at any moment. Live when one of the
+// gather spawns at that point is unpooled or its pool has it spawned, and it is not waiting on a respawn timer. Pool and
+// respawn state live on the map, not in its grids, so this answers for an unloaded grid too. A point on another map than
+// the bot's, or with no gather spawn there, reads live (nothing known). A bot's update thread only.
+bool GatherSpawnLive(Player* bot, ai::WorldPosition const& spawn);
+
 // The pick refused this herb or ore spawn (a static TravelMgr spawn) at its route or navmesh gate: keep it in the bot's
 // probe slot with every other refusal from here and drop the stored answer, so the next search skips them all before its
 // cut (reviews of a592825b0 and 42152385, TbGatherTripPlan.h RefusalsStillHold). A bot's update thread only.
