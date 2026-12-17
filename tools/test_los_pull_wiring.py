@@ -496,7 +496,7 @@ class SightHoldOverlayTest(unittest.TestCase):
         # Combat-only (`co -stay`), non-combat and reaction edits alike: the stay goes BEFORE the edit applies, the replaced mode comes back after it
         # only when the edit left the bot without a mode, and the overlay's own writes never count as an edit.
         change = body(AI_CPP, "void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)")
-        self.assertIn("ai::StrategyListNamesMovementMode(names)", change)
+        self.assertIn("ai::StrategyListNamesMovementMode(edit)", change)
         yields = change.index("bool const yieldsHold = namesMovementMode && !sightHoldWriting_ && sightHold_ == SightHoldState::Installed;")
         self.assertLess(yields, change.index("StripSightHoldStay();"))
         self.assertLess(change.index("StripSightHoldStay();"), change.index("engine->ChangeStrategy(names);"))     # before the edit
