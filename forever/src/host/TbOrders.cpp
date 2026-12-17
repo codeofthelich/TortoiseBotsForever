@@ -20,6 +20,7 @@
 #include "host/TbHostGroupFinder.h"  // #1029: a live bot-led listing holds its members' role (ListingHoldsBot)
 #include "host/TbHostBotLfg.h"       // #1029: the server-formed crews hold their members' role (IsCrewMember)
 #include "playerbot/MovementModePolicy.h"   // kMovementModeStrategies: the movement mode a sight pull's straggler hold replaces
+#include "playerbot/policy/combat/MealSleepPolicy.h"
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "host/TbOnyxiaGround.h"
 #include "MiscPackets.h"
@@ -2346,6 +2347,14 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         RunHolds().erase(bot->GetGUID());
     }
     std::string const result = RunVerb(bot, ai, o);
+    // A player's order always wins: the AI may sleep on downtime (a meal, a failed cast's back-off), the order acts now.
+    // Standing ends a meal; the calm orders let it go on.
+    if (ai::OrderWakesBot(o.verb) && (result == "ok" || result.compare(0, 7, "pending") == 0))
+    {
+        if (ai::OrderStandsBot(o.verb) && bot->IsSitState() && !bot->IsInCombat())
+            bot->SetStandState(UNIT_STAND_STATE_STAND);
+        ai->ClearActionClock();
+    }
     // A hold order installed its own hold (or refreshed this one): the record is its own now, never a stale sight claim. Any other order that took
     // the movement (its stay is gone, a mode the hold had taken came back, or the flag changed hands) ends the hold here, before a later pull end
     // could give the hold's follow back over the order. An unrelated order leaves both the stay and the record with the pull.
@@ -3161,9 +3170,9 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     Player* commander = CommanderOf(bot);
     order.owner = (commander && !spec.fromRun) ? commander->GetGUID() : bot->GetGUID();
     bool const queued = Enqueue(bot, std::move(order), code, detail, seq);
-    // #14: an explicit movement order ends the bot's hold (a `use` hold or the fill's); a held bot's engine is idle, so the
-    // order would otherwise never run. Released after the order is queued, so a refused order never frees the bot.
-    if (queued && (spec.verb == "follow" || spec.verb == "stay" || spec.verb == "attack"))
+    // Any accepted player order ends the bot's ritual-fill or `use` hold; a held bot's engine is paused, so the
+    // order would otherwise sit in the queue. Released after queueing so a refused order never frees the bot.
+    if (queued && !spec.fromRun && !spec.placeMaintenance && ai::OrderWakesBot(spec.verb))
         tbhost::ritualfill::ReleaseForOrder(bot);
     // The same goes for a downtime errand window: its engine is paused, so no accepted order (an attack
     // included) would run until the errand ends. Any owner order ends the window and runs at once. The order
@@ -3931,6 +3940,8 @@ bool HandleOrder(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             refuse(code, detail);
             continue;
         }
+        if (ai::OrderWakesBot(verb))
+            tbhost::ritualfill::ReleaseForOrder(bot);
         AfterOrderQueued(bot, verb, queuedUnit);
         ++queued;
         outcomes.push_back({ bot, std::string() });

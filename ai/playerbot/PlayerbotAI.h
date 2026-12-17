@@ -1181,7 +1181,13 @@ public:
     // a leftover delay (teleport grace, failed cast, blocked tick) stall the
     // command's next step. The pull commands need it - they force one tick
     // inline, but the pull itself continues on the bot's own ticks.
-    void ClearActionClock() { ResetAIInternalUpdateDelay(); }
+    void ClearActionClock() { ResetAIInternalUpdateDelay(); mealSleepSinceMs = 0; }
+    // A meal (food/drink item or cheat meal) just put the AI to sleep for
+    // durationMs: UpdateAI ends that sleep early when the bot is not seated on
+    // a meal aura after the grace (policy/combat/MealSleepPolicy.h).
+    void NoteMealSleep(uint32 durationMs);
+    uint32 mealSleepSinceMs = 0;
+    uint32 mealSleepUntilMs = 0;
     // Seated on a drink (true) or a food (false) aura.
     bool HasSeatedMeal(bool drink) const;
 

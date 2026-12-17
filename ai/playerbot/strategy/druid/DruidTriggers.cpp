@@ -5,6 +5,7 @@
 #include "playerbot/strategy/values/TargetValue.h"
 #include "playerbot/policy/heal/OocRebirthPolicy.h"
 #include "playerbot/policy/class/BearRagePolicy.h"
+#include "playerbot/policy/class/DruidRootsKitePolicy.h"
 #include "DruidTriggers.h"
 #include "DruidActions.h"
 
@@ -15,12 +16,11 @@ bool EntanglingRootsKiteTrigger::IsActive()
 	if (!DebuffTrigger::IsActive())
 		return false;
 
-    if (AI_VALUE(uint8, "attackers count") > 3)
+    Unit* target = GetTarget();
+    if (!target)
         return false;
 
-	if (GetTarget()->GetPowerType() != POWER_MANA)
-		return false;
-
+    bool hasOwnRootsOnAttacker = false;
     std::list<ObjectGuid> attackers = context->GetValue<std::list<ObjectGuid>>("attackers")->Get();
     for (std::list<ObjectGuid>::iterator i = attackers.begin(); i != attackers.end(); i++)
     {
@@ -29,10 +29,14 @@ bool EntanglingRootsKiteTrigger::IsActive()
             continue;
 
         if (ai->HasMyAura("entangling roots", unit))
-            return false;
+        {
+            hasOwnRootsOnAttacker = true;
+            break;
+        }
     }
 
-    return !HasMaxDebuffs();
+    return RootsKiteAllowed(target->GetVictim() == bot, AI_VALUE(uint8, "attackers count"),
+        target->GetPowerType() == POWER_MANA, hasOwnRootsOnAttacker, HasMaxDebuffs());
 }
 
 bool InFeralFormTrigger::IsActive()

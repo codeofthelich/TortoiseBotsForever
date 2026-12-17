@@ -30,6 +30,7 @@
 #include "host/player/TbPlayerUse.h"
 #include "host/run/TbRunHooks.h"
 #include "TbBotMgr.h"
+#include "playerbot/PlayerbotAIConfig.h"
 
 #include "BattlenetAccountMgr.h"
 #include "CharacterCache.h"
@@ -94,15 +95,21 @@ player::BotFacts FactsFor(Player* requester, Player* bot, std::uint32_t bnet)
         facts.leaderIsBot = BotMgr::Instance().IsBot(leader);
     }
     facts.inRun = run::BotInRunningRun(bot);
+    facts.runOrders = sPlayerbotAIConfig.dungeonRunBotKeysForPlayers;
     facts.guildControl = ClaimLifecycle::Instance().MayControl(std::uint32_t(bot->GetGUID().GetCounter()), requester);
     return facts;
 }
 
+player::Verdict VerdictFor(player::Caller const& caller, std::uint32_t bnet, Player* requester, Player* bot)
+{
+    if (!bot || bot == requester || !bot->IsInWorld())
+        return player::Verdict::NotYours;
+    return player::Decide(caller, FactsFor(requester, bot, bnet), player::Tier::Tactical);
+}
+
 bool TacticalAllowed(player::Caller const& caller, std::uint32_t bnet, Player* requester, Player* bot)
 {
-    return bot && bot != requester && bot->IsInWorld() &&
-        player::Decide(caller, FactsFor(requester, bot, bnet), player::Tier::Tactical) ==
-            player::Verdict::Allowed;
+    return VerdictFor(caller, bnet, requester, bot) == player::Verdict::Allowed;
 }
 
 std::string LowerName(std::string_view name)
@@ -152,8 +159,9 @@ Unit* EnemyTarget(Player* requester)
     return selected;
 }
 
-// TB's ResolveOwnedBot: one live owned bot by name at the Tactical tier. Null when no bot of that name may be ordered.
-Player* FindTacticalBot(Player* requester, player::Caller const& caller, std::uint32_t bnet, std::string_view name)
+// Resolves one live owned bot by name at the Tactical tier, returning an explicit error code and message on refusal.
+Player* ResolveTacticalBot(Player* requester, player::Caller const& caller, std::uint32_t bnet, std::string_view name,
+    std::string& errCode, std::string& errMsg)
 {
     std::string const wanted = LowerName(name);
     for (ObjectGuid const& guid : BotMgr::Instance().BotGuids())
@@ -161,10 +169,65 @@ Player* FindTacticalBot(Player* requester, player::Caller const& caller, std::ui
         Player* bot = ObjectAccessor::FindPlayer(guid);
         if (!bot || LowerName(bot->GetName()) != wanted)
             continue;
-        if (TacticalAllowed(caller, bnet, requester, bot))
+        if (bot == requester || !bot->IsInWorld())
+        {
+            errCode = "no-bot";
+            errMsg = "That bot is not online.";
+            return nullptr;
+        }
+        player::Verdict const verdict = player::Decide(caller, FactsFor(requester, bot, bnet), player::Tier::Tactical);
+        if (verdict == player::Verdict::Allowed)
             return bot;
+        errCode = player::CodeOf(verdict);
+        errMsg = verdict == player::Verdict::InRun ? "The bot is in a running dungeon run." : "You may not order that bot.";
+        return nullptr;
     }
+    errCode = "no-bot";
+    errMsg = "Unknown or uncontrollable bot name.";
     return nullptr;
+}
+
+void ReplyEmptyScope(Player* requester, std::string_view intent, bool sawInRun, bool sawNotAllowed)
+{
+    ScopeRefusal const refusal = ClassifyEmptyScope(sawInRun, sawNotAllowed);
+    ReplyErr(requester, intent, refusal.code, refusal.message);
+}
+
+void ProbeEmptyScope(Player* requester, std::string_view intent, bool hadCandidates)
+{
+    if (!hadCandidates || !requester)
+    {
+        ReplyEmptyScope(requester, intent, false, false);
+        return;
+    }
+    std::uint32_t const bnet = ActionBnet(requester);
+    player::Caller caller;
+    caller.gm = requester->GetSession() && requester->GetSession()->HasPermission(rbac::RBAC_PERM_COMMAND_GM);
+    caller.account = bnet;
+    caller.guid = requester->GetGUID().GetCounter();
+    bool sawInRun = false;
+    bool sawNotAllowed = false;
+    auto inspect = [&](Player* bot)
+    {
+        if (!bot || bot == requester || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()))
+            return;
+        player::Verdict const v = VerdictFor(caller, bnet, requester, bot);
+        if (v == player::Verdict::InRun)
+            sawInRun = true;
+        else if (v != player::Verdict::Allowed)
+            sawNotAllowed = true;
+    };
+    if (Group* group = requester->GetGroup())
+    {
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            inspect(ObjectAccessor::FindPlayer(slot.guid));
+    }
+    else
+    {
+        for (Player* bot : BotMgr::Instance().BotsOfMaster(requester->GetGUID()))
+            inspect(bot);
+    }
+    ReplyEmptyScope(requester, intent, sawInRun, sawNotAllowed);
 }
 
 // A dismissal ("cc clear"/"cc clear <Bot>"): one owned bot, or the whole
@@ -176,10 +239,11 @@ void HandleCcClear(Player* requester, player::Caller const& caller, std::uint32_
     std::vector<Player*> clearScope;
     if (intent.size() > 9)
     {
-        Player* named = FindTacticalBot(requester, caller, bnet, intent.substr(9));
+        std::string errCode, errMsg;
+        Player* named = ResolveTacticalBot(requester, caller, bnet, intent.substr(9), errCode, errMsg);
         if (!named)
         {
-            ReplyErr(requester, intent, "no-bot", "Unknown or uncontrollable bot name for cc clear.");
+            ReplyErr(requester, intent, errCode, errMsg);
             return;
         }
         clearScope.push_back(named);
@@ -189,19 +253,30 @@ void HandleCcClear(Player* requester, player::Caller const& caller, std::uint32_
         clearScope = scope;
     uint32 cleared = 0;
     std::string clearedName = "-";
+    std::string firstCode, firstDetail;
     for (Player* bot : clearScope)
     {
         if (!bot || !bot->IsAlive())
             continue;
         std::string code, detail;
         if (!h8::ClearCcOrder(requester, bot, std::string(), ObjectGuid::Empty, code, &detail))
+        {
+            if (firstDetail.empty() && !detail.empty())
+            {
+                firstCode = NormalizeRefusalCode(code);
+                firstDetail = detail;
+            }
             continue;
+        }
         clearedName = bot->GetName();
         ++cleared;
     }
     if (!cleared)
     {
-        ReplyErr(requester, intent, "no-target", "Select an owned bot or have owned party bots to clear CC marks.");
+        if (!firstDetail.empty())
+            ReplyErr(requester, intent, firstCode.empty() ? "failed" : firstCode, firstDetail);
+        else
+            ReplyErr(requester, intent, "not-alive", "No live owned bot to clear CC marks.");
         return;
     }
     ReplyAck(requester, intent,
@@ -213,7 +288,7 @@ void HandleCcClear(Player* requester, player::Caller const& caller, std::uint32_
 // `.tb cmd` write and BeforeTick re-enforces, so it survives the bot's next tick.
 void HandleToggle(Player* requester, player::Caller const& caller, std::uint32_t bnet,
     std::string const& intent, std::string const& option, std::vector<Player*> const& scope,
-    bool single, bool hadCandidates)
+    bool single, bool sawInRun, bool sawNotAllowed)
 {
     std::string const verb = intent == "auto cc" ? "autocc" : intent;
     std::string mode = option;
@@ -237,10 +312,11 @@ void HandleToggle(Player* requester, player::Caller const& caller, std::uint32_t
     std::vector<Player*> targets;
     if (!named.empty())
     {
-        Player* bot = FindTacticalBot(requester, caller, bnet, named);
+        std::string errCode, errMsg;
+        Player* bot = ResolveTacticalBot(requester, caller, bnet, named, errCode, errMsg);
         if (!bot)
         {
-            ReplyErr(requester, intent, "no-bot", "Unknown or uncontrollable bot name for " + intent + ".");
+            ReplyErr(requester, intent, errCode, errMsg);
             return;
         }
         targets.push_back(bot);
@@ -250,8 +326,7 @@ void HandleToggle(Player* requester, player::Caller const& caller, std::uint32_t
         targets = scope;
     if (targets.empty())
     {
-        ReplyErr(requester, intent, hadCandidates ? "not-allowed" : "no-bots",
-            hadCandidates ? "you may not order those bots" : "No live owned party bots are controllable.");
+        ReplyEmptyScope(requester, intent, sawInRun, sawNotAllowed);
         return;
     }
 
@@ -299,7 +374,7 @@ void HandleToggle(Player* requester, player::Caller const& caller, std::uint32_t
 // holds. A named or selected bot takes it; otherwise tactics::PickCcPlayer picks the party bot whose crowd control fits the unit.
 // h8::ApplyCcOrder moves the icon, writes `rti cc`/`run cc family`, reads them back and starts the cast (`.tb cc`'s own call).
 void HandleCcMark(Player* requester, player::Caller const& caller, std::uint32_t bnet,
-    std::string const& intent, std::vector<Player*> const& scope, Player* selectedBot, bool hadCandidates)
+    std::string const& intent, std::vector<Player*> const& scope, Player* selectedBot, bool sawInRun, bool sawNotAllowed)
 {
     std::size_t const space = intent.find(' ', 3);
     std::string const mark = Lower(intent.substr(3, space == std::string::npos ? std::string::npos : space - 3));
@@ -322,15 +397,21 @@ void HandleCcMark(Player* requester, player::Caller const& caller, std::uint32_t
             "Select a live enemy target, or put that raid icon on one first: the crowd-control mark needs a unit.");
         return;
     }
+    if (!unit->IsAlive())
+    {
+        ReplyErr(requester, intent, "dead-target", "Your target is dead. Select a live enemy first.");
+        return;
+    }
 
     Player* bot = nullptr;
     std::string family;
     if (!botToken.empty())
     {
-        bot = FindTacticalBot(requester, caller, bnet, botToken);
+        std::string errCode, errMsg;
+        bot = ResolveTacticalBot(requester, caller, bnet, botToken, errCode, errMsg);
         if (!bot)
         {
-            ReplyErr(requester, intent, "no-bot", "Unknown or uncontrollable bot name for cc assignment.");
+            ReplyErr(requester, intent, errCode, errMsg);
             return;
         }
     }
@@ -338,8 +419,7 @@ void HandleCcMark(Player* requester, player::Caller const& caller, std::uint32_t
         bot = selectedBot;
     else if (scope.empty())
     {
-        ReplyErr(requester, intent, hadCandidates ? "not-allowed" : "no-bots",
-            hadCandidates ? "you may not order those bots" : "No live owned party bots are controllable.");
+        ReplyEmptyScope(requester, intent, sawInRun, sawNotAllowed);
         return;
     }
     else
@@ -357,7 +437,8 @@ void HandleCcMark(Player* requester, player::Caller const& caller, std::uint32_t
     std::string code, detail;
     if (!h8::ApplyCcOrder(requester, bot, mark, unit->GetGUID(), family, code, &detail))
     {
-        ReplyErr(requester, intent, code.empty() ? "failed" : code,
+        std::string const normCode = NormalizeRefusalCode(code);
+        ReplyErr(requester, intent, normCode.empty() ? "failed" : normCode,
             detail.empty() ? "The crowd-control mark did not take." : detail);
         return;
     }
@@ -404,8 +485,7 @@ void HandleRaid(Player* requester, std::string const& intent, std::vector<Player
     }
     if (scope.empty())
     {
-        ReplyErr(requester, intent, hadCandidates ? "not-allowed" : "no-bots",
-            hadCandidates ? "you may not order those bots" : "No live owned party bots are controllable.");
+        ProbeEmptyScope(requester, intent, hadCandidates);
         return;
     }
 
@@ -523,6 +603,7 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
     }
 
     Player* selectedBot = nullptr;
+    bool selectedInRun = false;
     if (!botName.empty())
     {
         selectedBot = ObjectAccessor::FindPlayerByName(botName);
@@ -541,36 +622,60 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
     }
     else if (Unit* selected = requester->GetSelectedUnit())
         if (Player* bot = selected->ToPlayer())
-            if (bot->IsAlive() && TacticalAllowed(caller, bnet, requester, bot))
-                selectedBot = bot;
+            if (bot != requester && bot->IsInWorld() && BotMgr::Instance().IsBot(bot->GetGUID()))
+            {
+                player::BotFacts facts = FactsFor(requester, bot, bnet);
+                player::Verdict const verdict = player::Decide(caller, facts, player::Tier::Tactical);
+                if (verdict == player::Verdict::Allowed && bot->IsAlive())
+                    selectedBot = bot;
+                else if (verdict == player::Verdict::InRun)
+                {
+                    facts.inRun = false;
+                    if (player::Decide(caller, facts, player::Tier::Tactical) == player::Verdict::Allowed)
+                        selectedInRun = true;
+                }
+            }
+
+    bool const explicitNamedBot =
+        (Classify(intent) == ExecKind::CcClear && intent.size() > 9) ||
+        (Classify(intent) == ExecKind::CcMark && intent.find(' ', 3) != std::string::npos) ||
+        (Classify(intent) == ExecKind::Toggle && intent == "sap" && parsed.option.find(' ') != std::string::npos);
+    if (selectedInRun && !explicitNamedBot)
+    {
+        ReplyErr(requester, intent, "in-run", "The bot is in a running dungeon run.");
+        return;
+    }
 
     std::vector<Player*> scope;
     bool single = selectedBot != nullptr;
     bool hadCandidates = false;
+    bool sawInRun = false;
+    bool sawNotAllowed = false;
+    auto consider = [&](Player* candidate)
+    {
+        if (!candidate || candidate == requester || !candidate->IsInWorld() ||
+            !BotMgr::Instance().IsBot(candidate->GetGUID()))
+            return;
+        hadCandidates = true;
+        player::Verdict const verdict = VerdictFor(caller, bnet, requester, candidate);
+        if (verdict == player::Verdict::Allowed)
+            scope.push_back(candidate);
+        else if (verdict == player::Verdict::InRun)
+            sawInRun = true;
+        else
+            sawNotAllowed = true;
+    };
     if (selectedBot)
         scope.push_back(selectedBot);
     else if (Group* group = requester->GetGroup())
     {
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
-        {
-            Player* member = ObjectAccessor::FindPlayer(slot.guid);
-            if (!member || member == requester || !member->IsInWorld())
-                continue;
-            hadCandidates = true;
-            if (TacticalAllowed(caller, bnet, requester, member))
-                scope.push_back(member);
-        }
+            consider(ObjectAccessor::FindPlayer(slot.guid));
     }
     else
     {
         for (Player* bot : BotMgr::Instance().BotsOfMaster(requester->GetGUID()))
-        {
-            if (!bot || bot == requester || !bot->IsInWorld())
-                continue;
-            hadCandidates = true;
-            if (TacticalAllowed(caller, bnet, requester, bot))
-                scope.push_back(bot);
-        }
+            consider(bot);
     }
     std::sort(scope.begin(), scope.end(),
         [](Player* left, Player* right) { return left->GetName() < right->GetName(); });
@@ -579,8 +684,7 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
     {
         if (intent.size() <= 9 && !single && scope.empty())
         {
-            ReplyErr(requester, intent, hadCandidates ? "not-allowed" : "no-bots",
-                hadCandidates ? "you may not order those bots" : "No live owned party bots are controllable.");
+            ReplyEmptyScope(requester, intent, sawInRun, sawNotAllowed);
             return;
         }
         HandleCcClear(requester, caller, bnet, intent, scope, single);
@@ -588,7 +692,7 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
     }
     if (Classify(intent) == ExecKind::CcMark)
     {
-        HandleCcMark(requester, caller, bnet, intent, scope, selectedBot, hadCandidates);
+        HandleCcMark(requester, caller, bnet, intent, scope, selectedBot, sawInRun, sawNotAllowed);
         return;
     }
     if (Classify(intent) == ExecKind::Toggle)
@@ -598,7 +702,7 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
             ReplyErr(requester, intent, "disabled", "TortoiseBots.Orders.Tactical is 0");
             return;
         }
-        HandleToggle(requester, caller, bnet, intent, parsed.option, scope, single, hadCandidates);
+        HandleToggle(requester, caller, bnet, intent, parsed.option, scope, single, sawInRun, sawNotAllowed);
         return;
     }
     if (Classify(intent) == ExecKind::Raid)
@@ -612,8 +716,7 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
         // check fires), so a manual word and a real check report and answer through one code path.
         if (scope.empty())
         {
-            ReplyErr(requester, intent, hadCandidates ? "not-allowed" : "no-bots",
-                hadCandidates ? "you may not order those bots" : "No live owned party bots are controllable.");
+            ReplyEmptyScope(requester, intent, sawInRun, sawNotAllowed);
             return;
         }
         uint32 asked = 0;
@@ -677,6 +780,12 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
         return;
     }
 
+    if (scope.empty())
+    {
+        ReplyEmptyScope(requester, intent, sawInRun, sawNotAllowed);
+        return;
+    }
+
     if (intent == "interrupt")
     {
         std::string action, reasons;
@@ -694,26 +803,35 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
         uint32 seq = 0;
         if (!h3::QueueOrder(picked, spec, code, detail, seq))
         {
-            ReplyErr(requester, intent, code.empty() ? "failed" : code, detail);
+            std::string const normCode = NormalizeRefusalCode(code);
+            ReplyErr(requester, intent, normCode.empty() ? "failed" : normCode, detail);
             return;
         }
         ReplyAck(requester, intent, ScopeName(selectedBot == picked, picked->GetName()), 1, picked->GetName());
         return;
     }
 
-    if (scope.empty())
-    {
-        ReplyErr(requester, intent, hadCandidates ? "not-allowed" : "no-bots",
-            hadCandidates ? "you may not order those bots" : "No live owned party bots are controllable.");
-        return;
-    }
     uint32 queued = 0;
     std::string firstDetail;
     std::string firstCode = "failed";
+    bool skippedAlive = false;
     for (Player* bot : scope)
     {
         if (order.verb == "release" && bot->IsAlive())
+        {
+            skippedAlive = true;
             continue;
+        }
+        if (Classify(intent) == ExecKind::ComeAt &&
+            (bot->GetMapId() != requester->GetMapId() || bot->GetInstanceId() != requester->GetInstanceId()))
+        {
+            if (firstDetail.empty())
+            {
+                firstCode = "other-map";
+                firstDetail = "The bot is not on your map.";
+            }
+            continue;
+        }
         h3::OrderSpec spec;
         spec.verb = order.verb;
         spec.arg = order.arg;
@@ -732,14 +850,20 @@ void RunActionVerb(Player* requester, std::string_view args, std::string const& 
             ++queued;
         else if (firstDetail.empty())
         {
-            firstCode = code.empty() ? "failed" : code;
+            std::string const normCode = NormalizeRefusalCode(code);
+            firstCode = normCode.empty() ? "failed" : normCode;
             firstDetail = detail;
         }
     }
     if (!queued)
     {
+        if (firstDetail.empty() && skippedAlive)
+        {
+            firstCode = "not-dead";
+            firstDetail = "No dead bot in scope to release.";
+        }
         ReplyErr(requester, intent, firstCode,
-            firstDetail.empty() ? "No scoped bot accepted the mature action." : firstDetail);
+            firstDetail.empty() ? "No scoped bot accepted the order." : firstDetail);
         return;
     }
     ReplyAck(requester, intent, ScopeName(single && scope.size() == 1, scope.front()->GetName()), queued,

@@ -10,6 +10,7 @@
 #include "host/TbCoreGlue.h"
 #include "TbEngineBrain.h"
 #include "TbBotSession.h"
+#include "host/TbAutoCc.h"
 #include "host/TbH3.h"
 #include "host/TbCc.h"
 #include "host/chat/TbChatIn.h"
@@ -39,6 +40,7 @@
 #include <memory>
 #include <sstream>
 #include "ByteBuffer.h"
+#include "Group.h"
 #include "MotionMaster.h"
 #include "MoveSpline.h"
 #include "ObjectAccessor.h"
@@ -87,6 +89,8 @@ struct Brain
     ObjectGuid castSeenTarget;
     time_t castSeenTime = 0;
     uint32 pendingMs = 0;        // R4: world time the engine has not been given yet (Tick hands it over in steps of kMinEngineStepMs)
+    ObjectGuid autoCcGroupGuid;  // last group/master facts ApplyAutoCcDefault saw; a change re-applies the auto CC default
+    ObjectGuid autoCcMasterGuid;
 };
 
 namespace
@@ -803,6 +807,18 @@ void Tick(Brain* brain, uint32 diff)
         DeliverCastResults(brain);
         DeliverChat(brain);                                        // S1-R2: the chat lines the hook queued since the last step
         TortoiseBots::h3::BeforeEngineTick(brain->bot, brain->ai);   // H3: the bot's queued orders, before its tick
+        {
+            Group* const group = brain->bot->GetGroup();
+            ObjectGuid const groupGuid = group ? group->GetGUID() : ObjectGuid();
+            Player* const master = brain->ai->GetMaster();
+            ObjectGuid const masterGuid = master ? master->GetGUID() : ObjectGuid();
+            if (groupGuid != brain->autoCcGroupGuid || masterGuid != brain->autoCcMasterGuid)
+            {
+                brain->autoCcGroupGuid = groupGuid;
+                brain->autoCcMasterGuid = masterGuid;
+                TortoiseBots::autocc::ApplyAutoCcDefault(brain->bot, brain->ai);
+            }
+        }
         tbhost::taxi::TickLandingWatch(brain->bot);
         onyxia::Tick(brain->bot, brain->ai, diff);
         if (ai::Value<ai::TravelTarget*>* tv = brain->ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target"))

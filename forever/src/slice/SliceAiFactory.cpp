@@ -98,6 +98,8 @@
 #include "playerbot/strategy/generic/OffSpecPolicy.h"
 #include "playerbot/policy/world/FreeKitPolicy.h"
 #include "playerbot/policy/quest/QuestSharePolicy.h"
+#include "playerbot/policy/combat/AutoCcPolicy.h"
+#include "host/TbAutoCc.h"
 #include "host/TbRaidConsumables.h"
 #include "host/TbStrategyReapply.h"
 #include "SliceMissingKeyGuard.h"
@@ -114,6 +116,39 @@ static_assert(unsigned(ai::ClassPaladin) == unsigned(CLASS_PALADIN), "OffSpecPol
 static_assert(unsigned(ai::ClassPriest) == unsigned(CLASS_PRIEST), "OffSpecPolicy.h: priest id");
 static_assert(unsigned(ai::ClassShaman) == unsigned(CLASS_SHAMAN), "OffSpecPolicy.h: shaman id");
 static_assert(unsigned(ai::ClassDruid) == unsigned(CLASS_DRUID), "OffSpecPolicy.h: druid id");
+
+namespace TortoiseBots
+{
+namespace autocc
+{
+void ApplyAutoCcDefault(Player* player, PlayerbotAI* ai)
+{
+    if (!player || !ai || !ai->GetAiObjectContext())
+        return;
+    Engine* const combatEngine = ai->GetEngineByState(BotState::BOT_STATE_COMBAT);
+    if (!combatEngine)
+        return;
+    Group* const group = player->GetGroup();
+    bool const raidContext = (player->GetMap() && player->GetMap()->IsRaid()) ||
+        (group && group->isRaidGroup());
+    bool const defaultEnabled = ai::autocc::AutoCcDefaultEnabled(ai->HasRealPlayerMaster(), group != nullptr, raidContext,
+        TortoiseBots::BotCommands::IsInRunningDungeonRun(player), player->InBattleground());
+    bool const hasAutoCc = combatEngine->HasStrategy("auto cc");
+    bool const hasAutoCcOff = combatEngine->HasStrategy("auto cc off");
+    switch (ai::autocc::DecideAutoCcDefault(defaultEnabled, hasAutoCc, hasAutoCcOff))
+    {
+        case ai::autocc::AutoCcDefaultDecision::Add:
+            combatEngine->addStrategy("auto cc");
+            break;
+        case ai::autocc::AutoCcDefaultDecision::Remove:
+            combatEngine->removeStrategy("auto cc");
+            break;
+        default:
+            break;
+    }
+}
+}
+}
 
 AiObjectContext* AiFactory::createAiObjectContext(Player* player, PlayerbotAI* ai)
 {
@@ -604,6 +639,11 @@ void AiFactory::AddDefaultCombatStrategies(Player* player, PlayerbotAI* const fa
     // A scope guard so the tank kits' early returns still pick up the jump rows, as the full factory's shared tail does.
     AtScopeExit const jumpKit([&] { ApplyJumpCombatKit(player, facade, combatEngine); });
     AtScopeExit const configuredKit([&] { ApplyConfiguredCombatStrategies(player, facade, combatEngine); });
+    // Default auto CC for a bot owned by a real player in a party (open world
+    // and 5-man dungeons); raids, battlegrounds and a guided run keep their
+    // own crowd-control rules. The snapshot replay and master/group changes
+    // call the same rule, so an explicit off (the "auto cc off" marker) wins.
+    AtScopeExit const autoCcKit([&] { TortoiseBots::autocc::ApplyAutoCcDefault(player, facade); });
     if (!player)
         return;
     // TBF #335: the generic say rows are a player's opt-in (TortoiseBots.Chat.Say, off by default); the action checks

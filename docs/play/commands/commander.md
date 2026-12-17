@@ -79,7 +79,7 @@ The orders go to the party your binding commands; `.tb cmd` needs a player chara
 | `rebuff` | Opens the force-rebuff window (out of combat only). |
 | `interrupt <guid> [bot]` | Interrupts the target's cast with a bot that has a ready interrupt. |
 | `aoe [on\|off\|status] [bot]` | Area-of-effect switch. |
-| `autocc [on\|off\|status] [bot]` | Automatic crowd control on loose adds. |
+| `autocc [on\|off\|status] [bot]` | Automatic crowd control on loose adds. On by default for a bot owned by a real player in a party (open world and 5-man dungeons); raids and a guided dungeon run keep their own rules. An explicit choice is saved with the bot's strategies. |
 | `sap [on\|off\|status] [bot]` | Rogue pre-pull Sap switch. |
 | `corpserun [bot]` | Sends a dead bot's ghost back to its corpse. |
 | `loot <my\|guid\|entry:<id>> [bot] [itemId]` | A bot loots a corpse or container. |

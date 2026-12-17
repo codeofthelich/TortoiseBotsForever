@@ -75,9 +75,11 @@ inline Unit* WarlockSpreadAttackerTarget(PlayerbotAI* ai, std::string const& spe
             if (!unit || unit == current)
                 return false;
 
-            bool const ccMarkOrControlled = sPlayerbotAIConfig.dungeonRunAutoCc &&
-                (ccGuard.IsCcMarkedUnit(unit) || ccGuard.IsCrowdControlledUnit(unit));
-            if (!CcDotTargetAllowed(sPlayerbotAIConfig.dungeonRunAutoCc, ccGuard.IsHeldCcMark(unit), ccMarkOrControlled))
+            bool const autoCcRule = sPlayerbotAIConfig.dungeonRunAutoCc ||
+                ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT);
+            bool const ccMarkOrControlled = ccGuard.IsCcMarkedUnit(unit) ||
+                FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, unit);
+            if (!CcDotTargetAllowed(autoCcRule, ccGuard.IsHeldCcMark(unit), ccMarkOrControlled))
                 return false;
 
             if (ai->GetBot()->GetDistance(unit) > ai->GetRange("spell"))

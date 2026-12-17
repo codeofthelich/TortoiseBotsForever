@@ -168,7 +168,7 @@ relates_to:
 | `AiPlayerbot.DungeonRunPlayerLedPullYd` | `40.0` | float | yes | `forever/src/host/run/TbRunPlayerLed.cpp` |
 | `AiPlayerbot.DungeonRunPlayerLedAwayMinutes` | `10` | int | yes | `forever/src/host/run/TbRunPlayerLed.cpp` |
 | `AiPlayerbot.DungeonRunGiveItems` | `1` | bool | yes | `forever/src/host/run/TbRunGiveItems.cpp` |
-| `AiPlayerbot.DungeonRunBotKeysForPlayers` | `0` | bool | yes | `forever/src/host/player/TbPlayerCmd.cpp`, `forever/src/host/run/TbRunGiveItems.cpp` |
+| `AiPlayerbot.DungeonRunBotKeysForPlayers` | `0` | bool | yes | `forever/src/host/TbAddonActions.cpp`, `forever/src/host/player/TbPlayerCmd.cpp`, `forever/src/host/run/TbRunGiveItems.cpp` |
 | `AiPlayerbot.BotLfgGroups` | `0` | bool | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostBotLfg.cpp`, `forever/src/host/TbOrders.cpp` +1 more |
 | `AiPlayerbot.BotLfgFillAfterMinutes` | `10` | int | yes | `forever/src/host/TbHostBotLfg.cpp` |
 | `AiPlayerbot.BotLfgGroupsPer100Bots` | `1` | int | yes | `forever/src/host/TbHostBotLfg.cpp` |

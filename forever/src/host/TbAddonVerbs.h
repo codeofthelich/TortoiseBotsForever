@@ -4,11 +4,17 @@
 // channel answers those `unsupported` (f-chan).
 #pragma once
 
+#include <string>
+#include <vector>
+
 namespace TortoiseBots
 {
 namespace addonverbs
 {
 // Registers every word addonverbs::IsPassthroughVerb lists. World thread, startup only, after addon::AddScripts().
 void RegisterAddonVerbsPassthrough();
+
+// Appends live-config capability tokens (`downtime`, `autogear`, `upkeep`) at handshake time.
+void AppendDynamicVerbCaps(std::vector<std::string>& caps);
 } // namespace addonverbs
 } // namespace TortoiseBots
