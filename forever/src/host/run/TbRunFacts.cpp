@@ -1142,6 +1142,13 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
                 p.portalAtSource = stand && DistanceTo(bot, stand->x, stand->y, stand->z) <= 8.0f;
                 p.portalLanded = DistanceTo(bot, crossing->x, crossing->y, crossing->z) <= crossing->radius;
             }
+            // A same-copy portal transfer in progress (the client's near-teleport ack is pending): not on the map yet, but still his slot.
+            if (crossing && !p.onMap && bot->IsInWorld() && bot->IsBeingTeleported() && bot->FindMap() &&
+                bot->FindMap() == lead->FindMap() && plan && bot->GetMapId() == plan->map)
+            {
+                p.portalGuid = GuidKeyCompat(bot->GetGUID());
+                p.transferring = true;
+            }
             p.healthPct = bot->GetMaxHealth() ? uint32(uint64(bot->GetHealth()) * 100 / bot->GetMaxHealth()) : 100;
             f.players.push_back(p);
             continue;

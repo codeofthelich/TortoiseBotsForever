@@ -2003,6 +2003,9 @@ struct PlayerFact
     std::uint64_t portalGuid = 0;
     bool portalAtSource = false;
     bool portalLanded = false;
+    // A same-copy portal transfer in progress (the player is being teleported, so he is in no map read yet): he keeps his
+    // slot and portalGuid, and the landing is read within the portal's window instead of pausing the run on the spot.
+    bool transferring = false;
 };
 
 // A hostile's place, as the glue saw it this tick.
@@ -10971,6 +10974,14 @@ TB_RUN_FN UntilResult ResolveUntilStep(const DungeonPlan& plan, UntilKind kind, 
     }
     // UntilKind::None: no clause (the glue never asks): the stop is the start step, refused below.
     stop = EventStartStep(plan, i);
+    // city_of_dalaran: the Tome's burn (a use_item row whose proof is the boss row right after it) is the summon. The boss row alone
+    // would let the run burn the Tome first, so the stop goes before the burn, as the Bramblesnap rule below keeps its own stop.
+    if (kind == UntilKind::Boss && i && plan.steps[i].kind == PlanStepKind::Boss)
+    {
+        PlanStep const& burn = plan.steps[i - 1];
+        if (burn.kind == PlanStepKind::UseItem && burn.openProof && burn.entries.size() == 1 && burn.entries.front() == plan.steps[i].entry)
+            stop = i - 1;
+    }
     // Bramblesnap starts Purify by proximity, before the hold. Keep the last
     // stop outside the 15 yd trigger plus 10 yd for combat reach and followers.
     // Some callers have only the boss row, without the encounter lookup.
@@ -33203,8 +33214,17 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
     }
     std::vector<std::uint64_t> players;
     bool playersLanded = true;
+    bool transferring = false;
     for (PlayerFact const& player : f.players)
     {
+        if (player.transferring && player.portalGuid && player.online && player.alive && !player.ghost)
+        {
+            // Mid-transfer: his identity stays in the roster and the landing is not yet proof (the window below decides).
+            players.push_back(player.portalGuid);
+            playersLanded = false;
+            transferring = true;
+            continue;
+        }
         if (!player.portalGuid || !player.online || !player.onMap || !player.alive || player.ghost ||
             (!player.portalAtSource && !player.portalLanded))
         {
@@ -33226,6 +33246,14 @@ inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& o
     if (!complete || (!r.portalMembers.empty() && (members != r.portalMembers || players != r.portalPlayers)))
     {
         Pause(r, "portal: restore the original live party before resuming");
+        return;
+    }
+    if (transferring && !(s.flags & ai::kPlanFlagPartyBring))
+    {
+        // A player's transfer is in flight: the party waits for its landing proof, and the window (5 s) decides.
+        r.portalWaitMs += dt;
+        if (r.portalWaitMs >= 5000)
+            Pause(r, "portal: a transferring player did not land. Check the gate and gather before resuming");
         return;
     }
     bool const bring = (s.flags & ai::kPlanFlagPartyBring) != 0;

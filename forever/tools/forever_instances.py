@@ -84,7 +84,10 @@ NOT_IN_CORE = [
 
 # The entrances the bots' enter command can use: a client area trigger, a scripted object, and a server area trigger with
 # TortoiseBots.Run.EnterServerAreaTriggers on (off by default, hence `untested` until a live row).
-ENTRY_KINDS_SUPPORTED = ("client-at", "server-at", "object")
+ENTRY_KINDS_SUPPORTED = ("client-at", "server-at")
+# A scripted object entrance is supported only where the host accepts its verified destination: TbEnterPure.h's ValidObjectEntry
+# takes exactly object 656283 into map 2959. Any other object-script map is classified "object" but is not an entrance we can use.
+OBJECT_ENTRIES_SUPPORTED = {2959: (656283,)}
 LIVE_PASS = {"pass", "yes", "ok", "clear", "cleared"}
 
 # The entrance tables, keyed by their primary key as the core's own schema declares it. Only the columns the
@@ -99,6 +102,13 @@ ENTRANCE_TABLES = {
                                       "columns": ("id", "iscustom", "areatriggerid", "isareatriggercustom")},
     "areatrigger": {"keys": ("spawnid",), "columns": ("spawnid", "areatriggercreatepropertiesid", "iscustom")},
 }
+
+
+def entry_supported(kind, map_id):
+    """True when the bots' enter command can use this entrance kind to reach this map."""
+    if kind == "object":
+        return map_id in OBJECT_ENTRIES_SUPPORTED
+    return kind in ENTRY_KINDS_SUPPORTED
 
 
 def fold_name(name):
@@ -1384,7 +1394,7 @@ def build(core, bosses_csv, abilities_csv=None, plans_dir=None, tdb=None, mmaps_
             "bosses": str(len(detail)),
             "boss_spawns": ";".join("%d=%d" % (boss["entry"], boss["spawns"]) for boss in detail) or "-",
             "entry": kind,
-            "enter_cmd": "yes" if kind in ENTRY_KINDS_SUPPORTED else "no",
+            "enter_cmd": "yes" if entry_supported(kind, map_id) else "no",
             "mmaps": mmaps_cell,
             "pull_event": str(sum(1 for boss in detail if boss["pull"] == "event")),
             "kill_data": kill_data,
@@ -1393,7 +1403,7 @@ def build(core, bosses_csv, abilities_csv=None, plans_dir=None, tdb=None, mmaps_
             "note": ", ".join(sorted(data.header_flags.get(map_id, ()))) or "-",
             "boss_detail": detail,
         }
-        eligible = (row["plan"] != "-" and kind in ENTRY_KINDS_SUPPORTED and mmaps_cell not in ("-", "no"))
+        eligible = (row["plan"] != "-" and entry_supported(kind, map_id) and mmaps_cell not in ("-", "no"))
         row["verdict"] = ("yes" if map_id in live else "untested") if eligible else "no"
         rows.append(row)
 

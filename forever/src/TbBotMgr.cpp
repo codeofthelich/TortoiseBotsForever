@@ -2104,6 +2104,10 @@ void BotMgr::EnsureEntrance(Bot const& bot, Player* me)
     // is the pinned core's 2026_11_22_71 sewer landing (1104131 is outside).
     if (!safeLocId && mapId == 2959)
         safeLocId = 1104130;
+    // Blackmaw Hold's entrance is a server-side area trigger (areatrigger_template_actions 326 -> safe loc 1104126, map 2974, in the
+    // pinned core's 2026_11_19_70 SQL). It has no client trigger row, so the fallback below cannot find it: a wipe would revive at the zone.
+    if (!safeLocId && mapId == 2974)
+        safeLocId = 1104126;
     if (!safeLocId)
         if (AreaTriggerTeleport const* first = sObjectMgr->GetMapEntranceTrigger(mapId); first && first->Loc.GetMapId() == mapId)
             safeLocId = first->ID;

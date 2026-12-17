@@ -2856,13 +2856,14 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         w.BlackmawSpiritDone())
     {
         if (step->kind == ai::PlanStepKind::Hold)
-            f.eventData = 3;
-        else
         {
-            f.bossOwnDead = true;
-            f.bossOwnDeadEntry = step->entry;
+            f.eventData = 3;
+            return;
         }
-        return;
+        // The Spirit's death proves the boss, not the rest of the row: its Profane Totems are independent spawns the encounter
+        // script does not despawn. The boss row's scan below still reads them, so FightStepEnd waits for any that stand.
+        f.bossOwnDead = true;
+        f.bossOwnDeadEntry = step->entry;
     }
 
     auto approach = [&](float x, float y, float z, bool way, bool incomplete)

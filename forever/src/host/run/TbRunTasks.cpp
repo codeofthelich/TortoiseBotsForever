@@ -12,6 +12,7 @@
 #include "DisableMgr.h"
 #include "MapManager.h"
 #include "Pet.h"
+#include "playerbot/SummonPetFollowPolicy.h"
 #include "host/TbH3.h"
 #include "host/TbOrdersApi.h"
 #include "host/cmd/TbCmdBinding.h"
@@ -1767,8 +1768,21 @@ OrderAnswer UsePortal(RunRec& rec, Player* lead, std::vector<Player*> const& bot
     auto click = [&](Player* bot)
     {
         GameObject* object = bot->GetGameObjectIfCanInteractWith(guid);
-        return object == portal && object->isSpawned() && RitualOwns(rec, bot, lead) &&
-            !bot->IsInCombat() && bot->GetSession() && JudgeLock(GoLockFacts(bot, object)).ok && SendGameObjectUse(bot, object);
+        if (!(object == portal && object->isSpawned() && RitualOwns(rec, bot, lead) &&
+                !bot->IsInCombat() && bot->GetSession() && JudgeLock(GoLockFacts(bot, object)).ok && SendGameObjectUse(bot, object)))
+            return false;
+        // The portal's gossip near-teleports the clicker only, and the click itself starts it (IsBeingTeleported). A controlled
+        // pet is then handed over as a summon hands it over (TbH4's movePet): cached here, and the client's landing ack loads it
+        // beside its bot. The floors are 166 yd apart, so a pet left behind would stay downstairs. A click that started no
+        // transfer leaves the pet where it stands, so there is nothing to restore on a refusal.
+        if (bot->IsBeingTeleported())
+        {
+            Pet* const pet = bot->GetPet();
+            if (ai::SummonTeleportMovesPet(pet != nullptr, pet && pet->IsAlive(), bot->GetTemporaryUnsummonedPetNumber() == 0,
+                    !bot->IsPetNeedBeTemporaryUnsummoned()))
+                bot->UnsummonPetTemporaryIfAny();
+        }
+        return true;
     };
     // Once even one click went out, the crossing needs landing proof for
     // the entire original roster. Only a zero-click failure is a refusal.

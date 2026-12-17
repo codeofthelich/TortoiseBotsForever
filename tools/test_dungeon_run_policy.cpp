@@ -35045,6 +35045,31 @@ static void TestUntilResolve()
     CHECK(ResolveUntilStep(hold, UntilKind::Step, "4", 0, bosses, stop) == UntilResult::Ok && stop == 1);
     CHECK(ResolveUntilStep(hold, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 5); // Boss rows only
     CHECK(IsBossStep(hold.steps[3], bosses) && !IsBossStep(hold.steps[3], {}));
+
+    // city_of_dalaran: the Tome's burn (use_item_at 275989, proof 247032) is the summon. An until-boss stop goes before the burn,
+    // so the run never burns the Tome; a start on the burn is refused. A burn without that proof keeps the boss row as the stop.
+    {
+        DungeonPlan dal;
+        dal.name = "city_of_dalaran";
+        dal.map = 2959;
+        auto burn = Step(PlanStepKind::UseItem, 223.378f, 173.780f, 57.971f);
+        burn.entry = 275989;
+        burn.openProof = true;
+        burn.entries = {247032};
+        auto lyn = Step(PlanStepKind::Boss, 226.930f, 175.730f, 59.290f);
+        lyn.entry = 247032;
+        dal.steps = {Step(PlanStepKind::Move, 224.200f, 318.333f, 58.424f), Step(PlanStepKind::Rest, 226.289f, 183.378f, 60.250f),
+                     burn, lyn};
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 2);
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 1, {}, stop) == UntilResult::Ok && stop == 2);
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 2, {}, stop) == UntilResult::AtStart);
+        CHECK(ResolveUntilStep(dal, UntilKind::Step, "4", 0, {}, stop) == UntilResult::Ok && stop == 3); // a step stop is not moved
+        dal.steps[2].openProof = false;
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 3);
+        dal.steps[2].openProof = true;
+        dal.steps[2].entries = {999};
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 3);
+    }
 }
 
 // Walk 3 (Onyxia, 2026-10-28): step 28 (the stand) arrived and step 29 (the boss) began in the same second, and the
