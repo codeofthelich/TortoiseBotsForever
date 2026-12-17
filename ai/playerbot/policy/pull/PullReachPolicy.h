@@ -2,6 +2,8 @@
 
 #include <ctime>
 
+#include "../move/FloorLevelPolicy.h"
+
 // Pure policy: when does a pull that has not landed yet end?
 //
 // A pull stamps its clock when the order goes out (PullStrategy::RequestPull),
@@ -23,6 +25,30 @@
 
 namespace ai
 {
+    // A body pull ("reach pull") approach. The core chase generator can cut
+    // straight across a floor when its navmesh path between levels is missing
+    // or incomplete, so a body pull only chases on the same floor: another
+    // level is walked by a complete navmesh path, or refused when there is
+    // none rather than walking through the floor.
+    enum class BodyPullApproach
+    {
+        Chase,
+        WalkPath,
+        Refuse
+    };
+
+    inline bool BodyPullSameFloor(float botZ, float targetZ)
+    {
+        return FloorHeightOnSameLevel(botZ, targetZ);
+    }
+
+    inline BodyPullApproach ChooseBodyPullApproach(bool sameFloor, bool completePath)
+    {
+        if (sameFloor)
+            return BodyPullApproach::Chase;
+        return completePath ? BodyPullApproach::WalkPath : BodyPullApproach::Refuse;
+    }
+
     // How many base windows one pull may last at most, however healthy its
     // approach looks. Four windows of GetMaxPullTime() (60 s): a dungeon walk
     // gets there, a wedged pull never holds the party for good.

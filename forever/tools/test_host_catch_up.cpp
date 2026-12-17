@@ -4,6 +4,7 @@
 
 #include "forever/src/host/TbHostCatchUpPure.h"
 
+#include <cmath>
 #include <cstdio>
 
 using namespace tbhost::catchup;
@@ -29,6 +30,29 @@ int main()
 
     // An open guild order owns the walk on the bot's own map: the catch-up must not undo the trip.
     CHECK(!CatchUpMayPullBot(true, true));
+
+    // The landing candidates: the master's own spot first, then a ring beside it.
+    {
+        float dx = 1.0f, dy = 1.0f;
+        CHECK(CatchUpLandingCandidateCount() == 9);
+        CHECK(CatchUpLandingOffsetAt(0, dx, dy) && dx == 0.0f && dy == 0.0f);
+        CHECK(CatchUpLandingOffsetAt(CatchUpLandingCandidateCount() - 1, dx, dy));
+        CHECK(!CatchUpLandingOffsetAt(-1, dx, dy));
+        CHECK(!CatchUpLandingOffsetAt(CatchUpLandingCandidateCount(), dx, dy));
+    }
+    // The floor must be known and within a walkable step of the master's feet.
+    CHECK(CatchUpLandingFloorOk(true, 100.5f, 100.0f));
+    CHECK(CatchUpLandingFloorOk(true, 96.0f, 100.0f));
+    CHECK(!CatchUpLandingFloorOk(true, 95.9f, 100.0f));
+    CHECK(!CatchUpLandingFloorOk(false, 100.0f, 100.0f));
+    CHECK(!CatchUpLandingFloorOk(true, std::nanf(""), 100.0f));
+    CHECK(!CatchUpLandingFloorOk(true, -200000.0f, 100.0f));
+    // A wall between the master and a nearby candidate refuses it; the
+    // master's own spot needs no sight test.
+    CHECK(CatchUpLandingOk(true, 100.0f, 100.0f, false, true));
+    CHECK(CatchUpLandingOk(true, 100.0f, 100.0f, true, false));
+    CHECK(!CatchUpLandingOk(true, 100.0f, 100.0f, false, false));
+    CHECK(!CatchUpLandingOk(true, 90.0f, 100.0f, true, false));
 
     if (g_failures == 0)
         printf("PASS: test_host_catch_up\n");
