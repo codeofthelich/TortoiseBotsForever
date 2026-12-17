@@ -29,6 +29,7 @@
 #include "ScriptMgr.h"
 #include "StringFormat.h"
 #include "WorldSession.h"
+#include "RBAC.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
 #include <algorithm>
@@ -1031,12 +1032,17 @@ bool HandleLfg(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     }
     if (verb == "status")
     {
+        WorldSession* session = handler->GetSession();
+        bool const gm = !session || session->HasPermission(rbac::RBAC_PERM_COMMAND_GM);
+        Player* sender = h3::SenderPlayer(handler);
         std::string const target = args.w.size() >= 2 ? args.w[1] : std::string();
         h3::Reply reply(handler, args, "lfg");
         reply.Begin();
         std::uint32_t shown = 0;
         for (StatusRow const& row : Rows())
         {
+            if (!gm && (!sender || h3::Lower(row.player) != h3::Lower(sender->GetName())))
+                continue;
             if (!target.empty() && h3::Lower(row.player) != h3::Lower(target))
                 continue;
             h3::Rec rec("lfg");
