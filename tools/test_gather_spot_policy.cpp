@@ -12,11 +12,18 @@
 
 using ai::AddDeathAvoidSpot;
 using ai::DeathAvoidSpot;
+using ai::GatherHostileCheckRadius;
 using ai::GatherPointInSight;
+using ai::GatherTravelStatusMs;
+using ai::GatherWorkHasActiveWork;
 using ai::IsDeathPositionAvoided;
 using ai::kEmptyGatherSpotMs;
 using ai::kEmptyGatherSpotRadiusYd;
 using ai::kEmptyGatherSpots;
+using ai::kGatherArrivedHostileRadiusYd;
+using ai::kGatherPassByHostileRadiusYd;
+using ai::kGatherTravelMinMs;
+using ai::ShouldExpireGatherNodeOnInactive;
 using ai::ShouldMarkGatherSpotEmpty;
 
 int main()
@@ -64,6 +71,36 @@ int main()
         for (std::uint32_t i = 1; i <= kEmptyGatherSpots; ++i)
             CHECK(IsDeathPositionAvoided(MAP, 100.0f * i, 0.0f, NOW + 100, spots, kEmptyGatherSpots));
     }
+
+    // Gather travel status keeps at least 5 minutes so roadside fights or
+    // corpse runs do not expire short/medium walks; longer trips and other
+    // purposes keep their own computed budget.
+    CHECK(GatherTravelStatusMs(30000, true) == kGatherTravelMinMs);
+    CHECK(GatherTravelStatusMs(450000, true) == 450000);
+    CHECK(GatherTravelStatusMs(30000, false) == 30000);
+
+    // Free pool bots expire an inactive gather node in both TRAVEL and WORK,
+    // never cooling down for 60 s after finishing or finding an empty spot.
+    CHECK(ShouldExpireGatherNodeOnInactive(true, true, false, true, true));
+    CHECK(ShouldExpireGatherNodeOnInactive(true, false, true, true, true));
+    CHECK(!ShouldExpireGatherNodeOnInactive(false, true, false, true, true));
+    CHECK(!ShouldExpireGatherNodeOnInactive(true, false, false, true, true));
+    CHECK(!ShouldExpireGatherNodeOnInactive(true, true, false, false, true));
+    CHECK(!ShouldExpireGatherNodeOnInactive(true, true, false, true, false));
+
+    // Queued loot or an active cast holds gather WORK alive past 30 s; other
+    // purposes keep the prey/attacker-only rule.
+    CHECK(GatherWorkHasActiveWork(true, false, false, true, false));
+    CHECK(GatherWorkHasActiveWork(true, false, false, false, true));
+    CHECK(!GatherWorkHasActiveWork(true, false, false, false, false));
+    CHECK(GatherWorkHasActiveWork(false, true, false, false, false));
+    CHECK(!GatherWorkHasActiveWork(false, false, false, true, true));
+
+    // Solo/leader bots arrived at a gather node tighten the hostile blocker
+    // radius to 12 yd; passing-by bots and companions keep 30 yd.
+    CHECK(GatherHostileCheckRadius(true, false) == kGatherArrivedHostileRadiusYd);
+    CHECK(GatherHostileCheckRadius(true, true) == kGatherPassByHostileRadiusYd);
+    CHECK(GatherHostileCheckRadius(false, false) == kGatherPassByHostileRadiusYd);
 
     std::cout << "All gather spot tests passed.\n";
     return 0;

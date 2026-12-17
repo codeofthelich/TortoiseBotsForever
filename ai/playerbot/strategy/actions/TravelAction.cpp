@@ -239,6 +239,13 @@ bool TravelAction::Execute(Event& event)
         }
     }
 
+    // Re-queue a standing gather node while working it (e.g. a multi-tap ore
+    // vein or after clearing a guarding mob).
+    if (target->GetStatus() == TravelStatus::TRAVEL_STATUS_WORK &&
+        GatherTravelDestination::AsNode(target->GetDestination()) &&
+        !AI_VALUE(bool, "has available loot"))
+        return ai->DoSpecificAction("add gathering loot", Event("travel"), true);
+
     return false;
 }
 
