@@ -13070,6 +13070,372 @@ static PlanStep StatueRow(std::uint32_t flags = 0)
     return s;
 }
 static const char* const kNoChangeText = "failed: The object showed no change after the bot used it.";
+static void TestPrismaticDoorRemovedBeforeArrival()
+{
+    DungeonPlan plan;
+    plan.map = 2959;
+    PlanStep door = Step(PlanStepKind::WaitObject, 213.059f, 318.05f, 96.357f);
+    door.entry = 555247;
+    door.param = 1;
+    door.flags = ai::kPlanFlagGoneIsDone;
+    plan.steps = {door, Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.objectReadable = true;
+    f.objectState = -1;
+    UpdateObjectSighting(r, door, f, kGoneConfirmMs);
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+    f.eventData = 3; // all three square encounters DONE
+    CHECK(WaitObjectGoneIsDone(r, door, f));
+    f.objectReadable = false;
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+    f.objectReadable = true;
+    f.objectState = 0;
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+    f.objectState = -1;
+    plan.map = 33;
+    CHECK(!WaitObjectGoneIsDone(r, door, f));
+}
+
+static void TestPortalLanding()
+{
+    PlanStep s = Step(PlanStepKind::Portal, 440, 360, 294);
+    s.entry = 656243;
+    s.radius = 0;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::BadRadius);
+    s.radius = 8;
+    CHECK(ai::NormalizePlanStep(s) == ai::PlanStepRefusal::None);
+    PlanStep boss = Step(PlanStepKind::Boss, 456, 356.5f, 295);
+    boss.entry = 246020;
+    boss.radius = 40;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 429, 375, 129), Step(PlanStepKind::Rest, 429, 375, 129), s, boss};
+    Facts lower = Party(429);
+    lower.leadY = 375;
+    lower.leadZ = 129;
+    lower.total = lower.alive = 2;
+    lower.members = {MemberAt("Tanky", 429, 375, 129, 0), MemberAt("Jinkla", 430, 375, 129, 1)};
+    lower.members[0].portalGuid = 11;
+    lower.members[1].portalGuid = 22;
+    for (auto& m : lower.members)
+        m.portalReady = true;
+    Facts upper = lower;
+    upper.leadX = 441;
+    upper.leadY = 360;
+    upper.leadZ = 294;
+    upper.members[0].x = 441;
+    upper.members[1].x = 442;
+    for (auto& m : upper.members)
+    {
+        m.y = 360;
+        m.z = 294;
+    }
+    Facts split = upper;
+    split.members.back() = lower.members.back();
+    split.members.back().yd = 165;
+
+    {
+        DungeonPlan cave;
+        cave.name = "blackmaw_hold";
+        cave.map = 2974;
+        PlanStep from = Step(PlanStepKind::Boss, 3479.572f, 2961.972f, 136.644f);
+        from.entry = 247207;
+        PlanStep gate = Step(PlanStepKind::Portal, 3508, 3030, -60.687f);
+        gate.flags = 268435456;
+        gate.radius = 8;
+        CHECK(ai::NormalizePlanStep(gate) == ai::PlanStepRefusal::None);
+        cave.steps = {from, gate, Step(PlanStepKind::Move, 3500, 3021, -62)};
+        Facts hall = lower;
+        hall.leadX = from.x; hall.leadY = from.y; hall.leadZ = from.z;
+        Facts caveFloor = hall;
+        caveFloor.leadX = gate.x; caveFloor.leadY = gate.y; caveFloor.leadZ = gate.z;
+        for (auto& m : hall.members) { m.portalReady = false; m.x = from.x; m.y = from.y; m.z = from.z; }
+        for (auto& m : caveFloor.members) { m.x = gate.x; m.y = gate.y; m.z = gate.z; }
+        CHECK(&StartDistanceStep(cave, 1, from.x, from.y, from.z) == &cave.steps[0]);
+        CHECK(&StartDistanceStep(cave, 1, gate.x, gate.y, gate.z) == &cave.steps[1]);
+        auto unrelated = cave;
+        unrelated.map = 2959;
+        CHECK(&StartDistanceStep(unrelated, 1, from.x, from.y, from.z) == &unrelated.steps[1]);
+        for (int reason = 0; reason < 5; ++reason)
+        {
+            Run first = Start(&cave, 1);
+            Facts unavailable = hall;
+            if (!reason) unavailable.members.back().otherCopy = true;
+            if (reason == 1) unavailable.members.back().yd = 1000;
+            if (reason == 2) unavailable.dead = 1;
+            if (reason >= 3)
+            {
+                unavailable.checkpointRoster = {22, 11};
+                unavailable.members.pop_back();
+                --unavailable.alive;
+                unavailable.dead = 1;
+                unavailable.unreadMemberSlots = reason == 4;
+            }
+            CHECK(Tick(first, unavailable).empty() && first.state == State::Paused);
+            CHECK(first.portalMembers == std::vector<std::uint64_t>({11, 22}));
+            Facts substitute = hall;
+            substitute.members.back().portalGuid = 44;
+            CHECK(Resume(first));
+            CHECK(Tick(first, substitute).empty() && first.state == State::Paused);
+            CHECK(Resume(first));
+            CHECK(Tick(first, hall) == "portal");
+        }
+        Run refused = Start(&cave, 1);
+        CHECK(Tick(refused, hall) == "portal");
+        OrderRefused(refused, "portal", "unavailable");
+        CHECK(refused.state == State::Paused && refused.portalMembers.size() == 2 && refused.step == 1);
+        // A zero-send refusal must not let a replacement inherit the crossing.
+        Run changedRoster = refused;
+        Facts substitute = hall;
+        substitute.members.back().portalGuid = 33;
+        CHECK(Resume(changedRoster));
+        CHECK(Tick(changedRoster, substitute).empty() && changedRoster.state == State::Paused);
+        Run mixedCave = Start(&cave, 1);
+        Facts guestParty = hall;
+        PlayerFact guest;
+        guest.name = "Guest";
+        guest.portalGuid = 77;
+        guest.portalAtSource = true;
+        guestParty.players.push_back(guest);
+        CHECK(Tick(mixedCave, guestParty).empty() && mixedCave.state == State::Paused);
+        // Even without a send, a split party must keep its original identities.
+        Run splitStart = Start(&cave, 1);
+        Facts someDown = hall;
+        someDown.members.back() = caveFloor.members.back();
+        CHECK(Tick(splitStart, someDown).empty() && splitStart.state == State::Paused);
+        CHECK(Resume(splitStart));
+        Facts swappedDown = caveFloor;
+        swappedDown.members.back().portalGuid = 44;
+        CHECK(Tick(splitStart, swappedDown).empty() && splitStart.state == State::Paused && splitStart.step == 1);
+        CHECK(Resume(refused) && Tick(refused, hall) == "portal");
+        for (int i = 0; i < 8 && refused.state == State::Running; ++i)
+            CHECK(Tick(refused, hall).empty());
+        CHECK(refused.state == State::Paused && refused.portalMembers.size() == 2 && refused.step == 1);
+        Run crossing = Start(&cave, 1);
+        CHECK(Tick(crossing, hall) == "portal");
+        CHECK(crossing.portalMembers.size() == 2);
+        Facts partial = caveFloor;
+        partial.members[1] = hall.members[1];
+        for (int i = 0; i < 8 && crossing.state == State::Running; ++i)
+            CHECK(Tick(crossing, partial).empty());
+        CHECK(crossing.state == State::Paused && crossing.step == 1 && crossing.portalMembers.size() == 2);
+        CHECK(!crossing.anchorKnown || crossing.anchorZ > 0);
+        CHECK(Resume(crossing));
+        Facts replacement = caveFloor;
+        replacement.members[1].portalGuid = 33;
+        CHECK(Tick(crossing, replacement).empty() && crossing.state == State::Paused);
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, caveFloor).empty() && crossing.step == 2);
+        CHECK(crossing.anchorKnown && crossing.anchorZ == gate.z && !crossing.walkBackDue);
+        for (int bad = 0; bad < 7; ++bad)
+        {
+            DungeonPlan changed = cave;
+            Facts badParty = hall;
+            if (bad == 0) changed.map = 2959;
+            if (bad == 1) changed.steps[0].entry = 247234;
+            if (bad == 2) changed.steps[1].z += 10;
+            if (bad == 3) badParty.members[1].otherCopy = true;
+            if (bad == 4) badParty.members[1].z = -62;
+            if (bad == 5) badParty.dead = 1;
+            if (bad == 6) badParty.anyInCombat = true;
+            Run blocked = Start(&changed, 1);
+            CHECK(Tick(blocked, badParty).empty() && blocked.step == 1);
+        }
+    }
+    Run r = Start(&plan);
+    for (int i = 0; i < 80 && r.step < 2; ++i)
+        CHECK(Tick(r, lower) != "portal");
+    CHECK(r.step == 2 && r.anchorKnown && r.anchorZ == 129);
+    // A placed start at the portal may be at either end. The previous
+    // rest and the following boss retain their own distance checks.
+    for (std::size_t i = 0; i < plan.steps.size(); ++i)
+    {
+        CHECK(&StartDistanceStep(plan, i, 429, 375, 129) == &plan.steps[i == 2 ? 1 : i]);
+        CHECK(&StartDistanceStep(plan, i, 440, 360, 294) == &plan.steps[i]);
+    }
+    Run landed = Start(&plan, 2);
+    CHECK(Tick(landed, upper).empty() && landed.step == 3);
+
+    Run gather = r;
+    Facts lag = lower;
+    lag.members.back().x += 9;
+    lag.members.back().portalReady = false;
+    CHECK(Tick(gather, lag) == "portal-gather" && gather.portalMembers.empty());
+    CHECK(Tick(gather, lag).empty());
+    CHECK(Tick(gather, lower) == "portal");
+    Run stuck = r;
+    lag.members.back().x -= 9; // near the stand, but the core still refuses interaction
+    for (int i = 0; i < 40 && stuck.state == State::Running; ++i)
+        CHECK(Tick(stuck, lag) != "portal");
+    CHECK(stuck.state == State::Paused && stuck.portalMembers.empty());
+
+    Facts mixed = lower;
+    PlayerFact player;
+    player.name = "Guest";
+    player.portalGuid = 77;
+    player.portalAtSource = true;
+    mixed.players.push_back(player);
+    Run bound = r;
+    CHECK(Tick(bound, mixed) == "portal");
+    CHECK(bound.portalMembers == std::vector<std::uint64_t>({11,22}));
+    Facts manual = upper;
+    manual.players = mixed.players;
+    manual.players[0].yd = 166;
+    CHECK(Tick(bound, manual).empty() && bound.step == 2);
+    Run swapped = bound;
+    manual.players[0].portalAtSource = false;
+    manual.players[0].portalLanded = true;
+    manual.players[0].yd = 3;
+    CHECK(Tick(bound, manual).empty() && bound.step == 3);
+    manual.players[0].portalGuid = 78;
+    CHECK(Tick(swapped, manual).empty() && swapped.state == State::Paused && swapped.step == 2);
+    Run humanFirst = r;
+    mixed.players[0].portalAtSource = false;
+    mixed.players[0].portalLanded = true;
+    mixed.players[0].yd = 166;
+    CHECK(Tick(humanFirst, mixed) == "portal");
+    Run guests = Start(&plan, 2);
+    mixed.players.push_back(player);
+    mixed.players.back().portalGuid = 99;
+    CHECK(Tick(guests, mixed) == "portal");
+    Facts visitors = upper;
+    visitors.players = mixed.players;
+    CHECK(Tick(guests, visitors).empty() && guests.step == 2);
+    visitors.players.back().portalLanded = true;
+    visitors.players.back().portalAtSource = false;
+    std::reverse(visitors.players.begin(), visitors.players.end());
+    CHECK(Tick(guests, visitors).empty() && guests.step == 3);
+    Run absent = r;
+    mixed.players[0].online = false;
+    CHECK(Tick(absent, mixed).empty() && absent.step == 2);
+    Run badMap = r;
+    Facts wrong = upper;
+    wrong.members.back().otherCopy = true;
+    CHECK(Tick(badMap, wrong).empty() && badMap.step == 2);
+
+    {
+        DungeonPlan manual = plan;
+        auto& gate = manual.steps[2];
+        gate.flags = ai::kPlanFlagLandingOnly;
+        CHECK(ai::NormalizePlanStep(gate) == ai::PlanStepRefusal::BadParam);
+        gate.entry = 0;
+        gate.timeoutS = 0;
+        CHECK(ai::NormalizePlanStep(gate) == ai::PlanStepRefusal::None);
+        Run crossing = Start(&manual, 2);
+        CHECK(Tick(crossing, lower).empty() && crossing.state == State::Paused);
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, split).empty() && crossing.state == State::Paused);
+        Facts swapped = upper;
+        swapped.members.back().portalGuid = 33;
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, swapped).empty() && crossing.state == State::Paused);
+        CHECK(Resume(crossing));
+        CHECK(Tick(crossing, upper).empty() && crossing.step == 3);
+        CHECK(crossing.anchorZ == 294 && !crossing.walkBackDue);
+    }
+    Run before = r;
+    Pause(before, "before dispatch");
+    CHECK(Resume(before));
+    std::string first;
+    for (int i = 0; i < 40 && first != "portal"; ++i)
+        first = Tick(before, lower);
+    CHECK(first == "portal" && before.step == 2);
+
+    std::map<std::uint64_t, unsigned> clicks;
+    auto tick = [&](Run& run, Facts const& f)
+    {
+        std::string const order = Tick(run, f);
+        if (order == "portal")
+            for (auto id : run.portalMembers)
+                ++clicks[id];
+        return order;
+    };
+    CHECK(tick(r, lower) == "portal");
+    CHECK(clicks[11] == 1 && clicks[22] == 1);
+    Run refused = r;
+    OrderRefused(refused, "portal", "unavailable", &lower);
+    CHECK(refused.state == State::Paused && refused.portalMembers.empty());
+    CHECK(Resume(refused));
+    std::string retry;
+    for (int i = 0; i < 40 && refused.state == State::Running && retry != "portal"; ++i)
+        retry = Tick(refused, lower);
+    CHECK(retry == "portal");
+
+    Run outside = r;
+    Facts drift = split;
+    drift.members.front().x += 15; // upstairs, outside the destination radius
+    for (int i = 0; i < 8 && outside.state == State::Running; ++i)
+        CHECK(Tick(outside, drift).empty());
+    CHECK(outside.state == State::Paused && outside.portalMembers == r.portalMembers);
+    CHECK(Resume(outside));
+    Facts substitute = upper;
+    substitute.members.back().portalGuid = 88;
+    CHECK(Tick(outside, substitute).empty() && outside.state == State::Paused && outside.step == 2);
+    Run closed = r;
+    for (int i = 0; i < 8 && closed.state == State::Running; ++i)
+        CHECK(tick(closed, lower).empty());
+    CHECK(closed.state == State::Paused && closed.step == 2);
+    CHECK(closed.portalMembers == r.portalMembers);
+    CHECK(Resume(closed));
+    retry.clear();
+    for (int i = 0; i < 40 && closed.state == State::Running && retry != "portal"; ++i)
+        retry = Tick(closed, lower);
+    CHECK(retry == "portal");
+    for (bool replace : {false, true})
+    {
+        Run changed = r;
+        Facts f = upper;
+        if (replace)
+            f.members.back().portalGuid = 33; // same name and party size
+        else
+        {
+            f.members.pop_back();
+            --f.total;
+            --f.alive;
+        }
+        CHECK(tick(changed, f).empty() && changed.state == State::Paused && changed.step == 2);
+        CHECK(Resume(changed));
+        CHECK(tick(changed, f).empty() && changed.state == State::Paused && changed.step == 2);
+    }
+    CHECK(tick(r, split).empty() && r.step == 2);
+    Pause(r, "during crossing");
+    CHECK(Resume(r));
+    for (int i = 0; i < 8 && r.state == State::Running; ++i)
+        CHECK(tick(r, split).empty());
+    CHECK(r.state == State::Paused && r.step == 2);
+    CHECK(Resume(r));
+    CHECK(tick(r, split).empty() && r.state == State::Paused);
+    // The last bot crosses while paused. The old floor has no path from here.
+    CHECK(Resume(r));
+    r.anchorPathWanted = true;
+    upper.anchorPathRead = true;
+    upper.anchorReachable = false;
+    CHECK(tick(r, upper).empty() && r.step == 3);
+    CHECK(r.anchorKnown && r.anchorX == upper.leadX && r.anchorY == upper.leadY && r.anchorZ == upper.leadZ);
+    CHECK(!r.anchorPathWanted && !r.walkBackDue && !r.walkBack);
+    CHECK(WalkBackPoint(r) == r.step && WipeReturnStandRowIdx(r) == static_cast<std::size_t>(-1));
+    Run recovered = r;
+    Pause(recovered, "revived downstairs");
+    CHECK(Resume(recovered));
+    CHECK(tick(recovered, lower).empty() && recovered.state == State::Paused && recovered.step == 3);
+    CHECK(Resume(recovered));
+    upper.units = {Unit(5, 246020, 16)};
+    upper.units[0].x = boss.x;
+    upper.units[0].y = boss.y;
+    upper.units[0].z = boss.z;
+    for (Run* attempt : {&r, &recovered})
+    {
+        std::string pull;
+        for (int i = 0; i < 40 && pull != "pullback 5"; ++i)
+        {
+            pull = tick(*attempt, upper);
+            CHECK(pull.find("129.0") == std::string::npos && pull != "portal");
+        }
+        CHECK(pull == "pullback 5");
+    }
+    CHECK(clicks.size() == 2 && clicks[11] == 1 && clicks[22] == 1);
+}
+
 static void TestOpenProofDoneWhenTheProofShows()
 {
     DungeonPlan plan;
@@ -15546,9 +15912,10 @@ static void TestFullPartyWipeReturnsByTheRescue()
     plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
         PullStep(130, {1})};
     // The whole party dies at the pull: it regroups by itself, the revive, the corpse run, the gather at the entrance.
-    auto regroupAtEntrance = [&](Run& r)
+    auto regroupAtEntrance = [&](Run& r, bool proofOnDeath = false)
     {
         Facts dead = Party(130);
+        dead.proofRead = dead.proofUp = proofOnDeath;
         dead.dead = 5;
         dead.alive = 0;
         dead.leadAlive = false;
@@ -15573,6 +15940,33 @@ static void TestFullPartyWipeReturnsByTheRescue()
         gather.pointFloorZ = [](float, float, float z) { return z; };
         return gather;
     };
+
+    // A summon can answer before or during the wipe or on revival. None
+    // of these receipts is evidence that the party made the return trip.
+    for (int timing = 0; timing < 3; ++timing)
+    {
+        DungeonPlan ritual = plan;
+        auto& use = ritual.steps[3];
+        use.kind = PlanStepKind::UseItem;
+        use.openProof = true;
+        use.entry = 275989;
+        use.entries = {247032};
+        use.radius = 10;
+        use.x = 90;
+        Run interrupted = Start(&ritual, 3);
+        if (timing == 0)
+        {
+            Facts combat = Party(90);
+            combat.proofRead = combat.proofUp = combat.anyInCombat = combat.leadInCombat = true;
+            Tick(interrupted, combat);
+        }
+        Facts back = regroupAtEntrance(interrupted, timing == 1);
+        if (timing == 2)
+            back.proofRead = back.proofUp = true;
+        CHECK(Tick(interrupted, back).empty());
+        CHECK(interrupted.itemProofStep == 3);
+        CHECK(interrupted.step == 3 && interrupted.walkBack && interrupted.strandWipe && interrupted.walkBackIdx == 2);
+    }
 
     // Rested: the regroup ends with the whole-party rescue armed, not the walk back. The point is step 3 (index 2, 90 yd out:
     // beyond kSeeYd), the glue's read of that point first.
@@ -34596,6 +34990,36 @@ static void TestUntilParsing()
 
 static void TestUntilResolve()
 {
+    // Blackmaw 4/95..101. Entering the elder's proximity starts the waves before the hold.
+    {
+        DungeonPlan bm;
+        bm.name = "blackmaw_hold";
+        bm.map = 2974;
+        auto hold = Step(PlanStepKind::Hold, 3287.197f, 2935.389f, 207.133f);
+        hold.entry = 247231;
+        hold.flags = ai::kPlanFlagDoneAttackable;
+        auto bossRow = hold;
+        bossRow.kind = PlanStepKind::Boss;
+        bossRow.flags = 0;
+        bm.steps = {Step(PlanStepKind::Move, 3307.670f, 2955.050f, 215.300f),
+                    Step(PlanStepKind::Move, 3299.300f, 2947.012f, 211.186f),
+                    Step(PlanStepKind::Move, 3290.961f, 2939.004f, 207.578f),
+                    Step(PlanStepKind::Move, hold.x, hold.y, hold.z), hold,
+                    Step(PlanStepKind::Move, 3277.632f, 2929.383f, 206.243f), bossRow};
+        auto spirit = [](std::uint32_t entry) { return entry == 247231; };
+        std::size_t boundary = 0;
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 0, spirit, boundary) == UntilResult::Ok && boundary == 1);
+        Run preview = Start(&bm);
+        preview.untilStep = boundary;
+        preview.untilText = "until boss";
+        NextStep(preview, "at the last safe approach");
+        CHECK(preview.state == State::Done && preview.untilHit && preview.step == 1);
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 0, {}, boundary) == UntilResult::Ok && boundary == 1);
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 2, spirit, boundary) == UntilResult::AtStart);
+        CHECK(ResolveUntilStep(bm, UntilKind::Step, "5", 0, spirit, boundary) == UntilResult::Ok && boundary == 4);
+        bm.map = 2959;
+        CHECK(ResolveUntilStep(bm, UntilKind::Boss, "", 0, spirit, boundary) == UntilResult::Ok && boundary == 4);
+    }
     DungeonPlan plan = McShapedPlan();
     auto const boss = [](std::uint32_t entry) { return entry == 12118 || entry == 11982 || entry == 12259; };
     std::size_t stop = 99;
@@ -34621,6 +35045,31 @@ static void TestUntilResolve()
     CHECK(ResolveUntilStep(hold, UntilKind::Step, "4", 0, bosses, stop) == UntilResult::Ok && stop == 1);
     CHECK(ResolveUntilStep(hold, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 5); // Boss rows only
     CHECK(IsBossStep(hold.steps[3], bosses) && !IsBossStep(hold.steps[3], {}));
+
+    // city_of_dalaran: the Tome's burn (use_item_at 275989, proof 247032) is the summon. An until-boss stop goes before the burn,
+    // so the run never burns the Tome; a start on the burn is refused. A burn without that proof keeps the boss row as the stop.
+    {
+        DungeonPlan dal;
+        dal.name = "city_of_dalaran";
+        dal.map = 2959;
+        auto burn = Step(PlanStepKind::UseItem, 223.378f, 173.780f, 57.971f);
+        burn.entry = 275989;
+        burn.openProof = true;
+        burn.entries = {247032};
+        auto lyn = Step(PlanStepKind::Boss, 226.930f, 175.730f, 59.290f);
+        lyn.entry = 247032;
+        dal.steps = {Step(PlanStepKind::Move, 224.200f, 318.333f, 58.424f), Step(PlanStepKind::Rest, 226.289f, 183.378f, 60.250f),
+                     burn, lyn};
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 2);
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 1, {}, stop) == UntilResult::Ok && stop == 2);
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 2, {}, stop) == UntilResult::AtStart);
+        CHECK(ResolveUntilStep(dal, UntilKind::Step, "4", 0, {}, stop) == UntilResult::Ok && stop == 3); // a step stop is not moved
+        dal.steps[2].openProof = false;
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 3);
+        dal.steps[2].openProof = true;
+        dal.steps[2].entries = {999};
+        CHECK(ResolveUntilStep(dal, UntilKind::Boss, "", 0, {}, stop) == UntilResult::Ok && stop == 3);
+    }
 }
 
 // Walk 3 (Onyxia, 2026-10-28): step 28 (the stand) arrived and step 29 (the boss) began in the same second, and the
@@ -89799,6 +90248,72 @@ static void TestRunTuningUnreadPatrolLapsFollowLaps()
     SetTuning(RunTuning{});
 }
 
+// A healer dies on the killing blow. The final row has no next pull to gather for.
+static void TestFinalBossWithFallenMember()
+{
+    DungeonPlan plan;
+    plan.map = 2974;
+    PlanStep boss = Step(PlanStepKind::Boss, 10);
+    boss.entry = 247234;
+    boss.flags = ai::kPlanFlagNoSkip;
+    boss.radius = 40;
+    plan.steps = {boss};
+    Facts quiet = Party(10);
+    quiet.dead = 1;
+    quiet.alive = 4;
+    quiet.bossOwnDead = true;
+    quiet.bossOwnDeadEntry = boss.entry;
+    quiet.bossCorpseGuid = 123;
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts fight = quiet;
+    fight.bossOwnDead = false;
+    fight.bossCorpseGuid = 0;
+    fight.anyInCombat = fight.engagedRead = true;
+    fight.units = fight.engagedUnits = {Unit(123, boss.entry, 2)};
+    fight.units.front().hostile = fight.units.front().attackable = true;
+    Tick(r, fight);
+    CHECK(r.state == State::Running && !r.regroup);
+    CHECK(Tick(r, quiet).empty());
+    CHECK(r.state == State::Done && !r.regroup && r.step == 1);
+    CHECK(r.corpses.count(boss.entry) && r.corpses.at(boss.entry).guid == 123);
+    CHECK(Tick(r, quiet).empty() && r.state == State::Done);
+
+    // Delayed proof arrives after the ordinary regroup has already started.
+    Run late = Start(&plan);
+    Facts gap = quiet;
+    gap.bossOwnDead = false;
+    gap.bossCorpseGuid = 0;
+    Tick(late, gap);
+    CHECK(late.regroup && late.state == State::Running);
+    CHECK(Tick(late, quiet).empty() && late.state == State::Done && !late.regroup);
+
+    for (int blocked = 0; blocked < 4; ++blocked)
+    {
+        Run guard = Start(&plan);
+        Facts f = quiet;
+        if (blocked == 0) f.seen = false;
+        if (blocked == 1) f.units = fight.units;
+        if (blocked == 2) { f.dead = 5; f.alive = 0; f.leadAlive = false; }
+        if (blocked == 3) plan.steps.front().flags |= ai::kPlanFlagAmbush;
+        Tick(guard, f);
+        CHECK(guard.state != State::Done);
+    }
+    plan.steps.front() = boss;
+    plan.steps.push_back(Step(PlanStepKind::Move, 20));
+    Run more = Start(&plan);
+    Tick(more, quiet);
+    CHECK(more.regroup && more.step == 0 && more.state == State::Running);
+
+    // The facts still describe the previous row during a walk-back.
+    plan.steps.back() = boss;
+    Run replay = Start(&plan, 1);
+    replay.walkBack = true;
+    replay.walkBackIdx = 0;
+    Tick(replay, quiet);
+    CHECK(replay.state != State::Done);
+}
+
 // A queued swimmer bring is not dispatched onto a lead bot standing in damaging liquid: the liquid-exit recovery
 // walks the lead bot to dry ground first, and the swimmer is brought once the landing is safe (safe swim water still allows it).
 static void TestQueuedSwimmerBringWaitsWhileLeadInDamagingLiquid()
@@ -90793,6 +91308,7 @@ static void TestDisplacedBossCorpseScanUsesCorpseCoordsAndBoundsRetries()
 
 int main()
 {
+    TestFinalBossWithFallenMember();
     TestSwimmersAreBroughtAtOnceWhenTheWalkIsRefused();
     TestSwimmerInCombatIsNotTeleported();
     TestDryMemberWalkRefusalKeepsTodaysBehaviour();
@@ -91321,6 +91837,8 @@ int main()
     TestFightCeiling();
     TestTaskSteps();
     TestOpenWithoutKeyAndTaskError();
+    TestPrismaticDoorRemovedBeforeArrival();
+    TestPortalLanding();
     TestOpenProofDoneWhenTheProofShows();
     TestOpenProofWaitsForTheTaskToAnswer();
     TestOpenProofAckWithoutProofPauses();

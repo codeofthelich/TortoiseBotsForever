@@ -3,6 +3,7 @@
 // It runs next to the run leader's own header (runtime/DungeonRunPolicy.h) so that every answer text is checked against the policy's parsers.
 #include "forever/src/host/run/TbRunOrdersPure.h"
 #include "forever/src/host/run/TbRunTasksPure.h"
+#include "forever/src/host/run/TbItemPointProof.h"
 #include "runtime/DungeonRunPolicy.h"
 #include "forever/src/host/run/TbRunRitualPure.h"
 
@@ -336,6 +337,46 @@ static void TestUseItem()
     o.casting = false;
     s = tk::Advance(r, o, RC::kTaskTickMs);
     CHECK(s.what == tk::Do::Succeed && s.message == "used");
+    tk::TaskRec point = tk::MakeRec(tk::Kind::Use, false, false, 0, 9.0f, false, true);
+    CHECK(point.state.walks);
+    tk::Obs approach;
+    approach.distance = 9.0f;
+    CHECK(tk::Advance(point, approach, RC::kTaskTickMs).what == tk::Do::OrderWalk);
+    approach.inRange = true;
+    approach.distance = tk::kItemPointReach;
+    approach.moving = true;
+    CHECK(tk::Advance(point, approach, RC::kTaskTickMs).what == tk::Do::Wait);
+    approach.moving = false;
+    for (unsigned elapsed = RC::kTaskTickMs; elapsed < tk::kItemPointSettleMs; elapsed += RC::kTaskTickMs)
+        CHECK(tk::Advance(point, approach, RC::kTaskTickMs).what == tk::Do::Wait);
+    CHECK(tk::Advance(point, approach, RC::kTaskTickMs).what == tk::Do::BeginAct);
+    // Between dispatch and BeginAct another player can summon the boss,
+    // or the proof grid can become unreadable. A retry needs a fresh read.
+    using TortoiseBots::run::ItemPointProof;
+    using TortoiseBots::run::UniqueItemSummon;
+    int casts = 0;
+    auto cast = [&] { ++casts; return 1; };
+    using TortoiseBots::run::LivingItemSummon;
+    ItemPointProof proof{true, LivingItemSummon(2959, 247032, 247032, true, 45, 10)};
+    CHECK(!LivingItemSummon(2959, 247032, 247032, false, 2, 10));
+    CHECK(!LivingItemSummon(36, 247032, 247032, true, 45, 10));
+    CHECK(!LivingItemSummon(2959, 247032, 247126, true, 2, 10));
+    CHECK(proof.UseUnlessPresent(-1, 0, cast) == 0 && casts == 0);
+    proof = {};
+    CHECK(proof.UseUnlessPresent(-1, 0, cast) == -1 && casts == 0);
+    proof = {true, false};
+    CHECK(proof.UseUnlessPresent(-1, 0, cast) == 1 && casts == 1);
+    proof.up = true;
+    CHECK(proof.UseUnlessPresent(-1, 0, cast) == 0 && casts == 1);
+    CHECK(UniqueItemSummon(2959, 247032));
+    CHECK(!UniqueItemSummon(2959, 247126) && !UniqueItemSummon(36, 247032));
+    tk::TaskRec moved = point;
+    tk::NoteActStart(moved, false, true, "moving", "moving");
+    approach.inRange = false;
+    CHECK(tk::Advance(moved, approach, RC::kTaskTickMs).what == tk::Do::Fail);
+    tk::NoteActStart(point, true, false, "", "");
+    CHECK(tk::Advance(point, approach, RC::kTaskTickMs).what == tk::Do::Succeed);
+
     // An instant use (no current spell after the cast began) is over on the next look too.
     tk::TaskRec quick = tk::MakeRec(tk::Kind::Use, false, false, 7740, 0.0f);
     tk::Obs qo;
@@ -1006,6 +1047,41 @@ static void TestBuyRewalkAndVendorPrice()
     CHECK(money.size() <= 255);
 }
 
+static void TestCaveBring()
+{
+    std::vector<std::uint64_t> ids{11, 22, 33};
+    std::vector<int> bots{11, 33, 22}, moved;
+    auto identify = [](int bot) { return bot; };
+    int busy = 22;
+    auto ready = [&](int bot) { return bot != busy; };
+    auto move = [&](int bot) { moved.push_back(bot); return true; };
+    CHECK(!tk::BringPortalParty(ids, bots, 11, identify, ready, move));
+    busy = 0;
+    CHECK(!tk::BringPortalParty(ids, bots, 44, identify, ready, move));
+    CHECK(!tk::BringPortalParty(ids, std::vector<int>{11, 22, 22}, 11, identify, ready, move));
+    CHECK(!tk::BringPortalParty(ids, std::vector<int>{11, 22, 44}, 11, identify, ready, move));
+    CHECK(moved.empty());
+    CHECK(tk::BringPortalParty(ids, bots, 11, identify, ready, move) == 3);
+    CHECK(moved == std::vector<int>({33, 22, 11}));
+    CHECK(tk::BringPortalParty(ids, bots, 11, identify, ready, [](int bot) { return bot != 22; }) == 1);
+}
+
+static void TestPortalClicks()
+{
+    std::vector<std::uint64_t> const sent{11, 22};
+    std::vector<int> clicks;
+    auto identify = [](int id) { return id; };
+    auto click = [&](int id) { clicks.push_back(id); return true; };
+    CHECK(!tk::ClickPortalParty(sent, std::vector<int>{11}, identify, click));
+    CHECK(!tk::ClickPortalParty(sent, std::vector<int>({11, 33}), identify, click));
+    CHECK(!tk::ClickPortalParty(sent, std::vector<int>({11, 11}), identify, click));
+    CHECK(clicks.empty());
+    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, [](int) { return false; }) == 0);
+    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, [](int id) { return id == 22; }) == 1);
+    CHECK(tk::ClickPortalParty(sent, std::vector<int>({22, 11}), identify, click) == 2);
+    CHECK(clicks == std::vector<int>({22, 11}));
+}
+
 static void TestPlayerLedFollowerTaskOwnership()
 {
     // Bot-led: tank lead is owned directly; follower needs commander == lead.
@@ -1030,6 +1106,8 @@ static void TestPlayerLedFollowerTaskOwnership()
 
 int main()
 {
+    TestCaveBring();
+    TestPortalClicks();
     TestRunRitual();
     TestRitualGatherTimeoutText();
     TestRitualEndReleasesTheWalk();
