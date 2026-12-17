@@ -468,7 +468,7 @@ static void NoteCheatMeal(bool counted, ItemKind kind) {{
 }}
 namespace BotCheatMask {{ enum {{ item = 1 }}; }}
 enum UnitState {{ UNIT_STATE_CHASE = 1, UNIT_STATE_FOLLOW = 2 }};
-enum UnitStandStateType {{ UNIT_STAND_STATE_SIT = 1 }};
+enum UnitStandStateType {{ UNIT_STAND_STATE_STAND = 0, UNIT_STAND_STATE_SIT = 1 }};
 enum MotionType {{ FOLLOW_MOTION_TYPE = 1 }};
 enum Difficulty {{ DIFFICULTY_NONE = 0 }};
 struct SpellInfo {{ uint32_t Id = 0; }};
