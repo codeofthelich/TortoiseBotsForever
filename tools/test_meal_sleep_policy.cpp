@@ -41,13 +41,14 @@ int main()
     CHECK(!MealSleepOver(wsince, wuntil, wsince + 5000u));
     CHECK(MealSleepOver(wsince, wuntil, wsince + 24000u));
 
-    // Movement orders wake; moving orders also stand the bot up.
-    for (char const* v : { "follow", "come", "stay", "hold", "move-direct", "free" })
+    // Every player order wakes the bot; doing orders stand it up, calm ones keep a meal going.
+    for (char const* v : { "follow", "come", "stay", "hold", "move-direct", "free", "attack", "pull", "rest", "flee" })
         CHECK(OrderWakesBot(v));
-    for (char const* v : { "attack", "pull", "sell", "rest", "" })
-        CHECK(!OrderWakesBot(v));
-    CHECK(OrderStandsBot("follow") && OrderStandsBot("come") && OrderStandsBot("move-direct"));
-    CHECK(!OrderStandsBot("stay") && !OrderStandsBot("hold") && !OrderStandsBot("free"));
+    CHECK(!OrderWakesBot(""));
+    for (char const* v : { "follow", "come", "move-direct", "attack", "pull", "pullback", "flee", "release", "sell", "use" })
+        CHECK(OrderStandsBot(v));
+    for (char const* v : { "stay", "hold", "rest", "drink", "eat", "free", "co", "nc", "" })
+        CHECK(!OrderStandsBot(v));
 
     std::cout << "RESULT: PASS\n";
     return 0;

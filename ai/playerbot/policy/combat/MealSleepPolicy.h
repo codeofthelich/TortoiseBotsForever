@@ -14,10 +14,12 @@
 // - MealSleepBroken: a meal sleep whose bot is not seated on a meal aura once
 //   the grace has passed ends at once (the meal did not start or already
 //   ended: stood up, interrupted).
-// - OrderWakesBot: a movement order of the player (follow, come, stay, hold,
-//   move-direct, free) ends whatever downtime the bot sleeps on; one that moves
-//   the bot (OrderStandsBot) also stands it up, ending a meal: the player's
-//   word wins over a drink. Stay and hold keep a seated meal going.
+// - Player orders win: any order of the player (addon, `.bot`, `.tb order`,
+//   a whispered command) ends whatever the bot sleeps on, so it acts now and
+//   goes back to its own behaviour afterwards. An order that makes the bot do
+//   something (OrderStandsBot) also stands a seated bot up, ending its meal;
+//   the calm ones (stay, hold, rest, drink, eat, free, strategy edits) let a
+//   meal go on.
 //
 // No core includes; tested in tools/test_meal_sleep_policy.cpp.
 
@@ -49,12 +51,18 @@ namespace ai
 
     inline bool OrderWakesBot(std::string const& verb)
     {
-        return verb == "follow" || verb == "come" || verb == "stay" || verb == "hold" ||
-            verb == "move-direct" || verb == "free";
+        return !verb.empty();
     }
 
     inline bool OrderStandsBot(std::string const& verb)
     {
-        return verb == "follow" || verb == "come" || verb == "move-direct";
+        static char const* const calm[] = { "stay", "hold", "rest", "drink", "eat", "free", "co", "nc", "strategy",
+            "formation", "loot", "who", "stats", "status", "roster", "list", "help" };
+        if (verb.empty())
+            return false;
+        for (char const* c : calm)
+            if (verb == c)
+                return false;
+        return true;
     }
 }

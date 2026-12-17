@@ -2347,7 +2347,8 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         RunHolds().erase(bot->GetGUID());
     }
     std::string const result = RunVerb(bot, ai, o);
-    // The AI may sleep on downtime (a meal, a failed cast's back-off): a movement order acts now. Standing ends a meal.
+    // A player's order always wins: the AI may sleep on downtime (a meal, a failed cast's back-off), the order acts now.
+    // Standing ends a meal; the calm orders let it go on.
     if (ai::OrderWakesBot(o.verb) && (result == "ok" || result.compare(0, 7, "pending") == 0))
     {
         if (ai::OrderStandsBot(o.verb) && bot->IsSitState() && !bot->IsInCombat())

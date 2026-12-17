@@ -3782,6 +3782,16 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
                filtered.c_str());
         ChatCommandHolder cmd(filtered, &fromPlayer, type);
         chatCommands.push(cmd);
+
+        // The queue is read on the bot's next AI step, which a meal or another downtime may hold back for half a
+        // minute: a real player's command acts now instead.
+        if (&fromPlayer != bot && fromPlayer.GetSession() && !fromPlayer.GetSession()->IsBot() && !isWaiting)
+        {
+            std::string const verb = filtered.substr(0, filtered.find(' '));
+            if (ai::OrderStandsBot(verb) && bot->IsSitState() && !bot->IsInCombat())
+                bot->SetStandState(UNIT_STAND_STATE_STAND);
+            ClearActionClock();
+        }
     }
 }
 

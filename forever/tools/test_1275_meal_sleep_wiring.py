@@ -69,6 +69,10 @@ class MealSleepWiring(unittest.TestCase):
         self.assertIn("if (ai::OrderStandsBot(o.verb) && bot->IsSitState() && !bot->IsInCombat())", ORDERS)
         self.assertIn("ai->ClearActionClock();\n    }", ORDERS)
 
+    def test_a_players_chat_command_wakes_the_bot(self):
+        self.assertIn("if (&fromPlayer != bot && fromPlayer.GetSession() && !fromPlayer.GetSession()->IsBot() && !isWaiting)", ENGINE)
+        self.assertIn("if (ai::OrderStandsBot(verb) && bot->IsSitState() && !bot->IsInCombat())", ENGINE)
+
     def test_automatic_pull_needs_sight(self):
         self.assertIn("if (distance < bestDistance && bot->IsWithinLOSInMap(unit, LINEOFSIGHT_ALL_CHECKS))", PULL)
 
