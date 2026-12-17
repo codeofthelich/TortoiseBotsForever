@@ -85821,14 +85821,14 @@ static void TestLootAheadAndDecayedPause()
         PlayerFact hyp;
         hyp.name = "Hypeer";
         hp.players = { hyp };
-        hp.members = { Mem("Hypeer", 3), Mem("Tanky", 0) };
+        hp.members = { Mem("Tanky", 0), Mem("Magey", 3) }; // bot members only: the human stays in players
         hp.lootAheadTurn = "Hypeer";
         hp.lootAheadCarrier = "Hypeer";
         std::string humanOrder;
         CHECK(LootAheadTick(human, hp, humanOrder));
         CHECK(humanOrder == "loot " + GuidArg(101) + " Tanky 11885");
         CHECK(human.lootAhead.bot == "Tanky");
-        CHECK(NextLootAheadBot(human, hp).empty());
+        CHECK(NextLootAheadBot(human, hp) == "Magey"); // after Tanky the next bot; the human is never the next one
         Facts carrierHuman = hp;
         carrierHuman.members.clear();
         carrierHuman.lootAheadTurn.clear();
