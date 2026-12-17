@@ -510,7 +510,9 @@ struct FakeAI {{
     void StopMoving() {{}}
     void InterruptSpell(bool, char const*) {{}}
     void Unmount() {{}}
+    void NoteMealSleep(uint32_t) {{}}
 }};
+using uint32 = uint32_t;
 static bool g_shouldEat = true;
 static bool g_shouldDrink = true;
 static float SitFor() {{ return 30000.0f; }}
