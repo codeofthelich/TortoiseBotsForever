@@ -235,6 +235,26 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
             self.assertIn(field, step_reset)
         self.assertIn("StealthBaitTick(", POLICY)
 
+    def test_stealth_bait_reads_are_bait_rows_only_and_need_a_complete_read(self):
+        # Host: the distance to the point and the formation member scan are read on a bait row alone, members once per read.
+        self.assertIn("bool const baitRow = DungeonRun::StealthBaitRow(&step);", FACTS)
+        self.assertIn("if (baitRow && o.bodyAlive)", FACTS)
+        self.assertIn("else if (baitRow && o.alive && group)", FACTS)
+        self.assertIn("formationMembers(std::uint32_t(group->GetLeaderSpawnId()))", FACTS)
+        # Host: an own spawn not read sets the unread flag the bait reads (no formation is dead on it).
+        self.assertIn("f.standPullOwnUnread = f.standPullOwnUnread || anyUnread;", FACTS_PURE)
+        # Policy: the flag is a Facts field, the death and the clock need a complete read, the engaged test joins by guid.
+        self.assertIn("bool standPullOwnUnread = false;", POLICY)
+        self.assertIn("if (!anyAlive && !f.standPullOwnUnread)", POLICY)
+        self.assertIn("if (!f.standPullOwnRead.empty() && f.standPullOwnAlive.empty() && !f.standPullOwnUnread)", POLICY)
+        self.assertIn("StealthBaitFormationOf(f, u.guid)", POLICY)
+
+    def test_stealth_bait_is_the_row_team_only(self):
+        fight = body(POLICY, "inline void FightStep(", "\n}\n")
+        self.assertIn("if (StealthBaitRow(&s) && ai::StepForTeam(s, f.team))", fight)
+        self.assertIn("holding the pull: ", fight)
+        self.assertIn("bool const bait = StealthBaitRow(&s) && ai::StepForTeam(s, f.team)", POLICY)
+
 
 if __name__ == "__main__":
     unittest.main()

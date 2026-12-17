@@ -2476,6 +2476,17 @@ public:
         // One observation of a body: its formation, whether it lives, and (a stand-pull pull row only) whether the WHOLE formation is
         // stealthed, read over the configured members (ReadFormationStealth), once per formation. A dead body (a corpse still
         // loaded) takes the same read, so a surviving stealthed escort counts whether the corpse is loaded or gone.
+        // The distance to the row's point is the stealth bait's note alone (Facts::standPullOwnNearestYd): read on a bait row only,
+        // and a formation's members are listed once per read (FormationMembers scans the spawn data).
+        bool const baitRow = DungeonRun::StealthBaitRow(&step);
+        std::map<std::uint32_t, std::vector<std::uint32_t>> membersOf;
+        auto formationMembers = [&membersOf](std::uint32_t leader) -> std::vector<std::uint32_t> const&
+        {
+            auto it = membersOf.find(leader);
+            if (it == membersOf.end())
+                it = membersOf.emplace(leader, FormationMembers(leader)).first;
+            return it->second;
+        };
         auto observe = [&](Creature* creature)
         {
             fx::StandPullOwnObs o;
@@ -2483,11 +2494,11 @@ public:
             CreatureGroup* const group = creature->GetFormation();
             o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
             o.bodyAlive = creature->IsAlive();
-            if (o.bodyAlive)
+            if (baitRow && o.bodyAlive)
                 o.distPoint = ai::PlanDistance(creature->GetPositionX(), creature->GetPositionY(),
                     creature->GetPositionZ(), step.x, step.y, step.z);
-            else if (o.alive && group)
-                for (std::uint32_t member : FormationMembers(std::uint32_t(group->GetLeaderSpawnId())))
+            else if (baitRow && o.alive && group)
+                for (std::uint32_t member : formationMembers(std::uint32_t(group->GetLeaderSpawnId())))
                     if (Creature* alive = _c.map->GetCreatureBySpawnId(member))
                         if (alive->IsAlive())
                         {

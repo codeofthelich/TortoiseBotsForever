@@ -1824,6 +1824,7 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
     bool anyUnread = false;
     for (StandPullOwnObs const& o : seen)
         anyUnread = anyUnread || o.unread;
+    f.standPullOwnUnread = f.standPullOwnUnread || anyUnread; // the stealth bait: no formation is dead on an unread own spawn
     for (StandPullOwnObs const& o : seen)
     {
         // The formation's own read (formationStealthed: every configured member accounted for, the living ones stealthed and out

@@ -2628,6 +2628,9 @@ struct Facts
     // ... and the distance (yd) from the row's point to the nearest alive own body (a body alive, or the nearest alive member of
     // a dead body's formation); -1 when none is alive or read. The stealth bait (kPlanFlagStealthBait) reads it for its note.
     float standPullOwnNearestYd = -1.0f;
+    // ... and whether an own spawn was not read at all (its grid not loaded, no body and no respawn pending): then no formation
+    // is known dead or stealthed this tick, and the stealth bait waits on (fx::FillStandPullOwn).
+    bool standPullOwnUnread = false;
 
     // The pack-cleared gate (AiPlayerbot.DungeonRunPackClearMarginYd; 0: off, every list below empty).
     std::vector<UnitFact> packResidue; // living units of a pull step's entries outside its radius, 2D within
@@ -31351,15 +31354,33 @@ inline bool StealthBaitIn(const std::vector<std::uint64_t>& list, std::uint64_t 
     return std::find(list.begin(), list.end(), guid) != list.end();
 }
 
-// A unit of one of the row's own formations is in combat with the party (it walked in and de-stealthed).
+// The formation of the unit `guid` as Facts::units reads it (the host reads a formation on the unit list and the engagement on the
+// engaged and party-attacker lists, so one unit can carry only one of the two); 0: not read.
+inline std::uint64_t StealthBaitFormationOf(const Facts& f, std::uint64_t guid)
+{
+    if (!guid)
+        return 0;
+    for (const UnitFact& u : f.units)
+        if (u.guid == guid && u.formation)
+            return u.formation;
+    return 0;
+}
+
+// A unit of one of the row's own formations is in combat with the party (it walked in and de-stealthed). The formation is the
+// unit's own, or the one the unit list reads for the same guid.
 inline bool StealthBaitOwnEngaged(const Facts& f)
 {
     if (f.standPullOwnAlive.empty())
         return false;
     for (const std::vector<UnitFact>* list : {&f.units, &f.engagedUnits, &f.partyAttackers})
         for (const UnitFact& u : *list)
-            if (u.formation && (u.engaged || u.hitsParty) && StealthBaitIn(f.standPullOwnAlive, u.formation))
+        {
+            if (!(u.engaged || u.hitsParty))
+                continue;
+            std::uint64_t const formation = u.formation ? u.formation : StealthBaitFormationOf(f, u.guid);
+            if (formation && StealthBaitIn(f.standPullOwnAlive, formation))
                 return true;
+        }
     return false;
 }
 
@@ -31377,7 +31398,8 @@ inline void StealthBaitClockTick(Run& r, const Facts& f, std::uint32_t dt)
     if (r.baitArrivedMs == 0 || StealthBaitOwnEngaged(f))
         return;
     // The tick the own formation is read dead ends the bait in FightStep: the wait is the time up to the death, not past it.
-    if (!f.standPullOwnRead.empty() && f.standPullOwnAlive.empty())
+    // An own spawn not read this tick (standPullOwnUnread) is no death: the clock runs on.
+    if (!f.standPullOwnRead.empty() && f.standPullOwnAlive.empty() && !f.standPullOwnUnread)
         return;
     r.baitWaitMs += dt;
 }
@@ -31424,7 +31446,8 @@ inline bool StealthBaitTick(Run& r, const Facts& f, const PlanStep& s, std::uint
             anyAlive = true;
             allStealthed = allStealthed && StealthBaitIn(f.standPullOwnStealthed, formation);
         }
-        if (!anyAlive)
+        // No formation alive is a death only on a complete read: an unread own spawn may hold the living formation.
+        if (!anyAlive && !f.standPullOwnUnread)
         {
             std::string const named = r.baitNamed;
             std::uint64_t const waitedS = r.baitWaitMs / 1000;
@@ -31494,9 +31517,23 @@ inline bool StealthBaitTick(Run& r, const Facts& f, const PlanStep& s, std::uint
 inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vector<std::uint32_t>& killOrder,
     std::uint32_t dt, std::string& order)
 {
-    // The stealth bait of a flagged row (before the other-team skip and the walk back to the stand): its walk and hold, or its pass.
-    if (StealthBaitRow(&s) && StealthBaitTick(r, f, s, dt, order))
-        return;
+    // The stealth bait of a flagged row, for the row's own team only (another team's row is skipped below, as any other pack is):
+    // its walk and hold, or its pass. A bait left this tick (its formation read visible) ran the player gate with its exemption:
+    // a player far from the lead bot holds the pull here, and the gate runs again next tick without the exemption.
+    if (StealthBaitRow(&s) && ai::StepForTeam(s, f.team))
+    {
+        bool const wasBait = StealthBaitActive(r);
+        if (StealthBaitTick(r, f, s, dt, order))
+            return;
+        if (wasBait)
+            for (const PlayerFact& p : f.players)
+                if (p.yd > kPlayerPullYd)
+                {
+                    r.note = "holding the pull: " + p.name + " is " + Num(p.yd) + " yd from the lead bot (the pull goes out within " +
+                        Num(kPlayerPullYd) + " yd)";
+                    return;
+                }
+    }
     // kPlanFlagStandPullFightBack: once this row's pull has gone out from its stand, the party walks to the row before the
     // stand (one member per tick); a flagged row without one says so once and acts as without the flag.
     StandPullFightBackNote(r, s);
@@ -43958,7 +43995,7 @@ inline std::string PlayerHoldNote(const Run& r, const Facts& f, const PlanStep& 
         if (!p.onMap)
             return "holding the pull: " + p.name + " is not in the instance";
     // A stealth bait row's walk and hold send no pull (StealthBaitTick): a player far from the lead bot is gathered like on a move row.
-    bool const bait = StealthBaitRow(&s) && (StealthBaitActive(r) || StandPullStealthedDecision(r, f));
+    bool const bait = StealthBaitRow(&s) && ai::StepForTeam(s, f.team) && (StealthBaitActive(r) || StandPullStealthedDecision(r, f));
     for (const PlayerFact& p : f.players)
         if (p.yd > kPlayerPullYd && !bait)
             return "holding the pull: " + p.name + " is " + Num(p.yd) + " yd from the lead bot (the pull goes out within " +

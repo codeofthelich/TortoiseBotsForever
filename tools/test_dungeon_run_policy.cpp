@@ -90689,6 +90689,121 @@ static Facts DmwStealthBaitFacts(float leadX = -50.0f, float leadY = 470.0f, flo
     return f;
 }
 
+// The bait's first ticks: the walk to B, then the arrival at B (a hold, no pull order).
+static void ArriveAtDmwBait(Run& r, Facts& f)
+{
+    CHECK(Tick(r, f) == "move -70.5 463.0 -4.4");
+    f.leadX = -70.5f;
+    f.leadY = 463.0f;
+    f.leadZ = -4.4f;
+    for (MemberFact& m : f.members)
+    {
+        m.x = f.leadX;
+        m.y = f.leadY;
+        m.z = f.leadZ;
+    }
+    CHECK(Tick(r, f).empty());
+    CHECK(r.baitArrivedMs != 0 && r.baitWaitMs == 0);
+}
+
+// The host reads a bait formation's member as a unit of Facts::units (its formation) and as an engaged, party-attacking unit
+// (its engagement) in separate lists. The fight clock must stand on that fight: the two reads are joined by guid.
+static void TestStealthBaitFightAcrossListsStandsClock()
+{
+    DungeonPlan plan = DmwStealthBaitPlan();
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts();
+    ArriveAtDmwBait(r, f);
+    for (int s = 0; s < 10; ++s)
+        Tick(r, f);
+    CHECK(r.baitWaitMs == 10000);
+
+    UnitFact spectre = PatrolUnit(20300213, 11473, 4.0f, 20300213);
+    spectre.x = -70.5f;
+    spectre.y = 463.0f;
+    spectre.z = -4.4f;
+    UnitFact fighting = spectre;
+    fighting.formation = 0; // the engagement read carries no formation
+    fighting.engaged = true;
+    fighting.hitsParty = true;
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.standPullOwnStealthed.clear();
+    f.standPullOwnNearestYd = 2.0f;
+    f.units = {spectre};
+    f.engagedUnits = {fighting};
+    f.partyAttackers = {fighting};
+    f.partyAttackers[0].hitting = true;
+    f.partyAttackers[0].victimBot = "Tanky";
+    for (int i = 0; i < 5; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.baitWaitMs == 10000);
+    }
+}
+
+// An own spawn with no body read (its grid not loaded) leaves its formation unknown: a loaded dead corpse beside it is not a
+// death. The clock runs on until the read is complete, then the corpse is the confirmed death.
+static void TestStealthBaitUnreadSpawnIsNotDeath()
+{
+    DungeonPlan plan = DmwStealthBaitPlan();
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts();
+    ArriveAtDmwBait(r, f);
+    f.standPullOwnAlive.clear();
+    f.standPullOwnStealthed.clear();
+    f.standPullOwnNearestYd = -1.0f;
+    f.standPullOwnUnread = true;
+    for (int s = 1; s <= 3; ++s)
+    {
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1 && r.baitStep == 1);
+        CHECK(r.baitWaitMs == static_cast<std::uint64_t>(s) * 1000);
+    }
+    CHECK(!Has(r.note, "died"));
+
+    f.standPullOwnUnread = false;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 2);
+    CHECK(Has(r.note, "came in after 3 s and died"));
+}
+
+// A row for the other team is skipped as any other pack is: a Horde party never starts the Alliance row's bait walk.
+static void TestStealthBaitOtherTeamSkipsWithoutBait()
+{
+    DungeonPlan plan = DmwStealthBaitPlan(ai::kPlanFlagStandPull | ai::kPlanFlagStealthBait | ai::kPlanFlagAlliance);
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts();
+    f.team = ai::kPlanFlagHorde;
+    std::string const order = Tick(r, f);
+    CHECK(order.compare(0, 4, "move") != 0);
+    CHECK(order.compare(0, 4, "pull") != 0);
+    CHECK(r.baitStep == static_cast<std::size_t>(-1));
+    CHECK(r.state == State::Running && r.step == 2);
+    CHECK(Has(r.note, "other team"));
+}
+
+// The bait formation turns visible this tick: the bait ends and the normal pull would go out, but the player gate ran with the
+// bait's exemption. A player far from the lead bot holds the pull instead, and the gate runs again the next tick.
+static void TestStealthBaitLeavingHoldsForFarPlayer()
+{
+    DungeonPlan plan = DmwStealthBaitPlan();
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts();
+    ArriveAtDmwBait(r, f);
+    PlayerFact far = HoldPlayer("Farmer", true, true, 80.0f);
+    far.online = true;
+    f.players = {far};
+    f.standPullOwnStealthed.clear();
+    f.standPullOwnNearestYd = 22.0f;
+    std::string const order = Tick(r, f);
+    CHECK(order.empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.baitStep == static_cast<std::size_t>(-1));
+    CHECK(Has(r.note, "holding the pull: Farmer"));
+}
+
 // Case 3.1: DMW row (0,73) point B -70.5 463.0 -4.4, own formation 20300213 stealthed 60 yd along the lane, party at
 // stand C -50 470 -3: walks to B (no pull order, no pass), waits, Spectre enters combat at t=40 s -> fight -> dead -> done.
 static void TestStealthBaitWalksAndKillsOwnFormation()
@@ -94053,6 +94168,10 @@ int main()
     TestStealthBaitWipeResetsStateAndReturnsToStand();
     TestStealthBaitVisibleOutOfCombatLeavesBait();
     TestStealthBaitInvariantsAndUnreachable();
+    TestStealthBaitFightAcrossListsStandsClock();
+    TestStealthBaitUnreadSpawnIsNotDeath();
+    TestStealthBaitOtherTeamSkipsWithoutBait();
+    TestStealthBaitLeavingHoldsForFarPlayer();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }
