@@ -1198,14 +1198,21 @@ uint32 HealPartyMemberAction::DownrankSpellId(Unit* target)
     // One melee swing of each attacker in reach, as % of the target's max
     // health (the same pace signal the party heal rows use): a target the
     // next swing pushes into the critical band keeps the top rank.
+    uint32 const incomingDamage = AI_VALUE2(uint32, "incoming damage", GetTargetName());
     float const incomingPct = maxHealth
-        ? float(AI_VALUE2(uint32, "incoming damage", GetTargetName())) * 100.0f / float(maxHealth)
+        ? float(incomingDamage) * 100.0f / float(maxHealth)
         : 0.0f;
+    // The wound the cast must cover is the current one plus the damage the tank takes while the cast is in flight
+    // (#1288): the same per-swing signal as the pace rows, scaled by this spell's cast time.
+    double const expected = double(incomingDamage) * double(topInfo ? topInfo->CalcCastTime() : 0) / 1000.0;
+    uint32 const expectedDamageDuringCast = expected <= 0.0 ? 0
+        : expected >= double(UINT32_MAX) ? UINT32_MAX : uint32(std::lround(expected));
     HealDownrankState const state{missing,
         healthPct > 100.0f ? 100 : (std::uint8_t)healthPct,
         (std::uint8_t)sPlayerbotAIConfig.lowHealth,
         (std::uint8_t)sPlayerbotAIConfig.criticalHealth,
-        incomingPct > 100.0f ? 100 : (std::uint8_t)incomingPct};
+        incomingPct > 100.0f ? 100 : (std::uint8_t)incomingPct,
+        expectedDamageDuringCast};
     return PickHealRank(ranks, state, bot->GetPower(POWER_MANA));
 }
 

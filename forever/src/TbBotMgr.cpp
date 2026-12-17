@@ -66,6 +66,7 @@
 #include "host/TbOrdersApi.h"     // TBF-B1 finding 7: ForgetBotRecords (the per-bot order record and ring)
 #include "host/run/TbRunHooks.h"  // TBF-B1 finding 7: OnBotLogout (an ended run record goes with its leader)
 #endif
+#include "host/TbGameObjectUse.h"
 #include "host/TbH4.h"            // H4: the server-side trigger gate of an `.tb enter map` entry (ServerAtGate)
 #include "host/TbEnterPure.h"     // the entry job's core-free rules: the live route, the follower wait
 #include "host/chat/TbChatIn.h"
@@ -1548,6 +1549,79 @@ BotMgr::EntryStart BotMgr::StartEntry(ObjectGuid botGuid, uint32 triggerId, Obje
     return {};
 }
 
+BotMgr::EntryStart BotMgr::StartObjectEntries(std::vector<Player*> const& members, ObjectGuid object, uint32 targetMap)
+{
+    if (members.empty() || !members.back()->HasItemCount(enterpure::kSewerKey))
+        return { "no-key", "the last entrant must carry the Sewer Key" };
+    EntryStart refusal;
+    ObjectGuid previous = ObjectGuid::Empty;
+    auto check = [&](Player* me) -> EntryStart
+    {
+        auto itr = _bots.find(me->GetGUID());
+        if (itr == _bots.end() || FindBot(me->GetGUID()) != me || !me->IsInWorld() || me->IsBeingTeleported())
+            return { "unavailable", "the bot is not ready to enter" };
+        Bot const& bot = itr->second;
+        if (bot.entry.active)
+            return { "duplicate", "an entry of this bot is running already" };
+        if (!me->IsAlive() || me->IsInCombat() || me->IsInFlight() || engine::InFlight(bot.brain.get()))
+            return { "unavailable", "the bot must be alive, grounded and out of combat" };
+        if (me->GetMapId() == targetMap || !sMapStore.LookupEntry(targetMap))
+            return { "bad-id", "expected a different destination map" };
+        GameObject* go = me->GetGameObjectIfCanInteractWith(object);
+        if (!go || !go->isSpawned() || !me->GetSession())
+            return { "not-in-range", "gather at the entrance object first" };
+        if (me->GetMapId() != 0 || !enterpure::ValidObjectEntry(go->GetEntry(), targetMap, false, false))
+            return { "bad-id", "the entrance object does not lead to that map" };
+        Player* holder = members.back();
+        if (me != holder && (!me->GetGroup() || me->GetGroup() != holder->GetGroup() ||
+            !me->IsInMap(holder) || me->GetExactDist(holder) > 40.0f))
+            return { "no-key", "gather the party with the Sewer Key holder" };
+        WorldSafeLocsEntry const* landing = sObjectMgr->GetWorldSafeLoc(1104130);
+        if (!landing || landing->Loc.GetMapId() != targetMap)
+            return { "no-entrance", "the sewer resurrection landing is unavailable" };
+        if (EntryCheck const admission = CheckEntry(me, targetMap); !admission.code.empty())
+            return { admission.code, admission.text };
+        return {};
+    };
+    enterpure::StartObjectParty(members, [&](Player* me)
+    {
+        refusal = check(me);
+        if (!refusal.code.empty())
+            refusal.text = me->GetName() + ": " + refusal.text;
+        return refusal.code.empty();
+    }, [&](Player* me)
+    {
+        Bot& bot = _bots.at(me->GetGUID());
+        Entry entry;
+        entry.active = true;
+        entry.entranceObject = object;
+        entry.keyHolder = members.back()->GetGUID();
+        entry.targetMap = targetMap;
+        entry.leader = previous;
+        entry.group = me->GetGroup() ? me->GetGroup()->GetGUID() : ObjectGuid::Empty;
+        entry.sourceMap = me->GetMapId();
+        entry.sourceX = me->GetPositionX();
+        entry.sourceY = me->GetPositionY();
+        entry.sourceZ = me->GetPositionZ();
+        entry.sourceO = me->GetOrientation();
+        entry.phase = previous.IsEmpty() ? "using-object" : "waiting-leader";
+        bot.entry = entry;
+        bot.block.clear();
+        bot.blockText.clear();
+        previous = me->GetGUID();
+        bot.following = false;
+        bot.chasing.Clear();
+        me->AttackStop();
+        if (!engine::InFlight(bot.brain.get()))
+        {
+            me->GetMotionMaster()->Clear();
+            me->StopMoving();
+        }
+        DropBrain(bot);
+    });
+    return refusal;
+}
+
 BotMgr::EntryStart BotMgr::StartEntryAt(ObjectGuid botGuid, uint32 spawnId, uint32 safeLocId, uint32 targetMap, ObjectGuid leader)
 {
     auto itr = _bots.find(botGuid);
@@ -1640,8 +1714,8 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
             me->StopMoving();
         }
         // N6: only a landing the entry job itself started (its handler, its direct teleport, or the core's own static
-        // spawn the bot walked into) is `entered=trigger|order`; any other way onto the map is `other`.
-        bot.entered = (e.teleporting || e.serverAt) ? (e.direct ? "order" : "trigger") : "other";
+        // spawn the bot walked into) is `entered=trigger|order|object`; any other way onto the map is `other`.
+        bot.entered = e.teleporting && !e.entranceObject.IsEmpty() ? "object" : (e.teleporting || e.serverAt) ? (e.direct ? "order" : "trigger") : "other";
         bot.block.clear();
         bot.blockText.clear();
         uint32 const instanceId = me->GetInstanceId();
@@ -1650,7 +1724,7 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
         std::pair<uint32, uint32> const landedKey{ me->GetMapId(), instanceId };
         if (e.triggerId && instanceId && (!_entryTriggerByInstance.count(landedKey) || (landedScript && landedScript->GetEntranceLocation() == 0)))
             _entryTriggerByInstance[landedKey] = e.triggerId;
-        TC_LOG_INFO("tortoisebots", "BotMgr: {} entered map {} (instance {}) through area trigger {}", me->GetName(), e.targetMap, instanceId, e.triggerId);
+        TC_LOG_INFO("tortoisebots", "BotMgr: {} entered map {} (instance {}) via {} (trigger {})", me->GetName(), e.targetMap, instanceId, bot.entered, e.triggerId);
         bot.entry = Entry();
         return;
     }
@@ -1730,6 +1804,46 @@ void BotMgr::UpdateEntry(Bot& bot, Player* me, uint32 diff)
                 e.released = true;
                 break;
         }
+    }
+
+    if (!e.entranceObject.IsEmpty())
+    {
+        if (!leaderIn)
+            return;
+        if (me->IsInFlight() || engine::InFlight(bot.brain.get()))
+        {
+            FailEntry(bot, "unavailable", "the bot left the ground before clicking");
+            return;
+        }
+        if (me->GetMapId() != e.sourceMap || (me->GetGroup() ? me->GetGroup()->GetGUID() : ObjectGuid::Empty) != e.group)
+        {
+            FailEntry(bot, "group-changed", "the entrance map or party changed");
+            return;
+        }
+        if (EntryCheck const check = CheckEntry(me, e.targetMap); !check.code.empty())
+        {
+            FailEntry(bot, check.code, check.text);
+            return;
+        }
+        Player* holder = ObjectAccessor::FindPlayer(e.keyHolder);
+        if (!holder || holder->IsBeingTeleported() || !holder->HasItemCount(enterpure::kSewerKey) ||
+            (me != holder && (!me->GetGroup() || me->GetGroup() != holder->GetGroup() ||
+                !me->IsInMap(holder) || me->GetExactDist(holder) > 40.0f)))
+        {
+            FailEntry(bot, "no-key", "the reserved Sewer Key holder left the grate or lost the key");
+            return;
+        }
+        GameObject* object = me->GetGameObjectIfCanInteractWith(e.entranceObject);
+        if (!object || !object->isSpawned() || me->GetMapId() != 0 ||
+            !enterpure::ValidObjectEntry(object->GetEntry(), e.targetMap, false, false) ||
+            !tbhost::UseGameObject(me, object) || !me->IsBeingTeleported())
+        {
+            FailEntry(bot, "object-refused", "the entrance object did not start a transfer; check range, key and conditions");
+            return;
+        }
+        e.teleporting = true;
+        e.phase = "teleporting";
+        return;
     }
 
     if (e.serverAt)
@@ -1986,6 +2100,14 @@ void BotMgr::EnsureEntrance(Bot const& bot, Player* me)
     if (auto const itr = _entryTriggerByInstance.find(key); itr != _entryTriggerByInstance.end())
         if (AreaTriggerTeleport const* used = sObjectMgr->GetAreaTrigger(itr->second); used && used->Loc.GetMapId() == mapId)
             safeLocId = used->ID;
+    // The scripted Sewer Grate has no area trigger. The inside location
+    // is the pinned core's 2026_11_22_71 sewer landing (1104131 is outside).
+    if (!safeLocId && mapId == 2959)
+        safeLocId = 1104130;
+    // Blackmaw Hold's entrance is a server-side area trigger (areatrigger_template_actions 326 -> safe loc 1104126, map 2974, in the
+    // pinned core's 2026_11_19_70 SQL). It has no client trigger row, so the fallback below cannot find it: a wipe would revive at the zone.
+    if (!safeLocId && mapId == 2974)
+        safeLocId = 1104126;
     if (!safeLocId)
         if (AreaTriggerTeleport const* first = sObjectMgr->GetMapEntranceTrigger(mapId); first && first->Loc.GetMapId() == mapId)
             safeLocId = first->ID;

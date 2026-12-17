@@ -1967,6 +1967,8 @@ struct MemberFact
     // teleporting or flying when the portal went: PlayerConvenience::SummonCancels). A rise is a failed summon
     // (UpdateSummonOutcomes), whoever queued it. Unread: 0.
     std::uint32_t summonCancels = 0;
+    bool portalReady = false; // the core permits interaction with the shared portal this tick
+    std::uint64_t portalGuid = 0; // stable player identity, independent of slot and display name
 };
 
 // An instance door: where an area trigger into the plan's map puts a player
@@ -1998,6 +2000,12 @@ struct PlayerFact
     bool gm = false;             // a GameMaster account (IsBotAdministrator): the core keeps his hp at 1, he does not die
     float yd = 0.0f;             // from the lead bot (1000 off its map)
     std::uint32_t healthPct = 100;
+    std::uint64_t portalGuid = 0;
+    bool portalAtSource = false;
+    bool portalLanded = false;
+    // A same-copy portal transfer in progress (the player is being teleported, so he is in no map read yet): he keeps his
+    // slot and portalGuid, and the landing is read within the portal's window instead of pausing the run on the spot.
+    bool transferring = false;
 };
 
 // A hostile's place, as the glue saw it this tick.
@@ -3006,6 +3014,8 @@ struct Facts
     // The glue's liquid surface read at a point (the core's liquid level at the point's x, y: LiquidProbe::level): the surface z where the point
     // is in or under liquid, NaN on dry ground and when unread. UnitDeepUnderWater measures a creature's depth from it.
     std::function<float(float, float, float)> pointLiquidSurfaceZ;
+    // Unlike members (live bots), these are the group slots before filtering dead or offline members.
+    std::vector<std::uint64_t> checkpointRoster;
     // Group member slots with no in-world player object (a human loading or offline, a bot gone): the skip is never taken
     // while one of them keeps its place in the party (it would be left behind by a teleport of the lead bot).
     std::uint32_t unreadMemberSlots = 0;
@@ -3280,6 +3290,15 @@ struct Run
     bool leadWalkReset = false;
     bool stepRested = false; // a `rest` step has had its gate
     bool orderSent = false;  // task steps: the order went out
+    // A click can complete during a pause. ResetStep must keep its original
+    // roster and clock until the landing is resolved or the row changes.
+    std::vector<std::uint64_t> portalMembers;
+    std::vector<std::uint64_t> portalPlayers; // manual crossings only
+    bool caveBringPending = false; // the crossing roster survives a refused order, the dispatch does not
+    std::uint32_t portalGatherMs = 0;
+    std::size_t portalRow = static_cast<std::size_t>(-1);
+    std::uint32_t portalWaitMs = 0;
+    std::size_t itemProofStep = static_cast<std::size_t>(-1); // positive point-use proof survives combat and resume
     std::uint32_t taskResends = 0; // task steps: orders sent again after an interrupted cast or an in-combat answer
     std::uint32_t proofWaitMs = 0; // open_proof: waited for the proof after the task answered (kOpenProofWaitMs)
     std::set<std::size_t> useOnRang; // use_on steps whose order was ACKed (or went unanswered) this run: never sent again; ResetStep keeps it
@@ -9914,12 +9933,12 @@ TB_RUN_FN const PlanStep* FactStep(const Run& r)
 }
 
 // The proof's own step (DungeonRun::OpenProofStep): the actual current step,
-// and only when it is an open_proof. Never FactStep's walk-back replayed
+// and only when it requires proof. Never FactStep's walk-back replayed
 // point: a stale proof left up in the world must not finish the current step.
 inline const PlanStep* ProofStep(const Run& r)
 {
     const PlanStep* s = Current(r);
-    return s && s->kind == PlanStepKind::Open && s->openProof ? s : nullptr;
+    return s && s->openProof ? s : nullptr;
 }
 
 // OwnedByLaterStep's `from` for the hop pulls: the current step; during a walk
@@ -10284,6 +10303,12 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
     // A run holding in escort mode past its plan has no step to move to: a late caller must not end the wait as `done`.
     if (r.untilHit || r.escortWait)
         return;
+    r.portalMembers.clear();
+    r.portalPlayers.clear();
+    r.caveBringPending = false;
+    r.portalGatherMs = 0;
+    r.portalWaitMs = 0;
+    r.itemProofStep = static_cast<std::size_t>(-1);
     // A jump leaves the wipe's step: a return that step's wipe still owed is no return for the step the run goes to
     // (a skip out of a wipe loop, an optional leg skipped before the regroup ran). Kept, it would claim the next
     // regroup — the resume's or the next partial wipe's — as a full wipe's and skip its resurrection hold. Cleared
@@ -10365,6 +10390,31 @@ TB_RUN_FN void NextStep(Run& r, const std::string& note)
             r.note = DoneNote(r);
         }
     }
+}
+
+inline bool CaveBringAt(const DungeonPlan& plan, std::size_t index, const PlanStep& s)
+{
+    if (plan.name != "blackmaw_hold" || plan.map != 2974 || !index ||
+        index >= plan.steps.size() || s.flags != ai::kPlanFlagPartyBring ||
+        s.kind != PlanStepKind::Portal || s.entry || s.radius != 8)
+        return false;
+    auto const& from = plan.steps[index - 1];
+    return from.kind == PlanStepKind::Boss && from.entry == 247207 &&
+        ai::PlanDistance(s.x, s.y, s.z, 3508, 3030, -60.687f) < 0.01f;
+}
+
+// A portal row describes the destination. A placed start downstairs
+// should measure the walk to its authored departure instead.
+TB_RUN_FN PlanStep const& StartDistanceStep(DungeonPlan const& plan, std::size_t index, float x, float y, float z)
+{
+    PlanStep const& step = plan.steps[index];
+    if (index && step.kind == PlanStepKind::Portal && ai::PlanDistance(x, y, z, step.x, step.y, step.z) > step.radius)
+    {
+        PlanStep const& from = plan.steps[index - 1];
+        if (from.kind == PlanStepKind::Move || from.kind == PlanStepKind::Rest || CaveBringAt(plan, index, step))
+            return from;
+    }
+    return step;
 }
 
 TB_RUN_FN Run Start(const DungeonPlan* plan, std::size_t fromStep = 0)
@@ -10924,6 +10974,41 @@ TB_RUN_FN UntilResult ResolveUntilStep(const DungeonPlan& plan, UntilKind kind, 
     }
     // UntilKind::None: no clause (the glue never asks): the stop is the start step, refused below.
     stop = EventStartStep(plan, i);
+    // city_of_dalaran: the Tome's burn (a use_item row whose proof is the boss row right after it) is the summon. The boss row alone
+    // would let the run burn the Tome first, so the stop goes before the burn, as the Bramblesnap rule below keeps its own stop.
+    if (kind == UntilKind::Boss && i && plan.steps[i].kind == PlanStepKind::Boss)
+    {
+        PlanStep const& burn = plan.steps[i - 1];
+        if (burn.kind == PlanStepKind::UseItem && burn.openProof && burn.entries.size() == 1 && burn.entries.front() == plan.steps[i].entry)
+            stop = i - 1;
+    }
+    // Bramblesnap starts Purify by proximity, before the hold. Keep the last
+    // stop outside the 15 yd trigger plus 10 yd for combat reach and followers.
+    // Some callers have only the boss row, without the encounter lookup.
+    if (kind == UntilKind::Boss && plan.map == 2974 && plan.name == "blackmaw_hold" &&
+        plan.steps[i].entry == 247231)
+    {
+        std::size_t h = i;
+        if (plan.steps[h].kind == PlanStepKind::Boss && h)
+        {
+            --h;
+            while (h && plan.steps[h].kind == PlanStepKind::Move)
+                --h;
+        }
+        auto const& hold = plan.steps[h];
+        if (hold.kind == PlanStepKind::Hold && hold.entry == 247231 && hold.flags == ai::kPlanFlagDoneAttackable)
+        {
+            stop = h;
+            while (stop)
+            {
+                auto const& move = plan.steps[stop - 1];
+                if (move.kind != PlanStepKind::Move ||
+                    ai::PlanDistance(move.x, move.y, move.z, hold.x, hold.y, hold.z) > 25.0f)
+                    break;
+                --stop;
+            }
+        }
+    }
     if (stop <= startStep)
         return UntilResult::AtStart;
     return UntilResult::Ok;
@@ -13001,8 +13086,14 @@ inline void UpdateObjectSighting(Run& r, const PlanStep& s, const Facts& f, std:
 
 inline bool WaitObjectGoneIsDone(const Run& r, const PlanStep& s, const Facts& f)
 {
-    return s.kind == PlanStepKind::WaitObject && (s.flags & ai::kPlanFlagGoneIsDone) && f.objectState < 0 &&
-        f.objectReadable && r.goneMissStep == r.step && r.goneMissMs >= kGoneConfirmMs && WaitSightSeen(r, s);
+    if (s.kind != PlanStepKind::WaitObject || !(s.flags & ai::kPlanFlagGoneIsDone) || f.objectState >= 0 ||
+        !f.objectReadable || r.goneMissStep != r.step || r.goneMissMs < kGoneConfirmMs)
+        return false;
+    // The square bosses remove the Prismatic Doors before the first wait.
+    // Require their combined DONE proof plus the normal continuous readable miss.
+    if (r.plan && r.plan->map == 2959 && s.entry == 555247)
+        return f.eventData == 3;
+    return WaitSightSeen(r, s);
 }
 
 inline void GoneStepDone(Run& r, const PlanStep& s)
@@ -13696,6 +13787,26 @@ TB_RUN_FN void OrderRefused(Run& r, const std::string& sent, const std::string& 
         r.lootAhead.scanWanted = false;
         r.note = "loot-ahead: item " + std::to_string(r.lootAhead.item) + " refused (" + FirstSentence(answer) +
             "): the run goes on";
+        return;
+    }
+    // A portal refusal means no click was sent. A partially dispatched
+    // order is accepted and keeps waiting for the original party instead.
+    if (order == "portal-gather")
+    {
+        Pause(r, "portal gather: " + answer);
+        return;
+    }
+    if (order == "portal" && r.portalRow == r.step)
+    {
+        if (r.caveBringPending)
+            r.caveBringPending = false; // retry only with the original identities
+        else
+        {
+            r.portalMembers.clear();
+            r.portalPlayers.clear();
+        }
+        r.portalWaitMs = 0;
+        Pause(r, "portal: " + answer);
         return;
     }
     // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
@@ -23023,8 +23134,12 @@ inline std::size_t LastReachedBefore(const Run& r, std::size_t idx)
     }
     std::size_t last = static_cast<std::size_t>(-1);
     for (std::size_t i = r.startStep; i < end && i < r.plan->steps.size(); ++i)
-        if (idx == r.step ? IsWalkBackPoint(r, i) : IsRunMovePoint(r, i))
+    {
+        if (r.plan->steps[i].kind == PlanStepKind::Portal && !InSkippedLegAt(r, i))
+            last = static_cast<std::size_t>(-1);
+        else if (idx == r.step ? IsWalkBackPoint(r, i) : IsRunMovePoint(r, i))
             last = i;
+    }
     return last;
 }
 
@@ -23040,6 +23155,8 @@ inline std::size_t LastReachedStandBefore(const Run& r, std::size_t idx)
     while (i > r.startStep)
     {
         --i;
+        if (r.plan->steps[i].kind == PlanStepKind::Portal && !InSkippedLegAt(r, i))
+            break;
         if (IsStandPointStep(r.plan->steps[i]) && !InSkippedLegAt(r, i))
             return i;
     }
@@ -24246,8 +24363,12 @@ inline std::size_t WalkBackPoint(const Run& r)
         return last;
     std::size_t const end = WalkBackEnd(r);
     for (std::size_t i = r.startStep; i < end && i < r.plan->steps.size(); ++i) // never a point before the run's start step
-        if (IsWalkBackPoint(r, i))
+    {
+        if (r.plan->steps[i].kind == PlanStepKind::Portal && !InSkippedLegAt(r, i))
+            last = r.step; // a move on the departure side is no return point on this floor
+        else if (IsWalkBackPoint(r, i))
             last = i;
+    }
     if (!r.noPathSkips.empty() && r.step == r.noPathSkips.front())
     {
         std::size_t const reached = LastReachedBefore(r, r.step);
@@ -31017,6 +31138,23 @@ inline void BossSearchDown(Run& r, const Facts& f, const PlanStep& s, std::uint3
         " yd from his spot" + after);
 }
 
+inline void FinishBossRow(Run& r, const Facts& f, const PlanStep& s)
+{
+    // Remember where he fell: a later `loot` step for this entry goes to the
+    // corpse by its guid (TaskStep), not to the plan's spawn point.
+    if (f.bossCorpseGuid)
+        r.corpses[s.entry] = CorpseMark{f.bossCorpseGuid, f.bossCorpseX, f.bossCorpseY, f.bossCorpseZ};
+    // The step's own spawn died in an entry a script changed it to: the note names it, so the pause line and the
+    // walk's report say what the fight's last frames showed.
+    std::string const diedAs = f.bossOwnDead && f.bossOwnDeadEntry && f.bossOwnDeadEntry != s.entry
+        ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
+    bool const fought = r.pulls > 0;
+    ClearDeathRoundAreaWon(r);
+    r.stealthPassed.erase(r.step);
+    NextStep(r, "boss down" + diedAs);
+    r.fightForwardDue = fought; // FightForwardTick
+}
+
 // pull and boss steps: approach until seen, then pull in order until nothing
 // hostile of the step is left. `order` lists the entries in kill order (empty:
 // any entry, nearest first).
@@ -31569,21 +31707,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         r.fightForwardDue = fought; // FightForwardTick
     }
     else if (end == FightEnd::BossDown)
-    {
-        // Remember where he fell: a later `loot` step for this entry goes to the
-        // corpse by its guid (TaskStep), not to the plan's spawn point.
-        if (f.bossCorpseGuid)
-            r.corpses[s.entry] = CorpseMark{f.bossCorpseGuid, f.bossCorpseX, f.bossCorpseY, f.bossCorpseZ};
-        // The step's own spawn died in an entry a script changed it to: the note names it, so the pause line and the
-        // walk's report say what the fight's last frames showed.
-        std::string const diedAs = f.bossOwnDead && f.bossOwnDeadEntry && f.bossOwnDeadEntry != s.entry
-            ? ": he died as " + std::to_string(f.bossOwnDeadEntry) : std::string();
-        bool const fought = r.pulls > 0;
-        ClearDeathRoundAreaWon(r);
-        r.stealthPassed.erase(r.step);
-        NextStep(r, "boss down" + diedAs);
-        r.fightForwardDue = fought; // FightForwardTick
-    }
+        FinishBossRow(r, f, s);
     else
     {
         // Alive in sight by his spot, but passed: the pulls drew no fight with him (AwaitPull, kPullTriesPerUnit).
@@ -33015,6 +33139,228 @@ inline std::size_t LootAheadRowFor(const Run& r, std::uint32_t entry)
     return static_cast<std::size_t>(-1);
 }
 
+inline bool OnPortalLanding(const MemberFact& m, const PlanStep& s)
+{
+    return m.yd < 1000 && !m.offPlanMap && !m.otherCopy && ai::PlanDistance(m.x, m.y, m.z, s.x, s.y, s.z) <= s.radius;
+}
+
+inline void PortalAnchor(Run& r, const Facts& f)
+{
+    r.anchorKnown = true;
+    r.anchorX = f.leadX;
+    r.anchorY = f.leadY;
+    r.anchorZ = f.leadZ;
+    r.routeKnown = false;
+    r.routeCheck = false;
+    r.checkpoint = static_cast<std::size_t>(-1);
+    r.anchorPathWanted = false;
+    r.gatherOrder.clear();
+    r.walkBackDue = false;
+    r.walkBack = false;
+    r.walkBackDirect = false;
+}
+
+// Only the disconnected room after Behemoth. Never turn arbitrary plan coordinates into a bring.
+TB_RUN_FN bool CaveBringGate(const Run& r, const PlanStep& s)
+{
+    return r.plan && CaveBringAt(*r.plan, r.step, s);
+}
+
+TB_RUN_FN bool AtBehemothRoom(float x, float y, float z)
+{
+    return ai::PlanDistance(x, y, z, 3479.572f, 2961.972f, 136.644f) <= 60.0f;
+}
+
+// The host may pause after reading party slots but before Tick. Keep the first
+// valid roster on this row across those pauses and all subsequent rebindings.
+TB_RUN_FN void PinCheckpointRoster(Run& r, const std::vector<std::uint64_t>& slots)
+{
+    if (slots.empty() || (r.portalRow == r.step && !r.portalMembers.empty()))
+        return;
+    auto const* step = Current(r);
+    if (!step || step->kind != ai::PlanStepKind::Portal ||
+        !(step->flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)))
+        return;
+    auto ids = slots;
+    std::sort(ids.begin(), ids.end());
+    if (!ids.front() || std::adjacent_find(ids.begin(), ids.end()) != ids.end())
+        return;
+    r.portalRow = r.step;
+    r.portalMembers = std::move(ids);
+    r.portalPlayers.clear();
+    r.caveBringPending = false;
+    r.portalWaitMs = 0;
+}
+
+// A portal script may decline the click without reporting a failure. Only
+// positions on the destination floor prove passage, including on resume.
+inline void PortalStep(Run& r, const Facts& f, const PlanStep& s, std::string& order, std::uint32_t dt)
+{
+    std::vector<std::uint64_t> members;
+    std::size_t landed = 0;
+    for (MemberFact const& m : f.members)
+    {
+        members.push_back(m.portalGuid);
+        if (OnPortalLanding(m, s))
+            ++landed;
+    }
+    std::sort(members.begin(), members.end());
+    bool const botsOnly = (s.flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) != 0;
+    // Replays skip the host. Older snapshots may only have a complete live view.
+    if (botsOnly)
+    {
+        bool const legacy = f.checkpointRoster.empty() && !f.unreadMemberSlots && members.size() == f.total;
+        PinCheckpointRoster(r, legacy ? members : f.checkpointRoster);
+    }
+    std::vector<std::uint64_t> players;
+    bool playersLanded = true;
+    bool transferring = false;
+    for (PlayerFact const& player : f.players)
+    {
+        if (player.transferring && player.portalGuid && player.online && player.alive && !player.ghost)
+        {
+            // Mid-transfer: his identity stays in the roster and the landing is not yet proof (the window below decides).
+            players.push_back(player.portalGuid);
+            playersLanded = false;
+            transferring = true;
+            continue;
+        }
+        if (!player.portalGuid || !player.online || !player.onMap || !player.alive || player.ghost ||
+            (!player.portalAtSource && !player.portalLanded))
+        {
+            Pause(r, "portal: gather each live player at the portal or destination before resuming");
+            return;
+        }
+        players.push_back(player.portalGuid);
+        playersLanded = playersLanded && player.portalLanded;
+    }
+    std::sort(players.begin(), players.end());
+    bool const complete = (!botsOnly || (players.empty() && !r.portalMembers.empty())) && f.total && members.size() == f.total &&
+        !f.unreadMemberSlots && !f.dead && f.leadAlive &&
+        members.front() && std::adjacent_find(members.begin(), members.end()) == members.end() &&
+        std::adjacent_find(players.begin(), players.end()) == players.end() &&
+        std::none_of(f.members.begin(), f.members.end(), [&](MemberFact const& m)
+        {
+            return m.yd >= 1000 || m.offPlanMap || m.otherCopy || std::binary_search(players.begin(), players.end(), m.portalGuid);
+        });
+    if (!complete || (!r.portalMembers.empty() && (members != r.portalMembers || players != r.portalPlayers)))
+    {
+        Pause(r, "portal: restore the original live party before resuming");
+        return;
+    }
+    if (transferring && !(s.flags & ai::kPlanFlagPartyBring))
+    {
+        // A player's transfer is in flight: the party waits for its landing proof, and the window (5 s) decides.
+        r.portalWaitMs += dt;
+        if (r.portalWaitMs >= 5000)
+            Pause(r, "portal: a transferring player did not land. Check the gate and gather before resuming");
+        return;
+    }
+    bool const bring = (s.flags & ai::kPlanFlagPartyBring) != 0;
+    if (bring && (!CaveBringGate(r, s) || !f.leadAlive || f.alive != f.total ||
+        std::any_of(f.members.begin(), f.members.end(), [](MemberFact const& m)
+        { return m.offPlanMap || m.otherCopy || !(m.yd < 1000); })))
+    {
+        Pause(r, "cave bring: verify the route and live bot party in this copy");
+        return;
+    }
+    if (landed == members.size() && playersLanded && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= s.radius)
+    {
+        PortalAnchor(r, f);
+        r.regroup = false;
+        NextStep(r, "portal: the whole party reached the landing");
+        return;
+    }
+    if (bring)
+    {
+        if (r.caveBringPending)
+        {
+            // No second dispatch, even if nobody is inside the landing radius yet.
+            r.portalWaitMs += dt;
+            if (r.portalWaitMs >= 5000)
+                Pause(r, "cave bring: restore the original party at the landing before resuming");
+            return;
+        }
+        if (landed || f.anyInCombat || f.leadInCombat || !AtBehemothRoom(f.leadX, f.leadY, f.leadZ) ||
+            std::any_of(f.members.begin(), f.members.end(), [](MemberFact const& m)
+            { return m.inCombat || !AtBehemothRoom(m.x, m.y, m.z); }))
+        {
+            Pause(r, "cave bring: gather the living party out of combat in Behemoth's room");
+            return;
+        }
+    }
+    if (s.flags & ai::kPlanFlagLandingOnly)
+    {
+        Pause(r, "portal: no automatic crossing. Gather the original party at " + Num(s.x) + " " + Num(s.y) +
+            " " + Num(s.z) + " before resuming");
+        return;
+    }
+    if (landed && r.portalMembers.empty())
+    {
+        r.portalMembers = members;
+        r.portalPlayers = players;
+        r.portalRow = r.step;
+    }
+    if (!bring && !r.portalMembers.empty())
+    {
+        // Outside the landing radius is not proof of being downstairs.
+        // After timeout and resume, retry only if every original member
+        // is back at the authored departure stand, including the lead.
+        if (r.portalWaitMs >= 5000 && !landed && r.step)
+        {
+            PlanStep const& from = r.plan->steps[r.step - 1];
+            if ((from.kind == PlanStepKind::Move || from.kind == PlanStepKind::Rest) &&
+                ai::PlanDistance(f.leadX, f.leadY, f.leadZ, from.x, from.y, from.z) <= 5 &&
+                std::all_of(f.members.begin(), f.members.end(), [&](MemberFact const& m)
+                {
+                    return m.yd < 1000 && !m.offPlanMap && !m.otherCopy &&
+                        ai::PlanDistance(m.x, m.y, m.z, from.x, from.y, from.z) <= 5;
+                }))
+            {
+                r.portalMembers.clear();
+                r.portalPlayers.clear();
+                r.portalWaitMs = 0;
+                return;
+            }
+        }
+        r.portalWaitMs += dt;
+        if (r.portalWaitMs >= 5000)
+            Pause(r, "portal: not everyone reached the landing. Check the gate and gather before resuming");
+        return;
+    }
+    if (f.anyInCombat || f.leadInCombat)
+        return;
+    EnterPhase(r, Phase::Wait);
+    if (!bring && !std::all_of(f.members.begin(), f.members.end(), [](MemberFact const& m) { return m.portalReady; }))
+    {
+        // Ordinary follow range can be wider than the object's click box.
+        // Reissue precise walks at a bounded cadence, never a speculative click.
+        if (!r.portalGatherMs || r.portalGatherMs / 3000 != (r.portalGatherMs + dt) / 3000)
+            order = "portal-gather";
+        r.portalGatherMs += dt;
+        r.portalPlayers = players;
+        r.note = "portal: gathering bots in click range";
+        if (r.portalGatherMs >= 30000)
+        {
+            order.clear();
+            r.portalGatherMs = 0;
+            Pause(r, "portal: gather the bots in interaction range before resuming");
+        }
+        return;
+    }
+    r.portalGatherMs = 0;
+    r.caveBringPending = bring;
+    if (!bring)
+    {
+        r.portalMembers = members;
+        r.portalPlayers = players;
+        r.portalRow = r.step;
+    }
+    r.portalWaitMs = 0;
+    r.note = "portal: waiting for the party to land";
+    order = "portal";
+}
+
 inline bool LootAheadWanted(Run& r, const Facts& f, const OwnUnitFact& u, std::size_t& step)
 {
     if (!r.plan || r.untilHit || !Current(r) || u.state != OwnUnitState::Dead || !u.guid || !u.entry)
@@ -33468,7 +33814,6 @@ TB_RUN_FN bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::ui
     return true;
 }
 
-
 inline std::string OpenProofName(const PlanStep& s)  // "object 148883 within 10 yd"
 {
     std::uint32_t const proof = s.entries.empty() ? 0 : s.entries.front();
@@ -33487,13 +33832,13 @@ inline std::string OpenProofAnswer(const Facts& f)
 // proof goes the plain open's way (sent again, kTaskResends). False: not handled, TaskStep goes on as for an open.
 inline bool OpenProofStep(Run& r, const Facts& f, const PlanStep& s)
 {
-    bool const up = f.proofRead && f.proofUp;
+    bool const up = (f.proofRead && f.proofUp) || (s.kind == PlanStepKind::UseItem && r.itemProofStep == r.step);
     bool const answered = f.taskReply != 0 || !f.carrierBusy;
     if (!answered)
         return false;
     if (f.taskReply == 2 && !up && TaskResendable(f.taskText) && r.taskResends < kTaskResends)
         return false;
-    std::string const what = "open " + std::to_string(s.entry);
+    std::string const what = std::string(s.kind == PlanStepKind::UseItem ? "use_item_at " : "open ") + std::to_string(s.entry);
     if (up)
     {
         NextStep(r, what + " done: " + OpenProofName(s) + " is up");
@@ -33718,11 +34063,11 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             }
             r.taskBot = next;
         }
-        if (s.kind == PlanStepKind::Open && s.openProof && f.proofRead && f.proofUp)
+        if (s.openProof && ((f.proofRead && f.proofUp) || (s.kind == PlanStepKind::UseItem && r.itemProofStep == r.step)))
         {
             // A resumed run, or a use whose answer was lost: the script's own success sign is up. Not used again
             // (a second use of a used statue is refused "already used").
-            NextStep(r, "open " + std::to_string(s.entry) + ": " + OpenProofName(s) + " is up already: done before the use (not used again)");
+            NextStep(r, kind + " " + std::to_string(s.entry) + ": " + OpenProofName(s) + " is up already: done before the use (not used again)");
             return;
         }
         if ((s.kind == PlanStepKind::Open || s.kind == PlanStepKind::UseItem) && !f.itemsSplit.empty())
@@ -33750,9 +34095,14 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             Pause(r, openAsk);
             return;
         }
+        if (s.kind == PlanStepKind::UseItem && s.openProof && !f.proofRead)
+        {
+            Pause(r, "use_item_at: move the group close enough to see the summon point before using the item");
+            return;
+        }
         if (s.kind == PlanStepKind::UseItem && !f.carrierHasEntryItem)
         {
-            if (r.missing.count(s.entry))
+            if (!s.openProof && r.missing.count(s.entry))
             {
                 if (s.item)
                     r.missing.insert(s.item);
@@ -33893,7 +34243,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         return;
     }
     bool const consequence = s.kind == PlanStepKind::UseItem && s.item && !r.missing.empty();
-    if (s.kind == PlanStepKind::Open && s.openProof && OpenProofStep(r, f, s)) return;
+    if (s.openProof && OpenProofStep(r, f, s)) return;
     if (f.taskReply == 2)
     {
         if (consequence)
@@ -34671,7 +35021,7 @@ inline void CountEvent(Run& r, const Facts& f, const PlanStep& s)
     // on the same tick, HoldStep (the only place that marked it) never saw him
     // awake, and the hold waited 300 s twice with the crew dead ("3 of 3
     // down"). A data or object hold keeps its own start rule (HoldStep).
-    if (up && !(s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject)))
+    if (up && !(s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject | ai::kPlanFlagDoneAttackable)))
     {
         r.eventStarted = true;
         if (s.flags & ai::kPlanFlagResetToGossip)
@@ -34687,7 +35037,7 @@ inline void CountEvent(Run& r, const Facts& f, const PlanStep& s)
 // counts or the end.
 inline void LatchEventStart(Run& r, const Facts& f, const PlanStep& s)
 {
-    if (s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject))
+    if (s.flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject | ai::kPlanFlagDoneAttackable))
         return;
     for (const UnitFact& u : f.units)
         if (u.hostile)
@@ -35025,7 +35375,7 @@ inline bool RearmEventOnWipe(Run& r, const Facts& f)
     // reset it (every unit friendly again with the first entry's unit alive:
     // UnitsHoldResetSeen, which only a hold with kPlanFlagResetToGossip reads),
     // the same way, without waiting kUnitsHoldResetMs.
-    bool const unitsHold = !(s->flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject));
+    bool const unitsHold = !(s->flags & (ai::kPlanFlagDoneData | ai::kPlanFlagDoneObject | ai::kPlanFlagDoneAttackable));
     if (!dataHold && !unitsHold)
         return false;
     if (dataHold)
@@ -35099,6 +35449,10 @@ inline std::string HoldDoneNote(const PlanStep& s, const Facts& f)
 {
     if (s.kind != PlanStepKind::Hold)
         return std::string();
+    if ((s.flags & ai::kPlanFlagDoneAttackable) && f.eventData == 3)
+        return "event done: encounter already completed for " + std::to_string(s.entry);
+    if ((s.flags & ai::kPlanFlagDoneAttackable) && f.eventData == 1)
+        return "event done: creature " + std::to_string(s.entry) + " is attackable";
     if (s.flags & ai::kPlanFlagDoneData)
     {
         if (f.eventData >= 0 && HoldDataReached(s, f.eventData))
@@ -35394,6 +35748,15 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (f.objectState == static_cast<int>(s.param))
         {
             NextStep(r, "event done: object " + std::to_string(s.entry) + " is in state " + std::to_string(s.param) + tail);
+            return;
+        }
+    }
+    else if (s.flags & ai::kPlanFlagDoneAttackable)
+    {
+        // Gaps between waves never complete this event. Keep the ordinary hold combat and timeout.
+        if (f.eventData == 1 || f.eventData == 3)
+        {
+            NextStep(r, HoldDoneNote(s, f));
             return;
         }
     }
@@ -44005,6 +44368,12 @@ TB_RUN_FN std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs,
     // The reason a `bring` order goes out belongs to that order only (the revive bring's; the glue names it): every tick
     // starts without one, so a refused or superseded bring never labels another.
     r.bringWhy.clear();
+    // A summoned creature can appear and die entirely during combat.
+    // Capture proof before any combat, task-busy or regroup early return.
+    PlanStep const* pointUse = Current(r);
+    if (raw.proofRead && raw.proofUp && pointUse && pointUse == FactStep(r) &&
+        pointUse->kind == PlanStepKind::UseItem && pointUse->openProof)
+        r.itemProofStep = r.step;
     // The full wipe is latched on any tick that reads the whole party dead, whatever the run is doing (paused for its
     // regroups that did not hold, in a death loop, in a route return): the party the host revives a second later must
     // still owe the return when the regroup ends (live Shadowfang Keep: wipe, revive at +1 s, no decision, the walk back).
@@ -45271,6 +45640,33 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     }
     r.runMs += dt;
     r.phaseMs += dt;
+    if (r.portalRow != r.step)
+    {
+        r.portalMembers.clear();
+        r.caveBringPending = false;
+    }
+    // Resolve an outstanding crossing before regroup or walk-back can send
+    // anyone across disconnected floors. This also handles a manual crossing.
+    if (s->kind == PlanStepKind::Portal && ((s->flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)) || !r.portalMembers.empty() ||
+        std::any_of(f.members.begin(), f.members.end(), [&](const MemberFact& m) { return OnPortalLanding(m, *s); })))
+    {
+        PortalStep(r, f, *s, order, dt);
+        return order;
+    }
+    if (r.step && r.plan->steps[r.step - 1].kind == PlanStepKind::Portal &&
+        (r.regroup || r.walkBackDue || r.walkBack) && f.leadAlive && !f.dead && !f.anyInCombat)
+    {
+        PlanStep const& landing = r.plan->steps[r.step - 1];
+        // A wipe can leave the party at the entrance. Require a manual
+        // recrossing instead of replaying the moves on the other floor.
+        if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, landing.x, landing.y, landing.z) > landing.radius ||
+            std::any_of(f.members.begin(), f.members.end(), [&](const MemberFact& m) { return !OnPortalLanding(m, landing); }))
+        {
+            Pause(r, "portal: return the party to the destination landing before resuming");
+            return order;
+        }
+        PortalAnchor(r, f);
+    }
     StandLeashTick(r, f, dt); // #945
     StandTankHoldTick(r, f, dt); // #1016: the tank walks back to the stand once the pack is engaged (the walk goes out in Tick)
     // An escort's NPC read dead or gone stops the run on this tick, wherever the event's steps stand: its holds, its
@@ -45443,6 +45839,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fighting = false;
         RearmRescueAfterDeath(r);
         Pause(r, NearWipeStopNote(r, f, partyDead));
+        return order;
+    }
+
+    // A fallen bot can otherwise put the last boss into regroup before FightStep
+    // ever sees the corpse. There is no next pull to gather for. Use the normal
+    // boss verdict, including sight, remaining enemies and the ambush gate.
+    if (s->kind == PlanStepKind::Boss && r.step + 1 == r.plan->steps.size() && FactStep(r) == s &&
+        f.dead > f.absentNames.size() && f.alive && !f.anyInCombat && !f.leadInCombat && !combatForRounds &&
+        !wipeNow && !WipeReturnInFlight(r) && !r.escortWait && !EscortWaitDue(r) &&
+        FightStepEnd(r, f, *s) == FightEnd::BossDown)
+    {
+        r.regroup = false;
+        r.fighting = false;
+        FinishBossRow(r, f, *s);
         return order;
     }
 
@@ -45822,6 +46232,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.walkBackDue = false;
             r.note = "regrouped beside the deferred pack: its retry goes on";
         }
+        // Proof prevents a second cast. Only physical arrival can excuse
+        // the walk, and a wipe still owns its normal return decision.
+        if (r.walkBackDue && !WipeReturnDecided(r) && s->kind == PlanStepKind::UseItem && s->openProof &&
+            ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) <= s->radius)
+            r.walkBackDue = false;
         if (r.walkBackDue && ApproachResumeInPlace(r, f))
         {
             r.walkBackDue = false;
@@ -47836,6 +48251,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             FightStep(r, f, *s, killOrder, dt, order);
             break;
         }
+        case PlanStepKind::Portal:
+            PortalStep(r, f, *s, order, dt);
+            break;
         case PlanStepKind::Loot:
         case PlanStepKind::Open:
         case PlanStepKind::UseItem:

@@ -31,9 +31,10 @@ static std::vector<HealRankOption> Ladder()
     return {{2060, 400, 180}, {10963, 800, 370}, {10964, 1300, 540}, {25314, 2000, 710}};
 }
 
-static HealDownrankState State(std::uint32_t missing, std::uint8_t healthPct, std::uint8_t incomingDamage = 0)
+static HealDownrankState State(std::uint32_t missing, std::uint8_t healthPct, std::uint8_t incomingDamage = 0,
+    std::uint32_t expectedDamageDuringCast = 0)
 {
-    return HealDownrankState{missing, healthPct, 50, 20, incomingDamage};
+    return HealDownrankState{missing, healthPct, 50, 20, incomingDamage, expectedDamageDuringCast};
 }
 
 int main()
@@ -85,6 +86,17 @@ int main()
     CHECK(PickHealRank({{1, 479, 10}, {2, 480, 20}}, State(600, 90)) == 2);
     // Flat floor: missing 50 -> need = max(40, 100) = 100, rank 1 covers.
     CHECK(PickHealRank(ranks, State(50, 98)) == 2060);
+    // #1288: under incoming damage the rank covers the wound plus the damage expected during the cast.
+    // 200 missing -> 160: rank 1; with 600 more HP expected before the cast lands, need 640 -> rank 2 (800).
+    CHECK(PickHealRank(ranks, State(200, 90)) == 2060);
+    CHECK(PickHealRank(ranks, State(200, 90, 0, 600)) == 10963);
+    // 600 missing + 1500 expected: need 1680 -> rank 4 (2000), not rank 2 (800).
+    CHECK(PickHealRank(ranks, State(600, 80, 0, 1500)) == 25314);
+    // A small expected hit stays on the cheap rank.
+    CHECK(PickHealRank(ranks, State(600, 80, 0, 100)) == 10963); // (700)*4/5 = 560 -> rank 2 (800)
+    // The expected damage never changes the emergency gate.
+    CHECK(PickHealRank(ranks, State(200, 25, 0, 50)) == 2060);
+    CHECK(PickHealRank(ranks, State(200, 20, 0, 50)) == 25314);
     // Target gate (live spell_template rows, 2026-10-14): plain friend (21)
     // and jump-less chain id (Healing Wave 25357: 45/0) downrank; real
     // jumps (Chain Heal 10623: 45/3) and totem summons (Mana Tide 16190:
