@@ -59,6 +59,14 @@ class RunReleaseHoldWiringTest(unittest.TestCase):
         decide = body(SEAM, "inline AutoRelease Decide(", "\n}\n")
         self.assertIn("lease == BotActivity::PlayerMaster && heldByRun", decide)
 
+    def test_player_master_on_the_instance_map_asks_for_a_rezzer(self):
+        # #1272: no longer a blind "return false"; the bot waits only while someone alive on the map can resurrect.
+        u = self.useful
+        self.assertIn("return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter()) ==", u)
+        self.assertNotIn("(bot->GetMap()->IsRaid() || bot->GetMap()->IsDungeon()))\n                return false;", u)
+        pm = body(SEAM, "inline AutoRelease PlayerMasterInstanceRelease(", "\n}\n")
+        self.assertIn("return livingRezzerOnMap ? AutoRelease::Wait : AutoRelease::Release;", pm)
+
 
 if __name__ == "__main__":
     unittest.main()
