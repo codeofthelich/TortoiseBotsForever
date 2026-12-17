@@ -468,10 +468,10 @@ TortoiseBots.World.Professions = 1
 #                     restart: the node list and every node's area are read at start (about 2.5 s for the two
 #                     continents); turning it off stops the trips on reload. Each decision is logged as a
 #                     "[W7] gather-need" line.
-#        Default:     0
+#        Default:     1
 #
 
-TortoiseBots.World.GatherTrips = 0
+TortoiseBots.World.GatherTrips = 1
 
 #
 #    TortoiseBots.World.Fishing

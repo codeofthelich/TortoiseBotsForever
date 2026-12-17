@@ -574,6 +574,12 @@ bool ChooseRpgTargetAction::TravelJourneyInFlight(PlayerbotAI* ai)
     if (ai::TbTravelBlocksRpg(travelTarget->IsTbPinned()))
         return true;
 
+    // A gather arrival works a node, not an RPG NPC; holding RPG on WORK keeps
+    // choose/move-to-rpg (5.0) from walking the bot off the node.
+    if (travelTarget->GetStatus() == TravelStatus::TRAVEL_STATUS_WORK &&
+        GatherTravelDestination::AsNode(travelTarget->GetDestination()) != nullptr)
+        return true;
+
     return travelTarget->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK;
 }
 

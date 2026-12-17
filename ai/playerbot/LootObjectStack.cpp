@@ -19,6 +19,8 @@
 #include "playerbot/GuildOrderSources.h"
 #include "host/TbBackpackSlots.h"
 
+#include "playerbot/policy/loot/GatherLootPolicy.h"
+
 using namespace ai;
 
 #define MAX_LOOT_OBJECT_COUNT 10
@@ -511,7 +513,10 @@ bool LootObject::IsLootPossible(Player* bot, char const** why)
 
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
 
-    if (reqItem && !bot->HasItemCount(reqItem, 1))
+    // Lock rows are alternatives (Spell::CanOpenLock opens on the first row that fits): a key item next to a
+    // gathering skill row is another way in, not a second requirement. Live #1261: most ore and herb nodes carry
+    // one, so every arrived gather trip was refused here and stood idle beside a standing node.
+    if (ai::LockKeyItemBlocks(reqItem != 0, reqItem && bot->HasItemCount(reqItem, 1), skillId != SKILL_NONE))
         return LootRefused(why, "key-missing");
 
     if (guid.IsCreature())
