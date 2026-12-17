@@ -165,7 +165,9 @@ SweepCandidateInput BuildCandidate(Player* bot)
     in.grouped = bot->GetGroup() != nullptr;
     in.openWorldMap = OpenWorldMap(bot);
     in.busyElsewhere = BusyElsewhere(bot);
-    in.hasSellableStock = HasSellableStock(bot);
+    if (in.freeBot && in.inWorld && in.alive && !in.inCombat && !in.casting && !in.inDuel &&
+        !in.grouped && in.openWorldMap && !in.busyElsewhere)
+        in.hasSellableStock = HasSellableStock(bot);
     return in;
 }
 
