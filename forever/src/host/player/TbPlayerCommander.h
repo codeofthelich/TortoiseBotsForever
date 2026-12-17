@@ -77,6 +77,9 @@ bool InBattleground(Player const* player);
 // True when the hire ledger records `hirer` as `bot`'s hirer, never the current master: a hire character lives on its own
 // account, so the ledger is what makes the companion the caller's for the bind and for the orders.
 bool HiredByCaller(Player const* hirer, Player const* bot);
+// True when the Group Finder fill's live entry for `player` still claims `bot` for the caller's party; the fill is what
+// makes the bot the caller's for the in-party bind and the orders.
+bool FilledByCaller(Player const* player, Player const* bot);
 }
 }
 }
