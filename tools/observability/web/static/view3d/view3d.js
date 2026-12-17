@@ -1096,6 +1096,8 @@ function addPart(layer, part) {
   }
   if (part.index) geo.setIndex(new THREE.BufferAttribute(part.index, 1));
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(part.sphere), part.sphere[3]);
+  if (part.bounds) geo.boundingBox = new THREE.Box3().setFromArray(part.bounds);
+  if (part.floorIndex) routeSurfaces.set(geo, makeRouteSurface(geo, part));
   const { key, kind, cx, cy, cz } = part;
   const m2 = kind === "m2";
   let obj, parent;
@@ -2120,7 +2122,7 @@ function addM2(group, model, placements) {
       propMatrix.multiplyMatrices(transform.matrix, part.local);
       bounds.union(propBox.copy(part.source.geometry.boundingBox).applyMatrix4(propMatrix));
     }
-    batch.items.push({ group, matrix: transform.matrix.clone(), bounds, range: 0 });
+    batch.items.push({ group, matrix: transform.matrix.clone(), bounds, key: placementKey("m2", bounds), range: 0 });
   }
   updateM2(batch, $("models").checked);
 }
@@ -2284,6 +2286,7 @@ function placeWmo(group, model, p) {
     });
   });
   obj.userData.bounds = new THREE.Box3().setFromObject(obj);
+  obj.userData.placementKey = placementKey("wmo", obj.userData.bounds);
   mergeWmo(obj);
   updateWmoDistance(obj);
   group.add(obj);
@@ -2556,22 +2559,34 @@ function updateWmoDistance(obj) {
   setRayVisible(obj, distance <= 100);
 }
 
-// Keep collision proxies available to rays without drawing them over loaded art.
+// VMAP and the export have no shared placement ID. Require the same kind and
+// world bounds to a hundredth of a yard. Prefer extra detail to a missing wall.
+function placementKey(kind, bounds) {
+  if (bounds.isEmpty()) return "";
+  const { min, max } = bounds;
+  return kind + ":" + [min.x, min.y, min.z, max.x, max.y, max.z].map(v => Math.round(v * 100)).join(",");
+}
+
 function applyModelToggle() {
   const show = $("models").checked;
-  let hasWmo = false, hasM2 = false;
-  for (const batch of m2Batches.values()) if (updateM2(batch, show)) hasM2 = true;
+  const replacements = new Set();
+  for (const batch of m2Batches.values()) {
+    if (!updateM2(batch, show)) continue;
+    for (const item of batch.items) if (item.range) replacements.add(item.key);
+  }
   for (const group of state.placed.values()) {
     for (const obj of group.children) {
       updateWmoDistance(obj);
-      if (obj.visible) hasWmo = true;
+      if (obj.visible) replacements.add(obj.userData.placementKey);
     }
   }
   if (!vmapGroup.visible) return;
   for (let i = 0; i < state.vmapMeshes.length; i++) {
     const m = state.vmapMeshes[i];
     const m2 = m.userData.kind === "m2";
-    const proxy = m2 ? hasM2 : hasWmo;
+    // One loaded placement can replace at most one collision instance.
+    const key = m.userData.placementKey ??= placementKey(m.userData.kind, propBox.setFromObject(m));
+    const proxy = !!key && replacements.delete(key);
     const distance = m.geometry.boundingSphere.distanceToPoint(state.focus);
     if (proxy !== m.layers.isEnabled(COLLISION_LAYER)) {
       invalidate();
@@ -3281,7 +3296,7 @@ const floorOrigin = new THREE.Vector3();
 const floorDir = new THREE.Vector3(0, -1, 0);
 const scratchFloorNorm = new THREE.Vector3();
 const floorHits = [], viewHits = [];
-const rayLists = { floor: [], snap: [], blockers: [], fade: [], ceilings: [] };
+const rayLists = { floor: [], snap: [], walkable: [], blockers: [], collision: [], fade: [], ceilings: [] };
 let rayVersion = -1;
 
 // Raycaster ignores visibility. Flatten once when the scene changes so a cut group
@@ -3289,10 +3304,10 @@ let rayVersion = -1;
 function rayMeshes() {
   if (rayVersion === geometryVersion) return rayLists;
   rayVersion = geometryVersion;
-  const { floor, snap, blockers, fade, ceilings } = rayLists;
-  floor.length = snap.length = blockers.length = fade.length = ceilings.length = 0;
+  const { floor, snap, walkable, blockers, collision, fade, ceilings } = rayLists;
+  floor.length = snap.length = walkable.length = blockers.length = collision.length = fade.length = ceilings.length = 0;
+  for (const m of state.navTiles.values()) walkable.push(m);
   const solid = state.walls === "cut" || state.walls === "solid";
-  let wmoProxy = false, m2Proxy = false;
   terrainGroup.traverseVisible((m) => {
     if (m.isMesh) { floor.push(m); blockers.push(m); }
   });
@@ -3316,22 +3331,19 @@ function rayMeshes() {
       ceilings.push(m);
       floor.push(m);
     }
-    if (solid) {
-      blockers.push(m);
-      if (m.userData.kind === "m2") m2Proxy = true;
-      else wmoProxy = true;
-      // Fades must hit the actual visible primitive to swap its material.
-      if (m.layers.test(camera.layers)) fade.push(m);
-    }
+    if (!solid) return;
+    if (!m.layers.test(camera.layers)) collision.push(m);
+    else { blockers.push(m); fade.push(m); }
   });
   wallGroup.traverseVisible((m) => {
     if (m.isMesh) { blockers.push(m); fade.push(m); }
   });
   propGroup.traverseVisible((m) => {
     if (!m.isMesh || m.userData.mergedWmo) return;
-    if (!(m.userData.wmo ? wmoProxy : m2Proxy)) blockers.push(m);
+    blockers.push(m);
     if (m.userData.wmo) fade.push(m);
   });
+  for (const m of blockers) collision.push(m);
   return rayLists;
 }
 
@@ -3361,7 +3373,8 @@ function floorAt(x, y, z, outPoint, outNormal) {
 const SNAP_PROBES = [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]];
 function snapUnitY(m) {
   if (!m || !m.z_approx) return m ? m.y : 0;
-  const targets = rayMeshes().snap;
+  const { walkable, snap } = rayMeshes();
+  const targets = walkable.length ? walkable : snap;
   const partyRefY = state.cutPlaneInit ? state.cutPlaneY : (state.partyMedianY || m.y);
   if (!targets.length) return partyRefY;
   const c = zSnapCache.get(m.id);
@@ -6111,6 +6124,40 @@ function makePinTexture(step, mode) {
   return { tex, centerY: 1 - cy / H };
 }
 
+const routeSurfaces = new WeakMap();
+function makeRouteSurface(geo, grid) {
+  if (!grid) return null;
+  const probe = new THREE.BufferGeometry();
+  probe.setAttribute("position", geo.attributes.position);
+  probe.setIndex(new THREE.BufferAttribute(grid.floorIndex, 1));
+  probe.boundingSphere = geo.boundingSphere;
+  return { probe, cells: grid.floorCells };
+}
+
+function routeSurface(mesh) {
+  const geo = mesh.geometry;
+  if (!routeSurfaces.has(geo)) routeSurfaces.set(geo, makeRouteSurface(geo, SceneBuild.indexFloor(geo)));
+  const grid = routeSurfaces.get(geo);
+  // A tilted mesh would turn a vertical world ray into a line across local cells.
+  if (!grid || mesh.matrixWorld.elements[4] || mesh.matrixWorld.elements[6]) return mesh;
+  const surface = new THREE.Mesh(grid.probe, mesh.material);
+  surface.matrixWorld.copy(mesh.matrixWorld);
+  const inverse = mesh.matrixWorld.clone().invert();
+  const local = new THREE.Vector3();
+  surface.userData.kind = mesh.userData.kind;
+  surface.layers.mask = mesh.layers.mask;
+  surface.raycast = function (raycaster, hits) {
+    const { x, z } = local.copy(raycaster.ray.origin).applyMatrix4(inverse);
+    for (const [width, cells] of grid.cells) {
+      const range = cells.get(Math.floor(x / width) + ":" + Math.floor(z / width));
+      if (!range) continue;
+      this.geometry.setDrawRange(range[0], range[1]);
+      THREE.Mesh.prototype.raycast.call(this, raycaster, hits);
+    }
+  };
+  return surface;
+}
+
 // Visual layers can hide a whole storey. Probe the loaded walkable tiles independently of the camera cut.
 function snapRunY(wx, wz, refY, normal) {
   if (normal) normal.copy(WORLD_UP);
@@ -6215,8 +6262,8 @@ function updateRunRoute(run) {
   routeState.run = run;
   routeState.ground = groundVersion;
   const usable = m => m.isMesh && m.userData.kind !== "m2" && !m.userData.ceiling && !m.geometry.userData.ceiling;
-  routeState.nav = Array.from(state.navTiles.values()).filter(usable);
-  routeState.wmo = state.vmapMeshes.filter(m => m.userData.kind === "wmo" && usable(m));
+  routeState.nav = Array.from(state.navTiles.values()).filter(usable).map(routeSurface);
+  routeState.wmo = state.vmapMeshes.filter(m => m.userData.kind === "wmo" && usable(m)).map(routeSurface);
 
   const legacyY = state.focusSet ? state.focus.y - 1.5 : (state.scene ? state.scene.low : 0);
   const upcoming = run.plan_steps.filter(s => !s.sk && s.i >= run.step);
@@ -6664,7 +6711,7 @@ function clipThirdCamera(target, want) {
     cameraRay.set(target, camScratchClipDir);
     cameraRay.far = dist;
     camHitBuf.length = 0;
-    cameraRay.intersectObjects(rayMeshes().blockers, false, camHitBuf);
+    cameraRay.intersectObjects(rayMeshes().collision, false, camHitBuf);
     cameraLimit = camHitBuf.length ? Math.max(0.8, camHitBuf[0].distance - 0.4) : Infinity;
   }
   if (dist > cameraLimit) want.copy(target).addScaledVector(camScratchClipDir, cameraLimit);

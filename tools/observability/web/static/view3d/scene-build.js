@@ -10,12 +10,58 @@ const vmapM2Light = new THREE.Color(0x68707e);
 const vmapM2Dark = new THREE.Color(0x3a4150);
 const BP_EDGE_ICE = new THREE.Color(0x6eb8f0);
 
+// Route probes are vertical. Keep the render index intact and send a second
+// index ordered by horizontal cell, so each probe visits just the local faces.
+export function indexFloor(geometry) {
+  const pos = geometry.attributes.position, index = geometry.index;
+  const count = index ? index.count : pos.count;
+  if (count < 3 * 256) return null;
+  const floorCells = new Map();
+  let size = 0;
+  for (let i = 0; i + 2 < count; i += 3) {
+    const a = index ? index.getX(i) : i;
+    const b = index ? index.getX(i + 1) : i + 1;
+    const c = index ? index.getX(i + 2) : i + 2;
+    const ax = pos.getX(a), bx = pos.getX(b), cx = pos.getX(c);
+    const az = pos.getZ(a), bz = pos.getZ(b), cz = pos.getZ(c);
+    if ((bz - az) * (cx - ax) <= (bx - ax) * (cz - az)) continue; // vertical or downward-facing
+    const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
+    const minZ = Math.min(az, bz, cz), maxZ = Math.max(az, bz, cz);
+    // Put long triangles in coarser cells so each face needs at most four entries.
+    const width = 2 ** Math.ceil(Math.log2(Math.max(2, maxX - minX, maxZ - minZ)));
+    const x0 = Math.floor(minX / width), x1 = Math.floor(maxX / width);
+    const z0 = Math.floor(minZ / width), z1 = Math.floor(maxZ / width);
+    if (!Number.isSafeInteger(x0) || !Number.isSafeInteger(x1) || !Number.isSafeInteger(z0) || !Number.isSafeInteger(z1)) continue;
+    if (!floorCells.has(width)) floorCells.set(width, new Map());
+    const cells = floorCells.get(width);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      const key = x + ":" + z;
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(a, b, c);
+      size += 3;
+    }
+  }
+  const floorIndex = new Uint32Array(size);
+  let start = 0;
+  for (const cells of floorCells.values()) for (const [key, faces] of cells) {
+    floorIndex.set(faces, start);
+    cells.set(key, [start, faces.length]);
+    start += faces.length;
+  }
+  return { floorIndex, floorCells };
+}
+
 function pack(geometry, type, meta = {}) {
   geometry.computeBoundingSphere();
   const sphere = geometry.boundingSphere;
   const data = { type, ...meta, sphere: [...sphere.center, sphere.radius] };
   for (const [name, attr] of Object.entries(geometry.attributes)) data[name] = attr.array;
   if (geometry.index) data.index = geometry.index.array;
+  if (type === "vmap") {
+    geometry.computeBoundingBox();
+    data.bounds = [...geometry.boundingBox.min, ...geometry.boundingBox.max];
+  }
+  if (type === "tile" || (type === "vmap" && meta.kind === "wmo")) Object.assign(data, indexFloor(geometry));
   return data;
 }
 

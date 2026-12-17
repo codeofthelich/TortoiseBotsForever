@@ -7,6 +7,7 @@ import * as THREE from "../web/static/view3d/three.module.min.js";
 import { GLTFLoader } from "../web/static/view3d/GLTFLoader.js";
 import { mergeGeometries } from "../web/static/view3d/BufferGeometryUtils.js";
 import Core from "../web/static/view3d/core.js";
+import * as SceneBuild from "../web/static/view3d/scene-build.js";
 
 import { noop, gl, ctx } from "./view3d_headless.mjs";
 
@@ -22,8 +23,8 @@ const api = runInNewContext(source.slice(source.indexOf("const Core ="), source.
      clearScene3D, markers, updateMarkers, updateRings, liveInterp, floorRay, rayMeshes, modelFloorGroup, sun,
      cam, clipThirdCamera, fadeOccluders, groundChanged, measureMini, updateShapes, shapePool, spawnCombatVFX, updateCombatVFX,
      healPool, spawnImpactFlash, flashPool, routeGroup, routeState, updateRunRoute, tickRouteArrows,
-     snapRunY, clearRunRoute, vmapGroup })`,
-  { THREE, GLTFLoader, mergeGeometries, window: { View3DCore: Core, addEventListener: noop },
+     snapRunY, clearRunRoute, vmapGroup, blockedFromCamera, snapUnitY })`,
+  { THREE, SceneBuild, GLTFLoader, mergeGeometries, window: { View3DCore: Core, addEventListener: noop },
     location: { search: "" }, URLSearchParams, document, getComputedStyle: () => ({}), performance, console });
 const { state, camera, renderer, propGroup, markers, liveInterp } = api;
 state.mode = "demo";
@@ -156,6 +157,52 @@ const loading = api.placeAll("test");
 api.removePlaced("test");
 await loading;
 assert.equal(propGroup.children.length, 0);
+if (!baseline) {
+  // A partial export covers one wall and one prop, with another of each still missing.
+  function addProxy(kind, x, y) {
+    const mesh = new THREE.Mesh(box, mat);
+    mesh.userData = { kind, vmap: true };
+    mesh.position.set(x, y, 4);
+    mesh.updateMatrixWorld();
+    api.vmapGroup.add(mesh);
+    state.vmapMeshes.push(mesh);
+    return mesh;
+  }
+  const wall = addProxy("wmo", 0, 0), otherWall = addProxy("wmo", 8, 0);
+  const prop = addProxy("m2", 12, 0.5), otherProp = addProxy("m2", 16, 0.5);
+  const model = new THREE.Group();
+  model.add(new THREE.Mesh(box, mat));
+  state.models.set("wmo:2", Promise.resolve(model));
+  state.models.set("wmo:3", Promise.resolve(null));
+  state.placements.set("partial", Core.normalizePlacements([
+    { kind: "wmo", fdid: 2, pos: [0, 0, 4] }, { kind: "wmo", fdid: 3, pos: [8, 0, 4] },
+    { kind: "m2", fdid: 1, pos: [12, 0, 4] },
+  ]));
+  state.focus.set(0, 0, 0);
+  state.walls = "solid";
+  api.vmapGroup.visible = true;
+  await api.placeAll("partial");
+  propGroup.updateMatrixWorld(true);
+  const drawn = mesh => mesh.visible && mesh.layers.test(camera.layers);
+  assert.ok(drawn(otherWall) && drawn(otherProp));
+  assert.ok(!drawn(wall) && !drawn(prop));
+  const previousEye = camera.position.clone();
+  camera.position.set(0, 0, 10);
+  api.cam.target.set(0, 0, 0);
+  assert.ok(api.blockedFromCamera(api.cam.target));
+  api.fadeOccluders(1500);
+  assert.equal(state.faded.size, 1);
+  assert.ok(!api.blockedFromCamera(api.cam.target));
+  assert.ok(api.rayMeshes().collision.includes(wall));
+  camera.position.copy(previousEye);
+  api.removePlaced("partial");
+  api.applyModelToggle();
+  assert.ok(drawn(wall) && drawn(prop));
+  api.vmapGroup.clear();
+  state.vmapMeshes = [];
+  api.groundChanged();
+  console.log("Partial WMO and M2 exports, faded wall sightline and unloading passed");
+}
 api.clearScene3D();
 
 // The same horizontal spot has stacked floors. The third pin has no tile yet.
@@ -173,6 +220,17 @@ function clearFloors() {
   api.modelFloorGroup.clear();
   state.navTiles.clear();
   api.groundChanged();
+}
+if (!baseline) {
+  const hidden = floorPatch(0, 4);
+  hidden.visible = false;
+  state.partyMedianY = 8;
+  const mob = { id: "approx", x: 0, y: 8, z: 0, z_approx: true };
+  assert.equal(api.snapUnitY(mob), 4);
+  hidden.visible = true;
+  api.groundChanged();
+  assert.equal(api.snapUnitY(mob), 4);
+  clearFloors();
 }
 floorPatch(0, 8);
 floorPatch(0, -4);
@@ -302,6 +360,36 @@ if (!baseline) {
   assert.equal(routeState.activePath, null);
   assert.ok(routeState.arrows.every(({sp}) => !sp.visible));
   console.log("Late tile, collision filters, both dashed legs and 360 chevron positions passed");
+
+  clearFloors();
+  function slope(segments) {
+    const geo = new THREE.PlaneGeometry(40, 40, segments, segments).rotateX(-Math.PI / 2);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setY(i, Math.sin(p.getX(i) / 4));
+    return new THREE.Mesh(geo, mat);
+  }
+  const dense = slope(224);
+  dense.userData.kind = "wmo";
+  state.vmapMeshes.push(dense);
+  state.navTiles.set("slope", slope(10));
+  const move = x => api.updateMarkers([{ id: "lead", kind: "agent", x, y: 0, z: Math.sin(x / 4) }], 1 / 60);
+  move(-20);
+  updateRunRoute(Core.normalizeRun({ plan: "rolling", step: 1, plan_steps: [
+    { i: 1, k: "move", x: 20, y: 0, z: Math.sin(5) },
+  ] }));
+  const start = performance.now();
+  for (let i = 1; i <= 10; i++) {
+    move(-20 + i / 2);
+    tickRouteArrows(4000 + i * 160);
+    const path = routeState.activePath;
+    assert.equal(path.getX(0), -20 + i / 2);
+    for (let j = 0; j < path.count; j++) {
+      assert.ok(Math.abs(path.getY(j) - 0.18 - Math.sin(path.getX(j) / 4)) < 0.13);
+    }
+  }
+  console.log("Moving route over 100352 collision triangles, ms/update", ((performance.now() - start) / 10).toFixed(2));
+  assert.ok(routeState.wmo[0].geometry.drawRange.count < 1000 * 3);
+  state.vmapMeshes = [];
 }
 api.updateMarkers([], 1 / 60);
 clearFloors();
