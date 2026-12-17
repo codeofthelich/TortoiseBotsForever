@@ -3184,23 +3184,60 @@ void BotMgr::Think(Bot& bot, Player* me)
                 reason = denied;
             else
             {
-                bot.placed = true;
-                bot.following = false;
-                bot.chasing.Clear();
-                bot.trail.clear();
-                bot.outOfSightMs = 0;
-                bot.catchUpCooldownMs = CatchUpCooldownMs;
-                me->AttackStop();
-                me->GetMotionMaster()->Clear();
-                if (me->TeleportTo(master->GetWorldLocation()))
+                // Land on a known piece of the master's floor: the master's own
+                // spot first, then a ring beside it clear of walls, never inside
+                // geometry or on another level.
+                Map* masterMapPtr = master->GetMap();
+                float const masterX = master->GetPositionX();
+                float const masterY = master->GetPositionY();
+                float const masterZ = master->GetPositionZ();
+                WorldLocation landing = master->GetWorldLocation();
+                bool foundLanding = false;
+                for (int i = 0; masterMapPtr && i < tbhost::catchup::CatchUpLandingCandidateCount(); ++i)
                 {
-                    bot.followBlocked = false;
-                    bot.instanceExit = false;
-                    bot.instanceExitMaster.Clear();
-                    ++bot.catchups;
-                    return;
+                    float dx = 0.0f, dy = 0.0f;
+                    if (!tbhost::catchup::CatchUpLandingOffsetAt(i, dx, dy))
+                        break;
+                    float const x = masterX + dx;
+                    float const y = masterY + dy;
+                    if (!Trinity::IsValidMapCoord(x, y))
+                        continue;
+                    float const searchStart = masterZ + 2.0f + tbhost::catchup::kCatchUpLandingMaxStepYd;
+                    float const groundZ = masterMapPtr->GetHeight(PhasingHandler::GetEmptyPhaseShift(), x, y, searchStart, true,
+                        2.0f * tbhost::catchup::kCatchUpLandingMaxStepYd + 2.0f);
+                    bool const floorKnown = groundZ > INVALID_HEIGHT;
+                    bool const isMasterSpot = dx == 0.0f && dy == 0.0f;
+                    bool const seesMaster = isMasterSpot || !floorKnown ||
+                        IsInLineOfSightCompat(masterMapPtr, masterX, masterY, masterZ + 1.0f, x, y, groundZ + 1.0f);
+                    if (!tbhost::catchup::CatchUpLandingOk(floorKnown, groundZ, masterZ, seesMaster, isMasterSpot))
+                        continue;
+                    landing = WorldLocation(master->GetMapId(), x, y, groundZ, master->GetOrientation());
+                    foundLanding = true;
+                    break;
                 }
-                reason = "Player::TeleportTo refused the teleport";
+                // No floor beside the master (swimming, on a boat, mid-jump): land on the master's own spot as
+                // before; the master stands there, so it is never inside geometry.
+                if (!foundLanding)
+                    landing = master->GetWorldLocation();
+                {
+                    bot.placed = true;
+                    bot.following = false;
+                    bot.chasing.Clear();
+                    bot.trail.clear();
+                    bot.outOfSightMs = 0;
+                    bot.catchUpCooldownMs = CatchUpCooldownMs;
+                    me->AttackStop();
+                    me->GetMotionMaster()->Clear();
+                    if (me->TeleportTo(landing))
+                    {
+                        bot.followBlocked = false;
+                        bot.instanceExit = false;
+                        bot.instanceExitMaster.Clear();
+                        ++bot.catchups;
+                        return;
+                    }
+                    reason = "Player::TeleportTo refused the teleport";
+                }
             }
         }
 

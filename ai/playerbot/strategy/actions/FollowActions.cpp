@@ -571,16 +571,46 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
 
     ai::OpenFollowStep step = ai::OpenFollowStepToward(bot->GetPositionX(), bot->GetPositionY(),
         followTarget->GetPositionX(), followTarget->GetPositionY());
-    // A navmesh gap stalled the core follow, so the mesh cannot clear this
-    // step either (it answered the same way the follow did); the short
-    // sighted same-floor step stays a straight walk by design.
+    // The segment must have continuous floor near the line between the two
+    // feet: sample the ground along it (missing ground, a drop off a ledge or
+    // a height change refuses the step). A navmesh gap stalled the core
+    // follow, so the mesh cannot clear this step either; the short
+    // floor-probed straight walk stays by design.
+    float const botX = bot->GetPositionX();
+    float const botY = bot->GetPositionY();
+    float const botZ = bot->GetPositionZ();
+    float const leaderZ = followTarget->GetPositionZ();
+    float const sdx = step.x - botX;
+    float const sdy = step.y - botY;
+    float const stepDist = std::sqrt(sdx * sdx + sdy * sdy);
+    auto const groundAt = [map, botZ, leaderZ](float x, float y, float lineT, float& outZ)
+    {
+        float const lineZ = ai::OpenFollowStepLineZ(botZ, leaderZ, lineT);
+        float const groundZ = FollowGroundHeight(map, x, y, lineZ + 0.5f);
+        if (!MaNGOS::IsValidMapCoord(x, y, groundZ) || !ai::OpenFollowStepSampleOk(true, groundZ, lineZ))
+            return false;
+        outZ = groundZ;
+        return true;
+    };
+    float const stepT = horizontal > 0.0f ? stepDist / horizontal : 0.0f;
+    float stepGroundZ = 0.0f;
+    if (stepDist <= 0.0f || !groundAt(step.x, step.y, stepT, stepGroundZ))
+        return true; // stalled but no continuous floor along the step: hold the rescue, keep watching
+    int const samples = (int)std::ceil(stepDist / ai::kOpenFollowStepSampleYd);
+    for (int i = 1; i < samples; ++i)
+    {
+        float const t = (float)i / (float)samples;
+        float sampleZ = 0.0f;
+        if (!groundAt(botX + sdx * t, botY + sdy * t, stepT * t, sampleZ))
+            return true;
+    }
     float const startDist = bot->GetDistance(followTarget);
-    bot->GetMotionMaster()->MovePoint(bot->GetMapId(), step.x, step.y, bot->GetPositionZ(), false, {}, {},
+    bot->GetMotionMaster()->MovePoint(bot->GetMapId(), step.x, step.y, stepGroundZ, false, {}, {},
         MovementWalkRunSpeedSelectionMode::ForceRun);
-    WaitForReach(bot->GetDistance(step.x, step.y, bot->GetPositionZ()));
+    WaitForReach(bot->GetDistance(step.x, step.y, stepGroundZ));
     moved = true;
     openFollowStallWatch.Walked(nowMs, true);
-    if (!openFollowStepHeadway.Stepped(startDist, WorldPosition(bot->GetMapId(), step.x, step.y, bot->GetPositionZ()).distance(WorldPosition(followTarget))))
+    if (!openFollowStepHeadway.Stepped(startDist, WorldPosition(bot->GetMapId(), step.x, step.y, stepGroundZ).distance(WorldPosition(followTarget))))
     {
         openFollowStallWatch.Reset();
         openFollowStepHeadway.Reset();
