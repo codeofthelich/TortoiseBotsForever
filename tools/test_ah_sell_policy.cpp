@@ -7,6 +7,7 @@
 //   g++ -std=c++17 -Wall -Wextra tools/test_ah_sell_policy.cpp -o /tmp/test_ah_sell_policy && /tmp/test_ah_sell_policy
 
 #include "../runtime/policy/ah/AhSellPolicy.h"
+#include "../ai/playerbot/policy/ah/AhSellPolicy.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -83,6 +84,40 @@ int main()
     // The owner-editable default ships the vial everywhere it is read.
     CHECK(TemplateDefault("AiPlayerbot.AhSellBlacklist") == "18256");
     CHECK(CodeDefault() == "18256");
+
+    // Unusable greens/blues: a green weapon/armour piece the bot will not wear is listable even when the usage
+    // value would vendor it; kept/upgrade/soulbound/white/tool/other-class stock is never.
+    CHECK(ai::AhMarketGearSellable(2, 2, false, false, false, false, false, false, false));
+    CHECK(ai::AhMarketGearSellable(4, 3, false, false, false, false, false, false, false));
+    CHECK(!ai::AhMarketGearSellable(4, 1, false, false, false, false, false, false, false)); // white
+    CHECK(!ai::AhMarketGearSellable(7, 2, false, false, false, false, false, false, false)); // trade goods class
+    CHECK(!ai::AhMarketGearSellable(4, 2, true, false, false, false, false, false, false));  // soulbound
+    CHECK(!ai::AhMarketGearSellable(4, 2, false, true, false, false, false, false, false));   // equipped
+    CHECK(!ai::AhMarketGearSellable(4, 2, false, false, true, false, false, false, false));   // conjured
+    CHECK(!ai::AhMarketGearSellable(4, 2, false, false, false, true, false, false, false));   // non-empty bag
+    CHECK(!ai::AhMarketGearSellable(4, 2, false, false, false, false, true, false, false));   // tool
+    CHECK(!ai::AhMarketGearSellable(4, 2, false, false, false, false, false, true, false));   // reserved
+    CHECK(!ai::AhMarketGearSellable(4, 2, false, false, false, false, false, false, true));   // keep/upgrade
+
+    ai::AhSellInput gear;
+    gear.itemId = 10001;
+    gear.itemClass = 4;
+    gear.maxStackSize = 1;
+    gear.count = 1;
+    gear.vendorSellPrice = 25;
+    gear.depositTotal = 10;
+    gear.marketLowestUnitPrice = 150;
+    gear.freeMoneyForAh = 1000;
+    gear.isUsageAh = false;
+    gear.unusableGear = true;
+    CHECK(ai::DecideAhSell(gear).shouldPost);
+    gear.unusableGear = false;
+    CHECK(!ai::DecideAhSell(gear).shouldPost);
+    CHECK(std::string(ai::DecideAhSell(gear).reason) == "not-ah-usage");
+    gear.unusableGear = true;
+    gear.isW6aUpgrade = true;
+    CHECK(!ai::DecideAhSell(gear).shouldPost);
+    CHECK(std::string(ai::DecideAhSell(gear).reason) == "w6a-upgrade");
 
     std::cout << "OK " << checks << " checks\n";
     return 0;
