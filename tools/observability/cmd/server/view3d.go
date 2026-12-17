@@ -585,7 +585,7 @@ func view3DRun(r *model.CommanderRun, commander string) *model.View3DRun {
 	out := &model.View3DRun{Plan: r.Plan, State: r.State, Step: r.Step, Steps: r.Steps, Leg: r.Leg, Kind: r.Kind,
 		Phase: r.Phase, Label: r.Label, Note: r.Note, Commander: commander}
 	for _, st := range r.PlanSteps {
-		out.PlanSteps = append(out.PlanSteps, model.View3DRunStep{Index: st.Index, Kind: st.Kind, X: st.X, Y: st.Y,
+		out.PlanSteps = append(out.PlanSteps, model.View3DRunStep{Index: st.Index, Kind: st.Kind, X: st.X, Y: st.Y, Z: st.Z,
 			Radius: st.Radius, Entry: st.Entry, Name: st.Name, Label: st.Label, Skipped: st.Skipped})
 	}
 	return out
