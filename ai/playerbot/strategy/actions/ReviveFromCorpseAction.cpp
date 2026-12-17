@@ -17,6 +17,7 @@
 #include "NPCPackets.h"
 #include "DB2Stores.h"
 #include "Globals/ObjectMgr.h"
+#include "InstanceScript.h"
 #include "Map.h"
 #include "Phasing/PhasingHandler.h"
 #include "TbBotMgr.h"
@@ -665,6 +666,21 @@ uint32 ai::PickRepopEntrance(Player* bot, uint32 dungeonMapId, float corpseX, fl
     sLog.outDetail("[BOT REPOP] %s: released in map %u at %.1f %.1f %.1f, revives at entrance trigger %u (world_safe_locs %u)",
         (bot->GetName().c_str()), dungeonMapId, corpseX, corpseY, corpseZ, atEntry->ID, at->ID);
     return at->ID;
+}
+
+uint32 ai::MapEntranceFallbackDoor(Player* bot)
+{
+    Map const* const map = bot ? bot->FindMap() : nullptr;
+    if (!map || !map->IsDungeon())
+        return 0;
+    InstanceScript const* const script = bot->GetInstanceScript();
+    if (!script || sObjectMgr->GetWorldSafeLoc(script->GetEntranceLocation()))
+        return 0;
+    AreaTriggerTeleport const* const first = sObjectMgr->GetMapEntranceTrigger(map->GetId());
+    if (!first || first->Loc.GetMapId() != map->GetId())
+        return 0;
+    WorldSafeLocsEntry const* const loc = sObjectMgr->GetWorldSafeLoc(first->ID);
+    return loc && loc->Loc.GetMapId() == map->GetId() ? first->ID : 0;
 }
 
 bool ReviveFromCorpseAction::Execute(Event& event)

@@ -2022,7 +2022,15 @@ bool BotMgr::ReleaseHasEntrance(Player* bot) const
     // The stricter of the two entrance checks (P4's InstanceEntranceKnownCompat names a real world_safe_locs row, H4's was only non-zero): the core's own
     // lookup (RepopAtGraveyard, Player.cpp:5363-5364) uses the row, so an id with no row would fall back to the zone's graveyard outside.
     uint32 const entrance = InstanceEntrance(bot);
-    return entrance != 0 && sObjectMgr->GetWorldSafeLoc(entrance) != nullptr;
+    if (entrance != 0 && sObjectMgr->GetWorldSafeLoc(entrance) != nullptr)
+        return true;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // A fresh instance of a player-led party has no entrance yet (EnsureEntrance sets one only for a commanded crew): the release
+    // then revives at the map's own entrance trigger, set for that one release (ReleaseSpiritAction::FallbackEntrance, #1272).
+    return ai::MapEntranceFallbackDoor(bot) != 0;
+#else
+    return false;
+#endif
 }
 
 // N2/N3 (package N): the bounded wait. A dead commanded bot in a dungeon of its group that has lain for DeadBackstopMs releases itself through the core's own
@@ -2057,8 +2065,10 @@ void BotMgr::DeadBackstop(Bot& bot, Player* me)
     float const bodyX = corpse ? corpse->GetPositionX() : me->GetPositionX();
     float const bodyY = corpse ? corpse->GetPositionY() : me->GetPositionY();
     float const bodyZ = corpse ? corpse->GetPositionZ() : me->GetPositionZ();
-    uint32 const door = script
+    uint32 door = script
         ? ai::PickRepopEntrance(me, map->GetId(), bodyX, bodyY, bodyZ) : 0;
+    if (!door && script)
+        door = ai::MapEntranceFallbackDoor(me);   // a fresh instance with no entrance of its own (#1272)
     if (door)
         script->SetTemporaryEntranceLocation(door);
 #endif
@@ -3184,23 +3194,60 @@ void BotMgr::Think(Bot& bot, Player* me)
                 reason = denied;
             else
             {
-                bot.placed = true;
-                bot.following = false;
-                bot.chasing.Clear();
-                bot.trail.clear();
-                bot.outOfSightMs = 0;
-                bot.catchUpCooldownMs = CatchUpCooldownMs;
-                me->AttackStop();
-                me->GetMotionMaster()->Clear();
-                if (me->TeleportTo(master->GetWorldLocation()))
+                // Land on a known piece of the master's floor: the master's own
+                // spot first, then a ring beside it clear of walls, never inside
+                // geometry or on another level.
+                Map* masterMapPtr = master->GetMap();
+                float const masterX = master->GetPositionX();
+                float const masterY = master->GetPositionY();
+                float const masterZ = master->GetPositionZ();
+                WorldLocation landing = master->GetWorldLocation();
+                bool foundLanding = false;
+                for (int i = 0; masterMapPtr && i < tbhost::catchup::CatchUpLandingCandidateCount(); ++i)
                 {
-                    bot.followBlocked = false;
-                    bot.instanceExit = false;
-                    bot.instanceExitMaster.Clear();
-                    ++bot.catchups;
-                    return;
+                    float dx = 0.0f, dy = 0.0f;
+                    if (!tbhost::catchup::CatchUpLandingOffsetAt(i, dx, dy))
+                        break;
+                    float const x = masterX + dx;
+                    float const y = masterY + dy;
+                    if (!Trinity::IsValidMapCoord(x, y))
+                        continue;
+                    float const searchStart = masterZ + 2.0f + tbhost::catchup::kCatchUpLandingMaxStepYd;
+                    float const groundZ = masterMapPtr->GetHeight(PhasingHandler::GetEmptyPhaseShift(), x, y, searchStart, true,
+                        2.0f * tbhost::catchup::kCatchUpLandingMaxStepYd + 2.0f);
+                    bool const floorKnown = groundZ > INVALID_HEIGHT;
+                    bool const isMasterSpot = dx == 0.0f && dy == 0.0f;
+                    bool const seesMaster = isMasterSpot || !floorKnown ||
+                        IsInLineOfSightCompat(masterMapPtr, masterX, masterY, masterZ + 1.0f, x, y, groundZ + 1.0f);
+                    if (!tbhost::catchup::CatchUpLandingOk(floorKnown, groundZ, masterZ, seesMaster, isMasterSpot))
+                        continue;
+                    landing = WorldLocation(master->GetMapId(), x, y, groundZ, master->GetOrientation());
+                    foundLanding = true;
+                    break;
                 }
-                reason = "Player::TeleportTo refused the teleport";
+                // No floor beside the master (swimming, on a boat, mid-jump): land on the master's own spot as
+                // before; the master stands there, so it is never inside geometry.
+                if (!foundLanding)
+                    landing = master->GetWorldLocation();
+                {
+                    bot.placed = true;
+                    bot.following = false;
+                    bot.chasing.Clear();
+                    bot.trail.clear();
+                    bot.outOfSightMs = 0;
+                    bot.catchUpCooldownMs = CatchUpCooldownMs;
+                    me->AttackStop();
+                    me->GetMotionMaster()->Clear();
+                    if (me->TeleportTo(landing))
+                    {
+                        bot.followBlocked = false;
+                        bot.instanceExit = false;
+                        bot.instanceExitMaster.Clear();
+                        ++bot.catchups;
+                        return;
+                    }
+                    reason = "Player::TeleportTo refused the teleport";
+                }
             }
         }
 

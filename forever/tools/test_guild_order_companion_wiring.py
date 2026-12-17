@@ -57,11 +57,11 @@ class SourcePins(unittest.TestCase):
         self.assertIn(gate, think, "the catch-up does not ask whether the bot is walking an order")
         # Same-map only, and asked after the near/in-sight cases but before the cooldown and the teleport.
         self.assertLess(think.index(gate), think.index("bot.catchUpCooldownMs > 0"), "the order gate must come first")
-        self.assertLess(think.index(gate), think.index("me->TeleportTo(master->GetWorldLocation())"),
+        self.assertLess(think.index(gate), think.index("me->TeleportTo(landing)"),
                         "the gate must guard the teleport")
         self.assertIn("bool const far = sameMap && !me->IsWithinDist(master, 100.0f);", think)
         # The teleport itself stays: another map still needs the host reunion.
-        self.assertIn("me->TeleportTo(master->GetWorldLocation())", think)
+        self.assertIn("me->TeleportTo(landing)", think)
 
     def test_the_gate_is_core_free_and_same_map_only(self):
         pure = read(PURE)

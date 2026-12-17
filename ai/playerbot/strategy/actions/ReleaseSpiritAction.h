@@ -84,9 +84,14 @@ namespace ai
             // corpse to read. The core's repop reads the instance script's entrance, which is
             // shared with every player in the instance, so swap in the pick for this release
             // and clear it again: the same-map teleport has already copied its destination.
-            uint32 const door = repopDoor_
+            uint32 door = repopDoor_
                 ? repopDoor_
                 : PickRepopEntrance(bot, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            // A fresh instance has no entrance until a lock saves one (Map.cpp only restores it), and the host sets one only for a
+            // commanded crew: a player-led party (a Group Finder fill) would revive at the zone's graveyard outside. Revive this
+            // release at the map's own entrance trigger instead (#1272), for this release only.
+            if (!door)
+                door = FallbackEntrance();
             InstanceScript* const script = door ? bot->GetInstanceScript() : nullptr;
             if (script)
                 script->SetTemporaryEntranceLocation(door);
@@ -121,14 +126,21 @@ namespace ai
             bot->SpawnCorpseBones();
         }
 
-        // Does a release inside this bot's dungeon come back at the dungeon's entrance?
+        // The map's first entrance trigger (areatrigger_teleport into this map), when the instance script has no entrance of its own:
+        // 0 when the instance has one, has no script, or no trigger leads in.
+        uint32 FallbackEntrance() const
+        {
+            return MapEntranceFallbackDoor(bot);
+        }
+
+        // Does a release inside this bot's dungeon come back at the dungeon's entrance (its own, or the map's entrance trigger)?
         bool InstanceEntranceKnown() const
         {
             Map const* const map = bot->FindMap();
             if (!map || !map->IsDungeon())
                 return true;
             InstanceScript const* const script = bot->GetInstanceScript();
-            return script && sObjectMgr->GetWorldSafeLoc(script->GetEntranceLocation()) != nullptr;
+            return script && (sObjectMgr->GetWorldSafeLoc(script->GetEntranceLocation()) != nullptr || FallbackEntrance() != 0);
         }
 
         // The door this release revives at (world_safe_locs id, 0 = the instance's own entrance), picked before the corpse is woken.
@@ -279,7 +291,8 @@ namespace ai
                 return !ShouldHoldFreeDeathRelease();
 
             if (ai->HasActivePlayerMaster() && ai->GetGroupMaster()->GetMapId() == bot->GetMapId() && (bot->GetMap()->IsRaid() || bot->GetMap()->IsDungeon()))
-                return false;
+                return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter()) ==
+                    TortoiseBots::RunReleaseHold::AutoRelease::Release;
 
             if(sServerFacade.UnitIsDead(ai->GetGroupMaster()))
                 return true;
