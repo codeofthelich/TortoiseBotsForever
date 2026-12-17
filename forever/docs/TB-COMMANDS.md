@@ -18,7 +18,7 @@ Written for the agent's command-channel round (dungeon plan A6) and for anyone d
   * A TEST account below level 1 is given the one permission, no new id and no database edit of the core's tables, from the console (test servers only):
     `rbac account grant <account name> 371 -1` (cs_rbac.cpp:62, `RBAC_PERM_COMMAND_RBAC_ACC_PERM_GRANT`; `-1` = every realm; it takes effect on the live session
     at once). To raise the level instead: `account set seclevel <account name> 2 -1` (cs_account.cpp:59). `rbac account list <account name>` shows what an account holds.
-  * Non-GM player subset (#1292): a session below `SEC_GAMEMASTER` is claimed by `PlayerScript::OnCommand` before the table (host/player/TbTbPlayerCmd.cpp),
+  * Non-GM player subset (#1292): a session without `RBAC_PERM_COMMAND_GM` (the `.tb` rows' permission) is claimed by `PlayerScript::OnCommand` before the table (host/player/TbTbPlayerCmd.cpp),
     the same hook `.bot` and `.tb los` use. `.tb order`, `.tb role`, `.tb lfg` (self), `.tb party` (read-out), `.tb master` (own bots) and `.tb pet <bot> order`
     are scope-checked with `player::Decide(Tier::Tactical)` (bots in their party, or bots they master/command; unowned pool bots and other players' bots are
     refused with a stable code), then run the existing handler. Any other word answers one GameMaster-only line (with `.bot` and `.tb order` hints), never a

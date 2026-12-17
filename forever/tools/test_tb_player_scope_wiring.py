@@ -71,7 +71,8 @@ class TbPlayerScopeWiring(unittest.TestCase):
 
     def test_gm_and_console_keep_the_core_path(self):
         body = strip_comments(self.cmd)
-        self.assertIn("GetSecurity() >= SEC_GAMEMASTER", body)
+        self.assertIn("if (session->HasPermission(rbac::RBAC_PERM_COMMAND_GM))\n            return false;", body)
+        self.assertNotIn("GetSecurity() >= SEC_GAMEMASTER", body)
         self.assertIn("HasPermission(rbac::RBAC_PERM_COMMAND_GM)", body)
         self.assertIn("return false;", body)
         # The GM/console message path (`h3::CheckBotAccess` and the `.tb` rows) is not touched by the player hook.

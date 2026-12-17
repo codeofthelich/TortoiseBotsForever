@@ -1,6 +1,6 @@
 // Non-GM `.tb` chat entry (TBF #1292): the core calls PlayerScript::OnCommand before the command table's RBAC check
-// (Chat.cpp:182-210), the same hook `.bot` (TbPlayerCmd.cpp) and `.tb los` (TbLosQuery.cpp) use. A session below
-// SEC_GAMEMASTER is claimed for every `.tb` word: the player subset (order, role, lfg self, party read-out, master,
+// (Chat.cpp:182-210), the same hook `.bot` (TbPlayerCmd.cpp) and `.tb los` (TbLosQuery.cpp) use. A session without
+// RBAC_PERM_COMMAND_GM is claimed for every `.tb` word: the player subset (order, role, lfg self, party read-out, master,
 // pet order) is scope-checked with the same player::Decide facts as the addon player path and then handed to the
 // existing handler unchanged; every other word answers one clear GM-only line instead of falling through to chat.
 #include "host/player/TbTbPlayerCmd.h"
@@ -224,7 +224,10 @@ public:
         if (!player || !player->GetSession())
             return false;
         WorldSession* session = player->GetSession();
-        if (session->GetSecurity() >= SEC_GAMEMASTER || session->HasPermission(rbac::RBAC_PERM_COMMAND_GM))
+        // The same test the core's command table applies to every `.tb` row (RBAC_PERM_COMMAND_GM), not the session's
+        // security level: `account set gmlevel` updates the RBAC data of an online session but not WorldSession::_security,
+        // so a level check would let a demoted session fall through to chat again.
+        if (session->HasPermission(rbac::RBAC_PERM_COMMAND_GM))
             return false;   // GameMaster and console keep the core command table path
         std::string_view tail;
         if (!ClaimsTbCommand(command, tail))
