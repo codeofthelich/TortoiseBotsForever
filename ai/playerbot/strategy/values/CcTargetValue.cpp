@@ -13,6 +13,7 @@
 #include "../../../../runtime/CommandedGroupQuery.h"
 #include "../../../../runtime/PlayerbotAIStorage.h"
 #include "../../../../runtime/TotemSpellPolicy.h"
+#include "../../../../runtime/WhyTrace.h"
 
 static_assert(ai::autocc::ClassWarrior == CLASS_WARRIOR, "AutoCcPolicy.h: warrior id");
 static_assert(ai::autocc::ClassPaladin == CLASS_PALADIN, "AutoCcPolicy.h: paladin id");
@@ -120,7 +121,12 @@ public:
             return;
 
         if (!ai->CanCastSpell(spell, creature, true, nullptr, assignedTarget, true))
+        {
+            if (autoCc)
+                TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc",
+                    "spell=" + spell + " entry=" + std::to_string(creature->GetEntry()) + " cannot-cast");
             return;
+        }
 
         if (assignedTarget)
         {
@@ -157,6 +163,11 @@ public:
         if (autoCc)
         {
             autocc::Spell const ccSpell = autocc::SpellFromName(spell);
+            if (ccSpell == autocc::Spell::None || !autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) ||
+                !autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()))
+                TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc",
+                    "spell=" + spell + " entry=" + std::to_string(creature->GetEntry()) + " spell-unfit type=" +
+                    std::to_string(creature->GetCreatureType()));
             if (ccSpell != autocc::Spell::None &&
                 autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) &&
                 autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()) &&
@@ -401,7 +412,20 @@ private:
         if (selfIsHealer)
             facts.healerDefers = autocc::HealerDefersToOther(true, otherPartyBots, creature->GetCreatureType(),
                 bot->IsInCombat());
-        return autocc::IsAutoCcTarget(facts);
+        bool const picked = autocc::IsAutoCcTarget(facts);
+        if (TortoiseBots::WhyTraceService::Instance().Traces(ai))
+        {
+            char line[320];
+            snprintf(line, sizeof(line),
+                "spell=%s entry=%u picked=%d enemies=%u victimMember=%d victimPet=%d victimTank=%d tankOn=%d hp=%u dot=%d "
+                "marked=%d held=%d busy=%d healerDefers=%d",
+                spell.c_str(), creature->GetEntry(), picked ? 1 : 0, facts.liveEnemies, facts.victimIsGroupMember,
+                facts.victimIsGroupPet, facts.victimIsTank, facts.tankAttackingOrTargeting, unsigned(facts.healthPct),
+                facts.periodicDamage, facts.marked, facts.alreadyCrowdControlled, facts.botAlreadyCcing,
+                facts.healerDefers);
+            TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc", line);
+        }
+        return picked;
     }
 
     std::string spell;

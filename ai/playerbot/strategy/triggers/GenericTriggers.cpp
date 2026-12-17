@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "../../../../runtime/WhyTrace.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
@@ -1509,7 +1510,12 @@ bool TankFaceNeededTrigger::IsActive()
 bool HasCcTargetTrigger::IsActive()
 {
     uint32 spellid = AI_VALUE2(uint32, "spell id", getName());
-    return spellid && sServerFacade.IsSpellReady(bot, spellid) && CcTargetPending();
+    bool const ready = spellid && sServerFacade.IsSpellReady(bot, spellid);
+    bool const active = ready && CcTargetPending();
+    if (bot->IsInCombat() && TortoiseBots::WhyTraceService::Instance().Traces(ai))
+        TortoiseBots::WhyTraceService::Instance().Note(ai, "cc-trigger", getName() + " spell=" + std::to_string(spellid) +
+            " ready=" + (ready ? "1" : "0") + " active=" + (active ? "1" : "0"));
+    return active;
 }
 
 bool HasCcTargetTrigger::CcTargetPending()
