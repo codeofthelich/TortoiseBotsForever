@@ -261,6 +261,7 @@ private:
             entry.sameMap = member->GetMapId() == bot->GetMapId();
             entry.hasCcKit = memberAi->HasStrategy("cc", BotState::BOT_STATE_COMBAT);
             entry.isHealer = PlayerbotAI::IsHeal(member);
+            entry.isTank = PlayerbotAI::IsTank(member);
             entry.knownSpells = autocc::KnownAutoCcSpells(member->GetClass(),
                 [memberAi](char const* name) { return memberAi->HasSpell(std::string(name)); });
             entry.deniedMask = memberAi->GetCcDeniedMask();

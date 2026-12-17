@@ -138,6 +138,14 @@ int main()
     CHECK(HealerDefersToOther(true, others, CreatureHumanoid, true));
     CHECK(HealerDefersToOther(true, others, CreatureBeast, true));
     CHECK(!HealerDefersToOther(true, others, CreatureUndead, true));
+    {
+        // A tank never takes the add off the healer: it is holding the pack.
+        PartyCcMember tank;
+        tank.alive = tank.sameMap = tank.hasCcKit = true;
+        tank.isTank = true;
+        tank.knownSpells = SpellBit(Spell::Repentance);
+        CHECK(!HealerDefersToOther(true, { tank }, CreatureHumanoid, true));
+    }
     CHECK(!HealerDefersToOther(false, others, CreatureHumanoid, true));
     std::vector<PartyCcMember> healerOnly = { Other(true, true, true, true, priest) };
     CHECK(!HealerDefersToOther(true, healerOnly, CreatureUndead, true));

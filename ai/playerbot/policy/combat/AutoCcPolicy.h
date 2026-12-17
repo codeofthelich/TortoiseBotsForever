@@ -313,6 +313,7 @@ namespace autocc
         bool sameMap = false;
         bool hasCcKit = false;
         bool isHealer = false;
+        bool isTank = false;
         std::uint32_t knownSpells = 0;
         std::uint32_t deniedMask = 0;
     };
@@ -322,7 +323,7 @@ namespace autocc
     // creature counts: mark-only spells (fear, scare beast, turn undead,
     // seduction) and denied kinds do not. Two healers deferring to each other
     // would leave the add uncontrolled. A dead, absent, other-map or no-cc-kit
-    // member does not count.
+    // member does not count, nor a tank: it is busy holding the pack.
     inline bool HealerDefersToOther(bool selfIsHealer, std::vector<PartyCcMember> const& others,
         std::uint32_t creatureType, bool groupInCombat)
     {
@@ -330,7 +331,7 @@ namespace autocc
             return false;
         for (PartyCcMember const& member : others)
         {
-            if (!member.alive || !member.sameMap || !member.hasCcKit || member.isHealer)
+            if (!member.alive || !member.sameMap || !member.hasCcKit || member.isHealer || member.isTank)
                 continue;
             if (CanAutoCcCreature(member.knownSpells, creatureType, groupInCombat, member.deniedMask))
                 return true;
