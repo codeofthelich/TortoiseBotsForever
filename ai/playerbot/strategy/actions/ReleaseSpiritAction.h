@@ -130,17 +130,7 @@ namespace ai
         // 0 when the instance has one, has no script, or no trigger leads in.
         uint32 FallbackEntrance() const
         {
-            Map const* const map = bot->FindMap();
-            if (!map || !map->IsDungeon())
-                return 0;
-            InstanceScript const* const script = bot->GetInstanceScript();
-            if (!script || sObjectMgr->GetWorldSafeLoc(script->GetEntranceLocation()))
-                return 0;
-            AreaTriggerTeleport const* const first = sObjectMgr->GetMapEntranceTrigger(map->GetId());
-            if (!first || first->Loc.GetMapId() != map->GetId())
-                return 0;
-            WorldSafeLocsEntry const* const loc = sObjectMgr->GetWorldSafeLoc(first->ID);
-            return loc && loc->Loc.GetMapId() == map->GetId() ? first->ID : 0;
+            return MapEntranceFallbackDoor(bot);
         }
 
         // Does a release inside this bot's dungeon come back at the dungeon's entrance (its own, or the map's entrance trigger)?

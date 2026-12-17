@@ -2022,7 +2022,15 @@ bool BotMgr::ReleaseHasEntrance(Player* bot) const
     // The stricter of the two entrance checks (P4's InstanceEntranceKnownCompat names a real world_safe_locs row, H4's was only non-zero): the core's own
     // lookup (RepopAtGraveyard, Player.cpp:5363-5364) uses the row, so an id with no row would fall back to the zone's graveyard outside.
     uint32 const entrance = InstanceEntrance(bot);
-    return entrance != 0 && sObjectMgr->GetWorldSafeLoc(entrance) != nullptr;
+    if (entrance != 0 && sObjectMgr->GetWorldSafeLoc(entrance) != nullptr)
+        return true;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // A fresh instance of a player-led party has no entrance yet (EnsureEntrance sets one only for a commanded crew): the release
+    // then revives at the map's own entrance trigger, set for that one release (ReleaseSpiritAction::FallbackEntrance, #1272).
+    return ai::MapEntranceFallbackDoor(bot) != 0;
+#else
+    return false;
+#endif
 }
 
 // N2/N3 (package N): the bounded wait. A dead commanded bot in a dungeon of its group that has lain for DeadBackstopMs releases itself through the core's own
@@ -2057,8 +2065,10 @@ void BotMgr::DeadBackstop(Bot& bot, Player* me)
     float const bodyX = corpse ? corpse->GetPositionX() : me->GetPositionX();
     float const bodyY = corpse ? corpse->GetPositionY() : me->GetPositionY();
     float const bodyZ = corpse ? corpse->GetPositionZ() : me->GetPositionZ();
-    uint32 const door = script
+    uint32 door = script
         ? ai::PickRepopEntrance(me, map->GetId(), bodyX, bodyY, bodyZ) : 0;
+    if (!door && script)
+        door = ai::MapEntranceFallbackDoor(me);   // a fresh instance with no entrance of its own (#1272)
     if (door)
         script->SetTemporaryEntranceLocation(door);
 #endif

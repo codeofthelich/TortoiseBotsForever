@@ -18,6 +18,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ACTION = (ROOT / "ai/playerbot/strategy/actions/ReleaseSpiritAction.h").read_text()
 SEAM = (ROOT / "runtime/RunReleaseHold.h").read_text()
+REVIVE = (ROOT / "ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp").read_text()
+BOTMGR = (ROOT / "forever/src/TbBotMgr.cpp").read_text()
 
 
 def body(text, start, end):
@@ -71,14 +73,24 @@ class RunReleaseHoldWiringTest(unittest.TestCase):
         # #1272: a fresh instance has no entrance (only a saved lock restores one) and the host sets one only for a commanded
         # crew; a player-led party releases at the map's own entrance trigger, for that release only.
         fb = body(ACTION, "uint32 FallbackEntrance() const", "\n        }\n")
-        self.assertIn("sObjectMgr->GetMapEntranceTrigger(map->GetId())", fb)
-        self.assertIn("sObjectMgr->GetWorldSafeLoc(first->ID)", fb)
+        self.assertIn("return MapEntranceFallbackDoor(bot);", fb)
+        door = body(REVIVE, "uint32 ai::MapEntranceFallbackDoor(Player* bot)", "\n}\n")
+        self.assertIn("sObjectMgr->GetMapEntranceTrigger(map->GetId())", door)
+        self.assertIn("sObjectMgr->GetWorldSafeLoc(first->ID)", door)
         known = body(ACTION, "bool InstanceEntranceKnown() const", "\n        }\n")
         self.assertIn("|| FallbackEntrance() != 0", known)
         repop = body(ACTION, "bool RepopRequest()", "\n        }\n")
         self.assertIn("if (!door)\n                door = FallbackEntrance();", repop)
         self.assertIn("script->SetTemporaryEntranceLocation(door);", repop)
         self.assertIn("script->SetTemporaryEntranceLocation(0);", repop)
+
+    def test_host_release_gates_count_the_fallback_door(self):
+        # #1272 live: the addon `release` order and the commanded bounded wait read the host's ReleaseHasEntrance; without the
+        # fallback it refused `no-entrance` in a fresh instance the engine could already release in.
+        has = body(BOTMGR, "bool BotMgr::ReleaseHasEntrance(Player* bot) const", "\n}\n")
+        self.assertIn("return ai::MapEntranceFallbackDoor(bot) != 0;", has)
+        backstop = body(BOTMGR, "void BotMgr::DeadBackstop(Bot& bot, Player* me)", "\n}\n")
+        self.assertIn("door = ai::MapEntranceFallbackDoor(me);", backstop)
 
 
 if __name__ == "__main__":
