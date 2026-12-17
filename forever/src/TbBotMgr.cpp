@@ -3215,9 +3215,10 @@ void BotMgr::Think(Bot& bot, Player* me)
                     foundLanding = true;
                     break;
                 }
+                // No floor beside the master (swimming, on a boat, mid-jump): land on the master's own spot as
+                // before; the master stands there, so it is never inside geometry.
                 if (!foundLanding)
-                    reason = "no safe landing beside the master";
-                else
+                    landing = master->GetWorldLocation();
                 {
                     bot.placed = true;
                     bot.following = false;

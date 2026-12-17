@@ -42,7 +42,8 @@ class CatchUpLandingWiringTest(unittest.TestCase):
         self.assertIn("Trinity::IsValidMapCoord(x, y)", block)
         self.assertIn("masterMapPtr->GetHeight(", block)
         self.assertIn("IsInLineOfSightCompat(masterMapPtr", block)
-        self.assertIn("no safe landing beside the master", block)
+        # No floor beside the master (swimming, a boat): the master's own spot, as before; never a blocked catch-up.
+        self.assertIn("if (!foundLanding)\n                    landing = master->GetWorldLocation();", block)
         self.assertIn("me->TeleportTo(landing)", block)
         self.assertNotIn("me->TeleportTo(master->GetWorldLocation())", block)
 
