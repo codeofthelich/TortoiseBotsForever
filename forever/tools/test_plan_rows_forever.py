@@ -2272,10 +2272,12 @@ def _writes_plan_steps(text, name):
     return False
 
 
-def final_plan(name, skip=()):
+def final_plan(name, skip=(), upto=None):
     """(steps {(leg, seq): row}, units [row]) of `name` after its newest plan file and every later migration naming it.
 
-    `skip` (a name, a path, or a fragment of a name) leaves migrations out: the plan as it was before them."""
+    `skip` (a name, a path, or a fragment of a name) leaves migrations out: the plan as it was before them.
+    `upto` (a migration path or file name) stops after that migration and leaves every later one out, so a test
+    of one migration sees the plan as that migration leaves it, whatever migrations come after."""
     base_path, _mp = shipped()[name]
     with open(base_path, encoding='utf-8') as f:
         base_text = f.read()
@@ -2283,9 +2285,12 @@ def final_plan(name, skip=()):
     rows, units = apply_migration({}, [], base_text, name, source=os.path.basename(base_path))
     skip_set = {skip} if isinstance(skip, str) else set(skip)
     base_name = os.path.basename(base_path)
+    upto_name = os.path.basename(upto) if upto else None
     for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
         bname = os.path.basename(path)
         if bname <= base_name or any(s == path or s in bname for s in skip_set):
+            continue
+        if upto_name is not None and bname > upto_name:
             continue
         with open(path, encoding='utf-8') as f:
             text = f.read()
@@ -5432,9 +5437,8 @@ def test_blackrock_depths_r2_1211():
     if not os.path.exists(BRD_R2):
         return [f'{os.path.basename(BRD_R2)} is missing']
     text = open(BRD_R2, encoding='utf-8').read()
-    rows, units = final_plan('blackrock_depths', skip=('blackrock_depths_r3', 'blackrock_depths_r4', 'blackrock_depths_r5'))
-    base, base_units = final_plan('blackrock_depths', skip=('blackrock_depths_r2', 'blackrock_depths_r3', 'blackrock_depths_r4',
-                                                            'blackrock_depths_r5'))
+    rows, units = final_plan('blackrock_depths', upto=BRD_R2)
+    base, base_units = final_plan('blackrock_depths', upto=shipped()['blackrock_depths'][0])
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     # idempotent
     again, again_units = apply_migration(rows, units, text, 'blackrock_depths', source=os.path.basename(BRD_R2))
@@ -5652,8 +5656,8 @@ def test_blackrock_depths_r3_1212():
     if not os.path.exists(BRD_R3):
         return [f'{os.path.basename(BRD_R3)} is missing']
     text = open(BRD_R3, encoding='utf-8').read()
-    rows, units = final_plan('blackrock_depths', skip=('blackrock_depths_r4', 'blackrock_depths_r5'))
-    before, before_units = final_plan('blackrock_depths', skip=('blackrock_depths_r3', 'blackrock_depths_r4', 'blackrock_depths_r5'))
+    rows, units = final_plan('blackrock_depths', upto=BRD_R3)
+    before, before_units = final_plan('blackrock_depths', upto=BRD_R2)
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     # counts: 927 steps, 250 pull rows, 937 unit rows; legs 1, 4 and 9 lose rows, leg 1 gains
     per_leg = collections.Counter(k[0] for k in rows)
@@ -5847,8 +5851,8 @@ def test_blackrock_depths_r4_1212():
     if not os.path.exists(BRD_R4):
         return [f'{os.path.basename(BRD_R4)} is missing']
     text = open(BRD_R4, encoding='utf-8').read()
-    rows, units = final_plan('blackrock_depths', skip='blackrock_depths_r5')
-    before, before_units = final_plan('blackrock_depths', skip=('blackrock_depths_r4', 'blackrock_depths_r5'))
+    rows, units = final_plan('blackrock_depths', upto=BRD_R4)
+    before, before_units = final_plan('blackrock_depths', upto=BRD_R3)
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     # counts: 932 steps, 251 pull rows, 937 unit rows; the four replaced legs hold 37 / 94 / 61 / 146 rows
     per_leg = collections.Counter(k[0] for k in rows)
@@ -6110,8 +6114,8 @@ def test_blackrock_depths_r5_1212():
     if not os.path.exists(BRD_R5):
         return [f'{os.path.basename(BRD_R5)} is missing']
     text = open(BRD_R5, encoding='utf-8').read()
-    rows, units = final_plan('blackrock_depths')
-    before, before_units = final_plan('blackrock_depths', skip='blackrock_depths_r5')
+    rows, units = final_plan('blackrock_depths', upto=BRD_R5)
+    before, before_units = final_plan('blackrock_depths', upto=BRD_R4)
     as_map = lambda us: {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in us}
     # the base plan really is the round-4 plan: seq 69 is the old walk, so the skip above is effective
     old = before.get((1, 69))
@@ -6262,6 +6266,71 @@ DME_LIVE_GROUP_OWNER = {
     4290254: '40',
     4290266: '26', 4290273: '26',
 }
+
+
+BRD_LEG8_KEEPER = os.path.join(ROOT, 'sql', 'world', '2026_12_17_01_tortoisebots_plan_blackrock_depths_leg8_keeper_loot_after_r4.sql')
+BRD_TORCH = os.path.join(ROOT, 'sql', 'world', '2026_12_15_10_tortoisebots_plan_blackrock_depths_torch_loot.sql')
+
+
+def test_blackrock_depths_leg8_keeper_loot_1217():
+    """Blackrock Depths leg 8 after the whole chain: the round 4 leg 8 rows, the torch loot row at seq 39 right after the group 2
+    pull (seq 38), and every later row one seq higher. The torch migration (2026_12_15_10) and round 4 both write leg 8 from seq 38,
+    so the 2026_12_17_01 migration must give the same leg 8 after round 5, after the torch migration and on a fresh replay."""
+    problems = []
+    for path in (BRD_LEG8_KEEPER, BRD_TORCH):
+        if not os.path.exists(path):
+            return [f'{os.path.basename(path)} is missing']
+    text = open(BRD_LEG8_KEEPER, encoding='utf-8').read()
+    rows, units = final_plan('blackrock_depths')
+    r5, r5_units = final_plan('blackrock_depths', upto=BRD_R5)
+    torch, torch_units = final_plan('blackrock_depths', upto=BRD_TORCH)
+    strip = lambda r: {k: v for k, v in r.items() if k != 'seq'}
+    # the chain's leg 8 is the round 5 leg 8 with the loot row inserted at seq 39
+    want = {}
+    for (leg, seq), r in r5.items():
+        if leg == 8 and seq >= 39:
+            want[(8, seq + 1)] = r
+        else:
+            want[(leg, seq)] = r
+    if set(rows) != set(want) | {(8, 39)}:
+        problems.append(f'the steps are not the round 5 steps with one row at leg 8 seq 39: {len(rows)} rows, want {len(want) + 1}')
+    else:
+        for key in sorted(want):
+            if strip(rows[key]) != strip(want[key]):
+                problems.append(f'leg {key[0]} seq {key[1]} is not the round 5 row moved to its new seq')
+                break
+    loot = rows.get((8, 39), {})
+    if (loot.get('kind'), str(loot.get('entry')), str(loot.get('item')), round(float(loot.get('x', 0)), 3),
+            round(float(loot.get('y', 0)), 3)) != ('loot', '9956', '11885', 1305.0, -426.387):
+        problems.append('leg 8 seq 39 is not the Flame Keeper torch loot row at 1305.000 -426.387')
+    if rows.get((8, 38), {}).get('kind') != 'pull' or str(rows[(8, 38)].get('entries')) != '9956' or \
+            round(float(rows[(8, 38)]['x']), 3) != 1302.93:
+        problems.append('leg 8 seq 38 is not the group 2 pull (Flame Keeper 9956 at 1302.930 -427.470)')
+    # unit rows: the round 5 unit rows with leg 8 seq 39 and up moved one seq up, nothing lost or duplicated
+    def ukey(u, shift=0):
+        seq = int(u['seq'])
+        if int(u['leg']) == 8 and seq >= 39:
+            seq += shift
+        return (int(u['leg']), seq, int(u['idx']), int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3),
+                round(float(u['z']), 3), u.get('role'))
+    if collections.Counter(ukey(u, 1) for u in r5_units) != collections.Counter(ukey(u) for u in units):
+        problems.append('the unit rows are not the round 5 unit rows with leg 8 seq 39 and up moved one seq up')
+    if len(rows) != 933 or len(units) != 937:
+        problems.append(f'plan has {len(rows)} steps and {len(units)} unit rows, want 933 and 937')
+    if text.splitlines()[0] != '-- blackrock_depths: map 230, 10 legs, 933 steps, 251 pull groups, 937 unit rows':
+        problems.append('header line does not state the final counts')
+    # the migration gives the same leg 8 whichever state it runs on: after round 5 (fresh replay) or after the torch migration
+    for label, base_rows, base_units in (('round 5', r5, r5_units), ('the torch migration', torch, torch_units)):
+        got, got_units = apply_migration(base_rows, base_units, text, 'blackrock_depths', source=os.path.basename(BRD_LEG8_KEEPER))
+        if set(got) != set(rows) or any(strip(got[k]) != strip(rows[k]) for k in rows):
+            problems.append(f'the migration run on {label} gives other steps than the chain')
+        if collections.Counter(ukey(u) for u in got_units) != collections.Counter(ukey(u) for u in units):
+            problems.append(f'the migration run on {label} gives other unit rows than the chain')
+    # idempotent
+    again, again_units = apply_migration(rows, units, text, 'blackrock_depths', source=os.path.basename(BRD_LEG8_KEEPER))
+    if again != rows or collections.Counter(ukey(u) for u in again_units) != collections.Counter(ukey(u) for u in units):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    return problems
 
 
 def dme_live_group_owner_errors(T, spawns):
@@ -27062,6 +27131,11 @@ def main():
     bad += bool(problems)
     problems = test_blackrock_depths_r5_1212()
     print('blackrock_depths r5 1212:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackrock_depths_leg8_keeper_loot_1217()
+    print('blackrock_depths leg 8 keeper loot 1217:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

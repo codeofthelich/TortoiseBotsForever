@@ -318,6 +318,38 @@ party once at the stand pull and fell on the third try: they cannot be split (fo
 be walked round (no navmesh point 24 yd or more from them between y -160 and -139: the passage runs through them), and the stand
 pull and the rest before it are already there. Recommended level 50 for this plan (Maraudon's range is 45-55); crowd control (AiPlayerbot.DungeonRunAutoCc) is the alternative at a lower level.
 
+Maraudon (purple)'s `2026_12_09_05` migration (issue #1043, the 2026-12-07 first live run from step 0 at level 48: three wipes and two back-off
+pauses at run step 147/148, 17 member deaths) rewrites leg 0 only (556 -> 614 rows; plan 1556 steps, 140 pull groups, 399 unit rows; the
+`2026_11_23_18` bytes stay). The first pass's walk east from 640.0 -110.7 to 689.9 -107.1 passed packs the draft only pulled on its way back
+(old seq 337, 339-342, 380, 381): the three Creeping Sludges 12222 of formation 20054657 (664-676 -109..-111, on the walk), the Cavern Lurker
+12223 at 699.2 -89.1 (17 yd off it) and the lurker patrol of lane 800546520 (12223 + 12237 along y -82..-101, x 627-768, the corridor the walk
+runs beside), the tricksters and two more lurkers further east and the four sludges of formation 20054587 (the same packs the orange route
+pulls at its leg 2, #946). They are now pulled first, west to east, each from a point of the plan's own walk (all on the map 349 mesh,
+`forever/data/maraudon-purple-mesh-points.tsv`): group 55's two sludges (a plain pull, as before), the patrol from 636.0 -113.6 with a 300 s
+wait (two laps; that stand is 18.9 yd from the lane and 23.1 yd from group 56's lurker, pinned), group 56's lurker from the same stand, the
+west sludges from 640.0 -110.7 (24.1 yd), group 40's lurker from 680.0 -107.8 (26.8 yd), the five tricksters from 704.0 -106.1 (33.9 yd),
+the north lurker 20054645 from 718.7 -105.3 (31.7 yd), the lurker 20054641 from 737.0 -106.5 (28.5 yd) and the four sludges from 746.7 -128.0
+(28.0 yd). The walk back west over the cleared corridor is moves. The remaining joiner findings are in
+`forever/data/plans/maraudon_purple-clearance-pins.tsv` (two, with reasons). Round 2 (the first pass beyond 772.8 -170.7): the 12221 patrol lane 800545800 is pulled from a stand at 766.7 -146.2 with a 300 s wait, and the
+12221 camps at 763-805 -184..-250 are pulled before the walk reaches them from stands at 769.7 -189.9, 794.0 -229.0, 784.9 -201.5, 792.1 -218.8,
+805.5 -197.5 and 787.5 -184.9 (points mesh-probed; 794.0 -229.0 and 805.5 -197.5 are over shallow water, watch them live), and joiners inside
+16.5 yd are merged into the pull rows (seq 255, 297, 418). plan_clearance finds nothing on the rows the migration changed except the two
+pins. Not changed: the draft route after seq 206 (vines 12218-12220, critters 2914, lanes 800546930/800547210/800547330/800543620 that no
+row pulls, and the packs pulled only on the return pass) still has 315 plan_clearance errors in leg 0 (the test holds that count down); it
+needs mapping with .gps runs, not more rows from the spawn list. The pulls 13141/13142 near seq 140 and group 54 are still fought in
+passing; the next live run meets them. **Recommended level 50 for this plan**
+(Maraudon's range is 45-55; at 48 the sludge formations can wipe the party; crowd control, AiPlayerbot.DungeonRunAutoCc, is the alternative
+at a lower level), as for Maraudon (orange).
+
+The live check marp-139's `2026_12_10_02` migration (2026-12-09, level 50, AutoCc off, stall guards on: one member death at step 143, two
+pauses) pulls the first pass's approach packs before the walk: groups 43, 42, 53, 55, the single Snake 2914 and group 54 (the walk met them
+at 688.9 -164.7, 669.3 -153.0 and 633.7 -167.7 within 5 yd and group 55's sludges at 9.5 yd, with group 54's two tricksters joining), and the
+rows that owned them on the way back (old 401, 406, 407, 440, 441) are moves. The tricksters' stand (old 166) is a plain pull: their spawn
+11791 20054636 walks a one-point path, so the stand gate waited 130 s for a patrol that never moves. The old 207-254 detour and group 18 are
+gone: it pulled nothing, walked past ~70 unowned vines and into the Spewed Larva 13533, which the Maraudon instance script respawns 4 s after
+every kill (nothing on ForeverCore destroys the spewer); group 18's ledge is reached only through that corner. Leg 0 without pins: 315 -> 220
+clearance errors.
+
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
 and 40 route points plus 5 pull stands leave no move-to-move hop over 60 yd (issue #920's live run).

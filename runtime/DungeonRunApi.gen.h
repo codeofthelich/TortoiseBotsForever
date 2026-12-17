@@ -195,6 +195,10 @@ std::uint32_t StandHoldWalkToken(const Run& r);
 
 bool StandHoldWalkLive(const Run& r, std::uint32_t token);
 
+std::uint32_t StandHoldRecallToken(const Run& r);
+
+bool StandHoldRecallLive(const Run& r, std::uint32_t token);
+
 bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
 
 bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z);

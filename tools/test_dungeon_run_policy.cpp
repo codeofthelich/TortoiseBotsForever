@@ -63337,6 +63337,33 @@ static void TestStandHoldRecallDefersForAMageOffTheStand()
     }
 }
 
+// 1b. The recall walk's token is live while the recall it was sent for is on, so the host keeps Gamag's hold (its stay executes the walk
+// in the fight). A token of 0, or one from an earlier walk, is never live; once Gamag is back on the stand the recall has ended.
+static void TestStandHoldRecallWalkStaysLiveUntilRecallEnds()
+{
+    RecallTuningGuard guard;
+    SetStandHoldRecallSec(6);
+    DungeonPlan plan = ScholoStandPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = ScholoStandCalm();
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = ScholoStandFight();
+    fight.members[2].attackers = 1;
+    Tick(r, fight);
+    Tick(r, fight);
+    CHECK(Tick(r, fight) == "walk Gamag 214.3 53.5 125.8");
+    std::uint32_t const token = StandHoldRecallToken(r);
+    CHECK(token != 0 && StandHoldRecallLive(r, token));
+    CHECK(!StandHoldRecallLive(r, 0));
+    CHECK(!StandHoldRecallLive(r, token + 1));
+    Facts back = fight;
+    back.members[2].x = 220.0f;
+    back.members[2].y = 50.0f;
+    back.members[2].z = 124.5f;
+    CHECK(Tick(r, back, 500).empty());
+    CHECK(!StandHoldRecallLive(r, token));
+}
+
 // 2. Gamag stays off the stand and hit until 6 s after the first recall: the release fires, emergency, naming the member off
 // the stand, and the walks stay within one per kRunWalkStallMs and kStandHoldWalkMax.
 static void TestStandHoldRecallReleasesWhenTheDeferralRunsOut()
@@ -63603,7 +63630,8 @@ static void TestStandHoldRecallGivesUpWhenTheSlotStaysOccupied()
     fight.members[2].attackers = 1;
     Tick(r, fight);
     Tick(r, fight);
-    for (int i = 0; i < 5; ++i)
+    // the first deferral is the third tick; the clock starts there, so the release comes six ticks later (the key's 6 s)
+    for (int i = 0; i < 6; ++i)
     {
         StandTankHoldTick(r, fight, kTickMs);
         std::string order = "rest";
@@ -90743,6 +90771,44 @@ static void TestStealthBaitFightAcrossListsStandsClock()
     }
 }
 
+// The own patroller walked out of the row's radius, so the unit reads on the patrollers list, not on units: its engagement (the
+// engaged read carries no formation) still joins its own formation, and the clock stands through that fight.
+static void TestStealthBaitPatrollerFightJoinsItsFormation()
+{
+    DungeonPlan plan = DmwStealthBaitPlan();
+    Run r = Start(&plan, 1);
+    Facts f = DmwStealthBaitFacts();
+    ArriveAtDmwBait(r, f);
+    for (int s = 0; s < 10; ++s)
+        Tick(r, f);
+    CHECK(r.baitWaitMs == 10000);
+
+    UnitFact spectre = PatrolUnit(20300213, 11473, 4.0f, 20300213);
+    spectre.x = -70.5f;
+    spectre.y = 463.0f;
+    spectre.z = -4.4f;
+    UnitFact fighting = spectre;
+    fighting.formation = 0;
+    fighting.engaged = true;
+    fighting.hitsParty = true;
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.standPullOwnStealthed.clear();
+    f.standPullOwnNearestYd = 2.0f;
+    f.units.clear();
+    f.patrollers = {spectre};
+    f.engagedUnits = {fighting};
+    f.partyAttackers = {fighting};
+    f.partyAttackers[0].hitting = true;
+    f.partyAttackers[0].victimBot = "Tanky";
+    for (int i = 0; i < 5; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.baitWaitMs == 10000);
+    }
+}
+
 // An own spawn with no body read (its grid not loaded) leaves its formation unknown: a loaded dead corpse beside it is not a
 // death. The clock runs on until the read is complete, then the corpse is the confirmed death.
 static void TestStealthBaitUnreadSpawnIsNotDeath()
@@ -93713,6 +93779,7 @@ int main()
     TestStandPullTankWithinReturnYdIsNotWalked();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandHoldRecallDefersForAMageOffTheStand();
+    TestStandHoldRecallWalkStaysLiveUntilRecallEnds();
     TestStandHoldRecallReleasesWhenTheDeferralRunsOut();
     TestStandHoldRecallRestartsWhenTheMemberReturns();
     TestStandHoldRecallOnStandReleasesAsDev();
@@ -94169,6 +94236,7 @@ int main()
     TestStealthBaitVisibleOutOfCombatLeavesBait();
     TestStealthBaitInvariantsAndUnreachable();
     TestStealthBaitFightAcrossListsStandsClock();
+    TestStealthBaitPatrollerFightJoinsItsFormation();
     TestStealthBaitUnreadSpawnIsNotDeath();
     TestStealthBaitOtherTeamSkipsWithoutBait();
     TestStealthBaitLeavingHoldsForFarPlayer();

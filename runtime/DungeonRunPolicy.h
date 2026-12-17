@@ -18595,6 +18595,18 @@ TB_RUN_FN bool StandHoldWalkLive(const Run& r, std::uint32_t token)
     return token != 0 && StandTankHoldKeeps(r) && token == StandHoldWalkToken(r);
 }
 
+// Token of the member recall walk the hold sent last (StandHoldRecallCommit). Live while that recall is still on: the member is still
+// hit off the stand and the tank still holds. The host keeps the member's hold through the fight while it is live (LiftRunHoldInFight).
+TB_RUN_FN std::uint32_t StandHoldRecallToken(const Run& r)
+{
+    return (r.standHoldGen << 4) | std::min<std::uint32_t>(r.standHoldRecallCount, 15u);
+}
+
+TB_RUN_FN bool StandHoldRecallLive(const Run& r, std::uint32_t token)
+{
+    return token != 0 && !r.standHoldRecallName.empty() && StandTankHoldKeeps(r) && token == StandHoldRecallToken(r);
+}
+
 inline std::string StandHoldPoint(float x, float y, float z)
 {
     return Num(x) + " " + Num(y) + " " + Num(z);
@@ -18817,12 +18829,14 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         {
             if (r.standHoldRecallName.empty())
             {
+                // The first deferral starts the clock at zero: this tick's dt is not yet time off the stand.
                 r.standHoldRecallName = hitMember->name;
                 r.standHoldRecallMs = 0;
                 r.standHoldRecallWalkMs = 0;
                 r.standHoldRecallAwayYd = 0.0f;
             }
-            r.standHoldRecallMs += dt;
+            else
+                r.standHoldRecallMs += dt;
             bool const recallExpired = r.standHoldRecallMs >= Tuning().standHoldRecallMs;
             bool const recallsSpent = r.standHoldRecallCount >= kStandHoldWalkMax;
             if (recallExpired || recallsSpent)
@@ -31354,15 +31368,16 @@ inline bool StealthBaitIn(const std::vector<std::uint64_t>& list, std::uint64_t 
     return std::find(list.begin(), list.end(), guid) != list.end();
 }
 
-// The formation of the unit `guid` as Facts::units reads it (the host reads a formation on the unit list and the engagement on the
-// engaged and party-attacker lists, so one unit can carry only one of the two); 0: not read.
+// The formation of the unit `guid` as the pull lists read it (the host reads a formation on the list the unit was placed in, and the
+// engagement on the engaged and party-attacker lists, so one unit can carry only one of the two); 0: not read.
 inline std::uint64_t StealthBaitFormationOf(const Facts& f, std::uint64_t guid)
 {
     if (!guid)
         return 0;
-    for (const UnitFact& u : f.units)
-        if (u.guid == guid && u.formation)
-            return u.formation;
+    for (const std::vector<UnitFact>* list : {&f.units, &f.patrollers, &f.standPatrols, &f.packResidue})
+        for (const UnitFact& u : *list)
+            if (u.guid == guid && u.formation)
+                return u.formation;
     return 0;
 }
 
