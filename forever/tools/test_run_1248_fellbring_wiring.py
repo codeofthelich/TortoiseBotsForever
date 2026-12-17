@@ -179,13 +179,16 @@ class FellThroughReadsAWayBack(unittest.TestCase):
     def test_the_deferred_entry_revalidates_the_fall(self):
         policy = text("runtime/DungeonRunPolicy.h")
         # Pending: a fall entry keeps the ceilings waiting unless the member is positively recovered.
-        pending = block(policy, "inline bool FarBringPending(const Run& r, const Facts& f)\n{", "inline bool FarBringStepLimit(")
+        pending = block(policy, "inline bool FarBringMemberPending(const Run& r, const Facts& f, const std::string& name)\n{",
+            "inline bool FarBringStepLimit(")
         self.assertIn("r.farBringFell.count(name) && FellRecovered(*m)", pending)
+        self.assertIn("FarBringMemberPending(r, f, name)", pending)
         tick = block(policy, "inline bool FarBringTick(", "// The owner's wait rule:")
         # Only positive evidence removes the entry: recovered, or gone from the party for good. An unread member or
         # read keeps it.
         self.assertIn("r.farBringFell.count(*it) && (m ? FellRecovered(*m) : !MemberInRoster(f, *it));", tick)
-        self.assertIn("it = (back || fellGone) ? r.farBringDue.erase(it) : std::next(it);", tick)
+        self.assertIn("swimDry && (!f.reviveRouteReturn || (!r.farBringUnreachable.count(*it) && !r.farBringFell.count(*it)));", tick)
+        self.assertIn("it = (back || fellGone || swimGone || departed) ? r.farBringDue.erase(it) : std::next(it);", tick)
         self.assertIn("r.farBringFell.erase(*it);", tick)
         self.assertIn("r.farBringFell.clear();", tick)
         # And the teleport itself needs this tick's proof, through the one predicate, never missing evidence.

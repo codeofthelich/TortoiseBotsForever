@@ -2,6 +2,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
 #include "PartyMemberToHeal.h"
+#include "AttackersValue.h"
 #include "playerbot/strategy/actions/FankrissRaidActions.h"
 #include "playerbot/policy/raid/FankrissRaidPolicy.h"
 #include "playerbot/strategy/actions/PatchwerkSafety.h"
@@ -426,6 +427,10 @@ bool PartyMemberToHeal::Check(Unit* player)
     {
         Player* member = static_cast<Player*>(player);
         if (member->IsBeingTeleported() || !DuelOpponentGuid(member).IsEmpty())
+            return false;
+        // A member possessed by a damage-break charm (Baroness Anastari's Possess 17244) is the party's damage
+        // target, not a heal target: the boss restores its health itself when it lets go below the break line.
+        if (AttackersValue::CharmedAllyDamageBreakCharmed(member, bot))
             return false;
     }
 

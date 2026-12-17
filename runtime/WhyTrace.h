@@ -86,6 +86,8 @@ public:
     void NoteVerdict(uint64_t botRaw, Verdict const& verdict);
     // Cheap test for the engine's once-per-tick snapshot hook.
     bool Traces(PlayerbotAI* ai) const;
+    // A free-form line for the traced bot (a value's reasoning the tick line cannot show). Budgeted like the rest.
+    void Note(PlayerbotAI* ai, std::string const& what, std::string const& detail);
     // The engine's queue right after this tick's triggers and default actions
     // were pushed, before the action loop: only these baskets are candidates
     // that could have lost. Work the loop itself pushes (a successful action's

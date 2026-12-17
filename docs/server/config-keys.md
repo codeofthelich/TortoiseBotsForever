@@ -168,7 +168,7 @@ relates_to:
 | `AiPlayerbot.DungeonRunPlayerLedPullYd` | `40.0` | float | yes | `forever/src/host/run/TbRunPlayerLed.cpp` |
 | `AiPlayerbot.DungeonRunPlayerLedAwayMinutes` | `10` | int | yes | `forever/src/host/run/TbRunPlayerLed.cpp` |
 | `AiPlayerbot.DungeonRunGiveItems` | `1` | bool | yes | `forever/src/host/run/TbRunGiveItems.cpp` |
-| `AiPlayerbot.DungeonRunBotKeysForPlayers` | `0` | bool | yes | `forever/src/host/player/TbPlayerCmd.cpp`, `forever/src/host/run/TbRunGiveItems.cpp` |
+| `AiPlayerbot.DungeonRunBotKeysForPlayers` | `0` | bool | yes | `forever/src/host/TbAddonActions.cpp`, `forever/src/host/player/TbPlayerCmd.cpp`, `forever/src/host/run/TbRunGiveItems.cpp` |
 | `AiPlayerbot.BotLfgGroups` | `0` | bool | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostBotLfg.cpp`, `forever/src/host/TbOrders.cpp` +1 more |
 | `AiPlayerbot.BotLfgFillAfterMinutes` | `10` | int | yes | `forever/src/host/TbHostBotLfg.cpp` |
 | `AiPlayerbot.BotLfgGroupsPer100Bots` | `1` | int | yes | `forever/src/host/TbHostBotLfg.cpp` |
@@ -346,7 +346,7 @@ relates_to:
 | `AiPlayerbot.ReturnDelay` | `7000` | int | yes | `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/generic/FleeStrategy.cpp`, `ai/playerbot/strategy/triggers/GenericTriggers.h` |
 | `AiPlayerbot.LootDelayDelay` | `1000` | int | yes | `ai/playerbot/strategy/actions/LootAction.cpp` |
 | `AiPlayerbot.FarDistance` | `20.0` | float | yes | `ai/playerbot/strategy/actions/CheckMountStateAction.cpp`, `ai/playerbot/strategy/actions/EmoteAction.cpp`, `ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp` +2 more |
-| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +64 more |
+| `AiPlayerbot.SightDistance` | `60.0` | float | yes | `ai/playerbot/DungeonFollowStallPolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIChat.cpp` +65 more |
 | `AiPlayerbot.SpellDistance` | `26.0` | float | yes | `ai/playerbot/AvoidAoePolicy.h`, `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/PlayerbotAIConfig.cpp` +12 more |
 | `AiPlayerbot.ShootDistance` | `26.0` | float | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.HealDistance` | `30.0` | float | yes | `ai/playerbot/HealReachPolicy.h`, `ai/playerbot/PlayerbotAI.cpp` |

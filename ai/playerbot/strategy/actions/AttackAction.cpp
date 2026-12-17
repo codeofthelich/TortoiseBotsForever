@@ -77,6 +77,20 @@ bool AttackAction::Execute(Event& event)
     Unit* target = GetTarget();
     if (target && target->IsInWorld() && target->GetMapId() == bot->GetMapId())
     {
+        // Leave a crowd-controlled target to the CC and take the next one.
+        // Player attack orders elsewhere call Attack() directly and keep the
+        // explicit target. If this bot is already swinging at it, stop the
+        // auto-attack and cast so the hold is not broken waiting for reselect.
+        if (FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target) &&
+            AI_VALUE(ObjectGuid, "explicit attack target") != target->GetGUID())
+        {
+            if (bot->GetVictim() == target)
+            {
+                bot->AttackStop();
+                ai->InterruptSpell(true, "cc_target");
+            }
+            return false;
+        }
         return Attack(requester, target);
     }
 
@@ -220,8 +234,8 @@ bool AttackAction::CanPetAttack(PlayerbotAI* ai, Pet* pet, Unit* target)
         return false;
 
     // AiPlayerbot.DungeonRunCharmYield: the pet never takes the raid's charmed member either; the owner's own attack
-    // is refused on the same rule.
-    if (AttackersValue::CharmedAllyOffLimits(target, bot))
+    // is refused on the same rule. A damage-break charm (Possess 17244) is still no pet target, key on or off.
+    if (AttackersValue::CharmedAllyForbidsHarmful(target, bot))
         return false;
 
     // dmn-r10: under a stand pull's leash the pet stays at its owner in the window and goes only for a unit within the chase edge of the

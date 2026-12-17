@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,7 @@ struct Parsed
     float fromX = 0, fromY = 0, fromZ = 0;  // rescue: where the lead bot was read stranded
     bool skip = false;          // rescue ... skip: the approach cap's teleport (its landing is judged by the executor)
     bool direct = false;        // move ... direct
+    float stayRangeYd = 0.0f;   // move, walk: the order's `range <yd>` (DungeonRun::WithStayRange): a tighter stay range than the follow range; 0 = none
     std::string bot;            // walk, attack, summon
     uint64_t handle = 0;        // pull, pullback, attack, focus: the handle of ReadFacts' unit guid (0 when a 32-hex guid)
     std::string targetToken;    // pull, pullback, attack, focus: the raw target token (handle or 32-hex guid)
@@ -164,14 +166,29 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         }
         return false;
     };
+    // `range <yd>` closes a move or a walk order (DungeonRun::WithStayRange): the run's own tighter stay range. A range of 0 or less, or one
+    // on a `direct` move (a straight line takes none), is no order the run sends.
+    float stayRangeYd = 0.0f;
+    std::vector<std::string> plain = args;
+    if (plain.size() >= 2 && plain[plain.size() - 2] == "range" && (verb == "move" || verb == "walk"))
+    {
+        char* end = nullptr;
+        float const yd = std::strtof(plain.back().c_str(), &end);
+        if (!end || *end != '\0' || !(yd > 0.0f) || !(yd < 100.0f))
+            return invalid(verb == "move" ? "move <x> <y> <z> [direct|range <yd>] (map coordinates on the lead bot's map)"
+                                          : "walk <bot> <x> <y> <z> [range <yd>]");
+        stayRangeYd = yd;
+        plain.resize(plain.size() - 2);
+    }
     if (verb == "move")
     {
         RemoteCommander::MoveOrder request;
         std::string rest;
-        for (size_t i = 0; i < args.size(); ++i)
-            rest += (i ? " " : "") + args[i];
-        if (!RemoteCommander::ParseMoveOrder(rest, request))
-            return invalid("move <x> <y> <z> [direct] (map coordinates on the lead bot's map)");
+        for (size_t i = 0; i < plain.size(); ++i)
+            rest += (i ? " " : "") + plain[i];
+        if (!RemoteCommander::ParseMoveOrder(rest, request) || (request.direct && stayRangeYd > 0.0f))
+            return invalid("move <x> <y> <z> [direct|range <yd>] (map coordinates on the lead bot's map)");
+        out.stayRangeYd = stayRangeYd;
         out.verb = Verb::Move;
         out.x = request.point.x;
         out.y = request.point.y;
@@ -182,13 +199,14 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
     if (verb == "walk")
     {
         std::string rest;
-        for (size_t i = 1; i < args.size(); ++i)
-            rest += (i > 1 ? " " : "") + args[i];
+        for (size_t i = 1; i < plain.size(); ++i)
+            rest += (i > 1 ? " " : "") + plain[i];
         RemoteCommander::MovePoint point;
-        if (args.size() != 4 || !RemoteCommander::ParseMovePoint(rest, point))
-            return invalid("walk <bot> <x> <y> <z>");
+        if (plain.size() != 4 || !RemoteCommander::ParseMovePoint(rest, point))
+            return invalid("walk <bot> <x> <y> <z> [range <yd>]");
+        out.stayRangeYd = stayRangeYd;
         out.verb = Verb::Walk;
-        out.bot = args[0];
+        out.bot = plain[0];
         out.x = point.x;
         out.y = point.y;
         out.z = point.z;
