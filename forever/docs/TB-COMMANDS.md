@@ -422,6 +422,10 @@ trigger-end count=1 records=1 id=2230 #trg
 (`pos` is the box centre, `target` is the `world_safe_locs` id the core's handler sends the player to.) Errors: `missing-argument`, `bad-id`.
 
 ### `.tb enter <bot|party [leader]> [trigger <id> | map <id>] [direct] [#token]`
+For the Sewer Grate, use `.tb enter <bot|party [leader]> map 2959 object 656283 [key 277507] [#token]` instead. Gather in click range first. Everyone must be alive, grounded, out of combat and eligible to enter before any job starts. One addressed bot must carry Sewer Key 277507 even when the key argument is omitted. The leader goes first unless it holds the only key. The last carrier waits until all previous members have entered. Each bot clicks through the normal object handler and checks the selected copy against the preceding member. A click that starts no transfer reports `object-refused`. Success reads `entered=object`. A different key is refused.
+
+At the Violet Chamber portal the run gathers bots into click range. Players in a bot-led party, including the binding player, click for themselves. Wait on the landing until everyone arrives. A placed start at the portal accepts the preceding departure stand or the landing.
+
 The bots enter a dungeon through its real entrance. Per bot: the engine goes down, the bot walks into the trigger's box (`MovePoint`; the walk is abandoned after 20 s without progress, the whole entry after 120 s), and then the host calls THE CORE'S OWN area-trigger handler for the bot
 (`WorldSession::HandleAreaTriggerOpcode`, MiscHandler.cpp:538: box test, corpse rule, entry rule, teleport to the instance's entrance). The entry question is asked through the one guarded function (`BotMgr::CanEnterMap`/`CheckEntry`) first.
 With no `trigger`/`map` the trigger is the one the leader stands in that leads to another map; `map <id>` takes the first trigger that leads into that map. The party's LEADER (a host bot among the addressed bots) enters first; the others call the handler only after it stands on the target map and only when the instance the core would
