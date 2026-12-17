@@ -21,6 +21,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include "FollowDeadZonePolicy.h"
 
 namespace ai
 {
@@ -33,6 +34,8 @@ namespace ai
     // (hysteresis): a leader standing near 30 yd must not flip the bot
     // between the core follow and the hold every second.
     constexpr float kDungeonFollowHoldReleaseDistanceYd = 25.0f;
+    static_assert(kDungeonFollowHoldReleaseDistanceYd > kFollowDeadZoneYd,
+        "the pack hold must release before the leader is inside the follow dead zone");
 
     // Stop this far outside the creature's aggro radius, so a small step,
     // a waypoint rounding or the pack's idle shuffle does not pull it.
