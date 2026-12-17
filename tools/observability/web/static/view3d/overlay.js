@@ -850,7 +850,7 @@
         lastFightDurationMs = rawFight.fight_ms || (rawAnswer && rawAnswer.meters && rawAnswer.meters.last_fight_ms) || 0;
         lastFightName = Core.cleanText(rawFight.name || (m.fight && m.fight.name) || "", 48);
       }
-      const effectiveMeters = (m.meters.rows.length || !lastFightMeters)
+      const effectiveMeters = (m.inCombat || m.meters.rows.length || !lastFightMeters)
         ? m.meters
         : Core.normalizeMeters({ window_s: 10, units: [], fight: lastFightMeters }, null, { tab: meterTab, scope: meterScope });
 
@@ -859,6 +859,8 @@
       meterPanel.hidden = !m.hasUnits && !rows.length;
 
       const taken = effectiveMeters.tab === "taken";
+      const unavailable = taken && !rows.length;
+      meterScopeBtn.hidden = unavailable;
       meterScopeBtn.disabled = taken && !effectiveMeters.hasWindowTaken;
       meterScopeBtn.title = meterScopeBtn.disabled ? "Damage taken is only recorded for the full fight" : "";
       meterScopeBtn.textContent = effectiveMeters.scope === "fight" ? "Fight" : "10 s";
@@ -868,7 +870,9 @@
       const sumRate = taken ? Core.formatCompactNum(rows.reduce((sum, r) => sum + r.taken, 0)) + " taken"
         : Core.formatCompactNum(isHeal ? effectiveMeters.totalHps : effectiveMeters.totalDps) + "/s";
       const endedName = effectiveMeters.fightName || (m.fight && m.fight.name) || lastFightName;
-      if (!m.inCombat && (effectiveMeters.durationText || lastFightDurationMs > 0) && hasAnyVal) {
+      if (unavailable) {
+        meterMeta.textContent = "";
+      } else if (!m.inCombat && (effectiveMeters.durationText || lastFightDurationMs > 0) && hasAnyVal) {
         const dur = effectiveMeters.durationText || Core.formatMMSS(lastFightDurationMs / 1000);
         meterMeta.textContent = "Last fight" + (endedName ? " · " + endedName : "") + " · " + dur;
       } else if (m.inCombat && effectiveMeters.scope === "fight") {
@@ -887,9 +891,9 @@
       if (!rows.length || !hasAnyVal) {
         lastMeterOrderSig = "";
         const empty = el(doc, "div", "v3d-meter-empty");
-        empty.textContent = !m.inCombat
-          ? "No fight yet"
-          : (effectiveMeters.tab === "heal" ? "No healing yet" : (effectiveMeters.tab === "taken" ? "No damage taken yet" : "No damage yet"));
+        if (!m.inCombat) empty.textContent = "No fight yet";
+        else if (unavailable) empty.textContent = "Damage taken unavailable";
+        else empty.textContent = isHeal ? "No healing yet" : (taken ? "No damage taken yet" : "No damage yet");
         meterList.replaceChildren(empty);
         return;
       }

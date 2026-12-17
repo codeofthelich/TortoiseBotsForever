@@ -36,7 +36,7 @@ async function benchmark() {
     postMessage(msg) { worker.postMessage(msg); }
   }
   const files = {};
-  const { api, document, ids } = mountView({
+  const { api, document, ids, window } = mountView({
     source, now: () => load ? performance.now() : now, epoch: Date.now, step: () => 1 / 60,
     on: (type, fn) => { events[type] = fn; },
     globals: {
@@ -94,6 +94,15 @@ async function benchmark() {
     assert.ok(still > 0 && still <= 100);
     assert.equal(flashes, 12);
     assert.equal(moving, 60);
+    assert.ok(api.markers.get("a").smoothSpeed > 0.02);
+    window.fire("keydown", { key: " " });
+    advance(180);
+    const paused = advance(600);
+    console.log({ paused });
+    assert.ok(paused > 0 && paused <= 100);
+    api.spawnImpactFlash(0, 0, 0, "#ffffff", "a");
+    assert.equal(advance(12), 12);
+    window.fire("keydown", { key: " " });
     api.applyQualityTier("auto");
     const quality = () => [api.renderer.getPixelRatio(), state.quality, api.sun.shadow.mapSize.width];
     const simulate = (n, dt, cost, active) => {

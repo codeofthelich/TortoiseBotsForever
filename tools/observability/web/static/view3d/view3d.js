@@ -55,7 +55,7 @@ const initView = VALID_VIEWS.includes(wantViewNorm)
 const initFollowLower = wantFollowParam.toLowerCase();
 const initFollowMode = initFollowLower === "party" ? "party" : "fight";
 const state = {
-  mode: "live", agent: "", record: "", answer: null, scene: null, map: null, sceneKey: "",
+  mode: "live", agent: "", record: "", answer: null, scene: null, map: null, sceneKey: "", sceneGen: 0,
   timeline: Core.newTimeline(0), replayFrames: [], lastPoll: 0, lastFrameMs: 0, lastFrameEpochMs: 0,
   lastFrameRecvEpoch: 0, lastFrameAgeMs: 0, pollTimer: 0, liveGen: 0, lastUnits: [],
   fightEndAtMs: 0, fightEndState: "",
@@ -1793,16 +1793,18 @@ function updateAutoCutHeight(now) {
 async function loadVmap(map) {
   if (map == null || state.vmapMap === map || state.vmapGone) return;
   state.vmapMap = map;
+  const gen = state.sceneGen;
+  const current = () => gen === state.sceneGen && state.vmapMap === map;
   try {
-    const data = await fetchMap("vmap", Core.vmapURL(map), () => state.vmapMap === map);
-    if (state.vmapMap !== map) return;
+    const data = await fetchMap("vmap", Core.vmapURL(map), current);
+    if (!current()) return;
     if (data?.layer.vmapMeshes.length) {
       installVmap(data, "vmap:" + map);
     } else {
       state.vmapGone = true;
     }
   } catch (err) {
-    if (state.vmapMap !== map) return;
+    if (!current()) return;
     if (err && (err.status === 404 || err.status === 503)) state.vmapGone = true;
   }
 }
@@ -1905,13 +1907,15 @@ async function loadScene(focus) {
   const url = Core.sceneURL(state.map, tiles);
   if (url === state.sceneKey) return;
   state.sceneKey = url;
+  const gen = state.sceneGen;
+  const current = () => gen === state.sceneGen && state.sceneKey === url;
   try {
-    const data = await fetchMap("nav", url, () => state.sceneKey === url);
-    if (state.sceneKey !== url) return; // a newer scene was asked for while this one was in flight
+    const data = await fetchMap("nav", url, current);
+    if (!current()) return;
     state.navmeshGone = false;
     if (data) installTiles(data, url);
   } catch (err) {
-    if (state.sceneKey !== url) return; // a newer scene was asked for while this one was in flight
+    if (!current()) return;
     state.sceneKey = "";
     state.navmeshGone = true; // no walkable mesh here: the generated art is the ground
     if (!state.index) setStatus(String(err.message || err), true);
@@ -1924,9 +1928,10 @@ const gltfLoader = new GLTFLoader(); // one manager for every file: the loader i
 
 function loadGLTF(url) {
   if (state.assetsGone) return Promise.reject(new Error("assets unavailable"));
+  const gen = state.sceneGen;
   return new Promise((resolve, reject) => {
     gltfLoader.load(url, resolve, undefined, (err) => {
-      if (err && ((err.response && err.response.status === 503) || String(err).includes("503"))) {
+      if (gen === state.sceneGen && err && (err.response?.status === 503 || String(err).includes("503"))) {
         state.assetsGone = true;
       }
       reject(err);
@@ -1950,9 +1955,9 @@ function disposeTree(obj) {
   });
 }
 
-// clearScene3D drops one map's art: the terrain tiles, the placed WMOs/M2s and the parsed files. Called on a map
-// change only; a changed tile set keeps what is still around the focus.
+// A mode switch can return to the same map while its previous requests are still in flight.
 function clearScene3D() {
+  state.sceneGen++;
   invalidate();
   for (const key of [...state.terrain.keys()]) removeTerrain(key);
   for (const key of [...state.placed.keys()]) removePlaced(key);
@@ -1973,17 +1978,19 @@ function clearScene3D() {
 // loadScene3D asks for the map's index.json once. A map with no export (404) simply keeps the navmesh; a dashboard
 // started without --scene3d-dir (503) keeps it too and says why once.
 async function loadScene3D(map) {
-  if (map == null || state.indexMap === map || state.assetsGone) return;
+  if (map == null || state.indexMap === map) return;
   clearScene3D();
+  if (state.assetsGone) return;
   state.indexMap = map;
+  const gen = state.sceneGen;
   try {
-    const index = await fetchMap("index", Core.indexURL(map), () => state.indexMap === map);
-    if (state.indexMap !== map) return;
+    const index = await fetchMap("index", Core.indexURL(map), () => state.sceneGen === gen);
+    if (state.sceneGen !== gen) return;
     state.index = index;
     applyTileVisibility();
     refreshScene3D();
   } catch (err) {
-    if (state.indexMap !== map) return;
+    if (state.sceneGen !== gen) return;
     if (err && err.status === 503) state.assetsGone = true;
     else if (err && err.status !== 404) setStatus("Scene art: " + String(err.message || err), true);
   }
@@ -2011,11 +2018,11 @@ function refreshScene3D() {
 function loadTerrain(t) {
   const key = Core.tileKey(t);
   if (state.terrain.has(key) || state.terrainLoading.has(key) || state.terrainMissing.has(key)) return;
-  const map = state.map;
+  const gen = state.sceneGen;
   state.terrainLoading.add(key);
-  loadGLB(Core.terrainURL(map, t)).then((obj) => {
+  loadGLB(Core.terrainURL(state.map, t)).then((obj) => {
+    if (gen !== state.sceneGen) return disposeTree(obj);
     state.terrainLoading.delete(key);
-    if (state.indexMap !== map) return;
     obj.name = "terrain " + key;
     obj.traverse((o) => {
       if (!o.isMesh) return;
@@ -2030,8 +2037,9 @@ function loadTerrain(t) {
     state.terrain.set(key, obj);
     applyTileVisibility();
   }).catch(() => {
+    if (gen !== state.sceneGen) return;
     state.terrainLoading.delete(key);
-    if (state.indexMap === map) state.terrainMissing.add(key); // the navmesh stays for this cell
+    state.terrainMissing.add(key); // the navmesh stays for this cell
   });
 }
 
@@ -2051,17 +2059,19 @@ function loadPlacements(key) {
     return;
   }
   const map = state.map;
+  const gen = state.sceneGen;
   const url = key === "global" ? Core.globalPlacementsURL(map) : Core.placementsURL(map, Core.tileOfKey(key));
   state.placementLoading.add(key);
-  fetchMap("placements", url, () => state.indexMap === map).then((placements) => {
+  fetchMap("placements", url, () => gen === state.sceneGen).then((placements) => {
+    if (gen !== state.sceneGen) return;
     state.placementLoading.delete(key);
-    if (state.indexMap !== map) return;
     if (!placements) return;
     state.placements.set(key, placements);
     placeAll(key);
   }).catch((err) => {
+    if (gen !== state.sceneGen) return;
     state.placementLoading.delete(key);
-    if (state.indexMap === map && err && err.status === 404) state.placementMissing.add(key);
+    if (err?.status === 404) state.placementMissing.add(key);
   });
 }
 
@@ -4629,10 +4639,7 @@ function updateMarkers(units, dt) {
     setViewPreset("shoulder", { persist: false });
   }
   if (state.followMode === "unit" && state.followUnitId && !state.unitsById.has(state.followUnitId)) {
-    state.followMode = "fight";
-    state.followUnitId = "";
-    if (state.camPreset === "shoulder") setViewPreset("iso", { persist: false });
-    updateFollowBanner();
+    clearUnitFollow();
   }
   if (state.selected && !state.unitsById.has(state.selected)) state.selected = "";
   if (!state.selected && agent) state.selected = agent.id;
@@ -4843,6 +4850,13 @@ function sizeOverheads() {
 function followedUnit() {
   if (state.followMode !== "unit" || !state.followUnitId) return null;
   return state.unitsById.get(state.followUnitId) || null;
+}
+
+function clearUnitFollow() {
+  state.followMode = "fight";
+  state.followUnitId = "";
+  if (state.camPreset === "shoulder") setViewPreset("iso", { persist: false });
+  updateFollowBanner();
 }
 
 function selectedModel() {
@@ -7499,8 +7513,9 @@ $("agent").addEventListener("change", (e) => {
   state.liveGen++;
   state.polling = false;
   state.agent = e.target.value;
+  state.pendingFollowQuery = "";
   clearFeed();
-  updateFollowBanner();
+  if (state.followMode === "unit") clearUnitFollow();
   pollLive(state.liveGen);
 });
 $("record").addEventListener("change", (e) => loadReplay(e.target.value));
@@ -7579,8 +7594,8 @@ function hasMotion(now) {
     if (!r) continue;
     if (r.occVersion !== occlusionVersion || r.occGeometry !== geometryVersion ||
         r.crown?.visible || r.totemPulse?.visible || r.actions[r.clip]?.isRunning() ||
-        (!u.dead && (u.cast || u.shape || r.isHover || r.wingL || r.ring.aggro)) ||
-        (u.dead && r.fallT < 1) || r.smoothSpeed > 0.02 ||
+        (!u.dead && (u.cast || u.shape || r.ring.aggro)) ||
+        (!state.paused && (r.smoothSpeed > 0.02 || (u.dead ? r.fallT < 1 : r.isHover || r.wingL))) ||
         (r.vis.targetX != null && Math.abs(r.vis.x - r.vis.targetX) + Math.abs(r.vis.z - r.vis.targetZ) > 0.001) ||
         Math.abs(r.ring.floor.target - r.ring.floor.offset) > 0.001) return true;
   }

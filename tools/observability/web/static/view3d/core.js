@@ -2387,7 +2387,7 @@
     const fightMs = fightSrc && +fightSrc.fight_ms > 0 ? Math.trunc(+fightSrc.fight_ms) : 0;
     const fightSec = fightMs > 0 ? Math.max(1, fightMs / 1000) : 1;
     const fightName = cleanText((fightSrc && fightSrc.name) || "", 64);
-    const rows = src.filter(Boolean).map((r) => {
+    const rows = src.filter(r => r && (tab !== "taken" || r.taken != null)).map((r) => {
       const damage = Math.max(0, +(r.damage != null ? r.damage : r.dmg) || 0);
       const healing = Math.max(0, +(r.healing != null ? r.healing : r.heal) || 0);
       const taken = Math.max(0, +r.taken || 0);
@@ -2758,9 +2758,9 @@
   function feedStatus(mode, ansState, lastFrameMs, nowMs, isDemo, paused, frameAgeMs) {
     if (isDemo) return { kind: paused ? "stale" : "demo", label: paused ? "Demo (Paused)" : "Demo", staleSec: 0 };
     if (mode === "replay") return { kind: paused ? "stale" : "live", label: paused ? "Replay (Paused)" : "Replay", staleSec: 0 };
+    if (paused) return { kind: "stale", label: "Live (Paused)", staleSec: 0 };
     if (ansState === "no-serve" || !lastFrameMs) return { kind: "nofeed", label: "No feed", staleSec: 0 };
     if (ansState === "waiting") return { kind: "stale", label: "Waiting", staleSec: 0 };
-    if (paused) return { kind: "stale", label: "Live (Paused)", staleSec: 0 };
     const elapsed = Math.max(0, nowMs - lastFrameMs);
     const baseAge = (Number.isFinite(frameAgeMs) && frameAgeMs >= 0) ? frameAgeMs : 0;
     const totalAge = elapsed + baseAge;

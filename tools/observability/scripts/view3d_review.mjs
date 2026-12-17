@@ -1,6 +1,7 @@
 // Offline regression checks for the controls exercised in VIEW3D-REVIEW.md.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { Group } from "../web/static/view3d/three.module.min.js";
 import { mountView } from "./view3d_headless.mjs";
 
 let now = 100;
@@ -18,6 +19,11 @@ function mount(search = "") {
 }
 const { api, key, tick, ids, window, errors } = mount();
 const { state, Core, overlay, cam } = api;
+key(" ");
+assert.equal(ids.get("statusPillText").textContent, "Live (Paused)");
+key(" ");
+assert.equal(ids.get("statusPillText").textContent, "No feed");
+assert.equal(Core.feedStatus("live", "waiting", 1, now, false, true).label, "Live (Paused)");
 api.applyAnswer(frame(0, 0, 83.5));
 key("4");
 api.applyAnswer(frame(109, 2100, -148));
@@ -88,6 +94,56 @@ release(answer(20));
 await resumed;
 assert.equal(polling.api.state.answer.units[0].x, 20);
 
+polling.api.setFollow("unit", "1");
+const agent = polling.ids.get("agent");
+agent.value = "2";
+agent.fire("change");
+const roster = frame(null, 20, 0);
+roster.units[0].kind = "party";
+roster.units.push({ ...roster.units[0], id: "2", name: "Cleric", kind: "agent", x: 30 });
+release({ ok: true, json: async () => roster });
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(polling.api.state.selected, "2");
+assert.equal(polling.api.state.followMode, "fight");
+assert.equal(polling.api.state.followUnitId, "");
+assert.equal(polling.ids.get("followBanner").hidden, true);
+assert.equal(polling.ids.get("target").textContent, "Fight");
+
+// Return to the same map before either the terrain or the placements have arrived.
+const tile = Core.selectTiles(0, 0, 1)[0], tileKey = Core.tileKey(tile);
+const terrain = [], placements = [];
+const art = mountView({ now: () => now, epoch: () => now + 100000, step: () => 1 / 60,
+  globals: {
+    GLTFLoader: class { load(url, resolve) { terrain.push(resolve); } },
+    fetch: async url => {
+      if (url === Core.indexURL(0)) return new Response(JSON.stringify({ tiles: [[tile.x, tile.y]] }));
+      if (url === Core.placementsURL(0, tile)) return new Promise(resolve => placements.push(resolve));
+      return new Response("{}", { status: 404 });
+    },
+  } });
+art.api.state.assetsGone = false;
+for (let i = 0; i < 2; i++) {
+  if (i) { art.api.setMode("replay"); art.api.setMode("live"); }
+  art.api.applyAnswer(frame(0, 0, 0));
+  await new Promise(resolve => setImmediate(resolve));
+}
+const oldTile = new Group(), newTile = new Group();
+terrain[0]({ scene: oldTile });
+placements[0](new Response("[]"));
+await new Promise(resolve => setImmediate(resolve));
+assert.ok(!oldTile.parent, "stale terrain attached to the current scene");
+assert.ok(art.api.state.terrainLoading.has(tileKey));
+assert.ok(art.api.state.placementLoading.has(tileKey));
+assert.equal(art.api.state.placed.size, 0);
+terrain[1]({ scene: newTile });
+placements[1](new Response("[]"));
+await new Promise(resolve => setImmediate(resolve));
+assert.ok(art.api.state.terrain.get(tileKey) === newTile);
+assert.ok(newTile.parent);
+assert.ok(art.api.state.placed.has(tileKey));
+art.api.setMode("replay");
+assert.ok(!newTile.parent);
+
 api.setMode("demo");
 tick();
 assert.ok(overlay.partyList.children.length);
@@ -122,6 +178,24 @@ function children(node) {
   return [node, ...node.children.flatMap(children)];
 }
 const button = (el, label) => children(el).find(n => n.textContent === label && n.listeners.click);
+const live = mount();
+const combat = { ...frame(null, 0, 0), fight: { state: "combat" },
+  meters: { window_s: 10, units: [{ id: "1", dps: 45 }] } };
+live.api.applyAnswer(combat);
+const meter = live.api.overlay;
+button(meter.meterPanel, "Taken").fire("click");
+assert.match(meter.meterBody.textContent, /unavailable/i);
+assert.doesNotMatch(meter.meterBody.textContent, /0 taken|No damage taken yet/);
+combat.meters.units[0].taken = 0;
+live.api.applyAnswer(combat);
+assert.match(meter.meterBody.textContent, /Last 10 s · 0 taken/);
+assert.match(meter.meterBody.textContent, /No damage taken yet/);
+assert.equal(button(meter.meterPanel, "10 s").hidden, false);
+live.api.applyAnswer({ ...combat, meters: { fight: { units: [{ id: "1", taken: 42 }] } } });
+assert.match(meter.meterBody.textContent, /42 taken/);
+delete combat.meters.units[0].taken;
+live.api.applyAnswer(combat);
+assert.match(meter.meterBody.textContent, /unavailable/i);
 const demo = mount("demo=1&layout=arena&totems=4");
 demo.api.setMode("demo");
 demo.tick();
