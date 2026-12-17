@@ -192,6 +192,7 @@ bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
     Player* bot = ai ? ai->GetBot() : nullptr;
     if (!bot)
         return false;
+    AiObjectContext* context = ai->GetAiObjectContext();   // AI_VALUE2 reads it
     if (!sRandomBotFacade.IsFreeBot(bot) || !sRandomBotFacade.IsRandomBot(bot))
         return false;
     if (ai->HasActivePlayerMaster() || ai->HasRealPlayerMaster())
@@ -770,6 +771,7 @@ bool ai::CanAHSellMarket(PlayerbotAI* ai)
     MarketSellableScan const sellable = ScanMarketSellables(bot);
     if (sellable.count == 0)
         return false;
+    AiObjectContext* context = ai->GetAiObjectContext();   // AI_VALUE2 reads it
     return AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::ah) >= sellable.minDeposit;
 }
 
