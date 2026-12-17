@@ -786,7 +786,7 @@ bool SelfDefenceNeededTrigger::IsActive()
         return false;
 
     Unit* damager = ai->SelfDefenceTarget();
-    if (!damager)
+    if (!damager || FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, damager))
         return false;
 
     // A bot already fighting somebody else keeps that fight: switching between
@@ -1531,9 +1531,9 @@ bool HasCcTargetTrigger::CcTargetPending()
     // Bypass: the "auto cc" strategy (default on for a real player's party
     // in a 5-man dungeon, toggleable via `.bot action auto cc [on|off]`)
     // lets the bot CC its own smart pick (a loose add on any non-tank group
-    // member, unattacked, undotted) in dungeons. Explicit marks still win:
-    // CcTargetValue returns the assigned target first, so an assigned bot
-    // never falls through to its auto pick.
+    // member that the tank is not on, above 80% health and undotted) in
+    // dungeons. Explicit marks still win: CcTargetValue returns the assigned
+    // target first, so an assigned bot never falls through to its auto pick.
     if (!ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) &&
         bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid())
     {

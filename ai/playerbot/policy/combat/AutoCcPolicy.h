@@ -318,8 +318,10 @@ namespace autocc
     };
 
     // Whether a healer leaves `creatureType` to another party bot. Only a
-    // non-healer blocks the healer: two healers deferring to each other would
-    // leave the add uncontrolled. A dead, absent, other-map or no-cc-kit
+    // non-healer with a spell the automatic pick would really cast for this
+    // creature counts: mark-only spells (fear, scare beast, turn undead,
+    // seduction) and denied kinds do not. Two healers deferring to each other
+    // would leave the add uncontrolled. A dead, absent, other-map or no-cc-kit
     // member does not count.
     inline bool HealerDefersToOther(bool selfIsHealer, std::vector<PartyCcMember> const& others,
         std::uint32_t creatureType, bool groupInCombat)
@@ -336,6 +338,10 @@ namespace autocc
         return false;
     }
 
+    // A mob below this health percentage is already being killed by the
+    // damage dealers, so it is not worth a crowd control that could break.
+    inline constexpr float AutoCcTargetHealthThresholdPct = 80.0f;
+
     struct AutoCcCandidateFacts
     {
         bool inWorld = false;
@@ -344,7 +350,8 @@ namespace autocc
         bool victimIsGroupMember = false;
         bool victimIsGroupPet = false;
         bool victimIsTank = false;
-        bool groupAttackingOrTargeting = false;
+        bool tankAttackingOrTargeting = false;
+        float healthPct = 100.0f;
         bool periodicDamage = false;
         bool marked = false;
         bool alreadyCrowdControlled = false;
@@ -354,11 +361,13 @@ namespace autocc
 
     // The automatic candidate: an unmarked enemy in a group fight of at least
     // two live attackers, hitting (or chewing on the pet of) any group member
-    // except a tank, that nobody in the group is attacking or targeting,
-    // without periodic damage, not already held, and not a second target for a
-    // bot that already holds one. A broken CC is rejected by the same guards:
-    // once broken the mob is attacked or dotted. The assigned CC mark is
-    // handled before this rule and always wins.
+    // except a tank, that the tank is not attacking or targeting, healthy
+    // enough that the damage dealers are not already killing it, without
+    // periodic damage, not already held, and not a second target for a bot that
+    // already holds one. Other group members targeting or hitting the add do
+    // not block: the damage dealers leave it once the CC lands. A broken CC is
+    // rejected by the same guards: once broken the mob is hurt or dotted. The
+    // assigned CC mark is handled before this rule and always wins.
     inline bool IsAutoCcTarget(AutoCcCandidateFacts const& facts)
     {
         if (!facts.inWorld || !facts.inGroup)
@@ -369,7 +378,9 @@ namespace autocc
             return false;
         if (facts.victimIsTank)
             return false;
-        if (facts.groupAttackingOrTargeting)
+        if (facts.tankAttackingOrTargeting)
+            return false;
+        if (facts.healthPct < AutoCcTargetHealthThresholdPct)
             return false;
         if (facts.periodicDamage)
             return false;

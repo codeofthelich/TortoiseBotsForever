@@ -110,12 +110,13 @@ public:
         if (inRun && !assignedTarget)
             return;
 
-        // Never a free pick on a mob the group is fighting: a sheep there is
-        // broken by the next hit (Blade Flurry, a swing, a pet). Only an
-        // explicit mark may CC a mob someone is on. Holds for the legacy
-        // chooser and for "auto cc" alike.
-        bool const groupFighting = IsGroupFighting(creature);
-        if (!assignedTarget && groupFighting)
+        // The legacy chooser never free-picks a mob the group is fighting: a
+        // sheep there is broken by the next hit (Blade Flurry, a swing, a
+        // pet). Only an explicit mark may CC a mob someone is on. Auto cc
+        // uses the policy's tank-only guard and health threshold below, so a
+        // damage dealer already on the add does not block it.
+        bool const autoCc = ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT);
+        if (!assignedTarget && !autoCc && IsGroupFighting(creature))
             return;
 
         if (!ai->CanCastSpell(spell, creature, true, nullptr, assignedTarget, true))
@@ -153,13 +154,13 @@ public:
         // fitting candidate. With the strategy present this is the only free
         // pick (the legacy chooser below must not run, since the strategy
         // also lifts the dungeon mark gate).
-        if (ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT))
+        if (autoCc)
         {
             autocc::Spell const ccSpell = autocc::SpellFromName(qualifier);
             if (ccSpell != autocc::Spell::None &&
                 autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) &&
                 autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()) &&
-                IsAutoCcTarget(creature, groupFighting))
+                IsAutoCcTarget(creature))
             {
                 float const distance = sServerFacade.GetDistance2d(bot, creature);
                 if (!result || distance < maxDistance)
@@ -286,8 +287,45 @@ private:
         return false;
     }
 
+    // True when the group's tank (or its pet) is attacking or targeting the
+    // mob. Other members targeting or starting to hit it do not count: the
+    // damage dealers leave it once the CC lands.
+    bool IsTankAttackingOrTargeting(Unit* creature)
+    {
+        Player* bot = ai->GetBot();
+        Group* group = bot->GetGroup();
+        const ObjectGuid guid = creature->GetGUID();
+        if (!group)
+        {
+            if (!PlayerbotAI::IsTank(bot))
+                return false;
+            if (bot->GetVictim() == creature)
+                return true;
+            if (Unit* pet = bot->GetPet())
+                if (pet->GetVictim() == creature)
+                    return true;
+            return false;
+        }
+
+        for (Player* member : LiveGroupMembers(group))
+        {
+            if (!member || !sServerFacade.IsAlive(member) || member->GetMapId() != bot->GetMapId())
+                continue;
+            if (!PlayerbotAI::IsTank(member))
+                continue;
+            if (member->GetVictim() == creature)
+                return true;
+            if (member != bot && member->GetTarget() == guid)
+                return true;
+            if (Unit* pet = member->GetPet())
+                if (pet->GetVictim() == creature)
+                    return true;
+        }
+        return false;
+    }
+
     // Smart auto-CC candidacy: the live facts for policy/combat/AutoCcPolicy.h.
-    bool IsAutoCcTarget(Unit* creature, bool groupFighting)
+    bool IsAutoCcTarget(Unit* creature)
     {
         Player* bot = ai->GetBot();
         Group* group = bot->GetGroup();
@@ -340,7 +378,8 @@ private:
             }
         }
 
-        facts.groupAttackingOrTargeting = groupFighting;
+        facts.tankAttackingOrTargeting = IsTankAttackingOrTargeting(creature);
+        facts.healthPct = creature->GetHealthPct();
         facts.periodicDamage = creature->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE);
         if (group)
         {

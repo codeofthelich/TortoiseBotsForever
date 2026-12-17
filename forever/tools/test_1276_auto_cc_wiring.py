@@ -8,8 +8,11 @@ exercises them standalone. These pins prove the live code reaches them:
     saved strategy snapshot is replayed and when the bot's master or group changes;
   * the "auto cc off" marker strategy is registered in both strategy contexts;
   * CcTargetValue fills the policy's facts from the live group (any group member or a member's pet
-    except a tank) and leaves a healer's pick to another non-healer party bot when it fits;
+    except a tank), blocks only a tank-attacking/targeting or already-hurt add, and leaves a
+    healer's pick to another non-healer party bot whose spell is really automatic for that creature;
   * the auto branch keeps the nearest fitting target and skips spells not allowed for automatic CC;
+  * the DPS target pick, tank assist and defend paths leave a unit under breakable CC and fall back
+    to its next target, and the current target/DoT rules stop attacking it;
   * TbTactics writes the explicit marker pair and saves it through PlayerbotDbStore, with no
     in-memory autoccSet left; strategy edits normalize to the same pair;
   * the addon action still routes auto cc through tactics::ApplyToggle, and the docs describe the
@@ -114,6 +117,53 @@ class AutoCcWiring(unittest.TestCase):
         # One mob per bot and the nearest candidate.
         self.assertIn("botAlreadyCcing", source)
         self.assertIn("if (!result || distance < maxDistance)", source)
+
+    def test_cc_target_blocks_only_tank_on_and_hurt_adds(self):
+        source = CC_TARGET.read_text()
+        policy = POLICY.read_text()
+        self.assertIn("AutoCcTargetHealthThresholdPct", policy)
+        self.assertNotIn("groupAttackingOrTargeting", policy)
+        self.assertNotIn("groupAttackingOrTargeting", source)
+        self.assertIn("facts.tankAttackingOrTargeting = IsTankAttackingOrTargeting(creature)", source)
+        self.assertIn("facts.healthPct = creature->GetHealthPct()", source)
+        self.assertIn("IsTankAttackingOrTargeting(Unit* creature)", source)
+        self.assertIn("PlayerbotAI::IsTank(member)", source)
+        self.assertIn("if (!assignedTarget && !autoCc && IsGroupFighting(creature))", source)
+
+    def test_dps_leaves_breakable_cc_and_stops_its_dot(self):
+        possible = (ROOT / "ai/playerbot/strategy/values/PossibleAttackTargetsValue.cpp").read_text()
+        tval_h = (ROOT / "ai/playerbot/strategy/values/TargetValue.h").read_text()
+        tval_cpp = (ROOT / "ai/playerbot/strategy/values/TargetValue.cpp").read_text()
+        dps = (ROOT / "ai/playerbot/strategy/values/DpsTargetValue.cpp").read_text()
+        tank = (ROOT / "ai/playerbot/strategy/values/TankTargetValue.cpp").read_text()
+        invalid = (ROOT / "ai/playerbot/strategy/values/InvalidTargetValue.cpp").read_text()
+        attack = (ROOT / "ai/playerbot/strategy/actions/AttackAction.cpp").read_text()
+        choose = (ROOT / "ai/playerbot/strategy/actions/ChooseTargetActions.cpp").read_text()
+        spells = (ROOT / "ai/playerbot/strategy/actions/GenericSpellActions.cpp").read_text()
+        # Sleep, repentance and the rest of the breakable auras are in the
+        # shared breakable-CC test, not only the AoE guard's list.
+        self.assertIn('"hibernate"', possible)
+        self.assertIn('"repentance"', possible)
+        self.assertIn('"freezing trap effect"', possible)
+        self.assertIn("IsCrowdControlledForDamage", tval_h)
+        self.assertIn("SkipsCrowdControlledTarget", tval_h)
+        self.assertIn("PossibleAttackTargetsValue::HasBreakableCC(unit, bot)", tval_cpp)
+        self.assertIn("SkipsCrowdControlledTarget", tval_cpp)
+        # Every DPS pick (caster/general/combo, find-max-hp, runner finish and
+        # the tank's-target early pick) leaves a controlled unit.
+        self.assertGreaterEqual(dps.count("FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker)"), 4)
+        self.assertIn("FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, unit)", dps)
+        self.assertIn("FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, tankTarget)", dps)
+        self.assertIn("SkipsCrowdControlledTarget(ai, attacker)", tank)
+        # The current target stops attacking it (immediate invalid-target check
+        # and the autonomous attack action stop the swing/cast).
+        self.assertIn("FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target)", invalid)
+        self.assertIn("FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target)", attack)
+        self.assertIn("bot->AttackStop();", attack)
+        self.assertIn("FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target)", choose)
+        # The DoT row honors the auto cc strategy too, not only the run key.
+        self.assertIn('ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT)', spells)
+        self.assertIn("FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target)", spells)
 
     def test_dungeon_gate_still_reads_the_auto_cc_strategy(self):
         source = TRIGGERS.read_text()

@@ -20,7 +20,7 @@ namespace ai
             if (attacker->IsPlayer())
                 return;
 
-            if (IsCcTarget(attacker))
+            if (IsCcTarget(attacker) || SkipsCrowdControlledTarget(ai, attacker))
                 return;
 
             Group* group = ai->GetBot()->GetGroup();

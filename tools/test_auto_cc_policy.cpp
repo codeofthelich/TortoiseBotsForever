@@ -149,8 +149,22 @@ int main()
     CHECK(!HealerDefersToOther(true, noKit, CreatureHumanoid, true));
     std::vector<PartyCcMember> denied = { Other(true, true, true, false, mage, CcPermissions::kSheep) };
     CHECK(!HealerDefersToOther(true, denied, CreatureHumanoid, true));
+    // Mark-only spells (fear, scare beast, turn undead, seduction) are never
+    // cast automatically, so a member holding only those does not count.
+    std::uint32_t const markOnly = SpellBit(Spell::Fear) | SpellBit(Spell::ScareBeast) |
+        SpellBit(Spell::TurnUndead) | SpellBit(Spell::Seduction);
+    std::vector<PartyCcMember> markOnlyMember = { Other(true, true, true, false, markOnly) };
+    CHECK(!HealerDefersToOther(true, markOnlyMember, CreatureHumanoid, true));
+    CHECK(!HealerDefersToOther(true, markOnlyMember, CreatureBeast, true));
+    CHECK(!HealerDefersToOther(true, markOnlyMember, CreatureUndead, true));
+    CHECK(!CanAutoCcCreature(markOnly, CreatureHumanoid, true));
+    CHECK(!CanAutoCcCreature(markOnly, CreatureBeast, true));
+    CHECK(!CanAutoCcCreature(markOnly, CreatureUndead, true));
 
     // Loose-add safety guards.
+    // A damage dealer targeting or starting to hit the add does not block it
+    // (only the tank's attack/targeting does): Base() has no tank flag and is
+    // still a candidate.
     CHECK(IsAutoCcTarget(Base()));
     {
         AutoCcCandidateFacts f = Base();
@@ -187,8 +201,16 @@ int main()
     }
     {
         AutoCcCandidateFacts f = Base();
-        f.groupAttackingOrTargeting = true;
-        CHECK(!IsAutoCcTarget(f));            // nobody in the group attacks/targets it
+        f.tankAttackingOrTargeting = true;
+        CHECK(!IsAutoCcTarget(f));            // the tank is attacking or targeting it
+    }
+    {
+        AutoCcCandidateFacts f = Base();
+        f.healthPct = AutoCcTargetHealthThresholdPct - 1.0f;
+        CHECK(!IsAutoCcTarget(f));            // already hurt: the DPS are killing it
+        f = Base();
+        f.healthPct = AutoCcTargetHealthThresholdPct;
+        CHECK(IsAutoCcTarget(f));             // at the threshold it is still a candidate
     }
     {
         AutoCcCandidateFacts f = Base();
