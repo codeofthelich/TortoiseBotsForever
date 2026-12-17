@@ -367,7 +367,7 @@ STORE_KEYS = {
     "value": "manual saved string",
 }
 BEHAVIOR_KEYS = {
-    "strategy": "no aoe, auto cc, conserve mana, mimic consumables, spread, no blink instance",
+    "strategy": "no aoe, auto cc, auto cc off, conserve mana, mimic consumables, spread, no blink instance",
     "action": "",
     "trigger": "",
     "value": "",
