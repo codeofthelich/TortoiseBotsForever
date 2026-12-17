@@ -12,8 +12,8 @@
 #include <string_view>
 #include <vector>
 
-#include "host/TbAddonPure.h"
-#include "host/player/TbPlayerAuthPure.h"
+#include "TbAddonPure.h"
+#include "player/TbPlayerAuthPure.h"
 
 namespace TortoiseBots
 {
