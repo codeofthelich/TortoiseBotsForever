@@ -1000,6 +1000,7 @@ void TestPathData()
         st.kind = i == 0 ? "move" : i == 1 ? "pull" : "boss";
         st.x = -6000.25f + i;
         st.y = -2900.5f;
+        st.z = -12.5f + i;
         st.radius = i == 0 ? 0.0f : 15.0f;
         st.entry = i == 2 ? 4854 : 0;
         st.name = i == 2 ? "Grimlok \"the\" Stonebreaker" : "";
@@ -1023,8 +1024,8 @@ void TestPathData()
 
     Check(Has(json, "\"cast\":\"Flash Heal\",\"ctgt\":\"17379391094613082370\""), "a cast names its unit target");
     Check(Count(json, "\"ctgt\":") == 1, "no cast, no cast target");
-    Check(Has(json, "\"plan_steps\":[{\"i\":40,\"k\":\"move\",\"x\":-6000.2,\"y\":-2900.5}"), "the first step has no radius or entry");
-    Check(Has(json, "{\"i\":41,\"k\":\"pull\",\"x\":-5999.2,\"y\":-2900.5,\"r\":15.0,\"sk\":true}"), "a pull with its radius, marked skipped");
+    Check(Has(json, "\"plan_steps\":[{\"i\":40,\"k\":\"move\",\"x\":-6000.2,\"y\":-2900.5,\"z\":-12.5}"), "the first step has no radius or entry");
+    Check(Has(json, "{\"i\":41,\"k\":\"pull\",\"x\":-5999.2,\"y\":-2900.5,\"z\":-11.5,\"r\":15.0,\"sk\":true}"), "a pull with its radius, marked skipped");
     Check(Has(json, "\"e\":4854,\"n\":\"Grimlok \\\"the\\\" Stonebreak") && !Has(json, "Stonebreaker"), "a boss with its entry, an escaped name clipped");
     Check(Has(json, "\"objects\":[{\"id\":\"17370383762768003081\",\"entry\":2087"), "objects carry their guid as a decimal string");
     Check(Has(json, "\"type\":\"c\",\"state\":\"u\"}") && Has(json, "\"type\":\"o\",\"state\":\"r\"}"), "type and state letters, unknown ones cleaned");

@@ -1032,15 +1032,16 @@ type CommanderRunNote struct {
 
 // CommanderRunStep is one step of the run's plan in the current section: where it is and what it is for.
 type CommanderRunStep struct {
-	Index   uint32  `json:"i"` // 1-based position in the plan (the run's "step" counts the same way)
-	Kind    string  `json:"k"` // move, move_direct, pull, boss, loot, open, use_item, wait_object, wait_clear, rest, ritual
-	X       float64 `json:"x"`
-	Y       float64 `json:"y"`
-	Radius  float64 `json:"r,omitempty"`  // pull, boss, wait_clear: the area the step cares about
-	Entry   uint32  `json:"e,omitempty"`  // the creature or object the step is about
-	Name    string  `json:"n,omitempty"`  // its name when the module knows it
-	Label   string  `json:"c,omitempty"`  // the row's own comment (a short description)
-	Skipped bool    `json:"sk,omitempty"` // left out with `.bot run skip`
+	Index   uint32   `json:"i"` // 1-based position in the plan (the run's "step" counts the same way)
+	Kind    string   `json:"k"` // move, move_direct, pull, boss, loot, open, use_item, wait_object, wait_clear, rest, ritual
+	X       float64  `json:"x"`
+	Y       float64  `json:"y"`
+	Z       *float64 `json:"z,omitempty"`
+	Radius  float64  `json:"r,omitempty"`  // pull, boss, wait_clear: the area the step cares about
+	Entry   uint32   `json:"e,omitempty"`  // the creature or object the step is about
+	Name    string   `json:"n,omitempty"`  // its name when the module knows it
+	Label   string   `json:"c,omitempty"`  // the row's own comment (a short description)
+	Skipped bool     `json:"sk,omitempty"` // left out with `.bot run skip`
 }
 
 // CommanderRun is where the run leader (`.bot run`) stands in a dungeon plan for one binding.
@@ -1603,7 +1604,7 @@ type BotTrailItem struct {
 }
 
 // View3DRun is the dungeon run (`.bot run`) of the binding the frame shows: where the run stands and the next steps of
-// its plan with their places (x, y; no z: the view puts them on the ground), for the route drawing.
+// its plan. Older senders omit the step height, and zero is a valid floor.
 type View3DRun struct {
 	Plan      string          `json:"plan"`
 	State     string          `json:"state"` // running, paused or done
@@ -1621,13 +1622,14 @@ type View3DRun struct {
 // View3DRunStep is one step of the plan: i is its 1-based index (compare with View3DRun.Step), k its kind
 // (move, pull, boss, loot, open, ...), r the area a pull or boss step cares about, e and n the creature it is about.
 type View3DRunStep struct {
-	Index   uint32  `json:"i"`
-	Kind    string  `json:"k"`
-	X       float64 `json:"x"`
-	Y       float64 `json:"y"`
-	Radius  float64 `json:"r,omitempty"`
-	Entry   uint32  `json:"e,omitempty"`
-	Name    string  `json:"n,omitempty"`
-	Label   string  `json:"c,omitempty"`
-	Skipped bool    `json:"sk,omitempty"`
+	Index   uint32   `json:"i"`
+	Kind    string   `json:"k"`
+	X       float64  `json:"x"`
+	Y       float64  `json:"y"`
+	Z       *float64 `json:"z,omitempty"`
+	Radius  float64  `json:"r,omitempty"`
+	Entry   uint32   `json:"e,omitempty"`
+	Name    string   `json:"n,omitempty"`
+	Label   string   `json:"c,omitempty"`
+	Skipped bool     `json:"sk,omitempty"`
 }
