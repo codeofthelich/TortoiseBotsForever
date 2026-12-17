@@ -144,6 +144,7 @@ struct Order
     float launchX = 0, launchY = 0, launchZ = 0;
     uint32 queuedAt = 0;
     bool placeMaintenance = false; // automatic walk-back or release, not a new player command
+    bool precisePoint = false;
     bool fromRun = false;       // O6: the run leader's order (QueueOrder): owner is the bot itself, a pull hold anchors on the tank's own spot
     uint32 losSerial = 0;       // the line-of-sight pull's move number: the hold this order places carries it (LosPullHoldIs)
     bool disengage = false;     // come: the fall back (stop the attack/cast/pet and hold passive on the way)
@@ -1797,6 +1798,10 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         bool const staying = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
         if (staying)
             NoteRunHold(bot, ai, o);
+        // A normal stay walk may finish four yards short. Keep the hold,
+        // but path to the point itself, including from inside that deadband.
+        if (staying && o.fromRun && o.precisePoint && !bot->IsInCombat() && bot->GetMapId() == o.map)
+            MovePointCompat(*bot->GetMotionMaster(), 0, o.x, o.y, o.z, MOVE_PATHFINDING);
         return staying ? "ok" : "fail:strategy-not-registered:stay";
     }
     if (o.verb == "attack" || o.verb == "assist")
@@ -3156,6 +3161,7 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.launchZ = spec.launchZ;
     order.placeMaintenance = spec.placeMaintenance;
     order.fromRun = spec.fromRun;
+    order.precisePoint = spec.precisePoint;
     order.disengage = spec.disengage;
     order.placed = spec.placed;
     order.keepCombatStay = spec.keepCombatStay;
