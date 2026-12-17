@@ -7,10 +7,11 @@
 
 // Pure decision rules for healer downranking: pick the cheapest known rank of
 // a direct heal whose estimated amount covers the target's still-missing
-// health (missing minus heals already incoming from other healers), plus a
-// safety margin. No core includes: callers in strategy/values translate game
-// state into these plain inputs, so the rules stay testable in
-// tools/test_heal_downrank_policy.cpp without the server.
+// health (missing minus heals already incoming from other healers, plus the
+// damage expected during the cast time), plus a safety margin. No core
+// includes: callers in strategy/values translate game state into these plain
+// inputs, so the rules stay testable in tools/test_heal_downrank_policy.cpp
+// without the server.
 //
 // Why this shape (owner-confirmed 1.12 behaviour): a vanilla healer matches
 // the spell to the wound - a small loss gets a low rank, a big loss the top
@@ -63,6 +64,7 @@ namespace ai
         std::uint8_t lowHealth;       // kept for callers; emergency reads criticalHealth only
         std::uint8_t criticalHealth;  // spike line: top rank regardless
         std::uint8_t incomingDamage;  // one swing per attacker in reach, as % of max health; 0 = unknown
+        std::uint32_t expectedDamageDuringCast = 0; // HP the tank is expected to lose before this cast lands; 0 = unknown
     };
 
     // Implicit-target ids the downrank gate accepts, mirroring the core's
@@ -113,8 +115,13 @@ namespace ai
 
     inline std::uint32_t HealDownrankNeed(HealDownrankState const& state)
     {
-        std::uint32_t const scaled =
-            (state.missingHealth * kHealDownrankCoverNumerator) / kHealDownrankCoverDenominator;
+        // Fit the rank to where the health will be when the cast lands, not only to the current wound: a slow heal
+        // under steady damage that covers just the missing HP lands after the tank has lost another swing or two
+        // (#1288). The expected damage over the cast time is added to the wound before the 4/5 cover margin.
+        std::uint64_t const total = std::uint64_t(state.missingHealth) + std::uint64_t(state.expectedDamageDuringCast);
+        std::uint32_t const scaled = total * kHealDownrankCoverNumerator / kHealDownrankCoverDenominator > 0xFFFFFFFFull
+            ? 0xFFFFFFFFu
+            : static_cast<std::uint32_t>(total * kHealDownrankCoverNumerator / kHealDownrankCoverDenominator);
         return std::max(scaled, kHealDownrankCoverFlatFloor);
     }
 
