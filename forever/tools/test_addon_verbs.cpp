@@ -160,6 +160,19 @@ int main()
         CHECK(!help.answered);
     }
 
+    // Dynamic capability tokens follow the live switches cleanly.
+    // case: dynamic_feature_caps
+    {
+        std::vector<std::string> caps;
+        v::AppendFeatureCaps(caps, false, false, false);
+        CHECK(caps.empty());
+        v::AppendFeatureCaps(caps, true, false, true);
+        CHECK(caps.size() == 2 && caps[0] == "downtime" && caps[1] == "upkeep");
+        caps.clear();
+        v::AppendFeatureCaps(caps, true, true, true);
+        CHECK(caps.size() == 3 && caps[0] == "downtime" && caps[1] == "autogear" && caps[2] == "upkeep");
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

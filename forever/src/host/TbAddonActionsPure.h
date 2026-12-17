@@ -503,5 +503,32 @@ inline std::string AdvertiseToken(std::string_view intent)
 {
     return "action:" + std::string(intent);
 }
+
+struct ScopeRefusal
+{
+    std::string code;
+    std::string message;
+};
+
+// Classifies an empty target scope so bots in a running dungeon run report `in-run`,
+// unowned bots report `not-allowed`, and an empty group or non-bot party reports `no-bots`.
+inline ScopeRefusal ClassifyEmptyScope(bool sawInRun, bool sawNotAllowed)
+{
+    if (sawInRun && !sawNotAllowed)
+        return { "in-run", "Those bots are in a running dungeon run." };
+    if (sawNotAllowed)
+        return { "not-allowed", "You may not order those bots." };
+    return { "no-bots", "No live owned party bots are controllable." };
+}
+
+// Maps order-queue target codes onto the addon wire codes (`no-target`, `dead-target`).
+inline std::string NormalizeRefusalCode(std::string_view code)
+{
+    if (code == "target-not-found")
+        return "no-target";
+    if (code == "target-dead")
+        return "dead-target";
+    return std::string(code);
+}
 } // namespace action
 } // namespace TortoiseBots
