@@ -23,7 +23,7 @@ const api = runInNewContext(source.slice(source.indexOf("const Core ="), source.
      clearScene3D, markers, updateMarkers, updateRings, liveInterp, floorRay, rayMeshes, modelFloorGroup, sun,
      cam, clipThirdCamera, fadeOccluders, groundChanged, measureMini, updateShapes, shapePool, spawnCombatVFX, updateCombatVFX,
      healPool, spawnImpactFlash, flashPool, routeGroup, routeState, updateRunRoute, tickRouteArrows,
-     snapRunY, clearRunRoute, vmapGroup, blockedFromCamera, snapUnitY })`,
+     snapRunY, clearRunRoute, vmapGroup, terrainGroup, blockedFromCamera, snapUnitY })`,
   { THREE, SceneBuild, GLTFLoader, mergeGeometries, window: { View3DCore: Core, addEventListener: noop },
     location: { search: "" }, URLSearchParams, document, getComputedStyle: () => ({}), performance, console });
 const { state, camera, renderer, propGroup, markers, liveInterp } = api;
@@ -110,6 +110,9 @@ camera.position.set(4, 4, 6);
 api.cam.target.set(4, 4, 1.6);
 api.fadeOccluders(1000);
 assert.equal(state.faded.size, 1);
+const [fadedWall] = state.faded.keys();
+assert.ok(api.rayMeshes().collision.includes(fadedWall));
+assert.ok(!api.rayMeshes().blockers.includes(fadedWall));
 function wallMaterialAt(x) {
   const ray = new THREE.Raycaster(new THREE.Vector3(x, x, 6), new THREE.Vector3(0, 0, -1));
   const hit = ray.intersectObject(propGroup, true)[0];
@@ -159,19 +162,21 @@ await loading;
 assert.equal(propGroup.children.length, 0);
 if (!baseline) {
   // A partial export covers one wall and one prop, with another of each still missing.
-  function addProxy(kind, x, y) {
-    const mesh = new THREE.Mesh(box, mat);
+  function addProxy(kind, x, y, geometry = box) {
+    const mesh = new THREE.Mesh(geometry, mat);
     mesh.userData = { kind, vmap: true };
+    geometry.computeBoundingSphere();
     mesh.position.set(x, y, 4);
     mesh.updateMatrixWorld();
     api.vmapGroup.add(mesh);
     state.vmapMeshes.push(mesh);
     return mesh;
   }
-  const wall = addProxy("wmo", 0, 0), otherWall = addProxy("wmo", 8, 0);
+  const wall = addProxy("wmo", 0, 0, new THREE.PlaneGeometry(4, 4)), otherWall = addProxy("wmo", 8, 0);
+  wall.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   const prop = addProxy("m2", 12, 0.5), otherProp = addProxy("m2", 16, 0.5);
   const model = new THREE.Group();
-  model.add(new THREE.Mesh(box, mat));
+  model.add(new THREE.Mesh(new THREE.PlaneGeometry(4, 4, 224, 224), wall.material));
   state.models.set("wmo:2", Promise.resolve(model));
   state.models.set("wmo:3", Promise.resolve(null));
   state.placements.set("partial", Core.normalizePlacements([
@@ -189,11 +194,30 @@ if (!baseline) {
   const previousEye = camera.position.clone();
   camera.position.set(0, 0, 10);
   api.cam.target.set(0, 0, 0);
+  const detail = state.placed.get("partial").children[0].children[0];
+  let detailTests = 0;
+  detail.raycast = function (...args) {
+    detailTests++;
+    THREE.Mesh.prototype.raycast.apply(this, args);
+  };
+  const eye = new THREE.Vector3();
+  for (let i = 0; i < 240; i++) {
+    api.clipThirdCamera(api.cam.target, eye.copy(camera.position));
+    assert.ok(Math.abs(eye.z - 3.6) < 1e-6);
+  }
+  assert.equal(detailTests, 0, "camera should only intersect the matching proxy");
   assert.ok(api.blockedFromCamera(api.cam.target));
+  assert.equal(detailTests, 1);
   api.fadeOccluders(1500);
   assert.equal(state.faded.size, 1);
-  assert.ok(!api.blockedFromCamera(api.cam.target));
+  detailTests = 0;
+  for (let i = 0; i < 100; i++) assert.ok(!api.blockedFromCamera(api.cam.target));
+  assert.equal(detailTests, 0, "faded art should not receive sight rays");
   assert.ok(api.rayMeshes().collision.includes(wall));
+  assert.ok(api.rayMeshes().fade.includes(detail));
+  api.cam.target.copy(camera.position);
+  api.fadeOccluders(1700);
+  assert.ok(api.blockedFromCamera(new THREE.Vector3()), "restored wall should block sight again");
   camera.position.copy(previousEye);
   api.removePlaced("partial");
   api.applyModelToggle();
@@ -201,7 +225,36 @@ if (!baseline) {
   api.vmapGroup.clear();
   state.vmapMeshes = [];
   api.groundChanged();
-  console.log("Partial WMO and M2 exports, faded wall sightline and unloading passed");
+  const cylinder = new THREE.CylinderGeometry(1, 1, 2, 12);
+  const rotated = cylinder.clone().rotateY(Math.PI / 4);
+  const rotation = [0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)];
+  const pillar = new THREE.Group();
+  pillar.add(new THREE.Mesh(cylinder, mat));
+  const wmoProxy = addProxy("wmo", 0, 0, rotated);
+  const m2Proxy = addProxy("m2", 6, 0, rotated);
+  state.models.set("wmo:4", Promise.resolve(pillar));
+  state.models.set("m2:7", Promise.resolve(pillar));
+  state.placements.set("rotated", Core.normalizePlacements([
+    { kind: "wmo", fdid: 4, pos: [0, 0, 4], rot: rotation },
+    { kind: "m2", fdid: 7, pos: [6, 0, 4], rot: rotation },
+    { kind: "m2", fdid: 7, pos: [12, 0, 4], rot: rotation },
+  ]));
+  await api.placeAll("rotated");
+  propGroup.updateMatrixWorld(true);
+  assert.ok(!drawn(wmoProxy) && !drawn(m2Proxy), "rotated cylinders should replace both proxies");
+  const cameraHits = x => {
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, 0, 10), new THREE.Vector3(0, 0, -1));
+    ray.layers.enableAll();
+    return ray.intersectObjects(api.rayMeshes().collision, false);
+  };
+  const matchedHits = cameraHits(6);
+  assert.ok(matchedHits.length && matchedHits.every(hit => hit.object === m2Proxy));
+  assert.ok(cameraHits(12).length, "unmatched member of the same batch must still collide");
+  api.removePlaced("rotated");
+  api.vmapGroup.clear();
+  state.vmapMeshes = [];
+  api.groundChanged();
+  console.log("Partial and rotated exports, 240 camera updates, 100 faded sight checks and unloading passed");
 }
 api.clearScene3D();
 
@@ -227,6 +280,15 @@ if (!baseline) {
   state.partyMedianY = 8;
   const mob = { id: "approx", x: 0, y: 8, z: 0, z_approx: true };
   assert.equal(api.snapUnitY(mob), 4);
+  const terrain = new THREE.Mesh(new THREE.PlaneGeometry(30, 5).rotateX(-Math.PI / 2), mat);
+  terrain.position.y = 6;
+  terrain.updateMatrixWorld();
+  api.terrainGroup.add(terrain);
+  api.groundChanged();
+  assert.equal(api.snapUnitY(mob), 4, "navigation takes priority over terrain");
+  assert.equal(api.snapUnitY({ ...mob, x: 10 }), 6, "terrain fills gaps between navigation tiles");
+  assert.equal(api.snapUnitY({ ...mob, x: 20 }), 8, "party height when both layers miss");
+  api.terrainGroup.remove(terrain);
   hidden.visible = true;
   api.groundChanged();
   assert.equal(api.snapUnitY(mob), 4);

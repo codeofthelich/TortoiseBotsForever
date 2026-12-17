@@ -2094,6 +2094,19 @@ const m2Batches = new Map();
 const propMatrix = new THREE.Matrix4();
 const identityMatrix = new THREE.Matrix4();
 const propBox = new THREE.Box3();
+const propVertex = new THREE.Vector3();
+
+// Rotating a local bounding box can extend it past every transformed vertex.
+function expandPlacementBounds(bounds, geometry, matrix) {
+  const e = matrix.elements;
+  if (!(e[1] || e[2] || e[4] || e[6] || e[8] || e[9])) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    bounds.union(propBox.copy(geometry.boundingBox).applyMatrix4(matrix));
+    return;
+  }
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) bounds.expandByPoint(propVertex.fromBufferAttribute(pos, i).applyMatrix4(matrix));
+}
 
 function addM2(group, model, placements) {
   const id = placements[0].fdid;
@@ -2105,7 +2118,6 @@ function addM2(group, model, placements) {
     const inverse = model.matrixWorld.clone().invert();
     model.traverseVisible((m) => {
       if (!m.isMesh) return;
-      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
       parts.push({ source: m, local: new THREE.Matrix4().multiplyMatrices(inverse, m.matrixWorld), mesh: null });
     });
     batch = { parts, items: [] };
@@ -2120,7 +2132,7 @@ function addM2(group, model, placements) {
     const bounds = new THREE.Box3();
     for (const part of batch.parts) {
       propMatrix.multiplyMatrices(transform.matrix, part.local);
-      bounds.union(propBox.copy(part.source.geometry.boundingBox).applyMatrix4(propMatrix));
+      expandPlacementBounds(bounds, part.source.geometry, propMatrix);
     }
     batch.items.push({ group, matrix: transform.matrix.clone(), bounds, key: placementKey("m2", bounds), range: 0 });
   }
@@ -2257,6 +2269,13 @@ function placeWmo(group, model, p) {
   obj.quaternion.fromArray(p.rot);
   obj.scale.setScalar(p.scale);
   obj.userData.kind = "wmo";
+  obj.updateMatrixWorld(true);
+  const bounds = new THREE.Box3();
+  obj.traverse(m => {
+    if (m.isMesh) expandPlacementBounds(bounds, m.geometry, m.matrixWorld);
+  });
+  obj.userData.bounds = bounds;
+  obj.userData.placementKey = placementKey("wmo", bounds);
   const clipped = new Map();
   function clipMaterial(mat) {
     if (!clipped.has(mat)) {
@@ -2271,6 +2290,7 @@ function placeWmo(group, model, p) {
   obj.traverse((o) => {
     if (o.isMesh) {
       o.userData.wmo = true;
+      o.userData.placementKey = obj.userData.placementKey;
       o.receiveShadow = true;
       if (o.geometry.userData.ceiling) o.visible = false;
     }
@@ -2285,8 +2305,6 @@ function placeWmo(group, model, p) {
       m.material = Array.isArray(m.material) ? m.material.map(clipMaterial) : clipMaterial(m.material);
     });
   });
-  obj.userData.bounds = new THREE.Box3().setFromObject(obj);
-  obj.userData.placementKey = placementKey("wmo", obj.userData.bounds);
   mergeWmo(obj);
   updateWmoDistance(obj);
   group.add(obj);
@@ -3296,20 +3314,39 @@ const floorOrigin = new THREE.Vector3();
 const floorDir = new THREE.Vector3(0, -1, 0);
 const scratchFloorNorm = new THREE.Vector3();
 const floorHits = [], viewHits = [];
-const rayLists = { floor: [], snap: [], walkable: [], blockers: [], collision: [], fade: [], ceilings: [] };
-let rayVersion = -1;
+const rayLists = { floor: [], snap: [], walkable: [], terrain: [], blockers: [], collision: [], fade: [], ceilings: [] };
+const sightCandidates = [];
+let rayVersion = -1, sightVersion = -1;
+
+function addPropCollisions(batch, proxies, collision) {
+  if (!batch.items.some(item => item.range && proxies.has(item.key))) {
+    for (const part of batch.parts) if (part.mesh?.visible) collision.push(part.mesh);
+    return;
+  }
+  // A single draw can contain both matched and unmatched instances. Keep
+  // individual ray targets only for the instances without a proxy.
+  for (const item of batch.items) {
+    if (!item.range || proxies.has(item.key)) continue;
+    item.colliders ??= batch.parts.map(part => {
+      const mesh = new THREE.Mesh(part.source.geometry, part.source.material);
+      mesh.matrixWorld.multiplyMatrices(item.matrix, part.local);
+      return mesh;
+    });
+    for (const mesh of item.colliders) collision.push(mesh);
+  }
+}
 
 // Raycaster ignores visibility. Flatten once when the scene changes so a cut group
 // costs no triangle tests, even when several units probe the same room.
-function rayMeshes() {
-  if (rayVersion === geometryVersion) return rayLists;
-  rayVersion = geometryVersion;
-  const { floor, snap, walkable, blockers, collision, fade, ceilings } = rayLists;
-  floor.length = snap.length = walkable.length = blockers.length = collision.length = fade.length = ceilings.length = 0;
+function rebuildRayMeshes() {
+  const { floor, snap, walkable, terrain, collision, fade, ceilings } = rayLists;
+  for (const list of Object.values(rayLists)) list.length = 0;
+  sightCandidates.length = 0;
+  const proxies = new Set();
   for (const m of state.navTiles.values()) walkable.push(m);
   const solid = state.walls === "cut" || state.walls === "solid";
   terrainGroup.traverseVisible((m) => {
-    if (m.isMesh) { floor.push(m); blockers.push(m); }
+    if (m.isMesh) { floor.push(m); terrain.push(m); sightCandidates.push(m); }
   });
   modelFloorGroup.traverseVisible((m) => {
     if (!m.isMesh) return;
@@ -3323,8 +3360,6 @@ function rayMeshes() {
   if (!snap.length && bpGroup.visible) {
     for (const m of state.bpLevels) if (m.visible) snap.push(m);
   }
-  if (!snap.length) for (const m of floor) snap.push(m);
-
   vmapGroup.traverseVisible((m) => {
     if (!m.isMesh) return;
     if (m.userData.kind !== "m2") {
@@ -3332,18 +3367,35 @@ function rayMeshes() {
       floor.push(m);
     }
     if (!solid) return;
-    if (!m.layers.test(camera.layers)) collision.push(m);
-    else { blockers.push(m); fade.push(m); }
+    if (!m.layers.test(camera.layers)) {
+      proxies.add(m.userData.placementKey);
+      collision.push(m);
+    } else { sightCandidates.push(m); fade.push(m); }
   });
   wallGroup.traverseVisible((m) => {
-    if (m.isMesh) { blockers.push(m); fade.push(m); }
+    if (m.isMesh) { sightCandidates.push(m); fade.push(m); }
   });
+  for (const m of sightCandidates) collision.push(m);
   propGroup.traverseVisible((m) => {
     if (!m.isMesh || m.userData.mergedWmo) return;
-    blockers.push(m);
+    sightCandidates.push(m);
+    if (!m.isInstancedMesh && !proxies.has(m.userData.placementKey)) collision.push(m);
     if (m.userData.wmo) fade.push(m);
   });
-  for (const m of blockers) collision.push(m);
+  if (propGroup.visible) for (const batch of m2Batches.values()) addPropCollisions(batch, proxies, collision);
+}
+
+function rayMeshes() {
+  if (rayVersion !== geometryVersion) {
+    rebuildRayMeshes();
+    rayVersion = geometryVersion;
+    sightVersion = -1;
+  }
+  if (sightVersion !== occlusionVersion) {
+    rayLists.blockers.length = 0;
+    for (const mesh of sightCandidates) if (!state.faded.has(mesh)) rayLists.blockers.push(mesh);
+    sightVersion = occlusionVersion;
+  }
   return rayLists;
 }
 
@@ -3371,14 +3423,7 @@ function floorAt(x, y, z, outPoint, outNormal) {
 // Ground snap for units with z_approx: true. Snaps onto loaded navmesh nearest the party's current floor Y
 // so approximate hostiles never float in upper rooms or open air.
 const SNAP_PROBES = [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]];
-function snapUnitY(m) {
-  if (!m || !m.z_approx) return m ? m.y : 0;
-  const { walkable, snap } = rayMeshes();
-  const targets = walkable.length ? walkable : snap;
-  const partyRefY = state.cutPlaneInit ? state.cutPlaneY : (state.partyMedianY || m.y);
-  if (!targets.length) return partyRefY;
-  const c = zSnapCache.get(m.id);
-  if (c && Math.hypot(m.x - c.x, m.z - c.z) <= 0.4 && Math.abs((c.refY || 0) - partyRefY) <= 1.5) return c.y;
+function probeUnitFloor(m, partyRefY, targets) {
   let bestY = NaN, bestDist = Infinity;
   for (let pi = 0; pi < SNAP_PROBES.length; pi++) {
     const px = m.x + SNAP_PROBES[pi][0], pz = m.z + SNAP_PROBES[pi][1];
@@ -3397,6 +3442,19 @@ function snapUnitY(m) {
     }
     if (Number.isFinite(bestY)) break;
   }
+  return bestY;
+}
+
+function snapUnitY(m) {
+  if (!m || !m.z_approx) return m ? m.y : 0;
+  const { walkable, snap, terrain } = rayMeshes();
+  const targets = walkable.length ? walkable : snap;
+  const partyRefY = state.cutPlaneInit ? state.cutPlaneY : (state.partyMedianY || m.y);
+  if (!targets.length && !terrain.length) return partyRefY;
+  const c = zSnapCache.get(m.id);
+  if (c && Math.hypot(m.x - c.x, m.z - c.z) <= 0.4 && Math.abs((c.refY || 0) - partyRefY) <= 1.5) return c.y;
+  let bestY = targets.length ? probeUnitFloor(m, partyRefY, targets) : NaN;
+  if (!Number.isFinite(bestY) && terrain.length) bestY = probeUnitFloor(m, partyRefY, terrain);
   const snappedY = Number.isFinite(bestY) ? bestY : partyRefY;
   if (c) { c.x = m.x; c.z = m.z; c.y = snappedY; c.refY = partyRefY; }
   else zSnapCache.set(m.id, { x: m.x, z: m.z, y: snappedY, refY: partyRefY });
@@ -3458,7 +3516,6 @@ function blockedFromCamera(target) {
   viewHits.length = 0;
   viewRay.intersectObjects(rayMeshes().blockers, false, viewHits);
   for (const h of viewHits) {
-    if (state.faded.has(h.object)) continue;
     if (h.object.userData.vmap && h.point.y > vmapClip.constant) continue;
     if (h.object.userData.clipped && h.point.y > wmoClip.constant) continue;
     return true;
@@ -6754,7 +6811,8 @@ function clipCamAboveFloorAndCut(pos) {
   if (state.look === "model" && (state.walls === "cut" || state.walls === "solid" || state.walls === "ghost") && state.camPreset !== "shoulder") {
     pos.y = Math.max(pos.y, vmapClip.constant + 1.4);
   }
-  const targets = rayMeshes().snap;
+  const { snap, terrain } = rayMeshes();
+  const targets = snap.length ? snap : terrain;
   if (!targets.length) return;
   const movedSq = cameraFloorRef.distanceToSquared(pos);
   if (cameraFloorVersion !== groundVersion || movedSq > 1 || (perfStats.frameCount % 4 === 0 && movedSq > 0.01)) {
