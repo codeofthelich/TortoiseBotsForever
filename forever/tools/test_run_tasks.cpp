@@ -105,10 +105,16 @@ static void TestMethod()
     CHECK(tk::PolicyLootMethod(0) == RC::kLootFfa && tk::PolicyLootMethod(1) == RC::kLootRoundRobin && tk::PolicyLootMethod(2) == RC::kLootMaster);
     CHECK(tk::PolicyLootMethod(3) == RC::kLootGroup && tk::PolicyLootMethod(4) == RC::kLootNeedBeforeGreed);
     CHECK(tk::PolicyLootMethod(5) == -1 && tk::PolicyLootMethod(6) == -1 && tk::PolicyLootMethod(200) == -1);
-    // The detour's saved method is restored only while the group still runs free-for-all: a method a player chose since is never overwritten.
+    // The detour's saved method is restored only while the same group still runs free-for-all: a group change
+    // or a method a player chose since is never overwritten.
     CHECK(tk::LootRestoreStillFfa(0));
     CHECK(!tk::LootRestoreStillFfa(1) && !tk::LootRestoreStillFfa(2) && !tk::LootRestoreStillFfa(3) &&
         !tk::LootRestoreStillFfa(4) && !tk::LootRestoreStillFfa(5) && !tk::LootRestoreStillFfa(200));
+    CHECK(tk::JudgeLootRestore(101, 101, 0) == tk::LootRestoreCheck::Restore);
+    CHECK(tk::JudgeLootRestore(101, 0, 0) == tk::LootRestoreCheck::WaitNoGroup);
+    CHECK(tk::JudgeLootRestore(101, 202, 0) == tk::LootRestoreCheck::ClearDrop);
+    CHECK(tk::JudgeLootRestore(0, 202, 0) == tk::LootRestoreCheck::ClearDrop);
+    CHECK(tk::JudgeLootRestore(101, 101, 3) == tk::LootRestoreCheck::ClearDrop);
     CHECK(tk::LootRestoreLogDue(1000, 0));
     CHECK(!tk::LootRestoreLogDue(1000 + tk::kLootRestoreRefusedLogMs - 1, 1000));
     CHECK(tk::LootRestoreLogDue(1000 + tk::kLootRestoreRefusedLogMs, 1000));
@@ -1000,6 +1006,28 @@ static void TestBuyRewalkAndVendorPrice()
     CHECK(money.size() <= 255);
 }
 
+static void TestPlayerLedFollowerTaskOwnership()
+{
+    // Bot-led: tank lead is owned directly; follower needs commander == lead.
+    CHECK(tk::RunTaskBotOwned(false, true, false, false));
+    CHECK(tk::RunTaskBotOwned(false, false, false, true));
+    CHECK(!tk::RunTaskBotOwned(false, false, false, false));
+
+    // Player-led: tank and accepted followers keep human commander; unaccepted joiners or lost bindings are rejected.
+    CHECK(tk::RunTaskBotOwned(true, true, false, true));
+    CHECK(!tk::RunTaskBotOwned(true, true, false, false));
+    CHECK(tk::RunTaskBotOwned(true, false, true, true));
+    CHECK(!tk::RunTaskBotOwned(true, false, false, true));
+    CHECK(!tk::RunTaskBotOwned(true, false, true, false));
+
+    // Task retirement matches only the abandoned carrier and source order.
+    CHECK(tk::MatchesTaskCancel("Healy", "loot 0x1 Healy 11885", "Healy", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Healy", "loot 0x2 Healy 7741", "Healy", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Tanky", "loot 0x1 Healy 11885", "Healy", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Healy", "loot 0x1 Healy 11885", "", "loot 0x1 Healy 11885"));
+    CHECK(!tk::MatchesTaskCancel("Healy", "loot 0x1 Healy 11885", "Healy", ""));
+}
+
 int main()
 {
     TestRunRitual();
@@ -1025,6 +1053,7 @@ int main()
     TestGossipAndCommanderP6();
     TestQuestGrammar();
     TestBuyRewalkAndVendorPrice();
+    TestPlayerLedFollowerTaskOwnership();
     std::printf("test_run_tasks: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

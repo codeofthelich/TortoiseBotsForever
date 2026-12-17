@@ -653,6 +653,18 @@ TortoiseBots.World.PoolShareMobs.GiveUpSeconds = 600
 TortoiseBots.World.CapitalErrands = 1
 
 #
+#    TortoiseBots.World.DuelPercent
+#        Description: Percentage of free bots that take part in bot-vs-bot duels anywhere dueling is allowed (both the
+#                     challenger and the target must be selected; each bot keeps one roll for its session). Global to
+#                     the world, independent of TortoiseBots.World.CapitalErrands. 0 disables bot-vs-bot duels, 100
+#                     lets every eligible bot duel. A real player may still challenge any bot. Clamped to 0-100; a
+#                     config reload takes effect at once.
+#        Default:     25
+#
+
+TortoiseBots.World.DuelPercent = 25
+
+#
 #    TortoiseBots.World.IsolatedMapPortalExit
 #        Description: A free bot that has outgrown its zone - or found nothing to do - on a map with no walk, taxi or
 #                     portal link off it walks to a teleport portal on that map (the one that does not land in a town
@@ -943,6 +955,20 @@ TortoiseBots.Pool.CensusSpec = 1
 #
 
 TortoiseBots.Pool.GearOnCreate = 1
+
+#
+#    TortoiseBots.Pool.ScatterMinLevel
+#        Description: Minimum level of a fresh pool bot moved once on its first login to a level-fitting zone
+#                     (never a capital, a custom start island, the enemy faction's home or a guarded hostile town).
+#                     Lower levels keep their race's start position, custom island starts included. The same floor gates
+#                     the later misplaced-zone repair (a bot standing in a zone ten or more levels below its own), so an
+#                     island start below it is not moved either. Clamped to 1-60.
+#                     AiPlayerbot.EnableRandomTeleports = 0 turns both moves off. Read on use, so `.reload config`
+#                     applies a new value to logins after it.
+#        Default:     10
+#
+
+TortoiseBots.Pool.ScatterMinLevel = 10
 
 #
 #    TortoiseBots.Names.Surnames

@@ -76,6 +76,9 @@ bool TakeQueuedOrders(ObjectGuid leader);
 // Ends every task of a run: the answers are dropped (the run is paused, stopped or over), the loot watches are given back.
 void Cancel(ObjectGuid leader);
 
+// Cancels only the running task matching `botName` and `sourceOrder`, releasing its loot watch and walk.
+bool CancelMatching(ObjectGuid leader, std::string const& botName, std::string const& sourceOrder);
+
 // Drops a run's task state (the end of the run; next to run::ForgetRun).
 void Forget(ObjectGuid leader);
 

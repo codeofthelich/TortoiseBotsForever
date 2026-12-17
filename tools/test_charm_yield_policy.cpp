@@ -27,6 +27,10 @@ int main()
     CHECK(!CreatureCharmYields(false, true, false));
     CHECK(!CreatureCharmYields(true, false, false));
     CHECK(!CreatureCharmYields(true, false, true));
+    // A possessed healer yields both reaction and combat engines for damage-break charms even when the key is off.
+    CHECK(CreatureCharmYields(false, true, false, true));
+    CHECK(!CreatureCharmYields(false, true, true, true));
+    CHECK(!CreatureCharmYields(false, false, false, true));
 
     // An area action within 10 yd of a charmed group member stands down; a self-centred blast (Thunder Clap,
     // Consecration, Swipe, the cleave toggles) is judged from the bot, never from a point it has no target for.
@@ -48,6 +52,28 @@ int main()
     CHECK(!CharmedAllyAreaActionVeto(true, false, true, 0.0f, 10.1f, true));
     CHECK(CharmedAllyAreaActionVeto(false, true, false, 2.0f, 50.0f, false));
     CHECK(!CharmedAllyAreaActionVeto(false, false, false, 2.0f, 50.0f, false));
+    // Already-active Blade Flurry / Sweeping Strikes is cancelled whenever a protected member stands within cleave reach.
+    CHECK(CharmedAllyShouldCancelCleaveBuff(false, true, true, 5.0f));
+    CHECK(!CharmedAllyShouldCancelCleaveBuff(false, true, true, 10.1f));
+    CHECK(!CharmedAllyShouldCancelCleaveBuff(false, true, false, 5.0f));
+    CHECK(CharmedAllyShouldCancelCleaveBuff(true, false, true, 8.0f));
+    CHECK(!CharmedAllyShouldCancelCleaveBuff(false, false, true, 5.0f));
+
+    // Beneficial healing chains (Chain Heal) are exempt from the enemy-area veto on unrelated allies, while
+    // Chain Lightning keeps the enemy-area veto and direct-target heals on the possessed member stay blocked.
+    CHECK(!CharmedAllyBlocksAreaShape(true, false, true));   // Chain Heal: positive chain
+    CHECK(CharmedAllyBlocksAreaShape(false, true, true));    // Chain Lightning: enemy chain
+    CHECK(CharmedAllyAimedActionVeto(false, true, true, false, false, false)); // direct heal on possessed blocked
+    CHECK(!CharmedAllyAimedActionVeto(false, true, false, false, false, false)); // unrelated injured ally heal allowed
+
+    // Running ground-targeted area channels (e.g. Blizzard, radius 8 yd + 1.5 yd combat reach): stops when a possessed
+    // ally stands within the cylinder, key on or off, and leaves out-of-reach or unflagged cases alone.
+    CHECK(CharmedAllyRunningAreaReaches(false, true, 9.0f, 0.0f, 8.0f, 1.5f));
+    CHECK(!CharmedAllyRunningAreaReaches(false, true, 9.6f, 0.0f, 8.0f, 1.5f));
+    CHECK(!CharmedAllyRunningAreaReaches(false, true, 4.0f, 8.1f, 8.0f, 1.5f));
+    CHECK(CharmedAllyRunningAreaReaches(true, false, 7.5f, -3.0f, 8.0f, 0.0f));
+    CHECK(!CharmedAllyRunningAreaReaches(false, false, 2.0f, 0.0f, 8.0f, 1.5f));
+    CHECK(!CharmedAllyRunningAreaReaches(true, true, 0.0f, 0.0f, 0.0f, 1.5f));
 
     // A charmed raid member is never a dps or tank pick: the attackers list, the possible attack targets and the
     // tank's victim all ask this rule before a tournament sees the member. Today (key on, a creature charm) the mage
@@ -218,12 +244,23 @@ int main()
         CHECK(!allowed(true, true, 29u, true));   // nobody below 30 %
         CHECK(!allowed(false, true, 29u, true));
         CHECK(allowed(false, true, 50u, false));  // a bolt from any dealer at 50 %
-        // A non-possessed target (Player or not) never starts the sole-attacker scan.
+        // A non-possessed target (Player or not) never starts role resolution or the sole-attacker scan.
         CHECK(CharmedAllyIsPossessedMember(true, true, false, 25u));
         CHECK(!CharmedAllyIsPossessedMember(true, false, false, 25u));
         CHECK(!CharmedAllyIsPossessedMember(true, true, true, 25u));
         CHECK(!CharmedAllyIsPossessedMember(true, true, false, 0u));
         CHECK(!CharmedAllyIsPossessedMember(false, true, false, 25u));
+        CHECK(!CharmedAllyNeedsRoleCheck(false, false, false, 25u));  // unrelated enemy player
+        CHECK(!CharmedAllyNeedsRoleCheck(true, false, false, 25u));   // uncharmed ally
+        CHECK(!CharmedAllyNeedsRoleCheck(true, true, true, 25u));     // player-charmed in PvP
+        CHECK(!CharmedAllyNeedsRoleCheck(true, true, false, 0u));     // Hakkar charm (non-damage-break)
+        CHECK(CharmedAllyNeedsRoleCheck(true, true, false, 25u));     // Possess 17244
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 45u, true));         // >= 40 %: any dealer
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 35u, false));        // tank/healer never
+        CHECK(CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 35u, true));          // 30-39 % dealer
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 28u, true, false));  // 28 % paused
+        CHECK(CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 28u, true, true));    // 28 % recovery open
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 24u, true, true));   // < 25 % closed
     }
 
     // Spell shapes from real class spells: only direct, single-target, non-periodic, non-channeled, non-finisher
@@ -254,10 +291,15 @@ int main()
     CHECK(!CharmedAllyDirectDamageSpellShape(spellShape(false, false, false, false, true, false, false, false))); // Counterspell
     CHECK(!CharmedAllyDirectDamageSpellShape(spellShape(true, false, false, false, false, false, false, false))); // a heal
     CHECK(CharmedAllyFinisherSpell("execute"));
+    CHECK(CharmedAllyFinisherSpell("Execute"));
     CHECK(CharmedAllyFinisherSpell("eviscerate"));
+    CHECK(CharmedAllyFinisherSpell("Eviscerate"));
     CHECK(CharmedAllyFinisherSpell("pyroblast"));
+    CHECK(CharmedAllyFinisherSpell("Fire Blast"));
+    CHECK(CharmedAllyFinisherSpell("Shadow Word: Death"));
     CHECK(CharmedAllyFinisherSpell("ferocious bite"));
     CHECK(!CharmedAllyFinisherSpell("shadow bolt"));
+    CHECK(!CharmedAllyFinisherSpell("Shadow Bolt"));
 
     // Slice path, aimed actions on real action shapes: crowd control (Polymorph), taunt (Taunt/Growl) and a healer's
     // spell stay off a possessed member; a direct damage cast is allowed only inside the attack window and for the
@@ -296,6 +338,139 @@ int main()
     CHECK(!MemberHoldsPetHold(true, true, false, true, false));
     CHECK(!MemberHoldsPetHold(true, true, true, false, false));
     CHECK(!MemberHoldsPetHold(true, true, true, true, true));
+
+    // Ongoing melee swings, Auto Shot / wand repeats and casts already running when a possessed ally crosses 40 % or
+    // 30 %: above 40 % every damage dealer keeps shooting/casting (tanks/healers stop); below 40 % non-sole-attackers
+    // stop all attacks (including Auto Shot / Shoot) and even the sole attacker stops casts/abilities while keeping
+    // its auto-attack (melee swing, Shoot, Auto Shot); below 30 % everyone stops, sole attacker's repeat included.
+    // General creature charms stop harmful attacks when the key is on, while leaving positive heals running.
+    auto stopOngoing = [](bool keyOn, std::uint32_t breakPct, std::uint32_t hpPct, bool dealer, bool sole,
+        bool autoAttack, bool harmful = true)
+    {
+        return CharmedAllyStopOngoingAttack(keyOn, true, true, false, breakPct, hpPct, dealer, sole,
+            autoAttack, harmful);
+    };
+    CHECK(!stopOngoing(true, 25u, 40u, true, false, true));        // >= 40 %: non-sole hunter/wand keeps shooting
+    CHECK(!stopOngoing(true, 25u, 40u, true, false, false));       // >= 40 %: non-sole caster keeps casting
+    CHECK(stopOngoing(true, 25u, 40u, false, false, true));        // tank/healer stops even >= 40 %
+    CHECK(stopOngoing(true, 25u, 39u, true, false, true));         // < 40 %: non-sole Auto Shot / wand / melee stops
+    CHECK(stopOngoing(false, 25u, 39u, true, false, true));        // ... key off too
+    CHECK(stopOngoing(true, 25u, 39u, true, false, false));        // < 40 %: non-sole cast stops
+    CHECK(!stopOngoing(true, 25u, 39u, true, true, true));         // < 40 %: sole attacker keeps Auto Shot / Shoot / swing
+    CHECK(stopOngoing(true, 25u, 39u, true, true, false));         // < 40 %: sole attacker stops running cast/ability
+    CHECK(!stopOngoing(true, 25u, 30u, true, true, true));         // == 30 %: sole attacker still keeps repeat/swing
+    CHECK(stopOngoing(true, 25u, 29u, true, true, true));          // < 30 %: sole attacker's Auto Shot / Shoot / swing stops
+    CHECK(stopOngoing(false, 25u, 29u, true, true, true));         // ... key off too
+    CHECK(stopOngoing(true, 0u, 80u, true, false, true, true));    // Hakkar (key on): ongoing auto/repeat stops
+    CHECK(!stopOngoing(true, 0u, 80u, false, false, false, false)); // Hakkar (key on): ongoing heal is not stopped
+    CHECK(stopOngoing(false, 25u, 80u, false, false, false, false)); // Possess (key off): ongoing heal/buff stops
+    CHECK(!stopOngoing(false, 0u, 80u, true, false, true, true));  // Hakkar (key off): unchanged
+    CHECK(!CharmedAllyStopOngoingAttack(true, false, true, false, 25u, 20u, true, false, true, true)); // non-group
+    CHECK(!CharmedAllyStopOngoingAttack(true, true, false, false, 25u, 20u, true, false, true, true)); // uncharmed
+    CHECK(!CharmedAllyStopOngoingAttack(true, true, true, true, 25u, 20u, true, false, true, true));   // player charmer
+
+    // A sole ranged attacker switching from a previous enemy to the possessed member cancels any mismatched repeat.
+    CHECK(CharmedAllyShouldCancelMismatchedRepeat(true, true, false));
+    CHECK(!CharmedAllyShouldCancelMismatchedRepeat(true, true, true));
+    CHECK(!CharmedAllyShouldCancelMismatchedRepeat(true, false, false));
+    CHECK(!CharmedAllyShouldCancelMismatchedRepeat(false, true, false));
+
+    // Possess settling between 25 % and 29 %: pinned Anastari only releases strictly below 25 % on her 1 s check.
+    // A hit landing at 28 % or 25 % pauses kCharmBreakSettlePauseMs first, then allows one controlled sole-attacker
+    // auto-attack retry, re-pauses as soon as health drops, and stops permanently below 25 %.
+    {
+        CharmBreakRecoveryState state;
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 28u, 2800u, 1000u));
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs - 1u));
+        bool const openAt28 = CharmBreakRecoveryTick(state, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs);
+        CHECK(openAt28);
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 28u, openAt28));
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, false, 25u, 28u, openAt28));
+        CHECK(!CharmedAllyStopOngoingAttack(true, true, true, false, 25u, 28u, true, true, true, true, openAt28));
+        CHECK(CharmedAllyStopOngoingAttack(true, true, true, false, 25u, 28u, true, true, false, true, openAt28));
+
+        // Controlled hit lands and drops to 25 %: immediately closes and waits another settle pause.
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 25u, 2500u, 3200u));
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 25u, 2500u, 3200u + kCharmBreakSettlePauseMs - 1u));
+        bool const openAt25 = CharmBreakRecoveryTick(state, true, 25u, 25u, 2500u, 3200u + kCharmBreakSettlePauseMs);
+        CHECK(openAt25);
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 25u, openAt25));
+
+        // Next hit drops below 25 %: closed even with recoveryAllowed true, and state clears.
+        CHECK(!CharmBreakRecoveryTick(state, true, 25u, 24u, 2400u, 5500u));
+        CHECK(!state.active);
+        CHECK(!CharmedAllyBreaksByDamage(true, true, false, 25u, 24u, true));
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 24u, true));
+    }
+
+    // Sole-attacker engagement gate and deterministic stall reassignment: an out-of-sight/incapable candidate is skipped
+    // in favor of an engageable one, and a candidate that fails to land damage within kCharmBreakSoleStallMs hands off
+    // deterministically to the next eligible candidate (without counting pause time against it).
+    {
+        auto farMelee = candidate(10, Melee);
+        farMelee.canEngage = false;
+        CharmedAllyAttackerCandidate group[] = {
+            farMelee,
+            candidate(20, Wand),
+            candidate(30, Rogue),
+        };
+        CHECK(CharmedAllySoleAttackerIndex(group, std::size(group)) == 1);
+
+        CharmBreakSoleTrackerState tracker;
+        // Wand user (index 1) is picked first at t = 1000.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3500u, 1000u, group, std::size(group)) == 1);
+        // Settle pause at t = 1000..6000 with attackAllowed = false does not reassign.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, false, 3500u, 6000u, group, std::size(group)) == 1);
+        // Attack allowed again at t = 6000, still no damage at t = 9999 -> keeps index 1.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3500u, 9999u, group, std::size(group)) == 1);
+        // Stall interval reached at t = 10000 -> reassigns deterministically to rogue (index 2).
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3500u, 10000u, group, std::size(group)) == 2);
+        // Rogue lands a hit at t = 11000 -> keeps rogue and resets stall clock.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3300u, 11000u, group, std::size(group)) == 2);
+        CHECK(CharmedAllySelectSoleAttacker(tracker, true, true, 3300u, 14500u, group, std::size(group)) == 2);
+        // Leaving sole band clears tracker state.
+        CHECK(CharmedAllySelectSoleAttacker(tracker, false, false, 4500u, 15000u, group, std::size(group)) == -1);
+        CHECK(!tracker.active);
+    }
+
+    // Multi-attacker damage margins and pending projectiles: 3 simultaneous dealers raise the sole-attacker band to
+    // 70 % so 3 hits of 14 % cannot kill a member observed at 41 %; pending in-flight projectiles raise the stop margin
+    // and hold recovery until they resolve or expire; recovery retries are consumed on commit before health drops.
+    {
+        CHECK(CharmedAllyStopBelowPct(25u, 0u, 3u) == 60u);
+        CHECK(CharmedAllySoleAttackerBelowPct(25u, 3u, 0u) == 70u);
+        CHECK(!CharmedAllyBreaksByDamage(true, true, false, 25u, 41u, false, 0u, 3u));
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, false, 25u, 41u, false, 3u, 0u));
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 41u, false, 3u, 0u));
+        CHECK(CharmedAllyMayAttackWithBreak(true, true, false, true, false, 25u, 70u, false, 3u, 0u));
+        CHECK(CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 41u, true, false, 3u, 0u));
+        CHECK(!CharmedAllyNeedsSoleAttacker(true, true, false, 25u, 70u, true, false, 3u, 0u));
+
+        CharmBreakPendingHitsState pending;
+        CharmBreakNotePendingHit(pending, 101u, 1u, 1000u);
+        CHECK(CharmBreakPendingDamagePct(pending, true, 1000u) == 15u);
+        CharmBreakNotePendingHit(pending, 102u, 1u, 1100u);
+        std::uint32_t const twoPending = CharmBreakPendingDamagePct(pending, true, 1100u);
+        CHECK(twoPending == 30u);
+        CHECK(CharmedAllyStopBelowPct(25u, 15u, 1u) == 45u);
+        CHECK(!CharmedAllyMayAttackWithBreak(true, true, false, true, true, 25u, 35u, false, 1u, 15u));
+        CHECK(CharmedAllyStopOngoingAttack(true, true, true, false, 25u, 35u, true, true, true, true, false, 1u, 15u));
+        CharmBreakResolvePendingHit(pending, 101u, 1u);
+        CHECK(CharmBreakPendingDamagePct(pending, true, 1200u) == 15u);
+        CHECK(CharmBreakPendingDamagePct(pending, true, 1100u + kCharmBreakPendingHitTtlMs) == 0u);
+
+        CharmBreakRecoveryState rec;
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u, 0u));
+        CHECK(CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs, 0u));
+        // Pending damage still in flight prevents recovery even past the settle pause.
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs, 15u));
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + kCharmBreakSettlePauseMs + 100u, 0u));
+        CHECK(CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + 2u * kCharmBreakSettlePauseMs + 100u, 0u));
+        // Committing one attack consumes the retry immediately without waiting for observed health to drop.
+        CharmBreakRecoveryCommit(rec, 1000u + 2u * kCharmBreakSettlePauseMs + 150u);
+        CHECK(!CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + 2u * kCharmBreakSettlePauseMs + 200u, 0u));
+        CHECK(CharmBreakRecoveryTick(rec, true, 25u, 28u, 2800u, 1000u + 3u * kCharmBreakSettlePauseMs + 150u, 0u));
+    }
 
     std::cout << "All charm-yield policy tests passed.\n";
     return 0;

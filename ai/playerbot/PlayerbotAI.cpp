@@ -9,6 +9,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/TransportSnapPolicy.h"
 #include "playerbot/CharmYieldPolicy.h"
+#include "playerbot/strategy/actions/EnemyAreaSpell.h"
 #include "playerbot/ReactionCastGuardPolicy.h"
 #include "playerbot/policy/combat/MealGatePolicy.h"
 #include "playerbot/policy/dungeon/ReturnHoldPolicy.h"
@@ -16,6 +17,7 @@
 #include "host/TbBackpackSlots.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbSpellHelpers.h"
+#include "host/TbSpellTargetingPure.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbGridHelpers.h"
 #include "playerbot/policy/combat/CombatIdlePolicy.h"
@@ -493,6 +495,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // Before every engine and before any early return: a pet that reacted to the charmed member on its own, or kept
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
     UpdateCharmedAllyPetHold();
+    UpdateCharmedAllyAttackHold();
 
     // TEMP JUMP HACK (jump tests only, disabled): uncomment to make a running bot near a real player, in combat or not, jump
     // at every AI turn.
@@ -1117,6 +1120,18 @@ static bool ReactionCastIsHeal(SpellInfo const* entry)
 
 bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned)
 {
+    if (bot)
+    {
+        ObjectGuid const charmer = bot->GetCharmerGUID();
+        bool const damageBreakCharm = !charmer.IsEmpty() && !charmer.IsPlayer() &&
+            ai::HeldCharmBreakBelowPct([this](std::uint32_t spellId) { return bot->HasAura(spellId); }) != 0;
+        if (ai::CreatureCharmYields(sPlayerbotAIConfig.dungeonRunCharmYield, !charmer.IsEmpty(),
+                charmer.IsPlayer(), damageBreakCharm))
+        {
+            reactionEngine->Reset();
+            return false;
+        }
+    }
     bool reactionFound;
     std::unique_ptr<PerformanceMonitorOperation> pmo;
     if (sPlayerbotAIConfig.perfMonEnabled)
@@ -3031,11 +3046,15 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     if (bot->IsBeingTeleported() || !bot->IsInWorld())
         return;
 
-    // A creature that charms the bot (Hakkar's Cause Insanity 24327) is driving it: the core calls SetControlledBy and
-    // keeps this AI installed, so anything this AI decided would fight the charmer's control. Yield the whole update.
+    // A creature that charms the bot (Hakkar's Cause Insanity 24327, or Anastari's Possess 17244) is driving it:
+    // the core calls SetControlledBy and keeps this AI installed, so anything this AI decided would fight the charmer's
+    // control or heal the possessed enemy side. Yield the whole update; a damage-break charm yields key on or off.
     // A player charmer keeps the old behaviour (the core gives it a PlayerControlledAI of its own).
-    if (ai::CreatureCharmYields(sPlayerbotAIConfig.dungeonRunCharmYield, !bot->GetCharmerGUID().IsEmpty(),
-            bot->GetCharmerGUID().IsPlayer()))
+    ObjectGuid const charmer = bot->GetCharmerGUID();
+    bool const damageBreakCharm = !charmer.IsEmpty() && !charmer.IsPlayer() &&
+        ai::HeldCharmBreakBelowPct([this](std::uint32_t spellId) { return bot->HasAura(spellId); }) != 0;
+    if (ai::CreatureCharmYields(sPlayerbotAIConfig.dungeonRunCharmYield, !charmer.IsEmpty(),
+            charmer.IsPlayer(), damageBreakCharm))
         return;
 
     // Observation only (see BotDiagnostics.h): no action, value or movement is touched.
@@ -6312,6 +6331,171 @@ void PlayerbotAI::UpdateCharmedAllyPetHold()
         for (Unit* unit : snapshot)
             if (unit && unit->HasUnitTypeMask(UNIT_MASK_GUARDIAN) && !unit->IsPet() && !unit->IsTotem())
                 ParkGuardian{charmHoldGuardianStances_}(unit);
+    }
+}
+
+void PlayerbotAI::UpdateCharmedAllyAttackHold()
+{
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || !bot->GetGroup())
+        return;
+
+    ObjectGuid const ownCharmer = bot->GetCharmerGUID();
+    if (!ownCharmer.IsEmpty())
+    {
+        bool const selfDamageBreak = !ownCharmer.IsPlayer() &&
+            ai::HeldCharmBreakBelowPct([this](std::uint32_t spellId) { return bot->HasAura(spellId); }) != 0;
+        if (selfDamageBreak)
+        {
+            for (CurrentSpellTypes const slot : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
+            {
+                Spell* const spell = bot->GetCurrentSpell(slot);
+                if (!spell || !spell->m_spellInfo)
+                    continue;
+                if (!TortoiseBots::spelltarget::TargetsEnemy(spell->m_spellInfo->Id, spell->m_spellInfo->IsPositive()))
+                {
+                    ai::LogCastCancel(this, "charm_hold", slot);
+                    bot->InterruptSpell(slot);
+                }
+            }
+        }
+        return;
+    }
+
+    if (Unit* const victim = bot->GetVictim())
+    {
+        if (victim->IsPlayer() && AttackersValue::CharmedAllyShouldStopAttack(victim, bot, true))
+            bot->AttackStop();
+    }
+
+    bool const hasSweeping = bot->HasAura(12292u) || HasAura("sweeping strikes", bot);
+    bool const hasBladeFlurry = bot->HasAura(13877u) || HasAura("blade flurry", bot);
+    if (hasSweeping || hasBladeFlurry)
+    {
+        bool const keyOn = sPlayerbotAIConfig.dungeonRunCharmYield;
+        for (Player* member : LiveGroupMembers(bot->GetGroup()))
+        {
+            if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                member->GetMapId() != bot->GetMapId())
+                continue;
+            ObjectGuid const charmer = member->GetCharmerGUID();
+            if (charmer.IsEmpty() || charmer.IsPlayer())
+                continue;
+            std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+                [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+            if (ai::CharmedAllyShouldCancelCleaveBuff(keyOn, breakBelowPct != 0, true, bot->GetDistance(member)))
+            {
+                if (hasSweeping)
+                {
+                    RemoveAura("sweeping strikes");
+                    bot->RemoveAurasDueToSpell(12292u);
+                }
+                if (hasBladeFlurry)
+                {
+                    RemoveAura("blade flurry");
+                    bot->RemoveAurasDueToSpell(13877u);
+                }
+                break;
+            }
+        }
+    }
+
+    for (CurrentSpellTypes const slot :
+        {CURRENT_AUTOREPEAT_SPELL, CURRENT_MELEE_SPELL, CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
+    {
+        Spell* const spell = bot->GetCurrentSpell(slot);
+        if (!spell || !spell->m_spellInfo)
+            continue;
+        bool stop = false;
+        ObjectGuid const targetGuid = spell->m_targets.GetUnitTargetGUID();
+        if (targetGuid.IsPlayer())
+        {
+            if (Unit* const target = ObjectAccessor::GetUnit(*bot, targetGuid))
+            {
+                bool const autoAttack = slot == CURRENT_AUTOREPEAT_SPELL;
+                bool const harmful = slot == CURRENT_AUTOREPEAT_SPELL || slot == CURRENT_MELEE_SPELL ||
+                    TortoiseBots::spelltarget::TargetsEnemy(spell->m_spellInfo->Id, spell->m_spellInfo->IsPositive());
+                stop = AttackersValue::CharmedAllyShouldStopAttack(target, bot, autoAttack, harmful);
+            }
+        }
+        if (!stop && slot == CURRENT_AUTOREPEAT_SPELL && spell->m_spellInfo->IsAutoRepeatRangedSpell())
+        {
+            for (Player* member : LiveGroupMembers(bot->GetGroup()))
+            {
+                if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                    member->GetMapId() != bot->GetMapId())
+                    continue;
+                ObjectGuid const charmer = member->GetCharmerGUID();
+                if (charmer.IsEmpty() || charmer.IsPlayer())
+                    continue;
+                std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+                    [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+                if (!breakBelowPct || !member->GetMaxHealth())
+                    continue;
+                std::uint32_t const healthPct = static_cast<std::uint32_t>(
+                    static_cast<std::uint64_t>(member->GetHealth()) * 100u / member->GetMaxHealth());
+                std::uint32_t const expected = AttackersValue::CharmedAllyExpectedAttackerCount(member, bot);
+                std::uint32_t const pending = AttackersValue::CharmedAllyPendingDamagePct(member, bot);
+                bool const inSoleBand = healthPct < ai::CharmedAllySoleAttackerBelowPct(breakBelowPct, expected, pending);
+                bool const soleOpen = inSoleBand && AttackersValue::CharmedAllyDamageBreakOpen(member, bot);
+                if (ai::CharmedAllyShouldCancelMismatchedRepeat(soleOpen, true, targetGuid == member->GetGUID()))
+                {
+                    stop = true;
+                    break;
+                }
+            }
+        }
+        bool atTarget = false;
+        float radius = 0.0f;
+        if (!stop && ai::EnemyAreaOf(spell->m_spellInfo, atTarget, radius) && radius > 0.0f)
+        {
+            float x = bot->GetPositionX();
+            float y = bot->GetPositionY();
+            float z = bot->GetPositionZ();
+            uint32 mapId = bot->GetMapId();
+            if (atTarget)
+            {
+                if (spell->m_targets.HasDst())
+                {
+                    auto const* dst = spell->m_targets.GetDstPos();
+                    x = dst->GetPositionX();
+                    y = dst->GetPositionY();
+                    z = dst->GetPositionZ();
+                }
+                else if (!targetGuid.IsEmpty())
+                {
+                    if (Unit* const target = ObjectAccessor::GetUnit(*bot, targetGuid))
+                    {
+                        x = target->GetPositionX();
+                        y = target->GetPositionY();
+                        z = target->GetPositionZ();
+                        mapId = target->GetMapId();
+                    }
+                }
+            }
+            bool const keyOn = sPlayerbotAIConfig.dungeonRunCharmYield;
+            for (Player* member : LiveGroupMembers(bot->GetGroup()))
+            {
+                if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                    member->GetMapId() != mapId)
+                    continue;
+                ObjectGuid const charmer = member->GetCharmerGUID();
+                if (charmer.IsEmpty() || charmer.IsPlayer())
+                    continue;
+                std::uint32_t const breakBelowPct = ai::HeldCharmBreakBelowPct(
+                    [member](std::uint32_t spellId) { return member->HasAura(spellId); });
+                if (ai::CharmedAllyRunningAreaReaches(keyOn, breakBelowPct != 0,
+                        member->GetExactDist2d(x, y), member->GetPositionZ() - z, radius, member->GetCombatReach()))
+                {
+                    stop = true;
+                    break;
+                }
+            }
+        }
+        if (stop)
+        {
+            ai::LogCastCancel(this, "charm_hold", slot);
+            bot->InterruptSpell(slot);
+        }
     }
 }
 

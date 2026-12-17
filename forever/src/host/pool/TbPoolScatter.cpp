@@ -11,6 +11,7 @@
 #include "host/pool/TbPoolLineageStore.h"
 #include "host/pool/TbPoolSpawn.h"
 
+#include "Config.h"
 #include "Log.h"
 #include "Map.h"
 #include "Player.h"
@@ -49,6 +50,12 @@ constexpr float kPointSlackZ = 2.0f;
 // A missed scatter is retried at this rate; the misplaced-zone sweep reads every bot this often.
 constexpr std::int64_t kScatterRetryDelayMs = 60 * 1000;
 constexpr std::int64_t kMisplacedCheckIntervalMs = 60 * 1000;
+char const* const kKeyScatterMinLevel = "TortoiseBots.Pool.ScatterMinLevel";
+
+std::uint32_t ScatterMinLevel()
+{
+    return NormalizeScatterMinLevel(sConfigMgr->GetIntDefault(kKeyScatterMinLevel, static_cast<int>(kScatterMinLevel), true));
+}
 
 std::int64_t NowMs()
 {
@@ -270,7 +277,7 @@ bool AttemptScatter(Player* bot, bool fresh, std::int64_t now)
     bool const headless = bot->GetSession() != nullptr && bot->GetSession()->IsBot();
     if (!ScatterFreshPoolBotAllowed(true, headless, pool, hasMaster, lineageAlt, bot->GetGroup() != nullptr,
             pinned, bot->IsAlive(), bot->IsInWorld(), bot->IsBeingTeleported(),
-            sPlayerbotAIConfig.enableRandomTeleports, bot->GetLevel())
+            sPlayerbotAIConfig.enableRandomTeleports, bot->GetLevel(), ScatterMinLevel())
         || bot->IsInCombat())
         return false;
 
@@ -345,7 +352,8 @@ bool ScatterSweepBot(Player* bot)
     std::int32_t zoneLevel = 0;
     if (std::uint32_t const zoneId = bot->GetZoneId())
         sTravelMgr.TryGetValidatedAreaLevel(zoneId, zoneLevel);
-    bool const misplaced = PoolBotZoneMisplaced(zoneLevel, bot->GetLevel(), ai::WorldPosition(bot).isOverworld());
+    bool const misplaced = PoolBotZoneMisplaced(zoneLevel, bot->GetLevel(), ai::WorldPosition(bot).isOverworld(),
+        ScatterMinLevel());
     if (!misplaced)
         return false;
 

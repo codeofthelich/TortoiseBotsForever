@@ -39,6 +39,9 @@ namespace ai
         // A damage-break charm (Possess 17244) overrides this inside its attack window for a damage dealer (and the
         // sole attacker inside the sole-attacker band), key on or off; below the stopping margin it is off limits.
         static bool CharmedAllyOffLimits(Unit* target, Player* player);
+        // Whether an already-running attack (`autoAttack`: melee swing, wand Shoot, hunter Auto Shot; otherwise a
+        // spell, channel or queued melee strike) aimed at `target` must stop now.
+        static bool CharmedAllyShouldStopAttack(Unit* target, Player* player, bool autoAttack, bool harmful = true);
         // A same-group member held by a damage-break charm, at or above its stopping margin and allowed for this bot
         // (a damage dealer, and the sole attacker below the sole-attacker line): the party's single-target damage
         // target, key on or off.
@@ -49,6 +52,16 @@ namespace ai
         static Player* CharmedAllyDamageBreakSoleAttacker(Unit* target, Player* player);
         // A same-group member held by a damage-break charm at any health (healers stay off it while charmed).
         static bool CharmedAllyDamageBreakCharmed(Unit* target, Player* player);
+        // Whether a possessed member settled in [breakBelowPct, stopBelowPct) has waited past the settle pause for
+        // one controlled recovery auto-attack.
+        static bool CharmedAllyDamageBreakRecoveryOpen(Unit* target, Player* viewer = nullptr);
+        // Count of eligible same-group damage dealers and expected pending hit % currently in flight at `target`.
+        static std::uint32_t CharmedAllyExpectedAttackerCount(Unit* target, Player* player);
+        static std::uint32_t CharmedAllyPendingDamagePct(Unit* target, Player* viewer = nullptr);
+        // Records a launched harmful cast or resolved hit outcome on a possessed member so pending-hit margins and
+        // single-retry recovery state stay synchronized with core projectile flight.
+        static void CharmedAllyNoteSpellCast(Unit* target, Player* attacker, uint32 spellId);
+        static void CharmedAllyNoteHitOutcome(Unit* target, Unit* attacker, uint32 spellId);
         // A member held by a damage-break charm (any health, key on or off) or any creature-charmed group member with
         // the key on: never an area, CC, interrupt, snare, taunt or pet-attack target.
         static bool CharmedAllyForbidsHarmful(Unit* target, Player* player);

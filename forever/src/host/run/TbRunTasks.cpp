@@ -157,7 +157,7 @@ std::string NameOf(Player* player)
 
 // A run takes loot under group loot or need-before-greed (TbRollMethodsPure.h), for its whole life. The run tick pauses on a changed method once a second, but a task's act comes up
 // to four times a second: the method is read again right before every act, so no loot or object use starts under rules the policy does not know.
-bool LeadGroupLoot(Player* lead, std::string& why, bool ffaDetour = false)
+bool LeadGroupLoot(Player* lead, std::string& why)
 {
     Group* group = lead ? lead->GetGroup() : nullptr;
     if (!group)
@@ -165,8 +165,6 @@ bool LeadGroupLoot(Player* lead, std::string& why, bool ffaDetour = false)
         why = "the lead bot is not in a group";
         return false;
     }
-    if (ffaDetour && PolicyLootMethod(uint32(group->GetLootMethod())) == RC::kLootFfa)
-        return true;
     return RunLootMethodOk(PolicyLootMethod(uint32(group->GetLootMethod())), why);
 }
 
@@ -1179,6 +1177,14 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
     // walk and the act do not stop in it, as the policy's own step does.
     RunRec* const runRec = task.ownerKind == OwnerKind::Run ? Find(owner) : nullptr;
     bool const combatLetGo = runRec && DungeonRun::CombatLetGo(runRec->run);
+    auto runTaskOwns = [&](ObjectGuid botGuid)
+    {
+        bool const playerLed = runRec && !runRec->commander.IsEmpty();
+        ObjectGuid const expectedCommander = playerLed ? runRec->commander : owner;
+        bool const isLead = lead ? botGuid == lead->GetGUID() : botGuid == owner;
+        bool const inRoster = runRec && runRec->bound.count(botGuid) != 0;
+        return RunTaskBotOwned(playerLed, isLead, inRoster, h3::CommanderGuid(botGuid) == expectedCommander);
+    };
     Obs o;
     o.botAvailable = ai && bot->FindMap() && bot->IsAlive() && !bot->IsBeingTeleported() && !bot->IsInFlight();
     o.teleporting = bot && bot->IsAlive() && (!bot->IsInWorld() || bot->IsBeingTeleported());
@@ -1187,7 +1193,7 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
     {
         if (task.ownerKind == OwnerKind::Run)
         {
-            if (task.bot != owner && h3::CommanderGuid(task.bot) != owner)
+            if (!runTaskOwns(task.bot))
             {
                 Finish(owner, rt, task, false, RC::kCodeUnavailable, "The bot left the commanded party.", nowMs);
                 return true;
@@ -1302,8 +1308,7 @@ bool Look(ObjectGuid owner, RunTasks& rt, Task& task, uint32 diffMs, uint32 nowM
         {
             ActResult result;
             std::string methodWhy;
-            if (task.ownerKind == OwnerKind::Run &&
-                !LeadGroupLoot(lead ? lead : bot, methodWhy, runRec && runRec->run.lootFfaLive))
+            if (task.ownerKind == OwnerKind::Run && !LeadGroupLoot(lead ? lead : bot, methodWhy))
                 result = ActFailed("loot-method", methodWhy + ": no loot or object is used while the group's loot method is not group loot or need-before-greed.");
             else if (HoldForAct(ai, bot))
                 result = ActFailed(RC::CastReasonCode("moving"), RC::OpenRefusalText("moving", 0), ActStart::Retry);
@@ -1433,8 +1438,16 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     bool const combatLetGo = runRec && DungeonRun::CombatLetGo(runRec->run);
     if (bot->IsInCombat() && !combatLetGo)
         return Refuse(RC::kCodeInCombat, NameOf(bot) + " is in combat.");
-    if (ownerKind == OwnerKind::Run && bot != lead && h3::CommanderGuid(bot->GetGUID()) != owner)
-        return Refuse("not-bound", NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`).");
+    if (ownerKind == OwnerKind::Run)
+    {
+        bool const playerLed = runRec && !runRec->commander.IsEmpty();
+        ObjectGuid const expectedCommander = playerLed ? runRec->commander : owner;
+        bool const inRoster = runRec && runRec->bound.count(bot->GetGUID()) != 0;
+        if (!RunTaskBotOwned(playerLed, bot == lead, inRoster, h3::CommanderGuid(bot->GetGUID()) == expectedCommander))
+            return Refuse("not-bound", playerLed
+                ? NameOf(bot) + " is not in the run's commanded party."
+                : NameOf(bot) + " is not bound to the lead bot as its commander (`.tb master`).");
+    }
     if (isBuy || isQuest)
     {
         // Only the run's own quest row may be served: the vendor, item and NPC the order names are the row's, so a stray
@@ -1532,6 +1545,7 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
         target.go && target.go->GetGoType() == GAMEOBJECT_TYPE_GOOBER && !lootLike);
     task.count = order.count;
     task.gossip = order.gossip;
+    task.order = order.sourceOrder;
     task.startedMs = nowMs;
     rt.byBot[task.bot] = task;
     rt.state.carrier = task.bot;
@@ -1633,6 +1647,7 @@ bool RestoreLootMethod(RunRec& rec, uint32 nowMs)
         rec.run.lootFfa = DungeonRun::LootFfa::Idle;
         rec.run.lootRestore = -1;
         rec.run.lootRestoreThreshold = 0;
+        rec.run.lootRestoreGroup = 0;
         rec.run.lootRestoreTries = 0;
         rec.lootRestoreRefusedLogMs = 0;
     };
@@ -1649,11 +1664,14 @@ bool RestoreLootMethod(RunRec& rec, uint32 nowMs)
         commander = nullptr;
     Player* holder = leader ? leader : commander;
     Group* group = holder ? holder->GetGroup() : nullptr;
-    if (!group)
+    LootRestoreCheck const check = JudgeLootRestore(rec.run.lootRestoreGroup,
+        group ? GuidKeyCompat(group->GetGUID()) : 0u,
+        group ? int(group->GetLootMethod()) : -1);
+    if (check == LootRestoreCheck::WaitNoGroup)
         return false;
-    if (!LootRestoreStillFfa(int(group->GetLootMethod())))
+    if (check == LootRestoreCheck::ClearDrop)
     {
-        // The group's method changed since the detour (a player's choice, or one already put back): never overwrite it.
+        // Different group (never overwrite another party's settings) or method changed since the detour: drop saved state.
         clearSaved();
         return false;
     }
@@ -1747,6 +1765,55 @@ void Cancel(ObjectGuid leader)
     }
     found->second.byBot.clear();
     found->second.state = TaskState();
+}
+
+bool CancelMatching(ObjectGuid leader, std::string const& botName, std::string const& sourceOrder)
+{
+    auto found = Table().find(leader);
+    if (found == Table().end())
+        return false;
+    RunTasks& rt = found->second;
+    for (auto it = rt.byBot.begin(); it != rt.byBot.end(); ++it)
+    {
+        Task const& task = it->second;
+        if (!MatchesTaskCancel(task.botName, task.order, botName, sourceOrder))
+            continue;
+        RC::LootOrders().Forget(GuidKeyCompat(task.bot));
+        Player* bot = ObjectAccessor::FindPlayer(task.bot);
+        if (task.rec.lootLike && bot && bot->IsInWorld() && bot->GetLootByWorldObjectGUID(task.target))
+            LootReleaseCompat(bot, task.target);
+        if (task.walkSeq != 0 && h3::LastOrder(task.bot).seq == task.walkSeq)
+        {
+            if (bot)
+            {
+                h3::ReleasePlaceStay(bot, task.walkSeq, task.walkX, task.walkY, task.walkZ, task.walkMap);
+                if (PlayerbotAI* ai = AiOf(bot))
+                {
+                    ai->DropQueuedMovementOrders();
+                    if (!ai->IsJumping())
+                        ai->StopMoving();
+                }
+            }
+            h3::CancelRunOrders(task.bot);
+        }
+        if (rt.state.carrier == task.bot && rt.state.order == task.order)
+            rt.state = TaskState();
+        BotTaskState& bts = rt.lastByBot[task.bot];
+        bts.bot = task.bot;
+        bts.botName = task.botName;
+        bts.busy = false;
+        bts.reply = 2;
+        bts.verb = VerbName(task.verb);
+        bts.entry = task.entry;
+        bts.text = "cancelled: retired by policy";
+        ++TotalsRw().cancelled;
+        if (RunRec* rec = Find(leader))
+            NoteTaskEvent(*rec, GameTime::GetGameTimeMS(), task.rec.lootLike ? "loot" : VerbName(task.verb),
+                int32(task.entry), "cancelled: retired by policy");
+        rt.byBot.erase(it);
+        return true;
+    }
+    return false;
 }
 
 void Forget(ObjectGuid leader)

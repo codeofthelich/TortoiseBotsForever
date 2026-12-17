@@ -17,9 +17,9 @@ TBF build reads the config member: `forever/src/**`, the files of `forever/SLICE
 
 | status | keys | meaning |
 |---|---|---|
-| read | 60 | the run glue (`ReadConfig` in `TbRunFacts.cpp`, `TickRun` in `TbRun.cpp`, the item-need glue in `TbRunGiveItems.cpp`, the pull hold in `TbOrders.cpp`) and the bot-side files that are compiled (threat, taunt, charm yield, aura targets, ...); where only the bot side reads a key the run-glue half is not ported, and the table says so |
+| read | 59 | the run glue (`ReadConfig` in `TbRunFacts.cpp`, `TickRun` in `TbRun.cpp`, the item-need glue in `TbRunGiveItems.cpp`, the pull hold in `TbOrders.cpp`) and the bot-side files that are compiled (threat, taunt, charm yield, aura targets, ...); where only the bot side reads a key the run-glue half is not ported, and the table says so |
 | ported-now | 3 | `DungeonRunPlayerLed`, `DungeonRunPlayerLedPullYd`, `DungeonRunPlayerLedAwayMinutes`: read by Part 2 |
-| ported-other | 0 | (none) |
+| ported-other | 1 | `DungeonRunLootFfa`: the detour is never needed on ForeverCore, a run starts and goes on only on group loot or need-before-greed (`StartRun` refuses `loot-method`, `TickRun` pauses on it every tick) |
 | hard-coded | 7 | raid keys (the run refuses a raid group, `StartRun` `group-raid`), `RezHold` = 1, `DryWalk` = 0, `FactJudgeCharmedLead` = 1 |
 | not read | 39 | no TBF source reads them; the template line has no effect and says so |
 
@@ -47,7 +47,7 @@ The owner's list: tank post, pull gate, seek, stand, loot rules, boss spread, ca
   line-of-sight queries; for example `ReadStandPullHold` 11115, the clearance read 10640, the ahead estimate 11265) whose result only a live run can tune. Porting
   them blind would put 14 switches in the template that look live and were never walked. They are the follow-up (one key family per PR, each with a live check),
   listed in the table with their TB reader line.
-* **Loot rules**: `DungeonRunLootFfa` is read by the run glue (`TbRunFacts.cpp:629`) and switches a refused loot step to free-for-all for the carrier when enabled; the default stays 0.
+* **Loot rules**: covered, see `ported-other` above.
 
 ## Part 2: the player-led run (opt-in)
 

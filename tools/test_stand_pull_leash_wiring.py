@@ -130,7 +130,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # ... and the release is not the give-up alone: the stand hold's routine release suspends the members too (tankReleased is
         # false there), so StandLeashFor tells which suspension it is (the roam and a sight pull free every member).
         bridge_for = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(", "\n}\n")
-        self.assertIn("l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);", bridge_for)
+        self.assertIn("l.suspendedByRelease = l.membersSuspended && (routineRelease || fightBackSplit || r.standLeashReleased);", bridge_for)
         self.assertIn("bool const routineRelease = holdReleased && !r.standHoldEmergency;", bridge_for)
         # the read is the support walk's own list and asks every unit but the target itself
         self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
@@ -1019,7 +1019,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Maraudon orange step 286: members keep the stand-edge leash when the tank hold is lifted by an emergency.
         leash = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;", leash)
-        self.assertIn("routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
+        self.assertIn("routineRelease || fightBackSplit || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency)", leash)
+        self.assertIn("LosPullKeepsHold(r);", leash)
+        # dmn-full2b: only a fight-back row past the roam edge is split off the leash by an emergency release
+        self.assertIn("bool const fightBackSplit = tankFreedByEmergency && r.standLeashRoamMs > 0 && leashRow &&", leash)
         self.assertIn("bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;", leash)
         tick = body(RUN_POLICY, "inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)")
         self.assertIn("!(r.standHoldReleased && r.standHoldEmergency && r.standHoldStep == r.standLeashStep)", tick)

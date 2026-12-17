@@ -504,10 +504,15 @@ int main()
         { FightTetherRunFacts f = base; f.memberInCombat = false; f.leadAlive = false; f.leadInCombat = true; CHECK(!FightTetherRunApplies(f)); }
         // The lead dead and the member in combat: the fight is the member's.
         { FightTetherRunFacts f = base; f.leadAlive = false; f.leadInCombat = true; CHECK(FightTetherRunApplies(f)); }
-        // The anchor: the stand while the leash holds it, never once the tank's hold on it was released.
+        // The anchor: the stand while the leash holds it, never once the tank's hold on it was released or a fight-back emergency split
+        // moves the party past the roam edge.
         CHECK(FightTetherAnchorIsStand(true, false));
+        CHECK(FightTetherAnchorIsStand(true, false, false));
+        CHECK(!FightTetherAnchorIsStand(true, false, true));
         CHECK(!FightTetherAnchorIsStand(true, true));
+        CHECK(!FightTetherAnchorIsStand(true, true, true));
         CHECK(!FightTetherAnchorIsStand(false, false));
+        CHECK(!FightTetherAnchorIsStand(false, false, true));
         CHECK(!FightTetherAnchorIsStand(false, true));
         // The fight-back stand pull holds the healer to the anchor only while the leash is armed and not suspended, the tank's
         // hold on the leash's step is live and the tank stands on the stand's side of the fight point.

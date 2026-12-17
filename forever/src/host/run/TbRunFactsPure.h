@@ -230,8 +230,8 @@ struct Config
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
 // run on facts it never gets): the firing stand, the pull-aggro estimate, totem focus, the aura-gated skip, the respawn nest, the straggler
-// pull, the rez hold, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return, the revive stand-still
-// hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
+// pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
+// the revive stand-still hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
 inline void ApplyConfig(Facts& f, Config const& c)
 {
     f.fightForward = c.fightForward;
@@ -247,7 +247,6 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
     f.losPull = c.losPull;
-    f.lootFfaOn = c.lootFfa;
     f.packClearMarginYd = c.packClearMarginYd;
     f.packClearRepulls = c.packClearRepulls;
     f.linkedDeath = c.linkedDeath;
@@ -290,6 +289,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.dryWalk = false;
     f.teleportReturnYd = 0.0f;
     f.reviveHoldYd = 0.0f;
+    f.lootFfaOn = false;
     f.rezHold = false;
     f.botKeysForPlayers = false;
 }
@@ -1979,6 +1979,7 @@ struct EngagedObs
     std::uint32_t entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float distLead = 0.0f;
+    bool hostile = true;
     bool attackable = true;
     bool evading = false;
     bool cannotReach = false;       // Creature::CanNotReachTarget() (UnitFact::cannotReach)
@@ -2013,6 +2014,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.x = e.x;
     u.y = e.y;
     u.z = e.z;
+    u.hostile = e.hostile;
     u.engaged = true;
     u.attackable = e.attackable;
     u.evading = e.evading;
@@ -2326,13 +2328,25 @@ inline bool ReadTaskFacts(Facts& f, DungeonRun::Run const& run, ai::PlanStep con
                 f.partyHasItem = true;
                 f.itemHolder = b.fact.name;
             }
-        // After a refusal, from the remembered corpse: whose round-robin turn it is and whether the item is still on it.
+        // After a refusal, from the refused corpse (remembered boss corpse, ordered candidate, or transferred step
+        // corpse): whose round-robin turn it is and whether any party view still holds the item.
         auto const corpse = run.corpses.find(step.entry);
-        if (!run.lootRefusal.empty() && corpse != run.corpses.end() && corpse->second.guid)
+        std::uint64_t const corpseGuid = corpse != run.corpses.end() ? corpse->second.guid
+            : run.lootOrderCorpseGuid ? run.lootOrderCorpseGuid
+            : (run.lootStepCorpse.step == run.step && run.lootStepCorpse.entry == step.entry ? run.lootStepCorpse.guid : 0);
+        if (!run.lootRefusal.empty() && corpseGuid)
         {
             f.corpseChecked = v.corpse.checked;
             f.corpseHasItem = v.corpse.hasItem;
             f.lootTurn = v.corpse.turn;
+            if (f.lootCandsRead)
+                for (LootCandFact const& c : f.lootCands)
+                    if (c.guid == corpseGuid)
+                    {
+                        f.corpseChecked = true;
+                        f.corpseHasItem = f.corpseHasItem || (c.lootable && c.hasItem);
+                        break;
+                    }
         }
     }
     return false;
@@ -2355,15 +2369,27 @@ inline void ReadLootAheadFacts(Facts& f, DungeonRun::Run const& run, std::string
         }
     if (!run.lootAhead.ordered)
         return;
-    bool const sameOrder = run.lootAhead.order.empty() || v.taskOrder.empty() || v.taskOrder == run.lootAhead.order;
-    if (!sameOrder)
-        return;
+    BagObs const* carrier = nullptr;
     for (BagObs const& b : v.bags)
-        if (b.fact.name == carrierName && v.taskCarrierKey && v.taskCarrierKey == b.fact.guid)
-        {
-            f.lootAheadReply = v.reply;
-            f.lootAheadText = v.replyText;
-        }
+        if (b.fact.name == carrierName)
+            carrier = &b;
+    bool const sameOrder = run.lootAhead.order.empty() || v.taskOrder.empty() || v.taskOrder == run.lootAhead.order;
+    if (carrier && sameOrder && v.taskCarrierKey && v.taskCarrierKey == carrier->fact.guid)
+    {
+        f.lootAheadReply = v.reply;
+        f.lootAheadText = v.replyText;
+    }
+    if (!carrier || !carrier->fact.away.empty())
+    {
+        f.lootAheadLost = true;
+        return;
+    }
+    if (f.lootAheadReply != 0)
+        return;
+    bool const orderMatches = run.lootAhead.order.empty() || v.taskOrder == run.lootAhead.order;
+    bool const carrierBusy = std::find(v.busyKeys.begin(), v.busyKeys.end(), carrier->fact.guid) != v.busyKeys.end();
+    if (!v.taskCarrierKey || v.taskCarrierKey != carrier->fact.guid || !orderMatches || !carrierBusy)
+        f.lootAheadLost = true;
 }
 
 // A gossip step's carrier and answer (WC: the Disciple of Naralex). The policy talks with the bot it reads in `carrier`; the lead bot unless an
@@ -3047,6 +3073,8 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                     f.lootCandsRead = true;
                     f.lootCands = cands;
                 }
+                else if (!f.lootCandsRead && w.LootObjectAtPoint(*step))
+                    f.lootObjectAtPoint = true;
             }
             TaskView view;
             if (!w.TaskBags(*step, view))

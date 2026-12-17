@@ -2764,8 +2764,8 @@ void LootCorpseChecks(std::vector<std::string>& failures)
         lead.mapId = plan.map;
         DungeonRun::MoveProbeCache probe;
         fx::ReadStepFacts(f, r, lead, probe, w);
-        if (f.lootCandsRead || !f.lootCands.empty())
-            failures.push_back("a chest of the row's entry at its point: the corpse list must stay unread (the host takes the object first)");
+        if (f.lootCandsRead || !f.lootCands.empty() || !f.lootObjectAtPoint)
+            failures.push_back("a chest of the row's entry at its point: lootObjectAtPoint must be set and the corpse list must stay unread (the host takes the object first)");
     }
     Facts const unknown = read(false, false, false);
     if (unknown.lootCandsRead || !unknown.lootCands.empty())
@@ -2908,31 +2908,28 @@ int main(int argc, char** argv)
             std::printf(" %s", n.c_str() + 11);
     std::printf("\n");
 
-    // ---- the forcing: a conf that switches unported features on must not reach the facts; the wired lootFfa knob does ----
+    // ---- the forcing: a conf that switches unported features on must not reach the facts ----
     {
         Facts f;
         fx::Config cfg;
         fx::ApplyConfig(f, cfg);
         f.standPullPreCc = true; f.totemFocus = true; f.auraGatedTargets = true; f.packFocusSparesTacticUnits = true;
-        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.rezHold = true;
+        f.dryWalk = true; f.teleportReturnYd = 120.0f; f.reviveHoldYd = 100.0f; f.lootFfaOn = true; f.rezHold = true;
         f.botKeysForPlayers = true;
         fx::ApplyConfig(f, cfg);
         if (f.standPullPreCc || f.totemFocus || f.auraGatedTargets || f.packFocusSparesTacticUnits || f.dryWalk ||
-            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.rezHold || f.botKeysForPlayers)
+            f.teleportReturnYd != 0.0f || f.reviveHoldYd != 0.0f || f.lootFfaOn || f.rezHold || f.botKeysForPlayers)
             fail("ApplyConfig left a forced-off feature on");
         else
             std::printf("ApplyConfig forces the unported features off: ok\n");
-        // AiPlayerbot.DungeonRunLootFfa is read into f.lootFfaOn, default off (the shipped config sets 0).
-        if (f.lootFfaOn)
-            fail("ApplyConfig turned the loot free-for-all detour on by default");
         fx::Config ffa;
         ffa.lootFfa = true;
         Facts on;
         fx::ApplyConfig(on, ffa);
-        if (!on.lootFfaOn)
-            fail("ApplyConfig did not copy the loot free-for-all knob");
+        if (on.lootFfaOn)
+            fail("ApplyConfig enabled the loot free-for-all detour on ForeverCore");
         else
-            std::printf("ApplyConfig copies AiPlayerbot.DungeonRunLootFfa: ok\n");
+            std::printf("ApplyConfig forces AiPlayerbot.DungeonRunLootFfa off: ok\n");
     }
     // ---- the loot-ahead read (Run::LootAhead): the later loot row's bags and the loot-ahead task answer ----
     {
@@ -2979,6 +2976,60 @@ int main(int argc, char** argv)
             fail("the loot-ahead answer was read as the current step's answer");
         else
             std::printf("loot-ahead answer is kept out of the current step's taskReply: ok\n");
+        // Cancelled host task (taskCarrierKey 0) or departed carrier sets lootAheadLost.
+        Facts cancelled;
+        fx::TaskView tvCancel = v;
+        tvCancel.reply = 0;
+        tvCancel.taskCarrierKey = 0;
+        tvCancel.taskOrder.clear();
+        fx::ReadLootAheadFacts(cancelled, run, "Tanky", tvCancel);
+        if (!cancelled.lootAheadLost)
+            fail("cancelled loot-ahead host task did not set lootAheadLost");
+        Facts departed;
+        fx::TaskView tvAway = v;
+        tvAway.reply = 0;
+        tvAway.bags.clear();
+        fx::ReadLootAheadFacts(departed, run, "Tanky", tvAway);
+        if (!departed.lootAheadLost)
+            fail("departed loot-ahead carrier did not set lootAheadLost");
+        std::printf("loot-ahead lost order on cancel and carrier departure: ok\n");
+
+        // After a refusal on an ordered candidate corpse, ReadTaskFacts checks the ordered GUID (and party-wide
+        // candidate facts) rather than an empty transferred lootStepCorpse.
+        DungeonRun::Run ref;
+        ref.step = 0;
+        ref.lootRefusal = "loot failed: nothing this bot may loot";
+        ref.lootOrderCorpseGuid = 777;
+        ref.lootStepCorpse = DungeonRun::LootStepCorpse{0, 9956, 888, 0.0f, 0.0f, 0.0f};
+        Facts rf;
+        rf.lootCandsRead = true;
+        DungeonRun::LootCandFact orderedCand;
+        orderedCand.guid = 777;
+        orderedCand.lootable = true;
+        orderedCand.hasItem = true;
+        DungeonRun::LootCandFact emptyTransferred;
+        emptyTransferred.guid = 888;
+        emptyTransferred.lootable = false;
+        emptyTransferred.hasItem = false;
+        rf.lootCands = {orderedCand, emptyTransferred};
+        fx::TaskView rtv;
+        fx::BagObs b1, b2;
+        b1.fact.name = "Tanky"; b1.fact.guid = 1;
+        b2.fact.name = "Healy"; b2.fact.guid = 2;
+        rtv.bags = {b1, b2};
+        rtv.corpse.checked = true;
+        rtv.corpse.hasItem = true;
+        rtv.corpse.turn = "Healy";
+        fx::ReadTaskFacts(rf, ref, lootStep, "Tanky", rtv);
+        if (!rf.corpseChecked || !rf.corpseHasItem || rf.lootTurn != "Healy")
+            fail("ReadTaskFacts did not check the refused ordered corpse and its turn");
+        // Verify Differs handles serializable lootAheadPackRows.
+        Facts packFacts;
+        packFacts.lootAheadPackRowsRead = true;
+        DungeonRun::LootAheadPackUnit packUnit;
+        packUnit.leg = 8; packUnit.seq = 39; packUnit.entry = 8901; packUnit.alive = true;
+        packFacts.lootAheadPackRows.push_back(packUnit);
+        NoteChanged(packFacts);
     }
     // ---- handles ----
     {

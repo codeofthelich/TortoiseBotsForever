@@ -6,7 +6,7 @@
 namespace TortoiseBots {
 namespace DungeonRun {
 
-void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f);
+void NoteFightShapeFacts(Run::FightShape& shape, const Facts& f, const Run* r = nullptr);
 
 std::string FightShapeText(const Run::FightShape& shape);
 
@@ -26,6 +26,8 @@ RescueSpotVerdict RescueSpotJudge(bool floorFound, float floorZ, float z, bool w
 std::string MoveOrder(float x, float y, float z, bool direct);
 
 void EnterPhase(Run& r, Phase p);
+
+void ForgetLootAhead(Run& r);
 
 void Pause(Run& r, const std::string& why);
 
@@ -195,6 +197,16 @@ bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
 
 bool StandFightBackRetreatWalk(const Run& r, float x, float y, float z);
 
+std::uint32_t StandFightBackRetreatToken(const Run& r);
+
+bool StandFightBackRetreatLive(const Run& r, std::size_t step, std::uint32_t token);
+
+std::uint32_t StandReturnMoveToken(const Run& r);
+
+bool StandReturnMoveLive(const Run& r, std::uint32_t token);
+
+bool IsStandReturnOrder(const Run& r, const std::string& order);
+
 ai::StandPullLeash StandLeashFor(const Run& r);
 
 bool StandLeashFightBack(const Run& r);
@@ -310,6 +322,8 @@ CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRa
 void RetireOrder(Run& r);
 
 std::string LootRestoreOrder(const Run& r);
+
+bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs);
 
 std::size_t EventStartStep(const Run& r);
 

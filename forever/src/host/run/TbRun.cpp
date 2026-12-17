@@ -2395,6 +2395,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
             {
                 // The picker's own cursor: the pack is done (not cleared), the player walks on to the next one.
                 rec.pl.done.insert(skipped);
+                rec.run.playerLedDone.insert(skipped);
                 rec.pl.picked = PlayerLed::kNone;
                 rec.run.note = "step " + std::to_string(skipped + 1) + " skipped, not cleared: no member of it matched a spawn of this map";
             }
@@ -2442,8 +2443,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // S9 (C9): group loot or need-before-greed is the run's rule for every tick, not only at the start. A method changed under a running run would let a
     // chest or a corpse pay out under rules the policy does not know (rolls it cannot vote, items to chance). The pending loot task dies before its act,
     // and the run pauses; the resume checks the method again, so group loot or need-before-greed has to be back first.
-    bool const lootFfaDetour = facts.lootFfaOn && run.lootFfaLive && facts.lootMethod == TortoiseBots::RemoteCommander::kLootFfa;
-    if (std::string methodWhy; !lootFfaDetour && !tasks::RunLootMethodOk(facts.lootMethod, methodWhy))
+    if (std::string methodWhy; !tasks::RunLootMethodOk(facts.lootMethod, methodWhy))
     {
         tasks::Cancel(rec.leader);
         DungeonRun::Pause(run, methodWhy + ": the run waits for group loot or need-before-greed (set it, then .tb run resume)");
@@ -2652,6 +2652,13 @@ void TickRun(RunRec& rec, uint32 nowMs)
     {
         DropFocusMark(rec, run.focusIconClear);
         run.focusIconClear = 0;
+    }
+    if (!run.lootAhead.cancelOrder.empty())
+    {
+        if (!run.lootAhead.cancelBot.empty())
+            tasks::CancelMatching(rec.leader, run.lootAhead.cancelBot, run.lootAhead.cancelOrder);
+        run.lootAhead.cancelBot.clear();
+        run.lootAhead.cancelOrder.clear();
     }
 
     // The sight pull's move, checked once more as it goes out: a patrol that came within the ring, or a path that no longer ends on the point,
@@ -3810,6 +3817,7 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     rec->commanderName = commander->GetName();
     rec->pl.on = true;
     rec->pl.tank = name;
+    rec->run.playerLed = true;
     PlayerLedConfigure(rec->pl);
     rec->roleChanges = std::move(changes);
     ClearStartBags(*rec, nowMs, bots, bagPicks, needs.items);
@@ -4402,8 +4410,9 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
         out.on = true;
         out.limitYd = limit;
         // The stand is the anchor while the leash holds the stand's fight: not once the tank's hold on it was released (no unit came to the
-        // stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run (the roam grace, 15 s) keeps it.
-        ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased), leash.x, leash.y, leash.z,
+        // stand: the tank goes to the pack and the ranged members follow it) or a fight-back emergency split lets members follow the tank
+        // past the roam edge. The tank's own pullback run (the roam grace, 15 s) keeps it.
+        ai::FightTetherAnchor(out, ai::FightTetherAnchorIsStand(leash.on, leash.tankReleased, leash.fightBackSplit), leash.x, leash.y, leash.z,
             facts.leadAlive, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
         out.healerToAnchor = ai::FightTetherHealerToAnchor(leash.on, leash.membersSuspended, leash.tankReleased,
             DungeonRun::StandLeashFightBack(rec->run), rec->run.standHoldReleased,

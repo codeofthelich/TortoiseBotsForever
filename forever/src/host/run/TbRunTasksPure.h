@@ -327,6 +327,25 @@ inline bool LootRestoreStillFfa(int coreMethod)
     return PolicyLootMethod(static_cast<uint32_t>(coreMethod)) == RC::kLootFfa;
 }
 
+// Saved detour state belongs strictly to `savedGroup`: if the holder currently has no group, wait; if the group
+// changed (including stale-record retries in a different FFA party) or is no longer FFA, drop it without touching
+// the current party's settings.
+enum class LootRestoreCheck : std::uint8_t
+{
+    WaitNoGroup = 0,
+    ClearDrop,
+    Restore,
+};
+
+inline LootRestoreCheck JudgeLootRestore(std::uint64_t savedGroup, std::uint64_t currentGroup, int coreMethod)
+{
+    if (!currentGroup)
+        return LootRestoreCheck::WaitNoGroup;
+    if (!savedGroup || currentGroup != savedGroup || !LootRestoreStillFfa(coreMethod))
+        return LootRestoreCheck::ClearDrop;
+    return LootRestoreCheck::Restore;
+}
+
 // A refused restore is retried on paused ticks; its log line is throttled to the first refusal and then one per interval.
 constexpr uint32_t kLootRestoreRefusedLogMs = 30000;
 inline bool LootRestoreLogDue(uint32_t nowMs, uint32_t lastMs)
@@ -800,6 +819,23 @@ inline std::string GossipNpcWhereText(std::string const& name, uint32_t entry, b
         return std::string(" Instance script: ") + where + ".";
     std::string const respawn = respawnInS > 0 ? " and respawns in " + std::to_string(respawnInS) + " s (spawn timer)." : " (no respawn timer).";
     return std::string(" A dead one: ") + where + respawn;
+}
+
+// Ownership check shared by BeginTask and Look for run tasks: a bot-led run binds followers to the lead bot,
+// whereas a player-led run leaves every bot commanded by the human and keeps accepted followers in `bound`.
+inline bool RunTaskBotOwned(bool playerLed, bool isLead, bool inAcceptedRoster, bool commanderMatches)
+{
+    if (!playerLed)
+        return isLead || commanderMatches;
+    return commanderMatches && (isLead || inAcceptedRoster);
+}
+
+// Pure match for retiring a single in-flight run task (such as an abandoned loot-ahead order) without
+// cancelling unrelated bot tasks.
+inline bool MatchesTaskCancel(std::string const& taskBotName, std::string const& taskOrder,
+    std::string const& wantBotName, std::string const& wantOrder)
+{
+    return !wantBotName.empty() && !wantOrder.empty() && taskBotName == wantBotName && taskOrder == wantOrder;
 }
 
 // ---- the answers ----

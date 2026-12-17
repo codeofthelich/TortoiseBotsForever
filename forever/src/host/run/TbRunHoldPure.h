@@ -112,6 +112,29 @@ inline HoldFate RunHoldFate(bool found, std::uint32_t holdRunId, std::uint32_t r
     return HoldFate::PutBack;
 }
 
+inline bool RunHoldRetreatExcluded(bool keepCombatStay, std::uint32_t retreatGen)
+{
+    return keepCombatStay || retreatGen != 0;
+}
+
+enum class RetreatHoldFate : std::uint8_t
+{
+    Ignore,
+    DropRecord,
+    ReleaseNow,
+    DeferToCombatEnd,
+};
+
+inline RetreatHoldFate SuperviseRetreatHold(bool hasHold, bool lifted, bool isRetreat, bool retreatLive,
+    bool runHoldActive, bool runLive, bool inCombat)
+{
+    if (!hasHold || lifted || !isRetreat || retreatLive)
+        return RetreatHoldFate::Ignore;
+    if (!runHoldActive)
+        return RetreatHoldFate::DropRecord;
+    return RunHoldRestoresDefault(runLive, inCombat) ? RetreatHoldFate::ReleaseNow : RetreatHoldFate::DeferToCombatEnd;
+}
+
 inline char const* HoldFateNote(HoldFate fate)
 {
     switch (fate)

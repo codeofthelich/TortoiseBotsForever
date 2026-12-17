@@ -208,11 +208,12 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertLess(i, run.index('if (o.verb == "follow")'))            # before any state change
         # The queue asks the same before its own side effects: a discarded move cancels no pending interrupt.
         self.assertIn("bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);", ORDERS)
-        self.assertIn("uint32 const droppedInterrupt = staleSightMove || staleHoldWalk ? 0", ORDERS)
+        # (#1248 fight-back: a stale retreat or blocked firing-stand return is a benign discard too, with the same rules as the sight move)
+        self.assertIn("uint32 const droppedInterrupt = staleSightMove || staleHoldWalk || staleRetreat || staleStandReturn ? 0", ORDERS)
         # ... before its expiry and errand clears too: a discard is never a failure the run would pause over.
-        self.assertIn("bool const expired = !staleSightMove && !staleHoldWalk && now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
-        self.assertIn('std::string result = staleSightMove ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" '
-                      ': Run(bot, ai, order);', ORDERS)
+        self.assertIn("bool const expired = !staleSightMove && !staleHoldWalk && !staleRetreat && !staleStandReturn &&", ORDERS)
+        self.assertIn("now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
+        self.assertIn('std::string result = staleSightMove || staleRetreat || staleStandReturn ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" ', ORDERS)
         # Every queued order of the sight move carries it: the tank's come and each follower's follow (a straggler's hold is applied directly, not queued).
         self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
     def test_a_late_settlement_of_the_sight_move_is_no_pause(self):

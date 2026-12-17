@@ -39,7 +39,7 @@ class TheFightIsLetGoForTheHostGates(unittest.TestCase):
     def test_a_run_task_does_not_refuse_or_stop_on_it(self):
         tasks = text("host/run/TbRunTasks.cpp")
         order = block(tasks, "RunRec* const runRec = ownerKind == OwnerKind::Run ? Find(owner) : nullptr;",
-                      "if (ownerKind == OwnerKind::Run && bot != lead")
+                      "if (ownerKind == OwnerKind::Run)")
         self.assertIn("DungeonRun::CombatLetGo(runRec->run)", order)
         self.assertIn("bot->IsInCombat() && !combatLetGo", order)
         look = block(tasks, "RunRec* const runRec = task.ownerKind == OwnerKind::Run ? Find(owner) : nullptr;",
