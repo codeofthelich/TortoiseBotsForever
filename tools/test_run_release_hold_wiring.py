@@ -67,6 +67,19 @@ class RunReleaseHoldWiringTest(unittest.TestCase):
         pm = body(SEAM, "inline AutoRelease PlayerMasterInstanceRelease(", "\n}\n")
         self.assertIn("return livingRezzerOnMap ? AutoRelease::Wait : AutoRelease::Release;", pm)
 
+    def test_fresh_instance_falls_back_to_the_map_entrance_trigger(self):
+        # #1272: a fresh instance has no entrance (only a saved lock restores one) and the host sets one only for a commanded
+        # crew; a player-led party releases at the map's own entrance trigger, for that release only.
+        fb = body(ACTION, "uint32 FallbackEntrance() const", "\n        }\n")
+        self.assertIn("sObjectMgr->GetMapEntranceTrigger(map->GetId())", fb)
+        self.assertIn("sObjectMgr->GetWorldSafeLoc(first->ID)", fb)
+        known = body(ACTION, "bool InstanceEntranceKnown() const", "\n        }\n")
+        self.assertIn("|| FallbackEntrance() != 0", known)
+        repop = body(ACTION, "bool RepopRequest()", "\n        }\n")
+        self.assertIn("if (!door)\n                door = FallbackEntrance();", repop)
+        self.assertIn("script->SetTemporaryEntranceLocation(door);", repop)
+        self.assertIn("script->SetTemporaryEntranceLocation(0);", repop)
+
 
 if __name__ == "__main__":
     unittest.main()
