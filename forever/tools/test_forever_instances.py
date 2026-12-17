@@ -127,6 +127,15 @@ class FixtureTable(unittest.TestCase):
 
     def test_game_object_entry(self):
         self.assertEqual(row(self.rows, 2998)["entry"], "object")
+        # A game-object script is an entrance only to its verified destination (ValidObjectEntry: object 656283 into map 2959).
+        self.assertEqual(row(self.rows, 2998)["enter_cmd"], "no")
+        self.assertEqual(row(self.rows, 2998)["verdict"], "no")
+
+    def test_object_entry_only_to_verified_destination(self):
+        self.assertTrue(fi.entry_supported("object", 2959))
+        self.assertFalse(fi.entry_supported("object", 2998))
+        self.assertTrue(fi.entry_supported("server-at", 2998))
+        self.assertTrue(fi.entry_supported("client-at", 2998))
 
     def test_sql_header_flags_become_the_note(self):
         self.assertEqual(row(self.rows, 2999)["note"], "INFERRED, No sniff")

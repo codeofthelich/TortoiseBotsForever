@@ -24,6 +24,7 @@
 #include "Creature.h"
 #include "CreatureData.h"
 #include "DB2Stores.h"
+#include "GameObject.h"
 #include "GameTime.h"
 #include "Group.h"
 #include "InstanceLockMgr.h"
@@ -425,13 +426,14 @@ bool HandleEnter(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     Words const args = Split(tail);
     if (!RequireBuilt(handler, args, "enter"))
         return false;
-    auto const isOption = [](std::string const& word) { std::string const w = Lower(word); return w == "trigger" || w == "map" || w == "direct"; };
+    auto const isOption = [](std::string const& word) { std::string const w = Lower(word); return w == "trigger" || w == "map" || w == "object" || w == "key" || w == "direct"; };
     bool const leaderFollows = args.w.size() >= 2 && Lower(args.w[0]) == "party" && !isOption(args.w[1]);
     size_t pos = 0;
     Address who = ResolveAddress(args, pos, SenderPlayer(handler), leaderFollows);
     if (!who.ok())
         return Fail(handler, args, "enter", who.code, who.detail);
 
+    uint32 objectId = 0, keyId = 0;
     uint32 triggerId = 0, mapId = 0;
     bool direct = false, haveTrigger = false, haveMap = false;
     WorldSafeLocsEntry const* serverAt = nullptr;
@@ -441,6 +443,12 @@ bool HandleEnter(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         std::string const option = Lower(args.w[pos++]);
         if (option == "direct")
             direct = true;
+        else if (option == "object" || option == "key")
+        {
+            uint32& id = option == "object" ? objectId : keyId;
+            if (id || pos >= args.w.size() || !ParseU32(args.w[pos++], id) || !id)
+                return Fail(handler, args, "enter", "bad-id", option + " needs one positive entry");
+        }
         else if (option == "trigger" || option == "map")
         {
             uint32 value = 0;
@@ -471,6 +479,43 @@ bool HandleEnter(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             leaderBot = candidate;
     }
     Player* anchor = leaderBot ? leaderBot : who.bots.front();
+
+    if (objectId || keyId)
+    {
+        if (!enterpure::ValidObjectEntry(objectId, mapId, haveTrigger, direct))
+            return Fail(handler, args, "enter", "bad-argument", "use map 2959 object 656283 [key 277507] without trigger or direct");
+        std::vector<Player*> order = who.bots;
+        if (!enterpure::OrderObjectEntry(order, leaderBot, keyId, [](Player* p) { return p->HasItemCount(enterpure::kSewerKey); }))
+            return Fail(handler, args, "enter", "no-key", "the grate requires Sewer Key 277507 on an addressed bot");
+        GameObject* object = anchor->FindNearestGameObject(objectId, 15.0f);
+        if (!object || !object->isSpawned())
+            return Fail(handler, args, "enter", "no-object", "no matching entrance object near the leader");
+        if (!object->GetScriptId() || (object->GetGoType() != GAMEOBJECT_TYPE_DOOR &&
+            object->GetGoType() != GAMEOBJECT_TYPE_GOOBER && object->GetGoType() != GAMEOBJECT_TYPE_SPELLCASTER))
+            return Fail(handler, args, "enter", "invalid-target", "expected a scripted door, goober or spell portal");
+        ObjectGuid const guid = object->GetGUID();
+        for (Player* member : order)
+            if (member->GetGameObjectIfCanInteractWith(guid) != object)
+                return Fail(handler, args, "enter", "not-in-range", member->GetName() + " must gather at the entrance first");
+
+        BotMgr::EntryStart const result = BotMgr::Instance().StartObjectEntries(order, guid, mapId);
+        if (!result.code.empty())
+            return Fail(handler, args, "enter", result.code, result.text);
+
+        Reply reply(handler, args, "enter");
+        reply.Begin();
+        for (Player* member : order)
+        {
+            Rec rec("enter");
+            rec.S("bot", member->GetName()).N("object", objectId).N("map", mapId).S("via", "object").S("status", "started");
+            reply.Line(rec);
+        }
+        Rec end("enter");
+        end.N("object", objectId).N("map", mapId).S("via", "object").P("target", LabelParts(who.label))
+            .N("bots", order.size()).N("started", order.size()).N("refused", 0);
+        reply.End(end);
+        return true;
+    }
 
     if (haveMap)
     {

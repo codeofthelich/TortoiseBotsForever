@@ -50,6 +50,7 @@ struct OrderSpec
     float launchX = 0, launchY = 0, launchZ = 0;
     bool placeMaintenance = false; // automatic walk-back or release, not a new player command
     bool fromRun = false;
+    bool precisePoint = false; // come: the item circle is smaller than the stay arrival range
     bool disengage = false;     // come: a fall back. Stops the swing, the cast and the pet's attack, and holds the bot passive on the way.
     bool placed = false;        // come: a placement's own order (`.tb cmd place`). Only this one keeps the combat-time behaviour: no Reset mid-fight and no `stay` in the combat state.
     bool keepCombatStay = false; // come: keep `stay` in the combat state too (a combat-time walk that still needs the stay trigger, e.g. the fight-back member retreat)

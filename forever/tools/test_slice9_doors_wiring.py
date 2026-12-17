@@ -39,6 +39,16 @@ def func(text, signature):
 
 
 class TaskModule(unittest.TestCase):
+    def test_item_point_rechecks_the_live_proof_on_each_act(self):
+        act = TASKS[TASKS.index("case Do::BeginAct:"):TASKS.index("if (result.how == ActStart::Done)")]
+        self.assertIn("ReadItemPointProof(lead, *runRec)", act)
+        self.assertIn("proof.UseUnlessPresent(", act)
+        self.assertIn("ReadItemPointProof(_c.lead, *_c.rec)", func(FACTS, "fx::ProofObs ProofAt("))
+        read = func(FACTS, "ItemPointProof ReadItemPointProof(")
+        self.assertIn("IsGridLoaded(", read)
+        self.assertIn("FindContainer<Creature>()", read)
+        self.assertIn("creature->IsAlive()", read)
+
     def test_the_door_act_judges_the_lock_and_the_state_before_the_packet(self):
         body = func(TASKS, "ActResult BeginObjectAct(")
         lock = body.index("JudgeLock(")
@@ -234,11 +244,11 @@ class Facts(unittest.TestCase):
 
     def test_an_open_proof_row_reads_its_proof_every_tick(self):
         # #1035: no glue filled Facts::proofRead / proofUp, so every open_proof row (the Sunken Temple statues) paused after its use and a resume paused again
-        # ("already open", proof never up). The pure half reads the proof for an open_proof row only; the core world answers by the row's one `entries` entry.
+        # ("already open", proof never up). The pure half reads the proof for open_proof and use_item_at; the core world answers by the row's one `entries` entry.
         self.assertIn("virtual ProofObs ProofAt(ai::PlanStep const& /*step*/)", FACTS_PURE)
         self.assertIn("f.proofRead = p.read || p.up;", FACTS_PURE)
         self.assertIn("f.proofUp = p.up;", FACTS_PURE)
-        self.assertIn("step->kind == ai::PlanStepKind::Open && step->openProof", FACTS_PURE)
+        self.assertIn("if (step->openProof)\n                ReadOpenProof", FACTS_PURE)
         self.assertIn("ReadOpenProof(f, w.ProofAt(*step));", FACTS_PURE)
         body = func(FACTS, "fx::ProofObs ProofAt(")
         self.assertIn("step.entries.front()", body)

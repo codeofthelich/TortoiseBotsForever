@@ -331,6 +331,19 @@ class Wiring(unittest.TestCase):
         self.assertLess(partition, refused, "members can be refused for their leader before the leader is ordered")
         self.assertIn("StartEntryAt(", self.body, "the server-at path does not use the entry job")
 
+    def test_object_entry_preflights_the_whole_party(self):
+        self.assertIn("StartObjectEntries(order, guid, mapId)", self.body)
+        start = function_body(read(MGR), r"BotMgr::EntryStart BotMgr::StartObjectEntries\(")
+        check, commit = start.split("Bot& bot = _bots.at")
+        for guard in ("entry.active", "IsBeingTeleported()", "IsInCombat()", "engine::InFlight(",
+                      "GetGameObjectIfCanInteractWith(", "CheckEntry(me, targetMap)", "StartObjectParty("):
+            self.assertIn(guard, check)
+        self.assertNotIn("bot.entry =", check)
+        self.assertLess(commit.index("engine::InFlight("), commit.index("me->StopMoving()"))
+        self.assertLess(commit.index("me->StopMoving()"), commit.index("DropBrain(bot)"))
+        update = function_body(read(MGR), UPDATE_ENTRY)
+        self.assertLess(update.index("CheckEntry(me, e.targetMap)"), update.index("UseGameObject(me, object)"))
+
     def test_followers_wait_for_the_leader(self):
         update = function_body(read(MGR), UPDATE_ENTRY)
         leader = update.index('FailEntry(bot, "leader-refused"')
