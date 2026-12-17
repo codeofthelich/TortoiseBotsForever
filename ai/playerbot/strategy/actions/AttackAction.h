@@ -6,6 +6,10 @@
 
 namespace ai
 {
+    // The unit a pet should attack now: the master's current target, else the master's victim/selection, else the
+    // group tank's victim/selection (runtime/policy/pet/PetAttackTargetPolicy.h). Null when none is usable.
+    Unit* PetAttackTarget(PlayerbotAI* ai);
+
 	class AttackAction : public MovementAction
 	{
 	public:
