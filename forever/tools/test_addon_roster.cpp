@@ -117,15 +117,17 @@ int main()
             "164:237;182:230;186:245");
     }
 
-    // TRANSPORT verdict follows TB's AddonCommandChannel: party only for a
-    // grouped requester while the channel switch is on and the group is no BG.
+    // TRANSPORT verdict: party for a grouped non-BG requester, whisper when
+    // solo or in a BG group while the channel switch is on, none when off.
     // case: transport_verdict
     {
         using roster::TransportVerdict;
         CHECK(TransportVerdict(true, true, false) == "party");
         CHECK(TransportVerdict(false, true, false) == "none");
-        CHECK(TransportVerdict(true, false, false) == "none");
-        CHECK(TransportVerdict(true, true, true) == "none");
+        CHECK(TransportVerdict(false, false, false) == "none");
+        CHECK(TransportVerdict(true, false, false) == "whisper");
+        CHECK(TransportVerdict(true, true, true) == "whisper");
+        CHECK(roster::TransportLine("whisper") == "TBM:TRANSPORT|whisper");
         CHECK(roster::TransportLine("none") == "TBM:TRANSPORT|none");
     }
 

@@ -22,6 +22,7 @@
 #include "SliceDbStorePure.h"
 #include "SliceLog.h"
 
+#include "host/TbAutoCc.h"
 #include "host/TbCharStore.h"
 #include "DatabaseEnv.h"
 
@@ -153,6 +154,7 @@ void LoadAll(PlayerbotAI* ai, uint32_t guid, std::string const& preset)
     if (PoolSkipsStrategies(ai))
     {
         LoadValues(ai, guid, preset);
+        TortoiseBots::autocc::ApplyAutoCcDefault(ai->GetBot(), ai);
         ai->ReleasePullHold();
         return;
     }
@@ -204,6 +206,9 @@ void LoadAll(PlayerbotAI* ai, uint32_t guid, std::string const& preset)
         ai->GetAiObjectContext()->Load(values);
     }
 
+    // Snapshots written before auto cc existed (or saved in another default
+    // context) still get the current default and the explicit-off marker.
+    TortoiseBots::autocc::ApplyAutoCcDefault(ai->GetBot(), ai);
     // An anchor ("pull hold") restored from the snapshot has no pull left to end it.
     ai->ReleasePullHold();
 }

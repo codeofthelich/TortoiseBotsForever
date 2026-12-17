@@ -370,6 +370,7 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
+                FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
                 RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
@@ -411,6 +412,7 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
+                FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
                 RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
@@ -444,6 +446,7 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
+                FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
                 RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
@@ -651,6 +654,8 @@ namespace
             Unit* unit = ai->GetUnit(guid);
             if (!unit || unit->IsPlayer() || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
                 continue;
+            if (FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, unit))
+                continue;
             // `.tb ignore`: a listed mob is never chased down, even running - unless it is attacking the party (it attacks -> the bots defend).
             if (TortoiseBots::i13::IsIgnored(bot, guid) && !PossibleAttackTargetsValue::IgnoredMobAttacksParty(unit, bot))
                 continue;
@@ -806,6 +811,7 @@ Unit* DpsTargetValue::Calculate()
     if (tankTarget)
     {
         if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
+            !FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
             !RunnerNotPicked(ai, bot, tankTarget) &&
             !KillWakesPack(ai, bot, tankTarget) &&
@@ -868,7 +874,8 @@ public:
     {
         // Same CC-mark rule as every other picker: a protected mark is
         // skipped, a free one is a normal enemy. A held entry is nobody's pick: the hold_kill blocker is the kill.
-        if (IsCcTarget(attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker))
+        if (IsCcTarget(attacker) || FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
+            HeldDpsTarget(ai, ai->GetBot(), attacker))
             return;
         if (!result || result->GetHealth() < attacker->GetHealth())
             result = attacker;

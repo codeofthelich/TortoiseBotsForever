@@ -738,10 +738,11 @@ namespace
                 GetBossTactics().RequiredAura(ai->GetBot()->GetMapId(), target->GetEntry())))
             return false;
         CcGuard ccGuard(ai);
-        bool const ccMarkOrControlled = sPlayerbotAIConfig.dungeonRunAutoCc &&
-            (ccGuard.IsCcMarkedUnit(target) || ccGuard.IsCrowdControlledUnit(target));
-        return CcDotCastAllowed(true, sPlayerbotAIConfig.dungeonRunAutoCc, ccGuard.IsHeldCcMark(target),
-            ccMarkOrControlled);
+        bool const autoCcRule = sPlayerbotAIConfig.dungeonRunAutoCc ||
+            ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT);
+        bool const ccMarkOrControlled = ccGuard.IsCcMarkedUnit(target) ||
+            FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target);
+        return CcDotCastAllowed(true, autoCcRule, ccGuard.IsHeldCcMark(target), ccMarkOrControlled);
     }
 }
 

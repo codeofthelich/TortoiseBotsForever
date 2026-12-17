@@ -189,7 +189,7 @@ public:
         if (AttackersValue::CharmedAllyDamageBreakCharmed(attacker, bot))
             return;
 
-        if (IsCcTarget(attacker)) return;
+        if (IsCcTarget(attacker) || SkipsCrowdControlledTarget(ai, attacker)) return;
 
         // #947 (liquid r3): a runner the reach action would stop at a damaging liquid's edge is no pick (ai::RunnerNotPicked): the tank
         // would attack, stop, drop and pick it again every tick, and build no threat on its other mobs meanwhile.

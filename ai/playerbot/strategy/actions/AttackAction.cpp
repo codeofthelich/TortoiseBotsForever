@@ -77,6 +77,20 @@ bool AttackAction::Execute(Event& event)
     Unit* target = GetTarget();
     if (target && target->IsInWorld() && target->GetMapId() == bot->GetMapId())
     {
+        // Leave a crowd-controlled target to the CC and take the next one.
+        // Player attack orders elsewhere call Attack() directly and keep the
+        // explicit target. If this bot is already swinging at it, stop the
+        // auto-attack and cast so the hold is not broken waiting for reselect.
+        if (FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, target) &&
+            AI_VALUE(ObjectGuid, "explicit attack target") != target->GetGUID())
+        {
+            if (bot->GetVictim() == target)
+            {
+                bot->AttackStop();
+                ai->InterruptSpell(true, "cc_target");
+            }
+            return false;
+        }
         return Attack(requester, target);
     }
 
