@@ -2,7 +2,7 @@
 
 ## Debugging
 
-**Start with the bot's current order and the reason for waiting.** In `b02-tac.png` the breadcrumb says step **155 / 4357**, kind **move**, phase **pull**. The tank has aggro on Murk Worm and the mage is casting. Those are useful clues. They still leave two plausible explanations for a stationary bot, holding the pull on purpose or failing to walk to the next step. Keep the kind, actual phase and reason together, and keep them readable when a bot is selected.
+**Start with the bot's current order and the reason for waiting.** In `b02-tac.png` the breadcrumb says step **155 / 4357**, kind **move**, phase **pull**. The tank has aggro and the mage is casting. Those are useful clues. They still leave two plausible explanations for a stationary bot, holding the pull on purpose or failing to walk to the next step. Keep the kind, actual phase and reason together, and keep them readable when a bot is selected.
 
 ### Control and feature inventory
 
@@ -53,10 +53,10 @@ The screenshot service ran the committed dashboard **862313d38** on 17 December,
 | `a03-shoulder.png` 00:09 | Shoulder key followed the commander from behind. Banner, selected row, large foreground figure and rings. Solid requested. |
 | `a04-free.png` 00:09 | Picker moved from Map 0 to Map 109, copy 1. Five cards, step 11 walking and a last-fight meter, but a blank Free viewport. Evaluation still had Z +83.5 and zero submitted draws. |
 | `b01-slot.png` 00:09 | Same failure with View open at 1600 × 900. The run advanced from step 13 in the evaluation to 15 walking in the PNG. The five bots were in `m109i1`. The commander was in `m0i0`. |
-| `b02-tac.png` 00:25 | Direct slot, Tactical Low, Cut requested. Step 155, Murk Worm, tank AGGRO, priest debuff, hunter pets, Frostbolt, red beam and gold chevrons. Dolls and rings line up at this scale. The 155 marker is small. FOLLOW collides with Fight. |
+| `b02-tac.png` 00:25 | Direct slot, Tactical Low, Cut requested. Step 155, tank AGGRO, priest debuff, hunter pets, Frostbolt, red beam and gold chevrons. Dolls and rings line up at this scale. The 155 marker is small. FOLLOW collides with Fight. |
 | `b03-iso.png` 00:26 | Direct slot, Iso Med, Ghost requested. The evaluation caught step 158 / begin and a stale indicator. The PNG shows the next pull at step 163 with a gold pin, dashes, chevrons and a fight-start ticker. Dark gaps between exported building surfaces. |
-| `b04-shld.json` 00:31 | The evaluation found Shoulder following Dswar during the Murk Worm pull, Solid requested, with a stale sample. Screenshot timed out. There is **no** b04 PNG. |
-| `b05-free.png` 00:32 | Direct slot in Free, Low, Floor requested. Pull group 8, step 234, Saturated Ooze, Counterspell ticker, pet chips and combat numbers. Several mob labels extend under the left panel. A zero-value “?” takes fifth meter position. Foreground enemies appear much larger than distant party members. |
+| `b04-shld.json` 00:31 | The evaluation found Shoulder following the tank during the pull, Solid requested, with a stale sample. Screenshot timed out. There is **no** b04 PNG. |
+| `b05-free.png` 00:32 | Direct slot in Free, Low, Floor requested. Pull group 8, step 234, Counterspell ticker, pet chips and combat numbers. Several mob labels extend under the left panel. A zero-value “?” takes fifth meter position. Foreground enemies appear much larger than distant party members. |
 
 **Environment and uncertainty.** The operator had stopped the forever-agent scene helper. Scene / vmap 502s, zero vmap meshes and absent ground controls are expected. The separate asset index, temple building GLB and some props returned 200. Some miniatures and icons returned 404. I saw fallback figures. The returned consoles had resource errors and one screenshot timeout, with no reported JavaScript exception or NaN. No image establishes the actual floor under a pin, a ring's frame-to-frame motion or whether a bot could see through a wall. The change in focus from about −148 to −173 yd happened over different pulls. I found no evidence justifying a change to floor snapping or art.
 
@@ -110,7 +110,7 @@ The service stopped delivering results after `b05-free.png`. During heavy memory
 | Numbers Important, All, Off | PARTIAL | `b02-tac.png` shows Important hits. Queued `c06-arena`, `c05-floor`, `e04-scope`. All three modes switch locally. |
 | Party frames, health, power, aggro, casts and auras | PASS | `b02-tac.png`, `b05-free.png` show five rows, tank badge, Slowing, spell names and targets. |
 | Canvas hover, select, deselect and selected unit card | PARTIAL | Queued `e01-pick`, `d03-keys`. Projected a unit to canvas coordinates locally. Hover, click, card and click-away passed. |
-| Pets / four totems, hover, owned chip, tether | PARTIAL | Bear and Hawk chips visible in `b02-tac.png`. Queued `c07-pet`, `e08-follow`. Local totem selection and hover passed. |
+| Pets / four totems, hover, owned chip, tether | PARTIAL | Two pet chips visible in `b02-tac.png`. Queued `c07-pet`, `e08-follow`. Local totem selection and hover passed. |
 | Boss / elite frame, threat, target lines, ability history and telegraphs | PARTIAL | Elite name, health, time and beam visible in `b02-tac.png`. Queued `c09-boss`, `d10-ghost`. Local boss selection works. No image of the cast strip or area shapes. |
 | Damage, Healing, Taken, spell expansion | FAIL | `b05-free.png` has “?” in slot five. Queued `c06-arena`, `e03-taken`, `f02-recheck`. Local tests reproduced incorrect Taken header and spells and verified the fixes. |
 | Fight / 10 s and meter collapse | FAIL | `b02-tac.png` shows Fight, `a01-iso.png` shows 10 s. This is a scope toggle, not a dropdown. Queued `c07-pet`, `d06-resize`, `e04-scope`. Fixed unsupported Taken scope. Damage, Healing and collapse work locally. |
@@ -122,3 +122,12 @@ The service stopped delivering results after `b05-free.png`. During heavy memory
 | Record picker, play / pause, timeline, clock, 0.5 / 1 / 2 / 4 / 8× | PARTIAL | Queued `d05-replay`. No server records. Local fixture interpolated X 5 at 5.0 / 10.0 s, checked all rates and restarted after end. |
 | Resize and small layout | PARTIAL | `b01-slot.png` at 1600 × 900 and `b02-tac.png` at 1440 × 850. Queued `d06-resize`. Offline resize reset projection to 960 / 540. FOLLOW spacing needs visual recheck. |
 
+## Validation and remaining checks
+
+The 36 feature groups above include 7 visual passes, 10 groups with a reproducible defect in the original build, and 19 partial checks. Eight PNGs came back. The 31 follow-up requests, including the three rechecks, still had no images at the final inspection. The external service's status was unchanged since 00:25:10 UTC and it produced no files after the Free capture around 00:33. The last screenshot checks to prioritize after redeployment are a Free switch from Map 0 to 109, a live pause across two polls, a member selected from Free, a Taken expansion and a switch to an empty Replay. Check floor contact and skull readability with ground data available.
+
+- `node tools/observability/scripts/view3d_review.mjs` passed all control groups. The harness dispatches the page's registered handlers with a stub DOM and bundled Three.js. It cannot validate CSS layout, native pointer capture, WebGL pixels or real server playback.
+- `view3d_perf.mjs` passed the prop, decal, occlusion and route fixtures, including a lower floor at −4 yd, no-ground fallback at −7.25 yd, late tiles and 360 arrow samples.
+- `node --expose-gc tools/observability/scripts/view3d_replay.mjs --soak` ran four synthetic dungeon loops, 180 snapshots, 5,400 frames, 63,480 ring checks and 176 meter checks. No ring, floor, meter or log misses, nonfinite values or reported rendering exceptions. Label and number overlap estimates were zero with stub text metrics. This check cannot detect labels underneath the browser's side panels. The local live recording folder was empty.
+- `view3d_bench.mjs` passed idle, hidden, wake, adaptive quality, manual lock and worker checks. The synthetic idle case submitted zero frames over ten seconds. No conclusions about real GPU speed.
+- JS syntax, OKF, config generation check, slice registry check, 18 dashboard wiring tests, offline Go vet, scene3d and focused Go state/server tests passed. Forwarding and character-handler tests requiring a listener were excluded. No native build, live redeployment or network calls by the reviewer. No third-party packages added.
