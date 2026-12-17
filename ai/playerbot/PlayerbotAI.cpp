@@ -11,6 +11,7 @@
 #include "playerbot/CharmYieldPolicy.h"
 #include "playerbot/strategy/actions/EnemyAreaSpell.h"
 #include "playerbot/ReactionCastGuardPolicy.h"
+#include "playerbot/policy/combat/MealSleepPolicy.h"
 #include "playerbot/policy/combat/MealGatePolicy.h"
 #include "playerbot/policy/dungeon/ReturnHoldPolicy.h"
 #include "playerbot/playerbot.h"
@@ -455,6 +456,13 @@ static bool HasSeatedAura(Player* bot)
 
 // Drink restores mana, food health; read from the spell's own effects, since
 // the by-name aura lookup misses some meal auras.
+void PlayerbotAI::NoteMealSleep(uint32 durationMs)
+{
+    uint32 const nowMs = WorldTimer::getMSTime();
+    mealSleepSinceMs = nowMs ? nowMs : 1;
+    mealSleepUntilMs = mealSleepSinceMs + durationMs;
+}
+
 bool PlayerbotAI::HasSeatedMeal(bool drink) const
 {
     for (auto const& applied : bot->GetAppliedAuras())
@@ -699,6 +707,19 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         {
             bot->SetStandState(UNIT_STAND_STATE_STAND);
             ResetAIInternalUpdateDelay();
+        }
+
+        if (mealSleepSinceMs != 0)
+        {
+            uint32 const nowMs = WorldTimer::getMSTime();
+            if (aiInternalUpdateDelay == 0 || ai::MealSleepOver(mealSleepSinceMs, mealSleepUntilMs, nowMs))
+                mealSleepSinceMs = 0;
+            else if (!isWaiting && ai::MealSleepBroken(mealSleepSinceMs, mealSleepUntilMs, nowMs,
+                         bot->IsSitState() && HasSeatedAura(bot)))
+            {
+                mealSleepSinceMs = 0;
+                ResetAIInternalUpdateDelay();
+            }
         }
 
         // A meal's sleep is only a guess at the time to full: stand once

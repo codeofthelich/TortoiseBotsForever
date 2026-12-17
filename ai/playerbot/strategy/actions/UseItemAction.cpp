@@ -507,6 +507,8 @@ bool UseAction::UseItemInternal(Player* requester, uint32 itemId, Unit* unit, Ga
                 StartCheatItemCooldowns(context, proto);
 
             SetDuration(use.castDuration);
+            if (IsFood(proto) || IsDrink(proto))
+                ai->NoteMealSleep(use.castDuration);
 
             ++successCasts;
         }
