@@ -27,6 +27,7 @@
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/PlayerbotDbStore.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/PullJoinWindowPolicy.h"
 #include "playerbot/strategy/AiObjectContext.h"
@@ -55,12 +56,16 @@ bool ActionRegistered(PlayerbotAI* ai, char const* key)
     return ai->GetAiObjectContext() && ai->GetAiObjectContext()->GetAction(key) != nullptr;
 }
 
-// M3 D7: the toggle table is a host setting per bot guid (memory, server uptime; no DB, PlayerbotDbStore is a stub). The
-// defaults match section 4.3: aoe on, autocc off, sap on, loot = whatever the kit has (`lootSet` false means leave it alone).
+// The toggle table is a host setting per bot guid (memory for the server
+// session; auto cc also writes the strategy snapshot through PlayerbotDbStore
+// and a stored snapshot wins over the kit default on load). aoe and sap default
+// on, loot follows the kit until set, and auto cc follows the kit until the
+// player sets it (the kit gives it to a real player's party by default).
 struct ToggleSettings
 {
     bool aoe = true;
     bool autocc = false;
+    bool autoccSet = false;
     bool sap = true;
     bool lootSet = false;
     bool loot = false;
@@ -177,7 +182,10 @@ bool ApplyToggle(Player* bot, std::string const& verb, ToggleOp op, bool& state,
     if (verb == "aoe")
         t.aoe = wanted;
     else if (verb == "autocc")
+    {
         t.autocc = wanted;
+        t.autoccSet = true;
+    }
     else if (verb == "sap")
         t.sap = wanted;
     else
@@ -195,6 +203,8 @@ bool ApplyToggle(Player* bot, std::string const& verb, ToggleOp op, bool& state,
         return false;
     }
     state = now;
+    if (verb == "autocc")
+        sPlayerbotDbStore.Save(ai);
     return true;
 }
 
@@ -210,7 +220,9 @@ void BeforeTick(Player* bot, PlayerbotAI* ai)
         if (ai->HasStrategy("no aoe", BotState::BOT_STATE_COMBAT) != wantNoAoe)
             ai->ChangeStrategy(wantNoAoe ? "+no aoe" : "-no aoe", BotState::BOT_STATE_COMBAT);
     }
-    // autocc: `auto cc` present = on.
+    // autocc: `auto cc` present = on. Leave the kit default (on for a real
+    // player's party) alone until the player sets this toggle.
+    if (t.autoccSet)
     {
         if (ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) != t.autocc)
             ai->ChangeStrategy(t.autocc ? "+auto cc" : "-auto cc", BotState::BOT_STATE_COMBAT);

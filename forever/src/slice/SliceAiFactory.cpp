@@ -98,6 +98,7 @@
 #include "playerbot/strategy/generic/OffSpecPolicy.h"
 #include "playerbot/policy/world/FreeKitPolicy.h"
 #include "playerbot/policy/quest/QuestSharePolicy.h"
+#include "playerbot/policy/combat/AutoCcPolicy.h"
 #include "host/TbRaidConsumables.h"
 #include "host/TbStrategyReapply.h"
 #include "SliceMissingKeyGuard.h"
@@ -604,6 +605,20 @@ void AiFactory::AddDefaultCombatStrategies(Player* player, PlayerbotAI* const fa
     // A scope guard so the tank kits' early returns still pick up the jump rows, as the full factory's shared tail does.
     AtScopeExit const jumpKit([&] { ApplyJumpCombatKit(player, facade, combatEngine); });
     AtScopeExit const configuredKit([&] { ApplyConfiguredCombatStrategies(player, facade, combatEngine); });
+    // Default auto CC for a bot owned by a real player in a party (open world
+    // and 5-man dungeons); raids, battlegrounds and a guided run keep their
+    // own crowd-control rules. The strategy snapshot load replays a stored
+    // player toggle over this kit, so an explicit off still wins.
+    AtScopeExit const autoCcKit([&] {
+        if (!player || !facade || !combatEngine)
+            return;
+        Group* const group = player->GetGroup();
+        bool const raidContext = (player->GetMap() && player->GetMap()->IsRaid()) ||
+            (group && group->isRaidGroup());
+        if (ai::autocc::AutoCcDefaultEnabled(facade->HasRealPlayerMaster(), group != nullptr, raidContext,
+                TortoiseBots::BotCommands::IsInRunningDungeonRun(player), player->InBattleground()))
+            combatEngine->addStrategy("auto cc");
+    });
     if (!player)
         return;
     // TBF #335: the generic say rows are a player's opt-in (TortoiseBots.Chat.Say, off by default); the action checks

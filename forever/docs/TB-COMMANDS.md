@@ -1130,7 +1130,7 @@ cmd-end count=1 records=1 verb=engage lead=Mtank bots=5 ok=5 refused=0 #c2
 
 ### Toggles and corpse run (M3)
 
-`aoe|autocc|sap|loot [on|off|status]` in both surfaces (`.tb cmd`: `[on|off|status] [bot]`; the two-word `auto cc` is accepted and normalised). A bare verb flips each bot's own state; `status` reads without queuing. The choice is a host setting per bot guid (memory, server uptime; no DB): `h3::BeforeEngineTick` re-enforces it every tick, so a `co`/`nc` change of the same strategy does not win and a `ResetStrategies` is covered. `free` does not clear a toggle. Defaults when never set: aoe on, autocc off, sap on, loot = the kit.
+`aoe|autocc|sap|loot [on|off|status]` in both surfaces (`.tb cmd`: `[on|off|status] [bot]`; the two-word `auto cc` is accepted and normalised). A bare verb flips each bot's own state; `status` reads without queuing. The choice is a host setting per bot guid (memory, server uptime): `h3::BeforeEngineTick` re-enforces it every tick, so a `co`/`nc` change of the same strategy does not win and a `ResetStrategies` is covered; `autocc` also writes the bot's strategy snapshot through `PlayerbotDbStore`, so an explicit choice survives a reload and wins over the kit default. `free` does not clear a toggle. Defaults when never set: aoe on, autocc follows the kit (on for a real player's party in the open world and 5-man dungeons; raids and a guided run keep their own rules), sap on, loot = the kit.
 
 | Toggle | Strategy | Present means |
 |---|---|---|

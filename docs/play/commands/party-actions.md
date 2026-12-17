@@ -92,7 +92,7 @@ The party and actions panels send `action <intent>` to the server over the addon
 | `cc clear [bot]` | Clears a bot's crowd-control mark. |
 | `aoe [on\|off\|status]` | The area-spell toggle (`off` sets the "no aoe" veto). A bare word flips it. |
 | `loot [on\|off\|status]` | The corpse-looting toggle. A bare word flips it. |
-| `auto cc [on\|off\|status]` | The smart auto-CC toggle (off by default). A bare word flips it. |
+| `auto cc [on\|off\|status]` | The smart auto-CC toggle: on by default for a bot owned by a real player in a party (open world and 5-man dungeons; raids, battlegrounds and a guided dungeon run keep their own rules). A bare word flips it; an explicit off is saved with the bot's strategies and wins over the default. |
 | `sap [on\|off] [bot]` | A rogue's pre-pull Sap toggle (on by default; `off` sets "no sap"). Rogue bots only. |
 | `corpse run` | Sends the dead scoped bots' spirits back to their corpses. |
 | `release` | Releases dead bots' spirits. |
@@ -157,6 +157,7 @@ The other codes (`no-bots`, `not-allowed`, `in-run`, `requester`, `disabled`, `c
 - `clear` resets the bot's own crowd-control mark; with a mark and a unit it also removes that icon while it still sits on that unit.
 - The `family` word pins the spell family (`polymorph`, `seduce`, `fear` and so on); without it the bot keeps its usual choice.
 - `allow`/`deny`/`list` store per-class permissions for the bot.
+- With `auto cc` on (the default for a real player's party in the open world and 5-man dungeons), each bot takes a loose add on its own: an unmarked enemy in a group fight that hits any non-tank group member or that member's pet, that nobody in the group is attacking or targeting, that has no periodic damage, that is not the last enemy, and that no crowd control holds yet. The nearest fitting spell is used, one bot holds one mob, and a healer only takes the add when no non-healer party bot has a fitting crowd control for that creature. Assigned marks always win; skull and other raid marks are never auto-controlled. Fear, Scare Beast, Turn Undead and Seduction stay on assigned marks, and Sap needs the rogue out of combat, so the automatic pick does not use it. Raids and a guided dungeon run keep their own rules; the addon's **Auto CC** toggle and `.bot action auto cc off` turn it off.
 
 A player assigns a party mark with the addon's `action cc <mark> [bot]`, `.bot cc <mark> [bot]` or `.tb cmd cc <mark> <guid> [bot] [family]` from the commander surface: the bot must be in your party, because the mark is the party's raid icon. Without a named or selected bot the best-suited party bot is picked from the run's crowd-control table, and its family is pinned. A bot with no party refuses `no-party`; there is no mark without a unit.
 
@@ -210,7 +211,7 @@ A GameMaster with a standing binding gives the party-wide versions through `.tb 
 .tb order <bot|party> loot [on|off|status]
 ```
 
-- `aoe`, `autocc` and `sap` are the combat toggles; the values live in memory for the server session.
+- `aoe` and `sap` are the combat toggles; their values live in memory for the server session. `autocc` (auto CC) is saved with the bot's strategies, so an explicit on or off survives a reload and wins over the party default.
 - `loot` is the corpse-looting toggle through `.tb order`; `.tb cmd loot` is the object-loot task (below), so the toggle word does not work there.
 - The same switches are available per bot in chat as `.bot behavior <bot|party|raid> <aoe|autocc|loot|...> <on|off>`; `raid` resolves every bot in the raid, not only your subgroup.
 

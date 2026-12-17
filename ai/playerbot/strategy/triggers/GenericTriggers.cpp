@@ -1528,11 +1528,12 @@ bool HasCcTargetTrigger::CcTargetPending()
     // CC never fires on a free pick — only on this bot's assigned raid
     // mark ("rti cc target"). Open world keeps today's free CC; raids
     // keep it too (marks are advisory there, packs are scripted).
-    // Opt-in bypass: the "auto cc" strategy (OFF by default, toggled via
-    // `.bot action auto cc [on|off]`) lets the bot CC its own smart pick
-    // (loose add on a healer/caster, unattacked, undotted) in dungeons.
-    // Explicit marks still win: CcTargetValue returns the assigned target
-    // first, so an assigned bot never falls through to its auto pick.
+    // Bypass: the "auto cc" strategy (default on for a real player's party
+    // in a 5-man dungeon, toggleable via `.bot action auto cc [on|off]`)
+    // lets the bot CC its own smart pick (a loose add on any non-tank group
+    // member, unattacked, undotted) in dungeons. Explicit marks still win:
+    // CcTargetValue returns the assigned target first, so an assigned bot
+    // never falls through to its auto pick.
     if (!ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) &&
         bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid())
     {
