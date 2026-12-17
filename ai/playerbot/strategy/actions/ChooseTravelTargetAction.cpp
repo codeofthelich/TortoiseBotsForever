@@ -2011,6 +2011,18 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
+                    // Pool-empty or respawning herb/ore spawn (#1261): its pool has another member up, or it waits
+                    // on a respawn, so the walk would end at nothing. Map state, so it holds out of sight too.
+                    if ((destination->GetPurpose() == TravelDestinationPurpose::GatherMining ||
+                         destination->GetPurpose() == TravelDestinationPurpose::GatherHerbalism) &&
+                        !tbhost::travel::GatherSpawnLive(bot, *position))
+                    {
+                        ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - spawn not up", "debug travel");
+                        ++rejects["notspawned"];
+                        if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        continue;
+                    }
+
                     std::string blocker;
                     // Every purpose takes the same route check now (the short-hop
                     // bypass that a below-level-10 hand-in used to dodge is gone):

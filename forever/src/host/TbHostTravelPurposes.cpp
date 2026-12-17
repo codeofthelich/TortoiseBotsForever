@@ -14,6 +14,7 @@
 #include "host/travel/TbSpawnAreaKeys.h"
 #include "host/travel/TbTrainerTripPlan.h"
 #include "host/travel/TbTravelCore.h"
+#include "host/TbHostGuildOrderFarmPure.h"
 
 #include "runtime/HireLifecycle.h"
 #include "runtime/policy/ah/AhBuyerPolicy.h"
@@ -42,6 +43,8 @@
 #include "GuildMgr.h"
 #include "Log.h"
 #include "Map.h"
+#include "GameTime.h"
+#include "Pools/PoolMgr.h"
 #include "DB2Stores.h"
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
@@ -1111,6 +1114,78 @@ static std::vector<StandingNode> StandingGatherNodes(PlayerbotAI* ai)
     return out;
 }
 
+namespace
+{
+// Every herb and ore spawn of the world by a 4 yd cell, built once: GatherSpawnLive finds the spawn ids at a static
+// TravelMgr spawn point (the same game-object data, so the same coordinates).
+struct GatherSpawnRef
+{
+    uint64_t spawnId;
+    float x;
+    float y;
+};
+constexpr float kGatherSpawnCellYd = 4.0f;
+uint64_t GatherSpawnCellKey(uint32_t mapId, int32_t cx, int32_t cy)
+{
+    return (uint64_t(mapId) << 48) | (uint64_t(uint32_t(cx) & 0xFFFFFFu) << 24) | uint64_t(uint32_t(cy) & 0xFFFFFFu);
+}
+std::unordered_map<uint64_t, std::vector<GatherSpawnRef>> const& GatherSpawnCells()
+{
+    static std::unordered_map<uint64_t, std::vector<GatherSpawnRef>> const cells = []
+    {
+        std::unordered_map<uint64_t, std::vector<GatherSpawnRef>> out;
+        auto const& purposes = PurposeMap();
+        for (auto const& [spawnId, data] : sObjectMgr->GetAllGameObjectData())
+        {
+            auto const it = purposes.find(-int32(data.id));
+            if (it == purposes.end() || !(it->second & (kGatherMiningPurpose | kGatherHerbalismPurpose)))
+                continue;
+            float const x = data.spawnPoint.GetPositionX();
+            float const y = data.spawnPoint.GetPositionY();
+            out[GatherSpawnCellKey(data.mapId, int32_t(std::floor(x / kGatherSpawnCellYd)),
+                int32_t(std::floor(y / kGatherSpawnCellYd)))].push_back({ uint64_t(spawnId), x, y });
+        }
+        return out;
+    }();
+    return cells;
+}
+}
+
+bool GatherSpawnLive(Player* bot, ai::WorldPosition const& spawn)
+{
+    if (!bot)
+        return true;
+    Map* map = bot->GetMap();
+    if (!map || map->GetId() != spawn.GetMapId())
+        return true;
+    auto const& cells = GatherSpawnCells();
+    int32_t const cx = int32_t(std::floor(spawn.getX() / kGatherSpawnCellYd));
+    int32_t const cy = int32_t(std::floor(spawn.getY() / kGatherSpawnCellYd));
+    std::int64_t const now = std::int64_t(GameTime::GetGameTime());
+    bool any = false;
+    for (int32_t dx = -1; dx <= 1; ++dx)
+        for (int32_t dy = -1; dy <= 1; ++dy)
+        {
+            auto const it = cells.find(GatherSpawnCellKey(spawn.GetMapId(), cx + dx, cy + dy));
+            if (it == cells.end())
+                continue;
+            for (GatherSpawnRef const& ref : it->second)
+            {
+                float const ddx = ref.x - spawn.getX();
+                float const ddy = ref.y - spawn.getY();
+                if (ddx * ddx + ddy * ddy > 1.0f)
+                    continue;
+                any = true;
+                bool const pooled = sPoolMgr->IsPartOfAPool<GameObject>(ref.spawnId) != 0;
+                bool const pooledSpawned = !pooled || map->GetPoolData().IsSpawnedObject<GameObject>(ref.spawnId);
+                if (tbhost::guild_order_farm::FarmNodeLive(ref.spawnId, pooled, pooledSpawned,
+                        std::int64_t(map->GetGORespawnTime(ref.spawnId)), now))
+                    return true;
+            }
+        }
+    return !any;
+}
+
 bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn)
 {
     if (!ai)
@@ -1397,6 +1472,9 @@ bool PurposeNeeded(PlayerbotAI* ai, Player* bot, uint32_t purpose)
                     ai::TravelDestination* node = std::get<0>(points[i]);
                     ai::WorldPosition const* position = std::get<1>(points[i]);
                     if (!node || !position)
+                        return false;
+                    // Pool-empty or respawning spawn (#1261): never offered as a trip.
+                    if (!GatherSpawnLive(bot, *position))
                         return false;
                     bool const withinSight = position->GetMapId() == bot->GetMapId() &&
                         bot->GetExactDist(position->getX(), position->getY(), position->getZ()) <= sight;

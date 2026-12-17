@@ -617,6 +617,20 @@ class TravelGatherWiring(unittest.TestCase):
         do_loot = function(loot, "bool OpenLootAction::DoLoot(LootObject& lootObject)")
         self.assertIn("if (lootObject.skillId != SKILL_NONE)\n        ai->RemoveShapeshift();", do_loot)
 
+    def test_only_spawns_that_stand_are_walked_to(self):
+        # #1261: nearly every herb/ore spawn is pooled; a pool keeps a few members up, so most static spawn points are
+        # empty. The pick, the gather-need probe and the walking trip all ask the map's pool and respawn state.
+        live = function(HOST, "bool GatherSpawnLive(Player* bot, ai::WorldPosition const& spawn)")
+        self.assertIn("map->GetPoolData().IsSpawnedObject<GameObject>(ref.spawnId)", live)
+        self.assertIn("map->GetGORespawnTime(ref.spawnId)", live)
+        self.assertIn("tbhost::guild_order_farm::FarmNodeLive(", live)
+        self.assertIn("return !any;", live)
+        self.assertIn("if (!GatherSpawnLive(bot, *position))\n                        return false;", HOST)
+        self.assertIn('++rejects["notspawned"];', CHOOSER)
+        self.assertIn("!tbhost::travel::GatherSpawnLive(bot, *position)", CHOOSER)
+        active = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
+        self.assertIn("if (out && point && GetEntry() <= 0 && !tbhost::travel::GatherSpawnLive(bot, *point))", active)
+
 
 if __name__ == "__main__":
     unittest.main()

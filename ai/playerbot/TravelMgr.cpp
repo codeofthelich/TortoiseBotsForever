@@ -1270,6 +1270,10 @@ bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& in
         // the template's nearest spawn, so a depleted spawn beside the bot refused a farther one that may still stand.
         WorldPosition const botPos(bot);
         bool const out = point ? (point->GetMapId() != botPos.GetMapId() || point->distance(botPos) > GetRadiusMax()) : IsOut(botPos);
+        // A herb/ore spawn its pool moved elsewhere or that waits on a respawn (#1261) is dead on the way too: the trip
+        // ends now instead of at the empty spot.
+        if (out && point && GetEntry() <= 0 && !tbhost::travel::GatherSpawnLive(bot, *point))
+            return false;
         if (!out)
         {
             if (this->GetEntry() > 0)
