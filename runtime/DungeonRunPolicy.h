@@ -6731,7 +6731,7 @@ inline void StealthBaitClear(Run& r)
 }
 
 // A pull row that carries the stealth bait flag (a stand-pull pull row, as the loader demands) and the bait running on this step.
-inline bool StealthBaitRow(const PlanStep* s)
+TB_RUN_FN bool StealthBaitRow(const PlanStep* s)
 {
     return s && s->kind == PlanStepKind::Pull && (s->flags & ai::kPlanFlagStealthBait) && (s->flags & ai::kPlanFlagStandPull);
 }

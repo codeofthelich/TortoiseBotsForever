@@ -31,6 +31,8 @@ void ForgetLootAhead(Run& r);
 
 void Pause(Run& r, const std::string& why);
 
+bool StealthBaitRow(const PlanStep* s);
+
 void ResetStep(Run& r);
 
 std::string WipeCounts(const Run& r);
