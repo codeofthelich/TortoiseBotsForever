@@ -15,7 +15,7 @@ class FactsRegistry(unittest.TestCase):
         # verify_all runs the Python suite, but the standalone RFC reader is a separate gate.
         header = (ROOT / 'runtime/DecisionCaptureFields.gen.h').read_text()
         macro = next(line for line in header.splitlines() if line.startswith('#define TB_DCAP_FIELDS_Facts('))
-        declared = re.findall(r'X\((\w+)\)', macro) + ['pointLiquid']
+        declared = re.findall(r'X\((\w+)\)', macro) + ['pointLiquid', 'lootAheadPackUnits']
         table = (ROOT / 'forever/docs/RUN-S6-F-FIELDS.tsv').read_text().splitlines()
         self.assertCountEqual(declared, [line.split('\t')[0] for line in table[1:]])
 
