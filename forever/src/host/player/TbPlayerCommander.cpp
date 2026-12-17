@@ -23,6 +23,7 @@
 #include "TbBotMgr.h"
 #include "host/TbAddonPure.h"
 #include "host/TbH3.h"
+#include "host/TbHostLfgFill.h"
 #include "host/TbOrdersApi.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/player/TbPlayerAuthPure.h"
@@ -125,6 +126,13 @@ bool HiredByCaller(Player const* hirer, Player const* bot)
     return !recorded.IsEmpty() && recorded == hirer->GetGUID();
 }
 
+bool FilledByCaller(Player const* player, Player const* bot)
+{
+    if (!player || !bot)
+        return false;
+    return lfg::FillClaimsBotFor(player->GetGUID(), bot->GetGUID());
+}
+
 void Emit(Player* player, Outcome const& outcome)
 {
     for (std::string const& line : outcome.lines)
@@ -215,6 +223,7 @@ BindAttempt ReadBindAttempt(Player* player, Caller const& caller, OwnerScope con
         entry.hireOfCaller = HiredByCaller(player, member);
         if (entry.hireOfCaller)
             entry.pendingDismissal = HireLifecycle::Instance().IsDismissalPending(member->GetGUID());
+        entry.fillOfCaller = FilledByCaller(player, member);
         std::string guardCode, guardDetail;
         if (!h3::CheckBotAccess(player, member->GetGUID(), guardCode, guardDetail))
         {
