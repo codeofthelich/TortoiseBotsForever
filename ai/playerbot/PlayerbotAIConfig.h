@@ -220,6 +220,7 @@ public:
     bool observabilityRaidsDetail = false;
     uint32 ahMarketBuyValue = 80;           // Buyer evaluation willingness % (relative to fair value)
     uint32 ahMarketMaxSpendPerBot = 0;      // Max spend per bot (0 = unlimited up to AH budget)
+    uint32 ahMarketBuyMaxItemLevelAboveLevel = 5; // AH market buyer: highest item level = bot level + this (greens sit ~5 above their required level)
     uint32 ahMarketMaxSpendPercent = 25;    // Max single offer as a % of the bot's current gold
     uint32 ahMarketVariance = 10;           // Random price variance (+/- %)
     // AhBot price

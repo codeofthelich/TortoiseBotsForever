@@ -188,7 +188,7 @@ BuyCandidateInput MakeOfferInput(Player* buyer, ItemTemplate const* proto, std::
     in.maxSpendPerBot = sPlayerbotAIConfig.ahMarketMaxSpendPerBot;
     in.botMoney = buyer->GetMoney();
     in.maxSpendPercentOfGold = sPlayerbotAIConfig.ahMarketMaxSpendPercent;
-    in.maxItemLevelAboveLevel = sPlayerbotAIConfig.randomGearMaxItemLevelAboveLevel;
+    in.maxItemLevelAboveLevel = sPlayerbotAIConfig.ahMarketBuyMaxItemLevelAboveLevel;
     in.globalMaxItemLevel = sPlayerbotAIConfig.randomGearMaxLevel;
     in.isPvp = TortoiseBots::gear::GearItemIsPvp(proto->GetId());
     in.isRaid = TortoiseBots::gear::GearItemIsRaid(proto->GetId());

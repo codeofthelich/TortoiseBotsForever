@@ -967,6 +967,7 @@ bool PlayerbotAIConfig::Initialize()
     ahMarketBuyValue = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketBuyValue", 80);
     if (ahMarketBuyValue > 200) ahMarketBuyValue = 200;
     ahMarketMaxSpendPerBot = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketMaxSpendPerBot", 0);
+    ahMarketBuyMaxItemLevelAboveLevel = (uint32)std::max(0, config.GetIntDefault("AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel", 5));
     ahMarketMaxSpendPercent = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketMaxSpendPercent", 25);
     if (ahMarketMaxSpendPercent < 1) ahMarketMaxSpendPercent = 1;
     if (ahMarketMaxSpendPercent > 100) ahMarketMaxSpendPercent = 100;

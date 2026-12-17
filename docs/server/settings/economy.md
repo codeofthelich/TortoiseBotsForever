@@ -28,6 +28,7 @@ Administrative auction house commands are documented in [Admin commands](../admi
 | [`AiPlayerbot.AhMarketBudgetUs`](#aiplayerbotahmarketbudgetus) | `2000` | Microsecond time budget for one buyer page scan. |
 | [`AiPlayerbot.AhMarketMaxOperations`](#aiplayerbotahmarketmaxoperations) | `32` | Maximum item probes in one buyer page scan. |
 | [`AiPlayerbot.AhMarketMaxSpendPerBot`](#aiplayerbotahmarketmaxspendperbot) | `0` | Maximum copper for one buyer purchase (0 = no cap). |
+| [`AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel`](#aiplayerbotahmarketbuymaxitemlevelabovelevel) | `5` | Highest item level the AH market buyer takes: bot level + this. |
 | [`AiPlayerbot.AhMarketMaxSpendPercent`](#aiplayerbotahmarketmaxspendpercent) | `25` | Maximum percentage of a bot's current gold for one purchase (1..100). |
 | [`AiPlayerbot.AuctionPriceRefreshInterval`](#aiplayerbotauctionpricerefreshinterval) | `60` | Read but unused by the Forever build (see below). |
 | [`AiPlayerbot.AhSellBlacklist`](#aiplayerbotahsellblacklist) | `18256` | Item ids bots never post to the Auction House. |
@@ -87,7 +88,7 @@ Free bots standing at a faction auctioneer buy upgrades there with their own gol
 <details>
 <summary>How it works in detail</summary>
 
-The buyer itself never walks or teleports: only a free, idle, ungrouped bot already within interact range of a faction auctioneer is considered. (The bot walks there through the ordinary auction-house travel errand when it has empty/white slots and spare gold, or loot to post.) It pages the house, examines every item of the page cheaply, and probes up to eight affordable uncommon-or-better weapons and armour pieces that fit the bot: usable now (effective required level and proficiency), item level no higher than the bot's level plus `AiPlayerbot.RandomGearMaxItemLevelAboveLevel`, not PvP or raid gear, and an upgrade for its class/role and slot (an empty slot, or clearly better than the worn piece). It skips its own and its account's listings. The price ceiling is the highest of three times the item's unit value, four times the vendor buy price and ten times the vendor sell price; the bot's purse, `AiPlayerbot.AhMarketMaxSpendPercent` of its current gold and `AiPlayerbot.AhMarketMaxSpendPerBot` bound it. Purchases go through the native buyout, are equipped at once, and log `[W8] ah-market-buy bot=... item=... price=... slot=... old_ilvl=...->...`.
+The buyer itself never walks or teleports: only a free, idle, ungrouped bot already within interact range of a faction auctioneer is considered. (The bot walks there through the ordinary auction-house travel errand when it has empty/white slots and spare gold, or loot to post.) It pages the house, examines every item of the page cheaply, and probes up to eight affordable uncommon-or-better weapons and armour pieces that fit the bot: usable now (effective required level and proficiency), item level no higher than the bot's level plus `AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel` (default 5: a green usually sits about five item levels above its required level), not PvP or raid gear, and an upgrade for its class/role and slot (an empty slot, or clearly better than the worn piece). It skips its own and its account's listings. The price ceiling is the highest of three times the item's unit value, four times the vendor buy price and ten times the vendor sell price; the bot's purse, `AiPlayerbot.AhMarketMaxSpendPercent` of its current gold and `AiPlayerbot.AhMarketMaxSpendPerBot` bound it. Purchases go through the native buyout, are equipped at once, and log `[W8] ah-market-buy bot=... item=... price=... slot=... old_ilvl=...->...`.
 
 </details>
 
@@ -134,6 +135,10 @@ Maximum copper amount for one buyer purchase.
 A candidate whose cheapest listing is above this price is skipped. It does not track cumulative spend.
 
 </details>
+
+### `AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel`
+
+Default `5`. The highest item level the AH market buyer takes is the bot's level plus this value. It is separate from `AiPlayerbot.RandomGearMaxItemLevelAboveLevel` (the spawn gear's cap, `1`), because a green usually sits about five item levels above its required level: with `1` a bot would find almost nothing usable on the market.
 
 ### `AiPlayerbot.AhMarketMaxSpendPercent`
 Maximum percentage of a bot's current gold one buyer purchase may cost.

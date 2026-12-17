@@ -332,7 +332,7 @@ bool AhBidAction::ExecuteCommand(Player* requester, std::string text, Unit* auct
             candIn.maxSpendPerBot = sPlayerbotAIConfig.ahMarketMaxSpendPerBot;
             candIn.botMoney = bot->GetMoney();
             candIn.maxSpendPercentOfGold = sPlayerbotAIConfig.ahMarketMaxSpendPercent;
-            candIn.maxItemLevelAboveLevel = sPlayerbotAIConfig.randomGearMaxItemLevelAboveLevel;
+            candIn.maxItemLevelAboveLevel = sPlayerbotAIConfig.ahMarketBuyMaxItemLevelAboveLevel;
             candIn.globalMaxItemLevel = sPlayerbotAIConfig.randomGearMaxLevel;
             candIn.isPvp = TortoiseBots::gear::GearItemIsPvp(proto->GetId());
             candIn.isRaid = TortoiseBots::gear::GearItemIsRaid(proto->GetId());

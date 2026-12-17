@@ -43,7 +43,7 @@ def check_buy_wiring(pure, source, seller, host_h, host_cpp, action):
                      "sPlayerbotAIConfig.ahMarketMaxOperations", "sPlayerbotAIConfig.ahMarketBudgetUs",
                      "sPlayerbotAIConfig.ahMarketMaxSpendPerBot",
                      "sPlayerbotAIConfig.ahMarketMaxSpendPercent",
-                     "sPlayerbotAIConfig.randomGearMaxItemLevelAboveLevel",
+                     "sPlayerbotAIConfig.ahMarketBuyMaxItemLevelAboveLevel",
                      "GearEffectiveRequiredLevel",
                      "GearItemIsPvp", "GearItemIsRaid",
                      "IsBuyOfferEligible(in)", "IsBuyCandidate(in)", "IsUpgradeFor(",
