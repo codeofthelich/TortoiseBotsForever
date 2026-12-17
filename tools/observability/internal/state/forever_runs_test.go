@@ -45,6 +45,9 @@ func TestForeverCommandersBinding(t *testing.T) {
 	if len(b.Run.PlanSteps) != 3 || b.Run.PlanSteps[1].Kind != "pull" || b.Run.PlanSteps[1].Entry != 11321 || b.Run.PlanSteps[1].Label != "first pack" {
 		t.Fatalf("plan_steps: %+v", b.Run.PlanSteps)
 	}
+	if z := b.Run.PlanSteps[1].Z; z == nil || *z != -22.5 {
+		t.Fatalf("plan height lost: %+v", b.Run.PlanSteps[1])
+	}
 	if len(b.Run.Notes) != 4 || b.Run.Notes[2].Phase != "death" || b.Run.Notes[2].Note != "Mdps" {
 		t.Fatalf("notes: %+v", b.Run.Notes)
 	}
