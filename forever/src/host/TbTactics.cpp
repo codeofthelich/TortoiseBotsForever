@@ -57,15 +57,13 @@ bool ActionRegistered(PlayerbotAI* ai, char const* key)
 }
 
 // The toggle table is a host setting per bot guid (memory for the server
-// session; auto cc also writes the strategy snapshot through PlayerbotDbStore
-// and a stored snapshot wins over the kit default on load). aoe and sap default
-// on, loot follows the kit until set, and auto cc follows the kit until the
-// player sets it (the kit gives it to a real player's party by default).
+// session). aoe and sap default on, and loot follows the kit until set. auto cc
+// is not in this table: its explicit choice lives in the combat engine as the
+// "auto cc off" marker and is saved with the bot's strategies, so it survives
+// a restart and wins over the kit default on load.
 struct ToggleSettings
 {
     bool aoe = true;
-    bool autocc = false;
-    bool autoccSet = false;
     bool sap = true;
     bool lootSet = false;
     bool loot = false;
@@ -124,6 +122,9 @@ bool ReadToggle(Player* bot, std::string const& verb, bool& on)
     // aoe and sap are negative strategies: their presence is OFF, their absence ON.
     if (verb == "aoe" || verb == "sap")
         on = !on;
+    else if (verb == "autocc")
+        on = ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) &&
+            !ai->HasStrategy("auto cc off", BotState::BOT_STATE_COMBAT);
     return true;
 }
 
@@ -177,21 +178,21 @@ bool ApplyToggle(Player* bot, std::string const& verb, ToggleOp op, bool& state,
         return false;
     }
     PlayerbotAI* ai = AiOf(bot);
-    ToggleSettings& t = Toggles()[bot->GetGUID()];
     bool const wanted = ToggleWanted(op, current);
-    if (verb == "aoe")
-        t.aoe = wanted;
-    else if (verb == "autocc")
-    {
-        t.autocc = wanted;
-        t.autoccSet = true;
-    }
-    else if (verb == "sap")
-        t.sap = wanted;
+    if (verb == "autocc")
+        ai->ChangeStrategy(wanted ? "-auto cc off,+auto cc" : "-auto cc,+auto cc off", BotState::BOT_STATE_COMBAT);
     else
     {
-        t.lootSet = true;
-        t.loot = wanted;
+        ToggleSettings& t = Toggles()[bot->GetGUID()];
+        if (verb == "aoe")
+            t.aoe = wanted;
+        else if (verb == "sap")
+            t.sap = wanted;
+        else
+        {
+            t.lootSet = true;
+            t.loot = wanted;
+        }
     }
     BeforeTick(bot, ai);
     // The answer is what the strategy holds now, not what was asked for: a strategy this build does not register does not take.
@@ -219,13 +220,6 @@ void BeforeTick(Player* bot, PlayerbotAI* ai)
         bool const wantNoAoe = !t.aoe;
         if (ai->HasStrategy("no aoe", BotState::BOT_STATE_COMBAT) != wantNoAoe)
             ai->ChangeStrategy(wantNoAoe ? "+no aoe" : "-no aoe", BotState::BOT_STATE_COMBAT);
-    }
-    // autocc: `auto cc` present = on. Leave the kit default (on for a real
-    // player's party) alone until the player sets this toggle.
-    if (t.autoccSet)
-    {
-        if (ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) != t.autocc)
-            ai->ChangeStrategy(t.autocc ? "+auto cc" : "-auto cc", BotState::BOT_STATE_COMBAT);
     }
     // sap: rogues only (a non-rogue has no Sap); `no sap` present = off.
     if (bot->GetClass() == CLASS_ROGUE)

@@ -46,6 +46,23 @@ int main()
     CHECK(!AutoCcDefaultEnabled(true, true, false, true, false));     // guided dungeon run
     CHECK(!AutoCcDefaultEnabled(true, true, false, false, true));     // battleground
 
+    // The shared default decision: default on adds, explicit on stays, explicit
+    // off wins with the marker, and a default auto cc is removed in a raid or
+    // without a real player master.
+    CHECK(DecideAutoCcDefault(true, false, false) == AutoCcDefaultDecision::Add);      // default on
+    CHECK(DecideAutoCcDefault(true, true, false) == AutoCcDefaultDecision::None);     // explicit on
+    CHECK(DecideAutoCcDefault(true, false, true) == AutoCcDefaultDecision::None);     // explicit off
+    CHECK(DecideAutoCcDefault(true, true, true) == AutoCcDefaultDecision::Remove);    // off marker wins
+    CHECK(DecideAutoCcDefault(false, true, false) == AutoCcDefaultDecision::Remove);  // raid / default disabled
+    CHECK(DecideAutoCcDefault(false, false, false) == AutoCcDefaultDecision::None);   // no master
+    CHECK(NormalizeAutoCcStrategyEdit("+auto cc", false) == "-auto cc off,+auto cc");
+    CHECK(NormalizeAutoCcStrategyEdit("-auto cc", true) == "-auto cc,+auto cc off");
+    CHECK(NormalizeAutoCcStrategyEdit("+dps assist,-auto cc", true) == "+dps assist,-auto cc,+auto cc off");
+    CHECK(NormalizeAutoCcStrategyEdit("-auto cc off,+auto cc", false) == "-auto cc off,+auto cc");
+    CHECK(NormalizeAutoCcStrategyEdit("-auto cc,+auto cc off", true) == "-auto cc,+auto cc off");
+    CHECK(NormalizeAutoCcStrategyEdit("~auto cc", true) == "-auto cc,+auto cc off");
+    CHECK(NormalizeAutoCcStrategyEdit("~auto cc", false) == "-auto cc off,+auto cc");
+
     // Spell names and creature-type limits.
     CHECK(SpellFromName("polymorph") == Spell::Polymorph);
     CHECK(SpellFromName("shackle undead") == Spell::ShackleUndead);

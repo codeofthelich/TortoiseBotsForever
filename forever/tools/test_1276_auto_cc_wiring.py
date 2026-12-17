@@ -4,14 +4,16 @@ The rules are pure in ai/playerbot/policy/combat/AutoCcPolicy.h and tools/test_a
 exercises them standalone. These pins prove the live code reaches them:
 
   * SliceAiFactory gives "auto cc" to a bot owned by a real player in a party, but not in raids,
-    battlegrounds or a guided dungeon run;
+    battlegrounds or a guided dungeon run; the shared file also applies the default after a
+    saved strategy snapshot is replayed and when the bot's master or group changes;
+  * the "auto cc off" marker strategy is registered in both strategy contexts;
   * CcTargetValue fills the policy's facts from the live group (any group member or a member's pet
     except a tank) and leaves a healer's pick to another non-healer party bot when it fits;
   * the auto branch keeps the nearest fitting target and skips spells not allowed for automatic CC;
-  * TbTactics leaves the kit default alone until the player sets the toggle, and saves an explicit
-    auto cc toggle through PlayerbotDbStore;
+  * TbTactics writes the explicit marker pair and saves it through PlayerbotDbStore, with no
+    in-memory autoccSet left; strategy edits normalize to the same pair;
   * the addon action still routes auto cc through tactics::ApplyToggle, and the docs describe the
-    new default.
+    new default and remembered explicit off.
 
 Run: python3 -m unittest forever/tools/test_1276_auto_cc_wiring.py
 """
@@ -25,7 +27,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 POLICY = ROOT / "ai/playerbot/policy/combat/AutoCcPolicy.h"
 CC_TARGET = ROOT / "ai/playerbot/strategy/values/CcTargetValue.cpp"
 FACTORY = ROOT / "forever/src/slice/SliceAiFactory.cpp"
+STORE = ROOT / "forever/src/slice/SliceDbStore.cpp"
+STRATEGY_MARKER = ROOT / "ai/playerbot/strategy/generic/AutoCcStrategy.h"
+STRATEGY_CONTEXT = ROOT / "ai/playerbot/strategy/StrategyContext.h"
+SLICE_CONTEXT = ROOT / "forever/src/slice/SliceAiObjectContext.cpp"
 TACTICS = ROOT / "forever/src/host/TbTactics.cpp"
+AI_CPP = ROOT / "ai/playerbot/PlayerbotAI.cpp"
+ENGINE_BRAIN = ROOT / "forever/src/host/TbEngineBrain.cpp"
 ADDON_ACTIONS = ROOT / "forever/src/host/TbAddonActions.cpp"
 TRIGGERS = ROOT / "ai/playerbot/strategy/triggers/GenericTriggers.cpp"
 PARTY_DOC = ROOT / "docs/play/commands/party-actions.md"
@@ -52,17 +60,43 @@ class AutoCcWiring(unittest.TestCase):
 
     def test_factory_gives_auto_cc_by_default_only_to_a_real_players_party(self):
         factory = FACTORY.read_text()
-        self.assertIn('#include "playerbot/policy/combat/AutoCcPolicy.h"', factory)
+        self.assertIn('#include "host/TbAutoCc.h"', factory)
         body = factory[factory.index("void AiFactory::AddDefaultCombatStrategies("):]
         body = body[:body.index("void AiFactory::AddDefaultNonCombatStrategies(", body.index("void AiFactory::AddDefaultCombatStrategies("))]
-        self.assertIn("ai::autocc::AutoCcDefaultEnabled(", body)
-        self.assertIn("facade->HasRealPlayerMaster()", body)
-        self.assertIn("group != nullptr", body)
-        self.assertIn("group->isRaidGroup()", body)
-        self.assertIn("player->GetMap()->IsRaid()", body)
-        self.assertIn("IsInRunningDungeonRun(player)", body)
-        self.assertIn("player->InBattleground()", body)
-        self.assertIn('combatEngine->addStrategy("auto cc")', body)
+        self.assertIn("TortoiseBots::autocc::ApplyAutoCcDefault(player, facade)", body)
+        self.assertIn("void ApplyAutoCcDefault(Player* player, PlayerbotAI* ai)", factory)
+        self.assertIn("ai::autocc::AutoCcDefaultEnabled(", factory)
+        self.assertIn("facade->HasRealPlayerMaster()", factory)
+        self.assertIn("group != nullptr", factory)
+        self.assertIn("group->isRaidGroup()", factory)
+        self.assertIn("player->GetMap()->IsRaid()", factory)
+        self.assertIn("IsInRunningDungeonRun(player)", factory)
+        self.assertIn("player->InBattleground()", factory)
+        self.assertIn('combatEngine->addStrategy("auto cc")', factory)
+        self.assertIn('combatEngine->removeStrategy("auto cc")', factory)
+
+    def test_snapshot_load_reapplies_the_auto_cc_default(self):
+        store = STORE.read_text()
+        self.assertIn('#include "host/TbAutoCc.h"', store)
+        body = store[store.index("void LoadAll("):]
+        body = body[:body.index("void SaveAll(")]
+        self.assertIn("TortoiseBots::autocc::ApplyAutoCcDefault(ai->GetBot(), ai);", body)
+        self.assertGreaterEqual(body.count("ApplyAutoCcDefault"), 2)
+        replay = body.index("ai->GetAiObjectContext()->Load(values);")
+        self.assertLess(replay, body.rindex("ApplyAutoCcDefault"), "LoadAll must apply the default after the replay")
+        pool = body.index("PoolSkipsStrategies(ai)")
+        self.assertIn("ApplyAutoCcDefault", body[pool:body.index("return;", pool)])
+        engine = ENGINE_BRAIN.read_text()
+        self.assertIn("TortoiseBots::autocc::ApplyAutoCcDefault(brain->bot, brain->ai);", engine)
+
+    def test_auto_cc_off_marker_registered_in_both_contexts(self):
+        marker = STRATEGY_MARKER.read_text()
+        self.assertIn('getName() override { return "auto cc off"; }', marker)
+        self.assertIn("class AutoCcOffStrategy", marker)
+        strategy_ctx = STRATEGY_CONTEXT.read_text()
+        self.assertIn('creators["auto cc off"] = [](PlayerbotAI* ai) { return new AutoCcOffStrategy(ai); };', strategy_ctx)
+        slice_ctx = SLICE_CONTEXT.read_text()
+        self.assertIn('creators["auto cc off"] = [](PlayerbotAI* ai) { return new AutoCcOffStrategy(ai); };', slice_ctx)
 
     def test_cc_target_uses_the_policy_and_widens_the_victim_set(self):
         source = CC_TARGET.read_text()
@@ -86,16 +120,19 @@ class AutoCcWiring(unittest.TestCase):
         self.assertIn('if (!ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) &&', source)
         self.assertIn("bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid()", source)
 
-    def test_tactics_keeps_the_kit_default_until_the_player_sets_it(self):
+    def test_tactics_writes_the_marker_and_keeps_the_snapshot(self):
         source = TACTICS.read_text()
-        self.assertIn("bool autoccSet = false;", source)
+        self.assertNotIn("autoccSet", source)
+        self.assertNotIn("t.autocc", source)
         before = source[source.index("void BeforeTick(Player* bot"):]
         before = before[:before.index("\nbool Preflight", before.index("void BeforeTick(Player* bot"))]
-        self.assertIn("if (t.autoccSet)", before)
-        self.assertIn('ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) != t.autocc', before)
-        self.assertIn("t.autoccSet = true;", source)
+        self.assertNotIn('ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) != t.autocc', before)
+        self.assertNotIn("if (t.autoccSet)", before)
+        self.assertIn('wanted ? "-auto cc off,+auto cc" : "-auto cc,+auto cc off"', source)
         self.assertIn("sPlayerbotDbStore.Save(ai);", source)
         self.assertIn("playerbot/PlayerbotDbStore.h", source)
+        self.assertIn("NormalizeAutoCcStrategyEdit", POLICY.read_text())
+        self.assertIn("NormalizeAutoCcStrategyEdit", AI_CPP.read_text())
 
     def test_addon_and_docs_name_the_default_and_persistence(self):
         addon = ADDON_ACTIONS.read_text()
@@ -104,6 +141,7 @@ class AutoCcWiring(unittest.TestCase):
         self.assertNotIn("auto-CC toggle (off by default)", party)
         self.assertIn("on by default for a bot owned by a real player in a party", party)
         self.assertIn("saved with the bot's strategies", party)
+        self.assertIn("explicit off is remembered", party)
         self.assertIn("auto cc", party)
         self.assertIn("Auto CC", ADDON_DOC.read_text())
         self.assertIn("saved with the bot's strategies", ADDON_DOC.read_text())

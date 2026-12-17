@@ -21,4 +21,17 @@ namespace ai
         void InitCombatTriggers(std::list<TriggerNode*>& triggers) override { (void)triggers; }
         void InitNonCombatTriggers(std::list<TriggerNode*>& triggers) override { (void)triggers; }
     };
+
+    // The player's explicit "turn auto CC off" choice. While present on the
+    // combat engine the shared default never adds "auto cc" back.
+    class AutoCcOffStrategy : public Strategy
+    {
+    public:
+        AutoCcOffStrategy(PlayerbotAI* ai) : Strategy(ai) {}
+        std::string getName() override { return "auto cc off"; }
+
+    private:
+        void InitCombatTriggers(std::list<TriggerNode*>& triggers) override { (void)triggers; }
+        void InitNonCombatTriggers(std::list<TriggerNode*>& triggers) override { (void)triggers; }
+    };
 }

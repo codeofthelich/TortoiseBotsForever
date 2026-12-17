@@ -49,6 +49,95 @@ namespace autocc
         return hasRealPlayerMaster && inParty && !raidContext && !inDungeonRun && !inBattleground;
     }
 
+    enum class AutoCcDefaultDecision : std::uint8_t
+    {
+        None = 0,
+        Add,
+        Remove,
+    };
+
+    // The combat-engine change the shared ApplyAutoCcDefault makes from the
+    // bot's current rules and the two marker strategies. "auto cc off" is the
+    // player's explicit off choice, so it wins over the default; a default
+    // "auto cc" is taken back when the default no longer applies.
+    inline AutoCcDefaultDecision DecideAutoCcDefault(bool defaultEnabled, bool holdsAutoCc, bool holdsAutoCcOff)
+    {
+        if (holdsAutoCcOff)
+            return holdsAutoCc ? AutoCcDefaultDecision::Remove : AutoCcDefaultDecision::None;
+        if (defaultEnabled)
+            return holdsAutoCc ? AutoCcDefaultDecision::None : AutoCcDefaultDecision::Add;
+        return holdsAutoCc ? AutoCcDefaultDecision::Remove : AutoCcDefaultDecision::None;
+    }
+
+    inline char const* AutoCcOnEdit() { return "-auto cc off,+auto cc"; }
+    inline char const* AutoCcOffEdit() { return "-auto cc,+auto cc off"; }
+
+    // Rewrite the auto cc tokens of a comma-separated strategy edit so an
+    // explicit player choice writes the marker pair. Other tokens are kept
+    // as they are; `autoCcOn` resolves a toggle against the live combat engine.
+    inline std::string NormalizeAutoCcStrategyEdit(std::string const& change, bool autoCcOn)
+    {
+        if (change.find("auto cc") == std::string::npos)
+            return change;
+        std::vector<std::string> out;
+        auto addUnique = [&](std::string const& token)
+        {
+            for (std::string const& existing : out)
+                if (existing == token)
+                    return;
+            out.push_back(token);
+        };
+        std::size_t from = 0;
+        while (true)
+        {
+            std::size_t const comma = change.find(',', from);
+            std::string piece = change.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+            std::size_t first = piece.find_first_not_of(" \t");
+            std::size_t last = piece.find_last_not_of(" \t");
+            if (first != std::string::npos)
+            {
+                std::string token = piece.substr(first, last - first + 1);
+                char const op = token[0];
+                std::size_t nameStart = token.find_first_not_of(" \t", 1);
+                std::string name = nameStart == std::string::npos ? std::string() : token.substr(nameStart);
+                last = name.find_last_not_of(" \t");
+                if (last != std::string::npos)
+                    name = name.substr(0, last + 1);
+                else
+                    name.clear();
+                bool const isAutoCc = name == "auto cc";
+                bool const isAutoCcOff = name == "auto cc off";
+                if ((isAutoCc || isAutoCcOff) && (op == '+' || op == '-' || op == '~'))
+                {
+                    bool const wantOn = op == '+' ? isAutoCc : (op == '-' ? isAutoCcOff : !autoCcOn);
+                    if (wantOn)
+                    {
+                        addUnique("-auto cc off");
+                        addUnique("+auto cc");
+                    }
+                    else
+                    {
+                        addUnique("-auto cc");
+                        addUnique("+auto cc off");
+                    }
+                }
+                else
+                    addUnique(token);
+            }
+            if (comma == std::string::npos)
+                break;
+            from = comma + 1;
+        }
+        std::string result;
+        for (std::string const& token : out)
+        {
+            if (!result.empty())
+                result.push_back(',');
+            result += token;
+        }
+        return result;
+    }
+
     enum class Spell : std::uint8_t
     {
         None = 0,

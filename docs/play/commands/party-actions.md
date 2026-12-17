@@ -92,7 +92,7 @@ The party and actions panels send `action <intent>` to the server over the addon
 | `cc clear [bot]` | Clears a bot's crowd-control mark. |
 | `aoe [on\|off\|status]` | The area-spell toggle (`off` sets the "no aoe" veto). A bare word flips it. |
 | `loot [on\|off\|status]` | The corpse-looting toggle. A bare word flips it. |
-| `auto cc [on\|off\|status]` | The smart auto-CC toggle: on by default for a bot owned by a real player in a party (open world and 5-man dungeons; raids, battlegrounds and a guided dungeon run keep their own rules). A bare word flips it; an explicit off is saved with the bot's strategies and wins over the default. |
+| `auto cc [on\|off\|status]` | The smart auto-CC toggle: on by default for a bot owned by a real player in a party (open world and 5-man dungeons; raids, battlegrounds and a guided dungeon run keep their own rules). A bare word flips it; an explicit off is remembered, saved with the bot's strategies, and wins over the default. |
 | `sap [on\|off] [bot]` | A rogue's pre-pull Sap toggle (on by default; `off` sets "no sap"). Rogue bots only. |
 | `corpse run` | Sends the dead scoped bots' spirits back to their corpses. |
 | `release` | Releases dead bots' spirits. |
@@ -211,7 +211,7 @@ A GameMaster with a standing binding gives the party-wide versions through `.tb 
 .tb order <bot|party> loot [on|off|status]
 ```
 
-- `aoe` and `sap` are the combat toggles; their values live in memory for the server session. `autocc` (auto CC) is saved with the bot's strategies, so an explicit on or off survives a reload and wins over the party default.
+- `aoe` and `sap` are the combat toggles; their values live in memory for the server session. `autocc` (auto CC) is saved with the bot's strategies, so an explicit on or off survives a reload and wins over the party default. An explicit off is remembered across server restarts too.
 - `loot` is the corpse-looting toggle through `.tb order`; `.tb cmd loot` is the object-loot task (below), so the toggle word does not work there.
 - The same switches are available per bot in chat as `.bot behavior <bot|party|raid> <aoe|autocc|loot|...> <on|off>`; `raid` resolves every bot in the raid, not only your subgroup.
 
