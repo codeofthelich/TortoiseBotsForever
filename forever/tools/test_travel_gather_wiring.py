@@ -39,11 +39,11 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("sLockStore.LookupEntry(info.GetLockId())", body)
         self.assertIn("lock->Type[i] == LOCK_KEY_SKILL", body)
         self.assertIn("GatherPurposeForLockSkill(uint32_t(SkillByLockType(LockType(lock->Index[i]))))", body)
-        # The trips' own key (decision after #641), default off, and gathering itself on (#641's sweep, default on).
+        # The trips' own key (decision after #641; default on since #1261 proved them live), and gathering itself on.
         on = function(HOST, "bool GatherTripsOn()")
-        self.assertIn('GetBoolDefault("TortoiseBots.World.GatherTrips", false)', on)
+        self.assertIn('GetBoolDefault("TortoiseBots.World.GatherTrips", true)', on)
         self.assertIn('GetBoolDefault("TortoiseBots.World.Professions", true)', on)
-        self.assertRegex(CONF, r"\nTortoiseBots\.World\.GatherTrips = 0\n")
+        self.assertRegex(CONF, r"\nTortoiseBots\.World\.GatherTrips = 1\n")
         self.assertRegex(CONF, r"\nTortoiseBots\.World\.Professions = 1\n")
         # The game-object loop of the native purpose map adds them; the loader builds GatherTravelDestination from them.
         go_loop = CORE[CORE.index("for (auto const& [entry, info] : sObjectMgr->GetGameObjectTemplates())"):]
@@ -516,7 +516,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertLess(body.index("KeptAreaKey(position, key)"), body.index("judged->GetArea()"))
 
     def test_gather_trips_off_changes_nothing_from_dev(self):
-        # Decision on #473 after #641: with TortoiseBots.World.GatherTrips off (the default) nothing of the trips runs.
+        # Decision on #473 after #641: with TortoiseBots.World.GatherTrips off (default on since #1261) nothing of the trips runs.
         # No herb or ore destination exists (GameObjectPurposes adds none), so every gather-only branch in the shared code
         # (AsNode, the kept area, the arrival, the refresh exit) is never taken; the boot scan returns at once; and the
         # need answers no before the lock and before any log line, leaving the value to the compat answer as on dev.

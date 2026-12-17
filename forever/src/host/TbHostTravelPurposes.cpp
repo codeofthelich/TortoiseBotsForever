@@ -94,12 +94,12 @@ static_assert(kGatherHerbalismPurpose == uint32_t(ai::TravelDestinationPurpose::
 static_assert(kSkillMining == uint32_t(SKILL_MINING) && kSkillHerbalism == uint32_t(SKILL_HERBALISM), "SharedDefines: node skills");
 
 // The host gathers on arrival only with this key on (TbBotMgr reads the same key for the free gather tick).
-// The herb and ore trips' own key (decision on #473 after #641): TortoiseBots.World.GatherTrips, default off. A trip also
+// The herb and ore trips' own key (decision on #473 after #641): TortoiseBots.World.GatherTrips, default on since #1261 proved the trips live. A trip also
 // needs gathering itself on (TortoiseBots.World.Professions, #641's sweep gathers the node on arrival). With the trip key
 // off nothing of the trips runs: no node index, no boot area scan, no need answer and no log line.
 bool GatherTripsOn()
 {
-    return sConfigMgr->GetBoolDefault("TortoiseBots.World.GatherTrips", false) &&
+    return sConfigMgr->GetBoolDefault("TortoiseBots.World.GatherTrips", true) &&
         sConfigMgr->GetBoolDefault("TortoiseBots.World.Professions", true);
 }
 
@@ -811,7 +811,7 @@ uint32_t CreaturePurposes(CreatureTemplate const& info)
 
 uint32_t GameObjectPurposes(GameObjectTemplate const& info)
 {
-    // Off by default (TortoiseBots.World.GatherTrips): the guild-order farm search (GetOrderZonePartitions) reads these
+    // Only with TortoiseBots.World.GatherTrips on (the default): the guild-order farm search (GetOrderZonePartitions) reads these
     // destinations too, so with the key off the destination list stays as without the trips. The map is built once at boot.
     if (!GatherIndexOn() || info.type != GAMEOBJECT_TYPE_CHEST)
         return 0;
