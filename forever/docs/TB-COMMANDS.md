@@ -18,6 +18,11 @@ Written for the agent's command-channel round (dungeon plan A6) and for anyone d
   * A TEST account below level 1 is given the one permission, no new id and no database edit of the core's tables, from the console (test servers only):
     `rbac account grant <account name> 371 -1` (cs_rbac.cpp:62, `RBAC_PERM_COMMAND_RBAC_ACC_PERM_GRANT`; `-1` = every realm; it takes effect on the live session
     at once). To raise the level instead: `account set seclevel <account name> 2 -1` (cs_account.cpp:59). `rbac account list <account name>` shows what an account holds.
+  * Non-GM player subset (#1292): a session below `SEC_GAMEMASTER` is claimed by `PlayerScript::OnCommand` before the table (host/player/TbTbPlayerCmd.cpp),
+    the same hook `.bot` and `.tb los` use. `.tb order`, `.tb role`, `.tb lfg` (self), `.tb party` (read-out), `.tb master` (own bots) and `.tb pet <bot> order`
+    are scope-checked with `player::Decide(Tier::Tactical)` (bots in their party, or bots they master/command; unowned pool bots and other players' bots are
+    refused with a stable code), then run the existing handler. Any other word answers one GameMaster-only line (with `.bot` and `.tb order` hints), never a
+    self-whisper. The handshake's `TBM:CAPS` token `min-addon=1.1.0` names the oldest addon that does not fall back to the GM-only `.tb` chat word.
 * Replies go to the SENDER: the core's `ChatHandler::SendSysMessage` (Chat.cpp:111-125) writes each line as a `CHAT_MSG_SYSTEM` packet to the sending session, so a network
   client reads them as system chat; for the console `CliHandler::SendSysMessage` (Chat.cpp:621-625) prints each line. The handler is the one the chat opcode built
   (`ChatHandler(this).ParseCommands`, ChatHandler.cpp:233), so the lines of a command always return to whoever typed it, at once, in order, before the next

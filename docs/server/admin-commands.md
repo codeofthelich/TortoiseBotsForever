@@ -13,7 +13,7 @@ relates_to:
 
 # Administrator & GM Commands
 
-Every command on this page is a **GameMaster or server-console** command. Players use `.bot` (see [What bots can do](../play/features.md)); admins use `.tb`.
+Every command on this page is a **GameMaster or server-console** command. Players use `.bot` (see [What bots can do](../play/features.md)) and the player-level `.tb` subset (`order`, `role`, `lfg` self, `party` read-out, `master` for their own bots, `pet order`); admins use the rest of `.tb`.
 
 All `.tb` commands are registered by the module and are available while it is enabled. Commands that need the bot engine refuse when the module was built with `TORTOISEBOTS_SLICE1=OFF`, naming the missing engine: the command-channel commands answer `error code=engine-not-built`, and a human-facing one says so in its own words (`.tb addonhint` answers `TortoiseBots: addonhint: the engine is not built in (this build has no add-on channel).`).
 
@@ -21,7 +21,7 @@ All `.tb` commands are registered by the module and are available while it is en
 
 | Commands | Who may run them |
 | :--- | :--- |
-| Most `.tb` commands | GameMaster, or the server console. |
+| Most `.tb` commands | GameMaster, or the server console. A non-GM player may use the scoped subset: `.tb order`, `.tb role`, `.tb lfg` (self), `.tb party` (read-out), `.tb master` (own bots) and `.tb pet <bot> order`; other words answer one GameMaster-only line. |
 | `.tb create`, `.tb pool create` | The account-create permission (the same right `.account create` needs). |
 | `.tb pool prune confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool prune` alone is a dry run and needs only GM. |
 | `.tb pool purge confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool purge` alone is a read-only preview and needs only GM. |
