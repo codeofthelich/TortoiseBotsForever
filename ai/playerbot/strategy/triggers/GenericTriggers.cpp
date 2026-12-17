@@ -2290,7 +2290,7 @@ bool NewPetTrigger::IsActive()
 bool PetAttackTrigger::IsActive()
 {
     Pet* pet = bot->GetPet();
-    Unit* target = AI_VALUE(Unit*, "current target");
+    Unit* target = PetAttackTarget(ai);
     if (!AttackAction::CanPetAttack(ai, pet, target))
         return false;
 

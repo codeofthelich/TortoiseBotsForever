@@ -22,6 +22,7 @@
 #include "GenericActions.h"
 #include "../../../../runtime/AttackOrderPolicy.h"
 #include "../../../../runtime/PetEngagePolicy.h"
+#include "../../../../runtime/policy/pet/PetAttackTargetPolicy.h"
 
 using namespace ai;
 
@@ -213,6 +214,55 @@ bool AttackMyTargetAction::isUseful()
 bool AttackRTITargetAction::isUseful()
 {
     return true;
+}
+
+namespace
+{
+Unit* UsablePetAttackTarget(PlayerbotAI* ai, Player* bot, Unit* unit)
+{
+    if (!ai || !bot || !unit || !unit->IsInWorld() || unit->GetMap()!=bot->GetMap() || !unit->IsAlive() ||
+        unit==bot || !bot->IsValidAttackTarget(unit) || sServerFacade.IsFriendlyTo(bot,unit))
+        return nullptr;
+    return unit;
+}
+
+}
+
+Unit* ai::PetAttackTarget(PlayerbotAI* ai)
+{
+    if (!ai) return nullptr;
+    Player* bot=ai->GetBot();
+    if (!bot || !bot->IsInWorld() || !bot->GetMap()) return nullptr;
+    Player* master=ai->GetMaster();
+    if (master==bot) master=nullptr;
+    Player* tank=nullptr;
+    if (Group* group=bot->GetGroup())
+        for (Player* member: LiveGroupMembers(group))
+        {
+            if (!member || member==bot || !member->IsAlive() || member->GetMap()!=bot->GetMap()) continue;
+            if (PlayerbotAI::IsTank(member)) { tank=member; break; }
+        }
+    Unit* current=UsablePetAttackTarget(ai,bot,ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get());
+    Unit* masterVictim=master?UsablePetAttackTarget(ai,bot,master->GetVictim()):nullptr;
+    Unit* masterSelected=master?UsablePetAttackTarget(ai,bot,ai->GetUnit(master->GetTarget())):nullptr;
+    Unit* tankVictim=tank?UsablePetAttackTarget(ai,bot,tank->GetVictim()):nullptr;
+    Unit* tankSelected=tank?UsablePetAttackTarget(ai,bot,ai->GetUnit(tank->GetTarget())):nullptr;
+    TortoiseBots::pet::PetAttackTargetFacts facts;
+    facts.currentTargetUsable=current!=nullptr;
+    facts.masterVictimUsable=masterVictim!=nullptr;
+    facts.masterSelectedUsable=masterSelected!=nullptr;
+    facts.tankVictimUsable=tankVictim!=nullptr;
+    facts.tankSelectedUsable=tankSelected!=nullptr;
+    switch (TortoiseBots::pet::PickPetAttackTarget(facts))
+    {
+        case TortoiseBots::pet::PetAttackTargetPick::CurrentTarget: return current;
+        case TortoiseBots::pet::PetAttackTargetPick::MasterVictim: return masterVictim;
+        case TortoiseBots::pet::PetAttackTargetPick::MasterSelected: return masterSelected;
+        case TortoiseBots::pet::PetAttackTargetPick::TankVictim: return tankVictim;
+        case TortoiseBots::pet::PetAttackTargetPick::TankSelected: return tankSelected;
+        case TortoiseBots::pet::PetAttackTargetPick::None: return nullptr;
+    }
+    return nullptr;
 }
 
 bool AttackAction::CanPetAttack(PlayerbotAI* ai, Pet* pet, Unit* target)

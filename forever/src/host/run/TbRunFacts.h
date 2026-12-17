@@ -10,6 +10,7 @@
 // between calls: a run's state here is guid handles, a path-probe cache and counters.
 #pragma once
 
+#include "TbItemPointProof.h"
 #include "Define.h"
 #include "ObjectGuid.h"
 
@@ -33,6 +34,7 @@ struct Facts;
 namespace run
 {
 struct RunRec;
+ItemPointProof ReadItemPointProof(Player* lead, RunRec const& rec);
 
 // What one read cost and what it could not read. Filled when the caller passes one.
 struct FactsReport

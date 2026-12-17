@@ -262,6 +262,7 @@ public:
     // an entrance itself. `leader` as in StartEntry: a follower waits at a point outside the shape until the core would
     // select its leader's instance for it, and a refused leader refuses the rest (`leader-refused`). `safeLocId` and
     // `targetMap` are the index's answer.
+    EntryStart StartObjectEntries(std::vector<Player*> const& members, ObjectGuid object, uint32 targetMap);
     EntryStart StartEntryAt(ObjectGuid botGuid, uint32 spawnId, uint32 safeLocId, uint32 targetMap, ObjectGuid leader);
     // What `.tb state` shows: the way of the last map change and its refusal. `entering` is true while a walk or a teleport of an entry is running.
     struct EntryInfo
@@ -314,6 +315,8 @@ private:
     struct Entry
     {
         bool active = false;
+        ObjectGuid entranceObject;
+        ObjectGuid keyHolder;
         bool serverAt = false;         // a server-side trigger spawn: the bot walks into its shape, the core teleports it
         uint32 spawnId = 0;            // that spawn (areatrigger.SpawnId), when serverAt
         uint32 triggerId = 0;
