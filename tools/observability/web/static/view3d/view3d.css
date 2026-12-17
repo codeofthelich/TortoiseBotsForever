@@ -438,7 +438,7 @@ main { position: relative; flex: 1; min-height: 0; }
 }
 .v3d-cam-lbl {
   font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--muted); width: 38px; flex-shrink: 0;
+  color: var(--muted); min-width: 38px; flex-shrink: 0;
 }
 .v3d-cam-btns {
   display: flex; align-items: center; gap: 3px; flex: 1; min-width: 0;

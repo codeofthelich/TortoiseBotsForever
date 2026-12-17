@@ -435,10 +435,10 @@
     return {
       plan,
       planTitle: prettifyPlanName(plan),
-      state: ["running", "paused", "done"].includes(st) ? st : "running",
+      state: ["running", "paused", "done", "stopped"].includes(st) ? st : "running",
       step: Math.max(0, Math.trunc(+raw.step) || 0),
       steps: Math.max(planSteps.length, Math.trunc(+raw.steps) || 0),
-      leg: Math.max(0, Math.trunc(+raw.leg) || 0),
+      leg: typeof raw.leg === "string" ? cleanText(raw.leg, 96) : Math.max(0, Math.trunc(+raw.leg) || 0),
       kind: cleanText(raw.kind || "", 32).toLowerCase(),
       phase: cleanText(raw.phase || "", 48),
       label: cleanText(raw.label || "", 72),
@@ -2373,6 +2373,9 @@
     let fightSrc = meters && meters.fight && Array.isArray(meters.fight.units) && meters.fight.units.length ? meters.fight : null;
     if (!fightSrc && fallbackFight && Array.isArray(fallbackFight.units) && fallbackFight.units.length) fightSrc = fallbackFight;
     if (!fightSrc) scope = "now";
+    // The short window currently carries outgoing damage and healing only.
+    const hasWindowTaken = Array.isArray(meters?.units) && meters.units.some(r => r?.taken != null);
+    if (tab === "taken" && fightSrc && !hasWindowTaken) scope = "fight";
 
     let src = scope === "fight" ? fightSrc.units : (meters && Array.isArray(meters.units) ? meters.units : null);
     if (!src || !src.length) {
@@ -2413,7 +2416,7 @@
     };
     const rateFor = (r) => (tab === "heal" ? r.hps : (tab === "dmg" ? r.dps : 0));
 
-    rows.sort((a, b) => (valFor(b) - valFor(a)) || (rateFor(b) - rateFor(a)) || a.name.localeCompare(b.name));
+    rows.sort((a, b) => (valFor(b) - valFor(a)) || (rateFor(b) - rateFor(a)) || (a.name === "?") - (b.name === "?") || a.name.localeCompare(b.name));
     const sumVal = Math.max(1, rows.reduce((s, r) => s + valFor(r), 0));
     const top = rows.length ? Math.max(1, valFor(rows[0])) : 1;
     const totalDps = rows.reduce((s, r) => s + r.dps, 0);
@@ -2424,6 +2427,7 @@
       fight_ms: fightMs,
       fightName,
       durationText: fightMs > 0 ? formatMMSS(fightMs / 1000) : "",
+      hasWindowTaken,
       hasFightData: !!(meters && meters.fight && Array.isArray(meters.fight.units) && meters.fight.units.length),
       scope,
       metric: tab,
@@ -2756,6 +2760,7 @@
     if (mode === "replay") return { kind: paused ? "stale" : "live", label: paused ? "Replay (Paused)" : "Replay", staleSec: 0 };
     if (ansState === "no-serve" || !lastFrameMs) return { kind: "nofeed", label: "No feed", staleSec: 0 };
     if (ansState === "waiting") return { kind: "stale", label: "Waiting", staleSec: 0 };
+    if (paused) return { kind: "stale", label: "Live (Paused)", staleSec: 0 };
     const elapsed = Math.max(0, nowMs - lastFrameMs);
     const baseAge = (Number.isFinite(frameAgeMs) && frameAgeMs >= 0) ? frameAgeMs : 0;
     const totalAge = elapsed + baseAge;
@@ -2763,7 +2768,7 @@
       const s = Math.max(8, Math.round(totalAge / 1000));
       return { kind: "stale", label: "Stale " + s + "s", staleSec: s };
     }
-    return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live", staleSec: 0 };
+    return { kind: "live", label: "Live", staleSec: 0 };
   }
 
   // Synthetic walkable dungeon scene (corridor + ramp + pillared boss chamber + elevated dais) for ?demo=1&layout=dungeon.

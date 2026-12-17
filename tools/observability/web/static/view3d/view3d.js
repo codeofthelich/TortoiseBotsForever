@@ -854,8 +854,9 @@ canvas.addEventListener("pointermove", (e) => {
   } else {
     // Right button pans focus over the ground cleanly in Free mode.
     const k = cam.radius * 0.0016;
-    state.focus.x -= Math.cos(cam.theta) * dx * k + Math.sin(cam.theta) * dy * k;
-    state.focus.z += Math.sin(cam.theta) * dx * k - Math.cos(cam.theta) * dy * k;
+    const sin = Math.sin(cam.theta), cos = Math.cos(cam.theta);
+    state.focus.x -= (sin * dx + cos * dy) * k;
+    state.focus.z += (cos * dx - sin * dy) * k;
     cam.target.x = state.focus.x;
     cam.target.z = state.focus.z;
     state.focusSet = true;
@@ -868,7 +869,7 @@ canvas.addEventListener("wheel", (e) => {
   const factor = 1 + step * 0.12;
   if (state.camPreset === "tactical" || state.camPreset === "iso") {
     if (state.followMode === "unit") {
-      cam.radius = Math.max(8, Math.min(90, cam.radius * factor));
+      state.zoomMult = Math.max(8 / 24, Math.min(90 / 24, state.zoomMult * factor));
     } else {
       state.zoomMult = Math.max(0.45, Math.min(3.2, state.zoomMult * factor));
     }
@@ -884,12 +885,14 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 // Keyboard: 1-4 Perspectives (Tactical/Iso/Shoulder/Free), F Fight, Esc back to Fight, B boss, Tab unit, W walls, Space pause.
 function togglePause() {
   if (state.mode === "replay") {
+    if (!state.replayFrames.length) return;
     state.timeline = Core.playPause(state.timeline);
     $("play").textContent = state.timeline.playing ? "Pause" : "Play";
     state.paused = !state.timeline.playing;
   } else {
     state.paused = !state.paused;
   }
+  updateStatusPill();
 }
 
 window.addEventListener("keydown", (e) => {
@@ -903,6 +906,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "Space" || e.key === " ") {
     e.preventDefault();
+    if (e.repeat) return;
     togglePause();
     return;
   }
@@ -937,7 +941,7 @@ window.addEventListener("keydown", (e) => {
     stepElevationBy(-1);
     return;
   }
-  if (k === "w") {
+  if (k === "w" && state.camPreset !== "free") {
     const cur = VALID_WALLS.indexOf(state.walls);
     setWallsMode(VALID_WALLS[(cur + 1) % VALID_WALLS.length]);
     return;
@@ -4618,12 +4622,11 @@ function updateMarkers(units, dt) {
       state.followMode = "unit";
       state.followUnitId = hit.id;
       state.selected = hit.id;
-      if (state.wantShoulderInit) {
-        state.wantShoulderInit = false;
-        setViewPreset("shoulder", { persist: false });
-      }
       updateFollowBanner();
     }
+  }
+  if (state.wantShoulderInit && !state.pendingFollowQuery && sceneUnitsArr.length) {
+    setViewPreset("shoulder", { persist: false });
   }
   if (state.followMode === "unit" && state.followUnitId && !state.unitsById.has(state.followUnitId)) {
     state.followMode = "fight";
@@ -4893,6 +4896,7 @@ function setFollow(mode, unitId, opts) {
     if ($("follow")) $("follow").checked = true;
   }
   if (!opts.keepZoom) state.zoomMult = 1.0;
+  if (state.camPreset === "free" && !opts.skipOverlay) setViewPreset("iso");
   updateFollowBanner();
   if (!opts.skipOverlay) refreshOverlay(state.lastUnits, performance.now());
 }
@@ -6428,11 +6432,13 @@ function setViewPreset(preset, opts) {
   invalidate();
   opts = opts || {};
   const next = VALID_VIEWS.includes(preset) ? preset : "iso";
+  state.wantShoulderInit = false;
   if (next === "shoulder" && !followedUnit()) {
     const tank = defaultTankOrFirstUnit();
     if (!tank) return;
     setFollow("unit", tank.id, { keepZoom: true, skipOverlay: true });
   }
+  $("follow").checked = next !== "free";
   if (state.camPreset === next && !opts.force) {
     refreshOverlay(state.lastUnits, performance.now());
     return;
@@ -6517,7 +6523,7 @@ function updateCamera(dt) {
     if (k && k.size) {
       let mx = 0, my = 0, mz = 0;
       const fwdX = -Math.cos(cam.theta), fwdZ = -Math.sin(cam.theta);
-      const rgtX = -Math.sin(cam.theta), rgtZ = Math.cos(cam.theta);
+      const rgtX = Math.sin(cam.theta), rgtZ = -Math.cos(cam.theta);
       if (k.has("w")) { mx += fwdX; mz += fwdZ; }
       if (k.has("s")) { mx -= fwdX; mz -= fwdZ; }
       if (k.has("d")) { mx += rgtX; mz += rgtZ; }
@@ -6593,7 +6599,7 @@ function updateCamera(dt) {
       }
       state.focusSet = true;
     } else {
-      const frame = Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: "fight" });
+      const frame = Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: state.followMode });
       if (frame) {
         camScratchFocus.set(frame.focus.x, frame.focus.y, frame.focus.z);
         state.frameHalfExtent = frame.halfExtent || 8.0;
@@ -6826,6 +6832,11 @@ function applyAnswer(raw) {
   if (!isDemo && map != null && map !== state.map) {
     state.map = map;
     state.sceneKey = "";
+    state.scene = null;
+    state.navmeshGone = false;
+    state.focusSet = state.cutPlaneInit = false;
+    resetCamVel();
+    liveInterp.clear();
     removeMarkers();
     clearNavTiles();
     clearVmap();
@@ -6833,7 +6844,7 @@ function applyAnswer(raw) {
     state.vmapGone = false;
     loadScene3D(map);
     loadVmap(map);
-    loadScene(state.focus);
+    applyLook();
   }
   let units = [];
   let frameEvents = ans.events;
@@ -6887,9 +6898,10 @@ function applyAnswer(raw) {
   state.agentUnit = agent;
   if (!state.focusSet && sceneUnitsArr.length > 0) {
     const fU = followedUnit();
-    const af0 = fU ? null : Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: "fight" });
+    const af0 = fU ? null : Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: state.followMode });
     if (fU) {
       state.focus.set(fU.x, fU.y + 1.5, fU.z);
+      cam.target.copy(state.focus);
       state.cutPlaneY = fU.y;
       state.fightFloorY = fU.y;
       state.cutPlaneInit = true;
@@ -6953,12 +6965,13 @@ function scheduleNextPoll(delayMs) {
 async function pollLive(gen) {
   if (gen == null) gen = state.liveGen;
   if (state.mode !== "live" || state.polling || gen !== state.liveGen) return;
+  if (state.paused) { scheduleNextPoll(); return; }
   state.polling = true;
   state.ctrl = new AbortController();
   const timer = setTimeout(() => state.ctrl.abort(), 5000);
   try {
     const ans = await getJSON(Core.liveURL(state.agent), state.ctrl.signal);
-    if (gen !== state.liveGen || state.mode !== "live") return;
+    if (gen !== state.liveGen || state.mode !== "live" || state.paused) return;
     const recvEpoch = Date.now();
     let frameAge = 0;
     if (ans && ans.age_ms != null && Number.isFinite(+ans.age_ms)) {
@@ -6973,8 +6986,8 @@ async function pollLive(gen) {
     }
     applyAnswer(ans);
   } catch (err) {
-    if (err && err.name === "AbortError") return;
-    if (gen !== state.liveGen || state.mode !== "live") return;
+    if (err?.name === "AbortError") return;
+    if (gen !== state.liveGen || state.mode !== "live" || state.paused) return;
     const holdAlive = markers.size > 0 && state.lastFrameRecvEpoch > 0 && (Date.now() - state.lastFrameRecvEpoch) < 15000;
     setStatus(Core.statusText("live", "no-serve", String(err.message || err), state.map), !holdAlive);
     if (!holdAlive) {
@@ -6989,17 +7002,22 @@ async function pollLive(gen) {
     updateStatusPill();
   } finally {
     clearTimeout(timer);
-    state.polling = false;
-    state.lastPoll = performance.now();
-    if (state.mode === "live" && gen === state.liveGen) scheduleNextPoll(POLL_MS);
+    if (state.mode === "live" && gen === state.liveGen) {
+      state.polling = false;
+      state.lastPoll = performance.now();
+      scheduleNextPoll(POLL_MS);
+    }
   }
 }
 
 async function loadReplay(name) {
+  if (!name) return;
+  const gen = ++state.liveGen;
   state.record = name;
   setStatus("Loading the run record…", false);
   try {
     const ans = await getJSON(Core.replayURL(name));
+    if (gen !== state.liveGen) return;
     const norm = Core.normalizeAnswer(ans);
     state.timeline = Core.newTimeline(norm.duration);
     state.replayFrames = norm.frames;
@@ -7023,10 +7041,12 @@ async function loadReplay(name) {
       state.focusSet = true;
     }
     await loadScene(state.focus);
+    if (gen !== state.liveGen) return;
     applyAnswer(ans);
     const notes = norm.notes.length ? " · " + norm.notes.join(" · ") : "";
     setStatus(Core.statusText("replay", "live", "", state.map) + notes, false);
   } catch (err) {
+    if (gen !== state.liveGen) return;
     setStatus("Replay: " + String(err.message || err), true);
   }
 }
@@ -7391,37 +7411,55 @@ function setStatus(text, bad) {
   s.className = "v3d-status" + (bad ? " bad" : "");
 }
 
+function clearFeed() {
+  removeMarkers();
+  sceneUnitsArr.length = 0;
+  liveInterp.clear();
+  eventStore.clear();
+  castTimeline.clear();
+  fightMeterTracker.clear();
+  overlay.clearFight();
+  clearRunRoute();
+  drawPath([]);
+  targetLine.visible = false;
+  state.answer = null;
+  state.lastUnits = [];
+  state.hover = state.popoverUnitId = "";
+  resetCamVel();
+  state.focusSet = state.cutPlaneInit = false;
+  state.lastFrameMs = state.lastFrameRecvEpoch = state.lastFrameAgeMs = 0;
+  state.fightEndAtMs = 0;
+  state.fightEndState = "";
+  state.agentUnit = null;
+  state.paused = false;
+  refreshOverlay([], performance.now());
+}
+
 function setMode(mode) {
   if (state.ctrl) state.ctrl.abort();
   if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = 0; }
   state.liveGen++;
   state.polling = false;
-  state.paused = false;
   state.mode = mode === "replay" ? "replay" : (mode === "demo" ? "demo" : "live");
   $("timelinebox").hidden = state.mode !== "replay";
   $("agentbox").hidden = state.mode !== "live";
   $("recordbox").hidden = state.mode !== "replay";
   const isDungeonDemo = state.mode === "demo" && state.demoLayout === "dungeon";
   ensureDemoArena(state.mode === "demo" && !isDungeonDemo);
-  removeMarkers();
-  liveInterp.clear();
-  eventStore.clear();
-  castTimeline.clear();
-  fightMeterTracker.clear();
+  clearFeed();
+  clearScene3D();
   clearNavTiles();
   clearVmap();
-  clearRunRoute();
+  state.map = state.scene = null;
+  state.timeline = Core.newTimeline(0);
+  state.timeline.playing = false;
+  state.replayFrames = [];
+  $("timeline").value = $("timeline").max = "0";
+  $("follow").checked = state.camPreset !== "free";
+  applyLook();
   state.vmapMap = null;
   state.vmapGone = false;
-  state.fightEndAtMs = 0;
-  state.fightEndState = "";
-  state.lastFrameMs = 0;
-  state.lastFrameRecvEpoch = 0;
-  state.lastFrameAgeMs = 0;
-  state.agentUnit = null;
   state.sceneKey = "";
-  state.focusSet = false;
-  state.cutPlaneInit = false;
   state.followMode = initFollowMode;
   state.followUnitId = "";
   if (wantFollowParam && initFollowLower !== "fight" && initFollowLower !== "party") {
@@ -7445,7 +7483,9 @@ function setMode(mode) {
     const gen = state.liveGen;
     loadAgents().then(() => { if (state.mode === "live" && gen === state.liveGen) pollLive(gen); });
   } else {
+    const gen = state.liveGen;
     loadRecords().then(() => {
+      if (gen !== state.liveGen) return;
       const name = state.record || $("record").value;
       if (name) loadReplay(name); else setStatus("Pick a run record to replay", true);
     });
@@ -7459,16 +7499,15 @@ $("agent").addEventListener("change", (e) => {
   state.liveGen++;
   state.polling = false;
   state.agent = e.target.value;
+  clearFeed();
+  updateFollowBanner();
   pollLive(state.liveGen);
 });
 $("record").addEventListener("change", (e) => loadReplay(e.target.value));
-$("play").addEventListener("click", () => {
-  state.timeline = Core.playPause(state.timeline);
-  $("play").textContent = state.timeline.playing ? "Pause" : "Play";
-  state.paused = !state.timeline.playing;
-});
+$("play").addEventListener("click", togglePause);
 $("speed").addEventListener("change", (e) => { state.timeline = Core.setRate(state.timeline, e.target.value); });
 $("timeline").addEventListener("input", (e) => {
+  if (!state.replayFrames.length) return;
   state.timeline = Core.seek(state.timeline, parseFloat(e.target.value));
   if (state.timeline.ended) $("play").textContent = "Play";
   applyAnswer(state.answer);
@@ -7531,7 +7570,7 @@ let fpsFrames = 0;
 let fpsLastAt = performance.now();
 const effects = [fctPool, tracerPool, flashPool, healPool];
 function hasMotion(now) {
-  if (motionPending || state.timeline.playing || (state.camPreset === "free" && state.keys.size) || routeState.currentPin ||
+  if (motionPending || (state.mode === "replay" && state.timeline.playing) || (state.camPreset === "free" && state.keys.size) || routeState.currentPin ||
       (state.mode === "demo" && !state.paused) ||
       (!state.paused && state.answer?.state === "live" && liveInterp.moving(now))) return true;
   for (const pool of effects) for (const fx of pool) if (fx.active) return true;
@@ -7570,7 +7609,7 @@ function tick() {
         applyAnswer(state.demoFeed.frameAt(state.demoSimSec, Date.now()));
       }
     }
-  } else if (state.timeline.playing) {
+  } else if (state.mode === "replay" && state.timeline.playing) {
     state.timeline = Core.advance(state.timeline, dt);
     $("timeline").value = String(state.timeline.t);
     $("clock").textContent = state.timeline.t.toFixed(1) + " / " + state.timeline.duration.toFixed(1) + " s";

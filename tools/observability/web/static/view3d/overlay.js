@@ -858,11 +858,15 @@
       const hasAnyVal = rows.some((r) => r.value > 0);
       meterPanel.hidden = !m.hasUnits && !rows.length;
 
+      const taken = effectiveMeters.tab === "taken";
+      meterScopeBtn.disabled = taken && !effectiveMeters.hasWindowTaken;
+      meterScopeBtn.title = meterScopeBtn.disabled ? "Damage taken is only recorded for the full fight" : "";
       meterScopeBtn.textContent = effectiveMeters.scope === "fight" ? "Fight" : "10 s";
       meterScopeBtn.className = "v3d-tab" + (effectiveMeters.scope === "fight" ? " is-active" : "");
 
       const isHeal = effectiveMeters.tab === "heal";
-      const sumRate = Core.formatCompactNum(isHeal ? effectiveMeters.totalHps : effectiveMeters.totalDps) + "/s";
+      const sumRate = taken ? Core.formatCompactNum(rows.reduce((sum, r) => sum + r.taken, 0)) + " taken"
+        : Core.formatCompactNum(isHeal ? effectiveMeters.totalHps : effectiveMeters.totalDps) + "/s";
       const endedName = effectiveMeters.fightName || (m.fight && m.fight.name) || lastFightName;
       if (!m.inCombat && (effectiveMeters.durationText || lastFightDurationMs > 0) && hasAnyVal) {
         const dur = effectiveMeters.durationText || Core.formatMMSS(lastFightDurationMs / 1000);
@@ -938,8 +942,8 @@
 
         c.spBox.hidden = !open;
         if (open) {
-          const spells = isHeal ? r.heal_spells : r.dmg_spells;
-          const spSig = (spells || []).slice(0, 5).map((sp) => sp.spell + ":" + sp.amount + ":" + sp.hits + ":" + sp.critPct).join("|");
+          const spells = taken ? [] : (isHeal ? r.heal_spells : r.dmg_spells);
+          const spSig = effectiveMeters.tab + "|" + spells.slice(0, 5).map((sp) => sp.spell + ":" + sp.amount + ":" + sp.hits + ":" + sp.critPct).join("|");
           if (spSig !== c.spellSig) {
             c.spellSig = spSig;
             c.spBox.replaceChildren();
@@ -1089,6 +1093,12 @@
 
     return {
       update,
+      clearFight() {
+        lastFightMeters = null;
+        lastFightDurationMs = 0;
+        lastFightName = expandedMeterId = lastTickerKey = "";
+        deadSinceMs.clear();
+      },
       host,
       bossCard,
       abilityStrip,
