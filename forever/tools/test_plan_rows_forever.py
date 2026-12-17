@@ -47,26 +47,24 @@ ROLES = {'pack', 'boss', 'first', 'patrol'}
 KINDS = {'move', 'move_direct', 'move_hop_exact', 'pull', 'boss', 'loot', 'open', 'open_proof', 'use_item', 'use_item_at', 'portal', 'wait_object',
          'wait_clear', 'rest', 'ritual', 'hold', 'gossip', 'use_on'}
 
-# Every plan the Forever install ships, and its map (docs/play/dungeon-reference.md).
-EXPECTED_MAPS = {
-    'ragefire_chasm': 389, 'wailing_caverns': 43, 'deadmines': 36, 'blackfathom_deeps': 48, 'blackrock_depths': 230,
-    'dire_maul_east': 429, 'dire_maul_north': 429, 'gnomeregan': 90, 'lower_blackrock_spire': 229,
-    'maraudon_orange': 349, 'maraudon_purple': 349, 'razorfen_downs': 129, 'razorfen_kraul': 47,
-    'scarlet_armory': 189, 'scarlet_graveyard': 189, 'scarlet_library': 189, 'scholomance': 289,
-    'stormwind_stockade': 34, 'stratholme_live': 329, 'shadowfang_keep': 33,
-    # TBF #546: the remaining classic dungeons and the raids.
-    'uldaman': 70, 'sunken_temple': 109, 'dire_maul_west': 429, 'stratholme_undead': 329, 'scarlet_cathedral': 189,
-    'zulfarrak': 209, 'molten_core': 409, 'blackwing_lair': 469, 'onyxias_lair': 249, 'naxxramas': 533,
-    'ruins_of_ahnqiraj': 509, 'temple_of_ahnqiraj': 531, 'zul_gurub': 309,
-    # TBF #279: the first plan for a new WoW Forever instance.
-    'ruins_of_lordaeron': 2999,
-    # Krol'dok plan round (2026-12-13): the Forever-only 5-man on map 3039.
-    'kroldok_stronghold': 3039,
-    # The Hall of Thanes, the second new-instance plan.
-    'hall_of_thanes': 3065,
-    'city_of_dalaran': 2959,
-    'blackmaw_hold': 2974,
-}
+# Every plan the Forever install ships, and its map, from the generated docs/play/dungeon-reference.md tables.
+def _reference_maps():
+    maps = {}
+    path = os.path.join(REPO, 'docs', 'play', 'dungeon-reference.md')
+    with open(path, encoding='utf-8') as handle:
+        for line in handle:
+            if not line.startswith('| ') or '`' not in line:
+                continue
+            cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
+            if len(cells) < 5:
+                continue
+            plan_m = re.fullmatch(r'`([a-z0-9_]+)`', cells[2])
+            if plan_m and cells[1].isdigit():
+                maps[plan_m.group(1)] = int(cells[1])
+    return maps
+
+
+EXPECTED_MAPS = _reference_maps()
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.
 FROM_STEPS = {
