@@ -434,19 +434,9 @@ namespace ai
         case TravelDestinationPurpose::Repair:
             return AI_VALUE2(bool, "has strategy", "maintenance") && AI_VALUE(bool, "should repair") && AI_VALUE(bool, "can repair");
         case TravelDestinationPurpose::AH:
-        {
-            // The seller leg asks the same pair the arrival action and the chooser's order suppression ask: the
-            // bag-pressure reason plus auctionable stock and a deposit. Any uncommon item was too wide a need: a bot
-            // holding only keep-or-vendor stock walked to an auctioneer that then posted nothing.
-            bool const sellerReady = AI_VALUE2(bool, "group or", "should ah sell,can ah sell,following party");
-
-            uint32 const rpgPhase = ai->GetFixedBotNumber(BotTypeNumber::RPG_PHASE_NUMBER, 60, 1);
-            bool const buyerPhaseOpen = BuyerTripPhaseOpen(rpgPhase);
-            bool const buyerNeeded = buyerPhaseOpen && AhBuyerTripNeeded(ai);
-
-            return travel_errand::AuctionTripNeeded(tbhost::ah::IsWorldAuctionEnabled(), sellerReady, buyerPhaseOpen,
-                buyerNeeded);
-        }
+            // One need rule for both legs: a free pool bot with gear to sell (deposit covered) or empty/white slots and
+            // spare gold walks to a faction auction house on its own continent. The request-side trip stamp rate-limits it.
+            return tbhost::ah::IsWorldAuctionEnabled() && AhBuyerTripNeeded(ai);
         case TravelDestinationPurpose::Mail:
             // The arrival action collects only what it is allowed to take, and the inbox hibernation decides waiting
             // mail is worth the walk. An unread count alone walked bots to a mailbox to leave fresh mail sitting.

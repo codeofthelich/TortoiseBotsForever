@@ -209,6 +209,8 @@ namespace ai
         static bool CanAffordVendorWeaponUpgrade(PlayerbotAI* ai);
     };
 
+    bool CanAHSellMarket(PlayerbotAI* ai);
+
     class ShouldAHSellValue : public ShouldSellValue
     {
     public:
@@ -220,21 +222,7 @@ namespace ai
     {
     public:
         CanAHSellValue(PlayerbotAI* ai) : BoolCalculatedValue(ai, "can ah sell", 2) {}
-        virtual bool Calculate() override { return ai->HasStrategy("rpg vendor", BotState::BOT_STATE_NON_COMBAT) && AI_VALUE2(uint32, "item count", "usage " + std::to_string((uint8)ItemUsage::ITEM_USAGE_AH)) > 1 && AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::ah) > GetAuctionDeposit(); };
-
-        uint32 GetAuctionDeposit()
-        {
-            float minDeposit = 0;
-            for (auto item : AI_VALUE2(std::list<Item*>, "inventory items", "usage " + std::to_string((uint8)ItemUsage::ITEM_USAGE_AH)))
-            {
-                uint32 deposit = ItemUsageValue::GetAhDepositCost(item->GetTemplate(), item->GetCount());
-
-                if (minDeposit == 0 || deposit < minDeposit)
-                    minDeposit = deposit;
-            }
-
-            return minDeposit;
-        }
+        virtual bool Calculate() override { return CanAHSellMarket(ai); }
     };
 
     class CanAHBuyValue : public BoolCalculatedValue
