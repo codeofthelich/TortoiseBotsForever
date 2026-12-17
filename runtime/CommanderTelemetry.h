@@ -445,6 +445,7 @@ struct RunStepInfo
     std::string kind;      // move, move_direct, pull, boss, loot, open, use_item, wait_object, wait_clear, rest, ritual
     float x = 0.0f;
     float y = 0.0f;
+    float z = 0.0f;
     float radius = 0.0f;   // pull, boss and wait_clear: the area the step cares about
     uint32_t entry = 0;    // the creature or object the step is about (a boss, a chest), 0 = none
     std::string name;      // that creature's name when known, empty = unknown
@@ -1162,7 +1163,7 @@ inline std::string BuildPayloadOf(int protocolVersion, uint64_t session, uint64_
                         ss << ",";
                     ++stepsTotal;
                     ss << "{\"i\":" << st.index << ",\"k\":\"" << JsonEscape(Clip(st.kind, kMaxRunWord)) << "\""
-                       << ",\"x\":" << st.x << ",\"y\":" << st.y;
+                       << ",\"x\":" << st.x << ",\"y\":" << st.y << ",\"z\":" << st.z;
                     if (st.radius > 0.0f)
                         ss << ",\"r\":" << st.radius;
                     if (st.entry)
