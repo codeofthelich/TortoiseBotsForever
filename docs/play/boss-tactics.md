@@ -43,9 +43,12 @@ fire no rule until their rows land.
 - **Escape**: a non-tank victim of a boss that cannot be taunted uses its own way out (Feign Death, Vanish, Ice Block,
   Divine Shield), or a paladin puts Blessing of Protection on it (`AiPlayerbot.DungeonRunImmuneBossVictimEscape`).
 - **Stand seat**: the healer and casters walk to seats around the boss's anchor; a tank row keeps the tank at the
-  boss. A seat is given up after three refused moves, and the bot falls back to its ordinary reach.
-  A melee seat holds only while the boss is in melee range of the seat itself; out of reach the bot fights from
-  melee instead of trading between the seat and the boss (Sneed's Shredder).
+  boss. A seat is used only while it fits the fight now: ranged and healer seats stay 8–35 yd from the boss's current
+  position with line of sight (a healer seat also within heal range of the tank), a melee seat inside melee reach;
+  otherwise the seat is skipped, logged once (`rule=stand-skip`), and the bot fights from where it stands. A hold is
+  dropped at once when the boss it was for dies or changes entry. A seat is given up after three refused moves, and
+  the bot falls back to its ordinary reach. After reaching its seat the bot attacks and casts from there; the hold
+  only stops further movement.
 - **One mover at a time**: with any of `DungeonRunTankPost`, `DungeonRunTankPostHealers`, `DungeonRunSeekAura`,
   `DungeonRunBossSpread` or `DungeonRunAuraTactics` on, a bot obeys one boss mover per tick, in this order: survival
   (freeze, flee, avoid cast, step behind), tank post, post healer, gather (until the buff lands), the walk to its

@@ -30,6 +30,53 @@ namespace tasks
 {
 namespace RC = ::TortoiseBots::RemoteCommander;
 
+// Validate the complete roster before the first click. The policy keeps
+// these same sorted player IDs for the eventual landing proof.
+template<class Member, class Identify, class Click>
+std::uint32_t ClickPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
+    Identify identify, Click click)
+{
+    std::vector<std::uint64_t> ids;
+    for (auto bot : bots)
+        ids.push_back(identify(bot));
+    std::sort(ids.begin(), ids.end());
+    if (ids.empty() || !ids.front() || ids != expected || std::adjacent_find(ids.begin(), ids.end()) != ids.end())
+        return 0;
+    std::uint32_t sent = 0;
+    for (auto bot : bots)
+    {
+        if (!click(bot))
+            break;
+        ++sent;
+    }
+    return sent;
+}
+
+// Check the whole roster and all refusal conditions before moving anyone. Keep
+// the lead available to the regular bring path until all followers have started.
+// A nonzero dispatch is outstanding until the policy observes every landing.
+template<class Member, class Identify, class Ready, class Send>
+std::uint32_t BringPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
+    Member lead, Identify identify, Ready ready, Send send)
+{
+    std::vector<std::uint64_t> ids;
+    for (auto bot : bots)
+        ids.push_back(identify(bot));
+    std::sort(ids.begin(), ids.end());
+    if (ids.empty() || !ids.front() || ids != expected || std::adjacent_find(ids.begin(), ids.end()) != ids.end() ||
+        std::count(bots.begin(), bots.end(), lead) != 1 || !std::all_of(bots.begin(), bots.end(), ready))
+        return 0;
+    std::uint32_t sent = 0;
+    for (auto bot : bots)
+        if (bot != lead)
+        {
+            if (!send(bot))
+                return sent;
+            ++sent;
+        }
+    return sent + (send(lead) ? 1u : 0u);
+}
+
 // ---- the numbers ----
 constexpr float kEntrySearchYd = 5.0f;          // spec 7: a plan row names an object by entry and point; a spawn farther than this from the point is not "it" (never another one of the entry)
 constexpr float kCorpseRangeYd = 5.0f;          // a corpse is looted from this close (the core accepts 30: AELootCreatureCheck::LootDistance, LootHandler.cpp:45)
@@ -455,6 +502,7 @@ struct TaskRec
     uint32_t actTries = 0;
     uint32_t rewalks = 0;           // Buy/Quest/Gossip: walks sent after the NPC left interaction range
     uint32_t baseline = 0;          // the packed state of the object when the act began (Open on a door or lever)
+    uint32_t atPointMs = 0;
     uint32_t sinceWalkOrderMs = kWalkReorderMs;   // the first look sends the bot (or finds it in range)
     uint32_t walkOrders = 0;
     uint32_t totalMs = 0;
@@ -516,7 +564,12 @@ inline RC::TaskKind ToRcKind(Kind kind)
     return RC::TaskKind::Open;
 }
 
-inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, float startDistance, bool scriptUse = false)
+constexpr float kItemPointReach = 2.0f;
+// Area effects such as Ritual Circle are refreshed once per second.
+constexpr uint32_t kItemPointSettleMs = 1250;
+
+inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, float startDistance, bool scriptUse = false,
+    bool useAtPoint = false)
 {
     TaskRec r;
     r.scriptUse = scriptUse;
@@ -524,9 +577,9 @@ inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, f
     r.lootLike = lootLike;
     r.corpse = corpse;
     r.itemId = itemId;
-    // A use from the bags has nothing to walk to: the cast starts where the bot stands (an item's own target, if any, is
+    // An ordinary bag use has nothing to walk to: the cast starts where the bot stands (an item's own target, if any, is
     // the item or the caster), and a fight does not end it (RC::MakeInPlaceTask).
-    r.state = kind == Kind::Use ? RC::MakeInPlaceTask(ToRcKind(kind))
+    r.state = kind == Kind::Use && !useAtPoint ? RC::MakeInPlaceTask(ToRcKind(kind))
                                 : RC::MakeTask(ToRcKind(kind), startDistance, true, lootLike);
     return r;
 }
@@ -642,7 +695,20 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
     if (r.kind == Kind::Use && !o.hostBot)
         return Failed(RC::kCodeUnavailable, "An item use runs on a bot, never on a player's character.");
 
+    if (r.kind == Kind::Use && r.state.walks && r.state.stage == RC::TaskStage::Act && !r.actStarted && !o.inRange)
+        return Failed(RC::kCodeUnreachable, "The carrier left the item use point before casting.");
+
     r.totalMs += diffMs;
+    if (r.kind == Kind::Use && r.state.walks && r.state.stage == RC::TaskStage::Walk)
+    {
+        r.atPointMs = o.inRange && !o.moving ? r.atPointMs + diffMs : 0;
+        if (o.inRange && o.botAvailable && !o.inCombat && r.atPointMs < kItemPointSettleMs)
+        {
+            if (r.totalMs >= kTaskCapMs)
+                return Failed(RC::kCodeTimeout, "The carrier could not settle at the item use point.");
+            return Step{};
+        }
+    }
     if (r.lootLike && o.openingCastActive)
         r.castSeen = true;
     if (r.actStarted)
