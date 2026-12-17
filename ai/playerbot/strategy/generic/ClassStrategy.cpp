@@ -54,7 +54,7 @@ float WandManaMultiplier::GetValue(Action* action)
         return 1.0f;
     if (finish && !lowMana)
     {
-        Unit* const target = cast->GetTarget();
+        Unit* const target = action->GetTarget();   // Action::GetTarget is public; CastSpellAction narrows it to protected
         if (target && target != current)
             return 1.0f;
     }
