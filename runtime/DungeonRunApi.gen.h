@@ -64,6 +64,8 @@ void EndRunEarly(Run& r, const std::string& note);
 
 void NextStep(Run& r, const std::string& note);
 
+PlanStep const& StartDistanceStep(DungeonPlan const& plan, std::size_t index, float x, float y, float z);
+
 Run Start(const DungeonPlan* plan, std::size_t fromStep = 0);
 
 float SpeedRateNow(Run& r, const Facts& f, std::uint32_t dt);
@@ -328,6 +330,12 @@ CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRa
 void RetireOrder(Run& r);
 
 std::string LootRestoreOrder(const Run& r);
+
+bool CaveBringGate(const Run& r, const PlanStep& s);
+
+bool AtBehemothRoom(float x, float y, float z);
+
+void PinCheckpointRoster(Run& r, const std::vector<std::uint64_t>& slots);
 
 bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs);
 

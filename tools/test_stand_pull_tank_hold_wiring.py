@@ -204,7 +204,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
 
     def test_per_row_way_clearance_uses_the_row_value_and_never_widens(self):
         plan_policy = (ROOT / "ai/playerbot/DungeonPlanPolicy.h").read_text()
-        self.assertIn("constexpr std::uint32_t kPlanFlagStandPullPathParam = 134217728;", plan_policy)
+        self.assertIn("constexpr std::uint32_t kPlanFlagStandPullPathParam = 128;", plan_policy)
         helper = body(POLICY, "inline float StandPullPathClearYdOf(const PlanStep& s)")
         self.assertIn("std::min(static_cast<float>(s.param), kStandPullPathClearYd)", helper)
         gate = body(POLICY, "inline const UnitFact* PatrolStandPullGate(", "\n}\n\n")
@@ -224,10 +224,10 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
 
     def test_stealth_bait_flag_and_wiring(self):
         plan_policy = (ROOT / "ai/playerbot/DungeonPlanPolicy.h").read_text()
-        self.assertIn("constexpr std::uint32_t kPlanFlagStealthBait = 268435456;", plan_policy)
-        self.assertIn("268435456 kPlanFlagStealthBait", plan_policy)
+        self.assertIn("constexpr std::uint32_t kPlanFlagStealthBait = 2147483648;", plan_policy)
+        self.assertIn("2147483648 kPlanFlagStealthBait", plan_policy)
         mirror = (ROOT / "forever/tools/test_plan_rows_forever.py").read_text()
-        self.assertIn("STEALTH_BAIT_FLAG = 268435456", mirror)
+        self.assertIn("STEALTH_BAIT_FLAG = 2147483648", mirror)
         for field in ("baitStep", "baitArrivedMs", "baitWaitMs"):
             self.assertIn(field, POLICY)
         step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")

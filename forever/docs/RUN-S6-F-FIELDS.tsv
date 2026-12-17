@@ -317,6 +317,7 @@ dpsAlive	2060	check	filled	1	living bots that are neither tank nor healer
 ccHeld	2064	check	skipped	6	not read by an RFC run (fight reads (engaged units, attackers, lead hit)): the Facts() default stands
 ccHeldRead	2065	check	skipped	2	not read by an RFC run (fight reads (engaged units, attackers, lead hit)): the Facts() default stands
 pointLiquid	2070	A	filled	0	terrain liquid status at the point (TbCompat LiquidStatusCompat over TerrainInfo::GetLiquidStatus); an unreadable terrain refuses the point
+checkpointRoster	2959	no	filled	2	ReadParty captures original group slot GUIDs before filtering for party bring and manual landing checkpoints
 unreadMemberSlots	2220	A	filled	0	the lead's group slots with no in-world player object: a skip is never taken while one keeps its place (it would be left behind)
 absentNames	1740	no	skipped	0	not read by an RFC run (a member out of the world): the Facts() default stands
 reviveRouteReturn	1762	no	config	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands

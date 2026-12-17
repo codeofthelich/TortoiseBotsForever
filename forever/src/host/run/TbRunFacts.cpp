@@ -1070,6 +1070,16 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
                 names.push_back(slot.name);
             }
     ai::DungeonPlan const* plan = c.rec->run.plan;
+    auto const* step = DungeonRun::Current(c.rec->run);
+    auto const* crossing = step && step->kind == ai::PlanStepKind::Portal ? step : nullptr;
+    if (crossing && (crossing->flags & (ai::kPlanFlagLandingOnly | ai::kPlanFlagPartyBring)))
+    {
+        for (ObjectGuid guid : order)
+            f.checkpointRoster.push_back(GuidKeyCompat(guid));
+        DungeonRun::PinCheckpointRoster(c.rec->run, f.checkpointRoster);
+    }
+    auto const* stand = crossing && c.rec->run.step ? &plan->steps[c.rec->run.step - 1] : nullptr;
+    GameObject* portal = crossing && crossing->entry ? lead->FindNearestGameObject(crossing->entry, 15.0f) : nullptr;
     // The direct-step test (#718): read only while the policy asks for it (a direct step is current, or the walk back's next point is one), as TortoiseBots
     // reads it before such a step. The lead bot reads it for every living member, so a follower that may not take the lead bot's line never passes the gate.
     float joinX = 0.0f, joinY = 0.0f, joinZ = 0.0f, joinGround = 0.0f;
@@ -1126,6 +1136,19 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
             p.online = bot->IsInWorld();
             p.inCombat = bot->IsInCombat();
             p.yd = InWorldPlayer(bot) && bot->GetMap() == lead->GetMap() ? bot->GetDistance(lead) : 1000.0f;
+            if (crossing && p.onMap && bot->FindMap() == lead->FindMap() && !bot->IsBeingTeleported())
+            {
+                p.portalGuid = GuidKeyCompat(bot->GetGUID());
+                p.portalAtSource = stand && DistanceTo(bot, stand->x, stand->y, stand->z) <= 8.0f;
+                p.portalLanded = DistanceTo(bot, crossing->x, crossing->y, crossing->z) <= crossing->radius;
+            }
+            // A same-copy portal transfer in progress (the client's near-teleport ack is pending): not on the map yet, but still his slot.
+            if (crossing && !p.onMap && bot->IsInWorld() && bot->IsBeingTeleported() && bot->FindMap() &&
+                bot->FindMap() == lead->FindMap() && plan && bot->GetMapId() == plan->map)
+            {
+                p.portalGuid = GuidKeyCompat(bot->GetGUID());
+                p.transferring = true;
+            }
             p.healthPct = bot->GetMaxHealth() ? uint32(uint64(bot->GetHealth()) * 100 / bot->GetMaxHealth()) : 100;
             f.players.push_back(p);
             continue;
@@ -1210,6 +1233,9 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
 
         MemberFact& m = e.fact;
         m.name = e.name;
+        m.portalGuid = GuidKeyCompat(bot->GetGUID());
+        m.portalReady = portal && sameMap && portal->isSpawned() && !bot->IsBeingTeleported() &&
+            bot->GetGameObjectIfCanInteractWith(portal->GetGUID()) == portal;
         // A meal or drink holds it seated too: the revive bring waits for it to stand up before the teleport (#898).
         m.resting = e.eating || bot->GetStandState() != UNIT_STAND_STATE_STAND;
         m.yd = bot == lead ? 0.0f : sameMap ? bot->GetDistance(lead) : 1000.0f;
@@ -1468,8 +1494,15 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     bool castsAtParty = false;
     for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL, CURRENT_AUTOREPEAT_SPELL})
         if (Spell const* cast = other->GetCurrentSpell(type))
+        {
             if (c.partyGuids.count(SpellUnitTargetGuidCompat(cast)))
                 castsAtParty = true;
+            // Best Served Cold is a self-cast. Clawbert at 1 HP alone cannot
+            // prove the Behemoth was alive and close enough to start eating.
+            if (e.entry == 247207 && other->GetMapId() == 2974 && type == CURRENT_GENERIC_SPELL &&
+                cast->GetSpellInfo() && cast->GetSpellInfo()->Id == 1245095)
+                c.rec->clawbertEatCast = true;
+        }
     // Or it hurt the party in the last kHurtPartyWindowMs: the instant casts (a creature's Shoot or Throw) never show as a current spell.
     e.reachesTarget = fx::UnitReachesTarget(inMeleeReach, castsAtParty,
         run::hurtlog::Within(c.lead->GetInstanceId(), GuidKeyCompat(other->GetGUID()), GameTime::GetGameTimeMS()));
@@ -2652,6 +2685,10 @@ public:
             }
             ++_c.R().creaturesSeen;
             fx::CreatureObs o = ObserveCreature(_c, creature);
+            if (auto const* step = DungeonRun::Current(_c.rec->run); step && (step->flags & ai::kPlanFlagDoneAttackable) &&
+                step->entry == o.entry)
+                o.protectionCleared = _c.lead->IsValidAttackTarget(creature) &&
+                    !creature->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) && (!step->param || !creature->HasAura(step->param));
             auto const authored = _authored.find(o.entry);
             if (authored != _authored.end())
             {
@@ -3029,6 +3066,11 @@ public:
             return p;
         std::uint32_t const entry = step.entries.front();
         ai::DungeonPlan const* plan = _c.rec->run.plan;
+        if (step.kind == ai::PlanStepKind::UseItem)
+        {
+            ItemPointProof const proof = ReadItemPointProof(_c.lead, *_c.rec);
+            return { proof.read, proof.up };
+        }
         // A reloaded Sunken Temple instance restores the Secret Circle's DONE state but spawns no small light: the done circle proves the statue row.
         long long circle = 0;
         bool const known = InstanceData(fx::kSecretCircleData, circle);
@@ -3126,6 +3168,16 @@ public:
             o.door = best->GetGoType() == GAMEOBJECT_TYPE_DOOR;
         }
         return o;
+    }
+
+    bool BlackmawSpiritDone() override
+    {
+        if (!_c.map || _c.map->GetId() != 2974 || _c.map != _c.lead->FindMap() ||
+            !_c.rec->instanceId || _c.map->GetInstanceId() != _c.rec->instanceId)
+            return false;
+        InstanceMap* instance = _c.map->ToInstanceMap();
+        InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+        return script && script->GetBossState(6) == DONE; // CBMH_ENC_SPIRIT
     }
 
     // WC: the instance's own data by id (a hold step done by data: the Disciple of Naralex's state, Mutanus's). A map without an instance
@@ -3375,6 +3427,24 @@ void ReadStep(Ctx& c, Facts& f)
     }
     CoreStepWorld world(c, f);
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
+    // classic_instance_city_of_dalaran: the script removes the doors as
+    // soon as the square clears, usually long before we see this wait row.
+    auto const* step = DungeonRun::FactStep(run);
+    if (step && run.plan && run.plan->map == 2959 && lead.mapId == 2959 && c.map && c.lead->FindMap() == c.map)
+        if (InstanceMap* instance = c.map->ToInstanceMap())
+            if (InstanceScript* script = instance->GetInstanceScript())
+            {
+                if (step->kind == ai::PlanStepKind::WaitObject && step->entry == 555247 &&
+                    script->GetBossState(2) == DONE && script->GetBossState(3) == DONE && script->GetBossState(4) == DONE)
+                    f.eventData = DONE;
+                // A fast kill may leave no corpse for the following boss row.
+                if (step->kind == ai::PlanStepKind::Boss && step->entry == 247032 && script->GetBossState(1) == DONE)
+                {
+                    f.bossOwnDead = true;
+                    f.bossOwnDeadEntry = step->entry;
+                }
+            }
+
     if ((run.lootAhead.pending || run.lootAhead.active) && run.plan && c.map && c.map->GetId() == run.plan->map)
     {
         FillLootAheadPackRows(c, run.lootAhead.x, run.lootAhead.y, run.lootAhead.z, f);
@@ -3417,6 +3487,52 @@ LeadFloorNow ReadLeadFloorNow(Player* lead)
     out.offFloor = read.offFloor;
     out.floorUnread = read.floorUnread;
     return out;
+}
+
+// The task can tick before the next policy read. Use the same current-row
+// observation at both boundaries, never the previous tick's cached result.
+ItemPointProof ReadItemPointProof(Player* lead, RunRec const& rec)
+{
+    ai::PlanStep const* step = DungeonRun::Current(rec.run);
+    if (!step || !step->openProof || step->kind != ai::PlanStepKind::UseItem || step->entries.size() != 1 ||
+        !lead || !lead->IsInWorld() || !lead->IsAlive() || lead->IsBeingTeleported() || !lead->FindMap() ||
+        !rec.run.plan || lead->GetMapId() != rec.run.plan->map)
+        return {};
+    Map* map = lead->FindMap();
+    uint32 const entry = step->entries.front();
+    float const distance = lead->GetExactDist(step->x, step->y, step->z);
+    bool const readable = RemoteCommander::EntryPointInReach(distance, sPlayerbotAIConfig.reactDistance) &&
+        map->IsGridLoaded(step->x, step->y);
+    auto matches = [&](Creature* creature)
+    {
+        return creature && creature->GetEntry() == entry && LivingItemSummon(map->GetId(), entry,
+            creature->GetEntry(), creature->IsAlive(), DistanceTo(creature, step->x, step->y, step->z), step->radius);
+    };
+    if (UniqueItemSummon(map->GetId(), entry))
+    {
+        // The script's tracked summon GUID is private. Include live summons
+        // anywhere in this instance, even when kited out of the circle.
+        for (auto const& pair : map->GetObjectsStore().Data.FindContainer<Creature>())
+            if (matches(pair.second))
+                return { true, true };
+        InstanceMap* instance = map->ToInstanceMap();
+        InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+        // A completed encounter cannot be summoned again. An absent or
+        // unresolved instance script cannot authorize spending the item.
+        if (script && script->GetBossState(1) == DONE)
+            return { true, true };
+        if (!script || script->GetBossState(1) != NOT_STARTED)
+            return {};
+    }
+    else if (readable)
+    {
+        std::list<Creature*> found;
+        lead->GetCreatureListWithEntryInGrid(found, entry, distance + step->radius + 1.0f);
+        for (Creature* creature : found)
+            if (matches(creature))
+                return { true, true };
+    }
+    return { readable, false };
 }
 
 // The flee read the stand-pull leash's tank hold takes (ReachTargetActions.cpp, #949): the same as UnitFact::fleeing.

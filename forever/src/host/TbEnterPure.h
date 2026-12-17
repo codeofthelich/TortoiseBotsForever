@@ -20,6 +20,47 @@
 
 namespace TortoiseBots::enterpure
 {
+constexpr std::uint32_t kSewerKey = 277507;
+
+// A sharing script checks the party on the source map on each click. Keep one
+// key holder there until the rest have crossed, even if that holder leads.
+template<class Member, class HasKey>
+bool OrderObjectEntry(std::vector<Member>& party, Member leader, std::uint32_t requestedKey, HasKey hasKey)
+{
+    auto first = std::find(party.begin(), party.end(), leader);
+    if (first != party.end())
+        std::rotate(party.begin(), first, first + 1);
+    // The grate script fixes the item. Omitting the optional argument
+    // must still reserve a carrier, and a different item cannot replace it.
+    if (requestedKey && requestedKey != kSewerKey)
+        return false;
+    auto last = std::find_if(party.rbegin(), party.rend(), hasKey);
+    if (last == party.rend())
+        return false;
+    std::rotate(last.base() - 1, last.base(), party.end());
+    return true;
+}
+
+// On the world thread the commit pass only installs jobs. No member can
+// start a click between an earlier member's check and the last one's.
+template<class Party, class Check, class Commit>
+bool StartObjectParty(Party const& party, Check ready, Commit commit)
+{
+    for (auto member : party)
+        if (!ready(member))
+            return false;
+    for (auto member : party)
+        commit(member);
+    return true;
+}
+
+inline bool ValidObjectEntry(uint32_t entry, uint32_t map, bool trigger, bool direct)
+{
+    // The script chooses the destination, independently of the requested map.
+    // Only allow verified pairs before any member can click.
+    return entry == 656283 && map == 2959 && !trigger && !direct;
+}
+
 // areatrigger_template_actions.ActionType of a teleport (the core's AREATRIGGER_ACTION_TELEPORT, AreaTriggerTemplate.h:41).
 inline constexpr uint32_t kTeleportAction = 2;
 

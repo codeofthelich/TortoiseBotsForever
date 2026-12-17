@@ -44,7 +44,7 @@ WIDTH = {('ai_dungeon_plan', 'plan'): 32, ('ai_dungeon_plan', 'source'): 64, ('a
          ('ai_dungeon_step_unit', 'role'): 8, ('ai_dungeon_step_unit', 'comment'): 255,
          ('ai_dungeon_boss', 'name'): 64}
 ROLES = {'pack', 'boss', 'first', 'patrol'}
-KINDS = {'move', 'move_direct', 'move_hop_exact', 'pull', 'boss', 'loot', 'open', 'open_proof', 'use_item', 'wait_object',
+KINDS = {'move', 'move_direct', 'move_hop_exact', 'pull', 'boss', 'loot', 'open', 'open_proof', 'use_item', 'use_item_at', 'portal', 'wait_object',
          'wait_clear', 'rest', 'ritual', 'hold', 'gossip', 'use_on'}
 
 # Every plan the Forever install ships, and its map (docs/play/dungeon-reference.md).
@@ -64,6 +64,8 @@ EXPECTED_MAPS = {
     'kroldok_stronghold': 3039,
     # The Hall of Thanes, the second new-instance plan.
     'hall_of_thanes': 3065,
+    'city_of_dalaran': 2959,
+    'blackmaw_hold': 2974,
 }
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.
@@ -119,6 +121,171 @@ def header_counts(path, name):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+def blackmaw_exit_clearance(steps):
+    """Check every row, including recovery anchors, against map 2974 exit spawn 37."""
+    center = (3374.33, 3829.27, 306.61)
+    edge = 4.0 + 1.5  # sphere 327 plus DEFAULT_PLAYER_COMBAT_REACH
+    distance = 4.0 + 0.389  # RaidFollowDistance plus DEFAULT_PLAYER_BOUNDING_RADIUS
+    for key, row in sorted(steps.items()):
+        x, y, z = row['x'], row['y'], row['z']
+        yield math.dist((x, y, z), center) - edge, key, 'stand'
+        for facing in (4.788, 0.0):
+            # RaidFollowWedgeAngle for any party size through five, including a lone follower.
+            for count in range(1, 5):
+                for slot in range(count):
+                    t = slot / (count - 1) - 0.5 if count > 1 else 0.0
+                    angle = facing + math.pi + math.radians(150) * t
+                    spot = x + distance * math.cos(angle), y + distance * math.sin(angle), z
+                    yield math.dist(spot, center) - edge, key, f'facing {facing}, slot {slot}/{count}'
+
+
+def check_blackmaw(plan, steps, units, spawns, paths):
+    """Match the encounter gates and both independent walking surfaces on map 2974."""
+    route = [steps[key] for key in sorted(steps)]
+    gates = [(s['kind'], s['entry']) for s in route if s['kind'] in ('boss', 'hold', 'portal')]
+    if gates != [('boss', 247206), ('boss', 250034), ('boss', 247195), ('boss', 247198),
+                 ('hold', 247231), ('boss', 247231), ('boss', 247209), ('boss', 247207),
+                 ('portal', 0), ('boss', 247234)]:
+        return [f'blackmaw_hold: unexpected gate order {gates}']
+
+    def xyz(s):
+        return s['x'], s['y'], s['z']
+
+    problems = []
+    if len(spawns) != 314 or paths or sum(map(len, P.read_objects(2974).values())) != 52:
+        problems.append('expected the stationary live placement after patrol removal')
+    if (route[0]['kind'] != 'move' or xyz(route[0]) != xyz(route[1])
+            or xyz(route[0]) != (3372.760, 3810.514, 308.379)):
+        problems.append('start on the first Impaan stand, clear of the entrance portal')
+    for gap, key, spot in blackmaw_exit_clearance(steps):
+        if not gap > 6.0:
+            problems.append(f'{key} {spot} has {gap:.3f} yd clearance from exit spawn 37, need > 6')
+    if any(r['kind'] not in ('move', 'pull', 'boss', 'hold', 'portal') for r in route):
+        problems.append('unexpected movement or interaction')
+    if any(s['flags'] != 262144 for s in route if s['kind'] == 'boss'):
+        problems.append('boss must not skip')
+    bonesnout = next(r for r in route if r['entry'] == 247198)
+    ritualists = [xyz(s) for s in spawns if s['entry'] == 258668 and math.dist(xyz(s), xyz(bonesnout)) <= 40]
+    first = [xyz(u) for u in units if u['entry'] == 258668 and u['role'] == 'first'
+             and steps[u['leg'], u['seq']]['kind'] == 'pull' and steps[u['leg'], u['seq']]['flags'] == 1024
+             and (u['leg'], u['seq']) < (bonesnout['leg'], bonesnout['seq'])]
+    if str(plan['kill_first']) != '258668,247996' or not first or sorted(first) != sorted(ritualists):
+        problems.append('every ritualist within 40 yards must be pulled first without deferral')
+    hold = next(s for s in route if s['kind'] == 'hold')
+    stand = route[route.index(hold) - 1]
+    elder = next(s for s in spawns if s['entry'] == 248765)
+    if (stand['kind'] != 'move' or stand['flags'] != 64 or xyz(stand) != xyz(hold)
+            or math.dist(xyz(stand), xyz(elder)) > 2 or hold['flags'] != 1073741824
+            or hold['param'] != 1247237 or hold['radius'] != 56 or hold['entries'] != '249064,249061,249065'):
+        problems.append('approach Bramblesnap and hold through all waves until protection clears')
+    claw = [steps[u['leg'], u['seq']]['entry'] for u in units if u['entry'] == 247996 and u['role'] == 'first']
+    if claw != [247207]:
+        problems.append('Clawbert must engage with Behemoth without an independent death gate')
+    for a, b in zip(route, route[1:]):
+        if b['kind'] == 'portal':
+            if (a['entry'] != 247207 or b['flags'] != 268435456 or b['radius'] != 8
+                    or xyz(b) != (3508, 3030, -60.687)):
+                problems.append('only the guarded party bring may cross to the cave')
+        elif math.dist(xyz(a), xyz(b)) > 37:
+            problems.append(f"unrouted gap at {b['leg']}/{b['seq']}")
+    # Real GUIDs exceed the clearance tool's synthetic cutoff. Keep the hostile totems.
+    local = [dict(s, guid=i) for i, s in enumerate(spawns, 1)]
+    findings = PC.clearance_findings(steps, units, 2974, spawn_data=(local, paths),
+                                      neutral=(248765, 249717, 268915))
+    for f in findings:
+        if f.level != 'error':
+            continue
+        # This lower grizzly and the Matriarch on the ledge are 13.15 yd apart in 3D
+        # but 177 yd apart by ground. Keep the upper boss out of the lower pull.
+        if (f.what == 'pull' and f.kind == 'join' and f.leg == 1 and f.yd >= 13.15
+                and local[f.ident - 1]['entry'] == 250034
+                and xyz(steps[f.leg, f.seq]) == (3663.201, 3434.328, 292.250)):
+            continue
+        problems.append(f.text)
+    return ['blackmaw_hold: ' + p for p in problems]
+
+
+def check_city_of_dalaran(steps, units, spawns, paths):
+    """Protect the dependencies between the sewers, the squares and the two floors of the parlor."""
+    problems = []
+    route = [steps[key] for key in sorted(steps)]
+    gates = [(r['kind'], r['entry']) for r in route if r['kind'] in ('boss', 'use_item_at', 'wait_object', 'portal')]
+    expected = [('boss', 247126), ('use_item_at', 275989), ('boss', 247032), ('wait_object', 665036),
+                ('boss', 246017), ('boss', 246016), ('boss', 245999), ('boss', 246008),
+                ('wait_object', 555247), ('boss', 246003), ('portal', 656243), ('boss', 246020)]
+    if gates != expected:
+        return [f'city_of_dalaran: boss and gate order changed: {gates}']
+
+    def xyz(r):
+        return r['x'], r['y'], r['z']
+
+    objects = P.read_objects(2959)
+    moves = [r for r in route if r['kind'] == 'move']
+    if not moves or route[0] != moves[0] or xyz(moves[0]) != (309.8, 384, 67.5):
+        problems.append('first walk must start on the Sewer Grate landing')
+    if any(math.dist(xyz(a), xyz(b)) > 25 for a, b in zip(moves, moves[1:])):
+        problems.append('a walk skips a stand or tries to walk between floors')
+    if any(s['entry'] == 247032 for s in spawns):
+        problems.append('Lyn must have no static spawn')
+    if any(s['path'] and not paths.get(s['path']) for s in spawns):
+        problems.append('a patrol is missing its lane')
+    if not any(u['entry'] == 246931 for u in units):
+        problems.append('no Mana Wraith on the route')
+    fixtures = {(s['entry'], xyz(s)): s for s in spawns}
+    groups = {}
+    for u in units:
+        groups.setdefault((u['leg'], u['seq']), []).append(u)
+    stand = None
+    for i, r in enumerate(route):
+        kind = r['kind']
+        if kind == 'move':
+            stand = r
+        if kind == 'pull':
+            key = r['leg'], r['seq']
+            if not stand or math.dist(xyz(stand), xyz(r)) > 35:
+                problems.append(f'pull {key} needs a closer approach')
+            group = groups.get(key, [])
+            if not group or {str(u['entry']) for u in group} != set(str(r['entries']).split(',')):
+                problems.append(f'pull {key} does not match its assigned pack')
+            for u in group:
+                spawn = fixtures.get((u['entry'], xyz(u)))
+                if not spawn:
+                    problems.append(f"pull {key} has no matching spawn for {u['entry']}")
+                    continue
+                # A patroller may start far from the fight. Require a recorded waypoint in reach.
+                points = paths.get(spawn['path'], []) if spawn['path'] else [xyz(spawn)]
+                if not any(math.dist(xyz(r), point) <= r['radius'] for point in points):
+                    problems.append(f"pull {key} misses spawn {spawn['guid']} along its entire path")
+        if kind == 'boss' and not r['flags'] & 262144:
+            problems.append(f"boss {r['entry']} can be skipped as unreachable")
+        if kind == 'wait_object':
+            flags = 256 if r['entry'] == 555247 else 0
+            if (xyz(r) not in objects[r['entry']] or r['param'] != 1 or r['flags'] != flags or not r['timeout_s']
+                    or route[i-1]['kind'] != 'move' or math.dist(xyz(route[i-1]), xyz(r)) > 15):
+                problems.append(f"wrong door, state or approach for {r['entry']}")
+        if kind == 'use_item_at':
+            if (i < 3 or xyz(r) not in objects[665209] or str(r['entries']) != '247032' or r['flags'] != 2048
+                    or route[i+1]['entry'] != 247032 or math.dist(xyz(r), xyz(route[i+1])) > r['radius']
+                    or route[i-2]['kind'] != 'wait_clear' or xyz(route[i-2]) != xyz(r)
+                    or math.dist(xyz(route[i-3]), xyz(r)) > 15):
+                problems.append('the Tome must be burned at the cleared circle and prove a living Lyn before her boss row')
+        if kind == 'portal':
+            stand = route[i-2]
+            if (i < 2 or stand['kind'] != 'move' or not stand['flags'] & 64 or xyz(stand) not in objects[656243]
+                    or xyz(r) != (440, 360, 294) or r['radius'] != 8 or route[i+1]['entry'] != 246020):
+                problems.append('gather at the lower portal and prove the upper landing before the Shade')
+    # This map's real sewer GUIDs start above plan_clearance's synthetic pool cutoff.
+    # Give every fixture a unique local ID for geometry checks, retaining its original path.
+    local = [dict(s, guid=n) for n, s in enumerate(spawns, 1)]
+    # Faction 35 residents, guards and scenery, plus the Modera area trigger (268710).
+    findings = PC.clearance_findings(steps, units, 2959, spawn_data=(local, paths),
+                                      neutral=(246668, 246694, 246736, 246743, 246748, 246792, 256259,
+                                               268519, 268710, 268743, 269280, 269281, 271904))
+    # Nearby packs may join a pull. Keep walks, rests and boss fights clear.
+    problems.extend(f.text for f in findings if f.level == 'error' and f.what != 'pull')
+    return ['city_of_dalaran: ' + msg for msg in problems]
+
+
 def check(path, map_id):
     errs = []
     T = read_plan(path)
@@ -126,6 +293,8 @@ def check(path, map_id):
     name = plan['plan']
     steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
     units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    if name == 'blackmaw_hold':
+        steps, units = final_plan(name)
     legs = sorted(int(l['leg']) for l in T['ai_dungeon_leg'][1])
 
     for (t, c), w in WIDTH.items():
@@ -219,6 +388,10 @@ def check(path, map_id):
                     and math.dist((s['x'], s['y'], s['z']), (sp['x'], sp['y'], sp['z'])) <= reach]
             if free:
                 errs.append(f"pull step leg {s['leg']} seq {s['seq']} has no unit row but a free spawn is within {reach:.0f} yd")
+    if name == 'blackmaw_hold':
+        errs.extend(check_blackmaw(plan, steps, units, spawns, paths))
+    if name == 'city_of_dalaran':
+        errs.extend(check_city_of_dalaran(steps, units, spawns, paths))
     if plan['plan'] == 'shadowfang_keep':
         # the courtyard gossip rows the script adds (the exporter refuses gossip): one per team, right before the door's
         # wait, each naming the door, so the party's own row talks and the other one is skipped
@@ -771,7 +944,9 @@ def write_tsv(files, path, with_legs):
                     out.write('\t'.join(['L', name, str(l['leg']), l['name']]) + '\n')
             else:
                 out.write('\t'.join(['P', name, str(plan['map'])]) + '\n')
-            for s in sorted(T['ai_dungeon_step'][1], key=lambda s: (int(s['leg']), int(s['seq']))):
+            # Feed the loader and start resolver the same Blackmaw rows checked for clearance.
+            steps = final_plan(name)[0].values() if name == 'blackmaw_hold' else T['ai_dungeon_step'][1]
+            for s in sorted(steps, key=lambda s: (int(s['leg']), int(s['seq']))):
                 out.write('\t'.join(['S', name, str(s['leg']), str(s['seq']), s['kind'], str(s['entry']),
                                      f"{float(s['x']):.3f}", f"{float(s['y']):.3f}", f"{float(s['z']):.3f}",
                                      f"{float(s['radius']):.3f}", str(s['item']), str(s['param']), str(s['flags']),
@@ -2496,8 +2671,8 @@ PATROL_LAP_REACH = {'pull group 14 patrol': 25.0}
 LARVA_PATH = 800541270
 STAND_PULL_CLEAR_YD = 40.0     # kStandPullClearYd: a stand pull waits while another waypoint patrol is this near the tank ...
 STAND_PULL_PATH_CLEAR_YD = 30.0  # kStandPullPathClearYd: ... or this near the way its unit runs to the tank
-STAND_PULL_PATH_PARAM_FLAG = 134217728  # kPlanFlagStandPullPathParam: with param > 0, min(param, STAND_PULL_PATH_CLEAR_YD)
-STEALTH_BAIT_FLAG = 268435456  # kPlanFlagStealthBait: walk to the row's point and hold for a stealthed patroller
+STAND_PULL_PATH_PARAM_FLAG = 128  # kPlanFlagStandPullPathParam: with param > 0, min(param, STAND_PULL_PATH_CLEAR_YD)
+STEALTH_BAIT_FLAG = 2147483648  # kPlanFlagStealthBait: walk to the row's point and hold for a stealthed patroller
 LARVA_CLEAR_OF_LAP_YD = 20.0   # a pull before the larva's keeps its stand and pack farther than this from the larva's lap
 LARVA_WAIT_LAPS = 3       # the larva's wait outlasts three laps: at its timeout with the larva alive the run pauses
 # Live run 9's step 11: group 6's pull drew group 11 (two sludges each, 12.9 yd apart). Both are stand pulls (flag 8192: the tank

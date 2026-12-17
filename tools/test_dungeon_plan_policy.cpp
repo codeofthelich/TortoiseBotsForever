@@ -85,7 +85,7 @@ static void TestDoorRowsAndTeamFlags()
 static void TestKinds()
 {
     const char* names[] = {"move", "move_direct", "pull", "boss", "loot", "open", "use_item", "wait_object",
-                           "wait_clear", "rest", "ritual", "hold", "gossip", "use_on", "quest"};
+                           "wait_clear", "rest", "ritual", "hold", "gossip", "use_on", "quest", "portal"};
     for (const char* name : names)
     {
         PlanStepKind kind = ParsePlanStepKind(name);
@@ -873,10 +873,10 @@ static void TestStandPullFlagOnBossAndPull()
     CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
 }
 
-// kPlanFlagStealthBait (268435456): only a pull row that is also a stand pull (8192) with timeout_s in 60..600.
+// kPlanFlagStealthBait (2147483648): only a pull row that is also a stand pull (8192) with timeout_s in 60..600.
 static void TestStealthBaitFlag()
 {
-    CHECK(kPlanFlagStealthBait == 268435456);
+    CHECK(kPlanFlagStealthBait == 2147483648);
     CHECK((kPlanFlagStealthBait & (kPlanFlagStandPull | kPlanFlagStandPullNoWalk | kPlanFlagStandPullFightBack |
                                    kPlanFlagStandPullPathParam | kPlanFlagCrewGuard)) == 0);
     for (std::uint32_t timeout : {60u, 300u, 600u})
