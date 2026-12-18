@@ -627,7 +627,7 @@ fx::Config ReadConfig()
     c.routeReturnFarYd = sPlayerbotAIConfig.dungeonRunRouteReturnFarYd;
     c.moveReachYd = sPlayerbotAIConfig.reactDistance;
     c.followYd = sPlayerbotAIConfig.raidFollowDistance;
-    c.questSteps = sConfigMgr->GetBoolDefault("TortoiseBots.Run.QuestSteps", false);
+    c.questSteps = sConfigMgr->GetBoolDefault("TortoiseBots.Run.QuestSteps", true);
     c.routeReturnFightCeilingSec = sPlayerbotAIConfig.dungeonRunRouteReturnFightCeilingSec;
     c.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     c.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
